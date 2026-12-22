@@ -43,6 +43,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   let scene: StageScene | undefined
   let shape: BodyShape | undefined
   let sentRects: readonly Rect[] | undefined
+  let sentFigure: Rect | undefined
 
   const bubble = new BubbleView({
     element: required('bubble'),
@@ -58,6 +59,22 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     },
     onRectChange: () => publishRegion(),
   })
+
+  /**
+   * Tells the main layer where the drawn body is in the window. The body process stands her feet on
+   * a window edge by it. A body that could not be measured gets a guess from the size of the window.
+   */
+  function publishFigure(): void {
+    const measured = scene?.body.body
+    const width = window.innerWidth
+    const height = window.innerHeight
+    const rect = measured ?? { x: width * 0.2, y: height * 0.18, width: width * 0.6, height: height * 0.82 - 2 }
+    const next = { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    if (sentFigure && JSON.stringify(sentFigure) === JSON.stringify(next))
+      return
+    if (bridge.send({ v: 1, type: 'stage.figure', rect: next }))
+      sentFigure = next
+  }
 
   /** Sends the rectangles that take the mouse: her body, and the bubble while it is shown. */
   function publishRegion(): void {
@@ -119,12 +136,16 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       case 'visibility.set':
         wantVisible = message.visible
         syncPaused()
+        return
+      case 'motion.set':
+        stage.setMotion(message.state, message.vx, message.vy)
     }
   })
 
   window.addEventListener('resize', () => {
     stage.resize({ width: window.innerWidth, height: window.innerHeight })
     bubble.relayout()
+    publishFigure()
   })
 
   // -------------------------------------------------------------------------
@@ -188,5 +209,6 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   window.addEventListener('unhandledrejection', () => onFault('page-rejection'))
 
   publishRegion()
+  publishFigure()
   bridge.send({ v: 1, type: 'stage.ready' })
 }

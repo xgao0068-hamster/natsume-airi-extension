@@ -5,9 +5,9 @@ import type { MainLayerDeps } from './main-layer'
 import type { OfficialWindow } from './official-windows'
 import type { StageWindowPort } from './stage-window'
 import type { ChildEvents, ChildHandle } from './supervisor'
-import { access, readFile } from 'node:fs/promises'
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
 
 import { STAGE_WINDOW_OPTIONS } from './stage-window'
@@ -53,6 +53,24 @@ function channelPort(): number | undefined {
   return Number.isInteger(value) && value > 0 && value < 65_536 ? value : undefined
 }
 
+/** The number of the window in the window list of the system. Electron gives it as `window:<number>:0`. */
+export function parseMediaSourceId(source: string): number | undefined {
+  const match = /^window:(\d{1,10}):\d+$/.exec(source)
+  if (!match?.[1])
+    return undefined
+  const value = Number.parseInt(match[1], 10)
+  return Number.isSafeInteger(value) && value > 0 ? value : undefined
+}
+
+function nativeWindowId(window: ElectronModule.BrowserWindow): number | undefined {
+  try {
+    return parseMediaSourceId(window.getMediaSourceId())
+  }
+  catch {
+    return undefined
+  }
+}
+
 function wrapStageWindow(electron: Electron, window: ElectronModule.BrowserWindow, onOwnId: (id: number) => void): StageWindowPort {
   const { ipcMain } = electron
   const contents = window.webContents
@@ -60,6 +78,7 @@ function wrapStageWindow(electron: Electron, window: ElectronModule.BrowserWindo
   onOwnId(id)
   return {
     id,
+    nativeId: () => nativeWindowId(window),
     isDestroyed: () => window.isDestroyed(),
     isVisible: () => window.isVisible(),
     getBounds: () => window.getBounds(),
@@ -85,7 +104,7 @@ function wrapStageWindow(electron: Electron, window: ElectronModule.BrowserWindo
 }
 
 export function createElectronDeps(electron: Electron, paths: AdapterPaths): { deps: Omit<MainLayerDeps, 'clock' | 'logger'>, onQuit: (callback: () => void) => void } {
-  const { app, BrowserWindow, screen, session, utilityProcess } = electron
+  const { app, BrowserWindow, powerMonitor, screen, session, utilityProcess } = electron
   const support = supportDirectory()
   const stageHtml = join(paths.extensionDir, 'stage', 'index.html')
   const stagePreload = join(paths.extensionDir, 'stage', 'preload.cjs')
@@ -103,10 +122,9 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): { d
       ...bounds,
       webPreferences: { ...STAGE_WINDOW_OPTIONS.webPreferences, preload: stagePreload },
     })
-    // Above the other windows, on every desktop, and over a full screen app. The option
-    // `skipTransformProcessType` keeps the official app in the Dock.
+    // Above the other windows of her own desktop. She is not on every desktop and not over a full screen
+    // app: she stays on the desktop where she is, and a full screen app is another desktop.
     window.setAlwaysOnTop(true, 'floating')
-    window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
     window.setIgnoreMouseEvents(true, { forward: true })
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', event => event.preventDefault())
@@ -160,6 +178,30 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): { d
     },
     listOfficialWindows,
     spawnBody,
+    placement: {
+      path: join(support, 'placement.json'),
+      writeText: async (path, text) => {
+        await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+        await writeFile(path, text, { mode: 0o600 })
+      },
+    },
+    onSystemEvent: (callback) => {
+      const wake = (): void => callback('wake')
+      const unlock = (): void => callback('unlock')
+      const screens = (): void => callback('screens')
+      powerMonitor.on('resume', wake)
+      powerMonitor.on('unlock-screen', unlock)
+      screen.on('display-added', screens)
+      screen.on('display-removed', screens)
+      screen.on('display-metrics-changed', screens)
+      return () => {
+        powerMonitor.removeListener('resume', wake)
+        powerMonitor.removeListener('unlock-screen', unlock)
+        screen.removeListener('display-added', screens)
+        screen.removeListener('display-removed', screens)
+        screen.removeListener('display-metrics-changed', screens)
+      }
+    },
     channel: {
       readConfigText: () => readFile(join(app.getPath('userData'), 'server-channel-config.json'), 'utf8'),
       createSocket: url => new WebSocket(url) as unknown as SocketLike,

@@ -28,6 +28,7 @@ import {
 import { OpacityFilter } from './opacity-filter'
 import { artInWindow, computeStandFit, faceRegion } from './placement'
 import { poseManifestUrl } from './pose'
+import { createPoseMotion, writePose } from './pose-motion'
 
 /**
  * The Live2D scene of the stage: the Pixi application, the models of one pose, the turn between
@@ -137,6 +138,14 @@ export class StageScene {
   private lastMask: Mask | undefined
 
   private expressionName: string | undefined
+  /** The make-do pose for being held, in the air, and landing. See `pose-motion.ts`. */
+  private readonly motion = createPoseMotion({
+    reducedMotion: typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  })
+
+  private poseValues = this.motion.step(0)
+  private poseStepAt = Number.NEGATIVE_INFINITY
   private expressionTimer: ReturnType<typeof setTimeout> | undefined
   private speech: { startedAt: number, durationMs: number } | undefined
 
@@ -273,6 +282,13 @@ export class StageScene {
     // updated. What the hook writes is the last word for this frame.
     internalModel.on('beforeModelUpdate', () => {
       core.setParameterValueById(switchParameter, loaded.angle.switchId)
+      // The pose is added on top of the motion and the physics. It moves once for each frame, whatever the number of models.
+      const now = performance.now()
+      if (now - this.poseStepAt >= 1) {
+        this.poseStepAt = now
+        this.poseValues = this.motion.step(now)
+      }
+      writePose(core, this.poseValues)
       const speech = this.speech
       if (speech) {
         const open = mouthOpenAt(performance.now() - speech.startedAt, speech.durationMs)
@@ -636,6 +652,21 @@ export class StageScene {
         this.applyExpression()
       }, EXPRESSION_HOLD_MS)
     }
+  }
+
+  /**
+   * Shows what her body does: held, in the air, landing, or standing. A held body is surprised. The face goes
+   * back to plain when she is let go.
+   */
+  setMotion(state: 'standing' | 'held' | 'air' | 'landing', vx = 0, vy = 0): void {
+    if (this.destroyed)
+      return
+    const before = this.motion.state
+    this.motion.set(state, performance.now(), vx, vy)
+    if (state === 'held' && before !== 'held')
+      this.setExpression('surprised')
+    else if (before === 'held' && state !== 'held')
+      this.setExpression('neutral')
   }
 
   startSpeech(durationMs: number): void {

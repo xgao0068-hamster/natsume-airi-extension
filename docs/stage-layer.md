@@ -21,6 +21,7 @@ access. The main layer owns the window, its place, and its size.
 | `speech.start`, `speech.stop` | Opens and closes the mouth for the announced time. The mouth does not follow the real voice. The channel has no sound level. |
 | `bubble.show`, `bubble.hide` | Shows the text, or hides it. |
 | `visibility.set` | Stops drawing while the window is hidden. |
+| `motion.set` | Shows a pose for what her body does: `held`, `air` (with the speed), `landing`, or `standing`. See below. |
 
 | To the main layer | When |
 | --- | --- |
@@ -28,6 +29,7 @@ access. The main layer owns the window, its place, and its size.
 | `hit.region` | When the rectangles of the body, or the bubble, change. At most about ten times a second. |
 | `drag` | A press on her body, its moves, and its end, in screen points. |
 | `chat.open` | A double click on her body. |
+| `stage.figure` | The drawn body in window coordinates: after the first fit, and after each resize, when it changed. The body process puts her feet on a window edge by it. |
 | `stage.fault` | A short code. Never a path, a title, or a text. |
 
 ## A pose, its directions, and the hit region
@@ -42,6 +44,25 @@ The hit mask is filled from the triangles of the meshes that are drawn now, 10 t
 the breath, the turn of the head, and the expression. It is a little larger than the drawn pixels and never
 smaller. It is reduced to at most 63 rectangles for the main layer, and the bubble takes the last one. The
 page tests a press against the finer mask, so a press next to her does not start a drag.
+
+## The make-do poses
+
+The art has no pose for being held, being in the air, or landing yet. `pose-motion.ts` makes them with
+the parameters that every direction has. The values are added on top of what the motion and the physics
+wrote, so the breath and the sway stay: the tilt of the body to the side (`ParamBodyAngleZ`, `X`), the
+lean (`ParamBodyLean`), the swing of the arms (`ParamArmLSwing`, `ParamArmRSwing`), and the bust
+(`ParamBustY`). The skirt and the hair follow by the physics of the model.
+
+- Held: the arms go up, she leans back a little, and her face is surprised. The face goes back to plain
+  when she is let go.
+- In the air: the body tilts into the flight by the sideways speed (full at 1800 points per second), and
+  the arms rise with the fall.
+- Landing: one dip of 150 ms (down and back up), and then she stands. The body does not bounce.
+
+A value of 1 adds the distance from the middle of the range of the parameter to its maximum, and -1 the
+distance to its minimum. The signs of each motion are in one table (`SIGN`), so the black-box test, which
+judges the look, changes a sign in one place. With the system setting for reduced motion, the pose is a
+quarter as large. A real pose can replace this later: only `pose-motion.ts` and `setMotion` change.
 
 ## The bubble
 

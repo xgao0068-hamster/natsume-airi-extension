@@ -77,6 +77,17 @@ export const stageInboundSchema = variant('type', [
   }),
   strictObject({ v: version, type: literal('speech.stop') }),
   strictObject({ v: version, type: literal('visibility.set'), visible: boolean() }),
+  /**
+   * What she does with her body: held, in the air, landing, or standing. The stage shows a pose for it.
+   * `vx` and `vy` are the speed in the air, in points per second.
+   */
+  strictObject({
+    v: version,
+    type: literal('motion.set'),
+    state: picklist(['standing', 'held', 'air', 'landing']),
+    vx: optional(velocity),
+    vy: optional(velocity),
+  }),
 ])
 export type StageInbound = InferOutput<typeof stageInboundSchema>
 
@@ -100,6 +111,11 @@ export const stageOutboundSchema = variant('type', [
     y: coordinate,
   }),
   strictObject({ v: version, type: literal('chat.open') }),
+  /**
+   * The drawn body in the window, in window coordinates. The body process stands her on a window edge
+   * by it: its bottom is the sole, and its sides are the sides of the figure.
+   */
+  strictObject({ v: version, type: literal('stage.figure'), rect: rectangle }),
   strictObject({ v: version, type: literal('stage.fault'), message: faultText }),
 ])
 export type StageOutbound = InferOutput<typeof stageOutboundSchema>
@@ -115,9 +131,53 @@ export const bodyInboundSchema = variant('type', [
     /** The updates per second. 5 when idle, up to 60 while dragging or in the air. */
     tickHz: pipe(number(), integer(), minValue(1), maxValue(60)),
   }),
-  strictObject({ v: version, type: literal('body.grab'), x: coordinate, y: coordinate }),
-  strictObject({ v: version, type: literal('body.release'), vx: velocity, vy: velocity }),
+  /**
+   * `x` and `y` are the pointer. `windowX` and `windowY` are the top left corner of the stage window
+   * when she is picked up.
+   */
+  strictObject({
+    v: version,
+    type: literal('body.grab'),
+    x: coordinate,
+    y: coordinate,
+    windowX: optional(coordinate),
+    windowY: optional(coordinate),
+  }),
+  /**
+   * The speed is the one of the pointer. The body process caps its length. `windowX` and `windowY` are the
+   * top left corner of the stage window at the release. Without them the body uses its last place.
+   */
+  strictObject({
+    v: version,
+    type: literal('body.release'),
+    vx: velocity,
+    vy: velocity,
+    windowX: optional(coordinate),
+    windowY: optional(coordinate),
+  }),
   strictObject({ v: version, type: literal('body.stop') }),
+  /**
+   * The place she lives in. The main layer sends it when the body process starts and again when the
+   * window size, the figure, or the screen changes. The body process sends no frame before it.
+   * `windowX` and `windowY` are the top left corner of the stage window now, used when the body has no place yet.
+   * `figure` is the drawn body in window coordinates. `ownWindowId` is the number of the stage window, so
+   * the body process can tell whether it is on the desktop in front of the user.
+   */
+  strictObject({
+    v: version,
+    type: literal('body.world'),
+    workArea: rectangle,
+    windowWidth: bounded(1, 1_000_000),
+    windowHeight: bounded(1, 1_000_000),
+    windowX: coordinate,
+    windowY: coordinate,
+    figure: rectangle,
+    ownWindowId: optional(pipe(number(), integer(), minValue(1), maxValue(0xFFFFFFFF))),
+  }),
+  /** She goes to the Dock edge at once. `windowX` is the left edge of the window. Without it she keeps her place. */
+  strictObject({ v: version, type: literal('body.home'), windowX: optional(coordinate) }),
+  /** A game is in front, or it is not. In a game she goes to the Dock edge and stays there. */
+  strictObject({ v: version, type: literal('body.game'), on: boolean() }),
 ])
 export type BodyInbound = InferOutput<typeof bodyInboundSchema>
 
@@ -138,11 +198,19 @@ export const bodyOutboundSchema = variant('type', [
     v: version,
     type: literal('body.frame'),
     seq: sequence,
+    /** The top left corner of the stage window. */
     x: coordinate,
     y: coordinate,
     standingOn,
+    /** The speed of the body in points per second. It is only present in the air. */
+    vx: optional(velocity),
+    vy: optional(velocity),
+    /**
+     * `say-close` and `say-shake` ask for the line of a window that closed and of a window that shook her
+     * off. The body process decides when to say them, one time in three. The text is in the main layer.
+     */
     events: boundedArray(
-      picklist(['landed', 'left-window', 'window-closed', 'covered', 'pushed']),
+      picklist(['landed', 'left-window', 'window-closed', 'covered', 'pushed', 'say-close', 'say-shake']),
       LIMITS.frameEvents,
     ),
   }),
