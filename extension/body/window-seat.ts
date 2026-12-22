@@ -33,6 +33,11 @@ export interface SeatEnvironment {
   stayActive?: boolean
   /** Whether the front window of the screen is in a native full-screen space. */
   frontFullscreen?: (screen: ScreenFrames) => boolean
+  /**
+   * The highest places that she can reach, where the system keeps her window below the top of the work area:
+   * `head` for the top of her head while she is held, and `seat` for the seat line while she sits.
+   */
+  reach?: { head: number, seat: number }
 }
 
 export interface ScreenFrames {
@@ -118,14 +123,19 @@ export function target(
   const width = half + 8 * k
   for (const [i, w] of wins.entries()) {
     const gap = w.y - scr.y
-    let below = fixedBelow ?? gap < SEAT.headroom * k
+    // Too near the top for her head, or for her window: she sits on the board below the edge.
+    const room = Math.max(SEAT.headroom * k, env.reach ? env.reach.seat - scr.y : 0)
+    let below = fixedBelow ?? gap < room
     if (scr.fullscreen)
       below = true
-    const y = w.y + (below ? SEAT.boardDepth * k : 0)
+    const y = below ? Math.max(w.y + SEAT.boardDepth * k, env.reach?.seat ?? Number.NEGATIVE_INFINITY) : w.y
     const minY = below ? w.y : w.y - SEAT.headroom * k
     const maxY = y + 48 * k
     // The distance limit is 22 for the board, which is not scaled by `k`, and 60 * k for the edge.
-    const dist = heldHead !== undefined ? (below ? Math.abs(heldHead - w.y) : Math.abs(feet - w.y)) : 0
+    // For the board her head is near the top edge of the window. An edge that she cannot reach counts from the
+    // highest place of her head, so a head between the edge and that place is on it.
+    const lowest = Math.max(w.y, env.reach?.head ?? w.y)
+    const dist = heldHead !== undefined ? (below ? Math.max(w.y - heldHead, heldHead - lowest, 0) : Math.abs(feet - w.y)) : 0
     if (w.stand && w.opaque !== false && gap >= -1 && (below || gap >= SEAT.headroom * k)
       && (boundId === undefined || w.id === boundId) && maxY <= scr.y + scr.h && maxY <= w.y + w.h
       && dist <= (below ? 22 : 60 * k)) {

@@ -1380,7 +1380,10 @@ describe('main layer: a page that does not work', () => {
     const t = await startReady({ body: true })
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
     t.win().rendererGone()
-    expect(t.children[0]?.sent.slice(-2)).toEqual([{ v: 1, type: 'body.home' }, { v: 1, type: 'body.configure', tickHz: 5 }])
+    expect(t.children[0]?.sent.slice(-2)).toEqual([
+      { v: 1, type: 'body.home', windowX: t.win().bounds.x, windowY: t.win().bounds.y },
+      { v: 1, type: 'body.configure', tickHz: 5 },
+    ])
   })
 })
 
@@ -1523,5 +1526,120 @@ describe('main layer: what a stop leaves behind', () => {
     await next.start()
     expect(t.logger.text).not.toContain('control-socket-in-use')
     expect(await sendCommand(t.socketPath, { v: 1, type: 'hide' })).toHaveLength(1)
+  })
+})
+
+// The order on a real machine: the renderer dies, `body.home` goes to the body while the new page is not ready and
+// has told no figure, then the page tells its figure, and then it says that it is ready.
+describe('main layer: the page of the stage dies while she is off the ground', () => {
+  const SCREEN: Rect = { x: 0, y: 37, width: 1440, height: 863 }
+  const options: SetupOptions = { body: true, placement: true, placementText: '{"v":1,"scale":0.75,"dockX":1000}', screens: [SCREEN] }
+  const sent = (t: Fixture) => t.children[0]?.sent ?? []
+  const ofType = (t: Fixture, type: string) => sent(t).filter(message => message.type === type)
+
+  /** The new page: it tells its figure, then it says that it is ready. */
+  function pageLoads(t: Fixture): void {
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+  }
+
+  it('closes the held window, opens the new one on the Dock below it, and lets the body agree before and after the page is ready', async () => {
+    const t = await startReady(options)
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    const start = t.win().bounds
+    const press = { x: start.x + 137, y: start.y + 200 }
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', ...press })
+    t.clock.advance(20)
+    // The window is now at 1038, 340.
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: 1038 + 137, y: 340 + 200 })
+    expect(t.win().bounds).toMatchObject({ x: 1038, y: 340 })
+    const before = sent(t).length
+    const old = t.win()
+    old.rendererGone()
+    expect(old.closed).toBe(true)
+    const placed = { x: 1038, y: 900 - start.height, width: start.width, height: start.height }
+    expect(t.win()).not.toBe(old)
+    expect(t.win().bounds).toEqual(placed)
+    expect(sent(t).slice(before)).toContainEqual({ v: 1, type: 'body.home', windowX: placed.x, windowY: placed.y })
+    expect(sent(t).slice(before).map(message => message.type)).not.toContain('body.world')
+
+    const beforeLoad = sent(t).length
+    pageLoads(t)
+    const after = sent(t).slice(beforeLoad)
+    expect(after.map(message => message.type).filter(type => type === 'body.world' || type === 'body.home')).toEqual(['body.world', 'body.home'])
+    expect(after.find(message => message.type === 'body.world')).toMatchObject({ windowX: placed.x, windowY: placed.y })
+    expect(after.find(message => message.type === 'body.home')).toMatchObject({ windowX: placed.x, windowY: placed.y })
+    expect(t.win().bounds).toEqual(placed)
+
+    // She can be picked up again at once.
+    const grabs = ofType(t, 'body.grab').length
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: placed.x + 137, y: placed.y + 200 })
+    expect(ofType(t, 'body.grab')).toHaveLength(grabs + 1)
+    expect(ofType(t, 'body.grab').at(-1)).toMatchObject({ windowX: placed.x, windowY: placed.y })
+  })
+
+  for (const [what, frame] of [['sitting', sitFrame(1, false)], ['in the air', airFrame(1)]] as const) {
+    it(`brings her to the Dock below the old place when she is ${what}`, async () => {
+      const t = await startReady(options)
+      t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+      t.children[0]?.events.onMessage(frame)
+      const old = t.win().bounds
+      t.win().rendererGone()
+      expect(t.win().bounds).toEqual({ ...old, y: 900 - old.height })
+      expect(sent(t).at(-2)).toEqual({ v: 1, type: 'body.home', windowX: old.x, windowY: 900 - old.height })
+      pageLoads(t)
+      expect(ofType(t, 'body.home').at(-1)).toEqual({ v: 1, type: 'body.home', windowX: old.x, windowY: 900 - old.height })
+    })
+  }
+
+  it('keeps the place when she stands, and sends no home', async () => {
+    const t = await startReady(options)
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.children[0]?.events.onMessage(dockFrame(1, 500, ['landed']))
+    const old = t.win().bounds
+    t.win().rendererGone()
+    pageLoads(t)
+    expect(t.win().bounds).toEqual(old)
+    expect(ofType(t, 'body.home')).toHaveLength(0)
+  })
+})
+
+describe('main layer: the work of one move of a drag', () => {
+  it('does not read the window back to move it, and does not set the same place twice', async () => {
+    const t = await startReady({ body: true })
+    const x = HOME.x + 40
+    const y = HOME.y + 100
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x, y })
+    t.clock.advance(20)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: x + 10, y })
+    const window = t.win()
+    let reads = 0
+    let sets = 0
+    const { getBounds, setBounds } = window
+    window.getBounds = () => {
+      reads += 1
+      return getBounds()
+    }
+    window.setBounds = (bounds) => {
+      sets += 1
+      setBounds(bounds)
+    }
+    // Within 16 ms of the last report to the body, a move is only the window.
+    t.clock.advance(4)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: x + 20, y })
+    t.clock.advance(4)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: x + 20, y })
+    expect({ reads, sets }).toEqual({ reads: 0, sets: 1 })
+  })
+
+  it('names the type of the message of a slow call, and nothing of its content', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
+    t.win().setBounds = () => {
+      t.clock.block(9)
+    }
+    t.clock.advance(20)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: HOME.x + 50, y: HOME.y + 100 })
+    expect(t.logger.text).toContain('slow-callback name=stage-message type=drag.move ms=9 budgetMs=5')
   })
 })

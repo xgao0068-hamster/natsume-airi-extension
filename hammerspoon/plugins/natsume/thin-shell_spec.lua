@@ -385,8 +385,10 @@ local function wired(opts)
   os.remove(Fo.file)
 
   -- 和真的启动顺序一样：natsume 在 natsume-desktop 前面（plugins.json）
+  -- opts.desktopLate：natsume-desktop 还没起完，它的服务这时还拿不到
+  w.desktopReady = not opts.desktopLate
   w.svc = S.start(context("natsume", function(name)
-    if name == "desktop" then return { switches = function() return G.switches(F) end } end
+    if name == "desktop" and w.desktopReady then return { switches = function() return G.switches(F) end } end
   end), { path = function() return SOCK end, ja = {}, voice = {}, log = function() end })
 
   local D = { ctx = context("natsume-desktop"), flags = F, cfg = {}, G = G, w = {}, log = function() end,
@@ -486,6 +488,29 @@ it("Hammerspoon 重载后：第一次看到扩展就把每个开关的现状发�
   w.poll()
   same(w.take(), { quiet(false, "dnd"), quiet(false, "game") })
   w.poll(); w.poll()
+  same(w.take(), {})
+end)
+
+it("勿扰开着时重载、桌面互动还没起完就看到了扩展：不发解除，起完以后只发现状", function()
+  local w = wired({ desktopLate = true })
+  w.poll()                -- 这时 watch/focus.lua 读到了也好、没读到也好，开关都还拿不到
+  w.poll()
+  same(w.take(), {}, "没读到不当成关")
+  w.dnd(true)
+  w.desktopReady = true
+  w.poll()
+  same(w.take(), { quiet(true, "dnd"), quiet(true, "dnd"), quiet(false, "game") })
+  w.poll()
+  same(w.take(), {})
+end)
+
+it("桌面互动一直没有（这个插件关了）：等够几次以后当成关，不把她一直藏着", function()
+  local w = wired({ desktopLate = true })
+  for _ = 1, S.WAIT_TICKS do w.poll() end
+  same(w.take(), {})
+  w.poll()
+  same(w.take(), { quiet(false, "dnd"), quiet(false, "game") })
+  w.poll()
   same(w.take(), {})
 end)
 

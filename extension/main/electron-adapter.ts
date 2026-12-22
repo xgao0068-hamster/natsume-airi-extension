@@ -10,6 +10,8 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 
+import { utilityChildHandle } from './body-child'
+import { isChatUrl } from './official-windows'
 import { STAGE_WINDOW_OPTIONS } from './stage-window'
 
 /**
@@ -87,7 +89,14 @@ function wrapStageWindow(electron: Electron, window: ElectronModule.BrowserWindo
     hide: () => window.hide(),
     setIgnoreMouse: ignore => window.setIgnoreMouseEvents(ignore, { forward: true }),
     postToStage: json => contents.send(MAIN_TO_STAGE, json),
-    close: () => window.close(),
+    // At once, and off the screen first. `close()` asks the page first, and a page whose renderer is gone or
+    // hangs may never answer, so its window would stay where she was.
+    close: () => {
+      if (window.isDestroyed())
+        return
+      window.hide()
+      window.destroy()
+    },
     onStageMessage: (callback) => {
       const listener = (event: ElectronModule.IpcMainEvent, raw: unknown): void => {
         // Only the page of this window may speak. A message from any other page is dropped.
@@ -135,6 +144,25 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     return wrapStageWindow(electron, window, id => ownIds.add(id))
   }
 
+  /** When each window of the official app had the focus last, as a count. */
+  const focusOrder = new Map<number, number>()
+  let focusCount = 0
+
+  /** Puts a window of the official app in front of the user. */
+  function bringToFront(window: ElectronModule.BrowserWindow): void {
+    if (window.isMinimized())
+      window.restore()
+    // The floating chat window is a child of the character window while it has no focus. Showing a child can
+    // bring its parent back, and the parent is the window that is hidden here. The official app lets the chat
+    // go from its parent on focus too.
+    if (window.getParentWindow())
+      window.setParentWindow(null)
+    window.show()
+    app.focus({ steal: true })
+    window.focus()
+    window.moveTop()
+  }
+
   function listOfficialWindows(): readonly OfficialWindow[] {
     return BrowserWindow.getAllWindows()
       .filter(window => !ownIds.has(window.id) && !window.isDestroyed())
@@ -143,8 +171,10 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
         isVisible: () => window.isVisible(),
         isAlwaysOnTop: () => window.isAlwaysOnTop(),
         hasCharacterTitle: () => window.getTitle() === 'AIRI',
-        // The chat page of the official app has the route `#/chat`.
-        isChatPage: () => /#\/chat(?:[/?]|$)/.test(window.webContents.getURL()),
+        isChatPage: () => isChatUrl(window.webContents.getURL()),
+        isFocused: () => window.isFocused(),
+        focusedAt: () => focusOrder.get(window.id),
+        bringToFront: () => bringToFront(window),
         hide: () => window.hide(),
         show: () => window.show(),
         showInactive: () => window.showInactive(),
@@ -156,37 +186,40 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
 
   /** Calls the callback when a window of the app is shown, also a window that is made later. */
   function watchOfficialWindows(callback: () => void): () => void {
-    const watched = new Set<ElectronModule.BrowserWindow>()
+    const watched = new Map<ElectronModule.BrowserWindow, () => void>()
     const shown = (): void => callback()
     const watch = (window: ElectronModule.BrowserWindow): void => {
+      const id = window.id
+      const focused = (): void => {
+        focusOrder.set(id, ++focusCount)
+      }
+      if (window.isFocused())
+        focused()
       window.on('show', shown)
-      watched.add(window)
-      window.once('closed', () => watched.delete(window))
+      window.on('focus', focused)
+      watched.set(window, focused)
+      window.once('closed', () => {
+        watched.delete(window)
+        focusOrder.delete(id)
+      })
     }
     const created = (_event: ElectronModule.Event, window: ElectronModule.BrowserWindow): void => watch(window)
     BrowserWindow.getAllWindows().forEach(watch)
     app.on('browser-window-created', created)
     return () => {
       app.removeListener('browser-window-created', created)
-      for (const window of watched) {
-        if (!window.isDestroyed())
-          window.removeListener('show', shown)
+      for (const [window, focused] of watched) {
+        if (window.isDestroyed())
+          continue
+        window.removeListener('show', shown)
+        window.removeListener('focus', focused)
       }
       watched.clear()
     }
   }
 
-  const spawnBody = (events: ChildEvents): ChildHandle => {
-    const child = utilityProcess.fork(bodyScript, [], { serviceName: 'natsume-body', stdio: 'ignore' })
-    child.on('message', message => events.onMessage(message))
-    child.on('exit', code => events.onExit(String(code)))
-    return {
-      send: message => child.postMessage(message),
-      kill: () => {
-        child.kill()
-      },
-    }
-  }
+  const spawnBody = (events: ChildEvents): ChildHandle =>
+    utilityChildHandle(utilityProcess.fork(bodyScript, [], { serviceName: 'natsume-body', stdio: 'ignore' }), events)
 
   const deps: Omit<MainLayerDeps, 'clock' | 'logger'> = {
     ownerFilePath: join(support, 'body-owner'),

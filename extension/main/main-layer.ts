@@ -157,6 +157,12 @@ export class MainLayer {
   /** The stage was last told a speed of the pointer that is not zero. */
   private swaying = false
   private placementDirty = false
+  /** The type of the last message of the stage, for the log of a slow one. */
+  private stageMessageType = 'rejected'
+  /** The size of the window and the place that the drag asked for last. */
+  private dragFrame: Rect | undefined
+  /** A new page was made while she was off the ground. The body and the window meet on the Dock again when it is ready. */
+  private returnHome = false
   private queued: StageInbound[] = []
   private wantVisible = true
   /** The reasons that the quiet commands gave. A reason that is not `game` hides her. A game only keeps her on the Dock. */
@@ -294,7 +300,11 @@ export class MainLayer {
       const window = this.deps.createStageWindow(bounds ?? this.startBounds())
       this.window = window
       this.stageReady = false
-      window.onStageMessage(this.guard('stage-message', (raw: unknown) => this.handleStageMessage(window, raw)))
+      window.onStageMessage(this.guard(
+        'stage-message',
+        (raw: unknown) => this.handleStageMessage(window, raw),
+        () => ({ type: this.stageMessageType }),
+      ))
       window.onRendererGone(this.guard('renderer-gone', () => this.handleStageFailure(window, 'renderer-gone')))
       window.onClosed(this.guard('window-closed', () => this.handleWindowClosed(window)))
 
@@ -330,7 +340,8 @@ export class MainLayer {
     if (this.disposed || window !== this.window)
       return
     this.stageFailures += 1
-    const held = this.drag.active
+    // Held, sitting, or in the air: the new page knows nothing of it, so she goes down to the Dock.
+    const aloft = this.drag.active || this.motion !== 'standing'
     let bounds: Rect | undefined
     try {
       bounds = window.getBounds()
@@ -361,22 +372,34 @@ export class MainLayer {
       return
     }
     this.lastSentVisible = undefined
-    // A held body has no drag any more, so she starts at her kept place. Else the window stays where it was.
-    if (!this.openWindow(held ? undefined : bounds)) {
+    // Off the ground, the new window opens on the Dock below the old one. Else it stays where it was.
+    if (!this.openWindow(aloft && bounds ? this.dockBelow(bounds) : bounds)) {
       void this.dispose()
       return
     }
-    if (held)
-      this.dropHeldBody()
+    if (aloft) {
+      this.motion = 'standing'
+      this.board = false
+      this.returnHome = true
+      this.sendHome()
+      this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
+    }
     this.armBlindTimer()
   }
 
-  /** The drag ended with the page. The body process must not go on holding her. */
-  private dropHeldBody(): void {
-    this.motion = 'standing'
-    this.board = false
-    this.supervisor?.send({ v: 1, type: 'body.home' })
-    this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
+  /** The window on the Dock edge of its display, straight below the given place. */
+  private dockBelow(bounds: Rect): Rect {
+    const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), bounds)
+    return dockBounds(area, this.scale, bounds.x)
+  }
+
+  /** Tells the body process to stand on the Dock where the window is, so it does not go on holding or seating her. */
+  private sendHome(): void {
+    const window = this.window
+    if (!window || window.isDestroyed())
+      return
+    const { x, y } = window.getBounds()
+    this.supervisor?.send({ v: 1, type: 'body.home', windowX: x, windowY: y })
   }
 
   /** The official window is hidden while a new page loads. It comes back when that takes too long. */
@@ -403,6 +426,7 @@ export class MainLayer {
   // ---------------------------------------------------------------------------
 
   private handleStageMessage(window: StageWindowPort, raw: unknown): void {
+    this.stageMessageType = 'rejected'
     if (this.disposed || window !== this.window)
       return
     const parsed = stageOutboundChannel.parse(raw)
@@ -411,6 +435,8 @@ export class MainLayer {
       return
     }
     const message = parsed.value
+    // Only the type goes to the log, and the phase of a drag.
+    this.stageMessageType = message.type === 'drag' ? `drag.${message.phase}` : message.type
     switch (message.type) {
       case 'stage.ready':
         this.handleStageReady(window)
@@ -464,6 +490,12 @@ export class MainLayer {
     this.applyVisibility(window)
     for (const message of this.queued.splice(0))
       this.postToStage(message)
+    // The page sent its figure before it said it is ready, so the body has its world. The first `body.home`
+    // may have come before that world.
+    if (this.returnHome) {
+      this.returnHome = false
+      this.sendHome()
+    }
     this.gate?.start()
     this.watchOfficial()
   }
@@ -504,6 +536,7 @@ export class MainLayer {
       this.stopDrag()
       // She is held by the collar of the carried pose: the window glides until that point is under the pointer.
       this.drag.start(pointer, { x: bounds.x, y: bounds.y }, now, this.poses.grip, time)
+      this.dragFrame = bounds
       this.dragPointer = pointer
       this.lastDragReportAt = Number.NEGATIVE_INFINITY
       this.gate?.setDragging(true)
@@ -518,7 +551,7 @@ export class MainLayer {
       const origin = this.drag.move(pointer, now, time)
       if (origin) {
         this.dragPointer = pointer
-        this.moveWindow(window, origin)
+        this.moveDragged(window, origin)
         this.reportDrag(window, pointer, now)
         this.waitForStill()
       }
@@ -533,7 +566,8 @@ export class MainLayer {
       this.setMotion('standing')
     if (!release)
       return
-    this.moveWindow(window, release.position)
+    this.moveDragged(window, release.position)
+    this.dragFrame = undefined
     const placed = window.getBounds()
     this.callBody({
       v: 1,
@@ -581,7 +615,7 @@ export class MainLayer {
         return
       const now = this.deps.clock.now()
       const origin = this.drag.follow(now)
-      if (origin && this.moveWindow(window, origin))
+      if (origin && this.moveDragged(window, origin))
         this.reportPlace(window, pointer, now)
       if (this.drag.gliding)
         this.glide(window)
@@ -612,6 +646,22 @@ export class MainLayer {
     this.clearDragTimers()
     this.drag.cancel()
     this.dragPointer = undefined
+    this.dragFrame = undefined
+  }
+
+  /**
+   * Moves the window during a drag. It returns whether a new place was asked for. The window is not read for
+   * this: only the drag moves it, and the size of it does not change.
+   */
+  private moveDragged(window: StageWindowPort, origin: Point): boolean {
+    const frame = this.dragFrame ?? window.getBounds()
+    const x = Math.round(origin.x)
+    const y = Math.round(origin.y)
+    const moved = x !== frame.x || y !== frame.y
+    this.dragFrame = { ...frame, x, y }
+    if (moved)
+      window.setBounds(this.dragFrame)
+    return moved
   }
 
   /** Moves the window. It returns whether the place changed. */
@@ -810,6 +860,8 @@ export class MainLayer {
       case 'size':
         this.scale = command.scale
         window.setBounds(resizeAroundFeet(window.getBounds(), this.scale))
+        // A drag that runs reads the new size.
+        this.dragFrame = undefined
         // The stage fits the body again in the new size and reports it. The body process hears of the new size then.
         this.queuePlacementSave()
         return

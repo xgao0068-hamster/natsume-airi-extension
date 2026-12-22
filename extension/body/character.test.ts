@@ -1025,18 +1025,17 @@ describe('sitting on the board below a window at the top of the screen (B16)', (
     const t = setup()
     sitWorld(t, [TOP])
     hold(t, 400, -30, 500, 150)
-    expect(lastHint(t)).toMatchObject({ state: 'hint', y: Math.round(25 + 113 * K_SIT) })
+    // 113 times the size below the edge is 176, but a window at the top of the work area has its seat line at 225.
+    expect(lastHint(t)).toMatchObject({ state: 'hint', y: 25 + SIT.seatY })
   })
 
   it('sits on the board: the seat line is on it, and the head is in the work area', () => {
     const t = setup()
     sitBelow(t)
     expect(t.character.status().sitting).toEqual({ below: true })
-    const board = 25 + 113 * K_SIT
     expect(t.last()).toMatchObject({ sitting: { below: true }, standingOn: { kind: 'window', windowId: 5 } })
-    expect(t.last().y).toBeCloseTo(board + SEAT_DROP - WINDOW_HEIGHT)
-    // The top of the figure is 140 points above the seat line.
-    expect(t.last().y + 60).toBeGreaterThanOrEqual(25)
+    // The window is at the top of the work area and no higher, so the board is where the window has its seat line.
+    expect(t.last().y).toBeCloseTo(25)
   })
 
   it('follows the window down and falls when the window goes up so that her head would leave the work area', () => {
@@ -1054,6 +1053,59 @@ describe('sitting on the board below a window at the top of the screen (B16)', (
     t.character.onSnapshot(snapshot(rows(-10)))
     expect(t.character.status().mode).toBe('air')
     expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-shake')
+  })
+})
+
+
+// The numbers of a 1440 by 900 screen with the menu bar at the top: a work area from 37 to 900, a stage window of 270 by
+// 390 points, and the top of the figure 61.2 points below the top of the window. The system does not move the window above
+// the work area, so while the pointer goes up the window stays at 37 and the head stays at 98.2, 61.2 below the top edge
+// of a window that fills the screen under the menu bar.
+describe('a window that touches the menu bar, with the numbers of a real screen (B16)', () => {
+  const world: WorldInfo = {
+    workArea: { x: 0, y: 37, width: 1440, height: 863 },
+    windowWidth: 270,
+    windowHeight: 390,
+    windowX: 1000,
+    windowY: 512,
+    figure: { x: 54, y: 61.2, width: 162, height: 326.8 },
+    sit: { seatY: 270, bottom: 340 },
+  }
+  const full: Row = { id: 7, pid: 70, x: 300, y: 37, w: 800, h: 792 }
+  // Where she is held by: the pointer is this far from the corner of the window.
+  const grip = { x: 137.8, y: 204 }
+
+  it('shows the board at each stop of the pointer, and she sits on it with the window where the system allows it', () => {
+    const t = setup(world)
+    t.start()
+    t.character.onSnapshot(snapshot([full]))
+    t.character.grab(1137.8, 716, 1000, 512)
+    const wx = 565
+    const px = wx + grip.x
+    for (const py of [206, 190, 175, 160, 145, 130, 115]) {
+      // The window that the main layer reports is the real one: never above the work area.
+      t.character.drag(px, py, wx, Math.max(37, py - grip.y))
+      t.env.advance(0.2)
+      // The board is as low as a window at the top of the work area has its seat line: 37 + 270.
+      expect(lastHint(t)).toMatchObject({ state: 'sure', y: 307 })
+    }
+    t.character.release(0, 0, wx, 37, px, 115)
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'window', id: 7 }, sitting: { below: true } })
+    expect(t.last().y).toBeCloseTo(37)
+  })
+
+  it('takes the board away when the pointer pulls her down from it', () => {
+    const t = setup(world)
+    t.start()
+    t.character.onSnapshot(snapshot([full]))
+    t.character.grab(1137.8, 716, 1000, 512)
+    const wx = 565
+    t.character.drag(wx + grip.x, 206, wx, 37)
+    t.env.advance(0.2)
+    expect(lastHint(t)?.state).toBe('sure')
+    // The window leaves the top of the screen by more than the reach of the board.
+    t.character.drag(wx + grip.x, 264, wx, 60)
+    expect(lastHint(t)).toEqual({ state: 'off' })
   })
 })
 

@@ -17,7 +17,7 @@
       "name": "token",
       "type": "password",
       "title": "AIRI 令牌",
-      "description": "平时留空：扩展会自己读 AIRI 的配置。只有读不到时才需要在这里贴令牌。",
+      "description": "平时留空：扩展会自己读 AIRI 的配置。填了就以填的为准，不再读配置。",
       "placeholder": "留空即可",
       "required": false
     },

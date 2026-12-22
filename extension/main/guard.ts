@@ -1,4 +1,4 @@
-import type { Clock, Logger } from './ports'
+import type { Clock, Logger, LogValue } from './ports'
 import { errorName, logLine } from './ports'
 
 export interface GuardOptions {
@@ -29,23 +29,32 @@ export function createGuard(options: GuardOptions) {
   const logIntervalMs = options.logIntervalMs ?? 1000
   const lastLogged = new Map<string, { at: number, skipped: number }>()
 
-  function reportSlow(name: string, elapsedMs: number): void {
+  function reportSlow(name: string, elapsedMs: number, detail: Record<string, LogValue>): void {
     const now = clock.now()
-    const last = lastLogged.get(name)
+    const key = [name, ...Object.values(detail)].join(' ')
+    const last = lastLogged.get(key)
     if (last && now - last.at < logIntervalMs) {
       last.skipped += 1
       return
     }
     const skipped = last?.skipped ?? 0
-    lastLogged.set(name, { at: now, skipped: 0 })
-    logger.warn(logLine('slow-callback', { name, ms: elapsedMs, budgetMs, ...(skipped > 0 ? { skipped } : {}) }))
+    lastLogged.set(key, { at: now, skipped: 0 })
+    logger.warn(logLine('slow-callback', { name, ...detail, ms: elapsedMs, budgetMs, ...(skipped > 0 ? { skipped } : {}) }))
   }
 
   function reportError(name: string, error: unknown): void {
     logger.warn(logLine('callback-error', { name, error: errorName(error) }))
   }
 
-  return function guard<TArgs extends unknown[]>(name: string, callback: (...args: TArgs) => unknown): (...args: TArgs) => void {
+  /**
+   * `describe` adds fields to the line of a slow call, such as the type of a message. It is read after the
+   * call, and only for a slow one. The values are names from fixed lists, never a text from outside.
+   */
+  return function guard<TArgs extends unknown[]>(
+    name: string,
+    callback: (...args: TArgs) => unknown,
+    describe?: () => Record<string, LogValue>,
+  ): (...args: TArgs) => void {
     return (...args: TArgs) => {
       const started = clock.now()
       try {
@@ -58,7 +67,7 @@ export function createGuard(options: GuardOptions) {
       }
       const elapsedMs = clock.now() - started
       if (elapsedMs > budgetMs)
-        reportSlow(name, elapsedMs)
+        reportSlow(name, elapsedMs, describe?.() ?? {})
     }
   }
 }

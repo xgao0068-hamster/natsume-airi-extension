@@ -3,10 +3,10 @@ import { AskError } from './errors'
 /**
  * Finds the token of the official channel.
  *
- * The official app keeps it in `server-channel-config.json` in its user data folder. The command
- * reads that file first. Only when the file cannot be read does it use the token from the
- * preferences (a password field). The token is never logged, never put in an error text,
- * and never shown.
+ * The official app keeps it in `server-channel-config.json` in its user data folder. A token that is
+ * filled in the preferences (a password field) is used instead, and then the file is not read, so the
+ * command can ask an AIRI that has another profile. With an empty preference the file is read. The
+ * token is never logged, never put in an error text, and never shown.
  */
 
 export const OFFICIAL_USER_DATA_FOLDER = 'ai.moeru.airi'
@@ -54,6 +54,9 @@ function readConfig(text: string): ConfigReading {
 }
 
 export async function resolveToken(deps: TokenDeps): Promise<TokenSource> {
+  const preference = deps.preferenceToken?.trim() ?? ''
+  if (preference !== '')
+    return { token: preference, source: 'preference' }
   let reading: ConfigReading = { kind: 'unreadable' }
   try {
     reading = readConfig(await deps.readConfigText())
@@ -65,8 +68,5 @@ export async function resolveToken(deps: TokenDeps): Promise<TokenSource> {
     return { token: reading.token, source: 'config' }
   if (reading.kind === 'unsupported')
     throw new AskError('unsupported-config')
-  const fallback = deps.preferenceToken?.trim() ?? ''
-  if (fallback !== '')
-    return { token: fallback, source: 'preference' }
   throw new AskError('no-token')
 }

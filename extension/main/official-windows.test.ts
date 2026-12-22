@@ -3,7 +3,7 @@ import type { OfficialWindow } from './official-windows'
 
 import { describe, expect, it } from 'vitest'
 
-import { OfficialWindowHider, pickCharacterWindow, pickChatWindow } from './official-windows'
+import { isChatUrl, OfficialWindowHider, pickCharacterWindow, pickChatWindow } from './official-windows'
 import { MemoryLogger } from './test-support'
 
 function fakeWindow(id: number, options: { visible?: boolean, floating?: boolean, title?: boolean, chat?: boolean } = {}) {
@@ -61,6 +61,45 @@ describe('picking the official chat window', () => {
     const gone = fakeWindow(2, { chat: true })
     gone.state.destroyed = true
     expect(pickChatWindow([hidden.window, gone.window], hidden.window)).toBeUndefined()
+  })
+})
+
+describe('the chat routes of the official app', () => {
+  it('takes the chat window and the floating chat, with or without a query', () => {
+    for (const url of ['file:///home/user/app/index.html#/chat', 'file:///home/user/app/index.html#/chat-floating', 'http://localhost:5173/#/chat?x=1', 'file:///a.html#/chat-floating/'])
+      expect(isChatUrl(url), url).toBe(true)
+  })
+
+  it('takes no other route', () => {
+    for (const url of ['file:///a.html#/', 'file:///a.html#/settings', 'file:///a.html#/chat-history', 'file:///a.html#/chatty', 'file:///a.html#/settings/chat', 'file:///a.html'])
+      expect(isChatUrl(url), url).toBe(false)
+  })
+})
+
+describe('two chat windows', () => {
+  const chat = (id: number, options: { visible?: boolean, focused?: boolean, at?: number }) => ({
+    ...fakeWindow(id, { chat: true, visible: options.visible }).window,
+    isFocused: () => options.focused ?? false,
+    focusedAt: () => options.at,
+  })
+
+  it('takes the one that has the focus, then the visible one, then the one that was used last', () => {
+    const focused = chat(1, { focused: true, at: 1 })
+    expect(pickChatWindow([chat(2, { at: 5 }), focused])).toBe(focused)
+    const shown = chat(3, { visible: true, at: 1 })
+    expect(pickChatWindow([chat(4, { visible: false, at: 5 }), shown])).toBe(shown)
+    const used = chat(5, { visible: false, at: 7 })
+    expect(pickChatWindow([used, chat(6, { visible: false, at: 2 })])).toBe(used)
+  })
+
+  it('brings the picked one in front', () => {
+    let fronted = 0
+    const window = { ...fakeWindow(1, { chat: true }).window, bringToFront: () => {
+      fronted += 1
+    } }
+    const hider = new OfficialWindowHider(() => [window], new MemoryLogger())
+    expect(hider.openChat()).toBe(true)
+    expect(fronted).toBe(1)
   })
 })
 
