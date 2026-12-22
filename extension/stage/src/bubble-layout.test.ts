@@ -2,7 +2,7 @@ import type { Rect, Size } from './geometry'
 
 import { describe, expect, it } from 'vitest'
 
-import { placeBubble } from './bubble-layout'
+import { placeBubble, sideTowardCenter, visibleAreaInWindow } from './bubble-layout'
 import { rectBottom, rectRight, rectsOverlap } from './geometry'
 
 /** The window at scale 1. */
@@ -121,5 +121,53 @@ describe('placeBubble', () => {
 
   it('does not change a placement when it is asked twice with the same input', () => {
     expect(place(40)).toEqual(place(40))
+  })
+})
+
+describe('visibleAreaInWindow', () => {
+  const screenArea: Rect = { x: 0, y: 25, width: 1440, height: 800 }
+
+  it('is the whole window when the window is on the screen', () => {
+    expect(visibleAreaInWindow({ x: 500, y: 300, width: 360, height: 520 }, screenArea))
+      .toEqual({ x: 0, y: 0, width: 360, height: 520 })
+  })
+
+  it('cuts the part that hangs over the left edge, in window coordinates', () => {
+    expect(visibleAreaInWindow({ x: -140, y: 300, width: 360, height: 520 }, screenArea))
+      .toEqual({ x: 140, y: 0, width: 220, height: 520 })
+  })
+
+  it('cuts the part under the work area', () => {
+    expect(visibleAreaInWindow({ x: 500, y: 500, width: 360, height: 520 }, screenArea))
+      .toEqual({ x: 0, y: 0, width: 360, height: 325 })
+  })
+
+  it('cuts the part above the work area, such as under the menu bar', () => {
+    expect(visibleAreaInWindow({ x: 500, y: -20, width: 360, height: 520 }, screenArea))
+      .toEqual({ x: 0, y: 45, width: 360, height: 475 })
+  })
+
+  it('takes the whole window when it is not on the screen at all', () => {
+    expect(visibleAreaInWindow({ x: 5000, y: 5000, width: 360, height: 520 }, screenArea))
+      .toEqual({ x: 0, y: 0, width: 360, height: 520 })
+  })
+})
+
+describe('sideTowardCenter', () => {
+  const screenArea: Rect = { x: 0, y: 25, width: 1440, height: 800 }
+
+  it('is right for a window on the left half of the screen', () => {
+    expect(sideTowardCenter({ x: 24, y: 300, width: 360, height: 520 }, screenArea)).toBe('right')
+  })
+
+  it('is left for a window on the right half of the screen', () => {
+    expect(sideTowardCenter({ x: 1056, y: 300, width: 360, height: 520 }, screenArea)).toBe('left')
+  })
+
+  it('counts from the left edge of a screen that is not the first', () => {
+    const second: Rect = { x: 1440, y: 0, width: 1920, height: 1080 }
+
+    expect(sideTowardCenter({ x: 1500, y: 300, width: 360, height: 520 }, second)).toBe('right')
+    expect(sideTowardCenter({ x: 2900, y: 300, width: 360, height: 520 }, second)).toBe('left')
   })
 })

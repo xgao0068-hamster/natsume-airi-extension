@@ -1,0 +1,91 @@
+/*
+ * The look of the stage page. The bubble follows the design tokens: square corners, no shadow,
+ * a 2px line, 14/20 type, 8/12 padding, 120 ms in and 60 ms out, and nothing moves when the
+ * system asks for reduced motion.
+ */
+:root {
+  --bubble-bg: #151917;
+  --bubble-fg: #efe6d2;
+  --bubble-rule: #efe6d2;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  color-scheme: dark light;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bubble-bg: #f4ecdc;
+    --bubble-fg: #1f2e28;
+    --bubble-rule: #1f2e28;
+  }
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+#stage {
+  position: absolute;
+  inset: 0;
+}
+
+#stage canvas {
+  display: block;
+}
+
+#bubble {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 2px solid var(--bubble-rule);
+  border-radius: 0;
+  background: var(--bubble-bg);
+  color: var(--bubble-fg);
+  font-family: "Archivo", "PingFang SC", sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  box-shadow: none;
+  /* The size is measured while the bubble is hidden, so it is laid out and not shown. */
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 60ms var(--ease),
+    transform 60ms var(--ease),
+    visibility 0s linear 60ms;
+}
+
+#bubble.shown {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 120ms var(--ease),
+    transform 120ms var(--ease),
+    visibility 0s;
+}
+
+#bubble-view {
+  padding: 8px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #bubble,
+  #bubble.shown {
+    transform: none;
+    transition: none;
+  }
+}

@@ -187,3 +187,23 @@ export function placeBubble(input: BubbleLayoutInput): BubblePlacement {
   const fitted: Size = { width: Math.min(size.width, largest.area.width), height: largest.area.height }
   return { rect: positionInZone(largest, fitted, keepClear, input.towardCenter), spot: largest.spot, scrolls: true }
 }
+
+/**
+ * The part of the window that is on the screen, in window coordinates.
+ *
+ * @param windowRect - The window in screen points.
+ * @param available - The work area of the screen, in screen points. The menu bar and the Dock are not in it.
+ */
+export function visibleAreaInWindow(windowRect: Rect, available: Rect): Rect {
+  const onScreen = intersectRects(windowRect, available)
+  if (!onScreen)
+    return { x: 0, y: 0, width: windowRect.width, height: windowRect.height }
+  return { x: onScreen.x - windowRect.x, y: onScreen.y - windowRect.y, width: onScreen.width, height: onScreen.height }
+}
+
+/** The side of the window that is toward the middle of the work area. */
+export function sideTowardCenter(windowRect: Rect, available: Rect): 'left' | 'right' {
+  const windowCenter = windowRect.x + windowRect.width / 2
+  const screenCenter = available.x + available.width / 2
+  return windowCenter < screenCenter ? 'right' : 'left'
+}

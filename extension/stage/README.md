@@ -1,11 +1,41 @@
 # extension/stage
 
-The renderer layer: the Live2D stage, the bubble, and the hit mask. It has no Node access.
+The renderer layer: the Live2D stage, the bubble, and the hit region. It has no Node access and no
+file access. It talks to the main layer only through `window.natsume`, which `preload.cjs` gives it,
+and every message is checked against the schemas of `extension/shared/messages.ts` in both directions.
 
-`index.html` and `preload.cjs` are a placeholder stage: a plain shape that takes the mouse
-and draws a bubble. It lets the window shell of `extension/main` be tried before the Live2D
-stage exists. The Live2D stage replaces both files. The preload script must stay plain
-CommonJS, because the sandbox cannot load a module.
+See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file lists what is here.
 
-The page talks to the main layer only through `window.natsume.send(message)` and
-`window.natsume.onMessage(callback)`. The messages are the ones in `extension/shared/messages.ts`.
+| Path | Content |
+| --- | --- |
+| `index.html`, `stage.css` | The page. A strict content security policy, the canvas, and the bubble. |
+| `preload.cjs` | The two functions the page gets. It must stay plain CommonJS, because the sandbox cannot load a module. |
+| `models/natsume/<pose>/` | One suite of models for each pose. A suite has a folder for each direction and a `multi-angle-switch.json` that lists them. |
+| `src/main.ts` | The entry. It checks the Live2D Cubism Core and then loads the rest of the stage. |
+| `src/stage-app.ts` | Wires the scene, the bubble, the hit region, and the pointer to the messages. |
+| `src/stage-scene.ts` | The Pixi application and the models. The only file that needs WebGL. |
+| `src/bubble.ts` | The bubble on the page. |
+| `src/multi-angle.ts`, `src/body-turn.ts` | The directions of a suite: which one owns a yaw, the 4 degree hysteresis, and the crossfade. |
+| `src/pose.ts` | The registry of the poses. |
+| `src/placement.ts`, `src/model-fit.ts` | Where her feet stand in the window, and the generic fit that is the fallback. |
+| `src/hit-mask.ts` | The mask of her body and its reduction to a short list of rectangles. |
+| `src/bubble-layout.ts`, `src/bubble-text.ts` | The place of the bubble, and how long it stays and how a long text scrolls. |
+| `src/expressions.ts`, `src/mouth.ts` | The choice of an expression, and the mouth while she speaks. |
+| `src/bridge.ts`, `src/geometry.ts`, `src/opacity-filter.ts` | The checked bridge, rectangle helpers, and the fade filter. |
+
+Every file with logic has a test next to it. `stage-scene.ts`, `stage-app.ts`, and `bubble.ts` have none,
+because they need a browser, WebGL, and the Cubism Core. They are on the black-box list.
+
+## Poses
+
+One pose is one suite of models, and the suite holds the directions. To add a pose, put its suite in
+`models/natsume/<pose>/` and add one entry to `src/pose.ts`. The stage code does not change.
+
+## The Cubism Core
+
+The Core is not in this repository. The page loads it from `../vendor/live2dcubismcore.min.js`, which the
+install script copies from the installed official app. Without it the page sends `stage.fault` and does not
+send `stage.ready`, so the main layer keeps the official character window.
+
+The page needs the dependencies of `package.json`. `npm install` applies `patches/` to `pixi-live2d-display`
+(the colors of a mesh, the canvas origin, and fewer buffer uploads) with `patch-package`.

@@ -10,7 +10,7 @@ It is the skeleton: the manifest, the build, the install and uninstall scripts, 
 | --- | --- |
 | `extension/` | The AIRI extension: window, Live2D stage, physics, and window positions. |
 | `extension/main/` | The main layer. It runs in the AIRI main process. |
-| `extension/stage/` | The renderer layer (placeholder). |
+| `extension/stage/` | The renderer layer: the Live2D stage, the bubble, and the hit region. |
 | `extension/body/` | The body process: the pure rules of the physics and the window positions. |
 | `extension/shared/` | The messages between the layers, with runtime checks and size limits. |
 | `raycast/` | The Raycast extension that asks Natsume and controls her. |
