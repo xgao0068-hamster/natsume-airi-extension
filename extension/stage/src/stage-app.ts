@@ -114,7 +114,10 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       publishRegion()
     },
     onFault: code => reportFault(bridge, code),
-    onGeometry: () => publishFigure(),
+    onGeometry: () => {
+      publishFigure()
+      bubble.relayout()
+    },
   })
   const stage = scene
   stage.start()

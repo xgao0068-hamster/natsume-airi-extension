@@ -1,6 +1,6 @@
 import type { StandFit } from './placement'
 
-import { array, literal, number, object, parse, pipe, tuple } from 'valibot'
+import { array, literal, number, object, optional, parse, pipe, tuple } from 'valibot'
 
 /**
  * The anchors of the sit pose and the carried pose.
@@ -24,7 +24,7 @@ const anchorsSchema = object({
   format: literal(poseAnchorsFormat),
   canvas: object({ width: pipe(number()), height: pipe(number()) }),
   poses: object({
-    standing: object({ foot_ground_y: number() }),
+    standing: object({ foot_ground_y: number(), chin_y: optional(number()) }),
     sit: object({
       head_offset_px: pair,
       seat_surface_y: number(),
@@ -42,6 +42,8 @@ export interface PoseAnchors {
   canvas: { width: number, height: number }
   /** The sole of the standing pose, in canvas pixels. */
   standingFootY: number
+  /** The chin of the standing pose, in canvas pixels. */
+  standingChinY?: number
   sit: {
     /** How far the head of the pose is from the standing head, in canvas pixels. */
     headOffset: readonly [number, number]
@@ -62,6 +64,7 @@ export function parsePoseAnchors(json: unknown): PoseAnchors {
   return {
     canvas: { width: anchors.canvas.width, height: anchors.canvas.height },
     standingFootY: anchors.poses.standing.foot_ground_y,
+    standingChinY: anchors.poses.standing.chin_y,
     sit: {
       headOffset: anchors.poses.sit.head_offset_px,
       seatSurfaceY: anchors.poses.sit.seat_surface_y,

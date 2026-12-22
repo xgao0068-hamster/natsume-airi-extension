@@ -84,12 +84,15 @@ export function artInWindow(fit: StandFit, art: Rect, pivot: Point): Rect {
  * It is the upper part of the drawn area, a little narrower than the area, because the hair and the
  * shoulders are wider than the face.
  */
-export function faceRegion(body: Rect): Rect {
-  const insetX = body.width * 0.2
+export function faceRegion(body: Rect, chinY?: number): Rect {
+  const insetX = body.width * 0.15
+  // Reserve a little extra room for the motion of the head. If the anchors are still
+  // loading, keep the whole upper half clear.
+  const bottom = chinY === undefined ? body.y + body.height * 0.5 : chinY + body.height * 0.035
   return {
     x: body.x + insetX,
     y: body.y,
     width: body.width - insetX * 2,
-    height: body.height * 0.28,
+    height: Math.max(0, bottom - body.y),
   }
 }

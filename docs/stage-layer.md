@@ -43,8 +43,10 @@ move her. The first run measures the drawn area of the front, and puts the feet 
 window, because the main layer treats the bottom edge as the ground. The body takes 82 percent of the
 height. The rest, above her head, is for the bubble.
 
-The hit mask is filled from the triangles of the meshes that are drawn now, 10 times a second. It follows
-the breath, the turn of the head, and the expression. It is a little larger than the drawn pixels and never
+One ticker advances and draws the visible models. While standing or sitting at rest, it draws at 24 frames
+per second. Speech, expression transitions, and active pose movement can draw at 60 frames per second.
+The hit mask is filled from the meshes of those frames, up to 10 times a second during movement and
+five times a second at rest. It also refreshes when the visible pose changes. It is a little larger than the drawn pixels and never
 smaller. It is reduced to at most 63 rectangles for the main layer, and the bubble takes the last one. The
 page tests a press against the finer mask, so a press next to her does not start a drag.
 
@@ -109,7 +111,7 @@ quarter as large.
 ## The bubble
 
 The window has a fixed size, so the bubble stays inside it, and inside the part of it that is on the screen.
-It never covers the face. It takes the first place where the whole text fits: above the head, beside the head
+The standing chin anchor helps keep the face clear across poses. The bubble takes the first place where the whole text fits: above the head, beside the head
 toward the middle of the screen, beside the head on the other side, and below the head over the body. A text
 that fits nowhere takes the largest place and scrolls at an even speed within the time it stays. It stays
 2.5 seconds for a short line, and about 130 ms for each character more than that.

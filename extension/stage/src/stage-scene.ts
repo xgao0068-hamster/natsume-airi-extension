@@ -11,7 +11,7 @@ import type { MotionState } from './pose-motion'
 import { Application } from '@pixi/app'
 import { ShaderSystem } from '@pixi/core'
 import { extensions } from '@pixi/extensions'
-import { Ticker, TickerPlugin, UPDATE_PRIORITY } from '@pixi/ticker'
+import { TickerPlugin } from '@pixi/ticker'
 import { install as installUnsafeEval } from '@pixi/unsafe-eval'
 import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 
@@ -31,7 +31,7 @@ import {
 import { OpacityFilter } from './opacity-filter'
 import { artInWindow, computeStandFit, faceRegion } from './placement'
 import { anchorsUrl, POSES, PRELOAD_POSE_IDS, poseManifestUrl, poseOfMotion } from './pose'
-import { parsePoseAnchors, poseFit, poseGeometry } from './pose-anchors'
+import { canvasPointInWindow, parsePoseAnchors, poseFit, poseGeometry } from './pose-anchors'
 import { createPoseMotion, writePose } from './pose-motion'
 
 /**
@@ -112,12 +112,20 @@ export interface StageSceneOptions {
 
 /** The time between two updates of the hit mask, in milliseconds. */
 const shapeIntervalMs = 100
+/** The outline of a resting pose only moves a little, so resample it less often. */
+const stillShapeIntervalMs = 200
 /** The side of one cell of the hit mask, in CSS pixels. */
 const maskCellPx = 6
 /** A drawn mesh with less opacity than this is not part of the body. */
 const minDrawableOpacity = 0.05
 /** The frame rate of the stage. The display may be faster, and the stage does not need it. */
 const maxFps = 60
+/** Slow idle and seated motion still runs, with a higher rate for speech and body movement. */
+const idleFps = 24
+/** Keep a new expression's SDK fade responsive. */
+const expressionFadeMs = 500
+/** Room for the standing directions, carried pose, and seated pose in one Cubism heap. */
+const cubismHeapBytes = 64 * 1024 * 1024
 
 let unsafeEvalInstalled = false
 
@@ -167,7 +175,8 @@ export class StageScene {
   })
 
   private poseValues = this.motion.step(0)
-  private poseStepAt = Number.NEGATIVE_INFINITY
+  private frameTime = 0
+  private expressionFadeUntil = 0
   private expressionTimer: ReturnType<typeof setTimeout> | undefined
   private speech: { startedAt: number, durationMs: number } | undefined
 
@@ -188,9 +197,16 @@ export class StageScene {
       installUnsafeEval({ ShaderSystem })
       unsafeEvalInstalled = true
     }
-    Live2DModel.registerTicker(Ticker)
+    const core = window.Live2DCubismCore
+    const runtime = Live2DFactory.runtimes.find(runtime => runtime.version === 4)
+    if (!core || !runtime)
+      throw new Error('cubism-runtime-missing')
+    await runtime.ready()
+    // Growing the Core 5-r.3 heap can leave existing models' parameter and mesh views
+    // pointing at the previous buffer. Reserve before constructing the first model.
+    core.Memory.initializeAmountOfMemory(cubismHeapBytes)
+
     extensions.add(TickerPlugin)
-    Ticker.shared.maxFPS = maxFps
 
     const app = new Application({
       width: options.size.width,
@@ -199,9 +215,12 @@ export class StageScene {
       autoDensity: true,
       backgroundAlpha: 0,
       antialias: false,
-      sharedTicker: true,
+      autoStart: false,
     })
     const scene = new StageScene(options, app)
+    // The same callback advances the models, draws them, and reads their geometry.
+    app.ticker.remove(app.render, app)
+    app.ticker.maxFPS = idleFps
     options.host.appendChild(app.view)
     app.view.addEventListener('webglcontextlost', (event) => {
       event.preventDefault()
@@ -279,7 +298,7 @@ export class StageScene {
     const load = (async () => {
       try {
         const model = new Live2DModel<Cubism4InternalModel>({ autoUpdate: false, autoInteract: false })
-        await Live2DFactory.setupLive2DModel(model, resolveMultiAngleModelUrl(suite.manifestUrl, angle), { autoInteract: false })
+        await Live2DFactory.setupLive2DModel(model, resolveMultiAngleModelUrl(suite.manifestUrl, angle), { autoUpdate: false, autoInteract: false })
         if (this.destroyed || generation !== this.generation) {
           model.destroy({ children: true })
           return undefined
@@ -313,27 +332,16 @@ export class StageScene {
     // updated. What the hook writes is the last word for this frame.
     internalModel.on('beforeModelUpdate', () => {
       core.setParameterValueById(switchParameter, loaded.angle.switchId)
-      // The pose is added on top of the motion and the physics. It moves once for each frame, whatever the number of models.
-      const now = performance.now()
-      if (now - this.poseStepAt >= 1) {
-        this.poseStepAt = now
-        this.poseValues = this.motion.step(now)
-      }
       writePose(core, this.poseValues)
       const speech = this.speech
-      if (speech) {
-        const open = mouthOpenAt(performance.now() - speech.startedAt, speech.durationMs)
-        core.setParameterValueById('ParamMouthOpenY', open)
-        if (open === 0 && performance.now() - speech.startedAt >= speech.durationMs)
-          this.speech = undefined
-      }
+      if (speech)
+        core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
     })
   }
 
   private showFirst(loaded: Loaded): void {
     this.shown = loaded
     loaded.model.visible = true
-    loaded.model.autoUpdate = true
     // Let the model run its first update, so that its meshes have their places before they are measured.
     loaded.model.update(16)
   }
@@ -405,6 +413,7 @@ export class StageScene {
       if (this.destroyed || generation !== this.generation)
         return
       this.anchors = anchors
+      this.updateFaceRegion()
       this.placeAll()
       this.updateGeometry()
     }
@@ -463,7 +472,7 @@ export class StageScene {
     if (fit) {
       this.currentFit = fit
       this.bodyRect = artInWindow(fit, this.art!, pivot)
-      this.faceRect = faceRegion(this.bodyRect)
+      this.updateFaceRegion()
     }
     else {
       // The drawn area could not be measured. Fall back to the fit of the whole canvas.
@@ -475,6 +484,16 @@ export class StageScene {
     }
     this.placeAll()
     this.updateGeometry()
+  }
+
+  /** The pose offsets align their heads with the standing art, so they share its keep-clear region. */
+  private updateFaceRegion(): void {
+    const { bodyRect, currentFit, pivot, anchors } = this
+    if (!bodyRect || !currentFit || !pivot)
+      return
+    const chinY = anchors?.standingChinY
+    const bottom = chinY === undefined ? undefined : canvasPointInWindow(currentFit, pivot, 0, chinY).y
+    this.faceRect = faceRegion(bodyRect, bottom)
   }
 
   /** The fit of the models of a pose: the standing fit, moved so that the head of the pose lies on the standing head. */
@@ -526,6 +545,7 @@ export class StageScene {
     this.app.renderer.resize(size.width, size.height)
     this.mask = createMask(size.width, size.height, maskCellPx)
     this.fitAndPlace()
+    this.app.render()
     this.updateShape(true)
   }
 
@@ -564,14 +584,18 @@ export class StageScene {
     const core = internalModel.coreModel
     const local = internalModel.localTransform
     const world = model.transform.worldTransform
-    // The matrix from the pixels of the canvas of the model to the pixels of the window.
+    // Compose the Cubism-to-canvas and canvas-to-window transforms once for the whole mesh.
+    const { CanvasOriginX, CanvasOriginY, PixelsPerUnit } = core.getModel().canvasinfo
     const a = world.a * local.a + world.c * local.b
     const b = world.b * local.a + world.d * local.b
     const c = world.a * local.c + world.c * local.d
     const d = world.b * local.c + world.d * local.d
-    const tx = world.a * local.tx + world.c * local.ty + world.tx
-    const ty = world.b * local.tx + world.d * local.ty + world.ty
-    const { pixelsPerUnit, originalWidth, originalHeight } = internalModel
+    const scaleX = a * PixelsPerUnit
+    const skewY = b * PixelsPerUnit
+    const skewX = -c * PixelsPerUnit
+    const scaleY = -d * PixelsPerUnit
+    const tx = a * CanvasOriginX + c * CanvasOriginY + world.a * local.tx + world.c * local.ty + world.tx
+    const ty = b * CanvasOriginX + d * CanvasOriginY + world.b * local.tx + world.d * local.ty + world.ty
 
     for (let drawable = 0; drawable < core.getDrawableCount(); drawable++) {
       if (!core.getDrawableDynamicFlagIsVisible(drawable) || core.getDrawableOpacity(drawable) < minDrawableOpacity)
@@ -580,10 +604,10 @@ export class StageScene {
       if (this.positions.length < vertices.length)
         this.positions = new Float32Array(vertices.length)
       for (let i = 0; i + 1 < vertices.length; i += 2) {
-        const px = vertices[i]! * pixelsPerUnit + originalWidth / 2
-        const py = -vertices[i + 1]! * pixelsPerUnit + originalHeight / 2
-        this.positions[i] = a * px + c * py + tx
-        this.positions[i + 1] = b * px + d * py + ty
+        const x = vertices[i]!
+        const y = vertices[i + 1]!
+        this.positions[i] = scaleX * x + skewX * y + tx
+        this.positions[i + 1] = skewY * x + scaleY * y + ty
       }
       fillMesh(this.mask, this.positions.subarray(0, vertices.length), core.getDrawableVertexIndices(drawable), core.getDrawableVertexIndexCount(drawable))
     }
@@ -592,7 +616,9 @@ export class StageScene {
   /** Fills the mask from the meshes that are drawn now and tells the page. It runs after the frame is drawn. */
   private updateShape(force = false): void {
     const now = performance.now()
-    if (!force && now - this.lastShapeAt < shapeIntervalMs)
+    const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
+    const interval = still && !this.crossfade ? stillShapeIntervalMs : shapeIntervalMs
+    if (!force && now - this.lastShapeAt < interval)
       return
     this.lastShapeAt = now
 
@@ -604,15 +630,29 @@ export class StageScene {
     this.options.onShape({ mask: this.lastMask, rects: maskToRects(this.mask, this.options.maxRects) })
   }
 
-  private readonly onFrameDone = (): void => {
-    if (!this.destroyed)
-      this.updateShape()
+  private readonly drawFrame = (): void => {
+    const { deltaMS } = this.app.ticker
+    this.frameTime = performance.now()
+    this.poseValues = this.motion.step(this.frameTime)
+    for (const model of this.visibleModels())
+      model.update(deltaMS)
+    this.updateCrossfade(deltaMS)
+    this.app.render()
+    this.updateShape()
+    if (this.speech && this.frameTime - this.speech.startedAt >= this.speech.durationMs)
+      this.speech = undefined
+    this.updateFrameRate()
   }
 
-  /** Starts the update of the hit mask after each frame. */
+  private updateFrameRate(): void {
+    const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
+    const idle = still && !this.speech && !this.crossfade && performance.now() >= this.expressionFadeUntil
+    this.app.ticker.maxFPS = idle ? idleFps : maxFps
+  }
+
   start(): void {
-    // The utility priority is below the render priority, so the mask follows the frame that was just drawn.
-    Ticker.shared.add(this.onFrameDone, undefined, UPDATE_PRIORITY.UTILITY)
+    this.app.ticker.add(this.drawFrame)
+    this.app.start()
   }
 
   // ---------------------------------------------------------------------------
@@ -708,7 +748,6 @@ export class StageScene {
    */
   private startCrossfade(incoming: Model, durationMs: number): void {
     const underlays = this.visibleModels().filter(model => model !== incoming)
-    Ticker.shared.remove(this.tickCrossfade, this)
 
     let fade = this.fadeFilters.get(incoming)
     if (!fade) {
@@ -718,26 +757,26 @@ export class StageScene {
     }
     // A hidden direction did not update. Its first frame must not run the time that passed meanwhile.
     incoming.deltaTime = 0
-    incoming.autoUpdate = true
     incoming.visible = true
     // A later child draws on top.
     this.app.stage.addChild(incoming)
 
     this.crossfade = { incoming, underlays, fromOpacity: fade.opacity, elapsedMs: 0, durationMs }
+    this.lastShapeAt = Number.NEGATIVE_INFINITY
     this.updateFilters()
     if (durationMs <= 0) {
       this.finishCrossfade()
       return
     }
-    Ticker.shared.add(this.tickCrossfade, this)
+    this.updateFrameRate()
   }
 
-  private readonly tickCrossfade = (): void => {
+  private updateCrossfade(deltaMs: number): void {
     const running = this.crossfade
     const fade = running && this.fadeFilters.get(running.incoming)
     if (!running || !fade)
       return
-    running.elapsedMs += Ticker.shared.deltaMS
+    running.elapsedMs += deltaMs
     const progress = crossfadeAlpha(running.elapsedMs, running.durationMs)
     fade.opacity = running.fromOpacity + (1 - running.fromOpacity) * progress
     if (progress >= 1)
@@ -748,12 +787,10 @@ export class StageScene {
     const finished = this.crossfade
     if (!finished)
       return
-    Ticker.shared.remove(this.tickCrossfade, this)
     this.crossfade = undefined
-    for (const underlay of finished.underlays) {
+    this.lastShapeAt = Number.NEGATIVE_INFINITY
+    for (const underlay of finished.underlays)
       underlay.visible = false
-      underlay.autoUpdate = false
-    }
     // Every direction that was fading is solid or hidden now. A filter can go only after no model lists it.
     const filters = [...this.fadeFilters.values()]
     this.fadeFilters.clear()
@@ -790,6 +827,8 @@ export class StageScene {
     if (!model || !manager)
       return
     const index = faceIndex(this.expressionsOf(model), this.expressionName)
+    this.expressionFadeUntil = performance.now() + expressionFadeMs
+    this.updateFrameRate()
     if (index === undefined)
       manager.resetExpression()
     else
@@ -832,6 +871,7 @@ export class StageScene {
       return
     const before = this.motion.state
     this.motion.set(state, performance.now(), vx, vy)
+    this.updateFrameRate()
     if (state === 'held' && before !== 'held')
       this.setExpression('surprised')
     else if (before === 'held' && state !== 'held')
@@ -845,6 +885,7 @@ export class StageScene {
 
   startSpeech(durationMs: number): void {
     this.speech = { startedAt: performance.now(), durationMs }
+    this.updateFrameRate()
   }
 
   stopSpeech(): void {
@@ -860,9 +901,9 @@ export class StageScene {
     if (this.destroyed)
       return
     if (paused)
-      Ticker.shared.stop()
+      this.app.stop()
     else
-      Ticker.shared.start()
+      this.app.start()
   }
 
   destroy(): void {
@@ -872,8 +913,7 @@ export class StageScene {
     this.generation += 1
     if (this.expressionTimer !== undefined)
       clearTimeout(this.expressionTimer)
-    Ticker.shared.remove(this.tickCrossfade, this)
-    Ticker.shared.remove(this.onFrameDone)
+    this.app.ticker.remove(this.drawFrame)
     this.crossfade = undefined
     for (const filter of this.fadeFilters.values())
       filter.destroy()

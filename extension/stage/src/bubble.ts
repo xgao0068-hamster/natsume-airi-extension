@@ -50,17 +50,13 @@ export class BubbleView {
       return
     }
     this.clearTimers()
-    const { element, view } = this.options
+    const { view } = this.options
     view.textContent = text
     view.style.transform = ''
     this.holdMs = ttlMs ?? bubbleHoldMs(text)
-    this.layout()
-    // The class goes on after the first layout, so that the bubble fades in from where it stands.
-    element.classList.add('shown')
     this.shownAt = performance.now()
     this.holdTimer = setTimeout(() => this.hide(), this.holdMs)
-    if (this.scrolls)
-      this.frame = requestAnimationFrame(this.tickScroll)
+    this.layout()
   }
 
   hide(): void {
@@ -71,7 +67,7 @@ export class BubbleView {
 
   /** Lays the bubble out again, for example after the window changed its size. */
   relayout(): void {
-    if (this.rect)
+    if (this.holdTimer !== undefined)
       this.layout()
   }
 
@@ -97,6 +93,12 @@ export class BubbleView {
   private layout(): void {
     const { element, view, context } = this.options
     const placement = placeBubble({ ...context(), measure: width => this.measure(width) })
+    if (!placement) {
+      element.classList.remove('shown')
+      this.scrolls = false
+      this.setRect(undefined)
+      return
+    }
     const { rect } = placement
     element.style.maxWidth = 'none'
     element.style.width = `${rect.width}px`
@@ -106,10 +108,17 @@ export class BubbleView {
     this.scrolls = placement.scrolls && view.offsetHeight > element.clientHeight
     if (!this.scrolls)
       view.style.transform = ''
+    // The class goes on after layout so the bubble fades in at its new position.
+    element.classList.add('shown')
     this.setRect(rect)
+    if (this.scrolls && this.frame === undefined)
+      this.frame = requestAnimationFrame(this.tickScroll)
   }
 
   private readonly tickScroll = (): void => {
+    this.frame = undefined
+    if (!this.scrolls)
+      return
     const { element, view } = this.options
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const offset = scrollOffsetAt(performance.now() - this.shownAt, this.holdMs, view.offsetHeight, element.clientHeight, reduced)

@@ -81,9 +81,10 @@ describe('the options of the stage window', () => {
     })
   })
 
-  it('does not take the focus', () => {
+  it('uses a regular window that cannot become the key window', () => {
     expect(STAGE_WINDOW_OPTIONS.focusable).toBe(false)
-    expect(STAGE_WINDOW_OPTIONS.type).toBe('panel')
+    expect(STAGE_WINDOW_OPTIONS).not.toHaveProperty('type')
+    expect(STAGE_WINDOW_OPTIONS.acceptFirstMouse).toBe(true)
     expect(STAGE_WINDOW_OPTIONS.skipTaskbar).toBe(true)
   })
 

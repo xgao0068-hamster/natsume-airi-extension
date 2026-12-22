@@ -6,8 +6,8 @@ import type { Point, Rect } from './ports'
  * - Transparent and without a frame, with no shadow, so only the body is seen.
  * - `show: false`: the window is shown by `showInactive` after the stage says it is ready.
  *   This is why it does not flash white, and why it does not take the focus.
- * - `focusable: false` and the `panel` type: a click on the body does not make the official
- *   app the front app, and does not pull the focus from the app that the user works in.
+ * - A regular window stays in its desktop's Space and accepts the first click.
+ *   The window itself is ineligible to become the key window.
  * - The renderer has no Node, runs in a sandbox, and has a session of its own.
  */
 export const STAGE_WINDOW_OPTIONS = Object.freeze({
@@ -24,7 +24,7 @@ export const STAGE_WINDOW_OPTIONS = Object.freeze({
   skipTaskbar: true,
   focusable: false,
   alwaysOnTop: true,
-  type: 'panel',
+  acceptFirstMouse: true,
   webPreferences: Object.freeze({
     contextIsolation: true,
     sandbox: true,

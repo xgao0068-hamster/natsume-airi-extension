@@ -58,52 +58,55 @@ export function fillTriangle(
   if (Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) < minTwiceArea)
     return
 
+  // Order the vertices by height. The long edge and one of the two short edges
+  // bound every horizontal slice of the triangle.
+  if (ay > by) {
+    ;[ax, bx] = [bx, ax]
+    ;[ay, by] = [by, ay]
+  }
+  if (by > cy) {
+    ;[bx, cx] = [cx, bx]
+    ;[by, cy] = [cy, by]
+  }
+  if (ay > by) {
+    ;[ax, bx] = [bx, ax]
+    ;[ay, by] = [by, ay]
+  }
+
   const { cell, cols, rows, data } = mask
-  // A cell is half open: a triangle that only touches the far edge of a cell does not mark it.
-  const firstRow = Math.max(0, Math.floor(Math.min(ay, by, cy) / cell))
-  const lastRow = Math.min(rows - 1, Math.max(firstRow, Math.ceil(Math.max(ay, by, cy) / cell) - 1))
-  const xs = [ax, bx, cx]
-  const ys = [ay, by, cy]
-
-  for (let row = firstRow; row <= lastRow; row++) {
-    const top = row * cell
-    const bottom = top + cell
-    let left = Number.POSITIVE_INFINITY
-    let right = Number.NEGATIVE_INFINITY
-
-    for (let edge = 0; edge < 3; edge++) {
-      const next = (edge + 1) % 3
-      const px = xs[edge]!
-      const py = ys[edge]!
-      const qx = xs[next]!
-      const qy = ys[next]!
-      if (py === qy) {
-        if (py >= top && py <= bottom) {
-          left = Math.min(left, px, qx)
-          right = Math.max(right, px, qx)
-        }
-        continue
-      }
-      // The part of the edge that lies in the band, as two positions along the edge.
-      const scale = 1 / (qy - py)
-      let from = (top - py) * scale
-      let to = (bottom - py) * scale
-      if (from > to)
-        [from, to] = [to, from]
-      from = Math.max(from, 0)
-      to = Math.min(to, 1)
-      if (from > to)
-        continue
-      const xa = px + (qx - px) * from
-      const xb = px + (qx - px) * to
-      left = Math.min(left, xa, xb)
-      right = Math.max(right, xa, xb)
+  // A cell is half open: touching its far edge alone does not mark it.
+  const topRow = Math.floor(ay / cell)
+  const bottomRow = Math.ceil(cy / cell) - 1
+  if (topRow === bottomRow) {
+    // Whole triangles fit in one row surprisingly often at desktop scale. Their
+    // projection across that row is a single run, with no edge clipping needed.
+    if (topRow >= 0 && topRow < rows) {
+      const left = Math.max(0, Math.floor(Math.min(ax, bx, cx) / cell))
+      const right = Math.min(cols, Math.ceil(Math.max(ax, bx, cx) / cell))
+      if (left < right)
+        data.fill(1, topRow * cols + left, topRow * cols + right)
     }
+    return
+  }
 
-    if (right < left)
-      continue
+  const longSlope = (cx - ax) / (cy - ay)
+  const upperSlope = ay === by ? 0 : (bx - ax) / (by - ay)
+  const lowerSlope = by === cy ? 0 : (cx - bx) / (cy - by)
+  for (let row = Math.max(0, topRow); row <= Math.min(rows - 1, bottomRow); row++) {
+    const top = Math.max(ay, row * cell)
+    const bottom = Math.min(cy, (row + 1) * cell)
+    const longTop = ax + (top - ay) * longSlope
+    const longBottom = ax + (bottom - ay) * longSlope
+    const shortTop = top < by ? ax + (top - ay) * upperSlope : bx + (top - by) * lowerSlope
+    const shortBottom = bottom <= by ? ax + (bottom - ay) * upperSlope : bx + (bottom - by) * lowerSlope
+    let left = Math.min(longTop, longBottom, shortTop, shortBottom)
+    let right = Math.max(longTop, longBottom, shortTop, shortBottom)
+    if (top <= by && bottom >= by) {
+      left = Math.min(left, bx)
+      right = Math.max(right, bx)
+    }
     const firstCol = Math.max(0, Math.floor(left / cell))
-    const lastCol = Math.min(cols - 1, Math.max(firstCol, Math.ceil(right / cell) - 1))
+    const lastCol = Math.min(cols - 1, Math.ceil(right / cell) - 1)
     if (lastCol >= firstCol)
       data.fill(1, row * cols + firstCol, row * cols + lastCol + 1)
   }

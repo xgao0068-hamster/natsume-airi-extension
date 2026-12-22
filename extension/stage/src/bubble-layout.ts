@@ -60,9 +60,9 @@ const defaultMinWidth = 112
 const widthSteps = [1, 0.8, 0.6, 0.45]
 
 function inset(rect: Rect, amount: number): Rect {
-  const width = Math.max(0, rect.width - amount * 2)
-  const height = Math.max(0, rect.height - amount * 2)
-  return { x: rect.x + amount, y: rect.y + amount, width, height }
+  const x = rect.width > 2 * amount ? amount : 0
+  const y = rect.height > 2 * amount ? amount : 0
+  return { x: rect.x + x, y: rect.y + y, width: rect.width - 2 * x, height: rect.height - 2 * y }
 }
 
 function zonesOf(safe: Rect, keepClear: Rect | undefined, towardCenter: 'left' | 'right', gap: number): Zone[] {
@@ -138,7 +138,7 @@ function positionInZone(zone: Zone, size: Size, keepClear: Rect | undefined, tow
   }
 }
 
-export function placeBubble(input: BubbleLayoutInput): BubblePlacement {
+export function placeBubble(input: BubbleLayoutInput): BubblePlacement | undefined {
   const margin = input.margin ?? defaultMargin
   const gap = input.gap ?? defaultGap
   const maxWidth = input.maxWidth ?? defaultMaxWidth
@@ -157,7 +157,7 @@ export function placeBubble(input: BubbleLayoutInput): BubblePlacement {
       if (width > zone.area.width)
         continue
       const size = input.measure(width)
-      if (size.width <= zone.area.width + 0.5 && size.height <= zone.area.height + 0.5)
+      if (size.width <= zone.area.width && size.height <= zone.area.height)
         return { rect: positionInZone(zone, size, keepClear, input.towardCenter), spot: zone.spot, scrolls: false }
       if (width === minWidth)
         break
@@ -165,31 +165,20 @@ export function placeBubble(input: BubbleLayoutInput): BubblePlacement {
   }
 
   // No place holds the whole text. The largest place takes as much as it can, and the text scrolls.
-  const usable = zones.filter(zone => zone.area.width >= minWidth && zone.area.height > 0)
-  const largest = usable.reduce<Zone | undefined>((best, zone) => {
+  const largest = zones.reduce<Zone | undefined>((best, zone) => {
+    if (zone.area.width <= 0 || zone.area.height <= 0)
+      return best
     if (!best)
       return zone
     return zone.area.width * zone.area.height > best.area.width * best.area.height ? zone : best
   }, undefined)
-
-  if (!largest) {
-    // A visible area that is narrower than the two margins has no room for them. In that direction
-    // the bubble takes the visible area itself.
-    const across = safe.width > 0 ? safe : input.visible
-    const down = safe.height > 0 ? safe : input.visible
-    const width = Math.min(maxWidth, across.width)
-    const height = Math.min(input.measure(width).height, down.height)
-    return {
-      rect: { x: across.x, y: down.y, width, height },
-      spot: 'above',
-      scrolls: true,
-    }
-  }
+  if (!largest)
+    return undefined
 
   const width = Math.min(maxWidth, largest.area.width)
   const size = input.measure(width)
-  const fitted: Size = { width: Math.min(size.width, largest.area.width), height: largest.area.height }
-  return { rect: positionInZone(largest, fitted, keepClear, input.towardCenter), spot: largest.spot, scrolls: true }
+  const fitted: Size = { width: Math.min(size.width, largest.area.width), height: Math.min(size.height, largest.area.height) }
+  return { rect: positionInZone(largest, fitted, keepClear, input.towardCenter), spot: largest.spot, scrolls: size.height > fitted.height }
 }
 
 /**
