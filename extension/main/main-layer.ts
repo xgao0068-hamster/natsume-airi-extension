@@ -3,6 +3,7 @@ import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
 import type { OfficialWindow } from './official-windows'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
+import type { ReactionState, ReactionStep } from './reactions'
 import type { DisplayPort, StageWindowPort } from './stage-window'
 import type { SpawnChild } from './supervisor'
 
@@ -16,6 +17,7 @@ import { createGuard, guardClock } from './guard'
 import { MouseGate } from './mouse-gate'
 import { OfficialWindowHider } from './official-windows'
 import { errorName, logLine } from './ports'
+import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall } from './reactions'
 import { BodySupervisor } from './supervisor'
 
 export interface MainLayerDeps {
@@ -95,6 +97,8 @@ export class MainLayer {
   private lastSentVisible: boolean | undefined
   private scale = 1
   private rendererRestarts = 0
+  private reaction: ReactionState = freshReactionState()
+  private speechTimer: TimerHandle | undefined
   private disposed = false
   private started = false
 
@@ -151,6 +155,7 @@ export class MainLayer {
     if (this.officialTimer !== undefined)
       this.deps.clock.clearTimeout(this.officialTimer)
     this.officialTimer = undefined
+    this.clearSpeechTimer()
     this.gate?.stop()
     this.drag.cancel()
     this.supervisor?.stop()
@@ -262,13 +267,20 @@ export class MainLayer {
         this.handleDrag(window, message.phase, { x: message.x, y: message.y })
         return
       case 'chat.open':
-        // Opening the official chat needs the host window, which is not known yet.
-        this.deps.logger.info(logLine('chat-open-requested'))
+        this.openChat()
         return
       case 'stage.fault':
         // The text comes from the renderer. Only its size is logged.
         this.deps.logger.warn(logLine('stage-fault', { chars: message.message.length }))
     }
+  }
+
+  /** Shows the official chat window. When it is not there, the bubble says how to open it. */
+  private openChat(): void {
+    const opened = this.hider.openChat()
+    this.deps.logger.info(logLine('chat-open', { opened }))
+    if (!opened)
+      this.postToStage({ v: 1, type: 'bubble.show', text: CHAT_NOT_FOUND_TEXT })
   }
 
   private handleStageReady(window: StageWindowPort): void {
@@ -360,6 +372,66 @@ export class MainLayer {
     window.postToStage(encoded.value)
   }
 
+  // ---------------------------------------------------------------------------
+  // The reaction to the official app
+  // ---------------------------------------------------------------------------
+
+  private clearSpeechTimer(): void {
+    if (this.speechTimer !== undefined)
+      this.deps.clock.clearTimeout(this.speechTimer)
+    this.speechTimer = undefined
+  }
+
+  /** Stops the mouth and forgets the turn. A bubble that is shown goes on until its time ends. */
+  private resetReaction(): void {
+    this.clearSpeechTimer()
+    this.reaction = freshReactionState()
+    if (this.stageReady && this.window && !this.window.isDestroyed())
+      this.postToStage({ v: 1, type: 'speech.stop' })
+  }
+
+  private runReaction(steps: readonly ReactionStep[]): void {
+    for (const step of steps) {
+      switch (step.kind) {
+        case 'expression':
+          this.postToStage({ v: 1, type: 'expression.set', name: step.name })
+          break
+        case 'bubble':
+          this.postToStage({ v: 1, type: 'bubble.show', text: step.text, ttlMs: step.ttlMs })
+          break
+        case 'speech':
+          this.postToStage({ v: 1, type: 'speech.start', durationMs: step.durationMs })
+          // The stage stops the mouth by itself at the end. This stop is for the case that it misses it.
+          this.clearSpeechTimer()
+          this.speechTimer = this.deps.clock.setTimeout(() => {
+            this.speechTimer = undefined
+            this.postToStage({ v: 1, type: 'speech.stop' })
+          }, step.durationMs)
+      }
+    }
+  }
+
+  private handleAssistantMessage(text: string): void {
+    if (this.disposed || this.quiet || !this.window)
+      return
+    // Only counts and names go to the log. The text does not.
+    const steps = planAnswer(this.reaction, text, this.deps.clock.now())
+    this.deps.logger.info(logLine('chat-message', {
+      chars: text.length,
+      repeated: steps.length === 0,
+      face: steps.find(step => step.kind === 'expression')?.name ?? 'none',
+    }))
+    this.runReaction(steps)
+  }
+
+  private handleToolCall(): void {
+    if (this.disposed || this.quiet || !this.window)
+      return
+    const steps = planToolCall(this.reaction, this.deps.clock.now())
+    this.deps.logger.info(logLine('chat-tool-call', { shown: steps.length > 0 }))
+    this.runReaction(steps)
+  }
+
   private effectiveVisible(): boolean {
     return this.wantVisible && !this.quiet
   }
@@ -416,6 +488,10 @@ export class MainLayer {
         return
       case 'quiet':
         this.quiet = command.on
+        if (this.quiet) {
+          this.resetReaction()
+          this.postToStage({ v: 1, type: 'bubble.hide' })
+        }
         this.applyVisibility(window)
         return
       case 'size':
@@ -505,8 +581,10 @@ export class MainLayer {
       guard: this.guard,
       port: channel.port,
       extensionVersion: channel.extensionVersion,
-      // The reaction to a chat message comes in a later change. Only the size is logged.
-      onAssistantMessage: message => this.deps.logger.info(logLine('chat-message', { chars: message.text.length })),
+      onAssistantMessage: message => this.handleAssistantMessage(message.text),
+      onToolCall: () => this.handleToolCall(),
+      // A lost connection shows no error. The mouth stops, and the reaction starts clean after the reconnect.
+      onDisconnected: () => this.resetReaction(),
     })
     this.channel.start()
   }
