@@ -1,0 +1,128 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "natsume",
+  "title": "夏目",
+  "description": "在 Raycast 里问夏目、控制夏目、运行快捷指令。",
+  "icon": "icon.png",
+  "author": "natsume-airi-extension",
+  "license": "MIT",
+  "platforms": [
+    "macOS"
+  ],
+  "categories": [
+    "Productivity"
+  ],
+  "preferences": [
+    {
+      "name": "token",
+      "type": "password",
+      "title": "AIRI 令牌",
+      "description": "平时留空：扩展会自己读 AIRI 的配置。只有读不到时才需要在这里贴令牌。",
+      "placeholder": "留空即可",
+      "required": false
+    },
+    {
+      "name": "port",
+      "type": "textfield",
+      "title": "AIRI 频道端口",
+      "description": "AIRI 本机频道的端口，默认 6121。只连本机，不连别的机器。",
+      "placeholder": "6121",
+      "default": "6121",
+      "required": false
+    }
+  ],
+  "commands": [
+    {
+      "name": "ask-natsume",
+      "title": "问夏目",
+      "subtitle": "夏目",
+      "description": "问夏目一句话，答案会显示在这里，夏目也会念出来。",
+      "mode": "view"
+    },
+    {
+      "name": "show-natsume",
+      "title": "显示夏目",
+      "subtitle": "夏目",
+      "description": "让夏目出现在桌面上，回到你的屏幕里。",
+      "mode": "no-view"
+    },
+    {
+      "name": "hide-natsume",
+      "title": "藏起夏目",
+      "subtitle": "夏目",
+      "description": "让夏目从桌面上藏起来，不再出现在屏幕上。",
+      "mode": "no-view"
+    },
+    {
+      "name": "bigger-natsume",
+      "title": "夏目变大",
+      "subtitle": "夏目",
+      "description": "让夏目的大小变大一档（共六档，最大两倍）。",
+      "mode": "no-view"
+    },
+    {
+      "name": "smaller-natsume",
+      "title": "夏目变小",
+      "subtitle": "夏目",
+      "description": "让夏目的大小变小一档（共六档，最小六成）。",
+      "mode": "no-view"
+    },
+    {
+      "name": "home-natsume",
+      "title": "夏目回家",
+      "subtitle": "夏目",
+      "description": "让夏目回到她的家（屏幕上的起始位置）。",
+      "mode": "no-view"
+    },
+    {
+      "name": "say-natsume",
+      "title": "夏目说一句",
+      "subtitle": "夏目",
+      "description": "让夏目在气泡里说一句话。只是显示，不会发给大模型。",
+      "mode": "no-view",
+      "arguments": [
+        {
+          "name": "text",
+          "type": "text",
+          "placeholder": "要让她说的话",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "quiet-natsume",
+      "title": "让夏目安静",
+      "subtitle": "夏目",
+      "description": "打开安静模式：夏目不再出气泡、不再有反应。",
+      "mode": "no-view"
+    },
+    {
+      "name": "unquiet-natsume",
+      "title": "让夏目恢复",
+      "subtitle": "夏目",
+      "description": "关掉安静模式，夏目恢复反应。",
+      "mode": "no-view"
+    },
+    {
+      "name": "run-shortcut",
+      "title": "运行快捷指令",
+      "subtitle": "系统",
+      "description": "列出「快捷指令」App 里的快捷指令，回车运行。不会传入剪贴板或选中的文字。",
+      "mode": "view"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^2.18.1",
+    "@raycast/utils": "^2.3.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "typescript": "^5.9.3"
+  },
+  "scripts": {
+    "build": "ray build -e dist",
+    "dev": "ray develop",
+    "typecheck": "tsc --noEmit"
+  }
+}

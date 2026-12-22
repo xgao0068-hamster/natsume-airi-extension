@@ -1,0 +1,23 @@
+import type { ControlCommand } from './lib/control'
+
+import { Toast, showHUD, showToast } from '@raycast/api'
+
+import { controlTransport } from './env'
+import { sendControl } from './lib/control'
+import { ControlError } from './lib/errors'
+import { CONTROL_ERROR_TEXTS } from './lib/texts'
+
+/** Sends one command to Natsume. It says the result in a HUD, or in a toast that says what went wrong. */
+export async function runControlCommand(command: ControlCommand, okText: string): Promise<boolean> {
+  try {
+    await sendControl(command, controlTransport())
+  }
+  catch (error) {
+    const code = error instanceof ControlError ? error.code : 'no-reply'
+    const message = CONTROL_ERROR_TEXTS[code]
+    await showToast({ style: Toast.Style.Failure, title: message.title, message: message.detail })
+    return false
+  }
+  await showHUD(okText)
+  return true
+}

@@ -1,5 +1,72 @@
 # raycast
 
-The Raycast extension that asks Natsume and controls her.
+The Raycast extension of Natsume. It asks Natsume, controls her, and runs shortcuts.
 
-This directory is a placeholder. The code comes in a later change.
+It is a separate Node package (`raycast/package.json`). The pure logic is in `src/lib`; it has no
+Raycast and no React import, so the unit tests of the root project run it (`npm test` in the
+repository root). The files `src/*.tsx` and the small command files only connect the logic to Raycast.
+
+## Commands
+
+| Command | What it does | Through |
+| --- | --- | --- |
+| Ask Natsume | Sends what you typed to the official AIRI chat and shows the answer. | The official channel (`ws://127.0.0.1`) |
+| Show, hide, bigger, smaller, home, say, quiet, unquiet | Controls her on the desktop. | `natsume.sock` |
+| Run shortcut | Lists the system shortcuts and runs one. | `/usr/bin/shortcuts` |
+
+## Ask Natsume
+
+The question goes into the current session of the official app, like a message typed in AIRI.
+The answer shows in Raycast and also stays in the chat record of AIRI, once.
+
+- The input is the search bar of a list, and the one item sends on Return. (In a Raycast form the main key is
+  Command and Return, not Return.) A second Return before the answer screen opens does not send a second question.
+- The token is read from `server-channel-config.json` in the user data folder of the official app.
+  Only when that cannot be read, the token of the preferences (a password field) is used.
+  The token is not logged, not shown, and not in an error text.
+- The only host is `127.0.0.1`. A config with TLS, or with a host that is not a loopback address, is refused.
+- The timeouts: connect 3 s (two more tries after 0.5 s and 1.5 s), login 5 s, answer 90 s.
+- A cold start: the official server gives `input:text` to one registered chat consumer of the group `chat-ingestion`, and
+  it drops the event without a word when there is none. So the question asks for a `required` delivery. When AIRI is
+  open but no consumer is registered yet, the server refuses it at once. The command then waits one second and sends
+  again, for at most 30 s. A refused question did not reach anyone, so this does not send it twice.
+  What the channel does not show is whether the chat model of the session is ready: the stage drops an input silently
+  when it has no usable chat model. The command cannot see that; the screen then ends with "no answer" after 90 s
+  and says that the question was sent.
+- A question that was sent and not refused is never sent again by the command. If the answer does not
+  come in 90 s, or the connection breaks, the screen says so and offers a manual "ask again".
+- The answer is the `output:gen-ai:chat:message` events of the turn, and `output:gen-ai:chat:complete` ends it. The stage puts the
+  input that it answered in every answer of a turn that came from the channel. The command takes an answer only when
+  that input is its own question (or the parent id is its own event). A turn that somebody typed in the chat
+  of AIRI has no such input, so it is not taken as an answer.
+- Two questions do not mix: a lock file in the support folder of the extension lets one question wait at a time. A lock
+  of a process that is gone, a lock of the same process that it does not hold, and a lock older than 2 minutes are taken over.
+- What goes up is fixed: the login, the heartbeat, and `input:text` with the one field `text`.
+  The command reads no clipboard, no selected text, and no window or app name (a test checks the source).
+  It does not announce itself as a module: the server sends the chat output to every logged in peer.
+
+## Control
+
+`show`, `hide`, `home`, `size`, `say`, and `quiet` go to `~/Library/Application Support/natsume/natsume.sock`.
+When she is not running, the command says so. "Bigger" and "smaller" move one step in the list
+0.6, 0.8, 1, 1.25, 1.5, 2. The socket has no query for the size, so the extension remembers the last
+size it sent; `home` does not change the size.
+
+## Run shortcut
+
+`/usr/bin/shortcuts list` gives the names; `/usr/bin/shortcuts run <name>` runs one. The name is one argument of
+the process and never goes through a shell. Nothing is given to the shortcut as input.
+
+## Develop
+
+```sh
+cd raycast
+npm install
+npm run dev        # Raycast loads the extension from this folder
+npm run typecheck
+```
+
+No author name or contact is in `package.json`: the `author` field is a placeholder, and Raycast says that it is not
+a known user (`ray lint` fails on it; there is no lint script). Replace it if the extension is ever published.
+`raycast/package-lock.json` is not committed: the private-word scan of the publishing check flags the names of
+public npm packages in it.

@@ -24,6 +24,10 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm test
+      - name: Raycast extension, type check
+        run: |
+          npm install --prefix raycast --no-audit --no-fund
+          npm run typecheck --prefix raycast
       - name: Install Lua
         run: sudo apt-get update && sudo apt-get install -y lua5.4
       - name: Lua specs of the Hammerspoon adapter
