@@ -64,6 +64,18 @@ describe('fillTriangle', () => {
     expect(draw(mask)).toBe(['###', '###', '###'].join('\n'))
   })
 
+  it('does not mark the first column when the whole triangle is left of the window', () => {
+    const mask = createMask(30, 30, 6)
+    fillTriangle(mask, -10, 1, -2, 9, -4, 23)
+    expect(maskBounds(mask)).toBeUndefined()
+  })
+
+  it('fills the full horizontal run of a triangle inside one row', () => {
+    const mask = createMask(30, 24, 6)
+    fillTriangle(mask, 14, 9, 20, 7, 7, 11)
+    expect(draw(mask)).toBe(['.....', '.###.', '.....', '.....'].join('\n'))
+  })
+
   it('skips a triangle that is flat, has no area, or has a value that is not a number', () => {
     const mask = createMask(30, 30, 10)
     fillTriangle(mask, 5, 5, 25, 5, 15, 5)

@@ -57,12 +57,21 @@ describe('computeStandFit', () => {
 })
 
 describe('faceRegion', () => {
+  it('keeps the measured chin and room for head movement clear at every scale', () => {
+    const body = { x: 18.23, y: 68.2, width: 233.54, height: 319.8 }
+    const chinY = 204
+    const face = faceRegion(body, chinY)
+    expect(face.y + face.height).toBeGreaterThan(chinY)
+    const doubleSize = { x: body.x * 2, y: body.y * 2, width: body.width * 2, height: body.height * 2 }
+    const largeFace = faceRegion(doubleSize, chinY * 2)
+    expect(largeFace.height).toBeCloseTo(2 * face.height)
+  })
   it('is the upper part of the body and narrower than it', () => {
     const body = { x: 100, y: 40, width: 160, height: 400 }
     const face = faceRegion(body)
 
     expect(face.y).toBe(body.y)
-    expect(face.height).toBeCloseTo(112, 6)
+    expect(face.height).toBeCloseTo(200, 6)
     expect(face.x).toBeGreaterThan(body.x)
     expect(face.x + face.width).toBeLessThan(body.x + body.width)
     expect(face.x + face.width / 2).toBeCloseTo(body.x + body.width / 2, 6)

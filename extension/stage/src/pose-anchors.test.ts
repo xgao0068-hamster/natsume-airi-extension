@@ -8,7 +8,7 @@ const json = {
   format: 'natsume-live2d-pose-anchors-v1',
   canvas: { width: 2048, height: 2800 },
   poses: {
-    standing: { foot_ground_y: 2660 },
+    standing: { foot_ground_y: 2660, chin_y: 1186 },
     sit: { head_offset_px: [0, 80], seat_surface_y: 2090, shoe_bottom_y: 2702 },
     carry: { head_offset_px: [0, -50], grip_point_xy: [1046, 1160], shoe_tips_y: [2599, 2502] },
   },
@@ -25,6 +25,7 @@ describe('the anchors of the poses', () => {
     expect(anchors.sit).toEqual({ headOffset: [0, 80], seatSurfaceY: 2090, shoeBottomY: 2702 })
     expect(anchors.carry).toEqual({ headOffset: [0, -50], gripPoint: [1046, 1160] })
     expect(anchors.standingFootY).toBe(2660)
+    expect(anchors.standingChinY).toBe(1186)
   })
 
   it('rejects another format, a missing pose, and a canvas without a size', () => {

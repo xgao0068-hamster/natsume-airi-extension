@@ -22,7 +22,7 @@ function measureText(chars: number): (maxWidth: number) => Size {
 }
 
 function place(chars: number, overrides: Partial<Parameters<typeof placeBubble>[0]> = {}) {
-  return placeBubble({ visible: win, keepClear: face, towardCenter: 'right', measure: measureText(chars), ...overrides })
+  return placeBubble({ visible: win, keepClear: face, towardCenter: 'right', measure: measureText(chars), ...overrides })!
 }
 
 function insideWindow(rect: Rect, area: Rect = win): boolean {
@@ -132,6 +132,20 @@ describe('placeBubble', () => {
       expect(placement.rect.width).toBeGreaterThan(0)
       expect(placement.rect.height).toBeGreaterThan(0)
     }
+  })
+
+  it('keeps a clipped long bubble beside the face even if only a narrow strip is free', () => {
+    const visible = { x: 130, y: 110, width: 156, height: 75 }
+    const placement = place(300, { visible })
+    expect(placement.spot).toBe('near-side')
+    expect(placement.scrolls).toBe(true)
+    expect(insideWindow(placement.rect, visible)).toBe(true)
+    expect(rectsOverlap(placement.rect, face)).toBe(false)
+  })
+
+  it('has no placement when the entire visible area is occupied by the face', () => {
+    const visible = { x: 140, y: 110, width: 80, height: 70 }
+    expect(placeBubble({ visible, keepClear: face, towardCenter: 'right', measure: measureText(300) })).toBeUndefined()
   })
 
   it('does not change a placement when it is asked twice with the same input', () => {

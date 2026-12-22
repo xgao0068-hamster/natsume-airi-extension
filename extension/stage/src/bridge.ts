@@ -12,7 +12,7 @@ declare global {
   interface Window {
     natsume?: NatsumeBridge
     /** The Live2D Cubism Core. The page loads it from the install folder, and the repository does not hold it. */
-    Live2DCubismCore?: unknown
+    Live2DCubismCore?: { Memory: { initializeAmountOfMemory: (bytes: number) => void } }
   }
 }
 
