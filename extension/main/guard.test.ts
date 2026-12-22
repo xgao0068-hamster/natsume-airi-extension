@@ -22,6 +22,19 @@ describe('guard', () => {
     expect(logger.lines).toEqual(['[natsume] slow-callback name=slow-one ms=7.5 budgetMs=5'])
   })
 
+  it('adds the fields of `describe` to the line of a slow call, and reads them only then', () => {
+    const { clock, logger, guard } = setup()
+    let reads = 0
+    const describeCall = () => {
+      reads += 1
+      return { type: 'drag.move' }
+    }
+    guard('stage-message', () => clock.block(2), describeCall)()
+    expect(reads).toBe(0)
+    guard('stage-message', () => clock.block(7.5), describeCall)()
+    expect(logger.lines).toEqual(['[natsume] slow-callback name=stage-message type=drag.move ms=7.5 budgetMs=5'])
+  })
+
   it('sums up a burst of slow calls of one name in one line per second', () => {
     const { clock, logger, guard } = setup()
     const slow = guard('burst', () => clock.block(9))

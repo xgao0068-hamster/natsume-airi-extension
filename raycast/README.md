@@ -24,10 +24,13 @@ The answer shows in Raycast and also stays in the chat record of AIRI, once.
 
 - The input is the search bar of a list, and the one item sends on Return. (In a Raycast form the main key is
   Command and Return, not Return.) A second Return before the answer screen opens does not send a second question.
-- The token is read from `server-channel-config.json` in the user data folder of the official app.
-  Only when that cannot be read, the token of the preferences (a password field) is used.
+- Leave the token of the preferences (a password field) empty. The command then reads the token from
+  `server-channel-config.json` in the user data folder of the official app.
+  A token that is filled in the preferences is used instead, and the file is not read. Use this for an
+  AIRI that runs with another profile. The port comes from the preferences in both cases.
   The token is not logged, not shown, and not in an error text.
-- The only host is `127.0.0.1`. A config with TLS, or with a host that is not a loopback address, is refused.
+- The only host is `127.0.0.1`. When the command reads the config, one with TLS, or with a host that is not
+  a loopback address, is refused.
 - The timeouts: connect 3 s (two more tries after 0.5 s and 1.5 s), login 5 s, answer 90 s.
 - A cold start: the official server gives `input:text` to one registered chat consumer of the group `chat-ingestion`, and
   it drops the event without a word when there is none. So the question asks for a `required` delivery. When AIRI is

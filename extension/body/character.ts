@@ -508,10 +508,19 @@ export function createCharacter(deps: CharacterDeps) {
       return { ok: false, reason: 'no-room-above' }
     }
     b.x = Math.max(lo, Math.min(hi, f.x + seat))
-    b.y = edge + sit.drop
+    // The board goes no higher than her window can.
+    b.y = (seated.below ? Math.max(edge, highestSeat(lay, sit)) : edge) + sit.drop
     ground = { ...ground, f: { ...f } }
     emitFrame()
     return { ok: true }
+  }
+
+  /**
+   * The highest seat line: the one of a stage window at the top of the work area. macOS keeps the window below
+   * the menu bar, so a higher seat would be drawn lower than the body process thinks she is.
+   */
+  function highestSeat(lay: Layout, sit: SitLayout): number {
+    return lay.workArea.y + lay.windowHeight - sit.drop
   }
 
   /** The window that she may sit on and the place of the seat for the pointer and the window now, or `undefined`. */
@@ -534,7 +543,7 @@ export function createCharacter(deps: CharacterDeps) {
       held.window.y + lay.figureBottom,
       undefined,
       undefined,
-      { stayActive: true },
+      { stayActive: true, reach: { head: area.y + lay.figureTop, seat: highestSeat(lay, sit) } },
     )
   }
 

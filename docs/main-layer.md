@@ -23,9 +23,10 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `reactions.ts` | The rules for the reaction to an answer: the face table, the mouth time, the bubble text. Pure functions. |
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
 | `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
+| `body-child.ts` | The handle of the body process: messages, exit, and how it is ended. |
 | `placement-store.ts` | Reads and encodes the kept size and Dock place. |
 | `official-windows.ts` | Hides and restores the official character window. |
-| `guard.ts` | Times every callback and logs the ones over 5 ms. |
+| `guard.ts` | Times every callback and logs the ones over 5 ms. The line of a stage message also has its type (`drag.move`, `stage.figure`), never its content. |
 
 ## Start order
 
@@ -34,9 +35,8 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
    here. One log line says why. Nothing else starts: no window, no socket, no client.
 2. Open the stage window. It is made hidden. It is shown with `showInactive` after the stage
    says `stage.ready`, so it does not flash and does not take the focus.
-3. Hide the official character window, only after the own window is shown. The host may load
-   the extension before it shows its main window, so the hide is tried again, once a second, ten
-   times.
+3. Hide the official character window, only after the own window is shown (see "The official
+   windows").
 4. Start the body process if `body.mjs` exists, the client of the official channel, and the
    control socket.
 
@@ -45,13 +45,30 @@ the host stopping or reloading the extension (the cleanup in `ctx.subscriptions`
 quitting, a closed window, three failures of the body process, and three crashes of the renderer
 in a row.
 
+## The official windows
+
+While she is seen, the layer looks every 500 ms, and at each `show` event of a window of the app,
+whether the official character window is visible, and hides it again. This goes on as long as the
+extension runs, because the host may show its main window late or a second time. While she is hidden
+by a command, a window that was hidden before stays hidden.
+
+The character window is the visible one that floats above the others, or the one of them with the
+title `AIRI`. After 9 seconds only a window with that title is taken, so a floating window that shows
+up later, such as a notice or a pinned chat, is left alone. A chat window is never taken for the
+character window. A hidden window also gets the opacity 0, so it is not seen in the moment before the
+next look.
+
+A crash or a failed load of the own page opens a new window. The official one stays hidden while the
+new page loads, and comes back when that takes more than 5 seconds.
+
 ## The control socket
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
 The commands are `show`, `hide`, `size`, `home`, `say`, `react`, and `quiet`; the shapes are in
 `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
-answer line: `{"v":1,"ok":true}` or `{"v":1,"ok":false,"reason":"invalid"}`
-(`invalid`, `bad-json`, or `too-large`).
+answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
+not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
+taken, but the stage page is not ready yet, so nothing shows.
 
 The log has the type of a command, or the field path and the reason of a rejection. It never has
 the text of a `say` command.
@@ -93,15 +110,29 @@ claim to match the voice.
 
 ## Opening the official chat
 
-A double click on her body asks the main layer for the official chat window. The adapter marks a window
-as the chat page by its route (`#/chat`). If exactly one such window exists, it is shown. If there is none,
-or more than one, nothing is guessed and the bubble tells the user to open the chat once from the entry
-of the official window. The window that the hider hid is never taken.
+A double click on her body asks the main layer for the official chat window. The official app (v0.16.2) has
+two chat windows with a route of their own, `#/chat` and the floating one, `#/chat-floating`. Its full-screen
+chat mode is inside the character window and has no window of its own.
+
+With one chat window, that one is taken. With more, the one that has the focus, else the only visible one,
+else the one that had the focus last. If none of these decides it, or there is no chat window, nothing is
+guessed and the bubble tells the user to open the chat once from the entry of the official window. The window
+that the hider hid is never taken.
+
+The window is restored if it is minimized, taken from its parent window (the floating chat is a child of the
+character window while it has no focus), shown, and put in front with the focus.
+
+Limit: a floating chat that was folded with its own button hides its content itself. The window comes to the
+front but stays empty, and the extension cannot unfold it from the main process. It opens again from the
+official app.
 
 ## The body process
 
 A failure is an exit, or no message for 1 second (3 seconds before the first message). After a
-failure the child is killed and started again. Three failures in a row disable the extension. A
+failure the child is ended and a new one is started. The child is ended with `SIGKILL` to its own process
+id (`body-child.ts`), which returns at once. The `kill` of an Electron utility process is not used: it waits
+on the calling thread until the child has exited, up to 2 seconds on macOS, and the official app stands still
+for that time when the child is stopped or hangs. Three failures in a row disable the extension. A
 child that stays up for 10 seconds clears the count. The body process should therefore send a
 heartbeat at least every 250 ms.
 
@@ -119,11 +150,18 @@ full-screen app is another desktop, and she is not there. She stays where she is
 switches desktops, and she is there again when the user comes back.
 
 The main layer tells the body process the place she lives in with `body.world`: the work area of the
-main screen, the size of the window, the number of the window (so the body process can tell whether
-her desktop is in front), and the drawn body in the window, which the stage measures and sends as
-`stage.figure`. The message goes out when the figure is known, when the figure or the work area
-changes, and to each new body process. The place of the window is not part of the comparison, so a
-move does not send it again. The body process sends no frame before it has a world.
+main screen (`workArea`), the work areas of all displays when there is more than one (`workAreas`), the
+size and the place of the window (`windowWidth`, `windowHeight`, `windowX`, `windowY`), the number of the
+window (`ownWindowId`, so the body process can tell whether her desktop is in front), the drawn body in the
+window (`figure`), and the seat line and the soles of the sit pose (`sit`). The stage measures the last two
+and sends them as `stage.figure`; `sit` comes only after the pose is loaded, so the first message can be
+without it. The message goes out when the figure is known, when anything in it but the place of the window
+changes, and to each new body process. A move does not send it again. The body process sends no frame before
+it has a world.
+
+The system does not move the window above the work area (the menu bar). So the seat line of a window near the
+top of the screen is never higher than the one of a window at the top of the work area: she sits on the board
+there, and the board is where her window can be.
 
 `body.grab` and `body.release` carry the top left corner of the window, because the pointer alone does
 not say where she is.
@@ -131,6 +169,11 @@ not say where she is.
 The main layer sends `body.home` when she is shown again after `hide`, when a meeting or
 do-not-disturb ends, and after a wake, an unlock, or a change of screens. She goes to the Dock edge
 and keeps her left side.
+
+When the page of the stage dies, or cannot draw, the window is destroyed and a new one is made. If she was
+standing, it opens at the same place. If she was held, sitting, or in the air, it opens on the Dock edge
+straight below, and `body.home` with that place goes to the body process at once, and again when the new
+page is ready. So the body process does not go on holding or seating her, and the window and the body agree.
 
 ### Quiet
 

@@ -9,8 +9,14 @@ export interface OfficialWindow {
   isAlwaysOnTop: () => boolean
   /** True for the window that has the title of the official character window. It is read here and never logged or sent. */
   hasCharacterTitle: () => boolean
-  /** True for a window that shows the chat page of the official app. It is read here and never logged or sent. */
+  /** True for a window that shows a chat page of the official app. It is read here and never logged or sent. */
   isChatPage: () => boolean
+  /** True for the window that has the keyboard focus. */
+  isFocused?: () => boolean
+  /** A count that grows with each focus. It is `undefined` for a window that was not seen with the focus. */
+  focusedAt?: () => number | undefined
+  /** Puts the window in front of the user with the focus. Without it `show` is used. */
+  bringToFront?: () => void
   hide: () => void
   show: () => void
   /** Shows the window and does not take the focus. Without it `show` is used. */
@@ -19,6 +25,17 @@ export interface OfficialWindow {
   getOpacity?: () => number
   setOpacity?: (opacity: number) => void
   isDestroyed: () => boolean
+}
+
+/**
+ * The routes of the chat windows of the official app (v0.16.2): `#/chat` of the normal chat window and
+ * `#/chat-floating` of the floating one. Its third chat mode, the full-screen one, is inside the character
+ * window and has no window of its own.
+ */
+const CHAT_ROUTE = /#\/chat(?:-floating)?(?:[/?]|$)/
+
+export function isChatUrl(url: string): boolean {
+  return CHAT_ROUTE.test(url)
 }
 
 /**
@@ -38,12 +55,31 @@ export function pickCharacterWindow(windows: readonly OfficialWindow[], options:
 }
 
 /**
- * Picks the official chat window: the one window that shows the chat page and is not the one that
- * the hider hid. Two chat windows, or none, give no answer, and the caller says so in the bubble.
+ * Picks the official chat window among the windows that show a chat page. The window that the hider hid is
+ * left out.
+ *
+ * With more than one, the one in use is taken: the one with the focus, else one that is on the screen, else
+ * the one that had the focus last. When none of this tells them apart, there is no answer, and the caller
+ * says so in the bubble.
  */
 export function pickChatWindow(windows: readonly OfficialWindow[], exclude?: OfficialWindow): OfficialWindow | undefined {
   const chats = windows.filter(window => window !== exclude && !window.isDestroyed() && window.isChatPage())
-  return chats.length === 1 ? chats[0] : undefined
+  if (chats.length <= 1)
+    return chats[0]
+  const focused = chats.filter(window => window.isFocused?.())
+  if (focused.length === 1)
+    return focused[0]
+  const visible = chats.filter(window => window.isVisible())
+  const pool = visible.length > 0 ? visible : chats
+  if (pool.length === 1)
+    return pool[0]
+  let last: OfficialWindow | undefined
+  for (const window of pool) {
+    const at = window.focusedAt?.()
+    if (at !== undefined && (last === undefined || at > (last.focusedAt?.() ?? 0)))
+      last = window
+  }
+  return last
 }
 
 /**
@@ -129,13 +165,16 @@ export class OfficialWindowHider {
     }
   }
 
-  /** Shows the official chat window. It returns `false` when there is not exactly one. */
+  /** Brings the official chat window to the front. It returns `false` when there is none that can be picked. */
   openChat(): boolean {
     const target = pickChatWindow(this.listWindows(), this.hidden)
     if (!target)
       return false
     try {
-      target.show()
+      if (target.bringToFront)
+        target.bringToFront()
+      else
+        target.show()
       return true
     }
     catch {

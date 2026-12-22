@@ -19,6 +19,9 @@
 -- The extension forgets all of this when it starts again, and Hammerspoon forgets what it sent when it
 -- reloads. So the shell looks for the extension every POLL seconds, and tells it the whole state again
 -- when it is there for the first time or has a new socket file.
+-- A switch that was not read is not "off". While the desktop plugin still starts, the shell sends no
+-- quiet line, so a reload does not show her for a moment while do-not-disturb is on. After WAIT_TICKS
+-- looks without the plugin, it is taken as off: a plugin that is turned off must not leave her hidden.
 --
 -- What goes through the socket is only a command of the fixed list, and a line of text for `say`.
 -- The text is only shown in a bubble. It does not go to a model. The shell never sends the title of a
@@ -45,6 +48,7 @@ S.SCALE_STEP = 0.25
 S.DEFAULT_SCALE = 1
 S.MIN_STEP_SCALE, S.MAX_STEP_SCALE = 0.5, 2
 S.POLL = 3
+S.WAIT_TICKS = 5
 -- The reasons of `quiet` that the shell owns, and those of them that hide her.
 S.SWITCHES = { "dnd", "game" }
 S.HIDING = { "meeting", "dnd" }
@@ -63,7 +67,8 @@ local function noop() end
 
 -- deps:
 --   control   the client of control.lua
---   switches() which quiet reasons are on now: { dnd = bool, game = bool } (the desktop plugin)
+--   switches() which quiet reasons are on now: { dnd = bool, game = bool } (the desktop plugin),
+--             or nil while they are not known
 --   ja, voice the modules of the old body that other plugins read (pure code, no window)
 --   store     get(key), set(key, value): the local settings
 --   emit      the bus: the other plugins listen to `natsume.react` and `natsume.turn`
@@ -79,6 +84,7 @@ function S.new(deps)
   local muted = store.get(S.KEYS.muted) == true
   local quietOn = {}   -- reason -> true, as last told to the extension
   local synced         -- the identity of the socket that has the whole state
+  local waited = 0     -- looks that found the switches not known
 
   local self = {
     owner = "extension",
@@ -221,20 +227,26 @@ function S.new(deps)
   -- Tells the extension the whole state: hidden by the user (or by a meeting), and each quiet reason,
   -- on or off. It never sends `show`, so it does not bring back one who was hidden in another way.
   -- Each command has its own connection, so there is no "clear all, then set": one line for each reason.
-  function self.reconcile()
+  -- While the switches are not known, no quiet line goes and it returns false, unless `giveUp` is true.
+  function self.reconcile(giveUp)
     if not shown then control.hide() end
-    local now = deps.switches and deps.switches() or {}
-    for _, reason in ipairs(S.SWITCHES) do self.quiet(now[reason] == true, reason) end
+    local now
+    if deps.switches then
+      now = deps.switches()
+      if now == nil and not giveUp then return false end
+    end
+    for _, reason in ipairs(S.SWITCHES) do self.quiet(now ~= nil and now[reason] == true, reason) end
+    return true
   end
 
   -- One look for the extension. It reconciles when the extension is new to us.
   function self.tick()
     control.probe(function(up)
-      if not up then synced = nil; return end
+      if not up then synced, waited = nil, 0; return end
       local identity = control.identity()
       if identity == synced then return end
-      synced = identity
-      self.reconcile()
+      if self.reconcile(waited >= S.WAIT_TICKS) then synced, waited = identity, 0
+      else waited = waited + 1 end
     end)
   end
 
@@ -269,7 +281,8 @@ function S.start(ctx, deps)
     screen = function() return hs.screen.mainScreen() end,
     switches = function()
       local desktop = ctx.use("desktop")
-      return desktop and desktop.switches and desktop.switches() or {}
+      if not (desktop and desktop.switches) then return nil end
+      return desktop.switches()
     end,
     log = deps.log,
   })

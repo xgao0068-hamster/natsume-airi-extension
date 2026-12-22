@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { AskError } from './errors'
 import { resolveToken } from './token'
@@ -21,47 +21,49 @@ async function code(promise: Promise<unknown>): Promise<AskError> {
 }
 
 describe('resolveToken', () => {
-  it('reads the token of the official config first', async () => {
-    const result = await resolveToken({
-      readConfigText: config({ authToken: `  ${CONFIG_TOKEN}  `, hostname: '127.0.0.1', tlsConfig: null }),
-      preferenceToken: PREFERENCE_TOKEN,
-    })
-    expect(result).toEqual({ token: CONFIG_TOKEN, source: 'config' })
+  it('uses a token that is filled in the preferences, and never reads the official config then', async () => {
+    const readConfigText = vi.fn(config({ authToken: CONFIG_TOKEN, hostname: '127.0.0.1', tlsConfig: null }))
+    const result = await resolveToken({ readConfigText, preferenceToken: ` ${PREFERENCE_TOKEN} ` })
+    expect(result).toEqual({ token: PREFERENCE_TOKEN, source: 'preference' })
+    expect(readConfigText).not.toHaveBeenCalled()
   })
 
-  it('uses the preference only when the config cannot be read', async () => {
+  it('reads the token of the official config when the preference is empty', async () => {
+    for (const preferenceToken of [undefined, '', '   ']) {
+      const result = await resolveToken({ readConfigText: config({ authToken: `  ${CONFIG_TOKEN}  `, hostname: '127.0.0.1', tlsConfig: null }), preferenceToken })
+      expect(result).toEqual({ token: CONFIG_TOKEN, source: 'config' })
+    }
+  })
+
+  it('says there is no token when the preference is empty and the config has none', async () => {
     const cases: Array<() => Promise<string>> = [
       async () => {
         throw new Error('ENOENT')
       },
       async () => 'not json',
       async () => '[]',
+      async () => '{}',
       config({ authToken: '   ' }),
       config({ hostname: '127.0.0.1' }),
       config({ authToken: 42 }),
     ]
-    for (const readConfigText of cases)
-      expect(await resolveToken({ readConfigText, preferenceToken: ` ${PREFERENCE_TOKEN} ` })).toEqual({ token: PREFERENCE_TOKEN, source: 'preference' })
+    for (const readConfigText of cases) {
+      for (const preferenceToken of [undefined, '  '])
+        expect((await code(resolveToken({ readConfigText, preferenceToken }))).code).toBe('no-token')
+    }
   })
 
-  it('says there is no token when neither source has one', async () => {
-    const error = await code(resolveToken({ readConfigText: async () => '{}', preferenceToken: '  ' }))
-    expect(error.code).toBe('no-token')
-    const missing = await code(resolveToken({ readConfigText: async () => '{}', preferenceToken: undefined }))
-    expect(missing.code).toBe('no-token')
-  })
-
-  it('refuses a config with TLS, also when a preference token is set', async () => {
+  it('refuses a config with TLS', async () => {
     const error = await code(resolveToken({
       readConfigText: config({ authToken: CONFIG_TOKEN, tlsConfig: { cert: 'x', key: 'y' } }),
-      preferenceToken: PREFERENCE_TOKEN,
+      preferenceToken: undefined,
     }))
     expect(error.code).toBe('unsupported-config')
   })
 
   it('refuses a config that listens on an address that is not a loopback address', async () => {
     for (const hostname of ['192.0.2.10', 'example.com', '10.0.0.5']) {
-      const error = await code(resolveToken({ readConfigText: config({ authToken: CONFIG_TOKEN, hostname }), preferenceToken: PREFERENCE_TOKEN }))
+      const error = await code(resolveToken({ readConfigText: config({ authToken: CONFIG_TOKEN, hostname }), preferenceToken: undefined }))
       expect(error.code).toBe('unsupported-config')
     }
   })
@@ -75,12 +77,10 @@ describe('resolveToken', () => {
 
   it('has no token in an error text', async () => {
     const errors = [
-      await code(resolveToken({ readConfigText: config({ authToken: CONFIG_TOKEN, tlsConfig: {} }), preferenceToken: PREFERENCE_TOKEN })),
-      await code(resolveToken({ readConfigText: config({ authToken: CONFIG_TOKEN, hostname: '192.0.2.1' }), preferenceToken: PREFERENCE_TOKEN })),
+      await code(resolveToken({ readConfigText: config({ authToken: CONFIG_TOKEN, tlsConfig: {} }), preferenceToken: undefined })),
+      await code(resolveToken({ readConfigText: config({ authToken: CONFIG_TOKEN, hostname: '192.0.2.1' }), preferenceToken: undefined })),
     ]
-    for (const error of errors) {
+    for (const error of errors)
       expect(error.message).not.toContain(CONFIG_TOKEN)
-      expect(error.message).not.toContain(PREFERENCE_TOKEN)
-    }
   })
 })
