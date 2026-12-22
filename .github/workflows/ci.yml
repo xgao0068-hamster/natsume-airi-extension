@@ -31,7 +31,7 @@ jobs:
       - name: Install Lua
         run: sudo apt-get update && sudo apt-get install -y lua5.4
       - name: Lua specs of the Hammerspoon adapter
-        run: sh hammerspoon/test/run.sh body-owner_spec natsume/control_spec thin-shell_spec launcher_owner_spec listen_no_launcher_spec
+        run: sh hammerspoon/test/run.sh body-owner_spec natsume/control_spec thin-shell_spec launcher_owner_spec listen_no_launcher_spec launcher_attach_spec
       - name: Scan for secrets
         run: scripts/scan-secrets.sh --all
       - name: Check names

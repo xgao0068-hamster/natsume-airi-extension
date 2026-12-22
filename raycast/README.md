@@ -2,6 +2,9 @@
 
 The Raycast extension of Natsume. It asks Natsume, controls her, and runs shortcuts.
 
+It takes over the ⌘Space key when the launcher of Hammerspoon is switched off. How to hand the key over is in
+`hammerspoon/README.md` ("Who has ⌘Space").
+
 It is a separate Node package (`raycast/package.json`). The pure logic is in `src/lib`; it has no
 Raycast and no React import, so the unit tests of the root project run it (`npm test` in the
 repository root). The files `src/*.tsx` and the small command files only connect the logic to Raycast.

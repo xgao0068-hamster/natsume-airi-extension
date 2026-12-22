@@ -11,6 +11,7 @@ package.path = ROOT .. "/?.lua;" .. ROOT .. "/?/init.lua;" .. package.path
 local fake = dofile(TEST .. "fake_hs.lua")
 local LOGS = fake.tmpdir()
 require("core.paths").logs = LOGS          -- 日志写到临时目录，不碰 ~/Library/Logs
+require("core.paths").support = LOGS       -- launcher-owner 开关也不读真的（PRO-1044）：这台机器切到 Raycast 了，用例照样看到启动器
 
 local core = require("core")
 local Bus = require("core.bus")

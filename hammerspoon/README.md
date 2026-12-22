@@ -89,10 +89,11 @@ cannot do it, with a failure reaction and a short tip.
 | Voice command | Without the launcher |
 | --- | --- |
 | "reload" (reload Hammerspoon) | Works: Hammerspoon reloads itself. |
-| "open <app>" | Works by the spoken name: the system opens the app, or she says it was not found. A spoken name that only the app list of the launcher knew (an alias) is not found. |
+| "open <app>" | Works by the spoken name (a name of the alias table in `voice-vocabulary.json` is turned into the app name first): the system opens the app, or she says it was not found. The system matches the name of the app file, so a Chinese display name may not be found; the app list of the launcher knew more. |
 | "search <words>" and a bare "search" | She says that she cannot. Search in Raycast. |
 | "close <app>" and "quit <app>" | She says that she cannot. Ending a process was confirmed in the launcher. |
 | "play", "pause", "next", "previous" and the other player words | She says that she cannot. The player is a launcher plugin. |
+| A timer or an alarm by voice (a skill of `launcher-daily`) | The skill is gone with the group, so it is not offered. Use Raycast. |
 | A voice shortcut of `voice-vocabulary.json` that opens the launcher (the `启动器` key) | She says that she cannot. Shortcuts with a URL, a file, a system shortcut, or a Natsume command still work. |
 | A sentence that she cannot match and that used to be filled into the launcher for a look | She says that she cannot do it. |
 | Saying only her name, which used to open the command screen | She says to say the whole sentence after the name. The sentence after the name works as before. |
@@ -150,7 +151,8 @@ The update script of the settings panel is not copied. It assumes the layout of 
 ## Tests
 
 `test/run.sh` runs every `*_spec.lua`, `*_spec.js`, and `*_spec.py` under this directory. It needs Lua 5.4 and Node.js.
-`test/run.sh body-owner_spec natsume/control_spec thin-shell_spec` runs the specs of the adapter only.
+`test/run.sh body-owner_spec natsume/control_spec thin-shell_spec launcher_owner_spec listen_no_launcher_spec launcher_attach_spec`
+runs the specs of the adapter and of the launcher switch only (the CI job runs this list).
 The specs that need a Mac session, an installed asset pack, or the built renderer are not copied.
 The other specs of the old plugins come with their code. They have not been run in this repository yet,
 and the CI job runs only the specs of the adapter. Wiring in the rest is a later change.

@@ -101,7 +101,8 @@ it("open an app by its name through the system", function()
   eq(calls[1], "react success 好了。")
   r = judge("打开 没有这个应用"); calls = {}
   r.run()
-  ok(calls[1] and calls[1]:find("react failure 没找到", 1, true), tostring(calls[1]))
+  ok(calls[1] and calls[1]:find("react failure 没找到这个应用", 1, true), tostring(calls[1]))
+  ok(not calls[1]:find("没有这个应用", 1, true), "the app name is not in the spoken line")
 end)
 
 T.section("the commands that never needed it")

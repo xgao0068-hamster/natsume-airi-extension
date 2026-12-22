@@ -409,10 +409,11 @@ local function rules(raw)
   end
   local name = verb(W("open"))
   if name then
-    if not launcher() then   -- 没有启动器就没有应用表：按说的名字交给系统开，找不到就说一声
-      return { kind = "do", app = true, why = "打开 " .. name .. "（没有启动器，按名字开）", label = "打开 " .. name, run = function()
-        if hs.application.launchOrFocus(name) then N.react("success", "好了。")
-        else N.react("failure", "没找到「" .. name .. "」。"); tipShow("note", "没找到「" .. name .. "」", 3) end
+    if not launcher() then   -- 没有启动器就没有应用表：按说的名字（词表里的别名先换成应用名）交给系统开，找不到就说一声
+      local target = vocab.alias(name) or name
+      return { kind = "do", app = true, why = "打开 " .. target .. "（没有启动器，按名字开）", label = "打开 " .. target, run = function()
+        if hs.application.launchOrFocus(target) then N.react("success", "好了。")
+        else N.react("failure", "没找到这个应用。"); tipShow("note", "没找到「" .. target .. "」", 3) end   -- 名字只在本机的提示里，不进说的话（说的话会转给扩展）
       end }
     end
     local a, n = findApp(name)
