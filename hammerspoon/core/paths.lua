@@ -37,7 +37,7 @@ local function checkout(root)
   return nil
 end
 P.checkout = checkout                            -- 测试用：某个目录是不是 git 检出
-P.repo = checkout(dirOf(dirOf(P.app)))
+P.repo = checkout(P.app)   -- 这个仓库里 hammerspoon/ 的上一级就是仓库根（P.app）；旧 fork 里是再上两级
 
 local function localStore()
   local ok, store = pcall(require, "core.store")

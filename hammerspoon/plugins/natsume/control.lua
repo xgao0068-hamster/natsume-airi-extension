@@ -26,7 +26,7 @@ C.REASONS = { meeting = true, dnd = true, game = true }
 local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
 
 local function quote(text)
-  local escaped = text:gsub('[%c"\\]', function(char)
+  local escaped = text:gsub('[\0-\31"\\\127]', function(char)
     return ESCAPES[char] or string.format("\\u%04x", char:byte())
   end)
   return '"' .. escaped .. '"'

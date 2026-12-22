@@ -33,33 +33,53 @@ S.EXPRESSIONS = {
 
 S.SCALE_STEP = 0.25
 S.DEFAULT_SCALE = 1
+S.MIN_STEP_SCALE, S.MAX_STEP_SCALE = 0.5, 2
+
+-- The keys of the local settings. The first three are the ones of the old body, with the same meaning,
+-- so that a switch back finds what the user chose. The size has its own key: the size of the extension
+-- window is not in the unit of the old body.
+S.KEYS = {
+  hidden = "zhimo.natsume.hidden",
+  muted = "zhimo.natsume.muted",
+  mode = "zhimo.natsume.mode",
+  scale = "zhimo.natsume.extensionScale",
+}
 
 local function noop() end
 
 -- deps:
 --   control   the client of control.lua
 --   ja, voice the modules of the old body that other plugins read (pure code, no window)
+--   store     get(key), set(key, value): the local settings
+--   emit      the bus: the other plugins listen to `natsume.react` and `natsume.turn`
 --   screen()  the main screen, for `where`
 --   log(text) one line
 function S.new(deps)
   local control = deps.control
-  local scale = S.DEFAULT_SCALE
-  local shown = true
-  local mode = "desktop"
-  local muted = false
+  local store = deps.store or { get = function() return nil end, set = function() end }
+  local emit = deps.emit or function() end
+  local scale = tonumber(store.get(S.KEYS.scale)) or S.DEFAULT_SCALE
+  local shown = store.get(S.KEYS.hidden) ~= true
+  local mode = store.get(S.KEYS.mode) == "top" and "top" or "desktop"
+  local muted = store.get(S.KEYS.muted) == true
 
   local self = {
     owner = "extension",
     ja = deps.ja,
     voice = deps.voice,
     -- Read by the watchers. The sizes of the old body do not mean anything here.
-    config = { box = { w = 0, h = 0 }, scale = { default = S.DEFAULT_SCALE, min = 0.5, max = 2, step = S.SCALE_STEP } },
+    config = { box = { w = 0, h = 0 }, scale = { default = S.DEFAULT_SCALE, min = S.MIN_STEP_SCALE, max = S.MAX_STEP_SCALE, step = S.SCALE_STEP } },
+    walking = false,   -- a field in the old body, not a function
   }
+
+  -- A stand-in for the window of the old body. The plugins ask it if she is visible and where her frame is.
+  local window = { isVisible = function() return shown end, frame = function() return nil end }
+  for _, name in ipairs({ "show", "hide", "level", "orderAbove" }) do window[name] = function() end end
 
   -- Actions that go to the extension ------------------------------------------------------------
 
-  function self.show() shown = true; return control.show() end
-  function self.hide() shown = false; return control.hide() end
+  function self.show() shown = true; store.set(S.KEYS.hidden, false); return control.show() end
+  function self.hide() shown = false; store.set(S.KEYS.hidden, true); return control.hide() end
   function self.home() return control.home() end
   function self.quiet(on, reason) return control.quiet(on, reason) end
 
@@ -67,38 +87,54 @@ function S.new(deps)
     value = tonumber(value)
     if not value then return false end
     scale = value
+    store.set(S.KEYS.scale, scale)
     return control.size(scale)
   end
   function self.resize(direction)
     local step = direction and direction < 0 and -S.SCALE_STEP or S.SCALE_STEP
-    return self.setScale(scale + step)
+    return self.setScale(math.max(S.MIN_STEP_SCALE, math.min(S.MAX_STEP_SCALE, scale + step)))
   end
   function self.scale() return scale end
 
   function self.say(text) return control.say(text) end
-  self.speakOnly = function(text) return control.say(text) end   -- no voice in the extension: the bubble only
+  -- No voice in the extension: the bubble only. The caller waits for the start of the voice, so it is
+  -- told at once that the voice lasts no time.
+  function self.speakOnly(text, onStart)
+    local sent = control.say(text)
+    if type(onStart) == "function" then pcall(onStart, 0) end
+    return sent
+  end
 
   -- kind: what happened ("success", "failure", ...). text: the line for the bubble, if any.
   function self.react(kind, text)
     local name = S.EXPRESSIONS[kind]
     if name then control.react(name) end
     if type(text) == "string" and text ~= "" then control.say(text) end
+    emit("natsume.react", kind, text)
     return true
   end
+
+  -- One event of a voice turn. The old body drives its state machine with it. Here it only tells the
+  -- plugins that listen on the bus.
+  function self.turn(event, payload) emit("natsume.turn", event, payload) end
 
   -- Actions that only the old body could do ------------------------------------------------------
 
   for _, name in ipairs({
-    "turn", "feedback", "hush", "face", "setFacing", "clearBubble", "holdBubble", "releaseBubble", "hold", "fade",
-    "watchHover", "setWeather", "setBadge", "study", "tea", "walk", "stopWalk", "walkNow", "settle", "seatReact",
+    "feedback", "hush", "face", "setFacing", "clearBubble", "holdBubble", "releaseBubble", "hold", "fade",
+    "watchHover", "setWeather", "setBadge", "walk", "stopWalk", "walkNow", "settle", "seatReact",
     "setHome", "setMode", "setStayDesktop", "windowMoved", "standOn", "jumpTo", "toDock", "lift", "drop", "push",
     "glance", "summon", "gesture", "stop",
   }) do
     self[name] = noop
   end
   function self.claimClick() return noop end                -- the undo function of a click claim
-  function self.setMuted(value) muted = value == true end
-  function self.setMode(value) if value == "top" or value == "desktop" then mode = value end end
+  -- The extension has no voice and no pose for a cup of tea: "not started" makes the watcher show a bubble instead.
+  function self.tea() return false, "extension" end
+  function self.setMuted(value) muted = value == true; store.set(S.KEYS.muted, muted) end
+  function self.setMode(value)
+    if value == "top" or value == "desktop" then mode = value; store.set(S.KEYS.mode, mode) end
+  end
 
   -- Questions about the old body -------------------------------------------------------------------
 
@@ -106,13 +142,18 @@ function S.new(deps)
   function self.mode() return mode end
   function self.muted() return muted end
   function self.stayDesktop() return false end
-  function self.renderStatus() return "extension", "the extension draws Natsume" end
+  function self.renderStatus() return "extension", "身体在官方 AIRI 的扩展里" end
   function self.gestures() return {} end
-  function self.webview() return nil end
+  function self.webview() return window end
   function self.frontWindow() return nil end
-  for _, name in ipairs({ "lifted", "sitting", "walking", "busy", "away", "calm", "skipWhileEdge", "edgeHidden" }) do
+  function self.windows() return {} end   -- the list of windows that she can stand on: the extension reads them, not Hammerspoon
+  function self.winById() return nil end
+  function self.windowOK() return nil end
+  for _, name in ipairs({ "lifted", "sitting", "busy", "away", "skipWhileEdge", "edgeHidden" }) do
     self[name] = function() return false end
   end
+  -- She is never busy walking, talking, or held: the watchers may speak.
+  function self.calm() return true end
   -- Not "dock", "window", or "air": the watchers that make her climb a window do not start.
   function self.ground() return { kind = "extension" } end
   function self.where()
@@ -138,8 +179,15 @@ function S.new(deps)
       if panel and panel.open then panel.open() end
     elseif cmd == "quit" then
       local launcher = ctx and ctx.use("launcher")
-      if launcher and launcher.show then launcher.show({ query = "quit Hammerspoon" }) end
+      if launcher and launcher.show then launcher.show({ query = "退出 Hammerspoon" }) end
     end
+  end
+
+  -- Tells the extension what the user chose earlier (hidden, size). The extension may not run yet: then the
+  -- commands are dropped, and it starts with its own defaults.
+  function self.sync()
+    if not shown then control.hide() end
+    if scale ~= S.DEFAULT_SCALE then control.size(scale) end
   end
 
   return self
@@ -153,16 +201,23 @@ function S.start(ctx, deps)
     path = deps.path,
     exists = function(path) return hs.fs.attributes(path, "mode") ~= nil end,
     socket = function(callback) return hs.socket.new(callback) end,
-    after = function(seconds, fn) return ctx.after(seconds, fn) end,
+    after = function(seconds, fn)
+      local timer = ctx.after(seconds, fn)
+      -- A stopped timer is also let go, so that the plugin does not keep one entry per command.
+      return { stop = function() pcall(function() timer:stop() end); if ctx.drop then ctx.drop(timer) end end }
+    end,
     log = deps.log,
   })
   local self = S.new({
     control = control,
     ja = deps.ja,
     voice = deps.voice,
+    store = require("core.store"),
+    emit = ctx.emit,
     screen = function() return hs.screen.mainScreen() end,
     log = deps.log,
   })
+  self.sync()
   ctx.on("launcher.done", function(text) self.react("success", text) end)
   ctx.on("launcher.fail", function(text) self.react("failure", text) end)
   ctx.on("natsume.command", function(cmd) self.command(cmd, ctx) end)

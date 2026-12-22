@@ -67,6 +67,19 @@ is off), `natsume-settings` (the panel), and `natsume` (the shell and the old bo
 Gone, because the official AIRI takes over: `natsume-roam`, `natsume-airi`, `natsume-ask`, `natsume-chat`.
 The update script of the settings panel is not copied. It assumes the layout of the old checkout.
 
+## Known gaps
+
+- The size slider and the update button of the settings panel still point at the old body and the old checkout.
+  The panel reads `zhimo.natsume.scale`. The shell keeps the size of the extension in its own key
+  (`zhimo.natsume.extensionScale`), because the unit is not the same. Pointing the panel at the extension is a later change.
+- The option cards that the desktop watchers show next to her need her window frame. The shell has none, so those cards do not show.
+  The lines and the bubbles are not affected.
+- The watchers that make her climb a window or sit on one do nothing in the `extension` mode: the extension does the physics.
+- The settings catalog and a few copied specs still mention the plugins that are gone and `update.sh`.
+  `plugins/natsume-settings/panel_spec.lua`, `plugins/natsume/voice_spec.lua`, and `test/paths_spec.lua` are the ones known to need an update.
+- The shell sends the hidden state and the size to the extension once, when it starts. A command that finds the
+  extension not running is dropped, and nothing is sent again later.
+
 ## Install
 
 `init.lua`, `core`, `plugins`, and `plugins.json` of this directory are linked into `~/.hammerspoon/`.
