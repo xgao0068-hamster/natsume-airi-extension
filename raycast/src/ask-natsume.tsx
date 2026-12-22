@@ -1,0 +1,136 @@
+import type { AskViewState } from './lib/ask-session'
+import type { AskErrorCode } from './lib/errors'
+
+import { Action, ActionPanel, Detail, List, Toast, openExtensionPreferences, showToast, useNavigation } from '@raycast/api'
+import { useRef, useState, useSyncExternalStore } from 'react'
+
+import { askDeps } from './env'
+import { AskSession } from './lib/ask-session'
+import { nodeExec } from './lib/exec-node'
+import { AFTER_SEND_NOTE, ASK_ERROR_TEXTS, ASK_TEXTS, PHASE_TEXTS, QUEUED_TEXT } from './lib/texts'
+
+/** The errors for which the official app is the thing to open. */
+const OPEN_AIRI_CODES: readonly AskErrorCode[] = ['not-running', 'auth-timeout', 'not-ready']
+const PREFERENCE_CODES: readonly AskErrorCode[] = ['no-token', 'bad-token']
+/** The errors after which the user may want to ask again by hand. */
+const ASK_AGAIN_CODES: readonly AskErrorCode[] = ['no-answer', 'connection-lost', 'server-error', 'frame-too-large', 'aborted', 'busy', 'too-long']
+
+function quote(text: string): string {
+  return text.split('\n').map(line => `> ${line}`).join('\n')
+}
+
+function renderMarkdown(state: AskViewState): string {
+  const head = `## ${ASK_TEXTS.youHeading}\n\n${quote(state.question)}\n\n`
+  if (state.status === 'done')
+    return `${head}## ${ASK_TEXTS.natsumeHeading}\n\n${state.text}`
+  if (state.status === 'running') {
+    const wait = state.phase === 'queued' ? QUEUED_TEXT : PHASE_TEXTS[state.phase]
+    return state.text === ''
+      ? `${head}${wait}`
+      : `${head}## ${ASK_TEXTS.natsumeHeading}\n\n${state.text}\n\n---\n\n${wait}`
+  }
+  const message = ASK_ERROR_TEXTS[state.code]
+  const note = state.afterSend ? `\n\n${AFTER_SEND_NOTE}` : ''
+  const partial = state.partial === '' ? '' : `\n\n## ${ASK_TEXTS.natsumeHeading}\n\n${state.partial}`
+  return `${head}### ${message.title}\n\n${message.detail}${note}${partial}`
+}
+
+/** Opens the official app by its name. It says so when that did not work. */
+async function openAiri(): Promise<void> {
+  const result = await nodeExec('/usr/bin/open', ['-a', 'AIRI'], { timeoutMs: 10_000, maxBytes: 1000 })
+  if (result.code !== 0)
+    await showToast({ style: Toast.Style.Failure, title: ASK_TEXTS.openAiriFailed, message: ASK_TEXTS.openAiriFailedDetail })
+}
+
+function AnswerScreen(props: { initial: AskSession }) {
+  const { pop } = useNavigation()
+  // A new session is made only by an action of the user ("ask again by hand").
+  const [session, setSession] = useState(props.initial)
+  const state = useSyncExternalStore(session.subscribe, session.getState)
+
+  const askAgainByHand = () => {
+    setSession(new AskSession(state.question, askDeps()))
+  }
+
+  return (
+    <Detail
+      isLoading={state.status === 'running'}
+      navigationTitle={ASK_TEXTS.screenTitle}
+      markdown={renderMarkdown(state)}
+      actions={(
+        <ActionPanel>
+          {state.status === 'done' && (
+            <Action.CopyToClipboard title={ASK_TEXTS.copy} content={state.text} />
+          )}
+          {state.status === 'running' && (
+            <Action
+              title={ASK_TEXTS.cancel}
+              onAction={() => {
+                session.cancel()
+                pop()
+              }}
+            />
+          )}
+          {state.status === 'failed' && OPEN_AIRI_CODES.includes(state.code) && (
+            <Action title={ASK_TEXTS.openAiri} onAction={openAiri} />
+          )}
+          {state.status === 'failed' && PREFERENCE_CODES.includes(state.code) && (
+            <Action title={ASK_TEXTS.openPreferences} onAction={openExtensionPreferences} />
+          )}
+          {state.status === 'failed' && (OPEN_AIRI_CODES.includes(state.code) || ASK_AGAIN_CODES.includes(state.code)) && (
+            <Action title={ASK_TEXTS.resend} onAction={askAgainByHand} />
+          )}
+          <Action title={ASK_TEXTS.askAgain} onAction={pop} />
+        </ActionPanel>
+      )}
+    />
+  )
+}
+
+/**
+ * The screen where the user types. In a form the main key would be Command and Return, so the
+ * input is the search bar of a list, and the one item of the list sends on Return.
+ */
+export default function Command() {
+  const { push } = useNavigation()
+  const [text, setText] = useState('')
+  // A second Return before the screen opens must not send a second question.
+  const sending = useRef(false)
+
+  function submit() {
+    const question = text
+    if (question.trim() === '' || sending.current)
+      return
+    sending.current = true
+    // The question is sent here, once, when the user presses Return. The screen below only shows the state.
+    const session = new AskSession(question, askDeps())
+    push(<AnswerScreen initial={session} />, () => {
+      sending.current = false
+      setText('')
+    })
+  }
+
+  return (
+    <List
+      filtering={false}
+      searchText={text}
+      onSearchTextChange={setText}
+      navigationTitle={ASK_TEXTS.screenTitle}
+      searchBarPlaceholder={ASK_TEXTS.hintTitle}
+    >
+      {text.trim() === ''
+        ? <List.EmptyView title={ASK_TEXTS.hintTitle} description={ASK_TEXTS.hintDetail} />
+        : (
+            <List.Item
+              title={text}
+              subtitle={ASK_TEXTS.itemSubtitle}
+              actions={(
+                <ActionPanel>
+                  <Action title={ASK_TEXTS.submit} onAction={submit} />
+                </ActionPanel>
+              )}
+            />
+          )}
+    </List>
+  )
+}
