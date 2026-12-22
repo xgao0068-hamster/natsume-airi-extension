@@ -1,0 +1,1 @@
+# Specs that need a Mac session or a built renderer. None are copied into this repository.

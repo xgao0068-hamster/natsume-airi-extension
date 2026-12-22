@@ -1,0 +1,154 @@
+-- The client of the control socket of the AIRI extension (`natsume.sock`).
+--
+-- It writes one JSON object per line, in the shapes of extension/shared/messages.ts
+-- (`controlCommandSchema`). The extension rejects a line with any field it does not know, so this file
+-- builds each line from a fixed list of fields and nothing else.
+--
+-- Nothing here waits and nothing here queues:
+--   * The socket file is missing (the extension is not running): the command is dropped, quietly.
+--   * Each command uses its own short connection. A connection that answers nothing is closed after
+--     TIMEOUT seconds. A stale connection after a restart or a sleep can never block a later command.
+--   * At most MAX_OPEN connections are open at once. More commands are dropped.
+--   * The log has the type of a command and the reason of a drop. It never has the text of a `say`.
+local C = {}
+
+C.VERSION = 1
+-- The limits are the ones of extension/shared/limits.ts.
+C.TEXT_UNITS = 2000
+C.NAME_UNITS = 64
+C.LINE_BYTES = 16 * 1024
+C.MIN_SCALE = 0.1
+C.MAX_SCALE = 4
+C.TIMEOUT = 2
+C.MAX_OPEN = 8
+C.REASONS = { meeting = true, dnd = true, game = true }
+
+local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
+
+local function quote(text)
+  local escaped = text:gsub('[\0-\31"\\\127]', function(char)
+    return ESCAPES[char] or string.format("\\u%04x", char:byte())
+  end)
+  return '"' .. escaped .. '"'
+end
+
+-- Cuts the text to at most `limit` UTF-16 units (the unit of the schema). Returns nil when the
+-- text is not valid UTF-8: such a text is dropped, not sent.
+local function limitText(text, limit)
+  if type(text) ~= "string" or utf8.len(text) == nil then return nil end
+  local used = 0
+  for position, code in utf8.codes(text) do
+    local width = code > 0xFFFF and 2 or 1
+    if used + width > limit then return text:sub(1, position - 1) end
+    used = used + width
+  end
+  return text
+end
+
+local function number(value)
+  return (string.format("%.6g", value):gsub(",", "."))
+end
+
+-- command -> line (without the end of line), or nil and the reason.
+-- command: { type = "show" | "hide" | "home" } | { type = "size", scale } | { type = "say", text }
+--          | { type = "react", name } | { type = "quiet", on, reason }
+function C.encode(command)
+  if type(command) ~= "table" then return nil, "invalid" end
+  local kind = command.type
+  local head = '{"v":' .. C.VERSION .. ',"type":' .. quote(tostring(kind))
+  local line
+  if kind == "show" or kind == "hide" or kind == "home" then
+    line = head .. "}"
+  elseif kind == "size" then
+    local scale = command.scale
+    if math.type(scale) == nil or scale ~= scale or scale == math.huge or scale == -math.huge then return nil, "invalid" end
+    scale = math.max(C.MIN_SCALE, math.min(C.MAX_SCALE, scale))
+    line = head .. ',"scale":' .. number(scale) .. "}"
+  elseif kind == "say" then
+    local text = limitText(command.text, C.TEXT_UNITS)
+    if not text or text == "" then return nil, "invalid" end
+    line = head .. ',"text":' .. quote(text) .. "}"
+  elseif kind == "react" then
+    local name = limitText(command.name, C.NAME_UNITS)
+    if not name or name == "" then return nil, "invalid" end
+    line = head .. ',"name":' .. quote(name) .. "}"
+  elseif kind == "quiet" then
+    if type(command.on) ~= "boolean" then return nil, "invalid" end
+    line = head .. ',"on":' .. tostring(command.on)
+    if command.reason ~= nil and C.REASONS[command.reason] then line = line .. ',"reason":' .. quote(command.reason) end
+    line = line .. "}"
+  else
+    return nil, "unknown-type"
+  end
+  if #line + 1 > C.LINE_BYTES then return nil, "too-large" end
+  return line
+end
+
+-- deps:
+--   path()                the path of the socket, or nil
+--   exists(path)          true when the file is there
+--   socket(callback)      makes an hs.socket (the callback gets the data that arrives), or nil
+--   after(seconds, fn)    a one-shot timer; the client keeps the reference
+--   log(text)             one line, no private text
+function C.new(deps)
+  local client = { open = 0, dropped = 0 }
+  local alive = {}   -- the connections and their timers stay referenced until they are closed
+
+  local function drop(why, kind)
+    client.dropped = client.dropped + 1
+    if deps.log then deps.log("control: dropped " .. tostring(kind) .. " (" .. why .. ")") end
+    return false
+  end
+
+  -- command -> true when the line was handed to a connection
+  function client.send(command)
+    local line, why = C.encode(command)
+    if not line then return drop(why, command and command.type) end
+    local path = deps.path()
+    if type(path) ~= "string" or path == "" or not deps.exists(path) then return drop("not-running", command.type) end
+    if client.open >= C.MAX_OPEN then return drop("busy", command.type) end
+
+    local entry = { closed = false }
+    local function close()
+      if entry.closed then return end
+      entry.closed = true
+      client.open = client.open - 1
+      alive[entry] = nil
+      if entry.timer then pcall(function() entry.timer:stop() end) end
+      if entry.socket then pcall(function() entry.socket:disconnect() end) end
+    end
+    entry.close = close
+
+    local ok, made = pcall(deps.socket, function() close() end)   -- the answer line: the command is done
+    if not ok or not made then return drop("no-socket", command.type) end
+    entry.socket = made
+    client.open = client.open + 1
+    alive[entry] = true
+    entry.timer = deps.after(C.TIMEOUT, close)
+    local started = pcall(function()
+      made:connect(path, function()
+        if entry.closed then return end
+        made:write(line .. "\n")
+        made:read("\n")
+      end)
+    end)
+    if not started then close(); return drop("connect", command.type) end
+    return true
+  end
+
+  function client.close()
+    for entry in pairs(alive) do entry.close() end
+  end
+
+  for _, kind in ipairs({ "show", "hide", "home" }) do
+    client[kind] = function() return client.send({ type = kind }) end
+  end
+  function client.size(scale) return client.send({ type = "size", scale = scale }) end
+  function client.say(text) return client.send({ type = "say", text = text }) end
+  function client.react(name) return client.send({ type = "react", name = name }) end
+  function client.quiet(on, reason) return client.send({ type = "quiet", on = on, reason = reason }) end
+
+  return client
+end
+
+return C

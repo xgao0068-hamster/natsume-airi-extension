@@ -1,0 +1,148 @@
+-- 扩展控制口的客户端：plugins/natsume/control.lua。
+-- 行的格式用 test/fixtures/control-lines.json，同一份由扩展那边的 hammerspoon-contract.test.ts 逐行过 controlCommandSchema。
+local T = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "../../test/framework.lua")
+local it, eq, ok, has = T.it, T.eq, T.ok, T.has
+local C = require("plugins.natsume.control")
+
+local fixture = hs.json.decode(T.read(T.root .. "/test/fixtures/control-lines.json"))
+
+-- 假的套接字：连上、写、读、断开都记下来，要答案时自己调 answer。
+local function world(opts)
+  opts = opts or {}
+  local w = { sockets = {}, timers = {}, logs = {}, present = opts.present ~= false }
+  w.client = C.new({
+    path = function() return opts.path == nil and "/tmp/natsume.sock" or opts.path end,
+    exists = function() return w.present end,
+    socket = function(callback)
+      if opts.noSocket then return nil end
+      local s = { written = {}, reads = {}, disconnected = false, callback = callback }
+      function s:connect(path, done) s.path = path; s.connectDone = done end
+      function s:write(data) s.written[#s.written + 1] = data end
+      function s:read(delim) s.reads[#s.reads + 1] = delim end
+      function s:disconnect() s.disconnected = true end
+      w.sockets[#w.sockets + 1] = s
+      return s
+    end,
+    after = function(seconds, fn)
+      local t = { seconds = seconds, fn = fn, stopped = false }
+      function t:stop() t.stopped = true end
+      w.timers[#w.timers + 1] = t
+      return t
+    end,
+    log = function(text) w.logs[#w.logs + 1] = text end,
+  })
+  return w
+end
+
+T.section("encode：每一行都是扩展认的那几种")
+
+for _, case in ipairs(fixture.lines) do
+  it("行：" .. case.label, function()
+    eq(C.encode(case.command), case.line)
+  end)
+end
+
+for _, case in ipairs(fixture.rejects) do
+  it("丢掉：" .. case.label, function()
+    local line = C.encode(case.command)
+    eq(line, nil)
+  end)
+end
+
+it("say 超过 2000 个 UTF-16 单位：在字符边界上截断", function()
+  local line = C.encode({ type = "say", text = string.rep("字", 2500) })
+  local text = hs.json.decode(line).text
+  eq(utf8.len(text), 2000)
+  local astral = C.encode({ type = "say", text = string.rep("\u{1F600}", 1500) })   -- 一个占两个单位：最多 1000 个
+  eq(utf8.len(hs.json.decode(astral).text), 1000)
+end)
+
+it("say 不是合法 UTF-8：丢掉，不发半截", function()
+  eq(C.encode({ type = "say", text = "a\xffb" }), nil)
+end)
+
+it("一行不超过 16 KB（最坏情况：2000 个要转义的控制字符）", function()
+  local line = C.encode({ type = "say", text = string.rep("\1", 2000) })
+  ok(line and #line + 1 <= C.LINE_BYTES, "行太长")
+end)
+
+it("只有清单上的字段：没有别的东西能夹带", function()
+  local line = C.encode({ type = "say", text = "x", title = "窗口标题", clipboard = "剪贴板", app = "应用" })
+  eq(line, '{"v":1,"type":"say","text":"x"}')
+end)
+
+T.section("send：不等、不排队、不卡")
+
+it("扩展没在跑（套接字文件不在）：安静丢掉，不建连接", function()
+  local w = world({ present = false })
+  eq(w.client.say("你好"), false)
+  eq(#w.sockets, 0)
+  eq(w.client.open, 0)
+end)
+
+it("没有路径：丢掉", function()
+  local w = world({ path = "" })
+  eq(w.client.show(), false)
+  eq(#w.sockets, 0)
+end)
+
+it("在跑：连上以后写一行带换行的，再等一行答复", function()
+  local w = world()
+  eq(w.client.say("你好"), true)
+  local s = w.sockets[1]
+  eq(s.path, "/tmp/natsume.sock")
+  eq(#s.written, 0, "连上以前不写")
+  s.connectDone()
+  eq(s.written[1], '{"v":1,"type":"say","text":"你好"}\n')
+  eq(s.reads[1], "\n")
+  eq(w.client.open, 1)
+  s.callback('{"v":1,"ok":true}\n')
+  ok(s.disconnected, "答复到了就断开")
+  eq(w.client.open, 0)
+  ok(w.timers[1].stopped, "计时器也停了")
+end)
+
+it("答复一直不来：到点断开，不留着（睡眠、崩溃、重启后的旧连接）", function()
+  local w = world()
+  w.client.hide()
+  eq(w.timers[1].seconds, C.TIMEOUT)
+  w.timers[1].fn()
+  ok(w.sockets[1].disconnected)
+  eq(w.client.open, 0)
+  w.sockets[1].connectDone()   -- 断开以后才到的连上回调：什么也不写
+  eq(#w.sockets[1].written, 0)
+end)
+
+it("同时最多 MAX_OPEN 个连接，再来的丢掉；有一个关了又能发", function()
+  local w = world()
+  for _ = 1, C.MAX_OPEN do eq(w.client.show(), true) end
+  eq(w.client.show(), false)
+  eq(#w.sockets, C.MAX_OPEN)
+  w.timers[1].fn()
+  eq(w.client.show(), true)
+end)
+
+it("建不出套接字：丢掉，计数不漏", function()
+  local w = world({ noSocket = true })
+  eq(w.client.show(), false)
+  eq(w.client.open, 0)
+end)
+
+it("close 把还开着的都断开", function()
+  local w = world()
+  w.client.show(); w.client.hide()
+  w.client.close()
+  ok(w.sockets[1].disconnected and w.sockets[2].disconnected)
+  eq(w.client.open, 0)
+end)
+
+it("日志只有命令的类型和丢掉的原因，没有 say 的文字", function()
+  local w = world({ present = false })
+  w.client.say("机密的一句话")
+  eq(#w.logs, 1)
+  has(w.logs[1], "say")
+  has(w.logs[1], "not-running")
+  ok(not w.logs[1]:find("机密", 1, true), "日志里不该有文字")
+end)
+
+T.done()

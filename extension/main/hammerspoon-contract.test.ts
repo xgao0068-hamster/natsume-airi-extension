@@ -1,0 +1,88 @@
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { describe, expect, it } from 'vitest'
+
+import { LIMITS } from '../shared/limits'
+import { controlChannel } from '../shared/messages'
+import { resolveBodyOwner } from './body-owner'
+
+/**
+ * The Hammerspoon adapter (`hammerspoon/plugins/natsume`) is Lua. These tests keep it and the
+ * extension from drifting apart. Each side reads the same fixture file:
+ * the Lua specs check what the adapter writes, and this file checks that the extension accepts it.
+ */
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'hammerspoon')
+const fixtures = join(root, 'test', 'fixtures')
+
+async function readJson<T>(name: string): Promise<T> {
+  return JSON.parse(await readFile(join(fixtures, name), 'utf8')) as T
+}
+
+interface OwnerCase { label: string, hex: string, owner: 'extension' | 'hammerspoon' }
+interface LineCase { label: string, command: unknown, line: string, message: unknown }
+
+describe('the "who is the body" file, as the adapter and the extension read it', () => {
+  it('opens the window exactly when the adapter gives the body up', async () => {
+    const cases = await readJson<OwnerCase[]>('body-owner-cases.json')
+    expect(cases.length).toBeGreaterThanOrEqual(20)
+    for (const { label, hex, owner } of cases) {
+      // The same decoding as `readFile(path, 'utf8')`.
+      const text = Buffer.from(hex, 'hex').toString('utf8')
+      const decision = await resolveBodyOwner('/home/user/body-owner', async () => text)
+      expect(decision.openWindow, label).toBe(owner === 'extension')
+    }
+  })
+
+  it('has at least one case of each result, so a one-sided table cannot pass', async () => {
+    const owners = new Set((await readJson<OwnerCase[]>('body-owner-cases.json')).map(item => item.owner))
+    expect([...owners].sort()).toEqual(['extension', 'hammerspoon'])
+  })
+})
+
+describe('the lines that the adapter writes to the control socket', () => {
+  it('are accepted by the control channel, with the message that the fixture says', async () => {
+    const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
+    const types = new Set<string>()
+    for (const { label, line, message } of lines) {
+      const result = controlChannel.parse(line)
+      expect(result.ok, label).toBe(true)
+      expect(JSON.parse(line), label).toEqual(message)
+      if (result.ok)
+        types.add(result.value.type)
+    }
+    // Every command that the adapter can send is in the fixture.
+    expect([...types].sort()).toEqual(['hide', 'home', 'quiet', 'react', 'say', 'show', 'size'])
+  })
+
+  it('carry no field of a window title, a clipboard text, or an app name', async () => {
+    const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
+    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason'])
+    for (const { label, line } of lines) {
+      for (const key of Object.keys(JSON.parse(line) as object))
+        expect(allowed.has(key), `${label}: ${key}`).toBe(true)
+    }
+  })
+
+  it('uses the limits of the extension', async () => {
+    const source = await readFile(join(root, 'plugins', 'natsume', 'control.lua'), 'utf8')
+    const number = (name: string) => Number(new RegExp(`C\\.${name} = ([^\\n]+)`).exec(source)?.[1]?.replace(/\s*--.*$/, '').replace('16 * 1024', '16384'))
+    expect(number('TEXT_UNITS')).toBe(LIMITS.textChars)
+    expect(number('NAME_UNITS')).toBe(LIMITS.nameChars)
+    expect(number('LINE_BYTES')).toBe(LIMITS.controlLineBytes)
+    expect(number('MIN_SCALE')).toBe(0.1)
+    expect(number('MAX_SCALE')).toBe(4)
+  })
+
+  it('offers only the reasons of the quiet command that the extension knows', async () => {
+    const source = await readFile(join(root, 'plugins', 'natsume', 'control.lua'), 'utf8')
+    const body = /C\.REASONS = \{([^}]*)\}/.exec(source)?.[1] ?? ''
+    const reasons = [...body.matchAll(/(\w+) = true/g)].map(match => match[1])
+    expect(reasons.length).toBeGreaterThan(0)
+    for (const reason of reasons)
+      expect(controlChannel.parse({ v: 1, type: 'quiet', on: true, reason }).ok, reason).toBe(true)
+    expect(controlChannel.parse({ v: 1, type: 'quiet', on: true, reason: 'other' }).ok).toBe(false)
+  })
+})
