@@ -104,12 +104,13 @@ T.section("问题：她安静站着，没人拿着她")
 
 it("监视器会拿来判断的几个问题都是「没有」，所以他们照常说话", function()
   local svc = make()
-  for _, name in ipairs({ "lifted", "sitting", "walking", "busy", "away", "calm", "skipWhileEdge" }) do
+  for _, name in ipairs({ "lifted", "sitting", "busy", "away", "skipWhileEdge", "edgeHidden" }) do
     eq(svc[name](), false, name)
   end
   eq(svc.visible(), true)
   eq(svc.stayDesktop(), false)
-  eq(svc.webview(), nil)
+  eq(svc.webview():isVisible(), true)
+  eq(svc.webview():frame(), nil)
 end)
 
 it("ground 不是 dock、window、air：爬窗口的监视器不起", function()
