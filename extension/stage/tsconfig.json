@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    // The ported direction rules read `manifest.angles[0]` as a value, as the code they come from does.
+    "noUncheckedIndexedAccess": false
+  },
+  "include": ["src/**/*.ts", "../shared/**/*.ts"]
+}
