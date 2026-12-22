@@ -12,6 +12,14 @@ local vocab = L.vocab
 local natsumeCommand = L.natsumeCommand
 local tipShow = fwd("tipShow")
 
+-- The launcher is not running (it is handed to Raycast, core/launcher-owner.lua): the voice commands that
+-- need it say so and do nothing else. A command never fails without a word.
+local NO_LAUNCHER = "启动器关着，这个我做不了，请用 Raycast。"
+local function noLauncher(why)
+  return { kind = "now", why = why or "启动器没开", label = "启动器关着",
+    run = function() N.react("failure", NO_LAUNCHER); tipShow("note", NO_LAUNCHER, 3) end }
+end
+
 -- ---------------------------------------------------------------- 应用名
 local function squash(s) return (s or ""):lower():gsub("[%s%p]", "") end
 
@@ -150,7 +158,10 @@ local function runShortcut(c)
       drop(t)
       if code ~= 0 then N.react("failure", "这个快捷指令没跑起来。") end
     end, { "run", tostring(d["shortcuts"]) })); t:start()
-  elseif d["launcher"] then launcher().show({ query = tostring(d["launcher"]) }); return
+  elseif d["launcher"] then
+    local l = launcher()
+    if not l then N.react("failure", NO_LAUNCHER); tipShow("note", NO_LAUNCHER, 3); return end
+    l.show({ query = tostring(d["launcher"]) }); return
   elseif d["natsume"] then natsumeCommand(tostring(d["natsume"])); return
   else return end
   N.react("success", reply or "好了。")
@@ -259,7 +270,10 @@ end
 local function mediaDo(cmd)
   local l = launcher()
   local player = l and l.actions and l.actions.player
-  if not player then N.react("failure", "这个我做不了。"); return tipShow("note", "启动器播放器插件没开", 3) end
+  if not player then
+    local why = l and "启动器播放器插件没开" or "启动器关着"   -- 没有启动器：播放控制（播放、暂停、下一首……）做不了
+    N.react("failure", l and "这个我做不了。" or NO_LAUNCHER); return tipShow("note", why, 3)
+  end
   player(cmd, nil, function(ok, fail)
     log("媒体 %s → %s", cmd, ok and "好了" or tostring(fail))
     if not ok then N.react("failure", fail or "没做成。"); tipShow("note", fail or "没做成", 3)
@@ -332,7 +346,11 @@ local function rules(raw)
   else
     for _, w in ipairs(W("reload")) do
       if t:find(w, 1, true) and toHer(t:lower():find("hammerspoon", 1, true) or #t <= #w + 6) then
-        return { kind = "do", run = function() launcher().actions.reload("语音") end, why = "重载 Hammerspoon", label = "重载 Hammerspoon" }
+        return { kind = "do", why = "重载 Hammerspoon", label = "重载 Hammerspoon", run = function()
+          local l = launcher()
+          if l and l.actions and l.actions.reload then l.actions.reload("语音")
+          else after(0.2, hs.reload) end   -- 没有启动器：直接重载（启动器的动作也是这一句，加了一条日志）
+        end }
       end
     end
     -- 12-07（PRO-590，协调定）叫她出来的词（出来 / 出来吧 / 显示出来 → show）一直在听时很容易误听到：
@@ -379,20 +397,34 @@ local function rules(raw)
   end
   -- 只说「搜索」「搜」「搜一下」、后面没东西：打开启动器，搜索框空着接着打字（以前「搜索」会被 ^搜(.+) 当成去搜「索」）
   for _, w in ipairs(W("search")) do
-    if t == w then return { kind = "now", run = function() launcher().show({ query = "" }) end, why = "空搜索", label = "打开启动器" } end
+    if t == w then
+      if not launcher() then return noLauncher("空搜索，启动器没开") end
+      return { kind = "now", run = function() launcher().show({ query = "" }) end, why = "空搜索", label = "打开启动器" }
+    end
   end
   local q = verb(W("search"))
   if q and q ~= "" then
+    if not launcher() then return noLauncher("搜索，启动器没开") end
     return { kind = "do", run = function() launcher().actions.search(q) end, why = "搜索 " .. q, label = "搜索「" .. q .. "」" }
   end
   local name = verb(W("open"))
   if name then
+    if not launcher() then   -- 没有启动器就没有应用表：按说的名字（词表里的别名先换成应用名）交给系统开，找不到就说一声
+      local target = vocab.alias(name) or name
+      return { kind = "do", app = true, why = "打开 " .. target .. "（没有启动器，按名字开）", label = "打开 " .. target, run = function()
+        if hs.application.launchOrFocus(target) then N.react("success", "好了。")
+        else N.react("failure", "没找到这个应用。"); tipShow("note", "没找到「" .. target .. "」", 3) end   -- 名字只在本机的提示里，不进说的话（说的话会转给扩展）
+      end }
+    end
     local a, n = findApp(name)
     if a then return { kind = "do", app = true, run = function() launcher().actions.openApp(a.path, a.bundleID) end, why = "打开 " .. a.path, label = "打开 " .. a.name } end
     return { kind = "confirm", query = name, why = string.format("应用名对不上（候选 %s 个）", tostring(n or 0)) }
   end
   local kill = verb(W("turnOff"))
-  if kill then return { kind = "confirm", query = "k " .. kill, why = "结束进程要确认" } end
+  if kill then
+    if not launcher() then return noLauncher("结束进程，启动器没开") end   -- 结束进程要在启动器里确认
+    return { kind = "confirm", query = "k " .. kill, why = "结束进程要确认" }
+  end
   return { kind = "none" }
 end
 

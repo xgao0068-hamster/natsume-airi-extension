@@ -207,7 +207,11 @@ end
 -- 打开命令那一屏：只叫了名字（叫夏目进来的接着录），或按键进来
 local function openScreen(c)
   local l = launcher()
-  if not l then return false end
+  if not l then   -- 启动器让给 Raycast 了：没有命令屏。收掉这一轮（不然一直停在「在听」），说一句，不静默
+    cmdStop("启动器没开", true)
+    N.react("failure", "启动器关着，叫了名字请把话接着说完。")
+    return false
+  end
   c.screen = true
   l.show({ voice = { state = "ack", word = c.word, cmds = L.voiceCmds(), still = st.reduceMotion or nil } })
   if not (l.visible and l.visible()) then cmdStop("启动器弹不出来", true); return false end   -- 取色正占着屏幕……
