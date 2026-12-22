@@ -1,4 +1,4 @@
-import type { FrameOut, WorldInfo } from './character'
+import type { FrameOut, HintOut, WorldInfo } from './character'
 import type { WindowSnapshot } from './window-scanner'
 
 import { describe, expect, it } from 'vitest'
@@ -79,6 +79,7 @@ function setup(world: Partial<WorldInfo> = {}) {
   const env = new Env()
   const frames: FrameOut[] = []
   const rates: number[] = []
+  const hints: HintOut[] = []
   const character = createCharacter({
     now: () => env.now,
     after: env.after,
@@ -86,9 +87,10 @@ function setup(world: Partial<WorldInfo> = {}) {
     log: () => {},
     emit: frame => frames.push(frame),
     scanRate: hz => rates.push(hz),
+    hint: hint => hints.push(hint),
   })
   const start = (extra: Partial<WorldInfo> = {}) => character.setWorld({ ...WORLD, ...world, ...extra })
-  return { env, frames, rates, character, start, last: () => frames[frames.length - 1] as FrameOut }
+  return { env, frames, rates, hints, character, start, last: () => frames[frames.length - 1] as FrameOut }
 }
 
 type Fixture = ReturnType<typeof setup>
@@ -677,3 +679,369 @@ describe('the Dock edge again (B01)', () => {
     expect(t.last()).toMatchObject({ y: 25 + 800 + 2 - WINDOW_HEIGHT })
   })
 })
+
+// ---------------------------------------------------------------------------
+// Sitting (B03, B16)
+// ---------------------------------------------------------------------------
+
+// The sit pose of the test world: the seat line is 200 points below the top of the window, and the soles are at 280. So
+// the head (60) is 140 points above the seat, the legs hang 80 points below it, the bottom of the box is 100 points
+// below the seat line, and the sizes of the seat rules are multiplied by 140 / 105.
+const SIT = { seatY: 200, bottom: 280 }
+const K_SIT = 140 / 105
+const SEAT_DROP = WINDOW_HEIGHT - SIT.seatY
+
+/** A wide window with room above it, at y = 500. She sits on its top edge. */
+const WIDE: Row = { id: 4, pid: 40, x: 100, y: 500, w: 800, h: 400 }
+/** A window at the top of the screen. She sits on the board below its top edge. */
+const TOP: Row = { id: 5, pid: 50, x: 100, y: 25, w: 900, h: 700 }
+
+function sitWorld(t: Fixture, rows: Row[] = [WIDE]): void {
+  t.start({ sit: SIT })
+  t.character.onSnapshot(snapshot(rows))
+}
+
+/** Picks her up with the pointer at (px, py) and the window at (wx, wy). The middle of the figure is 100 points right of the window. */
+function hold(t: Fixture, wx: number, wy: number, px = wx + 100, py = wy + 200): void {
+  t.character.grab(px, py, wx, wy)
+}
+
+/** The state of the last line that the body told. */
+function lastHint(t: Fixture): HintOut | undefined {
+  return t.hints[t.hints.length - 1]
+}
+
+describe('the line of the seat while she is held (B16)', () => {
+  it('shows a dashed line at the top edge when her feet are near it, as wide as the board and centered under her', () => {
+    const t = setup()
+    sitWorld(t)
+    hold(t, 400, 202)
+    const half = 121 * K_SIT / 2
+    expect(lastHint(t)).toEqual({ state: 'hint', x1: Math.round(500 - half), x2: Math.round(500 + half), y: 500 })
+  })
+
+  it('becomes solid when the pointer stays for 0.15 seconds, with no more message from the pointer', () => {
+    const t = setup()
+    sitWorld(t)
+    hold(t, 400, 202)
+    t.env.advance(0.14)
+    expect(lastHint(t)?.state).toBe('hint')
+    t.env.advance(0.03)
+    expect(lastHint(t)?.state).toBe('sure')
+    expect(lastHint(t)).toMatchObject({ y: 500 })
+  })
+
+  it('starts the wait again when the pointer moves more than 8 points', () => {
+    const t = setup()
+    sitWorld(t)
+    hold(t, 400, 202)
+    t.env.advance(0.1)
+    t.character.drag(520, 402, 410, 202)
+    t.env.advance(0.1)
+    expect(lastHint(t)?.state).toBe('hint')
+    t.env.advance(0.1)
+    expect(lastHint(t)?.state).toBe('sure')
+  })
+
+  it('stays when the pointer moves a little, and follows the window of the pointer', () => {
+    const t = setup()
+    sitWorld(t)
+    hold(t, 400, 202)
+    t.env.advance(0.1)
+    t.character.drag(505, 402, 405, 202)
+    t.env.advance(0.1)
+    expect(lastHint(t)?.state).toBe('sure')
+  })
+
+  it('goes away when her feet are far from every edge, and when she is let go', () => {
+    const t = setup()
+    sitWorld(t)
+    hold(t, 400, 202)
+    expect(lastHint(t)?.state).toBe('hint')
+    // The feet are 200 points above the edge: farther than 60 times the size.
+    t.character.drag(500, 202, 400, 0)
+    expect(lastHint(t)).toEqual({ state: 'off' })
+    t.character.drag(500, 402, 400, 202)
+    expect(lastHint(t)?.state).toBe('hint')
+    t.character.release(0, 0, 400, 202)
+    expect(lastHint(t)).toEqual({ state: 'off' })
+  })
+
+  it('shows nothing when the stage has not told the sit pose, or in a game, or without a window under her', () => {
+    const t = setup()
+    t.start()
+    t.character.onSnapshot(snapshot([WIDE]))
+    hold(t, 400, 202)
+    expect(t.hints).toEqual([])
+
+    const game = setup()
+    sitWorld(game)
+    game.character.setGame(true)
+    hold(game, 400, 202)
+    expect(game.hints).toEqual([])
+
+    const bare = setup()
+    sitWorld(bare, [])
+    hold(bare, 400, 202)
+    expect(bare.hints).toEqual([])
+  })
+
+  it('does not tell the same line twice', () => {
+    const t = setup()
+    sitWorld(t)
+    hold(t, 400, 202)
+    const count = t.hints.length
+    t.character.drag(500, 402, 400, 202)
+    t.character.drag(500, 402, 400, 202)
+    expect(t.hints.length).toBe(count)
+  })
+
+  it('does not offer a window that is narrower than the board, nor one that a window in front hides', () => {
+    const narrow = setup()
+    sitWorld(narrow, [{ ...WIDE, w: 250 }])
+    hold(narrow, 400, 202)
+    expect(narrow.hints).toEqual([])
+
+    const covered = setup()
+    sitWorld(covered, [{ id: 9, x: 350, y: 300, w: 300, h: 150 }, WIDE])
+    hold(covered, 400, 202)
+    expect(covered.hints).toEqual([])
+  })
+})
+
+describe('sitting on the top edge of a window (B16)', () => {
+  function sit(t: Fixture, rows: Row[] = [WIDE]) {
+    sitWorld(t, rows)
+    hold(t, 400, 202)
+    t.env.advance(0.2)
+    t.character.release(0, 0, 400, 202)
+  }
+
+  it('sits when she is let go on a solid line: the seat line is on the top edge, and the frame says she sits', () => {
+    const t = setup()
+    sit(t)
+    expect(t.character.status()).toMatchObject({ mode: 'stand', ground: { kind: 'window', id: 4, seatedByDrag: true }, sitting: { below: false } })
+    // The bottom of the box is 100 points below the edge, so the top of the window is 500 + 100 - 300.
+    expect(t.last()).toMatchObject({ x: 400, y: 500 + SEAT_DROP - WINDOW_HEIGHT, standingOn: { kind: 'window', windowId: 4 }, sitting: { below: false }, events: ['landed'] })
+    expect(t.character.status().y).toBe(500 + SEAT_DROP)
+  })
+
+  it('the seat line is on the edge: the same height whatever the height of the window at the release', () => {
+    const near = setup()
+    sitWorld(near)
+    hold(near, 400, 140)
+    near.env.advance(0.2)
+    near.character.release(0, 0, 400, 140)
+    const far = setup()
+    sitWorld(far)
+    hold(far, 400, 270)
+    far.env.advance(0.2)
+    far.character.release(0, 0, 400, 270)
+    expect(near.last().y).toBe(far.last().y)
+  })
+
+  it('a line that is not solid yet at the release means a drop as before: she stands on the edge that is near', () => {
+    const t = setup()
+    sitWorld(t)
+    hold(t, 400, 202)
+    t.env.advance(0.05)
+    t.character.release(0, 0, 400, 202)
+    expect(t.character.status()).toMatchObject({ mode: 'stand', ground: { kind: 'window', id: 4 }, sitting: undefined })
+    // She stands: the sole is on the edge, and the frame does not say she sits.
+    expect(t.last().sitting).toBeUndefined()
+    expect(t.character.status().y).toBe(502)
+  })
+
+  it('a throw that lands on the edge makes her stand, not sit', () => {
+    const t = setup()
+    sitWorld(t)
+    hold(t, 400, 0)
+    t.character.release(0, 0, 400, 0)
+    settle(t)
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'window', id: 4 }, sitting: undefined })
+    expect(t.last().sitting).toBeUndefined()
+  })
+
+  it('stands as before when the stage did not tell the sit pose', () => {
+    const t = setup()
+    t.start()
+    t.character.onSnapshot(snapshot([WIDE]))
+    hold(t, 400, 202)
+    t.env.advance(0.2)
+    t.character.release(0, 0, 400, 202)
+    expect(t.character.status().sitting).toBeUndefined()
+    expect(t.character.status().ground).toMatchObject({ kind: 'window', id: 4 })
+  })
+
+  it('does not sit in a game: she goes to the Dock', () => {
+    const t = setup()
+    sitWorld(t)
+    hold(t, 400, 202)
+    t.env.advance(0.2)
+    t.character.setGame(true)
+    t.character.release(0, 0, 400, 202)
+    expect(t.character.status().ground).toEqual({ kind: 'dock' })
+  })
+
+  it('follows the window when it is dragged, keeping the distance from its left edge, and the seat line stays on the edge', () => {
+    const t = setup()
+    sit(t)
+    const rows = (x: number, y = 500) => [{ ...WIDE, x, y }]
+    t.env.advance(0.016)
+    t.character.onSnapshot(snapshot(rows(120)))
+    expect(t.last().x).toBe(400)
+    t.env.advance(0.016)
+    t.character.onSnapshot(snapshot(rows(140, 520)))
+    expect(t.last()).toMatchObject({ x: 440, y: 520 + SEAT_DROP - WINDOW_HEIGHT, sitting: { below: false }, standingOn: { kind: 'window', windowId: 4 } })
+    t.env.advance(0.016)
+    t.character.onSnapshot(snapshot(rows(160, 540)))
+    expect(t.last()).toMatchObject({ x: 460, y: 540 + SEAT_DROP - WINDOW_HEIGHT })
+    t.env.advance(1.5)
+    expect(t.character.status()).toMatchObject({ mode: 'stand', sitting: { below: false } })
+  })
+
+  it('keeps the whole board on the edge when the window is made narrower, and falls when the board does not fit', () => {
+    const t = setup()
+    sit(t)
+    t.env.advance(0.016)
+    t.character.onSnapshot(snapshot([{ ...WIDE, w: 500 }]))
+    t.env.advance(0.016)
+    t.character.onSnapshot(snapshot([{ ...WIDE, w: 480 }]))
+    // The box may go from 100 + 91.33 - 100 = 91.3 to 100 + 480 - 91.33 - 100 = 388.7.
+    expect(t.last().x).toBeCloseTo(100 + 480 - (121 * K_SIT / 2 + 8 * K_SIT) - 100)
+    expect(t.character.status().sitting).toBeDefined()
+    t.env.advance(0.016)
+    t.character.onSnapshot(snapshot([{ ...WIDE, w: 150 }]))
+    expect(t.character.status().mode).toBe('air')
+    expect(t.character.status().sitting).toBeUndefined()
+  })
+
+  it('the window is closed: she falls and says it, with the standing pose from then on', () => {
+    const t = setup()
+    sit(t)
+    t.env.advance(0.1)
+    t.character.onSnapshot(snapshot([]))
+    expect(t.character.status().mode).toBe('air')
+    expect(t.character.status().sitting).toBeUndefined()
+    settle(t)
+    const events = t.frames.flatMap(frame => frame.events)
+    expect(events).toContain('left-window')
+    expect(events).toContain('say-close')
+    expect(t.last().standingOn).toEqual({ kind: 'dock' })
+    expect(t.last().sitting).toBeUndefined()
+  })
+
+  it('a window in front that hides her legs or her body makes her fall after a second, and says nothing', () => {
+    // The legs of the sit pose reach 80 points below the seat line, to y = 580. The window in front covers them.
+    const cover: Row = { id: 9, x: 350, y: 540, w: 300, h: 200 }
+    const t = setup()
+    sit(t)
+    t.env.advance(0.1)
+    t.character.onSnapshot(snapshot([cover, WIDE]))
+    expect(t.character.status().mode).toBe('stand')
+    t.env.advance(1.2)
+    expect(t.character.status().mode).not.toBe('stand')
+    settle(t)
+    expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-close')
+    // She starts below the top edge of her window, so she does not land on it again: she goes down to the Dock.
+    expect(t.last().standingOn).toEqual({ kind: 'dock' })
+  })
+
+  it('a window in front that is below her legs does not make her fall', () => {
+    const below: Row = { id: 9, x: 350, y: 600, w: 300, h: 200 }
+    const t = setup()
+    sit(t)
+    t.env.advance(0.1)
+    t.character.onSnapshot(snapshot([below, WIDE]))
+    t.env.advance(3)
+    expect(t.character.status().mode).toBe('stand')
+  })
+
+  it('a window that shakes her off makes her fall with its speed', () => {
+    const t = setup()
+    sit(t)
+    // 60 points in each frame of the scan is faster than 3000 points per second.
+    t.env.advance(0.016)
+    for (let i = 1; i <= 4; i++) {
+      t.character.onSnapshot(snapshot([{ ...WIDE, x: 100 + 60 * i }]))
+      t.env.advance(0.016)
+    }
+    expect(t.character.status().mode).toBe('air')
+    expect(t.frames.flatMap(frame => frame.events)).toContain('say-shake')
+  })
+
+  it('can be lifted again from the seat, and sits again on another window', () => {
+    const other: Row = { id: 6, pid: 60, x: 1000, y: 300, w: 600, h: 400 }
+    const t = setup()
+    sit(t, [WIDE, other])
+    hold(t, 400, 202)
+    expect(t.character.status()).toMatchObject({ mode: 'held', sitting: undefined })
+    expect(t.last().standingOn).toEqual({ kind: 'air' })
+    expect(t.last().sitting).toBeUndefined()
+    t.character.drag(1300, 202, 1200, 2)
+    t.env.advance(0.2)
+    t.character.release(0, 0, 1200, 2)
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'window', id: 6 }, sitting: { below: false } })
+    expect(t.last().y).toBe(300 + SEAT_DROP - WINDOW_HEIGHT)
+  })
+
+  it('goes to the Dock edge with the standing pose when she is called home', () => {
+    const t = setup()
+    sit(t)
+    t.character.home()
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'dock' }, sitting: undefined })
+    expect(t.last().sitting).toBeUndefined()
+  })
+
+  it('a game that starts while she sits puts her on the Dock edge', () => {
+    const t = setup()
+    sit(t)
+    t.character.setGame(true)
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'dock' }, sitting: undefined })
+  })
+})
+
+describe('sitting on the board below a window at the top of the screen (B16)', () => {
+  function sitBelow(t: Fixture) {
+    sitWorld(t, [TOP])
+    hold(t, 400, -30, 500, 150)
+    t.env.advance(0.2)
+    t.character.release(0, 0, 400, -30)
+  }
+
+  it('shows the line at the board, 113 times the size below the top edge', () => {
+    const t = setup()
+    sitWorld(t, [TOP])
+    hold(t, 400, -30, 500, 150)
+    expect(lastHint(t)).toMatchObject({ state: 'hint', y: Math.round(25 + 113 * K_SIT) })
+  })
+
+  it('sits on the board: the seat line is on it, and the head is in the work area', () => {
+    const t = setup()
+    sitBelow(t)
+    expect(t.character.status().sitting).toEqual({ below: true })
+    const board = 25 + 113 * K_SIT
+    expect(t.last()).toMatchObject({ sitting: { below: true }, standingOn: { kind: 'window', windowId: 5 } })
+    expect(t.last().y).toBeCloseTo(board + SEAT_DROP - WINDOW_HEIGHT)
+    // The top of the figure is 140 points above the seat line.
+    expect(t.last().y + 60).toBeGreaterThanOrEqual(25)
+  })
+
+  it('follows the window down and falls when the window goes up so that her head would leave the work area', () => {
+    const t = setup()
+    sitBelow(t)
+    const rows = (y: number) => [{ ...TOP, y }]
+    t.env.advance(0.016)
+    t.character.onSnapshot(snapshot(rows(60)))
+    t.env.advance(0.016)
+    t.character.onSnapshot(snapshot(rows(100)))
+    expect(t.last().y).toBeCloseTo(100 + 113 * K_SIT + SEAT_DROP - WINDOW_HEIGHT)
+    expect(t.character.status().sitting).toEqual({ below: true })
+    t.env.advance(0.016)
+    t.character.onSnapshot(snapshot(rows(-10)))
+    t.env.advance(0.016)
+    t.character.onSnapshot(snapshot(rows(-20)))
+    expect(t.character.status().mode).toBe('air')
+  })
+})
+

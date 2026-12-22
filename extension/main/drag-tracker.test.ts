@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { DragTracker } from './drag-tracker'
+import { DragTracker, GRIP_GLIDE_MS } from './drag-tracker'
 
 describe('drag tracker', () => {
   it('keeps the distance between the pointer and the window corner', () => {
@@ -49,5 +49,49 @@ describe('drag tracker', () => {
     drag.cancel()
     expect(drag.active).toBe(false)
     expect(drag.move({ x: 1, y: 1 }, 1)).toBeUndefined()
+  })
+
+  it('puts the grip point of the window under the pointer after the glide, whatever was pressed', () => {
+    const drag = new DragTracker()
+    // Pressed at the feet: 100 points right and 400 points below the corner. The collar is at (180, 280).
+    drag.start({ x: 1100, y: 900 }, { x: 1000, y: 500 }, 0, { x: 180, y: 280 })
+    const done = drag.move({ x: 1200, y: 950 }, GRIP_GLIDE_MS)
+    expect(done).toEqual({ x: 1200 - 180, y: 950 - 280 })
+    // It stays there for the rest of the drag.
+    expect(drag.move({ x: 1300, y: 960 }, GRIP_GLIDE_MS * 5)).toEqual({ x: 1300 - 180, y: 960 - 280 })
+  })
+
+  it('glides to the grip point and does not jump: the first move is still near the pressed place', () => {
+    const drag = new DragTracker()
+    drag.start({ x: 1100, y: 900 }, { x: 1000, y: 500 }, 0, { x: 180, y: 280 })
+    const first = drag.move({ x: 1100, y: 900 }, 1)
+    expect(first?.x).toBeCloseTo(1000, -1)
+    expect(first?.y).toBeCloseTo(500, -1)
+    const middle = drag.move({ x: 1100, y: 900 }, GRIP_GLIDE_MS / 2)
+    // The window ends at y = 620 (900 - 280). In the middle of the glide it is past half way (ease out), and not there yet.
+    expect(middle?.y).toBeGreaterThan(560)
+    expect(middle?.y).toBeLessThan(620)
+  })
+
+  it('keeps the distance of the grab when it has no grip point', () => {
+    const drag = new DragTracker()
+    drag.start({ x: 1100, y: 900 }, { x: 1000, y: 500 }, 0)
+    expect(drag.move({ x: 1110, y: 910 }, 500)).toEqual({ x: 1010, y: 510 })
+  })
+
+  it('ignores a grip point that is not a number', () => {
+    const drag = new DragTracker()
+    drag.start({ x: 1100, y: 900 }, { x: 1000, y: 500 }, 0, { x: Number.NaN, y: 1 })
+    expect(drag.move({ x: 1110, y: 910 }, 500)).toEqual({ x: 1010, y: 510 })
+  })
+
+  it('gives the speed of the pointer during the drag, and zero when it is still', () => {
+    const drag = new DragTracker()
+    drag.start({ x: 0, y: 0 }, { x: 0, y: 0 }, 0)
+    drag.move({ x: 20, y: 0 }, 50)
+    drag.move({ x: 40, y: 0 }, 100)
+    expect(drag.speed(100)).toEqual({ x: 400, y: 0 })
+    expect(drag.speed(1000)).toEqual({ x: 0, y: 0 })
+    expect(new DragTracker().speed(0)).toEqual({ x: 0, y: 0 })
   })
 })

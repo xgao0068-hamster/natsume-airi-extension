@@ -16,7 +16,9 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/stage-scene.ts` | The Pixi application and the models. The only file that needs WebGL. |
 | `src/bubble.ts` | The bubble on the page. |
 | `src/multi-angle.ts`, `src/body-turn.ts` | The directions of a suite: which one owns a yaw, the 4 degree hysteresis, and the crossfade. |
-| `src/pose.ts` | The registry of the poses. |
+| `src/pose.ts`, `src/pose-anchors.ts` | The registry of the poses (standing, carried, sit), and the anchors of the art: the seat line, the grip point, and where each pose is placed. |
+| `src/pose-motion.ts` | What the body adds to a pose: the sway of a held body, and the make-do air and landing. |
+| `src/seat-hint.ts`, `src/seat-hint-view.ts` | The line of the seat and the board under her: the places (tested) and the page (on the black-box list). |
 | `src/placement.ts`, `src/model-fit.ts` | Where her feet stand in the window, and the generic fit that is the fallback. |
 | `src/hit-mask.ts` | The mask of her body and its reduction to a short list of rectangles. |
 | `src/bubble-layout.ts`, `src/bubble-text.ts` | The place of the bubble, and how long it stays and how a long text scrolls. |
@@ -29,7 +31,14 @@ because they need a browser, WebGL, and the Cubism Core. They are on the black-b
 ## Poses
 
 One pose is one suite of models, and the suite holds the directions. To add a pose, put its suite in
-`models/natsume/<pose>/` and add one entry to `src/pose.ts`. The stage code does not change.
+`models/natsume/<pose>/` and add one entry to `src/pose.ts`. The stage code does not change, except for the
+rule that says which state of the body shows it (`poseOfMotion`).
+
+The standing pose has six directions. The carried pose (`carry`) and the sit pose (`sit`) have the front only. Their
+files are the runtime files of the art (the model, the moc, the texture, the physics, the display info, the
+expressions, and the motions). The layered source files and the check scripts are not in this repository.
+`models/natsume/pose-anchors.json` has the seat surface of the sit pose and the grip point of the carried pose, in
+the pixels of the canvas that all poses share.
 
 ## The Cubism Core
 

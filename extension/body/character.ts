@@ -11,15 +11,25 @@
  *
  * Coordinates are screen points, and `y` grows downward. The "box" is the stage window. Her figure is the
  * drawn body in it: the stage reports that rectangle, and the feet are its bottom edge.
+ *
+ * She can also sit. While she is held, the pointer and the stage window come in (`drag`), and the rules of
+ * `window-seat.ts` look for a top edge to sit on, and for the board below the top edge of a window at the top of
+ * the screen. The line of the seat is dashed, and it is solid after the pointer has stayed for 0.15 seconds. If she
+ * is let go with a solid line, she sits: the seat line of the sit pose is on the top edge (or on the board),
+ * and she follows the window, falls, and is covered by the same rules as a body that stands. The sizes of
+ * `window-seat.ts` are for a figure of 105 points to the seat. The figure here is as high as the stage says, so
+ * the sizes are multiplied by the share of the two.
  */
 import type { Rect, WindowRect } from './geometry'
 import type { BodyState, Landing, Segment, World } from './physics'
 import type { WindowSnapshot } from './window-scanner'
+import type { Pending, SeatTarget, SeatWindow, Viewport } from './window-seat'
 import type { CharacterPort, GroundState, MoveResult, Timer, WindowLine, WindowTracker } from './window-tracker'
 
 import { follow, LEFT, MINW, RIGHT } from './ground'
 import { advance, body as figureOf, K, segments, snap } from './physics'
 import { covers, same } from './window-rules'
+import { confirm, SEAT, target as seatTarget } from './window-seat'
 import { createWindowTracker } from './window-tracker'
 
 /** The scan rates that the character asks for, in Hz. The body process takes the larger of this and the rate that was configured. */
@@ -50,6 +60,11 @@ export interface WorldInfo {
   windowY: number
   /** The drawn body in window coordinates. */
   figure: { x: number, y: number, width: number, height: number }
+  /**
+   * The seat line and the soles of the sit pose in window coordinates. Without it she does not sit: a drop on
+   * a window makes her stand, as before.
+   */
+  sit?: { seatY: number, bottom: number }
   /** The number of the stage window. It is in the snapshot when the window is on the desktop in front of the user. */
   ownWindowId?: number
 }
@@ -69,6 +84,8 @@ export interface FrameOut {
   vx?: number
   vy?: number
   events: FrameEvent[]
+  /** She sits on a window that she was put on by hand. `below` is true when she sits on the board below the top edge. */
+  sitting?: { below: boolean }
 }
 
 export interface CharacterDeps {
@@ -81,7 +98,14 @@ export interface CharacterDeps {
   emit: (frame: FrameOut) => void
   /** The scan rate that she needs now. */
   scanRate: (hz: number) => void
+  /** The line of the seat while she is held. Without it the character does not tell it. */
+  hint?: (hint: HintOut) => void
 }
+
+/** The line that shows where she will sit. `hint` is dashed and `sure` is solid. Without a seat the state is `off` and there is no line. */
+export type HintOut
+  = | { state: 'off' }
+    | { state: 'hint' | 'sure', x1: number, x2: number, y: number }
 
 interface Layout {
   workArea: Rect
@@ -91,9 +115,28 @@ interface Layout {
   boxHeight: number
   /** The gap between the sole and the bottom of the window. */
   foot: number
+  /** The top and the bottom of the figure in the window. */
+  figureTop: number
+  figureBottom: number
   fig: { l: number, r: number }
+  /** What she needs to sit, or `undefined` when the stage has not told it. */
+  sit: SitLayout | undefined
   world: World
   ownWindowId: number | undefined
+}
+
+/** The numbers of the sit pose in the box. */
+interface SitLayout {
+  /** The sizes of `window-seat.ts` times this: the height from the head to the seat, over the headroom of the rules. */
+  k: number
+  /** The height from the seat line to the bottom of the window. The bottom of the box is this far below the edge she sits on. */
+  drop: number
+  /** The gap between the soles of the sit pose and the bottom of the window. */
+  legFoot: number
+  /** The height from the top of the figure to the seat line. */
+  height: number
+  /** The middle of the figure, from the left edge of the box. */
+  center: number
 }
 
 type Mode = 'stand' | 'held' | 'air'
@@ -115,15 +158,36 @@ function layoutOf(info: WorldInfo): Layout {
   const fig = { l: figure.x, r: figure.x + figure.width }
   const left = wa.x - fig.l
   const right = Math.max(left, wa.x + wa.width - fig.r)
+  const sit = sitLayoutOf(info, boxHeight, fig)
   return {
     workArea: { x: wa.x, y: wa.y, w: wa.width, h: wa.height },
     windowWidth: info.windowWidth,
     windowHeight: info.windowHeight,
     boxHeight,
     foot,
+    figureTop: figure.y,
+    figureBottom: bottom,
     fig,
+    sit,
     world: { left, right, top: wa.y, bh: boxHeight, floor: wa.y + wa.height + foot },
     ownWindowId: info.ownWindowId,
+  }
+}
+
+function sitLayoutOf(info: WorldInfo, boxHeight: number, fig: { l: number, r: number }): SitLayout | undefined {
+  const sit = info.sit
+  if (!sit)
+    return undefined
+  const height = sit.seatY - info.figure.y
+  // The seat is below the head, and the soles are not above the seat. Anything else is a measure that went wrong.
+  if (!(height > 0 && sit.bottom >= sit.seatY && sit.seatY < info.windowHeight && boxHeight > 0))
+    return undefined
+  return {
+    k: height / SEAT.headroom,
+    drop: info.windowHeight - sit.seatY,
+    legFoot: Math.max(0, info.windowHeight - sit.bottom),
+    height,
+    center: (fig.l + fig.r) / 2,
   }
 }
 
@@ -151,6 +215,13 @@ export function createCharacter(deps: CharacterDeps) {
   let game = false
   let away = false
   let stopped = false
+  /** She sits on the window of `ground`. `below` is true on the board below its top edge. */
+  let sitting: { below: boolean } | undefined
+  // While she is held: where the pointer and the stage window are, the seat that waits for the pointer to stay, and its line.
+  let held: { pointer: { x: number, y: number }, window: { x: number, y: number } } | undefined
+  let pendingSeat: Pending | undefined
+  let shownHint: string | undefined
+  let seatTimer = false
 
   // The windows that she may stand on or that may cover her: the normal windows, front first.
   let wins: WindowRect[] = []
@@ -160,7 +231,7 @@ export function createCharacter(deps: CharacterDeps) {
   let acc = 0
   let lastTick = 0
   let pending: FrameEvent[] = []
-  let seq: { x: number, y: number, kind: string, id: number | undefined } | undefined
+  let seq: { x: number, y: number, kind: string, id: number | undefined, sit: string } | undefined
   let drag: DragWatch | undefined
   let dragTimer: Timer | undefined
   const frameHooks = new Set<() => void>()
@@ -190,11 +261,15 @@ export function createCharacter(deps: CharacterDeps) {
     const y = b.y - layout.windowHeight
     const on = standingOn()
     const id = on.kind === 'window' ? on.windowId : undefined
-    const unchanged = seq !== undefined && seq.x === x && seq.y === y && seq.kind === on.kind && seq.id === id
+    const sit = mode === 'stand' ? sitting : undefined
+    const sitKey = sit ? (sit.below ? 'board' : 'edge') : ''
+    const unchanged = seq !== undefined && seq.x === x && seq.y === y && seq.kind === on.kind && seq.id === id && seq.sit === sitKey
     if (!force && unchanged && all.length === 0 && mode !== 'air')
       return
-    seq = { x, y, kind: on.kind, id }
+    seq = { x, y, kind: on.kind, id, sit: sitKey }
     const frame: FrameOut = { x, y, standingOn: on, events: [...new Set(all)].slice(0, 8) }
+    if (sit)
+      frame.sitting = { below: sit.below }
     if (mode === 'air') {
       frame.vx = b.vx
       frame.vy = b.vy
@@ -234,10 +309,15 @@ export function createCharacter(deps: CharacterDeps) {
     return layout ? Math.max(layout.world.left, Math.min(layout.world.right, x)) : x
   }
 
+  /** The gap between the lowest point of the drawn body and the bottom of the window: the soles of the pose that she has. */
+  function bodyFoot(): number {
+    return layout && sitting && layout.sit ? layout.sit.legFoot : (layout?.foot ?? 0)
+  }
+
   function figureRect(): Rect {
     if (!layout)
       return { x: b.x, y: b.y, w: 0, h: 0 }
-    return figureOf(b.x, b.y, { k: 1, bh: layout.boxHeight, foot: layout.foot, fig: layout.fig })
+    return figureOf(b.x, b.y, { k: 1, bh: layout.boxHeight, foot: bodyFoot(), fig: layout.fig })
   }
 
   function stopLoop() {
@@ -259,6 +339,7 @@ export function createCharacter(deps: CharacterDeps) {
       return
     stopLoop()
     mode = 'stand'
+    sitting = undefined
     b.vx = 0
     b.vy = 0
     b.on = undefined
@@ -278,6 +359,7 @@ export function createCharacter(deps: CharacterDeps) {
       return standOnDock(events)
     stopLoop()
     mode = 'stand'
+    sitting = undefined
     b.vx = 0
     b.vy = 0
     b.on = undefined
@@ -323,6 +405,7 @@ export function createCharacter(deps: CharacterDeps) {
     if (mode === 'stand' && ground.kind === 'window')
       b.y += 1
     mode = 'air'
+    sitting = undefined
     ground = { kind: 'air' }
     b.vx = cx
     b.vy = cy
@@ -331,6 +414,139 @@ export function createCharacter(deps: CharacterDeps) {
     syncRate()
     startLoop()
     emitFrame(events, true)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sitting on a window that she was put on by hand
+  // ---------------------------------------------------------------------------
+
+  /** The range of the left edge of the box on a window while she sits: the whole board is inside the top edge. */
+  function seatRange(f: Rect): { lo: number, hi: number } {
+    const sit = layout?.sit
+    if (!sit)
+      return { lo: f.x, hi: f.x + f.w }
+    const half = SEAT.boardWidth * sit.k / 2 + 8 * sit.k
+    return { lo: f.x + half - sit.center, hi: f.x + f.w - half - sit.center }
+  }
+
+  /** The window that she sits on moved or changed its size. She keeps her place on it, or she falls. */
+  function seatMoved(f: Rect, seated: { below: boolean }): MoveResult {
+    const lay = layout
+    const sit = lay?.sit
+    if (!lay || !sit) {
+      startFall(0, 0, ['left-window'])
+      return { ok: false, reason: 'no-seat' }
+    }
+    const { lo, hi } = seatRange(f)
+    if (hi < lo) {
+      startFall(0, 0, ['left-window'])
+      return { ok: false, reason: 'window-too-narrow' }
+    }
+    const edge = f.y + (seated.below ? SEAT.boardDepth * sit.k : 0)
+    // The head must stay in the work area, as when she stands.
+    if (edge - sit.height < lay.workArea.y - 1) {
+      startFall(0, 0, ['left-window'])
+      return { ok: false, reason: 'no-room-above' }
+    }
+    b.x = Math.max(lo, Math.min(hi, f.x + seat))
+    b.y = edge + sit.drop
+    ground = { ...ground, f: { ...f } }
+    emitFrame()
+    return { ok: true }
+  }
+
+  /** The window that she may sit on and the place of the seat for the pointer and the window now, or `undefined`. */
+  function seatCandidate(): SeatTarget | undefined {
+    const lay = layout
+    const sit = lay?.sit
+    if (!lay || !sit || !held || game || mode !== 'held')
+      return undefined
+    const area = lay.workArea
+    // The usable area of the screen. A window that is as large as it counts as an ordinary window, not as a full-screen desktop.
+    const screen: Viewport = { x: area.x, y: area.y, w: area.w, h: area.h, fullscreen: false }
+    const candidates: SeatWindow[] = wins.map(w => ({ ...w, stand: w.w >= MINW }))
+    const middle = held.window.x + sit.center
+    return seatTarget(
+      candidates,
+      screen,
+      sit.k,
+      middle,
+      held.window.y + lay.figureTop,
+      held.window.y + lay.figureBottom,
+      undefined,
+      undefined,
+      { stayActive: true },
+    )
+  }
+
+  function hintKey(hint: HintOut): string {
+    return hint.state === 'off' ? 'off' : `${hint.state}:${hint.x1}:${hint.x2}:${hint.y}`
+  }
+
+  function showHint(hint: HintOut) {
+    const key = hintKey(hint)
+    if (key === shownHint || (shownHint === undefined && hint.state === 'off'))
+      return
+    shownHint = hint.state === 'off' ? undefined : key
+    deps.hint?.(hint)
+  }
+
+  /** Looks for a seat for the pointer now, and shows the line: dashed while the pointer moves, solid after it stayed 0.15 seconds. */
+  function updateSeat() {
+    const lay = layout
+    if (!lay?.sit || !held || mode !== 'held') {
+      pendingSeat = undefined
+      return showHint({ state: 'off' })
+    }
+    pendingSeat = confirm(pendingSeat, seatCandidate(), held.pointer, deps.now())
+    const tgt = pendingSeat?.target
+    if (!pendingSeat || !tgt)
+      return showHint({ state: 'off' })
+    // The line is as wide as the board, cut to the part of the edge that no window in front hides.
+    const half = SEAT.boardWidth * lay.sit.k / 2
+    showHint({
+      state: pendingSeat.ready ? 'sure' : 'hint',
+      x1: Math.round(Math.max(tgt.spanLo, tgt.x - half)),
+      x2: Math.round(Math.min(tgt.spanHi, tgt.x + half)),
+      y: Math.round(tgt.y),
+    })
+    if (!pendingSeat.ready && !seatTimer) {
+      // A pointer that stays sends nothing, so the wait is looked at again when it is over.
+      seatTimer = true
+      deps.after(Math.max(0.01, 0.15 - (deps.now() - pendingSeat.since)) + 0.005, () => {
+        seatTimer = false
+        if (!stopped && mode === 'held')
+          updateSeat()
+      })
+    }
+  }
+
+  function clearSeat() {
+    held = undefined
+    pendingSeat = undefined
+    showHint({ state: 'off' })
+  }
+
+  /** She sits on the window of `tgt`: the seat line of the pose is on the top edge, or on the board below it. */
+  function sitOn(tgt: SeatTarget): boolean {
+    const lay = layout
+    const f = frames.get(tgt.id)
+    if (!lay?.sit || !f)
+      return false
+    stopLoop()
+    mode = 'stand'
+    sitting = { below: tgt.below }
+    b.vx = 0
+    b.vy = 0
+    b.on = undefined
+    b.x = tgt.x - lay.sit.center
+    b.y = tgt.y + lay.sit.drop
+    seat = b.x - f.x
+    ground = { kind: 'window', id: tgt.id, f: { ...f }, seatedByDrag: true }
+    tracker.onGround('window', tgt.id)
+    syncRate()
+    emitFrame(['landed'], true)
+    return true
   }
 
   // ---------------------------------------------------------------------------
@@ -345,6 +561,8 @@ export function createCharacter(deps: CharacterDeps) {
     windowMoved(f: Rect): MoveResult {
       if (!layout || mode !== 'stand' || ground.kind !== 'window')
         return { ok: false, reason: 'not-standing' }
+      if (sitting)
+        return seatMoved(f, sitting)
       if (f.w < MINW) {
         startFall(0, 0, ['left-window'])
         return { ok: false, reason: 'window-too-narrow' }
@@ -371,8 +589,8 @@ export function createCharacter(deps: CharacterDeps) {
       const next = clampX(wanted)
       if (ground.kind === 'window' && ground.id !== undefined && ground.f) {
         const f = frames.get(ground.id) ?? ground.f
-        const lo = f.x + LEFT - layout.fig.l
-        const hi = f.x + f.w - RIGHT - layout.fig.r
+        const range = sitting ? seatRange(f) : { lo: f.x + LEFT - layout.fig.l, hi: f.x + f.w - RIGHT - layout.fig.r }
+        const { lo, hi } = range
         if (next < lo || next > hi) {
           b.x = Math.max(lo, Math.min(hi, next))
           startFall(vx, 0, ['pushed', 'left-window'])
@@ -582,19 +800,37 @@ export function createCharacter(deps: CharacterDeps) {
     }
   }
 
-  function grab() {
+  /**
+   * She is picked up. `x` and `y` are the pointer and `windowX` and `windowY` the stage window. With them, a window
+   * under her is looked at at once, and without them it is looked at with the first `drag` call.
+   */
+  function grab(x?: number, y?: number, windowX?: number, windowY?: number) {
     if (!layout || stopped)
       return
     clearDrag()
     mode = 'held'
+    sitting = undefined
     ground = { kind: 'air' }
     stopLoop()
     b.vx = 0
     b.vy = 0
+    pendingSeat = undefined
+    held = x !== undefined && y !== undefined && windowX !== undefined && windowY !== undefined
+      ? { pointer: { x, y }, window: { x: windowX, y: windowY } }
+      : undefined
     tracker.onGround('air')
     tracker.onLift(true)
     syncRate()
     emitFrame([], true)
+    updateSeat()
+  }
+
+  /** The pointer and the stage window move while she is held. The line of the seat follows them. */
+  function heldMoved(x: number, y: number, windowX: number, windowY: number) {
+    if (!layout || stopped || mode !== 'held')
+      return
+    held = { pointer: { x, y }, window: { x: windowX, y: windowY } }
+    updateSeat()
   }
 
   function release(vx: number, vy: number, windowX?: number, windowY?: number) {
@@ -604,11 +840,25 @@ export function createCharacter(deps: CharacterDeps) {
     if (windowX !== undefined && windowY !== undefined) {
       b.x = clampX(windowX)
       b.y = windowY + lay.windowHeight
+      if (held)
+        held = { pointer: held.pointer, window: { x: windowX, y: windowY } }
     }
+    // She sits when the line is solid at the release, for the window that it shows. A line that is not yet solid,
+    // or that moved away, means a drop as before: she stands on a top edge that is near, or she falls.
+    let seatTgt: SeatTarget | undefined
+    if (mode === 'held' && held && !game) {
+      const tgt = seatCandidate()
+      const final = confirm(pendingSeat, tgt, held.pointer, deps.now())
+      if (final?.ready)
+        seatTgt = final.target
+    }
+    clearSeat()
     mode = 'air'
     tracker.onLift(false)
     if (game)
       return standOnDock(['landed'])
+    if (seatTgt && sitOn(seatTgt))
+      return
     const snapped = snap(platformSegments(), b.x, b.y)
     if (snapped)
       return standOnSegment(snapped, ['landed'])
@@ -619,6 +869,7 @@ export function createCharacter(deps: CharacterDeps) {
     if (!layout || stopped)
       return
     clearDrag()
+    clearSeat()
     if (windowX !== undefined)
       b.x = windowX
     tracker.onLift(false)
@@ -666,6 +917,7 @@ export function createCharacter(deps: CharacterDeps) {
     stopped = true
     stopLoop()
     clearDrag()
+    clearSeat()
     tracker.onGround('air')
     for (const timer of frameTimers)
       timer.stop()
@@ -676,6 +928,8 @@ export function createCharacter(deps: CharacterDeps) {
   return {
     setWorld,
     grab,
+    /** The pointer and the stage window moved while she is held. */
+    drag: heldMoved,
     release,
     home,
     setGame,
@@ -693,6 +947,7 @@ export function createCharacter(deps: CharacterDeps) {
         away,
         game,
         dragging: drag !== undefined,
+        sitting: sitting ? { ...sitting } : undefined,
         windows: wins.length,
       }
     },

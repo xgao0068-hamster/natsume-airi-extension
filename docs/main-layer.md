@@ -142,11 +142,29 @@ reason takes that reason out. Without a reason it clears the set.
   edge when she is let go or when she falls, and no window pushes her.
 - Under any reason, `say` and `react` show nothing, and the lines of a closed or shaking window are not said.
 
+### Held by the collar, and the seat
+
+A press on her makes `held`, and the stage shows the carried pose. She is held by the collar, not by the place
+that was pressed: `stage.figure` carries the grip point of the carried pose, and the drag glides the window in
+140 ms until that point is under the pointer. After that the window keeps the distance. Without a grip point
+(the stage has not read the anchors) the window keeps the distance of the grab.
+
+While she is held, each move of the pointer goes to the body process as `body.drag` (the pointer and the top left
+corner of the window, at most every 16 ms), and the speed of the pointer goes to the stage as `held` (at most every
+33 ms), which makes the body sway. The body process looks for a window to sit on and answers with `body.hint`: the
+main layer passes it to the stage as `seat.hint`, the line of the seat. A line that arrives after the drag ended is
+dropped, and `off` is always passed. `body.world` carries the seat line and the soles of the sit pose (`sit`) from
+the stage. The grip point is not part of it.
+
+A frame with `sitting` makes `motion.set` with `sitting` (and `board` when she sits below the top edge of the
+window). The state goes back to `standing` or `landing` by the rules below, so a seat that ends in a fall, a game,
+a restart, or a call home shows the standing pose.
+
 ### The pose and the lines
 
 A `body.frame` in the air makes a `motion.set` with the speed (at most one in 33 ms). The first frame on
 the ground after the air makes `landing` when it has the event `landed`, and `standing` when it has
-not. A press on her makes `held`. The lines `……掉下来了。` (a closed window) and `……喂。` (a shaking window)
+not. The lines `……掉下来了。` (a closed window) and `……喂。` (a shaking window)
 come from the events `say-close` and `say-shake`; the body process picks the one time in three.
 
 ### What is kept

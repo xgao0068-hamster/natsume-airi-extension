@@ -67,8 +67,10 @@ export type StartResult
 /** The tick rates that the main layer asks of the body process. */
 const IDLE_TICK_HZ = 5
 const ACTIVE_TICK_HZ = 60
-/** The air pose is sent at most this often, in milliseconds. */
+/** The air pose is sent at most this often, in milliseconds. The sway of a held body and the pointer for the seat use it too. */
 const AIR_MOTION_INTERVAL_MS = 33
+/** The pointer goes to the body process at most this often while she is held, in milliseconds. About 60 times a second. */
+const DRAG_REPORT_INTERVAL_MS = 16
 /** The place is written this long after the last change, in milliseconds. */
 const PLACEMENT_SAVE_DELAY_MS = 1000
 /** What she says when the window under her closes, and when it throws her off. One time in three, the body process decides. */
@@ -119,8 +121,14 @@ export class MainLayer {
   /** The drawn body in the window, as the stage measured it. */
   private figure: { x: number, y: number, width: number, height: number } | undefined
   private lastWorldKey: string | undefined
-  private motion: 'standing' | 'held' | 'air' = 'standing'
+  /** The seat line of the sit pose and the grip point of the carried pose in the window, as the stage measured them. */
+  private poses: { sit?: { seatY: number, bottom: number }, grip?: { x: number, y: number } } = {}
+  private motion: 'standing' | 'held' | 'sitting' | 'air' = 'standing'
+  /** She sits on the board below the top edge of a window. */
+  private board = false
   private lastAirMotionAt = Number.NEGATIVE_INFINITY
+  private lastDragReportAt = Number.NEGATIVE_INFINITY
+  private lastHeldMotionAt = Number.NEGATIVE_INFINITY
   private savedDockX: number | undefined
   private writtenPlacement: string | undefined
   private placementTimer: TimerHandle | undefined
@@ -304,6 +312,7 @@ export class MainLayer {
         return
       case 'stage.figure':
         this.figure = message.rect
+        this.poses = { sit: message.sit, grip: message.grip }
         this.sendWorld()
         return
       case 'chat.open':
@@ -362,7 +371,9 @@ export class MainLayer {
     const now = this.deps.clock.now()
     if (phase === 'start') {
       const bounds = window.getBounds()
-      this.drag.start(pointer, { x: bounds.x, y: bounds.y }, now)
+      // She is held by the collar of the carried pose: the window glides until that point is under the pointer.
+      this.drag.start(pointer, { x: bounds.x, y: bounds.y }, now, this.poses.grip)
+      this.lastDragReportAt = Number.NEGATIVE_INFINITY
       this.gate?.setDragging(true)
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: ACTIVE_TICK_HZ })
       this.callBody({ v: 1, type: 'body.grab', x: pointer.x, y: pointer.y, windowX: bounds.x, windowY: bounds.y })
@@ -371,8 +382,10 @@ export class MainLayer {
     }
     if (phase === 'move') {
       const origin = this.drag.move(pointer, now)
-      if (origin)
+      if (origin) {
         this.moveWindow(window, origin)
+        this.reportDrag(window, pointer, now)
+      }
       return
     }
     const release = this.drag.end(pointer, now)
@@ -392,6 +405,23 @@ export class MainLayer {
       windowX: placed.x,
       windowY: placed.y,
     })
+  }
+
+  /**
+   * While she is held, the body process gets the pointer and the window (to look for a seat), and the stage gets the
+   * speed of the pointer (for the sway). Both at most about 60 times a second, and the stage at most every 33 ms.
+   */
+  private reportDrag(window: StageWindowPort, pointer: Point, now: number): void {
+    if (now - this.lastDragReportAt < DRAG_REPORT_INTERVAL_MS)
+      return
+    this.lastDragReportAt = now
+    const bounds = window.getBounds()
+    this.supervisor?.send({ v: 1, type: 'body.drag', x: pointer.x, y: pointer.y, windowX: bounds.x, windowY: bounds.y })
+    if (now - this.lastHeldMotionAt >= AIR_MOTION_INTERVAL_MS) {
+      this.lastHeldMotionAt = now
+      const speed = this.drag.speed(now)
+      this.setMotion('held', speed.x, speed.y)
+    }
   }
 
   private moveWindow(window: StageWindowPort, origin: Point): void {
@@ -619,6 +649,7 @@ export class MainLayer {
       clock: guardClock(this.deps.clock, this.guard, 'body-timer'),
       logger: this.deps.logger,
       onFrame: frame => this.handleFrame(frame),
+      onHint: hint => this.handleHint(hint),
       onRestarted: () => this.handleBodyRestarted(),
       onDisabled: () => {
         this.deps.logger.warn(logLine('extension-disabled', { reason: 'body-failed' }))
@@ -648,6 +679,20 @@ export class MainLayer {
       this.savedDockX = frame.x
       this.queuePlacementSave()
     }
+  }
+
+  /** The line of the seat goes on to the stage. The body process sends it only while she is held. */
+  private handleHint(hint: Extract<BodyOutbound, { type: 'body.hint' }>): void {
+    if (!this.drag.active && hint.state !== 'off')
+      return
+    this.postToStage({
+      v: 1,
+      type: 'seat.hint',
+      state: hint.state,
+      ...(hint.x1 === undefined ? {} : { x1: hint.x1 }),
+      ...(hint.x2 === undefined ? {} : { x2: hint.x2 }),
+      ...(hint.y === undefined ? {} : { y: hint.y }),
+    })
   }
 
   private handleBodyRestarted(): void {
@@ -680,6 +725,7 @@ export class MainLayer {
       windowX: bounds.x,
       windowY: bounds.y,
       figure: { x: figure.x, y: figure.y, width: figure.width, height: figure.height },
+      ...(this.poses.sit ? { sit: { seatY: this.poses.sit.seatY, bottom: this.poses.sit.bottom } } : {}),
       ...(ownWindowId === undefined ? {} : { ownWindowId }),
     }
     // The window place is only for the first world. A later one that differs in nothing else is not sent again.
@@ -700,15 +746,17 @@ export class MainLayer {
     this.supervisor?.send({ v: 1, type: 'body.game', on: game })
   }
 
-  /** Shows the pose for what the body does: held, in the air, landing, or standing. */
-  private setMotion(state: 'standing' | 'held' | 'air' | 'landing', vx?: number, vy?: number): void {
+  /** Shows the pose for what the body does: held, sitting, in the air, landing, or standing. */
+  private setMotion(state: 'standing' | 'held' | 'sitting' | 'air' | 'landing', vx?: number, vy?: number, board = false): void {
     this.motion = state === 'landing' ? 'standing' : state
+    this.board = state === 'sitting' && board
     this.postToStage({
       v: 1,
       type: 'motion.set',
       state,
       ...(vx === undefined ? {} : { vx }),
       ...(vy === undefined ? {} : { vy }),
+      ...(state === 'sitting' ? { board } : {}),
     })
   }
 
@@ -721,6 +769,13 @@ export class MainLayer {
       }
       return
     }
+    if (frame.sitting) {
+      // She sits on a window that she was put on by hand. The sit pose shows, and the board when she sits below the edge.
+      if (this.motion !== 'sitting' || this.board !== frame.sitting.below)
+        this.setMotion('sitting', undefined, undefined, frame.sitting.below)
+      return
+    }
+    // Sitting does not come from the air: a window that closes under her, a game, or a restart of the body ends it here.
     if (this.motion !== 'standing')
       this.setMotion(frame.events.includes('landed') ? 'landing' : 'standing')
   }

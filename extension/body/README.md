@@ -45,6 +45,28 @@ of the work area. The numbers of the physics are the ones of `physics.ts`, in po
 - A fall from a window starts one point below the edge, so she does not land on the same edge in the first step.
 - A game: a release, a fall, and the start of the game put her on the Dock edge at once, and no window pushes her.
 
+### Sitting
+
+The main layer tells the body process the pointer and the stage window while she is held (`body.drag`). With
+the seat line and the soles of the sit pose in the world (`sit`), the character looks for a seat with
+`window-seat.ts` and tells the line with `body.hint`.
+
+- The rules and their numbers are the ones of `window-seat.ts`. Its sizes are for a figure with 105 points from the
+  head to the seat. Here the figure is as high as the stage says, so every size is multiplied by `k`: the height
+  from the top of the figure to the seat line, over 105. For the figure of the 360 by 520 window, that is about 3.
+- The usable area of the screen is the work area. A window as large as it is is an ordinary window, and a window
+  at the top of the screen (less than 105 times `k` below the top of the work area) gives the board below its top edge.
+  The edge of a window with less room above it than the sit pose needs is not offered either.
+- The line is dashed until the pointer has stayed 0.15 seconds. The pointer that stays sends nothing, so the character
+  looks again when the wait is over. It is as wide as the board, cut to the part of the edge that no window in front
+  hides, and it goes away when the seat is lost.
+- A release with a solid line puts her on the window: the seat line of the pose is on the top edge, or on the board.
+  The frame has `sitting`. A release without a solid line is as before: she stands on a top edge that is near, or she
+  flies. A throw that lands on an edge makes her stand. Nothing sits in a game, or without the sit pose in the world.
+- She follows the window, falls when it is closed, moved by something else, shaken, or when it hides her, with the rules
+  of the table below. The whole board must be inside the top edge, and the head must be in the work area. She
+  can be lifted again from the seat.
+
 ### What the follower is told
 
 The follower was made for a host that has the pointer and the notices of the system. The body process has the

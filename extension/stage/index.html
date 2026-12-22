@@ -11,7 +11,10 @@
 <link rel="stylesheet" href="stage.css">
 </head>
 <body>
+<!-- The board is under her, so it comes before the canvas. -->
+<div id="seat-board" aria-hidden="true"></div>
 <div id="stage"></div>
+<div id="seat-hint" aria-hidden="true"></div>
 <div id="bubble" role="status"><div id="bubble-view"></div></div>
 <!-- The Cubism Core comes from the installed official app. The install script puts it in `vendor/`. -->
 <script src="../vendor/live2dcubismcore.min.js"></script>

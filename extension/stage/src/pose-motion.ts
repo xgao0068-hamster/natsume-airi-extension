@@ -1,21 +1,23 @@
 /**
- * The make-do poses for being held, being in the air, and landing.
+ * What the body adds to a pose: the sway of being carried, and the make-do poses for the air and the landing.
  *
- * The art has no pose for them yet. The stage shows them with the parameters that every direction has:
- * the tilt of the body, the lean, the swing of the arms, and the bust. The skirt and the hair move by the
- * physics of the model. A real pose can replace this later. The numbers here are the "normalized" values
- * from -1 to 1. The scene maps them to the range of each parameter of the model.
+ * Being held and sitting have a pose of their own in the art (the carried pose and the sit pose), so those
+ * two states ask for no arms. The carried body only sways with the pointer, so the hair and the skirt lag
+ * behind her. The air and the landing have no pose in the art yet. The stage shows them on the standing pose
+ * with the parameters that every direction has: the tilt of the body, the lean, the swing of the arms, and
+ * the bust. The skirt and the hair move by the physics of the model. The numbers here are the "normalized"
+ * values from -1 to 1. The scene maps them to the range of each parameter of the model.
  *
  * The signs of the tilt are in `SIGN` and nowhere else. The black-box test judges the look, and a wrong
  * sign is changed there.
  */
 
-export type MotionState = 'standing' | 'held' | 'air' | 'landing'
+export type MotionState = 'standing' | 'held' | 'sitting' | 'air' | 'landing'
 
 /** How long the landing lasts, in milliseconds. She sinks and comes back up in this time. */
 export const LANDING_MS = 150
 
-/** The speed in the air that gives the full tilt, in points per second. */
+/** The speed in the air, or of the pointer while she is carried, that gives the full tilt, in points per second. */
 export const FULL_TILT_SPEED = 1800
 /** The speed of a fall that gives the full lean, in points per second. */
 export const FULL_FALL_SPEED = 2600
@@ -64,7 +66,7 @@ function clamp(value: number, low = -1, high = 1): number {
 
 export interface MotionInput {
   state: MotionState
-  /** The speed in the air, in points per second. */
+  /** The speed in the air, or of the pointer while she is held, in points per second. */
   vx: number
   vy: number
   /** The time since the state began, in milliseconds. */
@@ -75,13 +77,16 @@ export interface MotionInput {
 export function targetPose(input: MotionInput): PoseValues {
   const target = neutralPose()
   switch (input.state) {
-    case 'held':
-      // Picked up: the arms go up, and she leans a little back.
-      target.armL = 0.8 * SIGN.arms
-      target.armR = 0.8 * SIGN.arms
-      target.bodyLean = -0.3 * SIGN.lean
-      target.bust = 0.4
+    case 'held': {
+      // Carried by the collar: the body swings with the pointer, and the hair and the skirt lag behind it.
+      // The arms and the legs are in the art of the carried pose, so they are not asked for.
+      const side = clamp(input.vx / FULL_TILT_SPEED)
+      const fall = clamp(input.vy / FULL_FALL_SPEED)
+      target.bodyAngleZ = side * 0.5 * SIGN.tilt
+      target.bodyAngleX = side * 0.25 * SIGN.turn
+      target.bodyLean = fall * 0.2 * SIGN.lean
       return target
+    }
     case 'air': {
       const side = clamp(input.vx / FULL_TILT_SPEED)
       const fall = clamp(input.vy / FULL_FALL_SPEED)
@@ -104,6 +109,8 @@ export function targetPose(input: MotionInput): PoseValues {
       return target
     }
     case 'standing':
+    case 'sitting':
+      // The sit pose is in the art. Nothing is added to it.
       return target
   }
 }
@@ -135,7 +142,7 @@ export function createPoseMotion(options: PoseMotionOptions = {}) {
     get state(): MotionState {
       return state
     },
-    /** Sets the state at the time `nowMs`. The speed is only used in the air. */
+    /** Sets the state at the time `nowMs`. The speed is only used while she is held and in the air. */
     set(next: MotionState, nowMs: number, speedX = 0, speedY = 0) {
       if (next !== state)
         startedAt = nowMs
@@ -163,7 +170,10 @@ export type PoseMotion = ReturnType<typeof createPoseMotion>
 
 /** What the scene needs from the core model of one direction to write a normalized value. */
 export interface ParameterAccess {
+  /** The index of a parameter. The library gives an index beyond `getParameterCount` for an id that the model does not have. */
   getParameterIndex: (id: string) => number
+  /** The number of the parameters of the model. Without it, only a negative index means a missing parameter. */
+  getParameterCount?: () => number
   getParameterMinimumValue: (index: number) => number
   getParameterMaximumValue: (index: number) => number
   addParameterValueById: (id: string, value: number, weight?: number) => void
@@ -184,7 +194,7 @@ export function writePose(core: ParameterAccess, pose: Readonly<PoseValues>): vo
       continue
     const id = POSE_PARAMETERS[key]
     const index = core.getParameterIndex(id)
-    if (index < 0)
+    if (index < 0 || (core.getParameterCount !== undefined && index >= core.getParameterCount()))
       continue
     const low = core.getParameterMinimumValue(index)
     const high = core.getParameterMaximumValue(index)

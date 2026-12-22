@@ -8,6 +8,7 @@ import { BubbleView } from './bubble'
 import { sideTowardCenter, visibleAreaInWindow } from './bubble-layout'
 import { rectsEqual } from './geometry'
 import { DEFAULT_POSE_ID, POSES } from './pose'
+import { SeatHintView } from './seat-hint-view'
 import { StageScene } from './stage-scene'
 
 function required(id: string): HTMLElement {
@@ -43,7 +44,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   let scene: StageScene | undefined
   let shape: BodyShape | undefined
   let sentRects: readonly Rect[] | undefined
-  let sentFigure: Rect | undefined
+  let sentFigure: object | undefined
 
   const bubble = new BubbleView({
     element: required('bubble'),
@@ -60,19 +61,30 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     onRectChange: () => publishRegion(),
   })
 
+  const seatView = new SeatHintView({
+    line: required('seat-hint'),
+    board: required('seat-board'),
+    windowSize: () => ({ width: window.innerWidth, height: window.innerHeight }),
+  })
+
   /**
    * Tells the main layer where the drawn body is in the window. The body process stands her feet on
    * a window edge by it. A body that could not be measured gets a guess from the size of the window.
+   * The seat line of the sit pose and the grip point of the carried pose go with it once the anchors are read.
    */
   function publishFigure(): void {
     const measured = scene?.body.body
     const width = window.innerWidth
     const height = window.innerHeight
     const rect = measured ?? { x: width * 0.2, y: height * 0.18, width: width * 0.6, height: height * 0.82 - 2 }
-    const next = { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    const poses = scene?.poses
+    const next = {
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      ...(poses ? { sit: { seatY: poses.sit.seatY, bottom: poses.sit.bottom }, grip: { x: poses.grip.x, y: poses.grip.y } } : {}),
+    }
     if (sentFigure && JSON.stringify(sentFigure) === JSON.stringify(next))
       return
-    if (bridge.send({ v: 1, type: 'stage.figure', rect: next }))
+    if (bridge.send({ v: 1, type: 'stage.figure', ...next }))
       sentFigure = next
   }
 
@@ -101,6 +113,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       publishRegion()
     },
     onFault: code => reportFault(bridge, code),
+    onGeometry: () => publishFigure(),
   })
   const stage = scene
   stage.start()
@@ -139,6 +152,17 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         return
       case 'motion.set':
         stage.setMotion(message.state, message.vx, message.vy)
+        // The board is under her while she sits below the top edge of a window. It closes when she leaves.
+        seatView.setBoard(message.state === 'sitting' && message.board === true, stage.body.body, stage.poses?.sit.seatY)
+        // The line is only for a body that is held.
+        if (message.state !== 'held')
+          seatView.setHint(undefined)
+        return
+      case 'seat.hint':
+        if (message.state === 'off' || message.x1 === undefined || message.x2 === undefined || message.y === undefined)
+          seatView.setHint(undefined)
+        else
+          seatView.setHint({ state: message.state, x1: message.x1, x2: message.x2, y: message.y })
     }
   })
 

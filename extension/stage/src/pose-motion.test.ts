@@ -17,11 +17,31 @@ describe('the target pose of a state', () => {
     expect(targetPose({ state: 'standing', vx: 900, vy: 900, sinceMs: 0 })).toEqual(neutralPose())
   })
 
-  it('held raises the arms and leans her back', () => {
-    const pose = targetPose({ state: 'held', vx: 0, vy: 0, sinceMs: 0 })
-    expect(pose.armL).toBeGreaterThan(0.5)
-    expect(pose.armR).toBeGreaterThan(0.5)
-    expect(pose.bodyLean).toBeLessThan(0)
+  it('held at rest asks for nothing: the arms are in the art of the carried pose', () => {
+    expect(targetPose({ state: 'held', vx: 0, vy: 0, sinceMs: 0 })).toEqual(neutralPose())
+  })
+
+  it('held sways with the pointer, to the right and to the left, and stops at the full tilt speed', () => {
+    const right = targetPose({ state: 'held', vx: 900, vy: 0, sinceMs: 0 })
+    const left = targetPose({ state: 'held', vx: -900, vy: 0, sinceMs: 0 })
+    expect(right.bodyAngleZ).toBeGreaterThan(0)
+    expect(left.bodyAngleZ).toBeCloseTo(-right.bodyAngleZ)
+    expect(right.bodyAngleX).toBeGreaterThan(0)
+    const full = targetPose({ state: 'held', vx: FULL_TILT_SPEED, vy: 0, sinceMs: 0 })
+    const more = targetPose({ state: 'held', vx: FULL_TILT_SPEED * 9, vy: 0, sinceMs: 0 })
+    expect(more.bodyAngleZ).toBeCloseTo(full.bodyAngleZ)
+    expect(right.armL).toBe(0)
+    expect(right.armR).toBe(0)
+  })
+
+  it('held sways less than the flight does, so the carried pose stays calm', () => {
+    const held = targetPose({ state: 'held', vx: FULL_TILT_SPEED, vy: 0, sinceMs: 0 })
+    const air = targetPose({ state: 'air', vx: FULL_TILT_SPEED, vy: 0, sinceMs: 0 })
+    expect(Math.abs(held.bodyAngleZ)).toBeLessThan(Math.abs(air.bodyAngleZ))
+  })
+
+  it('sitting asks for nothing: the sit pose is in the art, whatever the speed', () => {
+    expect(targetPose({ state: 'sitting', vx: 900, vy: 900, sinceMs: 0 })).toEqual(neutralPose())
   })
 
   it('in the air the body tilts into the flight, to the right and to the left', () => {
@@ -80,14 +100,27 @@ describe('the motion over time', () => {
   it('goes back to the neutral pose when she stands', () => {
     const motion = createPoseMotion()
     motion.step(0)
-    motion.set('held', 0)
+    motion.set('held', 0, 1800, 0)
     for (let time = 16; time <= 500; time += 16)
       motion.step(time)
-    expect(motion.step(516).armL).toBeGreaterThan(0.7)
+    expect(motion.step(516).bodyAngleZ).toBeGreaterThan(0.4)
     motion.set('standing', 516)
     for (let time = 532; time <= 1500; time += 16)
       motion.step(time)
-    expect(Math.abs(motion.step(1516).armL)).toBeLessThan(0.01)
+    expect(Math.abs(motion.step(1516).bodyAngleZ)).toBeLessThan(0.01)
+  })
+
+  it('the sway of a held body follows the pointer and settles when the pointer stops', () => {
+    const motion = createPoseMotion()
+    motion.step(0)
+    motion.set('held', 0, 1800, 0)
+    for (let time = 16; time <= 400; time += 16)
+      motion.step(time)
+    expect(motion.step(416).bodyAngleZ).toBeCloseTo(0.5, 1)
+    motion.set('held', 416, 0, 0)
+    for (let time = 432; time <= 1200; time += 16)
+      motion.step(time)
+    expect(Math.abs(motion.step(1216).bodyAngleZ)).toBeLessThan(0.01)
   })
 
   it('the landing ends by itself and stands', () => {
@@ -134,10 +167,15 @@ describe('the motion over time', () => {
   })
 })
 
-function fakeCore(ranges: Record<string, [number, number]>) {
+function fakeCore(ranges: Record<string, [number, number]>, library = false) {
   const added: Array<[string, number]> = []
   const core: ParameterAccess = {
-    getParameterIndex: id => Object.keys(ranges).indexOf(id),
+    // The library gives an index beyond the count for an id that the model does not have. A plain fake gives -1.
+    getParameterIndex: (id) => {
+      const index = Object.keys(ranges).indexOf(id)
+      return index < 0 && library ? Object.keys(ranges).length + 1 : index
+    },
+    getParameterCount: library ? () => Object.keys(ranges).length : undefined,
     getParameterMinimumValue: index => (Object.values(ranges)[index] as [number, number])[0],
     getParameterMaximumValue: index => (Object.values(ranges)[index] as [number, number])[1],
     addParameterValueById: (id, value) => { added.push([id, value]) },
@@ -171,6 +209,12 @@ describe('writing the pose into a model', () => {
     const { core, added } = fakeCore(ranges)
     writePose(core, { ...neutralPose(), armL: 1 })
     expect(added).toEqual([[POSE_PARAMETERS.armL, 0.5]])
+  })
+
+  it('skips a parameter that the library gives an index beyond the count for', () => {
+    const { core, added } = fakeCore(ranges, true)
+    writePose(core, { ...neutralPose(), bodyAngleZ: 0.5, bodyLean: 1, bust: 1 })
+    expect(added).toEqual([[POSE_PARAMETERS.bodyAngleZ, 5]])
   })
 
   it('skips a parameter that the model does not have, and a value beyond one is cut', () => {
