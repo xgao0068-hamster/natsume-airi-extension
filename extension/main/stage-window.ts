@@ -1,0 +1,70 @@
+import type { Point, Rect } from './ports'
+
+/**
+ * The options of the stage window, as plain data. The adapter passes them to `BrowserWindow`.
+ *
+ * - Transparent and without a frame, with no shadow, so only the body is seen.
+ * - `show: false`: the window is shown by `showInactive` after the stage says it is ready.
+ *   This is why it does not flash white, and why it does not take the focus.
+ * - `focusable: false` and the `panel` type: a click on the body does not make the official
+ *   app the front app, and does not pull the focus from the app that the user works in.
+ * - The renderer has no Node, runs in a sandbox, and has a session of its own.
+ */
+export const STAGE_WINDOW_OPTIONS = Object.freeze({
+  show: false,
+  frame: false,
+  transparent: true,
+  backgroundColor: '#00000000',
+  hasShadow: false,
+  resizable: false,
+  movable: false,
+  minimizable: false,
+  maximizable: false,
+  fullscreenable: false,
+  skipTaskbar: true,
+  focusable: false,
+  alwaysOnTop: true,
+  type: 'panel',
+  webPreferences: Object.freeze({
+    contextIsolation: true,
+    sandbox: true,
+    nodeIntegration: false,
+    nodeIntegrationInWorker: false,
+    nodeIntegrationInSubFrames: false,
+    webSecurity: true,
+    allowRunningInsecureContent: false,
+    webviewTag: false,
+    spellcheck: false,
+    /** A session of its own, so the stage shares no permission or storage with the official windows. */
+    partition: 'natsume-stage',
+  }),
+})
+
+/** What the main layer needs from the stage window. The adapter makes one from a `BrowserWindow`. */
+export interface StageWindowPort {
+  readonly id: number
+  isDestroyed: () => boolean
+  isVisible: () => boolean
+  getBounds: () => Rect
+  setBounds: (bounds: Rect) => void
+  /** Shows the window and does not take the focus. */
+  showInactive: () => void
+  hide: () => void
+  /** `true` lets a click go through the window. The window still sees the pointer move. */
+  setIgnoreMouse: (ignore: boolean) => void
+  /** Sends the text of one checked message to the stage. */
+  postToStage: (json: string) => void
+  close: () => void
+  /** A raw message from the stage of this window only. A message from any other sender is not passed. */
+  onStageMessage: (callback: (raw: unknown) => void) => void
+  /** The renderer crashed or was killed. */
+  onRendererGone: (callback: () => void) => void
+  onClosed: (callback: () => void) => void
+}
+
+export interface DisplayPort {
+  /** The pointer in screen points. */
+  getCursor: () => Point
+  /** The work area of the main display, in screen points. */
+  getWorkArea: () => Rect
+}

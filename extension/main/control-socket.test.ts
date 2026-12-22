@@ -1,0 +1,184 @@
+import type { ControlCommand } from '../shared'
+import type { ControlSocket } from './control-socket'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { connect } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { LIMITS } from '../shared'
+import { openControlSocket, SOCKET_MODE } from './control-socket'
+import { createGuard } from './guard'
+import { FakeClock, MemoryLogger, talk } from './test-support'
+
+const cleanups: Array<() => Promise<void>> = []
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0))
+    await cleanup()
+})
+
+async function setup() {
+  const dir = await mkdtemp(join(tmpdir(), 'natsume-sock-'))
+  cleanups.push(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'run', 'natsume.sock')
+  const logger = new MemoryLogger()
+  const commands: ControlCommand[] = []
+  const open = async () => {
+    const result = await openControlSocket({
+      path,
+      logger,
+      guard: createGuard({ clock: new FakeClock(), logger }),
+      onCommand: command => commands.push(command),
+    })
+    if (result.ok)
+      cleanups.push(() => result.socket.close())
+    return result
+  }
+  return { dir, path, logger, commands, open }
+}
+
+describe('control socket', () => {
+  it('makes the socket file with mode 0600, in a folder of mode 0700', async () => {
+    const f = await setup()
+    const result = await f.open()
+    expect(result.ok).toBe(true)
+    const file = await stat(f.path)
+    expect(file.isSocket()).toBe(true)
+    expect(file.mode & 0o777).toBe(SOCKET_MODE)
+    expect(SOCKET_MODE).toBe(0o600)
+    expect((await stat(join(f.dir, 'run'))).mode & 0o777).toBe(0o700)
+  })
+
+  it('passes each command of the list, and answers ok', async () => {
+    const f = await setup()
+    await f.open()
+    const lines = [
+      { v: 1, type: 'show' },
+      { v: 1, type: 'hide' },
+      { v: 1, type: 'size', scale: 1.5 },
+      { v: 1, type: 'home' },
+      { v: 1, type: 'say', text: 'hello' },
+      { v: 1, type: 'react', name: 'smile' },
+      { v: 1, type: 'quiet', on: true, reason: 'meeting' },
+    ]
+    const replies = await talk(f.path, `${lines.map(line => JSON.stringify(line)).join('\n')}\n`, lines.length)
+    expect(f.commands).toEqual(lines)
+    expect(replies.map(reply => JSON.parse(reply))).toEqual(lines.map(() => ({ v: 1, ok: true })))
+  })
+
+  it('drops a command that is not on the list, with a line in the log and no call', async () => {
+    const f = await setup()
+    await f.open()
+    const bad = [
+      { v: 1, type: 'quit' },
+      { v: 1, type: 'eval', code: '1+1' },
+      { v: 1, type: 'show', extra: true },
+      { v: 2, type: 'show' },
+      { type: 'show' },
+    ]
+    const replies = await talk(f.path, `${bad.map(line => JSON.stringify(line)).join('\n')}\nnot json\n`, bad.length + 1)
+    expect(f.commands).toEqual([])
+    expect(replies.map(reply => JSON.parse(reply).ok)).toEqual([false, false, false, false, false, false])
+    expect(f.logger.lines.filter(line => line.includes('control-line-rejected'))).toHaveLength(bad.length + 1)
+  })
+
+  it('drops a line over 16 KB with one log line, and still reads the next line', async () => {
+    const f = await setup()
+    await f.open()
+    const huge = 'x'.repeat(LIMITS.controlLineBytes + 1)
+    const replies = await talk(f.path, `${huge}\n${JSON.stringify({ v: 1, type: 'show' })}\n`, 2)
+    expect(f.commands).toEqual([{ v: 1, type: 'show' }])
+    expect(JSON.parse(replies[0] ?? '{}')).toEqual({ v: 1, ok: false, reason: 'too-large' })
+    expect(JSON.parse(replies[1] ?? '{}')).toEqual({ v: 1, ok: true })
+    const dropped = f.logger.lines.filter(line => line.includes('control-line-dropped'))
+    expect(dropped).toEqual([`[natsume] control-line-dropped reason=too-large limitBytes=${LIMITS.controlLineBytes}`])
+  })
+
+  it('drops a long line that arrives in many pieces, without a newline for a long time', async () => {
+    const f = await setup()
+    await f.open()
+    const socket = connect(f.path)
+    await new Promise<void>(resolve => socket.on('connect', () => resolve()))
+    for (let index = 0; index < 20; index += 1)
+      socket.write('y'.repeat(4096))
+    socket.write(`\n${JSON.stringify({ v: 1, type: 'hide' })}\n`)
+    await new Promise<void>((resolve) => {
+      const timer = setInterval(() => {
+        if (f.commands.length > 0) {
+          clearInterval(timer)
+          resolve()
+        }
+      }, 10)
+    })
+    socket.destroy()
+    expect(f.commands).toEqual([{ v: 1, type: 'hide' }])
+    expect(f.logger.lines.filter(line => line.includes('control-line-dropped'))).toHaveLength(1)
+  })
+
+  it('never writes the text of a command into the log', async () => {
+    const f = await setup()
+    await f.open()
+    const secret = 'PRIVATE-CHAT-TEXT'
+    await talk(f.path, [
+      JSON.stringify({ v: 1, type: 'say', text: secret }),
+      JSON.stringify({ v: 1, type: 'say', text: secret, extra: secret }),
+      JSON.stringify({ v: 1, type: 'say', text: secret.repeat(300) }),
+      `${secret}`,
+    ].join('\n') + '\n', 4)
+    expect(f.commands).toHaveLength(1)
+    expect(f.logger.text).not.toContain(secret)
+  })
+
+  it('removes an old socket file that nobody listens on, and starts', async () => {
+    const f = await setup()
+    // A file that is not a listening socket: a connect to it is refused.
+    const first = await f.open()
+    expect(first.ok).toBe(true)
+    if (first.ok)
+      await first.socket.close()
+    await writeFile(f.path, '')
+    const second = await f.open()
+    expect(second.ok).toBe(true)
+    expect((await stat(f.path)).isSocket()).toBe(true)
+  })
+
+  it('does not take the socket of a process that still listens', async () => {
+    const f = await setup()
+    const first = await f.open()
+    expect(first.ok).toBe(true)
+    const second = await f.open()
+    expect(second).toEqual({ ok: false, reason: 'in-use' })
+    const replies = await talk(f.path, `${JSON.stringify({ v: 1, type: 'show' })}\n`, 1)
+    expect(JSON.parse(replies[0] ?? '{}')).toEqual({ v: 1, ok: true })
+  })
+
+  it('removes the socket file when it is closed', async () => {
+    const f = await setup()
+    const result = await f.open()
+    expect(result.ok).toBe(true)
+    await (result as { socket: ControlSocket }).socket.close()
+    await expect(stat(f.path)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('refuses a connection over the limit', async () => {
+    const f = await setup()
+    const result = await openControlSocket({
+      path: f.path,
+      logger: f.logger,
+      guard: createGuard({ clock: new FakeClock(), logger: f.logger }),
+      onCommand: () => {},
+      maxConnections: 1,
+    })
+    expect(result.ok).toBe(true)
+    if (result.ok)
+      cleanups.push(() => result.socket.close())
+    const first = connect(f.path)
+    await new Promise<void>(resolve => first.on('connect', () => resolve()))
+    const second = connect(f.path)
+    await new Promise<void>(resolve => second.on('close', () => resolve()))
+    expect(f.logger.text).toContain('control-connection-refused reason=too-many')
+    first.destroy()
+  })
+})

@@ -1,0 +1,74 @@
+# The main layer
+
+`extension/main` is the part of the extension that runs inside the main process of the
+official AIRI app. It is thin on purpose: the main process is shared, and a slow callback here
+slows the official app too.
+
+It does five things: it opens the stage window, passes messages, watches the body process,
+listens on the control socket, and keeps a client of the official channel. It does no physics,
+no window scan, and no synchronous file access (`static-rules.test.ts` checks the last one).
+
+## Files
+
+| File | What it holds |
+|---|---|
+| `index.ts` | The entry that the host loads. It loads `electron` with a dynamic `import()` and starts `MainLayer`. It never throws into the host. |
+| `electron-adapter.ts` | The only file that calls Electron. It makes the small interfaces of `ports.ts` and `stage-window.ts` from Electron objects. |
+| `main-layer.ts` | The start order, the commands, the stage messages, and the stop. |
+| `body-owner.ts` | Reads the "who is the body" file. |
+| `control-socket.ts`, `line-buffer.ts` | The control socket and its line limit. |
+| `channel-client.ts` | The client of the official channel. |
+| `supervisor.ts` | Starts the body process, watches it, restarts it. |
+| `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
+| `official-windows.ts` | Hides and restores the official character window. |
+| `guard.ts` | Times every callback and logs the ones over 5 ms. |
+
+## Start order
+
+1. Read `~/Library/Application Support/natsume/body-owner`. Only the word `extension` goes on.
+   A missing file means `hammerspoon`. Anything else, or a file that cannot be read, also stops
+   here. One log line says why. Nothing else starts: no window, no socket, no client.
+2. Open the stage window. It is made hidden. It is shown with `showInactive` after the stage
+   says `stage.ready`, so it does not flash and does not take the focus.
+3. Hide the official character window, only after the own window is shown.
+4. Start the body process if `body.mjs` exists, the client of the official channel, and the
+   control socket.
+
+Every way to stop (a closed window, three failures of the body process, three crashes of the
+renderer in a row, the app quitting) shows the official character window again before it
+closes anything else.
+
+## The control socket
+
+Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
+The commands are `show`, `hide`, `size`, `home`, `say`, `react`, and `quiet`; the shapes are in
+`extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
+answer line: `{"v":1,"ok":true}` or `{"v":1,"ok":false,"reason":"invalid"}`
+(`invalid`, `bad-json`, or `too-large`).
+
+The log has the type of a command, or the field path and the reason of a rejection. It never has
+the text of a `say` command.
+
+## The official channel
+
+The client connects to `ws://127.0.0.1:6121/ws`. The port is the one of the `SERVER_CHANNEL_PORT`
+variable when the official app has it. The token comes from `server-channel-config.json` in the
+user data folder of the official app, and it is read again for each connection.
+
+Only three types go up: `module:authenticate`, `extension:module:announce`, and the answer to a
+heartbeat. There is no `context:update` and no tool declaration. Of an assistant message, only the
+first 2000 characters of the text are read, and for now only their number is logged.
+
+## The body process
+
+A failure is an exit, or no message for 1 second (3 seconds before the first message). After a
+failure the child is killed and started again. Three failures in a row disable the extension. A
+child that stays up for 10 seconds clears the count. The body process should therefore send a
+heartbeat at least every 250 ms.
+
+A call to the child that gets no answer in 500 ms is dropped and logged.
+
+## Coordinates
+
+The stage reports the pointer in screen points. A `body.frame` position is taken as the top left
+corner of the window. The window size is 360 x 520 points at scale 1.

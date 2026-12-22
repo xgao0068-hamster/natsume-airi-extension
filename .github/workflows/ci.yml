@@ -17,6 +17,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+        env:
+          # The `electron` package is here for its types only. The binary is not needed.
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - name: Type check
         run: npm run typecheck
       - name: Unit tests

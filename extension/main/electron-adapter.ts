@@ -1,0 +1,170 @@
+import type * as ElectronModule from 'electron'
+
+import type { SocketLike } from './channel-client'
+import type { MainLayerDeps } from './main-layer'
+import type { OfficialWindow } from './official-windows'
+import type { StageWindowPort } from './stage-window'
+import type { ChildEvents, ChildHandle } from './supervisor'
+import { access, readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import process from 'node:process'
+
+import { STAGE_WINDOW_OPTIONS } from './stage-window'
+
+/**
+ * The only file that calls Electron. It turns Electron objects into the small interfaces
+ * that the rest of the main layer uses. It holds no logic that needs a test: each function
+ * is a thin call. What it does on a real machine is on the black-box list.
+ *
+ * The `electron` module comes in as an argument. The entry file loads it with a dynamic
+ * `import()` inside `setup`, so a plain Node process can import the entry without Electron.
+ */
+
+type Electron = typeof ElectronModule
+
+/** The IPC channel names. The prefix keeps them apart from the official channels. */
+export const STAGE_TO_MAIN = 'natsume:stage:to-main'
+export const MAIN_TO_STAGE = 'natsume:stage:to-stage'
+
+const STAGE_PARTITION = STAGE_WINDOW_OPTIONS.webPreferences.partition
+
+export interface AdapterPaths {
+  /** The folder of the built entry file. The stage page and the body script are next to it. */
+  extensionDir: string
+}
+
+export function supportDirectory(): string {
+  return join(homedir(), 'Library', 'Application Support', 'natsume')
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await access(path)
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
+function channelPort(): number | undefined {
+  const value = Number.parseInt(process.env.SERVER_CHANNEL_PORT ?? '', 10)
+  return Number.isInteger(value) && value > 0 && value < 65_536 ? value : undefined
+}
+
+function wrapStageWindow(electron: Electron, window: ElectronModule.BrowserWindow, onOwnId: (id: number) => void): StageWindowPort {
+  const { ipcMain } = electron
+  const contents = window.webContents
+  const id = window.id
+  onOwnId(id)
+  return {
+    id,
+    isDestroyed: () => window.isDestroyed(),
+    isVisible: () => window.isVisible(),
+    getBounds: () => window.getBounds(),
+    setBounds: bounds => window.setBounds(bounds),
+    showInactive: () => window.showInactive(),
+    hide: () => window.hide(),
+    setIgnoreMouse: ignore => window.setIgnoreMouseEvents(ignore, { forward: true }),
+    postToStage: json => contents.send(MAIN_TO_STAGE, json),
+    close: () => window.close(),
+    onStageMessage: (callback) => {
+      const listener = (event: ElectronModule.IpcMainEvent, raw: unknown): void => {
+        // Only the page of this window may speak. A message from any other page is dropped.
+        if (event.sender !== contents)
+          return
+        callback(raw)
+      }
+      ipcMain.on(STAGE_TO_MAIN, listener)
+      window.once('closed', () => ipcMain.removeListener(STAGE_TO_MAIN, listener))
+    },
+    onRendererGone: callback => contents.on('render-process-gone', () => callback()),
+    onClosed: callback => window.once('closed', () => callback()),
+  }
+}
+
+export function createElectronDeps(electron: Electron, paths: AdapterPaths): { deps: Omit<MainLayerDeps, 'clock' | 'logger'>, onQuit: (callback: () => void) => void } {
+  const { app, BrowserWindow, screen, session, utilityProcess } = electron
+  const support = supportDirectory()
+  const stageHtml = join(paths.extensionDir, 'stage', 'index.html')
+  const stagePreload = join(paths.extensionDir, 'stage', 'preload.cjs')
+  const bodyScript = join(paths.extensionDir, 'body.mjs')
+  const ownIds = new Set<number>()
+
+  function createStageWindow(bounds: { x: number, y: number, width: number, height: number }): StageWindowPort {
+    const stageSession = session.fromPartition(STAGE_PARTITION)
+    // The stage asks for nothing: no camera, no microphone, no notification.
+    stageSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    stageSession.setPermissionCheckHandler(() => false)
+
+    const window = new BrowserWindow({
+      ...STAGE_WINDOW_OPTIONS,
+      ...bounds,
+      webPreferences: { ...STAGE_WINDOW_OPTIONS.webPreferences, preload: stagePreload },
+    })
+    // Above the other windows, on every desktop, and over a full screen app. The option
+    // `skipTransformProcessType` keeps the official app in the Dock.
+    window.setAlwaysOnTop(true, 'floating')
+    window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+    window.setIgnoreMouseEvents(true, { forward: true })
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    window.webContents.on('will-navigate', event => event.preventDefault())
+    window.once('closed', () => ownIds.delete(window.id))
+    void window.loadFile(stageHtml).catch(() => {
+      // A failed load leaves the window hidden. The stage never says it is ready, and the main layer logs that.
+    })
+    return wrapStageWindow(electron, window, id => ownIds.add(id))
+  }
+
+  function listOfficialWindows(): readonly OfficialWindow[] {
+    return BrowserWindow.getAllWindows()
+      .filter(window => !ownIds.has(window.id) && !window.isDestroyed())
+      .map<OfficialWindow>(window => ({
+        id: window.id,
+        isVisible: () => window.isVisible(),
+        isAlwaysOnTop: () => window.isAlwaysOnTop(),
+        hasCharacterTitle: () => window.getTitle() === 'AIRI',
+        hide: () => window.hide(),
+        show: () => window.show(),
+        isDestroyed: () => window.isDestroyed(),
+      }))
+  }
+
+  // The body script is a later change. The main layer starts the child only when the file exists.
+  const spawnBody = (events: ChildEvents): ChildHandle => {
+    const child = utilityProcess.fork(bodyScript, [], { serviceName: 'natsume-body', stdio: 'ignore' })
+    child.on('message', message => events.onMessage(message))
+    child.on('exit', code => events.onExit(String(code)))
+    return {
+      send: message => child.postMessage(message),
+      kill: () => {
+        child.kill()
+      },
+    }
+  }
+
+  const deps: Omit<MainLayerDeps, 'clock' | 'logger'> = {
+    ownerFilePath: join(support, 'body-owner'),
+    socketPath: join(support, 'natsume.sock'),
+    readText: path => readFile(path, 'utf8'),
+    checkAssets: async () => ({
+      stage: await exists(stageHtml) && await exists(stagePreload),
+      body: await exists(bodyScript),
+    }),
+    createStageWindow,
+    display: {
+      getCursor: () => screen.getCursorScreenPoint(),
+      getWorkArea: () => screen.getPrimaryDisplay().workArea,
+    },
+    listOfficialWindows,
+    spawnBody,
+    channel: {
+      readConfigText: () => readFile(join(app.getPath('userData'), 'server-channel-config.json'), 'utf8'),
+      createSocket: url => new WebSocket(url) as unknown as SocketLike,
+      port: channelPort(),
+    },
+  }
+
+  return { deps, onQuit: callback => app.once('before-quit', callback) }
+}
