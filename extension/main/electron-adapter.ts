@@ -1,5 +1,6 @@
 import type * as ElectronModule from 'electron'
 
+import type { AiriChatMode } from './airi-chat'
 import type { BodyInbound } from '../shared'
 import type { SocketLike } from './channel-client'
 import type { MainLayerDeps } from './main-layer'
@@ -13,9 +14,9 @@ import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
-import { prepareAiriChat } from './airi-chat'
+import { focusAiriChatComposer, prepareAiriChat } from './airi-chat'
 import { utilityChildHandle } from './body-child'
-import { isChatUrl, pickChatWindow } from './official-windows'
+import { chatRoute, isChatUrl, pickChatWindow } from './official-windows'
 import { STAGE_WINDOW_OPTIONS } from './stage-window'
 
 /**
@@ -201,9 +202,10 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     window.moveTop()
   }
 
-  function listOfficialWindows(): readonly OfficialWindow[] {
+  function listOfficialWindows(route?: string): readonly OfficialWindow[] {
     return BrowserWindow.getAllWindows()
-      .filter(window => !ownIds.has(window.id) && !window.isDestroyed())
+      .filter(window => !ownIds.has(window.id) && !window.isDestroyed()
+        && (route === undefined || chatRoute(window.webContents.getURL()) === route))
       .map<OfficialWindow>(window => ({
         id: window.id,
         isVisible: () => window.isVisible(),
@@ -231,23 +233,34 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       return url?.protocol === renderer.protocol && url.pathname === renderer.pathname
         && url.hash === '#/' && url.searchParams.get('synced-leader') === 'true'
     })
+    let mode: AiriChatMode | undefined
     if (character) {
       const prepared = await character.webContents.executeJavaScript(`(${prepareAiriChat.toString()})()`).catch(() => false)
-      if (prepared !== true)
+      if (prepared !== 'legacy' && prepared !== 'floating')
         return false
+      mode = prepared
     }
+    const route = mode === 'floating' ? 'chat-floating' : mode === 'legacy' ? 'chat' : undefined
     for (let attempt = 0; attempt < 2 && current(); attempt += 1) {
-      const chat = pickChatWindow(listOfficialWindows())
+      const chat = pickChatWindow(listOfficialWindows(route))
       if (!chat)
         return false
       if (!chat.isVisible() || !chat.isFocused?.()) {
         chat.bringToFront?.()
         activateHost()
       }
-      // The attached floating window can still receive a hide from the character window.
-      // Check after host window events settle, and give an overtaken show one more try.
-      await delay(160)
-      if (!chat.isDestroyed() && chat.isVisible() && chat.isFocused?.())
+      // Unfolding the floating chat can show its parent. On macOS the parent's hide event takes
+      // about 300 ms, and AIRI then hides the chat even if it has already detached on focus.
+      // Give that event time to arrive, then retry the same route if it overtook the show.
+      await delay(mode === 'legacy' ? 160 : 400)
+      if (!current() || chat.isDestroyed() || !chat.isVisible() || !chat.isFocused?.())
+        continue
+
+      const window = BrowserWindow.fromId(chat.id)
+      const url = window && URL.parse(window.webContents.getURL())
+      if (window && url && url.protocol === renderer.protocol && url.pathname === renderer.pathname && chatRoute(url.hash) === 'chat-floating')
+        await window.webContents.executeJavaScript(focusAiriChatComposer).catch(() => undefined)
+      if (current() && !chat.isDestroyed() && chat.isVisible() && chat.isFocused?.())
         return true
     }
     return false

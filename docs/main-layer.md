@@ -116,15 +116,15 @@ two chat windows with a route of their own, `#/chat` and the floating one, `#/ch
 chat mode is inside the character window and has no window of its own.
 
 The extension asks the character page for the state of its chat button. It invokes that button to create the
-ordinary chat or unfold a folded floating chat. With one chat window, that one is taken. With more, the one that
-has the focus, else the only visible one,
-else the one that had the focus last. If none of these decides it, or there is no chat window, nothing is
-guessed and the bubble tells the user to open the chat once from the entry of the official window. The window
-that the hider hid is never taken.
+ordinary chat or unfold a folded floating chat, then selects the window matching that mode. If the character
+page is absent, it chooses the only chat window, the focused one, the only visible one, or the one focused last.
+When it cannot identify or show the chat window, the bubble tells the user to open the chat from the official window.
 
 The window is restored if it is minimized, taken from its parent window (the floating chat is a child of the
 character window while it has no focus), shown, and given focus. The extension checks visibility and focus
-after the host window events settle.
+after the host window events settle. On macOS the parent's delayed hide event can hide the floating chat
+again, so the extension allows time for that event and retries if needed. Once the floating window is focused,
+the extension places the cursor in its visible chat editor.
 
 ## Pointer input on macOS
 

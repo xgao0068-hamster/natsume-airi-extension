@@ -30,7 +30,7 @@ afterEach(() => vi.unstubAllGlobals())
 describe('the AIRI chat button bridge', () => {
   it('asks AIRI to unfold a folded floating chat and waits for its reply', async () => {
     const bridge = bridgeWithState('floating', false)
-    expect(await prepareAiriChat()).toBe(true)
+    expect(await prepareAiriChat()).toBe('floating')
     expect(bridge.calls()).toEqual([
       'eventa:invoke:electron:windows:chat:get-button-state-send',
       'eventa:invoke:electron:windows:chat:open-send',
@@ -40,13 +40,13 @@ describe('the AIRI chat button bridge', () => {
 
   it('leaves an unfolded chat unfolded so it can just be raised', async () => {
     const bridge = bridgeWithState('floating', true)
-    expect(await prepareAiriChat()).toBe(true)
+    expect(await prepareAiriChat()).toBe('floating')
     expect(bridge.calls()).toHaveLength(1)
   })
 
   it('opens the legacy window using the same request as its official chat button', async () => {
     const bridge = bridgeWithState('legacy', false)
-    expect(await prepareAiriChat()).toBe(true)
+    expect(await prepareAiriChat()).toBe('legacy')
     expect(bridge.calls().at(-1)).toBe('eventa:invoke:electron:windows:chat:open-send')
   })
 })

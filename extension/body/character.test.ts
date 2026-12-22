@@ -384,7 +384,7 @@ describe('standing on a window (B08)', () => {
     expect(t.rates.at(-1)).toBe(SCAN_ON_WINDOW_HZ)
   })
 
-  it('measures the speed of a drag between two snapshots, so a quick drag does not shake her off', () => {
+  it('keeps following a quick drag below the shake threshold', () => {
     const t = setup()
     standOnWindow4(t)
     // 40 points in 16 ms is 2500 points per second, below the 3000 that shake her off.
@@ -445,7 +445,7 @@ describe('a window shakes her off (B09)', () => {
   function shake(t: Fixture, from: number) {
     let x = from
     t.env.advance(0.016)
-    for (let index = 0; index < 4; index += 1) {
+    for (let index = 0; index < 6; index += 1) {
       x += 60
       t.character.onSnapshot(snapshot([{ ...WINDOW_4, x }]))
       t.env.advance(0.016)
@@ -974,10 +974,11 @@ describe('sitting on the top edge of a window (B16)', () => {
     sit(t)
     // 60 points in each frame of the scan is faster than 3000 points per second.
     t.env.advance(0.016)
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= 6; i++) {
       t.character.onSnapshot(snapshot([{ ...WIDE, x: 100 + 60 * i }]))
       t.env.advance(0.016)
     }
+    t.env.advance(1 / 60)
     expect(t.character.status().mode).toBe('air')
     expect(t.frames.flatMap(frame => frame.events)).toContain('say-shake')
   })

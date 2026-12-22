@@ -32,10 +32,14 @@ export interface OfficialWindow {
  * `#/chat-floating` of the floating one. Its third chat mode, the full-screen one, is inside the character
  * window and has no window of its own.
  */
-const CHAT_ROUTE = /#\/chat(?:-floating)?(?:[/?]|$)/
+const CHAT_ROUTE = /#\/(chat(?:-floating)?)(?:[/?]|$)/
+
+export function chatRoute(url: string): string | undefined {
+  return CHAT_ROUTE.exec(url)?.[1]
+}
 
 export function isChatUrl(url: string): boolean {
-  return CHAT_ROUTE.test(url)
+  return chatRoute(url) !== undefined
 }
 
 /**
