@@ -1,0 +1,158 @@
+import type { InferOutput } from 'valibot'
+
+import { spawn } from 'node:child_process'
+import { performance } from 'node:perf_hooks'
+import process from 'node:process'
+import { finite, integer, maxValue, minValue, number, pipe, strictObject } from 'valibot'
+
+import { LineBuffer } from '../main/line-buffer'
+import { boundedArray, defineChannel } from '../shared/codec'
+
+export const IDLE_SCAN_HZ = 5
+const MAX_SCAN_HZ = 60
+const SCAN_TIMEOUT_MS = 750
+const RETRY_MS = 200
+const MAX_SNAPSHOT_BYTES = 128 * 1024
+
+function coordinate(min: number) {
+  return pipe(number(), finite(), minValue(min), maxValue(1_000_000))
+}
+
+const windowRow = strictObject({
+  id: pipe(number(), integer(), minValue(1), maxValue(0xFFFFFFFF)),
+  pid: pipe(number(), integer(), minValue(1), maxValue(0x7FFFFFFF)),
+  layer: pipe(number(), integer(), minValue(-0x80000000), maxValue(0x7FFFFFFF)),
+  x: coordinate(-1_000_000),
+  y: coordinate(-1_000_000),
+  w: coordinate(Number.MIN_VALUE),
+  h: coordinate(Number.MIN_VALUE),
+})
+
+export type WindowSnapshot = ReadonlyArray<Readonly<InferOutput<typeof windowRow>>>
+
+export const windowSnapshotChannel = defineChannel(
+  'window-snapshot',
+  boundedArray(windowRow, 512),
+  MAX_SNAPSHOT_BYTES,
+)
+
+/** The callback runs in the body process on the first sample and when geometry or order changes. */
+export function startWindowScanner(
+  executable: string,
+  onChange: (windows: WindowSnapshot) => void,
+  onFault: () => void,
+) {
+  let hz = IDLE_SCAN_HZ
+  let child: ReturnType<typeof launch> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  let requestedAt = -Infinity
+  let nextAt = 0
+  let previousLine: string | undefined
+  let stopped = false
+  let failed = false
+
+  function launch() {
+    return spawn(executable, ['--stream', String(process.pid)], { stdio: ['pipe', 'pipe', 'ignore'] })
+  }
+
+  function reportFault() {
+    if (!failed) {
+      failed = true
+      onFault()
+    }
+  }
+
+  function request() {
+    timer = undefined
+    const current = child
+    if (!current)
+      return
+    requestedAt = performance.now()
+    nextAt += 1000 / hz
+    timeout = setTimeout(() => current.kill('SIGKILL'), SCAN_TIMEOUT_MS)
+    current.stdin.write('\n')
+  }
+
+  function scheduleRequest() {
+    clearTimeout(timer)
+    // Keep the cadence when timer callbacks are slightly late. If a scan runs
+    // past the next deadline, resume from now instead of sending a burst.
+    const now = performance.now()
+    nextAt = Math.max(nextAt, now)
+    timer = setTimeout(request, Math.ceil(nextAt - now))
+  }
+
+  function start() {
+    timer = undefined
+    if (stopped)
+      return
+
+    const current = launch()
+    const lines = new LineBuffer(MAX_SNAPSHOT_BYTES, true)
+    child = current
+    current.on('error', () => {
+      // Spawn failures also emit close. Retry after the old streams are gone.
+    })
+    current.stdin.on('error', () => current.kill('SIGKILL'))
+    current.stdout.on('data', (chunk: Buffer) => {
+      if (child !== current || current.killed)
+        return
+      for (const event of lines.push(chunk)) {
+        if (event.kind !== 'line' || timeout === undefined || (!event.text && previousLine === undefined)) {
+          current.kill('SIGKILL')
+          return
+        }
+        clearTimeout(timeout)
+        timeout = undefined
+        if (event.text && event.text !== previousLine) {
+          const parsed = windowSnapshotChannel.parse(event.text)
+          if (!parsed.ok) {
+            current.kill('SIGKILL')
+            return
+          }
+          previousLine = event.text
+          onChange(parsed.value)
+        }
+        failed = false
+        if (!stopped)
+          scheduleRequest()
+      }
+    })
+    current.once('close', () => {
+      if (child !== current)
+        return
+      child = undefined
+      clearTimeout(timer)
+      clearTimeout(timeout)
+      timeout = undefined
+      previousLine = undefined
+      timer = setTimeout(start, RETRY_MS)
+      reportFault()
+    })
+    nextAt = performance.now()
+    request()
+  }
+
+  start()
+
+  return {
+    setRate(tickHz: number) {
+      const next = Math.max(IDLE_SCAN_HZ, Math.min(MAX_SCAN_HZ, tickHz))
+      if (next === hz)
+        return
+      hz = next
+      nextAt = requestedAt + 1000 / hz
+      if (child && timeout === undefined)
+        scheduleRequest()
+    },
+    stop() {
+      stopped = true
+      clearTimeout(timer)
+      clearTimeout(timeout)
+      const current = child
+      child = undefined
+      current?.kill('SIGKILL')
+    },
+  }
+}

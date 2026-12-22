@@ -16,7 +16,7 @@ export class LineBuffer {
   private size = 0
   private discarding = false
 
-  constructor(private readonly maxBytes: number) {}
+  constructor(private readonly maxBytes: number, private readonly keepEmpty = false) {}
 
   push(chunk: Buffer): LineEvent[] {
     const events: LineEvent[] = []
@@ -59,9 +59,9 @@ export class LineBuffer {
     if (this.discarding) {
       events.push({ kind: 'overflow' })
     }
-    else if (this.size > 0) {
+    else {
       const text = Buffer.concat(this.chunks).toString('utf8').replace(/\r$/, '')
-      if (text.length > 0)
+      if (text.length > 0 || this.keepEmpty)
         events.push({ kind: 'line', text })
     }
     this.chunks = []
