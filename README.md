@@ -14,7 +14,8 @@ It is the skeleton: the manifest, the build, the install and uninstall scripts, 
 | `extension/body/` | The body process: the pure rules of the physics and the window positions. |
 | `extension/shared/` | The messages between the layers, with runtime checks and size limits. |
 | `raycast/` | The Raycast extension that asks Natsume and controls her. |
-| `hammerspoon/` | The small adapter for a Hammerspoon setup. |
+| `hammerspoon/` | The Hammerspoon plugins that stay, and the switch that gives the body to the extension. |
+| `design/` | The style sheet that some Hammerspoon plugins read. |
 
 ## Build, install, and remove
 

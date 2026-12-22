@@ -5,3 +5,4 @@ dist/
 .env*
 live2dcubismcore*
 vendor/
+/engine

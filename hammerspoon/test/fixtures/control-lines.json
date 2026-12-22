@@ -1,0 +1,231 @@
+{
+ "lines": [
+  {
+   "label": "show",
+   "command": {
+    "type": "show"
+   },
+   "line": "{\"v\":1,\"type\":\"show\"}",
+   "message": {
+    "v": 1,
+    "type": "show"
+   }
+  },
+  {
+   "label": "hide",
+   "command": {
+    "type": "hide"
+   },
+   "line": "{\"v\":1,\"type\":\"hide\"}",
+   "message": {
+    "v": 1,
+    "type": "hide"
+   }
+  },
+  {
+   "label": "home",
+   "command": {
+    "type": "home"
+   },
+   "line": "{\"v\":1,\"type\":\"home\"}",
+   "message": {
+    "v": 1,
+    "type": "home"
+   }
+  },
+  {
+   "label": "size 1.5",
+   "command": {
+    "type": "size",
+    "scale": 1.5
+   },
+   "line": "{\"v\":1,\"type\":\"size\",\"scale\":1.5}",
+   "message": {
+    "v": 1,
+    "type": "size",
+    "scale": 1.5
+   }
+  },
+  {
+   "label": "size 2",
+   "command": {
+    "type": "size",
+    "scale": 2
+   },
+   "line": "{\"v\":1,\"type\":\"size\",\"scale\":2}",
+   "message": {
+    "v": 1,
+    "type": "size",
+    "scale": 2
+   }
+  },
+  {
+   "label": "size above the limit is cut to 4",
+   "command": {
+    "type": "size",
+    "scale": 9
+   },
+   "line": "{\"v\":1,\"type\":\"size\",\"scale\":4}",
+   "message": {
+    "v": 1,
+    "type": "size",
+    "scale": 4
+   }
+  },
+  {
+   "label": "size below the limit is raised to 0.1",
+   "command": {
+    "type": "size",
+    "scale": 0.01
+   },
+   "line": "{\"v\":1,\"type\":\"size\",\"scale\":0.1}",
+   "message": {
+    "v": 1,
+    "type": "size",
+    "scale": 0.1
+   }
+  },
+  {
+   "label": "say a Chinese line",
+   "command": {
+    "type": "say",
+    "text": "打开了。"
+   },
+   "line": "{\"v\":1,\"type\":\"say\",\"text\":\"打开了。\"}",
+   "message": {
+    "v": 1,
+    "type": "say",
+    "text": "打开了。"
+   }
+  },
+  {
+   "label": "say with a quote, a backslash, a newline, and a tab",
+   "command": {
+    "type": "say",
+    "text": "a\"b\\c\nd\te"
+   },
+   "line": "{\"v\":1,\"type\":\"say\",\"text\":\"a\\\"b\\\\c\\nd\\te\"}",
+   "message": {
+    "v": 1,
+    "type": "say",
+    "text": "a\"b\\c\nd\te"
+   }
+  },
+  {
+   "label": "say with a control character",
+   "command": {
+    "type": "say",
+    "text": "x\u0001y"
+   },
+   "line": "{\"v\":1,\"type\":\"say\",\"text\":\"x\\u0001y\"}",
+   "message": {
+    "v": 1,
+    "type": "say",
+    "text": "x\u0001y"
+   }
+  },
+  {
+   "label": "react smile",
+   "command": {
+    "type": "react",
+    "name": "smile"
+   },
+   "line": "{\"v\":1,\"type\":\"react\",\"name\":\"smile\"}",
+   "message": {
+    "v": 1,
+    "type": "react",
+    "name": "smile"
+   }
+  },
+  {
+   "label": "quiet on for a meeting",
+   "command": {
+    "type": "quiet",
+    "on": true,
+    "reason": "meeting"
+   },
+   "line": "{\"v\":1,\"type\":\"quiet\",\"on\":true,\"reason\":\"meeting\"}",
+   "message": {
+    "v": 1,
+    "type": "quiet",
+    "on": true,
+    "reason": "meeting"
+   }
+  },
+  {
+   "label": "quiet off",
+   "command": {
+    "type": "quiet",
+    "on": false
+   },
+   "line": "{\"v\":1,\"type\":\"quiet\",\"on\":false}",
+   "message": {
+    "v": 1,
+    "type": "quiet",
+    "on": false
+   }
+  },
+  {
+   "label": "quiet with a reason that is not on the list",
+   "command": {
+    "type": "quiet",
+    "on": true,
+    "reason": "other"
+   },
+   "line": "{\"v\":1,\"type\":\"quiet\",\"on\":true}",
+   "message": {
+    "v": 1,
+    "type": "quiet",
+    "on": true
+   }
+  }
+ ],
+ "rejects": [
+  {
+   "label": "say with an empty text",
+   "command": {
+    "type": "say",
+    "text": ""
+   }
+  },
+  {
+   "label": "say with a number",
+   "command": {
+    "type": "say",
+    "text": 5
+   }
+  },
+  {
+   "label": "react with an empty name",
+   "command": {
+    "type": "react",
+    "name": ""
+   }
+  },
+  {
+   "label": "size with a string",
+   "command": {
+    "type": "size",
+    "scale": "2"
+   }
+  },
+  {
+   "label": "quiet without a boolean",
+   "command": {
+    "type": "quiet",
+    "on": "yes"
+   }
+  },
+  {
+   "label": "a type that is not on the list",
+   "command": {
+    "type": "exec",
+    "text": "x"
+   }
+  },
+  {
+   "label": "a command with no type",
+   "command": {}
+  }
+ ]
+}
