@@ -694,11 +694,12 @@ export function createCharacter(deps: CharacterDeps) {
     })
   }
 
-  function confirmDrag(current: DragWatch) {
+  function confirmDrag(current: DragWatch, rect: Rect) {
     current.confirmed = true
     if (ground.kind === 'window' && ground.id === current.id) {
-      // She follows the first change at once. The follower then starts from there, so its speed is real.
-      port.windowMoved(current.first, false)
+      // She follows to where the window is now. The follower starts from that place: it reads this same snapshot
+      // at once, so an earlier start would add the next step to this one and double the first speed that it measures.
+      port.windowMoved(rect, false)
     }
     // The window that is pressed comes to the front. A window that moves behind the others is an animation.
     if (!(ground.kind === 'window' && ground.id === current.id) && wins[0]?.id !== current.id)
@@ -742,7 +743,7 @@ export function createCharacter(deps: CharacterDeps) {
           // A second change in a row: it is a drag.
           const rect = frames.get(current.id)
           if (rect && !sameRect(rect, current.first))
-            confirmDrag(current)
+            confirmDrag(current, rect)
         }
       }
       return
