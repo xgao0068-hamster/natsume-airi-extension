@@ -128,6 +128,7 @@ async function setup(options: SetupOptions = {}) {
   const cursor = { x: 0, y: 0 }
 
   const official = {
+    present: options.officialWindows !== false,
     visible: true,
     hides: 0,
     shows: 0,
@@ -172,7 +173,7 @@ async function setup(options: SetupOptions = {}) {
       getCursor: () => ({ ...cursor }),
       getWorkArea: () => WORK_AREA,
     },
-    listOfficialWindows: () => (options.officialWindows === false || !official.window ? [] : [official.window]),
+    listOfficialWindows: () => (official.present && official.window ? [official.window] : []),
     spawnBody: (childEvents) => {
       const child = { events: childEvents, sent: [] as BodyInbound[], killed: false }
       children.push(child)
@@ -276,11 +277,36 @@ describe('main layer: start', () => {
     expect(t.logger.text).toContain('body-script-missing')
   })
 
-  it('logs one line when it does not find the official window, and goes on', async () => {
+  it('tries ten times to find the official window, logs one line at the end, and goes on', async () => {
     const t = await startReady({ officialWindows: false })
-    expect(t.logger.text).toContain('official-window-not-found')
+    t.clock.advance(8999)
+    expect(t.logger.text).not.toContain('official-window-not-found')
+    t.clock.advance(1)
+    t.clock.advance(5000)
+    expect(t.logger.lines.filter(line => line.includes('official-window-not-found'))).toHaveLength(1)
     expect(t.win().visible).toBe(true)
   })
+
+  it('hides the official window when it shows up after the own window, as the host may load the extension first', async () => {
+    const t = await startReady({ officialWindows: false })
+    t.clock.advance(2500)
+    t.official.present = true
+    t.clock.advance(500)
+    expect(t.official.visible).toBe(false)
+    expect(t.official.hides).toBe(1)
+    t.clock.advance(20_000)
+    expect(t.official.hides).toBe(1)
+    expect(t.logger.text).not.toContain('official-window-not-found')
+  })
+
+  it('stops looking for the official window when the extension stops', async () => {
+    const t = await startReady({ officialWindows: false })
+    await t.layer.dispose()
+    t.official.present = true
+    t.clock.advance(20_000)
+    expect(t.official.hides).toBe(0)
+  })
+
 })
 
 describe('main layer: the mouse', () => {
@@ -359,6 +385,22 @@ describe('main layer: the body process', () => {
     t.children[0]?.events.onMessage(frame(3, 500, 400, ['landed']))
     expect(t.win().bounds).toEqual({ ...HOME, x: 500, y: 400 })
     expect(t.children[0]?.sent.at(-1)).toEqual({ v: 1, type: 'body.configure', tickHz: 5 })
+  })
+
+  it('times and protects every message of the body process', async () => {
+    const t = await startReady({ body: true })
+    const frame = (seq: number, x: number) => ({ v: 1, type: 'body.frame', seq, x, y: 200, standingOn: { kind: 'air' }, events: [] })
+    t.win().setBounds = () => {
+      t.clock.block(9)
+    }
+    t.children[0]?.events.onMessage(frame(1, 300))
+    expect(t.logger.text).toContain('slow-callback name=body-message')
+    t.win().setBounds = () => {
+      throw new Error('PRIVATE-WINDOW-TITLE')
+    }
+    expect(() => t.children[0]?.events.onMessage(frame(2, 400))).not.toThrow()
+    expect(t.logger.text).toContain('callback-error name=body-message error=Error')
+    expect(t.logger.text).not.toContain('PRIVATE-WINDOW-TITLE')
   })
 
   it('puts the window at home after the body restarted', async () => {

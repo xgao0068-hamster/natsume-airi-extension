@@ -64,3 +64,17 @@ export function createGuard(options: GuardOptions) {
 }
 
 export type Guard = ReturnType<typeof createGuard>
+
+/**
+ * Returns a clock whose timer callbacks run in the guard: timed, and not able to throw into the host.
+ *
+ * Give it to every module that sets timers, so a callback of a timer has the same 5 ms
+ * rule as a callback from a socket.
+ */
+export function guardClock(clock: Clock, guard: Guard, name = 'timer'): Clock {
+  return {
+    now: () => clock.now(),
+    setTimeout: (callback, delayMs) => clock.setTimeout(guard(name, callback), delayMs),
+    clearTimeout: handle => clock.clearTimeout(handle),
+  }
+}

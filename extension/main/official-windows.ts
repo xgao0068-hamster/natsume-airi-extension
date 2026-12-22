@@ -48,12 +48,14 @@ export class OfficialWindowHider {
     return this.hidden !== undefined
   }
 
-  hide(): boolean {
+  /** `silent` leaves out the log line when no window is found, for a try that is repeated. */
+  hide(options: { silent?: boolean } = {}): boolean {
     if (this.hidden)
       return true
     const target = pickCharacterWindow(this.listWindows())
     if (!target) {
-      this.logger.warn(logLine('official-window-not-found'))
+      if (!options.silent)
+        this.logger.warn(logLine('official-window-not-found'))
       return false
     }
     try {

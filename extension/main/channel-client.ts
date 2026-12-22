@@ -16,7 +16,7 @@ import { errorName, logLine } from './ports'
  *
  * Hard rules, checked by tests:
  * - Only three types go up: `module:authenticate`, `extension:module:announce`, and the
- *   answer to a heartbeat. There is no `context:update` and no tool declaration.
+ *   heartbeat (a ping every 15 seconds, and the answer to a ping). There is no `context:update` and no tool declaration.
  * - The token is read from the config file for each connection. It goes into the one
  *   authenticate message. It is not kept, not logged, and not passed to any other module.
  * - A frame over `LIMITS.channelFrameBytes` is dropped before it is parsed.
@@ -67,6 +67,10 @@ export interface ChannelClientOptions {
   connectTimeoutMs?: number
   authTimeoutMs?: number
   announceTimeoutMs?: number
+  /** The time between the pings that the client sends while it is ready. The default is 15 seconds. */
+  heartbeatIntervalMs?: number
+  /** The client reconnects when the server sends nothing for this time. The default is 45 seconds. */
+  readTimeoutMs?: number
   /** Makes an id. Tests give a fixed one. */
   makeId?: () => string
 }
@@ -148,6 +152,8 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
   const connectTimeoutMs = options.connectTimeoutMs ?? 3000
   const authTimeoutMs = options.authTimeoutMs ?? 5000
   const announceTimeoutMs = options.announceTimeoutMs ?? 5000
+  const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000
+  const readTimeoutMs = options.readTimeoutMs ?? 45_000
   const makeId = options.makeId ?? defaultMakeId
   const instanceId = makeId()
 
@@ -157,6 +163,33 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
   let socket: SocketLike | undefined
   let phaseTimer: TimerHandle | undefined
   let retryTimer: TimerHandle | undefined
+  let beatTimer: TimerHandle | undefined
+  let lastReceivedAt = 0
+
+  function clearBeatTimer(): void {
+    if (beatTimer !== undefined)
+      clock.clearTimeout(beatTimer)
+    beatTimer = undefined
+  }
+
+  /**
+   * The server does not ping its clients. It answers the ping of a client, and it drops a peer
+   * that is silent for too long. So the client pings, and it reconnects when nothing comes back.
+   */
+  function scheduleBeat(forAttempt: number, target: SocketLike): void {
+    clearBeatTimer()
+    beatTimer = clock.setTimeout(() => {
+      beatTimer = undefined
+      if (forAttempt !== attempt || state !== 'ready')
+        return
+      if (clock.now() - lastReceivedAt >= readTimeoutMs) {
+        fail(forAttempt, 'heartbeat-timeout')
+        return
+      }
+      sendUplink(target, 'transport:connection:heartbeat', { kind: 'ping', message: '\u{1FA75}', at: Date.now() })
+      scheduleBeat(forAttempt, target)
+    }, heartbeatIntervalMs)
+  }
 
   function clearPhaseTimer(): void {
     if (phaseTimer !== undefined)
@@ -165,6 +198,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
   }
 
   function closeSocket(): void {
+    clearBeatTimer()
     const current = socket
     socket = undefined
     if (!current)
@@ -245,6 +279,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
   function handleFrame(forAttempt: number, target: SocketLike, raw: unknown): void {
     if (forAttempt !== attempt || state === 'stopped')
       return
+    lastReceivedAt = clock.now()
     if (typeof raw !== 'string') {
       logger.warn(logLine('channel-frame-dropped', { reason: 'not-text' }))
       return
@@ -296,6 +331,8 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
         clearPhaseTimer()
         state = 'ready'
         failures = 0
+        lastReceivedAt = clock.now()
+        scheduleBeat(forAttempt, target)
         logger.info(logLine('channel-ready'))
         return
       }

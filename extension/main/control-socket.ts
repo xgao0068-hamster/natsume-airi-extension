@@ -117,7 +117,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
       socket.write(`${JSON.stringify({ v: 1, ...body })}\n`)
   }
 
-  const server = createServer((socket) => {
+  const server = createServer(guard('control-connection', (socket: Socket) => {
     if (connections.size >= maxConnections) {
       socket.destroy()
       logger.warn(logLine('control-connection-refused', { reason: 'too-many' }))
@@ -150,7 +150,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
     socket.on('end', () => consume(lines.end()))
     socket.on('error', error => logger.warn(logLine('control-connection-error', { code: errorCode(error), error: errorName(error) })))
     socket.on('close', () => connections.delete(socket))
-  })
+  }))
 
   try {
     await listen(server, path)

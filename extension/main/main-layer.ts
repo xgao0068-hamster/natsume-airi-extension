@@ -12,7 +12,7 @@ import { createChannelClient } from './channel-client'
 import { openControlSocket } from './control-socket'
 import { DragTracker } from './drag-tracker'
 import { homeBounds, resizeAroundFeet } from './geometry'
-import { createGuard } from './guard'
+import { createGuard, guardClock } from './guard'
 import { MouseGate } from './mouse-gate'
 import { OfficialWindowHider } from './official-windows'
 import { errorName, logLine } from './ports'
@@ -58,6 +58,13 @@ const ACTIVE_TICK_HZ = 60
 const MAX_QUEUED_STAGE_MESSAGES = 16
 /** The window is made again after a crash of its renderer at most this many times in a row. */
 const MAX_RENDERER_RESTARTS = 3
+/**
+ * The official character window may not be there yet when the own window is ready, because
+ * the host can load the extension before it shows its main window. The hide is tried again
+ * this many times, one second apart.
+ */
+const OFFICIAL_HIDE_ATTEMPTS = 10
+const OFFICIAL_HIDE_RETRY_MS = 1000
 
 /**
  * The thin main layer of the extension: it opens the window, passes messages, watches the
@@ -81,6 +88,7 @@ export class MainLayer {
   private channel: ReturnType<typeof createChannelClient> | undefined
   private stageReady = false
   private stageReadyTimer: TimerHandle | undefined
+  private officialTimer: TimerHandle | undefined
   private queued: StageInbound[] = []
   private wantVisible = true
   private quiet = false
@@ -140,6 +148,9 @@ export class MainLayer {
     this.hider.restore()
     if (this.stageReadyTimer !== undefined)
       this.deps.clock.clearTimeout(this.stageReadyTimer)
+    if (this.officialTimer !== undefined)
+      this.deps.clock.clearTimeout(this.officialTimer)
+    this.officialTimer = undefined
     this.gate?.stop()
     this.drag.cancel()
     this.supervisor?.stop()
@@ -274,7 +285,25 @@ export class MainLayer {
     this.gate?.start()
     // The own window is up. Only now the official one is hidden.
     if (this.effectiveVisible())
-      this.hider.hide()
+      this.hideOfficial()
+  }
+
+  /** Hides the official character window, and tries again for a while when it is not there yet. */
+  private hideOfficial(attemptsLeft = OFFICIAL_HIDE_ATTEMPTS): void {
+    if (this.disposed)
+      return
+    if (this.officialTimer !== undefined) {
+      this.deps.clock.clearTimeout(this.officialTimer)
+      this.officialTimer = undefined
+    }
+    // Only the last try logs that the window was not found.
+    if (this.hider.hide({ silent: attemptsLeft > 1 }) || attemptsLeft <= 1)
+      return
+    this.officialTimer = this.deps.clock.setTimeout(() => {
+      this.officialTimer = undefined
+      if (this.effectiveVisible())
+        this.hideOfficial(attemptsLeft - 1)
+    }, OFFICIAL_HIDE_RETRY_MS)
   }
 
   private handleDrag(window: StageWindowPort, phase: 'start' | 'move' | 'end', pointer: Point): void {
@@ -379,7 +408,7 @@ export class MainLayer {
         this.applyVisibility(window)
         // The official window is hidden only when the own window is up.
         if (this.stageReady && this.effectiveVisible())
-          this.hider.hide()
+          this.hideOfficial()
         return
       case 'hide':
         this.wantVisible = false
@@ -416,16 +445,22 @@ export class MainLayer {
     const spawn = this.deps.spawnBody
     if (!spawn)
       return
+    // Every entry of the supervisor runs in the guard: the messages and the exit of the child
+    // (through the wrapped events), and its timers (through the wrapped clock). So the callbacks
+    // `onFrame`, `onRestarted`, and `onDisabled` below are inside the guard already.
     this.supervisor = new BodySupervisor({
-      spawn,
-      clock: this.deps.clock,
+      spawn: events => spawn({
+        onMessage: this.guard('body-message', events.onMessage),
+        onExit: this.guard('body-exit', events.onExit),
+      }),
+      clock: guardClock(this.deps.clock, this.guard, 'body-timer'),
       logger: this.deps.logger,
-      onFrame: this.guard('body-frame', (frame: Extract<BodyOutbound, { type: 'body.frame' }>) => this.handleFrame(frame)),
-      onRestarted: this.guard('body-restarted', () => this.handleBodyRestarted()),
-      onDisabled: this.guard('body-disabled', () => {
+      onFrame: frame => this.handleFrame(frame),
+      onRestarted: () => this.handleBodyRestarted(),
+      onDisabled: () => {
         this.deps.logger.warn(logLine('extension-disabled', { reason: 'body-failed' }))
         void this.dispose()
-      }),
+      },
     })
     this.supervisor.start()
   }
@@ -465,7 +500,7 @@ export class MainLayer {
     this.channel = createChannelClient({
       readConfigText: channel.readConfigText,
       createSocket: channel.createSocket,
-      clock: this.deps.clock,
+      clock: guardClock(this.deps.clock, this.guard, 'channel-timer'),
       logger: this.deps.logger,
       guard: this.guard,
       port: channel.port,

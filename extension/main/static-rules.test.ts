@@ -35,8 +35,18 @@ describe('rules for the main layer, checked in the source', () => {
     }
     expect(withRuntimeElectron).toEqual(['index.ts'])
     const entry = await readFile(join(dir, 'index.ts'), 'utf8')
-    expect(entry).toContain('await import(\'electron\')')
+    expect(entry).toContain('import(\'electron\')')
     expect(entry).not.toMatch(/^import .* from 'electron'/m)
+  })
+
+  it('uses the same IPC channel names in the preload script and in the adapter', async () => {
+    const adapter = await readFile(join(dir, 'electron-adapter.ts'), 'utf8')
+    const preload = await readFile(join(dir, '..', 'stage', 'preload.cjs'), 'utf8')
+    for (const constant of ['STAGE_TO_MAIN', 'MAIN_TO_STAGE']) {
+      const inAdapter = new RegExp(`export const ${constant} = '([^']+)'`).exec(adapter)?.[1]
+      expect(inAdapter, constant).toBeDefined()
+      expect(preload, constant).toContain(`'${inAdapter}'`)
+    }
   })
 
   it('does not change the umask of the shared process', async () => {

@@ -12,7 +12,8 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 
 | File | What it holds |
 |---|---|
-| `index.ts` | The entry that the host loads. It loads `electron` with a dynamic `import()` and starts `MainLayer`. It never throws into the host. |
+| `index.ts` | The entry that the host loads. It gives `startMainLayer` a dynamic `import('electron')`. |
+| `extension-setup.ts` | Registers the cleanup in `ctx.subscriptions`, loads Electron, and starts `MainLayer`. It never throws into the host. |
 | `electron-adapter.ts` | The only file that calls Electron. It makes the small interfaces of `ports.ts` and `stage-window.ts` from Electron objects. |
 | `main-layer.ts` | The start order, the commands, the stage messages, and the stop. |
 | `body-owner.ts` | Reads the "who is the body" file. |
@@ -30,13 +31,16 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
    here. One log line says why. Nothing else starts: no window, no socket, no client.
 2. Open the stage window. It is made hidden. It is shown with `showInactive` after the stage
    says `stage.ready`, so it does not flash and does not take the focus.
-3. Hide the official character window, only after the own window is shown.
+3. Hide the official character window, only after the own window is shown. The host may load
+   the extension before it shows its main window, so the hide is tried again, once a second, ten
+   times.
 4. Start the body process if `body.mjs` exists, the client of the official channel, and the
    control socket.
 
-Every way to stop (a closed window, three failures of the body process, three crashes of the
-renderer in a row, the app quitting) shows the official character window again before it
-closes anything else.
+Every way to stop shows the official character window again before it closes anything else:
+the host stopping or reloading the extension (the cleanup in `ctx.subscriptions`), the app
+quitting, a closed window, three failures of the body process, and three crashes of the renderer
+in a row.
 
 ## The control socket
 
@@ -55,8 +59,10 @@ The client connects to `ws://127.0.0.1:6121/ws`. The port is the one of the `SER
 variable when the official app has it. The token comes from `server-channel-config.json` in the
 user data folder of the official app, and it is read again for each connection.
 
-Only three types go up: `module:authenticate`, `extension:module:announce`, and the answer to a
-heartbeat. There is no `context:update` and no tool declaration. Of an assistant message, only the
+Only three types go up: `module:authenticate`, `extension:module:announce`, and the heartbeat.
+There is no `context:update` and no tool declaration. The server does not ping its clients; it
+answers their pings and drops a peer that is silent for too long. So the client sends a ping every
+15 seconds, and connects again when the server sends nothing for 45 seconds. Of an assistant message, only the
 first 2000 characters of the text are read, and for now only their number is logged.
 
 ## The body process

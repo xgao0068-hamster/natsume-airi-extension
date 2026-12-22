@@ -392,3 +392,79 @@ describe('channel client: what comes down', () => {
     expect(t.client.state).toBe('ready')
   })
 })
+
+describe('channel client: the heartbeat', () => {
+  const pong = { type: 'transport:connection:heartbeat', data: { kind: 'pong', message: 'x', at: 1 } }
+  const kindsOf = (socket: FakeSocket) => socket.uplink.filter(event => event.type === 'transport:connection:heartbeat').map(event => event.data.kind)
+
+  it('pings every 15 seconds while it is ready', async () => {
+    const t = setup()
+    t.client.start()
+    const socket = await t.handshake()
+    t.clock.advance(14_999)
+    expect(kindsOf(socket)).toEqual([])
+    t.clock.advance(1)
+    expect(kindsOf(socket)).toEqual(['ping'])
+    socket.receive(pong)
+    t.clock.advance(15_000)
+    expect(kindsOf(socket)).toEqual(['ping', 'ping'])
+  })
+
+  it('does not ping before it is ready', async () => {
+    const t = setup()
+    t.client.start()
+    await flush()
+    t.last().open()
+    t.clock.advance(4000)
+    expect(kindsOf(t.last())).toEqual([])
+  })
+
+  it('stays connected for as long as the server answers', async () => {
+    const t = setup()
+    t.client.start()
+    const socket = await t.handshake()
+    for (let round = 0; round < 20; round += 1) {
+      t.clock.advance(15_000)
+      socket.receive(pong)
+    }
+    expect(t.client.state).toBe('ready')
+    expect(kindsOf(socket)).toHaveLength(20)
+  })
+
+  it('connects again when the server sends nothing for 45 seconds', async () => {
+    const t = setup()
+    t.client.start()
+    const socket = await t.handshake()
+    t.clock.advance(44_999)
+    expect(t.client.state).toBe('ready')
+    t.clock.advance(1)
+    expect(t.client.state).toBe('waiting')
+    expect(socket.closed).toBe(true)
+    expect(t.logger.text).toContain('cause=heartbeat-timeout')
+    t.clock.advance(500)
+    await flush()
+    expect(t.sockets).toHaveLength(2)
+  })
+
+  it('counts any frame of the server as a sign of life', async () => {
+    const t = setup()
+    t.client.start()
+    const socket = await t.handshake()
+    t.clock.advance(40_000)
+    socket.receive({ type: 'registry:modules:health:healthy', data: {} })
+    t.clock.advance(40_000)
+    expect(t.client.state).toBe('ready')
+  })
+
+  it('stops pinging when the connection is gone', async () => {
+    const t = setup()
+    t.client.start()
+    const socket = await t.handshake()
+    socket.drop()
+    // Only the timer of the next try is left.
+    expect(t.clock.pending).toBe(1)
+    t.clock.advance(499)
+    expect(kindsOf(socket)).toEqual([])
+  })
+})
+

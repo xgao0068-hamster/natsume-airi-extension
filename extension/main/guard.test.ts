@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { createGuard } from './guard'
+import { createGuard, guardClock } from './guard'
 import { FakeClock, MemoryLogger } from './test-support'
 
 function setup() {
@@ -53,3 +53,28 @@ describe('guard', () => {
     expect(logger.text).toContain('callback-error name=async-boom error=RangeError')
   })
 })
+
+describe('guarded clock', () => {
+  it('runs each timer callback in the guard, so a throw does not escape and a slow one is logged', () => {
+    const { clock, logger, guard } = setup()
+    const guarded = guardClock(clock, guard, 'watchdog')
+    guarded.setTimeout(() => {
+      throw new Error('PRIVATE-CHAT-TEXT')
+    }, 10)
+    guarded.setTimeout(() => clock.block(6), 20)
+    expect(() => clock.advance(30)).not.toThrow()
+    expect(logger.text).toContain('callback-error name=watchdog error=Error')
+    expect(logger.text).toContain('slow-callback name=watchdog ms=6')
+    expect(logger.text).not.toContain('PRIVATE-CHAT-TEXT')
+  })
+
+  it('clears a timer that it made', () => {
+    const { clock, guard } = setup()
+    const guarded = guardClock(clock, guard)
+    const handle = guarded.setTimeout(() => {}, 10)
+    expect(clock.pending).toBe(1)
+    guarded.clearTimeout(handle)
+    expect(clock.pending).toBe(0)
+  })
+})
+
