@@ -131,7 +131,6 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): { d
       }))
   }
 
-  // The body script is a later change. The main layer starts the child only when the file exists.
   const spawnBody = (events: ChildEvents): ChildHandle => {
     const child = utilityProcess.fork(bodyScript, [], { serviceName: 'natsume-body', stdio: 'ignore' })
     child.on('message', message => events.onMessage(message))

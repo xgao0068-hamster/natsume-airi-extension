@@ -1,0 +1,115 @@
+import type { WindowSnapshot } from './window-scanner'
+
+import { EventEmitter } from 'node:events'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { startBody } from './process'
+import { startWindowScanner, windowSnapshotChannel } from './window-scanner'
+
+const front = { id: 1, pid: 10, layer: 0, x: -12, y: 34, w: 300, h: 200 }
+const back = { ...front, id: 2, layer: -1 }
+const cleanup: Array<() => void | Promise<void>> = []
+
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0).reverse())
+    await dispose()
+})
+
+async function fixture(behavior: string) {
+  const directory = await mkdtemp(join(tmpdir(), 'window-scanner-test-'))
+  cleanup.push(() => rm(directory, { force: true, recursive: true }))
+  const executable = join(directory, 'window-helper')
+  await writeFile(executable, `#!/usr/bin/env node
+    const readline = require('node:readline')
+    const fs = require('node:fs')
+    const { join } = require('node:path')
+    const directory = __dirname
+    const front = ${JSON.stringify(front)}
+    const back = ${JSON.stringify(back)}
+    function write(windows) {
+      process.stdout.write(JSON.stringify(windows) + '\\n')
+    }
+    ${behavior}
+  `, { mode: 0o755 })
+  return executable
+}
+
+describe('window snapshots', () => {
+  it('accepts only numeric geometry, layer and IDs and rejects extra fields', () => {
+    expect(windowSnapshotChannel.parse(JSON.stringify([front, back]))).toEqual({ ok: true, value: [front, back] })
+    expect(windowSnapshotChannel.parse([{ ...front, title: 'example' }])).toMatchObject({ ok: false })
+    expect(windowSnapshotChannel.parse([{ ...front, ownerName: 'example' }])).toMatchObject({ ok: false })
+    expect(windowSnapshotChannel.parse([{ ...front, x: Infinity }])).toMatchObject({ ok: false })
+    expect(windowSnapshotChannel.parse([{ ...front, w: 0 }])).toMatchObject({ ok: false })
+    expect(windowSnapshotChannel.parse(Array.from({ length: 513 }, () => front))).toMatchObject({ ok: false })
+    expect(windowSnapshotChannel.parse(' '.repeat(128 * 1024 + 1))).toMatchObject({ ok: false, reason: 'too-large' })
+  })
+
+  it('publishes the first snapshot, a new stacking order, moved bounds, and an empty list once each', async () => {
+    const executable = await fixture(`
+      const snapshots = [[front, back], null, [front, back], [back, front], [back, {...front, x: 0}], []]
+      let index = 0
+      readline.createInterface({ input: process.stdin }).on('line', () => {
+        const next = snapshots[Math.min(index++, snapshots.length - 1)]
+        if (next === null) process.stdout.write('\\n')
+        else write(next)
+      })
+    `)
+    const publish = vi.fn<(windows: WindowSnapshot) => void>()
+    const fault = vi.fn()
+    const scanner = startWindowScanner(executable, publish, fault)
+    cleanup.push(scanner.stop)
+    scanner.setRate(60)
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(4))
+    expect(publish.mock.calls).toEqual([
+      [[front, back]],
+      [[back, front]],
+      [[back, { ...front, x: 0 }]],
+      [[]],
+    ])
+    expect(fault).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['exited', 'process.exit(1)'],
+    ['stalled', 'return'],
+    ['invalid', 'write([{ ...front, title: "example" }])'],
+  ])('restarts a helper that %s', async (_failure, action) => {
+    const executable = await fixture(`
+      const marker = join(directory, 'started')
+      const failed = !fs.existsSync(marker)
+      fs.writeFileSync(marker, '')
+      readline.createInterface({ input: process.stdin }).on('line', () => {
+        if (failed) {
+          ${action}
+          return
+        }
+        write([front])
+      })
+    `)
+    const publish = vi.fn<(windows: WindowSnapshot) => void>()
+    const fault = vi.fn()
+    const scanner = startWindowScanner(executable, publish, fault)
+    cleanup.push(scanner.stop)
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledExactlyOnceWith([front]), { timeout: 3000 })
+    expect(fault).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps geometry local and continues heartbeat after the home command', async () => {
+    const executable = await fixture(`
+      readline.createInterface({ input: process.stdin }).on('line', () => write([front]))
+    `)
+    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() })
+    const body = startBody(port, executable)
+    cleanup.push(body.stop)
+    port.emit('message', { data: { v: 1, type: 'body.configure', tickHz: 60 } })
+    await vi.waitFor(() => expect(body.windows).toEqual([front]))
+    port.emit('message', { data: { v: 1, type: 'body.stop' } })
+    await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledWith({ v: 1, type: 'body.heartbeat', seq: 1 }))
+    expect(port.postMessage.mock.calls.every(([message]) => message.type === 'body.heartbeat')).toBe(true)
+  })
+})

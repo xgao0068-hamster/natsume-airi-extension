@@ -1,8 +1,12 @@
-import { builtinModules } from 'node:module'
+import { execFile } from 'node:child_process'
 import { copyFile, mkdir, readFile, rm } from 'node:fs/promises'
+import { builtinModules } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import process from 'node:process'
+import { promisify } from 'node:util'
 
 import { build } from 'esbuild'
+import type { BuildOptions as EsbuildOptions } from 'esbuild'
 
 import { MANIFEST_FILE_NAME } from '../../extension/shared/identity'
 import { formatDiagnostics, parseManifestText, resolveEntrypoint } from './manifest'
@@ -10,6 +14,7 @@ import type { ExtensionManifest } from './manifest'
 
 /** The files of the stage folder that the build copies as they are. */
 const STAGE_FILES = ['index.html', 'preload.cjs']
+const run = promisify(execFile)
 
 export interface BuildOptions {
   /** The repository root. */
@@ -18,6 +23,8 @@ export interface BuildOptions {
   outDir: string
   /** The entry source file. The default is `extension/main/index.ts`. Tests use it. */
   entry?: string
+  /** Tests can replace the native compiler on hosts without the macOS SDK. */
+  compileWindowHelper?: typeof compileWindowHelper
 }
 
 export interface BuildReport {
@@ -33,6 +40,19 @@ function isProvidedByHost(specifier: string): boolean {
   return specifier === 'electron'
     || specifier.startsWith('node:')
     || builtinModules.includes(specifier)
+}
+
+export async function compileWindowHelper(sourceFile: string, outputFile: string): Promise<void> {
+  if (process.platform !== 'darwin')
+    throw new Error('构建 natsume-windows 需要 macOS、Swift 编译器（swiftc）和 macOS SDK。')
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64'
+  try {
+    await run('swiftc', ['-O', '-target', `${arch}-apple-macosx12.0`, sourceFile, '-o', outputFile])
+  }
+  catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`无法编译 natsume-windows。请安装 Xcode 或 Xcode Command Line Tools，并确认 swiftc 和 macOS SDK 可用。\n${detail}`)
+  }
 }
 
 /**
@@ -66,9 +86,7 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   await rm(outDir, { recursive: true, force: true })
   await mkdir(dirname(entryFile), { recursive: true })
 
-  const result = await build({
-    entryPoints: [options.entry ?? join(options.repoRoot, 'extension', 'main', 'index.ts')],
-    outfile: entryFile,
+  const bundleOptions = {
     bundle: true,
     format: 'esm',
     platform: 'node',
@@ -82,6 +100,16 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
     sourcemap: false,
     legalComments: 'none',
     logLevel: 'silent',
+  } satisfies EsbuildOptions
+  const bodySourceDir = join(options.repoRoot, 'extension', 'body')
+  const result = await build({
+    ...bundleOptions,
+    entryPoints: {
+      [fromOutDir.slice(0, -'.mjs'.length)]: options.entry ?? join(options.repoRoot, 'extension', 'main', 'index.ts'),
+      [relative(outDir, join(dirname(entryFile), 'body'))]: join(bodySourceDir, 'process.ts'),
+    },
+    outdir: outDir,
+    outExtension: { '.js': '.mjs' },
   })
 
   const externalImports = new Set<string>()
@@ -95,11 +123,13 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   if (unresolved.length > 0)
     throw new Error(`The output has imports that the host cannot resolve: ${unresolved.join(', ')}`)
 
-  await copyFile(manifestPath, join(outDir, MANIFEST_FILE_NAME))
+  const compile = options.compileWindowHelper ?? compileWindowHelper
+  await compile(join(bodySourceDir, 'windows.swift'), join(dirname(entryFile), 'natsume-windows'))
   // The stage page and its preload script are loaded by the window as files. The preload
   // script is CommonJS and cannot be bundled into the entry module.
   await mkdir(join(outDir, 'stage'), { recursive: true })
   for (const name of STAGE_FILES)
     await copyFile(join(options.repoRoot, 'extension', 'stage', name), join(outDir, 'stage', name))
+  await copyFile(manifestPath, join(outDir, MANIFEST_FILE_NAME))
   return { outDir, manifest, entryFile, externalImports: [...externalImports].sort() }
 }
