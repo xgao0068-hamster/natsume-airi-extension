@@ -17,5 +17,6 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["extension/**/*.ts", "scripts/**/*.ts", "raycast/src/lib/**/*.ts"]
+  "include": ["extension/**/*.ts", "scripts/**/*.ts", "raycast/src/lib/**/*.ts"],
+  "exclude": ["extension/stage/**"]
 }

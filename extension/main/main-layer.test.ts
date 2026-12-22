@@ -113,6 +113,8 @@ interface SetupOptions {
   channel?: boolean
   failWindow?: boolean
   officialWindows?: boolean
+  /** How many official chat windows exist. The default is none. */
+  chatWindows?: number
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -139,6 +141,7 @@ async function setup(options: SetupOptions = {}) {
     isVisible: () => official.visible,
     isAlwaysOnTop: () => true,
     hasCharacterTitle: () => true,
+    isChatPage: () => false,
     hide: () => {
       official.visible = false
       official.hides += 1
@@ -150,6 +153,26 @@ async function setup(options: SetupOptions = {}) {
     },
     isDestroyed: () => false,
   }
+
+  const chats = Array.from({ length: options.chatWindows ?? 0 }, (_, index) => {
+    const state = { visible: false, shows: 0 }
+    const window: OfficialWindow = {
+      id: 600 + index,
+      isVisible: () => state.visible,
+      isAlwaysOnTop: () => false,
+      hasCharacterTitle: () => false,
+      isChatPage: () => true,
+      hide: () => {
+        state.visible = false
+      },
+      show: () => {
+        state.visible = true
+        state.shows += 1
+      },
+      isDestroyed: () => false,
+    }
+    return { window, state }
+  })
 
   const deps: MainLayerDeps = {
     clock,
@@ -173,7 +196,7 @@ async function setup(options: SetupOptions = {}) {
       getCursor: () => ({ ...cursor }),
       getWorkArea: () => WORK_AREA,
     },
-    listOfficialWindows: () => (official.present && official.window ? [official.window] : []),
+    listOfficialWindows: () => [...(official.present && official.window ? [official.window] : []), ...chats.map(chat => chat.window)],
     spawnBody: (childEvents) => {
       const child = { events: childEvents, sent: [] as BodyInbound[], killed: false }
       children.push(child)
@@ -199,7 +222,7 @@ async function setup(options: SetupOptions = {}) {
   }
   const layer = new MainLayer(deps)
   cleanups.push(() => layer.dispose())
-  return { layer, clock, logger, events, windows, sockets, children, official, cursor, socketPath, win: () => windows[windows.length - 1] as FakeStageWindow }
+  return { layer, clock, logger, events, windows, sockets, chats, children, official, cursor, socketPath, win: () => windows[windows.length - 1] as FakeStageWindow }
 }
 
 type Fixture = Awaited<ReturnType<typeof setup>>
@@ -521,8 +544,8 @@ describe('main layer: the official channel', () => {
     expect(t.logger.text).toContain('chat-message chars=17')
     expect(t.logger.text).not.toContain('PRIVATE-CHAT-TEXT')
     expect(t.logger.text).not.toContain('TOKEN-MARKER-9f3a61')
-    // Nothing of the chat goes to the stage in this change.
-    expect(JSON.stringify(t.win().posted)).not.toContain('PRIVATE-CHAT-TEXT')
+    // The text goes to the stage, and only there.
+    expect(JSON.stringify(t.win().posted)).toContain('PRIVATE-CHAT-TEXT')
   })
 
   it('does not start the client when the window does not open', async () => {
@@ -530,6 +553,149 @@ describe('main layer: the official channel', () => {
     await t.layer.start()
     await flush()
     expect(t.sockets).toHaveLength(0)
+  })
+})
+
+async function readyChannel(t: Fixture): Promise<FakeSocket> {
+  await flush()
+  const socket = t.sockets[t.sockets.length - 1] as FakeSocket
+  socket.open()
+  socket.receive({ type: 'module:authenticated', data: { authenticated: true } })
+  const identity = (socket.uplink[1]?.data as { identity: unknown }).identity
+  socket.receive({ type: 'extension:module:announced', data: { name: 'natsume', identity } })
+  return socket
+}
+
+function answer(socket: FakeSocket, content: string): void {
+  socket.receive({ type: 'output:gen-ai:chat:message', data: { message: { role: 'assistant', content } } })
+}
+
+function types(t: Fixture): string[] {
+  return t.win().toStage.map(message => String(message.type))
+}
+
+describe('main layer: the reaction to an answer', () => {
+  it('shows the bubble and moves the mouth, and stops the mouth at the end', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    answer(socket, '好的，我来看看。')
+    const posted = t.win().toStage
+    expect(posted).toContainEqual({ v: 1, type: 'bubble.show', text: '好的，我来看看。', ttlMs: 2500 })
+    const speech = posted.find(message => message.type === 'speech.start') as { durationMs: number }
+    expect(speech.durationMs).toBeGreaterThan(0)
+    // No clear words: no face is sent.
+    expect(types(t)).not.toContain('expression.set')
+    t.clock.advance(speech.durationMs - 1)
+    expect(types(t)).not.toContain('speech.stop')
+    t.clock.advance(1)
+    expect(types(t).at(-1)).toBe('speech.stop')
+  })
+
+  it('sets a face from clear words, and not again within the least gap', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    answer(socket, '搞定了，已完成。')
+    expect(t.win().toStage).toContainEqual({ v: 1, type: 'expression.set', name: 'smile' })
+    answer(socket, '很遗憾，这一步失败了。')
+    expect(t.win().toStage.filter(message => message.type === 'expression.set')).toHaveLength(1)
+    t.clock.advance(6000)
+    answer(socket, '这次失败了，抱歉。')
+    expect(t.win().toStage.filter(message => message.type === 'expression.set').at(-1)).toEqual({ v: 1, type: 'expression.set', name: 'sad' })
+  })
+
+  it('shows an answer that comes twice only once', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    answer(socket, '一样的话')
+    answer(socket, '一样的话')
+    expect(t.win().toStage.filter(message => message.type === 'bubble.show')).toHaveLength(1)
+  })
+
+  it('does not read the complete event, and does not show a message that is not from the assistant', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    socket.receive({ type: 'output:gen-ai:chat:complete', data: { message: { role: 'assistant', content: 'COMPLETE-TEXT' } } })
+    socket.receive({ type: 'output:gen-ai:chat:message', data: { message: { role: 'user', content: 'USER-TEXT' } } })
+    expect(JSON.stringify(t.win().posted)).not.toContain('COMPLETE-TEXT')
+    expect(JSON.stringify(t.win().posted)).not.toContain('USER-TEXT')
+  })
+
+  it('cuts a long answer to 200 characters with an ellipsis', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    answer(socket, '字'.repeat(500))
+    const bubble = t.win().toStage.find(message => message.type === 'bubble.show') as { text: string }
+    expect(Array.from(bubble.text)).toHaveLength(200)
+    expect(bubble.text.endsWith('…')).toBe(true)
+  })
+
+  it('shows one short bubble for tool calls in a row, without the call itself', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    socket.receive({ type: 'output:gen-ai:chat:tool-call', data: { toolCall: { toolName: 'SECRET-TOOL', args: 'SECRET-ARGS' } } })
+    socket.receive({ type: 'output:gen-ai:chat:tool-call', data: {} })
+    expect(t.win().toStage.filter(message => message.type === 'bubble.show')).toHaveLength(1)
+    expect(JSON.stringify(t.win().posted)).not.toContain('SECRET')
+    expect(t.logger.text).not.toContain('SECRET')
+  })
+
+  it('shows nothing while it is quiet, and stops the mouth when quiet starts', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    answer(socket, '先说一句')
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'meeting' })
+    expect(types(t).indexOf('speech.stop')).toBeGreaterThan(types(t).indexOf('speech.start'))
+    expect(types(t)).toContain('bubble.hide')
+    const before = t.win().posted.length
+    answer(socket, '安静时的话')
+    socket.receive({ type: 'output:gen-ai:chat:tool-call', data: {} })
+    expect(t.win().posted).toHaveLength(before)
+  })
+
+  it('shows no error when the channel drops, stops the mouth, and reacts again after the reconnect', async () => {
+    const t = await startReady({ channel: true })
+    const first = await readyChannel(t)
+    answer(first, '第一句话')
+    first.drop()
+    expect(types(t).at(-1)).toBe('speech.stop')
+    expect(t.win().toStage.filter(message => message.type === 'bubble.show')).toHaveLength(1)
+    expect(t.logger.text).not.toContain('stage-fault')
+    t.clock.advance(500)
+    const second = await readyChannel(t)
+    expect(second).not.toBe(first)
+    // The same text is not taken for a repeat after a reconnect.
+    answer(second, '第一句话')
+    expect(t.win().toStage.filter(message => message.type === 'bubble.show')).toHaveLength(2)
+  })
+
+  it('stops the speech timer when it is disposed', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    answer(socket, '一句话')
+    await t.layer.dispose()
+    expect(t.clock.pending).toBe(0)
+  })
+})
+
+describe('main layer: opening the official chat', () => {
+  it('shows the one chat window', async () => {
+    const t = await startReady({ chatWindows: 1 })
+    t.win().fromStage({ v: 1, type: 'chat.open' })
+    expect(t.chats[0]?.state.shows).toBe(1)
+    expect(types(t)).not.toContain('bubble.show')
+  })
+
+  it('says in the bubble how to open it when there is no chat window', async () => {
+    const t = await startReady()
+    t.win().fromStage({ v: 1, type: 'chat.open' })
+    expect(t.win().toStage.find(message => message.type === 'bubble.show')).toMatchObject({ text: expect.stringContaining('官方') })
+  })
+
+  it('does not guess when there are two chat windows', async () => {
+    const t = await startReady({ chatWindows: 2 })
+    t.win().fromStage({ v: 1, type: 'chat.open' })
+    expect(t.chats.map(chat => chat.state.shows)).toEqual([0, 0])
+    expect(types(t)).toContain('bubble.show')
   })
 })
 

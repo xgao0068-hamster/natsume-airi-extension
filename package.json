@@ -12,8 +12,9 @@
     "build": "tsx scripts/build.ts",
     "install:extension": "tsx scripts/install.ts install",
     "uninstall:extension": "tsx scripts/install.ts uninstall",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p extension/stage",
+    "test": "vitest run",
+    "postinstall": "patch-package"
   },
   "devDependencies": {
     "@electron/asar": "^3.4.1",
@@ -21,6 +22,7 @@
     "@types/semver": "^7.8.0",
     "electron": "43.10.1",
     "esbuild": "0.28.1",
+    "patch-package": "^8.0.1",
     "semver": "^7.8.6",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3",
@@ -29,5 +31,21 @@
   },
   "overrides": {
     "esbuild": "0.28.1"
+  },
+  "dependencies": {
+    "@pixi/app": "6.5.10",
+    "@pixi/constants": "6.5.10",
+    "@pixi/core": "6.5.10",
+    "@pixi/display": "6.5.10",
+    "@pixi/extensions": "6.5.10",
+    "@pixi/loaders": "6.5.10",
+    "@pixi/math": "6.5.10",
+    "@pixi/runner": "6.5.10",
+    "@pixi/settings": "6.5.10",
+    "@pixi/sprite": "6.5.10",
+    "@pixi/ticker": "6.5.10",
+    "@pixi/unsafe-eval": "6.5.10",
+    "@pixi/utils": "6.5.10",
+    "pixi-live2d-display": "0.4.0"
   }
 }

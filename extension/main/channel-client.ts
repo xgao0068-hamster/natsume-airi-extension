@@ -58,6 +58,10 @@ export interface ChannelClientOptions {
   logger: Logger
   guard: Guard
   onAssistantMessage: (message: AssistantMessage) => void
+  /** A tool call happened in the official app. Only the fact is passed on: no name, no arguments. */
+  onToolCall?: () => void
+  /** A connection that was ready is gone, or an attempt failed. It is called for each failure. */
+  onDisconnected?: () => void
   /** The port of the official channel. The default is 6121. */
   port?: number
   /** The version that goes into the announcement. */
@@ -127,6 +131,9 @@ export function assistantText(data: unknown): string | undefined {
     return undefined
   const message = data.message
   if (typeof message !== 'object' || message === null || !('content' in message))
+    return undefined
+  // A message that is not from the assistant, such as an echo of the user text, is not shown.
+  if ('role' in message && message.role !== 'assistant')
     return undefined
   const content = message.content
   let text = ''
@@ -253,6 +260,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
     failures += 1
     state = 'waiting'
     logger.warn(logLine('channel-disconnected', { cause, retryInMs: wait }))
+    options.onDisconnected?.()
     retryTimer = clock.setTimeout(() => {
       retryTimer = undefined
       void connect()
@@ -350,8 +358,13 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
           options.onAssistantMessage({ text })
         return
       }
+      case 'output:gen-ai:chat:tool-call':
+        // The name and the arguments of the call are not read.
+        if (state === 'ready')
+          options.onToolCall?.()
+        return
       default:
-        // Every other event is ignored on purpose.
+        // `output:gen-ai:chat:complete` carries the same text as the message before it, so it is not read. Every other event is ignored on purpose.
     }
   }
 

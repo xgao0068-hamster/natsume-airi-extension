@@ -1,0 +1,192 @@
+import type { StageBridge } from './bridge'
+import type { Rect } from './geometry'
+import type { BodyShape } from './stage-scene'
+
+import { LIMITS } from '../../shared/limits'
+import { reportFault } from './bridge'
+import { BubbleView } from './bubble'
+import { sideTowardCenter, visibleAreaInWindow } from './bubble-layout'
+import { rectsEqual } from './geometry'
+import { DEFAULT_POSE_ID, POSES } from './pose'
+import { StageScene } from './stage-scene'
+
+function required(id: string): HTMLElement {
+  const element = document.getElementById(id)
+  if (!element)
+    throw new Error(`missing-element:${id}`)
+  return element
+}
+
+/** The work area of the screen that the window is on, in screen points. */
+function workArea(): Rect {
+  const screenInfo = window.screen as Screen & { availLeft?: number, availTop?: number }
+  return {
+    x: screenInfo.availLeft ?? 0,
+    y: screenInfo.availTop ?? 0,
+    width: window.screen.availWidth,
+    height: window.screen.availHeight,
+  }
+}
+
+function windowRect(): Rect {
+  return { x: window.screenX, y: window.screenY, width: window.innerWidth, height: window.innerHeight }
+}
+
+/**
+ * Starts the stage: the Live2D scene, the bubble, the hit region, and the pointer.
+ *
+ * The page says `stage.ready` only after the first direction is loaded, fitted, and drawn. So the
+ * main layer shows the window with the body already in it, and hides the official character after that.
+ */
+export async function startStage(bridge: StageBridge): Promise<void> {
+  const host = required('stage')
+  let scene: StageScene | undefined
+  let shape: BodyShape | undefined
+  let sentRects: readonly Rect[] | undefined
+
+  const bubble = new BubbleView({
+    element: required('bubble'),
+    view: required('bubble-view'),
+    context: () => {
+      const area = workArea()
+      const win = windowRect()
+      return {
+        visible: visibleAreaInWindow(win, area),
+        keepClear: scene?.body.face,
+        towardCenter: sideTowardCenter(win, area),
+      }
+    },
+    onRectChange: () => publishRegion(),
+  })
+
+  /** Sends the rectangles that take the mouse: her body, and the bubble while it is shown. */
+  function publishRegion(): void {
+    const rects = [...(shape?.rects ?? [])]
+    const bubbleRect = bubble.currentRect
+    if (bubbleRect)
+      rects.push(bubbleRect)
+    if (sentRects && rectsEqual(sentRects, rects))
+      return
+    if (bridge.send({ v: 1, type: 'hit.region', rects }))
+      sentRects = rects
+  }
+
+  scene = await StageScene.create({
+    host,
+    pageUrl: window.location.href,
+    pose: POSES[DEFAULT_POSE_ID],
+    size: { width: window.innerWidth, height: window.innerHeight },
+    resolution: Math.min(2, window.devicePixelRatio || 1),
+    // One rectangle is kept for the bubble.
+    maxRects: LIMITS.hitRects - 1,
+    onShape: (next) => {
+      shape = next
+      publishRegion()
+    },
+    onFault: code => reportFault(bridge, code),
+  })
+  const stage = scene
+  stage.start()
+
+  // -------------------------------------------------------------------------
+  // Messages from the main layer
+  // -------------------------------------------------------------------------
+
+  let wantVisible = true
+  const syncPaused = (): void => stage.setPaused(!wantVisible || document.hidden)
+  document.addEventListener('visibilitychange', syncPaused)
+
+  bridge.onMessage((message) => {
+    switch (message.type) {
+      case 'bubble.show':
+        bubble.show(message.text, message.ttlMs)
+        return
+      case 'bubble.hide':
+        bubble.hide()
+        return
+      case 'expression.set':
+        stage.setExpression(message.name)
+        return
+      case 'facing.set':
+        stage.setYaw(message.degrees)
+        return
+      case 'speech.start':
+        stage.startSpeech(message.durationMs)
+        return
+      case 'speech.stop':
+        stage.stopSpeech()
+        return
+      case 'visibility.set':
+        wantVisible = message.visible
+        syncPaused()
+    }
+  })
+
+  window.addEventListener('resize', () => {
+    stage.resize({ width: window.innerWidth, height: window.innerHeight })
+    bubble.relayout()
+  })
+
+  // -------------------------------------------------------------------------
+  // The pointer: a press on her body starts a drag, a double click opens the chat
+  // -------------------------------------------------------------------------
+
+  let dragging = false
+
+  document.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0)
+      return
+    // A press on the bubble closes it. The bubble takes the mouse so that it can be closed.
+    if (bubble.contains(event.clientX, event.clientY)) {
+      bubble.hide()
+      return
+    }
+    // Only a press on her body starts a drag. The mask is finer than the rectangles of the main layer.
+    if (!stage.contains(event.clientX, event.clientY))
+      return
+    dragging = true
+    document.documentElement.setPointerCapture(event.pointerId)
+    bubble.hide()
+    bridge.send({ v: 1, type: 'drag', phase: 'start', x: event.screenX, y: event.screenY })
+  })
+
+  document.addEventListener('pointermove', (event) => {
+    if (dragging)
+      bridge.send({ v: 1, type: 'drag', phase: 'move', x: event.screenX, y: event.screenY })
+  })
+
+  function endDrag(event: PointerEvent): void {
+    if (!dragging)
+      return
+    dragging = false
+    bridge.send({ v: 1, type: 'drag', phase: 'end', x: event.screenX, y: event.screenY })
+  }
+  document.addEventListener('pointerup', endDrag)
+  document.addEventListener('pointercancel', endDrag)
+
+  document.addEventListener('dblclick', (event) => {
+    if (stage.contains(event.clientX, event.clientY))
+      bridge.send({ v: 1, type: 'chat.open' })
+  })
+
+  // The window has no menu of its own. The right button does nothing.
+  document.addEventListener('contextmenu', event => event.preventDefault())
+
+  // -------------------------------------------------------------------------
+  // Faults
+  // -------------------------------------------------------------------------
+
+  // A page that fails again and again must not flood the main layer. It reports a few times.
+  let faultsLeft = 3
+  const onFault = (code: string): void => {
+    if (faultsLeft <= 0)
+      return
+    faultsLeft -= 1
+    reportFault(bridge, code)
+  }
+  window.addEventListener('error', () => onFault('page-error'))
+  window.addEventListener('unhandledrejection', () => onFault('page-rejection'))
+
+  publishRegion()
+  bridge.send({ v: 1, type: 'stage.ready' })
+}

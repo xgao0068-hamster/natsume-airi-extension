@@ -3,16 +3,17 @@ import type { OfficialWindow } from './official-windows'
 
 import { describe, expect, it } from 'vitest'
 
-import { OfficialWindowHider, pickCharacterWindow } from './official-windows'
+import { OfficialWindowHider, pickCharacterWindow, pickChatWindow } from './official-windows'
 import { MemoryLogger } from './test-support'
 
-function fakeWindow(id: number, options: { visible?: boolean, floating?: boolean, title?: boolean } = {}) {
+function fakeWindow(id: number, options: { visible?: boolean, floating?: boolean, title?: boolean, chat?: boolean } = {}) {
   const state = { visible: options.visible ?? true, destroyed: false, hides: 0, shows: 0 }
   const window: OfficialWindow = {
     id,
     isVisible: () => state.visible,
     isAlwaysOnTop: () => options.floating ?? false,
     hasCharacterTitle: () => options.title ?? false,
+    isChatPage: () => options.chat ?? false,
     hide: () => {
       state.hides += 1
       state.visible = false
@@ -44,6 +45,22 @@ describe('picking the official character window', () => {
     expect(pickCharacterWindow([fakeWindow(1).window])).toBeUndefined()
     expect(pickCharacterWindow([fakeWindow(1, { floating: true, visible: false }).window])).toBeUndefined()
     expect(pickCharacterWindow([])).toBeUndefined()
+  })
+})
+
+describe('picking the official chat window', () => {
+  it('takes the one chat page, and none for zero or two', () => {
+    const chat = fakeWindow(1, { chat: true })
+    expect(pickChatWindow([fakeWindow(2).window, chat.window])).toBe(chat.window)
+    expect(pickChatWindow([fakeWindow(2).window])).toBeUndefined()
+    expect(pickChatWindow([chat.window, fakeWindow(3, { chat: true }).window])).toBeUndefined()
+  })
+
+  it('leaves out the window that was hidden and a destroyed one', () => {
+    const hidden = fakeWindow(1, { chat: true })
+    const gone = fakeWindow(2, { chat: true })
+    gone.state.destroyed = true
+    expect(pickChatWindow([hidden.window, gone.window], hidden.window)).toBeUndefined()
   })
 })
 

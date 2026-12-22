@@ -14,6 +14,7 @@ function setup(options: { config?: () => string, port?: number } = {}) {
   const logger = new MemoryLogger()
   const sockets: FakeSocket[] = []
   const messages: AssistantMessage[] = []
+  const counts = { toolCalls: 0, disconnects: 0 }
   let configText = options.config ?? (() => JSON.stringify({ hostname: '127.0.0.1', authToken: TOKEN, tlsConfig: null }))
   let reads = 0
   const client = createChannelClient({
@@ -30,6 +31,12 @@ function setup(options: { config?: () => string, port?: number } = {}) {
     logger,
     guard: createGuard({ clock, logger }),
     onAssistantMessage: message => messages.push(message),
+    onToolCall: () => {
+      counts.toolCalls += 1
+    },
+    onDisconnected: () => {
+      counts.disconnects += 1
+    },
     port: options.port,
     extensionVersion: '0.1.0',
     makeId: (() => {
@@ -53,6 +60,7 @@ function setup(options: { config?: () => string, port?: number } = {}) {
     logger,
     sockets,
     messages,
+    counts,
     client,
     last,
     handshake,
@@ -114,6 +122,48 @@ describe('channel client: the handshake', () => {
     expect(decodeFrame(JSON.stringify({ type: 'a', data: { x: 1 } }))).toEqual({ type: 'a', data: { x: 1 } })
     expect(decodeFrame('not json')).toBeUndefined()
     expect(decodeFrame(JSON.stringify({ json: { data: {} } }))).toBeUndefined()
+  })
+})
+
+describe('channel client: what it reads', () => {
+  it('reports a tool call without reading it, and only when it is ready', async () => {
+    const t = setup()
+    t.client.start()
+    await flush()
+    t.last().open()
+    t.last().receive({ type: 'output:gen-ai:chat:tool-call', data: {} })
+    expect(t.counts.toolCalls).toBe(0)
+    const socket = await t.handshake()
+    socket.receive({ type: 'output:gen-ai:chat:tool-call', data: { toolCall: { toolName: 'x', args: 'y' } } })
+    expect(t.counts.toolCalls).toBe(1)
+    expect(t.logger.text).not.toContain('toolName')
+  })
+
+  it('skips a message of another role, and reads one without a role', async () => {
+    const t = setup()
+    t.client.start()
+    const socket = await t.handshake()
+    socket.receive({ type: 'output:gen-ai:chat:message', data: { message: { role: 'user', content: 'mine' } } })
+    socket.receive({ type: 'output:gen-ai:chat:message', data: { message: { content: 'plain' } } })
+    expect(t.messages.map(message => message.text)).toEqual(['plain'])
+  })
+
+  it('does not read the complete event', async () => {
+    const t = setup()
+    t.client.start()
+    const socket = await t.handshake()
+    socket.receive({ type: 'output:gen-ai:chat:complete', data: { message: { role: 'assistant', content: 'again' } } })
+    expect(t.messages).toEqual([])
+  })
+
+  it('tells that the connection is gone, and not after stop', async () => {
+    const t = setup()
+    t.client.start()
+    const first = await t.handshake()
+    first.drop()
+    expect(t.counts.disconnects).toBe(1)
+    t.client.stop()
+    expect(t.counts.disconnects).toBe(1)
   })
 })
 
