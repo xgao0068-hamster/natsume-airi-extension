@@ -11,10 +11,11 @@ import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
 import { openControlSocket } from './control-socket'
 import { DragTracker } from './drag-tracker'
-import { homeBounds, resizeAroundFeet } from './geometry'
+import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { createGuard, guardClock } from './guard'
 import { MouseGate } from './mouse-gate'
 import { OfficialWindowHider } from './official-windows'
+import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
 import { BodySupervisor } from './supervisor'
 
@@ -45,6 +46,16 @@ export interface MainLayerDeps {
   }
   /** How long the stage may take to say it is ready. The default is 5000 ms. */
   stageReadyTimeoutMs?: number
+  /** Where the size and the place on the Dock are kept between two runs. Without it nothing is kept. */
+  placement?: {
+    path: string
+    writeText: (path: string, text: string) => Promise<void>
+  }
+  /**
+   * Calls the callback when the machine wakes, the screen is unlocked, or the screens change. She goes back
+   * to the Dock edge then. It returns the function that stops the watch.
+   */
+  onSystemEvent?: (callback: (kind: 'wake' | 'unlock' | 'screens') => void) => () => void
 }
 
 export type StartResult
@@ -54,6 +65,13 @@ export type StartResult
 /** The tick rates that the main layer asks of the body process. */
 const IDLE_TICK_HZ = 5
 const ACTIVE_TICK_HZ = 60
+/** The air pose is sent at most this often, in milliseconds. */
+const AIR_MOTION_INTERVAL_MS = 33
+/** The place is written this long after the last change, in milliseconds. */
+const PLACEMENT_SAVE_DELAY_MS = 1000
+/** What she says when the window under her closes, and when it throws her off. One time in three, the body process decides. */
+const LINE_CLOSE = '……掉下来了。'
+const LINE_SHAKE = '……喂。'
 /** The messages for the stage that wait for it to be ready. */
 const MAX_QUEUED_STAGE_MESSAGES = 16
 /** The window is made again after a crash of its renderer at most this many times in a row. */
@@ -91,9 +109,20 @@ export class MainLayer {
   private officialTimer: TimerHandle | undefined
   private queued: StageInbound[] = []
   private wantVisible = true
-  private quiet = false
+  /** The reasons that the quiet commands gave. A reason that is not `game` hides her. A game only keeps her on the Dock. */
+  private readonly quietReasons = new Set<string>()
+  private game = false
   private lastSentVisible: boolean | undefined
   private scale = 1
+  /** The drawn body in the window, as the stage measured it. */
+  private figure: { x: number, y: number, width: number, height: number } | undefined
+  private lastWorldKey: string | undefined
+  private motion: 'standing' | 'held' | 'air' = 'standing'
+  private lastAirMotionAt = Number.NEGATIVE_INFINITY
+  private savedDockX: number | undefined
+  private writtenPlacement: string | undefined
+  private placementTimer: TimerHandle | undefined
+  private stopSystemWatch: (() => void) | undefined
   private rendererRestarts = 0
   private disposed = false
   private started = false
@@ -114,6 +143,7 @@ export class MainLayer {
       logger.info(logLine('body-owner', { reason: owner.reason, openWindow: owner.openWindow }))
       if (!owner.openWindow)
         return { started: false, reason: 'not-owner' }
+      await this.loadPlacement()
       const assets = await this.deps.checkAssets()
       if (!assets.stage) {
         logger.warn(logLine('stage-assets-missing'))
@@ -129,6 +159,7 @@ export class MainLayer {
       if (assets.body)
         this.startBody()
       this.startChannel()
+      this.watchSystem()
       await this.startControl()
       return { started: true }
     }
@@ -151,6 +182,9 @@ export class MainLayer {
     if (this.officialTimer !== undefined)
       this.deps.clock.clearTimeout(this.officialTimer)
     this.officialTimer = undefined
+    this.stopSystemWatch?.()
+    this.stopSystemWatch = undefined
+    this.flushPlacement()
     this.gate?.stop()
     this.drag.cancel()
     this.supervisor?.stop()
@@ -176,7 +210,7 @@ export class MainLayer {
   private openWindow(): boolean {
     const { logger, clock, display } = this.deps
     try {
-      const window = this.deps.createStageWindow(homeBounds(display.getWorkArea(), this.scale))
+      const window = this.deps.createStageWindow(this.startBounds())
       this.window = window
       this.stageReady = false
       window.onStageMessage(this.guard('stage-message', (raw: unknown) => this.handleStageMessage(window, raw)))
@@ -210,6 +244,8 @@ export class MainLayer {
       return
     this.rendererRestarts += 1
     this.drag.cancel()
+    this.figure = undefined
+    this.lastWorldKey = undefined
     this.gate?.setDragging(false)
     this.gate?.stop()
     this.window = undefined
@@ -260,6 +296,10 @@ export class MainLayer {
         return
       case 'drag':
         this.handleDrag(window, message.phase, { x: message.x, y: message.y })
+        return
+      case 'stage.figure':
+        this.figure = message.rect
+        this.sendWorld()
         return
       case 'chat.open':
         // Opening the official chat needs the host window, which is not known yet.
@@ -313,7 +353,8 @@ export class MainLayer {
       this.drag.start(pointer, { x: bounds.x, y: bounds.y }, now)
       this.gate?.setDragging(true)
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: ACTIVE_TICK_HZ })
-      this.callBody({ v: 1, type: 'body.grab', x: pointer.x, y: pointer.y })
+      this.callBody({ v: 1, type: 'body.grab', x: pointer.x, y: pointer.y, windowX: bounds.x, windowY: bounds.y })
+      this.setMotion('held')
       return
     }
     if (phase === 'move') {
@@ -324,10 +365,21 @@ export class MainLayer {
     }
     const release = this.drag.end(pointer, now)
     this.gate?.setDragging(false)
+    // Without a body process nobody throws her. She stays where the pointer left her.
+    if (!this.supervisor)
+      this.setMotion('standing')
     if (!release)
       return
     this.moveWindow(window, release.position)
-    this.callBody({ v: 1, type: 'body.release', vx: release.velocity.x, vy: release.velocity.y })
+    const placed = window.getBounds()
+    this.callBody({
+      v: 1,
+      type: 'body.release',
+      vx: release.velocity.x,
+      vy: release.velocity.y,
+      windowX: placed.x,
+      windowY: placed.y,
+    })
   }
 
   private moveWindow(window: StageWindowPort, origin: Point): void {
@@ -360,8 +412,22 @@ export class MainLayer {
     window.postToStage(encoded.value)
   }
 
+  /** A meeting, do-not-disturb, or another reason that is not a game: she is hidden. */
+  private get hiddenByQuiet(): boolean {
+    for (const reason of this.quietReasons) {
+      if (reason !== 'game')
+        return true
+    }
+    return false
+  }
+
+  /** Any quiet reason, a game too: she says nothing and shows no face. */
+  private get quiet(): boolean {
+    return this.quietReasons.size > 0
+  }
+
   private effectiveVisible(): boolean {
-    return this.wantVisible && !this.quiet
+    return this.wantVisible && !this.hiddenByQuiet
   }
 
   private applyVisibility(window: StageWindowPort): void {
@@ -403,29 +469,50 @@ export class MainLayer {
       return
     this.deps.logger.info(logLine('control-command', { type: command.type }))
     switch (command.type) {
-      case 'show':
+      case 'show': {
+        // She comes back on the Dock edge, where she was hidden.
+        const wasHidden = !this.effectiveVisible()
         this.wantVisible = true
         this.applyVisibility(window)
+        if (wasHidden && this.effectiveVisible())
+          this.supervisor?.send({ v: 1, type: 'body.home' })
         // The official window is hidden only when the own window is up.
         if (this.stageReady && this.effectiveVisible())
           this.hideOfficial()
         return
+      }
       case 'hide':
         this.wantVisible = false
         this.applyVisibility(window)
         return
-      case 'quiet':
-        this.quiet = command.on
+      case 'quiet': {
+        const wasVisible = this.effectiveVisible()
+        if (command.on)
+          this.quietReasons.add(command.reason ?? 'other')
+        else if (command.reason)
+          this.quietReasons.delete(command.reason)
+        else
+          this.quietReasons.clear()
+        this.syncGame()
         this.applyVisibility(window)
+        // She comes back on the Dock edge, after a meeting or a do-not-disturb time.
+        if (!wasVisible && this.effectiveVisible())
+          this.supervisor?.send({ v: 1, type: 'body.home' })
         return
+      }
       case 'size':
         this.scale = command.scale
         window.setBounds(resizeAroundFeet(window.getBounds(), this.scale))
+        // The stage fits the body again in the new size and reports it. The body process hears of the new size then.
+        this.queuePlacementSave()
         return
-      case 'home':
-        window.setBounds(homeBounds(this.deps.display.getWorkArea(), this.scale))
+      case 'home': {
+        const bounds = homeBounds(this.deps.display.getWorkArea(), this.scale)
+        window.setBounds(bounds)
+        this.supervisor?.send({ v: 1, type: 'body.home', windowX: bounds.x })
         this.supervisor?.send({ v: 1, type: 'body.stop' })
         return
+      }
       case 'say':
         // The text is only shown. It goes to the stage and nowhere else.
         if (!this.quiet)
@@ -463,6 +550,7 @@ export class MainLayer {
       },
     })
     this.supervisor.start()
+    this.sendWorld()
   }
 
   /** Sends a call to the body and drops the answer if it is late. The main layer never waits for it. */
@@ -478,6 +566,12 @@ export class MainLayer {
     this.moveWindow(window, { x: frame.x, y: frame.y })
     if (frame.events.includes('landed'))
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
+    this.showMotion(frame)
+    this.showLines(frame.events)
+    if (frame.standingOn.kind === 'dock' && frame.x !== this.savedDockX) {
+      this.savedDockX = frame.x
+      this.queuePlacementSave()
+    }
   }
 
   private handleBodyRestarted(): void {
@@ -487,6 +581,149 @@ export class MainLayer {
     // The body does not know where it was. The window goes home, and the body ticks slowly again.
     window.setBounds(homeBounds(this.deps.display.getWorkArea(), this.scale))
     this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
+    this.lastWorldKey = undefined
+    this.sendWorld()
+    this.syncGame(true)
+  }
+
+  /** Tells the body process the place it lives in: the screen, the window, and the drawn body in it. */
+  private sendWorld(): void {
+    const window = this.window
+    const figure = this.figure
+    if (!window || window.isDestroyed() || !figure || !this.supervisor)
+      return
+    const bounds = window.getBounds()
+    const workArea = this.deps.display.getWorkArea()
+    const ownWindowId = window.nativeId?.()
+    const message: BodyInbound = {
+      v: 1,
+      type: 'body.world',
+      workArea: { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height },
+      windowWidth: bounds.width,
+      windowHeight: bounds.height,
+      windowX: bounds.x,
+      windowY: bounds.y,
+      figure: { x: figure.x, y: figure.y, width: figure.width, height: figure.height },
+      ...(ownWindowId === undefined ? {} : { ownWindowId }),
+    }
+    // The window place is only for the first world. A later one that differs in nothing else is not sent again.
+    const key = JSON.stringify({ ...message, windowX: 0, windowY: 0 })
+    if (key === this.lastWorldKey)
+      return
+    this.lastWorldKey = key
+    this.supervisor.send(message)
+  }
+
+  /** Tells the body process whether a game is in front. `force` sends it again, for a new process. */
+  private syncGame(force = false): void {
+    const game = this.quietReasons.has('game')
+    // A new process starts without a game, so `force` only matters when a game is on.
+    if (game === this.game && !(force && game))
+      return
+    this.game = game
+    this.supervisor?.send({ v: 1, type: 'body.game', on: game })
+  }
+
+  /** Shows the pose for what the body does: held, in the air, landing, or standing. */
+  private setMotion(state: 'standing' | 'held' | 'air' | 'landing', vx?: number, vy?: number): void {
+    this.motion = state === 'landing' ? 'standing' : state
+    this.postToStage({
+      v: 1,
+      type: 'motion.set',
+      state,
+      ...(vx === undefined ? {} : { vx }),
+      ...(vy === undefined ? {} : { vy }),
+    })
+  }
+
+  private showMotion(frame: Extract<BodyOutbound, { type: 'body.frame' }>): void {
+    if (frame.standingOn.kind === 'air') {
+      const now = this.deps.clock.now()
+      if (this.motion !== 'air' || now - this.lastAirMotionAt >= AIR_MOTION_INTERVAL_MS) {
+        this.lastAirMotionAt = now
+        this.setMotion('air', frame.vx, frame.vy)
+      }
+      return
+    }
+    if (this.motion !== 'standing')
+      this.setMotion(frame.events.includes('landed') ? 'landing' : 'standing')
+  }
+
+  /** The line of a window that closed or shook her off. The body process picks the one time in three. */
+  private showLines(events: readonly string[]): void {
+    if (this.quiet)
+      return
+    if (events.includes('say-close')) {
+      this.postToStage({ v: 1, type: 'bubble.show', text: LINE_CLOSE })
+      this.postToStage({ v: 1, type: 'expression.set', name: 'surprised' })
+    }
+    if (events.includes('say-shake')) {
+      this.postToStage({ v: 1, type: 'bubble.show', text: LINE_SHAKE })
+      this.postToStage({ v: 1, type: 'expression.set', name: 'angry' })
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // What is kept between two runs, and what makes her go back to the Dock
+  // ---------------------------------------------------------------------------
+
+  private startBounds() {
+    const area = this.deps.display.getWorkArea()
+    return this.savedDockX === undefined ? homeBounds(area, this.scale) : dockBounds(area, this.scale, this.savedDockX)
+  }
+
+  private async loadPlacement(): Promise<void> {
+    const store = this.deps.placement
+    if (!store)
+      return
+    const saved = await loadPlacement(store.path, this.deps.readText)
+    if (!saved)
+      return
+    this.scale = saved.scale
+    this.savedDockX = saved.dockX
+    this.writtenPlacement = encodePlacement(saved)
+  }
+
+  private queuePlacementSave(): void {
+    if (!this.deps.placement || this.disposed)
+      return
+    if (this.placementTimer !== undefined)
+      this.deps.clock.clearTimeout(this.placementTimer)
+    this.placementTimer = this.deps.clock.setTimeout(() => {
+      this.placementTimer = undefined
+      this.flushPlacement()
+    }, PLACEMENT_SAVE_DELAY_MS)
+  }
+
+  private flushPlacement(): void {
+    const store = this.deps.placement
+    if (!store)
+      return
+    if (this.placementTimer !== undefined) {
+      this.deps.clock.clearTimeout(this.placementTimer)
+      this.placementTimer = undefined
+    }
+    const text = encodePlacement(this.savedDockX === undefined ? { scale: this.scale } : { scale: this.scale, dockX: this.savedDockX })
+    if (text === this.writtenPlacement)
+      return
+    this.writtenPlacement = text
+    store.writeText(store.path, text).catch((error: unknown) => {
+      this.writtenPlacement = undefined
+      this.deps.logger.warn(logLine('placement-save-failed', { error: errorName(error) }))
+    })
+  }
+
+  /** After a wake, an unlock, or a change of screens, she goes back to the Dock edge. */
+  private watchSystem(): void {
+    this.stopSystemWatch = this.deps.onSystemEvent?.(this.guard('system-event', (kind: string) => {
+      const window = this.window
+      if (this.disposed || !window || window.isDestroyed())
+        return
+      this.deps.logger.info(logLine('system-event', { kind }))
+      this.lastWorldKey = undefined
+      this.sendWorld()
+      this.supervisor?.send({ v: 1, type: 'body.home' })
+    }))
   }
 
   // ---------------------------------------------------------------------------

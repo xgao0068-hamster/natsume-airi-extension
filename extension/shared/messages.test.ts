@@ -15,11 +15,30 @@ describe('message channels', () => {
       [stageInboundChannel, { v: 1, type: 'bubble.show', text: 'hello', ttlMs: 3000 }],
       [stageInboundChannel, { v: 1, type: 'expression.set', name: 'smile' }],
       [stageInboundChannel, { v: 1, type: 'visibility.set', visible: false }],
+      [stageInboundChannel, { v: 1, type: 'motion.set', state: 'air', vx: 120, vy: -300 }],
+      [stageInboundChannel, { v: 1, type: 'motion.set', state: 'landing' }],
       [stageOutboundChannel, { v: 1, type: 'stage.ready' }],
+      [stageOutboundChannel, { v: 1, type: 'stage.figure', rect: { x: 40, y: 60, width: 120, height: 238 } }],
       [stageOutboundChannel, { v: 1, type: 'hit.region', rects: [{ x: 0, y: 0, width: 10, height: 20 }] }],
       [stageOutboundChannel, { v: 1, type: 'drag', phase: 'move', x: 1.5, y: -2 }],
       [bodyInboundChannel, { v: 1, type: 'body.configure', tickHz: 5 }],
       [bodyInboundChannel, { v: 1, type: 'body.release', vx: 120.5, vy: -40 }],
+      [bodyInboundChannel, { v: 1, type: 'body.release', vx: 1, vy: 2, windowX: 10, windowY: 20 }],
+      [bodyInboundChannel, { v: 1, type: 'body.grab', x: 5, y: 6, windowX: 1, windowY: 2 }],
+      [bodyInboundChannel, {
+        v: 1,
+        type: 'body.world',
+        workArea: { x: 0, y: 25, width: 1440, height: 875 },
+        windowWidth: 360,
+        windowHeight: 520,
+        windowX: 1000,
+        windowY: 380,
+        figure: { x: 40, y: 90, width: 280, height: 428 },
+        ownWindowId: 91,
+      }],
+      [bodyInboundChannel, { v: 1, type: 'body.home' }],
+      [bodyInboundChannel, { v: 1, type: 'body.home', windowX: 12 }],
+      [bodyInboundChannel, { v: 1, type: 'body.game', on: true }],
       [bodyOutboundChannel, { v: 1, type: 'body.heartbeat', seq: 0 }],
       [bodyOutboundChannel, {
         v: 1,
@@ -29,6 +48,17 @@ describe('message channels', () => {
         y: 200,
         standingOn: { kind: 'window', windowId: 4021 },
         events: ['landed'],
+      }],
+      [bodyOutboundChannel, {
+        v: 1,
+        type: 'body.frame',
+        seq: 8,
+        x: 1,
+        y: 2,
+        standingOn: { kind: 'air' },
+        vx: -20,
+        vy: 900,
+        events: ['left-window', 'say-close', 'say-shake'],
       }],
       [controlChannel, { v: 1, type: 'say', text: 'hello' }],
       [controlChannel, { v: 1, type: 'quiet', on: true, reason: 'meeting' }],
@@ -111,6 +141,29 @@ describe('message channels', () => {
     expect(bodyInboundChannel.parse({ v: 1, type: 'body.configure', tickHz: 61 })).toMatchObject({ ok: false })
     expect(bodyInboundChannel.parse({ v: 1, type: 'body.configure', tickHz: 2.5 })).toMatchObject({ ok: false })
     expect(controlChannel.parse({ v: 1, type: 'size', scale: 0 })).toMatchObject({ ok: false })
+  })
+
+  it('checks the world and the figure: sizes, a window number, and no extra field', () => {
+    const world = {
+      v: 1,
+      type: 'body.world',
+      workArea: { x: 0, y: 25, width: 1440, height: 875 },
+      windowWidth: 360,
+      windowHeight: 520,
+      windowX: 0,
+      windowY: 0,
+      figure: { x: 40, y: 90, width: 280, height: 428 },
+    }
+    expect(bodyInboundChannel.parse(world)).toMatchObject({ ok: true })
+    expect(bodyInboundChannel.parse({ ...world, windowWidth: 0 })).toMatchObject({ ok: false })
+    expect(bodyInboundChannel.parse({ ...world, ownWindowId: 0 })).toMatchObject({ ok: false })
+    expect(bodyInboundChannel.parse({ ...world, ownWindowId: 1.5 })).toMatchObject({ ok: false })
+    expect(bodyInboundChannel.parse({ ...world, title: 'x' })).toMatchObject({ ok: false })
+    expect(bodyInboundChannel.parse({ ...world, figure: { ...world.figure, width: -1 } })).toMatchObject({ ok: false })
+    expect(stageOutboundChannel.parse({ v: 1, type: 'stage.figure', rect: { x: 0, y: 0, width: 1, height: -1 } })).toMatchObject({ ok: false })
+    expect(stageInboundChannel.parse({ v: 1, type: 'motion.set', state: 'flying' })).toMatchObject({ ok: false })
+    expect(bodyOutboundChannel.parse({ v: 1, type: 'body.frame', seq: 1, x: 0, y: 0, standingOn: { kind: 'air' }, events: ['say-hello'] }))
+      .toMatchObject({ ok: false })
   })
 
   it('does not put the value of a field into the failure detail', () => {

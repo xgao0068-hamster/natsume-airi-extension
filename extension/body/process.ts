@@ -1,11 +1,14 @@
 import type { ParentPort } from 'electron'
 import type { BodyOutbound } from '../shared'
+import type { FrameOut } from './character'
 import type { WindowSnapshot } from './window-scanner'
 
+import { performance } from 'node:perf_hooks'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 import { bodyInboundChannel, PROTOCOL_VERSION } from '../shared'
+import { createCharacter } from './character'
 import { IDLE_SCAN_HZ, startWindowScanner } from './window-scanner'
 
 /** Connects the scan loop and heartbeat to the utility process port. */
@@ -16,16 +19,46 @@ export function startBody(port: ParentPort, executable: string) {
 
   // The body uses this list locally; the parent only needs the heartbeat and body output.
   let windows: WindowSnapshot | undefined
-  const scanner = startWindowScanner(
+  // The rate that the main layer asked for, and the rate that the character needs now. The scan runs at the larger.
+  let configuredHz = IDLE_SCAN_HZ
+  let wantedHz = IDLE_SCAN_HZ
+  let scanner: ReturnType<typeof startWindowScanner> | undefined
+  function applyRate() {
+    scanner?.setRate(Math.max(configuredHz, wantedHz))
+  }
+
+  // One counter for the heartbeat and the frames: the main layer drops a frame that is not newer than the last.
+  let seq = 0
+  const character = createCharacter({
+    now: () => performance.now() / 1000,
+    after: (seconds, fn) => { setTimeout(fn, seconds * 1000) },
+    every: (seconds, fn) => {
+      const timer = setInterval(fn, seconds * 1000)
+      return { stop: () => clearInterval(timer) }
+    },
+    // The body process has no log of its own. The main layer logs a fault by its size only.
+    log: () => {},
+    emit: (frame: FrameOut) => {
+      send({ v: PROTOCOL_VERSION, type: 'body.frame', seq: seq++, ...frame })
+    },
+    scanRate: (hz) => {
+      wantedHz = hz
+      applyRate()
+    },
+  })
+
+  scanner = startWindowScanner(
     executable,
-    next => { windows = next },
+    (next) => {
+      windows = next
+      character.onSnapshot(next)
+    },
     () => {
       windows = undefined
       send({ v: PROTOCOL_VERSION, type: 'body.fault', message: 'window-scan-restarting' })
     },
   )
 
-  let seq = 0
   function heartbeat() {
     send({ v: PROTOCOL_VERSION, type: 'body.heartbeat', seq: seq++ })
   }
@@ -36,10 +69,31 @@ export function startBody(port: ParentPort, executable: string) {
     const parsed = bodyInboundChannel.parse(event.data)
     if (!parsed.ok)
       return
-    if (parsed.value.type === 'body.configure')
-      scanner.setRate(parsed.value.tickHz)
-    else if (parsed.value.type === 'body.stop')
-      scanner.setRate(IDLE_SCAN_HZ)
+    const message = parsed.value
+    switch (message.type) {
+      case 'body.configure':
+        configuredHz = message.tickHz
+        applyRate()
+        return
+      case 'body.stop':
+        configuredHz = IDLE_SCAN_HZ
+        applyRate()
+        return
+      case 'body.world':
+        character.setWorld(message)
+        return
+      case 'body.grab':
+        character.grab()
+        return
+      case 'body.release':
+        character.release(message.vx, message.vy, message.windowX, message.windowY)
+        return
+      case 'body.home':
+        character.home(message.windowX)
+        return
+      case 'body.game':
+        character.setGame(message.on)
+    }
   }
   port.on('message', receive)
 
@@ -48,7 +102,8 @@ export function startBody(port: ParentPort, executable: string) {
     stop() {
       port.off('message', receive)
       clearInterval(timer)
-      scanner.stop()
+      character.stop()
+      scanner?.stop()
     },
   }
 }

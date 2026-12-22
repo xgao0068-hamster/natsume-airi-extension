@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { BASE_SIZE, containsPoint, HOME_MARGIN, homeBounds, nearRect, resizeAroundFeet, sizeForScale } from './geometry'
+import { BASE_SIZE, containsPoint, dockBounds, HOME_MARGIN, homeBounds, nearRect, resizeAroundFeet, sizeForScale } from './geometry'
 
 describe('geometry', () => {
   it('tests a point against rectangles, with the right and bottom edge outside', () => {
@@ -22,6 +22,15 @@ describe('geometry', () => {
   it('puts the home place at the bottom right of the work area', () => {
     const home = homeBounds({ x: 0, y: 25, width: 1440, height: 800 }, 1)
     expect(home).toEqual({ ...BASE_SIZE, x: 1440 - BASE_SIZE.width - HOME_MARGIN, y: 25 + 800 - BASE_SIZE.height })
+  })
+
+  it('puts the window on the Dock edge at a left side, and keeps it inside the work area', () => {
+    const area = { x: 0, y: 25, width: 1440, height: 800 }
+    expect(dockBounds(area, 1, 300)).toEqual({ ...BASE_SIZE, x: 300, y: 25 + 800 - BASE_SIZE.height })
+    expect(dockBounds(area, 1, -50).x).toBe(0)
+    expect(dockBounds(area, 1, 5000).x).toBe(1440 - BASE_SIZE.width)
+    // A window wider than the work area starts at its left side.
+    expect(dockBounds({ x: 10, y: 0, width: 200, height: 800 }, 1, 100).x).toBe(10)
   })
 
   it('scales the size', () => {

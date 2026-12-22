@@ -43,6 +43,11 @@ export const STAGE_WINDOW_OPTIONS = Object.freeze({
 /** What the main layer needs from the stage window. The adapter makes one from a `BrowserWindow`. */
 export interface StageWindowPort {
   readonly id: number
+  /**
+   * The number that the window server gives to the window. The body process looks for it in the window
+   * list: it is there when the window is on the desktop in front of the user.
+   */
+  nativeId?: () => number | undefined
   isDestroyed: () => boolean
   isVisible: () => boolean
   getBounds: () => Rect

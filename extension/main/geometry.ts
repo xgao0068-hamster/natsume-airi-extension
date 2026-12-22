@@ -42,3 +42,15 @@ export function resizeAroundFeet(bounds: Rect, scale: number): Rect {
     y: Math.round(bounds.y + bounds.height - size.height),
   }
 }
+
+/** The window on the Dock edge with its left side at `x`, kept inside the work area. */
+export function dockBounds(workArea: Rect, scale: number, x: number): Rect {
+  const size = sizeForScale(scale)
+  const lowest = workArea.x
+  const highest = Math.max(lowest, workArea.x + workArea.width - size.width)
+  return {
+    ...size,
+    x: Math.round(Math.max(lowest, Math.min(highest, x))),
+    y: Math.round(workArea.y + workArea.height - size.height),
+  }
+}

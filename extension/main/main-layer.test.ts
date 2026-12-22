@@ -10,7 +10,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { homeBounds, resizeAroundFeet } from './geometry'
+import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MainLayer } from './main-layer'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
 
@@ -36,6 +36,7 @@ class FakeStageWindow implements StageWindowPort {
     this.bounds = bounds
   }
 
+  nativeId = () => 4242
   isDestroyed = () => this.destroyed
   isVisible = () => this.visible
   getBounds = () => ({ ...this.bounds })
@@ -113,6 +114,10 @@ interface SetupOptions {
   channel?: boolean
   failWindow?: boolean
   officialWindows?: boolean
+  /** Gives the layer a place to keep the size and the Dock place. */
+  placement?: boolean
+  /** What the kept file holds. A missing value is a missing file. */
+  placementText?: string
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -126,6 +131,9 @@ async function setup(options: SetupOptions = {}) {
   const sockets: FakeSocket[] = []
   const children: Array<{ events: ChildEvents, sent: BodyInbound[], killed: boolean }> = []
   const cursor = { x: 0, y: 0 }
+  const writes: Array<{ path: string, text: string }> = []
+  const systemCallbacks: Array<(kind: 'wake' | 'unlock' | 'screens') => void> = []
+  const systemWatch = { stopped: 0 }
 
   const official = {
     present: options.officialWindows !== false,
@@ -155,7 +163,12 @@ async function setup(options: SetupOptions = {}) {
     clock,
     logger,
     ownerFilePath: '/home/user/natsume/body-owner',
-    readText: async () => {
+    readText: async (path) => {
+      if (path.endsWith('placement.json')) {
+        if (options.placementText === undefined)
+          throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+        return options.placementText
+      }
       if (options.owner === undefined && 'owner' in options)
         throw Object.assign(new Error('missing'), { code: 'ENOENT' })
       return options.owner ?? 'extension\n'
@@ -174,6 +187,20 @@ async function setup(options: SetupOptions = {}) {
       getWorkArea: () => WORK_AREA,
     },
     listOfficialWindows: () => (official.present && official.window ? [official.window] : []),
+    placement: options.placement
+      ? {
+          path: '/home/user/natsume/placement.json',
+          writeText: async (path, text) => {
+            writes.push({ path, text })
+          },
+        }
+      : undefined,
+    onSystemEvent: (callback) => {
+      systemCallbacks.push(callback)
+      return () => {
+        systemWatch.stopped += 1
+      }
+    },
     spawnBody: (childEvents) => {
       const child = { events: childEvents, sent: [] as BodyInbound[], killed: false }
       children.push(child)
@@ -199,7 +226,7 @@ async function setup(options: SetupOptions = {}) {
   }
   const layer = new MainLayer(deps)
   cleanups.push(() => layer.dispose())
-  return { layer, clock, logger, events, windows, sockets, children, official, cursor, socketPath, win: () => windows[windows.length - 1] as FakeStageWindow }
+  return { layer, clock, logger, events, windows, sockets, children, official, cursor, socketPath, writes, systemCallbacks, systemWatch, win: () => windows[windows.length - 1] as FakeStageWindow }
 }
 
 type Fixture = Awaited<ReturnType<typeof setup>>
@@ -337,10 +364,13 @@ describe('main layer: the mouse', () => {
     expect(t.win().bounds).toEqual({ ...HOME, x: HOME.x - 300, y: HOME.y - 50 })
     const sent = child?.sent ?? []
     expect(sent[0]).toEqual({ v: 1, type: 'body.configure', tickHz: 60 })
-    expect(sent[1]).toEqual({ v: 1, type: 'body.grab', x: HOME.x + 40, y: HOME.y + 100 })
-    expect(sent[2]).toMatchObject({ v: 1, type: 'body.release' })
+    // The body process has to know where the window is: the pointer alone does not say.
+    expect(sent[1]).toEqual({ v: 1, type: 'body.grab', x: HOME.x + 40, y: HOME.y + 100, windowX: HOME.x, windowY: HOME.y })
+    expect(sent[2]).toMatchObject({ v: 1, type: 'body.release', windowX: HOME.x - 300, windowY: HOME.y - 50 })
     const release = sent[2] as Extract<BodyInbound, { type: 'body.release' }>
     expect(release.vx).toBeLessThan(0)
+    // The stage shows her held from the press on.
+    expect(t.win().toStage).toContainEqual({ v: 1, type: 'motion.set', state: 'held' })
   })
 
   it('takes the mouse for the whole drag, even when the pointer leaves the body', async () => {
@@ -488,6 +518,7 @@ describe('main layer: the control socket', () => {
     await sendCommand(t.socketPath, { v: 1, type: 'home' })
     expect(t.win().bounds).toEqual(homeBounds(WORK_AREA, 2))
     expect(t.children[0]?.sent.at(-1)).toEqual({ v: 1, type: 'body.stop' })
+    expect(t.children[0]?.sent.at(-2)).toEqual({ v: 1, type: 'body.home', windowX: homeBounds(WORK_AREA, 2).x })
   })
 
   it('shows a bubble for say and sets the expression for react', async () => {
@@ -503,6 +534,256 @@ describe('main layer: the control socket', () => {
     expect(t.win().posted).toEqual([])
     t.win().fromStage({ v: 1, type: 'stage.ready' })
     expect(t.win().toStage).toContainEqual({ v: 1, type: 'bubble.show', text: 'early' })
+  })
+})
+
+const FIGURE = { x: 40, y: 90, width: 280, height: 428 }
+const airFrame = (seq: number, extra: Record<string, unknown> = {}) => ({
+  v: 1,
+  type: 'body.frame',
+  seq,
+  x: 300,
+  y: 200,
+  standingOn: { kind: 'air' },
+  vx: 100,
+  vy: 200,
+  events: [],
+  ...extra,
+})
+const dockFrame = (seq: number, x: number, events: string[] = []) => ({ v: 1, type: 'body.frame', seq, x, y: 380, standingOn: { kind: 'dock' }, events })
+const motions = (t: Fixture) => t.win().toStage.filter(message => message.type === 'motion.set')
+
+describe('main layer: the world of the body', () => {
+  it('tells the body the screen, the window, the drawn body, and the number of the window, once the stage knows the figure', async () => {
+    const t = await startReady({ body: true })
+    expect(t.children[0]?.sent.some(message => message.type === 'body.world')).toBe(false)
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    expect(t.children[0]?.sent.at(-1)).toEqual({
+      v: 1,
+      type: 'body.world',
+      workArea: WORK_AREA,
+      windowWidth: HOME.width,
+      windowHeight: HOME.height,
+      windowX: HOME.x,
+      windowY: HOME.y,
+      figure: FIGURE,
+      ownWindowId: 4242,
+    })
+  })
+
+  it('does not send the same world twice, and sends it again when the figure changes', async () => {
+    const t = await startReady({ body: true })
+    const worlds = () => t.children[0]?.sent.filter(message => message.type === 'body.world').length
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    expect(worlds()).toBe(1)
+    // The window moves: the place in the world message is not part of the comparison.
+    t.win().setBounds({ ...t.win().bounds, x: 5, y: 5 })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    expect(worlds()).toBe(1)
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: { ...FIGURE, width: 300 } })
+    expect(worlds()).toBe(2)
+  })
+
+  it('sends the world to the new body after a restart', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.children[0]?.events.onExit('1')
+    t.clock.advance(200)
+    expect(t.children).toHaveLength(2)
+    expect(t.children[1]?.sent.map(message => message.type)).toEqual(['body.configure', 'body.world'])
+  })
+
+  it('sends nothing to the body when there is no body process', async () => {
+    const t = await startReady()
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    expect(t.children).toHaveLength(0)
+  })
+
+  it('goes to the Dock edge after a wake, an unlock, and a change of screens, with the world again', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    for (const kind of ['wake', 'unlock', 'screens'] as const) {
+      const before = t.children[0]?.sent.length ?? 0
+      t.systemCallbacks[0]?.(kind)
+      const sent = t.children[0]?.sent.slice(before) ?? []
+      expect(sent.map(message => message.type), kind).toEqual(['body.world', 'body.home'])
+    }
+  })
+
+  it('stops watching the system when it stops', async () => {
+    const t = await startReady()
+    expect(t.systemWatch.stopped).toBe(0)
+    await t.layer.dispose()
+    expect(t.systemWatch.stopped).toBe(1)
+  })
+
+  it('tells the body to go home when she is shown again, and when a meeting ends', async () => {
+    const t = await startReady({ body: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+    expect(t.children[0]?.sent.some(message => message.type === 'body.home')).toBe(false)
+    await sendCommand(t.socketPath, { v: 1, type: 'show' })
+    expect(t.children[0]?.sent.at(-1)).toEqual({ v: 1, type: 'body.home' })
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'meeting' })
+    const before = t.children[0]?.sent.length ?? 0
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false })
+    expect(t.children[0]?.sent.slice(before)).toEqual([{ v: 1, type: 'body.home' }])
+  })
+})
+
+describe('main layer: the pose and the lines', () => {
+  it('shows the air with the speed, at most once in 33 ms, and the landing once', async () => {
+    const t = await startReady({ body: true })
+    const child = t.children[0]
+    child?.events.onMessage(airFrame(1))
+    child?.events.onMessage(airFrame(2, { vx: 120 }))
+    expect(motions(t)).toEqual([{ v: 1, type: 'motion.set', state: 'air', vx: 100, vy: 200 }])
+    t.clock.advance(40)
+    child?.events.onMessage(airFrame(3, { vx: 130 }))
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'air', vx: 130, vy: 200 })
+    child?.events.onMessage(dockFrame(4, 300, ['landed']))
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'landing' })
+    const count = motions(t).length
+    child?.events.onMessage(dockFrame(5, 300))
+    expect(motions(t)).toHaveLength(count)
+  })
+
+  it('a release that lands at once shows the landing after the held pose', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 10, y: HOME.y + 10 })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: HOME.x + 10, y: HOME.y + 10 })
+    t.children[0]?.events.onMessage(dockFrame(1, HOME.x, ['landed']))
+    expect(motions(t).map(message => message.state)).toEqual(['held', 'landing'])
+  })
+
+  it('shows her standing again after the release when there is no body process to throw her', async () => {
+    const t = await startReady()
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 10, y: HOME.y + 10 })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: HOME.x + 10, y: HOME.y + 10 })
+    expect(motions(t).map(message => message.state)).toEqual(['held', 'standing'])
+  })
+
+  it('says the line of a closed window and of a shaking window, with the face of each', async () => {
+    const t = await startReady({ body: true })
+    t.children[0]?.events.onMessage(airFrame(1, { events: ['left-window', 'say-close'] }))
+    expect(t.win().toStage).toContainEqual({ v: 1, type: 'bubble.show', text: '……掉下来了。' })
+    expect(t.win().toStage).toContainEqual({ v: 1, type: 'expression.set', name: 'surprised' })
+    t.children[0]?.events.onMessage(airFrame(2, { events: ['say-shake'] }))
+    expect(t.win().toStage).toContainEqual({ v: 1, type: 'bubble.show', text: '……喂。' })
+    expect(t.win().toStage).toContainEqual({ v: 1, type: 'expression.set', name: 'angry' })
+  })
+
+  it('says nothing while it is quiet', async () => {
+    const t = await startReady({ body: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'game' })
+    t.children[0]?.events.onMessage(airFrame(1, { events: ['say-close', 'say-shake'] }))
+    expect(t.win().toStage.filter(message => message.type === 'bubble.show')).toEqual([])
+  })
+})
+
+describe('main layer: a game, a meeting, and do-not-disturb', () => {
+  it('a game keeps her in sight, tells the body, and keeps her quiet', async () => {
+    const t = await startReady({ body: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'game' })
+    expect(t.win().visible).toBe(true)
+    expect(t.children[0]?.sent.at(-1)).toEqual({ v: 1, type: 'body.game', on: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'say', text: 'hi' })
+    expect(t.win().toStage.filter(message => message.type === 'bubble.show')).toEqual([])
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false })
+    expect(t.children[0]?.sent.at(-1)).toEqual({ v: 1, type: 'body.game', on: false })
+    await sendCommand(t.socketPath, { v: 1, type: 'say', text: 'hi' })
+    expect(t.win().toStage).toContainEqual({ v: 1, type: 'bubble.show', text: 'hi' })
+  })
+
+  it('a meeting and do-not-disturb hide her, a game on top of them does not show her, and the end of the meeting shows her in the game', async () => {
+    const t = await startReady({ body: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'dnd' })
+    expect(t.win().visible).toBe(false)
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'game' })
+    expect(t.win().visible).toBe(false)
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false, reason: 'dnd' })
+    expect(t.win().visible).toBe(true)
+    expect(t.children[0]?.sent.filter(message => message.type === 'body.game')).toEqual([{ v: 1, type: 'body.game', on: true }])
+  })
+
+  it('tells the body about the game again after it restarted', async () => {
+    const t = await startReady({ body: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'game' })
+    t.children[0]?.events.onExit('1')
+    t.clock.advance(200)
+    expect(t.children[1]?.sent).toContainEqual({ v: 1, type: 'body.game', on: true })
+  })
+})
+
+describe('main layer: what is kept between two runs', () => {
+  it('writes the size, and the left side of the window on the Dock, a second after the last change', async () => {
+    const t = await startReady({ body: true, placement: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    expect(t.writes).toEqual([])
+    t.clock.advance(1000)
+    expect(t.writes).toEqual([{ path: '/home/user/natsume/placement.json', text: '{"v":1,"scale":2}\n' }])
+    t.children[0]?.events.onMessage(dockFrame(1, 300))
+    t.children[0]?.events.onMessage(dockFrame(2, 340))
+    t.clock.advance(1000)
+    expect(t.writes.at(-1)?.text).toBe('{"v":1,"scale":2,"dockX":340}\n')
+    expect(t.writes).toHaveLength(2)
+    // Nothing changed: nothing is written again.
+    t.children[0]?.events.onMessage(dockFrame(3, 340))
+    t.clock.advance(2000)
+    expect(t.writes).toHaveLength(2)
+  })
+
+  it('does not keep a place from the air, or from a window', async () => {
+    const t = await startReady({ body: true, placement: true })
+    t.children[0]?.events.onMessage(airFrame(1))
+    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 2, x: 500, y: 100, standingOn: { kind: 'window', windowId: 8 }, events: ['landed'] })
+    t.clock.advance(3000)
+    expect(t.writes).toEqual([])
+  })
+
+  it('writes what is left when it stops', async () => {
+    const t = await startReady({ body: true, placement: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
+    await t.layer.dispose()
+    expect(t.writes.at(-1)?.text).toBe('{"v":1,"scale":1.5}\n')
+  })
+
+  it('starts with the kept size at the kept place on the Dock', async () => {
+    const t = await startReady({ placement: true, placementText: '{"v":1,"scale":2,"dockX":200}' })
+    expect(t.windows[0]?.bounds).toEqual(dockBounds(WORK_AREA, 2, 200))
+  })
+
+  it('keeps the window inside the screen when the kept place is outside it', async () => {
+    const t = await startReady({ placement: true, placementText: '{"v":1,"scale":1,"dockX":99999}' })
+    const bounds = t.windows[0]?.bounds
+    expect(bounds?.x).toBe(WORK_AREA.width - HOME.width)
+    expect(bounds?.y).toBe(HOME.y)
+  })
+
+  it('starts at home when the file is missing, wrong, or has a field that it should not have', async () => {
+    for (const text of [undefined, 'not json', '{"v":1,"scale":99}', '{"v":2,"scale":1}', '{"v":1,"scale":1,"title":"x"}']) {
+      const t = await startReady({ placement: true, ...(text === undefined ? {} : { placementText: text }) })
+      expect(t.windows[0]?.bounds, `${text}`).toEqual(HOME)
+    }
+  })
+
+  it('does not break when the file cannot be written, and logs the name of the error only', async () => {
+    const t = await setup({ placement: true, body: true })
+    // Replaces the writer of the layer through the dependencies of this fixture.
+    const layerDeps = (t.layer as unknown as { deps: MainLayerDeps }).deps
+    layerDeps.placement = {
+      path: '/home/user/natsume/placement.json',
+      writeText: async () => {
+        throw new Error('PRIVATE-PATH-MARKER')
+      },
+    }
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    t.clock.advance(1000)
+    await flush()
+    expect(t.logger.text).toContain('placement-save-failed error=Error')
+    expect(t.logger.text).not.toContain('PRIVATE-PATH-MARKER')
   })
 })
 

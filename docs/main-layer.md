@@ -4,8 +4,9 @@
 official AIRI app. It is thin on purpose: the main process is shared, and a slow callback here
 slows the official app too.
 
-It does five things: it opens the stage window, passes messages, watches the body process,
-listens on the control socket, and keeps a client of the official channel. It does no physics,
+It does these things: it opens the stage window, passes messages, watches the body process,
+listens on the control socket, keeps a client of the official channel, and keeps the size and the
+place on the Dock between two runs. It does no physics,
 no window scan, and no synchronous file access (`static-rules.test.ts` checks the last one).
 
 ## Files
@@ -21,6 +22,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `channel-client.ts` | The client of the official channel. |
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
 | `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
+| `placement-store.ts` | Reads and encodes the kept size and Dock place. |
 | `official-windows.ts` | Hides and restores the official character window. |
 | `guard.ts` | Times every callback and logs the ones over 5 ms. |
 
@@ -78,3 +80,48 @@ A call to the child that gets no answer in 500 ms is dropped and logged.
 
 The stage reports the pointer in screen points. A `body.frame` position is taken as the top left
 corner of the window. The window size is 360 x 520 points at scale 1.
+
+## Where she lives, and what is kept
+
+The window is on one desktop only. It is not on every desktop, and not over a full-screen app: a
+full-screen app is another desktop, and she is not there. She stays where she is when the user
+switches desktops, and she is there again when the user comes back.
+
+The main layer tells the body process the place she lives in with `body.world`: the work area of the
+main screen, the size of the window, the number of the window (so the body process can tell whether
+her desktop is in front), and the drawn body in the window, which the stage measures and sends as
+`stage.figure`. The message goes out when the figure is known, when the figure or the work area
+changes, and to each new body process. The place of the window is not part of the comparison, so a
+move does not send it again. The body process sends no frame before it has a world.
+
+`body.grab` and `body.release` carry the top left corner of the window, because the pointer alone does
+not say where she is.
+
+The main layer sends `body.home` when she is shown again after `hide`, when a meeting or
+do-not-disturb ends, and after a wake, an unlock, or a change of screens. She goes to the Dock edge
+and keeps her left side.
+
+### Quiet
+
+`quiet` carries a reason, and the layer keeps the set of reasons that are on. `on: false` with a
+reason takes that reason out. Without a reason it clears the set.
+
+- A meeting, do-not-disturb, or a command without a reason: she is hidden, as before.
+- A game: she stays in sight and is told with `body.game`. In a game she goes straight to the Dock
+  edge when she is let go or when she falls, and no window pushes her.
+- Under any reason, `say` and `react` show nothing, and the lines of a closed or shaking window are not said.
+
+### The pose and the lines
+
+A `body.frame` in the air makes a `motion.set` with the speed (at most one in 33 ms). The first frame on
+the ground after the air makes `landing` when it has the event `landed`, and `standing` when it has
+not. A press on her makes `held`. The lines `……掉下来了。` (a closed window) and `……喂。` (a shaking window)
+come from the events `say-close` and `say-shake`; the body process picks the one time in three.
+
+### What is kept
+
+`~/Library/Application Support/natsume/placement.json` holds `{"v":1,"scale":2,"dockX":340}`: the size
+and the left side of the window while she stands on the Dock. Nothing else is kept: not a window
+number, not a place on a window. The layer reads it when it starts, writes it one second after the last
+change, and writes what is left when it stops. A file that is missing, longer than 1 KB, or wrong is
+no place. The file is written with the mode `0600` and without a synchronous call.
