@@ -2,75 +2,19 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<!--
+  The page loads only its own files. It has no inline script and no inline style, and it may not
+  open a connection. `wasm-unsafe-eval` is for the WebAssembly of the Live2D Cubism Core.
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'">
 <title>stage</title>
-<style>
-  html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; user-select: none; }
-  #body {
-    position: absolute; left: 100px; bottom: 0; width: 160px; height: 280px;
-    border-radius: 80px 80px 24px 24px; background: rgba(120, 90, 200, 0.85);
-    display: flex; align-items: center; justify-content: center;
-    font: 14px sans-serif; color: #fff; cursor: grab;
-  }
-  #bubble {
-    position: absolute; left: 20px; right: 20px; bottom: 300px; padding: 8px 12px;
-    border-radius: 12px; background: #fff; color: #222; font: 14px sans-serif;
-    display: none; word-break: break-all;
-  }
-</style>
+<link rel="stylesheet" href="stage.css">
 </head>
 <body>
-<!-- A placeholder stage: a plain shape that takes the mouse, to try the window shell.
-     The Live2D stage replaces this page. -->
-<div id="bubble"></div>
-<div id="body">夏目（占位）</div>
-<script>
-  const api = window.natsume
-  const body = document.getElementById('body')
-  const bubble = document.getElementById('bubble')
-  let bubbleTimer
-  let dragging = false
-
-  function reportRegion() {
-    const rect = body.getBoundingClientRect()
-    api.send({ v: 1, type: 'hit.region', rects: [{ x: rect.x, y: rect.y, width: rect.width, height: rect.height }] })
-  }
-
-  body.addEventListener('pointerdown', (event) => {
-    dragging = true
-    body.setPointerCapture(event.pointerId)
-    api.send({ v: 1, type: 'drag', phase: 'start', x: event.screenX, y: event.screenY })
-  })
-  body.addEventListener('pointermove', (event) => {
-    if (dragging)
-      api.send({ v: 1, type: 'drag', phase: 'move', x: event.screenX, y: event.screenY })
-  })
-  body.addEventListener('pointerup', (event) => {
-    if (!dragging)
-      return
-    dragging = false
-    api.send({ v: 1, type: 'drag', phase: 'end', x: event.screenX, y: event.screenY })
-  })
-  body.addEventListener('dblclick', () => api.send({ v: 1, type: 'chat.open' }))
-
-  api.onMessage((message) => {
-    if (message.type === 'bubble.show') {
-      bubble.textContent = message.text
-      bubble.style.display = 'block'
-      clearTimeout(bubbleTimer)
-      bubbleTimer = setTimeout(() => { bubble.style.display = 'none' }, message.ttlMs || 3000)
-    }
-    else if (message.type === 'bubble.hide') {
-      bubble.style.display = 'none'
-    }
-    else if (message.type === 'expression.set') {
-      body.textContent = message.name
-    }
-  })
-
-  window.addEventListener('resize', reportRegion)
-  reportRegion()
-  api.send({ v: 1, type: 'stage.ready' })
-</script>
+<div id="stage"></div>
+<div id="bubble" role="status"><div id="bubble-view"></div></div>
+<!-- The Cubism Core comes from the installed official app. The install script puts it in `vendor/`. -->
+<script src="../vendor/live2dcubismcore.min.js"></script>
+<script src="stage.js"></script>
 </body>
 </html>

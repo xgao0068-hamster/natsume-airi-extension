@@ -17,5 +17,6 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["extension/**/*.ts", "scripts/**/*.ts"]
+  "include": ["extension/**/*.ts", "scripts/**/*.ts"],
+  "exclude": ["extension/stage/**"]
 }

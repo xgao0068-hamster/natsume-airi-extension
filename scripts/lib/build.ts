@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { copyFile, mkdir, readFile, rm } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, cp, mkdir, readFile, rm } from 'node:fs/promises'
 import { builtinModules } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import process from 'node:process'
@@ -13,7 +14,7 @@ import { formatDiagnostics, parseManifestText, resolveEntrypoint } from './manif
 import type { ExtensionManifest } from './manifest'
 
 /** The files of the stage folder that the build copies as they are. */
-const STAGE_FILES = ['index.html', 'preload.cjs']
+const STAGE_FILES = ['index.html', 'stage.css', 'preload.cjs']
 const run = promisify(execFile)
 
 export interface BuildOptions {
@@ -53,6 +54,31 @@ export async function compileWindowHelper(sourceFile: string, outputFile: string
     const detail = error instanceof Error ? error.message : String(error)
     throw new Error(`无法编译 natsume-windows。请安装 Xcode 或 Xcode Command Line Tools，并确认 swiftc 和 macOS SDK 可用。\n${detail}`)
   }
+}
+
+/**
+ * Bundles the script of the stage page into one file for the renderer.
+ *
+ * The page cannot import a package at run time, so every package goes into the file. The Live2D
+ * Cubism Core is not one of them: the page loads it with its own script tag from the install folder.
+ */
+export async function buildStageScript(repoRoot: string, outFile: string): Promise<void> {
+  await build({
+    entryPoints: [join(repoRoot, 'extension', 'stage', 'src', 'main.ts')],
+    outfile: outFile,
+    bundle: true,
+    // One file, started when the page loads it. A dynamic import in the source runs later inside the same file.
+    format: 'iife',
+    platform: 'browser',
+    target: 'chrome120',
+    absWorkingDir: repoRoot,
+    nodePaths: [join(repoRoot, 'node_modules')],
+    tsconfig: join(repoRoot, 'extension', 'stage', 'tsconfig.json'),
+    define: { 'process.env.NODE_ENV': '"production"' },
+    sourcemap: false,
+    legalComments: 'none',
+    logLevel: 'silent',
+  })
 }
 
 /**
@@ -130,6 +156,12 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   await mkdir(join(outDir, 'stage'), { recursive: true })
   for (const name of STAGE_FILES)
     await copyFile(join(options.repoRoot, 'extension', 'stage', name), join(outDir, 'stage', name))
+  // The models are the poses of the stage. The copy shares the disk blocks where the system can do that.
+  await cp(join(options.repoRoot, 'extension', 'stage', 'models'), join(outDir, 'stage', 'models'), {
+    recursive: true,
+    mode: constants.COPYFILE_FICLONE,
+  })
+  await buildStageScript(options.repoRoot, join(outDir, 'stage', 'stage.js'))
   await copyFile(manifestPath, join(outDir, MANIFEST_FILE_NAME))
   return { outDir, manifest, entryFile, externalImports: [...externalImports].sort() }
 }

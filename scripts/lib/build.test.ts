@@ -3,6 +3,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import vm from 'node:vm'
 import { promisify } from 'node:util'
 
 import { describe, expect, it } from 'vitest'
@@ -26,10 +27,48 @@ describe('the build', () => {
     const outDir = join(await tempDir(), 'natsume')
     const report = await buildExtension({ ...buildOptions, outDir })
     expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'extension.airi.json', 'main.mjs', 'natsume-windows', 'stage'])
-    expect((await readdir(join(outDir, 'stage'))).sort()).toEqual(['index.html', 'preload.cjs'])
+    expect((await readdir(join(outDir, 'stage'))).sort()).toEqual(['index.html', 'models', 'preload.cjs', 'stage.css', 'stage.js'])
     expect(report.entryFile).toBe(join(outDir, 'main.mjs'))
     const manifest = parseManifestText(await readFile(join(outDir, 'extension.airi.json'), 'utf8'))
     expect(manifest).toMatchObject({ success: true })
+  })
+
+  it('puts the poses next to the stage page, with every file of the suite', async () => {
+    const outDir = join(await tempDir(), 'natsume')
+    await buildExtension({ ...buildOptions, outDir })
+    const suite = join(outDir, 'stage', 'models', 'natsume', 'standing')
+    expect((await readdir(suite)).sort()).toEqual(['00_front', '01_left_34', '02_left_side', '03_back', '04_right_side', '05_right_34', 'multi-angle-switch.json'])
+    expect((await readdir(join(suite, '00_front'))).length).toBeGreaterThan(10)
+  })
+
+  // The stage page loads the Cubism Core with its own script tag, before the bundle. The repository
+  // does not hold the Core, so the bundle must not carry one, and it must not fail when it is absent.
+  it('makes a stage script that reports a missing Cubism Core instead of throwing', async () => {
+    const outDir = join(await tempDir(), 'natsume')
+    await buildExtension({ ...buildOptions, outDir })
+    const script = await readFile(join(outDir, 'stage', 'stage.js'), 'utf8')
+
+    const sent: unknown[] = []
+    const sandbox: Record<string, unknown> = { TextEncoder }
+    sandbox.window = sandbox
+    sandbox.natsume = { send: (message: unknown) => sent.push(message), onMessage: () => {} }
+    vm.createContext(sandbox)
+    vm.runInContext(script, sandbox)
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(sent).toEqual([{ v: 1, type: 'stage.fault', message: 'cubism-core-missing' }])
+  })
+
+  it('has no path of this machine, no source map link, and no copy of the Cubism Core in the stage script', async () => {
+    const outDir = join(await tempDir(), 'natsume')
+    await buildExtension({ ...buildOptions, outDir })
+    const script = await readFile(join(outDir, 'stage', 'stage.js'), 'utf8')
+
+    expect(script).not.toContain(repoRoot)
+    expect(script).not.toContain('sourceMappingURL')
+    // The Core defines its own namespace. The page only reads it.
+    expect(script).not.toMatch(/Live2DCubismCore\s*=[^=]/)
+    expect(script.length).toBeGreaterThan(100_000)
   })
 
   it('fails without publishing a manifest if the window helper cannot be built', async () => {
