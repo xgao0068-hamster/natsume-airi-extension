@@ -143,6 +143,8 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): { d
         isVisible: () => window.isVisible(),
         isAlwaysOnTop: () => window.isAlwaysOnTop(),
         hasCharacterTitle: () => window.getTitle() === 'AIRI',
+        // The chat page of the official app has the route `#/chat`.
+        isChatPage: () => /#\/chat(?:[/?]|$)/.test(window.webContents.getURL()),
         hide: () => window.hide(),
         show: () => window.show(),
         isDestroyed: () => window.isDestroyed(),

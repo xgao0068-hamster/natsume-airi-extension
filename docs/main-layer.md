@@ -20,6 +20,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `body-owner.ts` | Reads the "who is the body" file. |
 | `control-socket.ts`, `line-buffer.ts` | The control socket and its line limit. |
 | `channel-client.ts` | The client of the official channel. |
+| `reactions.ts` | The rules for the reaction to an answer: the face table, the mouth time, the bubble text. Pure functions. |
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
 | `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
 | `placement-store.ts` | Reads and encodes the kept size and Dock place. |
@@ -65,7 +66,37 @@ Only three types go up: `module:authenticate`, `extension:module:announce`, and 
 There is no `context:update` and no tool declaration. The server does not ping its clients; it
 answers their pings and drops a peer that is silent for too long. So the client sends a ping every
 15 seconds, and connects again when the server sends nothing for 45 seconds. Of an assistant message, only the
-first 2000 characters of the text are read, and for now only their number is logged.
+first 2000 characters of the text are read, and a message of another role is skipped.
+
+The client reads three events: `output:gen-ai:chat:message`, `output:gen-ai:chat:tool-call`, and the
+loss of the connection. The `complete` event has the same text as the message before it, so it is not read.
+Of a tool call only the fact is passed on, never its name or arguments.
+
+## The reaction
+
+`reactions.ts` holds the rules, as pure functions. The text itself goes only to the stage; the log has
+its length, whether it was a repeat, and the name of the face.
+
+| Event | What the stage gets |
+| --- | --- |
+| An answer | `expression.set` when the words point to one face, then `bubble.show` (the first 200 characters, with an ellipsis), then `speech.start` for an estimated time. A `speech.stop` follows at the end of that time. |
+| The same text again within 3 seconds | Nothing. |
+| A tool call | One `bubble.show` with a fixed short text, at most once in 8 seconds. No face. |
+| The channel drops | `speech.stop`. No bubble and no error. The state is cleared, so the first answer after the reconnect is shown. |
+| `quiet` on | `speech.stop` and `bubble.hide`. While quiet, nothing from the channel is shown. |
+
+The face table is `FACE_RULES`. It matches only clear words, and text that points to two faces, or to none,
+has no face: no `expression.set` is sent and the stage goes back to the plain face by itself. A face is not
+changed again within 6 seconds, and the same face is not set again while the stage still holds it.
+The mouth is an estimate from the number of characters. It starts when the answer arrives, and it does not
+claim to match the voice.
+
+## Opening the official chat
+
+A double click on her body asks the main layer for the official chat window. The adapter marks a window
+as the chat page by its route (`#/chat`). If exactly one such window exists, it is shown. If there is none,
+or more than one, nothing is guessed and the bubble tells the user to open the chat once from the entry
+of the official window. The window that the hider hid is never taken.
 
 ## The body process
 
