@@ -1,0 +1,113 @@
+import type { Point, Rect } from './ports'
+
+import { describe, expect, it } from 'vitest'
+
+import { createGuard } from './guard'
+import { MouseGate } from './mouse-gate'
+import { FakeClock, MemoryLogger } from './test-support'
+
+function setup() {
+  const clock = new FakeClock()
+  const logger = new MemoryLogger()
+  const state = { cursor: { x: 0, y: 0 } as Point, bounds: { x: 1000, y: 500, width: 360, height: 520 } as Rect }
+  const calls: boolean[] = []
+  const gate = new MouseGate({
+    clock,
+    guard: createGuard({ clock, logger }),
+    getCursor: () => state.cursor,
+    getBounds: () => state.bounds,
+    setIgnoreMouse: ignore => calls.push(ignore),
+  })
+  return { clock, logger, state, calls, gate }
+}
+
+const body: Rect = { x: 100, y: 240, width: 160, height: 280 }
+
+describe('mouse gate', () => {
+  it('starts by letting every click through', () => {
+    const t = setup()
+    t.gate.start()
+    expect(t.calls).toEqual([true])
+    expect(t.gate.ignoringMouse).toBe(true)
+  })
+
+  it('takes the mouse over the body and lets it through over the transparent part', () => {
+    const t = setup()
+    t.gate.start()
+    t.gate.setRects([body])
+    // The cursor is in screen points. The rectangle is in window points.
+    t.state.cursor = { x: 1000 + 150, y: 500 + 300 }
+    t.clock.advance(16)
+    expect(t.gate.ignoringMouse).toBe(false)
+    t.state.cursor = { x: 1000 + 10, y: 500 + 10 }
+    t.clock.advance(16)
+    expect(t.gate.ignoringMouse).toBe(true)
+    expect(t.calls).toEqual([true, false, true])
+  })
+
+  it('calls the window only when the answer changes', () => {
+    const t = setup()
+    t.gate.start()
+    t.gate.setRects([body])
+    t.state.cursor = { x: 1150, y: 800 }
+    t.clock.advance(16 * 20)
+    expect(t.calls).toEqual([true, false])
+  })
+
+  it('follows the window when it moves', () => {
+    const t = setup()
+    t.gate.start()
+    t.gate.setRects([body])
+    t.state.cursor = { x: 1150, y: 800 }
+    t.clock.advance(16)
+    expect(t.gate.ignoringMouse).toBe(false)
+    t.state.bounds = { ...t.state.bounds, x: 0 }
+    t.clock.advance(16)
+    expect(t.gate.ignoringMouse).toBe(true)
+  })
+
+  it('keeps the mouse while a drag runs, even when the pointer leaves the body', () => {
+    const t = setup()
+    t.gate.start()
+    t.gate.setRects([body])
+    t.state.cursor = { x: 1150, y: 800 }
+    t.clock.advance(16)
+    t.gate.setDragging(true)
+    t.state.cursor = { x: 0, y: 0 }
+    t.clock.advance(100)
+    expect(t.gate.ignoringMouse).toBe(false)
+    t.gate.setDragging(false)
+    expect(t.gate.ignoringMouse).toBe(true)
+  })
+
+  it('answers at once when the stage reports new rectangles', () => {
+    const t = setup()
+    t.gate.start()
+    t.state.cursor = { x: 1150, y: 800 }
+    t.clock.advance(16)
+    expect(t.gate.ignoringMouse).toBe(true)
+    t.gate.setRects([body])
+    expect(t.gate.ignoringMouse).toBe(false)
+  })
+
+  it('checks slowly while the pointer is far from the window', () => {
+    const t = setup()
+    t.gate.start()
+    t.gate.setRects([body])
+    t.state.cursor = { x: 0, y: 0 }
+    t.clock.advance(16)
+    // Now the next check is 100 ms away. The pointer comes to the body in between.
+    t.state.cursor = { x: 1150, y: 800 }
+    t.clock.advance(50)
+    expect(t.gate.ignoringMouse).toBe(true)
+    t.clock.advance(50)
+    expect(t.gate.ignoringMouse).toBe(false)
+  })
+
+  it('stops: no timer is left', () => {
+    const t = setup()
+    t.gate.start()
+    t.gate.stop()
+    expect(t.clock.pending).toBe(0)
+  })
+})

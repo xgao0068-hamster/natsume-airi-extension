@@ -8,6 +8,9 @@ import { MANIFEST_FILE_NAME } from '../../extension/shared/identity'
 import { formatDiagnostics, parseManifestText, resolveEntrypoint } from './manifest'
 import type { ExtensionManifest } from './manifest'
 
+/** The files of the stage folder that the build copies as they are. */
+const STAGE_FILES = ['index.html', 'preload.cjs']
+
 export interface BuildOptions {
   /** The repository root. */
   repoRoot: string
@@ -93,5 +96,10 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
     throw new Error(`The output has imports that the host cannot resolve: ${unresolved.join(', ')}`)
 
   await copyFile(manifestPath, join(outDir, MANIFEST_FILE_NAME))
+  // The stage page and its preload script are loaded by the window as files. The preload
+  // script is CommonJS and cannot be bundled into the entry module.
+  await mkdir(join(outDir, 'stage'), { recursive: true })
+  for (const name of STAGE_FILES)
+    await copyFile(join(options.repoRoot, 'extension', 'stage', name), join(outDir, 'stage', name))
   return { outDir, manifest, entryFile, externalImports: [...externalImports].sort() }
 }

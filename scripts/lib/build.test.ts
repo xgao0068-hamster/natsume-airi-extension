@@ -11,10 +11,11 @@ import { tempDir, writeText } from './test-support'
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 describe('the build', () => {
-  it('makes a folder with the manifest and one entry file, and nothing else', async () => {
+  it('makes a folder with the manifest, one entry file, and the stage files, and nothing else', async () => {
     const outDir = join(await tempDir(), 'natsume')
     const report = await buildExtension({ repoRoot, outDir })
-    expect((await readdir(outDir)).sort()).toEqual(['extension.airi.json', 'main.mjs'])
+    expect((await readdir(outDir)).sort()).toEqual(['extension.airi.json', 'main.mjs', 'stage'])
+    expect((await readdir(join(outDir, 'stage'))).sort()).toEqual(['index.html', 'preload.cjs'])
     expect(report.entryFile).toBe(join(outDir, 'main.mjs'))
     const manifest = parseManifestText(await readFile(join(outDir, 'extension.airi.json'), 'utf8'))
     expect(manifest).toMatchObject({ success: true })

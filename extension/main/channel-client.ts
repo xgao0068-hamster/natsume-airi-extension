@@ -1,0 +1,432 @@
+import type { Clock, Logger, TimerHandle } from './ports'
+import type { Guard } from './guard'
+
+import { boolean, nullable, object, optional, safeParse, string, unknown } from 'valibot'
+
+import { EXTENSION_ID, LIMITS } from '../shared'
+import { errorName, logLine } from './ports'
+
+/**
+ * The client of the official AIRI channel on the loopback interface.
+ *
+ * The official SDK package cannot be imported from the install folder, so this file
+ * speaks the small part of the protocol that it needs: authenticate, announce, answer a
+ * ping, and read the assistant messages. The field names follow the SDK of the host
+ * version that the manifest names.
+ *
+ * Hard rules, checked by tests:
+ * - Only three types go up: `module:authenticate`, `extension:module:announce`, and the
+ *   heartbeat (a ping every 15 seconds, and the answer to a ping). There is no `context:update` and no tool declaration.
+ * - The token is read from the config file for each connection. It goes into the one
+ *   authenticate message. It is not kept, not logged, and not passed to any other module.
+ * - A frame over `LIMITS.channelFrameBytes` is dropped before it is parsed.
+ * - Of a chat message, only the first 2000 characters of its text are passed on.
+ */
+
+export const CHANNEL_HOST = '127.0.0.1'
+export const DEFAULT_CHANNEL_PORT = 6121
+export const CHANNEL_PATH = '/ws'
+
+/** The only types that this client sends. */
+export const ALLOWED_UPLINK = Object.freeze(['module:authenticate', 'extension:module:announce', 'transport:connection:heartbeat'] as const)
+type UplinkType = typeof ALLOWED_UPLINK[number]
+
+/** The part of the standard WebSocket that the client uses. */
+export interface SocketLike {
+  send: (text: string) => void
+  close: () => void
+  onopen: (() => void) | null
+  onmessage: ((event: { data: unknown }) => void) | null
+  onclose: ((event: { code?: number }) => void) | null
+  onerror: ((event: unknown) => void) | null
+}
+
+export type CreateSocket = (url: string) => SocketLike
+
+export type ChannelState = 'idle' | 'connecting' | 'authenticating' | 'announcing' | 'ready' | 'waiting' | 'stopped'
+
+export interface AssistantMessage {
+  /** At most `LIMITS.textChars` characters. */
+  text: string
+}
+
+export interface ChannelClientOptions {
+  /** Reads the text of the config file of the official channel. It is read again for each connection. */
+  readConfigText: () => Promise<string>
+  createSocket: CreateSocket
+  clock: Clock
+  logger: Logger
+  guard: Guard
+  onAssistantMessage: (message: AssistantMessage) => void
+  /** The port of the official channel. The default is 6121. */
+  port?: number
+  /** The version that goes into the announcement. */
+  extensionVersion?: string
+  /** The waits between attempts, in milliseconds. The last one repeats. */
+  backoffMs?: readonly number[]
+  connectTimeoutMs?: number
+  authTimeoutMs?: number
+  announceTimeoutMs?: number
+  /** The time between the pings that the client sends while it is ready. The default is 15 seconds. */
+  heartbeatIntervalMs?: number
+  /** The client reconnects when the server sends nothing for this time. The default is 45 seconds. */
+  readTimeoutMs?: number
+  /** Makes an id. Tests give a fixed one. */
+  makeId?: () => string
+}
+
+export interface ChannelClient {
+  start: () => void
+  stop: () => void
+  readonly state: ChannelState
+}
+
+const configSchema = object({
+  authToken: string(),
+  tlsConfig: optional(nullable(unknown())),
+})
+
+const envelopeSchema = object({ type: string(), data: optional(unknown()) })
+const authenticatedSchema = object({ authenticated: boolean() })
+const announcedSchema = object({ name: optional(string()), identity: optional(object({ id: optional(string()) })) })
+const registrySyncSchema = object({
+  modules: optional(unknown()),
+})
+
+function defaultMakeId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+/** Cuts a text to a number of characters, and never in the middle of a surrogate pair. */
+export function truncateText(text: string, maxChars: number): string {
+  if (text.length <= maxChars)
+    return text
+  const code = text.charCodeAt(maxChars - 1)
+  const cut = code >= 0xD800 && code <= 0xDBFF ? maxChars - 1 : maxChars
+  return text.slice(0, cut)
+}
+
+/** Reads one frame. The server wraps its events like SuperJSON does: `{ "json": { ... } }`. */
+export function decodeFrame(text: string): { type: string, data: unknown } | undefined {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  }
+  catch {
+    return undefined
+  }
+  if (typeof value === 'object' && value !== null && 'json' in value && typeof value.json === 'object' && value.json !== null)
+    value = value.json
+  const result = safeParse(envelopeSchema, value)
+  return result.success ? { type: result.output.type, data: result.output.data } : undefined
+}
+
+/** Takes the text parts of an assistant message, and cuts the text. It returns nothing for a message without text. */
+export function assistantText(data: unknown): string | undefined {
+  if (typeof data !== 'object' || data === null || !('message' in data))
+    return undefined
+  const message = data.message
+  if (typeof message !== 'object' || message === null || !('content' in message))
+    return undefined
+  const content = message.content
+  let text = ''
+  if (typeof content === 'string') {
+    text = content
+  }
+  else if (Array.isArray(content)) {
+    for (const part of content) {
+      if (typeof part === 'object' && part !== null && 'type' in part && part.type === 'text' && 'text' in part && typeof part.text === 'string')
+        text += part.text
+      // Other parts, such as images, are not read and not passed on.
+      if (text.length > LIMITS.textChars)
+        break
+    }
+  }
+  return text.length > 0 ? truncateText(text, LIMITS.textChars) : undefined
+}
+
+export function createChannelClient(options: ChannelClientOptions): ChannelClient {
+  const { clock, logger, guard } = options
+  const port = options.port ?? DEFAULT_CHANNEL_PORT
+  const backoff = options.backoffMs ?? [500, 1500, 3000, 5000, 10_000, 30_000]
+  const connectTimeoutMs = options.connectTimeoutMs ?? 3000
+  const authTimeoutMs = options.authTimeoutMs ?? 5000
+  const announceTimeoutMs = options.announceTimeoutMs ?? 5000
+  const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 15_000
+  const readTimeoutMs = options.readTimeoutMs ?? 45_000
+  const makeId = options.makeId ?? defaultMakeId
+  const instanceId = makeId()
+
+  let state: ChannelState = 'idle'
+  let attempt = 0
+  let failures = 0
+  let socket: SocketLike | undefined
+  let phaseTimer: TimerHandle | undefined
+  let retryTimer: TimerHandle | undefined
+  let beatTimer: TimerHandle | undefined
+  let lastReceivedAt = 0
+
+  function clearBeatTimer(): void {
+    if (beatTimer !== undefined)
+      clock.clearTimeout(beatTimer)
+    beatTimer = undefined
+  }
+
+  /**
+   * The server does not ping its clients. It answers the ping of a client, and it drops a peer
+   * that is silent for too long. So the client pings, and it reconnects when nothing comes back.
+   */
+  function scheduleBeat(forAttempt: number, target: SocketLike): void {
+    clearBeatTimer()
+    beatTimer = clock.setTimeout(() => {
+      beatTimer = undefined
+      if (forAttempt !== attempt || state !== 'ready')
+        return
+      if (clock.now() - lastReceivedAt >= readTimeoutMs) {
+        fail(forAttempt, 'heartbeat-timeout')
+        return
+      }
+      sendUplink(target, 'transport:connection:heartbeat', { kind: 'ping', message: '\u{1FA75}', at: Date.now() })
+      scheduleBeat(forAttempt, target)
+    }, heartbeatIntervalMs)
+  }
+
+  function clearPhaseTimer(): void {
+    if (phaseTimer !== undefined)
+      clock.clearTimeout(phaseTimer)
+    phaseTimer = undefined
+  }
+
+  function closeSocket(): void {
+    clearBeatTimer()
+    const current = socket
+    socket = undefined
+    if (!current)
+      return
+    current.onopen = null
+    current.onmessage = null
+    current.onclose = null
+    current.onerror = null
+    try {
+      current.close()
+    }
+    catch {
+      // Closed already.
+    }
+  }
+
+  /** The one place where a message goes up. It refuses a type that is not on the list. */
+  function sendUplink(target: SocketLike, type: UplinkType, data: Record<string, unknown>): boolean {
+    if (!(ALLOWED_UPLINK as readonly string[]).includes(type)) {
+      logger.warn(logLine('channel-uplink-refused', { type }))
+      return false
+    }
+    const payload = {
+      type,
+      data,
+      metadata: {
+        source: {
+          kind: 'plugin',
+          id: instanceId,
+          extension: { id: EXTENSION_ID, ...(options.extensionVersion ? { version: options.extensionVersion } : {}) },
+          plugin: { id: EXTENSION_ID },
+        },
+        event: { id: makeId() },
+      },
+    }
+    try {
+      target.send(JSON.stringify({ json: payload }))
+      return true
+    }
+    catch (error) {
+      logger.warn(logLine('channel-send-failed', { type, error: errorName(error) }))
+      return false
+    }
+  }
+
+  function fail(forAttempt: number, cause: string): void {
+    if (forAttempt !== attempt || state === 'stopped')
+      return
+    clearPhaseTimer()
+    closeSocket()
+    const wait = backoff[Math.min(failures, backoff.length - 1)] ?? 30_000
+    failures += 1
+    state = 'waiting'
+    logger.warn(logLine('channel-disconnected', { cause, retryInMs: wait }))
+    retryTimer = clock.setTimeout(() => {
+      retryTimer = undefined
+      void connect()
+    }, wait)
+  }
+
+  function arm(forAttempt: number, timeoutMs: number, cause: string): void {
+    clearPhaseTimer()
+    phaseTimer = clock.setTimeout(() => fail(forAttempt, cause), timeoutMs)
+  }
+
+  function isSelf(data: unknown): boolean {
+    const parsed = safeParse(announcedSchema, data)
+    return parsed.success && parsed.output.name === EXTENSION_ID && parsed.output.identity?.id === instanceId
+  }
+
+  function registryHasSelf(data: unknown): boolean {
+    const parsed = safeParse(registrySyncSchema, data)
+    if (!parsed.success || !Array.isArray(parsed.output.modules))
+      return false
+    return parsed.output.modules.some(module => isSelf(module))
+  }
+
+  function handleFrame(forAttempt: number, target: SocketLike, raw: unknown): void {
+    if (forAttempt !== attempt || state === 'stopped')
+      return
+    lastReceivedAt = clock.now()
+    if (typeof raw !== 'string') {
+      logger.warn(logLine('channel-frame-dropped', { reason: 'not-text' }))
+      return
+    }
+    if (raw.length > LIMITS.channelFrameBytes) {
+      // A string of this many code units has at least this many bytes. It is not parsed.
+      logger.warn(logLine('channel-frame-dropped', { reason: 'too-large', chars: raw.length }))
+      return
+    }
+    const frame = decodeFrame(raw)
+    if (!frame)
+      return
+
+    switch (frame.type) {
+      case 'error':
+        // The text of a server error is not logged: it is the server's text.
+        logger.warn(logLine('channel-server-error', { state }))
+        if (state === 'authenticating' || state === 'announcing')
+          fail(forAttempt, 'server-error')
+        return
+      case 'module:authenticated': {
+        const parsed = safeParse(authenticatedSchema, frame.data)
+        if (state !== 'authenticating')
+          return
+        if (!parsed.success || !parsed.output.authenticated) {
+          fail(forAttempt, 'auth-rejected')
+          return
+        }
+        state = 'announcing'
+        arm(forAttempt, announceTimeoutMs, 'announce-timeout')
+        sendUplink(target, 'extension:module:announce', {
+          name: EXTENSION_ID,
+          identity: {
+            id: instanceId,
+            extension: { id: EXTENSION_ID, ...(options.extensionVersion ? { version: options.extensionVersion } : {}) },
+          },
+          possibleEvents: [],
+          dependencies: [],
+        })
+        return
+      }
+      case 'extension:module:announced':
+      case 'registry:modules:sync': {
+        if (state !== 'announcing')
+          return
+        const mine = frame.type === 'extension:module:announced' ? isSelf(frame.data) : registryHasSelf(frame.data)
+        if (!mine)
+          return
+        clearPhaseTimer()
+        state = 'ready'
+        failures = 0
+        lastReceivedAt = clock.now()
+        scheduleBeat(forAttempt, target)
+        logger.info(logLine('channel-ready'))
+        return
+      }
+      case 'transport:connection:heartbeat': {
+        const kind = typeof frame.data === 'object' && frame.data !== null && 'kind' in frame.data ? frame.data.kind : undefined
+        if (kind === 'ping' && state !== 'connecting')
+          sendUplink(target, 'transport:connection:heartbeat', { kind: 'pong', message: '\u{1F49B}', at: Date.now() })
+        return
+      }
+      case 'output:gen-ai:chat:message': {
+        if (state !== 'ready')
+          return
+        const text = assistantText(frame.data)
+        if (text !== undefined)
+          options.onAssistantMessage({ text })
+        return
+      }
+      default:
+        // Every other event is ignored on purpose.
+    }
+  }
+
+  async function connect(): Promise<void> {
+    if (state === 'stopped')
+      return
+    const forAttempt = ++attempt
+    state = 'connecting'
+
+    let token: string | undefined
+    try {
+      const parsed = safeParse(configSchema, JSON.parse(await options.readConfigText()))
+      if (!parsed.success || parsed.output.authToken.trim() === '') {
+        fail(forAttempt, 'config-invalid')
+        return
+      }
+      if (parsed.output.tlsConfig) {
+        fail(forAttempt, 'tls-not-supported')
+        return
+      }
+      token = parsed.output.authToken
+    }
+    catch (error) {
+      fail(forAttempt, `config-unreadable:${errorName(error)}`)
+      return
+    }
+    if (forAttempt !== attempt || state !== 'connecting')
+      return
+
+    let target: SocketLike
+    try {
+      target = options.createSocket(`ws://${CHANNEL_HOST}:${port}${CHANNEL_PATH}`)
+    }
+    catch (error) {
+      fail(forAttempt, `socket-failed:${errorName(error)}`)
+      return
+    }
+    socket = target
+    arm(forAttempt, connectTimeoutMs, 'connect-timeout')
+    target.onopen = guard('channel-open', () => {
+      if (forAttempt !== attempt || state !== 'connecting')
+        return
+      state = 'authenticating'
+      arm(forAttempt, authTimeoutMs, 'auth-timeout')
+      // The token leaves this closure with the one authenticate message.
+      const secret = token
+      token = undefined
+      sendUplink(target, 'module:authenticate', { token: secret })
+    })
+    target.onmessage = guard('channel-message', (event: { data: unknown }) => handleFrame(forAttempt, target, event.data))
+    target.onclose = guard('channel-close', () => fail(forAttempt, 'closed'))
+    target.onerror = guard('channel-error', () => {
+      // A close event follows an error. The close event does the work.
+    })
+  }
+
+  return {
+    start() {
+      if (state !== 'idle' && state !== 'stopped')
+        return
+      state = 'idle'
+      failures = 0
+      void connect()
+    },
+    stop() {
+      state = 'stopped'
+      attempt += 1
+      clearPhaseTimer()
+      if (retryTimer !== undefined)
+        clock.clearTimeout(retryTimer)
+      retryTimer = undefined
+      closeSocket()
+    },
+    get state() {
+      return state
+    },
+  }
+}

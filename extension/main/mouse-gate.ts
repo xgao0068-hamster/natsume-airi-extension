@@ -1,0 +1,107 @@
+import type { Guard } from './guard'
+import type { Clock, Point, Rect, TimerHandle } from './ports'
+
+import { containsPoint, nearRect } from './geometry'
+
+export interface MouseGateOptions {
+  clock: Clock
+  guard: Guard
+  /** The pointer in screen points. It must be cheap and synchronous. */
+  getCursor: () => Point
+  getBounds: () => Rect
+  /** Sets whether the window takes the mouse. `ignore: true` lets a click fall through. */
+  setIgnoreMouse: (ignore: boolean) => void
+  /** The time between checks while the pointer is near the window. The default is 16 ms. */
+  nearIntervalMs?: number
+  /** The time between checks while the pointer is far from the window. The default is 100 ms. */
+  farIntervalMs?: number
+}
+
+/**
+ * Decides, for each pointer move, whether the window takes the mouse or lets it through.
+ *
+ * The stage reports the rectangles of the body in window coordinates. The window ignores
+ * the mouse, with forwarding on, unless the pointer is inside one of these rectangles or
+ * a drag is in progress. A change is made only when the answer changes.
+ *
+ * The check reads the pointer position of the system instead of a mouse event of the
+ * stage, because a window that ignores the mouse gets no click to learn from. It does
+ * one point test per tick and no other work.
+ */
+export class MouseGate {
+  private rects: readonly Rect[] = []
+  private dragging = false
+  private ignoring: boolean | undefined
+  private timer: TimerHandle | undefined
+  private running = false
+  private nextDelayMs: number
+  private readonly guardedCheck: () => void
+
+  constructor(private readonly options: MouseGateOptions) {
+    this.nextDelayMs = options.farIntervalMs ?? 100
+    this.guardedCheck = options.guard('mouse-gate', () => {
+      this.nextDelayMs = this.check()
+    })
+  }
+
+  get ignoringMouse(): boolean | undefined {
+    return this.ignoring
+  }
+
+  setRects(rects: readonly Rect[]): void {
+    this.rects = rects
+    if (this.running)
+      this.guardedCheck()
+  }
+
+  setDragging(dragging: boolean): void {
+    this.dragging = dragging
+    if (this.running)
+      this.guardedCheck()
+  }
+
+  start(): void {
+    if (this.running)
+      return
+    this.running = true
+    // Start by letting every click through, so a window without a body takes nothing.
+    this.apply(true)
+    this.schedule(this.options.nearIntervalMs ?? 16)
+  }
+
+  stop(): void {
+    this.running = false
+    if (this.timer !== undefined)
+      this.options.clock.clearTimeout(this.timer)
+    this.timer = undefined
+  }
+
+  private apply(ignore: boolean): void {
+    if (this.ignoring === ignore)
+      return
+    this.ignoring = ignore
+    this.options.setIgnoreMouse(ignore)
+  }
+
+  private check(): number {
+    const bounds = this.options.getBounds()
+    const cursor = this.options.getCursor()
+    const local = { x: cursor.x - bounds.x, y: cursor.y - bounds.y }
+    const inside = this.dragging || containsPoint(this.rects, local)
+    this.apply(!inside)
+    const near = nearRect({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, cursor, 32)
+    return near ? (this.options.nearIntervalMs ?? 16) : (this.options.farIntervalMs ?? 100)
+  }
+
+  private schedule(delayMs: number): void {
+    if (!this.running)
+      return
+    this.timer = this.options.clock.setTimeout(() => {
+      this.timer = undefined
+      if (!this.running)
+        return
+      this.guardedCheck()
+      this.schedule(this.nextDelayMs)
+    }, delayMs)
+  }
+}
