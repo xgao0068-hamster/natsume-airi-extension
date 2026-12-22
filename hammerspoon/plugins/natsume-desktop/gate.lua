@@ -4,7 +4,7 @@
 --   启动器开着、按着右 ⌥ / 右 ⌘ 说话、聊天卡开着、正拎着她 → 等你用完（说话的人 say.lua 等，最多 1 分钟）；
 --     聊天卡开着时原因写「聊天」：等过 1 分钟能攒的攒着，关卡后补说（#223，聊一分钟以上很常见）；别的写「在用」，过 1 分钟照旧不说
 --   一小时里已经主动说了 perHour 句 → 这一小时剩下的不说（日程提醒、电量 10%、开会那两句不算，也不占数）
--- 「现在怎么样」（s）由 init.lua 每次现取了传进来：{ meeting, focus, fullscreen, game, wechat, wechatNight, locked, away, busy, chatOpen, hidden }
+-- 「现在怎么样」（s）由 init.lua 每次现取了传进来：{ meeting, focus, fullscreen, game, wechat, wechatNight, locked, away, busy, chatOpen, hidden, bodyGone }
 
 local G = {}
 G.__index = G
@@ -103,7 +103,9 @@ function G:check(kind, now, s, action)
   -- 陪你专注（第四批）：专注时不主动开口，攒着，结束后补说（到点那句自己除外）
   if s.studying and kind ~= "studyDone" then return false, "focus" end
   if s.appQuiet and not G.APPOK[kind] then return false, "apps" end
-  if s.hidden then return false, "藏着" end
+  -- bodyGone：身体归扩展而扩展这时画不出她（薄壳 visible() 为假），和藏着一样：说了也只会被控制口丢掉。
+  -- 放在这个位置，开会、勿扰、游戏、微信、专注、安静的应用照旧按上面各自的原因走
+  if s.hidden or s.bodyGone then return false, "藏着" end
   if s.locked then return false, "锁屏" end
   if s.away then return false, "离开" end
   if s.fullscreen and not (kind == "act" and s.petVisible and fullscreenKeys[action]) then return false, "全屏" end

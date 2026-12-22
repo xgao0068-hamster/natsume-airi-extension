@@ -155,13 +155,15 @@ return {
     function D.status()
       local idle = hs.host.idleTime()
       local l, a, c, n = ctx.use("listen"), ctx.use("ask"), ctx.use("chat"), ctx.use("natsume")
+      local visible = n and n.visible and n.visible() or false
       return {
         hidden = store.get("zhimo.natsume.hidden") == true,
+        bodyGone = n ~= nil and n.owner == "extension" and not visible,   -- 身体是扩展（薄壳）而她这时不在
         meeting = F.meeting, focus = F.focus, locked = F.locked and not F.testAwake,
         away = not F.locked and idle >= 300 and not F.testAwake,     -- testAwake：自测时你不在电脑前也照说
         -- 全屏不走辅助功能（core/util.lua）：前台是 Claude 这类 Electron 应用忙时，问一次窗口要等 0.5 秒（11-03 呼出启动器卡顿）
         fullscreen = not F.testAwake and Windows.frontFullscreen(),
-        petVisible = n and n.visible and n.visible() or false,
+        petVisible = visible,
         game = F.game,                                    -- watch/game.lua 跟着前台应用更新
         wechat = F.wechat, wechatNight = cfg.wechatNight ~= false,   -- watch/wechat.lua
         studying = F.studying,                            -- 陪你专注（watch/study.lua）
