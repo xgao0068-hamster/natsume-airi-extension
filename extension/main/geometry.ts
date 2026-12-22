@@ -54,3 +54,25 @@ export function dockBounds(workArea: Rect, scale: number, x: number): Rect {
     y: Math.round(workArea.y + workArea.height - size.height),
   }
 }
+
+/** Whether a point is in a work area, its edges too. */
+function inside(area: Rect, x: number, y: number): boolean {
+  return x >= area.x && x <= area.x + area.width && y >= area.y && y <= area.y + area.height
+}
+
+/** The work area of the display that has the center of a window. Without one it is the one of the main display. */
+export function workAreaFor(areas: readonly Rect[], primary: Rect, window: Rect): Rect {
+  const x = window.x + window.width / 2
+  const y = window.y + window.height / 2
+  return areas.find(area => inside(area, x, y)) ?? primary
+}
+
+/**
+ * The work area for a kept place on the Dock edge. Only the left side of the window is kept, so the display
+ * is the one that has the middle of the window from left to right. The main display wins a tie.
+ */
+export function workAreaForDockX(areas: readonly Rect[], primary: Rect, scale: number, dockX: number): Rect {
+  const middle = dockX + sizeForScale(scale).width / 2
+  const has = (area: Rect): boolean => middle >= area.x && middle < area.x + area.width
+  return has(primary) ? primary : (areas.find(has) ?? primary)
+}

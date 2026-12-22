@@ -72,4 +72,6 @@ export interface DisplayPort {
   getCursor: () => Point
   /** The work area of the main display, in screen points. */
   getWorkArea: () => Rect
+  /** The work areas of all displays, in screen points. */
+  getWorkAreas: () => Rect[]
 }

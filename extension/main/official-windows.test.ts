@@ -64,6 +64,19 @@ describe('picking the official chat window', () => {
   })
 })
 
+describe('a window that shows up late', () => {
+  it('is taken only with the character title', () => {
+    const notice = fakeWindow(1, { floating: true })
+    expect(pickCharacterWindow([notice.window], { titledOnly: true })).toBeUndefined()
+    const character = fakeWindow(2, { floating: true, title: true })
+    expect(pickCharacterWindow([notice.window, character.window], { titledOnly: true })).toBe(character.window)
+  })
+
+  it('is never a chat page', () => {
+    expect(pickCharacterWindow([fakeWindow(1, { floating: true, chat: true }).window])).toBeUndefined()
+  })
+})
+
 describe('official window hider', () => {
   function hiderFor(windows: OfficialWindow[], logger: Logger = new MemoryLogger()) {
     return new OfficialWindowHider(() => windows, logger)

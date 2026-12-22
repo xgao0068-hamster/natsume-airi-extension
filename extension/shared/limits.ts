@@ -21,4 +21,6 @@ export const LIMITS = Object.freeze({
   hitRects: 64,
   /** The events in one body frame. */
   frameEvents: 8,
+  /** The displays in one `body.world`. */
+  displays: 16,
 })

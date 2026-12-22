@@ -1,5 +1,6 @@
 import type { BodyInbound } from '../shared'
 import type { MainLayerDeps } from './main-layer'
+import type { ControlSocketStart } from './control-socket'
 import type { OfficialWindow } from './official-windows'
 import type { Rect } from './ports'
 import type { StageWindowPort } from './stage-window'
@@ -10,6 +11,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { openControlSocket } from './control-socket'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MainLayer } from './main-layer'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
@@ -120,6 +122,9 @@ interface SetupOptions {
   placementText?: string
   /** How many official chat windows exist. The default is none. */
   chatWindows?: number
+  /** The work areas of all displays. The first is the main one. The default is one display. */
+  screens?: Rect[]
+  openControl?: typeof openControlSocket
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -137,9 +142,13 @@ async function setup(options: SetupOptions = {}) {
   const systemCallbacks: Array<(kind: 'wake' | 'unlock' | 'screens') => void> = []
   const systemWatch = { stopped: 0 }
 
+  const screens = options.screens ?? [WORK_AREA]
+  const shownWatchers = new Set<() => void>()
+  const quitListeners = new Set<() => void>()
   const official = {
     present: options.officialWindows !== false,
     visible: true,
+    opacity: 1,
     hides: 0,
     shows: 0,
     window: undefined as OfficialWindow | undefined,
@@ -158,6 +167,10 @@ async function setup(options: SetupOptions = {}) {
     show: () => {
       official.visible = true
       official.shows += 1
+    },
+    getOpacity: () => official.opacity,
+    setOpacity: (opacity) => {
+      official.opacity = opacity
     },
     isDestroyed: () => false,
   }
@@ -207,8 +220,22 @@ async function setup(options: SetupOptions = {}) {
     },
     display: {
       getCursor: () => ({ ...cursor }),
-      getWorkArea: () => WORK_AREA,
+      getWorkArea: () => screens[0] as Rect,
+      getWorkAreas: () => screens.map(area => ({ ...area })),
     },
+    watchOfficialWindows: (callback) => {
+      shownWatchers.add(callback)
+      return () => {
+        shownWatchers.delete(callback)
+      }
+    },
+    onQuit: (callback) => {
+      quitListeners.add(callback)
+      return () => {
+        quitListeners.delete(callback)
+      }
+    },
+    openControl: options.openControl,
     listOfficialWindows: () => [...(official.present && official.window ? [official.window] : []), ...chats.map(chat => chat.window)],
     placement: options.placement
       ? {
@@ -249,7 +276,13 @@ async function setup(options: SetupOptions = {}) {
   }
   const layer = new MainLayer(deps)
   cleanups.push(() => layer.dispose())
-  return { layer, clock, logger, events, windows, sockets, chats, children, official, cursor, socketPath, writes, systemCallbacks, systemWatch, win: () => windows[windows.length - 1] as FakeStageWindow }
+  /** The official app shows its character window again, as when it is opened a second time. */
+  const officialShowsItself = () => {
+    official.visible = true
+    for (const watcher of [...shownWatchers])
+      watcher()
+  }
+  return { layer, deps, clock, logger, events, windows, sockets, chats, children, official, officialShowsItself, shownWatchers, quitListeners, screens, cursor, socketPath, writes, systemCallbacks, systemWatch, win: () => windows[windows.length - 1] as FakeStageWindow }
 }
 
 type Fixture = Awaited<ReturnType<typeof setup>>
@@ -598,7 +631,7 @@ describe('main layer: the control socket', () => {
     await sendCommand(t.socketPath, { v: 1, type: 'home' })
     expect(t.win().bounds).toEqual(homeBounds(WORK_AREA, 2))
     expect(t.children[0]?.sent.at(-1)).toEqual({ v: 1, type: 'body.stop' })
-    expect(t.children[0]?.sent.at(-2)).toEqual({ v: 1, type: 'body.home', windowX: homeBounds(WORK_AREA, 2).x })
+    expect(t.children[0]?.sent.at(-2)).toEqual({ v: 1, type: 'body.home', windowX: homeBounds(WORK_AREA, 2).x, windowY: homeBounds(WORK_AREA, 2).y })
   })
 
   it('shows a bubble for say and sets the expression for react', async () => {
@@ -1211,5 +1244,284 @@ describe('main layer: stop and failure', () => {
     t.cursor.y = HOME.y + 5
     t.clock.advance(16)
     expect(t.logger.text).toContain('slow-callback name=mouse-gate')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// One body: the official window stays hidden, and one of the two is always there
+// ---------------------------------------------------------------------------
+
+describe('main layer: the official window that is shown again', () => {
+  it('is hidden again at once when the official app shows it', async () => {
+    const t = await startReady()
+    t.officialShowsItself()
+    expect(t.official.visible).toBe(false)
+    expect(t.official.hides).toBe(2)
+    // It is not seen in the moment before it is hidden.
+    expect(t.official.opacity).toBe(0)
+  })
+
+  it('is hidden again when no event tells it, however late', async () => {
+    const t = await startReady()
+    t.clock.advance(120_000)
+    t.official.visible = true
+    t.clock.advance(500)
+    expect(t.official.visible).toBe(false)
+  })
+
+  it('is hidden also when it shows up long after the start', async () => {
+    const t = await startReady({ officialWindows: false })
+    t.clock.advance(60_000)
+    t.official.present = true
+    t.clock.advance(500)
+    expect(t.official.visible).toBe(false)
+  })
+
+  it('stays hidden while she is hidden by a command, and comes back as it was when the extension stops', async () => {
+    const t = await startReady()
+    await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+    t.officialShowsItself()
+    expect(t.official.visible).toBe(false)
+    await t.layer.dispose()
+    expect(t.official.visible).toBe(true)
+    expect(t.official.opacity).toBe(1)
+    expect(t.shownWatchers.size).toBe(0)
+    t.officialShowsItself()
+    expect(t.official.visible).toBe(true)
+  })
+
+  it('is hidden when she comes back from a quiet that began before the page was ready', async () => {
+    const t = await setup()
+    await t.layer.start()
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'meeting' })
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    expect(t.official.visible).toBe(true)
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false, reason: 'meeting' })
+    expect(t.official.visible).toBe(false)
+  })
+})
+
+describe('main layer: a page that does not work', () => {
+  it('brings the official window back when a new page is not ready, and stops after the limit', async () => {
+    const t = await startReady()
+    t.win().rendererGone()
+    expect(t.official.visible).toBe(false)
+    t.clock.advance(5000)
+    expect(t.official.visible).toBe(true)
+    expect(t.windows).toHaveLength(3)
+    t.clock.advance(10_000)
+    await flush()
+    expect(t.logger.text).toContain('stage-failed cause=not-ready restarts=4 action=disable')
+    expect(t.windows).toHaveLength(4)
+    expect(t.layer.isStarted).toBe(false)
+    expect(t.official.visible).toBe(true)
+  })
+
+  it('hides the official window again when a later page is ready', async () => {
+    const t = await startReady()
+    t.win().rendererGone()
+    t.clock.advance(5000)
+    expect(t.official.visible).toBe(true)
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    expect(t.win().visible).toBe(true)
+    expect(t.official.visible).toBe(false)
+  })
+
+  it('takes a fault before the page is ready as a failure, at the first start too', async () => {
+    const t = await setup()
+    await t.layer.start()
+    for (let index = 0; index < 4; index += 1)
+      t.win().fromStage({ v: 1, type: 'stage.fault', message: 'cubism-core-missing' })
+    await flush()
+    expect(t.windows).toHaveLength(4)
+    expect(t.layer.isStarted).toBe(false)
+    expect(t.official.hides).toBe(0)
+    expect(t.official.visible).toBe(true)
+  })
+
+  it('gives up on a first page that is never ready', async () => {
+    const t = await setup()
+    await t.layer.start()
+    t.clock.advance(20_000)
+    await flush()
+    expect(t.windows).toHaveLength(4)
+    expect(t.layer.isStarted).toBe(false)
+    await expect(stat(t.socketPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('goes on after a small fault, and after a fault of a page that is ready', async () => {
+    const t = await setup()
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.fault', message: 'preload-failed:Error' })
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    t.win().fromStage({ v: 1, type: 'stage.fault', message: 'page-error' })
+    expect(t.windows).toHaveLength(1)
+    expect(t.win().closed).toBe(false)
+  })
+
+  it('writes the name of a known fault to the log', async () => {
+    const t = await setup()
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.fault', message: 'cubism-core-missing' })
+    expect(t.logger.lines).toContain('[natsume] stage-fault name=cubism-core-missing')
+  })
+
+  it('answers that a command is not ok while no page is ready, and keeps what it asked for', async () => {
+    const t = await startReady()
+    await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+    t.win().rendererGone()
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'show' })).toEqual([{ v: 1, ok: false, reason: 'not-ready' }])
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    expect(t.win().visible).toBe(true)
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'show' })).toEqual([{ v: 1, ok: true }])
+  })
+
+  it('lets go of her in the body when the page of a held body is gone', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
+    t.win().rendererGone()
+    expect(t.children[0]?.sent.slice(-2)).toEqual([{ v: 1, type: 'body.home' }, { v: 1, type: 'body.configure', tickHz: 5 }])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// More than one display
+// ---------------------------------------------------------------------------
+
+const SECOND: Rect = { x: 1440, y: 0, width: 1920, height: 1080 }
+
+describe('main layer: more than one display', () => {
+  it('tells the body the work areas of all displays', async () => {
+    const t = await startReady({ body: true, screens: [WORK_AREA, SECOND] })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.world', workArea: WORK_AREA, workAreas: [WORK_AREA, SECOND] })
+  })
+
+  it('starts on the display of the kept place on the Dock', async () => {
+    const t = await startReady({ screens: [WORK_AREA, SECOND], placement: true, placementText: '{"v":1,"scale":1,"dockX":1800}' })
+    expect(t.windows[0]?.bounds).toEqual(dockBounds(SECOND, 1, 1800))
+  })
+
+  it('puts the window on the Dock edge of its display after the body restarted', async () => {
+    const t = await startReady({ body: true, screens: [WORK_AREA, SECOND] })
+    t.win().setBounds({ ...HOME, x: 2000, y: 100 })
+    t.children[0]?.events.onExit('1')
+    t.clock.advance(200)
+    expect(t.win().bounds).toEqual(homeBounds(SECOND, 1))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The drag: the speed, the glide, the sway, and the release
+// ---------------------------------------------------------------------------
+
+describe('main layer: the times of the pointer', () => {
+  const release = (t: Fixture) => t.children[0]?.sent.find(message => message.type === 'body.release') as Extract<BodyInbound, { type: 'body.release' }>
+
+  it('takes the speed from the times of the events, also when the messages arrive together', async () => {
+    const t = await startReady({ body: true })
+    const at = (index: number) => ({ x: HOME.x + 20 * index, y: HOME.y + 100, t: 5000 + 16 * index })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', ...at(0) })
+    // Ten moves of 20 points in 16 ms each were waiting. They arrive in one millisecond.
+    t.clock.advance(1)
+    for (let index = 1; index <= 10; index += 1)
+      t.win().fromStage({ v: 1, type: 'drag', phase: 'move', ...at(index) })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'end', ...at(10) })
+    expect(release(t).vx).toBeCloseTo(1250, 0)
+  })
+
+  it('does not count a time that goes back or that is far ahead', async () => {
+    for (const bad of [10, 9_000_000]) {
+      const t = await startReady({ body: true })
+      t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x, y: HOME.y, t: 5000 })
+      t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: HOME.x + 20, y: HOME.y, t: 5016 })
+      t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: HOME.x + 900, y: HOME.y, t: bad })
+      // The window goes with the pointer all the same.
+      expect(t.win().bounds.x).toBe(HOME.x + 900)
+      t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: HOME.x + 40, y: HOME.y, t: 5032 })
+      t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: HOME.x + 60, y: HOME.y, t: 5048 })
+      expect(release(t).vx, `${bad}`).toBeCloseTo(1250, 0)
+    }
+  })
+
+  it('glides to the grip point under a pointer that does not move', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, grip: { x: 180, y: 280 } })
+    const press = { x: HOME.x + 100, y: HOME.y + 400 }
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', ...press })
+    t.clock.advance(160)
+    expect(t.win().bounds).toEqual({ ...HOME, x: press.x - 180, y: press.y - 280 })
+    // The body process hears of the new place of the window.
+    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.drag', windowX: press.x - 180, windowY: press.y - 280 })
+  })
+
+  it('tells the stage a speed of zero when the pointer stops', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x, y: HOME.y })
+    t.clock.advance(40)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: HOME.x + 40, y: HOME.y })
+    expect(motions(t).at(-1)?.vx).toBeGreaterThan(0)
+    t.clock.advance(100)
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'held', vx: 0, vy: 0 })
+  })
+
+  it('sends the pointer of the release with it', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x, y: HOME.y })
+    t.clock.advance(4)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: HOME.x + 25, y: HOME.y + 1 })
+    expect(release(t)).toMatchObject({ x: HOME.x + 25, y: HOME.y + 1 })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Stop: the kept place, the quit listener, and the control socket
+// ---------------------------------------------------------------------------
+
+describe('main layer: what a stop leaves behind', () => {
+  it('writes no kept place when it did not get the body, however often it stops', async () => {
+    for (let round = 0; round < 2; round += 1) {
+      const t = await setup({ owner: 'hammerspoon', placement: true, placementText: '{"v":1,"scale":1.75,"dockX":123}' })
+      await t.layer.start()
+      await t.layer.dispose()
+      expect(t.writes).toEqual([])
+    }
+  })
+
+  it('leaves no listener for the quit of the app', async () => {
+    const t = await startReady()
+    expect(t.quitListeners.size).toBe(1)
+    await t.layer.dispose()
+    expect(t.quitListeners.size).toBe(0)
+  })
+
+  it('ends a stop only when a socket that was still being opened is closed', async () => {
+    let finishOpening = () => {}
+    let listening = () => {}
+    const held = new Promise<void>((resolve) => { finishOpening = resolve })
+    const open = new Promise<void>((resolve) => { listening = resolve })
+    // The socket listens, and the last step of the opening takes long.
+    const slow = async (options: Parameters<typeof openControlSocket>[0]): Promise<ControlSocketStart> => {
+      const result = await openControlSocket(options)
+      listening()
+      await held
+      return result
+    }
+    const t = await setup({ openControl: slow })
+    const starting = t.layer.start()
+    await open
+    let stopped = 0
+    const stops = [t.layer.dispose(), t.layer.dispose()].map(stop => stop.then(() => { stopped += 1 }))
+    await flush()
+    expect(stopped).toBe(0)
+    finishOpening()
+    await Promise.all([starting, ...stops])
+
+    // A layer that starts now gets the control socket.
+    const next = new MainLayer({ ...t.deps, openControl: undefined })
+    cleanups.push(() => next.dispose())
+    await next.start()
+    expect(t.logger.text).not.toContain('control-socket-in-use')
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'hide' })).toHaveLength(1)
   })
 })

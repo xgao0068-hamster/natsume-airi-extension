@@ -11,8 +11,8 @@ import { bodyInboundChannel, PROTOCOL_VERSION } from '../shared'
 import { createCharacter } from './character'
 import { IDLE_SCAN_HZ, startWindowScanner } from './window-scanner'
 
-/** Connects the scan loop and heartbeat to the utility process port. */
-export function startBody(port: ParentPort, executable: string) {
+/** Connects the scan loop and heartbeat to the utility process port. A test gives its own `scan`. */
+export function startBody(port: ParentPort, executable: string, scan: typeof startWindowScanner = startWindowScanner) {
   function send(message: BodyOutbound) {
     port.postMessage(message)
   }
@@ -50,7 +50,7 @@ export function startBody(port: ParentPort, executable: string) {
     },
   })
 
-  scanner = startWindowScanner(
+  scanner = scan(
     executable,
     (next) => {
       windows = next
@@ -58,6 +58,7 @@ export function startBody(port: ParentPort, executable: string) {
     },
     () => {
       windows = undefined
+      character.windowsLost()
       send({ v: PROTOCOL_VERSION, type: 'body.fault', message: 'window-scan-restarting' })
     },
   )
@@ -92,10 +93,10 @@ export function startBody(port: ParentPort, executable: string) {
         character.drag(message.x, message.y, message.windowX, message.windowY)
         return
       case 'body.release':
-        character.release(message.vx, message.vy, message.windowX, message.windowY)
+        character.release(message.vx, message.vy, message.windowX, message.windowY, message.x, message.y)
         return
       case 'body.home':
-        character.home(message.windowX)
+        character.home(message.windowX, message.windowY)
         return
       case 'body.game':
         character.setGame(message.on)
