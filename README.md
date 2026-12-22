@@ -3,13 +3,40 @@
 An extension for [AIRI](https://github.com/moeru-ai/airi) on macOS. It puts the Live2D character Natsume on the desktop.
 You can pick her up, throw her, and put her on the edge of a window. She reacts to the chat of the official AIRI app.
 
-This repository is at an early stage. There is nothing to install yet.
+This repository is at an early stage. The extension can be built and installed, but it does not do anything yet.
+It is the skeleton: the manifest, the build, the install and uninstall scripts, and the messages between the layers.
 
 | Directory | Content |
 | --- | --- |
 | `extension/` | The AIRI extension: window, Live2D stage, physics, and window positions. |
+| `extension/main/` | The main layer. It runs in the AIRI main process. |
+| `extension/stage/` | The renderer layer (placeholder). |
+| `extension/body/` | The body process (placeholder). |
+| `extension/shared/` | The messages between the layers, with runtime checks and size limits. |
 | `raycast/` | The Raycast extension that asks Natsume and controls her. |
 | `hammerspoon/` | The small adapter for a Hammerspoon setup. |
+
+## Build, install, and remove
+
+It needs Node.js 22 or later and AIRI v0.16.2 on macOS.
+
+```sh
+npm ci
+npm run build                 # makes dist/natsume, one self-contained folder
+npm run install:extension     # copies it into AIRI and enables it
+npm run uninstall:extension   # removes it and its entries, and nothing else
+```
+
+Quit AIRI first. The scripts refuse to change anything while AIRI runs.
+They use `~/Library/Application Support/ai.moeru.airi` as the user data directory.
+Add `--user-data <directory>` to use another directory, for example an isolated one for a test.
+A directory that does not exist yet needs `--create-user-data`. Run with `--help` for all options.
+
+The install script copies the Live2D Cubism Core from the installed official app into the installed extension folder.
+It does not put it in this repository. If it cannot find the Core, it says so and still installs the extension.
+Use `--app <path to AIRI.app>` when the app is not in `/Applications`.
+
+The check commands are `npm run typecheck` and `npm test`.
 
 This project is not part of AIRI. It works with the official app and does not change it.
 

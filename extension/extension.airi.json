@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 2,
+  "kind": "manifest.extension.airi.moeru.ai",
+  "id": "natsume",
+  "version": "0.1.0",
+  "engines": {
+    "airi": "0.16.2",
+    "runtimes": [
+      "electron"
+    ]
+  },
+  "entrypoints": {
+    "electron": "./main.mjs"
+  },
+  "permissions": {}
+}

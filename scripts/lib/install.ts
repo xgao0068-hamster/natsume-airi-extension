@@ -1,0 +1,337 @@
+import { randomUUID } from 'node:crypto'
+import { cp, lstat, mkdir, opendir, readFile, realpath, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+
+import { EXTENSION_ID, MANIFEST_FILE_NAME } from '../../extension/shared/identity'
+import { locateCubismCore } from './cubism-core'
+import { isMissing, lstatOrUndefined } from './fs-util'
+import { HostConfigError, readHostConfig, withExtensionEnabled, withoutExtension, writeHostConfig } from './host-config'
+import { formatDiagnostics, parseManifestText, resolveEntrypoint } from './manifest'
+import { detectAiriRunning } from './running'
+import type { RunningState } from './running'
+
+/** The error messages of this module are shown to the user as they are, so they are in Chinese. */
+export class InstallError extends Error {}
+
+export interface Logger {
+  info: (message: string) => void
+  warn: (message: string) => void
+}
+
+export type CoreMode = 'try' | 'require' | 'skip'
+
+export interface InstallOptions {
+  /** The AIRI user data directory. */
+  userData: string
+  /** The built extension folder, with `extension.airi.json` in it. */
+  sourceDir: string
+  /** The installed AIRI app, where the Cubism Core comes from. */
+  appBundle: string
+  /** `try`: warn when the Core is missing. `require`: fail. `skip`: do not look. */
+  coreMode?: CoreMode
+  /** Create the user data directory when it does not exist. */
+  createUserData?: boolean
+  probe?: (userData: string) => Promise<RunningState>
+  log?: Logger
+  /** Runs just before the config file is written. Tests use it to inject a failure. */
+  beforeConfigWrite?: () => Promise<void> | void
+}
+
+export interface UninstallOptions {
+  userData: string
+  probe?: (userData: string) => Promise<RunningState>
+  log?: Logger
+}
+
+export type CoreStatus
+  = | { status: 'installed', origin: string }
+    | { status: 'not-found', searched: string[] }
+    | { status: 'skipped' }
+
+export interface InstallReport {
+  extensionId: string
+  version: string
+  installPath: string
+  configPath: string
+  replacedPrevious: boolean
+  core: CoreStatus
+}
+
+export interface UninstallReport {
+  removedFiles: boolean
+  configChanged: boolean
+}
+
+const silent: Logger = { info: () => {}, warn: () => {} }
+
+const limits = Object.freeze({ entries: 10_000, manifestBytes: 1024 * 1024, totalBytes: 512 * 1024 * 1024 })
+
+/** The paths that the AIRI host uses under one user data directory. */
+export function hostPaths(userData: string) {
+  const root = join(userData, 'extensions', 'v1')
+  return {
+    root,
+    importsDir: join(root, '.imports'),
+    installPath: join(root, EXTENSION_ID),
+    configPath: join(userData, 'extensions-v1.json'),
+  }
+}
+
+async function assertAiriClosed(userData: string, probe: InstallOptions['probe']): Promise<void> {
+  const state = await (probe ?? detectAiriRunning)(userData)
+  if (state.state === 'running')
+    throw new InstallError('AIRI 正在运行。请先在菜单栏完全退出 AIRI，再重新运行这条命令。AIRI 开着时不能改启用状态。')
+  if (state.state === 'unknown')
+    throw new InstallError(`无法确认 AIRI 是否已退出（${state.reason}）。为了不丢设置，这次什么都没有改。请确认 AIRI 已退出后重试。`)
+}
+
+async function assertUserDataDirectory(userData: string, create: boolean): Promise<void> {
+  const stats = await lstatOrUndefined(userData)
+  if (stats?.isDirectory())
+    return
+  if (stats)
+    throw new InstallError(`用户数据路径不是目录：${userData}`)
+  if (!create)
+    throw new InstallError(`用户数据目录不存在：${userData}。如果这是新建的隔离目录，请加上 --create-user-data。`)
+  await mkdir(userData, { recursive: true })
+}
+
+function isContained(root: string, candidate: string): boolean {
+  const path = relative(root, candidate)
+  return path === '' || (!isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`))
+}
+
+/**
+ * Checks a built extension folder the way the official folder import does:
+ * a valid manifest, no links, entrypoints that are plain files inside the
+ * folder, and bounded size. It returns the manifest.
+ */
+export async function inspectExtensionFolder(sourceDir: string) {
+  const sourceStats = await lstatOrUndefined(sourceDir)
+  if (!sourceStats?.isDirectory())
+    throw new InstallError(`找不到构建产物：${sourceDir}。请先运行 npm run build。`)
+  const base = await realpath(sourceDir)
+
+  const manifestPath = join(base, MANIFEST_FILE_NAME)
+  const manifestStats = await lstatOrUndefined(manifestPath)
+  if (!manifestStats?.isFile())
+    throw new InstallError(`构建产物里没有 ${MANIFEST_FILE_NAME}：${sourceDir}`)
+  if (manifestStats.size > limits.manifestBytes)
+    throw new InstallError('清单文件超过 1 MiB。')
+
+  let entries = 0
+  let totalBytes = 0
+  const pending = [base]
+  while (pending.length > 0) {
+    const dir = pending.pop()
+    if (!dir)
+      break
+    for await (const entry of await opendir(dir)) {
+      entries += 1
+      if (entries > limits.entries)
+        throw new InstallError('构建产物的文件数超过 10000。')
+      const path = join(dir, entry.name)
+      const stats = await lstat(path)
+      if (stats.isSymbolicLink())
+        throw new InstallError(`构建产物里有符号链接，官方不接受：${relative(base, path)}`)
+      if (stats.isDirectory()) {
+        pending.push(path)
+        continue
+      }
+      if (!stats.isFile())
+        throw new InstallError(`构建产物里只能有文件和目录：${relative(base, path)}`)
+      totalBytes += stats.size
+      if (totalBytes > limits.totalBytes)
+        throw new InstallError('构建产物超过 512 MiB。')
+    }
+  }
+
+  const parsed = parseManifestText(await readFile(manifestPath, 'utf8'))
+  if (!parsed.success)
+    throw new InstallError(`清单不符合官方 v2 格式：${formatDiagnostics(parsed.diagnostics)}`)
+  const { manifest } = parsed
+  if (manifest.id !== EXTENSION_ID)
+    throw new InstallError(`清单的 id 是 ${manifest.id}，这个脚本只装 ${EXTENSION_ID}。`)
+
+  for (const entrypoint of Object.values(manifest.entrypoints)) {
+    if (!entrypoint)
+      continue
+    if (isAbsolute(entrypoint))
+      throw new InstallError(`入口必须是包内的相对路径：${entrypoint}`)
+    const resolved = resolve(base, entrypoint)
+    if (!isContained(base, resolved))
+      throw new InstallError(`入口跑出了包目录：${entrypoint}`)
+    const stats = await lstatOrUndefined(resolved)
+    if (!stats?.isFile())
+      throw new InstallError(`入口文件不存在：${entrypoint}`)
+  }
+  if (!resolveEntrypoint(manifest, 'electron'))
+    throw new InstallError('清单没有 electron 入口。')
+
+  return { manifest, base }
+}
+
+/** Reads the id of an installed folder. It returns `undefined` when the folder has no valid manifest. */
+async function readInstalledId(directory: string): Promise<string | undefined> {
+  try {
+    const parsed = parseManifestText(await readFile(join(directory, MANIFEST_FILE_NAME), 'utf8'))
+    return parsed.success ? parsed.manifest.id : undefined
+  }
+  catch (error) {
+    if (isMissing(error))
+      return undefined
+    throw error
+  }
+}
+
+async function readConfigOrExplain(configPath: string) {
+  try {
+    return await readHostConfig(configPath)
+  }
+  catch (error) {
+    if (error instanceof HostConfigError) {
+      throw new InstallError(
+        `AIRI 的启用状态文件 extensions-v1.json 的内容不符合格式（${error.message}）。`
+        + '为了不覆盖它，这次什么都没有改。请先让 AIRI 自己处理这个文件，或备份后删掉它。',
+      )
+    }
+    throw error
+  }
+}
+
+/** Installs the extension and enables it. It changes nothing when anything fails. */
+export async function installExtension(options: InstallOptions): Promise<InstallReport> {
+  const log = options.log ?? silent
+  const coreMode = options.coreMode ?? 'try'
+  const paths = hostPaths(options.userData)
+
+  await assertAiriClosed(options.userData, options.probe)
+  const { manifest, base } = await inspectExtensionFolder(options.sourceDir)
+  await assertUserDataDirectory(options.userData, options.createUserData ?? false)
+
+  // Read the config first: a file that is not valid stops the install before any file is written.
+  const { config } = await readConfigOrExplain(paths.configPath)
+
+  const destinationStats = await lstatOrUndefined(paths.installPath)
+  if (destinationStats) {
+    if (destinationStats.isSymbolicLink() || !destinationStats.isDirectory())
+      throw new InstallError(`${paths.installPath} 已经存在，而且不是普通目录。请先运行卸载命令。`)
+    if (await readInstalledId(paths.installPath) !== EXTENSION_ID)
+      throw new InstallError(`${paths.installPath} 里不是 ${EXTENSION_ID} 的安装，脚本不会动它。`)
+  }
+
+  let core: CoreStatus = { status: 'skipped' }
+  let coreBytes: Buffer | undefined
+  let coreSha256 = ''
+  if (coreMode !== 'skip') {
+    const located = await locateCubismCore(options.appBundle)
+    if (located.found) {
+      coreBytes = located.bytes
+      coreSha256 = located.sha256
+      core = { status: 'installed', origin: located.origin }
+    }
+    else {
+      core = { status: 'not-found', searched: located.searched }
+      const message = `在 ${options.appBundle} 里没有找到 Live2D Cubism Core。`
+        + (located.searched.length > 0 ? `已检查：${located.searched.join('、')}。` : '')
+        + '如果官方应用不在默认位置，用 --app 指定它。'
+      if (coreMode === 'require')
+        throw new InstallError(message)
+      log.warn(`${message}扩展会先装上，但后面要画夏目时需要它，到时要再装一次。`)
+    }
+  }
+
+  await mkdir(paths.importsDir, { recursive: true })
+  const staging = join(paths.importsDir, randomUUID())
+  const previous = join(paths.importsDir, `${randomUUID()}-previous`)
+  let movedPrevious = false
+  let placed = false
+  try {
+    await cp(base, staging, { recursive: true, errorOnExist: true, force: false })
+    if (coreBytes) {
+      const vendor = join(staging, 'vendor')
+      await mkdir(vendor)
+      await writeFile(join(vendor, 'live2dcubismcore.min.js'), coreBytes, { flag: 'wx', mode: 0o644 })
+      await writeFile(join(vendor, 'cubism-core.json'), JSON.stringify({ source: 'airi-app', sha256: coreSha256, bytes: coreBytes.byteLength }), { flag: 'wx', mode: 0o644 })
+    }
+
+    if (destinationStats) {
+      await rename(paths.installPath, previous)
+      movedPrevious = true
+    }
+    await rename(staging, paths.installPath)
+    placed = true
+
+    await options.beforeConfigWrite?.()
+    await writeHostConfig(paths.configPath, withExtensionEnabled(config, manifest.id, join(paths.installPath, MANIFEST_FILE_NAME)))
+  }
+  catch (error) {
+    // Put the old state back: the new folder out, the old folder in.
+    if (placed)
+      await rm(paths.installPath, { recursive: true, force: true })
+    if (movedPrevious)
+      await rename(previous, paths.installPath)
+    await rm(staging, { recursive: true, force: true })
+    throw error
+  }
+  if (movedPrevious) {
+    await rm(previous, { recursive: true, force: true }).catch(() => {
+      log.warn(`旧版本的临时目录没有删掉：${previous}。AIRI 下次启动时会清理它。`)
+    })
+  }
+
+  return {
+    extensionId: manifest.id,
+    version: manifest.version,
+    installPath: paths.installPath,
+    configPath: paths.configPath,
+    replacedPrevious: movedPrevious,
+    core,
+  }
+}
+
+/**
+ * Removes the extension and its entries in `extensions-v1.json`. It touches only
+ * its own folder and its own entries, and it can run again after a failure.
+ */
+export async function uninstallExtension(options: UninstallOptions): Promise<UninstallReport> {
+  const paths = hostPaths(options.userData)
+  const userDataStats = await lstatOrUndefined(options.userData)
+  if (!userDataStats)
+    return { removedFiles: false, configChanged: false }
+
+  await assertAiriClosed(options.userData, options.probe)
+
+  const { exists, config } = await readConfigOrExplain(paths.configPath)
+
+  const destinationStats = await lstatOrUndefined(paths.installPath)
+  if (destinationStats && !destinationStats.isSymbolicLink()) {
+    if (!destinationStats.isDirectory())
+      throw new InstallError(`${paths.installPath} 不是目录，脚本不会动它。`)
+    if (await readInstalledId(paths.installPath) !== EXTENSION_ID)
+      throw new InstallError(`${paths.installPath} 里不是 ${EXTENSION_ID} 的安装，脚本不会动它。`)
+  }
+
+  // Disable first. If the removal of the files fails, the extension is off and the command can run again.
+  let configChanged = false
+  if (exists) {
+    const next = withoutExtension(config, EXTENSION_ID)
+    if (next.changed) {
+      await writeHostConfig(paths.configPath, next.config)
+      configChanged = true
+    }
+  }
+
+  let removedFiles = false
+  if (destinationStats) {
+    if (destinationStats.isSymbolicLink())
+      await unlink(paths.installPath)
+    else
+      await rm(paths.installPath, { recursive: true })
+    removedFiles = true
+  }
+  // Remove the folders that the install made, but only when they are empty.
+  for (const directory of [paths.importsDir, paths.root, dirname(paths.root)])
+    await rmdir(directory).catch(() => {})
+  return { removedFiles, configChanged }
+}

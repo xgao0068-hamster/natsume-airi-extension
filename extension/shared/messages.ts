@@ -1,0 +1,182 @@
+import type { InferOutput } from 'valibot'
+
+import {
+  boolean,
+  finite,
+  integer,
+  literal,
+  maxLength,
+  maxValue,
+  minLength,
+  minValue,
+  number,
+  optional,
+  picklist,
+  pipe,
+  strictObject,
+  string,
+  variant,
+} from 'valibot'
+
+import { boundedArray, defineChannel } from './codec'
+import { LIMITS } from './limits'
+
+/**
+ * The messages between the three layers and the control socket.
+ *
+ * Rules for every message:
+ * - Every message is a strict object. A field that is not listed is rejected,
+ *   so a window title or a clipboard text cannot ride along by accident.
+ * - Every message has the protocol version `v` and a `type`.
+ * - Text and arrays have a limit. See `LIMITS`.
+ *
+ * Coordinates are in screen points. A later change adds messages here and keeps the
+ * existing ones. A change of meaning of an existing field raises `PROTOCOL_VERSION`.
+ */
+export const PROTOCOL_VERSION = 1
+
+const version = literal(PROTOCOL_VERSION)
+
+function bounded(min: number, max: number) {
+  return pipe(number(), finite(), minValue(min), maxValue(max))
+}
+
+const coordinate = bounded(-1_000_000, 1_000_000)
+const velocity = bounded(-100_000, 100_000)
+const sequence = pipe(number(), integer(), minValue(0), maxValue(Number.MAX_SAFE_INTEGER))
+const name = pipe(string(), minLength(1), maxLength(LIMITS.nameChars))
+const text = pipe(string(), maxLength(LIMITS.textChars))
+const faultText = pipe(string(), maxLength(LIMITS.faultChars))
+
+const rectangle = strictObject({
+  x: coordinate,
+  y: coordinate,
+  width: bounded(0, 1_000_000),
+  height: bounded(0, 1_000_000),
+})
+
+// ---------------------------------------------------------------------------
+// Main layer -> stage (renderer process)
+// ---------------------------------------------------------------------------
+
+export const stageInboundSchema = variant('type', [
+  strictObject({
+    v: version,
+    type: literal('bubble.show'),
+    text,
+    /** How long the bubble stays, in milliseconds. The stage picks a time when it is absent. */
+    ttlMs: optional(pipe(number(), integer(), minValue(500), maxValue(60_000))),
+  }),
+  strictObject({ v: version, type: literal('bubble.hide') }),
+  strictObject({ v: version, type: literal('expression.set'), name }),
+  strictObject({ v: version, type: literal('facing.set'), degrees: bounded(-360, 360) }),
+  strictObject({
+    v: version,
+    type: literal('speech.start'),
+    durationMs: pipe(number(), integer(), minValue(0), maxValue(600_000)),
+  }),
+  strictObject({ v: version, type: literal('speech.stop') }),
+  strictObject({ v: version, type: literal('visibility.set'), visible: boolean() }),
+])
+export type StageInbound = InferOutput<typeof stageInboundSchema>
+
+// ---------------------------------------------------------------------------
+// Stage -> main layer
+// ---------------------------------------------------------------------------
+
+export const stageOutboundSchema = variant('type', [
+  strictObject({ v: version, type: literal('stage.ready') }),
+  strictObject({
+    v: version,
+    type: literal('hit.region'),
+    /** The rectangles of the body that take the mouse, in window coordinates. The rest is click-through. */
+    rects: boundedArray(rectangle, LIMITS.hitRects),
+  }),
+  strictObject({
+    v: version,
+    type: literal('drag'),
+    phase: picklist(['start', 'move', 'end']),
+    x: coordinate,
+    y: coordinate,
+  }),
+  strictObject({ v: version, type: literal('chat.open') }),
+  strictObject({ v: version, type: literal('stage.fault'), message: faultText }),
+])
+export type StageOutbound = InferOutput<typeof stageOutboundSchema>
+
+// ---------------------------------------------------------------------------
+// Main layer -> body process
+// ---------------------------------------------------------------------------
+
+export const bodyInboundSchema = variant('type', [
+  strictObject({
+    v: version,
+    type: literal('body.configure'),
+    /** The updates per second. 5 when idle, up to 60 while dragging or in the air. */
+    tickHz: pipe(number(), integer(), minValue(1), maxValue(60)),
+  }),
+  strictObject({ v: version, type: literal('body.grab'), x: coordinate, y: coordinate }),
+  strictObject({ v: version, type: literal('body.release'), vx: velocity, vy: velocity }),
+  strictObject({ v: version, type: literal('body.stop') }),
+])
+export type BodyInbound = InferOutput<typeof bodyInboundSchema>
+
+// ---------------------------------------------------------------------------
+// Body process -> main layer
+// ---------------------------------------------------------------------------
+
+const standingOn = variant('kind', [
+  strictObject({ kind: literal('air') }),
+  strictObject({ kind: literal('dock') }),
+  /** The window id is the number the system gives to a window. It is not a title and not an app name. */
+  strictObject({ kind: literal('window'), windowId: pipe(number(), integer(), minValue(1), maxValue(2_147_483_647)) }),
+])
+
+export const bodyOutboundSchema = variant('type', [
+  strictObject({ v: version, type: literal('body.heartbeat'), seq: sequence }),
+  strictObject({
+    v: version,
+    type: literal('body.frame'),
+    seq: sequence,
+    x: coordinate,
+    y: coordinate,
+    standingOn,
+    events: boundedArray(
+      picklist(['landed', 'left-window', 'window-closed', 'covered', 'pushed']),
+      LIMITS.frameEvents,
+    ),
+  }),
+  strictObject({ v: version, type: literal('body.fault'), message: faultText }),
+])
+export type BodyOutbound = InferOutput<typeof bodyOutboundSchema>
+
+// ---------------------------------------------------------------------------
+// Control socket -> main layer. One JSON object per line.
+// ---------------------------------------------------------------------------
+
+export const controlCommandSchema = variant('type', [
+  strictObject({ v: version, type: literal('show') }),
+  strictObject({ v: version, type: literal('hide') }),
+  strictObject({ v: version, type: literal('home') }),
+  strictObject({ v: version, type: literal('size'), scale: bounded(0.1, 4) }),
+  /** Shows a bubble. The text is only displayed. It does not go to a model. */
+  strictObject({ v: version, type: literal('say'), text }),
+  strictObject({ v: version, type: literal('react'), name }),
+  strictObject({
+    v: version,
+    type: literal('quiet'),
+    on: boolean(),
+    reason: optional(picklist(['meeting', 'dnd', 'game'])),
+  }),
+])
+export type ControlCommand = InferOutput<typeof controlCommandSchema>
+
+// ---------------------------------------------------------------------------
+// Channels: a schema with a size limit
+// ---------------------------------------------------------------------------
+
+export const stageInboundChannel = defineChannel('stage-inbound', stageInboundSchema, LIMITS.messageBytes)
+export const stageOutboundChannel = defineChannel('stage-outbound', stageOutboundSchema, LIMITS.messageBytes)
+export const bodyInboundChannel = defineChannel('body-inbound', bodyInboundSchema, LIMITS.messageBytes)
+export const bodyOutboundChannel = defineChannel('body-outbound', bodyOutboundSchema, LIMITS.messageBytes)
+export const controlChannel = defineChannel('control', controlCommandSchema, LIMITS.controlLineBytes)

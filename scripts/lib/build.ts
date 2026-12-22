@@ -1,0 +1,97 @@
+import { builtinModules } from 'node:module'
+import { copyFile, mkdir, readFile, rm } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+
+import { build } from 'esbuild'
+
+import { MANIFEST_FILE_NAME } from '../../extension/shared/identity'
+import { formatDiagnostics, parseManifestText, resolveEntrypoint } from './manifest'
+import type { ExtensionManifest } from './manifest'
+
+export interface BuildOptions {
+  /** The repository root. */
+  repoRoot: string
+  /** Where the self-contained folder goes. The folder is removed first. */
+  outDir: string
+  /** The entry source file. The default is `extension/main/index.ts`. Tests use it. */
+  entry?: string
+}
+
+export interface BuildReport {
+  outDir: string
+  manifest: ExtensionManifest
+  entryFile: string
+  /** The imports that stay in the output. All of them are built-in modules or `electron`. */
+  externalImports: string[]
+}
+
+/** The modules that the host process has at run time without any package folder. */
+function isProvidedByHost(specifier: string): boolean {
+  return specifier === 'electron'
+    || specifier.startsWith('node:')
+    || builtinModules.includes(specifier)
+}
+
+/**
+ * Builds the extension into one self-contained folder.
+ *
+ * The AIRI host loads the entrypoint with a dynamic `import()` from the install
+ * folder, where no `node_modules` exists. A bare import of a package fails
+ * there. So the build bundles every package into the entry file and fails when
+ * an import other than a Node built-in or `electron` is left in the output.
+ */
+export async function buildExtension(options: BuildOptions): Promise<BuildReport> {
+  const manifestPath = join(options.repoRoot, 'extension', MANIFEST_FILE_NAME)
+  const parsed = parseManifestText(await readFile(manifestPath, 'utf8'))
+  if (!parsed.success)
+    throw new Error(`The manifest is not valid: ${formatDiagnostics(parsed.diagnostics)}`)
+  const manifest = parsed.manifest
+
+  const packageJson = JSON.parse(await readFile(join(options.repoRoot, 'package.json'), 'utf8')) as { version?: string }
+  if (packageJson.version !== manifest.version)
+    throw new Error(`The manifest version ${manifest.version} and the package version ${String(packageJson.version)} differ.`)
+
+  const entrypoint = resolveEntrypoint(manifest, 'electron')
+  if (!entrypoint || isAbsolute(entrypoint) || !entrypoint.endsWith('.mjs'))
+    throw new Error('The electron entrypoint must be a relative path to an .mjs file.')
+  const outDir = resolve(options.outDir)
+  const entryFile = resolve(outDir, entrypoint)
+  const fromOutDir = relative(outDir, entryFile)
+  if (fromOutDir.startsWith('..') || isAbsolute(fromOutDir))
+    throw new Error('The electron entrypoint is outside the output folder.')
+
+  await rm(outDir, { recursive: true, force: true })
+  await mkdir(dirname(entryFile), { recursive: true })
+
+  const result = await build({
+    entryPoints: [options.entry ?? join(options.repoRoot, 'extension', 'main', 'index.ts')],
+    outfile: entryFile,
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    target: 'node22',
+    external: ['electron'],
+    absWorkingDir: options.repoRoot,
+    nodePaths: [join(options.repoRoot, 'node_modules')],
+    // A bundled CommonJS package calls `require` for Node built-ins. An .mjs file has no `require`.
+    banner: { js: 'import { createRequire as __createRequire } from \'node:module\'; const require = __createRequire(import.meta.url);' },
+    metafile: true,
+    sourcemap: false,
+    legalComments: 'none',
+    logLevel: 'silent',
+  })
+
+  const externalImports = new Set<string>()
+  for (const output of Object.values(result.metafile.outputs)) {
+    for (const item of output.imports) {
+      if (item.external)
+        externalImports.add(item.path)
+    }
+  }
+  const unresolved = [...externalImports].filter(specifier => !isProvidedByHost(specifier))
+  if (unresolved.length > 0)
+    throw new Error(`The output has imports that the host cannot resolve: ${unresolved.join(', ')}`)
+
+  await copyFile(manifestPath, join(outDir, MANIFEST_FILE_NAME))
+  return { outDir, manifest, entryFile, externalImports: [...externalImports].sort() }
+}
