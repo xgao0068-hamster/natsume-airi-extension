@@ -8,7 +8,17 @@
 --   * An action that only the old body could do (walk, sit, pose, voice turn) does nothing.
 --   * A question about the old body gets a plain answer for "she is standing quietly, nobody holds her":
 --     not lifted, not sitting, not walking, not at the edge. The watchers then behave as if she is
---     just there, and they still say their lines.
+--     just there, and they still say their lines. She is not visible while the extension is not there,
+--     while the user has hidden her, or while do-not-disturb hides her.
+--
+-- Quiet times. The extension hears of them in three ways, and they stack in the extension:
+--   * A game (`desktop.game`) is `quiet` with the reason `game`: she stays on the Dock and says nothing.
+--   * Do-not-disturb (`desktop.dnd`) is `quiet` with the reason `dnd`: she is hidden.
+--   * A meeting uses `hide` and `show` (watch/meeting.lua, with its own setting and its line before she goes).
+-- The other things that make the watchers quiet (WeChat in front, a study timer, a quiet app) are not sent.
+-- The extension forgets all of this when it starts again, and Hammerspoon forgets what it sent when it
+-- reloads. So the shell looks for the extension every POLL seconds, and tells it the whole state again
+-- when it is there for the first time or has a new socket file.
 --
 -- What goes through the socket is only a command of the fixed list, and a line of text for `say`.
 -- The text is only shown in a bubble. It does not go to a model. The shell never sends the title of a
@@ -34,6 +44,10 @@ S.EXPRESSIONS = {
 S.SCALE_STEP = 0.25
 S.DEFAULT_SCALE = 1
 S.MIN_STEP_SCALE, S.MAX_STEP_SCALE = 0.5, 2
+S.POLL = 3
+-- The reasons of `quiet` that the shell owns, and those of them that hide her.
+S.SWITCHES = { "dnd", "game" }
+S.HIDING = { "meeting", "dnd" }
 
 -- The keys of the local settings. The first three are the ones of the old body, with the same meaning,
 -- so that a switch back finds what the user chose. The size has its own key: the size of the extension
@@ -49,6 +63,7 @@ local function noop() end
 
 -- deps:
 --   control   the client of control.lua
+--   switches() which quiet reasons are on now: { dnd = bool, game = bool } (the desktop plugin)
 --   ja, voice the modules of the old body that other plugins read (pure code, no window)
 --   store     get(key), set(key, value): the local settings
 --   emit      the bus: the other plugins listen to `natsume.react` and `natsume.turn`
@@ -62,6 +77,8 @@ function S.new(deps)
   local shown = store.get(S.KEYS.hidden) ~= true
   local mode = store.get(S.KEYS.mode) == "top" and "top" or "desktop"
   local muted = store.get(S.KEYS.muted) == true
+  local quietOn = {}   -- reason -> true, as last told to the extension
+  local synced         -- the identity of the socket that has the whole state
 
   local self = {
     owner = "extension",
@@ -73,7 +90,7 @@ function S.new(deps)
   }
 
   -- A stand-in for the window of the old body. The plugins ask it if she is visible and where her frame is.
-  local window = { isVisible = function() return shown end, frame = function() return nil end }
+  local window = { isVisible = function() return self.visible() end, frame = function() return nil end }
   for _, name in ipairs({ "show", "hide", "level", "orderAbove" }) do window[name] = function() end end
 
   -- Actions that go to the extension ------------------------------------------------------------
@@ -81,7 +98,11 @@ function S.new(deps)
   function self.show() shown = true; store.set(S.KEYS.hidden, false); return control.show() end
   function self.hide() shown = false; store.set(S.KEYS.hidden, true); return control.hide() end
   function self.home() return control.home() end
-  function self.quiet(on, reason) return control.quiet(on, reason) end
+  function self.quiet(on, reason)
+    if reason then quietOn[reason] = on == true or nil
+    elseif not on then quietOn = {} end
+    return control.quiet(on, reason)
+  end
 
   function self.setScale(value)
     value = tonumber(value)
@@ -138,7 +159,13 @@ function S.new(deps)
 
   -- Questions about the old body -------------------------------------------------------------------
 
-  function self.visible() return shown end
+  function self.visible()
+    if not shown then return false end
+    for _, reason in ipairs(S.HIDING) do
+      if quietOn[reason] then return false end
+    end
+    return control.online == nil or control.online()
+  end
   function self.mode() return mode end
   function self.muted() return muted end
   function self.stayDesktop() return false end
@@ -191,6 +218,26 @@ function S.new(deps)
     if scale ~= S.DEFAULT_SCALE then control.size(scale) end
   end
 
+  -- Tells the extension the whole state: hidden by the user (or by a meeting), and each quiet reason,
+  -- on or off. It never sends `show`, so it does not bring back one who was hidden in another way.
+  -- Each command has its own connection, so there is no "clear all, then set": one line for each reason.
+  function self.reconcile()
+    if not shown then control.hide() end
+    local now = deps.switches and deps.switches() or {}
+    for _, reason in ipairs(S.SWITCHES) do self.quiet(now[reason] == true, reason) end
+  end
+
+  -- One look for the extension. It reconciles when the extension is new to us.
+  function self.tick()
+    control.probe(function(up)
+      if not up then synced = nil; return end
+      local identity = control.identity()
+      if identity == synced then return end
+      synced = identity
+      self.reconcile()
+    end)
+  end
+
   return self
 end
 
@@ -201,6 +248,10 @@ function S.start(ctx, deps)
   local control = Control.new({
     path = deps.path,
     exists = function(path) return hs.fs.attributes(path, "mode") ~= nil end,
+    identity = function(path)
+      local a = hs.fs.attributes(path)
+      return a and table.concat({ tostring(a.ino), tostring(a.change), tostring(a.modification) }, ":")
+    end,
     socket = function(callback) return hs.socket.new(callback) end,
     after = function(seconds, fn)
       local timer = ctx.after(seconds, fn)
@@ -216,9 +267,16 @@ function S.start(ctx, deps)
     store = require("core.store"),
     emit = ctx.emit,
     screen = function() return hs.screen.mainScreen() end,
+    switches = function()
+      local desktop = ctx.use("desktop")
+      return desktop and desktop.switches and desktop.switches() or {}
+    end,
     log = deps.log,
   })
   self.sync()
+  ctx.on("desktop.game", function(on) self.quiet(on == true, "game") end)
+  ctx.on("desktop.dnd", function(on) self.quiet(on == true, "dnd") end)
+  ctx.keep(hs.timer.doEvery(S.POLL, self.tick))
   ctx.on("launcher.done", function(text) self.react("success", text) end)
   ctx.on("launcher.fail", function(text) self.react("failure", text) end)
   ctx.on("natsume.command", function(cmd) self.command(cmd, ctx) end)

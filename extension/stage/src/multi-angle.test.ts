@@ -409,6 +409,8 @@ describe('runAngleTurn', () => {
     slow.reject(new Error('load failed'))
     await failed
 
+    // A rollback would act on the selector of the turn, which is the old one.
+    expect(sceneSuite.selector.current).toBe(lside)
     expect(nextSuite.selector.current).toBe(manifest.angles[4])
   })
 

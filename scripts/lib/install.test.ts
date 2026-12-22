@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import { installExtension, uninstallExtension } from './install'
 import type { InstallOptions, Logger } from './install'
+import type { RunningState } from './running'
 import { closed, fakeCore, running, tempDir, undecided, writeText } from './test-support'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -39,6 +40,20 @@ async function fixture(): Promise<Fixture> {
     log,
     options: (extra = {}) => ({ userData, sourceDir, appBundle, coreMode: 'skip', probe: closed, log, ...extra }),
   }
+}
+
+/** A probe that finds AIRI closed until the given check, and running from that check on. */
+function openedAtCheck(check: number): () => Promise<RunningState> {
+  let calls = 0
+  return async () => (++calls >= check ? running() : closed())
+}
+
+/** What another program, such as AIRI, saves while the script runs. */
+async function saveAnotherEntry(configPath: string): Promise<void> {
+  const config = JSON.parse(await readFile(configPath, 'utf8').catch(() => '{"enabled":[],"autoReload":[],"known":{}}')) as typeof otherConfig
+  config.enabled.push('late')
+  Object.assign(config.known, { late: { path: '/example/late/extension.airi.json' } })
+  await writeText(configPath, JSON.stringify(config))
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -132,6 +147,44 @@ describe('install', () => {
     expect(await readFile(join(f.userData, 'extensions-v1.json'), 'utf8')).toBe(before)
     expect(await exists(join(f.userData, 'extensions', 'v1', 'natsume'))).toBe(false)
     expect(await exists(join(f.userData, 'extensions', 'v1', '.imports'))).toBe(false)
+  })
+
+  // The check at the start is not enough: the copy of the files takes a while.
+  it('refuses when AIRI is opened before the folder is replaced, and leaves nothing behind', async () => {
+    const f = await fixture()
+    await expect(installExtension(f.options({ probe: openedAtCheck(2) }))).rejects.toThrow('正在运行')
+    expect(await readdir(f.userData)).toEqual([])
+  })
+
+  it('puts the old state back when AIRI is opened before the config is written', async () => {
+    for (const check of [2, 3]) {
+      const f = await fixture()
+      await installExtension(f.options())
+      const configPath = join(f.userData, 'extensions-v1.json')
+      const installed = join(f.userData, 'extensions', 'v1', 'natsume', 'main.mjs')
+      const configBefore = await readFile(configPath, 'utf8')
+      const mainBefore = await readFile(installed, 'utf8')
+      await writeText(join(f.sourceDir, 'main.mjs'), 'export default { id: \'natsume\', setup() { /* v2 */ } }\n')
+
+      await expect(installExtension(f.options({ probe: openedAtCheck(check) })), `check ${check}`).rejects.toThrow('正在运行')
+
+      expect(await readFile(configPath, 'utf8')).toBe(configBefore)
+      expect(await readFile(installed, 'utf8')).toBe(mainBefore)
+      expect(await readdir(join(f.userData, 'extensions', 'v1', '.imports'))).toEqual([])
+    }
+  })
+
+  it('writes its entry on top of the config as it is at the time of the write', async () => {
+    const f = await fixture()
+    await writeOtherExtension(f.userData)
+    const configPath = join(f.userData, 'extensions-v1.json')
+
+    await installExtension(f.options({ beforeConfigWrite: () => saveAnotherEntry(configPath) }))
+
+    const config = JSON.parse(await readFile(configPath, 'utf8')) as typeof otherConfig
+    expect(config.enabled).toEqual(['other', 'late', 'natsume'])
+    expect(Object.keys(config.known).sort()).toEqual(['late', 'natsume', 'other'])
+    expect(config.futureKey).toEqual([1, 2])
   })
 
   it('refuses when it cannot tell whether AIRI is running', async () => {
@@ -306,6 +359,36 @@ describe('uninstall', () => {
     await expect(uninstallExtension({ userData: f.userData, probe: running })).rejects.toThrow('正在运行')
     expect(await readFile(join(f.userData, 'extensions-v1.json'), 'utf8')).toBe(before)
     expect(await exists(join(f.userData, 'extensions', 'v1', 'natsume', 'main.mjs'))).toBe(true)
+  })
+
+  it('refuses when AIRI is opened before it writes, and changes nothing', async () => {
+    const f = await fixture()
+    await installExtension(f.options())
+    const before = await readFile(join(f.userData, 'extensions-v1.json'), 'utf8')
+    await expect(uninstallExtension({ userData: f.userData, probe: openedAtCheck(2) })).rejects.toThrow('正在运行')
+    expect(await readFile(join(f.userData, 'extensions-v1.json'), 'utf8')).toBe(before)
+    expect(await exists(join(f.userData, 'extensions', 'v1', 'natsume', 'main.mjs'))).toBe(true)
+  })
+
+  it('removes its entries from the config as it is at the time of the write', async () => {
+    const f = await fixture()
+    await installExtension(f.options())
+    const configPath = join(f.userData, 'extensions-v1.json')
+    let calls = 0
+    await uninstallExtension({
+      userData: f.userData,
+      // Another entry is saved during the last check before the write.
+      probe: async () => {
+        if (++calls === 2)
+          await saveAnotherEntry(configPath)
+        return closed()
+      },
+    })
+    expect(JSON.parse(await readFile(configPath, 'utf8'))).toEqual({
+      enabled: ['late'],
+      autoReload: [],
+      known: { late: { path: '/example/late/extension.airi.json' } },
+    })
   })
 
   it('does not delete a folder of the same name that is not its own', async () => {

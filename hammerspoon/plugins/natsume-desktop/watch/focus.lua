@@ -21,7 +21,11 @@ function Fo.start(D)
     local on = D.cfg.focus ~= false and Fo.read()
     local was = F.focus
     F.focus = on
-    if on ~= was then D.log("focus", { on = on }); D.emit("focus", on) end   -- 微信：勿扰前后比未读数（微3）
+    if on ~= was then
+      D.log("focus", { on = on })
+      D.emit("focus", on)          -- 微信：勿扰前后比未读数（微3）
+      C.emit("desktop.dnd", on)    -- 身体在扩展里时，薄壳凭这个让她藏起、回来（thin-shell.lua）
+    end
   end
   update()
   C.keep(hs.pathwatcher.new(Fo.dir, function(paths)

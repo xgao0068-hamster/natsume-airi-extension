@@ -119,6 +119,21 @@ describe('placeBubble', () => {
     expect(placement.scrolls).toBe(true)
   })
 
+  it('keeps the whole bubble inside a visible area that is narrower than the margins', () => {
+    const areas: Rect[] = [
+      { x: 200, y: 300, width: 10, height: 10 },
+      { x: 350, y: 40, width: 10, height: 400 },
+      { x: 40, y: 510, width: 300, height: 10 },
+    ]
+    for (const visible of areas) {
+      const placement = place(6, { visible })
+
+      expect(insideWindow(placement.rect, visible), JSON.stringify(visible)).toBe(true)
+      expect(placement.rect.width).toBeGreaterThan(0)
+      expect(placement.rect.height).toBeGreaterThan(0)
+    }
+  })
+
   it('does not change a placement when it is asked twice with the same input', () => {
     expect(place(40)).toEqual(place(40))
   })

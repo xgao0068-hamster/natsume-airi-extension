@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import asar from '@electron/asar'
@@ -44,14 +45,26 @@ describe('the Cubism Core lookup', () => {
     }
   })
 
-  it('finds a file that the packer left in the unpacked folder', async () => {
+  // The lookup also walks `app.asar.unpacked` as a plain folder. The file is deeper than that walk
+  // goes (8 folders under Resources), so only the header of the archive leads to it.
+  it('finds a file that the header of the archive marks as unpacked', async () => {
     const { app, resources, work } = await makeApp()
     const core = fakeCore()
     const source = join(work, 'source')
-    await writeText(join(source, 'js', 'live2dcubismcore.min.js'), core)
+    const folders = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+    const name = 'live2dcubismcore.min.js'
+    await writeText(join(source, ...folders, name), core)
     await asar.createPackageWithOptions(source, join(resources, 'app.asar'), { unpack: '*.min.js' })
+    // The packer left the file out of the archive.
+    expect((await readFile(join(resources, 'app.asar.unpacked', ...folders, name))).equals(core)).toBe(true)
+
     const result = await locateCubismCore(app)
-    expect(result.found && result.bytes.equals(core)).toBe(true)
+
+    expect(result.found).toBe(true)
+    if (result.found) {
+      expect(result.origin).toBe(`${join('Contents', 'Resources', 'app.asar')}!/${[...folders, name].join('/')}`)
+      expect(result.bytes.equals(core)).toBe(true)
+    }
   })
 
   it('skips a file with the right name that is not the Core', async () => {

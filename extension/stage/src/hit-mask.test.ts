@@ -75,13 +75,27 @@ describe('fillTriangle', () => {
 })
 
 describe('fillMesh', () => {
-  it('reads the triangles from the indices and ignores a vertex that does not exist', () => {
+  it('reads the triangles from the indices', () => {
     const mask = createMask(60, 60, 10)
     const positions = [10, 10, 40, 10, 10, 40, 40, 40]
-    fillMesh(mask, positions, [0, 1, 2, 1, 3, 2, 0, 1, 9], 9)
+    fillMesh(mask, positions, [0, 1, 2, 1, 3, 2], 6)
 
-    expect(maskContains(mask, 25, 25)).toBe(true)
+    expect(maskContains(mask, 15, 15)).toBe(true)
+    expect(maskContains(mask, 35, 35)).toBe(true)
     expect(maskContains(mask, 55, 55)).toBe(false)
+  })
+
+  // Vertex 7 does not exist. A mistake that cuts it to the last vertex, or that wraps it around,
+  // reads it as vertex 3, and then the triangle covers cells that the first one leaves empty.
+  it('leaves out a triangle that names a vertex that does not exist', () => {
+    const positions = [10, 10, 40, 10, 10, 40, 40, 40]
+    const onlyValid = createMask(60, 60, 10)
+    fillMesh(onlyValid, positions, [0, 1, 2], 3)
+    const mask = createMask(60, 60, 10)
+    fillMesh(mask, positions, [0, 1, 2, 0, 1, 7], 6)
+
+    expect(draw(mask)).toBe(draw(onlyValid))
+    expect(maskContains(mask, 35, 35)).toBe(false)
   })
 
   it('reads only as many indices as it is told', () => {

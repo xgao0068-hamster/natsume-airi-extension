@@ -5,11 +5,13 @@
 -- builds each line from a fixed list of fields and nothing else.
 --
 -- Nothing here waits and nothing here queues:
---   * The socket file is missing (the extension is not running): the command is dropped, quietly.
+--   * The socket file is missing, or nothing answers on it (the extension is not running): the command is
+--     dropped, quietly. The log gets one line for one time without the extension, not one for each command.
 --   * Each command uses its own short connection. A connection that answers nothing is closed after
 --     TIMEOUT seconds. A stale connection after a restart or a sleep can never block a later command.
 --   * At most MAX_OPEN connections are open at once. More commands are dropped.
 --   * The log has the type of a command and the reason of a drop. It never has the text of a `say`.
+--   * `probe` connects and writes nothing. It tells if the extension is there now.
 local C = {}
 
 C.VERSION = 1
@@ -84,31 +86,42 @@ function C.encode(command)
   return line
 end
 
+-- The reasons of a drop that mean that the extension is not there.
+local OFFLINE = { ["not-running"] = true, ["no-socket"] = true, ["connect"] = true, ["no-answer"] = true }
+
 -- deps:
 --   path()                the path of the socket, or nil
 --   exists(path)          true when the file is there
+--   identity(path)        a value that changes when the file is made again (optional)
 --   socket(callback)      makes an hs.socket (the callback gets the data that arrives), or nil
 --   after(seconds, fn)    a one-shot timer; the client keeps the reference
 --   log(text)             one line, no private text
 function C.new(deps)
-  local client = { open = 0, dropped = 0 }
+  -- unreachable: the file is there, but the last connection did not get through.
+  local client = { open = 0, dropped = 0, unreachable = false }
   local alive = {}   -- the connections and their timers stay referenced until they are closed
+  local told = false -- the log already has the line for this time without the extension
 
   local function drop(why, kind)
     client.dropped = client.dropped + 1
+    if OFFLINE[why] or (why == "busy" and client.unreachable) then
+      if told then return false end
+      told = true
+    end
     if deps.log then deps.log("control: dropped " .. tostring(kind) .. " (" .. why .. ")") end
     return false
   end
 
-  -- command -> true when the line was handed to a connection
-  function client.send(command)
-    local line, why = C.encode(command)
-    if not line then return drop(why, command and command.type) end
+  local function socketPath()
     local path = deps.path()
-    if type(path) ~= "string" or path == "" or not deps.exists(path) then return drop("not-running", command.type) end
-    if client.open >= C.MAX_OPEN then return drop("busy", command.type) end
+    if type(path) ~= "string" or path == "" or not deps.exists(path) then return nil end
+    return path
+  end
 
-    local entry = { closed = false }
+  -- One short connection. connected(socket, close) runs when it gets through. lost() runs when it
+  -- did not get through in TIMEOUT seconds. Returns true, or false and the reason.
+  local function connect(path, connected, lost)
+    local entry = { closed = false, through = false }
     local function close()
       if entry.closed then return end
       entry.closed = true
@@ -120,20 +133,64 @@ function C.new(deps)
     entry.close = close
 
     local ok, made = pcall(deps.socket, function() close() end)   -- the answer line: the command is done
-    if not ok or not made then return drop("no-socket", command.type) end
+    if not ok or not made then return false, "no-socket" end
     entry.socket = made
     client.open = client.open + 1
     alive[entry] = true
-    entry.timer = deps.after(C.TIMEOUT, close)
+    entry.timer = deps.after(C.TIMEOUT, function()
+      if entry.closed then return end
+      close()
+      if not entry.through then
+        client.unreachable = true
+        lost()
+      end
+    end)
     local started = pcall(function()
       made:connect(path, function()
         if entry.closed then return end
-        made:write(line .. "\n")
-        made:read("\n")
+        entry.through = true
+        client.unreachable, told = false, false
+        connected(made, close)
       end)
     end)
-    if not started then close(); return drop("connect", command.type) end
+    if not started then close(); client.unreachable = true; return false, "connect" end
     return true
+  end
+
+  -- command -> true when the line was handed to a connection
+  function client.send(command)
+    local line, why = C.encode(command)
+    if not line then return drop(why, command and command.type) end
+    local path = socketPath()
+    if not path then return drop("not-running", command.type) end
+    if client.open >= C.MAX_OPEN then return drop("busy", command.type) end
+    local ok, reason = connect(path, function(socket)
+      socket:write(line .. "\n")
+      socket:read("\n")
+    end, function() drop("no-answer", command.type) end)
+    if not ok then return drop(reason, command.type) end
+    return true
+  end
+
+  -- True when the socket file is there and the last connection to it got through (or none was tried).
+  function client.online()
+    return socketPath() ~= nil and not client.unreachable
+  end
+
+  -- done(true) when a connection gets through, done(false) when the extension is not there.
+  function client.probe(done)
+    local path = socketPath()
+    if not path then return done(false) end
+    if client.open >= C.MAX_OPEN then return end
+    local ok = connect(path, function(_, close) close(); done(true) end, function() done(false) end)
+    if not ok then done(false) end
+  end
+
+  -- Another value after the extension made the socket file again.
+  function client.identity()
+    local path = socketPath()
+    if not path then return nil end
+    return deps.identity and deps.identity(path) or path
   end
 
   function client.close()

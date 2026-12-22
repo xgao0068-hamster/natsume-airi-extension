@@ -119,7 +119,7 @@ ctx.skills({ {
 
 ## 常用的总线事件和服务
 
-- 事件：`launcher.show / hide / done 话 / fail 话 / ask 问题`、`natsume.command 命令`、`natsume.react 种类, 话`、`natsume.turn 事件`、`natsume.walk 状态, x`、`natsume.lift 拎着没有`（拎起来拖）、`desktop.quiet 勿扰或开会`、`ask.test`、`settings.changed 键, 值`。
+- 事件：`launcher.show / hide / done 话 / fail 话 / ask 问题`、`natsume.command 命令`、`natsume.react 种类, 话`、`natsume.turn 事件`、`natsume.walk 状态, x`、`natsume.lift 拎着没有`（拎起来拖）、`desktop.quiet 勿扰或开会`、`desktop.game 在不在打游戏`、`desktop.dnd 勿扰开没开`、`ask.test`、`settings.changed 键, 值`。
 - 服务：`launcher`、`natsume`、`listen`、`ask`、`chat`、`roam`、`reminders`、`calendar`、`fx`、`panel`、`settings`、`desktop`（桌面互动：`status()`、假事件 `test.*`）。
 - 夏目本体给别的插件用的（桌面互动加的）：`natsume.claimClick(秒, fn)` 这么多秒内单击她只调 fn；`natsume.hush(话)` 下一句这句只出气泡不出声；`natsume.lifted()`。
 

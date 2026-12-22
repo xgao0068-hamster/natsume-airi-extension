@@ -85,6 +85,12 @@ async function assertAiriClosed(userData: string, probe: InstallOptions['probe']
     throw new InstallError(`无法确认 AIRI 是否已退出（${state.reason}）。为了不丢设置，这次什么都没有改。请确认 AIRI 已退出后重试。`)
 }
 
+/** Removes the folders of the list that are empty. The list goes from the inner folder to the outer one. */
+async function removeEmptyDirectories(directories: string[]): Promise<void> {
+  for (const directory of directories)
+    await rmdir(directory).catch(() => {})
+}
+
 async function assertUserDataDirectory(userData: string, create: boolean): Promise<void> {
   const stats = await lstatOrUndefined(userData)
   if (stats?.isDirectory())
@@ -210,7 +216,7 @@ export async function installExtension(options: InstallOptions): Promise<Install
   await assertUserDataDirectory(options.userData, options.createUserData ?? false)
 
   // Read the config first: a file that is not valid stops the install before any file is written.
-  const { config } = await readConfigOrExplain(paths.configPath)
+  await readConfigOrExplain(paths.configPath)
 
   const destinationStats = await lstatOrUndefined(paths.installPath)
   if (destinationStats) {
@@ -241,6 +247,12 @@ export async function installExtension(options: InstallOptions): Promise<Install
     }
   }
 
+  // The folders that this run makes. A run that fails removes them again.
+  const made: string[] = []
+  for (const directory of [paths.importsDir, paths.root, dirname(paths.root)]) {
+    if (!await lstatOrUndefined(directory))
+      made.push(directory)
+  }
   await mkdir(paths.importsDir, { recursive: true })
   const staging = join(paths.importsDir, randomUUID())
   const previous = join(paths.importsDir, `${randomUUID()}-previous`)
@@ -255,6 +267,8 @@ export async function installExtension(options: InstallOptions): Promise<Install
       await writeFile(join(vendor, 'cubism-core.json'), JSON.stringify({ source: 'airi-app', sha256: coreSha256, bytes: coreBytes.byteLength }), { flag: 'wx', mode: 0o644 })
     }
 
+    // The copy takes a while, and AIRI may have been opened in that time.
+    await assertAiriClosed(options.userData, options.probe)
     if (destinationStats) {
       await rename(paths.installPath, previous)
       movedPrevious = true
@@ -263,6 +277,9 @@ export async function installExtension(options: InstallOptions): Promise<Install
     placed = true
 
     await options.beforeConfigWrite?.()
+    await assertAiriClosed(options.userData, options.probe)
+    // Read the file again: the entry of this extension goes on top of what is in it now.
+    const { config } = await readConfigOrExplain(paths.configPath)
     await writeHostConfig(paths.configPath, withExtensionEnabled(config, manifest.id, join(paths.installPath, MANIFEST_FILE_NAME)))
   }
   catch (error) {
@@ -272,6 +289,7 @@ export async function installExtension(options: InstallOptions): Promise<Install
     if (movedPrevious)
       await rename(previous, paths.installPath)
     await rm(staging, { recursive: true, force: true })
+    await removeEmptyDirectories(made)
     throw error
   }
   if (movedPrevious) {
@@ -302,7 +320,8 @@ export async function uninstallExtension(options: UninstallOptions): Promise<Uni
 
   await assertAiriClosed(options.userData, options.probe)
 
-  const { exists, config } = await readConfigOrExplain(paths.configPath)
+  // A file that is not valid stops the uninstall here.
+  await readConfigOrExplain(paths.configPath)
 
   const destinationStats = await lstatOrUndefined(paths.installPath)
   if (destinationStats && !destinationStats.isSymbolicLink()) {
@@ -311,6 +330,11 @@ export async function uninstallExtension(options: UninstallOptions): Promise<Uni
     if (await readInstalledId(paths.installPath) !== EXTENSION_ID)
       throw new InstallError(`${paths.installPath} 里不是 ${EXTENSION_ID} 的安装，脚本不会动它。`)
   }
+
+  // AIRI may have been opened since the first check. The config is read again, so that only the
+  // entries of this extension change in what is in the file now.
+  await assertAiriClosed(options.userData, options.probe)
+  const { exists, config } = await readConfigOrExplain(paths.configPath)
 
   // Disable first. If the removal of the files fails, the extension is off and the command can run again.
   let configChanged = false
@@ -331,7 +355,6 @@ export async function uninstallExtension(options: UninstallOptions): Promise<Uni
     removedFiles = true
   }
   // Remove the folders that the install made, but only when they are empty.
-  for (const directory of [paths.importsDir, paths.root, dirname(paths.root)])
-    await rmdir(directory).catch(() => {})
+  await removeEmptyDirectories([paths.importsDir, paths.root, dirname(paths.root)])
   return { removedFiles, configChanged }
 }
