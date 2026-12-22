@@ -18,7 +18,9 @@ It is the skeleton: the manifest, the build, the install and uninstall scripts, 
 
 ## Build, install, and remove
 
-It needs Node.js 22 or later and AIRI v0.16.2 on macOS.
+It needs Node.js 22 or later and AIRI v0.16.2 on macOS. Building also needs the Swift
+compiler (`swiftc`) and macOS SDK from Xcode or its Command Line Tools. The build
+compiles `natsume-windows` for the architecture of the Node process running the build.
 
 ```sh
 npm ci
