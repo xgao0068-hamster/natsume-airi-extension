@@ -78,15 +78,31 @@ export const stageInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('speech.stop') }),
   strictObject({ v: version, type: literal('visibility.set'), visible: boolean() }),
   /**
-   * What she does with her body: held, in the air, landing, or standing. The stage shows a pose for it.
-   * `vx` and `vy` are the speed in the air, in points per second.
+   * What she does with her body: held, sitting, in the air, landing, or standing. The stage shows a pose for it:
+   * the carried pose while she is held, the sit pose while she sits, and the standing pose for the rest.
+   * `vx` and `vy` are the speed of the pointer while she is held and the speed of the body in the air, in points
+   * per second. `board` is true while she sits on the board below the top edge of a window.
    */
   strictObject({
     v: version,
     type: literal('motion.set'),
-    state: picklist(['standing', 'held', 'air', 'landing']),
+    state: picklist(['standing', 'held', 'sitting', 'air', 'landing']),
     vx: optional(velocity),
     vy: optional(velocity),
+    board: optional(boolean()),
+  }),
+  /**
+   * The line that shows where she will sit while she is held. It is drawn at the top edge of a window, or at the
+   * board below it, from `x1` to `x2`. The coordinates are screen points, so the stage can follow its own window
+   * between two messages. `hint` is a dashed line, `sure` a solid one, and `off` hides it.
+   */
+  strictObject({
+    v: version,
+    type: literal('seat.hint'),
+    state: picklist(['off', 'hint', 'sure']),
+    x1: optional(coordinate),
+    x2: optional(coordinate),
+    y: optional(coordinate),
   }),
 ])
 export type StageInbound = InferOutput<typeof stageInboundSchema>
@@ -114,8 +130,16 @@ export const stageOutboundSchema = variant('type', [
   /**
    * The drawn body in the window, in window coordinates. The body process stands her on a window edge
    * by it: its bottom is the sole, and its sides are the sides of the figure.
+   * `sit` is where the seat line and the soles are when she sits, and `grip` is the point of the carried
+   * pose that she is held by. They are in window coordinates, and they are absent until the stage has the anchors.
    */
-  strictObject({ v: version, type: literal('stage.figure'), rect: rectangle }),
+  strictObject({
+    v: version,
+    type: literal('stage.figure'),
+    rect: rectangle,
+    sit: optional(strictObject({ seatY: coordinate, bottom: coordinate })),
+    grip: optional(strictObject({ x: coordinate, y: coordinate })),
+  }),
   strictObject({ v: version, type: literal('stage.fault'), message: faultText }),
 ])
 export type StageOutbound = InferOutput<typeof stageOutboundSchema>
@@ -142,6 +166,18 @@ export const bodyInboundSchema = variant('type', [
     y: coordinate,
     windowX: optional(coordinate),
     windowY: optional(coordinate),
+  }),
+  /**
+   * The pointer and the stage window while she is held. The body process looks for a window to sit on by it.
+   * `x` and `y` are the pointer, `windowX` and `windowY` the top left corner of the stage window.
+   */
+  strictObject({
+    v: version,
+    type: literal('body.drag'),
+    x: coordinate,
+    y: coordinate,
+    windowX: coordinate,
+    windowY: coordinate,
   }),
   /**
    * The speed is the one of the pointer. The body process caps its length. `windowX` and `windowY` are the
@@ -172,6 +208,8 @@ export const bodyInboundSchema = variant('type', [
     windowX: coordinate,
     windowY: coordinate,
     figure: rectangle,
+    /** Where the seat line and the soles are when she sits, in window coordinates. Without it she does not sit. */
+    sit: optional(strictObject({ seatY: coordinate, bottom: coordinate })),
     ownWindowId: optional(pipe(number(), integer(), minValue(1), maxValue(0xFFFFFFFF))),
   }),
   /** She goes to the Dock edge at once. `windowX` is the left edge of the window. Without it she keeps her place. */
@@ -205,6 +243,8 @@ export const bodyOutboundSchema = variant('type', [
     /** The speed of the body in points per second. It is only present in the air. */
     vx: optional(velocity),
     vy: optional(velocity),
+    /** She sits on a window she was put on by hand. `below` is true when she sits on the board below the top edge. */
+    sitting: optional(strictObject({ below: boolean() })),
     /**
      * `say-close` and `say-shake` ask for the line of a window that closed and of a window that shook her
      * off. The body process decides when to say them, one time in three. The text is in the main layer.
@@ -213,6 +253,18 @@ export const bodyOutboundSchema = variant('type', [
       picklist(['landed', 'left-window', 'window-closed', 'covered', 'pushed', 'say-close', 'say-shake']),
       LIMITS.frameEvents,
     ),
+  }),
+  /**
+   * The line for the seat while she is held: where it is, and whether it is dashed (`hint`) or solid (`sure`).
+   * It is sent when the state or the line changes, and `off` when there is no seat.
+   */
+  strictObject({
+    v: version,
+    type: literal('body.hint'),
+    state: picklist(['off', 'hint', 'sure']),
+    x1: optional(coordinate),
+    x2: optional(coordinate),
+    y: optional(coordinate),
   }),
   strictObject({ v: version, type: literal('body.fault'), message: faultText }),
 ])

@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { parseMultiAngleManifest } from './multi-angle'
-import { DEFAULT_POSE_ID, POSE_IDS, POSES, poseManifestUrl } from './pose'
+import { anchorsUrl, DEFAULT_POSE_ID, POSE_IDS, PRELOAD_POSE_IDS, poseOfMotion, POSES, poseManifestUrl } from './pose'
+import { parsePoseAnchors } from './pose-anchors'
 
 const stageDir = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -26,6 +27,30 @@ describe('poses', () => {
       .toBe('file:///opt/natsume/stage/models/natsume/standing/multi-angle-switch.json')
     expect(poseManifestUrl(POSES.standing, 'file:///a%20b/natsume/stage/index.html'))
       .toBe('file:///a%20b/natsume/stage/models/natsume/standing/multi-angle-switch.json')
+    expect(poseManifestUrl(POSES.sit, 'file:///opt/natsume/stage/index.html'))
+      .toBe('file:///opt/natsume/stage/models/natsume/sit/multi-angle-switch.json')
+    expect(anchorsUrl('file:///opt/natsume/stage/index.html'))
+      .toBe('file:///opt/natsume/stage/models/natsume/pose-anchors.json')
+  })
+
+  it('shows the carried pose while she is held, the sit pose while she sits, and the standing pose for the rest', () => {
+    expect(poseOfMotion('held')).toBe('carry')
+    expect(poseOfMotion('sitting')).toBe('sit')
+    for (const state of ['standing', 'air', 'landing'] as const)
+      expect(poseOfMotion(state)).toBe('standing')
+  })
+
+  it('preloads the two poses that are not standing, and nothing else', () => {
+    expect([...PRELOAD_POSE_IDS].sort()).toEqual(['carry', 'sit'])
+    expect(PRELOAD_POSE_IDS).not.toContain(DEFAULT_POSE_ID)
+  })
+
+  it('has anchors that parse, and they agree with the canvas of every pose', () => {
+    const anchors = parsePoseAnchors(readJson(join(stageDir, 'models/natsume/pose-anchors.json')))
+    const standing = readJson(join(stageDir, POSES.standing.manifestPath))
+    expect(anchors.canvas).toEqual(standing.canvas)
+    expect(anchors.standingFootY).toBeLessThan(anchors.canvas.height)
+    expect(anchors.sit.seatSurfaceY).toBeLessThan(anchors.sit.shoeBottomY)
   })
 })
 
@@ -35,9 +60,11 @@ describe.each(POSE_IDS)('the suite of the %s pose', (id) => {
   const manifestJson = readJson(manifestPath)
   const manifest = parseMultiAngleManifest(manifestJson)
 
-  it('is a manifest with the six directions in the order of their switch ids', () => {
-    expect(manifest.angles.map(angle => angle.switchId)).toEqual([0, 1, 2, 3, 4, 5])
-    expect(manifest.angles.map(angle => angle.key)).toEqual(['front', 'l34', 'lside', 'back', 'rside', 'r34'])
+  const directions = id === 'standing' ? ['front', 'l34', 'lside', 'back', 'rside', 'r34'] : ['front']
+
+  it('is a manifest with its directions in the order of their switch ids: six for the standing pose, the front only for the others', () => {
+    expect(manifest.angles.map(angle => angle.switchId)).toEqual(directions.map((_, index) => index))
+    expect(manifest.angles.map(angle => angle.key)).toEqual(directions)
   })
 
   it('uses the switch rules of the design: 4 degrees of hysteresis and a 90 ms crossfade', () => {
@@ -74,9 +101,18 @@ describe.each(POSE_IDS)('the suite of the %s pose', (id) => {
     }
   })
 
-  it('records the size of the canvas that all directions share', () => {
+  it.runIf(id === 'standing')('records the size of the canvas that all directions share', () => {
     expect(manifestJson.canvas.width).toBeGreaterThan(0)
     expect(manifestJson.canvas.height).toBeGreaterThan(0)
+  })
+
+  it('has the expression files in every direction, one for each face of the standing pose', () => {
+    for (const angle of manifest.angles) {
+      const model = readJson(join(manifestDir, angle.model3))
+      const keys = model.FileReferences.Expressions.map((expression: any) => /\.([a-z]+)\.exp3\.json$/.exec(expression.File)?.[1])
+      for (const key of ['angry', 'sad', 'shy', 'sleepy', 'smile', 'surprised'])
+        expect(keys, `${id} ${angle.key}`).toContain(key)
+    }
   })
 
   it('names the expressions by an English key in the file name', () => {
@@ -84,5 +120,15 @@ describe.each(POSE_IDS)('the suite of the %s pose', (id) => {
     const keys = front.FileReferences.Expressions.map((expression: any) => /\.([a-z]+)\.exp3\.json$/.exec(expression.File)?.[1])
 
     expect(keys.sort()).toEqual(['angry', 'sad', 'shy', 'sleepy', 'smile', 'surprised'])
+  })
+
+  it.runIf(id !== 'standing')('has the parameters that the stage writes to the pose, in the model of the pose', () => {
+    for (const angle of manifest.angles) {
+      const model = readJson(join(manifestDir, angle.model3))
+      const display = readJson(join(dirname(join(manifestDir, angle.model3)), model.FileReferences.DisplayInfo))
+      const ids = new Set(display.Parameters.map((parameter: any) => parameter.Id))
+      for (const key of ['ParamBodyAngleX', 'ParamBodyAngleY', 'ParamBodyAngleZ', 'ParamBodyLean', 'ParamArmLSwing', 'ParamArmRSwing', 'ParamBustY'])
+        expect(ids.has(key), `${id} ${angle.key}: ${key}`).toBe(true)
+    }
   })
 })

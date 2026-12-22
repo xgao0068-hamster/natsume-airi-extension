@@ -8,9 +8,11 @@ access. The main layer owns the window, its place, and its size.
 
 1. `main.ts` checks that the Live2D Cubism Core is loaded. If it is not, the page sends
    `stage.fault` (`cubism-core-missing`) and stops. It never sends `stage.ready`.
-2. `stage-app.ts` starts the scene. The scene reads the manifest of the pose, loads the first direction,
+2. `stage-app.ts` starts the scene. The scene reads the manifest of the standing pose, loads the first direction,
    draws one frame, measures the drawn body, and fits it. Then the page sends `stage.ready`.
-3. The other directions of the pose load in the background, one after another.
+3. The rest loads in the background, one after another: the anchors of the poses, the carried pose, the sit pose, and
+   then the other directions of the standing pose. Each model gets its texture on the graphics card when it is
+   loaded, so the first change of pose does not stop for an upload.
 
 ### Messages
 
@@ -21,7 +23,8 @@ access. The main layer owns the window, its place, and its size.
 | `speech.start`, `speech.stop` | Opens and closes the mouth for the announced time. The mouth does not follow the real voice. The channel has no sound level. |
 | `bubble.show`, `bubble.hide` | Shows the text, or hides it. |
 | `visibility.set` | Stops drawing while the window is hidden. |
-| `motion.set` | Shows a pose for what her body does: `held`, `air` (with the speed), `landing`, or `standing`. See below. |
+| `motion.set` | Shows a pose for what her body does: `held` (with the speed of the pointer), `sitting` (with `board`), `air` (with the speed), `landing`, or `standing`. See below. |
+| `seat.hint` | The line of the seat while she is held: `hint` is dashed, `sure` is solid, `off` hides it. The ends and the height are in screen points, so the page keeps the line still while its own window moves. |
 
 | To the main layer | When |
 | --- | --- |
@@ -29,7 +32,7 @@ access. The main layer owns the window, its place, and its size.
 | `hit.region` | When the rectangles of the body, or the bubble, change. At most about ten times a second. |
 | `drag` | A press on her body, its moves, and its end, in screen points. |
 | `chat.open` | A double click on her body. |
-| `stage.figure` | The drawn body in window coordinates: after the first fit, and after each resize, when it changed. The body process puts her feet on a window edge by it. |
+| `stage.figure` | The drawn body in window coordinates: after the first fit, and after each resize, when it changed. The body process puts her feet on a window edge by it. With the anchors read, it also has `sit` (the seat line and the soles of the sit pose) and `grip` (the point of the carried pose that she is held by). |
 | `stage.fault` | A short code. Never a path, a title, or a text. |
 
 ## A pose, its directions, and the hit region
@@ -45,24 +48,63 @@ the breath, the turn of the head, and the expression. It is a little larger than
 smaller. It is reduced to at most 63 rectangles for the main layer, and the bubble takes the last one. The
 page tests a press against the finer mask, so a press next to her does not start a drag.
 
+## The carried pose and the sit pose
+
+Two more suites, `models/natsume/carry/` and `models/natsume/sit/`, each with the front direction only. The art is in
+the same canvas as the standing pose (2048 by 2800), and `models/natsume/pose-anchors.json` has its numbers in
+canvas pixels: the seat surface of the sit pose, the grip point of the carried pose, and how far the head of each
+pose is from the standing head. `pose-anchors.ts` turns them into window points.
+
+- A pose is placed with the fit of the standing pose, moved by its head offset, so the head and the face stay
+  where they are when the pose changes. A change of pose is the crossfade of the direction change (90 ms, the
+  old model stays solid below until the new one is solid): the face does not jump and nothing flashes.
+- Held: the carried pose shows. Her face is surprised, and goes back to plain when she is let go. The body sways
+  with the speed of the pointer (`ParamBodyAngleX`, `Z`, full at 1800 points per second, and only half of it in
+  the tilt), so the hair and the skirt lag behind by the physics of the model. The arms and the legs are in the art.
+  The press point is not where she is held: the main layer glides the window so that the grip point (the back of the
+  collar) is under the pointer.
+- Sitting: the sit pose shows. The body process puts the seat line on the top edge of the window. When she sits
+  on the board below the top edge, the stage also draws a board under her (170 ms to open, from the middle).
+- The yaw is kept while she is held or sits. The carried pose and the sit pose have the front only, and she turns
+  again when she stands.
+- If a pose does not load, she stays in the pose that she has, and the stage reports `pose-preload-failed` or
+  `pose-failed`. The anchors are read after the first frame. Without them the poses show at the standing place, and
+  the body process does not offer a seat.
+
+### The line of the seat and the board
+
+`seat.hint` comes from the body process while she is held. The page draws a line of 2 pixels at the edge, as wide
+as the board: dashed for `hint`, solid for `sure`. It comes in with 120 ms and goes with 60 ms, and it takes the
+accent color of the design tokens, with the color of the ground around it so it is read on any window. The
+line is placed again in each frame from the position of the stage window, because the window moves with
+the pointer and the line does not. The board has the colors of the line and a thickness of 6 pixels, and it opens in
+170 ms. With reduced motion nothing moves: the board is there at once.
+
+### What the poses cost
+
+The art of each of the two poses is one 4096 by 4096 texture of 10 MB (PNG) and a 10 MB `moc3`. The
+poses are loaded at the start and stay, so a change of pose does not wait. A texture of 4096 by 4096 is about 64 MB
+(RGBA, no mipmaps) on the graphics card, so the two poses add about 128 MB there, and the two moc files add about 20 MB
+in the renderer. These numbers are estimates from the sizes. The real figures, from the activity monitor of the
+renderer before and after, are on the black-box list.
+
 ## The make-do poses
 
-The art has no pose for being held, being in the air, or landing yet. `pose-motion.ts` makes them with
-the parameters that every direction has. The values are added on top of what the motion and the physics
-wrote, so the breath and the sway stay: the tilt of the body to the side (`ParamBodyAngleZ`, `X`), the
-lean (`ParamBodyLean`), the swing of the arms (`ParamArmLSwing`, `ParamArmRSwing`), and the bust
-(`ParamBustY`). The skirt and the hair follow by the physics of the model.
+The art has no pose for being in the air or landing yet. `pose-motion.ts` makes them with the parameters that
+every direction has. The values are added on top of what the motion and the physics wrote, so the breath and
+the sway stay: the tilt of the body to the side (`ParamBodyAngleZ`, `X`), the lean (`ParamBodyLean`), the swing of
+the arms (`ParamArmLSwing`, `ParamArmRSwing`), and the bust (`ParamBustY`). The skirt and the hair follow by the
+physics of the model. The parameters that a model does not have are skipped (the library gives an index beyond the
+count for an unknown id, and the code checks it).
 
-- Held: the arms go up, she leans back a little, and her face is surprised. The face goes back to plain
-  when she is let go.
 - In the air: the body tilts into the flight by the sideways speed (full at 1800 points per second), and
-  the arms rise with the fall.
+  the arms rise with the fall. It is the standing pose.
 - Landing: one dip of 150 ms (down and back up), and then she stands. The body does not bounce.
 
 A value of 1 adds the distance from the middle of the range of the parameter to its maximum, and -1 the
 distance to its minimum. The signs of each motion are in one table (`SIGN`), so the black-box test, which
 judges the look, changes a sign in one place. With the system setting for reduced motion, the pose is a
-quarter as large. A real pose can replace this later: only `pose-motion.ts` and `setMotion` change.
+quarter as large.
 
 ## The bubble
 

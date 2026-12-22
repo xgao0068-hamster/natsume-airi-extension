@@ -389,11 +389,68 @@ describe('main layer: the mouse', () => {
     expect(sent[0]).toEqual({ v: 1, type: 'body.configure', tickHz: 60 })
     // The body process has to know where the window is: the pointer alone does not say.
     expect(sent[1]).toEqual({ v: 1, type: 'body.grab', x: HOME.x + 40, y: HOME.y + 100, windowX: HOME.x, windowY: HOME.y })
-    expect(sent[2]).toMatchObject({ v: 1, type: 'body.release', windowX: HOME.x - 300, windowY: HOME.y - 50 })
-    const release = sent[2] as Extract<BodyInbound, { type: 'body.release' }>
+    // The pointer and the window go to the body while she is held, so that it can look for a window to sit on.
+    expect(sent[2]).toEqual({ v: 1, type: 'body.drag', x: HOME.x + 40 - 200, y: HOME.y + 100 - 50, windowX: HOME.x - 200, windowY: HOME.y - 50 })
+    expect(sent[3]).toMatchObject({ v: 1, type: 'body.release', windowX: HOME.x - 300, windowY: HOME.y - 50 })
+    const release = sent[3] as Extract<BodyInbound, { type: 'body.release' }>
     expect(release.vx).toBeLessThan(0)
     // The stage shows her held from the press on.
     expect(t.win().toStage).toContainEqual({ v: 1, type: 'motion.set', state: 'held' })
+  })
+
+  it('holds her by the collar: the window glides until the grip point of the carried pose is under the pointer', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, grip: { x: 180, y: 280 } })
+    // The press is at her feet, 100 points right of the corner and 400 below.
+    const press = { x: HOME.x + 100, y: HOME.y + 400 }
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', ...press })
+    expect(t.win().bounds).toEqual(HOME)
+    t.clock.advance(140)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', ...press })
+    expect(t.win().bounds).toEqual({ ...HOME, x: press.x - 180, y: press.y - 280 })
+    t.clock.advance(16)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: press.x + 50, y: press.y })
+    expect(t.win().bounds).toEqual({ ...HOME, x: press.x + 50 - 180, y: press.y - 280 })
+  })
+
+  it('does not move the window to a grip point at the press: it keeps the grab until the stage tells one', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 100, y: HOME.y + 400 })
+    t.clock.advance(500)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: HOME.x + 110, y: HOME.y + 410 })
+    expect(t.win().bounds).toEqual({ ...HOME, x: HOME.x + 10, y: HOME.y + 10 })
+  })
+
+  it('sends the pointer and the window to the body about 60 times a second at most, while she is held', async () => {
+    const t = await startReady({ body: true })
+    const drags = () => t.children[0]?.sent.filter(message => message.type === 'body.drag') ?? []
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
+    t.clock.advance(4)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: HOME.x + 50, y: HOME.y + 100 })
+    t.clock.advance(4)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: HOME.x + 60, y: HOME.y + 100 })
+    expect(drags()).toHaveLength(1)
+    t.clock.advance(16)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: HOME.x + 70, y: HOME.y + 100 })
+    expect(drags()).toHaveLength(2)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: HOME.x + 70, y: HOME.y + 100 })
+    t.clock.advance(100)
+    expect(drags()).toHaveLength(2)
+  })
+
+  it('shows the carried pose with the speed of the pointer, at most once in 33 ms', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
+    for (let i = 1; i <= 6; i++) {
+      t.clock.advance(16)
+      t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: HOME.x + 40 + 16 * i, y: HOME.y + 100 })
+    }
+    const held = motions(t).filter(message => message.state === 'held')
+    // The press, then one for about each 33 ms of the 96 ms of moves.
+    expect(held.length).toBeGreaterThanOrEqual(3)
+    expect(held.length).toBeLessThanOrEqual(5)
+    expect(held.at(-1)?.vx).toBeCloseTo(1000, 0)
+    expect(held.at(-1)?.vy).toBe(0)
   })
 
   it('takes the mouse for the whole drag, even when the pointer leaves the body', async () => {
@@ -576,6 +633,19 @@ const airFrame = (seq: number, extra: Record<string, unknown> = {}) => ({
 const dockFrame = (seq: number, x: number, events: string[] = []) => ({ v: 1, type: 'body.frame', seq, x, y: 380, standingOn: { kind: 'dock' }, events })
 const motions = (t: Fixture) => t.win().toStage.filter(message => message.type === 'motion.set')
 
+const sitFrame = (seq: number, below: boolean, extra: Record<string, unknown> = {}) => ({
+  v: 1,
+  type: 'body.frame',
+  seq,
+  x: 300,
+  y: 100,
+  standingOn: { kind: 'window', windowId: 7 },
+  sitting: { below },
+  events: ['landed'],
+  ...extra,
+})
+const seatHints = (t: Fixture) => t.win().toStage.filter(message => message.type === 'seat.hint')
+
 describe('main layer: the world of the body', () => {
   it('tells the body the screen, the window, the drawn body, and the number of the window, once the stage knows the figure', async () => {
     const t = await startReady({ body: true })
@@ -592,6 +662,20 @@ describe('main layer: the world of the body', () => {
       figure: FIGURE,
       ownWindowId: 4242,
     })
+  })
+
+  it('tells the body where the seat line and the soles of the sit pose are, and sends the world again when they change', async () => {
+    const t = await startReady({ body: true })
+    const worlds = () => t.children[0]?.sent.filter(message => message.type === 'body.world') ?? []
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    expect(worlds().at(-1)).not.toHaveProperty('sit')
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, sit: { seatY: 390, bottom: 514 }, grip: { x: 180, y: 280 } })
+    expect(worlds()).toHaveLength(2)
+    expect(worlds().at(-1)).toMatchObject({ figure: FIGURE, sit: { seatY: 390, bottom: 514 } })
+    // The grip point is for the drag of the main layer. The body does not need it.
+    expect(worlds().at(-1)).not.toHaveProperty('grip')
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, sit: { seatY: 390, bottom: 514 }, grip: { x: 181, y: 280 } })
+    expect(worlds()).toHaveLength(2)
   })
 
   it('does not send the same world twice, and sends it again when the figure changes', async () => {
@@ -677,6 +761,67 @@ describe('main layer: the pose and the lines', () => {
     t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: HOME.x + 10, y: HOME.y + 10 })
     t.children[0]?.events.onMessage(dockFrame(1, HOME.x, ['landed']))
     expect(motions(t).map(message => message.state)).toEqual(['held', 'landing'])
+  })
+
+  it('shows the sit pose when the body says she sits, with the board when she sits below the top edge', async () => {
+    const t = await startReady({ body: true })
+    const child = t.children[0]
+    child?.events.onMessage(sitFrame(1, false))
+    expect(motions(t)).toEqual([{ v: 1, type: 'motion.set', state: 'sitting', board: false }])
+    // The same frames again do not repeat the message.
+    child?.events.onMessage(sitFrame(2, false, { events: [] }))
+    expect(motions(t)).toHaveLength(1)
+    child?.events.onMessage(sitFrame(3, true, { events: [] }))
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'sitting', board: true })
+  })
+
+  it('shows her standing when the seat ends without a fall: a game, a restart, or being called home', async () => {
+    const t = await startReady({ body: true })
+    const child = t.children[0]
+    child?.events.onMessage(sitFrame(1, true))
+    child?.events.onMessage(dockFrame(2, HOME.x))
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'standing' })
+  })
+
+  it('shows the air and the landing after the seat ends in a fall, as it does for any window', async () => {
+    const t = await startReady({ body: true })
+    const child = t.children[0]
+    child?.events.onMessage(sitFrame(1, false))
+    child?.events.onMessage(airFrame(2))
+    expect(motions(t).at(-1)).toMatchObject({ state: 'air' })
+    child?.events.onMessage(dockFrame(3, 300, ['landed']))
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'landing' })
+  })
+
+  it('holds her again from the seat: the carried pose shows, and the board goes with the state', async () => {
+    const t = await startReady({ body: true })
+    t.children[0]?.events.onMessage(sitFrame(1, true))
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'held' })
+    // A frame while she is held does not move the window or the pose.
+    t.children[0]?.events.onMessage(sitFrame(2, true, { events: [] }))
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'held' })
+  })
+
+  it('passes the line of the seat to the stage while she is held, and the end of it', async () => {
+    const t = await startReady({ body: true })
+    const child = t.children[0]
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
+    child?.events.onMessage({ v: 1, type: 'body.hint', state: 'hint', x1: 400, x2: 600, y: 500 })
+    expect(seatHints(t)).toEqual([{ v: 1, type: 'seat.hint', state: 'hint', x1: 400, x2: 600, y: 500 }])
+    child?.events.onMessage({ v: 1, type: 'body.hint', state: 'sure', x1: 400, x2: 600, y: 500 })
+    expect(seatHints(t).at(-1)).toMatchObject({ state: 'sure' })
+    child?.events.onMessage({ v: 1, type: 'body.hint', state: 'off' })
+    expect(seatHints(t).at(-1)).toEqual({ v: 1, type: 'seat.hint', state: 'off' })
+  })
+
+  it('drops a line that comes after the drag ended, but passes the end of it', async () => {
+    const t = await startReady({ body: true })
+    const child = t.children[0]
+    child?.events.onMessage({ v: 1, type: 'body.hint', state: 'sure', x1: 400, x2: 600, y: 500 })
+    expect(seatHints(t)).toEqual([])
+    child?.events.onMessage({ v: 1, type: 'body.hint', state: 'off' })
+    expect(seatHints(t)).toEqual([{ v: 1, type: 'seat.hint', state: 'off' }])
   })
 
   it('shows her standing again after the release when there is no body process to throw her', async () => {

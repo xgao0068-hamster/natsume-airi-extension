@@ -20,6 +20,7 @@ function setup(options: { spawnThrows?: boolean } = {}) {
   const logger = new MemoryLogger()
   const children: FakeChild[] = []
   const frames: Array<Extract<BodyOutbound, { type: 'body.frame' }>> = []
+  const hints: Array<Extract<BodyOutbound, { type: 'body.hint' }>> = []
   const counts = { restarted: 0, disabled: 0 }
   const spawn: SpawnChild = (events) => {
     if (options.spawnThrows)
@@ -40,6 +41,7 @@ function setup(options: { spawnThrows?: boolean } = {}) {
     clock,
     logger,
     onFrame: next => frames.push(next),
+    onHint: next => hints.push(next),
     onRestarted: () => {
       counts.restarted += 1
     },
@@ -55,10 +57,23 @@ function setup(options: { spawnThrows?: boolean } = {}) {
       clock.advance(250)
     }
   }
-  return { clock, logger, children, frames, counts, supervisor, last, beat }
+  return { clock, logger, children, frames, hints, counts, supervisor, last, beat }
 }
 
 describe('body supervisor', () => {
+  it('passes the line of the seat on, and a line is not a frame: it has no number and does not move the order of the frames', () => {
+    const t = setup()
+    t.supervisor.start()
+    t.last().events.onMessage(frame(5))
+    t.last().events.onMessage({ v: 1, type: 'body.hint', state: 'sure', x1: 1, x2: 2, y: 3 })
+    t.last().events.onMessage({ v: 1, type: 'body.hint', state: 'off' })
+    t.last().events.onMessage(frame(6))
+    expect(t.hints).toEqual([{ v: 1, type: 'body.hint', state: 'sure', x1: 1, x2: 2, y: 3 }, { v: 1, type: 'body.hint', state: 'off' }])
+    expect(t.frames.map(next => next.seq)).toEqual([5, 6])
+    // A line is a sign of life like any message, so it keeps the watchdog quiet.
+    expect(t.supervisor.state).toBe('running')
+  })
+
   it('keeps one child while it sends heartbeats', () => {
     const t = setup()
     t.supervisor.start()

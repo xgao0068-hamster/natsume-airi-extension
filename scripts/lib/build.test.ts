@@ -41,6 +41,23 @@ describe('the build', () => {
     expect((await readdir(join(suite, '00_front'))).length).toBeGreaterThan(10)
   })
 
+  it('puts the carried pose, the sit pose, and the anchors next to the standing pose, with the model files of each', async () => {
+    const outDir = join(await tempDir(), 'natsume')
+    await buildExtension({ ...buildOptions, outDir })
+    const models = join(outDir, 'stage', 'models', 'natsume')
+    expect((await readdir(models)).sort()).toEqual(['carry', 'pose-anchors.json', 'sit', 'standing'])
+    for (const [pose, prefix] of [['carry', 'natsume_carry'], ['sit', 'natsume_sit']] as const) {
+      expect((await readdir(join(models, pose))).sort()).toEqual(['00_front', 'multi-angle-switch.json'])
+      const front = await readdir(join(models, pose, '00_front'))
+      expect(front).toContain(`${prefix}.model3.json`)
+      expect(front).toContain(`${prefix}.moc3`)
+      expect(front).toContain(`${prefix}.physics3.json`)
+      expect(await readdir(join(models, pose, '00_front', `${prefix}.4096`))).toEqual(['texture_00.png'])
+      // Only the runtime files of the model are in the build: no layered source file, no layer list.
+      expect(front.filter(name => /\.(?:psd|py|mjs)$|^layers\.json$/.test(name))).toEqual([])
+    }
+  })
+
   // The stage page loads the Cubism Core with its own script tag, before the bundle. The repository
   // does not hold the Core, so the bundle must not carry one, and it must not fail when it is absent.
   it('makes a stage script that reports a missing Cubism Core instead of throwing', async () => {

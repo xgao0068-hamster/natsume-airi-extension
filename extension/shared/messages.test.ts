@@ -17,8 +17,13 @@ describe('message channels', () => {
       [stageInboundChannel, { v: 1, type: 'visibility.set', visible: false }],
       [stageInboundChannel, { v: 1, type: 'motion.set', state: 'air', vx: 120, vy: -300 }],
       [stageInboundChannel, { v: 1, type: 'motion.set', state: 'landing' }],
+      [stageInboundChannel, { v: 1, type: 'motion.set', state: 'held', vx: -300, vy: 40 }],
+      [stageInboundChannel, { v: 1, type: 'motion.set', state: 'sitting', board: true }],
+      [stageInboundChannel, { v: 1, type: 'seat.hint', state: 'sure', x1: 400, x2: 600, y: 500 }],
+      [stageInboundChannel, { v: 1, type: 'seat.hint', state: 'off' }],
       [stageOutboundChannel, { v: 1, type: 'stage.ready' }],
       [stageOutboundChannel, { v: 1, type: 'stage.figure', rect: { x: 40, y: 60, width: 120, height: 238 } }],
+      [stageOutboundChannel, { v: 1, type: 'stage.figure', rect: { x: 40, y: 60, width: 120, height: 238 }, sit: { seatY: 200, bottom: 280 }, grip: { x: 100, y: 150 } }],
       [stageOutboundChannel, { v: 1, type: 'hit.region', rects: [{ x: 0, y: 0, width: 10, height: 20 }] }],
       [stageOutboundChannel, { v: 1, type: 'drag', phase: 'move', x: 1.5, y: -2 }],
       [bodyInboundChannel, { v: 1, type: 'body.configure', tickHz: 5 }],
@@ -164,6 +169,39 @@ describe('message channels', () => {
     expect(stageInboundChannel.parse({ v: 1, type: 'motion.set', state: 'flying' })).toMatchObject({ ok: false })
     expect(bodyOutboundChannel.parse({ v: 1, type: 'body.frame', seq: 1, x: 0, y: 0, standingOn: { kind: 'air' }, events: ['say-hello'] }))
       .toMatchObject({ ok: false })
+  })
+
+  it('checks the seat: the pose states, the line, the pointer of a held body, and the sit pose of the world', () => {
+    expect(stageInboundChannel.parse({ v: 1, type: 'motion.set', state: 'sitting', board: 'yes' })).toMatchObject({ ok: false })
+    expect(stageInboundChannel.parse({ v: 1, type: 'seat.hint', state: 'solid' })).toMatchObject({ ok: false })
+    expect(stageInboundChannel.parse({ v: 1, type: 'seat.hint', state: 'hint', x1: Number.NaN, x2: 1, y: 1 })).toMatchObject({ ok: false })
+    expect(stageInboundChannel.parse({ v: 1, type: 'seat.hint', state: 'hint', x1: 1, x2: 2, y: 3, title: 'x' })).toMatchObject({ ok: false })
+    expect(stageOutboundChannel.parse({ v: 1, type: 'stage.figure', rect: { x: 0, y: 0, width: 1, height: 1 }, sit: { seatY: 1 } })).toMatchObject({ ok: false })
+    expect(stageOutboundChannel.parse({ v: 1, type: 'stage.figure', rect: { x: 0, y: 0, width: 1, height: 1 }, grip: { x: 1, y: 2, z: 3 } })).toMatchObject({ ok: false })
+
+    expect(bodyInboundChannel.parse({ v: 1, type: 'body.drag', x: 10, y: 20, windowX: 1, windowY: 2 })).toMatchObject({ ok: true })
+    expect(bodyInboundChannel.parse({ v: 1, type: 'body.drag', x: 10, y: 20, windowX: 1 })).toMatchObject({ ok: false })
+    expect(bodyInboundChannel.parse({ v: 1, type: 'body.drag', x: 10, y: 20, windowX: 1, windowY: 2, title: 'x' })).toMatchObject({ ok: false })
+    const world = {
+      v: 1,
+      type: 'body.world',
+      workArea: { x: 0, y: 25, width: 1440, height: 875 },
+      windowWidth: 360,
+      windowHeight: 520,
+      windowX: 0,
+      windowY: 0,
+      figure: { x: 40, y: 90, width: 280, height: 428 },
+      sit: { seatY: 390, bottom: 514 },
+    }
+    expect(bodyInboundChannel.parse(world)).toMatchObject({ ok: true })
+    expect(bodyInboundChannel.parse({ ...world, sit: { seatY: 390 } })).toMatchObject({ ok: false })
+
+    const frame = { v: 1, type: 'body.frame', seq: 1, x: 0, y: 0, standingOn: { kind: 'window', windowId: 4 }, events: ['landed'] }
+    expect(bodyOutboundChannel.parse({ ...frame, sitting: { below: true } })).toMatchObject({ ok: true })
+    expect(bodyOutboundChannel.parse({ ...frame, sitting: { below: 1 } })).toMatchObject({ ok: false })
+    expect(bodyOutboundChannel.parse({ v: 1, type: 'body.hint', state: 'sure', x1: 1, x2: 2, y: 3 })).toMatchObject({ ok: true })
+    expect(bodyOutboundChannel.parse({ v: 1, type: 'body.hint', state: 'off' })).toMatchObject({ ok: true })
+    expect(bodyOutboundChannel.parse({ v: 1, type: 'body.hint', state: 'maybe' })).toMatchObject({ ok: false })
   })
 
   it('does not put the value of a field into the failure detail', () => {

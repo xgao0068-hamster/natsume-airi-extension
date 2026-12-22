@@ -1,0 +1,43 @@
+{
+  "format": "natsume-live2d-pose-anchors-v1",
+  "canvas": {
+    "width": 2048,
+    "height": 2800
+  },
+  "poses": {
+    "standing": {
+      "headband_top_y": 141,
+      "eye_y": 923,
+      "chin_y": 1186,
+      "foot_ground_y": 2660
+    },
+    "sit": {
+      "head_offset_px": [
+        0,
+        80
+      ],
+      "seat_surface_y": 2090,
+      "hand_rest_y": 2087,
+      "shoe_bottom_y": 2702,
+      "legs_below_seat_px": 612
+    },
+    "carry": {
+      "head_offset_px": [
+        0,
+        -50
+      ],
+      "grip_point_xy": [
+        1046,
+        1160
+      ],
+      "headband_top_anchor_xy": [
+        1046,
+        97
+      ],
+      "shoe_tips_y": [
+        2599,
+        2502
+      ]
+    }
+  }
+}

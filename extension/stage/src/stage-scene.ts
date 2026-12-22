@@ -1,9 +1,12 @@
+import type { Renderer } from '@pixi/core'
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
 import type { Rect, Size } from './geometry'
 import type { Mask } from './hit-mask'
 import type { MultiAngle, MultiAngleManifest, MultiAngleSelector } from './multi-angle'
-import type { PoseDefinition } from './pose'
+import type { PoseDefinition, PoseId } from './pose'
+import type { PoseAnchors, PoseGeometry } from './pose-anchors'
+import type { MotionState } from './pose-motion'
 
 import { Application } from '@pixi/app'
 import { ShaderSystem } from '@pixi/core'
@@ -27,7 +30,8 @@ import {
 } from './multi-angle'
 import { OpacityFilter } from './opacity-filter'
 import { artInWindow, computeStandFit, faceRegion } from './placement'
-import { poseManifestUrl } from './pose'
+import { anchorsUrl, POSES, PRELOAD_POSE_IDS, poseManifestUrl, poseOfMotion } from './pose'
+import { parsePoseAnchors, poseFit, poseGeometry } from './pose-anchors'
 import { createPoseMotion, writePose } from './pose-motion'
 
 /**
@@ -37,7 +41,12 @@ import { createPoseMotion, writePose } from './pose-motion'
  * This file is the thin layer over Pixi and the Live2D library. It has no unit test, because it needs
  * WebGL and the Cubism Core. What it does is on the black-box list. Every rule that can be tested
  * without them is in its own file, with a test: `multi-angle.ts` (the turn), `placement.ts` (where she
- * stands), `hit-mask.ts` (the mask), `expressions.ts`, and `mouth.ts`.
+ * stands), `pose-anchors.ts` (where the poses are), `hit-mask.ts` (the mask), `expressions.ts`, and `mouth.ts`.
+ *
+ * The scene holds three suites: the standing pose (six directions), the carried pose, and the sit pose
+ * (the front only for each). The standing front loads first, and the page is ready after it. The carried
+ * and the sit pose load next in the background, then the other standing directions, and each model gets its
+ * texture on the graphics card at once. So a change of pose is a crossfade between models that are ready.
  */
 
 type Model = Live2DModel<Cubism4InternalModel>
@@ -51,9 +60,11 @@ interface ModelExpression {
 interface Loaded {
   model: Model
   angle: MultiAngle
+  pose: PoseId
 }
 
 interface Suite {
+  pose: PoseId
   manifestUrl: string
   manifest: MultiAngleManifest
   selector: MultiAngleSelector
@@ -95,6 +106,8 @@ export interface StageSceneOptions {
   onShape: (shape: BodyShape) => void
   /** Called with a short code for a fault that the page should report. */
   onFault: (code: string) => void
+  /** Called when the places of the poses (the seat line, the grip point) are known or changed. */
+  onGeometry: () => void
 }
 
 /** The time between two updates of the hit mask, in milliseconds. */
@@ -116,8 +129,15 @@ function errorCode(prefix: string, error: unknown): string {
 export class StageScene {
   private readonly app: Application
   private readonly bodyTurn = createBodyTurn(0)
+  /** The suite of the standing pose. It owns the yaw. */
   private suite: Suite | undefined
+  /** The suites of the poses that are not standing, by pose, once their manifests are read. */
+  private readonly otherSuites = new Map<PoseId, Suite>()
   private shown: Loaded | undefined
+  /** The pose that the body asks for now. The model of it shows as soon as it is loaded. */
+  private wantedPose: PoseId = 'standing'
+  private anchors: PoseAnchors | undefined
+  private geometry: PoseGeometry | undefined
   private crossfade: Crossfade | undefined
   private readonly fadeFilters = new Map<Model, OpacityFilter>()
   /** Counts the loads and the teardowns, so that a load that ends after a teardown knows it is stale. */
@@ -128,6 +148,8 @@ export class StageScene {
   private art: Rect | undefined
   /** The scale and the position that all directions share. */
   private currentFit: { scale: number, x: number, y: number } | undefined
+  /** The pivot of the models, in the canvas. All poses share the canvas. */
+  private pivot: { x: number, y: number } | undefined
   /** The drawn area in the window, and the face in it. */
   private bodyRect: Rect | undefined
   private faceRect: Rect | undefined
@@ -200,25 +222,34 @@ export class StageScene {
   // Loading
   // ---------------------------------------------------------------------------
 
-  private async open(): Promise<void> {
-    const manifestUrl = poseManifestUrl(this.options.pose, this.options.pageUrl)
-    const response = await new Promise<unknown>((resolve, reject) => {
+  /** Reads a JSON file of the install folder. */
+  private readJson(url: string): Promise<unknown> {
+    return new Promise<unknown>((resolve, reject) => {
       // `XMLHttpRequest` reads a file of the install folder. `fetch` does not read a `file:` URL.
       const request = new XMLHttpRequest()
-      request.open('GET', manifestUrl)
+      request.open('GET', url)
       request.responseType = 'json'
       request.onload = () => resolve(request.response)
-      request.onerror = () => reject(new Error('manifest-unreadable'))
+      request.onerror = () => reject(new Error('json-unreadable'))
       request.send()
     })
-    const manifest = parseMultiAngleManifest(response)
-    const suite: Suite = {
+  }
+
+  private async openSuite(pose: PoseDefinition): Promise<Suite> {
+    const manifestUrl = poseManifestUrl(pose, this.options.pageUrl)
+    const manifest = parseMultiAngleManifest(await this.readJson(manifestUrl))
+    return {
+      pose: pose.id,
       manifestUrl,
       manifest,
       selector: createMultiAngleSelector(manifest),
       loaded: new Map(),
       loading: new Map(),
     }
+  }
+
+  private async open(): Promise<void> {
+    const suite = await this.openSuite(this.options.pose)
     this.suite = suite
 
     const generation = this.generation
@@ -233,7 +264,7 @@ export class StageScene {
     this.fitAndPlace()
     this.app.render()
     this.updateShape(true)
-    void this.preloadOtherAngles(suite, generation)
+    void this.preloadAll(suite, generation)
   }
 
   /** Loads one direction, hidden, and gives it the placement and the hooks of the scene. */
@@ -254,13 +285,13 @@ export class StageScene {
           return undefined
         }
 
-        const loaded: Loaded = { model, angle }
+        const loaded: Loaded = { model, angle, pose: suite.pose }
         this.prepare(loaded, suite.manifest.switchParameter)
         model.anchor.set(0.5, 0.5)
         model.visible = false
         suite.loaded.set(angle.switchId, loaded)
         this.app.stage.addChild(model)
-        this.placeModel(model)
+        this.placeModel(loaded)
         return loaded
       }
       finally {
@@ -307,18 +338,78 @@ export class StageScene {
     loaded.model.update(16)
   }
 
-  /** Loads the other directions one after another, so that a turn finds them ready. */
-  private async preloadOtherAngles(suite: Suite, generation: number): Promise<void> {
+  /**
+   * Loads what is not loaded yet, one after another, so that a change of pose and a turn find their models ready:
+   * the anchors, then the carried pose and the sit pose, then the other directions of the standing pose. A pose
+   * is wanted first because she is picked up more often than she is turned.
+   */
+  private async preloadAll(suite: Suite, generation: number): Promise<void> {
+    await this.preloadAnchors(generation)
+    for (const id of PRELOAD_POSE_IDS) {
+      if (this.destroyed || generation !== this.generation)
+        return
+      try {
+        const other = await this.openSuite(POSES[id])
+        if (this.destroyed || generation !== this.generation)
+          return
+        this.otherSuites.set(id, other)
+        await this.preloadAngles(other, generation)
+      }
+      catch (error) {
+        // A pose that did not load is shown as the standing pose, and loads again when it is wanted.
+        this.options.onFault(errorCode('pose-preload-failed', error))
+      }
+    }
+    await this.preloadAngles(suite, generation)
+  }
+
+  private async preloadAngles(suite: Suite, generation: number): Promise<void> {
     for (const angle of suite.manifest.angles) {
       if (this.destroyed || generation !== this.generation)
         return
       try {
-        await this.loadAngle(suite, angle, generation)
+        const loaded = await this.loadAngle(suite, angle, generation)
+        if (loaded)
+          this.warmUp(loaded)
       }
       catch (error) {
         // A direction that did not load loads again on its first turn.
         this.options.onFault(errorCode('preload-failed', error))
       }
+    }
+    // A pose that was asked for while it loaded shows now.
+    if (suite.pose === this.wantedPose && suite.pose !== 'standing')
+      void this.showWantedPose()
+  }
+
+  /**
+   * Gives the textures of a model to the graphics card now. A model that is hidden is not drawn, so its
+   * texture would go up at its first frame, and the change of pose would stop for that upload.
+   */
+  private warmUp(loaded: Loaded): void {
+    if (loaded.model.visible)
+      return
+    try {
+      for (const texture of loaded.model.textures)
+        (this.app.renderer as Renderer).texture.bind(texture.baseTexture, 0)
+    }
+    catch (error) {
+      this.options.onFault(errorCode('warm-up-failed', error))
+    }
+  }
+
+  /** Reads the anchors of the poses and works out where they are in the window. Without them the poses show at the standing place. */
+  private async preloadAnchors(generation: number): Promise<void> {
+    try {
+      const anchors = parsePoseAnchors(await this.readJson(anchorsUrl(this.options.pageUrl)))
+      if (this.destroyed || generation !== this.generation)
+        return
+      this.anchors = anchors
+      this.placeAll()
+      this.updateGeometry()
+    }
+    catch (error) {
+      this.options.onFault(errorCode('anchors-failed', error))
     }
   }
 
@@ -356,7 +447,7 @@ export class StageScene {
     return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
   }
 
-  /** Measures the first direction and works out one placement for all directions. */
+  /** Measures the first direction and works out one placement for all directions of the standing pose. */
   private fitAndPlace(): void {
     const model = this.shown?.model
     if (!model)
@@ -365,6 +456,7 @@ export class StageScene {
       this.art = this.measureArt(model)
 
     const pivot = { x: model.pivot.x, y: model.pivot.y }
+    this.pivot = pivot
     const fit = this.art
       ? computeStandFit(this.size, this.art, pivot)
       : undefined
@@ -382,19 +474,48 @@ export class StageScene {
       this.faceRect = undefined
     }
     this.placeAll()
+    this.updateGeometry()
   }
 
-  private placeModel(model: Model): void {
+  /** The fit of the models of a pose: the standing fit, moved so that the head of the pose lies on the standing head. */
+  private fitOf(pose: PoseId): { scale: number, x: number, y: number } | undefined {
     const fit = this.currentFit
+    if (!fit || pose === 'standing' || !this.anchors)
+      return fit
+    return poseFit(fit, this.anchors[pose].headOffset)
+  }
+
+  private placeModel(loaded: Loaded): void {
+    const fit = this.fitOf(loaded.pose)
     if (!fit)
       return
-    model.scale.set(fit.scale, fit.scale)
-    model.position.set(fit.x, fit.y)
+    loaded.model.scale.set(fit.scale, fit.scale)
+    loaded.model.position.set(fit.x, fit.y)
   }
 
   private placeAll(): void {
+    for (const loaded of this.allLoaded())
+      this.placeModel(loaded)
+  }
+
+  /** Every loaded model of every pose. */
+  private *allLoaded(): Generator<Loaded> {
     for (const loaded of this.suite?.loaded.values() ?? [])
-      this.placeModel(loaded.model)
+      yield loaded
+    for (const suite of this.otherSuites.values()) {
+      for (const loaded of suite.loaded.values())
+        yield loaded
+    }
+  }
+
+  /** Works out the seat line and the grip point in the window, and tells the page when they changed. */
+  private updateGeometry(): void {
+    const fit = this.currentFit
+    const pivot = this.pivot
+    if (!this.anchors || !fit || !pivot || !this.art)
+      return
+    this.geometry = poseGeometry(this.anchors, fit, pivot)
+    this.options.onGeometry()
   }
 
   /** The window changed its size. The scene fits the body again. */
@@ -413,6 +534,11 @@ export class StageScene {
     return { body: this.bodyRect, face: this.faceRect }
   }
 
+  /** The seat line, the soles of the sit pose, and the grip point of the carried pose, in the window. They are `undefined` until the anchors are read. */
+  get poses(): PoseGeometry | undefined {
+    return this.geometry
+  }
+
   // ---------------------------------------------------------------------------
   // The hit mask
   // ---------------------------------------------------------------------------
@@ -424,7 +550,7 @@ export class StageScene {
 
   private visibleModels(): Model[] {
     const models: Model[] = []
-    for (const loaded of this.suite?.loaded.values() ?? []) {
+    for (const loaded of this.allLoaded()) {
       if (loaded.model.visible)
         models.push(loaded.model)
     }
@@ -493,15 +619,60 @@ export class StageScene {
   // The turn between directions
   // ---------------------------------------------------------------------------
 
-  /** Turns her to a yaw, in degrees. The scene picks the direction and fades to it. */
+  /**
+   * Turns her to a yaw, in degrees. The scene picks the direction and fades to it. The carried pose and the
+   * sit pose have the front only, so the yaw is kept for the moment she stands again.
+   */
   setYaw(yawDeg: number): void {
     const suite = this.suite
     if (!suite || this.destroyed)
       return
     const yaw = this.bodyTurn.set(yawDeg)
     const angle = suite.selector.update(yaw)
-    if (angle !== this.shown?.angle)
+    if (this.wantedPose === 'standing' && angle !== this.shown?.angle)
       void this.showAngle(suite, angle)
+  }
+
+  /** Shows the model of the pose that the body asks for. A pose that is not loaded yet shows when its load ends. */
+  private async showWantedPose(): Promise<void> {
+    const pose = this.wantedPose
+    const suite = pose === 'standing' ? this.suite : this.otherSuites.get(pose)
+    if (!suite || this.destroyed)
+      return
+    if (pose === 'standing') {
+      const angle = suite.selector.update(this.bodyTurn.yawDeg)
+      if (angle !== this.shown?.angle)
+        await this.showAngle(suite, angle)
+      return
+    }
+    const angle = suite.manifest.angles[0]
+    if (angle && angle !== this.shown?.angle)
+      await this.showPoseAngle(suite, angle)
+  }
+
+  /** Shows the front of a pose that is not standing, after its model is loaded. */
+  private async showPoseAngle(suite: Suite, angle: MultiAngle): Promise<void> {
+    const generation = this.generation
+    try {
+      const loaded = await this.loadAngle(suite, angle, generation)
+      // The scene is gone, or the body asked for another pose while the model loaded.
+      if (!loaded || this.destroyed || generation !== this.generation || this.wantedPose !== suite.pose)
+        return
+      this.switchTo(loaded, suite.manifest.crossfadeMs)
+    }
+    catch (error) {
+      // The pose stays as it is: she keeps the pose that she has, and the next change tries again.
+      this.options.onFault(errorCode('pose-failed', error))
+    }
+  }
+
+  /** Cuts to a loaded model with a crossfade, and gives its face the expression that she has now. */
+  private switchTo(loaded: Loaded, crossfadeMs: number): void {
+    if (this.shown?.model === loaded.model)
+      return
+    this.shown = loaded
+    this.startCrossfade(loaded.model, crossfadeMs)
+    this.applyExpression()
   }
 
   private async showAngle(suite: Suite, angle: MultiAngle): Promise<void> {
@@ -521,13 +692,12 @@ export class StageScene {
     // The yaw moved on while the direction loaded, or the scene is gone.
     if (!loaded || !isCurrentAngleTurn(turn, { generation: this.generation, suite: this.suite, selected: suite.selector.current }))
       return
-    if (!this.shown || this.shown.model === loaded.model)
+    // A direction of the standing pose is not shown while she is held or sits. It shows when she stands again.
+    if (!this.shown || this.shown.model === loaded.model || this.wantedPose !== 'standing')
       return
 
-    this.shown = loaded
-    this.startCrossfade(loaded.model, suite.manifest.crossfadeMs)
     // The face of the new direction takes the expression that she has now.
-    this.applyExpression()
+    this.switchTo(loaded, suite.manifest.crossfadeMs)
   }
 
   /**
@@ -594,7 +764,7 @@ export class StageScene {
 
   /** A model that is not solid has its fade filter. The others have none. */
   private updateFilters(): void {
-    for (const loaded of this.suite?.loaded.values() ?? []) {
+    for (const loaded of this.allLoaded()) {
       const fade = this.fadeFilters.get(loaded.model)
       const wanted = fade ? [fade] : null
       const current = loaded.model.filters
@@ -655,10 +825,11 @@ export class StageScene {
   }
 
   /**
-   * Shows what her body does: held, in the air, landing, or standing. A held body is surprised. The face goes
-   * back to plain when she is let go.
+   * Shows what her body does: held, sitting, in the air, landing, or standing. A held body is in the carried
+   * pose, and a sitting body is in the sit pose. The air and the landing are the standing pose with the make-do
+   * motion. A held body is surprised, and the face goes back to plain when she is let go.
    */
-  setMotion(state: 'standing' | 'held' | 'air' | 'landing', vx = 0, vy = 0): void {
+  setMotion(state: MotionState, vx = 0, vy = 0): void {
     if (this.destroyed)
       return
     const before = this.motion.state
@@ -667,6 +838,11 @@ export class StageScene {
       this.setExpression('surprised')
     else if (before === 'held' && state !== 'held')
       this.setExpression('neutral')
+    const pose = poseOfMotion(state)
+    if (pose !== this.wantedPose) {
+      this.wantedPose = pose
+      void this.showWantedPose()
+    }
   }
 
   startSpeech(durationMs: number): void {
@@ -705,6 +881,7 @@ export class StageScene {
       filter.destroy()
     this.fadeFilters.clear()
     this.suite = undefined
+    this.otherSuites.clear()
     this.shown = undefined
     this.lastMask = undefined
     this.app.destroy(true, { children: true, texture: true, baseTexture: true })

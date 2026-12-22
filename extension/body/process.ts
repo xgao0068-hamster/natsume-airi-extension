@@ -45,6 +45,9 @@ export function startBody(port: ParentPort, executable: string) {
       wantedHz = hz
       applyRate()
     },
+    hint: (hint) => {
+      send({ v: PROTOCOL_VERSION, type: 'body.hint', ...hint })
+    },
   })
 
   scanner = startWindowScanner(
@@ -83,7 +86,10 @@ export function startBody(port: ParentPort, executable: string) {
         character.setWorld(message)
         return
       case 'body.grab':
-        character.grab()
+        character.grab(message.x, message.y, message.windowX, message.windowY)
+        return
+      case 'body.drag':
+        character.drag(message.x, message.y, message.windowX, message.windowY)
         return
       case 'body.release':
         character.release(message.vx, message.vy, message.windowX, message.windowY)
