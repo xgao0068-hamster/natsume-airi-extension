@@ -1,5 +1,6 @@
 import type { StageBridge } from './bridge'
 import type { Rect } from './geometry'
+import type { PointerPlace } from './pointer'
 import type { BodyShape } from './stage-scene'
 
 import { LIMITS } from '../../shared/limits'
@@ -7,7 +8,7 @@ import { reportFault } from './bridge'
 import { BubbleView } from './bubble'
 import { sideTowardCenter, visibleAreaInWindow } from './bubble-layout'
 import { rectsEqual } from './geometry'
-import { dragMessage } from './pointer'
+import { StagePointer } from './pointer'
 import { DEFAULT_POSE_ID, POSES } from './pose'
 import { SeatHintView } from './seat-hint-view'
 import { StageScene } from './stage-scene'
@@ -127,11 +128,30 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   // -------------------------------------------------------------------------
 
   let wantVisible = true
+  const pointer = new StagePointer(message => bridge.send(message))
+  function pointerDown(point: PointerPlace, x: number, y: number): boolean {
+    const onBubble = bubble.contains(x, y)
+    const onBody = !onBubble && stage.contains(x, y)
+    if (onBubble || onBody)
+      bubble.hide()
+    pointer.down(point, onBody)
+    return onBody
+  }
   const syncPaused = (): void => stage.setPaused(!wantVisible || document.hidden)
   document.addEventListener('visibilitychange', syncPaused)
 
   bridge.onMessage((message) => {
     switch (message.type) {
+      case 'pointer.native': {
+        const point = { screenX: message.x, screenY: message.y, timeStamp: message.t }
+        if (message.phase === 'down')
+          pointerDown(point, message.localX, message.localY)
+        else if (message.phase === 'move')
+          pointer.move(point)
+        else
+          pointer.up(point, message.double)
+        return
+      }
       case 'bubble.show':
         bubble.show(message.text, message.ttlMs)
         return
@@ -152,9 +172,13 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         return
       case 'visibility.set':
         wantVisible = message.visible
+        if (!wantVisible)
+          pointer.cancel()
         syncPaused()
         return
       case 'motion.set':
+        if (message.state === 'standing')
+          pointer.cancelDrag()
         stage.setMotion(message.state, message.vx, message.vy)
         // The board is under her while she sits below the top edge of a window. It closes when she leaves.
         seatView.setBoard(message.state === 'sitting' && message.board === true, stage.body.body, stage.poses?.sit.seatY)
@@ -180,43 +204,16 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   // The pointer: a press on her body starts a drag, a double click opens the chat
   // -------------------------------------------------------------------------
 
-  let dragging = false
-
   document.addEventListener('pointerdown', (event) => {
     if (event.button !== 0)
       return
-    // A press on the bubble closes it. The bubble takes the mouse so that it can be closed.
-    if (bubble.contains(event.clientX, event.clientY)) {
-      bubble.hide()
-      return
-    }
-    // Only a press on her body starts a drag. The mask is finer than the rectangles of the main layer.
-    if (!stage.contains(event.clientX, event.clientY))
-      return
-    dragging = true
-    document.documentElement.setPointerCapture(event.pointerId)
-    bubble.hide()
-    bridge.send(dragMessage('start', event))
+    if (pointerDown(event, event.clientX, event.clientY))
+      document.documentElement.setPointerCapture(event.pointerId)
   })
 
-  document.addEventListener('pointermove', (event) => {
-    if (dragging)
-      bridge.send(dragMessage('move', event))
-  })
-
-  function endDrag(event: PointerEvent): void {
-    if (!dragging)
-      return
-    dragging = false
-    bridge.send(dragMessage('end', event))
-  }
-  document.addEventListener('pointerup', endDrag)
-  document.addEventListener('pointercancel', endDrag)
-
-  document.addEventListener('dblclick', (event) => {
-    if (stage.contains(event.clientX, event.clientY))
-      bridge.send({ v: 1, type: 'chat.open' })
-  })
+  document.addEventListener('pointermove', event => pointer.move(event))
+  document.addEventListener('pointerup', event => pointer.up(event, event.detail === 2))
+  document.addEventListener('pointercancel', event => pointer.cancel(event))
 
   // The window has no menu of its own. The right button does nothing.
   document.addEventListener('contextmenu', event => event.preventDefault())

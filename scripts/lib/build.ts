@@ -150,7 +150,9 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
     throw new Error(`The output has imports that the host cannot resolve: ${unresolved.join(', ')}`)
 
   const compile = options.compileWindowHelper ?? compileWindowHelper
-  await compile(join(bodySourceDir, 'windows.swift'), join(dirname(entryFile), 'natsume-windows'))
+  const windowHelper = join(dirname(entryFile), 'natsume-windows')
+  await compile(join(bodySourceDir, 'windows.swift'), windowHelper)
+  await copyFile(windowHelper, join(dirname(entryFile), 'natsume-input'))
   // The stage page and its preload script are loaded by the window as files. The preload
   // script is CommonJS and cannot be bundled into the entry module.
   await mkdir(join(outDir, 'stage'), { recursive: true })

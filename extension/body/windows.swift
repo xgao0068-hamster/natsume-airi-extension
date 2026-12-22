@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Darwin
 import Dispatch
@@ -94,6 +95,125 @@ private func stream(parent: pid_t) throws {
     }
 }
 
+private struct PanelUpdate: Decodable {
+    struct Bounds: Decodable {
+        let x: CGFloat
+        let y: CGFloat
+        let width: CGFloat
+        let height: CGFloat
+    }
+    let type: String
+    let windowId: CGWindowID?
+    let bounds: Bounds?
+    let ignore: Bool?
+}
+
+private final class InputPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+private final class InputView: NSView {
+    var stageWindow: CGWindowID = 0
+    private var pressed = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        pressed = true
+        emit("down", event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if pressed { emit("move", event) }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if pressed { emit("up", event) }
+        pressed = false
+    }
+
+    func reset() { pressed = false }
+
+    private func emit(_ phase: String, _ event: NSEvent) {
+        guard let window, let screenTop = NSScreen.screens.first?.frame.maxY else { return }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        let local = convert(event.locationInWindow, from: nil)
+        let packet: [String: Any] = [
+            "v": 1, "type": "body.pointer", "windowId": stageWindow, "phase": phase,
+            "x": point.x, "y": screenTop - point.y, "localX": local.x, "localY": bounds.height - local.y,
+            "t": event.timestamp * 1000, "double": event.clickCount == 2,
+        ]
+        do {
+            var line = try JSONSerialization.data(withJSONObject: packet)
+            line.append(0x0A)
+            try FileHandle.standardOutput.write(contentsOf: line)
+        } catch {
+            exit(1)
+        }
+    }
+}
+
+private func inputPanel(parent: pid_t, host: pid_t) {
+    guard parent > 1, getppid() == parent else { exit(1) }
+    let watcher = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())
+    watcher.setEventHandler { _exit(0) }
+    watcher.activate()
+    defer { watcher.cancel() }
+    guard getppid() == parent else { exit(1) }
+
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let panel = InputPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                           backing: .buffered, defer: false)
+    panel.isOpaque = false
+    // WindowServer passes events through fully clear pixels. One thousandth is enough to receive them.
+    panel.backgroundColor = NSColor.black.withAlphaComponent(0.001)
+    panel.hasShadow = false
+    panel.hidesOnDeactivate = false
+    panel.collectionBehavior = [.stationary, .ignoresCycle]
+    panel.level = .floating
+    panel.ignoresMouseEvents = true
+    let view = InputView(frame: .zero)
+    panel.contentView = view
+
+    DispatchQueue.global().async {
+        let decoder = JSONDecoder()
+        while let line = readLine() {
+            guard let update = try? decoder.decode(PanelUpdate.self, from: Data(line.utf8)) else { _exit(1) }
+            DispatchQueue.main.async {
+                if update.type == "body.activate-chat" {
+                    // This request comes from the app after two taps were recognized on the body.
+                    NSRunningApplication(processIdentifier: host)?.activate(options: [])
+                    return
+                }
+                guard update.type == "body.input-panel", let windowId = update.windowId, let ignore = update.ignore else {
+                    _exit(1)
+                }
+                if windowId != view.stageWindow {
+                    panel.orderOut(nil)
+                    view.reset()
+                    view.stageWindow = windowId
+                }
+                guard let bounds = update.bounds, let screenTop = NSScreen.screens.first?.frame.maxY else {
+                    panel.ignoresMouseEvents = true
+                    panel.orderOut(nil)
+                    view.reset()
+                    return
+                }
+                let frame = NSRect(x: bounds.x, y: screenTop - bounds.y - bounds.height,
+                                   width: bounds.width, height: bounds.height)
+                if panel.frame != frame { panel.setFrame(frame, display: false) }
+                panel.ignoresMouseEvents = ignore
+                if !panel.isVisible {
+                    panel.order(.above, relativeTo: Int(windowId))
+                }
+            }
+        }
+        _exit(0)
+    }
+    app.run()
+}
+
 do {
     let arguments = Array(CommandLine.arguments.dropFirst())
     switch arguments.first {
@@ -104,6 +224,9 @@ do {
     case "--stream" where arguments.count == 2:
         guard let parent = pid_t(arguments[1]) else { exit(2) }
         try stream(parent: parent)
+    case "--input-panel" where arguments.count == 3:
+        guard let parent = pid_t(arguments[1]), let host = pid_t(arguments[2]), host > 1 else { exit(2) }
+        inputPanel(parent: parent, host: host)
     default:
         exit(2)
     }

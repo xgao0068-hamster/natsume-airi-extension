@@ -1564,18 +1564,25 @@ describe('main layer: the page of the stage dies while she is off the ground', (
     expect(sent(t).slice(before).map(message => message.type)).not.toContain('body.world')
 
     const beforeLoad = sent(t).length
+    // The old pointer's release cannot arrive after the renderer dies. The body's first home frame
+    // may arrive before the replacement page is ready, so the page needs an explicit pose.
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x, ['landed']), y: placed.y })
     pageLoads(t)
     const after = sent(t).slice(beforeLoad)
     expect(after.map(message => message.type).filter(type => type === 'body.world' || type === 'body.home')).toEqual(['body.world', 'body.home'])
     expect(after.find(message => message.type === 'body.world')).toMatchObject({ windowX: placed.x, windowY: placed.y })
     expect(after.find(message => message.type === 'body.home')).toMatchObject({ windowX: placed.x, windowY: placed.y })
     expect(t.win().bounds).toEqual(placed)
+    expect(t.win().toStage.filter(message => message.type === 'motion.set')).toEqual([
+      { v: 1, type: 'motion.set', state: 'standing' },
+    ])
 
     // She can be picked up again at once.
     const grabs = ofType(t, 'body.grab').length
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: placed.x + 137, y: placed.y + 200 })
     expect(ofType(t, 'body.grab')).toHaveLength(grabs + 1)
     expect(ofType(t, 'body.grab').at(-1)).toMatchObject({ windowX: placed.x, windowY: placed.y })
+    expect(t.win().toStage.at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'held' })
   })
 
   for (const [what, frame] of [['sitting', sitFrame(1, false)], ['in the air', airFrame(1)]] as const) {

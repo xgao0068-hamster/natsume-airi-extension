@@ -30,6 +30,7 @@ export interface SupervisorOptions {
   onFrame: (frame: Extract<BodyOutbound, { type: 'body.frame' }>) => void
   /** The line of the seat while she is held. It is not a frame: it has no sequence number and the order is the order of arrival. */
   onHint?: (hint: Extract<BodyOutbound, { type: 'body.hint' }>) => void
+  onPointer?: (pointer: Extract<BodyOutbound, { type: 'body.pointer' }>) => void
   /** The child was started again after a failure. The position of the body is not known any more. */
   onRestarted?: () => void
   /** Three failures in a row. The supervisor does not start the child again. */
@@ -211,6 +212,8 @@ export class BodySupervisor {
     }
     if (message.type === 'body.hint')
       this.options.onHint?.(message)
+    if (message.type === 'body.pointer')
+      this.options.onPointer?.(message)
     this.settleMatching(message)
   }
 

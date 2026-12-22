@@ -56,12 +56,23 @@ const rectangle = strictObject({
   width: bounded(0, 1_000_000),
   height: bounded(0, 1_000_000),
 })
+const nativeWindowId = pipe(number(), integer(), minValue(1), maxValue(0xFFFFFFFF))
+const pointerFields = {
+  phase: picklist(['down', 'move', 'up']),
+  x: coordinate,
+  y: coordinate,
+  localX: coordinate,
+  localY: coordinate,
+  t: eventTime,
+  double: boolean(),
+}
 
 // ---------------------------------------------------------------------------
 // Main layer -> stage (renderer process)
 // ---------------------------------------------------------------------------
 
 export const stageInboundSchema = variant('type', [
+  strictObject({ v: version, type: literal('pointer.native'), ...pointerFields }),
   strictObject({
     v: version,
     type: literal('bubble.show'),
@@ -156,6 +167,14 @@ export type StageOutbound = InferOutput<typeof stageOutboundSchema>
 // ---------------------------------------------------------------------------
 
 export const bodyInboundSchema = variant('type', [
+  strictObject({ v: version, type: literal('body.activate-chat') }),
+  strictObject({
+    v: version,
+    type: literal('body.input-panel'),
+    windowId: nativeWindowId,
+    bounds: optional(rectangle),
+    ignore: boolean(),
+  }),
   strictObject({
     v: version,
     type: literal('body.configure'),
@@ -248,6 +267,7 @@ const standingOn = variant('kind', [
 ])
 
 export const bodyOutboundSchema = variant('type', [
+  strictObject({ v: version, type: literal('body.pointer'), windowId: nativeWindowId, ...pointerFields }),
   strictObject({ v: version, type: literal('body.heartbeat'), seq: sequence }),
   strictObject({
     v: version,

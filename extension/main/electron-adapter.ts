@@ -1,5 +1,6 @@
 import type * as ElectronModule from 'electron'
 
+import type { BodyInbound } from '../shared'
 import type { SocketLike } from './channel-client'
 import type { MainLayerDeps } from './main-layer'
 import type { OfficialWindow } from './official-windows'
@@ -9,9 +10,12 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
+import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
 
+import { prepareAiriChat } from './airi-chat'
 import { utilityChildHandle } from './body-child'
-import { isChatUrl } from './official-windows'
+import { isChatUrl, pickChatWindow } from './official-windows'
 import { STAGE_WINDOW_OPTIONS } from './stage-window'
 
 /**
@@ -77,17 +81,50 @@ function wrapStageWindow(electron: Electron, window: ElectronModule.BrowserWindo
   const { ipcMain } = electron
   const contents = window.webContents
   const id = window.id
+  let sendPanel: ((message: Extract<BodyInbound, { type: 'body.input-panel' }>) => void) | undefined
+  let ignore = true
+  let inputWindowId: number | undefined
+  function syncInputPanel(): void {
+    if (!sendPanel || window.isDestroyed())
+      return
+    inputWindowId ??= nativeWindowId(window)
+    if (inputWindowId === undefined)
+      return
+    const bounds = window.isVisible() ? window.getBounds() : undefined
+    sendPanel({ v: 1, type: 'body.input-panel', windowId: inputWindowId, bounds, ignore })
+  }
   onOwnId(id)
   return {
     id,
-    nativeId: () => nativeWindowId(window),
+    nativeId: () => inputWindowId ?? nativeWindowId(window),
     isDestroyed: () => window.isDestroyed(),
     isVisible: () => window.isVisible(),
     getBounds: () => window.getBounds(),
-    setBounds: bounds => window.setBounds(bounds),
-    showInactive: () => window.showInactive(),
-    hide: () => window.hide(),
-    setIgnoreMouse: ignore => window.setIgnoreMouseEvents(ignore, { forward: true }),
+    setBounds: (bounds) => {
+      window.setBounds(bounds)
+      syncInputPanel()
+    },
+    showInactive: () => {
+      window.showInactive()
+      syncInputPanel()
+    },
+    hide: () => {
+      window.hide()
+      syncInputPanel()
+    },
+    setIgnoreMouse: (value) => {
+      ignore = value
+      if (sendPanel)
+        syncInputPanel()
+      else
+        window.setIgnoreMouseEvents(value, { forward: true })
+    },
+    useInputPanel: (send) => {
+      sendPanel = send
+      window.setIgnoreMouseEvents(true, { forward: true })
+      // Give the panel process time to start while the stage page loads.
+      syncInputPanel()
+    },
     postToStage: json => contents.send(MAIN_TO_STAGE, json),
     // At once, and off the screen first. `close()` asks the page first, and a page whose renderer is gone or
     // hangs may never answer, so its window would stay where she was.
@@ -95,6 +132,7 @@ function wrapStageWindow(electron: Electron, window: ElectronModule.BrowserWindo
       if (window.isDestroyed())
         return
       window.hide()
+      syncInputPanel()
       window.destroy()
     },
     onStageMessage: (callback) => {
@@ -184,6 +222,37 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       }))
   }
 
+  async function openOfficialChat(current: () => boolean, activateHost: () => void): Promise<boolean> {
+    const renderer = pathToFileURL(join(app.getAppPath(), 'out', 'bundle', 'renderer', 'index.html'))
+    const character = BrowserWindow.getAllWindows().find((window) => {
+      if (window.isDestroyed() || ownIds.has(window.id))
+        return false
+      const url = URL.parse(window.webContents.getURL())
+      return url?.protocol === renderer.protocol && url.pathname === renderer.pathname
+        && url.hash === '#/' && url.searchParams.get('synced-leader') === 'true'
+    })
+    if (character) {
+      const prepared = await character.webContents.executeJavaScript(`(${prepareAiriChat.toString()})()`).catch(() => false)
+      if (prepared !== true)
+        return false
+    }
+    for (let attempt = 0; attempt < 2 && current(); attempt += 1) {
+      const chat = pickChatWindow(listOfficialWindows())
+      if (!chat)
+        return false
+      if (!chat.isVisible() || !chat.isFocused?.()) {
+        chat.bringToFront?.()
+        activateHost()
+      }
+      // The attached floating window can still receive a hide from the character window.
+      // Check after host window events settle, and give an overtaken show one more try.
+      await delay(160)
+      if (!chat.isDestroyed() && chat.isVisible() && chat.isFocused?.())
+        return true
+    }
+    return false
+  }
+
   /** Calls the callback when a window of the app is shown, also a window that is made later. */
   function watchOfficialWindows(callback: () => void): () => void {
     const watched = new Map<ElectronModule.BrowserWindow, () => void>()
@@ -236,6 +305,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       getWorkAreas: () => screen.getAllDisplays().map(display => display.workArea),
     },
     listOfficialWindows,
+    openOfficialChat,
     watchOfficialWindows,
     onQuit: (callback) => {
       app.once('before-quit', callback)

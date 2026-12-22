@@ -3,11 +3,14 @@ import type { BodyOutbound } from '../shared'
 import type { FrameOut } from './character'
 import type { WindowSnapshot } from './window-scanner'
 
+import { spawn } from 'node:child_process'
+import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
-import { bodyInboundChannel, PROTOCOL_VERSION } from '../shared'
+import { bodyInboundChannel, bodyOutboundChannel, PROTOCOL_VERSION } from '../shared'
+import { LineBuffer } from '../main/line-buffer'
 import { createCharacter } from './character'
 import { IDLE_SCAN_HZ, startWindowScanner } from './window-scanner'
 
@@ -69,12 +72,41 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
   const timer = setInterval(heartbeat, 250)
   heartbeat()
 
+  let panel: ReturnType<typeof startPanel> | undefined
+  let stopping = false
+  function startPanel() {
+    const inputHelper = join(dirname(executable), 'natsume-input')
+    const child = spawn(inputHelper, ['--input-panel', String(process.pid), String(process.ppid)], { stdio: ['pipe', 'pipe', 'ignore'] })
+    const lines = new LineBuffer(1024)
+    child.on('error', () => child.kill())
+    child.stdin.on('error', () => child.kill())
+    child.stdout.on('data', (chunk: Buffer) => {
+      for (const line of lines.push(chunk)) {
+        const parsed = line.kind === 'line' ? bodyOutboundChannel.parse(line.text) : undefined
+        if (parsed?.ok && parsed.value.type === 'body.pointer')
+          send(parsed.value)
+      }
+    })
+    child.on('close', () => {
+      if (!stopping)
+        process.exit(1)
+    })
+    return child
+  }
+
   function receive(event: { data: unknown }) {
     const parsed = bodyInboundChannel.parse(event.data)
     if (!parsed.ok)
       return
     const message = parsed.value
     switch (message.type) {
+      case 'body.activate-chat':
+        panel?.stdin.write(`${JSON.stringify(message)}\n`)
+        return
+      case 'body.input-panel':
+        panel ??= startPanel()
+        panel.stdin.write(`${JSON.stringify(message)}\n`)
+        return
       case 'body.configure':
         configuredHz = message.tickHz
         applyRate()
@@ -107,6 +139,8 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
   return {
     get windows() { return windows },
     stop() {
+      stopping = true
+      panel?.kill()
       port.off('message', receive)
       clearInterval(timer)
       character.stop()
