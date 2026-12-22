@@ -9,6 +9,8 @@ export interface OfficialWindow {
   isAlwaysOnTop: () => boolean
   /** True for the window that has the title of the official character window. It is read here and never logged or sent. */
   hasCharacterTitle: () => boolean
+  /** True for a window that shows the chat page of the official app. It is read here and never logged or sent. */
+  isChatPage: () => boolean
   hide: () => void
   show: () => void
   isDestroyed: () => boolean
@@ -28,6 +30,15 @@ export function pickCharacterWindow(windows: readonly OfficialWindow[]): Officia
     return floating[0]
   const titled = floating.filter(window => window.hasCharacterTitle())
   return titled.length === 1 ? titled[0] : undefined
+}
+
+/**
+ * Picks the official chat window: the one window that shows the chat page and is not the one that
+ * the hider hid. Two chat windows, or none, give no answer, and the caller says so in the bubble.
+ */
+export function pickChatWindow(windows: readonly OfficialWindow[], exclude?: OfficialWindow): OfficialWindow | undefined {
+  const chats = windows.filter(window => window !== exclude && !window.isDestroyed() && window.isChatPage())
+  return chats.length === 1 ? chats[0] : undefined
 }
 
 /**
@@ -66,6 +77,21 @@ export class OfficialWindowHider {
     }
     catch {
       this.logger.warn(logLine('official-window-hide-failed'))
+      return false
+    }
+  }
+
+  /** Shows the official chat window. It returns `false` when there is not exactly one. */
+  openChat(): boolean {
+    const target = pickChatWindow(this.listWindows(), this.hidden)
+    if (!target)
+      return false
+    try {
+      target.show()
+      return true
+    }
+    catch {
+      this.logger.warn(logLine('official-chat-show-failed'))
       return false
     }
   }
