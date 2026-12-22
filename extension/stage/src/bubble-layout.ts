@@ -173,10 +173,14 @@ export function placeBubble(input: BubbleLayoutInput): BubblePlacement {
   }, undefined)
 
   if (!largest) {
-    const width = Math.max(1, Math.min(maxWidth, safe.width || input.visible.width))
-    const height = Math.max(1, Math.min(input.measure(width).height, safe.height || input.visible.height))
+    // A visible area that is narrower than the two margins has no room for them. In that direction
+    // the bubble takes the visible area itself.
+    const across = safe.width > 0 ? safe : input.visible
+    const down = safe.height > 0 ? safe : input.visible
+    const width = Math.min(maxWidth, across.width)
+    const height = Math.min(input.measure(width).height, down.height)
     return {
-      rect: { x: safe.x, y: safe.y, width, height },
+      rect: { x: across.x, y: down.y, width, height },
       spot: 'above',
       scrolls: true,
     }

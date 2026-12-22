@@ -85,6 +85,11 @@ function G:count(now)
   return #keep
 end
 
+-- 要经控制口告诉扩展的开关（薄壳重载、扩展晚启动时对一次状态）。F 是 init.lua 的 flags；专注（studying）、微信、安静的应用不算
+function G.switches(F)
+  return { game = F.game == true, dnd = F.focus == true }
+end
+
 -- 返回 true；或 "wait", 原因（等一会儿再问）；或 false, 原因（这句不说了）
 local fullscreenKeys = { copy = true, paste = true, save = true }
 function G:check(kind, now, s, action)

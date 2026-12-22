@@ -113,9 +113,16 @@ yet, which is a known gap.
   of the launcher (`launcher.done`, `launcher.fail`). The shell sends them as `say` (a bubble) and `react` (an expression).
 - `say` only shows the text. It does not go to a model. The shell never adds a window title, the text of the clipboard,
   or the name of an app: it passes on the line that a watcher already made for the bubble.
-- The extension is not running (no socket file), or it does not answer: the command is dropped quietly.
-  Each command uses its own short connection with a timeout, and at most 8 are open at once, so nothing waits
-  and nothing piles up.
+- The extension is not running (no socket file), or it does not answer: the command is dropped quietly, and
+  the natsume service does not report that she is visible. The log gets one line for one time without the
+  extension. Each command uses its own short connection with a timeout, and at most 8 are open at once, so
+  nothing waits and nothing piles up.
+- Quiet times: a game in front sends `quiet` with the reason `game` (she stays on the Dock and says nothing),
+  and do-not-disturb sends `quiet` with the reason `dnd` (she is hidden). A meeting uses `hide` and `show`.
+  WeChat in front, a study timer, and quiet apps are not sent.
+- Every few seconds the shell connects to the socket and writes nothing. When the extension is new (started
+  late, or restarted), or after a reload of Hammerspoon, it sends `hide` when she is hidden, and `quiet` on or
+  off for `game` and `dnd`.
 - The old questions ("is she lifted", "is she sitting") get the answer "no". The watchers then say their lines as usual.
 - The log has the type of a command and the reason of a drop, never the text.
 
@@ -140,8 +147,8 @@ The update script of the settings panel is not copied. It assumes the layout of 
   `plugins/natsume-settings/panel_spec.lua`, `plugins/natsume/voice_spec.lua`, and `test/paths_spec.lua` are the ones known to need an update.
 - With the launcher handed to Raycast, the screens of the launcher (osu! record, today's summary, timers, alarms,
   the player, clipboard, files, and the rest) are gone, and Raycast has only some of them. See the section above.
-- The shell sends the hidden state and the size to the extension once, when it starts. A command that finds the
-  extension not running is dropped, and nothing is sent again later.
+- The shell sends the size to the extension once, when it starts. A `size`, `say`, `react`, or `show` that
+  finds the extension not running is dropped and is not sent again.
 
 ## Install
 

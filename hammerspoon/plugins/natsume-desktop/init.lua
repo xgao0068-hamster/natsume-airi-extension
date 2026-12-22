@@ -245,6 +245,7 @@ return {
         return s
       end,
       quiet = function() return F.focus or F.meeting or F.game or F.wechat or F.studying or F.appQuiet end,
+      switches = function() return G.switches(F) end,   -- 薄壳对状态用：只有勿扰和游戏
       refreshApp = function() if D.w.apps and D.w.apps.refresh then D.w.apps.refresh() end end,   -- 按真前台重对一次「安静的应用」（#242，companion.lua 查之前调）
       lineList = function() return L.lineList() end,   -- 第七批 10：面板「她说的话」
       tier = function() return L.tierOf(cfg) end,      -- 第八批：现在是哪一档（quiet / normal / more / custom）

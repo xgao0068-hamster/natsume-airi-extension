@@ -3,6 +3,10 @@
 local T = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "../../test/framework.lua")
 local it, eq, ok, same = T.it, T.eq, T.ok, T.same
 local S = require("plugins.natsume.thin-shell")
+local G = require("plugins.natsume-desktop.gate")
+
+-- 下面有的用例换掉这几样，换之前先记着
+local real = { attributes = hs.fs.attributes, appWatcher = hs.application.watcher, front = hs.application.frontmostApplication }
 
 local function make(saved)
   local sent, events, saves = {}, {}, {}
@@ -299,6 +303,7 @@ it("launcher.done 出 smile 和台词，launcher.fail 出 sad 和台词，natsum
       return timer
     end,
     drop = function(timer) dropped[#dropped + 1] = timer end,
+    keep = function(o) return o end,
     use = function() return nil end,
   }
   hs.fs.attributes = function() return "socket" end
@@ -325,6 +330,204 @@ it("launcher.done 出 smile 和台词，launcher.fail 出 sad 和台词，natsum
   eq(#dropped, 5, "每个答完的连接放掉自己的计时器，不在插件里留着")
   eq(#timers, 5)
   svc.stop()
+end)
+
+T.section("安静时段：真的监视器、真的总线、真的控制口客户端")
+
+local SOCK = "/tmp/natsume-thin-shell-spec.sock"
+local OSU, FINDER = "sh.ppy.osu.lazer", "com.apple.finder"
+
+-- 假的只有套接字、套接字文件、前台应用和时钟。连上、写、答复都是当场的。
+-- opts.present = false：扩展没在跑。opts.front：起来时前台的应用。
+local function wired(opts)
+  opts = opts or {}
+  local bus = require("core.bus").new()
+  local w = { present = opts.present ~= false, listening = true, ino = 1, front = opts.front or FINDER, lines = {}, timers = {}, kept = {} }
+
+  hs.fs.attributes = function(path, what)
+    if path ~= SOCK then return real.attributes(path, what) end
+    if not w.present then return nil end
+    if what == "mode" then return "socket" end
+    return { ino = w.ino, change = 0, modification = 0 }
+  end
+  hs.socket = { new = function(callback)
+    local s = {}
+    function s:connect(_, done) if w.listening then done() end end
+    function s:write(data) w.lines[#w.lines + 1] = (data:gsub("\n$", "")) end
+    function s:read() callback('{"v":1,"ok":true}\n') end
+    function s:disconnect() end
+    return s
+  end }
+  hs.application.frontmostApplication = function() return { bundleID = function() return w.front end } end
+  hs.application.watcher = { activated = 5, terminated = 2, new = function(fn)
+    w.appEvent = fn
+    return { start = function(self) return self end, stop = function() end }
+  end }
+
+  local function after(_, fn)
+    local timer = { fn = fn, stopped = false }
+    function timer:stop() self.stopped = true end
+    w.timers[#w.timers + 1] = timer
+    return timer
+  end
+  local function context(name, extra)
+    local ctx = { after = after, drop = function() end, keep = function(o) w.kept[#w.kept + 1] = o; return o end,
+      on = function(ev, fn) return bus.on(ev, fn, name) end, emit = function(ev, ...) return bus.emit(ev, ...) end }
+    ctx.use = extra or function() return nil end
+    return ctx
+  end
+
+  -- natsume-desktop 这一头：真的 watch/game.lua、watch/focus.lua、gate.switches
+  local F = { focus = false, game = false }
+  local Fo = require("plugins.natsume-desktop.watch.focus")
+  Fo.dir = T.tmp .. "/focus-state"
+  Fo.file = Fo.dir .. "/focus"
+  os.remove(Fo.file)
+
+  -- 和真的启动顺序一样：natsume 在 natsume-desktop 前面（plugins.json）
+  w.svc = S.start(context("natsume", function(name)
+    if name == "desktop" then return { switches = function() return G.switches(F) end } end
+  end), { path = function() return SOCK end, ja = {}, voice = {}, log = function() end })
+
+  local D = { ctx = context("natsume-desktop"), flags = F, cfg = {}, G = G, w = {}, log = function() end,
+    now = os.time, category = function() return nil end, emit = function() end, on = function() end }
+  require("plugins.natsume-desktop.watch.game").start(D)
+  Fo.start(D)
+
+  w.F, w.bus = F, bus
+  function w.activate(bid) w.front = bid; w.appEvent(nil, 5) end
+  function w.dnd(on)
+    T.write(Fo.file, on and "on\n" or "off\n")
+    for _, watcher in ipairs(T.fake.watchers) do watcher.fn({ Fo.file }) end
+  end
+  -- 定时看一眼扩展在不在的那个计时器走一下
+  function w.poll()
+    for _, o in ipairs(w.kept) do if o.every then o.fn() end end
+  end
+  -- 让连接的超时计时器到点
+  function w.expire()
+    local list = w.timers
+    w.timers = {}
+    for _, timer in ipairs(list) do if not timer.stopped then timer.fn() end end
+  end
+  function w.take()
+    local out = w.lines
+    w.lines = {}
+    return out
+  end
+  return w
+end
+
+local function quiet(on, reason) return '{"v":1,"type":"quiet","on":' .. tostring(on) .. ',"reason":"' .. reason .. '"}' end
+local HIDE, SHOW = '{"v":1,"type":"hide"}', '{"v":1,"type":"show"}'
+
+it("游戏到前台发 quiet game，切出去解除；她还看得见", function()
+  local w = wired()
+  w.activate(OSU)
+  same(w.take(), { quiet(true, "game") })
+  eq(w.svc.visible(), true, "游戏时留在屏上")
+  w.activate(FINDER)
+  same(w.take(), { quiet(false, "game") })
+end)
+
+it("起来时游戏就在前台：也告诉扩展", function()
+  local w = wired({ front = OSU })
+  same(w.take(), { quiet(true, "game") })
+end)
+
+it("勿扰一开马上发 quiet dnd（不等 10 秒一跳），关掉解除", function()
+  local w = wired()
+  w.dnd(true)
+  same(w.take(), { quiet(true, "dnd") })
+  eq(w.svc.visible(), false)
+  eq(w.svc.webview():isVisible(), false)
+  w.dnd(false)
+  same(w.take(), { quiet(false, "dnd") })
+  eq(w.svc.visible(), true)
+end)
+
+it("微信在前台、专注、安静的应用（desktop.quiet）什么都不发", function()
+  local w = wired()
+  w.F.wechat, w.F.studying, w.F.appQuiet = true, true, true
+  w.bus.emit("desktop.quiet", true)
+  same(w.take(), {})
+  eq(w.svc.visible(), true)
+  w.poll()
+  same(w.take(), { quiet(false, "dnd"), quiet(false, "game") }, "对状态时它们也不算")
+end)
+
+it("勿扰、开会（hide / show）、游戏叠着：各管各的，最后一种解除才看得见", function()
+  local w = wired()
+  w.dnd(true)
+  w.svc.hide()            -- watch/meeting.lua 进会
+  w.activate(OSU)
+  w.activate(FINDER)
+  eq(w.svc.visible(), false)
+  w.dnd(false)
+  eq(w.svc.visible(), false, "会还开着")
+  w.svc.show()            -- 会开完
+  eq(w.svc.visible(), true)
+  same(w.take(), { quiet(true, "dnd"), HIDE, quiet(true, "game"), quiet(false, "game"), quiet(false, "dnd"), SHOW })
+end)
+
+it("用户自己藏起的：勿扰、游戏解除后不发 show，对状态时重发 hide", function()
+  local w = wired()
+  w.svc.hide()
+  w.dnd(true); w.activate(OSU); w.activate(FINDER); w.dnd(false)
+  same(w.take(), { HIDE, quiet(true, "dnd"), quiet(true, "game"), quiet(false, "game"), quiet(false, "dnd") })
+  eq(w.svc.visible(), false)
+  w.poll()
+  same(w.take(), { HIDE, quiet(false, "dnd"), quiet(false, "game") })
+end)
+
+it("Hammerspoon 重载后：第一次看到扩展就把每个开关的现状发一遍（扩展可能还记着旧的），之后不重复", function()
+  local w = wired()
+  same(w.take(), {})
+  w.poll()
+  same(w.take(), { quiet(false, "dnd"), quiet(false, "game") })
+  w.poll(); w.poll()
+  same(w.take(), {})
+end)
+
+it("扩展晚启动：之前丢掉的状态补上", function()
+  local w = wired({ present = false })
+  w.dnd(true)
+  w.svc.hide()
+  w.poll()
+  same(w.take(), {})
+  w.present = true
+  w.poll()
+  same(w.take(), { HIDE, quiet(true, "dnd"), quiet(false, "game") })
+end)
+
+it("扩展重启（套接字换了一个新的）：再发一遍", function()
+  local w = wired()
+  w.activate(OSU)
+  w.poll()
+  w.take()
+  w.ino = 2
+  w.poll()
+  same(w.take(), { quiet(false, "dnd"), quiet(true, "game") })
+end)
+
+it("扩展离线时不报看得见：套接字文件不在，或在但没人接；回来后对状态", function()
+  local w = wired()
+  eq(w.svc.visible(), true)
+  w.present = false
+  eq(w.svc.visible(), false)
+  eq(w.svc.webview():isVisible(), false)
+  w.present = true
+  w.poll()
+  w.take()
+  w.listening = false
+  w.poll()
+  w.expire()
+  eq(w.svc.visible(), false, "没人接")
+  w.listening = true
+  w.poll()
+  eq(w.svc.visible(), true)
+  same(w.take(), { quiet(false, "dnd"), quiet(false, "game") })
+  hs.fs.attributes, hs.application.watcher, hs.application.frontmostApplication = real.attributes, real.appWatcher, real.front
 end)
 
 T.done()
