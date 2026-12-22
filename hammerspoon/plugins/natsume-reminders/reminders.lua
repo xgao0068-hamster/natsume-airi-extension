@@ -674,6 +674,7 @@ local function say(body, it, group, pose)
       elseif why == "被新的顶掉" or why == "这句关掉了" then
         log("到点：不说（%s）", tostring(why))
       else
+        notified = true                                  -- 攒过又走到这里（补说时扩展不在了）：到期兜底不再发第二条
         log("到点（%s，发通知）", edged and "躲边" or tostring(why))
         notify(body)
       end

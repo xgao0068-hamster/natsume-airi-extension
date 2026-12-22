@@ -12,6 +12,7 @@
 --   - 按钮在真开口那一刻现算（text() 里，say.lua 每条路开口前都调它：等聊天卡、等打字、攒着补报、现读日历之后）：
 --     补报时会议已开始就没有稍后，链接被删了就没有入会。补报照样带按钮：卡本身有票、有 ttl，会议还没过期时入会最有用。
 --   - 日志只记固定的 id（join / later / skip）和有没有开成，不记标题、链接、主机名。
+--   - 身体归扩展而扩展不在时，这句改发一条系统通知（不给按钮）。
 local K = {}
 
 K.SNOOZE = 5 * 60     -- 稍后：多久以后再提醒一次（秒）
@@ -128,7 +129,17 @@ function K.start(D)
     end
     -- 打游戏时攒到日程结束；结束了还没切出来，osu.lua 记成错过的，收工小结里提一句（title 给它用）
     opts = { expire = expiration(it), retext = text, recheck = recheck, title = it.title, calendarKey = k, key = k,   -- key：两场会议各排各的（#162）
-      onChoice = function(id) onChoice(k, id) end }
+      onChoice = function(id) onChoice(k, id) end,
+      -- 扩展不在时（闸门按藏着处理）改发系统通知。你自己藏起她、开会、勿扰照旧不发
+      done = function(spoken, why)
+        if spoken or why ~= "藏着" then return end
+        local st = D.status()
+        if not st.bodyGone or st.hidden then return end
+        local line = text()
+        if not line then return end
+        D.log("eventNotice", {})                             -- 不记标题
+        hs.notify.new(nil, { title = "日程提醒", informativeText = line }):send()
+      end }
     D.say("event", "watch", text(), opts)
   end
 

@@ -117,6 +117,10 @@ yet, which is a known gap.
   the natsume service does not report that she is visible. The log gets one line for one time without the
   extension. Each command uses its own short connection with a timeout, and at most 8 are open at once, so
   nothing waits and nothing piles up.
+- A reminder that is due while the extension is not there goes to a system notification instead: a to-do, and a
+  calendar event (not when you have hidden her yourself). The speaking gate of `natsume-desktop` treats her as hidden,
+  so a meeting, do-not-disturb, a game, and the other quiet cases keep their own routes. The other lines of the
+  watchers are dropped.
 - Quiet times: a game in front sends `quiet` with the reason `game` (she stays on the Dock and says nothing),
   and do-not-disturb sends `quiet` with the reason `dnd` (she is hidden). A meeting uses `hide` and `show`.
   WeChat in front, a study timer, and quiet apps are not sent.
