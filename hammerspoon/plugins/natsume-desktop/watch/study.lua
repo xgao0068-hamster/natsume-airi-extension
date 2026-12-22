@@ -260,16 +260,28 @@ function St.start(D)
   function St.active() return F.studying == true end
 
   -- 启动器的三条命令
-  local Lc = C.use("launcher")
-  local unregister = Lc and Lc.register and Lc.register({
-    name = "natsume-desktop",
-    js = C.here .. "study.js",
-    messages = { study = function(msg)
-      Lc.hide(false)
-      if msg.stop then St.stop() else St.begin(msg.min) end
-    end },
-  })
-  if unregister then C.keep({}, function() unregister() end) end
+  -- 启动器没起（让给 Raycast 了）就不挂；它之后才起（core.reload("launcher")）时 launcher.start 再挂一次
+  local unregister, registered, kept
+  local function register()
+    local Lc = C.use("launcher")
+    if not Lc or not Lc.register or Lc == registered then return end
+    if unregister then unregister() end
+    registered = Lc
+    if not kept then   -- 停的时候收掉登记；没有启动器就没有登记，不调 keep
+      kept = true
+      C.keep({}, function() if unregister then unregister(); unregister = nil end end)
+    end
+    unregister = Lc.register({
+      name = "natsume-desktop",
+      js = C.here .. "study.js",
+      messages = { study = function(msg)
+        Lc.hide(false)
+        if msg.stop then St.stop() else St.begin(msg.min) end
+      end },
+    })
+  end
+  register()
+  C.on("launcher.start", register)
 
   -- 口令、右键菜单：natsume.command "study:25" / "studyStop"
   C.on("natsume.command", function(cmd)

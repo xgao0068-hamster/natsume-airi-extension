@@ -11,6 +11,7 @@ package.path = ROOT .. "/?.lua;" .. ROOT .. "/?/init.lua;" .. package.path
 local fake = dofile(TEST .. "fake_hs.lua")
 local LOGS = fake.tmpdir()
 require("core.paths").logs = LOGS          -- 日志写到临时目录，不碰 ~/Library/Logs
+require("core.paths").support = LOGS       -- launcher-owner 开关也不读真的（PRO-1044）：这台机器切到 Raycast 了，用例照样看到启动器
 
 local core = require("core")
 local Bus = require("core.bus")
@@ -624,7 +625,7 @@ it("真适配器：按清单起老模块、全局变量照旧赋值、夏目起�
   for _, r in ipairs(core.status()) do eq(r.state, "起了", r.name) end
 end)
 
-it("真适配器：启动器能单独重载（11-07 补的 stop）：依赖它的 launcher-*、夏目跟着停、跟着起，菜单栏时钟不动", function()
+it("真适配器：启动器能单独重载（11-07 补的 stop）：依赖它的 launcher-* 跟着停、跟着起；夏目不再依赖它（PRO-1044），不动，菜单栏时钟不动", function()
   local trace = {}
   fakeOldModules(trace)
   core.boot()
@@ -634,7 +635,7 @@ it("真适配器：启动器能单独重载（11-07 补的 stop）：依赖它�
   package.preload[MODS.launcher] = function()
     return { start = function() trace[#trace + 1] = "launcher(新)"; return { which = "launcher2" } end, stop = function() end }
   end
-  package.preload[MODS.natsume] = function()
+  package.preload[MODS.natsume] = function()   -- 夏目不依赖启动器了，这一条不该被读到
     return { start = function() trace[#trace + 1] = "natsume(新)"; return { which = "natsume2" } end }
   end
   local parts = {}
@@ -650,8 +651,8 @@ it("真适配器：启动器能单独重载（11-07 补的 stop）：依赖它�
   package.preload[MODS.launcher], package.preload[MODS.natsume] = nil, nil
   for _, name in ipairs(parts) do package.preload["plugins." .. name] = nil end
   ok(ok2, tostring(why))
-  same(trace, { "launcher(无launcher)", "natsume(有launcher)", "menuclock(有launcher)", "natsume 停", "launcher 停", "launcher(新)", "natsume(新)" })
-  eq(launcher.which, "launcher2"); eq(natsume.which, "natsume2"); eq(menuclock.which, "menuclock")
+  same(trace, { "launcher(无launcher)", "natsume(有launcher)", "menuclock(有launcher)", "launcher 停", "launcher(新)" })
+  eq(launcher.which, "launcher2"); eq(natsume.which, "natsume"); eq(menuclock.which, "menuclock")
   for _, r in ipairs(core.status()) do eq(r.state, "起了", r.name) end
 end)
 
@@ -673,12 +674,12 @@ it("真适配器：夏目能单独重载（R3 起有 stop）：先 natsume.stop(
   eq(natsume.which, "natsume2"); eq(row("launcher").state, "起了"); eq(row("natsume").state, "起了")
 end)
 
-it("真适配器：启动器起不来时，夏目跳过、菜单栏时钟照起", function()
+it("真适配器：启动器起不来时，夏目、菜单栏时钟照起（PRO-1044：夏目不再依赖启动器）", function()
   local trace = {}
   fakeOldModules(trace)
   package.loaded[MODS.launcher] = { start = function() error("launcher 炸了") end }
   core.boot()
-  eq(row("launcher").state, "报错"); eq(row("natsume").state, "跳过"); eq(row("menuclock").state, "起了")
+  eq(row("launcher").state, "报错"); eq(row("natsume").state, "起了"); eq(row("menuclock").state, "起了")
 end)
 
 it("入口 init.lua：找得到 core 就走 core.boot()，全局 core 可用", function()

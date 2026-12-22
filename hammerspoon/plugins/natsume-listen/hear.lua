@@ -16,6 +16,11 @@ local confirmVoice = fwd("confirmVoice")   -- 语音确认（confirm.lua）
 -- pick：预填后选中哪一类行（"search" = 最后一行「在网页里搜」，回车就是去搜，不会打开对得上的应用）
 local function confirmIn(query, line, pick)
   local l = launcher()
+  if not l then   -- 启动器让给 Raycast 了：没有地方让你看一眼，直说，不静默
+    tipHide()
+    N.react("failure", "启动器关着，这句我没法照做。")
+    return tipShow("note", "启动器关着：这句要在 Raycast 里做", 3)
+  end
   local was = l.visible and l.visible()      -- 本来就开着时 show 会跳过、预填不进去：这时不开麦，免得「确定」做了别的那行
   l.show({ query = query, pick = pick })
   if line then after(0.15, function() N.react("unclear", line) end) end

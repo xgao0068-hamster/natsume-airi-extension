@@ -46,6 +46,67 @@ ln -s <the old checkout>/integrations/natsume-hammerspoon/engine engine
 The link is ignored by git. Without it the `hammerspoon` mode cannot start the renderer, and the log says so.
 The `extension` mode does not need it.
 
+## Who has ⌘Space: the launcher or Raycast
+
+The launcher of Hammerspoon uses ⌘Space. Raycast can take the key instead. A second small file decides, in the same
+style as the body owner. It is `~/Library/Application Support/natsume/launcher-owner`.
+
+| Content of the file | Hammerspoon |
+| --- | --- |
+| `raycast` (spaces and line ends around it are fine) | The launcher group of `plugins.json` is not started: `launcher` and the ten `launcher-*` plugins. No hotkey, no window, no background task of the launcher. |
+| a missing file, an empty file, anything longer than 64 bytes, any other word | The launcher works as it did. This is the default, so a machine changes only when somebody writes the word. |
+
+Only the group `launcher` is switched. `menuclock`, `natsume`, `natsume-desktop` (all the desktop watchers, including
+`watch/osu.lua` and `watch/tally.lua` and the data they write), `natsume-reminders`, `natsume-listen`, and
+`natsume-settings` start in both states. The settings panel cannot start a plugin of a switched-off group; change the
+file and reload instead. `hs -c 'return core.status()'` shows the launcher plugins as off, with the reason.
+
+### Hand ⌘Space to Raycast
+
+The order matters so that the key never opens two things.
+
+1. Write the word: `printf 'raycast\n' > ~/Library/Application\ Support/natsume/launcher-owner`
+   (make the `natsume` folder first if it is not there).
+2. Reload Hammerspoon. The launcher hotkey is gone.
+3. Free the key in the system. Open System Settings, then Keyboard, then Keyboard Shortcuts, then Spotlight, and turn
+   off "Show Spotlight search" (it is ⌘Space by default). The wording differs between macOS versions; if the key is still
+   taken, search the same window for any other entry that uses ⌘Space, such as an input source switch.
+4. In Raycast, open Settings, then General, and set "Raycast Hotkey" to ⌘Space.
+5. Press ⌘Space. Only Raycast opens.
+
+### Take it back
+
+1. In Raycast, set the hotkey to another key (or clear it), so that two programs never hold ⌘Space.
+2. Write the word `hammerspoon`, or delete the file.
+3. Reload Hammerspoon. The launcher comes back with its hotkey.
+4. If you want Spotlight back on ⌘Space instead, turn "Show Spotlight search" on again in the same settings page.
+
+### What the voice commands do without the launcher
+
+With no launcher the voice commands never fail silently. Each one below either takes another way or says that it
+cannot do it, with a failure reaction and a short tip.
+
+| Voice command | Without the launcher |
+| --- | --- |
+| "reload" (reload Hammerspoon) | Works: Hammerspoon reloads itself. |
+| "open <app>" | Works by the spoken name (a name of the alias table in `voice-vocabulary.json` is turned into the app name first): the system opens the app, or she says it was not found. The system matches the name of the app file, so a Chinese display name may not be found; the app list of the launcher knew more. |
+| "search <words>" and a bare "search" | She says that she cannot. Search in Raycast. |
+| "close <app>" and "quit <app>" | She says that she cannot. Ending a process was confirmed in the launcher. |
+| "play", "pause", "next", "previous" and the other player words | She says that she cannot. The player is a launcher plugin. |
+| A timer or an alarm by voice (a skill of `launcher-daily`) | The skill is gone with the group, so it is not offered. Use Raycast. |
+| A voice shortcut of `voice-vocabulary.json` that opens the launcher (the `启动器` key) | She says that she cannot. Shortcuts with a URL, a file, a system shortcut, or a Natsume command still work. |
+| A sentence that she cannot match and that used to be filled into the launcher for a look | She says that she cannot do it. |
+| Saying only her name, which used to open the command screen | She says to say the whole sentence after the name. The sentence after the name works as before. |
+| "quit Natsume" (quit Hammerspoon) | She says to use the Hammerspoon icon in the menu bar. |
+
+Unchanged: the Natsume commands (bigger, smaller, mute, hide, show, focus, weather), the reminders, the receipts of
+`launcher.done` and `launcher.fail` (Raycast sends its own through the control port). Double-tapping her no longer opens
+the launcher.
+
+The launcher plugins also carry the screens "osu! record" (`launcher-records`), "today" and the timers (`launcher-daily`).
+They are off with the rest. The data of the desktop watchers stays; Raycast has no "osu! record" and no "today's summary"
+yet, which is a known gap.
+
 ## What the thin shell does
 
 - `say` and `react` come from the desktop watchers, the reminders, the voice commands, and the receipts
@@ -60,7 +121,7 @@ The `extension` mode does not need it.
 
 ## What stays and what is gone
 
-Stays: `core`, `launcher` and the `launcher-*` plugins, `menuclock`, `natsume-desktop` (the desktop watchers and
+Stays: `core`, `launcher` and the `launcher-*` plugins (a switch turns the group off, see "Who has ⌘Space"), `menuclock`, `natsume-desktop` (the desktop watchers and
 their lines), `natsume-reminders`, `natsume-listen` (the command branch; there is no chat plugin, so the chat branch
 is off), `natsume-settings` (the panel), and `natsume` (the shell and the old body).
 
@@ -77,6 +138,8 @@ The update script of the settings panel is not copied. It assumes the layout of 
 - The watchers that make her climb a window or sit on one do nothing in the `extension` mode: the extension does the physics.
 - The settings catalog and a few copied specs still mention the plugins that are gone and `update.sh`.
   `plugins/natsume-settings/panel_spec.lua`, `plugins/natsume/voice_spec.lua`, and `test/paths_spec.lua` are the ones known to need an update.
+- With the launcher handed to Raycast, the screens of the launcher (osu! record, today's summary, timers, alarms,
+  the player, clipboard, files, and the rest) are gone, and Raycast has only some of them. See the section above.
 - The shell sends the hidden state and the size to the extension once, when it starts. A command that finds the
   extension not running is dropped, and nothing is sent again later.
 
@@ -88,7 +151,8 @@ The update script of the settings panel is not copied. It assumes the layout of 
 ## Tests
 
 `test/run.sh` runs every `*_spec.lua`, `*_spec.js`, and `*_spec.py` under this directory. It needs Lua 5.4 and Node.js.
-`test/run.sh body-owner_spec natsume/control_spec thin-shell_spec` runs the specs of the adapter only.
+`test/run.sh body-owner_spec natsume/control_spec thin-shell_spec launcher_owner_spec listen_no_launcher_spec launcher_attach_spec`
+runs the specs of the adapter and of the launcher switch only (the CI job runs this list).
 The specs that need a Mac session, an installed asset pack, or the built renderer are not copied.
 The other specs of the old plugins come with their code. They have not been run in this repository yet,
 and the CI job runs only the specs of the adapter. Wiring in the rest is a later change.

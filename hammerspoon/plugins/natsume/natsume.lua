@@ -2313,7 +2313,8 @@ local function hookLauncher(ctx)
       if use("panel") then use("panel").open() end
     elseif cmd == "quit" then                    -- 退出 Hammerspoon（右键菜单、口令「退出夏目」）：打开启动器那一条，按两下 ↩ 才退，免得点错
       local l = use("launcher")
-      if l then l.show({ query = "退出 Hammerspoon" }) end
+      if l then l.show({ query = "退出 Hammerspoon" })
+      else M.react("failure", "启动器关着，退出要从菜单栏的 Hammerspoon 图标点。") end   -- 启动器让给 Raycast 了：不静默
     elseif cmd == "chat" then                    -- 启动器「和夏目聊天」：开聊天卡（启动器收起后焦点回原应用，卡片自己拿键盘）
       M.show()
       if use("chat") then hs.timer.doAfter(0.15, function() use("chat").open() end) end

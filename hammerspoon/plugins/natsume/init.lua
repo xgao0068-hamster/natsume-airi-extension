@@ -12,7 +12,9 @@ local unregister
 
 return {
   name = "natsume",
-  deps = { "launcher" },
+  -- No hard dependency on the launcher: when the launcher is handed to Raycast (core/launcher-owner.lua) it is not
+  -- started, and Natsume, the desktop watchers, and the settings panel must still start. `after` only sets the order.
+  after = { "launcher" },
   start = function(ctx)
     local paths = require("core.paths")
     local Owner = require("plugins.natsume.body-owner")
@@ -28,13 +30,23 @@ return {
       natsume = require("plugins.natsume.natsume").start(nil, ctx)   -- 全局 natsume 是 hs -c 调试用的别名，和 core.get("natsume") 同一张表
     end
     ctx.provide("natsume", natsume)                 -- 拆出去的插件（提醒事项……）要她说话、做动作时 use("natsume")
-    local L = ctx.use("launcher")   -- 启动器没提供服务（单元测试里的假启动器）就不挂命令
-    unregister = L and L.register({
-      name = "natsume",
-      js = ctx.here .. "launcher.js",
-      -- 收起启动器，交给夏目（natsume.lua 听 natsume.command）
-      messages = { natsume = function(msg) if msg.cmd then L.hide(false); ctx.emit("natsume.command", msg.cmd) end end },
-    })
+    -- The launcher is not there (handed to Raycast, or a fake in a unit test): no commands are hung on it.
+    -- When it starts later (core.reload("launcher")), `launcher.start` hangs them again.
+    local registered
+    local function register()
+      local L = ctx.use("launcher")
+      if not L or not L.register or L == registered then return end
+      if unregister then unregister() end
+      registered = L
+      unregister = L.register({
+        name = "natsume",
+        js = ctx.here .. "launcher.js",
+        -- 收起启动器，交给夏目（natsume.lua 听 natsume.command）
+        messages = { natsume = function(msg) if msg.cmd then L.hide(false); ctx.emit("natsume.command", msg.cmd) end end },
+      })
+    end
+    register()
+    ctx.on("launcher.start", register)
     return natsume
   end,
   stop = function()

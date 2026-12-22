@@ -270,6 +270,15 @@ it("settings 开设置面板，quit 让启动器显示退出那一条", function
   eq(shown, "退出 Hammerspoon")
 end)
 
+it("quit 没有启动器（让给 Raycast 了）：说一句做不到，不静默", function()
+  local svc, sent = make()
+  local ctx = { use = function() return nil end }
+  svc.command("quit", ctx)
+  eq(#sent, 2, "a reaction and a line")
+  eq(sent[1].type, "react"); eq(sent[2].type, "say")
+  ok(sent[2].text:find("启动器关着", 1, true), sent[2].text)
+end)
+
 it("别的命令（聊天、动作）调了不报错、不发东西", function()
   local svc, sent = make()
   svc.command("chat"); svc.command("gesture:wave"); svc.command("editVocab"); svc.command(nil)
