@@ -1057,3 +1057,103 @@ describe('sitting on the board below a window at the top of the screen (B16)', (
   })
 })
 
+
+// ---------------------------------------------------------------------------
+// More than one display
+// ---------------------------------------------------------------------------
+
+// A second display to the right. It is higher than the main one, has no menu bar in its work area, and no
+// Dock: the edge she stands on there is at 1080, and on the main display at 900.
+const SECOND = { x: 1440, y: 0, width: 1920, height: 1080 }
+const TWO = [WORLD.workArea, SECOND]
+const SECOND_FLOOR = 1080 + 2
+
+describe('the display that she is on', () => {
+  it('lands on the display of the pointer at the release, and not back on the main one', () => {
+    const t = setup({ workAreas: TWO })
+    t.start()
+    t.character.grab()
+    t.character.release(0, 0, 1640, 300, 1740, 450)
+    settle(t)
+    expect(t.last()).toMatchObject({ x: 1640, y: SECOND_FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' } })
+  })
+
+  it('follows her window to another display, and falls to the Dock edge of that one', () => {
+    const t = setup({ workAreas: TWO })
+    standOnWindow4(t)
+    for (let step = 1; step <= 35; step += 1) {
+      t.env.advance(0.016)
+      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x: 400 + 40 * step, y: 500 + 6 * step }]))
+    }
+    expect(t.last()).toMatchObject({ x: 2000, standingOn: { kind: 'window', windowId: 4 } })
+    t.env.advance(1.5)
+    t.character.onSnapshot(snapshot([]))
+    t.env.advance(1)
+    settle(t)
+    expect(t.last()).toMatchObject({ x: 2000, y: SECOND_FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' } })
+  })
+
+  it('takes the Dock edge of her own display, and goes to the main one when her display is gone', () => {
+    const t = setup({ workAreas: TWO })
+    t.start()
+    t.character.grab()
+    t.character.release(0, 0, 1640, 300, 1740, 450)
+    settle(t)
+    // A Dock shows on the second display: its edge moves, and she moves with it.
+    t.start({ workAreas: [WORLD.workArea, { ...SECOND, height: 1000 }] })
+    expect(t.last()).toMatchObject({ x: 1640, y: 1000 + 2 - WINDOW_HEIGHT })
+    t.start({ workAreas: [WORLD.workArea] })
+    expect(t.last()).toMatchObject({ x: 1280, y: FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' } })
+  })
+
+  it('sits on a window of the second display', () => {
+    const t = setup({ workAreas: TWO })
+    sitWorld(t, [{ id: 6, pid: 60, x: 1600, y: 500, w: 800, h: 400 }])
+    hold(t, 1900, 202)
+    t.env.advance(0.2)
+    t.character.release(0, 0, 1900, 202, 2000, 402)
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'window', id: 6 }, sitting: { below: false } })
+    expect(t.last()).toMatchObject({ x: 1900, y: 500 + SEAT_DROP - WINDOW_HEIGHT })
+  })
+})
+
+describe('the pointer at the release', () => {
+  it('does not sit when the pointer moved away after the last drag call', () => {
+    const t = setup()
+    sitWorld(t)
+    hold(t, 400, 202)
+    t.env.advance(0.2)
+    expect(lastHint(t)?.state).toBe('sure')
+    // 25 points to the side, and let go before the next `drag` call.
+    t.character.release(0, 0, 425, 202, 525, 402)
+    expect(t.character.status().sitting).toBeUndefined()
+  })
+})
+
+describe('the window list is lost', () => {
+  it('goes from a window to the Dock edge, and stands on no window until a new list comes', () => {
+    const t = setup()
+    standOnWindow4(t)
+    t.character.windowsLost()
+    expect(t.character.status()).toMatchObject({ mode: 'stand', ground: { kind: 'dock' }, windows: 0 })
+    expect(t.last()).toMatchObject({ y: FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' } })
+    throwFrom(t, 600, 502 - WINDOW_HEIGHT)
+    settle(t)
+    expect(t.character.status().ground).toEqual({ kind: 'dock' })
+    t.character.onSnapshot(snapshot([WINDOW_4]))
+    throwFrom(t, 600, 502 - WINDOW_HEIGHT)
+    expect(t.character.status().ground).toMatchObject({ kind: 'window', id: 4 })
+  })
+
+  it('takes the line of the seat away while she is held, and she does not sit', () => {
+    const t = setup()
+    sitWorld(t)
+    hold(t, 400, 202)
+    t.env.advance(0.2)
+    t.character.windowsLost()
+    expect(lastHint(t)).toEqual({ state: 'off' })
+    t.character.release(0, 0, 400, 202)
+    expect(t.character.status().sitting).toBeUndefined()
+    expect(t.character.status().ground.kind).not.toBe('window')
+  })
+})

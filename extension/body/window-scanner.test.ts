@@ -112,4 +112,35 @@ describe('window snapshots', () => {
     await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledWith({ v: 1, type: 'body.heartbeat', seq: 1 }))
     expect(port.postMessage.mock.calls.every(([message]) => message.type === 'body.heartbeat')).toBe(true)
   })
+
+  it('forgets the windows when the scanner fails, and takes her from a window to the Dock edge', () => {
+    let publish: (windows: WindowSnapshot) => void = () => {}
+    let fail: () => void = () => {}
+    const scan: typeof startWindowScanner = (_executable, onChange, onFault) => {
+      publish = onChange
+      fail = onFault
+      return { setRate: () => {}, stop: () => {} }
+    }
+    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() })
+    const body = startBody(port, 'window-helper', scan)
+    cleanup.push(body.stop)
+    const send = (data: Record<string, unknown>) => port.emit('message', { data: { v: 1, ...data } })
+    const lastFrame = () => port.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === 'body.frame').at(-1)
+    send({
+      type: 'body.world',
+      workArea: { x: 0, y: 25, width: 1440, height: 875 },
+      windowWidth: 200,
+      windowHeight: 300,
+      windowX: 1000,
+      windowY: 380,
+      figure: { x: 40, y: 60, width: 120, height: 238 },
+    })
+    publish([{ id: 4, pid: 40, layer: 0, x: 400, y: 500, w: 600, h: 300 }])
+    send({ type: 'body.grab', x: 700, y: 300 })
+    send({ type: 'body.release', vx: 0, vy: 0, windowX: 600, windowY: 202 })
+    expect(lastFrame()).toMatchObject({ standingOn: { kind: 'window', windowId: 4 } })
+    fail()
+    expect(body.windows).toBeUndefined()
+    expect(lastFrame()).toMatchObject({ standingOn: { kind: 'dock' }, y: 602 })
+  })
 })

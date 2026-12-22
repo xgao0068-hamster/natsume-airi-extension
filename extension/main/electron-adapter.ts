@@ -103,7 +103,7 @@ function wrapStageWindow(electron: Electron, window: ElectronModule.BrowserWindo
   }
 }
 
-export function createElectronDeps(electron: Electron, paths: AdapterPaths): { deps: Omit<MainLayerDeps, 'clock' | 'logger'>, onQuit: (callback: () => void) => void } {
+export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omit<MainLayerDeps, 'clock' | 'logger'> {
   const { app, BrowserWindow, powerMonitor, screen, session, utilityProcess } = electron
   const support = supportDirectory()
   const stageHtml = join(paths.extensionDir, 'stage', 'index.html')
@@ -147,8 +147,33 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): { d
         isChatPage: () => /#\/chat(?:[/?]|$)/.test(window.webContents.getURL()),
         hide: () => window.hide(),
         show: () => window.show(),
+        showInactive: () => window.showInactive(),
+        getOpacity: () => window.getOpacity(),
+        setOpacity: opacity => window.setOpacity(opacity),
         isDestroyed: () => window.isDestroyed(),
       }))
+  }
+
+  /** Calls the callback when a window of the app is shown, also a window that is made later. */
+  function watchOfficialWindows(callback: () => void): () => void {
+    const watched = new Set<ElectronModule.BrowserWindow>()
+    const shown = (): void => callback()
+    const watch = (window: ElectronModule.BrowserWindow): void => {
+      window.on('show', shown)
+      watched.add(window)
+      window.once('closed', () => watched.delete(window))
+    }
+    const created = (_event: ElectronModule.Event, window: ElectronModule.BrowserWindow): void => watch(window)
+    BrowserWindow.getAllWindows().forEach(watch)
+    app.on('browser-window-created', created)
+    return () => {
+      app.removeListener('browser-window-created', created)
+      for (const window of watched) {
+        if (!window.isDestroyed())
+          window.removeListener('show', shown)
+      }
+      watched.clear()
+    }
   }
 
   const spawnBody = (events: ChildEvents): ChildHandle => {
@@ -175,8 +200,16 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): { d
     display: {
       getCursor: () => screen.getCursorScreenPoint(),
       getWorkArea: () => screen.getPrimaryDisplay().workArea,
+      getWorkAreas: () => screen.getAllDisplays().map(display => display.workArea),
     },
     listOfficialWindows,
+    watchOfficialWindows,
+    onQuit: (callback) => {
+      app.once('before-quit', callback)
+      return () => {
+        app.removeListener('before-quit', callback)
+      }
+    },
     spawnBody,
     placement: {
       path: join(support, 'placement.json'),
@@ -209,5 +242,5 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): { d
     },
   }
 
-  return { deps, onQuit: callback => app.once('before-quit', callback) }
+  return deps
 }

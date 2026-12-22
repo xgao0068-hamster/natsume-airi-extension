@@ -17,8 +17,8 @@ export interface ControlSocketOptions {
   path: string
   logger: Logger
   guard: Guard
-  /** Called for each command that passed the whitelist. */
-  onCommand: (command: ControlCommand) => void
+  /** Called for each command that passed the whitelist. When it returns `false`, the answer is not ok. */
+  onCommand: (command: ControlCommand) => unknown
   /** Connections at the same time. More are closed at once. The default is 8. */
   maxConnections?: number
   /** A connection that sends nothing for this time is closed. The default is 60 seconds. */
@@ -141,8 +141,8 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
           reply(socket, { ok: false, reason: parsed.reason })
           continue
         }
-        options.onCommand(parsed.value)
-        reply(socket, { ok: true })
+        const done = options.onCommand(parsed.value)
+        reply(socket, done === false ? { ok: false, reason: 'not-ready' } : { ok: true })
       }
     })
 

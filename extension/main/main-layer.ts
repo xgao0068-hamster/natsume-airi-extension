@@ -7,12 +7,12 @@ import type { ReactionState, ReactionStep } from './reactions'
 import type { DisplayPort, StageWindowPort } from './stage-window'
 import type { SpawnChild } from './supervisor'
 
-import { stageInboundChannel, stageOutboundChannel } from '../shared'
+import { LIMITS, stageInboundChannel, stageOutboundChannel } from '../shared'
 import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
 import { openControlSocket } from './control-socket'
 import { DragTracker } from './drag-tracker'
-import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
+import { dockBounds, homeBounds, resizeAroundFeet, workAreaFor, workAreaForDockX } from './geometry'
 import { createGuard, guardClock } from './guard'
 import { MouseGate } from './mouse-gate'
 import { OfficialWindowHider } from './official-windows'
@@ -37,6 +37,15 @@ export interface MainLayerDeps {
   createStageWindow: (bounds: Rect) => StageWindowPort
   display: DisplayPort
   listOfficialWindows: () => readonly OfficialWindow[]
+  /**
+   * Calls the callback when a window of the app is shown. It returns the function that stops the watch.
+   * Without it the official window is only looked at on a timer.
+   */
+  watchOfficialWindows?: (callback: () => void) => () => void
+  /** Calls the callback before the app quits. It returns the function that stops the watch. */
+  onQuit?: (callback: () => void) => () => void
+  /** Opens the control socket. The default is the real one. */
+  openControl?: typeof openControlSocket
   /** Starts the body process. Without it, or without the body script, no body process runs. */
   spawnBody?: SpawnChild
   /** The official channel. Without it, no client runs. */
@@ -81,12 +90,34 @@ const MAX_QUEUED_STAGE_MESSAGES = 16
 /** The window is made again after a crash of its renderer at most this many times in a row. */
 const MAX_RENDERER_RESTARTS = 3
 /**
- * The official character window may not be there yet when the own window is ready, because
- * the host can load the extension before it shows its main window. The hide is tried again
- * this many times, one second apart.
+ * The official character window may not be there yet when the own window is ready, and the official app can
+ * show it again at any time. So it is looked at this often for as long as the layer runs, besides the events.
  */
-const OFFICIAL_HIDE_ATTEMPTS = 10
-const OFFICIAL_HIDE_RETRY_MS = 1000
+const OFFICIAL_WATCH_MS = 500
+/**
+ * For this long after the first try the window is picked by its look alone. A window that shows up later is
+ * taken only with the character title, and the miss is logged once.
+ */
+const OFFICIAL_SEARCH_MS = 9000
+/** After a failure of the stage, the official window comes back when no new page is ready in this time. */
+const BLIND_LIMIT_MS = 5000
+/** The window is moved this often while it glides to the grip point under a pointer that does not move. */
+const GLIDE_TICK_MS = 16
+/** A pointer with no move for this long is still, and the sway ends. */
+const STILL_AFTER_MS = 100
+/** The faults after which the stage goes on. */
+const MINOR_STAGE_FAULTS: readonly string[] = [
+  'page-error',
+  'page-rejection',
+  'pose-preload-failed',
+  'preload-failed',
+  'warm-up-failed',
+  'anchors-failed',
+  'pose-failed',
+  'turn-failed',
+]
+/** The fault names that may be written to the log. A fault with another name is logged by its size only. */
+const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'cubism-core-missing', 'stage-start-failed', 'webgl-context-lost']
 
 /**
  * The thin main layer of the extension: it opens the window, passes messages, watches the
@@ -95,9 +126,10 @@ const OFFICIAL_HIDE_RETRY_MS = 1000
  * It does no physics, no window scan, and no synchronous file access. Every callback that
  * comes from outside runs in a guard that logs the ones over 5 ms.
  *
- * `start` never throws. A step that fails is logged and the others go on, except that a
- * failure of the window, or three failures of the body process, disables the whole
- * extension, and the official character window is shown again.
+ * `start` never throws. A step that fails is logged and the others go on. A page that crashes, reports that it
+ * has no body, or is not ready in time gets a new window. Too many of these in a row, a window that cannot be
+ * made, or three failures of the body process disable the whole extension, and the official character window
+ * is shown again.
  */
 export class MainLayer {
   private readonly guard
@@ -111,6 +143,20 @@ export class MainLayer {
   private stageReady = false
   private stageReadyTimer: TimerHandle | undefined
   private officialTimer: TimerHandle | undefined
+  private officialSince: number | undefined
+  private officialMissLogged = false
+  private stopOfficialWatch: (() => void) | undefined
+  private blindTimer: TimerHandle | undefined
+  private stopQuitWatch: (() => void) | undefined
+  private controlOpening: Promise<void> | undefined
+  private disposing: Promise<void> | undefined
+  /** The pointer of the drag that runs. */
+  private dragPointer: Point | undefined
+  private glideTimer: TimerHandle | undefined
+  private stillTimer: TimerHandle | undefined
+  /** The stage was last told a speed of the pointer that is not zero. */
+  private swaying = false
+  private placementDirty = false
   private queued: StageInbound[] = []
   private wantVisible = true
   /** The reasons that the quiet commands gave. A reason that is not `game` hides her. A game only keeps her on the Dock. */
@@ -133,7 +179,7 @@ export class MainLayer {
   private writtenPlacement: string | undefined
   private placementTimer: TimerHandle | undefined
   private stopSystemWatch: (() => void) | undefined
-  private rendererRestarts = 0
+  private stageFailures = 0
   private reaction: ReactionState = freshReactionState()
   private speechTimer: TimerHandle | undefined
   private disposed = false
@@ -168,11 +214,16 @@ export class MainLayer {
       if (!this.openWindow())
         return { started: false, reason: 'window-failed' }
       this.started = true
+      this.stopQuitWatch = this.deps.onQuit?.(() => {
+        void this.dispose()
+      })
+      this.stopOfficialWatch = this.deps.watchOfficialWindows?.(this.guard('official-shown', () => this.enforceOfficial()))
       if (assets.body)
         this.startBody()
       this.startChannel()
       this.watchSystem()
-      await this.startControl()
+      this.controlOpening = this.startControl()
+      await this.controlOpening
       return { started: true }
     }
     catch (error) {
@@ -182,24 +233,34 @@ export class MainLayer {
     }
   }
 
-  /** Stops everything and shows the official character window again. It is safe to call twice. */
-  async dispose(): Promise<void> {
-    if (this.disposed)
-      return
+  /**
+   * Stops everything and shows the official character window again. It is safe to call twice: each call
+   * ends when the whole stop has ended, so a layer that starts after it finds the control socket free.
+   */
+  dispose(): Promise<void> {
+    this.disposing ??= this.stop()
+    return this.disposing
+  }
+
+  private async stop(): Promise<void> {
     this.disposed = true
     // The official window comes back first, so the desktop never has no character.
     this.hider.restore()
-    if (this.stageReadyTimer !== undefined)
-      this.deps.clock.clearTimeout(this.stageReadyTimer)
-    if (this.officialTimer !== undefined)
-      this.deps.clock.clearTimeout(this.officialTimer)
+    this.clearTimer(this.stageReadyTimer)
+    this.clearTimer(this.officialTimer)
+    this.clearTimer(this.blindTimer)
     this.officialTimer = undefined
+    this.blindTimer = undefined
     this.clearSpeechTimer()
+    this.stopOfficialWatch?.()
+    this.stopOfficialWatch = undefined
+    this.stopQuitWatch?.()
+    this.stopQuitWatch = undefined
     this.stopSystemWatch?.()
     this.stopSystemWatch = undefined
     this.flushPlacement()
     this.gate?.stop()
-    this.drag.cancel()
+    this.stopDrag()
     this.supervisor?.stop()
     this.channel?.stop()
     const window = this.window
@@ -211,23 +272,30 @@ export class MainLayer {
     catch {
       // The window is gone already.
     }
+    // A socket that is still being opened is closed by `startControl`. Wait for that too.
+    await this.controlOpening?.catch(() => {})
     const control = this.control
     this.control = undefined
     await control?.close().catch(() => {})
+  }
+
+  private clearTimer(handle: TimerHandle | undefined): void {
+    if (handle !== undefined)
+      this.deps.clock.clearTimeout(handle)
   }
 
   // ---------------------------------------------------------------------------
   // The window
   // ---------------------------------------------------------------------------
 
-  private openWindow(): boolean {
+  private openWindow(bounds?: Rect): boolean {
     const { logger, clock, display } = this.deps
     try {
-      const window = this.deps.createStageWindow(this.startBounds())
+      const window = this.deps.createStageWindow(bounds ?? this.startBounds())
       this.window = window
       this.stageReady = false
       window.onStageMessage(this.guard('stage-message', (raw: unknown) => this.handleStageMessage(window, raw)))
-      window.onRendererGone(this.guard('renderer-gone', () => this.handleRendererGone(window)))
+      window.onRendererGone(this.guard('renderer-gone', () => this.handleStageFailure(window, 'renderer-gone')))
       window.onClosed(this.guard('window-closed', () => this.handleWindowClosed(window)))
 
       this.gate?.stop()
@@ -240,10 +308,12 @@ export class MainLayer {
       })
       if (this.stageReadyTimer !== undefined)
         clock.clearTimeout(this.stageReadyTimer)
-      this.stageReadyTimer = clock.setTimeout(() => {
-        if (!this.stageReady && !this.disposed)
-          logger.warn(logLine('stage-not-ready', { timeoutMs: this.deps.stageReadyTimeoutMs ?? 5000 }))
-      }, this.deps.stageReadyTimeoutMs ?? 5000)
+      this.stageReadyTimer = clock.setTimeout(this.guard('stage-timeout', () => {
+        if (this.stageReady || this.disposed || window !== this.window)
+          return
+        logger.warn(logLine('stage-not-ready', { timeoutMs: this.deps.stageReadyTimeoutMs ?? 5000 }))
+        this.handleStageFailure(window, 'not-ready')
+      }), this.deps.stageReadyTimeoutMs ?? 5000)
       return true
     }
     catch (error) {
@@ -252,31 +322,72 @@ export class MainLayer {
     }
   }
 
-  private handleRendererGone(window: StageWindowPort): void {
+  /**
+   * The page of the window does not work: its renderer is gone, it says it has no body, or it is not ready in
+   * time. The window is made again, at most `MAX_RENDERER_RESTARTS` times in a row. Then the extension stops.
+   */
+  private handleStageFailure(window: StageWindowPort, cause: 'renderer-gone' | 'not-ready' | 'stage-fault'): void {
     if (this.disposed || window !== this.window)
       return
-    this.rendererRestarts += 1
-    this.drag.cancel()
+    this.stageFailures += 1
+    const held = this.drag.active
+    let bounds: Rect | undefined
+    try {
+      bounds = window.getBounds()
+    }
+    catch {
+      // The new window starts at its kept place.
+    }
+    this.stopDrag()
     this.figure = undefined
     this.lastWorldKey = undefined
     this.gate?.setDragging(false)
     this.gate?.stop()
+    this.clearTimer(this.stageReadyTimer)
+    this.stageReadyTimer = undefined
     this.window = undefined
+    this.stageReady = false
     try {
       window.close()
     }
     catch {
       // Gone already.
     }
-    if (this.rendererRestarts > MAX_RENDERER_RESTARTS) {
-      this.deps.logger.warn(logLine('renderer-gone', { restarts: this.rendererRestarts, action: 'disable' }))
+    const action = this.stageFailures > MAX_RENDERER_RESTARTS ? 'disable' : 'recreate'
+    const event = cause === 'renderer-gone' ? 'renderer-gone' : 'stage-failed'
+    this.deps.logger.warn(logLine(event, { ...(cause === 'renderer-gone' ? {} : { cause }), restarts: this.stageFailures, action }))
+    if (action === 'disable') {
       void this.dispose()
       return
     }
-    this.deps.logger.warn(logLine('renderer-gone', { restarts: this.rendererRestarts, action: 'recreate' }))
     this.lastSentVisible = undefined
-    if (!this.openWindow())
+    // A held body has no drag any more, so she starts at her kept place. Else the window stays where it was.
+    if (!this.openWindow(held ? undefined : bounds)) {
       void this.dispose()
+      return
+    }
+    if (held)
+      this.dropHeldBody()
+    this.armBlindTimer()
+  }
+
+  /** The drag ended with the page. The body process must not go on holding her. */
+  private dropHeldBody(): void {
+    this.motion = 'standing'
+    this.board = false
+    this.supervisor?.send({ v: 1, type: 'body.home' })
+    this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
+  }
+
+  /** The official window is hidden while a new page loads. It comes back when that takes too long. */
+  private armBlindTimer(): void {
+    if (this.blindTimer !== undefined)
+      return
+    this.blindTimer = this.deps.clock.setTimeout(this.guard('blind-limit', () => {
+      this.blindTimer = undefined
+      if (!this.disposed && !this.stageReady && this.effectiveVisible())
+        this.hider.restore()
+    }), BLIND_LIMIT_MS)
   }
 
   private handleWindowClosed(window: StageWindowPort): void {
@@ -308,7 +419,7 @@ export class MainLayer {
         this.gate?.setRects(message.rects)
         return
       case 'drag':
-        this.handleDrag(window, message.phase, { x: message.x, y: message.y })
+        this.handleDrag(window, message.phase, { x: message.x, y: message.y }, message.t)
         return
       case 'stage.figure':
         this.figure = message.rect
@@ -319,9 +430,17 @@ export class MainLayer {
         this.openChat()
         return
       case 'stage.fault':
-        // The text comes from the renderer. Only its size is logged.
-        this.deps.logger.warn(logLine('stage-fault', { chars: message.message.length }))
+        this.handleStageFault(window, message.message)
     }
+  }
+
+  /** The text comes from the renderer. Only a name from the list is logged, or else the size of the text. */
+  private handleStageFault(window: StageWindowPort, text: string): void {
+    const name = text.split(':', 1)[0] ?? ''
+    this.deps.logger.warn(logLine('stage-fault', STAGE_FAULT_NAMES.includes(name) ? { name } : { chars: text.length }))
+    // A page that is not ready yet, and reports more than a small fault, will not have a body.
+    if (!this.stageReady && !MINOR_STAGE_FAULTS.includes(name))
+      this.handleStageFailure(window, 'stage-fault')
   }
 
   /** Shows the official chat window. When it is not there, the bubble says how to open it. */
@@ -336,59 +455,78 @@ export class MainLayer {
     if (this.stageReady)
       return
     this.stageReady = true
-    this.rendererRestarts = 0
-    if (this.stageReadyTimer !== undefined)
-      this.deps.clock.clearTimeout(this.stageReadyTimer)
+    this.stageFailures = 0
+    this.clearTimer(this.stageReadyTimer)
     this.stageReadyTimer = undefined
+    this.clearTimer(this.blindTimer)
+    this.blindTimer = undefined
+    // The own window is up. `applyVisibility` shows it, and only then hides the official one.
     this.applyVisibility(window)
     for (const message of this.queued.splice(0))
       this.postToStage(message)
     this.gate?.start()
-    // The own window is up. Only now the official one is hidden.
-    if (this.effectiveVisible())
-      this.hideOfficial()
+    this.watchOfficial()
   }
 
-  /** Hides the official character window, and tries again for a while when it is not there yet. */
-  private hideOfficial(attemptsLeft = OFFICIAL_HIDE_ATTEMPTS): void {
-    if (this.disposed)
+  /** Looks at the official window on a timer for as long as the layer runs. */
+  private watchOfficial(): void {
+    if (this.officialTimer !== undefined || this.disposed)
       return
-    if (this.officialTimer !== undefined) {
-      this.deps.clock.clearTimeout(this.officialTimer)
+    this.officialTimer = this.deps.clock.setTimeout(this.guard('official-watch', () => {
       this.officialTimer = undefined
-    }
-    // Only the last try logs that the window was not found.
-    if (this.hider.hide({ silent: attemptsLeft > 1 }) || attemptsLeft <= 1)
-      return
-    this.officialTimer = this.deps.clock.setTimeout(() => {
-      this.officialTimer = undefined
-      if (this.effectiveVisible())
-        this.hideOfficial(attemptsLeft - 1)
-    }, OFFICIAL_HIDE_RETRY_MS)
+      this.enforceOfficial()
+      this.watchOfficial()
+    }), OFFICIAL_WATCH_MS)
   }
 
-  private handleDrag(window: StageWindowPort, phase: 'start' | 'move' | 'end', pointer: Point): void {
+  /**
+   * Hides the official character window when it is seen. It does so while the own window is up and should be
+   * seen, and, once the official window was hidden, also while she is hidden by a command.
+   */
+  private enforceOfficial(): void {
+    if (this.disposed || !this.stageReady)
+      return
+    if (!this.effectiveVisible() && !this.hider.isHiding)
+      return
+    const now = this.deps.clock.now()
+    this.officialSince ??= now
+    const late = now - this.officialSince >= OFFICIAL_SEARCH_MS
+    if (this.hider.hide({ silent: true, titledOnly: late }) || !late || this.officialMissLogged)
+      return
+    this.officialMissLogged = true
+    this.deps.logger.warn(logLine('official-window-not-found'))
+  }
+
+  private handleDrag(window: StageWindowPort, phase: 'start' | 'move' | 'end', pointer: Point, time?: number): void {
     const now = this.deps.clock.now()
     if (phase === 'start') {
       const bounds = window.getBounds()
+      this.stopDrag()
       // She is held by the collar of the carried pose: the window glides until that point is under the pointer.
-      this.drag.start(pointer, { x: bounds.x, y: bounds.y }, now, this.poses.grip)
+      this.drag.start(pointer, { x: bounds.x, y: bounds.y }, now, this.poses.grip, time)
+      this.dragPointer = pointer
       this.lastDragReportAt = Number.NEGATIVE_INFINITY
       this.gate?.setDragging(true)
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: ACTIVE_TICK_HZ })
       this.callBody({ v: 1, type: 'body.grab', x: pointer.x, y: pointer.y, windowX: bounds.x, windowY: bounds.y })
       this.setMotion('held')
+      if (this.drag.gliding)
+        this.glide(window)
       return
     }
     if (phase === 'move') {
-      const origin = this.drag.move(pointer, now)
+      const origin = this.drag.move(pointer, now, time)
       if (origin) {
+        this.dragPointer = pointer
         this.moveWindow(window, origin)
         this.reportDrag(window, pointer, now)
+        this.waitForStill()
       }
       return
     }
-    const release = this.drag.end(pointer, now)
+    this.clearDragTimers()
+    const release = this.drag.end(pointer, now, time)
+    this.dragPointer = undefined
     this.gate?.setDragging(false)
     // Without a body process nobody throws her. She stays where the pointer left her.
     if (!this.supervisor)
@@ -404,6 +542,8 @@ export class MainLayer {
       vy: release.velocity.y,
       windowX: placed.x,
       windowY: placed.y,
+      x: pointer.x,
+      y: pointer.y,
     })
   }
 
@@ -412,24 +552,77 @@ export class MainLayer {
    * speed of the pointer (for the sway). Both at most about 60 times a second, and the stage at most every 33 ms.
    */
   private reportDrag(window: StageWindowPort, pointer: Point, now: number): void {
-    if (now - this.lastDragReportAt < DRAG_REPORT_INTERVAL_MS)
+    if (!this.reportPlace(window, pointer, now))
       return
-    this.lastDragReportAt = now
-    const bounds = window.getBounds()
-    this.supervisor?.send({ v: 1, type: 'body.drag', x: pointer.x, y: pointer.y, windowX: bounds.x, windowY: bounds.y })
     if (now - this.lastHeldMotionAt >= AIR_MOTION_INTERVAL_MS) {
       this.lastHeldMotionAt = now
       const speed = this.drag.speed(now)
+      this.swaying = speed.x !== 0 || speed.y !== 0
       this.setMotion('held', speed.x, speed.y)
     }
   }
 
-  private moveWindow(window: StageWindowPort, origin: Point): void {
+  /** Sends the pointer and the window to the body process. It returns `false` when the last time is too near. */
+  private reportPlace(window: StageWindowPort, pointer: Point, now: number): boolean {
+    if (now - this.lastDragReportAt < DRAG_REPORT_INTERVAL_MS)
+      return false
+    this.lastDragReportAt = now
+    const bounds = window.getBounds()
+    this.supervisor?.send({ v: 1, type: 'body.drag', x: pointer.x, y: pointer.y, windowX: bounds.x, windowY: bounds.y })
+    return true
+  }
+
+  /** A pointer that stays sends nothing, so the window goes on to the grip point on a timer. */
+  private glide(window: StageWindowPort): void {
+    this.glideTimer = this.deps.clock.setTimeout(this.guard('drag-glide', () => {
+      this.glideTimer = undefined
+      const pointer = this.dragPointer
+      if (this.disposed || window !== this.window || !pointer)
+        return
+      const now = this.deps.clock.now()
+      const origin = this.drag.follow(now)
+      if (origin && this.moveWindow(window, origin))
+        this.reportPlace(window, pointer, now)
+      if (this.drag.gliding)
+        this.glide(window)
+    }), GLIDE_TICK_MS)
+  }
+
+  /** When the pointer stops, the stage is told a speed of zero, so the body comes back upright. */
+  private waitForStill(): void {
+    this.clearTimer(this.stillTimer)
+    this.stillTimer = this.deps.clock.setTimeout(this.guard('drag-still', () => {
+      this.stillTimer = undefined
+      if (!this.drag.active || !this.swaying)
+        return
+      this.swaying = false
+      this.setMotion('held', 0, 0)
+    }), STILL_AFTER_MS)
+  }
+
+  private clearDragTimers(): void {
+    this.clearTimer(this.glideTimer)
+    this.clearTimer(this.stillTimer)
+    this.glideTimer = undefined
+    this.stillTimer = undefined
+    this.swaying = false
+  }
+
+  private stopDrag(): void {
+    this.clearDragTimers()
+    this.drag.cancel()
+    this.dragPointer = undefined
+  }
+
+  /** Moves the window. It returns whether the place changed. */
+  private moveWindow(window: StageWindowPort, origin: Point): boolean {
     const bounds = window.getBounds()
     const x = Math.round(origin.x)
     const y = Math.round(origin.y)
-    if (x !== bounds.x || y !== bounds.y)
-      window.setBounds({ ...bounds, x, y })
+    if (x === bounds.x && y === bounds.y)
+      return false
+    window.setBounds({ ...bounds, x, y })
+    return true
   }
 
   // ---------------------------------------------------------------------------
@@ -544,6 +737,7 @@ export class MainLayer {
       this.lastSentVisible = visible
       this.postToStage({ v: 1, type: 'visibility.set', visible })
     }
+    this.enforceOfficial()
   }
 
   // ---------------------------------------------------------------------------
@@ -551,7 +745,8 @@ export class MainLayer {
   // ---------------------------------------------------------------------------
 
   private async startControl(): Promise<void> {
-    const result = await openControlSocket({
+    const open = this.deps.openControl ?? openControlSocket
+    const result = await open({
       path: this.deps.socketPath,
       logger: this.deps.logger,
       guard: this.guard,
@@ -565,11 +760,20 @@ export class MainLayer {
     }
   }
 
-  private handleCommand(command: ControlCommand): void {
+  /**
+   * Runs one command. It returns `false` when there is no window that can carry it out now. A command for a
+   * window that still loads is kept: the page gets it, or its effect, when it is ready.
+   */
+  private handleCommand(command: ControlCommand): boolean {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
-      return
+      return false
     this.deps.logger.info(logLine('control-command', { type: command.type }))
+    this.runCommand(window, command)
+    return this.stageReady
+  }
+
+  private runCommand(window: StageWindowPort, command: ControlCommand): void {
     switch (command.type) {
       case 'show': {
         // She comes back on the Dock edge, where she was hidden.
@@ -578,9 +782,6 @@ export class MainLayer {
         this.applyVisibility(window)
         if (wasHidden && this.effectiveVisible())
           this.supervisor?.send({ v: 1, type: 'body.home' })
-        // The official window is hidden only when the own window is up.
-        if (this.stageReady && this.effectiveVisible())
-          this.hideOfficial()
         return
       }
       case 'hide':
@@ -615,7 +816,7 @@ export class MainLayer {
       case 'home': {
         const bounds = homeBounds(this.deps.display.getWorkArea(), this.scale)
         window.setBounds(bounds)
-        this.supervisor?.send({ v: 1, type: 'body.home', windowX: bounds.x })
+        this.supervisor?.send({ v: 1, type: 'body.home', windowX: bounds.x, windowY: bounds.y })
         this.supervisor?.send({ v: 1, type: 'body.stop' })
         return
       }
@@ -699,15 +900,16 @@ export class MainLayer {
     const window = this.window
     if (!window || window.isDestroyed())
       return
-    // The body does not know where it was. The window goes home, and the body ticks slowly again.
-    window.setBounds(homeBounds(this.deps.display.getWorkArea(), this.scale))
+    // The body does not know where it was. The window goes home on its display, and the body ticks slowly again.
+    const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
+    window.setBounds(homeBounds(area, this.scale))
     this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     this.lastWorldKey = undefined
     this.sendWorld()
     this.syncGame(true)
   }
 
-  /** Tells the body process the place it lives in: the screen, the window, and the drawn body in it. */
+  /** Tells the body process the place it lives in: the screens, the window, and the drawn body in it. */
   private sendWorld(): void {
     const window = this.window
     const figure = this.figure
@@ -715,11 +917,14 @@ export class MainLayer {
       return
     const bounds = window.getBounds()
     const workArea = this.deps.display.getWorkArea()
+    const workAreas = this.deps.display.getWorkAreas().slice(0, LIMITS.displays)
     const ownWindowId = window.nativeId?.()
     const message: BodyInbound = {
       v: 1,
       type: 'body.world',
       workArea: { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height },
+      // With one display `workArea` says it all.
+      ...(workAreas.length > 1 ? { workAreas: workAreas.map(area => ({ x: area.x, y: area.y, width: area.width, height: area.height })) } : {}),
       windowWidth: bounds.width,
       windowHeight: bounds.height,
       windowX: bounds.x,
@@ -798,9 +1003,12 @@ export class MainLayer {
   // What is kept between two runs, and what makes her go back to the Dock
   // ---------------------------------------------------------------------------
 
-  private startBounds() {
-    const area = this.deps.display.getWorkArea()
-    return this.savedDockX === undefined ? homeBounds(area, this.scale) : dockBounds(area, this.scale, this.savedDockX)
+  private startBounds(): Rect {
+    const primary = this.deps.display.getWorkArea()
+    if (this.savedDockX === undefined)
+      return homeBounds(primary, this.scale)
+    const area = workAreaForDockX(this.deps.display.getWorkAreas(), primary, this.scale, this.savedDockX)
+    return dockBounds(area, this.scale, this.savedDockX)
   }
 
   private async loadPlacement(): Promise<void> {
@@ -818,6 +1026,7 @@ export class MainLayer {
   private queuePlacementSave(): void {
     if (!this.deps.placement || this.disposed)
       return
+    this.placementDirty = true
     if (this.placementTimer !== undefined)
       this.deps.clock.clearTimeout(this.placementTimer)
     this.placementTimer = this.deps.clock.setTimeout(() => {
@@ -834,12 +1043,17 @@ export class MainLayer {
       this.deps.clock.clearTimeout(this.placementTimer)
       this.placementTimer = undefined
     }
+    // Without a change of its own, the layer leaves the file alone. A layer that did not get the body never has one.
+    if (!this.placementDirty)
+      return
+    this.placementDirty = false
     const text = encodePlacement(this.savedDockX === undefined ? { scale: this.scale } : { scale: this.scale, dockX: this.savedDockX })
     if (text === this.writtenPlacement)
       return
     this.writtenPlacement = text
     store.writeText(store.path, text).catch((error: unknown) => {
       this.writtenPlacement = undefined
+      this.placementDirty = true
       this.deps.logger.warn(logLine('placement-save-failed', { error: errorName(error) }))
     })
   }

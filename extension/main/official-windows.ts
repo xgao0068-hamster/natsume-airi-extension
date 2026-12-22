@@ -13,6 +13,11 @@ export interface OfficialWindow {
   isChatPage: () => boolean
   hide: () => void
   show: () => void
+  /** Shows the window and does not take the focus. Without it `show` is used. */
+  showInactive?: () => void
+  /** With the opacity, a window that the official app shows again is not seen before it is hidden again. */
+  getOpacity?: () => number
+  setOpacity?: (opacity: number) => void
   isDestroyed: () => boolean
 }
 
@@ -24,9 +29,9 @@ export interface OfficialWindow {
  * taken: hiding the wrong window, such as the settings, is worse than showing both
  * characters. The official `--start-hidden` switch is the other half of the way.
  */
-export function pickCharacterWindow(windows: readonly OfficialWindow[]): OfficialWindow | undefined {
-  const floating = windows.filter(window => !window.isDestroyed() && window.isVisible() && window.isAlwaysOnTop())
-  if (floating.length === 1)
+export function pickCharacterWindow(windows: readonly OfficialWindow[], options: { titledOnly?: boolean } = {}): OfficialWindow | undefined {
+  const floating = windows.filter(window => !window.isDestroyed() && window.isVisible() && window.isAlwaysOnTop() && !window.isChatPage())
+  if (floating.length === 1 && !options.titledOnly)
     return floating[0]
   const titled = floating.filter(window => window.hasCharacterTitle())
   return titled.length === 1 ? titled[0] : undefined
@@ -46,9 +51,16 @@ export function pickChatWindow(windows: readonly OfficialWindow[], exclude?: Off
  *
  * The chat and the voice of the official app run in other places and go on. Only the
  * window that this class hid is shown again, and only if it still exists.
+ *
+ * The official app can show the window again by itself, for example when it is opened a second time. So
+ * `hide` is meant to be called again and again: it hides the same window each time that it is visible. While
+ * the window is hidden, its opacity is zero, so it is not seen in the moment before the next call.
  */
 export class OfficialWindowHider {
   private hidden: OfficialWindow | undefined
+  /** The window that was hidden before the last `restore`. It is taken again before any other. */
+  private known: OfficialWindow | undefined
+  private opacity = 1
 
   constructor(
     private readonly listWindows: () => readonly OfficialWindow[],
@@ -59,25 +71,61 @@ export class OfficialWindowHider {
     return this.hidden !== undefined
   }
 
-  /** `silent` leaves out the log line when no window is found, for a try that is repeated. */
-  hide(options: { silent?: boolean } = {}): boolean {
-    if (this.hidden)
-      return true
-    const target = pickCharacterWindow(this.listWindows())
+  /**
+   * `silent` leaves out the log line when no window is found, for a try that is repeated. With `titledOnly`,
+   * a window that was not hidden before is taken only when it has the character title.
+   */
+  hide(options: { silent?: boolean, titledOnly?: boolean } = {}): boolean {
+    if (this.hidden) {
+      if (!this.hidden.isDestroyed()) {
+        this.hideAgain(this.hidden)
+        return true
+      }
+      this.hidden = undefined
+    }
+    const known = this.known && !this.known.isDestroyed() && this.known.isVisible() ? this.known : undefined
+    const target = known ?? pickCharacterWindow(this.listWindows(), options)
     if (!target) {
       if (!options.silent)
         this.logger.warn(logLine('official-window-not-found'))
       return false
     }
     try {
+      this.opacity = target.getOpacity?.() ?? 1
+      target.setOpacity?.(0)
       target.hide()
       this.hidden = target
+      this.known = target
       this.logger.info(logLine('official-window-hidden'))
       return true
     }
     catch {
+      this.putBackOpacity(target)
       this.logger.warn(logLine('official-window-hide-failed'))
       return false
+    }
+  }
+
+  private hideAgain(window: OfficialWindow): void {
+    try {
+      if (!window.isVisible())
+        return
+      // The official app may have set the opacity too when it showed the window.
+      window.setOpacity?.(0)
+      window.hide()
+      this.logger.info(logLine('official-window-hidden-again'))
+    }
+    catch {
+      this.logger.warn(logLine('official-window-hide-failed'))
+    }
+  }
+
+  private putBackOpacity(window: OfficialWindow): void {
+    try {
+      window.setOpacity?.(this.opacity)
+    }
+    catch {
+      // The window is gone already.
     }
   }
 
@@ -102,8 +150,13 @@ export class OfficialWindowHider {
     if (!target)
       return
     try {
-      if (!target.isDestroyed())
-        target.show()
+      if (!target.isDestroyed()) {
+        this.putBackOpacity(target)
+        if (target.showInactive)
+          target.showInactive()
+        else
+          target.show()
+      }
       this.logger.info(logLine('official-window-restored'))
     }
     catch {

@@ -42,6 +42,8 @@ function bounded(min: number, max: number) {
 }
 
 const coordinate = bounded(-1_000_000, 1_000_000)
+/** The time of a pointer event in the clock of the page, in milliseconds. */
+const eventTime = bounded(0, 1e12)
 const velocity = bounded(-100_000, 100_000)
 const sequence = pipe(number(), integer(), minValue(0), maxValue(Number.MAX_SAFE_INTEGER))
 const name = pipe(string(), minLength(1), maxLength(LIMITS.nameChars))
@@ -125,6 +127,11 @@ export const stageOutboundSchema = variant('type', [
     phase: picklist(['start', 'move', 'end']),
     x: coordinate,
     y: coordinate,
+    /**
+     * When the pointer event happened, in the clock of the page. The main layer takes the speed of the pointer
+     * from it, because messages that waited arrive together.
+     */
+    t: optional(eventTime),
   }),
   strictObject({ v: version, type: literal('chat.open') }),
   /**
@@ -182,6 +189,7 @@ export const bodyInboundSchema = variant('type', [
   /**
    * The speed is the one of the pointer. The body process caps its length. `windowX` and `windowY` are the
    * top left corner of the stage window at the release. Without them the body uses its last place.
+   * `x` and `y` are the pointer at the release. Without them the body uses the last pointer that it got.
    */
   strictObject({
     v: version,
@@ -190,6 +198,8 @@ export const bodyInboundSchema = variant('type', [
     vy: velocity,
     windowX: optional(coordinate),
     windowY: optional(coordinate),
+    x: optional(coordinate),
+    y: optional(coordinate),
   }),
   strictObject({ v: version, type: literal('body.stop') }),
   /**
@@ -198,11 +208,14 @@ export const bodyInboundSchema = variant('type', [
    * `windowX` and `windowY` are the top left corner of the stage window now, used when the body has no place yet.
    * `figure` is the drawn body in window coordinates. `ownWindowId` is the number of the stage window, so
    * the body process can tell whether it is on the desktop in front of the user.
+   * `workArea` is the work area of the main display, and `workAreas` are the work areas of all displays. The body
+   * process picks the one that she is on. Without `workAreas` there is one display.
    */
   strictObject({
     v: version,
     type: literal('body.world'),
     workArea: rectangle,
+    workAreas: optional(boundedArray(rectangle, LIMITS.displays)),
     windowWidth: bounded(1, 1_000_000),
     windowHeight: bounded(1, 1_000_000),
     windowX: coordinate,
@@ -212,8 +225,12 @@ export const bodyInboundSchema = variant('type', [
     sit: optional(strictObject({ seatY: coordinate, bottom: coordinate })),
     ownWindowId: optional(pipe(number(), integer(), minValue(1), maxValue(0xFFFFFFFF))),
   }),
-  /** She goes to the Dock edge at once. `windowX` is the left edge of the window. Without it she keeps her place. */
-  strictObject({ v: version, type: literal('body.home'), windowX: optional(coordinate) }),
+  /**
+   * She goes to the Dock edge at once. `windowX` is the left edge of the window. Without it she keeps her place.
+   * With `windowY`, the top edge of the window, too, she goes to the Dock edge of the display of that place.
+   * Without it she stays on her display.
+   */
+  strictObject({ v: version, type: literal('body.home'), windowX: optional(coordinate), windowY: optional(coordinate) }),
   /** A game is in front, or it is not. In a game she goes to the Dock edge and stays there. */
   strictObject({ v: version, type: literal('body.game'), on: boolean() }),
 ])

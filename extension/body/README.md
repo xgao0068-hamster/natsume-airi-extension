@@ -45,6 +45,15 @@ of the work area. The numbers of the physics are the ones of `physics.ts`, in po
 - A fall from a window starts one point below the edge, so she does not land on the same edge in the first step.
 - A game: a release, a fall, and the start of the game put her on the Dock edge at once, and no window pushes her.
 
+### Displays and a lost window list
+
+- With more than one display, `body.world` has the work areas of all of them (`workAreas`). The walls, the Dock edge,
+  and the room above her are those of one display: the one of the pointer while she is held and at the release, and
+  the one of her window when it is dragged across. A throw does not cross displays. When her display is gone, she goes
+  to the main one.
+- When the scanner fails, she forgets the windows and goes from a window to the Dock edge. She stands and sits on a
+  window again only after the new scanner sent a list.
+
 ### Sitting
 
 The main layer tells the body process the pointer and the stage window while she is held (`body.drag`). With

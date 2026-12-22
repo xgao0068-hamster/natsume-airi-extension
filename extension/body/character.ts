@@ -52,7 +52,10 @@ const DRAG_WATCH_SECONDS = 0.05
 const FRAME_HOOK_SECONDS = 1 / 30
 
 export interface WorldInfo {
+  /** The work area of the main display. */
   workArea: { x: number, y: number, width: number, height: number }
+  /** The work areas of all displays. Without it `workArea` is the only one. */
+  workAreas?: ReadonlyArray<{ x: number, y: number, width: number, height: number }>
   windowWidth: number
   windowHeight: number
   /** The top left corner of the stage window. Used when the character has no place yet. */
@@ -108,7 +111,11 @@ export type HintOut
     | { state: 'hint' | 'sure', x1: number, x2: number, y: number }
 
 interface Layout {
+  /** The work area of the display that she is on. `world` is made from it. */
   workArea: Rect
+  /** The work areas of all displays, and the one of the main display. */
+  areas: Rect[]
+  primary: Rect
   windowWidth: number
   windowHeight: number
   /** The height from the top of the figure to the bottom of the window. */
@@ -149,18 +156,39 @@ interface DragWatch {
   token: object
 }
 
+function areaOf(area: { x: number, y: number, width: number, height: number }): Rect {
+  return { x: area.x, y: area.y, w: area.width, h: area.height }
+}
+
+/** The places that the box may be on a display. */
+function worldOf(area: Rect, lay: Pick<Layout, 'fig' | 'boxHeight' | 'foot'>): World {
+  const left = area.x - lay.fig.l
+  const right = Math.max(left, area.x + area.w - lay.fig.r)
+  return { left, right, top: area.y, bh: lay.boxHeight, floor: area.y + area.h + lay.foot }
+}
+
+function hasPoint(area: Rect, x: number, y: number): boolean {
+  return x >= area.x && x <= area.x + area.w && y >= area.y && y <= area.y + area.h
+}
+
+/** The distance from a point to a rectangle. It is zero inside. */
+function distanceTo(area: Rect, x: number, y: number): number {
+  return Math.hypot(Math.max(area.x - x, 0, x - area.x - area.w), Math.max(area.y - y, 0, y - area.y - area.h))
+}
+
 function layoutOf(info: WorldInfo): Layout {
-  const wa = info.workArea
+  const primary = areaOf(info.workArea)
+  const areas = info.workAreas && info.workAreas.length > 0 ? info.workAreas.map(areaOf) : [primary]
   const figure = info.figure
   const bottom = Math.min(info.windowHeight, figure.y + figure.height)
   const foot = Math.max(0, info.windowHeight - bottom)
   const boxHeight = Math.max(1, info.windowHeight - figure.y)
   const fig = { l: figure.x, r: figure.x + figure.width }
-  const left = wa.x - fig.l
-  const right = Math.max(left, wa.x + wa.width - fig.r)
   const sit = sitLayoutOf(info, boxHeight, fig)
   return {
-    workArea: { x: wa.x, y: wa.y, w: wa.width, h: wa.height },
+    workArea: primary,
+    areas,
+    primary,
     windowWidth: info.windowWidth,
     windowHeight: info.windowHeight,
     boxHeight,
@@ -169,7 +197,7 @@ function layoutOf(info: WorldInfo): Layout {
     figureBottom: bottom,
     fig,
     sit,
-    world: { left, right, top: wa.y, bh: boxHeight, floor: wa.y + wa.height + foot },
+    world: worldOf(primary, { fig, boxHeight, foot }),
     ownWindowId: info.ownWindowId,
   }
 }
@@ -237,6 +265,35 @@ export function createCharacter(deps: CharacterDeps) {
   const frameHooks = new Set<() => void>()
 
   // ---------------------------------------------------------------------------
+  // The display that she is on
+  // ---------------------------------------------------------------------------
+
+  /** The work area that has a point, or else the nearest one. */
+  function areaAt(x: number, y: number): Rect {
+    const lay = layout!
+    return lay.areas.reduce((best, area) => distanceTo(area, x, y) < distanceTo(best, x, y) ? area : best)
+  }
+
+  /** From now on the walls, the Dock edge, and the room above are the ones of this display. */
+  function useArea(area: Rect) {
+    if (!layout)
+      return
+    layout.workArea = area
+    layout.world = worldOf(area, layout)
+  }
+
+  /** The middle of the drawn body, from the left edge of the box. */
+  function middle(): number {
+    return layout ? (layout.fig.l + layout.fig.r) / 2 : 0
+  }
+
+  /** Takes the display of the middle of her body when the box is at a window place. */
+  function useAreaOfWindow(windowX: number, windowY: number) {
+    if (layout)
+      useArea(areaAt(windowX + middle(), windowY + layout.windowHeight - layout.boxHeight / 2))
+  }
+
+  // ---------------------------------------------------------------------------
   // Frames
   // ---------------------------------------------------------------------------
 
@@ -293,8 +350,7 @@ export function createCharacter(deps: CharacterDeps) {
   function platformSegments(): Segment[] {
     if (!layout)
       return []
-    const top = layout.workArea.y
-    const platforms = wins.map(w => ({ ...w, stand: w.w >= MINW, top }))
+    const platforms = wins.map(w => ({ ...w, stand: w.w >= MINW, top: areaAt(w.x + w.w / 2, w.y + 1).y }))
     return segments(platforms, {
       k: 1,
       bh: layout.boxHeight,
@@ -357,6 +413,7 @@ export function createCharacter(deps: CharacterDeps) {
     const f = segment.id !== undefined ? frames.get(segment.id) : undefined
     if (!f || segment.id === undefined)
       return standOnDock(events)
+    useArea(areaAt(Math.max(segment.lo, Math.min(segment.hi, b.x)) + middle(), f.y + 1))
     stopLoop()
     mode = 'stand'
     sitting = undefined
@@ -442,6 +499,8 @@ export function createCharacter(deps: CharacterDeps) {
       startFall(0, 0, ['left-window'])
       return { ok: false, reason: 'window-too-narrow' }
     }
+    // A window that is dragged to another display takes her to it.
+    useArea(areaAt(Math.max(lo, Math.min(hi, f.x + seat)) + middle(), f.y + 1))
     const edge = f.y + (seated.below ? SEAT.boardDepth * sit.k : 0)
     // The head must stay in the work area, as when she stands.
     if (edge - sit.height < lay.workArea.y - 1) {
@@ -533,6 +592,7 @@ export function createCharacter(deps: CharacterDeps) {
     const f = frames.get(tgt.id)
     if (!lay?.sit || !f)
       return false
+    useArea(areaAt(tgt.x, f.y + 1))
     stopLoop()
     mode = 'stand'
     sitting = { below: tgt.below }
@@ -567,6 +627,8 @@ export function createCharacter(deps: CharacterDeps) {
         startFall(0, 0, ['left-window'])
         return { ok: false, reason: 'window-too-narrow' }
       }
+      // A window that is dragged to another display takes her to it.
+      useArea(areaAt(f.x + seat + middle(), f.y + 1))
       const moved = follow({ win: f, scr: layout.workArea, k: 1, bh: layout.boxHeight, foot: layout.foot }, seat)
       if (!moved.ok) {
         startFall(0, 0, ['left-window'])
@@ -632,7 +694,10 @@ export function createCharacter(deps: CharacterDeps) {
         return undefined
       return {
         frame: () => frames.get(id),
-        isFullScreen: () => covers(frames.get(id), layout?.workArea),
+        isFullScreen: () => {
+          const frame = frames.get(id)
+          return covers(frame, frame && layout ? areaAt(frame.x + frame.w / 2, frame.y + frame.h / 2) : undefined)
+        },
       }
     },
     observe: () => () => {},
@@ -772,6 +837,16 @@ export function createCharacter(deps: CharacterDeps) {
     const previous = layout
     layout = layoutOf(info)
     away = false
+    // She stays on her display. When it is gone, she goes to the main one. While she is held, the pointer
+    // says where she is, and her own place is from before the grab.
+    if (previous && mode === 'held' && held) {
+      useArea(areaAt(held.pointer.x, held.pointer.y))
+    }
+    else {
+      const x = previous ? b.x + (previous.fig.l + previous.fig.r) / 2 : info.windowX + middle()
+      const y = previous ? b.y - previous.boxHeight / 2 : info.windowY + info.windowHeight - layout.boxHeight / 2
+      useArea(layout.areas.find(area => hasPoint(area, x, y)) ?? layout.primary)
+    }
     if (!previous) {
       mode = 'stand'
       b.x = clampX(info.windowX)
@@ -816,6 +891,8 @@ export function createCharacter(deps: CharacterDeps) {
     b.vx = 0
     b.vy = 0
     pendingSeat = undefined
+    if (x !== undefined && y !== undefined)
+      useArea(areaAt(x, y))
     held = x !== undefined && y !== undefined && windowX !== undefined && windowY !== undefined
       ? { pointer: { x, y }, window: { x: windowX, y: windowY } }
       : undefined
@@ -831,18 +908,26 @@ export function createCharacter(deps: CharacterDeps) {
     if (!layout || stopped || mode !== 'held')
       return
     held = { pointer: { x, y }, window: { x: windowX, y: windowY } }
+    useArea(areaAt(x, y))
     updateSeat()
   }
 
-  function release(vx: number, vy: number, windowX?: number, windowY?: number) {
+  /** `x` and `y` are the pointer at the release. The last `drag` call may be older than it. */
+  function release(vx: number, vy: number, windowX?: number, windowY?: number, x?: number, y?: number) {
     const lay = layout
     if (!lay || stopped)
       return
+    const pointer = x !== undefined && y !== undefined ? { x, y } : held?.pointer
+    // The display of the pointer takes her, and without a pointer the one of the window.
+    if (pointer)
+      useArea(areaAt(pointer.x, pointer.y))
+    else if (windowX !== undefined && windowY !== undefined)
+      useAreaOfWindow(windowX, windowY)
     if (windowX !== undefined && windowY !== undefined) {
       b.x = clampX(windowX)
       b.y = windowY + lay.windowHeight
-      if (held)
-        held = { pointer: held.pointer, window: { x: windowX, y: windowY } }
+      if (pointer && held)
+        held = { pointer, window: { x: windowX, y: windowY } }
     }
     // She sits when the line is solid at the release, for the window that it shows. A line that is not yet solid,
     // or that moved away, means a drop as before: she stands on a top edge that is near, or she falls.
@@ -866,11 +951,13 @@ export function createCharacter(deps: CharacterDeps) {
     startFall(vx, vy, [])
   }
 
-  function home(windowX?: number) {
+  function home(windowX?: number, windowY?: number) {
     if (!layout || stopped)
       return
     clearDrag()
     clearSeat()
+    if (windowX !== undefined && windowY !== undefined)
+      useAreaOfWindow(windowX, windowY)
     if (windowX !== undefined)
       b.x = windowX
     tracker.onLift(false)
@@ -914,6 +1001,23 @@ export function createCharacter(deps: CharacterDeps) {
       hook()
   }
 
+  /**
+   * The window list is not known any more. She forgets the windows and goes to the Dock edge from a window.
+   * Until a new snapshot comes, there is no window to stand or to sit on.
+   */
+  function windowsLost() {
+    if (stopped)
+      return
+    clearDrag()
+    wins = []
+    frames = new Map()
+    away = false
+    if (mode === 'held')
+      updateSeat()
+    else if (mode === 'stand' && ground.kind !== 'dock')
+      standOnDock(['left-window'])
+  }
+
   function stop() {
     stopped = true
     stopLoop()
@@ -935,6 +1039,7 @@ export function createCharacter(deps: CharacterDeps) {
     home,
     setGame,
     onSnapshot,
+    windowsLost,
     stop,
     /** For tests and logs. */
     status() {

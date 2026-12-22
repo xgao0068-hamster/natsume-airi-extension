@@ -7,6 +7,7 @@ import { reportFault } from './bridge'
 import { BubbleView } from './bubble'
 import { sideTowardCenter, visibleAreaInWindow } from './bubble-layout'
 import { rectsEqual } from './geometry'
+import { dragMessage } from './pointer'
 import { DEFAULT_POSE_ID, POSES } from './pose'
 import { SeatHintView } from './seat-hint-view'
 import { StageScene } from './stage-scene'
@@ -192,19 +193,19 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     dragging = true
     document.documentElement.setPointerCapture(event.pointerId)
     bubble.hide()
-    bridge.send({ v: 1, type: 'drag', phase: 'start', x: event.screenX, y: event.screenY })
+    bridge.send(dragMessage('start', event))
   })
 
   document.addEventListener('pointermove', (event) => {
     if (dragging)
-      bridge.send({ v: 1, type: 'drag', phase: 'move', x: event.screenX, y: event.screenY })
+      bridge.send(dragMessage('move', event))
   })
 
   function endDrag(event: PointerEvent): void {
     if (!dragging)
       return
     dragging = false
-    bridge.send({ v: 1, type: 'drag', phase: 'end', x: event.screenX, y: event.screenY })
+    bridge.send(dragMessage('end', event))
   }
   document.addEventListener('pointerup', endDrag)
   document.addEventListener('pointercancel', endDrag)

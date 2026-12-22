@@ -70,14 +70,9 @@ export async function startMainLayer(options: SetupOptions): Promise<void> {
     if (stopped)
       return
 
-    const { deps, onQuit } = createElectronDeps(electron, { extensionDir: options.extensionDir })
+    const deps = createElectronDeps(electron, { extensionDir: options.extensionDir })
     layer = new MainLayer({ ...deps, clock: systemClock, logger })
     registry[REGISTRY_KEY] = layer
-    // The app may quit without a stop call for the extension. The official window must come back.
-    const started = layer
-    onQuit(() => {
-      void started.dispose()
-    })
     await layer.start()
     if (stopped)
       await layer.dispose()
