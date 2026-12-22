@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  bodyInboundChannel,
+  bodyOutboundChannel,
+  controlChannel,
+  LIMITS,
+  stageInboundChannel,
+  stageOutboundChannel,
+} from './index'
+
+describe('message channels', () => {
+  it('reads a valid message of every channel, as text and as a value', () => {
+    const cases = [
+      [stageInboundChannel, { v: 1, type: 'bubble.show', text: 'hello', ttlMs: 3000 }],
+      [stageInboundChannel, { v: 1, type: 'expression.set', name: 'smile' }],
+      [stageInboundChannel, { v: 1, type: 'visibility.set', visible: false }],
+      [stageOutboundChannel, { v: 1, type: 'stage.ready' }],
+      [stageOutboundChannel, { v: 1, type: 'hit.region', rects: [{ x: 0, y: 0, width: 10, height: 20 }] }],
+      [stageOutboundChannel, { v: 1, type: 'drag', phase: 'move', x: 1.5, y: -2 }],
+      [bodyInboundChannel, { v: 1, type: 'body.configure', tickHz: 5 }],
+      [bodyInboundChannel, { v: 1, type: 'body.release', vx: 120.5, vy: -40 }],
+      [bodyOutboundChannel, { v: 1, type: 'body.heartbeat', seq: 0 }],
+      [bodyOutboundChannel, {
+        v: 1,
+        type: 'body.frame',
+        seq: 7,
+        x: 100,
+        y: 200,
+        standingOn: { kind: 'window', windowId: 4021 },
+        events: ['landed'],
+      }],
+      [controlChannel, { v: 1, type: 'say', text: 'hello' }],
+      [controlChannel, { v: 1, type: 'quiet', on: true, reason: 'meeting' }],
+    ] as const
+    for (const [channel, message] of cases) {
+      const fromValue = channel.parse(message)
+      expect(fromValue, `${channel.name} ${message.type} value`).toEqual({ ok: true, value: message })
+      const fromText = channel.parse(JSON.stringify(message))
+      expect(fromText, `${channel.name} ${message.type} text`).toEqual({ ok: true, value: message })
+    }
+  })
+
+  it('rejects a type that the channel does not have, and a wrong protocol version', () => {
+    expect(stageInboundChannel.parse({ v: 1, type: 'body.stop' })).toMatchObject({ ok: false, reason: 'invalid' })
+    expect(controlChannel.parse({ v: 2, type: 'show' })).toMatchObject({ ok: false, reason: 'invalid' })
+    expect(controlChannel.parse({ type: 'show' })).toMatchObject({ ok: false, reason: 'invalid' })
+  })
+
+  it('rejects a field that the message does not list, so a window title cannot ride along', () => {
+    const frame = {
+      v: 1,
+      type: 'body.frame',
+      seq: 1,
+      x: 0,
+      y: 0,
+      standingOn: { kind: 'window', windowId: 12 },
+      events: [],
+    }
+    expect(bodyOutboundChannel.parse(frame)).toMatchObject({ ok: true })
+    expect(bodyOutboundChannel.parse({ ...frame, title: 'a window title' })).toMatchObject({ ok: false, reason: 'invalid' })
+    expect(bodyOutboundChannel.parse({ ...frame, standingOn: { kind: 'window', windowId: 12, appName: 'x' } }))
+      .toMatchObject({ ok: false, reason: 'invalid' })
+    expect(controlChannel.parse({ v: 1, type: 'say', text: 'hi', clipboard: 'x' })).toMatchObject({ ok: false, reason: 'invalid' })
+  })
+
+  it('rejects a control line over 16 KB before it parses it', () => {
+    expect(LIMITS.controlLineBytes).toBe(16 * 1024)
+    // Not JSON on purpose: a too-large line must be refused before JSON.parse runs.
+    const result = controlChannel.parse('x'.repeat(LIMITS.controlLineBytes + 1))
+    expect(result).toMatchObject({ ok: false, reason: 'too-large' })
+    expect(controlChannel.parse('x'.repeat(100))).toMatchObject({ ok: false, reason: 'bad-json' })
+  })
+
+  it('counts bytes, not characters, for the size limit', () => {
+    // 6000 characters of 3 bytes each is 18000 bytes: over 16 KB although under 16384 characters.
+    const line = `"${'あ'.repeat(6000)}"`
+    expect(controlChannel.parse(line)).toMatchObject({ ok: false, reason: 'too-large' })
+  })
+
+  it('limits text to 2000 characters', () => {
+    const say = (text: string) => ({ v: 1, type: 'say', text })
+    expect(controlChannel.parse(say('a'.repeat(LIMITS.textChars)))).toMatchObject({ ok: true })
+    expect(controlChannel.parse(say('a'.repeat(LIMITS.textChars + 1)))).toMatchObject({ ok: false, reason: 'invalid' })
+    const bubble = { v: 1, type: 'bubble.show', text: 'a'.repeat(LIMITS.textChars + 1) }
+    expect(stageInboundChannel.parse(bubble)).toMatchObject({ ok: false, reason: 'invalid' })
+  })
+
+  it('limits the number of items before it checks them', () => {
+    const rect = { x: 0, y: 0, width: 1, height: 1 }
+    const regions = (count: number) => ({ v: 1, type: 'hit.region', rects: Array.from({ length: count }, () => rect) })
+    expect(stageOutboundChannel.parse(regions(LIMITS.hitRects))).toMatchObject({ ok: true })
+    expect(stageOutboundChannel.parse(regions(LIMITS.hitRects + 1))).toMatchObject({ ok: false, reason: 'invalid' })
+    const frame = (events: string[]) => ({
+      v: 1,
+      type: 'body.frame',
+      seq: 1,
+      x: 0,
+      y: 0,
+      standingOn: { kind: 'dock' },
+      events,
+    })
+    expect(bodyOutboundChannel.parse(frame(Array.from({ length: LIMITS.frameEvents }, () => 'landed')))).toMatchObject({ ok: true })
+    expect(bodyOutboundChannel.parse(frame(Array.from({ length: LIMITS.frameEvents + 1 }, () => 'landed'))))
+      .toMatchObject({ ok: false, reason: 'invalid' })
+  })
+
+  it('rejects numbers that are not finite or out of range', () => {
+    expect(bodyInboundChannel.parse({ v: 1, type: 'body.grab', x: Number.NaN, y: 0 })).toMatchObject({ ok: false })
+    expect(bodyInboundChannel.parse({ v: 1, type: 'body.grab', x: Number.POSITIVE_INFINITY, y: 0 })).toMatchObject({ ok: false })
+    expect(bodyInboundChannel.parse({ v: 1, type: 'body.configure', tickHz: 61 })).toMatchObject({ ok: false })
+    expect(bodyInboundChannel.parse({ v: 1, type: 'body.configure', tickHz: 2.5 })).toMatchObject({ ok: false })
+    expect(controlChannel.parse({ v: 1, type: 'size', scale: 0 })).toMatchObject({ ok: false })
+  })
+
+  it('does not put the value of a field into the failure detail', () => {
+    const secret = 'PRIVATE-CHAT-TEXT'
+    const result = controlChannel.parse({ v: 1, type: 'say', text: secret.repeat(200) })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.detail).not.toContain(secret)
+      expect(result.detail).toContain('text')
+    }
+  })
+
+  it('checks an outgoing message and returns its text', () => {
+    const encoded = controlChannel.encode({ v: 1, type: 'hide' })
+    expect(encoded).toEqual({ ok: true, value: '{"v":1,"type":"hide"}' })
+    expect(controlChannel.encode({ v: 1, type: 'hide', extra: 1 })).toMatchObject({ ok: false, reason: 'invalid' })
+  })
+})

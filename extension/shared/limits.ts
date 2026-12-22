@@ -1,0 +1,22 @@
+/**
+ * Size limits for every message between the layers.
+ *
+ * The limits are small on purpose. A message that passes the limits is cheap
+ * to parse in the main process, which must not be blocked.
+ */
+export const LIMITS = Object.freeze({
+  /** One line on the control socket, in bytes. */
+  controlLineBytes: 16 * 1024,
+  /** One message between the main layer, the stage, and the body process, in bytes. */
+  messageBytes: 64 * 1024,
+  /** The text of one bubble or one `say` command, in characters. */
+  textChars: 2000,
+  /** The name of an expression or a reaction, in characters. */
+  nameChars: 64,
+  /** The text of a fault report, in characters. */
+  faultChars: 500,
+  /** The rectangles in one hit region update. */
+  hitRects: 64,
+  /** The events in one body frame. */
+  frameEvents: 8,
+})
