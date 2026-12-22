@@ -104,7 +104,7 @@ export const DUPLICATE_WINDOW_MS = 3000
 export const TOOL_BUBBLE_GAP_MS = 8000
 export const TOOL_BUBBLE_TEXT = '我来办……'
 export const TOOL_BUBBLE_TTL_MS = 2500
-export const CHAT_NOT_FOUND_TEXT = '没找到官方的聊天窗口，请在官方应用里打开聊天。'
+export const CHAT_NOT_FOUND_TEXT = '没能打开官方聊天，请在官方应用里打开聊天。'
 
 /** What the stage is told, in order. The main layer turns each item into a stage message. */
 export type ReactionStep

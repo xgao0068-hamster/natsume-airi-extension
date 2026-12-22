@@ -1,3 +1,4 @@
+import type { BodyInbound } from '../shared'
 import type { Point, Rect } from './ports'
 
 /**
@@ -65,6 +66,8 @@ export interface StageWindowPort {
   /** The renderer crashed or was killed. */
   onRendererGone: (callback: () => void) => void
   onClosed: (callback: () => void) => void
+  /** Routes mouse input through the native panel while the body process is available. */
+  useInputPanel?: (send: (message: Extract<BodyInbound, { type: 'body.input-panel' }>) => void) => void
 }
 
 export interface DisplayPort {

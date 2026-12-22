@@ -110,21 +110,30 @@ claim to match the voice.
 
 ## Opening the official chat
 
-A double click on her body asks the main layer for the official chat window. The official app (v0.16.2) has
+A pair of taps on her body asks the main layer for the official chat window. A quick press keeps the body in
+place so the collar does not move out of the way before the next tap. The official app (v0.16.2) has
 two chat windows with a route of their own, `#/chat` and the floating one, `#/chat-floating`. Its full-screen
 chat mode is inside the character window and has no window of its own.
 
-With one chat window, that one is taken. With more, the one that has the focus, else the only visible one,
+The extension asks the character page for the state of its chat button. It invokes that button to create the
+ordinary chat or unfold a folded floating chat. With one chat window, that one is taken. With more, the one that
+has the focus, else the only visible one,
 else the one that had the focus last. If none of these decides it, or there is no chat window, nothing is
 guessed and the bubble tells the user to open the chat once from the entry of the official window. The window
 that the hider hid is never taken.
 
 The window is restored if it is minimized, taken from its parent window (the floating chat is a child of the
-character window while it has no focus), shown, and put in front with the focus.
+character window while it has no focus), shown, and given focus. The extension checks visibility and focus
+after the host window events settle.
 
-Limit: a floating chat that was folded with its own button hides its content itself. The window comes to the
-front but stays empty, and the extension cannot unfold it from the main process. It opens again from the
-official app.
+## Pointer input on macOS
+
+When the body process is present, the stage window stays click-through. The native helper `natsume-input` has a nonactivating panel that receives
+pointer events over the stage, using the stage bounds and mouse gate. It stays on its desktop and has no key
+window. It forwards button down, drag, and button up from that panel only. The stage still checks the body mask
+and bubble, and sends the existing drag and chat messages back to the main layer. The panel process exits if
+its body process exits. After a double click requests the chat, the helper can ask macOS to activate the host
+process by its PID, which also works when only the floating chat is on screen.
 
 ## The body process
 
@@ -187,7 +196,7 @@ reason takes that reason out. Without a reason it clears the set.
 
 ### Held by the collar, and the seat
 
-A press on her makes `held`, and the stage shows the carried pose. She is held by the collar, not by the place
+A press that stays down for 120 ms or moves at least 4 points makes `held`, and the stage shows the carried pose. She is held by the collar, not by the place
 that was pressed: `stage.figure` carries the grip point of the carried pose, and the drag glides the window in
 140 ms until that point is under the pointer. After that the window keeps the distance. Without a grip point
 (the stage has not read the anchors) the window keeps the distance of the grab.

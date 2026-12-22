@@ -37,6 +37,7 @@ export interface MainLayerDeps {
   createStageWindow: (bounds: Rect) => StageWindowPort
   display: DisplayPort
   listOfficialWindows: () => readonly OfficialWindow[]
+  openOfficialChat?: (current: () => boolean, activateHost: () => void) => Promise<boolean>
   /**
    * Calls the callback when a window of the app is shown. It returns the function that stops the watch.
    * Without it the official window is only looked at on a timer.
@@ -135,6 +136,7 @@ export class MainLayer {
   private readonly guard
   private readonly hider: OfficialWindowHider
   private window: StageWindowPort | undefined
+  private chatOpening: StageWindowPort | undefined
   private gate: MouseGate | undefined
   private readonly drag = new DragTracker()
   private supervisor: BodySupervisor | undefined
@@ -299,6 +301,8 @@ export class MainLayer {
     try {
       const window = this.deps.createStageWindow(bounds ?? this.startBounds())
       this.window = window
+      if (this.supervisor)
+        this.useInputPanel(window)
       this.stageReady = false
       window.onStageMessage(this.guard(
         'stage-message',
@@ -471,7 +475,29 @@ export class MainLayer {
 
   /** Shows the official chat window. When it is not there, the bubble says how to open it. */
   private openChat(): void {
-    const opened = this.hider.openChat()
+    const open = this.deps.openOfficialChat
+    if (open) {
+      const window = this.window
+      if (!window || this.chatOpening === window)
+        return
+      this.chatOpening = window
+      const current = () => !this.disposed && this.stageReady && this.window === window
+      const activateHost = () => {
+        if (current())
+          this.supervisor?.send({ v: 1, type: 'body.activate-chat' })
+      }
+      void open(current, activateHost).catch(() => false).then((opened) => {
+        if (this.chatOpening === window)
+          this.chatOpening = undefined
+        if (current())
+          this.reportChatOpen(opened)
+      })
+      return
+    }
+    this.reportChatOpen(this.hider.openChat())
+  }
+
+  private reportChatOpen(opened: boolean): void {
     this.deps.logger.info(logLine('chat-open', { opened }))
     if (!opened)
       this.postToStage({ v: 1, type: 'bubble.show', text: CHAT_NOT_FOUND_TEXT })
@@ -494,6 +520,7 @@ export class MainLayer {
     // may have come before that world.
     if (this.returnHome) {
       this.returnHome = false
+      this.setMotion('standing')
       this.sendHome()
     }
     this.gate?.start()
@@ -779,6 +806,8 @@ export class MainLayer {
     if (!this.stageReady)
       return
     const visible = this.effectiveVisible()
+    if (!visible && this.cancelDrag())
+      this.sendHome()
     if (visible && !window.isVisible())
       window.showInactive()
     else if (!visible && window.isVisible())
@@ -903,6 +932,10 @@ export class MainLayer {
       logger: this.deps.logger,
       onFrame: frame => this.handleFrame(frame),
       onHint: hint => this.handleHint(hint),
+      onPointer: ({ windowId, phase, x, y, localX, localY, t, double }) => {
+        if (this.stageReady && this.effectiveVisible() && this.window?.nativeId?.() === windowId)
+          this.postToStage({ v: 1, type: 'pointer.native', phase, x, y, localX, localY, t, double })
+      },
       onRestarted: () => this.handleBodyRestarted(),
       onDisabled: () => {
         this.deps.logger.warn(logLine('extension-disabled', { reason: 'body-failed' }))
@@ -910,7 +943,13 @@ export class MainLayer {
       },
     })
     this.supervisor.start()
+    if (this.window)
+      this.useInputPanel(this.window)
     this.sendWorld()
+  }
+
+  private useInputPanel(window: StageWindowPort): void {
+    window.useInputPanel?.(message => this.supervisor?.send(message))
   }
 
   /** Sends a call to the body and drops the answer if it is late. The main layer never waits for it. */
@@ -952,6 +991,7 @@ export class MainLayer {
     const window = this.window
     if (!window || window.isDestroyed())
       return
+    this.cancelDrag()
     // The body does not know where it was. The window goes home on its display, and the body ticks slowly again.
     const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
     window.setBounds(homeBounds(area, this.scale))
@@ -959,6 +999,16 @@ export class MainLayer {
     this.lastWorldKey = undefined
     this.sendWorld()
     this.syncGame(true)
+  }
+
+  /** Hiding or losing the input panel can end a hold without a matching mouse up. */
+  private cancelDrag(): boolean {
+    if (!this.drag.active)
+      return false
+    this.stopDrag()
+    this.gate?.setDragging(false)
+    this.setMotion('standing')
+    return true
   }
 
   /** Tells the body process the place it lives in: the screens, the window, and the drawn body in it. */
