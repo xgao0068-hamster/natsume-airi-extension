@@ -179,7 +179,8 @@ function S.new(deps)
       if panel and panel.open then panel.open() end
     elseif cmd == "quit" then
       local launcher = ctx and ctx.use("launcher")
-      if launcher and launcher.show then launcher.show({ query = "退出 Hammerspoon" }) end
+      if launcher and launcher.show then launcher.show({ query = "退出 Hammerspoon" })
+      else self.react("failure", "启动器关着，退出要从菜单栏的 Hammerspoon 图标点。") end   -- the launcher is handed to Raycast: not silent
     end
   end
 

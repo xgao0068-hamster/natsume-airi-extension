@@ -15,6 +15,7 @@ local Bus = require("core.bus")
 local Registry = require("core.registry")
 local Settings = require("core.settings")
 local Skills = require("core.skills")
+local LO = require("core.launcher-owner")
 
 local C = { paths = paths, util = U }
 
@@ -57,7 +58,8 @@ function C.readManifest(path)
     if type(e) ~= "table" or type(e.name) ~= "string" or e.name == "" then
       return nil, string.format("%s 第 %d 项没有 name", path, i)
     end
-    out[#out + 1] = { name = e.name, enabled = e.enabled ~= false, core = e.core == true }   -- core：插件管理里不让关（清单里写）
+    -- core：插件管理里不让关（清单里写）；group：成组的插件（现在只有 "launcher"），开关（core/launcher-owner.lua）按组关
+    out[#out + 1] = { name = e.name, enabled = e.enabled ~= false, core = e.core == true, group = type(e.group) == "string" and e.group or nil }
   end
   return out
 end
@@ -103,6 +105,10 @@ function C.sort(items, absent)
       elseif not visit(d) then
         reason[n] = reason[n] or ("依赖 " .. d .. " 起不来")
       end
+    end
+    -- after：只管先后，不管死活。排在它前面的插件在清单里、起得来就先起；缺了、关了、起不来都不影响这个
+    for _, d in ipairs(byName[n].after or {}) do
+      if byName[d] and mark[d] ~= "visiting" then visit(d) end
     end
     stack[#stack] = nil
     if reason[n] then mark[n] = "bad"; return false end
@@ -206,6 +212,9 @@ function C.boot(opts)
   end
 
   local off = opts.disabled or localDisabled()
+  -- 启动器归谁：文件 ~/Library/Application Support/natsume/launcher-owner 写 raycast 才关；测试用 opts.launcherOwner 直接给
+  local launcherOwner = opts.launcherOwner or LO.read(LO.path(paths.support))
+  C.launcherOwner = launcherOwner
   local items, absent = {}, {}
   for _, e in ipairs(manifest) do
     if recs[e.name] then
@@ -214,14 +223,18 @@ function C.boot(opts)
       local rec = { name = e.name, core = e.core }
       recs[e.name] = rec
       list[#list + 1] = e.name
-      if not e.enabled or off[e.name] then
+      if e.group == LO.GROUP and launcherOwner == LO.RAYCAST then
+        -- 启动器让给 Raycast：整组不起。rec.held 让设置面板的「启用」也起不来它（只能改开关再重载）
+        rec.state, rec.reason, rec.held = C.OFF, "⌘空格让给 Raycast（launcher-owner）", true
+        absent[e.name] = "让给 Raycast"
+      elseif not e.enabled or off[e.name] then
         rec.state, rec.reason = C.OFF, e.enabled and "本机关掉了" or "清单里关掉了"
         absent[e.name] = "关了"
       else
         local def, why, full = load(rec)
         if def then
           rec.def = def
-          items[#items + 1] = { name = e.name, deps = def.deps }
+          items[#items + 1] = { name = e.name, deps = def.deps, after = def.after }
         else
           rec.state, rec.reason = C.FAILED, why
           C.noteError(e.name, "加载", full or why, { quiet = true })   -- 这会儿谁都还没起，不发总线
@@ -396,6 +409,7 @@ end
 function C.enable(name)
   local rec = recs[name]
   if not rec then return false, "没有这个插件：" .. tostring(name) end
+  if rec.held then return false, rec.reason end   -- 开关关着的组：改开关、重载 Hammerspoon，不在这里起
   setDisabled(name, false)
   if rec.state == C.STARTED then return true end
   local ok = bring(rec)
