@@ -66,12 +66,14 @@ export interface BoardBox {
 
 /**
  * The board under her when she sits below the top edge of a window. Its top is the seat line of the sit pose,
- * and it is centered under her figure, a little narrower than the figure.
+ * and it is centered under her figure, a little narrower than the figure. Like the line, it stays inside the
+ * window, so a side of it is not cut off.
  */
 export function boardBox(window: Size, figure: Rect, seatY: number): BoardBox {
   const width = Math.min(window.width - 2 * HINT_LINE.inset, figure.width * BOARD_FIGURE_SHARE)
+  const centered = figure.x + (figure.width - width) / 2
   return {
-    left: figure.x + (figure.width - width) / 2,
+    left: Math.max(HINT_LINE.inset, Math.min(window.width - HINT_LINE.inset - width, centered)),
     top: seatY,
     width,
     height: BOARD_THICKNESS,

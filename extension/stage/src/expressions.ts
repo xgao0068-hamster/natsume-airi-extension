@@ -52,3 +52,21 @@ export function chooseExpression(references: readonly ExpressionReference[], req
     index = references.findIndex(reference => reference.name.trim().toLowerCase() === wanted)
   return index < 0 ? { kind: 'missing' } : { kind: 'index', index }
 }
+
+/**
+ * What a request for a face changes on the direction that shows. `name` is the face that she has from now on,
+ * and `undefined` is the plain face. The result is `undefined` when the direction does not have the face:
+ * then nothing changes, and the library is not called.
+ */
+export function requestedFace(references: readonly ExpressionReference[], requested: string): { name: string | undefined } | undefined {
+  const choice = chooseExpression(references, requested)
+  if (choice.kind === 'missing')
+    return undefined
+  return { name: choice.kind === 'neutral' ? undefined : requested }
+}
+
+/** The expression that a direction shows for the face that she has, or `undefined` for the plain face. */
+export function faceIndex(references: readonly ExpressionReference[], name: string | undefined): number | undefined {
+  const choice = name === undefined ? undefined : chooseExpression(references, name)
+  return choice?.kind === 'index' ? choice.index : undefined
+}

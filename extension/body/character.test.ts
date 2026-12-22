@@ -384,6 +384,18 @@ describe('standing on a window (B08)', () => {
     expect(t.rates.at(-1)).toBe(SCAN_ON_WINDOW_HZ)
   })
 
+  it('measures the speed of a drag between two snapshots, so a quick drag does not shake her off', () => {
+    const t = setup()
+    standOnWindow4(t)
+    // 40 points in 16 ms is 2500 points per second, below the 3000 that shake her off.
+    for (const x of [440, 480, 520, 560]) {
+      t.env.advance(0.016)
+      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x }]))
+    }
+    expect(t.last()).toMatchObject({ x: 760, y: 202, standingOn: { kind: 'window', windowId: 4 } })
+    expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-shake')
+  })
+
   it('goes up and down with the window, and stays on its edge', () => {
     const t = setup()
     standOnWindow4(t)
@@ -1037,11 +1049,11 @@ describe('sitting on the board below a window at the top of the screen (B16)', (
     t.character.onSnapshot(snapshot(rows(100)))
     expect(t.last().y).toBeCloseTo(100 + 113 * K_SIT + SEAT_DROP - WINDOW_HEIGHT)
     expect(t.character.status().sitting).toEqual({ below: true })
-    t.env.advance(0.016)
+    // 110 points in 0.1 s is below the speed that shakes her off, so only the room above can make her fall.
+    t.env.advance(0.1)
     t.character.onSnapshot(snapshot(rows(-10)))
-    t.env.advance(0.016)
-    t.character.onSnapshot(snapshot(rows(-20)))
     expect(t.character.status().mode).toBe('air')
+    expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-shake')
   })
 })
 

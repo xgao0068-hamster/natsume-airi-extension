@@ -10,6 +10,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # A step that fails does not stop the independent steps after it, so one run shows every result. The job still fails.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,16 +24,23 @@ jobs:
       - name: Type check
         run: npm run typecheck
       - name: Unit tests
+        if: ${{ !cancelled() }}
         run: npm test
       - name: Raycast extension, type check
+        if: ${{ !cancelled() }}
         run: |
           npm install --prefix raycast --no-audit --no-fund
           npm run typecheck --prefix raycast
       - name: Install Lua
+        id: lua
+        if: ${{ !cancelled() }}
         run: sudo apt-get update && sudo apt-get install -y lua5.4
       - name: Lua specs of the Hammerspoon adapter
+        if: ${{ !cancelled() && steps.lua.outcome == 'success' }}
         run: sh hammerspoon/test/run.sh body-owner_spec natsume/control_spec thin-shell_spec launcher_owner_spec listen_no_launcher_spec launcher_attach_spec
       - name: Scan for secrets
+        if: ${{ !cancelled() }}
         run: scripts/scan-secrets.sh --all
       - name: Check names
+        if: ${{ !cancelled() }}
         run: scripts/check-names.sh --all

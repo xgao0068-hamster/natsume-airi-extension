@@ -16,7 +16,7 @@ import { install as installUnsafeEval } from '@pixi/unsafe-eval'
 import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 
 import { createBodyTurn } from './body-turn'
-import { chooseExpression, EXPRESSION_HOLD_MS } from './expressions'
+import { EXPRESSION_HOLD_MS, faceIndex, requestedFace } from './expressions'
 import { clearMask, createMask, fillMesh, maskContains, maskToRects } from './hit-mask'
 import { computeModelFit } from './model-fit'
 import { mouthOpenAt } from './mouth'
@@ -789,13 +789,11 @@ export class StageScene {
     const manager = model?.internalModel.motionManager.expressionManager
     if (!model || !manager)
       return
-    const choice = this.expressionName === undefined
-      ? ({ kind: 'neutral' } as const)
-      : chooseExpression(this.expressionsOf(model), this.expressionName)
-    if (choice.kind === 'index')
-      void manager.setExpression(choice.index)
-    else
+    const index = faceIndex(this.expressionsOf(model), this.expressionName)
+    if (index === undefined)
       manager.resetExpression()
+    else
+      void manager.setExpression(index)
   }
 
   /**
@@ -806,16 +804,16 @@ export class StageScene {
     const model = this.shown?.model
     if (!model || this.destroyed)
       return
-    const choice = chooseExpression(this.expressionsOf(model), name)
-    if (choice.kind === 'missing')
+    const face = requestedFace(this.expressionsOf(model), name)
+    if (!face)
       return
 
     if (this.expressionTimer !== undefined)
       clearTimeout(this.expressionTimer)
     this.expressionTimer = undefined
-    this.expressionName = choice.kind === 'neutral' ? undefined : name
+    this.expressionName = face.name
     this.applyExpression()
-    if (choice.kind === 'index') {
+    if (face.name !== undefined) {
       this.expressionTimer = setTimeout(() => {
         this.expressionTimer = undefined
         this.expressionName = undefined

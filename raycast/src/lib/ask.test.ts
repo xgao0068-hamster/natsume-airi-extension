@@ -230,6 +230,7 @@ describe('ask: only the user text goes up', () => {
       'input:text.route',
       'input:text.route.delivery',
       'input:text.route.delivery.required',
+      'input:text.type',
       'module:authenticate.data',
       'module:authenticate.data.token',
       'module:authenticate.metadata',
@@ -240,6 +241,7 @@ describe('ask: only the user text goes up', () => {
       'module:authenticate.metadata.source.kind',
       'module:authenticate.metadata.source.plugin',
       'module:authenticate.metadata.source.plugin.id',
+      'module:authenticate.type',
       'transport:connection:heartbeat.data',
       'transport:connection:heartbeat.data.at',
       'transport:connection:heartbeat.data.kind',
@@ -252,6 +254,7 @@ describe('ask: only the user text goes up', () => {
       'transport:connection:heartbeat.metadata.source.kind',
       'transport:connection:heartbeat.metadata.source.plugin',
       'transport:connection:heartbeat.metadata.source.plugin.id',
+      'transport:connection:heartbeat.type',
     ])
     // The text of the user is on the wire once, and the token once.
     const wire = t.channel.allUplinkText()
@@ -265,7 +268,8 @@ describe('ask: only the user text goes up', () => {
     await t.tick(10)
     expect(t.channel.accepted[0]?.text).toBe(marker)
     // Nothing else of the wire has a part of a marker.
-    const others = t.channel.uplinks.filter(entry => entry.frame.type !== 'input:text')
+    // Only the frames: an entry also holds its socket, which points back to the channel.
+    const others = t.channel.uplinks.filter(entry => entry.frame.type !== 'input:text').map(entry => entry.frame)
     expect(JSON.stringify(others)).not.toContain('MARKER')
   })
 })
