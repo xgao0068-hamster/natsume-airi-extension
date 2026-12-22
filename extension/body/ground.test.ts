@@ -71,7 +71,9 @@ describe('stand on the top edge of a window', () => {
     const sh = shaker(3000, 0.5, 2)
     expect(sh.feed(0, 0, 0)).toBeUndefined()
     expect(sh.feed(20, 0, 1 / 60)).toBeUndefined() // 1200 points per second
-    expect(sh.feed(80, 0, 2 / 60)).toBe('too-fast') // 3600 points per second
+    expect(sh.feed(80, 0, 2 / 60)).toBeUndefined() // a single interval at 3600 points per second
+    expect(sh.feed(140, 0, 3 / 60)).toBeUndefined() // still only 2800 across three intervals
+    expect(sh.feed(200, 0, 4 / 60)).toBe('too-fast') // 3600 across three intervals
     sh.reset()
     expect(sh.feed(0, 0, 0)).toBeUndefined()
     expect(sh.feed(10, 0, 0.1)).toBeUndefined()
@@ -82,6 +84,44 @@ describe('stand on the top edge of a window', () => {
     expect(sh.feed(10, 0, 0.1)).toBeUndefined()
     expect(sh.feed(0, 0, 0.2)).toBeUndefined()
     expect(sh.feed(10, 0, 0.9)).toBeUndefined() // the second change is too late: the first one has expired
+  })
+
+  // Relative position changes from the macOS drag captures, with no window metadata.
+  const capturedDrags: { pose: string, trial: number, phaseMs: number, changes: [ms: number, x: number, y: number][] }[] = [
+    {
+      pose: 'standing', trial: 1, phaseMs: 0,
+      changes: [[0, -19, -15], [17.308, -37, -30], [31.909, -73, -61], [48.891, -92, -76], [73.567, -128, -107], [97.881, -146, -123]],
+    },
+    {
+      pose: 'sitting', trial: 1, phaseMs: 0,
+      changes: [[0, -19, -15], [17.276, -37, -30], [33.543, -55, -46], [49.962, -92, -76], [66.585, -110, -92], [84.069, -146, -123]],
+    },
+    {
+      pose: 'sitting', trial: 5, phaseMs: 0,
+      changes: [[0, -19, -15], [19.437, -37, -30], [33.501, -73, -61], [49.884, -92, -76], [66.465, -128, -107], [81.493, -146, -123]],
+    },
+    {
+      pose: 'sitting', trial: 6, phaseMs: 1,
+      changes: [[0, -19, -15], [18.692, -37, -30], [34.876, -73, -61], [51.393, -110, -92], [66.839, -128, -107], [82.673, -146, -123]],
+    },
+  ]
+
+  it.each(capturedDrags)('keeps the $pose pose on the window during captured drag $trial', ({ changes, phaseMs }) => {
+    const sh = shaker()
+    let next = 0
+    let x = 0
+    let y = 0
+    // The independent recorder and the body frame timer sample at different times.
+    // Replay each captured change at the next 60 Hz tick, as the body sees it.
+    for (let tick = -3; tick <= 12; tick++) {
+      const ms = phaseMs + tick * 1000 / 60
+      while (changes[next] && changes[next]![0] <= ms) {
+        const [, nextX, nextY] = changes[next++]!
+        x = nextX
+        y = nextY
+      }
+      expect(sh.feed(x, y, ms / 1000)).toBeUndefined()
+    }
   })
 
   it('one in three: the 1st and the 4th call say something', () => {

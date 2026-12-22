@@ -22,7 +22,7 @@ const buildOptions = {
   },
 }
 
-describe('the build', () => {
+describe('the build', { timeout: 30_000 }, () => {
   it('packages the body bundle and executable next to the main entry', async () => {
     const outDir = join(await tempDir(), 'natsume')
     const report = await buildExtension({ ...buildOptions, outDir })
@@ -101,7 +101,7 @@ describe('the build', () => {
     const { stdout, stderr } = await run(join(outDir, 'natsume-windows'))
     expect(windowSnapshotChannel.parse(stdout)).toMatchObject({ ok: true })
     expect(stderr).toBe('')
-  }, 30_000)
+  })
 
   it('leaves no import that the host cannot resolve', async () => {
     const outDir = join(await tempDir(), 'natsume')

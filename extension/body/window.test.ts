@@ -530,9 +530,11 @@ describe('tracker: what the original spec leaves out', () => {
       tracker.onMouse('dragged')
       h.frames.current = new Map([[7, { x: 120, y: 100, w: 800, h: 700 }]])
       latest(h.timers, 1 / 60)()
-      h.clock.now += 1 / 60
-      h.frames.current = new Map([[7, { x: 120 + 100, y: 100, w: 800, h: 700 }]]) // 6000 points per second
-      latest(h.timers, 1 / 60)()
+      for (let step = 1; step <= 4 && falls.length === round; step++) {
+        h.clock.now += 1 / 60
+        h.frames.current = new Map([[7, { ...f, x: f.x + 100 * step }]]) // 6000 points per second
+        latest(h.timers, 1 / 60)()
+      }
     }
     expect(falls).toHaveLength(3)
     expect(falls[0]![0]).toBeGreaterThan(3000)

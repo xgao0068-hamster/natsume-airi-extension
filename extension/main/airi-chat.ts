@@ -1,9 +1,11 @@
+export type AiriChatMode = 'legacy' | 'floating'
+
 /**
  * The two Eventa requests that AIRI 0.16.2 registers for its character page.
  * Use its renderer bridge so the host sees the same window sender as when the
  * chat button is pressed. The floating button toggles, so query its state first.
  */
-export function prepareAiriChat(): Promise<boolean> {
+export function prepareAiriChat(): Promise<AiriChatMode | false> {
   const bridge = (globalThis as typeof globalThis & {
     electron?: {
       ipcRenderer: {
@@ -59,6 +61,13 @@ export function prepareAiriChat(): Promise<boolean> {
     const state = await invoke('get-button-state') as { mode?: string, floatingShown?: boolean } | undefined
     if (state?.mode === 'legacy' || (state?.mode === 'floating' && state.floatingShown === false))
       await invoke('open')
-    return state?.mode === 'legacy' || state?.mode === 'floating'
+    return state?.mode === 'legacy' || state?.mode === 'floating' ? state.mode : false
   })().catch(() => false)
 }
+
+// The floating page can restore focus to its fold button when the window becomes active.
+export const focusAiriChatComposer = `(() => {
+  const editor = document.querySelector('.chat-composer textarea:not(:disabled)')
+  if (editor?.getClientRects().length)
+    editor.focus({ preventScroll: true })
+})()`

@@ -128,10 +128,11 @@ export interface Shaker {
 
 /**
  * Detects a window that is dragged too hard to keep her on it: the speed is over `fast` points per
- * second, or the horizontal direction changes `turns` times within `window` seconds.
+ * second over a short span, or the horizontal direction changes `turns` times within `window` seconds.
  */
 export function shaker(fast = 3000, window = 0.5, turns = 2): Shaker {
-  let last: { x: number, y: number, t: number } | undefined
+  const speedSpan = 0.05
+  const samples: { x: number, y: number, t: number }[] = []
   let dir = 0
   let flips: number[] = []
   return {
@@ -139,19 +140,23 @@ export function shaker(fast = 3000, window = 0.5, turns = 2): Shaker {
     window,
     turns,
     feed(x, y, t) {
-      if (!last) {
-        last = { x, y, t }
+      const last = samples.at(-1)
+      if (last && t <= last.t)
         return undefined
-      }
-      const dt = t - last.t
-      if (dt <= 0)
+      samples.push({ x, y, t })
+      if (!last)
         return undefined
-      const dx = x - last.x
-      const dy = y - last.y
-      last = { x, y, t }
-      const v = Math.sqrt(dx * dx + dy * dy) / dt
-      if (v > fast)
+
+      // Window positions can arrive in batches. Compare with the nearest sample at least
+      // 50 ms back so a short interval between snapshots cannot inflate the drag speed.
+      while (samples[1] && t - samples[1].t >= speedSpan)
+        samples.shift()
+      const start = samples[0]!
+      const elapsed = t - start.t
+      if (elapsed >= speedSpan && Math.hypot(x - start.x, y - start.y) / elapsed > fast)
         return 'too-fast'
+
+      const dx = x - last.x
       if (Math.abs(dx) >= 2) {
         const d = dx > 0 ? 1 : -1
         if (dir !== 0 && d !== dir)
@@ -165,7 +170,7 @@ export function shaker(fast = 3000, window = 0.5, turns = 2): Shaker {
       return undefined
     },
     reset() {
-      last = undefined
+      samples.length = 0
       dir = 0
       flips = []
     },

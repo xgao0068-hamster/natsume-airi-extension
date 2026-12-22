@@ -69,3 +69,68 @@ describe('closing the stage window', () => {
     expect(() => port.close()).not.toThrow()
   })
 })
+
+describe('opening the official floating chat', () => {
+  function setup(raiseWorks = true) {
+    const page = 'file:///home/user/airi/out/bundle/renderer/index.html'
+    let shown = true
+    const floating = {
+      id: 2,
+      webContents: {
+        getURL: () => page + '#/chat-floating?stage-runtime=minimal',
+        executeJavaScript: vi.fn(async () => undefined),
+      },
+      isDestroyed: () => false,
+      isVisible: () => shown,
+      isFocused: () => shown,
+      isMinimized: () => false,
+      getParentWindow: () => null,
+      show: vi.fn(() => { shown = raiseWorks }),
+      focus: vi.fn(),
+      moveTop: vi.fn(),
+    }
+    const legacy = {
+      ...floating,
+      id: 3,
+      webContents: { getURL: () => page + '#/chat' },
+      isVisible: () => true,
+      isFocused: () => true,
+    }
+    const leader = {
+      id: 1,
+      isDestroyed: () => false,
+      webContents: {
+        getURL: () => page + '?synced-leader=true#/',
+        executeJavaScript: async () => {
+          // AIRI's hideWithMain runs after the macOS parent window finishes hiding.
+          setTimeout(() => { shown = false }, 300)
+          return 'floating'
+        },
+      },
+    }
+    const electron = {
+      app: { getAppPath: () => '/home/user/airi', focus: vi.fn() },
+      BrowserWindow: {
+        getAllWindows: () => [leader, legacy, floating],
+        fromId: (id: number) => id === floating.id ? floating : legacy,
+      },
+    } as unknown as Electron
+    const deps = createElectronDeps(electron, { extensionDir: '/home/user/extension' })
+    return { open: deps.openOfficialChat!, floating }
+  }
+
+  it('raises the floating window again after the delayed parent hide, even with a focused legacy window', async () => {
+    const { open, floating } = setup()
+    expect(await open(() => true, vi.fn())).toBe(true)
+    expect(floating.show).toHaveBeenCalledOnce()
+    expect(floating.isFocused()).toBe(true)
+    expect(floating.webContents.executeJavaScript).toHaveBeenCalledOnce()
+  })
+
+  it('reports failure when the selected floating window stays hidden after the retry', async () => {
+    const { open, floating } = setup(false)
+    expect(await open(() => true, vi.fn())).toBe(false)
+    expect(floating.show).toHaveBeenCalledOnce()
+    expect(floating.webContents.executeJavaScript).not.toHaveBeenCalled()
+  })
+})
