@@ -64,6 +64,13 @@ export function encodeLine(command: ControlCommand): string {
   return line
 }
 
+/** The `reason` of a `say` that did nothing because she is hidden or quiet. */
+export function silentReason(error: unknown): 'hidden' | 'quiet' | undefined {
+  if (!(error instanceof ControlError) || error.code !== 'rejected')
+    return undefined
+  return error.message === 'hidden' || error.message === 'quiet' ? error.message : undefined
+}
+
 /** Reads the answer line of the extension. */
 export function checkReply(line: string): void {
   let value: unknown

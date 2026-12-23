@@ -1,4 +1,4 @@
-import type { BodyInbound, BodyOutbound, ControlCommand, StageInbound } from '../shared'
+import type { BodyInbound, BodyOutbound, ControlCommand, SilentReason, StageInbound } from '../shared'
 import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
@@ -203,6 +203,8 @@ export class MainLayer {
   private stageFailures = 0
   private reaction: ReactionState = freshReactionState()
   private speechTimer: TimerHandle | undefined
+  /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */
+  private speechSource: 'answer' | 'control' | undefined
   private disposed = false
   private started = false
 
@@ -544,6 +546,9 @@ export class MainLayer {
       return
     }
     this.postToStage({ v: 1, type: 'expression.set', name: 'shy' })
+    // A subscriber picks the line, shows it, and speaks it.
+    if (this.control?.publish('touch'))
+      return
     this.postToStage({ v: 1, type: 'bubble.show', text: HEAD_LINES[this.headLine]! })
     this.headLine = (this.headLine + 1) % HEAD_LINES.length
   }
@@ -830,17 +835,23 @@ export class MainLayer {
     if (this.speechTimer !== undefined)
       this.deps.clock.clearTimeout(this.speechTimer)
     this.speechTimer = undefined
+    this.speechSource = undefined
   }
 
-  /** Stops the mouth and forgets the turn. A bubble that is shown goes on until its time ends. */
-  private resetReaction(): void {
-    this.clearSpeechTimer()
+  /**
+   * Stops the mouth and forgets the turn. A bubble that is shown goes on until its time ends.
+   * With `keepControlSpeech`, a mouth that a `speak` command started goes on.
+   */
+  private resetReaction(keepControlSpeech = false): void {
     this.reaction = freshReactionState()
+    if (keepControlSpeech && this.speechSource === 'control')
+      return
+    this.clearSpeechTimer()
     if (this.stageReady && this.window && !this.window.isDestroyed())
       this.postToStage({ v: 1, type: 'speech.stop' })
   }
 
-  private runReaction(steps: readonly ReactionStep[]): void {
+  private runReaction(steps: readonly ReactionStep[], source: 'answer' | 'control' = 'answer'): void {
     for (const step of steps) {
       switch (step.kind) {
         case 'expression':
@@ -853,8 +864,10 @@ export class MainLayer {
           this.postToStage({ v: 1, type: 'speech.start', durationMs: step.durationMs })
           // The stage stops the mouth by itself at the end. This stop is for the case that it misses it.
           this.clearSpeechTimer()
+          this.speechSource = source
           this.speechTimer = this.deps.clock.setTimeout(() => {
             this.speechTimer = undefined
+            this.speechSource = undefined
             this.postToStage({ v: 1, type: 'speech.stop' })
           }, step.durationMs)
       }
@@ -929,11 +942,17 @@ export class MainLayer {
    * Runs one command. It returns `false` when there is no window that can carry it out now. A command for a
    * window that still loads is kept: the page gets it, or its effect, when it is ready.
    */
-  private handleCommand(command: ControlCommand): boolean {
+  private handleCommand(command: ControlCommand): boolean | SilentReason {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return false
     this.deps.logger.info(logLine('control-command', { type: command.type }))
+    // The sender speaks a line only when its bubble is shown, so the answer says why it is not.
+    if (command.type === 'say' || (command.type === 'speak' && command.durationMs > 0)) {
+      const silent: SilentReason | undefined = this.quiet ? 'quiet' : this.wantVisible ? undefined : 'hidden'
+      if (silent)
+        return silent
+    }
     this.runCommand(window, command)
     return this.stageReady
   }
@@ -988,6 +1007,17 @@ export class MainLayer {
         this.supervisor?.send({ v: 1, type: 'body.stop' })
         return
       }
+      case 'speak':
+        if (command.durationMs > 0) {
+          if (this.stageReady)
+            this.runReaction([{ kind: 'speech', durationMs: command.durationMs }], 'control')
+        }
+        // A stop from outside leaves the mouth of an answer alone.
+        else if (this.speechSource === 'control') {
+          this.clearSpeechTimer()
+          this.postToStage({ v: 1, type: 'speech.stop' })
+        }
+        return
       case 'say':
         // The text is only shown. It goes to the stage and nowhere else.
         if (!this.quiet)
@@ -1183,11 +1213,13 @@ export class MainLayer {
     if (this.quiet)
       return
     if (events.includes('say-close')) {
-      this.postToStage({ v: 1, type: 'bubble.show', text: LINE_CLOSE })
+      if (!this.control?.publish('fell'))
+        this.postToStage({ v: 1, type: 'bubble.show', text: LINE_CLOSE })
       this.postToStage({ v: 1, type: 'expression.set', name: 'surprised' })
     }
     if (events.includes('say-shake')) {
-      this.postToStage({ v: 1, type: 'bubble.show', text: LINE_SHAKE })
+      if (!this.control?.publish('shake'))
+        this.postToStage({ v: 1, type: 'bubble.show', text: LINE_SHAKE })
       this.postToStage({ v: 1, type: 'expression.set', name: 'angry' })
     }
   }
@@ -1283,7 +1315,7 @@ export class MainLayer {
       onAssistantMessage: message => this.handleAssistantMessage(message.text),
       onToolCall: () => this.handleToolCall(),
       // A lost connection shows no error. The mouth stops, and the reaction starts clean after the reconnect.
-      onDisconnected: () => this.resetReaction(),
+      onDisconnected: () => this.resetReaction(true),
     })
     this.channel.start()
   }

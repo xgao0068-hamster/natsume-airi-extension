@@ -178,6 +178,69 @@
     "type": "quiet",
     "on": true
    }
+  },
+  {
+   "label": "speak 2500 ms",
+   "command": {
+    "type": "speak",
+    "durationMs": 2500
+   },
+   "line": "{\"v\":1,\"type\":\"speak\",\"durationMs\":2500}",
+   "message": {
+    "v": 1,
+    "type": "speak",
+    "durationMs": 2500
+   }
+  },
+  {
+   "label": "speak with a fraction is rounded",
+   "command": {
+    "type": "speak",
+    "durationMs": 1234.6
+   },
+   "line": "{\"v\":1,\"type\":\"speak\",\"durationMs\":1235}",
+   "message": {
+    "v": 1,
+    "type": "speak",
+    "durationMs": 1235
+   }
+  },
+  {
+   "label": "speak above the limit is cut",
+   "command": {
+    "type": "speak",
+    "durationMs": 900000
+   },
+   "line": "{\"v\":1,\"type\":\"speak\",\"durationMs\":600000}",
+   "message": {
+    "v": 1,
+    "type": "speak",
+    "durationMs": 600000
+   }
+  },
+  {
+   "label": "speak stop",
+   "command": {
+    "type": "speak",
+    "durationMs": 0
+   },
+   "line": "{\"v\":1,\"type\":\"speak\",\"durationMs\":0}",
+   "message": {
+    "v": 1,
+    "type": "speak",
+    "durationMs": 0
+   }
+  },
+  {
+   "label": "subscribe",
+   "command": {
+    "type": "subscribe"
+   },
+   "line": "{\"v\":1,\"type\":\"subscribe\"}",
+   "message": {
+    "v": 1,
+    "type": "subscribe"
+   }
   }
  ],
  "rejects": [
@@ -221,6 +284,13 @@
    "command": {
     "type": "exec",
     "text": "x"
+   }
+  },
+  {
+   "label": "speak without a number",
+   "command": {
+    "type": "speak",
+    "durationMs": "2"
    }
   },
   {

@@ -21,6 +21,7 @@ import {
   sayCommand,
   sendControl,
   showCommand,
+  silentReason,
   sizeCommand,
 } from './control'
 import { unixSocketTransport } from './control-net'
@@ -224,5 +225,15 @@ describe('the transport on a real Unix socket', () => {
         connection.destroy()
       await new Promise<void>(resolve => server.close(() => resolve()))
     }
+  })
+})
+
+describe('a line that is not shown', () => {
+  it('knows hidden and quiet, and nothing else', () => {
+    for (const reason of ['hidden', 'quiet'])
+      expect(silentReason(new ControlError('rejected', reason))).toBe(reason)
+    expect(silentReason(new ControlError('rejected', 'not-ready'))).toBeUndefined()
+    expect(silentReason(new ControlError('no-reply', 'quiet'))).toBeUndefined()
+    expect(silentReason(new Error('hidden'))).toBeUndefined()
   })
 })
