@@ -316,7 +316,7 @@ it("quit 没有启动器（让给 Raycast 了）：说一句做不到，不静�
   local ctx = { use = function() return nil end }
   svc.command("quit", ctx)
   eq(#sent, 2, "a reaction and a line")
-  eq(sent[1].type, "react"); eq(sent[2].type, "say")
+  eq(sent[1].type, "act"); eq(sent[1].name, "failure"); eq(sent[2].type, "say")
   ok(sent[2].text:find("启动器关着", 1, true), sent[2].text)
 end)
 
