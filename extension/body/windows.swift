@@ -106,6 +106,11 @@ private struct PanelUpdate: Decodable {
     let windowId: CGWindowID?
     let bounds: Bounds?
     let ignore: Bool?
+    let request: Int?
+    let x: CGFloat?
+    let y: CGFloat?
+    let scale: Double?
+    let quiet: Bool?
 }
 
 private final class InputPanel: NSPanel {
@@ -113,12 +118,30 @@ private final class InputPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+private func emitPacket(_ packet: [String: Any]) {
+    do {
+        var line = try JSONSerialization.data(withJSONObject: packet)
+        line.append(0x0A)
+        try FileHandle.standardOutput.write(contentsOf: line)
+    } catch {
+        exit(1)
+    }
+}
+
 private final class InputView: NSView {
     var stageWindow: CGWindowID = 0
     private var pressed = false
+    private var controlClick = false
+    private var activeMenu: NSMenu?
+    private var selectedAction: [String: Any]?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            controlClick = true
+            return
+        }
+        controlClick = false
         pressed = true
         emit("down", event)
     }
@@ -128,28 +151,91 @@ private final class InputView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if controlClick {
+            controlClick = false
+            emit("up", event, right: true)
+            return
+        }
         if pressed { emit("up", event) }
         pressed = false
     }
 
-    func reset() { pressed = false }
+    override func rightMouseDown(with event: NSEvent) {}
 
-    private func emit(_ phase: String, _ event: NSEvent) {
+    override func rightMouseUp(with event: NSEvent) {
+        if !pressed { emit("up", event, right: true) }
+    }
+
+    func reset() {
+        pressed = false
+        controlClick = false
+        selectedAction = nil
+        activeMenu?.cancelTracking()
+    }
+
+    @objc private func choose(_ item: NSMenuItem) {
+        selectedAction = item.representedObject as? [String: Any]
+    }
+
+    private func item(_ title: String, _ type: String, scale: Double? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(choose(_:)), keyEquivalent: "")
+        item.target = self
+        var action: [String: Any] = ["type": type]
+        if let scale { action["scale"] = scale }
+        item.representedObject = action
+        return item
+    }
+
+    func showMenu(_ update: PanelUpdate) {
+        guard let windowId = update.windowId, let request = update.request else { return }
+        var result: [String: Any] = [
+            "v": 1, "type": "body.menu-result", "windowId": windowId, "request": request,
+        ]
+        guard windowId == stageWindow, window?.isVisible == true, !pressed, activeMenu == nil,
+              let x = update.x, let y = update.y, let screenTop = NSScreen.screens.first?.frame.maxY else {
+            emitPacket(result)
+            return
+        }
+        let popup = NSMenu()
+        popup.addItem(item("和她聊天", "chat"))
+        let size = NSMenuItem(title: "大小", action: nil, keyEquivalent: "")
+        let sizes = NSMenu()
+        for percent in [60, 80, 100, 125, 150, 200] {
+            let scale = Double(percent) / 100
+            let choice = item("\(percent)%", "size", scale: scale)
+            choice.state = update.scale == scale ? .on : .off
+            sizes.addItem(choice)
+        }
+        size.submenu = sizes
+        popup.addItem(size)
+        popup.addItem(item("回家", "home"))
+        let quiet = item("安静", "quiet")
+        quiet.state = update.quiet == true ? .on : .off
+        popup.addItem(quiet)
+        popup.addItem(item("藏起来（用 Raycast「显示夏目」再叫出来）", "hide"))
+
+        activeMenu = popup
+        selectedAction = nil
+        // A nil view uses global AppKit screen coordinates, including displays above or left of the main one.
+        popup.popUp(positioning: nil, at: NSPoint(x: x, y: screenTop - y), in: nil)
+        result["action"] = selectedAction
+        selectedAction = nil
+        activeMenu = nil
+        emitPacket(result)
+    }
+
+    private func emit(_ phase: String, _ event: NSEvent, right: Bool = false) {
         guard let window, let screenTop = NSScreen.screens.first?.frame.maxY else { return }
         let point = window.convertPoint(toScreen: event.locationInWindow)
         let local = convert(event.locationInWindow, from: nil)
-        let packet: [String: Any] = [
+        var packet: [String: Any] = [
             "v": 1, "type": "body.pointer", "windowId": stageWindow, "phase": phase,
             "x": point.x, "y": screenTop - point.y, "localX": local.x, "localY": bounds.height - local.y,
             "t": event.timestamp * 1000, "double": event.clickCount == 2,
         ]
-        do {
-            var line = try JSONSerialization.data(withJSONObject: packet)
-            line.append(0x0A)
-            try FileHandle.standardOutput.write(contentsOf: line)
-        } catch {
-            exit(1)
-        }
+        packet["doubleClickMs"] = NSEvent.doubleClickInterval * 1000
+        if right { packet["button"] = "right" }
+        emitPacket(packet)
     }
 }
 
@@ -222,11 +308,18 @@ private func inputPanel(parent: pid_t, host: pid_t) {
     }
     defer { workspace.removeObserver(spaceObserver) }
 
+    // Menu tracking runs a nested event loop. Deliver panel updates in that mode
+    // so hide and replacement can cancel tracking while the menu is still open.
+    let runLoop = RunLoop.main
     DispatchQueue.global().async {
         let decoder = JSONDecoder()
         while let line = readLine() {
             guard let update = try? decoder.decode(PanelUpdate.self, from: Data(line.utf8)) else { _exit(1) }
-            DispatchQueue.main.async {
+            runLoop.perform(inModes: [.default, .eventTracking, .modalPanel]) {
+                if update.type == "body.menu-open" {
+                    view.showMenu(update)
+                    return
+                }
                 if update.type == "body.activate-chat" {
                     // This request comes from the app after two taps were recognized on the body.
                     NSRunningApplication(processIdentifier: host)?.activate(options: [])

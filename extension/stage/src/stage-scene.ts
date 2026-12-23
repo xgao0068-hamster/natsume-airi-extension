@@ -31,7 +31,7 @@ import {
 import { OpacityFilter } from './opacity-filter'
 import { artInWindow, computeStandFit, faceRegion } from './placement'
 import { anchorsUrl, POSES, PRELOAD_POSE_IDS, poseManifestUrl, poseOfMotion } from './pose'
-import { canvasPointInWindow, parsePoseAnchors, poseFit, poseGeometry } from './pose-anchors'
+import { parsePoseAnchors, poseChinInWindow, poseFit, poseGeometry } from './pose-anchors'
 import { createPoseMotion, writePose } from './pose-motion'
 
 /**
@@ -491,8 +491,7 @@ export class StageScene {
     const { bodyRect, currentFit, pivot, anchors } = this
     if (!bodyRect || !currentFit || !pivot)
       return
-    const chinY = anchors?.standingChinY
-    const bottom = chinY === undefined ? undefined : canvasPointInWindow(currentFit, pivot, 0, chinY).y
+    const bottom = anchors && poseChinInWindow(anchors, currentFit, pivot, 'standing')
     this.faceRect = faceRegion(bodyRect, bottom)
   }
 
@@ -562,6 +561,17 @@ export class StageScene {
   // ---------------------------------------------------------------------------
   // The hit mask
   // ---------------------------------------------------------------------------
+
+  /** Classifies the height of a tap already checked against the body mask. */
+  tapPart(y: number): 'head' | 'body' | undefined {
+    const { anchors, currentFit, pivot, shown } = this
+    if (!anchors || !currentFit || !pivot)
+      return undefined
+    const chin = poseChinInWindow(anchors, currentFit, pivot, shown?.pose ?? 'standing')
+    if (chin === undefined)
+      return undefined
+    return y <= chin ? 'head' : 'body'
+  }
 
   /** Tells whether a point of the window is on her body. */
   contains(x: number, y: number): boolean {

@@ -65,6 +65,8 @@ const pointerFields = {
   localY: coordinate,
   t: eventTime,
   double: boolean(),
+  button: optional(literal('right')),
+  doubleClickMs: optional(bounded(1, 60_000)),
 }
 
 // ---------------------------------------------------------------------------
@@ -145,6 +147,8 @@ export const stageOutboundSchema = variant('type', [
     t: optional(eventTime),
   }),
   strictObject({ v: version, type: literal('chat.open') }),
+  strictObject({ v: version, type: literal('menu.open'), x: coordinate, y: coordinate }),
+  strictObject({ v: version, type: literal('body.tap'), part: picklist(['head', 'body']) }),
   /**
    * The drawn body in the window, in window coordinates. The body process stands her on a window edge
    * by it: its bottom is the sole, and its sides are the sides of the figure.
@@ -166,8 +170,21 @@ export type StageOutbound = InferOutput<typeof stageOutboundSchema>
 // Main layer -> body process
 // ---------------------------------------------------------------------------
 
+const menuScales = [0.6, 0.8, 1, 1.25, 1.5, 2] as const
+const menuAction = variant('type', [
+  strictObject({ type: literal('chat') }),
+  strictObject({ type: literal('size'), scale: picklist(menuScales) }),
+  strictObject({ type: literal('home') }),
+  strictObject({ type: literal('quiet') }),
+  strictObject({ type: literal('hide') }),
+])
+
 export const bodyInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('body.activate-chat') }),
+  strictObject({
+    v: version, type: literal('body.menu-open'), windowId: nativeWindowId, request: sequence,
+    x: coordinate, y: coordinate, scale: bounded(0.1, 4), quiet: boolean(),
+  }),
   strictObject({
     v: version,
     type: literal('body.input-panel'),
@@ -267,6 +284,10 @@ const standingOn = variant('kind', [
 ])
 
 export const bodyOutboundSchema = variant('type', [
+  strictObject({
+    v: version, type: literal('body.menu-result'), windowId: nativeWindowId,
+    request: sequence, action: optional(menuAction),
+  }),
   strictObject({ v: version, type: literal('body.pointer'), windowId: nativeWindowId, ...pointerFields }),
   strictObject({ v: version, type: literal('body.heartbeat'), seq: sequence }),
   strictObject({

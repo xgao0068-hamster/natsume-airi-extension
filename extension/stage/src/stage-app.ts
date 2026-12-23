@@ -129,12 +129,19 @@ export async function startStage(bridge: StageBridge): Promise<void> {
 
   let wantVisible = true
   const pointer = new StagePointer(message => bridge.send(message))
-  function pointerDown(point: PointerPlace, x: number, y: number): boolean {
+  function pointerDown(point: PointerPlace, x: number, y: number, double?: boolean): boolean {
     const onBubble = bubble.contains(x, y)
     const onBody = !onBubble && stage.contains(x, y)
+    const hadBubble = bubble.currentRect !== undefined
     if (onBubble || onBody)
       bubble.hide()
-    pointer.down(point, onBody)
+    const part = onBody && !hadBubble ? stage.tapPart(y) : undefined
+    pointer.down(point, onBody, part ? () => {
+      if (bubble.currentRect)
+        bubble.hide()
+      else
+        bridge.send({ v: 1, type: 'body.tap', part })
+    } : undefined, double)
     return onBody
   }
   const syncPaused = (): void => stage.setPaused(!wantVisible || document.hidden)
@@ -144,12 +151,17 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     switch (message.type) {
       case 'pointer.native': {
         const point = { screenX: message.x, screenY: message.y, timeStamp: message.t }
+        if (message.button === 'right') {
+          if (message.phase === 'up' && stage.contains(message.localX, message.localY))
+            bridge.send({ v: 1, type: 'menu.open', x: message.x, y: message.y })
+          return
+        }
         if (message.phase === 'down')
-          pointerDown(point, message.localX, message.localY)
+          pointerDown(point, message.localX, message.localY, message.double)
         else if (message.phase === 'move')
           pointer.move(point)
         else
-          pointer.up(point, message.double)
+          pointer.up(point, message.double, message.doubleClickMs)
         return
       }
       case 'bubble.show':
@@ -215,7 +227,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   document.addEventListener('pointerup', event => pointer.up(event, event.detail === 2))
   document.addEventListener('pointercancel', event => pointer.cancel(event))
 
-  // The window has no menu of its own. The right button does nothing.
+  // Right clicks on macOS arrive through the native input panel.
   document.addEventListener('contextmenu', event => event.preventDefault())
 
   // -------------------------------------------------------------------------

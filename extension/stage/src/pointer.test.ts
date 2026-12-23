@@ -63,3 +63,78 @@ describe('the stage pointer', () => {
     }
   })
 })
+
+describe('single body taps', () => {
+  const point = (timeStamp: number, screenX = 100) => ({ screenX, screenY: 80, timeStamp })
+
+  it('waits for the native interval measured from the press', () => {
+    vi.useFakeTimers()
+    try {
+      const tap = vi.fn()
+      const pointer = new StagePointer(vi.fn())
+      pointer.down(point(0), true, tap)
+      vi.advanceTimersByTime(30)
+      pointer.up(point(30), false, 620)
+      vi.advanceTimersByTime(589)
+      expect(tap).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(tap).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('suppresses the first reaction when the second press arrives before the deadline', () => {
+    vi.useFakeTimers()
+    try {
+      const tap = vi.fn()
+      const send = vi.fn()
+      const pointer = new StagePointer(send)
+      pointer.down(point(0), true, tap)
+      vi.advanceTimersByTime(30)
+      pointer.up(point(30), false, 620)
+      vi.advanceTimersByTime(570)
+      pointer.down(point(600), true, tap, true)
+      vi.advanceTimersByTime(70)
+      pointer.up(point(670), true, 620)
+      vi.runAllTimers()
+      expect(tap).not.toHaveBeenCalled()
+      expect(send.mock.calls).toEqual([[{ v: 1, type: 'chat.open' }]])
+      pointer.down(point(1500), true, tap)
+      pointer.up(point(1530), false, 620)
+      vi.runAllTimers()
+      expect(tap).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not commit a hold, drag or a tap cancelled by hiding', () => {
+    vi.useFakeTimers()
+    try {
+      const tap = vi.fn()
+      const pointer = new StagePointer(vi.fn())
+      pointer.down(point(0), true, tap)
+      pointer.up(point(130), false)
+      pointer.down(point(200), true, tap)
+      pointer.move(point(220, 112))
+      pointer.up(point(240, 115), false)
+      vi.runAllTimers()
+      expect(tap).not.toHaveBeenCalled()
+      pointer.down(point(400), true, tap)
+      pointer.up(point(420), false)
+      pointer.cancel()
+      vi.runAllTimers()
+      expect(tap).not.toHaveBeenCalled()
+      pointer.down(point(1000), true, tap)
+      pointer.up(point(1020), false)
+      vi.runAllTimers()
+      expect(tap).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+})

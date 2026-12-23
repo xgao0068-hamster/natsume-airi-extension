@@ -110,7 +110,7 @@ claim to match the voice.
 
 ## Opening the official chat
 
-A pair of taps on her body asks the main layer for the official chat window. A quick press keeps the body in
+A pair of taps on her body, or the chat item in her menu, asks the main layer for the official chat window. A quick press keeps the body in
 place so the collar does not move out of the way before the next tap. The official app (v0.16.2) has
 two chat windows with a route of their own, `#/chat` and the floating one, `#/chat-floating`. Its full-screen
 chat mode is inside the character window and has no window of its own.
@@ -130,10 +130,24 @@ the extension places the cursor in its visible chat editor.
 
 When the body process is present, the stage window stays click-through. The native helper `natsume-input` has a nonactivating panel that receives
 pointer events over the stage, using the stage bounds and mouse gate. It stays on its desktop and has no key
-window. It forwards button down, drag, and button up from that panel only. The stage still checks the body mask
-and bubble, and sends the existing drag and chat messages back to the main layer. The panel process exits if
-its body process exits. After a double click requests the chat, the helper can ask macOS to activate the host
-process by its PID, which also works when only the floating chat is on screen.
+window. It forwards button down, drag, and button up from that panel only, with the system
+double-click interval. It sends a right-button release or a Control-click as a right click.
+The stage checks the body mask and bubble before it asks for a menu, reports a single tap, or
+sends the existing drag and chat messages. The panel process exits if its body process exits.
+
+The main layer allows a menu on the standing or sitting body. It sends the click's screen
+point, the size, and the menu quiet state to the input helper. The helper tracks an AppKit
+menu on its own run loop while the AIRI main process, renderer, and body heartbeat continue.
+The helper cancels tracking when the input panel is hidden or replaced. The main layer
+accepts a choice only for the current request and window, and logs the action type.
+Size, home, quiet, and hide use the same command handler as the control socket. The
+menu's chat item uses the same chat path as a double click, which can activate AIRI.
+
+The panel receives taps without activating AIRI. AppKit owns keyboard input while its
+menu tracks, and the previous app receives normal keyboard input again after dismissal.
+
+A head tap picks one of five lines in order and sets the shy face. A body tap sets the
+smile without a line. Quiet reasons suppress both tap reactions.
 
 ## The body process
 
@@ -190,6 +204,7 @@ page is ready. So the body process does not go on holding or seating her, and th
 reason takes that reason out. Without a reason it clears the set.
 
 - A meeting, do-not-disturb, or a command without a reason: she is hidden, as before.
+- The menu's quiet item adds or removes its own reason and keeps her visible.
 - A game: she stays in sight and is told with `body.game`. In a game she goes straight to the Dock
   edge when she is let go or when she falls, and no window pushes her.
 - Under any reason, `say` and `react` show nothing, and the lines of a closed or shaking window are not said.

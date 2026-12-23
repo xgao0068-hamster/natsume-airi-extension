@@ -102,6 +102,16 @@ export function canvasPointInWindow(fit: StandFit, pivot: Point, canvasX: number
   }
 }
 
+/** The active art uses the same head offset as its transformed chin anchor. */
+export function poseChinInWindow(
+  anchors: PoseAnchors, fit: StandFit, pivot: Point, pose: 'standing' | 'sit' | 'carry',
+): number | undefined {
+  if (anchors.standingChinY === undefined)
+    return undefined
+  const offset = pose === 'standing' ? [0, 0] as const : anchors[pose].headOffset
+  return canvasPointInWindow(poseFit(fit, offset), pivot, offset[0], anchors.standingChinY + offset[1]).y
+}
+
 export interface PoseGeometry {
   /** The seat line and the soles of the sit pose, in window coordinates. */
   sit: { seatY: number, bottom: number }

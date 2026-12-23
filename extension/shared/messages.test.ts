@@ -220,3 +220,21 @@ describe('message channels', () => {
     expect(controlChannel.encode({ v: 1, type: 'hide', extra: 1 })).toMatchObject({ ok: false, reason: 'invalid' })
   })
 })
+
+it('keeps the old pointer packets and strictly validates the added native fields and menu actions', () => {
+  const point = { v: 1, phase: 'up', x: -30, y: 40, localX: 12, localY: 36, t: 22, double: false }
+  const native = { ...point, type: 'pointer.native' }
+  const body = { ...point, type: 'body.pointer', windowId: 15 }
+  for (const [channel, packet] of [[stageInboundChannel, native], [bodyOutboundChannel, body]] as const) {
+    expect(channel.parse(packet).ok).toBe(true)
+    expect(channel.parse({ ...packet, button: 'right', doubleClickMs: 622 }).ok).toBe(true)
+    expect(channel.parse({ ...packet, button: 'middle' }).ok).toBe(false)
+    expect(channel.parse({ ...packet, doubleClickMs: 0 }).ok).toBe(false)
+    expect(channel.parse({ ...packet, title: 'example' }).ok).toBe(false)
+  }
+  const result = { v: 1, type: 'body.menu-result', windowId: 15, request: 1 }
+  expect(bodyOutboundChannel.parse(result).ok).toBe(true)
+  expect(bodyOutboundChannel.parse({ ...result, action: { type: 'size', scale: 1.25 } }).ok).toBe(true)
+  expect(bodyOutboundChannel.parse({ ...result, action: { type: 'size', scale: 1.3 } }).ok).toBe(false)
+  expect(bodyOutboundChannel.parse({ ...result, action: { type: 'quiet', reason: 'meeting' } }).ok).toBe(false)
+})

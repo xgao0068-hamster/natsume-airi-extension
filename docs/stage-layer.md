@@ -31,6 +31,8 @@ access. The main layer owns the window, its place, and its size.
 | `stage.ready` | After the first direction is loaded, fitted, and drawn. |
 | `hit.region` | When the rectangles of the body, or the bubble, change. At most about ten times a second. |
 | `drag` | A press on her body, its moves, and its end, in screen points. |
+| `menu.open` | A native right click, including Control-click, inside the visible body mask. |
+| `body.tap` | A single tap on the head or body. |
 | `chat.open` | A double click on her body. |
 | `stage.figure` | The drawn body in window coordinates: after the first fit, and after each resize, when it changed. The body process puts her feet on a window edge by it. With the anchors read, it also has `sit` (the seat line and the soles of the sit pose) and `grip` (the point of the carried pose that she is held by). |
 | `stage.fault` | A short code. Never a path, a title, or a text. |
@@ -49,6 +51,18 @@ The hit mask is filled from the meshes of those frames, up to 10 times a second 
 five times a second at rest. It also refreshes when the visible pose changes. It is a little larger than the drawn pixels and never
 smaller. It is reduced to at most 63 rectangles for the main layer, and the bubble takes the last one. The
 page tests a press against the finer mask, so a press next to her does not start a drag.
+
+## Taps
+
+The stage waits for the system double-click interval before reporting a single tap. A
+second press recognized as part of a double click cancels it, even if the second release
+comes after the interval. A hold or drag never commits a tap. When a bubble is already
+shown, a tap on it or the body just dismisses it.
+
+For a body tap, the stage checks the point against the body mask and compares its height
+with the chin anchor transformed by the currently drawn pose's fit and head offset. This
+uses the art coordinates for both standing and sitting. Without a chin anchor there is
+no tap reaction.
 
 ## The carried pose and the sit pose
 
