@@ -172,8 +172,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       ...bounds,
       webPreferences: { ...STAGE_WINDOW_OPTIONS.webPreferences, preload: stagePreload },
     })
-    // Above the other windows of her own desktop. She is not on every desktop and not over a full screen
-    // app: she stays on the desktop where she is, and a full screen app is another desktop.
+    // Keep the panel above the app on each Space without transforming AIRI's process type.
     window.setAlwaysOnTop(true, 'floating')
     window.setIgnoreMouseEvents(true, { forward: true })
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -368,6 +367,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       getCursor: () => screen.getCursorScreenPoint(),
       getWorkArea: () => screen.getPrimaryDisplay().workArea,
       getWorkAreas: () => screen.getAllDisplays().map(display => display.workArea),
+      getDisplayBounds: () => screen.getAllDisplays().map(display => display.bounds),
     },
     listOfficialWindows,
     openOfficialChat,

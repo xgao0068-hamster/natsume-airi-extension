@@ -52,7 +52,7 @@ export interface CharacterPort {
    */
   windowMoved: (f: Rect, final: boolean, wins?: readonly WindowRect[], hold?: boolean, rows?: ReadonlyMap<number, Rect>) => MoveResult
   /** She falls. The velocity is the one that she takes with her. */
-  fall: (vx?: number, vy?: number) => void
+  fall: (vx?: number, vy?: number, toFloor?: boolean) => void
   /** She is pushed sideways by `dx` points, by a window that moves at `vx` points per second. */
   push: (dx: number, vx: number) => void
   /** The push is over. */
@@ -207,7 +207,7 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
       return stopTrack()
     host.log('window', { fall: why, staying: staying() || undefined })
     stopTrack()
-    n.fall(vx, vy)
+    n.fall(vx, vy, why === 'window-hidden-after-space-change')
     if (line) {
       sayClose ??= every(3)
       sayShake ??= every(3)
@@ -223,8 +223,7 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
   }
 
   /**
-   * While she stays on her own desktop, the window list shows the desktop in front of the user.
-   * It can lack her window because the desktops are switching, for example while another application
+   * The visible window list can lack her window because the desktops are switching, for example while another application
    * goes full screen. Then "gone" or "covered" may be wrong, so the tracker waits `settle` seconds and
    * looks once more (`again` is true then). A wait that has started is not started again, so the
    * check every second does not push the confirmation back. It returns true when she may fall now.
@@ -296,7 +295,7 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
   function frameTick(rows?: ReadonlyMap<number, Rect>) {
     const f = readFrame(rows)
     if (!f) {
-      // While she stays on her own desktop, an unreadable window may be a desktop switch in progress.
+      // An unreadable window may be a desktop switch in progress.
       // Skip this frame. The check after the release decides.
       if (staying())
         return
@@ -514,10 +513,15 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
 
     /** The active desktop of some screen changed. */
     onSpaceChange() {
+      awaitingDrag = false
+      st.down = false
+      st.dragging = false
+      stopPush()
       if (st.id === undefined)
         return
       const n = host.character()
-      if (away()) { // the user left her desktop: she stays, and the tracker does not recalculate
+      st.confirm = undefined
+      if (away()) { // The stage is missing from the snapshot.
         st.spaceCheck = undefined
         return
       }

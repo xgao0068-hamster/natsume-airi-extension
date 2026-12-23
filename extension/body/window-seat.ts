@@ -27,10 +27,8 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
 }
 
-/** What the rules need to know from the outside. Both are false when not given. */
+/** Extra facts from the host. */
 export interface SeatEnvironment {
-  /** She stays on her own desktop. A full-screen app is then another desktop, not her place. */
-  stayActive?: boolean
   /** Whether the front window of the screen is in a native full-screen space. */
   frontFullscreen?: (screen: ScreenFrames) => boolean
   /**
@@ -53,13 +51,12 @@ export interface Viewport extends Rect {
 
 /**
  * The area that the seats use. A native full-screen space and a borderless window that covers the
- * whole screen both use the full screen. Other cases use the usable area. While she stays on her own
- * desktop, a full-screen app in front does not change the area of her desktop.
+ * whole screen both use the full screen. Other cases use the usable area.
  */
 export function viewport(screen: ScreenFrames, windows?: readonly WindowRect[], env: SeatEnvironment = {}): Viewport & { fullscreen: boolean } {
   let f = screen.frame
   const full = screen.fullFrame ?? f
-  let fullscreen = !env.stayActive && (env.frontFullscreen?.(screen) ?? false)
+  let fullscreen = env.frontFullscreen?.(screen) ?? false
   if (!fullscreen) {
     for (const w of windows ?? []) {
       if (w.opaque !== false && Math.abs(w.x - full.x) <= 1 && Math.abs(w.y - full.y) <= 1
@@ -114,9 +111,6 @@ export function target(
   fixedBelow?: boolean,
   env: SeatEnvironment = {},
 ): SeatTarget | undefined {
-  // A full-screen desktop is not her place while she stays on her own desktop.
-  if (scr.fullscreen && env.stayActive)
-    return undefined
   let best: SeatTarget | undefined
   let bestCost: number | undefined
   const half = SEAT.boardWidth * k / 2

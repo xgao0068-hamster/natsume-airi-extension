@@ -23,13 +23,13 @@
 import type { Rect, WindowRect } from './geometry'
 import type { BodyState, Landing, Segment, World } from './physics'
 import type { WindowSnapshot } from './window-scanner'
-import type { Pending, SeatTarget, SeatWindow, Viewport } from './window-seat'
+import type { Pending, SeatTarget, SeatWindow } from './window-seat'
 import type { CharacterPort, GroundState, MoveResult, Timer, WindowLine, WindowTracker } from './window-tracker'
 
 import { follow, LEFT, MINW, RIGHT } from './ground'
 import { advance, body as figureOf, K, segments, snap } from './physics'
 import { covers, same } from './window-rules'
-import { confirm, SEAT, target as seatTarget } from './window-seat'
+import { confirm, SEAT, target as seatTarget, viewport } from './window-seat'
 import { createWindowTracker } from './window-tracker'
 
 /** The scan rates that the character asks for, in Hz. The body process takes the larger of this and the rate that was configured. */
@@ -45,6 +45,8 @@ export const MIN_WINDOW_SIDE = 40
 const MOVE_EPSILON = 0.5
 /** A window that changed once and does not change in this many seconds was not dragged. */
 const DRAG_CONFIRM_SECONDS = 0.25
+/** Let the Space notification arrive before interpreting a missing window as closed. */
+const MISSING_WINDOW_SECONDS = 0.6
 /** A drag that does not change in this many seconds is over. */
 const DRAG_END_SECONDS = 0.2
 const DRAG_WATCH_SECONDS = 0.05
@@ -56,6 +58,7 @@ export interface WorldInfo {
   workArea: { x: number, y: number, width: number, height: number }
   /** The work areas of all displays. Without it `workArea` is the only one. */
   workAreas?: ReadonlyArray<{ x: number, y: number, width: number, height: number }>
+  displayBounds?: ReadonlyArray<{ x: number, y: number, width: number, height: number }>
   windowWidth: number
   windowHeight: number
   /** The top left corner of the stage window. Used when the character has no place yet. */
@@ -113,6 +116,9 @@ export type HintOut
 interface Layout {
   /** The work area of the display that she is on. `world` is made from it. */
   workArea: Rect
+  displayArea: Rect
+  displayBounds: Rect[]
+  fullscreen: boolean
   /** The work areas of all displays, and the one of the main display. */
   areas: Rect[]
   primary: Rect
@@ -187,6 +193,9 @@ function layoutOf(info: WorldInfo): Layout {
   const sit = sitLayoutOf(info, boxHeight, fig)
   return {
     workArea: primary,
+    displayArea: primary,
+    displayBounds: info.displayBounds?.map(areaOf) ?? [],
+    fullscreen: false,
     areas,
     primary,
     windowWidth: info.windowWidth,
@@ -241,7 +250,11 @@ export function createCharacter(deps: CharacterDeps) {
   /** The distance from the left edge of the window to the left edge of the box, while she stands on it. */
   let seat = 0
   let game = false
+  let fallingToFloor = false
   let away = false
+  let spaceChange: object | undefined
+  let missingWindow: { id: number } | undefined
+  let recentWindowMotion: { id: number, x: number, y: number, at: number } | undefined
   let stopped = false
   /** She sits on the window of `ground`. `below` is true on the board below its top edge. */
   let sitting: { below: boolean } | undefined
@@ -278,8 +291,12 @@ export function createCharacter(deps: CharacterDeps) {
   function useArea(area: Rect) {
     if (!layout)
       return
-    layout.workArea = area
-    layout.world = worldOf(area, layout)
+    const fullFrame = layout.displayBounds.find(bounds => hasPoint(bounds, area.x + area.w / 2, area.y + area.h / 2))
+    const screen = viewport({ frame: area, fullFrame }, fullFrame ? wins : undefined)
+    layout.displayArea = area
+    layout.fullscreen = screen.fullscreen
+    layout.workArea = screen
+    layout.world = worldOf(screen, layout)
   }
 
   /** The middle of the drawn body, from the left edge of the box. */
@@ -348,7 +365,7 @@ export function createCharacter(deps: CharacterDeps) {
   // ---------------------------------------------------------------------------
 
   function platformSegments(): Segment[] {
-    if (!layout)
+    if (!layout || layout.fullscreen)
       return []
     const platforms = wins.map(w => ({ ...w, stand: w.w >= MINW, top: areaAt(w.x + w.w / 2, w.y + 1).y }))
     return segments(platforms, {
@@ -442,7 +459,7 @@ export function createCharacter(deps: CharacterDeps) {
     const t = deps.now()
     const elapsed = Math.max(0, t - lastTick)
     lastTick = t
-    const result = advance(b, acc, elapsed, layout.world, platformSegments())
+    const result = advance(b, acc, elapsed, layout.world, fallingToFloor ? undefined : platformSegments())
     acc = result.acc
     if (result.landed) {
       land(result.landed)
@@ -451,7 +468,7 @@ export function createCharacter(deps: CharacterDeps) {
     emitFrame()
   }
 
-  function startFall(vx: number, vy: number, events: FrameEvent[]) {
+  function startFall(vx: number, vy: number, events: FrameEvent[], toFloor = false) {
     if (!layout)
       return
     if (game)
@@ -462,6 +479,8 @@ export function createCharacter(deps: CharacterDeps) {
     if (mode === 'stand' && ground.kind === 'window')
       b.y += 1
     mode = 'air'
+    recentWindowMotion = undefined
+    fallingToFloor = toFloor
     sitting = undefined
     ground = { kind: 'air' }
     b.vx = cx
@@ -527,23 +546,21 @@ export function createCharacter(deps: CharacterDeps) {
   function seatCandidate(): SeatTarget | undefined {
     const lay = layout
     const sit = lay?.sit
-    if (!lay || !sit || !held || game || mode !== 'held')
+    if (!lay || !sit || !held || game || lay.fullscreen || mode !== 'held')
       return undefined
     const area = lay.workArea
-    // The usable area of the screen. A window that is as large as it counts as an ordinary window, not as a full-screen desktop.
-    const screen: Viewport = { x: area.x, y: area.y, w: area.w, h: area.h, fullscreen: false }
     const candidates: SeatWindow[] = wins.map(w => ({ ...w, stand: w.w >= MINW }))
     const middle = held.window.x + sit.center
     return seatTarget(
       candidates,
-      screen,
+      area,
       sit.k,
       middle,
       held.window.y + lay.figureTop,
       held.window.y + lay.figureBottom,
       undefined,
       undefined,
-      { stayActive: true, reach: { head: area.y + lay.figureTop, seat: highestSeat(lay, sit) } },
+      { reach: { head: area.y + lay.figureTop, seat: highestSeat(lay, sit) } },
     )
   }
 
@@ -630,6 +647,13 @@ export function createCharacter(deps: CharacterDeps) {
     windowMoved(f: Rect): MoveResult {
       if (!layout || mode !== 'stand' || ground.kind !== 'window')
         return { ok: false, reason: 'not-standing' }
+      if (ground.id !== undefined && !sameRect(ground.f, f)) {
+        const now = deps.now()
+        if (recentWindowMotion?.id === ground.id && now - recentWindowMotion.at < MISSING_WINDOW_SECONDS)
+          recentWindowMotion.at = now
+        else
+          recentWindowMotion = { id: ground.id, x: b.x, y: b.y, at: now }
+      }
       if (sitting)
         return seatMoved(f, sitting)
       if (f.w < MINW) {
@@ -649,9 +673,9 @@ export function createCharacter(deps: CharacterDeps) {
       emitFrame()
       return { ok: true }
     },
-    fall(vx = 0, vy = 0) {
+    fall(vx = 0, vy = 0, toFloor = false) {
       if (mode === 'stand')
-        startFall(vx, vy, ['left-window'])
+        startFall(vx, vy, ['left-window'], toFloor)
     },
     push(dx: number, vx: number) {
       if (!layout || mode !== 'stand')
@@ -794,13 +818,25 @@ export function createCharacter(deps: CharacterDeps) {
   }
 
   function observe(prev: ReadonlyMap<number, Rect>, prevWins: readonly WindowRect[]) {
-    if (mode !== 'stand')
+    if (mode !== 'stand' || spaceChange)
       return
     if (ground.kind === 'window' && ground.id !== undefined && !frames.has(ground.id)) {
+      const id = ground.id
+      if (missingWindow?.id === id)
+        return
       clearDrag()
-      windowGone(ground.id, prevWins, frames)
+      const pending = { id }
+      missingWindow = pending
+      deps.after(MISSING_WINDOW_SECONDS, () => {
+        if (missingWindow !== pending)
+          return
+        missingWindow = undefined
+        if (!stopped && !away && !spaceChange && mode === 'stand' && ground.id === id && !frames.has(id))
+          windowGone(id, prevWins, frames)
+      })
       return
     }
+    missingWindow = undefined
     const changed = wins.filter((w) => {
       const before = prev.get(w.id)
       return before !== undefined && !sameRect(before, w)
@@ -894,6 +930,7 @@ export function createCharacter(deps: CharacterDeps) {
       return
     clearDrag()
     mode = 'held'
+    recentWindowMotion = undefined
     sitting = undefined
     ground = { kind: 'air' }
     stopLoop()
@@ -980,6 +1017,33 @@ export function createCharacter(deps: CharacterDeps) {
       standOnDock(['left-window'])
   }
 
+  function onSpaceChange() {
+    if (stopped)
+      return
+    // WindowServer moves the old desktop's windows during a full-screen animation
+    // before AppKit reports the Space change. Recover the seat if that shift took
+    // the character off the display; a seat still on a display keeps its position.
+    const origin = recentWindowMotion
+    recentWindowMotion = undefined
+    missingWindow = undefined
+    clearDrag()
+    const outsideDisplay = layout && (b.x < layout.world.left || b.x > layout.world.right)
+    if (layout && outsideDisplay && origin && mode === 'stand' && ground.id === origin.id
+      && deps.now() - origin.at < MISSING_WINDOW_SECONDS) {
+      useAreaOfWindow(origin.x, origin.y - layout.windowHeight)
+      b.x = origin.x
+      b.y = origin.y
+      emitFrame()
+    }
+    tracker.onSpaceChange()
+    const pending = {}
+    spaceChange = pending
+    deps.after(MISSING_WINDOW_SECONDS, () => {
+      if (spaceChange === pending)
+        spaceChange = undefined
+    })
+  }
+
   function onSnapshot(list: WindowSnapshot) {
     if (stopped)
       return
@@ -988,9 +1052,9 @@ export function createCharacter(deps: CharacterDeps) {
     if (nowAway !== away) {
       away = nowAway
       deps.log('desktop', { away })
-      tracker.onSpaceChange()
+      onSpaceChange()
     }
-    // Her desktop is not in front of the user: the list shows another desktop. She keeps her place.
+    // While the stage is hidden or missing, this list cannot move the character.
     if (away)
       return
     const prev = frames
@@ -998,13 +1062,19 @@ export function createCharacter(deps: CharacterDeps) {
     const nextFrames = new Map<number, Rect>()
     const rows: WindowRect[] = []
     for (const w of list) {
-      if (w.layer !== 0 || w.w < MIN_WINDOW_SIDE || w.h < MIN_WINDOW_SIDE)
+      if (w.id === ownId || w.layer !== 0 || w.w < MIN_WINDOW_SIDE || w.h < MIN_WINDOW_SIDE)
         continue
       nextFrames.set(w.id, { x: w.x, y: w.y, w: w.w, h: w.h })
       rows.push({ id: w.id, pid: w.pid, x: w.x, y: w.y, w: w.w, h: w.h, opaque: true })
     }
     frames = nextFrames
     wins = rows
+    if (layout) {
+      const floor = layout.world.floor
+      useArea(layout.displayArea)
+      if (mode === 'stand' && ground.kind === 'dock' && layout.world.floor !== floor)
+        standOnDock()
+    }
     observe(prev, prevWins)
     for (const hook of [...frameHooks])
       hook()
@@ -1021,9 +1091,11 @@ export function createCharacter(deps: CharacterDeps) {
     wins = []
     frames = new Map()
     away = false
+    if (layout)
+      useArea(layout.displayArea)
     if (mode === 'held')
       updateSeat()
-    else if (mode === 'stand' && ground.kind !== 'dock')
+    else if (mode === 'stand')
       standOnDock(['left-window'])
   }
 
@@ -1048,6 +1120,7 @@ export function createCharacter(deps: CharacterDeps) {
     home,
     setGame,
     onSnapshot,
+    onSpaceChange,
     windowsLost,
     stop,
     /** For tests and logs. */

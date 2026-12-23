@@ -509,6 +509,7 @@ describe('the window under her goes away (B10, B11)', () => {
     standOnWindow4(t)
     t.env.advance(0.1)
     t.character.onSnapshot(snapshot([]))
+    t.env.advance(0.6)
     expect(t.character.status().mode).toBe('air')
     settle(t)
     const events = t.frames.flatMap(frame => frame.events)
@@ -523,6 +524,7 @@ describe('the window under her goes away (B10, B11)', () => {
     standOnWindow4(t, rows)
     t.env.advance(0.1)
     t.character.onSnapshot(snapshot([]))
+    t.env.advance(0.6)
     expect(t.character.status().mode).toBe('air')
     settle(t)
     expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-close')
@@ -534,6 +536,7 @@ describe('the window under her goes away (B10, B11)', () => {
     standOnWindow4(t, rows)
     t.env.advance(0.1)
     t.character.onSnapshot(snapshot([rows[1] as Row]))
+    t.env.advance(0.6)
     settle(t)
     expect(t.frames.flatMap(frame => frame.events)).toContain('say-close')
   })
@@ -562,37 +565,7 @@ describe('the window under her goes away (B10, B11)', () => {
     expect(t.character.status().mode).toBe('stand')
   })
 
-  it('a window that is not in the list for a moment does not make her fall while her desktop is not in front', () => {
-    const t = setup({ ownWindowId: 77 })
-    t.start()
-    const own: Row = { id: 77, x: 0, y: 0, w: 200, h: 300, layer: 3 }
-    t.character.onSnapshot(snapshot([own, WINDOW_4]))
-    throwFrom(t, 600, 502 - WINDOW_HEIGHT)
-    expect(t.character.status().ground).toMatchObject({ kind: 'window', id: 4 })
-    // The user switches to another desktop: her own window and her window are not in the list.
-    t.env.advance(0.1)
-    t.character.onSnapshot(snapshot([{ id: 50, x: 0, y: 0, w: 1440, h: 900 }]))
-    t.env.advance(3)
-    expect(t.character.status()).toMatchObject({ away: true, mode: 'stand', ground: { kind: 'window', id: 4 } })
-    // The user comes back: her window is there again, and she is still on it.
-    t.character.onSnapshot(snapshot([own, WINDOW_4]))
-    t.env.advance(3)
-    expect(t.character.status()).toMatchObject({ away: false, mode: 'stand', ground: { kind: 'window', id: 4 } })
-  })
 
-  it('after she comes back, a window that is really gone makes her fall', () => {
-    const t = setup({ ownWindowId: 77 })
-    t.start()
-    const own: Row = { id: 77, x: 0, y: 0, w: 200, h: 300, layer: 3 }
-    t.character.onSnapshot(snapshot([own, WINDOW_4]))
-    throwFrom(t, 600, 502 - WINDOW_HEIGHT)
-    t.character.onSnapshot(snapshot([{ id: 50, x: 0, y: 0, w: 1440, h: 900 }]))
-    t.env.advance(1)
-    t.character.onSnapshot(snapshot([own]))
-    expect(t.character.status().mode).toBe('air')
-    settle(t)
-    expect(t.last().standingOn).toEqual({ kind: 'dock' })
-  })
 })
 
 describe('pushed by another window (B12)', () => {
@@ -829,6 +802,61 @@ describe('sitting on the top edge of a window (B16)', () => {
     t.character.release(0, 0, 400, 202)
   }
 
+  const own: Row = { id: 77, x: 0, y: 0, w: 200, h: 300, layer: 3 }
+
+  // The owner changed the rule on 2026-12-23: the stage follows the active Space.
+  it('keeps the seat when the window disappears only during a Space transition', () => {
+    const t = setup({ ownWindowId: own.id })
+    sit(t, [own, WIDE])
+    t.character.onSnapshot(snapshot([own]))
+    t.env.advance(0.1)
+    t.character.onSpaceChange()
+    t.env.advance(0.2)
+    t.character.onSnapshot(snapshot([own, WIDE]))
+    t.env.advance(1.5)
+    expect(t.character.status().ground).toMatchObject({ kind: 'window', id: WIDE.id })
+    expect(t.last().sitting).toBeDefined()
+    expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-close')
+  })
+
+  it('leaves the seat once at the same x when its window stays on the previous desktop', () => {
+    const t = setup({ ownWindowId: own.id })
+    sit(t, [own, WIDE])
+    const x = t.last().x
+    t.character.onSnapshot(snapshot([own]))
+    t.env.advance(0.1)
+    t.character.onSpaceChange()
+    t.env.advance(0.6)
+    expect(t.last().sitting).toBeDefined()
+    t.env.advance(0.9)
+    expect(t.character.status().mode).toBe('air')
+    settle(t)
+    expect(t.last()).toMatchObject({ x, y: FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' } })
+    expect(t.last().sitting).toBeUndefined()
+    t.env.advance(2)
+    const events = t.frames.flatMap(frame => frame.events)
+    expect(events.filter(event => event === 'left-window')).toHaveLength(1)
+    expect(events).not.toContain('say-close')
+  })
+
+  it('drops below the original seat when the outgoing Space slides the window sideways', () => {
+    const t = setup({ ownWindowId: own.id })
+    const other = { ...WIDE, id: 6, x: 1000, w: 350 }
+    sit(t, [own, WIDE, other])
+    const x = t.last().x
+    for (const offset of [-120, -320, -620, -900]) {
+      t.env.advance(0.08)
+      t.character.onSnapshot(snapshot([own, { ...WIDE, x: WIDE.x + offset }, { ...other, x: other.x + offset }]))
+    }
+    expect(t.last().x).toBeLessThan(x)
+    t.character.onSnapshot(snapshot([own]))
+    t.character.onSpaceChange()
+    t.env.advance(1.5)
+    settle(t)
+    expect(t.last()).toMatchObject({ x, y: FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' } })
+    expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-close')
+  })
+
   it('sits when she is let go on a solid line: the seat line is on the top edge, and the frame says she sits', () => {
     const t = setup()
     sit(t)
@@ -933,6 +961,7 @@ describe('sitting on the top edge of a window (B16)', () => {
     sit(t)
     t.env.advance(0.1)
     t.character.onSnapshot(snapshot([]))
+    t.env.advance(0.6)
     expect(t.character.status().mode).toBe('air')
     expect(t.character.status().sitting).toBeUndefined()
     settle(t)
@@ -1122,6 +1151,34 @@ const TWO = [WORLD.workArea, SECOND]
 const SECOND_FLOOR = 1080 + 2
 
 describe('the display that she is on', () => {
+  it('keeps her x and changes the floor on entering and leaving native full screen', () => {
+    const display = { x: 0, y: 0, width: 1440, height: 960 }
+    const t = setup({ displayBounds: [display] })
+    const full: Row = { id: 23, x: 0, y: 0, w: 1440, h: 960 }
+    t.start()
+    const x = t.last().x
+    t.character.onSpaceChange()
+    t.character.onSnapshot(snapshot([full]))
+    expect(t.last()).toMatchObject({ x, y: 960 + 2 - WINDOW_HEIGHT, standingOn: { kind: 'dock' } })
+    t.character.onSpaceChange()
+    t.character.onSnapshot(snapshot([WINDOW_4]))
+    expect(t.last()).toMatchObject({ x, y: FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' } })
+  })
+
+  it('uses independent floors on a normal display and a full-screen display', () => {
+    const work = { ...SECOND, height: 1010 }
+    const t = setup({ workAreas: [WORLD.workArea, work], displayBounds: [WORLD.workArea, SECOND] })
+    t.start()
+    t.character.onSnapshot(snapshot([{ id: 23, x: SECOND.x, y: SECOND.y, w: SECOND.width, h: SECOND.height }]))
+    expect(t.last().y).toBe(FLOOR - WINDOW_HEIGHT)
+    t.character.grab()
+    t.character.release(0, 0, 1640, 300, 1740, 450)
+    settle(t)
+    expect(t.last()).toMatchObject({ x: 1640, y: SECOND_FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' } })
+    t.character.onSnapshot(snapshot([WINDOW_4]))
+    expect(t.last()).toMatchObject({ x: 1640, y: work.height + 2 - WINDOW_HEIGHT })
+  })
+
   it('lands on the display of the pointer at the release, and not back on the main one', () => {
     const t = setup({ workAreas: TWO })
     t.start()

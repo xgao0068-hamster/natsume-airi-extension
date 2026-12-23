@@ -256,7 +256,7 @@ private func inputPanel(parent: pid_t, host: pid_t) {
     panel.backgroundColor = NSColor.black.withAlphaComponent(0.001)
     panel.hasShadow = false
     panel.hidesOnDeactivate = false
-    panel.collectionBehavior = [.stationary, .ignoresCycle]
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     panel.level = .floating
     panel.ignoresMouseEvents = true
     let view = InputView(frame: .zero)
@@ -303,6 +303,7 @@ private func inputPanel(parent: pid_t, host: pid_t) {
     let spaceObserver = workspace.addObserver(
         forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
     ) { _ in
+        emitPacket(["type": "space-change"])
         cancelOrder()
         scheduleOrder()
     }
