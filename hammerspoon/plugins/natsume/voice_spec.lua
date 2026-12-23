@@ -825,7 +825,7 @@ for _, source in ipairs({ "缓存", "刚合成" }) do
     reset()
     synthEnv()
     output = "test-display-output"
-    local phrase = "この台詞。" .. source
+    local phrase = "この台詞。" .. (source == "缓存" and "一" or "二")   -- 不能拿 source 拼：带简体字的句子不送去合成
     withLog(function(logged)
       if source == "缓存" then
         V.synth(phrase, function() end, "预合成")
