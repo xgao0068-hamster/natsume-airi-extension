@@ -59,7 +59,7 @@ function send(name: string): Promise<string> {
 }
 
 async function show(name: string): Promise<void> {
-  stdout.write(`${name}（${label(name)}） ${await send(name)}\n`)
+  stdout.write(`${name} (${label(name)}) ${await send(name)}\n`)
 }
 
 /** One name, or every name of a group with a pause after each. It returns `false` for a word that is neither. */
@@ -86,7 +86,7 @@ async function main(): Promise<void> {
       throw new Error(`unknown name: ${word}`)
     return
   }
-  stdout.write(`${ORDER.map((name, index) => `${index + 1}. ${name}（${label(name)}）`).join('\n')}\n`)
+  stdout.write(`${ORDER.map((name, index) => `${index + 1}. ${name} (${label(name)})`).join('\n')}\n`)
   stdout.write('输入编号或名字；faces、actions、triggers 依次演示一组；直接回车退出。\n')
   const input = createInterface({ input: stdin, output: stdout })
   for (;;) {

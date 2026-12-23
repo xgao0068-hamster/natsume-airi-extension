@@ -127,6 +127,10 @@ export const TOOL_BUBBLE_TEXT = '我来办……'
 export const TOOL_BUBBLE_TTL_MS = 2500
 export const CHAT_NOT_FOUND_TEXT = '没能打开官方聊天，请在官方应用里打开聊天。'
 
+const endsWithQuestion = new RegExp('[?？]$')
+/** One sentence with its closing marks. */
+const sentences = new RegExp('[^。！？!?.\\n]*[。！？!?.\\n]*', 'g')
+
 /** An answer of at least this many characters changes its face on the way, when its sentences say so. */
 export const LONG_ANSWER_CHARS = 40
 /** The most changes of face in the middle of one answer. */
@@ -200,7 +204,7 @@ export function planAnswer(state: ReactionState, text: string, now: number): Rea
     changes += 1
   }
   // She asked you something: after the last word she waits for the answer.
-  if (/[?？]$/.test(shown))
+  if (endsWithQuestion.test(shown))
     steps.push({ kind: 'trigger', name: 'waiting', afterMs: speechMs })
   return steps
 }
@@ -212,7 +216,7 @@ function sentenceFaces(shown: string, speechMs: number): Array<{ face: FaceName,
     return []
   const faces: Array<{ face: FaceName, afterMs: number }> = []
   let spoken = 0
-  for (const sentence of shown.match(/[^。！？!?.\n]*[。！？!?.\n]*/g) ?? []) {
+  for (const sentence of shown.match(sentences) ?? []) {
     const face = faceForText(sentence)
     if (face !== undefined)
       faces.push({ face, afterMs: Math.round(speechMs * spoken / total) })
