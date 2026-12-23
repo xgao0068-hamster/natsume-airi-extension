@@ -39,9 +39,9 @@ T.section("ja.say 带名字的句式")
 
 it("打开 / 打不开 / 关掉 / 强制结束 / 没结束掉", function()
   eq(ja.say("打开 Safari 了。"), "Safariを開いたよ。")
-  eq(ja.say("打开 哔哩哔哩 了。"), "哔哩哔哩を開いたよ。")
+  eq(ja.say("打开 哔哩哔哩 了。"), "ビリビリを開いたよ。")
   eq(ja.say("打不开 Xcode。"), "Xcodeは開けない。")
-  eq(ja.say("关掉了 微信。"), "微信を閉じたよ。")
+  eq(ja.say("关掉了 微信。"), "WeChatを閉じたよ。")
   eq(ja.say("强制结束了 Chrome。"), "Chromeを強制終了したよ。")
   eq(ja.say("Docker 没结束掉。"), "Docker、終わらなかった。")
 end)
@@ -58,6 +58,78 @@ end)
 
 it("「今天还有 几 件事」不是数字就不念", function()
   eq(ja.say("今天还有 几 件事。"), nil)
+end)
+
+T.section("中文应用名换成日语读法（她只说日语）")
+
+-- macOS 中文界面下的应用名 → 念法。旧代码把左边原样塞进日语句子，日语声音念出中文
+local APPS = {
+  { "访达", "Finder" }, { "Safari浏览器", "Safari" }, { "日历", "カレンダー" }, { "备忘录", "メモ" },
+  { "系统设置", "設定" }, { "信息", "メッセージ" }, { "邮件", "メール" }, { "照片", "写真" },
+  { "提醒事项", "リマインダー" }, { "音乐", "ミュージック" }, { "地图", "マップ" }, { "计算器", "計算機" },
+  { "时钟", "時計" }, { "联系人", "連絡先" }, { "词典", "辞書" }, { "查找", "探す" }, { "字体册", "Font Book" },
+  { "无边记", "フリーボード" }, { "游戏", "ゲーム" }, { "家庭", "ホーム" }, { "图书", "ブック" },
+  { "国际象棋", "チェス" }, { "图像捕捉", "イメージキャプチャ" }, { "图乐园", "Image Playground" },
+  { "iPhone镜像", "iPhoneミラーリング" }, { "手记", "ジャーナル" }, { "调度中心", "Mission Control" },
+  { "密码", "パスワード" }, { "电话", "電話" }, { "FaceTime通话", "FaceTime" }, { "播客", "ポッドキャスト" },
+  { "预览", "プレビュー" }, { "快捷指令", "ショートカット" }, { "便笺", "スティッキーズ" }, { "股市", "株価" },
+  { "文本编辑", "テキストエディット" }, { "时间机器", "Time Machine" }, { "提示", "ヒント" }, { "视频", "TV" },
+  { "语音备忘录", "ボイスメモ" }, { "天气", "天気" }, { "自动操作", "Automator" },
+  { "微信", "WeChat" }, { "飞书", "フェイシュー" }, { "钉钉", "ディントーク" }, { "腾讯会议", "テンセントミーティング" },
+  { "哔哩哔哩", "ビリビリ" }, { "网易云音乐", "ネットイースミュージック" }, { "QQ音乐", "QQミュージック" },
+  { "百度网盘", "バイドゥクラウド" }, { "夸克网盘", "クォーククラウド" },
+}
+local FORMS = {
+  { "打开 %s 了。", "%sを開いたよ。", "アプリ、開いたよ。" },
+  { "打不开 %s。", "%sは開けない。", "そのアプリは開けない。" },
+  { "关掉了 %s。", "%sを閉じたよ。", "アプリ、閉じたよ。" },
+  { "强制结束了 %s。", "%sを強制終了したよ。", "アプリ、強制終了したよ。" },
+  { "%s 没结束掉。", "%s、終わらなかった。", "アプリ、終わらなかった。" },
+}
+
+it("每个应用名的五种句式都念读法，结果里没有原来的中文名", function()
+  for _, app in ipairs(APPS) do
+    for _, f in ipairs(FORMS) do
+      local jp = ja.say(f[1]:format(app[1]))
+      eq(jp, f[2]:format(app[2]), app[1])
+      T.ok(not jp:find(app[1], 1, true), "还带着中文名：" .. jp)
+    end
+  end
+  eq(ja.say("打开 QQ 了。"), "QQを開いたよ。")
+end)
+
+it("换着念的每一种、预合成的每一种，也都不带中文名", function()
+  for _, app in ipairs(APPS) do
+    local all = ja.all("打开 " .. app[1] .. " 了。")
+    eq(#all, 5, app[1])
+    for _, v in ipairs(all) do T.ok(v:find(app[2], 1, true) and not v:find(app[1], 1, true), v) end
+  end
+end)
+
+it("读法表里没有的中文名念不带名字的那句（不是不出声）", function()
+  for _, name in ipairs({ "测试用的应用", "Test助手" }) do
+    for _, f in ipairs(FORMS) do eq(ja.say(f[1]:format(name)), f[3], f[1]) end
+    local all = ja.all("打开 " .. name .. " 了。")
+    eq(#all, 2)
+    for _, v in ipairs(all) do T.ok(not v:find(name, 1, true), "带了中文名：" .. v) end
+  end
+end)
+
+it("英文名照旧，名字里的 % 原样", function()
+  eq(ja.say("打开 Visual Studio Code 了。"), "Visual Studio Codeを開いたよ。")
+  eq(ja.say("打开 100% App 了。"), "100% Appを開いたよ。")
+end)
+
+it("japanese-lines.json 自己写的抓文字句式走同一处；没写 nameless 的中文名不会漏进去", function()
+  local keep = ja.data
+  ja.data = { ["sentences"] = {}, ["periods"] = {}, ["weather"] = {}, ["names"] = { ["测试甲"] = "テスト" },
+    ["patterns"] = { { ["chinese"] = "^看看 (.+)。$", ["japanese"] = { "%1を見て。" } },
+      { ["chinese"] = "^打开 (.+) 了。$", ["japanese"] = { "%1、開いた。" } } } }
+  eq(ja.say("看看 测试甲。"), "テストを見て。")
+  eq(ja.say("看看 测试乙。"), nil)
+  eq(#ja.all("看看 测试乙。"), 0)
+  eq(ja.say("打开 测试乙 了。"), "アプリ、開いたよ。", "退到 ja.lua 的句式")
+  ja.data = keep
 end)
 
 T.section("桌面互动的主动台词")
