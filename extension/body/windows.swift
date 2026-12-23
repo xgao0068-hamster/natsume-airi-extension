@@ -113,6 +113,17 @@ private final class InputPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+private func isStageOnScreen(_ windowId: CGWindowID, host: pid_t) -> Bool {
+    guard let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowId) as? [[String: Any]] else {
+        return false
+    }
+    return rows.contains {
+        $0[kCGWindowNumber as String] as? CGWindowID == windowId &&
+        $0[kCGWindowOwnerPID as String] as? pid_t == host &&
+        $0[kCGWindowIsOnscreen as String] as? Bool == true
+    }
+}
+
 private final class InputView: NSView {
     var stageWindow: CGWindowID = 0
     private var pressed = false
@@ -202,9 +213,12 @@ private func inputPanel(parent: pid_t, host: pid_t) {
                 }
                 let frame = NSRect(x: bounds.x, y: screenTop - bounds.y - bounds.height,
                                    width: bounds.width, height: bounds.height)
+                // The stage can leave its Space after the body's last snapshot.
+                let needsOrder = !panel.isVisible
+                if needsOrder && !isStageOnScreen(windowId, host: host) { return }
                 if panel.frame != frame { panel.setFrame(frame, display: false) }
                 panel.ignoresMouseEvents = ignore
-                if !panel.isVisible {
+                if needsOrder {
                     panel.order(.above, relativeTo: Int(windowId))
                 }
             }
