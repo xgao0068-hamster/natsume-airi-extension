@@ -146,22 +146,28 @@ A line is spoken only after the extension answered `ok` for its bubble. No sound
 | A meeting | the flag of `natsume-desktop`. Her own two lines about a meeting are still spoken, as before. |
 | A talk key is held or a recording runs | `natsume-listen`. The answer to her name (`speakOnly`) is not checked, as before. |
 | A line that a watcher says by itself | bubble only, unless "主动的话也念出来" is on, as before |
+| Hidden or quiet in the extension (Raycast, the body menu) | the extension shows no bubble and answers `ok:false` with `hidden` or `quiet` |
 | The extension is not running or refuses the line | no `ok` answer |
 | No Japanese line in `ja.lua` or `japanese-lines.json` | bubble only; `voice.log` names the line |
-
-Known gap: the extension does not tell Hammerspoon what was done inside it. When she was hidden or made quiet with
-a Raycast command or the body menu, Hammerspoon still speaks its lines.
 
 A new sentence needs the voice service. `voice.lua` reads the HTTPS proxy of macOS for each request and gives it to
 `curl`; an automatic proxy file (PAC) and a SOCKS-only proxy are not read. A request that takes longer than the
 limit (8 seconds by default) gives a bubble only. A sentence in the cache plays at once.
 
-The mouth does not move with these lines: the control socket has no command for it.
+The mouth moves for as long as the sound lasts: the shell sends `speak` with the length when the sound starts, and
+`speak` with 0 when the sound is stopped early. A line that is played with `afplay` (before the player program is
+built) has no length, so the mouth does not move.
+
+For a tap on her head and for a fall from a window, the shell keeps one connection on the control socket
+(`subscribe`). The extension shows the face and writes an event word. The shell picks the line, and it goes the
+way of every line: bubble, voice, mouth. Without that connection the extension shows its own bubble.
 
 ### Which lines of the old body are spoken again
 
 | Line | Old trigger | Spoken now | Why not |
 | --- | --- | --- | --- |
+| A tap on her head | the extension (`subscribe`) | Yes, with the rules of the old body for the line | |
+| "……掉下来了。", "……喂。" | a window that closed or shook her off | Yes, one time in three, as before | |
 | "打开 X 了。" | the launcher opened an application | Yes, with Raycast (see below) or with the launcher | |
 | Reminder due ("到点了：…") | `natsume-reminders` | Yes | While the extension is not running it is a system notification, without her voice |
 | Answers of the reminders ("记下了。" and others) | a button or a voice command | Yes | |

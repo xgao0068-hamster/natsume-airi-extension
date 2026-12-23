@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { ControlCommand } from '../shared'
+import type { ControlCommand, ControlEvent } from '../shared'
 import type { Guard } from './guard'
 import type { LineEvent } from './line-buffer'
 import type { Logger } from './ports'
@@ -8,7 +8,7 @@ import { chmod, mkdir, stat, unlink } from 'node:fs/promises'
 import { connect, createServer } from 'node:net'
 import { dirname } from 'node:path'
 
-import { controlChannel, LIMITS } from '../shared'
+import { controlChannel, LIMITS, SILENT_REASONS } from '../shared'
 import { LineBuffer } from './line-buffer'
 import { errorCode, errorName, logLine } from './ports'
 
@@ -17,7 +17,10 @@ export interface ControlSocketOptions {
   path: string
   logger: Logger
   guard: Guard
-  /** Called for each command that passed the whitelist. When it returns `false`, the answer is not ok. */
+  /**
+   * Called for each command that passed the whitelist, except `subscribe`. When it returns `false`, the answer
+   * is not ok. When it returns one of `SILENT_REASONS`, the answer is not ok with that reason.
+   */
   onCommand: (command: ControlCommand) => unknown
   /** Connections at the same time. More are closed at once. The default is 8. */
   maxConnections?: number
@@ -26,6 +29,8 @@ export interface ControlSocketOptions {
 }
 
 export interface ControlSocket {
+  /** Writes the event to the subscriber. It returns `false` when there is none. */
+  publish: (event: ControlEvent) => boolean
   close: () => Promise<void>
 }
 
@@ -112,9 +117,17 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
 
   const connections = new Set<Socket>()
+  let subscriber: Socket | undefined
+  const usable = (socket: Socket): boolean => !socket.destroyed && socket.writable
   function reply(socket: Socket, body: Record<string, string | boolean>): void {
-    if (!socket.destroyed && socket.writable)
+    if (usable(socket))
       socket.write(`${JSON.stringify({ v: 1, ...body })}\n`)
+  }
+  function publish(event: ControlEvent): boolean {
+    if (!subscriber || !usable(subscriber))
+      return false
+    reply(subscriber, { event })
+    return true
   }
 
   const server = createServer(guard('control-connection', (socket: Socket) => {
@@ -141,15 +154,30 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
           reply(socket, { ok: false, reason: parsed.reason })
           continue
         }
+        if (parsed.value.type === 'subscribe') {
+          // The older one goes, so one event never makes two bubbles. A subscriber has no idle time limit.
+          if (subscriber !== socket)
+            subscriber?.destroy()
+          subscriber = socket
+          socket.setTimeout(0)
+          logger.info(logLine('control-subscribed'))
+          reply(socket, { ok: true })
+          continue
+        }
         const done = options.onCommand(parsed.value)
-        reply(socket, done === false ? { ok: false, reason: 'not-ready' } : { ok: true })
+        const silent = SILENT_REASONS.find(reason => reason === done)
+        reply(socket, silent ? { ok: false, reason: silent } : done === false ? { ok: false, reason: 'not-ready' } : { ok: true })
       }
     })
 
     socket.on('data', chunk => consume(lines.push(chunk)))
     socket.on('end', () => consume(lines.end()))
     socket.on('error', error => logger.warn(logLine('control-connection-error', { code: errorCode(error), error: errorName(error) })))
-    socket.on('close', () => connections.delete(socket))
+    socket.on('close', () => {
+      connections.delete(socket)
+      if (subscriber === socket)
+        subscriber = undefined
+    })
   }))
 
   try {
@@ -173,7 +201,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
 
   logger.info(logLine('control-socket-listening'))
-  return { ok: true, socket: { close: () => closeServer(server, connections, path) } }
+  return { ok: true, socket: { publish, close: () => closeServer(server, connections, path) } }
 }
 
 async function closeServer(server: Server, connections: Set<Socket>, path: string): Promise<void> {

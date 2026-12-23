@@ -358,8 +358,14 @@ local function wired(opts)
   hs.socket = { new = function(callback)
     local s = {}
     function s:connect(_, done) if w.listening then done() end end
-    function s:write(data) w.lines[#w.lines + 1] = (data:gsub("\n$", "")) end
-    function s:read() callback('{"v":1,"ok":true}\n') end
+    function s:write(data)
+      local line = data:gsub("\n$", "")
+      -- 订阅那条连接另记：它只答一次，之后等事件
+      if line:find('"subscribe"', 1, true) then s.listens, w.listener = true, callback
+      else w.lines[#w.lines + 1] = line end
+    end
+    function s:read() if not (s.listens and s.acked) then s.acked = true; callback('{"v":1,"ok":true}\n') end end
+    function s:connected() return true end
     function s:disconnect() end
     return s
   end }
@@ -568,7 +574,13 @@ local function voiced(opts)
   opts = opts or {}
   local w = { bubbles = {}, spoken = {}, notes = {}, stops = 0, pending = {}, clock = 100, switches = { dnd = false, game = false } }
   local control = {}
-  for _, kind in ipairs({ "show", "hide", "home", "size", "react", "quiet" }) do control[kind] = function() return true end end
+  w.reacts, w.mouth = {}, {}
+  for _, kind in ipairs({ "show", "hide", "home", "size", "quiet", "unlisten" }) do control[kind] = function() return true end end
+  function control.react(name) w.reacts[#w.reacts + 1] = name; return true end
+  function control.speak(ms) w.mouth[#w.mouth + 1] = ms; return true end
+  function control.probe(done) done(true) end
+  function control.identity() return "a" end
+  function control.listen(onEvent) w.event = onEvent end
   function control.say(text, delivered)
     w.bubbles[#w.bubbles + 1] = text
     if opts.sent == false then return false end
@@ -577,14 +589,16 @@ local function voiced(opts)
     return true
   end
   local saved = opts.saved or {}
+  w.voice = {
+    say = function(text, onStart) w.spoken[#w.spoken + 1] = text; if onStart then onStart(opts.seconds or 1.5) end end,
+    stop = function() w.stops = w.stops + 1; if w.voice.onStop then w.voice.onStop() end end,
+    note = function(text) w.notes[#w.notes + 1] = text end,
+  }
   w.svc = S.new({
     control = control,
+    touchLine = opts.touchLine,
     ja = { say = function(text) if text ~= "没有对应。" then return "ja:" .. text end end },
-    voice = {
-      say = function(text, onStart) w.spoken[#w.spoken + 1] = text; if onStart then onStart(opts.seconds or 1.5) end end,
-      stop = function() w.stops = w.stops + 1 end,
-      note = function(text) w.notes[#w.notes + 1] = text end,
-    },
+    voice = w.voice,
     store = { get = function(k) return saved[k] end, set = function(k, v) saved[k] = v end },
     switches = function() return w.switches end,
     listening = function() return w.listening end,
@@ -703,6 +717,85 @@ it("桌面互动的出口：开会那条 announce，主动的话 hush", function
     say = function() calls[#calls + 1] = "say" end, react = function() calls[#calls + 1] = "react" end }
   Say.out(N, "meeting", nil, "开会了。", false)
   same(calls, { "hush", "announce", "say" })
+end)
+
+T.section("嘴：念多久动多久（PRO-1144）")
+
+it("开始出声时按声音的秒数发 speak；中途静音、stopVoice 时发 0", function()
+  local w = voiced({ seconds = 2.5 })
+  w.svc.say("到点了")
+  same(w.mouth, { 2500 })
+  w.clock = w.clock + 1
+  w.svc.setMuted(true)
+  same(w.mouth, { 2500, 0 })
+  w.svc.stopVoice()
+  same(w.mouth, { 2500, 0 }, "已经停了就不再发")
+end)
+
+it("念完以后的停、没出声的句子：不发停", function()
+  local w = voiced({ seconds = 2 })
+  w.svc.say("到点了")
+  w.clock = w.clock + 2
+  w.svc.stopVoice()
+  same(w.mouth, { 2000 })
+  local silent = voiced({ seconds = 0 })
+  silent.svc.say("到点了")
+  silent.svc.stopVoice()
+  same(silent.mouth, {})
+end)
+
+it("不出声时不动嘴", function()
+  local w = voiced({ deliver = false })
+  w.svc.say("到点了")
+  same(w.mouth, {})
+end)
+
+T.section("扩展的事件：摸头、掉下来（PRO-1144）")
+
+it("摸头：桌面互动挑的句子出气泡、念同一句，脸是害羞", function()
+  local asked
+  local w = voiced({ touchLine = function(lines) asked = lines; return "……你很闲？" end })
+  w.svc.tick()
+  w.event("touch")
+  same(asked, S.TOUCH_LINES)
+  same(w.bubbles, { "……你很闲？" })
+  same(w.spoken, { "ja:……你很闲？" })
+  same(w.reacts, { "shy" })
+end)
+
+for _, case in ipairs({ { "没有桌面互动", nil }, { "桌面互动出错", function() error("坏了") end } }) do
+  it("摸头：" .. case[1] .. "就从旧身体那几句里挑", function()
+    local w = voiced({ touchLine = case[2] })
+    w.svc.tick()
+    w.event("touch")
+    local found = false
+    for _, line in ipairs(S.TOUCH_LINES) do found = found or line == w.bubbles[1] end
+    ok(found, tostring(w.bubbles[1]))
+    eq(#w.spoken, 1)
+  end)
+end
+
+it("窗口关了、被甩下来：气泡和声音；静音时只有气泡", function()
+  local w = voiced()
+  w.svc.tick()
+  w.event("fell")
+  w.event("shake")
+  same(w.bubbles, { S.FELL_LINE, S.SHAKE_LINE })
+  same(w.spoken, { "ja:" .. S.FELL_LINE, "ja:" .. S.SHAKE_LINE })
+  same(w.reacts, { "surprised", "angry" })
+  w.svc.setMuted(true)
+  w.event("fell")
+  eq(#w.bubbles, 3)
+  eq(#w.spoken, 2)
+end)
+
+it("摸头换着来和掉下来的每一句都有日语", function()
+  local ja = require("plugins.natsume.ja")
+  local L = require("plugins.natsume-desktop.lines")
+  local all = { S.FELL_LINE, S.SHAKE_LINE, "……再摸收费。", "……你很闲？", "……还不睡？", "……吃了没？", "……站起来了没？", "……刚起，别闹。", "……笨蛋。" }
+  for _, line in ipairs(S.TOUCH_LINES) do all[#all + 1] = line end
+  for _, line in ipairs(L.HER_DAY) do all[#all + 1] = line end
+  for _, line in ipairs(all) do ok(ja.say(line), "没有日语：" .. line) end
 end)
 
 T.done()

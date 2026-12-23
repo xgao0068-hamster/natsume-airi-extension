@@ -83,11 +83,20 @@ The guard is removed when the layer stops.
 ## The control socket
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
-The commands are `show`, `hide`, `size`, `home`, `say`, `react`, and `quiet`; the shapes are in
-`extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
+The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `quiet`, `speak`, and `subscribe`; the shapes
+are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
 answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
-taken, but the stage page is not ready yet, so nothing shows.
+taken, but the stage page is not ready yet, so nothing shows. A `say`, or a `speak` with a length, is answered
+with `hidden` or `quiet` when she is hidden or quiet, and nothing is shown. The sender must not speak the line then.
+
+`speak` moves the mouth for `durationMs`; 0 stops a mouth that `speak` started, and leaves the mouth of an
+answer alone. The one that started last wins.
+
+`subscribe` keeps the connection open, without the idle time limit. The layer writes
+`{"v":1,"event":"touch"}` for a tap on her head, `fell` for a window that closed, and `shake` for one that shook
+her off. The event has no text. It still shows the face, and leaves the bubble to the subscriber. There is one
+subscriber: a new one closes the older one. Without one, the layer shows its own bubble.
 
 The log has the type of a command, or the field path and the reason of a rejection. It never has
 the text of a `say` command.

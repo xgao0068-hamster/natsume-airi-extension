@@ -65,6 +65,12 @@ export const CONTROL_OK_TEXTS = {
   say: '夏目说了一句',
 } as const
 
+/** A `say` that did nothing because of what the user chose. It is not an error. */
+export const CONTROL_SILENT_TEXTS = {
+  hidden: '夏目现在藏着，这句没说',
+  quiet: '夏目现在安静着，这句没说',
+} as const
+
 export const SCALE_TEXTS = {
   bigger: (percent: number) => `夏目变大了（${percent}%）`,
   smaller: (percent: number) => `夏目变小了（${percent}%）`,

@@ -44,8 +44,12 @@ local function world(opts)
   hs.socket = { new = function(callback)
     local s = {}
     function s:connect(_, done) if w.present then done() end end
-    function s:write(data) w.lines[#w.lines + 1] = (data:gsub("\n$", "")) end
-    function s:read() callback('{"v":1,"ok":true}\n') end
+    function s:write(data)
+      local line = data:gsub("\n$", "")
+      if line:find('"subscribe"', 1, true) then s.listens = true else w.lines[#w.lines + 1] = line end
+    end
+    function s:read() if not (s.listens and s.acked) then s.acked = true; callback('{"v":1,"ok":true}\n') end end
+    function s:connected() return true end
     function s:disconnect() end
     return s
   end }

@@ -1,7 +1,7 @@
 -- 扩展控制口的客户端：plugins/natsume/control.lua。
 -- 行的格式用 test/fixtures/control-lines.json，同一份由扩展那边的 hammerspoon-contract.test.ts 逐行过 controlCommandSchema。
 local T = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "../../test/framework.lua")
-local it, eq, ok, has = T.it, T.eq, T.ok, T.has
+local it, eq, ok, has, same = T.it, T.eq, T.ok, T.has, T.same
 local C = require("plugins.natsume.control")
 
 local fixture = hs.json.decode(T.read(T.root .. "/test/fixtures/control-lines.json"))
@@ -258,6 +258,72 @@ it("扩展没在跑：返回 false，不调回调", function()
   local called = false
   eq(w.client.say("到点了", function() called = true end), false)
   eq(called, false)
+end)
+
+T.section("listen：订阅扩展的事件（PRO-1144）")
+
+local SUBSCRIBE = '{"v":1,"type":"subscribe"}\n'
+
+local function listening()
+  local w = world()
+  w.events = {}
+  w.listen = function() w.client.listen(function(word) w.events[#w.events + 1] = word end) end
+  w.listen()
+  local s = w.sockets[1]
+  s.alive = true
+  function s:connected() return s.alive end
+  return w, s
+end
+
+it("订阅成功后停掉超时计时器，按事件词回调；不认识的词不理", function()
+  local w, s = listening()
+  s.connectDone()
+  same(s.written, { SUBSCRIBE })
+  s.callback('{"v":1,"ok":true}\n')
+  eq(w.timers[1].stopped, true)
+  s.callback('{"v":1,"event":"touch"}\n')
+  s.callback('{"v":1,"event":"quit"}\n')
+  s.callback('{"v":1,"event":"shake"}\n')
+  same(w.events, { "touch", "shake" })
+  eq(#s.reads, 5, "每收到一行接着读")
+  eq(w.client.open, 0, "不占命令的连接名额")
+  w.listen()
+  eq(#w.sockets, 1, "连着就不重连")
+end)
+
+it("断了、套接字换了新的：重连；不记日志", function()
+  local w, s = listening()
+  s.connectDone()
+  s.callback('{"v":1,"ok":true}\n')
+  s.alive = false
+  w.listen()
+  eq(#w.sockets, 2)
+  eq(s.disconnected, true)
+  w.timers[2].fn()
+  eq(w.sockets[2].disconnected, true, "没答复就放掉")
+  w.listen()
+  eq(#w.sockets, 3)
+  eq(#w.logs, 0)
+end)
+
+it("旧扩展不认 subscribe：同一个套接字不再问", function()
+  local w, s = listening()
+  s.connectDone()
+  s.callback('{"v":1,"ok":false,"reason":"invalid"}\n')
+  eq(s.disconnected, true)
+  w.listen()
+  w.listen()
+  eq(#w.sockets, 1)
+  eq(#w.logs, 0)
+end)
+
+it("扩展没在跑：不建连接；close 断掉订阅", function()
+  local w = world({ present = false })
+  w.client.listen(function() end)
+  eq(#w.sockets, 0)
+  local w2, s = listening()
+  w2.client.close()
+  eq(s.disconnected, true)
 end)
 
 T.done()
