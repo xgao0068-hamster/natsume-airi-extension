@@ -6,7 +6,8 @@ import { ControlError } from './errors'
  * One JSON object per line, and one answer line: `{"v":1,"ok":true}` or
  * `{"v":1,"ok":false,"reason":"..."}`. The shapes are the ones of `controlCommandSchema` in
  * `extension/shared/messages.ts`; a test checks every command here against that schema.
- * There is no command that asks for a state, so a size is always an absolute scale.
+ * No command asks for the size, so a size is always an absolute scale. The one question is `airi-state`:
+ * whether the official chat can answer now.
  */
 
 export const PROTOCOL_VERSION = 1
@@ -24,11 +25,16 @@ export type ControlCommand
     | { v: 1, type: 'size', scale: number }
     | { v: 1, type: 'say', text: string }
     | { v: 1, type: 'quiet', on: boolean }
+    | { v: 1, type: 'airi-state' }
+    | { v: 1, type: 'open-chat' }
 
 export const showCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'show' })
 export const hideCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'hide' })
 export const homeCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'home' })
 export const quietCommand = (on: boolean): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'quiet', on })
+
+export const airiStateCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'airi-state' })
+export const openChatCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'open-chat' })
 
 export function sizeCommand(scale: number): ControlCommand {
   if (!Number.isFinite(scale) || scale < 0.1 || scale > 4)
@@ -94,4 +100,24 @@ export type ControlTransport = (line: string) => Promise<string>
 export async function sendControl(command: ControlCommand, transport: ControlTransport): Promise<void> {
   const reply = await transport(encodeLine(command))
   checkReply(reply)
+}
+
+/** The words that `airi-state` answers. The same list as `AIRI_CHAT_STATES` of the extension. */
+export const AIRI_STATES = ['idle', 'answering', 'no-model', 'no-session', 'unknown'] as const
+export type AiriState = typeof AIRI_STATES[number]
+
+/**
+ * Asks whether the official chat can answer now. It never fails: without the extension, with an older one,
+ * or with an answer that cannot be read, the state is `unknown`, and the caller waits as it did before.
+ */
+export async function queryAiriState(transport: ControlTransport): Promise<AiriState> {
+  try {
+    const reply = await transport(encodeLine(airiStateCommand()))
+    checkReply(reply)
+    const { state } = JSON.parse(reply) as { state?: unknown }
+    return AIRI_STATES.find(word => word === state) ?? 'unknown'
+  }
+  catch {
+    return 'unknown'
+  }
 }

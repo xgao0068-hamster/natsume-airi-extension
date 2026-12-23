@@ -351,6 +351,10 @@ export const controlCommandSchema = variant('type', [
    * `CONTROL_EVENTS`. The newest subscriber wins. While there is one, the sender shows the bubble of that event.
    */
   strictObject({ v: version, type: literal('subscribe') }),
+  /** A question: the answer is `{"v":1,"ok":true,"state":<word>}` with one of `AIRI_CHAT_STATES`. It changes nothing. */
+  strictObject({ v: version, type: literal('airi-state') }),
+  /** Brings the official chat window to the front, as a double click on her does. */
+  strictObject({ v: version, type: literal('open-chat') }),
   strictObject({
     v: version,
     type: literal('quiet'),
@@ -363,6 +367,10 @@ export type ControlCommand = InferOutput<typeof controlCommandSchema>
 /** The events that a subscriber is told: a tap on the head, a window that closed, a window that shook her off. */
 export const CONTROL_EVENTS = ['touch', 'fell', 'shake'] as const
 export type ControlEvent = typeof CONTROL_EVENTS[number]
+
+/** Whether the official chat can answer now. See `main/airi-chat-state.ts`. */
+export const AIRI_CHAT_STATES = ['idle', 'answering', 'no-model', 'no-session', 'unknown'] as const
+export type AiriChatState = typeof AIRI_CHAT_STATES[number]
 
 /** Why a `say` or `speak` did nothing: the `reason` of its answer. */
 export const SILENT_REASONS = ['hidden', 'quiet'] as const

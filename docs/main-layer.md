@@ -83,7 +83,7 @@ The guard is removed when the layer stops.
 ## The control socket
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
-The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `quiet`, `speak`, and `subscribe`; the shapes
+The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `quiet`, `speak`, `subscribe`, `airi-state`, and `open-chat`; the shapes
 are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
 answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
@@ -92,6 +92,12 @@ with `hidden` or `quiet` when she is hidden or quiet, and nothing is shown. The 
 
 `speak` moves the mouth for `durationMs`; 0 stops a mouth that `speak` started, and leaves the mouth of an
 answer alone. The one that started last wins.
+
+`open-chat` brings the official chat window to the front, as a double click on her does.
+
+`airi-state` changes nothing and answers `{"v":1,"ok":true,"state":...}` with one word: `idle`, `answering`,
+`no-model`, `no-session`, or `unknown`. The layer reads it from the stores of the official main page
+(`airi-chat-state.ts`). Only the word leaves the page, and it is not logged.
 
 `subscribe` keeps the connection open, without the idle time limit. The layer writes
 `{"v":1,"event":"touch"}` for a tap on her head, `fell` for a window that closed, and `shake` for one that shook

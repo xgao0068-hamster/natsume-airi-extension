@@ -173,3 +173,32 @@ describe('the session guard of the official main window', () => {
     expect(main.loads.size).toBe(0)
   })
 })
+
+describe('the state of the official chat, as the adapter reads it', () => {
+  const page = 'file:///home/user/airi/out/bundle/renderer/index.html'
+
+  function read(run: (code: string) => Promise<unknown>, url = `${page}?synced-leader=true#/`) {
+    const window = { id: 1, isDestroyed: () => false, webContents: { getURL: () => url, executeJavaScript: vi.fn(run) } }
+    const electron = {
+      app: { getAppPath: () => '/home/user/airi' },
+      BrowserWindow: { getAllWindows: () => [window] },
+    } as unknown as Electron
+    return createElectronDeps(electron, { extensionDir: '/home/user/extension' }).readOfficialChatState!()
+  }
+
+  it('gives a word of the list from the main page', async () => {
+    expect(await read(async () => 'no-model')).toBe('no-model')
+  })
+
+  it('lets nothing else out of the page', async () => {
+    expect(await read(async () => 'session-1234')).toBe('unknown')
+    expect(await read(async () => ({ state: 'idle' }))).toBe('unknown')
+    expect(await read(async () => {
+      throw new Error('private text')
+    })).toBe('unknown')
+  })
+
+  it('is unknown without the main page', async () => {
+    expect(await read(async () => 'idle', `${page}#/chat`)).toBe('unknown')
+  })
+})

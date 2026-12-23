@@ -4,13 +4,14 @@ import type { AskErrorCode } from './lib/errors'
 import { Action, ActionPanel, Detail, List, Toast, openExtensionPreferences, showToast, useNavigation } from '@raycast/api'
 import { useRef, useState, useSyncExternalStore } from 'react'
 
-import { askDeps } from './env'
+import { askDeps, controlTransport } from './env'
 import { AskSession } from './lib/ask-session'
+import { openChatCommand, sendControl } from './lib/control'
 import { nodeExec } from './lib/exec-node'
 import { AFTER_SEND_NOTE, ASK_ERROR_TEXTS, ASK_TEXTS, PHASE_TEXTS, QUEUED_TEXT } from './lib/texts'
 
 /** The errors for which the official app is the thing to open. */
-const OPEN_AIRI_CODES: readonly AskErrorCode[] = ['not-running', 'auth-timeout', 'not-ready']
+const OPEN_AIRI_CODES: readonly AskErrorCode[] = ['not-running', 'auth-timeout', 'not-ready', 'no-model', 'no-session', 'airi-failed']
 const PREFERENCE_CODES: readonly AskErrorCode[] = ['no-token', 'bad-token']
 /** The errors after which the user may want to ask again by hand. */
 const ASK_AGAIN_CODES: readonly AskErrorCode[] = ['no-answer', 'connection-lost', 'server-error', 'frame-too-large', 'aborted', 'busy', 'too-long']
@@ -35,11 +36,18 @@ function renderMarkdown(state: AskViewState): string {
   return `${head}### ${message.title}\n\n${message.detail}${note}${partial}`
 }
 
-/** Opens the official app by its name. It says so when that did not work. */
+/**
+ * Opens the official app by its name, and asks Natsume to bring the chat window to the front. It says so when
+ * the app did not open.
+ */
 async function openAiri(): Promise<void> {
   const result = await nodeExec('/usr/bin/open', ['-a', 'AIRI'], { timeoutMs: 10_000, maxBytes: 1000 })
-  if (result.code !== 0)
+  if (result.code !== 0) {
     await showToast({ style: Toast.Style.Failure, title: ASK_TEXTS.openAiriFailed, message: ASK_TEXTS.openAiriFailedDetail })
+    return
+  }
+  // Without the extension, or with an older one, the app is open all the same.
+  await sendControl(openChatCommand(), controlTransport()).catch(() => undefined)
 }
 
 function AnswerScreen(props: { initial: AskSession }) {

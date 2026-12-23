@@ -252,3 +252,41 @@ describe('control socket: a subscriber', () => {
     expect(await talk(f.path, say, 1)).toEqual(['{"v":1,"ok":true}'])
   })
 })
+
+describe('the question for the state of the official chat', () => {
+  async function ask(readAiriState?: () => Promise<'idle' | 'no-model'>) {
+    const dir = await mkdtemp(join(tmpdir(), 'ns-'))
+    cleanups.push(() => rm(dir, { recursive: true, force: true }))
+    const logger = new MemoryLogger()
+    const commands: unknown[] = []
+    const path = join(dir, 'run', 'natsume.sock')
+    const result = await openControlSocket({
+      path,
+      logger,
+      guard: createGuard({ clock: new FakeClock(), logger }),
+      onCommand: command => commands.push(command),
+      readAiriState,
+    })
+    if (!result.ok)
+      throw new Error(result.reason)
+    cleanups.push(() => result.socket.close())
+    const [reply] = await talk(path, `${JSON.stringify({ v: 1, type: 'airi-state' })}\n`, 1)
+    return { reply: JSON.parse(reply!) as unknown, commands, logger }
+  }
+
+  it('answers with the word, runs no command, and writes no log line for it', async () => {
+    const { reply, commands, logger } = await ask(async () => 'no-model')
+    expect(reply).toEqual({ v: 1, ok: true, state: 'no-model' })
+    expect(commands).toEqual([])
+    expect(JSON.stringify(logger)).not.toContain('no-model')
+  })
+
+  it('answers unknown when nothing can read the state, or the read fails', async () => {
+    expect((await ask()).reply).toEqual({ v: 1, ok: true, state: 'unknown' })
+    const failed = await ask(async () => {
+      throw new Error('private text')
+    })
+    expect(failed.reply).toEqual({ v: 1, ok: true, state: 'unknown' })
+    expect(JSON.stringify(failed.logger)).not.toContain('private text')
+  })
+})

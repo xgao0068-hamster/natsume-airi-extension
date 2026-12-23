@@ -1510,6 +1510,24 @@ describe('main layer: what a stop leaves behind', () => {
     expect(stopGuard).toHaveBeenCalledOnce()
   })
 
+  it('opens the official chat on the open-chat command', async () => {
+    const t = await setup()
+    const openChat = vi.fn(async () => true)
+    t.deps.openOfficialChat = openChat
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'open-chat' })).toEqual([{ v: 1, ok: true }])
+    expect(openChat).toHaveBeenCalledOnce()
+  })
+
+  it('answers the state question with the state of the official chat, and unknown without a reader', async () => {
+    const t = await setup()
+    await t.layer.start()
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'airi-state' })).toEqual([{ v: 1, ok: true, state: 'unknown' }])
+    t.deps.readOfficialChatState = async () => 'no-session'
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'airi-state' })).toEqual([{ v: 1, ok: true, state: 'no-session' }])
+  })
+
   it('starts all the same when the session guard cannot start', async () => {
     const t = await setup()
     t.deps.guardOfficialSession = () => {
