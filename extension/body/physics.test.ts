@@ -202,7 +202,7 @@ describe('a hit on the top of the screen', () => {
     const t = throwAtTop(vx)
     expect(t.near, 'at most 2 steps at the top').toBeLessThanOrEqual(2)
     expect(t.after.vy, 'moves down after the hit').toBeGreaterThan(400)
-    expect(Math.abs(t.after.vx), 'loses a part of the sideways speed').toBeLessThanOrEqual(Math.abs(t.before.vx) * 0.66)
+    expect(Math.abs(t.after.vx), 'loses a part of the sideways speed').toBeLessThanOrEqual(Math.abs(t.before.vx) * (K.ceilingKeepX + 0.01))
   })
 
   it('leaves the hit with the velocity before it', () => {
@@ -211,8 +211,8 @@ describe('a hit on the top of the screen', () => {
     expect(b.hit?.kind).toBe('ceiling')
     expect(b.hit!.vy).toBeLessThan(-1100)
     expect(b.hit!.vx).toBeGreaterThan(490)
-    expect(b.vy).toBeCloseTo(-b.hit!.vy * 0.35)
-    expect(b.vx).toBeCloseTo(b.hit!.vx * 0.65)
+    expect(b.vy).toBeCloseTo(-b.hit!.vy * K.ceilingKeepY)
+    expect(b.vx).toBeCloseTo(b.hit!.vx * K.ceilingKeepX)
   })
 })
 
@@ -223,7 +223,7 @@ describe('the air and the walls', () => {
     step(up, K.dt, WORLD, [])
     step(down, K.dt, WORLD, [])
     expect(up.vy - -1000).toBeCloseTo(down.vy - 500)
-    expect(down.vy - 500).toBeCloseTo(2600 / 60)
+    expect(down.vy - 500).toBeCloseTo(K.g / 60)
   })
 
   it('a faster body loses a larger part of its speed to the air', () => {
@@ -251,7 +251,7 @@ describe('the air and the walls', () => {
     const fast: BodyState = { x: WORLD.right - 1, y: 700, vx: 1000, vy: 0 }
     step(fast, K.dt, WORLD, [])
     expect(fast.hit?.kind).toBe('wall')
-    expect(fast.vx).toBeCloseTo(-fast.hit!.vx * 0.42)
+    expect(fast.vx).toBeCloseTo(-fast.hit!.vx * K.wallKeep)
 
     const slow: BodyState = { x: WORLD.right - 0.5, y: 600, vx: 60, vy: 0 }
     for (let i = 0; i < 10; i++) {
@@ -274,10 +274,10 @@ describe('the recovery step after a landing', () => {
     return steps
   }
 
-  it('goes in the direction of the speed, by 0.04 of it, at most 46 points', () => {
+  it('goes in the direction of the speed, by 0.04 of it, at most the limit of the feel', () => {
     expect(recovery(500, 500, 0, 1000)).toBeCloseTo(20)
     expect(recovery(500, -500, 0, 1000)).toBeCloseTo(-20)
-    expect(recovery(500, 3000, 0, 1000)).toBe(46)
+    expect(recovery(500, 3000, 0, 1000)).toBe(K.recoverMax)
     expect(recovery(500, 0, 0, 1000)).toBe(0)
   })
 
@@ -317,7 +317,7 @@ describe('a release near a top edge with speed', () => {
 
 describe('feels', () => {
   it('uses the set that `FEEL` names', () => {
-    expect(FEEL).toBe('realistic')
+    expect(FEEL).toBe('light')
     expect(K).toMatchObject(FEELS[FEEL])
   })
 

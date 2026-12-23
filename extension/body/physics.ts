@@ -38,7 +38,7 @@ export const FEELS = {
 } satisfies Record<string, Feel>
 
 /** The feel in use. This is the only line to change for another feel. */
-export const FEEL: keyof typeof FEELS = 'realistic'
+export const FEEL: keyof typeof FEELS = 'light'
 
 export interface PhysicsConstants extends Feel {
   /** The fixed step in seconds. */
