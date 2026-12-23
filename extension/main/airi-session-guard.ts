@@ -154,6 +154,8 @@ export function installSessionGuard(): Promise<SessionGuardState> {
     let tries = 0
     finishFind = () => resolve('stopped')
     function attempt(): void {
+      // The same handle holds the wait for the first look, so a wait that ran out is not left in it.
+      timer = undefined
       if (stopped)
         return
       let found: ReturnType<typeof find>
