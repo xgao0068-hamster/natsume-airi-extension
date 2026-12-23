@@ -169,9 +169,9 @@ function areaOf(area: { x: number, y: number, width: number, height: number }): 
 }
 
 /**
- * The places that the box may be on a display. macOS keeps the stage window below the top of the area, so the
- * top of the figure can go no higher than `figureTop` below it. A higher place would be drawn as a body that
- * slides along the top of the screen.
+ * The places that the box may be on a display. The stage window stays below the top of the area, so the top of
+ * the figure can go no higher than `figureTop` below it. The system does not promise this for a panel window:
+ * the body process keeps it here, and the main layer keeps a dragged window below the top of the display.
  */
 function worldOf(area: Rect, lay: Pick<Layout, 'fig' | 'boxHeight' | 'foot' | 'figureTop'>): World {
   const left = area.x - lay.fig.l
@@ -579,8 +579,8 @@ export function createCharacter(deps: CharacterDeps) {
   }
 
   /**
-   * The highest seat line: the one of a stage window at the top of the work area. macOS keeps the window below
-   * the menu bar, so a higher seat would be drawn lower than the body process thinks she is.
+   * The highest seat line: the one of a stage window at the top of the work area. A higher window would go behind
+   * the menu bar, or take her head off the screen.
    */
   function highestSeat(lay: Layout, sit: SitLayout): number {
     return lay.workArea.y + lay.windowHeight - sit.drop
@@ -600,16 +600,21 @@ export function createCharacter(deps: CharacterDeps) {
       : wins
     const candidates: SeatWindow[] = shown.map(w => ({ ...w, stand: w.w >= MINW }))
     const middle = held.window.x + sit.center
+    // Her head goes highest when the window is at the top of the display. A window that is at the top of the work
+    // area or higher is as high as she can be dragged: the system may hold it there, under the menu bar.
+    const display = lay.displayBounds.find(bounds => hasPoint(bounds, area.x + area.w / 2, area.y + area.h / 2)) ?? area
+    const highestHead = display.y + lay.figureTop
+    const head = held.window.y + lay.figureTop
     return seatTarget(
       candidates,
       area,
       sit.k,
       middle,
-      held.window.y + lay.figureTop,
+      held.window.y <= lay.displayArea.y + 1 ? Math.min(head, highestHead) : head,
       held.window.y + lay.figureBottom,
       undefined,
       undefined,
-      { reach: { head: area.y + lay.figureTop, seat: highestSeat(lay, sit) } },
+      { reach: { head: highestHead, seat: highestSeat(lay, sit) } },
     )
   }
 

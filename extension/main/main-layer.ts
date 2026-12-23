@@ -15,7 +15,7 @@ import { createChannelClient } from './channel-client'
 import { openControlSocket } from './control-socket'
 import { Director } from './director'
 import { DragTracker } from './drag-tracker'
-import { dockBounds, homeBounds, resizeAroundFeet, workAreaFor, workAreaForDockX } from './geometry'
+import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, workAreaFor, workAreaForDockX } from './geometry'
 import { createGuard, guardClock } from './guard'
 import { MouseGate } from './mouse-gate'
 import { OfficialWindowHider } from './official-windows'
@@ -742,7 +742,7 @@ export class MainLayer {
       const origin = this.drag.move(pointer, now, time)
       if (origin) {
         this.dragPointer = pointer
-        this.moveDragged(window, origin)
+        this.moveDragged(window, origin, pointer)
         this.reportDrag(window, pointer, now)
         this.waitForStill()
       }
@@ -757,7 +757,7 @@ export class MainLayer {
       this.setMotion('standing')
     if (!release)
       return
-    this.moveDragged(window, release.position)
+    this.moveDragged(window, release.position, pointer)
     this.dragFrame = undefined
     const placed = window.getBounds()
     this.callBody({
@@ -806,7 +806,7 @@ export class MainLayer {
         return
       const now = this.deps.clock.now()
       const origin = this.drag.follow(now)
-      if (origin && this.moveDragged(window, origin))
+      if (origin && this.moveDragged(window, origin, pointer))
         this.reportPlace(window, pointer, now)
       if (this.drag.gliding)
         this.glide(window)
@@ -844,15 +844,30 @@ export class MainLayer {
    * Moves the window during a drag. It returns whether a new place was asked for. The window is not read for
    * this: only the drag moves it, and the size of it does not change.
    */
-  private moveDragged(window: StageWindowPort, origin: Point): boolean {
+  private moveDragged(window: StageWindowPort, origin: Point, pointer: Point): boolean {
     const frame = this.dragFrame ?? window.getBounds()
     const x = Math.round(origin.x)
-    const y = Math.round(origin.y)
+    const y = Math.max(Math.round(origin.y), this.dragTop({ ...frame, x }, pointer))
     const moved = x !== frame.x || y !== frame.y
     this.dragFrame = { ...frame, x, y }
     if (moved)
       window.setBounds(this.dragFrame)
     return moved
+  }
+
+  /**
+   * The highest place of a dragged window: the top of the display of the pointer. A panel window can go above
+   * the screen, where her head and the line of the seat are not seen. A display with another one above it has
+   * no such limit, so she can be carried up to that one.
+   */
+  private dragTop(frame: Rect, pointer: Point): number {
+    const displays = this.deps.display.getDisplayBounds?.() ?? []
+    const display = displays.find(bounds => containsPoint([bounds], pointer))
+    if (!display)
+      return Number.NEGATIVE_INFINITY
+    const above = displays.some(other => other.y + other.height <= display.y + 1
+      && other.x < frame.x + frame.width && frame.x < other.x + other.width)
+    return above ? Number.NEGATIVE_INFINITY : display.y
   }
 
   /** Moves the window. It returns whether the place changed. */

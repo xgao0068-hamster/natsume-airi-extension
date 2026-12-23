@@ -127,6 +127,8 @@ interface SetupOptions {
   chatWindows?: number
   /** The work areas of all displays. The first is the main one. The default is one display. */
   screens?: Rect[]
+  /** The full frames of the displays. Without it the display port does not tell them. */
+  displayBounds?: Rect[]
   openControl?: typeof openControlSocket
 }
 
@@ -227,6 +229,7 @@ async function setup(options: SetupOptions = {}) {
       getCursor: () => ({ ...cursor }),
       getWorkArea: () => screens[0] as Rect,
       getWorkAreas: () => screens.map(area => ({ ...area })),
+      ...(options.displayBounds ? { getDisplayBounds: () => options.displayBounds!.map(area => ({ ...area })) } : {}),
     },
     watchOfficialWindows: (callback) => {
       shownWatchers.add(callback)
@@ -449,6 +452,35 @@ describe('main layer: the mouse', () => {
     t.clock.advance(16)
     t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: press.x + 50, y: press.y })
     expect(t.win().bounds).toEqual({ ...HOME, x: press.x + 50 - 180, y: press.y - 280 })
+  })
+
+  it('keeps a dragged window below the top of the display of the pointer, so her head and the line stay on the screen', async () => {
+    const display = { x: 0, y: 0, width: 1440, height: 900 }
+    const t = await startReady({ body: true, screens: [{ x: 0, y: 25, width: 1440, height: 875 }], displayBounds: [display] })
+    const from = t.win().bounds
+    // The press is 100 points right of the corner and 400 below, so the pointer at the top asks for a window at -400.
+    const press = { x: from.x + 100, y: from.y + 400 }
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', ...press })
+    t.clock.advance(20)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: press.x, y: 0 })
+    expect(t.win().bounds).toEqual({ ...from, y: 0 })
+    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.drag', y: 0, windowY: 0 })
+    t.clock.advance(20)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: press.x, y: 0 })
+    expect(t.win().bounds).toEqual({ ...from, y: 0 })
+    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.release', windowY: 0 })
+  })
+
+  it('does not stop a dragged window at the top of a display that has another one above it', async () => {
+    const lower = { x: 0, y: 0, width: 1440, height: 900 }
+    const upper = { x: 0, y: -900, width: 1440, height: 900 }
+    const t = await startReady({ body: true, screens: [lower, upper], displayBounds: [lower, upper] })
+    const from = t.win().bounds
+    const press = { x: from.x + 100, y: from.y + 400 }
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', ...press })
+    t.clock.advance(20)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: press.x, y: 10 })
+    expect(t.win().bounds).toEqual({ ...from, y: 10 - 400 })
   })
 
   it('does not move the window to a grip point at the press: it keeps the grab until the stage tells one', async () => {
