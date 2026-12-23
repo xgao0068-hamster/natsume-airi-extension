@@ -1,17 +1,19 @@
-import type { BodyInbound, BodyOutbound, ControlCommand, SilentReason, StageInbound } from '../shared'
+import type { BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, SilentReason, StageInbound, TriggerName } from '../shared'
 import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
+import type { BodyState } from './director'
 import type { OfficialWindow } from './official-windows'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
 import type { ReactionState, ReactionStep } from './reactions'
 import type { DisplayPort, StageWindowPort } from './stage-window'
 import type { SpawnChild } from './supervisor'
 
-import { LIMITS, stageInboundChannel, stageOutboundChannel } from '../shared'
+import { ACTION_NAMES, FACE_NAMES, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, TRIGGER_NAMES } from '../shared'
 import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
 import { openControlSocket } from './control-socket'
+import { Director } from './director'
 import { DragTracker } from './drag-tracker'
 import { dockBounds, homeBounds, resizeAroundFeet, workAreaFor, workAreaForDockX } from './geometry'
 import { createGuard, guardClock } from './guard'
@@ -21,11 +23,23 @@ import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
 import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall } from './reactions'
 import { BodySupervisor } from './supervisor'
+import { PRIORITY } from './triggers'
 
 const MENU_QUIET = 'menu'
+/** The face that Hammerspoon sends back for an event, when its adapter is older than the extension. */
+const ECHO_FACES: Readonly<Record<ControlEvent, string>> = Object.freeze({ touch: 'shy', fell: 'surprised', shake: 'angry' })
+/** For this long after an event, that face is not taken: the extension picked its own already. */
+const ECHO_WINDOW_MS = 3000
 const HEAD_LINES = ['……别闹。', '……干什么。', '……在呢。', '嗯？', '……别摸头。'] as const
 
 export interface MainLayerDeps {
+  /** What picks the faces and actions. Each part has a default. */
+  performance?: {
+    random?: () => number
+    hour?: () => number
+    /** Small actions in the idle time. On unless it is `false`. */
+    idle?: boolean
+  }
   clock: Clock
   logger: Logger
   /** The file that says who is the body. */
@@ -187,6 +201,7 @@ export class MainLayer {
   private scale = 1
   /** The drawn body in the window, as the stage measured it. */
   private figure: { x: number, y: number, width: number, height: number } | undefined
+  private chin: number | undefined
   private lastWorldKey: string | undefined
   /** The seat line of the sit pose and the grip point of the carried pose in the window, as the stage measured them. */
   private poses: { sit?: { seatY: number, bottom: number }, grip?: { x: number, y: number } } = {}
@@ -205,12 +220,31 @@ export class MainLayer {
   private speechTimer: TimerHandle | undefined
   /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */
   private speechSource: 'answer' | 'control' | undefined
+  private readonly director: Director
+  /** The later faces of a long answer. */
+  private faceTimers: TimerHandle[] = []
+  /** The echo of an event that is on the way from Hammerspoon. */
+  private echoes: Array<{ name: string, until: number }> = []
   private disposed = false
   private started = false
 
   constructor(private readonly deps: MainLayerDeps) {
     this.guard = createGuard({ clock: deps.clock, logger: deps.logger })
     this.hider = new OfficialWindowHider(deps.listOfficialWindows, deps.logger)
+    this.director = new Director({
+      clock: deps.clock,
+      random: deps.performance?.random ?? Math.random,
+      hour: deps.performance?.hour ?? (() => new Date().getHours()),
+      guard: (name, callback) => this.guard(name, callback),
+      calm: () => this.disposed || this.quiet || !this.effectiveVisible(),
+      cursor: () => this.cursorFromHead(),
+      stage: {
+        face: (name, options) => this.postToStage({ v: 1, type: 'expression.set', name, ...options }),
+        action: (name, idle) => this.postToStage({ v: 1, type: 'action.play', name, ...(idle ? { idle } : {}) }),
+        gaze: (x, y, durationMs) => this.postToStage({ v: 1, type: 'gaze.set', x, y, durationMs }),
+        stop: () => this.postToStage({ v: 1, type: 'perform.stop' }),
+      },
+    })
   }
 
   get isStarted(): boolean {
@@ -293,6 +327,8 @@ export class MainLayer {
     this.officialTimer = undefined
     this.blindTimer = undefined
     this.clearSpeechTimer()
+    this.clearFaceTimers()
+    this.director.dispose()
     this.stopOfficialWatch?.()
     this.stopOfficialWatch = undefined
     this.stopSessionGuard?.()
@@ -354,6 +390,7 @@ export class MainLayer {
         getCursor: () => display.getCursor(),
         getBounds: () => window.getBounds(),
         setIgnoreMouse: ignore => window.setIgnoreMouse(ignore),
+        onPointer: local => this.handlePointer(local),
       })
       if (this.stageReadyTimer !== undefined)
         clock.clearTimeout(this.stageReadyTimer)
@@ -390,7 +427,9 @@ export class MainLayer {
       // The new window starts at its kept place.
     }
     this.stopDrag()
+    this.director.reset()
     this.figure = undefined
+    this.chin = undefined
     this.lastWorldKey = undefined
     this.gate?.setDragging(false)
     this.gate?.stop()
@@ -489,6 +528,7 @@ export class MainLayer {
         return
       case 'stage.figure':
         this.figure = message.rect
+        this.chin = message.chin
         this.poses = { sit: message.sit, grip: message.grip }
         this.sendWorld()
         return
@@ -542,15 +582,46 @@ export class MainLayer {
 
   private reactToTap(part: 'head' | 'body'): void {
     if (part === 'body') {
-      this.postToStage({ v: 1, type: 'expression.set', name: 'smile' })
+      this.director.tapBody()
       return
     }
-    this.postToStage({ v: 1, type: 'expression.set', name: 'shy' })
+    this.director.tapHead()
     // A subscriber picks the line, shows it, and speaks it.
-    if (this.control?.publish('touch'))
+    if (this.publish('touch'))
       return
     this.postToStage({ v: 1, type: 'bubble.show', text: HEAD_LINES[this.headLine]! })
     this.headLine = (this.headLine + 1) % HEAD_LINES.length
+  }
+
+  /** Tells the subscriber of an event. It returns `false` when there is none. */
+  private publish(event: ControlEvent): boolean {
+    if (!this.control?.publish(event))
+      return false
+    const now = this.deps.clock.now()
+    this.echoes = [...this.echoes.filter(echo => now < echo.until), { name: ECHO_FACES[event], until: now + ECHO_WINDOW_MS }]
+    return true
+  }
+
+  /** A place of the pointer over the window: a rub over her head is told apart from a move. */
+  private handlePointer(local: Point): void {
+    const figure = this.figure
+    if (!figure || this.chin === undefined || this.drag.active || !this.stageReady)
+      return
+    const onHead = local.x >= figure.x && local.x <= figure.x + figure.width && local.y >= figure.y && local.y <= this.chin
+    this.director.pointer(local, onHead)
+  }
+
+  /** Where the pointer is from her head, from -1 to 1 with `y` up. */
+  private cursorFromHead(): Point | undefined {
+    const window = this.window
+    if (!window || window.isDestroyed() || !this.figure || this.chin === undefined)
+      return undefined
+    const bounds = window.getBounds()
+    const cursor = this.deps.display.getCursor()
+    const headX = bounds.x + this.figure.x + this.figure.width / 2
+    const headY = bounds.y + (this.figure.y + this.chin) / 2
+    const clamp = (value: number) => Math.max(-1, Math.min(1, value))
+    return { x: clamp((cursor.x - headX) / 500), y: clamp((headY - cursor.y) / 400) }
   }
 
   /** The text comes from the renderer. Only a name from the list is logged, or else the size of the text. */
@@ -614,6 +685,8 @@ export class MainLayer {
     }
     this.gate?.start()
     this.watchOfficial()
+    if (this.deps.performance?.idle !== false)
+      this.director.start()
   }
 
   /** Looks at the official window on a timer for as long as the layer runs. */
@@ -836,6 +909,21 @@ export class MainLayer {
       this.deps.clock.clearTimeout(this.speechTimer)
     this.speechTimer = undefined
     this.speechSource = undefined
+    this.director.setSpeaking(false)
+  }
+
+  private clearFaceTimers(): void {
+    for (const timer of this.faceTimers.splice(0))
+      this.deps.clock.clearTimeout(timer)
+  }
+
+  /** The face of an answer. A later one of the same answer comes after `afterMs`. */
+  private answerFace(name: FaceName, afterMs: number | undefined): void {
+    const show = () => this.director.play({ face: name }, PRIORITY.desktop)
+    if (afterMs === undefined)
+      show()
+    else
+      this.faceTimers.push(this.deps.clock.setTimeout(this.guard('answer-face', () => void show()), afterMs))
   }
 
   /**
@@ -844,6 +932,7 @@ export class MainLayer {
    */
   private resetReaction(keepControlSpeech = false): void {
     this.reaction = freshReactionState()
+    this.clearFaceTimers()
     if (keepControlSpeech && this.speechSource === 'control')
       return
     this.clearSpeechTimer()
@@ -855,7 +944,13 @@ export class MainLayer {
     for (const step of steps) {
       switch (step.kind) {
         case 'expression':
-          this.postToStage({ v: 1, type: 'expression.set', name: step.name })
+          this.answerFace(step.name, step.afterMs)
+          break
+        case 'trigger':
+          if (step.afterMs === undefined)
+            this.director.trigger(step.name)
+          else
+            this.faceTimers.push(this.deps.clock.setTimeout(this.guard('answer-wait', () => void this.director.trigger(step.name)), step.afterMs))
           break
         case 'bubble':
           this.postToStage({ v: 1, type: 'bubble.show', text: step.text, ttlMs: step.ttlMs })
@@ -865,9 +960,11 @@ export class MainLayer {
           // The stage stops the mouth by itself at the end. This stop is for the case that it misses it.
           this.clearSpeechTimer()
           this.speechSource = source
+          this.director.setSpeaking(true)
           this.speechTimer = this.deps.clock.setTimeout(() => {
             this.speechTimer = undefined
             this.speechSource = undefined
+            this.director.setSpeaking(false)
             this.postToStage({ v: 1, type: 'speech.stop' })
           }, step.durationMs)
       }
@@ -877,6 +974,8 @@ export class MainLayer {
   private handleAssistantMessage(text: string): void {
     if (this.disposed || this.quiet || !this.window)
       return
+    // The later faces of the answer before this one are not shown over this one.
+    this.clearFaceTimers()
     // Only counts and names go to the log. The text does not.
     const steps = planAnswer(this.reaction, text, this.deps.clock.now())
     this.deps.logger.info(logLine('chat-message', {
@@ -893,6 +992,8 @@ export class MainLayer {
     const steps = planToolCall(this.reaction, this.deps.clock.now())
     this.deps.logger.info(logLine('chat-tool-call', { shown: steps.length > 0 }))
     this.runReaction(steps)
+    if (steps.length > 0)
+      this.director.trigger('think')
   }
 
   private effectiveVisible(): boolean {
@@ -912,6 +1013,11 @@ export class MainLayer {
     else if (!visible && window.isVisible())
       window.hide()
     if (this.lastSentVisible !== visible) {
+      // She was hidden and comes out. The first time she is shown is no come-back.
+      if (visible && this.lastSentVisible === false)
+        this.director.trigger('appeared')
+      else if (!visible)
+        this.director.stop()
       this.lastSentVisible = visible
       this.postToStage({ v: 1, type: 'visibility.set', visible })
     }
@@ -958,6 +1064,10 @@ export class MainLayer {
   }
 
   private runCommand(window: StageWindowPort, command: ControlCommand, quietReason?: string): void {
+    // The switch of the body menu is your hand on her, so she answers it. She says goodbye before she is quiet.
+    const menuSwitch = command.type === 'quiet' && quietReason === MENU_QUIET && command.on !== this.quietReasons.has(MENU_QUIET)
+    if (menuSwitch && command.on)
+      this.director.trigger('hushed')
     switch (command.type) {
       case 'show': {
         // She comes back on the Dock edge, where she was hidden.
@@ -985,8 +1095,13 @@ export class MainLayer {
         if (this.quiet) {
           this.resetReaction()
           this.postToStage({ v: 1, type: 'bubble.hide' })
+          // The menu switch keeps the face that she said goodbye with. It fades by itself.
+          if (!menuSwitch)
+            this.director.stop()
         }
         this.applyVisibility(window)
+        if (menuSwitch && !command.on)
+          this.director.trigger('unhushed')
         // She comes back on the Dock edge, after a meeting or a do-not-disturb time.
         if (!wasVisible && this.effectiveVisible())
           this.supervisor?.send({ v: 1, type: 'body.home' })
@@ -999,6 +1114,7 @@ export class MainLayer {
         this.dragFrame = undefined
         // The stage fits the body again in the new size and reports it. The body process hears of the new size then.
         this.queuePlacementSave()
+        this.director.trigger('resized')
         return
       case 'home': {
         const bounds = homeBounds(this.deps.display.getWorkArea(), this.scale)
@@ -1024,9 +1140,41 @@ export class MainLayer {
           this.postToStage({ v: 1, type: 'bubble.show', text: command.text })
         return
       case 'react':
-        if (!this.quiet)
-          this.postToStage({ v: 1, type: 'expression.set', name: command.name })
+        this.react(command.name)
+        return
+      case 'act':
+        this.act(command.name)
     }
+  }
+
+  /** The face of a `react` command, as the adapter of the old body sends it. A name that is no face does nothing. */
+  private react(name: string): void {
+    const now = this.deps.clock.now()
+    const echo = this.echoes.findIndex(item => item.name === name && now < item.until)
+    if (echo >= 0) {
+      this.echoes.splice(echo, 1)
+      return
+    }
+    const face = resolveFaceName(name)
+    if (face === undefined || this.quiet)
+      return
+    if (face === 'neutral')
+      this.postToStage({ v: 1, type: 'expression.set', name: face })
+    else
+      this.director.play({ face }, PRIORITY.desktop)
+  }
+
+  /** A trigger, or one face or action by its own name, as the preview asks for them. */
+  private act(name: string): void {
+    const trigger = TRIGGER_NAMES.find(item => item === name)
+    if (trigger !== undefined) {
+      this.director.trigger(trigger satisfies TriggerName)
+      return
+    }
+    const face = FACE_NAMES.find(item => `face.${item}` === name)
+    const action = ACTION_NAMES.find(item => `action.${item}` === name)
+    if (face !== undefined || action !== undefined)
+      this.director.play({ face, action }, PRIORITY.user)
   }
 
   // ---------------------------------------------------------------------------
@@ -1087,6 +1235,7 @@ export class MainLayer {
     if (frame.events.includes('landed'))
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     this.showMotion(frame)
+    this.reactToFall(frame)
     this.showLines(frame.events)
     if (frame.standingOn.kind === 'dock' && frame.x !== this.savedDockX) {
       this.savedDockX = frame.x
@@ -1180,6 +1329,7 @@ export class MainLayer {
   private setMotion(state: 'standing' | 'held' | 'sitting' | 'air' | 'landing', vx?: number, vy?: number, board = false): void {
     this.motion = state === 'landing' ? 'standing' : state
     this.board = state === 'sitting' && board
+    this.director.motion(state satisfies BodyState, vx, vy)
     this.postToStage({
       v: 1,
       type: 'motion.set',
@@ -1210,19 +1360,26 @@ export class MainLayer {
       this.setMotion(frame.events.includes('landed') ? 'landing' : 'standing')
   }
 
+  /** The window under her feet is gone, or it shook her off. She is startled or angry, with or without a line. */
+  private reactToFall(frame: { events: readonly string[], standingOn: { kind: string } }): void {
+    // A move to the Dock also leaves the window. That is no fall.
+    if (frame.events.includes('left-window') && frame.standingOn.kind !== 'dock')
+      this.director.trigger(frame.events.includes('pushed') ? 'shakenOff' : 'windowClosed')
+  }
+
   /** The line of a window that closed or shook her off. The body process picks the one time in three. */
   private showLines(events: readonly string[]): void {
     if (this.quiet)
       return
     if (events.includes('say-close')) {
-      if (!this.control?.publish('fell'))
+      if (!this.publish('fell'))
         this.postToStage({ v: 1, type: 'bubble.show', text: LINE_CLOSE })
-      this.postToStage({ v: 1, type: 'expression.set', name: 'surprised' })
+      this.director.trigger('windowClosed')
     }
     if (events.includes('say-shake')) {
-      if (!this.control?.publish('shake'))
+      if (!this.publish('shake'))
         this.postToStage({ v: 1, type: 'bubble.show', text: LINE_SHAKE })
-      this.postToStage({ v: 1, type: 'expression.set', name: 'angry' })
+      this.director.trigger('shakenOff')
     }
   }
 

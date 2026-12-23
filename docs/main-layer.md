@@ -23,6 +23,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `airi-session-guard.ts` | The function that runs in the official main page and fills an empty chat selection. |
 | `reactions.ts` | The rules for the reaction to an answer: the face table, the mouth time, the bubble text. Pure functions. |
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
+| `director.ts`, `triggers.ts`, `gestures.ts` | What she does and when: the table of triggers, the priority, the idle time, and the rub and the shake of the pointer. |
 | `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
 | `body-child.ts` | The handle of the body process: messages, exit, and how it is ended. |
 | `placement-store.ts` | Reads and encodes the kept size and Dock place. |
@@ -83,19 +84,24 @@ The guard is removed when the layer stops.
 ## The control socket
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
-The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `quiet`, `speak`, and `subscribe`; the shapes
+The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, and `subscribe`; the shapes
 are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
 answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
 taken, but the stage page is not ready yet, so nothing shows. A `say`, or a `speak` with a length, is answered
 with `hidden` or `quiet` when she is hidden or quiet, and nothing is shown. The sender must not speak the line then.
 
+`act` does one thing from the list in `extension/shared/performances.ts`: a trigger (`success`), a face
+(`face.smug`), or an action (`action.nod`). Another name is refused. `react` is the older command: it takes the
+name of a face.
+
 `speak` moves the mouth for `durationMs`; 0 stops a mouth that `speak` started, and leaves the mouth of an
 answer alone. The one that started last wins.
 
 `subscribe` keeps the connection open, without the idle time limit. The layer writes
 `{"v":1,"event":"touch"}` for a tap on her head, `fell` for a window that closed, and `shake` for one that shook
-her off. The event has no text. It still shows the face, and leaves the bubble to the subscriber. There is one
+her off. The event has no text. It still shows the face, and leaves the bubble to the subscriber. An adapter that is
+older than `act` sends the face back with `react`; for 3 seconds after the event that face is not taken. There is one
 subscriber: a new one closes the older one. Without one, the layer shows its own bubble.
 
 The log has the type of a command, or the field path and the reason of a rejection. It never has
@@ -125,8 +131,10 @@ its length, whether it was a repeat, and the name of the face.
 | Event | What the stage gets |
 | --- | --- |
 | An answer | `expression.set` when the words point to one face, then `bubble.show` (the first 200 characters, with an ellipsis), then `speech.start` for an estimated time. A `speech.stop` follows at the end of that time. |
+| A long answer (40 characters or more) | Up to two more faces, each when its sentence is spoken, at least 2.5 seconds apart. |
+| An answer that ends with a question | A thinking face after the last word. |
 | The same text again within 3 seconds | Nothing. |
-| A tool call | One `bubble.show` with a fixed short text, at most once in 8 seconds. No face. |
+| A tool call | One `bubble.show` with a fixed short text, at most once in 8 seconds, with a thinking face. |
 | The channel drops | `speech.stop`. No bubble and no error. The state is cleared, so the first answer after the reconnect is shown. |
 | `quiet` on | `speech.stop` and `bubble.hide`. While quiet, nothing from the channel is shown. |
 
@@ -174,8 +182,22 @@ menu's chat item uses the same chat path as a double click, which can activate A
 The panel receives taps without activating AIRI. AppKit owns keyboard input while its
 menu tracks, and the previous app receives normal keyboard input again after dismissal.
 
-A head tap picks one of five lines in order and sets the shy face. A body tap sets the
-smile without a line. Quiet reasons suppress both tap reactions.
+A head tap picks one of five lines in order. A body tap has no line. Quiet reasons suppress both tap reactions.
+
+## What she does
+
+`triggers.ts` has a row for each thing that happens, with two or more faces and actions. The director picks one
+at random, never the one of the time before. What her body does comes first, then your hand, then the desktop,
+then the idle time: a higher one stops a lower one, and while she is held or in the air only her body counts.
+
+- Taps on the head within 4 seconds of each other count as one row: the third and the fifth have their own rows.
+- A pointer that goes to and fro over her head, with no button down, is a rub.
+- From the motion of the body: lifted (another row for the third time within a minute), shaken, the rise and the
+  long fall, a light or a hard landing, sitting down, and a window that is gone under her or shook her off.
+  A hit on a wall or a ceiling has a row (`bump`), but the body process does not report one yet.
+- In the idle time she blinks, looks toward the pointer now and then, and does a small action every 9 to 20
+  seconds. After 150 seconds without your hand she is also lost in thought, and late at night sleepy.
+- While she is quiet, hidden, in a game, or in do-not-disturb, she does nothing.
 
 ## The body process
 

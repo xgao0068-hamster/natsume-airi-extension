@@ -112,6 +112,8 @@ afterEach(async () => {
 
 interface SetupOptions {
   owner?: string | undefined
+  /** Lets her blink and do small actions by herself. */
+  idle?: boolean
   stage?: boolean
   body?: boolean
   channel?: boolean
@@ -199,6 +201,8 @@ async function setup(options: SetupOptions = {}) {
   const deps: MainLayerDeps = {
     clock,
     logger,
+    // No small actions by themselves, and always the first candidate: what a test sees stays fixed.
+    performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12 },
     ownerFilePath: '/home/user/natsume/body-owner',
     readText: async (path) => {
       if (path.endsWith('placement.json')) {
@@ -1678,6 +1682,124 @@ describe('main layer: the work of one move of a drag', () => {
   })
 })
 
+describe('main layer: faces and actions (PRO-1159)', () => {
+  const performed = (t: Fixture) => t.win().toStage.filter(message => ['expression.set', 'action.play', 'perform.stop', 'gaze.set'].includes(String(message.type)))
+  const act = (t: Fixture, name: string) => sendCommand(t.socketPath, { v: 1, type: 'act', name })
+
+  it('does one face, one action, or one trigger for `act`, and refuses a name that is not on the list', async () => {
+    const t = await startReady()
+    expect(await act(t, 'face.smug')).toEqual([{ v: 1, ok: true }])
+    await act(t, 'action.stretch')
+    t.clock.advance(5000)
+    await act(t, 'success')
+    expect(performed(t)).toEqual([
+      { v: 1, type: 'expression.set', name: 'smug' },
+      { v: 1, type: 'action.play', name: 'stretch' },
+      { v: 1, type: 'expression.set', name: 'smile' },
+      { v: 1, type: 'action.play', name: 'nod' },
+    ])
+    expect(await act(t, 'face.nothing')).toEqual([{ v: 1, ok: false, reason: 'invalid' }])
+  })
+
+  it.each(['game', 'meeting', 'dnd'])('does nothing while quiet for %s, and ends what runs', async (reason) => {
+    const t = await startReady({ body: true, idle: true })
+    await act(t, 'action.sway')
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason })
+    expect(performed(t).at(-1)).toEqual({ v: 1, type: 'perform.stop' })
+    const count = performed(t).length
+    await act(t, 'success')
+    await act(t, 'face.angry')
+    await sendCommand(t.socketPath, { v: 1, type: 'react', name: 'smile' })
+    t.win().fromStage({ v: 1, type: 'body.tap', part: 'head' })
+    t.clock.advance(600_000)
+    expect(performed(t)).toHaveLength(count)
+  })
+
+  it('blinks and moves by itself in the idle time, at the idle frame rate', async () => {
+    const t = await startReady({ idle: true })
+    t.clock.advance(60_000)
+    const actions = performed(t).filter(message => message.type === 'action.play')
+    expect(actions.length).toBeGreaterThan(5)
+    for (const message of actions)
+      expect(message.idle).toBe(true)
+  })
+
+  it('keeps desktop events away while she is held', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
+    expect(performed(t)).toEqual([{ v: 1, type: 'expression.set', name: 'startled', holdMs: 60_000 }])
+    await act(t, 'success')
+    expect(performed(t)).toHaveLength(1)
+  })
+
+  it('is startled once when the window under her is gone, with or without a line, and angry when it shook her off', async () => {
+    const t = await startReady({ body: true })
+    t.children[0]?.events.onMessage(airFrame(1, { events: ['left-window'] }))
+    t.children[0]?.events.onMessage(airFrame(2, { events: ['say-close'] }))
+    expect(performed(t)).toEqual([
+      { v: 1, type: 'expression.set', name: 'surprised' },
+      { v: 1, type: 'action.play', name: 'flinch' },
+    ])
+    t.clock.advance(5000)
+    t.children[0]?.events.onMessage(airFrame(3, { events: ['pushed', 'left-window'] }))
+    expect(performed(t).slice(2)).toEqual([
+      { v: 1, type: 'expression.set', name: 'angry' },
+      { v: 1, type: 'action.play', name: 'shake' },
+    ])
+  })
+
+  it('does not take a move to the Dock as a fall', async () => {
+    const t = await startReady({ body: true })
+    t.children[0]?.events.onMessage(dockFrame(1, 60, ['left-window']))
+    expect(performed(t)).toEqual([])
+  })
+
+  it('reacts when she comes out again and when her size changes, but not at the first show', async () => {
+    const t = await startReady()
+    expect(performed(t)).toEqual([])
+    await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+    await sendCommand(t.socketPath, { v: 1, type: 'show' })
+    expect(performed(t).slice(-2)).toEqual([
+      { v: 1, type: 'expression.set', name: 'smile' },
+      { v: 1, type: 'action.play', name: 'tiptoe' },
+    ])
+    t.clock.advance(5000)
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
+    expect(performed(t).at(-1)).toEqual({ v: 1, type: 'action.play', name: 'tiptoe' })
+  })
+
+  it('does not take the face that an older Hammerspoon adapter sends back for a tap', async () => {
+    const t = await startReady({ body: true })
+    const client = connect(t.socketPath)
+    cleanups.push(async () => { client.destroy() })
+    let heard = ''
+    client.on('data', (data) => { heard += String(data) })
+    client.write('{"v":1,"type":"subscribe"}\n')
+    await vi.waitFor(() => expect(heard).toContain('"ok":true'))
+    t.win().fromStage({ v: 1, type: 'body.tap', part: 'head' })
+    t.win().fromStage({ v: 1, type: 'body.tap', part: 'head' })
+    const count = performed(t).length
+    await sendCommand(t.socketPath, { v: 1, type: 'react', name: 'shy' })
+    await sendCommand(t.socketPath, { v: 1, type: 'react', name: 'shy' })
+    expect(performed(t)).toHaveLength(count)
+    // Later, the same command is a face of its own.
+    t.clock.advance(4000)
+    await sendCommand(t.socketPath, { v: 1, type: 'react', name: 'shy' })
+    expect(performed(t)).toHaveLength(count + 1)
+  })
+
+  it('thinks after a question, and changes the face in the middle of a long answer', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    answer(socket, '这件事我已经帮你搞定了，文件也整理好放在原来的地方。不过刚才有一步失败了，只好晚一点再试一次。你现在有空吗？')
+    const faces = () => performed(t).filter(message => message.type === 'expression.set').map(message => message.name)
+    expect(faces()).toEqual(['smile'])
+    t.clock.advance(120_000)
+    expect(faces().length).toBeGreaterThanOrEqual(3)
+    expect(faces().at(-1)).toBe('thinking')
+  })
+})
+
 describe('main layer: body interactions', () => {
   const open = { v: 1, type: 'menu.open', x: -25, y: 60 }
   const tap = (part: 'head' | 'body') => ({ v: 1, type: 'body.tap', part })
@@ -1729,7 +1851,8 @@ describe('main layer: body interactions', () => {
     t.win().fromStage(tap('body'))
     expect(t.win().toStage).toEqual([
       { v: 1, type: 'expression.set', name: 'shy' }, { v: 1, type: 'bubble.show', text: '……别闹。' },
-      { v: 1, type: 'expression.set', name: 'shy' }, { v: 1, type: 'bubble.show', text: '……干什么。' },
+      { v: 1, type: 'expression.set', name: 'bliss' }, { v: 1, type: 'action.play', name: 'tiltLeft' },
+      { v: 1, type: 'bubble.show', text: '……干什么。' },
       { v: 1, type: 'expression.set', name: 'smile' },
     ])
     choose(t, menu(t).request, { type: 'quiet' })
@@ -1749,7 +1872,10 @@ describe('main layer: body interactions', () => {
     expect(t.win().posted).toHaveLength(count)
     await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false, reason: 'game' })
     t.win().fromStage(tap('body'))
-    expect(t.win().toStage.at(-1)).toEqual({ v: 1, type: 'expression.set', name: 'smile' })
+    // The second tap on the body: another candidate than the first time.
+    expect(t.win().toStage.slice(-2)).toEqual([
+      { v: 1, type: 'expression.set', name: 'puzzled' }, { v: 1, type: 'action.play', name: 'tiltLeft' },
+    ])
   })
 
   it('rejects menu results from before a hide or renderer replacement and blocks opening in flight or during a hold', async () => {

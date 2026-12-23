@@ -13,6 +13,7 @@
     "install:extension": "tsx scripts/install.ts install",
     "uninstall:extension": "tsx scripts/install.ts uninstall",
     "typecheck": "tsc --noEmit && tsc --noEmit -p extension/stage",
+    "preview:acts": "tsx scripts/preview-acts.ts",
     "test": "vitest run",
     "postinstall": "patch-package"
   },

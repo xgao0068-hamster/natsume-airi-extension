@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import { LIMITS } from '../shared/limits'
 import { CONTROL_EVENTS, controlChannel } from '../shared/messages'
+import { ACT_NAMES, resolveFaceName } from '../shared/performances'
 import { resolveBodyOwner } from './body-owner'
 
 /**
@@ -54,7 +55,7 @@ describe('the lines that the adapter writes to the control socket', () => {
         types.add(result.value.type)
     }
     // Every command that the adapter can send is in the fixture.
-    expect([...types].sort()).toEqual(['hide', 'home', 'quiet', 'react', 'say', 'show', 'size', 'speak', 'subscribe'])
+    expect([...types].sort()).toEqual(['act', 'hide', 'home', 'quiet', 'react', 'say', 'show', 'size', 'speak', 'subscribe'])
   })
 
   it('carry no field of a window title, a clipboard text, or an app name', async () => {
@@ -64,6 +65,21 @@ describe('the lines that the adapter writes to the control socket', () => {
       for (const key of Object.keys(JSON.parse(line) as object))
         expect(allowed.has(key), `${label}: ${key}`).toBe(true)
     }
+  })
+
+  it('asks `act` only for names on the list, and `react` for an older extension only with faces', async () => {
+    const source = await readFile(join(root, 'plugins', 'natsume', 'thin-shell.lua'), 'utf8')
+    const values = (table: string): string[] => {
+      const body = new RegExp(`S\\.${table} = \\{([^}]*)\\}`).exec(source)?.[1] ?? ''
+      return [...body.matchAll(/=\s*"([^"]+)"/g)].map(match => match[1]!)
+    }
+    for (const table of ['ACTS', 'FEEDBACKS', 'IDLE_FEEDBACKS', 'FACES', 'GESTURES', 'TURNS']) {
+      expect(values(table).length, table).toBeGreaterThan(0)
+      for (const name of values(table))
+        expect(ACT_NAMES, `${table} ${name}`).toContain(name)
+    }
+    for (const face of values('EXPRESSIONS'))
+      expect(resolveFaceName(face), face).toBeDefined()
   })
 
   it('uses the limits of the extension', async () => {

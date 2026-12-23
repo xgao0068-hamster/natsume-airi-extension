@@ -23,6 +23,7 @@ local function make(saved)
     return true
   end
   function control.react(name) sent[#sent + 1] = { type = "react", name = name }; return true end
+  function control.act(name, legacy) sent[#sent + 1] = { type = "act", name = name, legacy = legacy }; return true end
   function control.quiet(on, reason) sent[#sent + 1] = { type = "quiet", on = on, reason = reason }; return true end
   local svc = S.new({
     control = control, ja = { marker = "ja" }, voice = { marker = "voice" }, log = function() end,
@@ -46,16 +47,47 @@ it("say 带的第二个参数（旧身体的停留时间）不进命令", functi
   same(sent, { { type = "say", text = "到点了" } })
 end)
 
-it("react success 带台词：先 react smile，再 say", function()
+it("react success 带台词：先发做什么（旧扩展用笑脸），再 say", function()
   local svc, sent = make()
   svc.react("success", "打开了。")
-  same(sent, { { type = "react", name = "smile" }, { type = "say", text = "打开了。" } })
+  same(sent, { { type = "act", name = "success", legacy = "smile" }, { type = "say", text = "打开了。" } })
 end)
 
-it("react failure 出 sad", function()
+it("react failure：做没办成的反应，旧扩展出 sad", function()
   local svc, sent = make()
   svc.react("failure", "没成。")
-  eq(sent[1].name, "sad")
+  same(sent[1], { type = "act", name = "failure", legacy = "sad" })
+end)
+
+it("react 带 feedback：按反馈名做，不按种类；催睡是 idle 加看时间", function()
+  local svc, sent = make()
+  svc.react("success", nil, { feedback = "wave" })
+  svc.react("idle", nil, { feedback = "watch" })
+  svc.react("success", nil, { feedback = "watch" })
+  svc.react("coffee", nil, { feedback = "tray" })
+  same(sent, {
+    { type = "act", name = "greet", legacy = "smile" }, { type = "act", name = "bedtime" },
+    { type = "act", name = "schedule", legacy = "smile" }, { type = "act", name = "meal" },
+  })
+end)
+
+it("feedback、face、gesture、语音一轮：对到做一个动作的名字上", function()
+  local svc, sent = make()
+  eq(svc.feedback("copied"), true)
+  eq(svc.face("laughing"), true)
+  eq(svc.face("sad"), true)
+  eq(svc.gesture("点头"), true)
+  svc.turn("listen_start")
+  svc.turn("confirm_needed")
+  svc.turn("task_ok")
+  same(sent, {
+    { type = "act", name = "copied" }, { type = "act", name = "face.smile" }, { type = "act", name = "face.sad", legacy = "sad" },
+    { type = "act", name = "action.nod" }, { type = "act", name = "listen" }, { type = "act", name = "waiting" },
+  })
+  eq(svc.feedback("没有这个"), false)
+  eq(svc.face(nil), false)
+  eq(svc.gesture(nil), false)
+  eq(#sent, 6, "不认识的什么也不发")
 end)
 
 it("react 的种类不认识：只出台词；没有台词也没有表情就什么都不发", function()
@@ -98,7 +130,7 @@ T.section("旧身体才有的动作：什么也不发")
 it("走、坐、姿势、语音一轮这些调了不报错，也不发命令", function()
   local svc, sent = make()
   for _, name in ipairs({ "feedback", "hush", "face", "setFacing", "clearBubble", "hold", "fade", "watchHover", "setWeather",
-    "setBadge", "walk", "settle", "setHome", "windowMoved", "standOn", "gesture" }) do
+    "setBadge", "walk", "settle", "setHome", "windowMoved", "standOn", "gesture" }) do   -- "x" 是谁都不认识的名字
     svc[name]("x", "y", "z")
   end
   eq(#sent, 0)
@@ -327,8 +359,8 @@ it("launcher.done 出 smile 和台词，launcher.fail 出 sad 和台词，natsum
   handlers["natsume.command"]("hide")
   for _, s in ipairs(sockets) do s.done(); s.callback('{"v":1,"ok":true}\n') end
   same(sent, {
-    '{"v":1,"type":"react","name":"smile"}', '{"v":1,"type":"say","text":"打开了。"}',
-    '{"v":1,"type":"react","name":"sad"}', '{"v":1,"type":"say","text":"没成。"}',
+    '{"v":1,"type":"act","name":"success"}', '{"v":1,"type":"say","text":"打开了。"}',
+    '{"v":1,"type":"act","name":"failure"}', '{"v":1,"type":"say","text":"没成。"}',
     '{"v":1,"type":"hide"}',
   })
   eq(svc.owner, "extension")
@@ -577,6 +609,7 @@ local function voiced(opts)
   w.reacts, w.mouth = {}, {}
   for _, kind in ipairs({ "show", "hide", "home", "size", "quiet", "unlisten" }) do control[kind] = function() return true end end
   function control.react(name) w.reacts[#w.reacts + 1] = name; return true end
+  function control.act(name) w.reacts[#w.reacts + 1] = name; return true end
   function control.speak(ms) w.mouth[#w.mouth + 1] = ms; return not opts.speakFails end
   function control.probe(done) done(true) end
   function control.identity() return "a" end
@@ -752,7 +785,7 @@ end)
 
 T.section("扩展的事件：摸头、掉下来（PRO-1144）")
 
-it("摸头：桌面互动挑的句子出气泡、念同一句，脸是害羞", function()
+it("摸头：桌面互动挑的句子出气泡、念同一句；脸扩展已经挑了，不再发", function()
   local asked
   local w = voiced({ touchLine = function(lines) asked = lines; return "……你很闲？" end })
   w.svc.tick()
@@ -760,7 +793,7 @@ it("摸头：桌面互动挑的句子出气泡、念同一句，脸是害羞", f
   same(asked, S.TOUCH_LINES)
   same(w.bubbles, { "……你很闲？" })
   same(w.spoken, { "ja:……你很闲？" })
-  same(w.reacts, { "shy" })
+  same(w.reacts, {})
 end)
 
 for _, case in ipairs({ { "没有桌面互动", nil }, { "桌面互动出错", function() error("坏了") end } }) do
@@ -782,7 +815,7 @@ it("窗口关了、被甩下来：气泡和声音；静音时只有气泡", func
   w.event("shake")
   same(w.bubbles, { S.FELL_LINE, S.SHAKE_LINE })
   same(w.spoken, { "ja:" .. S.FELL_LINE, "ja:" .. S.SHAKE_LINE })
-  same(w.reacts, { "surprised", "angry" })
+  same(w.reacts, {})
   w.svc.setMuted(true)
   w.event("fell")
   eq(#w.bubbles, 3)

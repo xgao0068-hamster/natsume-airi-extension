@@ -110,3 +110,43 @@ describe('planning the reaction to an answer', () => {
     expect(planToolCall(state, TOOL_BUBBLE_GAP_MS)).toHaveLength(1)
   })
 })
+
+describe('the faces of PRO-1159', () => {
+  it.each([
+    ['看我的，小菜一碟', 'smug'],
+    ['真是无语', 'speechless'],
+    ['我好委屈', 'aggrieved'],
+    ['注意身体，别太累', 'worried'],
+    ['这可奇怪了', 'puzzled'],
+    ['让我想想', 'thinking'],
+    ['总算松了口气', 'relieved'],
+    ['哼！', 'puffed'],
+    ['嘿嘿，逗你的', 'mischief'],
+    ['包在我身上', 'wink'],
+    ['有点头晕', 'dizzy'],
+  ])('takes %s as %s', (text, face) => {
+    expect(faceForText(text)).toBe(face)
+  })
+
+  it('does not take a negated new word', () => {
+    expect(faceForText('不用担心')).toBeUndefined()
+  })
+
+  it('changes the face in the middle of a long answer, at most two times', () => {
+    const text = '文件已经整理好了，这一次总算是搞定了。后面那一步却失败了，只好晚一点再试一次。不过让我想想还有什么别的办法可以用。最后提醒你注意身体，早点休息。'
+    const steps = planAnswer(freshReactionState(), text, 0)
+    const faces = steps.flatMap(step => (step.kind === 'expression' ? [step] : []))
+    expect(faces).toHaveLength(3)
+    expect(faces[0]!.afterMs).toBeUndefined()
+    expect(faces.slice(1).map(step => step.name)).toEqual(['sad', 'thinking'])
+    expect(faces[1]!.afterMs).toBeGreaterThanOrEqual(2500)
+    expect(faces[2]!.afterMs! - faces[1]!.afterMs!).toBeGreaterThanOrEqual(2500)
+  })
+
+  it('waits for you after a question', () => {
+    const steps = planAnswer(freshReactionState(), '要现在开始吗？', 0)
+    const speech = steps.find(step => step.kind === 'speech')!
+    expect(steps.at(-1)).toEqual({ kind: 'trigger', name: 'waiting', afterMs: (speech as { durationMs: number }).durationMs })
+    expect(planAnswer(freshReactionState(), '现在开始。', 0).map(step => step.kind)).not.toContain('trigger')
+  })
+})

@@ -4,6 +4,7 @@ import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 import type { Rect, Size } from './geometry'
 import type { Mask } from './hit-mask'
 import type { MultiAngle, MultiAngleManifest, MultiAngleSelector } from './multi-angle'
+import type { PerformanceCore, PerformanceFrame } from './performer'
 import type { PoseDefinition, PoseId } from './pose'
 import type { PoseAnchors, PoseGeometry } from './pose-anchors'
 import type { MotionState } from './pose-motion'
@@ -15,11 +16,14 @@ import { TickerPlugin } from '@pixi/ticker'
 import { install as installUnsafeEval } from '@pixi/unsafe-eval'
 import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 
+import type { ActionName } from '../../shared/performances'
+
+import { FACE_HOLD_DEFAULT_MS, resolveFaceName } from '../../shared/performances'
 import { createBodyTurn } from './body-turn'
-import { EXPRESSION_HOLD_MS, faceIndex, requestedFace } from './expressions'
 import { clearMask, createMask, fillMesh, maskContains, maskToRects } from './hit-mask'
 import { computeModelFit } from './model-fit'
 import { mouthOpenAt } from './mouth'
+import { createPerformer, writePerformance } from './performer'
 import {
   createMultiAngleSelector,
   crossfadeAlpha,
@@ -36,12 +40,12 @@ import { createPoseMotion, writePose } from './pose-motion'
 
 /**
  * The Live2D scene of the stage: the Pixi application, the models of one pose, the turn between
- * directions, the expression, the mouth, and the hit mask.
+ * directions, the faces and actions, the mouth, and the hit mask.
  *
  * This file is the thin layer over Pixi and the Live2D library. It has no unit test, because it needs
  * WebGL and the Cubism Core. What it does is on the black-box list. Every rule that can be tested
  * without them is in its own file, with a test: `multi-angle.ts` (the turn), `placement.ts` (where she
- * stands), `pose-anchors.ts` (where the poses are), `hit-mask.ts` (the mask), `expressions.ts`, and `mouth.ts`.
+ * stands), `pose-anchors.ts` (where the poses are), `hit-mask.ts` (the mask), `performer.ts` (faces and actions), and `mouth.ts`.
  *
  * The scene holds three suites: the standing pose (six directions), the carried pose, and the sit pose
  * (the front only for each). The standing front loads first, and the page is ready after it. The carried
@@ -50,11 +54,6 @@ import { createPoseMotion, writePose } from './pose-motion'
  */
 
 type Model = Live2DModel<Cubism4InternalModel>
-
-interface ModelExpression {
-  Name?: string
-  File: string
-}
 
 /** One loaded direction of the pose. */
 interface Loaded {
@@ -122,12 +121,15 @@ const minDrawableOpacity = 0.05
 const maxFps = 60
 /** Slow idle and seated motion still runs, with a higher rate for speech and body movement. */
 const idleFps = 24
-/** Keep a new expression's SDK fade responsive. */
-const expressionFadeMs = 500
 /** Room for the standing directions, carried pose, and seated pose in one Cubism heap. */
 const cubismHeapBytes = 64 * 1024 * 1024
 
 let unsafeEvalInstalled = false
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
 
 function errorCode(prefix: string, error: unknown): string {
   const name = error instanceof Error ? error.name : 'unknown'
@@ -167,17 +169,16 @@ export class StageScene {
   private lastShapeAt = Number.NEGATIVE_INFINITY
   private lastMask: Mask | undefined
 
-  private expressionName: string | undefined
+  /** The faces and the actions. See `performer.ts`. */
+  private readonly performer = createPerformer({ reducedMotion: prefersReducedMotion() })
+  private frame: PerformanceFrame = { values: {}, yaw: undefined, busy: 'none' }
+  /** The direction that an action asks for now. It comes before the yaw of the body. */
+  private actionYaw: number | undefined
   /** The make-do pose for being held, in the air, and landing. See `pose-motion.ts`. */
-  private readonly motion = createPoseMotion({
-    reducedMotion: typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  })
+  private readonly motion = createPoseMotion({ reducedMotion: prefersReducedMotion() })
 
   private poseValues = this.motion.step(0)
   private frameTime = 0
-  private expressionFadeUntil = 0
-  private expressionTimer: ReturnType<typeof setTimeout> | undefined
   private speech: { startedAt: number, durationMs: number } | undefined
 
   private constructor(private readonly options: StageSceneOptions, app: Application) {
@@ -321,13 +322,16 @@ export class StageScene {
     return load
   }
 
-  /** Hooks one model into the frame: no SDK breath, the switch parameter, and the mouth. */
+  /** Hooks one model into the frame: the faces and actions, the switch parameter, and the mouth. */
   private prepare(loaded: Loaded, switchParameter: string): void {
     const internalModel = loaded.model.internalModel
-    // The idle motion carries the breath. The SDK breath on top of it would breathe twice.
-    delete (internalModel as { breath?: unknown }).breath
-
     const core = internalModel.coreModel
+    // The idle motion carries the breath, so the SDK breath is replaced, or she would breathe twice. The
+    // library calls this slot after it saved the parameters and before the physics, so the hair and the
+    // skirt follow the head and the body, and nothing adds up from frame to frame.
+    ;(internalModel as unknown as { breath: { updateParameters: () => void } }).breath = {
+      updateParameters: () => writePerformance(core as unknown as PerformanceCore, this.frame.values, this.speech !== undefined),
+    }
     // The event runs after the motion, the expression, and the physics, and before the model is
     // updated. What the hook writes is the last word for this frame.
     internalModel.on('beforeModelUpdate', () => {
@@ -553,6 +557,12 @@ export class StageScene {
     return { body: this.bodyRect, face: this.faceRect }
   }
 
+  /** The height of the chin in the window, or `undefined` until the anchors are read. */
+  get chin(): number | undefined {
+    const { anchors, currentFit, pivot } = this
+    return anchors && currentFit && pivot ? poseChinInWindow(anchors, currentFit, pivot, 'standing') : undefined
+  }
+
   /** The seat line, the soles of the sit pose, and the grip point of the carried pose, in the window. They are `undefined` until the anchors are read. */
   get poses(): PoseGeometry | undefined {
     return this.geometry
@@ -644,6 +654,12 @@ export class StageScene {
     const { deltaMS } = this.app.ticker
     this.frameTime = performance.now()
     this.poseValues = this.motion.step(this.frameTime)
+    this.performer.setSpeaking(this.speech !== undefined)
+    this.frame = this.performer.step(this.frameTime)
+    if (this.frame.yaw !== this.actionYaw) {
+      this.actionYaw = this.frame.yaw
+      this.turnToYaw()
+    }
     for (const model of this.visibleModels())
       model.update(deltaMS)
     this.updateCrossfade(deltaMS)
@@ -656,7 +672,7 @@ export class StageScene {
 
   private updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const idle = still && !this.speech && !this.crossfade && performance.now() >= this.expressionFadeUntil
+    const idle = still && !this.speech && !this.crossfade && this.frame.busy !== 'full'
     this.app.ticker.maxFPS = idle ? idleFps : maxFps
   }
 
@@ -674,11 +690,17 @@ export class StageScene {
    * sit pose have the front only, so the yaw is kept for the moment she stands again.
    */
   setYaw(yawDeg: number): void {
+    if (this.destroyed)
+      return
+    this.bodyTurn.set(yawDeg)
+    this.turnToYaw()
+  }
+
+  private turnToYaw(): void {
     const suite = this.suite
     if (!suite || this.destroyed)
       return
-    const yaw = this.bodyTurn.set(yawDeg)
-    const angle = suite.selector.update(yaw)
+    const angle = suite.selector.update(this.actionYaw ?? this.bodyTurn.yawDeg)
     if (this.wantedPose === 'standing' && angle !== this.shown?.angle)
       void this.showAngle(suite, angle)
   }
@@ -690,7 +712,7 @@ export class StageScene {
     if (!suite || this.destroyed)
       return
     if (pose === 'standing') {
-      const angle = suite.selector.update(this.bodyTurn.yawDeg)
+      const angle = suite.selector.update(this.actionYaw ?? this.bodyTurn.yawDeg)
       if (angle !== this.shown?.angle)
         await this.showAngle(suite, angle)
       return
@@ -716,13 +738,12 @@ export class StageScene {
     }
   }
 
-  /** Cuts to a loaded model with a crossfade, and gives its face the expression that she has now. */
+  /** Cuts to a loaded model with a crossfade. The face and the action go on: every direction is written by the same frame. */
   private switchTo(loaded: Loaded, crossfadeMs: number): void {
     if (this.shown?.model === loaded.model)
       return
     this.shown = loaded
     this.startCrossfade(loaded.model, crossfadeMs)
-    this.applyExpression()
   }
 
   private async showAngle(suite: Suite, angle: MultiAngle): Promise<void> {
@@ -746,7 +767,6 @@ export class StageScene {
     if (!this.shown || this.shown.model === loaded.model || this.wantedPose !== 'standing')
       return
 
-    // The face of the new direction takes the expression that she has now.
     this.switchTo(loaded, suite.manifest.crossfadeMs)
   }
 
@@ -822,70 +842,44 @@ export class StageScene {
   }
 
   // ---------------------------------------------------------------------------
-  // Expression and speech
+  // Faces, actions, and speech
   // ---------------------------------------------------------------------------
 
-  private expressionsOf(model: Model): Array<{ name: string, file: string }> {
-    const settings = model.internalModel.settings as { expressions?: ModelExpression[] }
-    return (settings.expressions ?? []).map(expression => ({ name: expression.Name ?? '', file: expression.File }))
+  /** Shows a face for a while, or ends it with a neutral name. A name that is no face changes nothing. */
+  setExpression(name: string, intensity = 1, holdMs = FACE_HOLD_DEFAULT_MS, idle = false): void {
+    const face = resolveFaceName(name)
+    if (face === undefined || this.destroyed)
+      return
+    this.performer.setFace(face === 'neutral' ? undefined : face, performance.now(), { intensity, holdMs, idle })
   }
 
-  /** Puts the current expression on the shown direction. A direction without that face keeps the plain face. */
-  private applyExpression(): void {
-    const model = this.shown?.model
-    const manager = model?.internalModel.motionManager.expressionManager
-    if (!model || !manager)
-      return
-    const index = faceIndex(this.expressionsOf(model), this.expressionName)
-    this.expressionFadeUntil = performance.now() + expressionFadeMs
-    this.updateFrameRate()
-    if (index === undefined)
-      manager.resetExpression()
-    else
-      void manager.setExpression(index)
+  /** Runs an action one time. An idle one is drawn at the idle frame rate. */
+  playAction(name: ActionName, idle = false): void {
+    if (!this.destroyed)
+      this.performer.play(name, performance.now(), idle)
   }
 
-  /**
-   * Shows a face. The face stays for a while and then goes back to the plain face.
-   * A name that the direction does not have changes nothing.
-   */
-  setExpression(name: string): void {
-    const model = this.shown?.model
-    if (!model || this.destroyed)
-      return
-    const face = requestedFace(this.expressionsOf(model), name)
-    if (!face)
-      return
+  /** The face and the action end, smoothly. */
+  stopPerformance(): void {
+    if (!this.destroyed)
+      this.performer.stop(performance.now())
+  }
 
-    if (this.expressionTimer !== undefined)
-      clearTimeout(this.expressionTimer)
-    this.expressionTimer = undefined
-    this.expressionName = face.name
-    this.applyExpression()
-    if (face.name !== undefined) {
-      this.expressionTimer = setTimeout(() => {
-        this.expressionTimer = undefined
-        this.expressionName = undefined
-        this.applyExpression()
-      }, EXPRESSION_HOLD_MS)
-    }
+  lookAt(x: number, y: number, durationMs: number): void {
+    if (!this.destroyed)
+      this.performer.look(x, y, performance.now(), durationMs)
   }
 
   /**
    * Shows what her body does: held, sitting, in the air, landing, or standing. A held body is in the carried
    * pose, and a sitting body is in the sit pose. The air and the landing are the standing pose with the make-do
-   * motion. A held body is surprised, and the face goes back to plain when she is let go.
+   * motion. The face for it comes from the main layer.
    */
   setMotion(state: MotionState, vx = 0, vy = 0): void {
     if (this.destroyed)
       return
-    const before = this.motion.state
     this.motion.set(state, performance.now(), vx, vy)
     this.updateFrameRate()
-    if (state === 'held' && before !== 'held')
-      this.setExpression('surprised')
-    else if (before === 'held' && state !== 'held')
-      this.setExpression('neutral')
     const pose = poseOfMotion(state)
     if (pose !== this.wantedPose) {
       this.wantedPose = pose
@@ -921,8 +915,6 @@ export class StageScene {
       return
     this.destroyed = true
     this.generation += 1
-    if (this.expressionTimer !== undefined)
-      clearTimeout(this.expressionTimer)
     this.app.ticker.remove(this.drawFrame)
     this.crossfade = undefined
     for (const filter of this.fadeFilters.values())

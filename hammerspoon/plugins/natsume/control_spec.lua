@@ -260,6 +260,42 @@ it("扩展没在跑：返回 false，不调回调", function()
   eq(called, false)
 end)
 
+T.section("act：做一个动作（PRO-1159）")
+
+local function answerAct(w, index, reason)
+  w.sockets[index].connectDone()
+  w.sockets[index].callback(reason and ('{"v":1,"ok":false,"reason":"' .. reason .. '"}\n') or '{"v":1,"ok":true}\n')
+end
+
+it("扩展收了：只发一条 act", function()
+  local w = world()
+  eq(w.client.act("success", "smile"), true)
+  answerAct(w, 1)
+  eq(#w.sockets, 1)
+  same(w.sockets[1].written, { '{"v":1,"type":"act","name":"success"}\n' })
+end)
+
+it("旧扩展不认 act（invalid）：补一条 react；同一个套接字之后直接发 react", function()
+  local w = world()
+  w.client.act("success", "smile")
+  answerAct(w, 1, "invalid")
+  eq(#w.sockets, 2)
+  w.sockets[2].connectDone()
+  same(w.sockets[2].written, { '{"v":1,"type":"react","name":"smile"}\n' })
+  w.client.act("failure", "sad")
+  w.sockets[3].connectDone()
+  same(w.sockets[3].written, { '{"v":1,"type":"react","name":"sad"}\n' })
+  eq(w.client.act("copied"), false, "旧扩展没有的反应：什么也不发")
+  eq(#w.sockets, 3)
+end)
+
+it("只是还没准备好（not-ready）：不换成 react", function()
+  local w = world()
+  w.client.act("success", "smile")
+  answerAct(w, 1, "not-ready")
+  eq(#w.sockets, 1)
+end)
+
 T.section("listen：订阅扩展的事件（PRO-1144）")
 
 local SUBSCRIBE = '{"v":1,"type":"subscribe"}\n'

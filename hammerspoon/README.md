@@ -12,7 +12,7 @@ The file is `~/Library/Application Support/natsume/body-owner`. It holds one wor
 
 | Content of the file | Hammerspoon | The extension |
 | --- | --- | --- |
-| `extension` | Starts no renderer and opens no window. The `natsume` service is a thin shell (`plugins/natsume/thin-shell.lua`) that passes `say`, `react`, `show`, `hide`, `size`, `home`, and `quiet` to `natsume.sock`. | Opens its window. |
+| `extension` | Starts no renderer and opens no window. The `natsume` service is a thin shell (`plugins/natsume/thin-shell.lua`) that passes `say`, `act`, `show`, `hide`, `size`, `home`, and `quiet` to `natsume.sock`. | Opens its window. |
 | `hammerspoon`, no file, or anything else | The body works as it did before (`plugins/natsume/natsume.lua`). | Opens no window and writes one log line. |
 
 Both sides read the file when they start. Only the exact word `extension` (with spaces and line ends around it) counts.
@@ -111,7 +111,9 @@ yet, which is a known gap.
 ## What the thin shell does
 
 - `say` and `react` come from the desktop watchers, the reminders, the voice commands, and the receipts
-  of the launcher (`launcher.done`, `launcher.fail`). The shell sends them as `say` (a bubble) and `react` (an expression).
+  of the launcher (`launcher.done`, `launcher.fail`). The shell sends them as `say` (a bubble) and `act` (a face or
+  an action from the list of the extension). An extension that is older than `act` refuses it once, and the shell
+  then sends `react` for the rest of that run.
 - The text does not go to a model. The shell never adds a window title, the text of the clipboard, or the name of
   an app by itself: it passes on the line that a watcher, the launcher, or `raycast-open.lua` already made.
 - The same line is also spoken, as before: `ja.lua` turns it into Japanese and `voice.lua` makes and plays the
@@ -221,7 +223,7 @@ The update script of the settings panel is not copied. It assumes the layout of 
   `plugins/natsume-settings/panel_spec.lua`, `plugins/natsume/voice_spec.lua`, and `test/paths_spec.lua` are the ones known to need an update.
 - With the launcher handed to Raycast, the screens of the launcher (osu! record, today's summary, timers, alarms,
   the player, clipboard, files, and the rest) are gone, and Raycast has only some of them. See the section above.
-- The shell sends the size to the extension once, when it starts. A `size`, `say`, `react`, or `show` that
+- The shell sends the size to the extension once, when it starts. A `size`, `say`, `act`, or `show` that
   finds the extension not running is dropped and is not sent again.
 
 ## Install

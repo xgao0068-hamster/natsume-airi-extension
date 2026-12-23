@@ -8,8 +8,9 @@
  * no change of face. The stage returns to the plain face by itself after a few seconds.
  */
 
-/** The faces that the stage has. */
-export type FaceName = 'smile' | 'sad' | 'angry' | 'surprised' | 'shy' | 'sleepy'
+import type { FaceName, TriggerName } from '../shared'
+
+export type { FaceName }
 
 export interface FaceRule {
   face: FaceName
@@ -28,9 +29,29 @@ export const FACE_RULES: readonly FaceRule[] = Object.freeze([
   { face: 'shy', words: [new RegExp('谢谢|多谢|不好意思|害羞|夸奖|\\bthank', 'i')] },
   { face: 'angry', words: [new RegExp('生气|气死|岂有此理|\\bangry\\b|\\bfurious\\b', 'i')] },
   { face: 'sleepy', words: [new RegExp('好困|困了|晚安|睡觉|睡吧|\\bsleepy\\b|\\bgood night\\b', 'i')] },
+  { face: 'smug', words: [new RegExp('得意|厉害吧|看我的|难不倒|小菜一碟|当然啦')] },
+  { face: 'speechless', words: [new RegExp('无语|服了|真是的')] },
+  { face: 'disgust', words: [new RegExp('嫌弃|恶心|才不要|离我远点')] },
+  { face: 'aggrieved', words: [new RegExp('委屈|冤枉|欺负')] },
+  { face: 'worried', words: [new RegExp('担心|小心|注意身体|别太累|要紧吗')] },
+  { face: 'puzzled', words: [new RegExp('奇怪|不太明白|没听懂|怎么回事|搞不懂')] },
+  { face: 'serious', words: [new RegExp('重要|务必|必须|认真|严肃')] },
+  { face: 'thinking', words: [new RegExp('让我想想|我想想|考虑一下|琢磨')] },
+  { face: 'expectant', words: [new RegExp('期待|等不及|好想')] },
+  { face: 'startled', words: [new RegExp('吓我|吓一跳|天哪|糟了|不好了')] },
+  { face: 'awkward', words: [new RegExp('尴尬|呃|那个嘛')] },
+  { face: 'relieved', words: [new RegExp('还好|松了口气|总算|放心了|没事了')] },
+  { face: 'puffed', words: [new RegExp('哼[！!，,。…]')] },
+  { face: 'pout', words: [new RegExp('不嘛|小气|偏不')] },
+  { face: 'mischief', words: [new RegExp('嘿嘿|逗你的|偷偷告诉')] },
+  { face: 'wink', words: [new RegExp('包在我身上|交给我|这是秘密')] },
+  { face: 'bliss', words: [new RegExp('舒服|好吃|好喝|享受')] },
+  { face: 'blank', words: [new RegExp('发呆|走神')] },
+  { face: 'yawn', words: [new RegExp('哈欠')] },
+  { face: 'dizzy', words: [new RegExp('头晕|晕了|转晕')] },
 ])
 
-const negationBefore = new RegExp('(?:不|没|未|别)(?:有|会|能|太|是|再|要)?$')
+const negationBefore = new RegExp('(?:不|没|未|别)(?:有|会|能|太|是|再|要|用)?$')
 
 /** True when the word at `index` has a word of negation right before it, as in "not failed". */
 function negatedAt(text: string, index: number): boolean {
@@ -106,11 +127,22 @@ export const TOOL_BUBBLE_TEXT = '我来办……'
 export const TOOL_BUBBLE_TTL_MS = 2500
 export const CHAT_NOT_FOUND_TEXT = '没能打开官方聊天，请在官方应用里打开聊天。'
 
-/** What the stage is told, in order. The main layer turns each item into a stage message. */
+/** An answer of at least this many characters changes its face on the way, when its sentences say so. */
+export const LONG_ANSWER_CHARS = 40
+/** The most changes of face in the middle of one answer. */
+export const MAX_FACE_CHANGES = 2
+/** The least time between two faces of one answer, in milliseconds. */
+export const SENTENCE_FACE_GAP_MS = 2500
+
+/**
+ * What the stage is told, in order. The main layer turns each item into a stage message. An item with
+ * `afterMs` comes that long after the answer.
+ */
 export type ReactionStep
-  = | { kind: 'expression', name: FaceName }
+  = | { kind: 'expression', name: FaceName, afterMs?: number }
     | { kind: 'bubble', text: string, ttlMs: number }
     | { kind: 'speech', durationMs: number }
+    | { kind: 'trigger', name: TriggerName, afterMs?: number }
 
 export interface ReactionState {
   /** The text and time of the last answer. */
@@ -139,20 +171,54 @@ export function planAnswer(state: ReactionState, text: string, now: number): Rea
   state.lastAnswer = { text, at: now }
 
   const steps: ReactionStep[] = []
-  const face = faceForText(text)
+  const speechMs = speechDurationMs(shown)
+  const later = sentenceFaces(shown, speechMs)
+  const face = faceForText(text) ?? (later[0]?.afterMs === 0 ? later[0].face : undefined)
+  let shownFace: FaceName | undefined
   if (face !== undefined) {
     const gapPassed = state.lastFaceAt === undefined || now - state.lastFaceAt >= FACE_MIN_GAP_MS
     const sameStillOn = state.lastFace === face && state.lastFaceAt !== undefined && now - state.lastFaceAt < FACE_HOLD_MS
     if (gapPassed && !sameStillOn) {
       state.lastFaceAt = now
       state.lastFace = face
+      shownFace = face
       steps.push({ kind: 'expression', name: face })
     }
   }
-  const speechMs = speechDurationMs(shown)
   steps.push({ kind: 'bubble', text: shown, ttlMs: bubbleTtlMs(speechMs) })
   steps.push({ kind: 'speech', durationMs: speechMs })
+
+  let lastShown = shownFace
+  let lastMs = shownFace === undefined ? -SENTENCE_FACE_GAP_MS : 0
+  let changes = 0
+  for (const next of later) {
+    if (changes >= MAX_FACE_CHANGES || next.afterMs === 0 || next.face === lastShown || next.afterMs - lastMs < SENTENCE_FACE_GAP_MS)
+      continue
+    steps.push({ kind: 'expression', name: next.face, afterMs: next.afterMs })
+    lastShown = next.face
+    lastMs = next.afterMs
+    changes += 1
+  }
+  // She asked you something: after the last word she waits for the answer.
+  if (/[?？]$/.test(shown))
+    steps.push({ kind: 'trigger', name: 'waiting', afterMs: speechMs })
   return steps
+}
+
+/** The faces of the sentences of a long answer, each with the time at which its sentence is spoken. */
+function sentenceFaces(shown: string, speechMs: number): Array<{ face: FaceName, afterMs: number }> {
+  const total = Array.from(shown).length
+  if (total < LONG_ANSWER_CHARS)
+    return []
+  const faces: Array<{ face: FaceName, afterMs: number }> = []
+  let spoken = 0
+  for (const sentence of shown.match(/[^。！？!?.\n]*[。！？!?.\n]*/g) ?? []) {
+    const face = faceForText(sentence)
+    if (face !== undefined)
+      faces.push({ face, afterMs: Math.round(speechMs * spoken / total) })
+    spoken += Array.from(sentence).length
+  }
+  return faces
 }
 
 /** Plans the bubble for a tool call. It is rare: one in `TOOL_BUBBLE_GAP_MS`. */
