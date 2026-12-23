@@ -66,20 +66,20 @@ J.lines = {
   ["今天没有到期的事。"] = "今日は期限のもの、ないよ。",
 }
 
--- 带名字的句式（Lua 模式，按顺序试）
+-- 带名字的句式（Lua 模式，按顺序试）。第三项：名字念不出来（含汉字又不在读法表里）时念的那句
 J.patterns = {
-  { "^打开 (.+) 了。$", "%1を開いたよ。" },
-  { "^打不开 (.+)。$", "%1は開けない。" },
-  { "^关掉了 (.+)。$", "%1を閉じたよ。" },
-  { "^强制结束了 (.+)。$", "%1を強制終了したよ。" },
-  { "^(.+) 没结束掉。$", "%1、終わらなかった。" },
+  { "^打开 (.+) 了。$", "%1を開いたよ。", "アプリ、開いたよ。" },
+  { "^打不开 (.+)。$", "%1は開けない。", "そのアプリは開けない。" },
+  { "^关掉了 (.+)。$", "%1を閉じたよ。", "アプリ、閉じたよ。" },
+  { "^强制结束了 (.+)。$", "%1を強制終了したよ。", "アプリ、強制終了したよ。" },
+  { "^(.+) 没结束掉。$", "%1、終わらなかった。", "アプリ、終わらなかった。" },
   { "^今天还有 (%d+) 件事。$", "今日はあと%1件。" },
   { "^到点了：.+$", "時間だよ。" },
 }
 
 -- ---------------------------------------------------------------- japanese-lines.json（几种说法、时段、天气）
 J.file = (debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "japanese-lines.json"
-J.data = { ["sentences"] = {}, ["patterns"] = {}, ["periods"] = {}, ["weather"] = {} }
+J.data = { ["sentences"] = {}, ["patterns"] = {}, ["periods"] = {}, ["weather"] = {}, ["names"] = {} }
 J.loadError = nil
 
 -- 读（或重读）配置；读不了、格式不对就只用上面两张表，原因放在 J.loadError
@@ -90,7 +90,7 @@ function J.load(path)
   local raw = f:read("a"); f:close()
   local ok, d = pcall(hs.json.decode, raw)
   if not ok or type(d) ~= "table" then J.loadError = "japanese-lines.json 格式不对：" .. tostring(d); return false end
-  for _, k in ipairs({ "sentences", "periods", "weather" }) do if type(d[k]) ~= "table" then d[k] = {} end end
+  for _, k in ipairs({ "sentences", "periods", "weather", "names" }) do if type(d[k]) ~= "table" then d[k] = {} end end
   if type(d["patterns"]) ~= "table" then d["patterns"] = {} end
   J.data, J.loadError = d, nil
   return true
@@ -168,6 +168,46 @@ function J.once(zh, jp, ttl)
   once[(zh:gsub("^%s+", ""):gsub("%s+$", ""))] = { jp = jp, untilT = os.time() + (ttl or 90) }
 end
 
+-- ---------------------------------------------------------------- 名字的读法
+-- 她只说日语：中文应用名原样塞进日语句子会被念成中文。先查 japanese-lines.json 的 names 读法表；
+-- 表里没有又含汉字的名字念不出来（返回 nil，句式改念不带名字的那句）；别的（英文、数字、假名）照旧。
+local function hasHan(s)
+  if not utf8.len(s) then return true end
+  for _, c in utf8.codes(s) do
+    if (c >= 0x3400 and c <= 0x9FFF) or (c >= 0xF900 and c <= 0xFAFF) or (c >= 0x20000 and c <= 0x3FFFF) then return true end
+  end
+  return false
+end
+
+function J.name(s)
+  local reading = (J.data["names"] or {})[s]
+  if type(reading) == "string" and reading ~= "" then return reading end
+  if hasHan(s) then return nil end
+  return s
+end
+
+-- 把 pattern 抓到的字按读法填进 template 的 %1、%2…；t 对不上、或要填的名字念不出来，返回 nil
+local function fill(t, pattern, template)
+  local found = { t:find(pattern) }
+  local from, to = found[1], found[2]
+  if not from then return nil end
+  local whole = t:sub(from, to)
+  local caps = { table.unpack(found, 3) }
+  if #caps == 0 then caps = { whole } end
+  local unsayable = false
+  local said = template:gsub("%%(.)", function(c)
+    local n = tonumber(c)
+    if not n then return c == "%" and "%" or "%" .. c end
+    local cap = n == 0 and whole or caps[n]
+    if cap == nil then return "%" .. c end
+    local name = J.name(tostring(cap))
+    if not name then unsayable = true end
+    return name or ""
+  end)
+  if unsayable then return nil end
+  return t:sub(1, from - 1) .. said .. t:sub(to + 1)
+end
+
 -- 中文台词 → 要念的日语；没有对应的返回 nil。now 只给测试用
 function J.say(text, now)
   if not text then return nil end
@@ -187,14 +227,16 @@ function J.say(text, now)
     if type(p) == "table" and type(p["chinese"]) == "string" and t:find(p["chinese"]) then
       local jp = J.pick(p["japanese"], p["chinese"], now)
       if type(jp) == "string" then
-        local out, n = t:gsub(p["chinese"], (jp:gsub("%%([^%d])", "%%%%%1")))
-        if n > 0 then return out end
+        local out = fill(t, p["chinese"], jp)
+        if out then return out end
+        -- 名字念不出来：这个句式自己的「nameless」几种说法里挑；没写就往下走 ja.lua 的句式
+        local plain = J.pick(p["nameless"], p["chinese"] .. "#nameless", now)
+        if type(plain) == "string" then return plain end
       end
     end
   end
   for _, p in ipairs(J.patterns) do
-    local out, n = t:gsub(p[1], p[2])
-    if n > 0 then return out end
+    if t:find(p[1]) then return fill(t, p[1], p[2]) or p[3] end
   end
   return nil
 end
@@ -212,15 +254,23 @@ function J.all(text)
   if J.lines[t] then return { J.lines[t] } end
   for _, p in ipairs(J.data["patterns"]) do
     if type(p) == "table" and type(p["chinese"]) == "string" and t:find(p["chinese"]) then
+      local unsayable = false
       for _, c in ipairs(expand(p["japanese"])) do
-        if type(c.v) == "string" then out[#out + 1] = (t:gsub(p["chinese"], (c.v:gsub("%%([^%d])", "%%%%%1")))) end
+        if type(c.v) == "string" then
+          local said = fill(t, p["chinese"], c.v)
+          if said then out[#out + 1] = said else unsayable = true end
+        end
+      end
+      if unsayable then
+        for _, c in ipairs(expand(p["nameless"])) do
+          if type(c.v) == "string" then out[#out + 1] = c.v end
+        end
       end
       if #out > 0 then return out end
     end
   end
   for _, p in ipairs(J.patterns) do
-    local s, n = t:gsub(p[1], p[2])
-    if n > 0 then return { s } end
+    if t:find(p[1]) then return { fill(t, p[1], p[2]) or p[3] } end
   end
   return out
 end

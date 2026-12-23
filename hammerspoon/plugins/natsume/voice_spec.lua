@@ -1256,4 +1256,66 @@ it("#265 关卡：停念记一行（原因、丢掉几句）；还没出声的�
   end)
 end)
 
+
+-- ---------------------------------------------------------------- 送去合成前的闸：带日语不用的简体字的不念
+it("带简体字的句子不送去合成：onStart(nil)、不请求、不起播放进程，日志记原因不记原文", function()
+  reset()
+  synthEnv()
+  local zh = "这个没有日语"
+  withLog(function(logged)
+    local base = #curls()
+    local got = {}
+    V.synth(zh, function(path, _, why) got.path, got.why, got.n = path, why, (got.n or 0) + 1 end, "预合成")
+    eq(got.n, 1); eq(got.path, nil); eq(got.why, "简体字")
+    local c = counter()
+    V.say(zh, c.fn)
+    eq(c.n, 1); eq(c.last, nil)
+    eq(#curls(), base)
+    eq(#players(), 0)
+    local reasons = 0
+    for _, l in ipairs(logged) do
+      ok(not l:find(zh, 1, true), "日志带了原文：" .. l)
+      if l:find("简体字", 1, true) then reasons = reasons + 1 end
+    end
+    eq(reasons, 2)
+  end)
+end)
+
+it("闸要保守：日语汉字不拦", function()
+  for _, jp in ipairs({ "淹れたよ。", "頭、撫でないで。", "国の会、学校の机。", "後で写真と辞書、点数。", "Finderで見つけたよ。" }) do
+    ok(not V.hasSimplified(jp), "误拦：" .. jp)
+  end
+  ok(V.hasSimplified("打开访达了"))
+end)
+
+it("ja.lua 和 japanese-lines.json 里现有的日语全部过得了闸", function()
+  local ja = require("plugins.natsume.ja")
+  local count = 0
+  local function pass(v, where)
+    count = count + 1
+    -- {时间} 这类占位念之前会换成数字和日语，不算
+    ok(type(v) == "string" and not V.hasSimplified((v:gsub("%b{}", ""))), "过不了闸：" .. where .. " " .. tostring(v))
+  end
+  -- 一种说法：字，或 { say = 字或字的列表 }
+  local function says(v, where)
+    if type(v) == "string" then return pass(v, where) end
+    if v["say"] ~= nil then return says(v["say"], where) end
+    if v["japanese"] ~= nil then return says(v["japanese"], where) end
+    for _, x in ipairs(v) do says(x, where) end
+  end
+  for zh, jp in pairs(ja.lines) do pass(jp, zh) end
+  for _, p in ipairs(ja.patterns) do pass(p[2], p[1]); if p[3] then pass(p[3], p[1]) end end
+  for zh, v in pairs(ja.data["sentences"]) do says(v, zh) end
+  for _, p in ipairs(ja.data["patterns"]) do
+    says(p["japanese"], p["chinese"])
+    if p["nameless"] then says(p["nameless"], p["chinese"]) end
+  end
+  for zh, jp in pairs(ja.data["names"]) do pass(jp, zh) end
+  for kind, v in pairs(ja.data["weather"]) do
+    if kind == "phrasing" then for zh, jp in pairs(v) do pass(jp, zh) end
+    elseif kind ~= "description" and kind ~= "thresholds" then says(v, kind) end
+  end
+  ok(count > 150, "核对到的句子太少：" .. count)
+end)
+
 T.done()
