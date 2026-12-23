@@ -1,17 +1,21 @@
 /**
  * Plays the faces and actions of `performance-data.ts` over a model: the fades, the change from one to
- * another without a jump, the gaze, the small movement while she speaks, and what a direction that
- * lacks a parameter does instead. It does not touch Live2D, so a test can run it. The scene asks for
- * one frame and writes it with `writePerformance`.
+ * another without a jump, the gaze, the small movement while she speaks, what a direction that lacks a
+ * parameter does instead, and the offsets of the whole character. It does not touch Live2D, so a test can
+ * run it. The scene asks for one frame, writes it with `writePerformance`, and gives the body offsets to
+ * `figure-motion.ts`.
  *
  * The write must happen before the physics of the model and after the library saved the parameters:
  * then the hair and the skirt follow the head and the body, and nothing adds up from frame to frame.
  */
 
 import type { ActionName, FaceName } from '../../shared/performances'
-import type { Channel, ChannelValues, Track } from './performance-data'
+import type { BodyKey, BodyValues } from './figure-motion'
+import type { ActionTracks, Channel, ChannelValues, Track } from './performance-data'
+import type { PoseId } from './pose'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS } from '../../shared/performances'
+import { BODY_EPSILON, BODY_KEYS, REDUCED_FIGURE_SCALE } from './figure-motion'
 import { ACTIONS, CHANNEL_PARAMETERS, FACES, FALLBACKS, MOTION_CHANNELS, SCALED_CHANNELS, SPEECH_CHANNELS } from './performance-data'
 
 /** The time constant of the fade of a face. It is 95 % in three times this. */
@@ -23,6 +27,8 @@ const GAZE_TAU_MS = 160
 const REDUCED_MOTION_SCALE = 0.35
 /** Below this, a value is no offset. A model at rest gets no write at all. */
 const MIN_OFFSET = 0.002
+/** She does not blink for this long after a face appears, or the blink would hide the face. */
+export const FACE_BLINK_HOLD_MS = 800
 
 function clamp(value: number, low = -1, high = 1): number {
   return Math.max(low, Math.min(high, Number.isFinite(value) ? value : 0))
@@ -44,19 +50,33 @@ export function sampleTrack(track: Track, t: number): number {
   return track.at(-1)![1]
 }
 
-function addInto(target: ChannelValues, source: ChannelValues, weight = 1): void {
-  for (const [channel, value] of Object.entries(source) as Array<[Channel, number]>)
-    target[channel] = (target[channel] ?? 0) + value * weight
+function addInto<K extends string>(target: Partial<Record<K, number>>, source: Partial<Record<K, number>>, weight = 1): void {
+  for (const [key, value] of Object.entries(source) as Array<[K, number]>)
+    target[key] = (target[key] ?? 0) + value * weight
+}
+
+/** The tracks of an action: the ones for a pose that has the front only, when `front` asks and it has them. */
+function tracksOf(name: ActionName, front: boolean): ActionTracks {
+  const definition = ACTIONS[name]
+  return (front && definition.front) || definition
+}
+
+function sampleTracks<K extends string>(name: ActionName, elapsedMs: number, tracks: Partial<Record<K, Track>>): Partial<Record<K, number>> {
+  const t = clamp(elapsedMs / ACTIONS[name].durationMs, 0, 1)
+  const values: Partial<Record<K, number>> = {}
+  for (const [key, track] of Object.entries(tracks) as Array<[K, Track]>)
+    values[key] = sampleTrack(track, t)
+  return values
 }
 
 /** The values of an action at `elapsedMs` after its start. */
-export function sampleAction(name: ActionName, elapsedMs: number): ChannelValues {
-  const definition = ACTIONS[name]
-  const t = clamp(elapsedMs / definition.durationMs, 0, 1)
-  const values: ChannelValues = {}
-  for (const [channel, track] of Object.entries(definition.tracks) as Array<[Channel, Track]>)
-    values[channel] = sampleTrack(track, t)
-  return values
+export function sampleAction(name: ActionName, elapsedMs: number, front = false): ChannelValues {
+  return sampleTracks<Channel>(name, elapsedMs, tracksOf(name, front).tracks)
+}
+
+/** The offsets of the whole character at `elapsedMs` after the start of an action. */
+export function sampleBody(name: ActionName, elapsedMs: number, front = false): BodyValues {
+  return sampleTracks<BodyKey>(name, elapsedMs, tracksOf(name, front).body ?? {})
 }
 
 function yawOf(name: ActionName, elapsedMs: number): number | undefined {
@@ -76,6 +96,10 @@ export interface PerformanceFrame {
   yaw: number | undefined
   /** `full` while something of a reaction moves, `idle` while only a small idle action moves, else `none`. */
   busy: 'full' | 'idle' | 'none'
+  /** The offsets of the whole character. See `figure-motion.ts`. */
+  body: BodyValues
+  /** A face just appeared: a blink of the motions does not close the eyes now. */
+  eyesHeld: boolean
 }
 
 export interface PerformerOptions {
@@ -96,6 +120,10 @@ interface Playing {
   name: ActionName
   startedAt: number
   idle: boolean
+  /** It began in a pose that has the front only. */
+  front: boolean
+  /** She was picked up while it ran: its offsets of the whole character are gone. */
+  noBody?: boolean
 }
 
 export function createPerformer(options: PerformerOptions = {}) {
@@ -104,6 +132,9 @@ export function createPerformer(options: PerformerOptions = {}) {
   let blinking: Playing | undefined
   /** What is left of an action that another one stopped. It goes to zero. */
   let residual: ChannelValues = {}
+  let residualBody: BodyValues = {}
+  let stance: PoseId = 'standing'
+  let faceAt = Number.NEGATIVE_INFINITY
   let gaze = { x: 0, y: 0, until: 0 }
   let gazeNow = { x: 0, y: 0 }
   let speaking = false
@@ -111,13 +142,19 @@ export function createPerformer(options: PerformerOptions = {}) {
   let lastAt: number | undefined
 
   function actionValues(current: Playing | undefined, nowMs: number): ChannelValues {
-    return current ? sampleAction(current.name, nowMs - current.startedAt) : {}
+    return current ? sampleAction(current.name, nowMs - current.startedAt, current.front) : {}
+  }
+
+  function bodyValues(current: Playing | undefined, nowMs: number): BodyValues {
+    return current && !current.noBody ? sampleBody(current.name, nowMs - current.startedAt, current.front) : {}
   }
 
   /** The action that runs goes on as a residual, so that what comes next starts where she is. */
   function release(nowMs: number): void {
-    if (playing)
+    if (playing) {
       addInto(residual, actionValues(playing, nowMs))
+      addInto(residualBody, bodyValues(playing, nowMs))
+    }
     playing = undefined
   }
 
@@ -127,16 +164,20 @@ export function createPerformer(options: PerformerOptions = {}) {
       return faces.map(layer => ({ name: layer.name, weight: layer.weight }))
     },
 
-    /** Shows a face, or ends the face with `undefined`. The one that is on fades out while the new one fades in. */
-    setFace(name: FaceName | undefined, nowMs: number, show: { intensity?: number, holdMs?: number, idle?: boolean } = {}): void {
+    /**
+     * Shows a face, or ends the face with `undefined`. The one that is on fades out while the new one fades in.
+     * It returns `true` when the face newly appears, and `false` when it was on already and only stays longer.
+     */
+    setFace(name: FaceName | undefined, nowMs: number, show: { intensity?: number, holdMs?: number, idle?: boolean } = {}): boolean {
       const { intensity = 1, holdMs = FACE_HOLD_DEFAULT_MS, idle = false } = show
+      const fresh = name !== undefined && !faces.some(item => item.name === name && item.target > 0 && nowMs < item.until)
       for (const layer of faces) {
         layer.target = 0
         layer.until = Number.POSITIVE_INFINITY
         layer.idle = idle
       }
       if (name === undefined)
-        return
+        return false
       let layer = faces.find(item => item.name === name)
       if (!layer) {
         layer = { name, weight: 0, target: 0, until: 0, idle }
@@ -145,15 +186,37 @@ export function createPerformer(options: PerformerOptions = {}) {
       layer.target = clamp(intensity, 0, 1)
       layer.until = nowMs + holdMs
       layer.idle = idle
+      if (fresh) {
+        faceAt = nowMs
+        // A blink that runs would hide the face that appears.
+        addInto(residual, actionValues(blinking, nowMs))
+        blinking = undefined
+      }
+      return fresh
     },
 
     play(name: ActionName, nowMs: number, idle = false): void {
       if (BLINK_ACTIONS.includes(name)) {
-        blinking = { name, startedAt: nowMs, idle }
+        if (nowMs - faceAt >= FACE_BLINK_HOLD_MS)
+          blinking = { name, startedAt: nowMs, idle, front: false }
         return
       }
       release(nowMs)
-      playing = { name, startedAt: nowMs, idle }
+      playing = { name, startedAt: nowMs, idle, front: stance !== 'standing' && ACTIONS[name].front !== undefined }
+    },
+
+    /**
+     * The pose that she is in now. The offsets of the whole character turn about another point in another
+     * pose, so what is left of an older action is dropped. When she is picked up, the offsets of the action
+     * that runs go at once too.
+     */
+    setStance(next: PoseId): void {
+      if (next === stance)
+        return
+      stance = next
+      residualBody = {}
+      if (next === 'carry' && playing)
+        playing.noBody = true
     },
 
     /** She looks to a side for a while. `x` is to the right and `y` up, from -1 to 1. */
@@ -202,7 +265,9 @@ export function createPerformer(options: PerformerOptions = {}) {
         blinking = undefined
       addInto(values, actionValues(playing, nowMs))
       addInto(values, actionValues(blinking, nowMs))
-      const yaw = playing && !options.reducedMotion ? yawOf(playing.name, nowMs - playing.startedAt) : undefined
+      const yaw = playing && !playing.front && !options.reducedMotion ? yawOf(playing.name, nowMs - playing.startedAt) : undefined
+      const body: BodyValues = {}
+      addInto(body, bodyValues(playing, nowMs))
 
       const decay = Math.exp(-dt / RESIDUAL_TAU_MS)
       let left = false
@@ -216,6 +281,20 @@ export function createPerformer(options: PerformerOptions = {}) {
         left = true
       }
       addInto(values, residual)
+      for (const key of BODY_KEYS) {
+        const next = (residualBody[key] ?? 0) * decay
+        if (Math.abs(next) < BODY_EPSILON[key]) {
+          delete residualBody[key]
+          continue
+        }
+        residualBody[key] = next
+        left = true
+      }
+      addInto(body, residualBody)
+      for (const key of Object.keys(body) as BodyKey[]) {
+        const value = body[key]! * (options.reducedMotion ? REDUCED_FIGURE_SCALE : 1)
+        body[key] = Math.abs(value) < BODY_EPSILON[key] ? 0 : value
+      }
 
       const looking = nowMs < gaze.until
       const gazeStep = 1 - Math.exp(-dt / GAZE_TAU_MS)
@@ -246,7 +325,7 @@ export function createPerformer(options: PerformerOptions = {}) {
         const scale = options.reducedMotion && MOTION_CHANNELS.has(channel) ? REDUCED_MOTION_SCALE : 1
         values[channel] = clamp(values[channel]! * scale)
       }
-      return { values, yaw, busy }
+      return { values, yaw, busy, body, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS }
     },
   }
 }
@@ -293,8 +372,18 @@ export function resolveChannels(core: PerformanceCore, values: Readonly<ChannelV
   return resolved
 }
 
-/** Lays a frame over a model, on top of what its motion and expression wrote already. */
-export function writePerformance(core: PerformanceCore, values: Readonly<ChannelValues>, speaking: boolean): void {
+/**
+ * Lays a frame over a model, on top of what its motion and expression wrote already. With `eyesHeld`, an
+ * eye that a motion closed more than its default is opened first.
+ */
+export function writePerformance(core: PerformanceCore, values: Readonly<ChannelValues>, speaking: boolean, eyesHeld = false): void {
+  if (eyesHeld) {
+    for (const id of [...CHANNEL_PARAMETERS.eyeOpenL, ...CHANNEL_PARAMETERS.eyeOpenR]) {
+      const index = indexOf(core, id)
+      if (index !== undefined && core.getParameterValueById(id) < core.getParameterDefaultValue(index))
+        core.setParameterValueById(id, core.getParameterDefaultValue(index))
+    }
+  }
   for (const [channel, value] of Object.entries(resolveChannels(core, values, speaking)) as Array<[Channel, number]>) {
     const norm = clamp(value)
     if (Math.abs(norm) < MIN_OFFSET)

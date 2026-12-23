@@ -173,3 +173,68 @@ export function resolveFaceName(requested: string): FaceName | 'neutral' | undef
 
 /** How long a face stays when nothing says otherwise, in milliseconds. */
 export const FACE_HOLD_DEFAULT_MS = 8000
+
+/** The comic marks that the stage draws beside her head. `stage/src/symbol-art.ts` draws them. */
+export const SYMBOL_NAMES = [
+  'vein',
+  'sweat',
+  'sweatBig',
+  'question',
+  'exclaim',
+  'exclaimDouble',
+  'heart',
+  'flower',
+  'sparkle',
+  'swirl',
+  'zzz',
+  'gloom',
+  'tear',
+  'blush',
+  'ellipsis',
+  'note',
+  'bulb',
+  'sigh',
+  'crack',
+  'focus',
+  'scribble',
+] as const
+export type SymbolName = typeof SYMBOL_NAMES[number]
+
+/** The marks of a face, at most two, or why the face has none. */
+export type FaceSymbols = readonly [SymbolName] | readonly [SymbolName, SymbolName] | { readonly none: string }
+
+export const FACE_SYMBOLS: Readonly<Record<FaceName, FaceSymbols>> = Object.freeze({
+  smile: ['flower'],
+  sad: ['tear'],
+  angry: ['vein'],
+  surprised: ['exclaim'],
+  shy: ['blush'],
+  sleepy: ['zzz'],
+  smug: ['sparkle'],
+  speechless: ['sweatBig'],
+  disgust: ['gloom'],
+  aggrieved: ['tear'],
+  worried: ['sweat'],
+  puzzled: ['question'],
+  serious: ['focus'],
+  thinking: ['ellipsis'],
+  expectant: ['sparkle'],
+  startled: ['exclaimDouble', 'crack'],
+  awkward: ['sweat'],
+  relieved: ['sigh'],
+  puffed: ['vein', 'sigh'],
+  pout: ['scribble'],
+  mischief: ['note'],
+  wink: ['heart'],
+  bliss: ['note', 'heart'],
+  blank: { none: '发呆是待机时的出神，没有要强调的情绪' },
+  yawn: ['zzz'],
+  dizzy: ['swirl'],
+  squeeze: ['crack'],
+  brace: ['sweat'],
+})
+
+/** An action that says something by itself. */
+export const ACTION_SYMBOLS: Readonly<Partial<Record<ActionName, SymbolName>>> = Object.freeze({
+  doze: 'zzz',
+})

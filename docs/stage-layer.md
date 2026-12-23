@@ -20,9 +20,9 @@ access. The main layer owns the window, its place, and its size.
 | --- | --- |
 | `facing.set` | Wraps the yaw into one turn and picks the direction. The direction changes with 4 degrees of hysteresis, and the new one fades in over 90 ms above the old one. |
 | `expression.set` | Shows a face of the table in `performance-data.ts`, and `neutral` clears it. It can have a strength (`intensity`), a time (`holdMs`, 8 seconds without one), and `idle`. |
-| `action.play` | Plays one action of the table, once. |
+| `action.play` | Plays one action of the table, once. See "The whole character" below. |
 | `gaze.set` | Looks to a side for a moment. |
-| `perform.stop` | The face and the action ease back to the plain one. |
+| `perform.stop` | The face and the action ease back to the plain one, and the comic marks go at once. |
 | `speech.start`, `speech.stop` | Opens and closes the mouth for the announced time. The mouth does not follow the real voice. The channel has no sound level. |
 | `bubble.show`, `bubble.hide` | Shows the text, or hides it. |
 | `visibility.set` | Stops drawing while the window is hidden. |
@@ -39,6 +39,48 @@ access. The main layer owns the window, its place, and its size.
 | `chat.open` | A double click on her body. |
 | `stage.figure` | The drawn body in window coordinates: after the first fit, and after each resize, when it changed. The body process puts her feet on a window edge by it. With the anchors read, it also has `sit` (the seat line and the soles of the sit pose) and `grip` (the point of the carried pose that she is held by). |
 | `stage.fault` | A short code. Never a path, a title, or a text. |
+
+## The whole character
+
+The parameters of the model move her only a little, so an action also has `body` tracks in
+`performance-data.ts`: a slide to the side, a tilt, and a squash or stretch. `figure-motion.ts` turns
+them into one transform of the container that holds all models. The numbers are written for a window of
+216 by 312 points and grow with the window.
+
+- It turns and scales about the feet while she stands, the seat line while she sits, and the grip point
+  while she is carried. It never lifts her from the ground.
+- Every action except the blinks and the two glances moves her head or body by 8 points or more, or
+  changes her height by 6 percent or more, at 216 by 312. A test reads this from the table.
+- The hit mask reads the meshes where they are drawn, so it moves with her. `stage.figure` does not
+  change, so the body process keeps her place, her click area at rest, and her seat.
+- The tracks are written to fit the window. `keepInWindow` only shrinks a transform for a body that is
+  wider than usual.
+- When she is picked up, the transform of the running action goes at once.
+- With reduced motion it goes three tenths of the way.
+- In a pose with the front only she cannot turn, so the two turns have `front` tracks: the head and the
+  body go all the way to the side, and she slides.
+
+## Comic marks
+
+`symbols.ts` has the rules and `symbol-art.ts` the drawings, as paths on a 2D canvas (`#marks`) over her
+and under the bubble. `FACE_SYMBOLS` in `shared/performances.ts` lists the marks of each face, or why it
+has none. The canvas is no part of the hit region, so a press on a mark goes through.
+
+- A mark comes when a face newly appears, and goes after 2.2 seconds, however long the face stays. There
+  are two at most.
+- A face of an idle time brings none, apart from a small `zzz` for her sleep.
+- A bulb comes when a time of thought ends: she begins to speak, or another face follows `thinking`.
+- A mark beside the head takes a slot that the bubble does not cover, and follows her head.
+- `expression.set` with `symbols: false` brings none. The goodbye before a quiet time uses it.
+- They are drawn by the same ticker as she is, so they do not raise the frame rate.
+
+For the first 0.8 seconds of a face she does not blink, and an eye that the idle motion closes is opened.
+
+## The offline preview
+
+`npm run preview:stage` serves the stage page on the loopback address without AIRI, with buttons for
+every face, action, pose, and direction, a light and a dark ground, and three sizes. It reads the Cubism
+Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
 
 ## A pose, its directions, and the hit region
 

@@ -23,11 +23,14 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/hit-mask.ts` | The mask of her body and its reduction to a short list of rectangles. |
 | `src/bubble-layout.ts`, `src/bubble-text.ts` | The place of the bubble, and how long it stays and how a long text scrolls. |
 | `src/performance-data.ts`, `src/performer.ts` | The faces and actions as a table of parameter values, and how they are played over the model. |
+| `src/figure-motion.ts` | The motion of the whole character: the slide, the tilt, the squash and stretch, and the edges of the window. |
+| `src/symbols.ts`, `src/symbol-art.ts`, `src/symbol-view.ts` | The comic marks beside her head: the rules, the drawings, and their canvas. |
+| `preview/` | The offline preview, for development. The build does not copy it. |
 | `src/mouth.ts` | The mouth while she speaks. |
 | `src/pointer.ts` | The drag message for a pointer event, with the time of the event. |
 | `src/bridge.ts`, `src/geometry.ts`, `src/opacity-filter.ts` | The checked bridge, rectangle helpers, and the fade filter. |
 
-Every file with logic has a test next to it. `stage-scene.ts`, `stage-app.ts`, and `bubble.ts` have none,
+Every file with logic has a test next to it. `stage-scene.ts`, `stage-app.ts`, `bubble.ts`, and `symbol-view.ts` have none,
 because they need a browser, WebGL, and the Cubism Core. They are on the black-box list.
 
 ## Poses

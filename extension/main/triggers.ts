@@ -17,6 +17,8 @@ export interface Performance {
   intensity?: number
   /** How long the face stays. The default is the one of the stage. */
   holdMs?: number
+  /** The face comes with no comic mark. */
+  plain?: boolean
 }
 
 export interface Trigger {
@@ -101,7 +103,8 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   appeared: user({ face: 'smile', action: 'tiptoe' }, { face: 'expectant', action: 'peek' }),
   resized: user({ face: 'surprised', action: 'tiptoe', holdMs: 2000 }, { face: 'puzzled', action: 'lookDown', holdMs: 2500 }),
   moved: user({ action: 'nod' }, { face: 'smile', action: 'sway' }),
-  hushed: user({ face: 'pout', action: 'nod', holdMs: 2000 }, { face: 'awkward', action: 'tiltLeft', holdMs: 2000 }),
+  // The goodbye before a quiet time. No mark is drawn while she is quiet.
+  hushed: user({ face: 'pout', action: 'nod', holdMs: 2000, plain: true }, { face: 'awkward', action: 'tiltLeft', holdMs: 2000, plain: true }),
   unhushed: user({ face: 'smile', action: 'tiptoe' }, { face: 'expectant', action: 'leanIn' }),
 })
 

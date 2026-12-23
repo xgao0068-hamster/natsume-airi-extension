@@ -14,6 +14,7 @@ describe('message channels', () => {
     const cases = [
       [stageInboundChannel, { v: 1, type: 'bubble.show', text: 'hello', ttlMs: 3000 }],
       [stageInboundChannel, { v: 1, type: 'expression.set', name: 'smile' }],
+      [stageInboundChannel, { v: 1, type: 'expression.set', name: 'pout', holdMs: 2000, symbols: false }],
       [stageInboundChannel, { v: 1, type: 'visibility.set', visible: false }],
       [stageInboundChannel, { v: 1, type: 'motion.set', state: 'air', vx: 120, vy: -300 }],
       [stageInboundChannel, { v: 1, type: 'motion.set', state: 'landing' }],

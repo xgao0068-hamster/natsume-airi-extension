@@ -352,3 +352,135 @@ describe('the actions', () => {
     expect(size(run(performer, 1816, 4000).values)).toBe(0)
   })
 })
+
+describe('the offsets of the whole character', () => {
+  const still = (body: object) => Object.values(body).every(value => value === 0)
+
+  it('come with an action and are gone after it, and a face alone has none', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.setFace('smile', 0)
+    expect(run(performer, 16, 300).body).toEqual({})
+    performer.play('deepCrouch', 316)
+    expect(run(performer, 332, 600).body.sy).toBeLessThan(-0.15)
+    expect(run(performer, 616, 3000).body).toEqual({})
+  })
+
+  it('go back smoothly when the performance stops', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.play('deepCrouch', 0)
+    let previous = run(performer, 16, 400).body.sy!
+    performer.stop(416)
+    for (let at = 416; at <= 1600; at += 16) {
+      const now = performer.step(at).body.sy ?? 0
+      expect(Math.abs(now - previous)).toBeLessThan(0.05)
+      previous = now
+    }
+    expect(previous).toBe(0)
+  })
+
+  it('go at once when she is picked up, while the face and the head go on', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.play('nod', 0)
+    performer.play('deepCrouch', 100)
+    expect(still(run(performer, 16, 400).body)).toBe(false)
+    performer.setStance('carry')
+    const next = performer.step(416)
+    expect(still(next.body)).toBe(true)
+    expect(next.values.headY).toBeLessThan(-0.3)
+    // An action that starts while she is carried moves her again.
+    performer.play('dizzySway', 432)
+    expect(still(run(performer, 448, 900).body)).toBe(false)
+  })
+
+  it('keep the dip of a landing that comes with the change back to standing', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.setStance('carry')
+    performer.play('crouch', 0)
+    performer.setStance('standing')
+    expect(run(performer, 16, 180).body.sy).toBeLessThan(-0.08)
+  })
+
+  it('go three tenths of the way with reduced motion', () => {
+    const depth = (reducedMotion: boolean) => {
+      const performer = createPerformer({ reducedMotion })
+      performer.step(0)
+      performer.play('crouch', 0)
+      return run(performer, 16, 176).body.sy!
+    }
+    expect(depth(true)).toBeCloseTo(depth(false) * 0.3)
+  })
+})
+
+describe('a turn in a pose that has the front only', () => {
+  it.each([['turnLeft', -1], ['turnRight', 1]] as const)('%s turns the head and the body all the way and slides to the side', (name, side) => {
+    for (const stance of ['sit', 'carry'] as const) {
+      const performer = createPerformer()
+      performer.step(0)
+      performer.setStance(stance)
+      performer.play(name, 0)
+      const frame = run(performer, 16, 1200)
+      expect(frame.yaw).toBeUndefined()
+      expect(frame.values.headX! * side).toBeGreaterThan(0.9)
+      expect(frame.values.bodyX! * side).toBeGreaterThan(0.9)
+      expect(frame.body.x! * side).toBeGreaterThan(12)
+    }
+  })
+})
+
+describe('a blink when a face appears', () => {
+  const closed = (performer: ReturnType<typeof createPerformer>, at: number) => (performer.step(at).values.eyeOpenL ?? 0) < -0.5
+
+  it('does not come in the first 0.8 seconds, and comes after them', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.setFace('surprised', 0)
+    performer.play('blink', 300)
+    expect(closed(performer, 410)).toBe(false)
+    performer.play('blink', 900)
+    expect(closed(performer, 1010)).toBe(true)
+  })
+
+  it('ends when the face appears in the middle of it', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.play('blinkSlow', 0)
+    expect(closed(performer, 350)).toBe(true)
+    performer.setFace('surprised', 350)
+    expect(closed(performer, 800)).toBe(false)
+  })
+
+  it('is not held back by a face that only stays longer', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    expect(performer.setFace('surprised', 0, { holdMs: 2500 })).toBe(true)
+    run(performer, 16, 1000)
+    expect(performer.setFace('surprised', 1000, { holdMs: 2500 })).toBe(false)
+    performer.play('blink', 1100)
+    expect(closed(performer, 1210)).toBe(true)
+    run(performer, 1216, 5000)
+    expect(performer.setFace('surprised', 5000)).toBe(true)
+  })
+
+  it('opens an eye that the idle motion closes', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.setFace('surprised', 0)
+    const early = performer.step(16)
+    expect(early.eyesHeld).toBe(true)
+    const { core, values } = fakeCore(front)
+    values.set('ParamEyeLOpen', 0)
+    writePerformance(core, early.values, false, early.eyesHeld)
+    expect(values.get('ParamEyeLOpen')).toBeGreaterThanOrEqual(front.get('ParamEyeLOpen')!.rest)
+
+    const late = run(performer, 32, 900)
+    expect(late.eyesHeld).toBe(false)
+    const after = fakeCore(front)
+    after.values.set('ParamEyeLOpen', 0)
+    writePerformance(after.core, late.values, false, late.eyesHeld)
+    expect(after.values.get('ParamEyeLOpen')).toBe(0)
+  })
+})

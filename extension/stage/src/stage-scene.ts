@@ -1,6 +1,7 @@
 import type { Renderer } from '@pixi/core'
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
+import type { FigureTransform, Point, Support } from './figure-motion'
 import type { Rect, Size } from './geometry'
 import type { Mask } from './hit-mask'
 import type { MultiAngle, MultiAngleManifest, MultiAngleSelector } from './multi-angle'
@@ -8,9 +9,11 @@ import type { PerformanceCore, PerformanceFrame } from './performer'
 import type { PoseDefinition, PoseId } from './pose'
 import type { PoseAnchors, PoseGeometry } from './pose-anchors'
 import type { MotionState } from './pose-motion'
+import type { HeadBox } from './symbols'
 
 import { Application } from '@pixi/app'
 import { ShaderSystem } from '@pixi/core'
+import { Container } from '@pixi/display'
 import { extensions } from '@pixi/extensions'
 import { TickerPlugin } from '@pixi/ticker'
 import { install as installUnsafeEval } from '@pixi/unsafe-eval'
@@ -20,6 +23,7 @@ import type { ActionName } from '../../shared/performances'
 
 import { FACE_HOLD_DEFAULT_MS, resolveFaceName } from '../../shared/performances'
 import { createBodyTurn } from './body-turn'
+import { figureTransform, IDENTITY, isStill, keepInWindow, pivotOf } from './figure-motion'
 import { clearMask, createMask, fillMesh, maskContains, maskToRects } from './hit-mask'
 import { computeModelFit } from './model-fit'
 import { mouthOpenAt } from './mouth'
@@ -35,17 +39,21 @@ import {
 import { OpacityFilter } from './opacity-filter'
 import { artInWindow, computeStandFit, faceRegion } from './placement'
 import { anchorsUrl, POSES, PRELOAD_POSE_IDS, poseManifestUrl, poseOfMotion } from './pose'
-import { parsePoseAnchors, poseChinInWindow, poseFit, poseGeometry } from './pose-anchors'
+import { canvasPointInWindow, parsePoseAnchors, poseChinInWindow, poseFit, poseGeometry } from './pose-anchors'
 import { createPoseMotion, writePose } from './pose-motion'
+import { SymbolView } from './symbol-view'
+import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from './symbols'
 
 /**
  * The Live2D scene of the stage: the Pixi application, the models of one pose, the turn between
- * directions, the faces and actions, the mouth, and the hit mask.
+ * directions, the faces and actions, the motion of the whole character, the comic marks, the mouth,
+ * and the hit mask.
  *
  * This file is the thin layer over Pixi and the Live2D library. It has no unit test, because it needs
  * WebGL and the Cubism Core. What it does is on the black-box list. Every rule that can be tested
  * without them is in its own file, with a test: `multi-angle.ts` (the turn), `placement.ts` (where she
- * stands), `pose-anchors.ts` (where the poses are), `hit-mask.ts` (the mask), `performer.ts` (faces and actions), and `mouth.ts`.
+ * stands), `pose-anchors.ts` (where the poses are), `hit-mask.ts` (the mask), `performer.ts` (faces and actions),
+ * `figure-motion.ts` (the whole character), `symbols.ts` (the comic marks), and `mouth.ts`.
  *
  * The scene holds three suites: the standing pose (six directions), the carried pose, and the sit pose
  * (the front only for each). The standing front loads first, and the page is ready after it. The carried
@@ -107,6 +115,10 @@ export interface StageSceneOptions {
   onFault: (code: string) => void
   /** Called when the places of the poses (the seat line, the grip point) are known or changed. */
   onGeometry: () => void
+  /** The canvas of the comic marks. */
+  marks: HTMLCanvasElement
+  /** The bubble while it is shown. The marks stay off it. */
+  bubbleRect: () => Rect | undefined
 }
 
 /** The time between two updates of the hit mask, in milliseconds. */
@@ -171,7 +183,15 @@ export class StageScene {
 
   /** The faces and the actions. See `performer.ts`. */
   private readonly performer = createPerformer({ reducedMotion: prefersReducedMotion() })
-  private frame: PerformanceFrame = { values: {}, yaw: undefined, busy: 'none' }
+  private frame: PerformanceFrame = { values: {}, yaw: undefined, busy: 'none', body: {}, eyesHeld: false }
+  /** Every model is in this container, so that the whole character can move. */
+  private readonly figure = new Container()
+  private figureNow: Readonly<FigureTransform> = IDENTITY
+  /** The point that she turns and scales about now. */
+  private figurePivot: Point = { x: 0, y: 0 }
+  private readonly symbols = createSymbols()
+  private readonly symbolView: SymbolView
+  private readonly reducedMotion = prefersReducedMotion()
   /** The direction that an action asks for now. It comes before the yaw of the body. */
   private actionYaw: number | undefined
   /** The make-do pose for being held, in the air, and landing. See `pose-motion.ts`. */
@@ -185,6 +205,8 @@ export class StageScene {
     this.app = app
     this.size = options.size
     this.mask = createMask(options.size.width, options.size.height, maskCellPx)
+    this.symbolView = new SymbolView(options.marks)
+    app.stage.addChild(this.figure)
   }
 
   /**
@@ -310,7 +332,7 @@ export class StageScene {
         model.anchor.set(0.5, 0.5)
         model.visible = false
         suite.loaded.set(angle.switchId, loaded)
-        this.app.stage.addChild(model)
+        this.figure.addChild(model)
         this.placeModel(loaded)
         return loaded
       }
@@ -330,7 +352,7 @@ export class StageScene {
     // library calls this slot after it saved the parameters and before the physics, so the hair and the
     // skirt follow the head and the body, and nothing adds up from frame to frame.
     ;(internalModel as unknown as { breath: { updateParameters: () => void } }).breath = {
-      updateParameters: () => writePerformance(core as unknown as PerformanceCore, this.frame.values, this.speech !== undefined),
+      updateParameters: () => writePerformance(core as unknown as PerformanceCore, this.frame.values, this.speech !== undefined, this.frame.eyesHeld),
     }
     // The event runs after the motion, the expression, and the physics, and before the model is
     // updated. What the hook writes is the last word for this frame.
@@ -548,6 +570,7 @@ export class StageScene {
     this.app.renderer.resize(size.width, size.height)
     this.mask = createMask(size.width, size.height, maskCellPx)
     this.fitAndPlace()
+    this.applyFigure()
     this.app.render()
     this.updateShape(true)
   }
@@ -566,6 +589,66 @@ export class StageScene {
   /** The seat line, the soles of the sit pose, and the grip point of the carried pose, in the window. They are `undefined` until the anchors are read. */
   get poses(): PoseGeometry | undefined {
     return this.geometry
+  }
+
+  // ---------------------------------------------------------------------------
+  // The motion of the whole character, and the comic marks
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Puts the offsets of the frame on the container of the models. The hit mask reads the meshes where they
+   * are drawn, so it moves with her. Her figure, which the main layer stands on the ground, stays as it is.
+   */
+  private applyFigure(): void {
+    const { bodyRect, geometry, size } = this
+    const pose = this.shown?.pose ?? 'standing'
+    const support: Support = pose === 'sit' ? 'seat' : pose === 'carry' ? 'grip' : 'feet'
+    let next: Readonly<FigureTransform> = IDENTITY
+    if (bodyRect) {
+      // A sitting body reaches down to the soles of the sit pose.
+      const rect = support === 'seat' && geometry ? { ...bodyRect, height: geometry.sit.bottom - bodyRect.y } : bodyRect
+      this.figurePivot = pivotOf(support, rect, geometry)
+      const wanted = figureTransform(this.frame.body, size.height, support, rect.width)
+      // At rest nothing is corrected: she stays where she stands.
+      next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size)
+    }
+    this.figureNow = next
+    const origin = isStill(next) ? { x: 0, y: 0 } : this.figurePivot
+    this.figure.pivot.set(origin.x, origin.y)
+    this.figure.position.set(origin.x + next.x, origin.y + next.y)
+    this.figure.scale.set(next.scaleX, next.scaleY)
+    this.figure.rotation = next.angle
+  }
+
+  /** Where her head is at rest. The heads of all poses are at the standing head. */
+  private restHead(): HeadBox | undefined {
+    const { bodyRect, anchors, currentFit, pivot } = this
+    if (!bodyRect)
+      return undefined
+    const top = anchors?.standingHeadTopY
+    const eye = anchors?.standingEyeY
+    const chin = anchors?.standingChinY
+    if (!anchors || !currentFit || !pivot || top === undefined || eye === undefined || chin === undefined)
+      return headBox(bodyRect, undefined)
+    const at = (y: number) => canvasPointInWindow(currentFit, pivot, anchors.canvas.width / 2, y)
+    return headBox(bodyRect, { x: at(top).x, top: at(top).y, eye: at(eye).y, chin: at(chin).y })
+  }
+
+  private drawSymbols(): void {
+    const active = this.symbols.step(this.frameTime)
+    const head = active.length > 0 ? this.restHead() : undefined
+    const marks = head
+      ? layoutSymbols(active, {
+          nowMs: this.frameTime,
+          head,
+          view: headViewOf(this.shown?.angle.yawDeg ?? 0),
+          window: this.size,
+          follow: followHead(head, this.frame.values, this.figureNow, this.figurePivot),
+          bubble: this.options.bubbleRect(),
+          reducedMotion: this.reducedMotion,
+        })
+      : []
+    this.symbolView.draw(marks, this.size, this.options.resolution)
   }
 
   // ---------------------------------------------------------------------------
@@ -637,7 +720,7 @@ export class StageScene {
   private updateShape(force = false): void {
     const now = performance.now()
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const interval = still && !this.crossfade ? stillShapeIntervalMs : shapeIntervalMs
+    const interval = still && !this.crossfade && isStill(this.figureNow) ? stillShapeIntervalMs : shapeIntervalMs
     if (!force && now - this.lastShapeAt < interval)
       return
     this.lastShapeAt = now
@@ -663,8 +746,10 @@ export class StageScene {
     for (const model of this.visibleModels())
       model.update(deltaMS)
     this.updateCrossfade(deltaMS)
+    this.applyFigure()
     this.app.render()
     this.updateShape()
+    this.drawSymbols()
     if (this.speech && this.frameTime - this.speech.startedAt >= this.speech.durationMs)
       this.speech = undefined
     this.updateFrameRate()
@@ -789,7 +874,7 @@ export class StageScene {
     incoming.deltaTime = 0
     incoming.visible = true
     // A later child draws on top.
-    this.app.stage.addChild(incoming)
+    this.figure.addChild(incoming)
 
     this.crossfade = { incoming, underlays, fromOpacity: fade.opacity, elapsedMs: 0, durationMs }
     this.lastShapeAt = Number.NEGATIVE_INFINITY
@@ -846,23 +931,30 @@ export class StageScene {
   // ---------------------------------------------------------------------------
 
   /** Shows a face for a while, or ends it with a neutral name. A name that is no face changes nothing. */
-  setExpression(name: string, intensity = 1, holdMs = FACE_HOLD_DEFAULT_MS, idle = false): void {
+  setExpression(name: string, intensity = 1, holdMs = FACE_HOLD_DEFAULT_MS, idle = false, symbols = true): void {
     const face = resolveFaceName(name)
     if (face === undefined || this.destroyed)
       return
-    this.performer.setFace(face === 'neutral' ? undefined : face, performance.now(), { intensity, holdMs, idle })
+    const now = performance.now()
+    const fresh = this.performer.setFace(face === 'neutral' ? undefined : face, now, { intensity, holdMs, idle })
+    this.symbols.face(face, now, { fresh, idle, holdMs, symbols })
   }
 
   /** Runs an action one time. An idle one is drawn at the idle frame rate. */
   playAction(name: ActionName, idle = false): void {
-    if (!this.destroyed)
-      this.performer.play(name, performance.now(), idle)
+    if (this.destroyed)
+      return
+    const now = performance.now()
+    this.performer.play(name, now, idle)
+    this.symbols.action(name, now, idle)
   }
 
   /** The face and the action end, smoothly. */
   stopPerformance(): void {
-    if (!this.destroyed)
-      this.performer.stop(performance.now())
+    if (this.destroyed)
+      return
+    this.performer.stop(performance.now())
+    this.symbols.clear()
   }
 
   lookAt(x: number, y: number, durationMs: number): void {
@@ -881,6 +973,8 @@ export class StageScene {
     this.motion.set(state, performance.now(), vx, vy)
     this.updateFrameRate()
     const pose = poseOfMotion(state)
+    // When she is picked up, the offsets of the action that runs go at once.
+    this.performer.setStance(pose)
     if (pose !== this.wantedPose) {
       this.wantedPose = pose
       void this.showWantedPose()
@@ -889,6 +983,7 @@ export class StageScene {
 
   startSpeech(durationMs: number): void {
     this.speech = { startedAt: performance.now(), durationMs }
+    this.symbols.speech(this.speech.startedAt)
     this.updateFrameRate()
   }
 
@@ -904,8 +999,12 @@ export class StageScene {
   setPaused(paused: boolean): void {
     if (this.destroyed)
       return
-    if (paused)
+    if (paused) {
       this.app.stop()
+      // A mark does not wait for her to be shown again.
+      this.symbols.clear()
+      this.symbolView.clear(this.size, this.options.resolution)
+    }
     else
       this.app.start()
   }
