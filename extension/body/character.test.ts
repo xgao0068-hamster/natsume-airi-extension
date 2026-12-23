@@ -1127,8 +1127,8 @@ describe('sitting on the board below a window at the top of the screen (B16)', (
 
 
 // The numbers of a 1440 by 900 screen with the menu bar at the top: a work area from 37 to 900, a stage window of 270 by
-// 390 points, and the top of the figure 61.2 points below the top of the window. The system does not move the window above
-// the work area, so while the pointer goes up the window stays at 37 and the head stays at 98.2, 61.2 below the top edge
+// 390 points, and the top of the figure 61.2 points below the top of the window. In these cases the system holds the window
+// below the menu bar, so while the pointer goes up the window stays at 37 and the head stays at 98.2, 61.2 below the top edge
 // of a window that fills the screen under the menu bar.
 describe('a window that touches the menu bar, with the numbers of a real screen (B16)', () => {
   const world: WorldInfo = {
@@ -1179,9 +1179,8 @@ describe('a window that touches the menu bar, with the numbers of a real screen 
 })
 
 
-// The Mac Studio: a stage window of 216 by 312 points (size 0.6) on a 2560 by 1440 screen with a menu bar of 25. The
-// places in the window are worked out from `pose-anchors.json` and the stand fit of the stage. They are not measured on
-// the machine. She is held by the collar, 166 points below the top of the window, and the top of her figure is 54 below it.
+// Size 0.6: a stage window of 216 by 312 points, on a 2560 by 1440 screen with a menu bar of 25. The places in the window
+// are worked out from `pose-anchors.json` and the stand fit of the stage. They are not measured on a machine. She is held by the collar, 166 points below the top of the window, and the top of her figure is 54 below it.
 describe('she is carried to the very top of the screen (B16)', () => {
   const display = { x: 0, y: 0, width: 2560, height: 1440 }
   const world: WorldInfo = {
@@ -1240,6 +1239,13 @@ describe('she is carried to the very top of the screen (B16)', () => {
     const t = setup(world)
     carry(t, [{ id: 34, pid: 340, x: 800, y: 100, w: 900, h: 700 }], 0, 0)
     expect(t.hints.filter(hint => hint.state !== 'off')).toEqual([])
+  })
+
+  it('keeps the 22 points above a window that is not at the top while the stage window is at the top', () => {
+    const t = setup(world)
+    // The head is at 74, and the edge at 90 is 16 points below it.
+    carry(t, [{ id: 36, pid: 360, x: 800, y: 90, w: 900, h: 700 }], 186, 20)
+    expect(lastHint(t)).toMatchObject({ state: 'sure' })
   })
 
   it('looks only at the windows of the display of the pointer', () => {

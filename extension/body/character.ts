@@ -601,7 +601,7 @@ export function createCharacter(deps: CharacterDeps) {
     const candidates: SeatWindow[] = shown.map(w => ({ ...w, stand: w.w >= MINW }))
     const middle = held.window.x + sit.center
     // Her head goes highest when the window is at the top of the display. A window that is at the top of the work
-    // area or higher is as high as she can be dragged: the system may hold it there, under the menu bar.
+    // area or higher may be held there by the system, under the menu bar, so then the reach is where her head is.
     const display = lay.displayBounds.find(bounds => hasPoint(bounds, area.x + area.w / 2, area.y + area.h / 2)) ?? area
     const highestHead = display.y + lay.figureTop
     const head = held.window.y + lay.figureTop
@@ -610,11 +610,16 @@ export function createCharacter(deps: CharacterDeps) {
       area,
       sit.k,
       middle,
-      held.window.y <= lay.displayArea.y + 1 ? Math.min(head, highestHead) : head,
+      head,
       held.window.y + lay.figureBottom,
       undefined,
       undefined,
-      { reach: { head: highestHead, seat: highestSeat(lay, sit) } },
+      {
+        reach: {
+          head: held.window.y <= lay.displayArea.y + 1 ? Math.max(head, highestHead) : highestHead,
+          seat: highestSeat(lay, sit),
+        },
+      },
     )
   }
 
