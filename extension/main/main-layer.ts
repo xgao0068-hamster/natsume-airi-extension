@@ -1335,7 +1335,7 @@ export class MainLayer {
   ): void {
     this.motion = state === 'landing' ? 'standing' : state
     this.board = state === 'sitting' && board
-    this.director.motion(state satisfies BodyState, vx, vy)
+    this.director.motion(state satisfies BodyState, vx, vy, impact)
     this.postToStage({
       v: 1,
       type: 'motion.set',

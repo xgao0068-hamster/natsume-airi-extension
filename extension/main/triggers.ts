@@ -54,7 +54,7 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   stillDizzy: body({ face: 'dizzy', action: 'dizzySway', holdMs: 4000 }, { face: 'dizzy', action: 'sway', holdMs: 4000 }),
   airRise: body({ face: 'surprised', holdMs: WHILE_ALOFT_MS }, { face: 'startled', holdMs: WHILE_ALOFT_MS }),
   airFall: body({ face: 'squeeze', holdMs: WHILE_ALOFT_MS }, { face: 'brace', holdMs: WHILE_ALOFT_MS }),
-  // The body process does not report a hit on a wall or a ceiling yet. The row is here for when it does.
+  // A hit on a side or on the top of the screen while she flies.
   bump: body({ face: 'brace', action: 'flinch', holdMs: 1200 }, { face: 'angry', action: 'flinch', intensity: 0.6, holdMs: 1200 }),
   landLight: body({ action: 'crouch' }, { face: 'relieved', action: 'crouch', holdMs: 1500 }),
   landHeavy: body({ face: 'dizzy', action: 'deepCrouch', holdMs: 2200 }, { face: 'brace', action: 'deepCrouch', holdMs: 1500 }),

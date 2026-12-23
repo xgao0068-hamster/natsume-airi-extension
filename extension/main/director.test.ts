@@ -282,6 +282,28 @@ describe('her body', () => {
     expect(faces(sent)).toEqual(['neutral', 'dizzy'])
   })
 
+  it('winces at a hit on a side or on the top, and keeps that face over the fall for a moment', () => {
+    for (const kind of ['wall', 'ceiling'] as const) {
+      const t = setup()
+      t.director.motion('air', 800, 100)
+      t.take()
+      t.director.motion('air', -300, 100, { kind, vx: 800, vy: 100 })
+      expect(faces(t.take()), kind).toEqual(['brace'])
+      t.clock.advance(100)
+      t.director.motion('air', -300, 1200)
+      expect(t.take()).toEqual([])
+      t.clock.advance(700)
+      t.director.motion('air', -300, 1400)
+      expect(faces(t.take())).toEqual(['squeeze'])
+    }
+  })
+
+  it('reads a hard landing from the speed of the hit', () => {
+    const t = setup()
+    t.director.motion('landing', 0, 0, { kind: 'land', vx: 0, vy: 2200 })
+    expect(actions(t.take())).toEqual(['deepCrouch'])
+  })
+
   it('only dips at a light landing', () => {
     const t = setup()
     t.director.motion('air', 0, 500)

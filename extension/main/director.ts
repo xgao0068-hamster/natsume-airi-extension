@@ -36,6 +36,13 @@ export interface DirectorOptions {
 
 export type BodyState = 'standing' | 'held' | 'sitting' | 'air' | 'landing'
 
+/** A hit that the body reports: on the ground, a side, or the top of the screen, with the speed just before it. */
+export interface Impact {
+  kind: 'land' | 'wall' | 'ceiling'
+  vx: number
+  vy: number
+}
+
 /** Taps on the head within this time of each other count as one row. */
 export const TAP_STREAK_GAP_MS = 4000
 /** The lifts within this time count for the third one. */
@@ -53,6 +60,8 @@ const ONE_FALL: readonly TriggerName[] = ['windowClosed', 'shakenOff']
 export const BORED_AFTER_MS = 150_000
 /** The longest time that a face alone keeps a lower one away. */
 const FACE_BLOCK_MS = 3000
+/** After a hit in the air, the rise and the fall do not take over for this long. */
+const BUMP_HOLD_MS = 700
 /** While a rub goes on, the face is renewed at most this often. */
 const RUB_RENEW_MS = 800
 
@@ -70,6 +79,7 @@ export class Director {
   private body: BodyState = 'standing'
   private airPhase: 'rise' | 'fall' | undefined
   private maxFall = 0
+  private bumpUntil = Number.NEGATIVE_INFINITY
   private shaken = false
   private dizzyUntil = Number.NEGATIVE_INFINITY
   private lifts: number[] = []
@@ -120,6 +130,7 @@ export class Director {
     this.body = 'standing'
     this.shaken = false
     this.dizzyUntil = Number.NEGATIVE_INFINITY
+    this.bumpUntil = Number.NEGATIVE_INFINITY
   }
 
   setSpeaking(speaking: boolean): void {
@@ -231,7 +242,7 @@ export class Director {
   }
 
   /** The motion state of the body. `vx` and `vy` are the speed of the pointer while held, and of the body in the air. */
-  motion(state: BodyState, vx = 0, vy = 0): void {
+  motion(state: BodyState, vx = 0, vy = 0, impact?: Impact): void {
     const now = this.options.clock.now()
     const before = this.body
     switch (state) {
@@ -260,6 +271,10 @@ export class Director {
         this.maxFall = Math.max(this.maxFall, vy)
         if (now < this.dizzyUntil)
           return
+        if (impact && impact.kind !== 'land' && this.trigger('bump'))
+          this.bumpUntil = now + BUMP_HOLD_MS
+        if (now < this.bumpUntil)
+          return
         if (vy < -RISE_SPEED && this.airPhase !== 'rise') {
           this.airPhase = 'rise'
           this.trigger('airRise')
@@ -271,7 +286,7 @@ export class Director {
         return
       }
       case 'landing': {
-        const heavy = this.maxFall >= HEAVY_FALL_SPEED
+        const heavy = Math.max(this.maxFall, impact?.kind === 'land' ? impact.vy : 0) >= HEAVY_FALL_SPEED
         this.maxFall = 0
         this.body = 'standing'
         if (before === 'held' || before === 'air')

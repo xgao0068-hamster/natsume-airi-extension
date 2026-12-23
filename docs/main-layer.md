@@ -193,8 +193,8 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
 - Taps on the head within 4 seconds of each other count as one row: the third and the fifth have their own rows.
 - A pointer that goes to and fro over her head, with no button down, is a rub.
 - From the motion of the body: lifted (another row for the third time within a minute), shaken, the rise and the
-  long fall, a light or a hard landing, sitting down, and a window that is gone under her or shook her off.
-  A hit on a wall or a ceiling has a row (`bump`), but the body process does not report one yet.
+  long fall, a hit on a side or on the top of the screen, a light or a hard landing, sitting down, and a window
+  that is gone under her or shook her off.
 - In the idle time she blinks, looks toward the pointer now and then, and does a small action every 9 to 20
   seconds. After 150 seconds without your hand she is also lost in thought, and late at night sleepy.
 - While she is quiet, hidden, in a game, or in do-not-disturb, she does nothing.

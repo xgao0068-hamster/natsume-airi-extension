@@ -1760,6 +1760,15 @@ describe('main layer: faces and actions (PRO-1159)', () => {
     ])
   })
 
+  it('winces when the body reports a hit on a side', async () => {
+    const t = await startReady({ body: true })
+    t.children[0]?.events.onMessage(airFrame(1, { impact: { kind: 'wall', vx: 900, vy: 100 } }))
+    expect(performed(t)).toEqual([
+      { v: 1, type: 'expression.set', name: 'brace', holdMs: 1200 },
+      { v: 1, type: 'action.play', name: 'flinch' },
+    ])
+  })
+
   it('does not take a move to the Dock as a fall', async () => {
     const t = await startReady({ body: true })
     t.children[0]?.events.onMessage(dockFrame(1, 60, ['left-window']))
