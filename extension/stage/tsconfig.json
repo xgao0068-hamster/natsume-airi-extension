@@ -6,7 +6,7 @@
     // The ported direction rules read `manifest.angles[0]` as a value, as the code they come from does.
     "noUncheckedIndexedAccess": false
   },
-  "include": ["src/**/*.ts", "../shared/**/*.ts"],
+  "include": ["src/**/*.ts", "preview/**/*.ts", "../shared/**/*.ts"],
   // The root project excludes this folder, and `extends` would carry that over.
   "exclude": []
 }

@@ -45,6 +45,16 @@ body {
   display: block;
 }
 
+/* The comic marks lie over her and under the bubble. A press on a mark goes through. */
+#marks {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
 #bubble {
   position: absolute;
   left: 0;

@@ -13,7 +13,7 @@ import { RubDetector, ShakeDetector } from './gestures'
 import { IDLE_BLINKS, IDLE_BORED, IDLE_NIGHT, IDLE_SITTING, IDLE_STANDING, PRIORITY, RUB_HOLD_MS, TRIGGERS } from './triggers'
 
 export interface DirectorStage {
-  face: (name: FaceName | 'neutral', options?: { intensity?: number, holdMs?: number, idle?: boolean }) => void
+  face: (name: FaceName | 'neutral', options?: { intensity?: number, holdMs?: number, idle?: boolean, symbols?: boolean }) => void
   action: (name: ActionName, idle: boolean) => void
   gaze: (x: number, y: number, durationMs: number) => void
   /** The face and the action end. */
@@ -154,6 +154,7 @@ export class Director {
         ...(performance.intensity === undefined ? {} : { intensity: performance.intensity }),
         ...(performance.holdMs === undefined ? {} : { holdMs: performance.holdMs }),
         ...(idle ? { idle } : {}),
+        ...(performance.plain ? { symbols: false } : {}),
       })
     }
     if (performance.action !== undefined)

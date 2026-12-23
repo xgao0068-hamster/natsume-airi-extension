@@ -117,6 +117,8 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       publishRegion()
     },
     onFault: code => reportFault(bridge, code),
+    marks: required('marks') as HTMLCanvasElement,
+    bubbleRect: () => bubble.currentRect,
     onGeometry: () => {
       publishFigure()
       bubble.relayout()
@@ -173,7 +175,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         bubble.hide()
         return
       case 'expression.set':
-        stage.setExpression(message.name, message.intensity, message.holdMs, message.idle)
+        stage.setExpression(message.name, message.intensity, message.holdMs, message.idle, message.symbols)
         return
       case 'action.play':
         stage.playAction(message.name, message.idle)

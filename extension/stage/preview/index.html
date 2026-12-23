@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- The offline preview, for development only. It is not part of the extension. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'">
+<title>夏目舞台离线预览</title>
+<link rel="stylesheet" href="/preview.css">
+</head>
+<body>
+<main>
+<div id="screen" class="light"><iframe id="stage" src="/stage/index.html" title="舞台"></iframe></div>
+<p id="status">舞台加载中……</p>
+</main>
+<nav id="controls"></nav>
+<script src="/preview.js"></script>
+</body>
+</html>

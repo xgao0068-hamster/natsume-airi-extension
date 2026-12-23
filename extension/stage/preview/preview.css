@@ -1,0 +1,56 @@
+/* The stage page has the same color scheme, so the frame of it stays see-through. */
+:root {
+  color-scheme: dark light;
+  font-family: "PingFang SC", sans-serif;
+  font-size: 13px;
+}
+
+body {
+  display: flex;
+  gap: 16px;
+  margin: 16px;
+}
+
+main {
+  position: sticky;
+  top: 16px;
+  align-self: flex-start;
+}
+
+#screen {
+  display: inline-block;
+  padding: 24px;
+}
+
+#screen.light {
+  background: #f4f4f4;
+}
+
+#screen.dark {
+  background: #202226;
+}
+
+#stage {
+  display: block;
+  width: 216px;
+  height: 312px;
+  border: 0;
+}
+
+#stage.size-80 {
+  width: 288px;
+  height: 416px;
+}
+
+#stage.size-100 {
+  width: 360px;
+  height: 520px;
+}
+
+nav section {
+  margin-bottom: 12px;
+}
+
+nav button {
+  margin: 0 4px 4px 0;
+}

@@ -95,6 +95,8 @@ export const stageInboundSchema = variant('type', [
     holdMs: optional(pipe(number(), integer(), minValue(100), maxValue(600_000))),
     /** A face of an idle time fades at the idle frame rate. */
     idle: optional(boolean()),
+    /** `false`: the face comes with no comic mark beside her head. */
+    symbols: optional(boolean()),
   }),
   /** One action, one time. `idle` marks a small action of an idle time, which is drawn at the idle frame rate. */
   strictObject({ v: version, type: literal('action.play'), name: picklist(ACTION_NAMES), idle: optional(boolean()) }),

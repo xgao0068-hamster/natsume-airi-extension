@@ -24,7 +24,7 @@ const anchorsSchema = object({
   format: literal(poseAnchorsFormat),
   canvas: object({ width: pipe(number()), height: pipe(number()) }),
   poses: object({
-    standing: object({ foot_ground_y: number(), chin_y: optional(number()) }),
+    standing: object({ foot_ground_y: number(), chin_y: optional(number()), headband_top_y: optional(number()), eye_y: optional(number()) }),
     sit: object({
       head_offset_px: pair,
       seat_surface_y: number(),
@@ -44,6 +44,9 @@ export interface PoseAnchors {
   standingFootY: number
   /** The chin of the standing pose, in canvas pixels. */
   standingChinY?: number
+  /** The top of the head and the eyes of the standing pose, in canvas pixels. The comic marks are placed by them. */
+  standingHeadTopY?: number
+  standingEyeY?: number
   sit: {
     /** How far the head of the pose is from the standing head, in canvas pixels. */
     headOffset: readonly [number, number]
@@ -65,6 +68,8 @@ export function parsePoseAnchors(json: unknown): PoseAnchors {
     canvas: { width: anchors.canvas.width, height: anchors.canvas.height },
     standingFootY: anchors.poses.standing.foot_ground_y,
     standingChinY: anchors.poses.standing.chin_y,
+    standingHeadTopY: anchors.poses.standing.headband_top_y,
+    standingEyeY: anchors.poses.standing.eye_y,
     sit: {
       headOffset: anchors.poses.sit.head_offset_px,
       seatSurfaceY: anchors.poses.sit.seat_surface_y,

@@ -174,6 +174,14 @@ describe('priority', () => {
   })
 })
 
+describe('the goodbye before a quiet time', () => {
+  it('asks for a face without a comic mark', () => {
+    const t = setup()
+    t.director.trigger('hushed')
+    expect(t.take()[0]).toMatchObject({ face: 'pout', symbols: false })
+  })
+})
+
 describe('quiet, a game, do-not-disturb, and hidden', () => {
   it('does nothing: no reaction, no small action, no blink, no look', () => {
     const t = setup()

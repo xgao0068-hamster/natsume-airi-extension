@@ -28,6 +28,12 @@ describe('the anchors of the poses', () => {
     expect(anchors.standingChinY).toBe(1186)
   })
 
+  it('reads the top of the head and the eyes, which the comic marks are placed by', () => {
+    const anchors = parsePoseAnchors({ ...json, poses: { ...json.poses, standing: { foot_ground_y: 2660, chin_y: 1186, headband_top_y: 141, eye_y: 923 } } })
+    expect(anchors.standingHeadTopY).toBe(141)
+    expect(anchors.standingEyeY).toBe(923)
+  })
+
   it('rejects another format, a missing pose, and a canvas without a size', () => {
     expect(() => parsePoseAnchors({ ...json, format: 'other' })).toThrow()
     expect(() => parsePoseAnchors({ ...json, poses: { standing: json.poses.standing, sit: json.poses.sit } })).toThrow()
