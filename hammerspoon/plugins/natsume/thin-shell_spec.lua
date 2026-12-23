@@ -16,7 +16,12 @@ local function make(saved)
     control[kind] = function() sent[#sent + 1] = { type = kind }; return true end
   end
   function control.size(scale) sent[#sent + 1] = { type = "size", scale = scale }; return true end
-  function control.say(text) sent[#sent + 1] = { type = "say", text = text }; return true end
+  -- As control.lua: true when the line was handed to a connection, and then delivered(ok) is called one time.
+  function control.say(text, delivered)
+    sent[#sent + 1] = { type = "say", text = text }
+    if delivered then delivered(true) end
+    return true
+  end
   function control.react(name) sent[#sent + 1] = { type = "react", name = name }; return true end
   function control.quiet(on, reason) sent[#sent + 1] = { type = "quiet", on = on, reason = reason }; return true end
   local svc = S.new({
@@ -190,7 +195,7 @@ it("专注姿势不认（study 不存在）：专注监视器退回只出气泡�
   eq(why, "extension")
 end)
 
-it("speakOnly 马上告诉等着听开头的人：声音时长是 0", function()
+it("speakOnly：气泡送到后没有声音时，告诉等着听开头的人时长是 0", function()
   local svc, sent = make()
   local secs
   svc.speakOnly("嗯？", function(n) secs = n end)
