@@ -326,4 +326,13 @@ it("扩展没在跑：不建连接；close 断掉订阅", function()
   eq(s.disconnected, true)
 end)
 
+it("旧扩展拒收 speak：不报错，不记日志", function()
+  local w = world()
+  eq(w.client.speak(1500), true)
+  w.sockets[1].connectDone()
+  w.sockets[1].callback('{"v":1,"ok":false,"reason":"invalid"}\n')
+  eq(w.client.open, 0)
+  eq(#w.logs, 0)
+end)
+
 T.done()

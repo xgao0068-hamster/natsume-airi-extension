@@ -577,7 +577,7 @@ local function voiced(opts)
   w.reacts, w.mouth = {}, {}
   for _, kind in ipairs({ "show", "hide", "home", "size", "quiet", "unlisten" }) do control[kind] = function() return true end end
   function control.react(name) w.reacts[#w.reacts + 1] = name; return true end
-  function control.speak(ms) w.mouth[#w.mouth + 1] = ms; return true end
+  function control.speak(ms) w.mouth[#w.mouth + 1] = ms; return not opts.speakFails end
   function control.probe(done) done(true) end
   function control.identity() return "a" end
   function control.listen(onEvent) w.event = onEvent end
@@ -796,6 +796,15 @@ it("摸头换着来和掉下来的每一句都有日语", function()
   for _, line in ipairs(S.TOUCH_LINES) do all[#all + 1] = line end
   for _, line in ipairs(L.HER_DAY) do all[#all + 1] = line end
   for _, line in ipairs(all) do ok(ja.say(line), "没有日语：" .. line) end
+end)
+
+it("speak 发不出去：声音照念，不报错", function()
+  local w = voiced({ speakFails = true })
+  w.svc.say("到点了")
+  local secs = {}
+  w.svc.speakOnly("嗯？", function(s) secs[#secs + 1] = s end)
+  same(w.spoken, { "ja:到点了", "ja:嗯？" })
+  same(secs, { 1.5 })
 end)
 
 T.done()

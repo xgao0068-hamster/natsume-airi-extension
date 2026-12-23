@@ -167,7 +167,7 @@ way of every line: bubble, voice, mouth. Without that connection the extension s
 | Line | Old trigger | Spoken now | Why not |
 | --- | --- | --- | --- |
 | A tap on her head | the extension (`subscribe`) | Yes, with the rules of the old body for the line | |
-| "……掉下来了。", "……喂。" | a window that closed or shook her off | Yes, one time in three, as before | |
+| "……掉下来了。", "……喂。" | a window that closed or shook her off | Yes. The line comes one time in three, as before | |
 | "打开 X 了。" | the launcher opened an application | Yes, with Raycast (see below) or with the launcher | |
 | Reminder due ("到点了：…") | `natsume-reminders` | Yes | While the extension is not running it is a system notification, without her voice |
 | Answers of the reminders ("记下了。" and others) | a button or a voice command | Yes | |
