@@ -285,7 +285,10 @@ a restart, or a call home shows the standing pose.
 
 A `body.frame` in the air makes a `motion.set` with the speed (at most one in 33 ms). The first frame on
 the ground after the air makes `landing` when it has the event `landed`, and `standing` when it has
-not. The lines `……掉下来了。` (a closed window) and `……喂。` (a shaking window)
+not. A frame with `impact` (she hit the ground, a side, or the top) puts the same `impact` on its
+`motion.set`: a hit in the air is not held back by the 33 ms limit, and a landing hit makes `landing`.
+The stage does not read it yet.
+The lines `……掉下来了。` (a closed window) and `……喂。` (a shaking window)
 come from the events `say-close` and `say-shake`; the body process picks the one time in three.
 
 ### What is kept

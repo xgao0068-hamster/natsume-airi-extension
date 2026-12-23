@@ -21,14 +21,14 @@
  * the sizes are multiplied by the share of the two.
  */
 import type { Rect, WindowRect } from './geometry'
-import type { BodyState, Landing, Segment, World } from './physics'
+import type { BodyState, Impact, Landing, Segment, World } from './physics'
 import type { WindowSnapshot } from './window-scanner'
 import type { Pending, SeatTarget, SeatWindow } from './window-seat'
 import type { CharacterPort, GroundState, MoveResult, Timer, WindowLine, WindowTracker } from './window-tracker'
 
 import { follow, LEFT, MINW, RIGHT } from './ground'
-import { advance, body as figureOf, K, segments, snap } from './physics'
-import { covers, same } from './window-rules'
+import { advance, body as figureOf, K, recover, segments, snap } from './physics'
+import { covers, ownToolbar, same } from './window-rules'
 import { confirm, SEAT, target as seatTarget, viewport } from './window-seat'
 import { createWindowTracker } from './window-tracker'
 
@@ -92,6 +92,8 @@ export interface FrameOut {
   events: FrameEvent[]
   /** She sits on a window that she was put on by hand. `below` is true when she sits on the board below the top edge. */
   sitting?: { below: boolean }
+  /** She hit the ground, a side, or the top since the last frame. The velocity is the one just before the hit. */
+  impact?: Impact
 }
 
 export interface CharacterDeps {
@@ -166,11 +168,15 @@ function areaOf(area: { x: number, y: number, width: number, height: number }): 
   return { x: area.x, y: area.y, w: area.width, h: area.height }
 }
 
-/** The places that the box may be on a display. */
-function worldOf(area: Rect, lay: Pick<Layout, 'fig' | 'boxHeight' | 'foot'>): World {
+/**
+ * The places that the box may be on a display. macOS keeps the stage window below the top of the area, so the
+ * top of the figure can go no higher than `figureTop` below it. A higher place would be drawn as a body that
+ * slides along the top of the screen.
+ */
+function worldOf(area: Rect, lay: Pick<Layout, 'fig' | 'boxHeight' | 'foot' | 'figureTop'>): World {
   const left = area.x - lay.fig.l
   const right = Math.max(left, area.x + area.w - lay.fig.r)
-  return { left, right, top: area.y, bh: lay.boxHeight, floor: area.y + area.h + lay.foot }
+  return { left, right, top: area.y + lay.figureTop, bh: lay.boxHeight, floor: area.y + area.h + lay.foot }
 }
 
 function hasPoint(area: Rect, x: number, y: number): boolean {
@@ -206,7 +212,7 @@ function layoutOf(info: WorldInfo): Layout {
     figureBottom: bottom,
     fig,
     sit,
-    world: worldOf(primary, { fig, boxHeight, foot }),
+    world: worldOf(primary, { fig, boxHeight, foot, figureTop: figure.y }),
     ownWindowId: info.ownWindowId,
   }
 }
@@ -335,15 +341,19 @@ export function createCharacter(deps: CharacterDeps) {
     const y = b.y - layout.windowHeight
     const on = standingOn()
     const id = on.kind === 'window' ? on.windowId : undefined
+    const impact = b.hit
+    b.hit = undefined
     const sit = mode === 'stand' ? sitting : undefined
     const sitKey = sit ? (sit.below ? 'board' : 'edge') : ''
     const unchanged = seq !== undefined && seq.x === x && seq.y === y && seq.kind === on.kind && seq.id === id && seq.sit === sitKey
-    if (!force && unchanged && all.length === 0 && mode !== 'air')
+    if (!force && unchanged && all.length === 0 && !impact && mode !== 'air')
       return
     seq = { x, y, kind: on.kind, id, sit: sitKey }
     const frame: FrameOut = { x, y, standingOn: on, events: [...new Set(all)].slice(0, 8) }
     if (sit)
       frame.sitting = { below: sit.below }
+    if (impact)
+      frame.impact = impact
     if (mode === 'air') {
       frame.vx = b.vx
       frame.vy = b.vy
@@ -393,10 +403,18 @@ export function createCharacter(deps: CharacterDeps) {
     return figureOf(b.x, b.y, { k: 1, bh: layout.boxHeight, foot: bodyFoot(), fig: layout.fig })
   }
 
+  /** Stops the flight or the recovery step after a landing. */
   function stopLoop() {
     loop?.stop()
     loop = undefined
     acc = 0
+    b.recover = undefined
+  }
+
+  /** Something else moves her now, so the recovery step ends where it is. */
+  function stopRecovery() {
+    if (b.recover !== undefined)
+      stopLoop()
   }
 
   function startLoop() {
@@ -415,7 +433,6 @@ export function createCharacter(deps: CharacterDeps) {
     sitting = undefined
     b.vx = 0
     b.vy = 0
-    b.on = undefined
     b.x = clampX(b.x)
     b.y = layout.world.floor
     ground = { kind: 'dock' }
@@ -436,7 +453,6 @@ export function createCharacter(deps: CharacterDeps) {
     sitting = undefined
     b.vx = 0
     b.vy = 0
-    b.on = undefined
     b.x = Math.max(segment.lo, Math.min(segment.hi, b.x))
     b.y = segment.y
     seat = b.x - f.x
@@ -447,18 +463,41 @@ export function createCharacter(deps: CharacterDeps) {
   }
 
   function land(landing: Landing) {
+    // Standing ends the flight loop and with it the recovery step, so the step is kept over it.
+    const rest = b.recover
     if (landing.floor === true || landing.id === undefined)
       standOnDock(['landed'])
     else
       standOnSegment(landing, ['landed'])
+    if (rest !== undefined && mode === 'stand') {
+      b.recover = rest
+      startLoop()
+    }
+  }
+
+  /** The short step after a landing. She stands already, and the window follows her. */
+  function recoveryTick(elapsed: number) {
+    acc += Math.min(elapsed, 0.25)
+    while (acc >= K.dt && b.recover !== undefined) {
+      acc -= K.dt
+      recover(b, K.dt)
+    }
+    // Her place on the window goes with her. It is measured from the frame that she was last placed on.
+    if (ground.kind === 'window' && ground.f)
+      seat = b.x - ground.f.x
+    if (b.recover === undefined)
+      stopLoop()
+    emitFrame()
   }
 
   function tick() {
-    if (!layout || mode !== 'air')
-      return stopLoop()
     const t = deps.now()
     const elapsed = Math.max(0, t - lastTick)
     lastTick = t
+    if (layout && mode === 'stand' && b.recover !== undefined)
+      return recoveryTick(elapsed)
+    if (!layout || mode !== 'air')
+      return stopLoop()
     const result = advance(b, acc, elapsed, layout.world, fallingToFloor ? undefined : platformSegments())
     acc = result.acc
     if (result.landed) {
@@ -474,6 +513,7 @@ export function createCharacter(deps: CharacterDeps) {
     if (game)
       return standOnDock(events)
     const [cx, cy] = capSpeed(vx, vy)
+    stopLoop()
     // She leaves a top edge. The landing sweep takes an edge that she is on or above, so she starts one point
     // below it, or she would land on the same edge in the first step.
     if (mode === 'stand' && ground.kind === 'window')
@@ -485,7 +525,6 @@ export function createCharacter(deps: CharacterDeps) {
     ground = { kind: 'air' }
     b.vx = cx
     b.vy = cy
-    b.on = undefined
     tracker.onGround('air')
     syncRate()
     startLoop()
@@ -512,6 +551,11 @@ export function createCharacter(deps: CharacterDeps) {
     if (!lay || !sit) {
       startFall(0, 0, ['left-window'])
       return { ok: false, reason: 'no-seat' }
+    }
+    // The window left full screen. A window that only slides with a change of desktop keeps its size.
+    if (ground.fullscreen && ground.f && (Math.abs(f.w - ground.f.w) > 2 || Math.abs(f.h - ground.f.h) > 2)) {
+      startFall(0, 0, ['left-window'])
+      return { ok: false, reason: 'left-full-screen' }
     }
     const { lo, hi } = seatRange(f)
     if (hi < lo) {
@@ -546,10 +590,15 @@ export function createCharacter(deps: CharacterDeps) {
   function seatCandidate(): SeatTarget | undefined {
     const lay = layout
     const sit = lay?.sit
-    if (!lay || !sit || !held || game || lay.fullscreen || mode !== 'held')
+    if (!lay || !sit || !held || game || mode !== 'held')
       return undefined
     const area = lay.workArea
-    const candidates: SeatWindow[] = wins.map(w => ({ ...w, stand: w.w >= MINW }))
+    // In full screen the pointer at the top brings out the toolbar, a window of its own in front of hers.
+    // It is the title bar of that window, so it does not hide the edge.
+    const shown = lay.fullscreen
+      ? wins.filter(w => !wins.some(s => s !== w && covers(s, area) && ownToolbar(s, w)))
+      : wins
+    const candidates: SeatWindow[] = shown.map(w => ({ ...w, stand: w.w >= MINW }))
     const middle = held.window.x + sit.center
     return seatTarget(
       candidates,
@@ -624,11 +673,10 @@ export function createCharacter(deps: CharacterDeps) {
     sitting = { below: tgt.below }
     b.vx = 0
     b.vy = 0
-    b.on = undefined
     b.x = tgt.x - lay.sit.center
     b.y = tgt.y + lay.sit.drop
     seat = b.x - f.x
-    ground = { kind: 'window', id: tgt.id, f: { ...f }, seatedByDrag: true }
+    ground = { kind: 'window', id: tgt.id, f: { ...f }, seatedByDrag: true, fullscreen: lay.fullscreen && covers(f, lay.workArea) }
     tracker.onGround('window', tgt.id)
     syncRate()
     emitFrame(['landed'], true)
@@ -648,6 +696,7 @@ export function createCharacter(deps: CharacterDeps) {
       if (!layout || mode !== 'stand' || ground.kind !== 'window')
         return { ok: false, reason: 'not-standing' }
       if (ground.id !== undefined && !sameRect(ground.f, f)) {
+        stopRecovery()
         const now = deps.now()
         if (recentWindowMotion?.id === ground.id && now - recentWindowMotion.at < MISSING_WINDOW_SECONDS)
           recentWindowMotion.at = now
@@ -680,6 +729,7 @@ export function createCharacter(deps: CharacterDeps) {
     push(dx: number, vx: number) {
       if (!layout || mode !== 'stand')
         return
+      stopRecovery()
       const wanted = b.x + dx
       const next = clampX(wanted)
       if (ground.kind === 'window' && ground.id !== undefined && ground.f) {
@@ -879,6 +929,7 @@ export function createCharacter(deps: CharacterDeps) {
   // ---------------------------------------------------------------------------
 
   function setWorld(info: WorldInfo) {
+    stopRecovery()
     const previous = layout
     layout = layoutOf(info)
     away = false
@@ -936,6 +987,7 @@ export function createCharacter(deps: CharacterDeps) {
     stopLoop()
     b.vx = 0
     b.vy = 0
+    b.hit = undefined
     pendingSeat = undefined
     if (x !== undefined && y !== undefined)
       useArea(areaAt(x, y))
@@ -991,7 +1043,7 @@ export function createCharacter(deps: CharacterDeps) {
       return standOnDock(['landed'])
     if (seatTgt && sitOn(seatTgt))
       return
-    const snapped = snap(platformSegments(), b.x, b.y)
+    const snapped = snap(platformSegments(), b.x, b.y, Math.hypot(...capSpeed(vx, vy)))
     if (snapped)
       return standOnSegment(snapped, ['landed'])
     startFall(vx, vy, [])

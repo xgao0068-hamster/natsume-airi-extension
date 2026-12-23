@@ -50,6 +50,8 @@ const sequence = pipe(number(), integer(), minValue(0), maxValue(Number.MAX_SAFE
 const name = pipe(string(), minLength(1), maxLength(LIMITS.nameChars))
 const text = pipe(string(), maxLength(LIMITS.textChars))
 const faultText = pipe(string(), maxLength(LIMITS.faultChars))
+/** A hit on the ground, a side, or the top of the screen. The velocity is the one just before the hit. */
+const impact = strictObject({ kind: picklist(['land', 'wall', 'ceiling']), vx: velocity, vy: velocity })
 
 const rectangle = strictObject({
   x: coordinate,
@@ -118,7 +120,8 @@ export const stageInboundSchema = variant('type', [
    * What she does with her body: held, sitting, in the air, landing, or standing. The stage shows a pose for it:
    * the carried pose while she is held, the sit pose while she sits, and the standing pose for the rest.
    * `vx` and `vy` are the speed of the pointer while she is held and the speed of the body in the air, in points
-   * per second. `board` is true while she sits on the board below the top edge of a window.
+   * per second. `board` is true while she sits on the board below the top edge of a window. `impact` comes with
+   * the message of the moment she hits something.
    */
   strictObject({
     v: version,
@@ -127,6 +130,7 @@ export const stageInboundSchema = variant('type', [
     vx: optional(velocity),
     vy: optional(velocity),
     board: optional(boolean()),
+    impact: optional(impact),
   }),
   /**
    * The line that shows where she will sit while she is held. It is drawn at the top edge of a window, or at the
@@ -328,6 +332,8 @@ export const bodyOutboundSchema = variant('type', [
     vy: optional(velocity),
     /** She sits on a window she was put on by hand. `below` is true when she sits on the board below the top edge. */
     sitting: optional(strictObject({ below: boolean() })),
+    /** She hit something since the last frame. */
+    impact: optional(impact),
     /**
      * `say-close` and `say-shake` ask for the line of a window that closed and of a window that shook her
      * off. The body process decides when to say them, one time in three. The text is in the main layer.
