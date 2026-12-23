@@ -1,4 +1,5 @@
 import type { BodyInbound, BodyOutbound, ControlCommand, StageInbound } from '../shared'
+import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
 import type { OfficialWindow } from './official-windows'
@@ -41,6 +42,11 @@ export interface MainLayerDeps {
   display: DisplayPort
   listOfficialWindows: () => readonly OfficialWindow[]
   openOfficialChat?: (current: () => boolean, activateHost: () => void) => Promise<boolean>
+  /**
+   * Keeps the selected chat of the official main window from staying empty (see `airi-session-guard.ts`). It
+   * calls `report` with the result of each install, and returns the function that removes the guard.
+   */
+  guardOfficialSession?: (report: (state: SessionGuardState | 'failed') => void) => () => void
   /**
    * Calls the callback when a window of the app is shown. It returns the function that stops the watch.
    * Without it the official window is only looked at on a timer.
@@ -151,6 +157,7 @@ export class MainLayer {
   private officialSince: number | undefined
   private officialMissLogged = false
   private stopOfficialWatch: (() => void) | undefined
+  private stopSessionGuard: (() => void) | undefined
   private blindTimer: TimerHandle | undefined
   private stopQuitWatch: (() => void) | undefined
   private controlOpening: Promise<void> | undefined
@@ -232,6 +239,7 @@ export class MainLayer {
         void this.dispose()
       })
       this.stopOfficialWatch = this.deps.watchOfficialWindows?.(this.guard('official-shown', () => this.enforceOfficial()))
+      this.startSessionGuard()
       if (assets.body)
         this.startBody()
       this.startChannel()
@@ -244,6 +252,23 @@ export class MainLayer {
       logger.warn(logLine('start-failed', { error: errorName(error) }))
       await this.dispose()
       return { started: false, reason: 'window-failed' }
+    }
+  }
+
+  /** A guard that cannot start or install leaves everything else as it is. */
+  private startSessionGuard(): void {
+    const { logger } = this.deps
+    try {
+      this.stopSessionGuard = this.deps.guardOfficialSession?.((state) => {
+        const line = logLine('session-guard', { reason: state })
+        if (state === 'installed' || state === 'already' || state === 'stopped')
+          logger.info(line)
+        else
+          logger.warn(line)
+      })
+    }
+    catch (error) {
+      logger.warn(logLine('session-guard', { reason: errorName(error) }))
     }
   }
 
@@ -268,6 +293,8 @@ export class MainLayer {
     this.clearSpeechTimer()
     this.stopOfficialWatch?.()
     this.stopOfficialWatch = undefined
+    this.stopSessionGuard?.()
+    this.stopSessionGuard = undefined
     this.stopQuitWatch?.()
     this.stopQuitWatch = undefined
     this.stopSystemWatch?.()

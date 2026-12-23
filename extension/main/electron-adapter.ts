@@ -1,6 +1,7 @@
 import type * as ElectronModule from 'electron'
 
 import type { AiriChatMode } from './airi-chat'
+import type { SessionGuardState } from './airi-session-guard'
 import type { BodyInbound } from '../shared'
 import type { SocketLike } from './channel-client'
 import type { MainLayerDeps } from './main-layer'
@@ -15,6 +16,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 import { focusAiriChatComposer, prepareAiriChat } from './airi-chat'
+import { installSessionGuard, removeSessionGuard } from './airi-session-guard'
 import { utilityChildHandle } from './body-child'
 import { chatRoute, isChatUrl, pickChatWindow } from './official-windows'
 import { STAGE_WINDOW_OPTIONS } from './stage-window'
@@ -224,15 +226,65 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       }))
   }
 
+  const rendererUrl = (): URL => pathToFileURL(join(app.getAppPath(), 'out', 'bundle', 'renderer', 'index.html'))
+
+  /** The official main window: the character page that leads the synced state and takes the channel input. */
+  function isMainPage(window: ElectronModule.BrowserWindow, renderer: URL): boolean {
+    if (window.isDestroyed() || ownIds.has(window.id))
+      return false
+    const url = URL.parse(window.webContents.getURL())
+    return url?.protocol === renderer.protocol && url.pathname === renderer.pathname
+      && url.hash === '#/' && url.searchParams.get('synced-leader') === 'true'
+  }
+
+  /** Puts the session guard into the official main page, also after a reload. */
+  function guardOfficialSession(report: (state: SessionGuardState | 'failed') => void): () => void {
+    const renderer = rendererUrl()
+    const watched = new Map<ElectronModule.BrowserWindow, () => void>()
+    let stopped = false
+    const install = (window: ElectronModule.BrowserWindow): void => {
+      if (stopped || !isMainPage(window, renderer))
+        return
+      void window.webContents.executeJavaScript(`(${installSessionGuard.toString()})()`).then(
+        (state: SessionGuardState) => {
+          if (!stopped)
+            report(state)
+        },
+        () => {
+          if (!stopped)
+            report('failed')
+        },
+      )
+    }
+    const watch = (window: ElectronModule.BrowserWindow): void => {
+      if (window.isDestroyed())
+        return
+      const loaded = (): void => install(window)
+      window.webContents.on('did-finish-load', loaded)
+      watched.set(window, loaded)
+      window.once('closed', () => watched.delete(window))
+      install(window)
+    }
+    const created = (_event: ElectronModule.Event, window: ElectronModule.BrowserWindow): void => watch(window)
+    BrowserWindow.getAllWindows().forEach(watch)
+    app.on('browser-window-created', created)
+    return () => {
+      stopped = true
+      app.removeListener('browser-window-created', created)
+      for (const [window, loaded] of watched) {
+        if (window.isDestroyed())
+          continue
+        window.webContents.removeListener('did-finish-load', loaded)
+        if (isMainPage(window, renderer))
+          void window.webContents.executeJavaScript(`(${removeSessionGuard.toString()})()`).catch(() => undefined)
+      }
+      watched.clear()
+    }
+  }
+
   async function openOfficialChat(current: () => boolean, activateHost: () => void): Promise<boolean> {
-    const renderer = pathToFileURL(join(app.getAppPath(), 'out', 'bundle', 'renderer', 'index.html'))
-    const character = BrowserWindow.getAllWindows().find((window) => {
-      if (window.isDestroyed() || ownIds.has(window.id))
-        return false
-      const url = URL.parse(window.webContents.getURL())
-      return url?.protocol === renderer.protocol && url.pathname === renderer.pathname
-        && url.hash === '#/' && url.searchParams.get('synced-leader') === 'true'
-    })
+    const renderer = rendererUrl()
+    const character = BrowserWindow.getAllWindows().find(window => isMainPage(window, renderer))
     let mode: AiriChatMode | undefined
     if (character) {
       const prepared = await character.webContents.executeJavaScript(`(${prepareAiriChat.toString()})()`).catch(() => false)
@@ -319,6 +371,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     },
     listOfficialWindows,
     openOfficialChat,
+    guardOfficialSession,
     watchOfficialWindows,
     onQuit: (callback) => {
       app.once('before-quit', callback)

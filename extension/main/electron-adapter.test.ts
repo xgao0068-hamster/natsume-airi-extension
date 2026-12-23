@@ -134,3 +134,42 @@ describe('opening the official floating chat', () => {
     expect(floating.webContents.executeJavaScript).not.toHaveBeenCalled()
   })
 })
+
+describe('the session guard of the official main window', () => {
+  const page = 'file:///home/user/airi/out/bundle/renderer/index.html'
+
+  function officialWindow(id: number, url: string) {
+    const loads = new Set<() => void>()
+    return {
+      id,
+      loads,
+      isDestroyed: () => false,
+      once: vi.fn(),
+      webContents: {
+        getURL: () => url,
+        executeJavaScript: vi.fn(async (_code: string) => 'installed'),
+        on: (_event: string, listener: () => void) => loads.add(listener),
+        removeListener: (_event: string, listener: () => void) => loads.delete(listener),
+      },
+    }
+  }
+
+  it('goes into the main page only, again after a reload, and is removed at the stop', async () => {
+    const main = officialWindow(1, `${page}?synced-leader=true#/`)
+    const others = [officialWindow(2, `${page}#/inlay`), officialWindow(3, `${page}?synced-leader=true#/settings`)]
+    const electron = {
+      app: { getAppPath: () => '/home/user/airi', on: vi.fn(), removeListener: vi.fn() },
+      BrowserWindow: { getAllWindows: () => [main, ...others] },
+    } as unknown as Electron
+    const report = vi.fn()
+    const stop = createElectronDeps(electron, { extensionDir: '/home/user/extension' }).guardOfficialSession!(report)
+    main.loads.forEach(load => load())
+    await vi.waitFor(() => expect(report.mock.calls).toEqual([['installed'], ['installed']]))
+    for (const window of others)
+      expect(window.webContents.executeJavaScript).not.toHaveBeenCalled()
+    stop()
+    expect(main.webContents.executeJavaScript).toHaveBeenCalledTimes(3)
+    expect(main.webContents.executeJavaScript.mock.calls[2]![0]).toContain('__natsumeSessionGuard?.stop()')
+    expect(main.loads.size).toBe(0)
+  })
+})

@@ -9,7 +9,7 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { openControlSocket } from './control-socket'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
@@ -1489,6 +1489,32 @@ describe('main layer: what a stop leaves behind', () => {
       await t.layer.dispose()
       expect(t.writes).toEqual([])
     }
+  })
+
+  it('keeps the session guard while it runs, and logs only the reason of an install', async () => {
+    const t = await setup()
+    const stopGuard = vi.fn()
+    t.deps.guardOfficialSession = (report) => {
+      report('installed')
+      report('no-store')
+      return stopGuard
+    }
+    expect(await t.layer.start()).toEqual({ started: true })
+    expect(t.logger.lines.filter(line => line.includes('session-guard'))).toEqual([
+      expect.stringContaining('installed'),
+      expect.stringContaining('no-store'),
+    ])
+    expect(stopGuard).not.toHaveBeenCalled()
+    await t.layer.dispose()
+    expect(stopGuard).toHaveBeenCalledOnce()
+  })
+
+  it('starts all the same when the session guard cannot start', async () => {
+    const t = await setup()
+    t.deps.guardOfficialSession = () => {
+      throw new Error('no page')
+    }
+    expect(await t.layer.start()).toEqual({ started: true })
   })
 
   it('leaves no listener for the quit of the app', async () => {
