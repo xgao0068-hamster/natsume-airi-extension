@@ -204,6 +204,20 @@ describe('message channels', () => {
     expect(bodyOutboundChannel.parse({ v: 1, type: 'body.hint', state: 'maybe' })).toMatchObject({ ok: false })
   })
 
+  it('takes a hit on a body frame and on the pose, and nothing but its kind and velocity', () => {
+    const impact = { kind: 'land', vx: -300, vy: 1600 }
+    const frame = { v: 1, type: 'body.frame', seq: 1, x: 0, y: 0, standingOn: { kind: 'dock' }, events: ['landed'] }
+    const motion = { v: 1, type: 'motion.set', state: 'landing' }
+    for (const kind of ['land', 'wall', 'ceiling']) {
+      expect(bodyOutboundChannel.parse({ ...frame, impact: { ...impact, kind } })).toMatchObject({ ok: true })
+      expect(stageInboundChannel.parse({ ...motion, impact: { ...impact, kind } })).toMatchObject({ ok: true })
+    }
+    for (const bad of [{ ...impact, kind: 'kick' }, { ...impact, title: 'x' }, { ...impact, vy: Number.NaN }, { kind: 'land' }]) {
+      expect(bodyOutboundChannel.parse({ ...frame, impact: bad })).toMatchObject({ ok: false })
+      expect(stageInboundChannel.parse({ ...motion, impact: bad })).toMatchObject({ ok: false })
+    }
+  })
+
   it('does not put the value of a field into the failure detail', () => {
     const secret = 'PRIVATE-CHAT-TEXT'
     const result = controlChannel.parse({ v: 1, type: 'say', text: secret.repeat(200) })

@@ -12,56 +12,82 @@
  */
 import type { Rect, WindowRect } from './geometry'
 
-export interface PhysicsConstants {
+/** The numbers that change how heavy the body feels. A set of them is one "feel". */
+export interface Feel {
+  /** The gravity, in points per second squared. It is the same while rising and while falling. */
+  g: number
+  /** The fraction of the vertical speed that is kept, reversed, when the head hits the top of the screen. */
+  ceilingKeepY: number
+  /** The fraction of the horizontal speed that is kept when the head hits the top of the screen. */
+  ceilingKeepX: number
+  /** The fraction of the horizontal speed that is kept, reversed, when the body bounces off a wall. */
+  wallKeep: number
+  /** The part of the horizontal air drag that does not depend on the speed, per second. */
+  drag: number
+  /** The part of the horizontal air drag that grows with the speed, per point. */
+  dragSpeed: number
+  /** The longest recovery step after a landing, in points. */
+  recoverMax: number
+}
+
+/** The feels that can be chosen. Change `FEEL` to use another one. */
+export const FEELS = {
+  realistic: { g: 2600, ceilingKeepY: 0.35, ceilingKeepX: 0.65, wallKeep: 0.42, drag: 0.1, dragSpeed: 0.00012, recoverMax: 46 },
+  light: { g: 1500, ceilingKeepY: 0.55, ceilingKeepX: 0.8, wallKeep: 0.62, drag: 0.3, dragSpeed: 0.00022, recoverMax: 60 },
+  steady: { g: 3900, ceilingKeepY: 0.15, ceilingKeepX: 0.5, wallKeep: 0.2, drag: 0.1, dragSpeed: 0.0001, recoverMax: 24 },
+} satisfies Record<string, Feel>
+
+/** The feel in use. This is the only line to change for another feel. */
+export const FEEL: keyof typeof FEELS = 'realistic'
+
+export interface PhysicsConstants extends Feel {
   /** The fixed step in seconds. */
   dt: number
-  /** The gravity while rising, in points per second squared. */
-  gUp: number
-  /** The gravity while falling. It is higher than `gUp`, so the body does not float. */
-  gDown: number
   /** The speed limit of a throw, in points per second. */
   maxV: number
   /** The speed limit of a fall. */
   maxFall: number
-  /** The horizontal air drag, per second. */
-  drag: number
   /** Unused by the code in this module. Kept from the original constants. */
   maxT: number
   /** What happens at the left and right edge of the screen. */
   wall: 'bounce' | 'slide'
-  /** The fraction of the horizontal speed that is kept, reversed, when the body bounces off a wall. */
-  bounce: number
+  /** A hit on a wall that is slower than this does not bounce, so a body that leans on a wall does not shake. */
+  wallMin: number
   /** Unused by the code in this module. Kept from the original constants. */
   restitution: number
   /** Unused by the code in this module. Kept from the original constants. */
   hopMin: number
-  /** The deceleration of the body while it slides on a segment, in points per second squared. */
-  friction: number
   /** Unused by the code in this module. Kept from the original constants. */
   slideMin: number
   /** The release snaps to a segment when the feet are at most this far above it. */
   snapUp: number
   /** The release snaps to a segment when the feet are at most this far below it. */
   snapDown: number
+  /** A release that is faster than this, in points per second, is a throw: it does not snap. */
+  snapSpeed: number
+  /** The length of the recovery step for each point per second of horizontal speed at the landing, in seconds. */
+  recoverPerSpeed: number
+  /** The time constant of the recovery step, in seconds. */
+  recoverTau: number
 }
 
 /** The tuning numbers. The object is mutable on purpose, so a caller can tune it. */
 export const K: PhysicsConstants = {
+  ...FEELS[FEEL],
   dt: 1 / 60,
-  gUp: 2200,
-  gDown: 3200,
   maxV: 3500,
   maxFall: 2600,
-  drag: 0.6,
   maxT: 4,
   wall: 'bounce',
-  bounce: 0.3,
+  wallMin: 120,
   restitution: 0.12,
   hopMin: 900,
-  friction: 2400,
   slideMin: 60,
   snapUp: 24,
   snapDown: 60,
+  snapSpeed: 250,
+  recoverPerSpeed: 0.04,
+  recoverTau: 0.04,
 }
 
 /** A mouse position at a time in seconds. */
@@ -208,10 +234,13 @@ export function covered(figure: Rect, wins: readonly Rect[], index: number): boo
 }
 
 /**
- * Whether the release is close enough to a top edge to stand on it at once. The feet must be at most
- * `snapUp` above and `snapDown` below the edge, and `x` must be in range. The nearest segment wins.
+ * Whether the release is close enough to a top edge to stand on it at once. The body must be put down
+ * gently: `speed` is at most `snapSpeed`. The feet must be at most `snapUp` above and `snapDown` below the
+ * edge, and `x` must be in range. The nearest segment wins.
  */
-export function snap(segs: readonly Segment[], x: number, feet: number): Segment | undefined {
+export function snap(segs: readonly Segment[], x: number, feet: number, speed = 0): Segment | undefined {
+  if (speed > K.snapSpeed)
+    return undefined
   let best: Segment | undefined
   let bd: number | undefined
   for (const s of segs) {
@@ -224,20 +253,31 @@ export function snap(segs: readonly Segment[], x: number, feet: number): Segment
   return best
 }
 
-/** The state of the body. `x` is the left edge of the box and `y` is the bottom. `on` is the segment she slides on. */
+/** A hit on the top of the screen, on a side of the screen, or on the ground. */
+export interface Impact {
+  kind: 'land' | 'wall' | 'ceiling'
+  /** The velocity just before the hit, in points per second. */
+  vx: number
+  vy: number
+}
+
+/** The state of the body. `x` is the left edge of the box and `y` is the bottom. */
 export interface BodyState {
   x: number
   y: number
   vx: number
   vy: number
-  on?: Landing
+  /** The hit that nobody has read yet. The caller clears it. */
+  hit?: Impact
+  /** The part of the recovery step after a landing that is still to do, in points. Positive is right. */
+  recover?: number
 }
 
 export interface World {
   /** The range of the left edge of the box. */
   left: number
   right: number
-  /** The top of the screen. */
+  /** The highest place of the top of the figure. */
   top: number
   /** The height of the box. */
   bh: number
@@ -245,58 +285,70 @@ export interface World {
   floor: number
 }
 
+/** Keeps one hit until it is read: a landing wins, and else the faster hit. */
+function record(b: BodyState, hit: Impact): void {
+  if (!b.hit || hit.kind === 'land' || Math.hypot(hit.vx, hit.vy) > Math.hypot(b.hit.vx, b.hit.vy))
+    b.hit = hit
+}
+
 /**
- * One fixed step. It returns the segment she has stopped on, or `undefined` while she still moves.
+ * The recovery step for a landing at `x` with the horizontal speed `vx`: a short distance in the
+ * direction of the speed, at most `recoverMax`, that does not leave `[lo, hi]`.
+ */
+export function recovery(x: number, vx: number, lo: number, hi: number): number {
+  const d = Math.sign(vx) * Math.min(K.recoverMax, Math.abs(vx) * K.recoverPerSpeed)
+  const move = Math.max(lo, Math.min(hi, x + d)) - x
+  return Math.abs(move) < 0.5 ? 0 : move
+}
+
+/** One fixed step of the recovery step. It is fast at first and slow at the end. It returns `true` when done. */
+export function recover(b: BodyState, dt: number): boolean {
+  const left = b.recover ?? 0
+  let move = left * (1 - Math.exp(-dt / K.recoverTau))
+  if (Math.abs(left - move) < 0.5)
+    move = left
+  b.x = b.x + move
+  b.recover = move === left ? undefined : left - move
+  return b.recover === undefined
+}
+
+/**
+ * One fixed step in the air. It returns the segment she has landed on, or `undefined` while she still flies.
  *
- * In the air: the gravity is `gUp` while rising and `gDown` while falling, the fall speed is limited,
- * and the horizontal speed has air drag. A screen side bounces her back (`wall` = `bounce`) or holds
- * her (`slide`). The top of the screen stops the rise. The landing is a sweep: of the top edges that
- * the feet crossed in this step, the first one that is hit wins, so a fast throw does not tunnel.
- * She does not land on a top edge while she moves up.
+ * The gravity is the same while rising and while falling, and the fall speed is limited. The horizontal
+ * speed has air drag that grows with the speed. A screen side bounces her back (`wall` = `bounce`) by the
+ * speed of the hit, and holds her when the hit is slow or `wall` is `slide`. The top of the screen
+ * throws her back down and takes a part of the horizontal speed. The landing is a sweep: of the top
+ * edges that the feet crossed in this step, the first one that is hit wins, so a fast throw does not
+ * tunnel. She does not land on a top edge while she moves up.
  *
- * The landing does not bounce, and it clears the horizontal speed. The landing animation shows
- * the body settling, not the physics.
+ * The landing does not bounce, and it clears the speed. It sets `recover`, the short step that the
+ * caller does with `recover()`. Each hit is left in `b.hit`.
  */
 export function step(b: BodyState, dt: number, w: World, segs?: readonly Segment[]): Landing | undefined {
-  if (b.on) { // sliding on a top edge
-    const s = b.on
-    const dv = K.friction * dt
-    if (Math.abs(b.vx) <= dv)
-      b.vx = 0
-    else
-      b.vx = b.vx - dv * (b.vx > 0 ? 1 : -1)
-    b.x = b.x + b.vx * dt
-    const lo = s.floor ? w.left : s.lo
-    const hi = s.floor ? w.right : s.hi
-    if (b.x < lo || b.x > hi) {
-      if (s.floor) {
-        b.x = Math.max(lo, Math.min(hi, b.x))
-        b.vx = 0
-      }
-      else { // slid off the end: fall
-        b.on = undefined
-        b.vy = 0
-        return undefined
-      }
-    }
-    if (b.vx === 0)
-      return s
-    return undefined
-  }
   const px = b.x
   const py = b.y
-  b.vy = Math.min(K.maxFall, b.vy + (b.vy < 0 ? K.gUp : K.gDown) * dt)
-  b.vx = b.vx * Math.max(0, 1 - K.drag * dt)
+  const speed = Math.hypot(b.vx, b.vy)
+  b.vy = Math.min(K.maxFall, b.vy + K.g * dt)
+  b.vx = b.vx * Math.max(0, 1 - (K.drag + K.dragSpeed * speed) * dt)
   b.x = b.x + b.vx * dt
   b.y = b.y + b.vy * dt
   if (b.x < w.left || b.x > w.right) {
     b.x = Math.max(w.left, Math.min(w.right, b.x))
-    b.vx = K.wall === 'bounce' ? -b.vx * K.bounce : 0
+    if (K.wall === 'bounce' && Math.abs(b.vx) >= K.wallMin) {
+      record(b, { kind: 'wall', vx: b.vx, vy: b.vy })
+      b.vx = -b.vx * K.wallKeep
+    }
+    else {
+      b.vx = 0
+    }
   }
-  if (b.y - w.bh < w.top) {
+  // Only a body that moves up hits the top. One that starts above it and falls is left to fall.
+  if (b.vy < 0 && b.y - w.bh < w.top) {
+    record(b, { kind: 'ceiling', vx: b.vx, vy: b.vy })
     b.y = w.top + w.bh
-    if (b.vy < 0)
-      b.vy = 0
+    b.vy = -b.vy * K.ceilingKeepY
+    b.vx = b.vx * K.ceilingKeepX
   }
   if (b.vy <= 0)
     return undefined
@@ -323,6 +375,9 @@ export function step(b: BodyState, dt: number, w: World, segs?: readonly Segment
   else {
     return undefined
   }
+  record(b, { kind: 'land', vx: b.vx, vy: b.vy })
+  const move = recovery(b.x, b.vx, best.floor ? w.left : best.lo, best.floor ? w.right : best.hi)
+  b.recover = move === 0 ? undefined : move
   b.vy = 0
   b.vx = 0
   return best
