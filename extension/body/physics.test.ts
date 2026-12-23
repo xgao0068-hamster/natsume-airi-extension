@@ -274,10 +274,10 @@ describe('the recovery step after a landing', () => {
     return steps
   }
 
-  it('goes in the direction of the speed, by 0.04 of it, at most 46 points', () => {
+  it('goes in the direction of the speed, by 0.04 of it, at most the limit of the feel', () => {
     expect(recovery(500, 500, 0, 1000)).toBeCloseTo(20)
     expect(recovery(500, -500, 0, 1000)).toBeCloseTo(-20)
-    expect(recovery(500, 3000, 0, 1000)).toBe(46)
+    expect(recovery(500, 3000, 0, 1000)).toBe(K.recoverMax)
     expect(recovery(500, 0, 0, 1000)).toBe(0)
   })
 

@@ -1322,7 +1322,7 @@ describe('the recovery step after a landing', () => {
     t.start()
     const { landed, last } = land(t, 300, 400, 600)
     expect(last.x - landed.x).toBeGreaterThan(10)
-    expect(last.x - landed.x).toBeLessThanOrEqual(46)
+    expect(last.x - landed.x).toBeLessThanOrEqual(K.recoverMax)
     expect(last.y).toBe(landed.y)
     expect(last.standingOn).toEqual({ kind: 'dock' })
     const count = t.frames.length
@@ -1334,8 +1334,11 @@ describe('the recovery step after a landing', () => {
     const t = setup()
     t.start()
     t.character.onSnapshot(snapshot([WINDOW_4]))
-    // The range of the left edge of the box is 450 to 820. She lands at about 813, and the step would take her past 820.
-    const { landed, last } = land(t, 732, 100, 300)
+    // How far the same throw flies before it lands. It depends on the feel in use.
+    const drift = land(t, 500, 100, 300).landed.x - 500
+    t.frames.length = 0
+    // The range of the left edge of the box is 450 to 820. She lands at 813, and the step would take her past 820.
+    const { landed, last } = land(t, 813 - drift, 100, 300)
     expect(landed.x).toBeGreaterThan(805)
     expect(last.standingOn).toEqual({ kind: 'window', windowId: 4 })
     expect(last.x).toBeCloseTo(820)
