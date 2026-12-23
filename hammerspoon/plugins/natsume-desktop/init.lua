@@ -262,6 +262,7 @@ return {
       wechatReadable = function() return D.w.wechat ~= nil and D.w.wechat.readable() end,   -- 这台读得到未读数没有（面板用）
       osuLine = function() return D.w.osu and D.w.osu.chat() end,       -- 后3：聊天「此刻」那一行（今天没打、osu.chat 关了 → nil）
       osuStats = function() return D.w.osu and D.w.osu.report() end,    -- 后4：启动器「osu! 记录」：{ today, week } 或 { off = true }
+      meeting = function() return F.meeting == true end,   -- the thin shell: no voice in a meeting
       gaming = function() return F.game == true end,     -- 打游戏：走动、托腮、提醒事项都看这个
       -- 别的插件经桌面互动说一句（#180：提醒事项到点那句要过闸门、带选项小卡）：参数和 say.lua 的 say(条, 动作, 话, opts) 一样，原样转过去
       say = function(kind, pose, text, opts) if D and D.say then return D.say(kind, pose, text, opts) end end,

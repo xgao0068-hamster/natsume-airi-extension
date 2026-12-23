@@ -50,6 +50,7 @@ end
 -- 真出声 / 出气泡（不过 gate）：N = 夏目本体，voiced = 要不要念
 function S.out(N, kind, pose, text, voiced)
   if not voiced and N.hush then N.hush(text) end
+  if kind == "meeting" and N.announce then N.announce(text) end   -- the thin shell: her own lines about a meeting may be spoken
   local r = S.react(kind, pose)
   local fb = pose and { feedback = pose } or nil      -- 要的动作名带给夏目：动作包里有对应动作就播（natsume/feedback-table.json，11-08）
   if r and WITH_TEXT[r] then N.react(r, text, fb)

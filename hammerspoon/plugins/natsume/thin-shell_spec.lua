@@ -555,4 +555,149 @@ it("扩展离线时不报看得见：套接字文件不在，或在但没人接�
   hs.fs.attributes, hs.application.watcher, hs.application.frontmostApplication = real.attributes, real.appWatcher, real.front
 end)
 
+T.section("声音：气泡送到了才念，安静规则照旧身体")
+
+-- 控制口、日语对照、声音都是假的。opts.deliver = false：扩展没收下；opts.sent = false：连发都没发出去；
+-- opts.hold：送达回调先不调，攒在 w.pending。
+local function voiced(opts)
+  opts = opts or {}
+  local w = { bubbles = {}, spoken = {}, notes = {}, stops = 0, pending = {}, clock = 100, switches = { dnd = false, game = false } }
+  local control = {}
+  for _, kind in ipairs({ "show", "hide", "home", "size", "react", "quiet" }) do control[kind] = function() return true end end
+  function control.say(text, delivered)
+    w.bubbles[#w.bubbles + 1] = text
+    if opts.sent == false then return false end
+    local function answer() delivered(opts.deliver ~= false) end
+    if opts.hold then w.pending[#w.pending + 1] = answer else answer() end
+    return true
+  end
+  local saved = opts.saved or {}
+  w.svc = S.new({
+    control = control,
+    ja = { say = function(text) if text ~= "没有对应。" then return "ja:" .. text end end },
+    voice = {
+      say = function(text, onStart) w.spoken[#w.spoken + 1] = text; if onStart then onStart(opts.seconds or 1.5) end end,
+      stop = function() w.stops = w.stops + 1 end,
+      note = function(text) w.notes[#w.notes + 1] = text end,
+    },
+    store = { get = function(k) return saved[k] end, set = function(k, v) saved[k] = v end },
+    switches = function() return w.switches end,
+    listening = function() return w.listening end,
+    meeting = function() return w.meeting end,
+    now = function() return w.clock end,
+    log = function() end,
+  })
+  return w
+end
+
+it("say、带文字的 react、speakOnly：照旧发气泡，同时念日语", function()
+  local w = voiced()
+  w.svc.say("到点了")
+  w.svc.react("success", "打开 Safari 了。")
+  local secs = {}
+  w.svc.speakOnly("嗯？", function(s) secs[#secs + 1] = s end)
+  same(w.bubbles, { "到点了", "打开 Safari 了。", "嗯？" })
+  same(w.spoken, { "ja:到点了", "ja:打开 Safari 了。", "ja:嗯？" })
+  same(secs, { 1.5 }, "onStart 按声音的真实时长回，只一次")
+end)
+
+for _, case in ipairs({
+  { "静音", function(w) w.svc.setMuted(true) end },
+  { "她被藏起来", function(w) w.svc.hide() end },
+  { "勿扰（桌面插件的开关）", function(w) w.switches.dnd = true end },
+  { "勿扰（事件已经转过来）", function(w) w.switches = nil; w.svc.quiet(true, "dnd") end },
+  { "游戏", function(w) w.switches.game = true end },
+  { "开会（开会时藏起来关掉了也一样）", function(w) w.meeting = true end },
+}) do
+  it("不出声，气泡照发：" .. case[1], function()
+    local w = voiced()
+    case[2](w)
+    w.svc.react("success", "打开 Safari 了。")
+    local secs = {}
+    w.svc.speakOnly("嗯？", function(s) secs[#secs + 1] = s end)
+    eq(#w.bubbles, 2)
+    eq(#w.spoken, 0)
+    same(secs, { 0 }, "没有声音就当作没有时长")
+  end)
+end
+
+it("按住说话：say 和 react 不出声；speakOnly（叫名字的应答）照旧身体照念", function()
+  local w = voiced()
+  w.listening = true
+  w.svc.say("到点了")
+  w.svc.react("success", "好了。")
+  eq(#w.spoken, 0)
+  w.svc.speakOnly("嗯？")
+  same(w.spoken, { "ja:嗯？" })
+end)
+
+it("打开静音当场停掉正在念的；stop 也停", function()
+  local w = voiced()
+  w.svc.setMuted(true)
+  eq(w.stops, 1)
+  w.svc.setMuted(false)
+  eq(w.stops, 1)
+end)
+
+for _, case in ipairs({ { "扩展没收下", { deliver = false } }, { "扩展没在跑", { sent = false } } }) do
+  it("气泡发不出去就不出声：" .. case[1], function()
+    local w = voiced(case[2])
+    w.svc.say("到点了")
+    local secs = {}
+    w.svc.speakOnly("嗯？", function(s) secs[#secs + 1] = s end)
+    eq(#w.spoken, 0)
+    same(secs, { 0 })
+  end)
+end
+
+it("送达以后才念，按送达那一刻的安静规则", function()
+  local w = voiced({ hold = true })
+  w.svc.say("到点了")
+  eq(#w.spoken, 0)
+  w.switches.game = true
+  w.pending[1]()
+  eq(#w.spoken, 0)
+end)
+
+it("hush：下一次这句只出气泡；过了 15 秒失效", function()
+  local w = voiced()
+  w.svc.hush("歇一下。")
+  w.svc.say("歇一下。")
+  eq(#w.spoken, 0, "桌面监视器主动说的话默认不念")
+  w.svc.say("歇一下。")
+  eq(#w.spoken, 1, "记号只管一次")
+  w.svc.hush("歇一下。")
+  w.clock = w.clock + 16
+  w.svc.say("歇一下。")
+  eq(#w.spoken, 2)
+end)
+
+it("开会那两句自己的话（announce）照旧念；别的安静规则仍然管", function()
+  local w = voiced()
+  w.meeting = true
+  w.svc.announce("开会了。")
+  w.svc.say("开会了。")
+  same(w.spoken, { "ja:开会了。" })
+  w.switches.dnd = true
+  w.svc.announce("开会了。")
+  w.svc.say("开会了。")
+  eq(#w.spoken, 1)
+end)
+
+it("没有日语的句子：不念，记进 voice.log", function()
+  local w = voiced()
+  w.svc.say("没有对应。")
+  eq(#w.spoken, 0)
+  eq(#w.notes, 1)
+end)
+
+it("桌面互动的出口：开会那条 announce，主动的话 hush", function()
+  local Say = require("plugins.natsume-desktop.say")
+  local calls = {}
+  local N = { hush = function() calls[#calls + 1] = "hush" end, announce = function() calls[#calls + 1] = "announce" end,
+    say = function() calls[#calls + 1] = "say" end, react = function() calls[#calls + 1] = "react" end }
+  Say.out(N, "meeting", nil, "开会了。", false)
+  same(calls, { "hush", "announce", "say" })
+end)
+
 T.done()

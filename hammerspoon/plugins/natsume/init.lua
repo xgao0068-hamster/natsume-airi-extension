@@ -29,6 +29,18 @@ return {
     else
       natsume = require("plugins.natsume.natsume").start(nil, ctx)   -- 全局 natsume 是 hs -c 调试用的别名，和 core.get("natsume") 同一张表
     end
+    -- The launcher is handed to Raycast: it sends no receipt when an application is opened, so
+    -- raycast-open.lua sends the same `launcher.done` line.
+    local Launcher = require("core.launcher-owner")
+    if Launcher.read(Launcher.path(paths.support)) == Launcher.RAYCAST then
+      local ok, made = pcall(function()
+        return require("plugins.natsume.raycast-open").start(ctx, function(name)
+          ctx.emit("launcher.done", "打开 " .. name .. " 了。")
+        end)
+      end)
+      if ok then natsume.raycastOpen = made
+      else hs.printf("natsume: raycast-open did not start") end
+    end
     ctx.provide("natsume", natsume)                 -- 拆出去的插件（提醒事项……）要她说话、做动作时 use("natsume")
     -- The launcher is not there (handed to Raycast, or a fake in a unit test): no commands are hung on it.
     -- When it starts later (core.reload("launcher")), `launcher.start` hangs them again.

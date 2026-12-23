@@ -120,7 +120,9 @@ function C.new(deps)
 
   -- One short connection. connected(socket, close) runs when it gets through. lost() runs when it
   -- did not get through in TIMEOUT seconds. Returns true, or false and the reason.
-  local function connect(path, connected, lost)
+  -- answered(ok), if given, is called one time: true when the extension took the line, false when it
+  -- refused it or did not answer in TIMEOUT seconds.
+  local function connect(path, connected, lost, answered)
     local entry = { closed = false, through = false }
     local function close()
       if entry.closed then return end
@@ -132,7 +134,17 @@ function C.new(deps)
     end
     entry.close = close
 
-    local ok, made = pcall(deps.socket, function() close() end)   -- the answer line: the command is done
+    local told_ = false
+    local function answer(ok)
+      if told_ or not answered then return end
+      told_ = true
+      answered(ok)
+    end
+    local ok, made = pcall(deps.socket, function(data)          -- the answer line: the command is done
+      if entry.closed then return end
+      close()
+      answer(type(data) == "string" and data:find('"ok":true', 1, true) ~= nil)
+    end)
     if not ok or not made then return false, "no-socket" end
     entry.socket = made
     client.open = client.open + 1
@@ -144,6 +156,7 @@ function C.new(deps)
         client.unreachable = true
         lost()
       end
+      answer(false)
     end)
     local started = pcall(function()
       made:connect(path, function()
@@ -157,8 +170,9 @@ function C.new(deps)
     return true
   end
 
-  -- command -> true when the line was handed to a connection
-  function client.send(command)
+  -- command -> true when the line was handed to a connection. delivered(ok) is then called one time
+  -- (not after client.close()). When it returns false, delivered is not called.
+  function client.send(command, delivered)
     local line, why = C.encode(command)
     if not line then return drop(why, command and command.type) end
     local path = socketPath()
@@ -167,7 +181,7 @@ function C.new(deps)
     local ok, reason = connect(path, function(socket)
       socket:write(line .. "\n")
       socket:read("\n")
-    end, function() drop("no-answer", command.type) end)
+    end, function() drop("no-answer", command.type) end, delivered)
     if not ok then return drop(reason, command.type) end
     return true
   end
@@ -201,7 +215,7 @@ function C.new(deps)
     client[kind] = function() return client.send({ type = kind }) end
   end
   function client.size(scale) return client.send({ type = "size", scale = scale }) end
-  function client.say(text) return client.send({ type = "say", text = text }) end
+  function client.say(text, delivered) return client.send({ type = "say", text = text }, delivered) end
   function client.react(name) return client.send({ type = "react", name = name }) end
   function client.quiet(on, reason) return client.send({ type = "quiet", on = on, reason = reason }) end
 
