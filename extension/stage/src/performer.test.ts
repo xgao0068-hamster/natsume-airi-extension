@@ -1,0 +1,354 @@
+import type { ActionName, FaceName } from '../../shared/performances'
+import type { Channel, ChannelValues } from './performance-data'
+import type { PerformanceCore } from './performer'
+
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { describe, expect, it } from 'vitest'
+
+import { ACTION_MS, ACTION_NAMES, BLINK_ACTIONS, FACE_NAMES } from '../../shared/performances'
+import { ACTIONS, CHANNEL_PARAMETERS, FACES, SPEECH_CHANNELS } from './performance-data'
+import { createPerformer, resolveChannels, sampleAction, writePerformance } from './performer'
+
+const models = join(dirname(fileURLToPath(import.meta.url)), '..', 'models', 'natsume')
+
+interface Parameter { min: number, max: number, rest: number }
+
+/**
+ * The parameters of a model with their real ranges, read from the moc file. Section 50 of the offset
+ * table holds the 64-byte ids, and the three after it the maximums, the minimums, and the defaults.
+ */
+function mocParameters(directory: string, prefix: string): Map<string, Parameter> {
+  const moc = readFileSync(join(models, directory, `${prefix}.moc3`))
+  const count = JSON.parse(readFileSync(join(models, directory, `${prefix}.cdi3.json`), 'utf8')).Parameters.length as number
+  const offset = (section: number) => moc.readUInt32LE(64 + section * 4)
+  return new Map(Array.from({ length: count }, (_, index) => {
+    const start = offset(50) + index * 64
+    const id = moc.subarray(start, start + 64).toString('utf8').replace(/\0.*$/s, '')
+    const read = (section: number) => moc.readFloatLE(offset(section) + index * 4)
+    return [id, { max: read(51), min: read(52), rest: read(53) }]
+  }))
+}
+
+/** Every direction of every pose. */
+const DIRECTIONS = [
+  ['front', 'standing/00_front', 'natsume_front'],
+  ['left 3/4', 'standing/01_left_34', 'natsume_l34'],
+  ['left side', 'standing/02_left_side', 'natsume_lside'],
+  ['back', 'standing/03_back', 'natsume_back'],
+  ['right side', 'standing/04_right_side', 'natsume_rside'],
+  ['right 3/4', 'standing/05_right_34', 'natsume_r34'],
+  ['carried', 'carry/00_front', 'natsume_carry'],
+  ['sitting', 'sit/00_front', 'natsume_sit'],
+].map(([name, directory, prefix]) => ({ name: name!, parameters: mocParameters(directory!, prefix!) }))
+
+const front = DIRECTIONS[0]!.parameters
+
+/** A core model over the real parameter table. It does not clamp, so a value out of range shows. */
+function fakeCore(parameters: Map<string, Parameter>) {
+  const ids = [...parameters.keys()]
+  const values = new Map(ids.map(id => [id, parameters.get(id)!.rest]))
+  const writes: string[] = []
+  const known = (id: string): string => {
+    if (!parameters.has(id))
+      throw new Error(`no parameter ${id}`)
+    return id
+  }
+  const core: PerformanceCore = {
+    getParameterIndex: id => (ids.includes(id) ? ids.indexOf(id) : ids.length + 1),
+    getParameterCount: () => ids.length,
+    getParameterMinimumValue: index => parameters.get(ids[index]!)!.min,
+    getParameterMaximumValue: index => parameters.get(ids[index]!)!.max,
+    getParameterDefaultValue: index => parameters.get(ids[index]!)!.rest,
+    getParameterValueById: id => values.get(known(id))!,
+    setParameterValueById: (id, value) => {
+      writes.push(known(id))
+      values.set(id, value)
+    },
+    addParameterValueById: (id, value) => {
+      writes.push(known(id))
+      values.set(id, values.get(id)! + value)
+    },
+  }
+  return { core, values, writes }
+}
+
+function expectInRange(parameters: Map<string, Parameter>, values: Map<string, number>, note: string): void {
+  for (const [id, value] of values) {
+    const { min, max } = parameters.get(id)!
+    expect(value, `${note} ${id}`).toBeGreaterThanOrEqual(min - 1e-6)
+    expect(value, `${note} ${id}`).toBeLessThanOrEqual(max + 1e-6)
+  }
+}
+
+/** Steps a performer at 60 frames a second from `from` to `to` and returns the last frame. */
+function run(performer: ReturnType<typeof createPerformer>, from: number, to: number) {
+  let frame = performer.step(from)
+  for (let at = from + 16; at <= to; at += 16)
+    frame = performer.step(at)
+  return frame
+}
+
+function size(values: ChannelValues): number {
+  return Object.values(values).reduce((sum, value) => sum + Math.abs(value), 0)
+}
+
+const HEAD_AND_BODY: readonly Channel[] = ['headX', 'headY', 'headZ', 'bodyX', 'bodyY', 'bodyZ', 'lean']
+
+describe('the parameters of the channels', () => {
+  it('are all in the front model, which has the face', () => {
+    for (const ids of Object.values(CHANNEL_PARAMETERS)) {
+      for (const id of ids)
+        expect(front.has(id), id).toBe(true)
+    }
+  })
+})
+
+describe('the faces', () => {
+  it('are at least 26: the six of the art and twenty more', () => {
+    expect(FACE_NAMES.length).toBeGreaterThanOrEqual(26)
+    expect(Object.keys(FACES).sort()).toEqual([...FACE_NAMES].sort())
+    expect(new Set(Object.values(FACES).map(face => face.label)).size).toBe(FACE_NAMES.length)
+  })
+
+  it.each(FACE_NAMES)('%s: known channels, values in range, and it moves the head or the body', (name) => {
+    for (const [channel, value] of Object.entries(FACES[name].channels)) {
+      expect(Object.keys(CHANNEL_PARAMETERS), channel).toContain(channel)
+      expect(Math.abs(value), channel).toBeLessThanOrEqual(1)
+    }
+    expect(HEAD_AND_BODY.some(channel => Math.abs(FACES[name].channels[channel] ?? 0) >= 0.1)).toBe(true)
+  })
+
+  it('differ enough from each other to be told apart', () => {
+    for (const [index, first] of FACE_NAMES.entries()) {
+      for (const second of FACE_NAMES.slice(index + 1)) {
+        const a = FACES[first].channels
+        const b = FACES[second].channels
+        const channels = new Set([...Object.keys(a), ...Object.keys(b)] as Channel[])
+        const distance = [...channels].reduce((sum, channel) => sum + Math.abs((a[channel] ?? 0) - (b[channel] ?? 0)), 0)
+        expect(distance, `${first} ${second}`).toBeGreaterThan(1.2)
+      }
+    }
+  })
+
+  it.each(FACE_NAMES)('%s: fades in, stays in range on every direction, and leaves nothing behind', (name) => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.setFace(name, 0, { holdMs: 1000 })
+    const early = performer.step(16).values
+    const full = run(performer, 32, 900).values
+    expect(size(early)).toBeGreaterThan(0)
+    expect(size(early)).toBeLessThan(size(full) / 2)
+    for (const direction of DIRECTIONS) {
+      const { core, values, writes } = fakeCore(direction.parameters)
+      writePerformance(core, full, false)
+      expect(writes.length, direction.name).toBeGreaterThan(0)
+      expectInRange(direction.parameters, values, `${name} ${direction.name}`)
+    }
+    const after = run(performer, 916, 3000)
+    expect(size(after.values)).toBe(0)
+    expect(after.busy).toBe('none')
+  })
+
+  it.each([
+    ['smile', 'smile'],
+    ['sad', 'sad'],
+    ['angry', 'angry'],
+    ['surprised', 'surprised'],
+    ['shy', 'shy'],
+    ['sleepy', 'sleepy'],
+  ] as const)('%s keeps the direction of every value of the expression file of the art', (name: FaceName, file: string) => {
+    const expression = JSON.parse(readFileSync(join(models, 'standing/00_front', `natsume_front.${file}.exp3.json`), 'utf8')) as {
+      Parameters: Array<{ Id: string, Value: number, Blend: string }>
+    }
+    const { core, values } = fakeCore(front)
+    writePerformance(core, FACES[name].channels, false)
+    for (const { Id, Value, Blend } of expression.Parameters) {
+      const rest = front.get(Id)!.rest
+      const wanted = Blend === 'Multiply' ? Value - 1 : Blend === 'Add' ? Value : Value - rest
+      // An opening of 1 is the default of an eye. The table opens it a little wider.
+      if (wanted !== 0)
+        expect(Math.sign(values.get(Id)! - rest), `${name} ${Id}`).toBe(Math.sign(wanted))
+    }
+  })
+
+  it('changes from one face to another without a jump', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    let previous: ChannelValues = {}
+    const faces: Array<FaceName | undefined> = ['smile', 'angry', 'relieved', 'startled', 'smile', undefined]
+    let now = 0
+    for (const face of faces) {
+      performer.setFace(face, now)
+      for (let frame = 0; frame < 12; frame += 1) {
+        now += 16
+        const { values } = performer.step(now)
+        for (const channel of new Set([...Object.keys(values), ...Object.keys(previous)] as Channel[]))
+          expect(Math.abs((values[channel] ?? 0) - (previous[channel] ?? 0)), `${face} ${channel}`).toBeLessThan(0.3)
+        previous = { ...values }
+      }
+    }
+  })
+
+  it('has a strength', () => {
+    const measure = (intensity: number) => {
+      const performer = createPerformer()
+      performer.step(0)
+      performer.setFace('angry', 0, { intensity })
+      return size(run(performer, 16, 900).values)
+    }
+    expect(measure(0.5)).toBeCloseTo(measure(1) / 2, 2)
+  })
+
+  it('leaves the mouth to the speech while she speaks', () => {
+    for (const name of FACE_NAMES) {
+      const { core, writes } = fakeCore(front)
+      writePerformance(core, FACES[name].channels, true)
+      for (const channel of SPEECH_CHANNELS) {
+        for (const id of CHANNEL_PARAMETERS[channel])
+          expect(writes, `${name} ${id}`).not.toContain(id)
+      }
+    }
+  })
+})
+
+describe('a direction that lacks a parameter', () => {
+  it('does something near: every face writes on every direction', () => {
+    for (const direction of DIRECTIONS) {
+      for (const name of FACE_NAMES) {
+        const { core } = fakeCore(direction.parameters)
+        expect(size(resolveChannels(core, FACES[name].channels, false)), `${direction.name} ${name}`).toBeGreaterThan(0.1)
+      }
+    }
+  })
+
+  it('closes the eyes a little for a smiling eye that it does not have, and tips the head for a blush on the back', () => {
+    const side = fakeCore(DIRECTIONS[1]!.parameters)
+    expect(resolveChannels(side.core, { eyeSmile: 1 }, false)).toEqual({ eyeOpenL: -0.35, eyeOpenR: -0.35 })
+    const back = fakeCore(DIRECTIONS[3]!.parameters)
+    expect(resolveChannels(back.core, { cheek: 1 }, false)).toEqual({ headY: -0.12 })
+  })
+})
+
+describe('the actions', () => {
+  const moving = ACTION_NAMES.filter(name => !BLINK_ACTIONS.includes(name))
+
+  it('are at least 20, besides the blinks', () => {
+    expect(moving.length).toBeGreaterThanOrEqual(20)
+    expect(Object.keys(ACTIONS).sort()).toEqual([...ACTION_NAMES].sort())
+  })
+
+  it.each(ACTION_NAMES)('%s: starts and ends where she was, and stays in range on every direction', (name: ActionName) => {
+    for (const [channel, track] of Object.entries(ACTIONS[name].tracks)) {
+      expect(Object.keys(CHANNEL_PARAMETERS), channel).toContain(channel)
+      expect(track[0], channel).toEqual([0, 0])
+      expect(track.at(-1), channel).toEqual([1, 0])
+      const times = track.map(point => point[0])
+      expect(times, channel).toEqual([...times].sort((a, b) => a - b))
+      for (const [, value] of track)
+        expect(Math.abs(value), channel).toBeLessThanOrEqual(1)
+    }
+    expect(size(sampleAction(name, 0))).toBe(0)
+    expect(size(sampleAction(name, ACTION_MS[name]))).toBe(0)
+    let moved = 0
+    for (let at = 0; at <= ACTION_MS[name]; at += 16) {
+      const values = sampleAction(name, at)
+      moved = Math.max(moved, size(values))
+      for (const direction of DIRECTIONS) {
+        const { core, values: written } = fakeCore(direction.parameters)
+        writePerformance(core, values, false)
+        expectInRange(direction.parameters, written, `${name} ${direction.name}`)
+      }
+    }
+    expect(moved).toBeGreaterThan(0.3)
+  })
+
+  it('writes something on every direction, apart from the blinks on the back', () => {
+    for (const direction of DIRECTIONS) {
+      for (const name of moving) {
+        const { core, writes } = fakeCore(direction.parameters)
+        for (let at = 0; at <= ACTION_MS[name]; at += 100)
+          writePerformance(core, sampleAction(name, at), false)
+        expect(writes.length, `${direction.name} ${name}`).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('is stopped by another one without a jump, and ends at rest', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.play('deepCrouch', 0)
+    let previous = run(performer, 16, 400).values
+    performer.play('stretch', 416)
+    for (let at = 416; at <= 4000; at += 16) {
+      const { values } = performer.step(at)
+      for (const channel of new Set([...Object.keys(values), ...Object.keys(previous)] as Channel[]))
+        expect(Math.abs((values[channel] ?? 0) - (previous[channel] ?? 0)), channel).toBeLessThan(0.3)
+      previous = { ...values }
+    }
+    expect(size(previous)).toBe(0)
+  })
+
+  it('blinks beside another action and does not stop it', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.play('nod', 0)
+    performer.play('blink', 100)
+    const { values } = run(performer, 16, 210)
+    expect(values.headY).toBeLessThan(-0.3)
+    expect(values.eyeOpenL).toBeLessThan(-0.5)
+  })
+
+  it('turns to a side direction for a while and comes back', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.play('turnLeft', 0)
+    expect(run(performer, 16, 1000).yaw).toBe(-45)
+    expect(run(performer, 1016, 2600).yaw).toBeUndefined()
+  })
+
+  it('keeps an idle action at the idle frame rate', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.play('sway', 0, true)
+    expect(performer.step(100).busy).toBe('idle')
+    performer.play('nod', 200)
+    expect(performer.step(216).busy).toBe('full')
+  })
+
+  it('moves less, and does not turn, with reduced motion', () => {
+    const measure = (reducedMotion: boolean) => {
+      const performer = createPerformer({ reducedMotion })
+      performer.step(0)
+      performer.play('turnLeft', 0)
+      return run(performer, 16, 1000)
+    }
+    expect(measure(true).yaw).toBeUndefined()
+    expect(size(measure(true).values)).toBeLessThan(size(measure(false).values) / 2)
+  })
+
+  it('looks to a side and back', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.look(1, 0, 0, 1000)
+    expect(run(performer, 16, 800).values.gazeX).toBeGreaterThan(0.8)
+    expect(size(run(performer, 816, 3000).values)).toBe(0)
+  })
+
+  it('moves the head and the body a little while she speaks, and stops with stop()', () => {
+    const performer = createPerformer()
+    performer.step(0)
+    performer.setSpeaking(true)
+    const speaking = run(performer, 16, 1000).values
+    expect(size(speaking)).toBeGreaterThan(0.02)
+    expect(size(speaking)).toBeLessThan(0.3)
+    performer.setSpeaking(false)
+    performer.setFace('bliss', 1000)
+    performer.play('stretch', 1000)
+    run(performer, 1016, 1800)
+    performer.stop(1800)
+    expect(size(run(performer, 1816, 4000).values)).toBe(0)
+  })
+})

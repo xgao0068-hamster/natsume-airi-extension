@@ -3,14 +3,17 @@
 -- The plugins of Hammerspoon (the desktop watchers, the reminders, the voice commands, the settings
 -- panel, the launcher) talk to Natsume through the `natsume` service. This table has the same names.
 -- Each call is of one of three kinds:
---   * An action that the control socket knows (show, hide, size, home, say, react, quiet) is sent to the
+--   * An action that the control socket knows (show, hide, size, home, say, react, act, quiet) is sent to the
 --     extension. If the extension is not running, it is dropped quietly (see control.lua).
+--   * A reaction, a feedback, a face, a gesture, and a step of a voice turn go as `act`: what happened, from a
+--     fixed list of names. The extension picks what she does. An older extension gets `react` with a face.
 --   * A line of text (`say`, `speakOnly`, `react` with text) is also spoken by the voice of the old body
 --     (ja.lua turns it into Japanese, voice.lua makes and plays it), when the bubble was delivered and
 --     no quiet rule applies (see "Voice" below). Hammerspoon plays the sound; the extension only moves
 --     the mouth for as long as the sound lasts (`speak`).
 --   * The extension tells of a tap on her head and of a fall from a window (`listen` in control.lua).
---     The shell picks the line then, and it goes the way of every line: bubble, voice, mouth.
+--     The shell picks the line then, and it goes the way of every line: bubble, voice, mouth. The extension
+--     picked her face itself, so none is sent back.
 --   * An action that only the old body could do (walk, sit, pose, voice turn) does nothing.
 --   * A question about the old body gets a plain answer for "she is standing quietly, nobody holds her":
 --     not lifted, not sitting, not walking, not at the edge. The watchers then behave as if she is
@@ -37,8 +40,7 @@
 -- raycast-open.lua already made, and nothing else.
 local S = {}
 
--- The kind of a reaction that the old body knew -> the name of an expression of the Live2D model.
--- A kind that is not here only shows its text, if it has one.
+-- The kind of a reaction that the old body knew -> the face that an older extension shows for it.
 S.EXPRESSIONS = {
   success = "smile",
   smile = "smile",
@@ -50,6 +52,105 @@ S.EXPRESSIONS = {
   surprised = "surprised",
   angry = "angry",
   sleepy = "sleepy",
+}
+
+-- The tables below give names of ACT_NAMES in extension/shared/performances.ts. A name that is in none of
+-- them does nothing, and a reaction then only shows its text, if it has one.
+
+-- The kind of a reaction -> what happened.
+S.ACTS = {
+  success = "success",
+  smile = "success",
+  failure = "failure",
+  sad = "failure",
+  unclear = "unclear",
+  praise = "praise",
+  listen = "listen",
+  coffee = "tea",
+  touch = "tapHead",
+  shy = "praise",
+  surprise = "face.surprised",
+  surprised = "face.surprised",
+  angry = "face.angry",
+  sleepy = "face.sleepy",
+}
+
+-- The name of a feedback (natsume-desktop) -> what happened. It says more than the kind, so it wins.
+S.FEEDBACKS = {
+  wave = "greet",
+  watch = "schedule",
+  readPaper = "readPaper",
+  screenshot = "screenshot",
+  giggle = "commandSucceeded",
+  akimbo = "commandFailed",
+  bow = "meeting",
+  stretch = "sit",
+  download = "download",
+  hourglass = "focus",
+  pourTea = "tea",
+  tray = "meal",
+  plugRed = "chargingLow",
+  plugGreen = "charging",
+  copied = "copied",
+  pasted = "pasted",
+  saved = "saved",
+  undoLeft = "undo",
+  undoRight = "undo",
+  unmute = "unmute",
+  volUpLow = "volume",
+  volUpMid = "volume",
+  volUpHigh = "volume",
+  volDownLow = "volume",
+  volDownMid = "volume",
+  volDownHigh = "volume",
+  music = "music",
+  netDown = "netDown",
+  netUp = "netUp",
+  screenDim = "screenDim",
+  screenBright = "screenBright",
+  top = "moved",
+  desktop = "moved",
+  bigger = "resized",
+  smaller = "resized",
+}
+-- say.lua asks for the kind "idle" with the feedback "watch" when it sends her to bed.
+S.IDLE_FEEDBACKS = { watch = "bedtime" }
+
+-- The face of the old body that a line asks for.
+S.FACES = {
+  laughing = "face.smile",
+  happy = "face.smile",
+  teasing = "face.mischief",
+  sad = "face.sad",
+  serious = "face.serious",
+  thinking = "face.thinking",
+  shy = "face.shy",
+  embarrassed = "face.awkward",
+  troubled = "face.worried",
+  doubtful = "face.puzzled",
+  annoyed = "face.disgust",
+  blackface = "face.speechless",
+  panicked = "face.startled",
+}
+
+-- A gesture of the old body, by its name in the action pack.
+S.GESTURES = {
+  ["点头"] = "action.nod",
+  ["摇头"] = "action.shake",
+  ["歪头"] = "action.tiltLeft",
+  ["低头"] = "action.lookDown",
+  ["抬头"] = "action.lookUp",
+  ["鞠躬"] = "action.bow",
+  ["挥手"] = "greet",
+  ["捂嘴笑"] = "commandSucceeded",
+}
+
+-- A step of a voice turn -> what she does. The end of a turn comes as a reaction.
+S.TURNS = {
+  listen_start = "listen",
+  listen_end = "think",
+  task_started = "think",
+  confirm_needed = "waiting",
 }
 
 S.SCALE_STEP = 0.25
@@ -236,37 +337,61 @@ function S.new(deps)
   -- talk key is not checked here: the answer to the wake word runs before the recording.
   function self.speakOnly(text, onStart) return line(text, onStart, false) end
 
-  -- kind: what happened ("success", "failure", ...). text: the line for the bubble, if any.
-  function self.react(kind, text)
-    local name = S.EXPRESSIONS[kind]
-    if name then control.react(name) end
+  -- The line of a reaction, and the word on the bus.
+  local function tell(kind, text)
     if type(text) == "string" and text ~= "" then line(text, nil, true) end
     emit("natsume.react", kind, text)
     return true
   end
+
+  -- kind: what happened ("success", "failure", ...). text: the line for the bubble, if any.
+  -- opts.feedback: the name of a feedback (natsume-desktop).
+  function self.react(kind, text, opts)
+    local feedback = type(opts) == "table" and opts.feedback or nil
+    local name
+    if kind == "idle" then name = S.IDLE_FEEDBACKS[feedback] end
+    name = name or S.FEEDBACKS[feedback] or S.ACTS[kind]
+    local legacy = S.EXPRESSIONS[kind]
+    if name then control.act(name, legacy) elseif legacy then control.react(legacy) end
+    return tell(kind, text)
+  end
+
+  -- What the watchers ask for without a reaction. false: there is nothing for this name, or it was not sent.
+  local function act(table_, key, legacy)
+    local name = table_[key or ""]
+    if not name then return false end
+    return control.act(name, legacy) == true
+  end
+  function self.feedback(name) return act(S.FEEDBACKS, name) end
+  function self.gesture(name) return act(S.GESTURES, name) end
+  -- nil ends a face of the old body. The face of the extension ends by itself.
+  function self.face(name) return act(S.FACES, name, S.EXPRESSIONS[name]) end
 
   -- An event of the extension. It already shows the face, and leaves the bubble to the shell.
   local function onEvent(word)
     if word == "touch" then
       local lines = S.TOUCH_LINES
       local ok, text = pcall(function() return deps.touchLine and deps.touchLine(lines) end)
-      self.react("touch", ok and text or lines[math.random(#lines)])
-    elseif word == "fell" then self.react("surprise", S.FELL_LINE)
-    elseif word == "shake" then self.react("angry", S.SHAKE_LINE)
+      tell("touch", ok and text or lines[math.random(#lines)])
+    elseif word == "fell" then tell("surprise", S.FELL_LINE)
+    elseif word == "shake" then tell("angry", S.SHAKE_LINE)
     end
   end
 
-  -- One event of a voice turn. The old body drives its state machine with it. Here it only tells the
-  -- plugins that listen on the bus.
-  function self.turn(event, payload) emit("natsume.turn", event, payload) end
+  -- One event of a voice turn. The old body drives its state machine with it. Here she shows that she
+  -- listens or thinks, and the plugins that listen on the bus are told.
+  function self.turn(event, payload)
+    act(S.TURNS, event)
+    emit("natsume.turn", event, payload)
+  end
 
   -- Actions that only the old body could do ------------------------------------------------------
 
   for _, name in ipairs({
-    "feedback", "face", "setFacing", "clearBubble", "holdBubble", "releaseBubble", "hold", "fade",
+    "setFacing", "clearBubble", "holdBubble", "releaseBubble", "hold", "fade",
     "watchHover", "setWeather", "setBadge", "walk", "stopWalk", "walkNow", "settle", "seatReact",
     "setHome", "setMode", "setStayDesktop", "windowMoved", "standOn", "jumpTo", "toDock", "lift", "drop", "push",
-    "glance", "summon", "gesture", "stop",
+    "glance", "summon", "stop",
   }) do
     self[name] = noop
   end

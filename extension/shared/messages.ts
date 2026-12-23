@@ -20,6 +20,7 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
+import { ACT_NAMES, ACTION_NAMES } from './performances'
 
 /**
  * The messages between the three layers and the control socket.
@@ -85,7 +86,28 @@ export const stageInboundSchema = variant('type', [
     ttlMs: optional(pipe(number(), integer(), minValue(500), maxValue(60_000))),
   }),
   strictObject({ v: version, type: literal('bubble.hide') }),
-  strictObject({ v: version, type: literal('expression.set'), name }),
+  /** A face. `intensity` is how strong it is, from 0 to 1, and `holdMs` how long it stays. `neutral` ends the face. */
+  strictObject({
+    v: version,
+    type: literal('expression.set'),
+    name,
+    intensity: optional(bounded(0.1, 1)),
+    holdMs: optional(pipe(number(), integer(), minValue(100), maxValue(600_000))),
+    /** A face of an idle time fades at the idle frame rate. */
+    idle: optional(boolean()),
+  }),
+  /** One action, one time. `idle` marks a small action of an idle time, which is drawn at the idle frame rate. */
+  strictObject({ v: version, type: literal('action.play'), name: picklist(ACTION_NAMES), idle: optional(boolean()) }),
+  /** The face and the action end now, smoothly. */
+  strictObject({ v: version, type: literal('perform.stop') }),
+  /** She looks toward a side for a while. `x` and `y` are from -1 to 1, with `x` to the right and `y` up. */
+  strictObject({
+    v: version,
+    type: literal('gaze.set'),
+    x: bounded(-1, 1),
+    y: bounded(-1, 1),
+    durationMs: pipe(number(), integer(), minValue(100), maxValue(10_000)),
+  }),
   strictObject({ v: version, type: literal('facing.set'), degrees: bounded(-360, 360) }),
   strictObject({
     v: version,
@@ -165,6 +187,8 @@ export const stageOutboundSchema = variant('type', [
     rect: rectangle,
     sit: optional(strictObject({ seatY: coordinate, bottom: coordinate })),
     grip: optional(strictObject({ x: coordinate, y: coordinate })),
+    /** The height of the chin in the window. A point above it is on her head. */
+    chin: optional(coordinate),
   }),
   strictObject({ v: version, type: literal('stage.fault'), message: faultText }),
 ])
@@ -347,6 +371,8 @@ export const controlCommandSchema = variant('type', [
   /** Shows a bubble. The text is only displayed. It does not go to a model. */
   strictObject({ v: version, type: literal('say'), text }),
   strictObject({ v: version, type: literal('react'), name }),
+  /** Does something from the fixed list: a trigger, a face, or an action (see `performances.ts`). */
+  strictObject({ v: version, type: literal('act'), name: picklist(ACT_NAMES) }),
   /**
    * Moves the mouth for a line that the sender plays itself, for `durationMs`. 0 stops a mouth that this command
    * started. It is ignored while she is hidden or quiet.

@@ -59,7 +59,8 @@ end
 
 -- command -> line (without the end of line), or nil and the reason.
 -- command: { type = "show" | "hide" | "home" } | { type = "size", scale } | { type = "say", text }
---          | { type = "react", name } | { type = "quiet", on, reason } | { type = "speak", durationMs }
+--          | { type = "react", name } | { type = "act", name } | { type = "quiet", on, reason }
+--          | { type = "speak", durationMs }
 --          | { type = "subscribe" }
 function C.encode(command)
   if type(command) ~= "table" then return nil, "invalid" end
@@ -82,7 +83,7 @@ function C.encode(command)
     local text = limitText(command.text, C.TEXT_UNITS)
     if not text or text == "" then return nil, "invalid" end
     line = head .. ',"text":' .. quote(text) .. "}"
-  elseif kind == "react" then
+  elseif kind == "react" or kind == "act" then
     local name = limitText(command.name, C.NAME_UNITS)
     if not name or name == "" then return nil, "invalid" end
     line = head .. ',"name":' .. quote(name) .. "}"
@@ -132,8 +133,8 @@ function C.new(deps)
 
   -- One short connection. connected(socket, close) runs when it gets through. lost() runs when it
   -- did not get through in TIMEOUT seconds. Returns true, or false and the reason.
-  -- answered(ok), if given, is called one time: true when the extension took the line, false when it
-  -- refused it or did not answer in TIMEOUT seconds.
+  -- answered(ok, reason), if given, is called one time: true when the extension took the line, false when it
+  -- refused it, with the reason of its answer, or did not answer in TIMEOUT seconds.
   local function connect(path, connected, lost, answered)
     local entry = { closed = false, through = false }
     local function close()
@@ -147,15 +148,16 @@ function C.new(deps)
     entry.close = close
 
     local told_ = false
-    local function answer(ok)
+    local function answer(ok, reason)
       if told_ or not answered then return end
       told_ = true
-      answered(ok)
+      answered(ok, reason)
     end
     local ok, made = pcall(deps.socket, function(data)          -- the answer line: the command is done
       if entry.closed then return end
       close()
-      answer(type(data) == "string" and data:find('"ok":true', 1, true) ~= nil)
+      local text = type(data) == "string" and data or ""
+      answer(text:find('"ok":true', 1, true) ~= nil, text:match('"reason":"([%a%-]+)"'))
     end)
     if not ok or not made then return false, "no-socket" end
     entry.socket = made
@@ -285,6 +287,23 @@ function C.new(deps)
   function client.say(text, delivered) return client.send({ type = "say", text = text }, delivered) end
   function client.react(name) return client.send({ type = "react", name = name }) end
   function client.speak(durationMs) return client.send({ type = "speak", durationMs = durationMs }) end
+
+  -- The socket that refused `act`: an extension that is older than this adapter.
+  local noAct
+  -- name: a name of ACT_NAMES in extension/shared/performances.ts. legacy: the name for `react` that an
+  -- older extension knows, or nil. It gets that one in place of `act`, so she still changes her face.
+  function client.act(name, legacy)
+    local identity = client.identity()
+    if identity and identity == noAct then
+      if legacy then return client.react(legacy) end
+      return false
+    end
+    return client.send({ type = "act", name = name }, function(ok, reason)
+      if ok or reason ~= "invalid" then return end
+      noAct = identity
+      if legacy then client.react(legacy) end
+    end)
+  end
   function client.quiet(on, reason) return client.send({ type = "quiet", on = on, reason = reason }) end
 
   return client
