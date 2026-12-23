@@ -1,9 +1,9 @@
 import type { WindowSnapshot } from './window-scanner'
 
 import { EventEmitter } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -111,6 +111,68 @@ describe('window snapshots', () => {
     port.emit('message', { data: { v: 1, type: 'body.stop' } })
     await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledWith({ v: 1, type: 'body.heartbeat', seq: 1 }))
     expect(port.postMessage.mock.calls.every(([message]) => message.type === 'body.heartbeat')).toBe(true)
+  })
+
+  it('keeps the input panel off screen until the current stage appears in a snapshot', async () => {
+    const executable = await fixture('')
+    const directory = dirname(executable)
+    const log = join(directory, 'updates')
+    await writeFile(log, '')
+    await writeFile(join(directory, 'natsume-input'), `#!/usr/bin/env node
+      const { appendFileSync } = require('node:fs')
+      const { join } = require('node:path')
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        appendFileSync(join(__dirname, 'updates'), line + '\\n')
+      })
+    `, { mode: 0o755 })
+    let publish: (windows: WindowSnapshot) => void = () => {}
+    let fail = () => {}
+    const scan: typeof startWindowScanner = (_executable, onChange, onFault) => {
+      publish = onChange
+      fail = onFault
+      return { setRate: () => {}, stop: () => {} }
+    }
+    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() })
+    const body = startBody(port, executable, scan)
+    cleanup.push(body.stop)
+    const bounds = { x: 20, y: 30, width: 360, height: 520 }
+    const request = { v: 1, type: 'body.input-panel', windowId: front.id, ignore: false }
+    const send = (data: object) => port.emit('message', { data: { ...request, ...data } })
+    const hidden = { ...request, ignore: true }
+    const shown = { ...request, bounds }
+    const expectUpdates = async (...expected: object[]) => {
+      await vi.waitFor(async () => {
+        const lines = (await readFile(log, 'utf8')).trim().split('\n').filter(Boolean)
+        expect(lines.map(line => JSON.parse(line))).toEqual(expected)
+      })
+    }
+
+    send({ bounds })
+    await expectUpdates(hidden)
+    publish([back])
+    publish([front, back])
+    await expectUpdates(hidden, shown)
+    publish([{ ...front, x: 42 }, back])
+    publish([back])
+    await expectUpdates(hidden, shown, hidden)
+    const moved = { ...bounds, x: 50 }
+    send({ bounds: moved })
+    publish([front])
+    await expectUpdates(hidden, shown, hidden, hidden, { ...shown, bounds: moved })
+    fail()
+    publish([front])
+    await expectUpdates(hidden, shown, hidden, hidden, { ...shown, bounds: moved }, hidden, { ...shown, bounds: moved })
+
+    send({ windowId: back.id, bounds })
+    publish([front])
+    publish([back])
+    send({ windowId: back.id })
+    publish([])
+    publish([back])
+    await expectUpdates(
+      hidden, shown, hidden, hidden, { ...shown, bounds: moved }, hidden, { ...shown, bounds: moved },
+      { ...hidden, windowId: back.id }, { ...shown, windowId: back.id }, { ...hidden, windowId: back.id },
+    )
   })
 
   it('forgets the windows when the scanner fails, and takes her from a window to the Dock edge', () => {

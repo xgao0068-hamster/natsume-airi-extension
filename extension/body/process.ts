@@ -1,5 +1,5 @@
 import type { ParentPort } from 'electron'
-import type { BodyOutbound } from '../shared'
+import type { BodyInbound, BodyOutbound } from '../shared'
 import type { FrameOut } from './character'
 import type { WindowSnapshot } from './window-scanner'
 
@@ -13,6 +13,8 @@ import { bodyInboundChannel, bodyOutboundChannel, PROTOCOL_VERSION } from '../sh
 import { LineBuffer } from '../main/line-buffer'
 import { createCharacter } from './character'
 import { IDLE_SCAN_HZ, startWindowScanner } from './window-scanner'
+
+type PanelUpdate = Extract<BodyInbound, { type: 'body.input-panel' }>
 
 /** Connects the scan loop and heartbeat to the utility process port. A test gives its own `scan`. */
 export function startBody(port: ParentPort, executable: string, scan: typeof startWindowScanner = startWindowScanner) {
@@ -53,19 +55,6 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
     },
   })
 
-  scanner = scan(
-    executable,
-    (next) => {
-      windows = next
-      character.onSnapshot(next)
-    },
-    () => {
-      windows = undefined
-      character.windowsLost()
-      send({ v: PROTOCOL_VERSION, type: 'body.fault', message: 'window-scan-restarting' })
-    },
-  )
-
   function heartbeat() {
     send({ v: PROTOCOL_VERSION, type: 'body.heartbeat', seq: seq++ })
   }
@@ -73,6 +62,8 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
   heartbeat()
 
   let panel: ReturnType<typeof startPanel> | undefined
+  let requestedPanel: PanelUpdate | undefined
+  let sentPanelVisible = false
   let stopping = false
   function startPanel() {
     const inputHelper = join(dirname(executable), 'natsume-input')
@@ -94,6 +85,35 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
     return child
   }
 
+  // Electron's visibility flag includes windows on other Spaces. Reuse the
+  // body's on-screen snapshots to restore input when the stage comes back.
+  function syncPanel(requestChanged = false) {
+    if (!requestedPanel || !panel)
+      return
+    const request = requestedPanel
+    const visible = request.bounds !== undefined && windows?.some(window => window.id === request.windowId) === true
+    if (!requestChanged && visible === sentPanelVisible)
+      return
+    sentPanelVisible = visible
+    const update = visible ? request : { ...request, bounds: undefined, ignore: true }
+    panel.stdin.write(`${JSON.stringify(update)}\n`)
+  }
+
+  scanner = scan(
+    executable,
+    (next) => {
+      windows = next
+      syncPanel()
+      character.onSnapshot(next)
+    },
+    () => {
+      windows = undefined
+      syncPanel()
+      character.windowsLost()
+      send({ v: PROTOCOL_VERSION, type: 'body.fault', message: 'window-scan-restarting' })
+    },
+  )
+
   function receive(event: { data: unknown }) {
     const parsed = bodyInboundChannel.parse(event.data)
     if (!parsed.ok)
@@ -105,7 +125,8 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
         return
       case 'body.input-panel':
         panel ??= startPanel()
-        panel.stdin.write(`${JSON.stringify(message)}\n`)
+        requestedPanel = message
+        syncPanel(true)
         return
       case 'body.configure':
         configuredHz = message.tickHz

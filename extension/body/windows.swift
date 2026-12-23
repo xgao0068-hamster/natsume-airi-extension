@@ -175,6 +175,52 @@ private func inputPanel(parent: pid_t, host: pid_t) {
     panel.ignoresMouseEvents = true
     let view = InputView(frame: .zero)
     panel.contentView = view
+    var wantsPanel = false
+    var pendingOrder: DispatchWorkItem?
+
+    func cancelOrder() {
+        pendingOrder?.cancel()
+        pendingOrder = nil
+    }
+
+    func scheduleOrder() {
+        guard wantsPanel, pendingOrder == nil else { return }
+        // Mission Control can list the stage before its Space becomes active.
+        // Wait for the transition before ordering into the active Space.
+        let order = DispatchWorkItem {
+            pendingOrder = nil
+            let rows = CGWindowListCopyWindowInfo(
+                [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+            ) as? [[String: Any]] ?? []
+            let windowId = view.stageWindow
+            guard rows.contains(where: {
+                $0[kCGWindowNumber as String] as? CGWindowID == windowId &&
+                $0[kCGWindowOwnerPID as String] as? pid_t == host
+            }) else {
+                panel.orderOut(nil)
+                view.reset()
+                return
+            }
+            guard !rows.contains(where: {
+                $0[kCGWindowNumber as String] as? Int == panel.windowNumber
+            }) else { return }
+            // A panel ordered during a transition can be visible to AppKit
+            // but reside in a different Space from the stage.
+            panel.orderOut(nil)
+            panel.order(.above, relativeTo: Int(windowId))
+        }
+        pendingOrder = order
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500), execute: order)
+    }
+
+    let workspace = NSWorkspace.shared.notificationCenter
+    let spaceObserver = workspace.addObserver(
+        forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+    ) { _ in
+        cancelOrder()
+        scheduleOrder()
+    }
+    defer { workspace.removeObserver(spaceObserver) }
 
     DispatchQueue.global().async {
         let decoder = JSONDecoder()
@@ -190,11 +236,14 @@ private func inputPanel(parent: pid_t, host: pid_t) {
                     _exit(1)
                 }
                 if windowId != view.stageWindow {
+                    cancelOrder()
                     panel.orderOut(nil)
                     view.reset()
                     view.stageWindow = windowId
                 }
                 guard let bounds = update.bounds, let screenTop = NSScreen.screens.first?.frame.maxY else {
+                    wantsPanel = false
+                    cancelOrder()
                     panel.ignoresMouseEvents = true
                     panel.orderOut(nil)
                     view.reset()
@@ -204,9 +253,8 @@ private func inputPanel(parent: pid_t, host: pid_t) {
                                    width: bounds.width, height: bounds.height)
                 if panel.frame != frame { panel.setFrame(frame, display: false) }
                 panel.ignoresMouseEvents = ignore
-                if !panel.isVisible {
-                    panel.order(.above, relativeTo: Int(windowId))
-                }
+                wantsPanel = true
+                if !panel.isVisible { scheduleOrder() }
             }
         }
         _exit(0)
