@@ -216,4 +216,48 @@ it("发出去的命令没人接：记一行 no-answer，之后同样的不再记
   eq(w.client.online(), false)
 end)
 
+T.section("say 的送达回调：扩展收下了才算")
+
+local function delivery(opts)
+  local w = world(opts)
+  local got = {}
+  w.client.say("到点了", function(ok_) got[#got + 1] = ok_ end)
+  return w, got
+end
+
+it("答复 ok：true，只一次", function()
+  local w, got = delivery()
+  local s = w.sockets[1]
+  s.connectDone()
+  eq(#got, 0, "写出去还不算")
+  s.callback('{"v":1,"ok":true}\n')
+  s.callback('{"v":1,"ok":true}\n')
+  w.timers[1].fn()
+  eq(#got, 1); eq(got[1], true)
+end)
+
+it("扩展拒收（not-ready）：false", function()
+  local w, got = delivery()
+  w.sockets[1].connectDone()
+  w.sockets[1].callback('{"v":1,"ok":false,"reason":"not-ready"}\n')
+  eq(#got, 1); eq(got[1], false)
+end)
+
+it("连上了没答复、连不上：超时给 false", function()
+  local w, got = delivery()
+  w.sockets[1].connectDone()
+  w.timers[1].fn()
+  eq(#got, 1); eq(got[1], false)
+  local w2, got2 = delivery()
+  w2.timers[1].fn()
+  eq(#got2, 1); eq(got2[1], false)
+end)
+
+it("扩展没在跑：返回 false，不调回调", function()
+  local w = world({ present = false })
+  local called = false
+  eq(w.client.say("到点了", function() called = true end), false)
+  eq(called, false)
+end)
+
 T.done()

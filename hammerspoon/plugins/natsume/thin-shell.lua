@@ -5,6 +5,9 @@
 -- Each call is of one of three kinds:
 --   * An action that the control socket knows (show, hide, size, home, say, react, quiet) is sent to the
 --     extension. If the extension is not running, it is dropped quietly (see control.lua).
+--   * A line of text (`say`, `speakOnly`, `react` with text) is also spoken by the voice of the old body
+--     (ja.lua turns it into Japanese, voice.lua makes and plays it), when the bubble was delivered and
+--     no quiet rule applies (see "Voice" below). Hammerspoon plays the sound; the extension has no part.
 --   * An action that only the old body could do (walk, sit, pose, voice turn) does nothing.
 --   * A question about the old body gets a plain answer for "she is standing quietly, nobody holds her":
 --     not lifted, not sitting, not walking, not at the edge. The watchers then behave as if she is
@@ -24,9 +27,10 @@
 -- looks without the plugin, it is taken as off: a plugin that is turned off must not leave her hidden.
 --
 -- What goes through the socket is only a command of the fixed list, and a line of text for `say`.
--- The text is only shown in a bubble. It does not go to a model. The shell never sends the title of a
--- window, the text of the clipboard, or the name of an app by itself: it passes on the line that a
--- watcher or the launcher already made for the bubble, and nothing else.
+-- The text is shown in a bubble, and its Japanese form goes to the voice service, as the old body did.
+-- It does not go to a model. The shell never adds the title of a window, the text of the clipboard,
+-- or the name of an app by itself: it passes on the line that a watcher, the launcher, or
+-- raycast-open.lua already made, and nothing else.
 local S = {}
 
 -- The kind of a reaction that the old body knew -> the name of an expression of the Live2D model.
@@ -48,6 +52,8 @@ S.SCALE_STEP = 0.25
 S.DEFAULT_SCALE = 1
 S.MIN_STEP_SCALE, S.MAX_STEP_SCALE = 0.5, 2
 S.POLL = 3
+-- How long `hush` (bubble only) and `announce` (speak in a meeting) stay valid for a line.
+S.MARK_TTL = 15
 S.WAIT_TICKS = 5
 -- The reasons of `quiet` that the shell owns, and those of them that hide her.
 S.SWITCHES = { "dnd", "game" }
@@ -72,6 +78,9 @@ local function noop() end
 --   ja, voice the modules of the old body that other plugins read (pure code, no window)
 --   store     get(key), set(key, value): the local settings
 --   emit      the bus: the other plugins listen to `natsume.react` and `natsume.turn`
+--   listening()  true while the user holds a talk key or a recording runs (natsume-listen)
+--   meeting()    true while the desktop plugin sees a meeting
+--   now()        seconds, for the marks of `hush` and `announce`
 --   screen()  the main screen, for `where`
 --   log(text) one line
 function S.new(deps)
@@ -85,6 +94,8 @@ function S.new(deps)
   local quietOn = {}   -- reason -> true, as last told to the extension
   local synced         -- the identity of the socket that has the whole state
   local waited = 0     -- looks that found the switches not known
+  local now = deps.now or os.time
+  local hushed, announced = {}, {}   -- line -> the time when the mark ends
 
   local self = {
     owner = "extension",
@@ -123,20 +134,84 @@ function S.new(deps)
   end
   function self.scale() return scale end
 
-  function self.say(text) return control.say(text) end
-  -- No voice in the extension: the bubble only. The caller waits for the start of the voice, so it is
-  -- told at once that the voice lasts no time.
-  function self.speakOnly(text, onStart)
-    local sent = control.say(text)
-    if type(onStart) == "function" then pcall(onStart, 0) end
+  -- Voice ----------------------------------------------------------------------------------------
+  -- The quiet rules of the old body (natsume.lua: speakLine, speakOnly) and of the things that stopped
+  -- its lines before they got there (the speaking gate, hiding her).
+
+  local function take(marks, text)
+    local untilAt = marks[text]
+    marks[text] = nil
+    return untilAt ~= nil and untilAt > now()
+  end
+
+  -- Why she must not speak now, or nil. `inMeeting`: the line is one of the two of the meeting watcher.
+  local function quietReason(inMeeting, checkListening)
+    if muted then return "muted" end
+    if not shown then return "hidden" end
+    local switches = deps.switches and deps.switches()
+    if quietOn.dnd or (switches and switches.dnd) then return "dnd" end
+    if quietOn.game or (switches and switches.game) then return "game" end
+    if not inMeeting and (quietOn.meeting or (deps.meeting and deps.meeting())) then return "meeting" end
+    if checkListening and deps.listening and deps.listening() then return "listening" end
+    return nil
+  end
+
+  -- Speaks the line. done(seconds) is called one time: with the length of the sound when it starts,
+  -- or with 0 when there is no sound.
+  local function voiceLine(text, done, inMeeting, checkListening)
+    local ja, voice = deps.ja, deps.voice
+    if not (ja and ja.say and voice and voice.say) then return done(0) end
+    local reason = quietReason(inMeeting, checkListening)
+    if reason then
+      if deps.log then deps.log("voice: silent (" .. reason .. ")") end
+      return done(0)
+    end
+    local japanese = ja.say(text)
+    if not japanese then
+      -- voice.log keeps its own way: it names the line, so that the table can get it.
+      if voice.note then voice.note("没有日语：" .. text) end
+      return done(0)
+    end
+    local ok = pcall(voice.say, japanese, function(seconds) done(tonumber(seconds) or 0) end)
+    if not ok then
+      if deps.log then deps.log("voice: silent (error)") end
+      done(0)
+    end
+  end
+
+  -- Sends the bubble, and speaks when the extension has taken it.
+  local function line(text, onStart, checkListening)
+    local called = false
+    local function done(seconds)
+      if called then return end
+      called = true
+      if type(onStart) == "function" then pcall(onStart, seconds) end
+    end
+    local quietOnly, inMeeting = false, false
+    if type(text) == "string" then quietOnly, inMeeting = take(hushed, text), take(announced, text) end
+    local sent = control.say(text, function(delivered)
+      if not delivered or quietOnly then return done(0) end
+      voiceLine(text, done, inMeeting, checkListening)
+    end)
+    if not sent then done(0) end
     return sent
   end
+
+  -- The next `say` or `react` with this line shows the bubble only (the watchers, for what she says by herself).
+  function self.hush(text) if type(text) == "string" then hushed[text] = now() + S.MARK_TTL end end
+  -- The next `say` or `react` with this line may be spoken in a meeting (her own two lines about it).
+  function self.announce(text) if type(text) == "string" then announced[text] = now() + S.MARK_TTL end end
+
+  function self.say(text) return line(text, nil, true) end
+  -- The bubble and the voice. The caller waits for the start of the voice. As in the old body, a held
+  -- talk key is not checked here: the answer to the wake word runs before the recording.
+  function self.speakOnly(text, onStart) return line(text, onStart, false) end
 
   -- kind: what happened ("success", "failure", ...). text: the line for the bubble, if any.
   function self.react(kind, text)
     local name = S.EXPRESSIONS[kind]
     if name then control.react(name) end
-    if type(text) == "string" and text ~= "" then control.say(text) end
+    if type(text) == "string" and text ~= "" then line(text, nil, true) end
     emit("natsume.react", kind, text)
     return true
   end
@@ -148,7 +223,7 @@ function S.new(deps)
   -- Actions that only the old body could do ------------------------------------------------------
 
   for _, name in ipairs({
-    "feedback", "hush", "face", "setFacing", "clearBubble", "holdBubble", "releaseBubble", "hold", "fade",
+    "feedback", "face", "setFacing", "clearBubble", "holdBubble", "releaseBubble", "hold", "fade",
     "watchHover", "setWeather", "setBadge", "walk", "stopWalk", "walkNow", "settle", "seatReact",
     "setHome", "setMode", "setStayDesktop", "windowMoved", "standOn", "jumpTo", "toDock", "lift", "drop", "push",
     "glance", "summon", "gesture", "stop",
@@ -156,9 +231,14 @@ function S.new(deps)
     self[name] = noop
   end
   function self.claimClick() return noop end                -- the undo function of a click claim
-  -- The extension has no voice and no pose for a cup of tea: "not started" makes the watcher show a bubble instead.
+  -- The extension has no pose for a cup of tea: "not started" makes the watcher show a bubble instead.
   function self.tea() return false, "extension" end
-  function self.setMuted(value) muted = value == true; store.set(S.KEYS.muted, muted) end
+  function self.stopVoice() if deps.voice and deps.voice.stop then pcall(deps.voice.stop) end end
+  function self.setMuted(value)
+    muted = value == true
+    store.set(S.KEYS.muted, muted)
+    if muted then self.stopVoice() end
+  end
   function self.setMode(value)
     if value == "top" or value == "desktop" then mode = value; store.set(S.KEYS.mode, mode) end
   end
@@ -284,8 +364,25 @@ function S.start(ctx, deps)
       if not (desktop and desktop.switches) then return nil end
       return desktop.switches()
     end,
+    listening = function()
+      local listen = ctx.use("listen")
+      return listen ~= nil and listen.busy ~= nil and listen.busy() == true
+    end,
+    meeting = function()
+      local desktop = ctx.use("desktop")
+      return desktop ~= nil and desktop.meeting ~= nil and desktop.meeting() == true
+    end,
+    now = function() return hs.timer.secondsSinceEpoch() end,
     log = deps.log,
   })
+  -- The voice settings of the old body (natsume.lua registers the same ones).
+  if ctx.settings and deps.voice and deps.voice.config then
+    ctx.settings({
+      { key = "voice.engine", labels = { fish = "Fish Audio「角色音色」", sovits = "只用本机 GPT-SoVITS" }, label = "主声音", help = "Fish Audio 连不上时自动换本机", page = "声音", kind = "enum", values = { "fish", "sovits" } },
+      { key = "voice.timeout", label = "一句最多等", help = "超过就不念了，字照样出", page = "声音", kind = "num", min = 2, max = 30, unit = "秒", path = { "fish", "timeout" } },
+      { key = "voice.vary", label = "说法换着念", help = "同一句有几种说法、按时段挑的，轮着念；关掉只念第一种。说法写在 natsume/japanese-lines.json", page = "声音", kind = "bool" },
+    }, deps.voice.config, 10)
+  end
   self.sync()
   ctx.on("desktop.game", function(on) self.quiet(on == true, "game") end)
   ctx.on("desktop.dnd", function(on) self.quiet(on == true, "dnd") end)
@@ -293,7 +390,7 @@ function S.start(ctx, deps)
   ctx.on("launcher.done", function(text) self.react("success", text) end)
   ctx.on("launcher.fail", function(text) self.react("failure", text) end)
   ctx.on("natsume.command", function(cmd) self.command(cmd, ctx) end)
-  function self.stop() control.close() end
+  function self.stop() self.stopVoice(); control.close() end
   return self
 end
 

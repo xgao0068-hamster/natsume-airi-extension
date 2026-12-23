@@ -100,7 +100,8 @@ cannot do it, with a failure reaction and a short tip.
 | "quit Natsume" (quit Hammerspoon) | She says to use the Hammerspoon icon in the menu bar. |
 
 Unchanged: the Natsume commands (bigger, smaller, mute, hide, show, focus, weather), the reminders, the receipts of
-`launcher.done` and `launcher.fail` (Raycast sends its own through the control port). Double-tapping her no longer opens
+`launcher.done` and `launcher.fail` (Raycast sends none; `raycast-open.lua` sends `launcher.done` when Raycast opens
+an application, see "An application opened with Raycast"). Double-tapping her no longer opens
 the launcher.
 
 The launcher plugins also carry the screens "osu! record" (`launcher-records`), "today" and the timers (`launcher-daily`).
@@ -111,8 +112,11 @@ yet, which is a known gap.
 
 - `say` and `react` come from the desktop watchers, the reminders, the voice commands, and the receipts
   of the launcher (`launcher.done`, `launcher.fail`). The shell sends them as `say` (a bubble) and `react` (an expression).
-- `say` only shows the text. It does not go to a model. The shell never adds a window title, the text of the clipboard,
-  or the name of an app: it passes on the line that a watcher already made for the bubble.
+- The text does not go to a model. The shell never adds a window title, the text of the clipboard, or the name of
+  an app by itself: it passes on the line that a watcher, the launcher, or `raycast-open.lua` already made.
+- The same line is also spoken, as before: `ja.lua` turns it into Japanese and `voice.lua` makes and plays the
+  sound (see "Her voice"). The Japanese line, with the name of an application when the line has one, goes to the
+  voice service. `say` through the control socket from anywhere else (for example the Raycast command) is a bubble only.
 - The extension is not running (no socket file), or it does not answer: the command is dropped quietly, and
   the natsume service does not report that she is visible. The log gets one line for one time without the
   extension. Each command uses its own short connection with a timeout, and at most 8 are open at once, so
@@ -129,6 +133,66 @@ yet, which is a known gap.
   off for `game` and `dnd`.
 - The old questions ("is she lifted", "is she sitting") get the answer "no". The watchers then say their lines as usual.
 - The log has the type of a command and the reason of a drop, never the text.
+
+## Her voice
+
+A line is spoken only after the extension answered `ok` for its bubble. No sound when:
+
+| Rule | How the shell knows |
+| --- | --- |
+| Muted (the setting of the old body) | `zhimo.natsume.muted`. Turning it on also stops the running line. |
+| Hidden by you (a command of Hammerspoon) | the shell's own `hide` |
+| Do-not-disturb, a game | the switches of `natsume-desktop` |
+| A meeting | the flag of `natsume-desktop`. Her own two lines about a meeting are still spoken, as before. |
+| A talk key is held or a recording runs | `natsume-listen`. The answer to her name (`speakOnly`) is not checked, as before. |
+| A line that a watcher says by itself | bubble only, unless "主动的话也念出来" is on, as before |
+| The extension is not running or refuses the line | no `ok` answer |
+| No Japanese line in `ja.lua` or `japanese-lines.json` | bubble only; `voice.log` names the line |
+
+Known gap: the extension does not tell Hammerspoon what was done inside it. When she was hidden or made quiet with
+a Raycast command or the body menu, Hammerspoon still speaks its lines.
+
+A new sentence needs the voice service. `voice.lua` reads the HTTPS proxy of macOS for each request and gives it to
+`curl`; an automatic proxy file (PAC) and a SOCKS-only proxy are not read. A request that takes longer than the
+limit (8 seconds by default) gives a bubble only. A sentence in the cache plays at once.
+
+The mouth does not move with these lines: the control socket has no command for it.
+
+### Which lines of the old body are spoken again
+
+| Line | Old trigger | Spoken now | Why not |
+| --- | --- | --- | --- |
+| "打开 X 了。" | the launcher opened an application | Yes, with Raycast (see below) or with the launcher | |
+| Reminder due ("到点了：…") | `natsume-reminders` | Yes | While the extension is not running it is a system notification, without her voice |
+| Answers of the reminders ("记下了。" and others) | a button or a voice command | Yes | |
+| Desktop watcher lines | `natsume-desktop` | As before: greetings, weather, focus, tea, and replies to you; the others only with "主动的话也念出来" | |
+| Answers of voice commands ("好了。", "这个我做不了。", "……再说一遍。") | `natsume-listen` | Yes, when the sentence has a Japanese line | |
+| The answer to her name | wake word or talk key | Yes | |
+| Answers in the chat card and the lines of the old state machine | chat card, renderer | No | The chat plugin and the old renderer are gone |
+| Petting her head ("……别闹。") | a click on the old body | No | The extension shows its own bubble and does not tell Hammerspoon |
+| Kitchen timer of the launcher (system sound Glass three times) | `launcher-daily` | No | It goes with the launcher group. Raycast has its own timers. |
+| "复制好了。", "贴上了。", "去搜了。", "切过去了。", colour, file, Warp lines | the launcher | No with Raycast; yes with the launcher | Raycast tells nobody what it did |
+| "关掉了 X 。", "强制结束了 X 。" | `launcher-procs` | No with Raycast; yes with the launcher | Same |
+| Player lines | `launcher-player` | No with Raycast; yes with the launcher | Same |
+| Raycast commands that use the control socket ("夏目说一句" and others) | Raycast | No | They go from Raycast to the extension, not through Hammerspoon |
+| "问夏目" in Raycast | Raycast | No | Same |
+
+### An application opened with Raycast
+
+Only when the launcher is handed to Raycast. `plugins/natsume/raycast-open.lua` sends `launcher.done` when an
+application starts or comes to the front while the Raycast panel is on the screen, or within 1.5 seconds after it
+left. It watches Raycast with accessibility notifications and then reads the window list (owner, layer, size; no
+title, no text). It does not poll.
+
+- Why not the frontmost application: the panel of Raycast does not become the frontmost application.
+- Why not only the window list at the time of the event: the panel is usually gone then.
+- Dock, ⌘Tab, and clicks give nothing, unless the panel was on the screen right before.
+- macOS posts no launch event for a menu bar application, so a Raycast that starts later is picked up at the next
+  application event. The first opening right after that start can be missed.
+- A Raycast window that floats (notes, chat) counts like the panel during its first two minutes.
+
+Check on a machine: `hs -c 'return hs.inspect(core.get("natsume").raycastOpen.status())'` shows whether it is
+attached, how many notifications of each kind arrived, the layers of the Raycast windows it saw, and the last decision.
 
 ## What stays and what is gone
 
@@ -162,7 +226,7 @@ The update script of the settings panel is not copied. It assumes the layout of 
 ## Tests
 
 `test/run.sh` runs every `*_spec.lua`, `*_spec.js`, and `*_spec.py` under this directory. It needs Lua 5.4 and Node.js.
-`test/run.sh body-owner_spec natsume/control_spec thin-shell_spec launcher_owner_spec listen_no_launcher_spec launcher_attach_spec`
+`test/run.sh body-owner_spec natsume/control_spec thin-shell_spec launcher_owner_spec listen_no_launcher_spec launcher_attach_spec offline_notify_spec raycast-open_spec voice_proxy_spec`
 runs the specs of the adapter and of the launcher switch only (the CI job runs this list).
 The specs that need a Mac session, an installed asset pack, or the built renderer are not copied.
 The other specs of the old plugins come with their code. They have not been run in this repository yet,

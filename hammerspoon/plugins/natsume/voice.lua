@@ -121,6 +121,21 @@ end
 
 local function q(s) return '"' .. tostring(s):gsub('\\', '\\\\'):gsub('"', '\\"') .. '"' end
 
+-- ---------------------------------------------------------------- the system proxy
+-- curl does not read the proxy settings of macOS. Read them for each request, so that a switch of the
+-- proxy needs no reload. Returns "http://host:port", or nil (off, not complete, or not readable).
+function V.systemProxy()
+  local ok, url = pcall(function()
+    local p = hs.network.configuration.open():proxies()
+    if tonumber(p.HTTPSEnable) ~= 1 then return nil end
+    local host, port = p.HTTPSProxy, math.tointeger(tonumber(p.HTTPSPort))
+    if type(host) ~= "string" or not host:match("^[%w%.%-:]+$") or not port then return nil end
+    if host:find(":", 1, true) then host = "[" .. host .. "]" end   -- an IPv6 address
+    return "http://" .. host .. ":" .. port
+  end)
+  return ok and url or nil
+end
+
 -- ---------------------------------------------------------------- Fish Audio
 local function readKey(cont)
   require("core.keychain").read("fish-audio", function(k)
@@ -140,14 +155,17 @@ local function fish(text, out, done)
       text = text, reference_id = f.voice, format = "wav", sample_rate = 44100,
       latency = f.latency, normalize = true, temperature = f.temperature, top_p = f.top_p,
     })
-    curl({
+    local lines = {
       "url = " .. q(f.url),
       "request = \"POST\"",
       "header = " .. q("Authorization: Bearer " .. credential),
       "header = " .. q("model: " .. f.model),
       "header = \"Content-Type: application/json\"",
       "data = " .. q(body),
-    }, out, f.timeout, function(ok, why)
+    }
+    local proxy = V.systemProxy()                 -- same as --proxy; the certificate check stays on
+    if proxy then lines[#lines + 1] = "proxy = " .. q(proxy) end
+    curl(lines, out, f.timeout, function(ok, why)
       if key == credential and not ok and why and why:match("^curl [67] ") then fishDownUntil = os.time() + f.pause end
       done(ok, why)
     end)
