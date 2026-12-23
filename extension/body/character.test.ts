@@ -4,6 +4,7 @@ import type { WindowSnapshot } from './window-scanner'
 import { describe, expect, it } from 'vitest'
 
 import { capSpeed, createCharacter, SCAN_ACTIVE_HZ, SCAN_IDLE_HZ, SCAN_ON_WINDOW_HZ } from './character'
+import { K } from './physics'
 
 // The numbers of the test world. The stage window is 200 by 300 points. The drawn body is 120 wide, and it
 // starts 60 points below the top of the window and stops 2 points above its bottom, so the box is 240 high and
@@ -203,7 +204,7 @@ describe('the throw (B04, B05)', () => {
     expect(capSpeed(100, -200)).toEqual([100, -200])
   })
 
-  it('bounces back from the side of the screen at 0.42 of the speed, and never goes past it', () => {
+  it('bounces back from the side of the screen at a part of the speed, and never goes past it', () => {
     const t = setup()
     t.start()
     throwFrom(t, 1200, 100, 3000, 0)
@@ -212,8 +213,8 @@ describe('the throw (B04, B05)', () => {
     expect(Math.max(...air.map(frame => frame.x))).toBe(1280)
     const turned = air.find(frame => frame.vx !== undefined && frame.vx < 0)
     expect(turned).toBeDefined()
-    expect(turned!.vx).toBeGreaterThan(-3000 * 0.42 - 1)
-    expect(turned!.vx).toBeLessThan(-3000 * 0.3)
+    expect(turned!.vx).toBeGreaterThan(-3000 * K.wallKeep - 1)
+    expect(turned!.vx).toBeLessThan(-3000 * K.wallKeep * 0.7)
     expect(air.at(-1)!.x).toBeLessThan(1280)
   })
 
