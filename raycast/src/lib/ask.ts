@@ -1,4 +1,5 @@
 import type { Clock, TimerId } from './clock'
+import type { AiriState } from './control'
 
 import { answerText, echoedQuestion } from './answer'
 import { AskError } from './errors'
@@ -15,6 +16,13 @@ import { AskError } from './errors'
  *   it again. This is how the command waits for a cold start: it sends, and if the answer is
  *   "no consumer", it waits one second and sends again, until `readyWaitMs` is over.
  * - The answer is `output:gen-ai:chat:message`, and `output:gen-ai:chat:complete` closes the turn.
+ * - A turn that fails, and a chat that cannot answer, send nothing at all. So while no answer is here,
+ *   the command may ask the extension for the state of the official chat (`airi`). A turn is `answering`
+ *   from the start of its stream to its end, but not while the app still prepares it: it loads the chat,
+ *   the memory, the stickers, the provider, and the model list first. So a chat that is not `answering`
+ *   counts as failed only after `idleMs`, which is far longer than that. After an `answering` it takes
+ *   `idleAfterAnswerMs`, unless a turn ran already before the question was sent: then the `answering` may
+ *   be that other turn. `unknown` never counts.
  *
  * Hard rules, checked by tests:
  * - Only three types go up: `module:authenticate`, `input:text`, and the heartbeat.
@@ -45,6 +53,10 @@ export const ASK_LIMITS = Object.freeze({
    * It is long, because a turn with a tool call can have a pause between two messages.
    */
   tailMs: 10_000,
+  /** How often the state is asked while no answer is here. */
+  statePollMs: 3000,
+  idleMs: 30_000,
+  idleAfterAnswerMs: 6000,
   heartbeatMs: 15_000,
   maxFrameChars: 2_000_000,
   maxQuestionChars: 20_000,
@@ -88,6 +100,12 @@ export interface AskOptions {
   onUpdate?: (answer: string) => void
   /** A log line has an event name and numbers or flags. It never has the token or a text. */
   log?: AskLog
+  /** The state of the official chat. Without it the command only waits for the answer. */
+  airi?: {
+    state: () => Promise<AiriState>
+    /** The state right before the question was sent was `idle`, so a later `answering` is likely ours. */
+    wasIdle: boolean
+  }
   limits?: Partial<typeof ASK_LIMITS>
 }
 
@@ -185,6 +203,9 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
     let answerTimer: TimerId | undefined
     let tailTimer: TimerId | undefined
     let beatTimer: TimerId | undefined
+    let stateTimer: TimerId | undefined
+    /** A new watch or a stop makes the replies of the older watch void. */
+    let watch = 0
 
     function clear(timer: TimerId | undefined): undefined {
       if (timer !== undefined)
@@ -200,6 +221,45 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
       answerTimer = clear(answerTimer)
       tailTimer = clear(tailTimer)
       beatTimer = clear(beatTimer)
+      stopWatch()
+    }
+
+    function stopWatch(): void {
+      watch += 1
+      stateTimer = clear(stateTimer)
+    }
+
+    function startWatch(): void {
+      stopWatch()
+      const airi = options.airi
+      if (!airi)
+        return
+      const current = watch
+      let answered = false
+      let idleSince: number | undefined
+      const next = (): void => {
+        stateTimer = clock.setTimeout(() => {
+          stateTimer = undefined
+          void airi.state().catch(() => 'unknown' as const).then((state) => {
+            if (settled || current !== watch)
+              return
+            if (state === 'answering' || state === 'unknown') {
+              answered ||= state === 'answering'
+              idleSince = undefined
+            }
+            else {
+              idleSince ??= clock.now()
+              const enough = answered && airi.wasIdle ? limits.idleAfterAnswerMs : limits.idleMs
+              if (clock.now() - idleSince >= enough) {
+                fail(new AskError('airi-failed', { afterSend: true }))
+                return
+              }
+            }
+            next()
+          })
+        }, limits.statePollMs)
+      }
+      next()
     }
 
     function closeSocket(): void {
@@ -412,6 +472,7 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
         else
           fail(new AskError('no-answer', { afterSend: true }))
       }, limits.answerTimeoutMs)
+      startWatch()
       // The phase moves on when the first message comes. Until then the user sees that the question is out.
       phase('waiting-answer')
     }
@@ -432,6 +493,7 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
       // The server said that no consumer takes the question. It was dropped, so the next send is the first one.
       maybeDelivered = false
       answerTimer = clear(answerTimer)
+      stopWatch()
       if (clock.now() + limits.readyRetryMs > readyDeadline) {
         fail(new AskError('not-ready'))
         return
@@ -515,6 +577,7 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
           if (text === undefined)
             return
           parts.push(text)
+          stopWatch()
           phase('receiving')
           options.onUpdate?.(parts.join('\n\n'))
           // The turn may have more messages (for example after a tool call). `complete` ends it.

@@ -1,4 +1,4 @@
-import type { BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, SilentReason, StageInbound, TriggerName } from '../shared'
+import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, SilentReason, StageInbound, TriggerName } from '../shared'
 import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
@@ -56,6 +56,8 @@ export interface MainLayerDeps {
   display: DisplayPort
   listOfficialWindows: () => readonly OfficialWindow[]
   openOfficialChat?: (current: () => boolean, activateHost: () => void) => Promise<boolean>
+  /** Whether the official chat can answer now (see `airi-chat-state.ts`). Without it the state is unknown. */
+  readOfficialChatState?: () => Promise<AiriChatState>
   /**
    * Keeps the selected chat of the official main window from staying empty (see `airi-session-guard.ts`). It
    * calls `report` with the result of each install, and returns the function that removes the guard.
@@ -1035,6 +1037,7 @@ export class MainLayer {
       logger: this.deps.logger,
       guard: this.guard,
       onCommand: command => this.handleCommand(command),
+      readAiriState: async () => this.deps.readOfficialChatState?.() ?? 'unknown',
     })
     if (result.ok) {
       if (this.disposed)
@@ -1069,6 +1072,9 @@ export class MainLayer {
     if (menuSwitch && command.on)
       this.director.trigger('hushed')
     switch (command.type) {
+      case 'open-chat':
+        this.openChat()
+        return
       case 'show': {
         // She comes back on the Dock edge, where she was hidden.
         const wasHidden = !this.effectiveVisible()

@@ -2,7 +2,7 @@ import type * as ElectronModule from 'electron'
 
 import type { AiriChatMode } from './airi-chat'
 import type { SessionGuardState } from './airi-session-guard'
-import type { BodyInbound } from '../shared'
+import type { AiriChatState, BodyInbound } from '../shared'
 import type { SocketLike } from './channel-client'
 import type { MainLayerDeps } from './main-layer'
 import type { OfficialWindow } from './official-windows'
@@ -15,7 +15,9 @@ import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
+import { AIRI_CHAT_STATES } from '../shared'
 import { focusAiriChatComposer, prepareAiriChat } from './airi-chat'
+import { readAiriChatState } from './airi-chat-state'
 import { installSessionGuard, removeSessionGuard } from './airi-session-guard'
 import { utilityChildHandle } from './body-child'
 import { chatRoute, isChatUrl, pickChatWindow } from './official-windows'
@@ -281,6 +283,29 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     }
   }
 
+  /** Reads the state in the official main page. Only a word of the list comes back, within the time limit. */
+  async function readOfficialChatState(): Promise<AiriChatState> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const renderer = rendererUrl()
+      const main = BrowserWindow.getAllWindows().find(window => isMainPage(window, renderer))
+      if (!main)
+        return 'unknown'
+      // Shorter than the wait of the sender for the answer line.
+      const late = new Promise<'unknown'>((resolve) => {
+        timer = setTimeout(() => resolve('unknown'), 1200)
+      })
+      const state: unknown = await Promise.race([main.webContents.executeJavaScript(`(${readAiriChatState.toString()})()`), late])
+      return AIRI_CHAT_STATES.find(word => word === state) ?? 'unknown'
+    }
+    catch {
+      return 'unknown'
+    }
+    finally {
+      clearTimeout(timer)
+    }
+  }
+
   async function openOfficialChat(current: () => boolean, activateHost: () => void): Promise<boolean> {
     const renderer = rendererUrl()
     const character = BrowserWindow.getAllWindows().find(window => isMainPage(window, renderer))
@@ -371,6 +396,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     },
     listOfficialWindows,
     openOfficialChat,
+    readOfficialChatState,
     guardOfficialSession,
     watchOfficialWindows,
     onQuit: (callback) => {

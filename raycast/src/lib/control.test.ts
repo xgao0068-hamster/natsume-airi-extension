@@ -6,17 +6,21 @@ import { fileURLToPath } from 'node:url'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { controlChannel } from '../../../extension/shared'
+import { AIRI_CHAT_STATES, controlChannel } from '../../../extension/shared'
 import {
+  AIRI_STATES,
   DEFAULT_SCALE,
   MAX_LINE_BYTES,
   MAX_SAY_CHARS,
   SIZE_STEPS,
+  airiStateCommand,
   checkReply,
   encodeLine,
   hideCommand,
   homeCommand,
   nextScale,
+  openChatCommand,
+  queryAiriState,
   quietCommand,
   sayCommand,
   sendControl,
@@ -48,6 +52,8 @@ describe('the commands match the schema of the extension', () => {
     sayCommand('x'.repeat(MAX_SAY_CHARS)),
     sayCommand('字'.repeat(MAX_SAY_CHARS)),
     ...SIZE_STEPS.map(step => sizeCommand(step)),
+    airiStateCommand(),
+    openChatCommand(),
   ]
 
   it.each(commands.map(command => [command.type, command] as const))('the %s line is accepted by the channel of the extension', (_type, command) => {
@@ -235,5 +241,29 @@ describe('a line that is not shown', () => {
     expect(silentReason(new ControlError('rejected', 'not-ready'))).toBeUndefined()
     expect(silentReason(new ControlError('no-reply', 'quiet'))).toBeUndefined()
     expect(silentReason(new Error('hidden'))).toBeUndefined()
+  })
+})
+
+describe('the question for the state of the official chat', () => {
+  it('reads the word of the answer', async () => {
+    const lines: string[] = []
+    const state = await queryAiriState(async (line) => {
+      lines.push(line)
+      return '{"v":1,"ok":true,"state":"no-model"}'
+    })
+    expect(state).toBe('no-model')
+    expect(lines).toEqual(['{"v":1,"type":"airi-state"}\n'])
+  })
+
+  it('has the same words as the extension', () => {
+    expect([...AIRI_STATES]).toEqual([...AIRI_CHAT_STATES])
+  })
+
+  it('is unknown with an older extension, a strange answer, or no socket', async () => {
+    for (const reply of ['{"v":1,"ok":false,"reason":"invalid"}', '{"v":1,"ok":true}', '{"v":1,"ok":true,"state":"other"}', 'nonsense'])
+      expect(await queryAiriState(async () => reply), reply).toBe('unknown')
+    expect(await queryAiriState(async () => {
+      throw new ControlError('not-running')
+    })).toBe('unknown')
   })
 })

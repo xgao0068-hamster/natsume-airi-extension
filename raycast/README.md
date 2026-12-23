@@ -36,9 +36,13 @@ The answer shows in Raycast and also stays in the chat record of AIRI, once.
   it drops the event without a word when there is none. So the question asks for a `required` delivery. When AIRI is
   open but no consumer is registered yet, the server refuses it at once. The command then waits one second and sends
   again, for at most 30 s. A refused question did not reach anyone, so this does not send it twice.
-  What the channel does not show is whether the chat model of the session is ready: the stage drops an input silently
-  when it has no usable chat model. The command cannot see that; the screen then ends with "no answer" after 90 s
-  and says that the question was sent.
+- The channel says nothing when the chat cannot answer (no usable chat model, no selected chat) or when the turn
+  fails. So the command asks the extension (`airi-state` on `natsume.sock`):
+  - Before it sends: with `no-model` or `no-session`, asked twice 2 s apart, the question is not sent. The screen says why.
+  - While no answer is here, every 3 s: the command says that AIRI failed when the chat is not `answering` for 6 s
+    after it was, or for 30 s when no `answering` was seen (or when another turn ran before the question was sent).
+    A failure that is over within one poll, such as a rejected key, is in the second case.
+  - With `unknown`, without the extension, or with an older one, the command waits 90 s as before.
 - A question that was sent and not refused is never sent again by the command. If the answer does not
   come in 90 s, or the connection breaks, the screen says so and offers a manual "ask again".
 - The answer is the `output:gen-ai:chat:message` events of the turn, and `output:gen-ai:chat:complete` ends it. The stage puts the
@@ -54,6 +58,7 @@ The answer shows in Raycast and also stays in the chat record of AIRI, once.
 ## Control
 
 `show`, `hide`, `home`, `size`, `say`, and `quiet` go to `~/Library/Application Support/natsume/natsume.sock`.
+"Open AIRI" on a failed question opens the app and then sends `open-chat`, which brings the chat window to the front.
 When she is not running, the command says so. "Bigger" and "smaller" move one step in the list
 0.6, 0.8, 1, 1.25, 1.5, 2. The socket has no query for the size, so the extension remembers the last
 size it sent; `home` does not change the size.

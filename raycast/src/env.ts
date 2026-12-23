@@ -10,7 +10,7 @@ import { environment, getPreferenceValues } from '@raycast/api'
 
 import { DEFAULT_CHANNEL_PORT } from './lib/ask'
 import { systemClock } from './lib/clock'
-import { SOCKET_FILE, SOCKET_FOLDER } from './lib/control'
+import { queryAiriState, SOCKET_FILE, SOCKET_FOLDER } from './lib/control'
 import { unixSocketTransport } from './lib/control-net'
 import { nodeLockFs, processIsAlive } from './lib/lock-node'
 import { OFFICIAL_CONFIG_FILE, OFFICIAL_USER_DATA_FOLDER, resolveToken } from './lib/token'
@@ -64,6 +64,7 @@ export function askDeps(): RunAskDeps {
       createSocket,
       port: parsePort(preferences.port),
     },
+    airiState: () => queryAiriState(controlTransport()),
   }
 }
 

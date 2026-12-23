@@ -1,9 +1,11 @@
 import type { AskOptions, AskPhase, AskResult } from './ask'
 import type { Clock } from './clock'
+import type { AiriState } from './control'
 import type { LockOptions } from './lock'
 import type { TokenSource } from './token'
 
 import { askNatsume } from './ask'
+import { sleep } from './clock'
 import { AskError } from './errors'
 import { acquireLock } from './lock'
 
@@ -23,6 +25,26 @@ export interface RunAskDeps {
   /** The part of `AskOptions` that does not change between questions. */
   channel: Pick<AskOptions, 'createSocket' | 'port' | 'makeId' | 'log' | 'limits'>
   ask?: (options: AskOptions) => Promise<AskResult>
+  /** The state of the official chat (see `queryAiriState`). Without it nothing is checked. */
+  airiState?: () => Promise<AiriState>
+}
+
+/** The states in which the official app drops a question. */
+const BLOCKED_STATES = ['no-model', 'no-session'] as const
+/** A blocked state is asked again after this time: the app may just be filling the selection. */
+export const BLOCKED_RECHECK_MS = 2000
+
+/** The state right before the question goes. It fails when the question would be dropped for sure. */
+async function checkBeforeSend(clock: Clock, airiState: () => Promise<AiriState>): Promise<AiriState> {
+  const first = await airiState()
+  if (!BLOCKED_STATES.some(state => state === first))
+    return first
+  await sleep(clock, BLOCKED_RECHECK_MS)
+  const second = await airiState()
+  const blocked = BLOCKED_STATES.find(state => state === second)
+  if (blocked)
+    throw new AskError(blocked)
+  return second
 }
 
 export interface RunAskHandlers {
@@ -46,8 +68,12 @@ export async function runAsk(
     onQueued: () => handlers.onPhase?.('queued'),
   })
   try {
+    // After the lock, so that a question that waited for its turn sees the state of now.
+    const airiState = deps.airiState
+    const before = airiState && await checkBeforeSend(deps.clock, airiState)
     return await (deps.ask ?? askNatsume)({
       ...deps.channel,
+      airi: airiState && { state: airiState, wasIdle: before === 'idle' },
       text: question,
       token,
       clock: deps.clock,
