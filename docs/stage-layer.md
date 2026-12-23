@@ -19,7 +19,10 @@ access. The main layer owns the window, its place, and its size.
 | From the main layer | What the stage does |
 | --- | --- |
 | `facing.set` | Wraps the yaw into one turn and picks the direction. The direction changes with 4 degrees of hysteresis, and the new one fades in over 90 ms above the old one. |
-| `expression.set` | Matches the name against the key in the file name of each expression (`smile`, `sad`, `angry`, `surprised`, `shy`, `sleepy`), and `neutral` clears it. The face goes back to neutral after 8 seconds. A direction that does not have the face keeps its plain face. |
+| `expression.set` | Shows a face of the table in `performance-data.ts`, and `neutral` clears it. It can have a strength (`intensity`), a time (`holdMs`, 8 seconds without one), and `idle`. |
+| `action.play` | Plays one action of the table, once. |
+| `gaze.set` | Looks to a side for a moment. |
+| `perform.stop` | The face and the action ease back to the plain one. |
 | `speech.start`, `speech.stop` | Opens and closes the mouth for the announced time. The mouth does not follow the real voice. The channel has no sound level. |
 | `bubble.show`, `bubble.hide` | Shows the text, or hides it. |
 | `visibility.set` | Stops drawing while the window is hidden. |
@@ -46,7 +49,8 @@ window, because the main layer treats the bottom edge as the ground. The body ta
 height. The rest, above her head, is for the bubble.
 
 One ticker advances and draws the visible models. While standing or sitting at rest, it draws at 24 frames
-per second. Speech, expression transitions, and active pose movement can draw at 60 frames per second.
+per second. Speech, a face or an action that did not come from the idle time, and active pose movement can draw at
+60 frames per second. The small actions of the idle time stay at 24.
 The hit mask is filled from the meshes of those frames, up to 10 times a second during movement and
 five times a second at rest. It also refreshes when the visible pose changes. It is a little larger than the drawn pixels and never
 smaller. It is reduced to at most 63 rectangles for the main layer, and the bubble takes the last one. The
@@ -74,7 +78,7 @@ pose is from the standing head. `pose-anchors.ts` turns them into window points.
 - A pose is placed with the fit of the standing pose, moved by its head offset, so the head and the face stay
   where they are when the pose changes. A change of pose is the crossfade of the direction change (90 ms, the
   old model stays solid below until the new one is solid): the face does not jump and nothing flashes.
-- Held: the carried pose shows. Her face is surprised, and goes back to plain when she is let go. The body sways
+- Held: the carried pose shows. The main layer picks her face, and ends it when she is let go. The body sways
   with the speed of the pointer (`ParamBodyAngleX`, `Z`, full at 1800 points per second, and only half of it in
   the tilt), so the hair and the skirt lag behind by the physics of the model. The arms and the legs are in the art.
   The press point is not where she is held: the main layer glides the window so that the grip point (the back of the
@@ -103,6 +107,25 @@ poses are loaded at the start and stay, so a change of pose does not wait. A tex
 (RGBA, no mipmaps) on the graphics card, so the two poses add about 128 MB there, and the two moc files add about 20 MB
 in the renderer. These numbers are estimates from the sizes. The real figures, from the activity monitor of the
 renderer before and after, are on the black-box list.
+
+## Faces and actions
+
+Both are data tables in `performance-data.ts`. A face is a value for some channels; an action is a track of
+keys for some channels, which starts and ends at 0. A channel stands for one or two parameters of the model.
+A value is relative: 0 is the default of the parameter, 1 its maximum, and -1 its minimum. The eye opening is
+multiplied, so a blink still shows on a face. The art files are not changed, and the expression files of the art
+are no longer applied.
+
+`performer.ts` fades a face in and out, plays the action, and keeps what is left of an action that another one
+stops, so nothing jumps. The scene writes the result where the library updates the breath: after the motion
+of the model was saved and before the physics, so the hair and the skirt follow, and nothing adds up from frame
+to frame. A direction that lacks a parameter gets what is near it (`FALLBACKS`): a smiling eye closes the eye a
+little, and a blush on the back tips the head. While she speaks, the channels of the mouth are left to
+`mouth.ts`, and the head and the body move a little. With reduced motion an action is smaller and does not turn
+her. What happens and which face or action follows is decided in the main layer (see `main-layer.md`).
+
+`npm run preview:acts` is a development tool that shows the faces, actions, and triggers one by one in the
+running app. She does nothing while she is hidden or quiet.
 
 ## The make-do poses
 

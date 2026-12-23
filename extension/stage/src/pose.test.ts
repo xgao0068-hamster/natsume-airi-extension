@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { faceIndex, requestedFace } from './expressions'
 import { parseMultiAngleManifest } from './multi-angle'
 import { anchorsUrl, DEFAULT_POSE_ID, POSE_IDS, PRELOAD_POSE_IDS, poseOfMotion, POSES, poseManifestUrl } from './pose'
 import { parsePoseAnchors } from './pose-anchors'
@@ -132,20 +131,6 @@ describe.each(POSE_IDS)('the suite of the %s pose', (id) => {
       const model = readJson(join(manifestDir, angle.model3))
       const keys = model.FileReferences.Expressions.map((expression: any) => /\.([a-z]+)\.exp3\.json$/.exec(expression.File)?.[1])
       expect(keys.sort(), `${id} ${angle.key}`).toEqual(FACES[id][angle.key])
-    }
-  })
-
-  // `react` ends in `requestedFace` when it arrives, and in `faceIndex` when she turns to another direction. With no
-  // face to show, the stage does not call the library, so there is nothing that can fail and become a `stage.fault`.
-  it('changes nothing for a face that a direction does not have, and keeps the plain face there', () => {
-    for (const angle of manifest.angles) {
-      const model = readJson(join(manifestDir, angle.model3))
-      const references = model.FileReferences.Expressions.map((expression: any) => ({ name: expression.Name, file: expression.File }))
-      for (const key of ALL_FACES) {
-        const has = FACES[id][angle.key]!.includes(key)
-        expect(requestedFace(references, key), `${id} ${angle.key}: ${key}`).toEqual(has ? { name: key } : undefined)
-        expect(faceIndex(references, key) !== undefined, `${id} ${angle.key}: ${key}`).toBe(has)
-      }
     }
   })
 

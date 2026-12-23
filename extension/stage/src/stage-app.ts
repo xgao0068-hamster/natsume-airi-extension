@@ -80,8 +80,10 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     const height = window.innerHeight
     const rect = measured ?? { x: width * 0.2, y: height * 0.18, width: width * 0.6, height: height * 0.82 - 2 }
     const poses = scene?.poses
+    const chin = scene?.chin
     const next = {
       rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      ...(chin === undefined ? {} : { chin }),
       ...(poses ? { sit: { seatY: poses.sit.seatY, bottom: poses.sit.bottom }, grip: { x: poses.grip.x, y: poses.grip.y } } : {}),
     }
     if (sentFigure && JSON.stringify(sentFigure) === JSON.stringify(next))
@@ -171,7 +173,16 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         bubble.hide()
         return
       case 'expression.set':
-        stage.setExpression(message.name)
+        stage.setExpression(message.name, message.intensity, message.holdMs, message.idle)
+        return
+      case 'action.play':
+        stage.playAction(message.name, message.idle)
+        return
+      case 'perform.stop':
+        stage.stopPerformance()
+        return
+      case 'gaze.set':
+        stage.lookAt(message.x, message.y, message.durationMs)
         return
       case 'facing.set':
         stage.setYaw(message.degrees)

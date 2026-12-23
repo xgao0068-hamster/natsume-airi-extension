@@ -125,6 +125,19 @@
    }
   },
   {
+   "label": "act success",
+   "command": {
+    "type": "act",
+    "name": "success"
+   },
+   "line": "{\"v\":1,\"type\":\"act\",\"name\":\"success\"}",
+   "message": {
+    "v": 1,
+    "type": "act",
+    "name": "success"
+   }
+  },
+  {
    "label": "react smile",
    "command": {
     "type": "react",

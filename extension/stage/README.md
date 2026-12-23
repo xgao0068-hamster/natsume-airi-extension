@@ -22,7 +22,8 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/placement.ts`, `src/model-fit.ts` | Where her feet stand in the window, and the generic fit that is the fallback. |
 | `src/hit-mask.ts` | The mask of her body and its reduction to a short list of rectangles. |
 | `src/bubble-layout.ts`, `src/bubble-text.ts` | The place of the bubble, and how long it stays and how a long text scrolls. |
-| `src/expressions.ts`, `src/mouth.ts` | The choice of an expression, and the mouth while she speaks. |
+| `src/performance-data.ts`, `src/performer.ts` | The faces and actions as a table of parameter values, and how they are played over the model. |
+| `src/mouth.ts` | The mouth while she speaks. |
 | `src/pointer.ts` | The drag message for a pointer event, with the time of the event. |
 | `src/bridge.ts`, `src/geometry.ts`, `src/opacity-filter.ts` | The checked bridge, rectangle helpers, and the fade filter. |
 

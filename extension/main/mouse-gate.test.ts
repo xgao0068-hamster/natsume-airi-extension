@@ -111,3 +111,25 @@ describe('mouse gate', () => {
     expect(t.clock.pending).toBe(0)
   })
 })
+
+describe('mouse gate: where the pointer is', () => {
+  it('tells it in window coordinates, and not while a drag runs', () => {
+    const clock = new FakeClock()
+    const seen: Point[] = []
+    const gate = new MouseGate({
+      clock,
+      guard: createGuard({ clock, logger: new MemoryLogger() }),
+      getCursor: () => ({ x: 1150, y: 800 }),
+      getBounds: () => ({ x: 1000, y: 500, width: 360, height: 520 }),
+      setIgnoreMouse: () => {},
+      onPointer: point => seen.push(point),
+    })
+    gate.start()
+    clock.advance(16)
+    expect(seen.at(-1)).toEqual({ x: 150, y: 300 })
+    gate.setDragging(true)
+    const count = seen.length
+    clock.advance(100)
+    expect(seen).toHaveLength(count)
+  })
+})

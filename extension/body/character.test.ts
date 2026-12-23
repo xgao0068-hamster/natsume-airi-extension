@@ -4,6 +4,7 @@ import type { WindowSnapshot } from './window-scanner'
 import { describe, expect, it } from 'vitest'
 
 import { capSpeed, createCharacter, SCAN_ACTIVE_HZ, SCAN_IDLE_HZ, SCAN_ON_WINDOW_HZ } from './character'
+import { K } from './physics'
 
 // The numbers of the test world. The stage window is 200 by 300 points. The drawn body is 120 wide, and it
 // starts 60 points below the top of the window and stops 2 points above its bottom, so the box is 240 high and
@@ -203,7 +204,7 @@ describe('the throw (B04, B05)', () => {
     expect(capSpeed(100, -200)).toEqual([100, -200])
   })
 
-  it('bounces back from the side of the screen at 0.3 of the speed, and never goes past it', () => {
+  it('bounces back from the side of the screen at a part of the speed, and never goes past it', () => {
     const t = setup()
     t.start()
     throwFrom(t, 1200, 100, 3000, 0)
@@ -212,7 +213,8 @@ describe('the throw (B04, B05)', () => {
     expect(Math.max(...air.map(frame => frame.x))).toBe(1280)
     const turned = air.find(frame => frame.vx !== undefined && frame.vx < 0)
     expect(turned).toBeDefined()
-    expect(turned!.vx).toBeGreaterThan(-3000 * 0.3 - 1)
+    expect(turned!.vx).toBeGreaterThan(-3000 * K.wallKeep - 1)
+    expect(turned!.vx).toBeLessThan(-3000 * K.wallKeep * 0.7)
     expect(air.at(-1)!.x).toBeLessThan(1280)
   })
 
@@ -221,9 +223,46 @@ describe('the throw (B04, B05)', () => {
     t.start()
     throwFrom(t, 600, 100, 0, -3500)
     settle(t)
-    // The top of the figure is at 25 at the highest, so the window top is 25 - 60 = -35.
-    expect(Math.min(...t.frames.map(frame => frame.y))).toBeGreaterThanOrEqual(25 - 60 - 1e-6)
+    // The system keeps the window at 25 or lower, the top of the work area.
+    expect(Math.min(...t.frames.map(frame => frame.y))).toBeGreaterThanOrEqual(25 - 1e-6)
     expect(t.last().standingOn).toEqual({ kind: 'dock' })
+  })
+
+  it.each([['up and left', -1500], ['up and right', 1500], ['straight up', 0]])('thrown hard %s: the window does not slide along the top of the screen', (_, vx) => {
+    const t = setup()
+    t.start()
+    throwFrom(t, 600, 400, vx, -3000)
+    settle(t)
+    const air = t.frames.filter(frame => frame.vx !== undefined)
+    // A window that was asked above 25 would be drawn at 25, so both count as at the top.
+    expect(air.filter(frame => frame.y <= 25 + 5).length).toBeLessThanOrEqual(2)
+    expect(t.frames.filter(frame => frame.impact?.kind === 'ceiling')).toHaveLength(1)
+    expect(t.frames.find(frame => frame.impact?.kind === 'ceiling')!.impact!.vy).toBeLessThan(-1000)
+  })
+
+  it('says how hard it lands, and a gentle release onto an edge says no hit', () => {
+    const high = setup()
+    high.start()
+    throwFrom(high, 600, 100)
+    settle(high)
+    const hard = high.frames.filter(frame => frame.impact?.kind === 'land')
+    expect(hard).toHaveLength(1)
+    expect(hard[0]!.events).toContain('landed')
+    expect(hard[0]!.impact!.vy).toBeGreaterThan(1000)
+
+    const gentle = setup()
+    standOnWindow4(gentle)
+    expect(gentle.frames.filter(frame => frame.impact)).toEqual([])
+  })
+
+  it('a release with speed near a top edge flies on, and does not stop there', () => {
+    const t = setup()
+    t.start()
+    t.character.onSnapshot(snapshot([WINDOW_4]))
+    throwFrom(t, 600, 502 - WINDOW_HEIGHT, 900, -600)
+    expect(t.character.status().mode).toBe('air')
+    t.env.advance(0.1)
+    expect(t.character.status().x).toBeGreaterThan(660)
   })
 
   it('answers a grab and a release with a frame, so the main layer gets its answer', () => {
@@ -1265,5 +1304,135 @@ describe('the window list is lost', () => {
     t.character.release(0, 0, 400, 202)
     expect(t.character.status().sitting).toBeUndefined()
     expect(t.character.status().ground.kind).not.toBe('window')
+  })
+})
+
+describe('the recovery step after a landing', () => {
+  /** Falls onto the Dock or a window with a sideways speed, and returns the frame of the landing and the last one. */
+  function land(t: Fixture, windowX: number, windowY: number, vx: number) {
+    throwFrom(t, windowX, windowY, vx, 0)
+    settle(t)
+    const landed = t.frames.find(frame => frame.events.includes('landed') && frame.impact?.kind === 'land')!
+    t.env.advance(0.5)
+    return { landed, last: t.last() }
+  }
+
+  it('moves a little on in the direction of the flight, stops there, and sends nothing more', () => {
+    const t = setup()
+    t.start()
+    const { landed, last } = land(t, 300, 400, 600)
+    expect(last.x - landed.x).toBeGreaterThan(10)
+    expect(last.x - landed.x).toBeLessThanOrEqual(K.recoverMax)
+    expect(last.y).toBe(landed.y)
+    expect(last.standingOn).toEqual({ kind: 'dock' })
+    const count = t.frames.length
+    t.env.advance(1)
+    expect(t.frames).toHaveLength(count)
+  })
+
+  it('stays on the window at its right end', () => {
+    const t = setup()
+    t.start()
+    t.character.onSnapshot(snapshot([WINDOW_4]))
+    // How far the same throw flies before it lands. It depends on the feel in use.
+    const drift = land(t, 500, 100, 300).landed.x - 500
+    t.frames.length = 0
+    // The range of the left edge of the box is 450 to 820. She lands at 813, and the step would take her past 820.
+    const { landed, last } = land(t, 813 - drift, 100, 300)
+    expect(landed.x).toBeGreaterThan(805)
+    expect(last.standingOn).toEqual({ kind: 'window', windowId: 4 })
+    expect(last.x).toBeCloseTo(820)
+  })
+
+  it('keeps her place on the window, so a drag of the window takes her from there', () => {
+    const t = setup()
+    t.start()
+    t.character.onSnapshot(snapshot([WINDOW_4]))
+    const { landed, last } = land(t, 500, 100, 300)
+    expect(last.x).toBeGreaterThan(landed.x + 5)
+    for (const x of [420, 440]) {
+      t.env.advance(0.016)
+      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x }]))
+    }
+    expect(t.last().x).toBeCloseTo(last.x + 40)
+  })
+
+  it('ends when she is picked up', () => {
+    const t = setup()
+    t.start()
+    throwFrom(t, 300, 400, 600, 0)
+    settle(t)
+    t.character.grab()
+    const x = t.character.status().x
+    t.env.advance(0.5)
+    expect(t.character.status().x).toBe(x)
+  })
+})
+
+// A 1440 by 960 display. The window in full screen covers it, and the work area starts at 25.
+describe('sitting on a full-screen window', () => {
+  const display = { x: 0, y: 0, width: 1440, height: 960 }
+  const full: Row = { id: 23, pid: 230, x: 0, y: 0, w: 1440, h: 960 }
+  const world: Partial<WorldInfo> = { displayBounds: [display], sit: SIT }
+
+  function sitOnFull(t: Fixture, rows: Row[] = [full]) {
+    t.start()
+    t.character.onSnapshot(snapshot(rows))
+    hold(t, 400, 0, 500, 100)
+    t.env.advance(0.2)
+    t.character.release(0, 0, 400, 0, 500, 100)
+  }
+
+  it('shows the line of the seat below the top edge, and she sits with her head on the screen', () => {
+    const t = setup(world)
+    t.start()
+    t.character.onSnapshot(snapshot([full]))
+    hold(t, 400, 0, 500, 100)
+    t.env.advance(0.2)
+    expect(lastHint(t)).toMatchObject({ state: 'sure', y: SIT.seatY })
+    t.character.release(0, 0, 400, 0, 500, 100)
+    expect(t.character.status()).toMatchObject({ mode: 'stand', ground: { kind: 'window', id: 23, fullscreen: true }, sitting: { below: true } })
+    expect(t.last().y).toBeCloseTo(0)
+  })
+
+  it('does not catch a throw on its top edge', () => {
+    const t = setup(world)
+    t.start()
+    t.character.onSnapshot(snapshot([full]))
+    throwFrom(t, 400, 0, 0, -2000)
+    settle(t)
+    expect(t.last().standingOn).toEqual({ kind: 'dock' })
+  })
+
+  it('shows the line and keeps the seat while the toolbar of the window is out', () => {
+    const toolbar: Row = { id: 24, pid: 230, x: 0, y: 0, w: 1440, h: 80 }
+    const t = setup(world)
+    sitOnFull(t, [toolbar, full])
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'window', id: 23 }, sitting: { below: true } })
+    t.env.advance(3)
+    expect(t.character.status().mode).toBe('stand')
+  })
+
+  it('falls when the window leaves full screen', () => {
+    const t = setup(world)
+    sitOnFull(t)
+    t.character.onSpaceChange()
+    t.character.onSnapshot(snapshot([{ ...full, x: 100, y: 100, w: 900, h: 600 }]))
+    t.env.advance(1.5)
+    expect(t.character.status().sitting).toBeUndefined()
+    settle(t)
+    expect(t.frames.flatMap(frame => frame.events)).toContain('left-window')
+    expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-close')
+  })
+
+  it('falls when she is left on a desktop without the window', () => {
+    const own: Row = { id: 77, x: 0, y: 0, w: 200, h: 300, layer: 3 }
+    const t = setup({ ...world, ownWindowId: own.id })
+    sitOnFull(t, [own, full])
+    t.character.onSnapshot(snapshot([own]))
+    t.character.onSpaceChange()
+    t.env.advance(1.5)
+    settle(t)
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'dock' }, sitting: undefined })
   })
 })

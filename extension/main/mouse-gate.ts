@@ -11,6 +11,8 @@ export interface MouseGateOptions {
   getBounds: () => Rect
   /** Sets whether the window takes the mouse. `ignore: true` lets a click fall through. */
   setIgnoreMouse: (ignore: boolean) => void
+  /** The pointer in window coordinates, on each check without a drag. */
+  onPointer?: (local: Point) => void
   /** The time between checks while the pointer is near the window. The default is 16 ms. */
   nearIntervalMs?: number
   /** The time between checks while the pointer is far from the window. The default is 100 ms. */
@@ -89,6 +91,8 @@ export class MouseGate {
     const local = { x: cursor.x - bounds.x, y: cursor.y - bounds.y }
     const inside = this.dragging || containsPoint(this.rects, local)
     this.apply(!inside)
+    if (!this.dragging)
+      this.options.onPointer?.(local)
     const near = nearRect({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, cursor, 32)
     return near ? (this.options.nearIntervalMs ?? 16) : (this.options.farIntervalMs ?? 100)
   }

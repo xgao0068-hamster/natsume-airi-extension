@@ -35,9 +35,16 @@ reports. The bottom of the figure is the sole, and the gap below it is the foot 
 
 - A frame is the top left corner of the window, and whom she stands on. It is sent for each step in the air, and on
   the ground only when something changed. A grab and a release always get one, so the main layer gets its answer.
-- A release takes the speed of the pointer, capped in length at 3500 points per second. If the feet are 24 points
-  above to 60 points below a top edge that can hold her, she stands there at once. If not, she flies. She lands on
-  the first top edge that she crosses going down, or on the Dock. The landing does not bounce.
+- A release takes the speed of the pointer, capped in length at 3500 points per second. If she is put down
+  gently (250 points per second or slower) and the feet are 24 points above to 60 points below a top edge that can
+  hold her, she stands there at once. If not, she flies. She lands on the first top edge that she crosses going
+  down, or on the Dock. The landing does not bounce. A landing with a sideways speed makes a short recovery step
+  that does not leave the edge.
+- In the air the gravity is the same up and down, and the sideways air drag grows with the speed. A side of the
+  screen and the top of the screen throw her back by the speed of the hit. The top is where the stage window can
+  go, because the system keeps the window below the top of the work area.
+- The numbers that set how heavy she feels are the sets in `FEELS` (`physics.ts`). `FEEL` names the set in use.
+- A frame has `impact` (`land`, `wall`, or `ceiling`, with the velocity before the hit) when she hit something.
 - The windows are the ones in layer 0 that are at least 40 points on each side. Of those, a window that is at least
   300 points wide can hold her. The left 90 and the right 20 points of its top edge do not, and nor does a top edge
   that leaves no room above it, or that a window in front hides at the height of her figure.
@@ -50,9 +57,11 @@ reports. The bottom of the figure is the sole, and the gap below it is the foot 
   full bounds identifies a full-screen display. Each display is evaluated independently. The pointer
   selects the display during a drag and on release. A throw stays on that display.
 - Standing on the floor keeps the same horizontal position on a Space switch. Entering and leaving
-  full screen moves the floor between the screen bottom and the work-area bottom. A full-screen
-  display offers no seat, so a release there goes to the floor. When her display is disconnected,
-  she goes to the main one.
+  full screen moves the floor between the screen bottom and the work-area bottom. When her display is
+  disconnected, she goes to the main one.
+- A full-screen window can be sat on, on the board below its top edge, when she is put there by hand. A throw
+  never lands on its top edge. The toolbar that the window slides out does not hide the edge. When the window
+  leaves full screen (its size changes), she falls.
 - When the scanner fails, she forgets the windows and goes from a window to the Dock edge. She stands and sits on a
   window again only after the new scanner sent a list.
 
