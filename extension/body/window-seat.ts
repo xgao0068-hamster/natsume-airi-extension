@@ -32,7 +32,7 @@ export interface SeatEnvironment {
   /** Whether the front window of the screen is in a native full-screen space. */
   frontFullscreen?: (screen: ScreenFrames) => boolean
   /**
-   * The highest places that she can reach, where the system keeps her window below the top of the work area:
+   * The highest places that she can reach, where her window is kept below the top of the screen:
    * `head` for the top of her head while she is held, and `seat` for the seat line while she sits.
    */
   reach?: { head: number, seat: number }
@@ -127,9 +127,11 @@ export function target(
     const maxY = y + 48 * k
     // The distance limit is 22 for the board, which is not scaled by `k`, and 60 * k for the edge.
     // For the board her head is near the top edge of the window. An edge that she cannot reach counts from the
-    // highest place of her head, so a head between the edge and that place is on it.
+    // highest place of her head, so a head between the edge and that place is on it. An edge at the top of the
+    // screen has nothing above it, so a head that is any distance above that edge is on it too.
     const lowest = Math.max(w.y, env.reach?.head ?? w.y)
-    const dist = heldHead !== undefined ? (below ? Math.max(w.y - heldHead, heldHead - lowest, 0) : Math.abs(feet - w.y)) : 0
+    const above = gap <= 1 || heldHead === undefined ? 0 : w.y - heldHead
+    const dist = heldHead !== undefined ? (below ? Math.max(above, heldHead - lowest, 0) : Math.abs(feet - w.y)) : 0
     if (w.stand && w.opaque !== false && gap >= -1 && (below || gap >= SEAT.headroom * k)
       && (boundId === undefined || w.id === boundId) && maxY <= scr.y + scr.h && maxY <= w.y + w.h
       && dist <= (below ? 22 : 60 * k)) {

@@ -1127,8 +1127,8 @@ describe('sitting on the board below a window at the top of the screen (B16)', (
 
 
 // The numbers of a 1440 by 900 screen with the menu bar at the top: a work area from 37 to 900, a stage window of 270 by
-// 390 points, and the top of the figure 61.2 points below the top of the window. The system does not move the window above
-// the work area, so while the pointer goes up the window stays at 37 and the head stays at 98.2, 61.2 below the top edge
+// 390 points, and the top of the figure 61.2 points below the top of the window. In these cases the system holds the window
+// below the menu bar, so while the pointer goes up the window stays at 37 and the head stays at 98.2, 61.2 below the top edge
 // of a window that fills the screen under the menu bar.
 describe('a window that touches the menu bar, with the numbers of a real screen (B16)', () => {
   const world: WorldInfo = {
@@ -1178,6 +1178,97 @@ describe('a window that touches the menu bar, with the numbers of a real screen 
   })
 })
 
+
+// Size 0.6: a stage window of 216 by 312 points, on a 2560 by 1440 screen with a menu bar of 25. The places in the window
+// are worked out from `pose-anchors.json` and the stand fit of the stage. They are not measured on a machine. She is held by the collar, 166 points below the top of the window, and the top of her figure is 54 below it.
+describe('she is carried to the very top of the screen (B16)', () => {
+  const display = { x: 0, y: 0, width: 2560, height: 1440 }
+  const world: WorldInfo = {
+    workArea: { x: 0, y: 25, width: 2560, height: 1415 },
+    displayBounds: [display],
+    windowWidth: 216,
+    windowHeight: 312,
+    windowX: 2000,
+    windowY: 1130,
+    figure: { x: 43, y: 54, width: 130, height: 256 },
+    sit: { seatY: 245, bottom: 306 },
+  }
+  const grip = { x: 110, y: 166 }
+  const pointerX = 1200
+  /** `line` is where the board is, and `windowY` is the stage window when she sits on it. */
+  const cases = [
+    { name: 'a full-screen window', row: { id: 31, pid: 310, ...display, w: 2560, h: 1440 }, line: 245, windowY: 0 },
+    { name: 'a maximized window', row: { id: 32, pid: 320, x: 0, y: 25, w: 2560, h: 1415 }, line: 270, windowY: 25 },
+    { name: 'a window at the top of the work area', row: { id: 33, pid: 330, x: 800, y: 25, w: 900, h: 700 }, line: 270, windowY: 25 },
+  ]
+  /** How high the stage window goes while the pointer goes up. */
+  const holds = [
+    { name: 'the window goes above the screen', at: (pointerY: number) => pointerY - grip.y },
+    { name: 'the system holds the window at the top of the work area', at: (pointerY: number) => Math.max(25, pointerY - grip.y) },
+    { name: 'the main layer holds the window at the top of the display', at: (pointerY: number) => Math.max(0, pointerY - grip.y) },
+  ]
+
+  function carry(t: Fixture, rows: Row[], pointerY: number, windowY: number): void {
+    t.start()
+    t.character.onSnapshot(snapshot(rows))
+    t.character.grab(pointerX, 900, pointerX - grip.x, 900 - grip.y)
+    t.character.drag(pointerX, pointerY, pointerX - grip.x, windowY)
+    t.env.advance(0.2)
+  }
+
+  describe.each(cases)('$name', ({ row, line, windowY }) => {
+    describe.each(holds)('$name', ({ at }) => {
+      it.each([0, 2, 20, 60, 100, 140])('shows the line with the pointer at %i, and she sits', (pointerY) => {
+        const t = setup(world)
+        carry(t, [row], pointerY, at(pointerY))
+        expect(lastHint(t)).toMatchObject({ state: 'sure', y: line })
+        t.character.release(0, 0, pointerX - grip.x, at(pointerY), pointerX, pointerY)
+        expect(t.character.status()).toMatchObject({ ground: { kind: 'window', id: row.id }, sitting: { below: true } })
+        expect(t.last().y).toBeCloseTo(windowY)
+      })
+
+      it('shows no line with the pointer 200 points below the top', () => {
+        const t = setup(world)
+        carry(t, [row], 200, at(200))
+        expect(t.hints.filter(hint => hint.state !== 'off')).toEqual([])
+      })
+    })
+  })
+
+  it('keeps the 22 points for a window that is not at the top of the screen', () => {
+    const t = setup(world)
+    carry(t, [{ id: 34, pid: 340, x: 800, y: 100, w: 900, h: 700 }], 0, 0)
+    expect(t.hints.filter(hint => hint.state !== 'off')).toEqual([])
+  })
+
+  it('keeps the 22 points above a window that is not at the top while the stage window is at the top', () => {
+    const t = setup(world)
+    // The head is at 74, and the edge at 90 is 16 points below it.
+    carry(t, [{ id: 36, pid: 360, x: 800, y: 90, w: 900, h: 700 }], 186, 20)
+    expect(lastHint(t)).toMatchObject({ state: 'sure' })
+  })
+
+  it('looks only at the windows of the display of the pointer', () => {
+    const second = { x: 2560, y: 0, width: 1920, height: 1080 }
+    const rows: Row[] = [cases[0]!.row, { id: 35, pid: 350, x: 2560, y: 25, w: 1920, h: 1055 }]
+    const t = setup({
+      ...world,
+      workAreas: [world.workArea, { x: 2560, y: 25, width: 1920, height: 1055 }],
+      displayBounds: [display, second],
+    })
+    t.start()
+    t.character.onSnapshot(snapshot(rows))
+    t.character.grab(3400, 900, 3290, 734)
+    t.character.drag(3400, 0, 3290, 0)
+    t.env.advance(0.2)
+    expect(lastHint(t)).toMatchObject({ state: 'sure', y: 270 })
+    expect((lastHint(t) as { x1: number }).x1).toBeGreaterThanOrEqual(second.x)
+    t.character.drag(1200, 0, 1090, 0)
+    t.env.advance(0.2)
+    expect(lastHint(t)).toMatchObject({ state: 'sure', y: 245 })
+    expect((lastHint(t) as { x2: number }).x2).toBeLessThanOrEqual(display.width)
+  })
+})
 
 // ---------------------------------------------------------------------------
 // More than one display
