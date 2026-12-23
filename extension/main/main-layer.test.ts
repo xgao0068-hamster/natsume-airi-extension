@@ -789,6 +789,18 @@ describe('main layer: the pose and the lines', () => {
     expect(motions(t)).toHaveLength(count)
   })
 
+  it('passes a hit on to the pose, without the 33 ms limit in the air', async () => {
+    const t = await startReady({ body: true })
+    const child = t.children[0]
+    const wall = { kind: 'wall', vx: 900, vy: 100 }
+    const ground = { kind: 'land', vx: -200, vy: 1500 }
+    child?.events.onMessage(airFrame(1))
+    child?.events.onMessage(airFrame(2, { vx: -40, impact: wall }))
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'air', vx: -40, vy: 200, impact: wall })
+    child?.events.onMessage({ ...dockFrame(3, 300, ['landed']), impact: ground })
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'landing', impact: ground })
+  })
+
   it('a release that lands at once shows the landing after the held pose', async () => {
     const t = await startReady({ body: true })
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 10, y: HOME.y + 10 })

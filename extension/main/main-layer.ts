@@ -1177,7 +1177,13 @@ export class MainLayer {
   }
 
   /** Shows the pose for what the body does: held, sitting, in the air, landing, or standing. */
-  private setMotion(state: 'standing' | 'held' | 'sitting' | 'air' | 'landing', vx?: number, vy?: number, board = false): void {
+  private setMotion(
+    state: 'standing' | 'held' | 'sitting' | 'air' | 'landing',
+    vx?: number,
+    vy?: number,
+    board = false,
+    impact?: Extract<BodyOutbound, { type: 'body.frame' }>['impact'],
+  ): void {
     this.motion = state === 'landing' ? 'standing' : state
     this.board = state === 'sitting' && board
     this.postToStage({
@@ -1187,15 +1193,17 @@ export class MainLayer {
       ...(vx === undefined ? {} : { vx }),
       ...(vy === undefined ? {} : { vy }),
       ...(state === 'sitting' ? { board } : {}),
+      ...(impact === undefined ? {} : { impact }),
     })
   }
 
   private showMotion(frame: Extract<BodyOutbound, { type: 'body.frame' }>): void {
     if (frame.standingOn.kind === 'air') {
       const now = this.deps.clock.now()
-      if (this.motion !== 'air' || now - this.lastAirMotionAt >= AIR_MOTION_INTERVAL_MS) {
+      // A hit is not held back: it comes in one frame only.
+      if (frame.impact || this.motion !== 'air' || now - this.lastAirMotionAt >= AIR_MOTION_INTERVAL_MS) {
         this.lastAirMotionAt = now
-        this.setMotion('air', frame.vx, frame.vy)
+        this.setMotion('air', frame.vx, frame.vy, false, frame.impact)
       }
       return
     }
@@ -1203,6 +1211,10 @@ export class MainLayer {
       // She sits on a window that she was put on by hand. The sit pose shows, and the board when she sits below the edge.
       if (this.motion !== 'sitting' || this.board !== frame.sitting.below)
         this.setMotion('sitting', undefined, undefined, frame.sitting.below)
+      return
+    }
+    if (frame.impact?.kind === 'land') {
+      this.setMotion('landing', undefined, undefined, false, frame.impact)
       return
     }
     // Sitting does not come from the air: a window that closes under her, a game, or a restart of the body ends it here.
