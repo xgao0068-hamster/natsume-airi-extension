@@ -12,6 +12,9 @@
 --   * At most MAX_OPEN connections are open at once. More commands are dropped.
 --   * The log has the type of a command and the reason of a drop. It never has the text of a `say`.
 --   * `probe` connects and writes nothing. It tells if the extension is there now.
+--   * `listen` keeps one more connection open, the only one that stays: it subscribes, and the extension
+--     writes a fixed word on it for each event (a tap on her head, a fall from a window). It is not one of
+--     the MAX_OPEN. It never logs. An extension that refuses it is not asked again until its socket is new.
 local C = {}
 
 C.VERSION = 1
@@ -24,6 +27,9 @@ C.MAX_SCALE = 4
 C.TIMEOUT = 2
 C.MAX_OPEN = 8
 C.REASONS = { meeting = true, dnd = true, game = true }
+C.MAX_SPEAK_MS = 600000
+-- The words of CONTROL_EVENTS in extension/shared/messages.ts. Another word does nothing.
+C.EVENTS = { touch = true, fell = true, shake = true }
 
 local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
 
@@ -53,19 +59,25 @@ end
 
 -- command -> line (without the end of line), or nil and the reason.
 -- command: { type = "show" | "hide" | "home" } | { type = "size", scale } | { type = "say", text }
---          | { type = "react", name } | { type = "quiet", on, reason }
+--          | { type = "react", name } | { type = "quiet", on, reason } | { type = "speak", durationMs }
+--          | { type = "subscribe" }
 function C.encode(command)
   if type(command) ~= "table" then return nil, "invalid" end
   local kind = command.type
   local head = '{"v":' .. C.VERSION .. ',"type":' .. quote(tostring(kind))
   local line
-  if kind == "show" or kind == "hide" or kind == "home" then
+  if kind == "show" or kind == "hide" or kind == "home" or kind == "subscribe" then
     line = head .. "}"
   elseif kind == "size" then
     local scale = command.scale
     if math.type(scale) == nil or scale ~= scale or scale == math.huge or scale == -math.huge then return nil, "invalid" end
     scale = math.max(C.MIN_SCALE, math.min(C.MAX_SCALE, scale))
     line = head .. ',"scale":' .. number(scale) .. "}"
+  elseif kind == "speak" then
+    local ms = command.durationMs
+    if math.type(ms) == nil or ms ~= ms or ms == math.huge or ms == -math.huge then return nil, "invalid" end
+    ms = math.max(0, math.min(C.MAX_SPEAK_MS, math.floor(ms + 0.5)))
+    line = head .. ',"durationMs":' .. string.format("%d", ms) .. "}"
   elseif kind == "say" then
     local text = limitText(command.text, C.TEXT_UNITS)
     if not text or text == "" then return nil, "invalid" end
@@ -207,7 +219,62 @@ function C.new(deps)
     return deps.identity and deps.identity(path) or path
   end
 
+  -- The connection that listens, and the identity of a socket that refused it.
+  local listener, refused
+
+  function client.unlisten()
+    local entry = listener
+    if not entry then return end
+    listener = nil
+    if entry.timer then pcall(function() entry.timer:stop() end) end
+    pcall(function() entry.socket:disconnect() end)
+  end
+
+  -- Called again and again. It keeps one subscription: it makes a new one when there is none, when the
+  -- connection is gone, or when the socket file is new. onEvent(word) gets a word of C.EVENTS.
+  function client.listen(onEvent)
+    local path = socketPath()
+    local identity = path and client.identity()
+    if listener then
+      if listener.identity == identity and (not listener.accepted or listener.socket:connected()) then return end
+      client.unlisten()
+    end
+    if not identity or identity == refused then return end
+    local entry = { identity = identity, accepted = false }
+    local function read() pcall(function() entry.socket:read("\n") end) end
+    local ok, made = pcall(deps.socket, function(data)
+      if listener ~= entry or type(data) ~= "string" then return end
+      if not entry.accepted then
+        if data:find('"ok":true', 1, true) then
+          entry.accepted = true
+          if entry.timer then pcall(function() entry.timer:stop() end) end
+          return read()
+        end
+        if data:find('"ok":false', 1, true) then refused = identity end   -- an extension without `subscribe`
+        return client.unlisten()
+      end
+      read()
+      local word = data:match('"event":"(%a+)"')
+      if word and C.EVENTS[word] then pcall(onEvent, word) end
+    end)
+    if not ok or not made then return end
+    entry.socket = made
+    listener = entry
+    entry.timer = deps.after(C.TIMEOUT, function()
+      if listener == entry and not entry.accepted then client.unlisten() end
+    end)
+    local started = pcall(function()
+      made:connect(path, function()
+        if listener ~= entry then return end
+        made:write(C.encode({ type = "subscribe" }) .. "\n")
+        read()
+      end)
+    end)
+    if not started then client.unlisten() end
+  end
+
   function client.close()
+    client.unlisten()
     for entry in pairs(alive) do entry.close() end
   end
 
@@ -217,6 +284,7 @@ function C.new(deps)
   function client.size(scale) return client.send({ type = "size", scale = scale }) end
   function client.say(text, delivered) return client.send({ type = "say", text = text }, delivered) end
   function client.react(name) return client.send({ type = "react", name = name }) end
+  function client.speak(durationMs) return client.send({ type = "speak", durationMs = durationMs }) end
   function client.quiet(on, reason) return client.send({ type = "quiet", on = on, reason = reason }) end
 
   return client

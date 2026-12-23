@@ -341,6 +341,16 @@ export const controlCommandSchema = variant('type', [
   /** Shows a bubble. The text is only displayed. It does not go to a model. */
   strictObject({ v: version, type: literal('say'), text }),
   strictObject({ v: version, type: literal('react'), name }),
+  /**
+   * Moves the mouth for a line that the sender plays itself, for `durationMs`. 0 stops a mouth that this command
+   * started. It is ignored while she is hidden or quiet.
+   */
+  strictObject({ v: version, type: literal('speak'), durationMs: pipe(number(), integer(), minValue(0), maxValue(600_000)) }),
+  /**
+   * The connection stays open, and the extension writes one `{"v":1,"event":<word>}` line for each of
+   * `CONTROL_EVENTS`. The newest subscriber wins. While there is one, the sender shows the bubble of that event.
+   */
+  strictObject({ v: version, type: literal('subscribe') }),
   strictObject({
     v: version,
     type: literal('quiet'),
@@ -349,6 +359,14 @@ export const controlCommandSchema = variant('type', [
   }),
 ])
 export type ControlCommand = InferOutput<typeof controlCommandSchema>
+
+/** The events that a subscriber is told: a tap on the head, a window that closed, a window that shook her off. */
+export const CONTROL_EVENTS = ['touch', 'fell', 'shake'] as const
+export type ControlEvent = typeof CONTROL_EVENTS[number]
+
+/** Why a `say` or `speak` did nothing: the `reason` of its answer. */
+export const SILENT_REASONS = ['hidden', 'quiet'] as const
+export type SilentReason = typeof SILENT_REASONS[number]
 
 // ---------------------------------------------------------------------------
 // Channels: a schema with a size limit

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { LIMITS } from '../shared/limits'
-import { controlChannel } from '../shared/messages'
+import { CONTROL_EVENTS, controlChannel } from '../shared/messages'
 import { resolveBodyOwner } from './body-owner'
 
 /**
@@ -54,12 +54,12 @@ describe('the lines that the adapter writes to the control socket', () => {
         types.add(result.value.type)
     }
     // Every command that the adapter can send is in the fixture.
-    expect([...types].sort()).toEqual(['hide', 'home', 'quiet', 'react', 'say', 'show', 'size'])
+    expect([...types].sort()).toEqual(['hide', 'home', 'quiet', 'react', 'say', 'show', 'size', 'speak', 'subscribe'])
   })
 
   it('carry no field of a window title, a clipboard text, or an app name', async () => {
     const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
-    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason'])
+    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs'])
     for (const { label, line } of lines) {
       for (const key of Object.keys(JSON.parse(line) as object))
         expect(allowed.has(key), `${label}: ${key}`).toBe(true)
@@ -74,6 +74,12 @@ describe('the lines that the adapter writes to the control socket', () => {
     expect(number('LINE_BYTES')).toBe(LIMITS.controlLineBytes)
     expect(number('MIN_SCALE')).toBe(0.1)
     expect(number('MAX_SCALE')).toBe(4)
+  })
+
+  it('knows the same event words as the extension', async () => {
+    const source = await readFile(join(root, 'plugins', 'natsume', 'control.lua'), 'utf8')
+    const body = /C\.EVENTS = \{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect([...body.matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual([...CONTROL_EVENTS])
   })
 
   it('offers only the reasons of the quiet command that the extension knows', async () => {

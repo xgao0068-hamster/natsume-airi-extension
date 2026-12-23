@@ -6,6 +6,7 @@ import type { Rect } from './ports'
 import type { StageWindowPort } from './stage-window'
 import type { ChildEvents } from './supervisor'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -1773,5 +1774,105 @@ describe('main layer: body interactions', () => {
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: 60, y: 80 })
     t.win().fromStage(open)
     expect(count()).toBe(before)
+  })
+})
+
+describe('main layer: the sounds of Hammerspoon', () => {
+  const tap = { v: 1, type: 'body.tap', part: 'head' }
+  const bubbles = (t: Fixture) => t.win().toStage.filter(message => message.type === 'bubble.show')
+  const speeches = (t: Fixture) => t.win().toStage.filter(message => String(message.type).startsWith('speech.'))
+  const say = (t: Fixture) => sendCommand(t.socketPath, { v: 1, type: 'say', text: 'x' })
+  const speak = (t: Fixture, durationMs: number) => sendCommand(t.socketPath, { v: 1, type: 'speak', durationMs })
+
+  async function subscribe(t: Fixture) {
+    const client = connect(t.socketPath)
+    cleanups.push(async () => { client.destroy() })
+    const state = { text: '' }
+    client.on('data', (chunk) => { state.text += chunk.toString('utf8') })
+    client.write('{"v":1,"type":"subscribe"}\n')
+    await vi.waitFor(() => expect(state.text).toContain('"ok":true'))
+    return { client, state }
+  }
+
+  it('does not show a line while she is hidden or quiet, and says why', async () => {
+    const t = await startReady({ body: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+    expect(await say(t)).toEqual([{ v: 1, ok: false, reason: 'hidden' }])
+    expect(await speak(t, 1000)).toEqual([{ v: 1, ok: false, reason: 'hidden' }])
+    await sendCommand(t.socketPath, { v: 1, type: 'show' })
+    // The quiet command of Raycast has no reason, the ones of Hammerspoon have one.
+    for (const reason of [undefined, 'dnd', 'meeting', 'game']) {
+      await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, ...(reason ? { reason } : {}) })
+      expect(await say(t), String(reason)).toEqual([{ v: 1, ok: false, reason: 'quiet' }])
+      await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false })
+    }
+    expect(bubbles(t)).toEqual([])
+    expect(speeches(t).filter(message => message.type === 'speech.start')).toEqual([])
+    expect(await say(t)).toEqual([{ v: 1, ok: true }])
+    expect(bubbles(t)).toHaveLength(1)
+  })
+
+  it('does not show a line after the body menu hid her or made her quiet', async () => {
+    const t = await startReady({ body: true })
+    const choose = (type: 'hide' | 'quiet') => {
+      t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
+      const request = t.children[0]!.sent.filter(message => message.type === 'body.menu-open').at(-1)!.request
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.menu-result', request, windowId: 4242, action: { type } })
+    }
+    choose('quiet')
+    expect(await say(t)).toEqual([{ v: 1, ok: false, reason: 'quiet' }])
+    choose('quiet')
+    choose('hide')
+    expect(await say(t)).toEqual([{ v: 1, ok: false, reason: 'hidden' }])
+  })
+
+  it('leaves the bubble of a tap and of a fall to the subscriber, and takes it back when that one is gone', async () => {
+    const t = await startReady({ body: true })
+    const { client, state } = await subscribe(t)
+    t.win().posted.length = 0
+    t.win().fromStage(tap)
+    t.children[0]!.events.onMessage(airFrame(1, { events: ['say-close', 'say-shake'] }))
+    await vi.waitFor(() => expect(state.text.split('\n').slice(1, -1)).toEqual(
+      ['touch', 'fell', 'shake'].map(event => `{"v":1,"event":"${event}"}`),
+    ))
+    expect(bubbles(t)).toEqual([])
+    expect(t.win().toStage).toContainEqual({ v: 1, type: 'expression.set', name: 'shy' })
+    // She stands again, so a tap counts.
+    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 2, x: 60, y: 80, standingOn: { kind: 'dock' }, events: [] })
+    client.destroy()
+    await vi.waitFor(() => {
+      t.win().posted.length = 0
+      t.win().fromStage(tap)
+      expect(bubbles(t)).toHaveLength(1)
+    })
+  })
+
+  it('moves the mouth for a speak command, and stops it early or at the end', async () => {
+    const t = await startReady()
+    await speak(t, 2000)
+    expect(speeches(t)).toEqual([{ v: 1, type: 'speech.start', durationMs: 2000 }])
+    await speak(t, 0)
+    expect(speeches(t).at(-1)).toEqual({ v: 1, type: 'speech.stop' })
+    await speak(t, 1000)
+    t.clock.advance(500)
+    await speak(t, 2000)
+    t.clock.advance(1999)
+    expect(speeches(t).at(-1)).toEqual({ v: 1, type: 'speech.start', durationMs: 2000 })
+    t.clock.advance(1)
+    expect(speeches(t).at(-1)).toEqual({ v: 1, type: 'speech.stop' })
+  })
+
+  it('does not let a stop from outside, or a lost channel, close the other mouth', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    await speak(t, 5000)
+    answer(socket, '好的，我来看看。')
+    const after = speeches(t).length
+    await speak(t, 0)
+    expect(speeches(t)).toHaveLength(after)
+    await speak(t, 5000)
+    const count = speeches(t).length
+    socket.drop()
+    expect(speeches(t)).toHaveLength(count)
   })
 })

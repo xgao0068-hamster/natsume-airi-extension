@@ -7,7 +7,10 @@
 --     extension. If the extension is not running, it is dropped quietly (see control.lua).
 --   * A line of text (`say`, `speakOnly`, `react` with text) is also spoken by the voice of the old body
 --     (ja.lua turns it into Japanese, voice.lua makes and plays it), when the bubble was delivered and
---     no quiet rule applies (see "Voice" below). Hammerspoon plays the sound; the extension has no part.
+--     no quiet rule applies (see "Voice" below). Hammerspoon plays the sound; the extension only moves
+--     the mouth for as long as the sound lasts (`speak`).
+--   * The extension tells of a tap on her head and of a fall from a window (`listen` in control.lua).
+--     The shell picks the line then, and it goes the way of every line: bubble, voice, mouth.
 --   * An action that only the old body could do (walk, sit, pose, voice turn) does nothing.
 --   * A question about the old body gets a plain answer for "she is standing quietly, nobody holds her":
 --     not lifted, not sitting, not walking, not at the edge. The watchers then behave as if she is
@@ -26,7 +29,8 @@
 -- quiet line, so a reload does not show her for a moment while do-not-disturb is on. After WAIT_TICKS
 -- looks without the plugin, it is taken as off: a plugin that is turned off must not leave her hidden.
 --
--- What goes through the socket is only a command of the fixed list, and a line of text for `say`.
+-- What goes through the socket is only a command of the fixed list, a line of text for `say`, and the
+-- length of a sound for `speak`.
 -- The text is shown in a bubble, and its Japanese form goes to the voice service, as the old body did.
 -- It does not go to a model. The shell never adds the title of a window, the text of the clipboard,
 -- or the name of an app by itself: it passes on the line that a watcher, the launcher, or
@@ -59,6 +63,11 @@ S.WAIT_TICKS = 5
 S.SWITCHES = { "dnd", "game" }
 S.HIDING = { "meeting", "dnd" }
 
+-- The lines for a tap on her head, a window that closed, and one that shook her off (the old body's).
+S.TOUCH_LINES = { "……别闹。", "……干什么。", "……在呢。", "嗯？", "……别摸头。" }
+S.FELL_LINE = "……掉下来了。"
+S.SHAKE_LINE = "……喂。"
+
 -- The keys of the local settings. The first three are the ones of the old body, with the same meaning,
 -- so that a switch back finds what the user chose. The size has its own key: the size of the extension
 -- window is not in the unit of the old body.
@@ -80,6 +89,7 @@ local function noop() end
 --   emit      the bus: the other plugins listen to `natsume.react` and `natsume.turn`
 --   listening()  true while the user holds a talk key or a recording runs (natsume-listen)
 --   meeting()    true while the desktop plugin sees a meeting
+--   touchLine(lines)  the line for a tap on her head (the desktop plugin), or nil
 --   now()        seconds, for the marks of `hush` and `announce`
 --   screen()  the main screen, for `where`
 --   log(text) one line
@@ -96,6 +106,7 @@ function S.new(deps)
   local waited = 0     -- looks that found the switches not known
   local now = deps.now or os.time
   local hushed, announced = {}, {}   -- line -> the time when the mark ends
+  local mouthUntil                   -- until when the mouth that the shell started moves
 
   local self = {
     owner = "extension",
@@ -156,6 +167,20 @@ function S.new(deps)
     return nil
   end
 
+  -- The voice stopped early (mute, a new line, stopVoice): the mouth stops too.
+  local function closeMouth()
+    local untilAt = mouthUntil
+    mouthUntil = nil
+    if untilAt and untilAt > now() then control.speak(0) end
+  end
+  if deps.voice then deps.voice.onStop = closeMouth end
+
+  local function moveMouth(seconds)
+    if seconds <= 0 then return end
+    mouthUntil = now() + seconds
+    control.speak(math.floor(seconds * 1000 + 0.5))
+  end
+
   -- Speaks the line. done(seconds) is called one time: with the length of the sound when it starts,
   -- or with 0 when there is no sound.
   local function voiceLine(text, done, inMeeting, checkListening)
@@ -172,7 +197,11 @@ function S.new(deps)
       if voice.note then voice.note("没有日语：" .. text) end
       return done(0)
     end
-    local ok = pcall(voice.say, japanese, function(seconds) done(tonumber(seconds) or 0) end)
+    local ok = pcall(voice.say, japanese, function(seconds)
+      seconds = tonumber(seconds) or 0
+      moveMouth(seconds)
+      done(seconds)
+    end)
     if not ok then
       if deps.log then deps.log("voice: silent (error)") end
       done(0)
@@ -214,6 +243,17 @@ function S.new(deps)
     if type(text) == "string" and text ~= "" then line(text, nil, true) end
     emit("natsume.react", kind, text)
     return true
+  end
+
+  -- An event of the extension. It already shows the face, and leaves the bubble to the shell.
+  local function onEvent(word)
+    if word == "touch" then
+      local lines = S.TOUCH_LINES
+      local ok, text = pcall(function() return deps.touchLine and deps.touchLine(lines) end)
+      self.react("touch", ok and text or lines[math.random(#lines)])
+    elseif word == "fell" then self.react("surprise", S.FELL_LINE)
+    elseif word == "shake" then self.react("angry", S.SHAKE_LINE)
+    end
   end
 
   -- One event of a voice turn. The old body drives its state machine with it. Here it only tells the
@@ -322,7 +362,8 @@ function S.new(deps)
   -- One look for the extension. It reconciles when the extension is new to us.
   function self.tick()
     control.probe(function(up)
-      if not up then synced, waited = nil, 0; return end
+      if not up then synced, waited = nil, 0; control.unlisten(); return end
+      control.listen(onEvent)
       local identity = control.identity()
       if identity == synced then return end
       if self.reconcile(waited >= S.WAIT_TICKS) then synced, waited = identity, 0
@@ -373,6 +414,10 @@ function S.start(ctx, deps)
       return desktop ~= nil and desktop.meeting ~= nil and desktop.meeting() == true
     end,
     now = function() return hs.timer.secondsSinceEpoch() end,
+    touchLine = function(lines)
+      local desktop = ctx.use("desktop")
+      return desktop ~= nil and desktop.touchLine ~= nil and desktop.touchLine(lines) or nil
+    end,
     log = deps.log,
   })
   -- The voice settings of the old body (natsume.lua registers the same ones).

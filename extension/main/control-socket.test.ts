@@ -5,7 +5,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LIMITS } from '../shared'
 import { openControlSocket, SOCKET_MODE } from './control-socket'
@@ -180,5 +180,75 @@ describe('control socket', () => {
     await new Promise<void>(resolve => second.on('close', () => resolve()))
     expect(f.logger.text).toContain('control-connection-refused reason=too-many')
     first.destroy()
+  })
+})
+
+describe('control socket: a subscriber', () => {
+  async function opened(idleMs?: number) {
+    const dir = await mkdtemp(join(tmpdir(), 'natsume-sub-'))
+    cleanups.push(() => rm(dir, { recursive: true, force: true }))
+    const path = join(dir, 'natsume.sock')
+    const logger = new MemoryLogger()
+    const commands: ControlCommand[] = []
+    let answer: unknown = true
+    const result = await openControlSocket({
+      path,
+      logger,
+      guard: createGuard({ clock: new FakeClock(), logger }),
+      idleMs,
+      onCommand: (command) => {
+        commands.push(command)
+        return answer
+      },
+    })
+    if (!result.ok)
+      throw new Error(result.reason)
+    cleanups.push(() => result.socket.close())
+    return { path, commands, socket: result.socket, answerWith: (value: unknown) => { answer = value } }
+  }
+
+  async function subscribe(path: string) {
+    const client = connect(path)
+    cleanups.push(async () => { client.destroy() })
+    const state = { text: '', closed: false }
+    client.on('data', (chunk) => { state.text += chunk.toString('utf8') })
+    client.on('close', () => { state.closed = true })
+    client.write('{"v":1,"type":"subscribe"}\n')
+    await vi.waitFor(() => expect(state.text).toContain('"ok":true'))
+    return { client, state }
+  }
+
+  it('is told the events, and the command does not reach the main layer', async () => {
+    const f = await opened()
+    expect(f.socket.publish('touch')).toBe(false)
+    const { client, state } = await subscribe(f.path)
+    expect(f.socket.publish('touch')).toBe(true)
+    await vi.waitFor(() => expect(state.text).toBe('{"v":1,"ok":true}\n{"v":1,"event":"touch"}\n'))
+    expect(f.commands).toEqual([])
+    client.destroy()
+    await vi.waitFor(() => expect(f.socket.publish('touch')).toBe(false))
+  })
+
+  it('stays past the idle time, and a newer one replaces it', async () => {
+    const f = await opened(50)
+    const first = await subscribe(f.path)
+    await new Promise(resolve => setTimeout(resolve, 150))
+    expect(first.state.closed).toBe(false)
+    const second = await subscribe(f.path)
+    await vi.waitFor(() => expect(first.state.closed).toBe(true))
+    expect(f.socket.publish('fell')).toBe(true)
+    await vi.waitFor(() => expect(second.state.text).toContain('"event":"fell"'))
+    expect(first.state.text).not.toContain('event')
+  })
+
+  it('answers with the reason why a line is not shown, and with no other word', async () => {
+    const f = await opened()
+    const say = '{"v":1,"type":"say","text":"x"}\n'
+    for (const reason of ['hidden', 'quiet']) {
+      f.answerWith(reason)
+      expect(await talk(f.path, say, 1)).toEqual([`{"v":1,"ok":false,"reason":"${reason}"}`])
+    }
+    f.answerWith('something-else')
+    expect(await talk(f.path, say, 1)).toEqual(['{"v":1,"ok":true}'])
   })
 })
