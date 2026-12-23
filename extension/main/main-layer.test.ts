@@ -1770,7 +1770,8 @@ describe('main layer: faces and actions (PRO-1159)', () => {
       { v: 1, type: 'expression.set', name: 'surprised' },
       { v: 1, type: 'action.play', name: 'flinch' },
     ])
-    t.clock.advance(5000)
+    // Short, so the body process that sends no heartbeat here is not started again.
+    t.clock.advance(500)
     t.children[0]?.events.onMessage(airFrame(3, { events: ['pushed', 'left-window'] }))
     expect(performed(t).slice(2)).toEqual([
       { v: 1, type: 'expression.set', name: 'angry' },

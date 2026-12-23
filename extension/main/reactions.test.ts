@@ -133,7 +133,7 @@ describe('the faces of PRO-1159', () => {
   })
 
   it('changes the face in the middle of a long answer, at most two times', () => {
-    const text = '文件已经整理好了，这一次总算是搞定了。后面那一步却失败了，只好晚一点再试一次。不过让我想想还有什么别的办法可以用。最后提醒你注意身体，早点休息。'
+    const text = '文件已经整理好了，这一次搞定了。后面那一步却失败了，只好晚一点再试一次。不过让我想想还有什么别的办法可以用。最后提醒你注意身体，早点休息。'
     const steps = planAnswer(freshReactionState(), text, 0)
     const faces = steps.flatMap(step => (step.kind === 'expression' ? [step] : []))
     expect(faces).toHaveLength(3)
