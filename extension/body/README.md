@@ -31,8 +31,7 @@ to the body process until the next changed snapshot or a failure.
 
 `character.ts` does not touch the system. It gets the clock, the timers, and a place to send frames, and the
 snapshots. The box of the physics is the stage window, and her figure is the drawn body in it, which the stage
-reports. The bottom of the figure is the sole, and the gap below it is the foot gap. The Dock edge is the bottom
-of the work area. The numbers of the physics are the ones of `physics.ts`, in points.
+reports. The bottom of the figure is the sole, and the gap below it is the foot gap. The floor is the screen bottom in full screen and the work-area bottom on an ordinary desktop. The numbers of the physics are the ones of `physics.ts`, in points.
 
 - A frame is the top left corner of the window, and whom she stands on. It is sent for each step in the air, and on
   the ground only when something changed. A grab and a release always get one, so the main layer gets its answer.
@@ -47,10 +46,13 @@ of the work area. The numbers of the physics are the ones of `physics.ts`, in po
 
 ### Displays and a lost window list
 
-- With more than one display, `body.world` has the work areas of all of them (`workAreas`). The walls, the Dock edge,
-  and the room above her are those of one display: the one of the pointer while she is held and at the release, and
-  the one of her window when it is dragged across. A throw does not cross displays. When her display is gone, she goes
-  to the main one.
+- `body.world` supplies each display's work area and full bounds. A visible window that matches the
+  full bounds identifies a full-screen display. Each display is evaluated independently. The pointer
+  selects the display during a drag and on release. A throw stays on that display.
+- Standing on the floor keeps the same horizontal position on a Space switch. Entering and leaving
+  full screen moves the floor between the screen bottom and the work-area bottom. A full-screen
+  display offers no seat, so a release there goes to the floor. When her display is disconnected,
+  she goes to the main one.
 - When the scanner fails, she forgets the windows and goes from a window to the Dock edge. She stands and sits on a
   window again only after the new scanner sent a list.
 
@@ -64,7 +66,7 @@ the seat line and the soles of the sit pose in the world (`sit`), the character 
   head to the seat. Here the figure is as high as the stage says, so every size is multiplied by `k`: the height
   from the top of the figure to the seat line, over 105. For the figure of the 360 by 520 window, that is about 3.
 - The usable area of the screen is the work area. A window as large as it is is an ordinary window, and a window
-  at the top of the screen (less than 105 times `k` below the top of the work area) gives the board below its top edge.
+  at the top of the ordinary desktop (less than 105 times `k` below the top of the work area) gives the board below its top edge.
   The edge of a window with less room above it than the sit pose needs is not offered either.
 - The line is dashed until the pointer has stayed 0.15 seconds. The pointer that stays sends nothing, so the character
   looks again when the wait is over. It is as wide as the board, cut to the part of the edge that no window in front
@@ -90,12 +92,10 @@ real machine.
 | The window under her is gone, and other windows of its application stay. | It was closed or minimized. She falls, and says the line one time in three. |
 | The window under her and all the other windows of its application are gone in the same snapshot. | The application was hidden. She falls and says nothing. |
 | The window in front is another one. | The follower looks again, after 0.15 seconds, whether a window in front hides her body. |
-| Her own stage window is not in the snapshot. | Her desktop is not in front. She keeps her place, and nothing is recalculated. When the window is back, the follower looks again after 0.6 seconds, and 0.8 seconds more before it lets her fall. |
+| The native input helper reports a Space switch. | The follower checks the seat after 0.6 seconds. If the window remains out of view after the additional 0.8-second confirmation, she moves to the floor without a closed-window reaction. A missing window in the first snapshot waits for a possible Space event. |
 
 While she stands on a window the scan runs at 20 Hz, so the first change of a drag is seen early. It runs at 60 Hz
 while she is held, in the air, or a drag goes on, and at 5 Hz when she stands on the Dock.
 
 What the geometry cannot tell: a window that is closed, minimized, or hidden by a single-window application all
-look the same, so ⌘H on an application with one window makes the line of a closed window. A native full-screen
-window and a change of desktop look the same too. The check on the window number of her own window tells them
-from a window that is gone.
+look the same, so ⌘H on an application with one window makes the line of a closed window. The native input helper reports Space changes independently of the window list.

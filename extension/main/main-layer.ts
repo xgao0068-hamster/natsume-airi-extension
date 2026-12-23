@@ -1141,6 +1141,7 @@ export class MainLayer {
     const bounds = window.getBounds()
     const workArea = this.deps.display.getWorkArea()
     const workAreas = this.deps.display.getWorkAreas().slice(0, LIMITS.displays)
+    const displayBounds = this.deps.display.getDisplayBounds?.().slice(0, LIMITS.displays)
     const ownWindowId = window.nativeId?.()
     const message: BodyInbound = {
       v: 1,
@@ -1148,6 +1149,7 @@ export class MainLayer {
       workArea: { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height },
       // With one display `workArea` says it all.
       ...(workAreas.length > 1 ? { workAreas: workAreas.map(area => ({ x: area.x, y: area.y, width: area.width, height: area.height })) } : {}),
+      ...(displayBounds?.length ? { displayBounds } : {}),
       windowWidth: bounds.width,
       windowHeight: bounds.height,
       windowX: bounds.x,

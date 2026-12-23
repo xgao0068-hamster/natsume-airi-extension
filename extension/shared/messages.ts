@@ -252,6 +252,7 @@ export const bodyInboundSchema = variant('type', [
     type: literal('body.world'),
     workArea: rectangle,
     workAreas: optional(boundedArray(rectangle, LIMITS.displays)),
+    displayBounds: optional(boundedArray(rectangle, LIMITS.displays)),
     windowWidth: bounded(1, 1_000_000),
     windowHeight: bounded(1, 1_000_000),
     windowX: coordinate,

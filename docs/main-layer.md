@@ -157,8 +157,8 @@ the extension places the cursor in its visible chat editor.
 ## Pointer input on macOS
 
 When the body process is present, the stage window stays click-through. The native helper `natsume-input` has a nonactivating panel that receives
-pointer events over the stage, using the stage bounds and mouse gate. It stays on its desktop and has no key
-window. It forwards button down, drag, and button up from that panel only, with the system
+pointer events over the stage, using the stage bounds and mouse gate. It joins the stage on all Spaces,
+including native full-screen Spaces, and cannot become key. It forwards button down, drag, and button up from that panel only, with the system
 double-click interval. It sends a right-button release or a Control-click as a right click.
 The stage checks the body mask and bubble before it asks for a menu, reports a single tap, or
 sends the existing drag and chat messages. The panel process exits if its body process exits.
@@ -196,19 +196,23 @@ corner of the window. The window size is 360 x 520 points at scale 1.
 
 ## Where she lives, and what is kept
 
-The window is on one desktop only. It is not on every desktop, and not over a full-screen app: a
-full-screen app is another desktop, and she is not there. She stays where she is when the user
-switches desktops, and she is there again when the user comes back.
+The stage uses an Electron panel that joins all Spaces, including another app's native full-screen
+Space. It is shown without activation and does not change the AIRI process type or Dock icon.
+The nonactivating input panel joins the same Spaces. Its context menu opens at the click position
+on the current display.
 
-The main layer tells the body process the place she lives in with `body.world`: the work area of the
-main screen (`workArea`), the work areas of all displays when there is more than one (`workAreas`), the
-size and the place of the window (`windowWidth`, `windowHeight`, `windowX`, `windowY`), the number of the
-window (`ownWindowId`, so the body process can tell whether her desktop is in front), the drawn body in the
-window (`figure`), and the seat line and the soles of the sit pose (`sit`). The stage measures the last two
-and sends them as `stage.figure`; `sit` comes only after the pose is loaded, so the first message can be
-without it. The message goes out when the figure is known, when anything in it but the place of the window
-changes, and to each new body process. A move does not send it again. The body process sends no frame before
-it has a world.
+The main layer sends the body process `body.world` with the main work area (`workArea`), all work
+areas on multiple displays (`workAreas`), and the full display rectangles (`displayBounds`).
+It also sends the size and position of the stage (`windowWidth`, `windowHeight`, `windowX`, `windowY`),
+the WindowServer ID (`ownWindowId`), the drawn figure (`figure`), and the seat line and soles
+(`sit`). The stage measures the figure and sit pose and sends them as `stage.figure`; the first
+message can arrive before the sit pose is loaded. The main layer sends the world when the figure
+becomes known, when its contents other than the window position change, and to each new body
+process. The body process sends no frame before it has a world.
+
+The body uses the bottom of each full-screen display as the floor and the work-area bottom on
+ordinary displays. On a Space switch, a seat that remains out of view after confirmation releases
+her straight to the floor below.
 
 The system does not move the window above the work area (the menu bar). So the seat line of a window near the
 top of the screen is never higher than the one of a window at the top of the work area: she sits on the board

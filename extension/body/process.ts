@@ -73,6 +73,10 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
     child.stdin.on('error', () => child.kill())
     child.stdout.on('data', (chunk: Buffer) => {
       for (const line of lines.push(chunk)) {
+        if (line.kind === 'line' && line.text === '{"type":"space-change"}') {
+          character.onSpaceChange()
+          continue
+        }
         const parsed = line.kind === 'line' ? bodyOutboundChannel.parse(line.text) : undefined
         if (parsed?.ok && (parsed.value.type === 'body.pointer' || parsed.value.type === 'body.menu-result'))
           send(parsed.value)

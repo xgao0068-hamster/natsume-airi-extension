@@ -80,11 +80,4 @@ describe('kept behaviours', () => {
     expect(target([edge], scr, 2, 500, 0, 700 + 120, undefined, false)?.below).toBe(false)
     expect(target([edge], scr, 2, 500, 0, 700 + 121, undefined, false)).toBeUndefined()
   })
-
-  it('while she stays on her own desktop, a full-screen viewport gives no seat', () => {
-    const full = { x: 0, y: 0, w: 800, h: 600, fullscreen: true }
-    const w: SeatWindow = { id: 1, x: 0, y: 0, w: 800, h: 600, stand: true }
-    expect(target([w], full, 1, 400, 5, 146)?.below).toBe(true)
-    expect(target([w], full, 1, 400, 5, 146, undefined, undefined, { stayActive: true })).toBeUndefined()
-  })
 })
