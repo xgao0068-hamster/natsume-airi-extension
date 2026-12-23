@@ -21,6 +21,9 @@ import { errorName, logLine } from './ports'
 import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall } from './reactions'
 import { BodySupervisor } from './supervisor'
 
+const MENU_QUIET = 'menu'
+const HEAD_LINES = ['……别闹。', '……干什么。', '……在呢。', '嗯？', '……别摸头。'] as const
+
 export interface MainLayerDeps {
   clock: Clock
   logger: Logger
@@ -167,7 +170,10 @@ export class MainLayer {
   private returnHome = false
   private queued: StageInbound[] = []
   private wantVisible = true
-  /** The reasons that the quiet commands gave. A reason that is not `game` hides her. A game only keeps her on the Dock. */
+  private menuRequest = 0
+  private activeMenu?: number
+  private headLine = 0
+  /** Menu quiet and games keep her visible. A game also keeps her on the Dock. */
   private readonly quietReasons = new Set<string>()
   private game = false
   private lastSentVisible: boolean | undefined
@@ -343,6 +349,7 @@ export class MainLayer {
   private handleStageFailure(window: StageWindowPort, cause: 'renderer-gone' | 'not-ready' | 'stage-fault'): void {
     if (this.disposed || window !== this.window)
       return
+    this.activeMenu = undefined
     this.stageFailures += 1
     // Held, sitting, or in the air: the new page knows nothing of it, so she goes down to the Dock.
     const aloft = this.drag.active || this.motion !== 'standing'
@@ -456,12 +463,62 @@ export class MainLayer {
         this.poses = { sit: message.sit, grip: message.grip }
         this.sendWorld()
         return
+      case 'menu.open':
+        this.openMenu(window, message)
+        return
+      case 'body.tap':
+        if (this.canInteract() && !this.quiet)
+          this.reactToTap(message.part)
+        return
       case 'chat.open':
         this.openChat()
         return
       case 'stage.fault':
         this.handleStageFault(window, message.message)
     }
+  }
+
+  private canInteract(): boolean {
+    return this.stageReady && this.effectiveVisible() && !this.drag.active && this.motion !== 'air' && this.motion !== 'held'
+  }
+
+  private openMenu(window: StageWindowPort, point: Point): void {
+    const windowId = window.nativeId?.()
+    if (!windowId || this.activeMenu !== undefined || !this.canInteract())
+      return
+    const request = ++this.menuRequest
+    if (this.supervisor?.send({
+      v: 1, type: 'body.menu-open', windowId, request,
+      x: point.x, y: point.y, scale: this.scale, quiet: this.quietReasons.has(MENU_QUIET),
+    }))
+      this.activeMenu = request
+  }
+
+  private handleMenuResult(message: Extract<BodyOutbound, { type: 'body.menu-result' }>): void {
+    if (message.request !== this.activeMenu)
+      return
+    this.activeMenu = undefined
+    const window = this.window
+    const action = message.action
+    if (!window || window.isDestroyed() || window.nativeId?.() !== message.windowId || !action || !this.canInteract())
+      return
+    this.deps.logger.info(logLine('menu-action', { type: action.type }))
+    if (action.type === 'chat')
+      this.openChat()
+    else if (action.type === 'quiet')
+      this.runCommand(window, { v: 1, type: 'quiet', on: !this.quietReasons.has(MENU_QUIET) }, MENU_QUIET)
+    else
+      this.runCommand(window, { v: 1, ...action })
+  }
+
+  private reactToTap(part: 'head' | 'body'): void {
+    if (part === 'body') {
+      this.postToStage({ v: 1, type: 'expression.set', name: 'smile' })
+      return
+    }
+    this.postToStage({ v: 1, type: 'expression.set', name: 'shy' })
+    this.postToStage({ v: 1, type: 'bubble.show', text: HEAD_LINES[this.headLine]! })
+    this.headLine = (this.headLine + 1) % HEAD_LINES.length
   }
 
   /** The text comes from the renderer. Only a name from the list is logged, or else the size of the text. */
@@ -724,10 +781,10 @@ export class MainLayer {
     window.postToStage(encoded.value)
   }
 
-  /** A meeting, do-not-disturb, or another reason that is not a game: she is hidden. */
+  /** A meeting, do-not-disturb, or unspecified control reason hides her. */
   private get hiddenByQuiet(): boolean {
     for (const reason of this.quietReasons) {
-      if (reason !== 'game')
+      if (reason !== 'game' && reason !== MENU_QUIET)
         return true
     }
     return false
@@ -806,6 +863,8 @@ export class MainLayer {
     if (!this.stageReady)
       return
     const visible = this.effectiveVisible()
+    if (!visible)
+      this.activeMenu = undefined
     if (!visible && this.cancelDrag())
       this.sendHome()
     if (visible && !window.isVisible())
@@ -852,7 +911,7 @@ export class MainLayer {
     return this.stageReady
   }
 
-  private runCommand(window: StageWindowPort, command: ControlCommand): void {
+  private runCommand(window: StageWindowPort, command: ControlCommand, quietReason?: string): void {
     switch (command.type) {
       case 'show': {
         // She comes back on the Dock edge, where she was hidden.
@@ -869,10 +928,11 @@ export class MainLayer {
         return
       case 'quiet': {
         const wasVisible = this.effectiveVisible()
+        const reason = quietReason ?? command.reason
         if (command.on)
-          this.quietReasons.add(command.reason ?? 'other')
-        else if (command.reason)
-          this.quietReasons.delete(command.reason)
+          this.quietReasons.add(reason ?? 'other')
+        else if (reason)
+          this.quietReasons.delete(reason)
         else
           this.quietReasons.clear()
         this.syncGame()
@@ -932,11 +992,15 @@ export class MainLayer {
       logger: this.deps.logger,
       onFrame: frame => this.handleFrame(frame),
       onHint: hint => this.handleHint(hint),
-      onPointer: ({ windowId, phase, x, y, localX, localY, t, double }) => {
+      onPointer: ({ windowId, type: _type, v, ...pointer }) => {
         if (this.stageReady && this.effectiveVisible() && this.window?.nativeId?.() === windowId)
-          this.postToStage({ v: 1, type: 'pointer.native', phase, x, y, localX, localY, t, double })
+          this.postToStage({ v, type: 'pointer.native', ...pointer })
       },
-      onRestarted: () => this.handleBodyRestarted(),
+      onMenuResult: message => this.handleMenuResult(message),
+      onRestarted: () => {
+        this.activeMenu = undefined
+        this.handleBodyRestarted()
+      },
       onDisabled: () => {
         this.deps.logger.warn(logLine('extension-disabled', { reason: 'body-failed' }))
         void this.dispose()

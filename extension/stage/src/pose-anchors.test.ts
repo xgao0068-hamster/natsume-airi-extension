@@ -2,7 +2,7 @@ import type { StandFit } from './placement'
 
 import { describe, expect, it } from 'vitest'
 
-import { canvasPointInWindow, parsePoseAnchors, poseFit, poseGeometry } from './pose-anchors'
+import { canvasPointInWindow, parsePoseAnchors, poseChinInWindow, poseFit, poseGeometry } from './pose-anchors'
 
 const json = {
   format: 'natsume-live2d-pose-anchors-v1',
@@ -89,4 +89,15 @@ describe('the places that the other layers need', () => {
     expect(geometry.grip.x).toBeCloseTo(180 + 0.2 * (1046 - 1024))
     expect(geometry.grip.y).toBeCloseTo(280 + 0.2 * (1160 - 1400))
   })
+})
+
+it('aligns the standing and sitting chin at each scale using the art anchors', () => {
+  const anchors = parsePoseAnchors(json)
+  for (const scale of [0.15, 0.4]) {
+    const currentFit = { ...fit, scale }
+    const standing = poseChinInWindow(anchors, currentFit, pivot, 'standing')
+    expect(standing).toBeCloseTo(270 + scale * (1186 - 1400))
+    expect(poseChinInWindow(anchors, currentFit, pivot, 'sit')).toBeCloseTo(standing!)
+  }
+  expect(poseChinInWindow({ ...anchors, standingChinY: undefined }, fit, pivot, 'standing')).toBeUndefined()
 })

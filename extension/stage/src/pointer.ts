@@ -33,15 +33,29 @@ export class StagePointer {
   private press?: PointerPlace
   private hold?: ReturnType<typeof setTimeout>
   private dragging = false
-  private previousTap?: PointerPlace
+  private previousTap?: {
+    point: PointerPlace
+    timer: ReturnType<typeof setTimeout>
+  }
+
+  private readonly taps = new Set<ReturnType<typeof setTimeout>>()
+  private onTap?: () => void
+  private secondTap = false
 
   constructor(private readonly send: (message: StageOutbound) => void) {}
 
-  down(point: PointerPlace, onBody: boolean): void {
+  down(point: PointerPlace, onBody: boolean, onTap?: () => void, double?: boolean): void {
     this.resetPress()
     if (!onBody) {
       this.previousTap = undefined
       return
+    }
+    this.onTap = onTap
+    // Native clickCount is already available on down. Stop the first single
+    // even if the second release arrives after the interval.
+    if (double && this.isNearPreviousTap(point)) {
+      this.secondTap = true
+      this.cancelPreviousTap()
     }
     this.press = point
     this.hold = setTimeout(() => this.startDrag(), HOLD_MS)
@@ -56,21 +70,30 @@ export class StagePointer {
       this.send(dragMessage('move', point))
   }
 
-  up(point: PointerPlace, double: boolean): void {
+  up(point: PointerPlace, double: boolean, doubleClickMs = 500): void {
     const press = this.press
     if (!press)
       return
-    if (!this.dragging && this.distanceFrom(press, point) >= DRAG_DISTANCE)
+    if (!this.dragging && (point.timeStamp - press.timeStamp >= HOLD_MS || this.distanceFrom(press, point) >= DRAG_DISTANCE))
       this.startDrag()
     if (this.dragging) {
       this.send(dragMessage('end', point))
     }
-    else if (double && this.previousTap && this.distanceFrom(this.previousTap, press) < DRAG_DISTANCE * 2) {
-      this.previousTap = undefined
+    else if (double && (this.secondTap || this.isNearPreviousTap(press))) {
+      this.cancelPreviousTap()
       this.send({ v: 1, type: 'chat.open' })
     }
     else {
-      this.previousTap = press
+      const onTap = this.onTap
+      const delay = Math.max(0, doubleClickMs - (point.timeStamp - press.timeStamp))
+      const timer = setTimeout(() => {
+        this.taps.delete(timer)
+        if (this.previousTap?.timer === timer)
+          this.previousTap = undefined
+        onTap?.()
+      }, delay)
+      this.taps.add(timer)
+      this.previousTap = { point: press, timer }
     }
     this.resetPress()
   }
@@ -78,6 +101,9 @@ export class StagePointer {
   cancel(point?: PointerPlace): void {
     if (this.dragging && point)
       this.send(dragMessage('end', point))
+    for (const timer of this.taps)
+      clearTimeout(timer)
+    this.taps.clear()
     this.previousTap = undefined
     this.resetPress()
   }
@@ -85,6 +111,18 @@ export class StagePointer {
   cancelDrag(): void {
     if (this.dragging)
       this.cancel()
+  }
+
+  private isNearPreviousTap(point: PointerPlace): boolean {
+    return this.previousTap !== undefined && this.distanceFrom(this.previousTap.point, point) < DRAG_DISTANCE * 2
+  }
+
+  private cancelPreviousTap(): void {
+    if (!this.previousTap)
+      return
+    clearTimeout(this.previousTap.timer)
+    this.taps.delete(this.previousTap.timer)
+    this.previousTap = undefined
   }
 
   private distanceFrom(start: PointerPlace, end: PointerPlace): number {
@@ -103,6 +141,8 @@ export class StagePointer {
   private resetPress(): void {
     clearTimeout(this.hold)
     this.press = undefined
+    this.onTap = undefined
+    this.secondTap = false
     this.dragging = false
   }
 }

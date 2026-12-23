@@ -1650,3 +1650,102 @@ describe('main layer: the work of one move of a drag', () => {
     expect(t.logger.text).toContain('slow-callback name=stage-message type=drag.move ms=9 budgetMs=5')
   })
 })
+
+describe('main layer: body interactions', () => {
+  const open = { v: 1, type: 'menu.open', x: -25, y: 60 }
+  const tap = (part: 'head' | 'body') => ({ v: 1, type: 'body.tap', part })
+
+  function menu(t: Fixture) {
+    t.win().fromStage(open)
+    const result = t.children[0]!.sent.filter(message => message.type === 'body.menu-open').at(-1)
+    expect(result).toMatchObject({ windowId: 4242, x: -25, y: 60 })
+    return result!
+  }
+
+  function choose(t: Fixture, request: number, action?: object) {
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.menu-result', request, windowId: 4242, action })
+  }
+
+  it('forwards native right clicks and the system interval from the current window only', async () => {
+    const t = await startReady({ body: true })
+    const pointer = { v: 1, type: 'body.pointer', phase: 'up', x: -25, y: 60, localX: 20, localY: 40, t: 150, double: false, button: 'right', doubleClickMs: 622 }
+    t.children[0]!.events.onMessage({ ...pointer, windowId: 4243 })
+    expect(t.win().toStage.some(message => message.type === 'pointer.native')).toBe(false)
+    t.children[0]!.events.onMessage({ ...pointer, windowId: 4242 })
+    expect(t.win().toStage.at(-1)).toEqual({ ...pointer, type: 'pointer.native' })
+  })
+
+  it('uses the existing chat, size, home and hide paths and logs only the action type', async () => {
+    const t = await startReady({ body: true, chatWindows: 1 })
+    const chat = menu(t)
+    expect(chat).toMatchObject({ scale: 1, quiet: false })
+    choose(t, chat.request, { type: 'chat' })
+    expect(t.chats[0]!.state.shows).toBe(1)
+    choose(t, menu(t).request, { type: 'size', scale: 1.5 })
+    expect(t.win().bounds.width).toBe(HOME.width * 1.5)
+    const home = menu(t)
+    expect(home.scale).toBe(1.5)
+    choose(t, home.request, { type: 'home' })
+    expect(t.win().bounds).toEqual(homeBounds(WORK_AREA, 1.5))
+    choose(t, menu(t).request, { type: 'hide' })
+    expect(t.win().visible).toBe(false)
+    expect(t.logger.text.split('\n').filter(line => line.includes('menu-action'))).toEqual(
+      ['chat', 'size', 'home', 'hide'].map(type => `[natsume] menu-action type=${type}`),
+    )
+  })
+
+  it('rotates head lines, smiles without a line for a body tap and keeps the game quiet reason', async () => {
+    const t = await startReady({ body: true })
+    t.win().posted.length = 0
+    t.win().fromStage(tap('head'))
+    t.win().fromStage(tap('head'))
+    t.win().fromStage(tap('body'))
+    expect(t.win().toStage).toEqual([
+      { v: 1, type: 'expression.set', name: 'shy' }, { v: 1, type: 'bubble.show', text: '……别闹。' },
+      { v: 1, type: 'expression.set', name: 'shy' }, { v: 1, type: 'bubble.show', text: '……干什么。' },
+      { v: 1, type: 'expression.set', name: 'smile' },
+    ])
+    choose(t, menu(t).request, { type: 'quiet' })
+    expect(t.win().visible).toBe(true)
+    const quiet = menu(t)
+    expect(quiet.quiet).toBe(true)
+    const before = t.win().posted.length
+    t.win().fromStage(tap('head'))
+    expect(t.win().posted).toHaveLength(before)
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'game' })
+    choose(t, quiet.request, { type: 'quiet' })
+    const after = menu(t)
+    expect(after.quiet).toBe(false)
+    choose(t, after.request)
+    const count = t.win().posted.length
+    t.win().fromStage(tap('body'))
+    expect(t.win().posted).toHaveLength(count)
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false, reason: 'game' })
+    t.win().fromStage(tap('body'))
+    expect(t.win().toStage.at(-1)).toEqual({ v: 1, type: 'expression.set', name: 'smile' })
+  })
+
+  it('rejects menu results from before a hide or renderer replacement and blocks opening in flight or during a hold', async () => {
+    const t = await startReady({ body: true })
+    const beforeHide = menu(t)
+    await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+    await sendCommand(t.socketPath, { v: 1, type: 'show' })
+    choose(t, beforeHide.request, { type: 'hide' })
+    expect(t.win().visible).toBe(true)
+    const beforeCrash = menu(t)
+    t.win().rendererGone()
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    choose(t, beforeCrash.request, { type: 'hide' })
+    expect(t.win().visible).toBe(true)
+    const child = t.children[0]!
+    const count = () => child.sent.filter(message => message.type === 'body.menu-open').length
+    const before = count()
+    child.events.onMessage({ v: 1, type: 'body.frame', seq: 1, x: 60, y: 80, standingOn: { kind: 'air' }, events: [] })
+    t.win().fromStage(open)
+    expect(count()).toBe(before)
+    child.events.onMessage({ v: 1, type: 'body.frame', seq: 2, x: 60, y: 80, standingOn: { kind: 'dock' }, events: [] })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: 60, y: 80 })
+    t.win().fromStage(open)
+    expect(count()).toBe(before)
+  })
+})
