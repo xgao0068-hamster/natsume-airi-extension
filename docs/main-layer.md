@@ -20,6 +20,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `body-owner.ts` | Reads the "who is the body" file. |
 | `control-socket.ts`, `line-buffer.ts` | The control socket and its line limit. |
 | `channel-client.ts` | The client of the official channel. |
+| `airi-session-guard.ts` | The function that runs in the official main page and fills an empty chat selection. |
 | `reactions.ts` | The rules for the reaction to an answer: the face table, the mouth time, the bubble text. Pure functions. |
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
 | `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
@@ -60,6 +61,24 @@ next look.
 
 A crash or a failed load of the own page opens a new window. The official one stays hidden while the
 new page loads, and comes back when that takes more than 5 seconds.
+
+## The selected chat of the main window
+
+The official main window (`#/`, `synced-leader=true`) takes the channel input and answers in its own selected
+chat. In AIRI 0.16.2, the restore of the account after a start can leave that selection empty. The question is
+then dropped with no answer and no error. The layer puts a small guard into that page, and again after a
+reload.
+
+The guard acts only when the session store is ready, there is a current character, and the selection has
+stayed empty for one second. It calls the official `ensureCurrentSession()` and writes the id only if the
+selection is still empty and the character is the same. It looks once when it is installed, and then at changes
+of the selection and character stores and after `activateCurrentUser`. A call that gives nothing or fails is
+tried three more times. A store that is not ready is looked at again for up to a minute. The guard does not
+touch other windows or a selection that is there, and it makes no session of its own.
+
+The log has one line, `session-guard`, with a fixed reason: `installed`, or `no-app`, `no-store`, `no-method`
+when a later version of the official app changed what the guard reads. Everything else goes on in that case.
+The guard is removed when the layer stops.
 
 ## The control socket
 
