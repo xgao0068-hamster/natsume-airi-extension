@@ -46,8 +46,13 @@ access. The main layer owns the window, its place, and its size.
 The parameters of the model move her only a little, so an action also has `body` tracks in
 `performance-data.ts`: a bend (`bend`), a bow from the waist (`bow`), a slide to the side, a very small tilt,
 and a squash or stretch. `figure-motion.ts` turns them into a transform of the container that holds all
-models, and a deformation of the meshes. The numbers are written for a window of 216 by 312 points and grow with
+models, and a deformation of the meshes. The numbers are written for a frame of 216 by 312 points and grow with
 the window.
+
+The window is wider than the frame by 140 points on each side at the size 1 (84 at 0.6), so that hair that flies
+and a body that tilts are not cut (`shared/stage-frame.ts`). Her size and place, the bubble, the line of the
+seat, and the seat under her are those of the frame. The room at the sides takes no click, and her body against
+the edge of a screen or on a window is measured by her figure, not by the window.
 
 - The bend keeps the resting point still and moves higher parts more, as at a waist. `mesh-deform.ts` moves the
   points of the meshes just before they are drawn and puts them back after, so nothing is rendered to a

@@ -104,6 +104,21 @@ describe('mouse gate', () => {
     expect(t.gate.ignoringMouse).toBe(false)
   })
 
+  it('counts the room at the sides of the window as far (PRO-1245)', () => {
+    const t = setup()
+    t.state.bounds = { x: 1000, y: 500, width: 640, height: 520 }
+    t.gate.start()
+    t.gate.setRects([body])
+    // 100 points left of the frame, but inside the window.
+    t.state.cursor = { x: 1040, y: 800 }
+    t.clock.advance(16)
+    t.state.cursor = { x: 1000 + body.x + 1, y: 500 + body.y + 1 }
+    t.clock.advance(50)
+    expect(t.gate.ignoringMouse).toBe(true)
+    t.clock.advance(50)
+    expect(t.gate.ignoringMouse).toBe(false)
+  })
+
   it('stops: no timer is left', () => {
     const t = setup()
     t.gate.start()

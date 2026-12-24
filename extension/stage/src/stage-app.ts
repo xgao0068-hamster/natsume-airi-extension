@@ -4,6 +4,7 @@ import type { PointerPlace } from './pointer'
 import type { BodyShape } from './stage-scene'
 
 import { LIMITS } from '../../shared/limits'
+import { frameIn } from '../../shared/stage-frame'
 import { reportFault } from './bridge'
 import { BubbleView } from './bubble'
 import { sideTowardCenter, visibleAreaInWindow } from './bubble-layout'
@@ -59,10 +60,14 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     context: () => {
       const area = workArea()
       const win = windowRect()
+      // The bubble stays over the frame: the room at the sides of the window is for her hair only.
+      const frame = frameIn(win)
+      const over = { x: win.x + frame.x, y: win.y, width: frame.width, height: frame.height }
+      const visible = visibleAreaInWindow(over, area)
       return {
-        visible: visibleAreaInWindow(win, area),
+        visible: { ...visible, x: visible.x + frame.x },
         keepClear: scene?.body.face,
-        towardCenter: sideTowardCenter(win, area),
+        towardCenter: sideTowardCenter(over, area),
       }
     },
     onRectChange: () => publishRegion(),
@@ -73,7 +78,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     ghost: required('seat-ghost'),
     figure: () => scene?.body.body,
     board: required('seat-board'),
-    windowSize: () => ({ width: window.innerWidth, height: window.innerHeight }),
+    frame: () => frameIn({ width: window.innerWidth, height: window.innerHeight }),
   })
 
   const shadowView = new ShadowView(required('shadow'))
@@ -93,7 +98,8 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     const measured = scene?.body.body
     const width = window.innerWidth
     const height = window.innerHeight
-    const rect = measured ?? { x: width * 0.2, y: height * 0.18, width: width * 0.6, height: height * 0.82 - 2 }
+    const frame = frameIn({ width, height })
+    const rect = measured ?? { x: frame.x + frame.width * 0.2, y: height * 0.18, width: frame.width * 0.6, height: height * 0.82 - 2 }
     const poses = scene?.poses
     const chin = scene?.chin
     const next = {

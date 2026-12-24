@@ -1,10 +1,13 @@
 import type { Rect, Size } from './geometry'
 
+import { frameIn } from '../../shared/stage-frame'
+
 /**
  * Where the stage puts the body in its window.
  *
  * The window has a fixed size, and the main layer treats its bottom edge as the ground. So her feet
- * stand on the bottom edge, and her body is centered. The body takes the lower part of the window
+ * stand on the bottom edge, and her body is centered. Her size comes from the frame in the window, not from
+ * the whole width (see `stage-frame.ts`). The body takes the lower part of the window
  * and leaves the top free, where the bubble goes first.
  *
  * All directions of a pose share one canvas, so they share one placement. Turning then does not move her.
@@ -21,7 +24,7 @@ export interface StandFit {
 export interface StandFitOptions {
   /** The share of the window height that the body takes. */
   heightFill: number
-  /** The most that the body may take of the window width. */
+  /** The most that the body may take of the width of the frame. */
   widthFill: number
   /** The gap between the feet and the bottom edge, in pixels. */
   bottomPad: number
@@ -55,7 +58,7 @@ export function computeStandFit(
   if (!(art.width > 0 && art.height > 0 && window.width > 0 && window.height > 0))
     return undefined
 
-  const scale = Math.min((window.height * heightFill) / art.height, (window.width * widthFill) / art.width)
+  const scale = Math.min((window.height * heightFill) / art.height, (frameIn(window).width * widthFill) / art.width)
   if (!(scale > 0 && Number.isFinite(scale)))
     return undefined
 

@@ -1,6 +1,7 @@
 import type { Guard } from './guard'
 import type { Clock, Point, Rect, TimerHandle } from './ports'
 
+import { frameIn } from '../shared/stage-frame'
 import { containsPoint, nearRect } from './geometry'
 
 export interface MouseGateOptions {
@@ -114,7 +115,9 @@ export class MouseGate {
     this.apply(this.pass !== undefined || !inside)
     if (!this.dragging)
       this.options.onPointer?.(local)
-    const near = nearRect({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, cursor, 32)
+    // Near her frame, not near the window: the room at its sides is mostly empty (see `stage-frame.ts`).
+    const frame = frameIn(bounds)
+    const near = inside || nearRect({ x: bounds.x + frame.x, y: bounds.y, width: frame.width, height: bounds.height }, cursor, 32)
     return near ? (this.options.nearIntervalMs ?? 16) : (this.options.farIntervalMs ?? 100)
   }
 

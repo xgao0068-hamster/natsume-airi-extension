@@ -1,4 +1,4 @@
-import type { Rect, Size } from './geometry'
+import type { Rect } from './geometry'
 import type { BoardBox, ScreenHint, Shape } from './seat-hint'
 import type { SeatKind } from './seat-hint-time'
 
@@ -53,8 +53,11 @@ export interface SeatHintViewOptions {
   figure: () => Rect | undefined
   /** The seat under her. It gets an SVG drawing. */
   board: HTMLElement
-  /** The size of the stage window. */
-  windowSize: () => Size
+  /**
+   * The frame in the stage window (see `stage-frame.ts`). The line and the seat are placed and cut as in a
+   * window of that size, so the room at the sides of the window does not change them.
+   */
+  frame: () => Rect
 }
 
 /**
@@ -152,7 +155,7 @@ export class SeatHintView {
       return
     }
     clearTimeout(this.clearing)
-    const box = boardBox(this.options.windowSize(), figure, seatY)
+    const box = boardBox(this.options.frame(), this.inFrame(figure), seatY)
     // The seat that takes the place of the hint is the one that the hint showed.
     const kind = this.choice.sit(new Date(), this.hint?.state === 'sure' ? this.ghostKind : this.forced)
     board.classList.toggle('night', kind === 'night')
@@ -171,15 +174,20 @@ export class SeatHintView {
     }
   }
 
+  /** A rectangle of the window, from the left side of the frame. */
+  private inFrame(rect: Rect): Rect {
+    return { ...rect, x: rect.x - this.options.frame().x }
+  }
+
   private draw(box: BoardBox, kind: SeatKind): void {
-    this.boardLeft = box.left
-    const size = this.options.windowSize()
+    const size = this.options.frame()
+    this.boardLeft = box.left + size.x
     const key = JSON.stringify([box, size, kind])
     if (key === this.drawn)
       return
     this.drawn = key
     const { board } = this.options
-    board.style.left = `${box.left}px`
+    board.style.left = `${this.boardLeft}px`
     board.style.width = `${box.width}px`
     board.style.height = `${box.top + box.height}px`
     board.replaceChildren(drawing(box.width, box.top + box.height, seatShapes(kind, box, size, 'seat-board')))
@@ -194,7 +202,7 @@ export class SeatHintView {
     const hint = this.hint
     if (!hint)
       return
-    const origin = { x: window.screenX, y: window.screenY }
+    const origin = { x: window.screenX + this.options.frame().x, y: window.screenY }
     if (hint.state === 'sure')
       this.placeGhost(hint, origin)
     else
@@ -203,37 +211,39 @@ export class SeatHintView {
 
   private placeLine(hint: ScreenHint, origin: { x: number, y: number }): void {
     const { line } = this.options
-    const placed = hintLineInWindow(hint, origin, this.options.windowSize())
+    const frame = this.options.frame()
+    const placed = hintLineInWindow(hint, origin, frame)
     if (!placed) {
       line.style.visibility = 'hidden'
       return
     }
     line.style.visibility = ''
-    line.style.left = `${placed.left}px`
+    line.style.left = `${placed.left + frame.x}px`
     line.style.top = `${placed.top}px`
     line.style.width = `${placed.width}px`
   }
 
   private placeGhost(hint: ScreenHint, origin: { x: number, y: number }): void {
     const { ghost } = this.options
-    const box = ghostBox(hint, origin, this.options.windowSize(), this.options.figure())
+    const frame = this.options.frame()
+    const drawn = this.options.figure()
+    const figure = drawn && this.inFrame(drawn)
+    const box = ghostBox(hint, origin, frame, figure)
     if (!box) {
       ghost.style.visibility = 'hidden'
       return
     }
     ghost.style.visibility = ''
-    ghost.style.left = `${box.left}px`
+    ghost.style.left = `${box.left + frame.x}px`
     ghost.style.top = `${box.top}px`
     this.ghostKind = this.now()
     ghost.classList.toggle('night', this.ghostKind === 'night')
-    const window = this.options.windowSize()
-    const key = JSON.stringify([box.width, box.height, window, this.ghostKind])
+    const key = JSON.stringify([box.width, box.height, frame, this.ghostKind])
     if (key !== this.ghostDrawn) {
       this.ghostDrawn = key
       // The moon is placed as it will be under her: by the box of the board in the window, not where the hint is now.
-      const figure = this.options.figure()
-      const seated = { ...box, left: figure ? boardBox(window, figure, 0).left : (window.width - box.width) / 2 }
-      ghost.replaceChildren(drawing(box.width, box.height, seatHintShapes(this.ghostKind, seated, window, 'seat-ghost')))
+      const seated = { ...box, left: figure ? boardBox(frame, figure, 0).left : (frame.width - box.width) / 2 }
+      ghost.replaceChildren(drawing(box.width, box.height, seatHintShapes(this.ghostKind, seated, frame, 'seat-ghost')))
     }
   }
 

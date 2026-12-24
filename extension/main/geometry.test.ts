@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
 import { BASE_SIZE, containsPoint, dockBounds, HOME_MARGIN, homeBounds, nearRect, resizeAroundFeet, sizeForScale } from './geometry'
 
 describe('geometry', () => {
@@ -19,18 +20,18 @@ describe('geometry', () => {
     expect(nearRect(rect, { x: 60, y: 100 }, 32)).toBe(false)
   })
 
-  it('puts the home place at the bottom right of the work area', () => {
+  it('puts the frame of the home place at the bottom right of the work area', () => {
     const home = homeBounds({ x: 0, y: 25, width: 1440, height: 800 }, 1)
-    expect(home).toEqual({ ...BASE_SIZE, x: 1440 - BASE_SIZE.width - HOME_MARGIN, y: 25 + 800 - BASE_SIZE.height })
+    expect(home).toEqual({ ...BASE_SIZE, x: 1440 - FRAME_SIZE.width - HOME_MARGIN - SIDE_ROOM, y: 25 + 800 - BASE_SIZE.height })
   })
 
-  it('puts the window on the Dock edge at a left side, and keeps it inside the work area', () => {
+  it('puts the frame on the Dock edge at a left side, and keeps it inside the work area', () => {
     const area = { x: 0, y: 25, width: 1440, height: 800 }
-    expect(dockBounds(area, 1, 300)).toEqual({ ...BASE_SIZE, x: 300, y: 25 + 800 - BASE_SIZE.height })
-    expect(dockBounds(area, 1, -50).x).toBe(0)
-    expect(dockBounds(area, 1, 5000).x).toBe(1440 - BASE_SIZE.width)
-    // A window wider than the work area starts at its left side.
-    expect(dockBounds({ x: 10, y: 0, width: 200, height: 800 }, 1, 100).x).toBe(10)
+    expect(dockBounds(area, 1, 300)).toEqual({ ...BASE_SIZE, x: 300 - SIDE_ROOM, y: 25 + 800 - BASE_SIZE.height })
+    expect(dockBounds(area, 1, -50).x).toBe(0 - SIDE_ROOM)
+    expect(dockBounds(area, 1, 5000).x).toBe(1440 - FRAME_SIZE.width - SIDE_ROOM)
+    // A frame wider than the work area starts at its left side.
+    expect(dockBounds({ x: 10, y: 0, width: 200, height: 800 }, 1, 100).x).toBe(10 - SIDE_ROOM)
   })
 
   it('scales the size', () => {
@@ -38,9 +39,10 @@ describe('geometry', () => {
   })
 
   it('keeps the bottom center when the size changes', () => {
-    const before = { x: 500, y: 300, width: 360, height: 520 }
+    const before = { x: 500, y: 300, width: 640, height: 520 }
     const after = resizeAroundFeet(before, 0.5)
-    expect(after.width).toBe(180)
+    // The frame of 180 points, with 70 on each side.
+    expect(after.width).toBe(320)
     expect(after.height).toBe(260)
     expect(after.x + after.width / 2).toBe(before.x + before.width / 2)
     expect(after.y + after.height).toBe(before.y + before.height)

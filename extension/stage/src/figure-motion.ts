@@ -34,7 +34,7 @@ export type BodyValues = Partial<Record<BodyKey, number>>
 
 export const BODY_KEYS: readonly BodyKey[] = Object.freeze(['x', 'tilt', 'sx', 'sy', 'bend', 'bow', 'lift', 'sink'])
 
-/** The window that the numbers of the tracks are written for: her window at the size 0.6. */
+/** The frame that the numbers of the tracks are written for: that of her window at the size 0.6 (see `stage-frame.ts`). */
 export const DESIGN_SIZE = Object.freeze({ width: 216, height: 312 })
 /** With reduced motion, the transform goes this much of the way. */
 export const REDUCED_FIGURE_SCALE = 0.3
