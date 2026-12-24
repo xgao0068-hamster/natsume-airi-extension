@@ -66,6 +66,8 @@ export async function startStage(bridge: StageBridge): Promise<void> {
 
   const seatView = new SeatHintView({
     line: required('seat-hint'),
+    ghost: required('seat-ghost'),
+    figure: () => scene?.body.body,
     board: required('seat-board'),
     windowSize: () => ({ width: window.innerWidth, height: window.innerHeight }),
   })
@@ -222,9 +224,9 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         // The swing is under her while she sits below the top edge of a window. It fades when she leaves.
         swinging = message.state === 'sitting' && message.board === true
         placeSwing()
-        // The line is only for a body that is held.
+        // The line is only for a body that is held. The swing took the place of the board above.
         if (message.state !== 'held')
-          seatView.setHint(undefined)
+          seatView.clearHint()
         return
       case 'seat.hint':
         if (message.state === 'off' || message.x1 === undefined || message.x2 === undefined || message.y === undefined)

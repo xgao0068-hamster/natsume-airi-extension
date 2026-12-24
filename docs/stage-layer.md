@@ -135,10 +135,11 @@ pose is from the standing head. `pose-anchors.ts` turns them into window points.
 
 ### The line of the seat and the swing
 
-`seat.hint` comes from the body process while she is held. The page draws it at the edge, as wide as the board,
-in light brown with a dark rim: a dashed line of 2 pixels for `hint`, and the solid outline of the board for
-`sure`. It comes in with 120 ms and goes with 60 ms. The line is placed again in each frame from the position of
-the stage window, because the window moves with the pointer and the line does not.
+`seat.hint` comes from the body process while she is held. The page draws it behind her: a faint dashed line of
+2 pixels for `hint`, and for `sure` the board of the swing at 45% strength, without a rim. It comes in with 120 ms
+and goes with 60 ms. It is placed again in each frame from the position of the stage window, because the window
+moves with the pointer and the seat does not. When she is let go, the swing takes the place of the board: it does
+not drop, and it comes up to full strength in 120 ms.
 
 The swing is drawn with SVG (`swingShapes` in `seat-hint.ts`): two twisted ropes from the top of the stage window,
 a wooden board with a lit top and a dark front on the seat line, knots, and a soft shadow. It is all behind her and

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { boardBox, boardThickness, HINT_LINE, hintLineInWindow, ropePlaces, SWING, swingShapes } from './seat-hint'
+import { boardBox, boardThickness, ghostBox, HINT_LINE, hintLineInWindow, plankShapes, ropePlaces, SWING, swingShapes } from './seat-hint'
 
 const window = { width: 360, height: 520 }
 
@@ -83,5 +83,30 @@ describe('the swing', () => {
   it('uses only presentation attributes, so the policy of the page allows it', () => {
     for (const shape of swingShapes(box))
       expect(Object.keys(shape.attrs)).not.toContain('style')
+  })
+})
+
+describe('the see-through board of a sure seat', () => {
+  const figure = { x: 40, y: 90, width: 280, height: 420 }
+
+  it('is where the board of the swing will be when the window has moved to the seat', () => {
+    const swing = boardBox(window, figure, 300)
+    // The seat is at y = 700 on the screen, and its middle is where the middle of the figure will be.
+    const hint = { state: 'sure' as const, x1: 1000, x2: 1360, y: 700 }
+    expect(ghostBox(hint, { x: 1000, y: 400 }, window, figure)).toEqual(swing)
+  })
+
+  it('stays at the seat on the screen while the window is elsewhere, and goes when none of it is in the window', () => {
+    const hint = { state: 'sure' as const, x1: 1000, x2: 1360, y: 700 }
+    expect(ghostBox(hint, { x: 1100, y: 400 }, window, figure)?.left).toBeLessThan(0)
+    expect(ghostBox(hint, { x: 2000, y: 400 }, window, figure)).toBeUndefined()
+    expect(ghostBox(hint, { x: 1000, y: 800 }, window, figure)).toBeUndefined()
+  })
+
+  it('is the board of the swing without the rim', () => {
+    const rects = plankShapes(200, 0, 14, false).filter(shape => shape.tag === 'rect')
+    expect(rects.map(rect => rect.attrs.fill)).toEqual([SWING.woodFront, SWING.woodTop])
+    for (const rect of rects)
+      expect(rect.attrs).not.toHaveProperty('stroke')
   })
 })

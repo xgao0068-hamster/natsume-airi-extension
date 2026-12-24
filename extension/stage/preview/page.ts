@@ -99,7 +99,7 @@ section('动作', ACTION_NAMES.map((name, index) => [`${FACE_NAMES.length + inde
 function seatHint(state: 'hint' | 'sure'): void {
   const box = stage.getBoundingClientRect()
   const inner = stage.contentWindow!
-  send({ v: 1, type: 'seat.hint', state, x1: inner.screenX + box.width * 0.2, x2: inner.screenX + box.width * 0.8, y: inner.screenY + box.height * 0.65 })
+  send({ v: 1, type: 'seat.hint', state, x1: inner.screenX + box.width * 0.2, x2: inner.screenX + box.width * 0.8, y: inner.screenY + box.height * 0.785 })
 }
 
 section('秋千', [
@@ -111,7 +111,7 @@ section('秋千', [
     send({ v: 1, type: 'motion.set', state: 'held' })
     seatHint('hint')
   }],
-  ['确定（木板轮廓）', () => {
+  ['确定（半透明木板）', () => {
     send({ v: 1, type: 'motion.set', state: 'held' })
     seatHint('sure')
   }],

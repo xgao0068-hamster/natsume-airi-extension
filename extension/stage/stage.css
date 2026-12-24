@@ -7,9 +7,8 @@
   --bubble-bg: #151917;
   --bubble-fg: #efe6d2;
   --bubble-rule: #efe6d2;
-  /* The line of the seat: the brown of the swing, with a dark rim so it is read on any window. */
-  --seat-line: #c99a68;
-  --seat-halo: rgb(61 36 22 / 55%);
+  /* The line of the seat: the brown of the swing, faint, behind her. */
+  --seat-line: rgb(201 154 104 / 65%);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   color-scheme: dark light;
 }
@@ -96,7 +95,7 @@ body {
 }
 
 /*
- * The line of the seat while she is held: dashed, and solid when it is sure. It is two pixels thick, and it
+ * The line of the seat while she is held and it is not sure yet: dashed, behind her. It is two pixels thick, and it
  * comes in with 120 ms and goes with 60 ms like the other parts. The page puts its place with the style
  * properties, because the policy does not allow a style attribute.
  */
@@ -107,7 +106,6 @@ body {
   height: 0;
   box-sizing: border-box;
   border-top: 2px dashed var(--seat-line);
-  outline: 1px solid var(--seat-halo);
   pointer-events: none;
   visibility: hidden;
   opacity: 0;
@@ -124,11 +122,37 @@ body {
     visibility 0s;
 }
 
-/* A sure line is the outline of the board. Its height is near the one of the swing. */
-#seat-hint.sure {
-  height: 12px;
-  border: 2px solid var(--seat-line);
-  border-radius: 4px;
+/*
+ * A sure seat shows the board of the swing, see-through, behind her. When the swing takes its place it goes at
+ * once, and the swing comes up from the same strength, so nothing flashes.
+ */
+#seat-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 60ms var(--ease),
+    visibility 0s linear 60ms;
+}
+
+#seat-ghost svg {
+  display: block;
+  overflow: visible;
+}
+
+#seat-ghost.shown {
+  visibility: visible;
+  opacity: 0.45;
+  transition:
+    opacity 120ms var(--ease),
+    visibility 0s;
+}
+
+#seat-ghost.taken {
+  transition: none;
 }
 
 /*
@@ -161,6 +185,17 @@ body {
   animation: swing-drop 250ms var(--ease);
 }
 
+#seat-board.shown.taken {
+  transition: none;
+  animation: swing-take 120ms var(--ease);
+}
+
+@keyframes swing-take {
+  from {
+    opacity: 0.45;
+  }
+}
+
 @keyframes swing-drop {
   0% {
     transform: translateY(-28px);
@@ -181,7 +216,9 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   #seat-hint,
-  #seat-hint.shown {
+  #seat-hint.shown,
+  #seat-ghost,
+  #seat-ghost.shown {
     transition: none;
   }
 

@@ -3,6 +3,7 @@ import type { Rect, Size } from './geometry'
 /**
  * The line that shows where she will sit, and the swing under her when she sits below the top edge of a window:
  * a wooden board on two ropes that hang from the top of the stage window.
+ * While the seat is sure, a see-through board shows where the swing will be.
  *
  * The rules of the seat (which edge takes her, and when the line is sure) are in `body/window-seat.ts`, and the
  * body process sends the line in screen points. This file only turns it into places in the stage window, so
@@ -119,6 +120,45 @@ export function ropePlaces(width: number): [left: number, right: number] {
   return [inset, round(width - inset)]
 }
 
+function strokePath(d: string, stroke: string, strokeWidth: number, opacity = 1): Shape {
+  return { tag: 'path', attrs: { d, 'fill': 'none', stroke, 'stroke-width': strokeWidth, 'stroke-linecap': 'round', 'opacity': opacity } }
+}
+
+/**
+ * The wooden board alone, with its top at `top`: a darker front edge, the lit top over it, and the grain.
+ * The swing draws it with a rim around it. The board that shows the seat while she is held has no rim.
+ */
+export function plankShapes(width: number, top: number, height: number, rim: boolean): Shape[] {
+  const front = { x: 0, y: top, width: round(width), height, rx: 3.5, fill: SWING.woodFront }
+  const face = round(height * 0.45)
+  const at = (share: number): number => round(width * share)
+  return [
+    { tag: 'rect', attrs: rim ? { ...front, 'stroke': SWING.woodRim, 'stroke-width': 1 } : front },
+    { tag: 'rect', attrs: { x: 0.5, y: round(top + 0.5), width: round(width - 1), height: face, rx: 3, fill: SWING.woodTop } },
+    strokePath(`M 3 ${round(top + 1.4)} H ${round(width - 3)}`, SWING.woodLight, 1, 0.85),
+    strokePath(`M ${at(0.08)} ${round(top + face * 0.6)} Q ${at(0.26)} ${round(top + face * 0.3)} ${at(0.46)} ${round(top + face * 0.65)}`, SWING.woodGrain, 0.8, 0.35),
+    strokePath(`M ${at(0.55)} ${round(top + height * 0.68)} Q ${at(0.72)} ${round(top + height * 0.58)} ${at(0.93)} ${round(top + height * 0.72)}`, SWING.woodGrain, 0.8, 0.45),
+    strokePath(`M ${at(0.14)} ${round(top + height * 0.76)} Q ${at(0.28)} ${round(top + height * 0.86)} ${at(0.42)} ${round(top + height * 0.74)}`, SWING.woodGrain, 0.8, 0.4),
+  ]
+}
+
+/**
+ * The see-through board while the seat is sure, in the stage window, or `undefined` when none of it is in the
+ * window. It has the size of the board of the swing and the middle of the line, so it is at the place where the
+ * swing shows after she is let go. It is not kept inside the window: it stays where the seat is on the screen.
+ */
+export function ghostBox(hint: ScreenHint, origin: { x: number, y: number }, window: Size, figure: Rect | undefined): BoardBox | undefined {
+  if (![hint.x1, hint.x2, hint.y, origin.x, origin.y].every(Number.isFinite))
+    return undefined
+  const width = figure ? boardBox(window, figure, 0).width : Math.abs(hint.x2 - hint.x1)
+  const left = (hint.x1 + hint.x2) / 2 - origin.x - width / 2
+  const top = hint.y - origin.y
+  const height = boardThickness(width)
+  if (width < HINT_LINE.minWidth || left + width <= 0 || left >= window.width || top + height <= 0 || top >= window.height)
+    return undefined
+  return { left, top, width, height }
+}
+
 /**
  * The shapes of the swing, back to front. The origin is the left end of the board at the top of the window, so
  * the board begins at `box.top`: the seat line. The page puts them all behind her.
@@ -128,7 +168,7 @@ export function swingShapes(box: BoardBox): Shape[] {
   const w = SWING.ropeWidth
   const shapes: Shape[] = []
   const line = (d: string, stroke: string, strokeWidth: number, opacity = 1): void => {
-    shapes.push({ tag: 'path', attrs: { d, 'fill': 'none', stroke, 'stroke-width': strokeWidth, 'stroke-linecap': 'round', 'opacity': opacity } })
+    shapes.push(strokePath(d, stroke, strokeWidth, opacity))
   }
   const oval = (cx: number, cy: number, rx: number, ry: number, attrs: Shape['attrs']): void => {
     shapes.push({ tag: 'ellipse', attrs: { cx: round(cx), cy: round(cy), rx: round(rx), ry: round(ry), ...attrs } })
@@ -149,16 +189,7 @@ export function swingShapes(box: BoardBox): Shape[] {
     line(turns.trim(), SWING.ropeTwist, 0.9)
   }
 
-  // The board: a darker front edge, and the lit top over it.
-  shapes.push({ tag: 'rect', attrs: { x: 0, y: top, width: round(width), height, 'rx': 3.5, 'fill': SWING.woodFront, 'stroke': SWING.woodRim, 'stroke-width': 1 } })
-  const face = round(height * 0.45)
-  shapes.push({ tag: 'rect', attrs: { x: 0.5, y: round(top + 0.5), width: round(width - 1), height: face, rx: 3, fill: SWING.woodTop } })
-  line(`M 3 ${round(top + 1.4)} H ${round(width - 3)}`, SWING.woodLight, 1, 0.85)
-  // The grain.
-  const at = (share: number): number => round(width * share)
-  line(`M ${at(0.08)} ${round(top + face * 0.6)} Q ${at(0.26)} ${round(top + face * 0.3)} ${at(0.46)} ${round(top + face * 0.65)}`, SWING.woodGrain, 0.8, 0.35)
-  line(`M ${at(0.55)} ${round(top + height * 0.68)} Q ${at(0.72)} ${round(top + height * 0.58)} ${at(0.93)} ${round(top + height * 0.72)}`, SWING.woodGrain, 0.8, 0.45)
-  line(`M ${at(0.14)} ${round(top + height * 0.76)} Q ${at(0.28)} ${round(top + height * 0.86)} ${at(0.42)} ${round(top + height * 0.74)}`, SWING.woodGrain, 0.8, 0.4)
+  shapes.push(...plankShapes(width, top, height, true))
 
   // The knots: the rope goes through the board, with a turn above it and a short end below.
   for (const x of ropes) {
