@@ -33,6 +33,15 @@ const FACE_MOODS: Readonly<Partial<Record<FaceName, BreathMood>>> = Object.freez
   brace: 'tense',
   sleepy: 'tired',
   yawn: 'tired',
+  catSmile: 'happy',
+  catSmug: 'happy',
+  catGiggle: 'happy',
+  tongueOut: 'happy',
+  starEyes: 'happy',
+  heartEyes: 'happy',
+  teary: 'tense',
+  flustered: 'tense',
+  snooze: 'tired',
 })
 
 /** Sleepy for this long is dozing. */
