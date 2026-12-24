@@ -144,7 +144,7 @@ has none. The canvas is no part of the hit region, so a press on a mark goes thr
 - A bulb comes when a time of thought ends: she begins to speak, or another face follows `thinking`.
 - A mark beside the head takes a slot that the bubble does not cover, and follows her head.
 - `expression.set` with `symbols: false` brings none. The goodbye before a quiet time uses it.
-- They are drawn by the same ticker as she is, so they do not raise the frame rate.
+- They are drawn by the same ticker as she is. While one shows, the stage draws at its moving rate.
 
 For the first 0.8 seconds of a face she does not blink, and an eye that the idle motion closes is opened.
 
@@ -160,8 +160,22 @@ For the first 0.8 seconds of a face she does not blink, and an eye that the idle
   angle about the point over her on the window edge, at most 5 degrees, and die away in about 1.5 seconds. While she
   sits it moves a little once in a while. It does not move while she is calm, or with reduced motion.
 
-With `calm` she does not hang or lean, and with reduced motion she does so less. None of the three raises the
-frame rate while she stands or sits.
+With `calm` she does not hang or lean, and with reduced motion she does so less. While one of the three moves,
+the stage draws at its moving rate.
+
+## Life and texture
+
+- **Rhythm.** `tempo.ts` has the speed curves of the actions as data, and which of them each action uses. A move
+  starts slowly, goes fast, holds a beat, and comes back softly. The curves move no point of a track, so the cues
+  and the turns stay in time. The head arrives first, then the chest, the hips, and the arms.
+- **Face.** `face-life.ts`: the brows go first, the eyes next, the mouth last, each a little past its place. A blush
+  takes about a second. Between two faces there is a short face in between. The eyes jump and then adjust, shut at
+  once and open slowly, and a blink comes twice now and then. Reduced motion has none of this order.
+- **Breath.** `breath.ts` replaces the breath of the motion of the art, before the physics. The face that shows
+  sets how fast and how deep. While she stands, her weight moves to the other foot every 14 to 30 seconds. It does
+  not while she is calm or with reduced motion.
+- **Contact shadow.** `shadow.ts` and `shadow-view.ts`: a soft ellipse behind her, under her feet or on her seat.
+  It is not part of the hit mask. She has none while she is held or in the air.
 
 ## The offline preview
 
@@ -169,8 +183,9 @@ frame rate while she stands or sits.
 every face, action, pose, and direction, a light and a dark ground, and three sizes. Under the stage is a small
 desktop of three displays with a few windows: 「丢起来」 runs the body process on it, with her place and her trail,
 and a drag with the mouse in the stage picks her up there. 「日常」 plays each scene of her own, one by one.
-「自己换地方」 runs her trips there: it draws her places, where she goes next, and why. It reads the Cubism
-Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
+「自己换地方」 runs her trips there: it draws her places, where she goes next, and why. 「质感」 turns the shadow,
+the order of the face, the rhythm, and the breath off and on, to record the two next to each other. It reads the
+Cubism Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
 
 ## A pose, its directions, and the hit region
 
@@ -180,11 +195,18 @@ move her. The first run measures the drawn area of the front, and puts the feet 
 window, because the main layer treats the bottom edge as the ground. The body takes 82 percent of the
 height. The rest, above her head, is for the bubble.
 
-One ticker advances and draws the visible models. While standing or sitting at rest, it draws at 24 frames
-per second. Speech, a face or an action that did not come from the idle time, and active pose movement can draw at
-60 frames per second. The small actions of the idle time stay at 24.
-The hit mask is filled from the meshes of those frames, up to 10 times a second during movement and
-five times a second at rest. It also refreshes when the visible pose changes. It is a little larger than the drawn pixels and never
+One ticker advances and draws the visible models. It runs in every refresh of the display, and `frame-rate.ts`
+picks the refreshes that are drawn: a rate is the rate of the display divided by a whole number, so the frames
+are evenly apart.
+
+| State | 60 Hz | 120 Hz | 144 Hz |
+| --- | --- | --- | --- |
+| Something moves: an action or face (also a small idle one), a blink, a look, speech, hair that still swings, a swing or a lean, a mark, a change of pose | 60 | 60 | 72 |
+| Thrown | 60 | 120 | 144 |
+| She only breathes (the slow motion of the art is part of that) | 30 | 30 | 28.8 |
+
+The hit mask is filled from the meshes of those frames, up to 10 times a second during movement,
+five times a second while only small things move, and two and a half times while she only breathes. It also refreshes when the visible pose changes. It is a little larger than the drawn pixels and never
 smaller. It is reduced to at most 63 rectangles for the main layer, and the bubble takes the last one. The
 page tests a press against the finer mask, so a press next to her does not start a drag.
 

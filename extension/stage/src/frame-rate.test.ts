@@ -1,0 +1,58 @@
+import type { Pace } from './frame-rate'
+
+import { describe, expect, it } from 'vitest'
+
+import { createFramePacer, paceOf, strideOf } from './frame-rate'
+
+/** The times of the frames that are drawn in one second of a display. */
+function second(hertz: number, pace: Pace) {
+  const pacer = createFramePacer()
+  const drawn: Array<{ at: number, delta: number }> = []
+  for (let index = 0; index <= Math.round(hertz); index += 1) {
+    const at = index * 1000 / hertz
+    const delta = pacer.tick(at, pace)
+    if (delta !== undefined)
+      drawn.push({ at, delta })
+  }
+  return { drawn, pacer }
+}
+
+describe('the frame rate (PRO-1256)', () => {
+  it('draws whole refreshes apart: 72 on 144 hertz while something moves, and 30 while she only breathes', () => {
+    expect([60, 59.94, 75, 120, 119.88, 144, 240].map(hertz => strideOf('moving', hertz))).toEqual([1, 1, 1, 2, 2, 2, 4])
+    expect([60, 120, 144].map(hertz => strideOf('rest', hertz))).toEqual([2, 4, 5])
+    expect([60, 144, 240].map(hertz => strideOf('fast', hertz))).toEqual([1, 1, 2])
+  })
+
+  it.each([
+    [144, 'moving', 73, 1000 / 72],
+    [144, 'fast', 145, 1000 / 144],
+    [60, 'moving', 61, 1000 / 60],
+    [60, 'rest', 31, 1000 / 30],
+  ] as const)('on %d hertz, %s: %d frames in a second, evenly apart', (hertz, pace, count, apart) => {
+    const { drawn, pacer } = second(hertz, pace)
+    expect(drawn).toHaveLength(count)
+    expect(pacer.hertz).toBeCloseTo(hertz, 6)
+    for (const frame of drawn.slice(1))
+      expect(frame.delta).toBeCloseTo(apart, 6)
+  })
+
+  it('keeps every frame of a display whose refreshes are not exactly apart', () => {
+    const pacer = createFramePacer()
+    for (let index = 0; index < 120; index += 1)
+      expect(pacer.tick(index * 1000 / 60 + (index % 2), 'moving')).not.toBeUndefined()
+  })
+
+  it('draws at the next due refresh when something starts to move', () => {
+    const pacer = createFramePacer()
+    for (let index = 0; index <= 20; index += 1)
+      pacer.tick(index * 1000 / 60, 'rest')
+    expect(pacer.tick(21 * 1000 / 60, 'moving')).not.toBeUndefined()
+  })
+
+  it('is at rest only when nothing moves', () => {
+    expect(paceOf({ thrown: false, moving: [false, false] })).toBe('rest')
+    expect(paceOf({ thrown: false, moving: [false, true] })).toBe('moving')
+    expect(paceOf({ thrown: true, moving: [] })).toBe('fast')
+  })
+})
