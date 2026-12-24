@@ -12,6 +12,7 @@
 import type { Deform, Point } from './figure-motion'
 import { createHairDeform, hairKindOf, hairLines, hairRuleOf, turnOf } from './hair-field'
 import type { HairKind } from './hair-field'
+import type { HairPins } from './hair-paint'
 import type { HairSwing } from './hair-swing'
 import { apply } from './mesh-deform'
 import type { Affine, MeshLayer } from './mesh-deform'
@@ -51,6 +52,8 @@ export interface HairModel {
   perUnit: number
   /** For the hair behind: at a height of the model, the share of the turn of the head that the hair follows. */
   profile: ReadonlyArray<{ y: number, share: number }>
+  /** The points of the hair that are painted clothes (see `hair-paint.ts`). */
+  pins?: HairPins
 }
 
 /** The points in model units, with `y` turned down as on the screen. */
@@ -167,10 +170,20 @@ export function shapeHair(core: HairCore, model: HairModel, frame: HairFrame): S
     back: createHairDeform('back', { ...pose, own: depth => fit.angle - (1 - along(profile, depth)) * tilt }),
     front: createHairDeform('front', { ...pose, own: () => fit.angle }),
   }
-  const layer = moves.back || moves.front
-    ? (drawable: number) => {
+  const held = model.pins?.move(core)
+  const layer: MeshLayer | undefined = moves.back || moves.front || held?.size
+    ? (drawable) => {
         const kind = model.kinds[drawable]
-        return kind && moves[kind]
+        const hang = kind && moves[kind]
+        const pinned = held?.get(drawable)
+        if (!pinned)
+          return hang
+        return (point, vertex) => {
+          const to = pinned.get(vertex)
+          if (to)
+            return apply(frame.toWindow, to.x, to.y)
+          return hang ? hang(point) : point
+        }
       }
     : undefined
   return { layer, now, rest }

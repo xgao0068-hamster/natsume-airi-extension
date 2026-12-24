@@ -1,0 +1,326 @@
+/**
+ * The clothes that are painted into the meshes of the hair.
+ *
+ * The art of a pose may put a piece of the clothes into the texture of a lock: the corner of a ruffle, the end of
+ * the headband, the fill behind a cuff. The mesh is named as hair, so no list of names finds it, and a lock that
+ * hangs would carry the piece away: a white scrap beside the skirt, or a second headband.
+ *
+ * So each pose is read once when it loads. A point of a hair mesh whose triangles show a solid patch of cloth is
+ * held: it goes with the nearest mesh that is not hair, and the hair does not move it. The rule knows the
+ * colors of her: the hair is warm brown, and her clothes are pale, blue, or yellow.
+ *
+ * It does not touch the DOM, Pixi, or the Cubism Core, so a test can run it with plain objects.
+ */
+
+import type { Point } from './figure-motion'
+import { turnOf } from './hair-field'
+import type { HairKind } from './hair-field'
+
+/** The texture of a model as plain pixels, four bytes for each, from the top row down. */
+export interface Pixels {
+  width: number
+  height: number
+  data: ArrayLike<number>
+}
+
+/** What the search needs of the core model. */
+export interface PaintCore {
+  getDrawableCount: () => number
+  getDrawableVertices: (drawable: number) => Float32Array
+  /** From the bottom left corner of the texture, as the core gives them. */
+  getDrawableVertexUvs: (drawable: number) => Float32Array
+  getDrawableVertexIndices: (drawable: number) => Uint16Array
+  getDrawableTextureIndices: (drawable: number) => number
+  getDrawableOpacity: (drawable: number) => number
+  getDrawableDynamicFlagIsVisible: (drawable: number) => boolean
+}
+
+export type TexelKind = 'hair' | 'cloth' | 'other'
+
+export function texelKind(r: number, g: number, b: number, a: number): TexelKind {
+  // Paint that hardly shows says nothing. Faint hair is still hair, and faint white still shows as a scrap
+  // beside the skirt, but the dim rim of anything does not.
+  if (a < 24)
+    return 'other'
+  const warmth = r - b
+  if (warmth >= 16 && r >= g && g - b <= 0.58 * warmth)
+    return 'hair'
+  if (a < 64)
+    return 'other'
+  const pale = warmth < 10 && r + g + b > 450
+  const blue = b - r >= 14
+  const yellow = warmth >= 60 && g - b > 0.62 * warmth && r >= 150
+  return pale || blue || yellow ? 'cloth' : 'other'
+}
+
+/** Where a triangle is looked at: its corners, the middles of its sides, and its middle. */
+const SAMPLES = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5], [1 / 3, 1 / 3, 1 / 3]] as const
+/** A thin light rim of a strand has the colors of cloth. So a patch of cloth is this wide, in texels of a 1024 texture. */
+const PATCH = 2
+/** With less of the paint of the hair meshes in the colors of hair, the texture was not read right. */
+const LEAST_HAIR = 0.5
+/** With more of the points of the hair held than this, the rule does not fit the art. */
+const MOST_HELD = 0.25
+/** The fewest points of a mesh that a held patch follows, so that it turns with the mesh. */
+const ANCHORS = 8
+/** A held point this near to its place is left where the model put it, in model units. */
+const STILL = 1e-4
+
+/** A patch of held points, and the points of another mesh that they go with. */
+interface Patch {
+  anchor: number
+  offsets: readonly number[]
+  rest: readonly Point[]
+  held: ReadonlyArray<{ drawable: number, vertex: number, rest: Point }>
+}
+
+export interface HairPins {
+  /** The held points of each hair drawable, by the number of the point. */
+  held: ReadonlyMap<number, ReadonlySet<number>>
+  /**
+   * Where the held points are now, in model units. A mesh whose held points are all in place already is not in
+   * the result.
+   */
+  move: (core: Pick<PaintCore, 'getDrawableVertices'>) => Map<number, Map<number, Point>>
+}
+
+function pointAt(vertices: Float32Array, vertex: number): Point {
+  return { x: vertices[vertex * 2]!, y: vertices[vertex * 2 + 1]! }
+}
+
+function kindAt(image: Pixels, x: number, y: number): TexelKind {
+  const column = Math.max(0, Math.min(image.width - 1, x))
+  const row = Math.max(0, Math.min(image.height - 1, y))
+  const at = (row * image.width + column) * 4
+  return texelKind(image.data[at]!, image.data[at + 1]!, image.data[at + 2]!, image.data[at + 3]!)
+}
+
+/** Cloth counts only when most of its neighbors are cloth too. */
+function sampleKind(image: Pixels, x: number, y: number): TexelKind {
+  const kind = kindAt(image, x, y)
+  if (kind !== 'cloth')
+    return kind
+  const reach = Math.max(1, Math.round(image.width / 512))
+  const around = [[reach, 0], [-reach, 0], [0, reach], [0, -reach]] as const
+  return around.filter(([dx, dy]) => kindAt(image, x + dx, y + dy) === 'cloth').length >= 2 ? 'cloth' : 'other'
+}
+
+/** The painted clothes of one mesh. */
+interface Cloth {
+  /** The points of the triangles that show cloth, in patches that hang together. */
+  patches: number[][]
+  /** How many points that is. */
+  solid: number
+  /** The triangles with no hair in them that join a held point to a free one, by their place in the indices. */
+  seams: number[]
+}
+
+/** The patches that the points make where the triangles join them. */
+function patchesOf(triangles: ReadonlyArray<readonly number[]>, points: ReadonlySet<number>): number[][] {
+  const parent = new Map<number, number>([...points].map(vertex => [vertex, vertex]))
+  const root = (vertex: number): number => {
+    let at = vertex
+    while (parent.get(at) !== at) {
+      parent.set(at, parent.get(parent.get(at)!)!)
+      at = parent.get(at)!
+    }
+    return at
+  }
+  for (const triangle of triangles) {
+    const inside = triangle.filter(vertex => points.has(vertex))
+    for (let i = 1; i < inside.length; i += 1)
+      parent.set(root(inside[i]!), root(inside[0]!))
+  }
+  const patches = new Map<number, number[]>()
+  for (const vertex of points) {
+    const at = root(vertex)
+    const patch = patches.get(at)
+    if (patch)
+      patch.push(vertex)
+    else
+      patches.set(at, [vertex])
+  }
+  return [...patches.values()]
+}
+
+/**
+ * Finds the cloth in one mesh. A point reached from a patch that has no hair in any of its triangles is the
+ * faint fringe of the patch, and goes with it: it moves nothing of a lock.
+ */
+function clothOf(core: PaintCore, drawable: number, image: Pixels, count: { hair: number, cloth: number }): Cloth {
+  const uvs = core.getDrawableVertexUvs(drawable)
+  const indices = core.getDrawableVertexIndices(drawable)
+  const triangles = Array.from({ length: Math.floor(indices.length / 3) }, (_, at) => [indices[at * 3]!, indices[at * 3 + 1]!, indices[at * 3 + 2]!] as const)
+  const found = new Set<number>()
+  const hairy = new Set<number>()
+  const locks = new Set<number>()
+  for (const [at, triangle] of triangles.entries()) {
+    for (const weights of SAMPLES) {
+      let u = 0
+      let v = 0
+      for (let corner = 0; corner < 3; corner += 1) {
+        u += weights[corner]! * uvs[triangle[corner]! * 2]!
+        v += weights[corner]! * uvs[triangle[corner]! * 2 + 1]!
+      }
+      const kind = sampleKind(image, Math.floor(u * image.width), Math.floor((1 - v) * image.height))
+      if (kind === 'other')
+        continue
+      count[kind] += 1
+      if (kind === 'hair')
+        locks.add(at)
+      for (const vertex of triangle)
+        (kind === 'cloth' ? found : hairy).add(vertex)
+    }
+  }
+
+  const patches = patchesOf(triangles, found)
+  const patchAt = new Map(patches.flatMap((patch, at) => patch.map(vertex => [vertex, at] as const)))
+  for (let size = -1; size < patchAt.size;) {
+    size = patchAt.size
+    for (const triangle of triangles) {
+      const from = triangle.find(vertex => patchAt.has(vertex))
+      if (from === undefined)
+        continue
+      for (const vertex of triangle) {
+        if (!hairy.has(vertex) && !patchAt.has(vertex)) {
+          patchAt.set(vertex, patchAt.get(from)!)
+          patches[patchAt.get(from)!]!.push(vertex)
+        }
+      }
+    }
+  }
+  const seams = triangles.flatMap((triangle, at) => {
+    const inside = triangle.filter(vertex => patchAt.has(vertex)).length
+    return inside > 0 && inside < 3 && !locks.has(at) ? [at * 3] : []
+  })
+  return { patches, solid: found.size, seams }
+}
+
+interface Candidate { drawable: number, vertex: number, point: Point }
+
+function nearest(candidates: readonly Candidate[], to: Point): Candidate {
+  let best = candidates[0]!
+  let distance = Number.POSITIVE_INFINITY
+  for (const candidate of candidates) {
+    const d = (candidate.point.x - to.x) ** 2 + (candidate.point.y - to.y) ** 2
+    if (d < distance) {
+      distance = d
+      best = candidate
+    }
+  }
+  return best
+}
+
+/**
+ * Finds the painted clothes of the hair meshes, and what each patch goes with. It is to be called while every
+ * parameter is at its default.
+ *
+ * @param kinds - The kind of hair of each drawable, or `undefined` for a mesh that is not hair.
+ * @param images - The textures of the model, in the order of the model.
+ * @returns A fault when the textures do not look like what the rule knows. Then nothing is held.
+ */
+export function findPins(
+  core: PaintCore,
+  kinds: ReadonlyArray<HairKind | undefined>,
+  images: ReadonlyArray<Pixels>,
+): { pins: HairPins } | { fault: 'hair-paint-unread' | 'hair-paint-unfit' } {
+  const count = { hair: 0, cloth: 0 }
+  const cloths = new Map<number, Cloth>()
+  let points = 0
+  let solid = 0
+  const others: Candidate[] = []
+  for (let drawable = 0; drawable < core.getDrawableCount(); drawable += 1) {
+    const vertices = core.getDrawableVertices(drawable)
+    if (kinds[drawable] === undefined) {
+      if (core.getDrawableDynamicFlagIsVisible(drawable) && core.getDrawableOpacity(drawable) >= 0.5) {
+        for (let vertex = 0; vertex < vertices.length / 2; vertex += 1)
+          others.push({ drawable, vertex, point: pointAt(vertices, vertex) })
+      }
+      continue
+    }
+    const image = images[core.getDrawableTextureIndices(drawable)]
+    if (!image)
+      return { fault: 'hair-paint-unread' }
+    const cloth = clothOf(core, drawable, image, count)
+    points += vertices.length / 2
+    solid += cloth.solid
+    if (cloth.solid > 0)
+      cloths.set(drawable, cloth)
+  }
+  if (!(count.hair > (count.hair + count.cloth) * LEAST_HAIR))
+    return { fault: 'hair-paint-unread' }
+  if (solid > points * MOST_HELD)
+    return { fault: 'hair-paint-unfit' }
+
+  const patches: Patch[] = []
+  const held = new Map<number, Set<number>>()
+  if (others.length > 0) {
+    for (const [drawable, cloth] of cloths) {
+      const vertices = core.getDrawableVertices(drawable)
+      held.set(drawable, new Set(cloth.patches.flat()))
+      for (const patch of cloth.patches) {
+        const rest = patch.map(vertex => ({ drawable, vertex, rest: pointAt(vertices, vertex) }))
+        // The whole patch goes with one mesh, or its points would pull apart.
+        const votes = new Map<number, number>()
+        for (const point of rest) {
+          const { drawable: mesh } = nearest(others, point.rest)
+          votes.set(mesh, (votes.get(mesh) ?? 0) + 1)
+        }
+        const anchor = [...votes].reduce((best, vote) => vote[1] > best[1] ? vote : best)[0]
+        const mesh = others.filter(candidate => candidate.drawable === anchor)
+        const middle = {
+          x: rest.reduce((sum, point) => sum + point.rest.x, 0) / rest.length,
+          y: rest.reduce((sum, point) => sum + point.rest.y, 0) / rest.length,
+        }
+        const byDistance = (candidate: Candidate): number => (candidate.point.x - middle.x) ** 2 + (candidate.point.y - middle.y) ** 2
+        const offsets = new Set([...mesh].sort((a, b) => byDistance(a) - byDistance(b)).slice(0, ANCHORS).map(candidate => candidate.vertex))
+        for (const point of rest)
+          offsets.add(nearest(mesh, point.rest).vertex)
+        patches.push({
+          anchor,
+          offsets: [...offsets],
+          rest: [...offsets].map(vertex => pointAt(core.getDrawableVertices(anchor), vertex)),
+          held: rest,
+        })
+      }
+    }
+  }
+
+  // A seam would be drawn out from the patch to the lock that moves away. It shows no hair, so it is drawn no
+  // more: its three corners become one. The renderer reads the indices of the core for each draw.
+  for (const [drawable, cloth] of cloths) {
+    const indices = core.getDrawableVertexIndices(drawable)
+    for (const first of held.has(drawable) ? cloth.seams : [])
+      indices.fill(indices[first]!, first + 1, first + 3)
+  }
+
+  const move: HairPins['move'] = (now) => {
+    const moved = new Map<number, Map<number, Point>>()
+    const off = new Set<number>()
+    for (const patch of patches) {
+      const anchor = now.getDrawableVertices(patch.anchor)
+      const fit = turnOf(patch.rest, patch.offsets.map(vertex => pointAt(anchor, vertex)))
+      const cos = Math.cos(fit.angle)
+      const sin = Math.sin(fit.angle)
+      for (const { drawable, vertex, rest } of patch.held) {
+        const x = rest.x - fit.from.x
+        const y = rest.y - fit.from.y
+        const to = { x: fit.to.x + x * cos - y * sin, y: fit.to.y + x * sin + y * cos }
+        const vertices = now.getDrawableVertices(drawable)
+        if (Math.abs(to.x - vertices[vertex * 2]!) > STILL || Math.abs(to.y - vertices[vertex * 2 + 1]!) > STILL)
+          off.add(drawable)
+        const mesh = moved.get(drawable)
+        if (mesh)
+          mesh.set(vertex, to)
+        else
+          moved.set(drawable, new Map([[vertex, to]]))
+      }
+    }
+    for (const drawable of moved.keys()) {
+      if (!off.has(drawable))
+        moved.delete(drawable)
+    }
+    return moved
+  }
+  return { pins: { held, move } }
+}

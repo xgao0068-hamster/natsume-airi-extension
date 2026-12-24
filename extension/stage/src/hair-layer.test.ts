@@ -100,7 +100,8 @@ describe('the hair of a frame (PRO-1245)', () => {
     // The head went to the right with the tilt.
     expect(now.x).toBeGreaterThan(rest.x)
 
-    const move = layer!(1)!
+    const hang = layer!(1)!
+    const move = (point: { x: number, y: number }) => hang(point, 0)
     const drawn = Array.from({ length: 21 }, (_, index) => move({
       x: TO_WINDOW.a * meshes[1]![index * 2]! + TO_WINDOW.tx,
       y: TO_WINDOW.d * meshes[1]![index * 2 + 1]! + TO_WINDOW.ty,
