@@ -72,7 +72,7 @@ export class ModelTextureResource extends Resource {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, baseTexture.alphaMode === ALPHA_MODES.UNPACK)
     glTexture.width = baseTexture.realWidth
     glTexture.height = baseTexture.realHeight
-    gl.texImage2D(baseTexture.target, 0, glTexture.internalFormat, baseTexture.format as number, glTexture.type, source as TexImageSource)
+    gl.texImage2D(baseTexture.target as number, 0, glTexture.internalFormat, baseTexture.format as number, glTexture.type, source as TexImageSource)
     this.store.uploaded()
     return true
   }
