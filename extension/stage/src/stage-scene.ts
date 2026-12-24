@@ -38,6 +38,7 @@ import type { MeshCore, MeshLayer } from './mesh-deform'
 import type { ChannelValues } from './performance-data'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, isGesture, resolveFaceName } from '../../shared/performances'
+import { frameIn } from '../../shared/stage-frame'
 import { createBodyTurn } from './body-turn'
 import { createBreath, writeBreath } from './breath'
 import { clothLines, createClothDeform, measureCloth } from './cloth-field'
@@ -882,8 +883,9 @@ export class StageScene {
     else {
       // The drawn area could not be measured. Fall back to the fit of the whole canvas.
       const internalModel = model.internalModel
-      const generic = computeModelFit(this.size, { width: internalModel.width, height: internalModel.height }, 'full-body', 0)
-      this.currentFit = generic
+      const frame = frameIn(this.size)
+      const generic = computeModelFit(frame, { width: internalModel.width, height: internalModel.height }, 'full-body', 0)
+      this.currentFit = { ...generic, x: frame.x + generic.x }
       this.bodyRect = undefined
       this.faceRect = undefined
     }

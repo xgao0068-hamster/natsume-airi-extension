@@ -52,6 +52,7 @@ const front = DIRECTIONS[0]!.parameters
 /** A core model over the real parameter table. It does not clamp, so a value out of range shows. */
 function fakeCore(parameters: Map<string, Parameter>) {
   const ids = [...parameters.keys()]
+  const indices = new Map(ids.map((id, index) => [id, index]))
   const values = new Map(ids.map(id => [id, parameters.get(id)!.rest]))
   const writes: string[] = []
   const known = (id: string): string => {
@@ -60,7 +61,7 @@ function fakeCore(parameters: Map<string, Parameter>) {
     return id
   }
   const core: PerformanceCore = {
-    getParameterIndex: id => (ids.includes(id) ? ids.indexOf(id) : ids.length + 1),
+    getParameterIndex: id => indices.get(id) ?? ids.length + 1,
     getParameterCount: () => ids.length,
     getParameterMinimumValue: index => parameters.get(ids[index]!)!.min,
     getParameterMaximumValue: index => parameters.get(ids[index]!)!.max,
@@ -84,6 +85,52 @@ function expectInRange(parameters: Map<string, Parameter>, values: Map<string, n
     expect(value, `${note} ${id}`).toBeGreaterThanOrEqual(min - 1e-6)
     expect(value, `${note} ${id}`).toBeLessThanOrEqual(max + 1e-6)
   }
+}
+
+/**
+ * One core for each direction, for a walk over many frames. A core is costly to build, and `expect` is costly
+ * to call for each parameter of each frame, so a walk builds them once and only notes what is wrong.
+ */
+function rangeCheck() {
+  const cores = DIRECTIONS.map(direction => ({ ...direction, ...fakeCore(direction.parameters) }))
+  const outside = (parameters: Map<string, Parameter>, id: string, value: number): boolean =>
+    !(value >= parameters.get(id)!.min - 1e-6 && value <= parameters.get(id)!.max + 1e-6)
+  // Every parameter that a frame does not write stays at rest, so the rest is looked at once.
+  const wrong = cores.flatMap(({ name, parameters }) => [...parameters]
+    .filter(([id, parameter]) => outside(parameters, id, parameter.rest))
+    .map(([id]) => `${name} ${id} at rest`))
+
+  return {
+    /** What was out of range so far. */
+    wrong,
+    /** Writes one frame on every direction, each from rest. */
+    write(frame: Readonly<ChannelValues>, note: string): void {
+      for (const { name, parameters, core, values, writes } of cores) {
+        writePerformance(core, frame, false)
+        for (const id of writes) {
+          const value = values.get(id)!
+          if (outside(parameters, id, value))
+            wrong.push(`${note} ${name} ${id} = ${value}`)
+        }
+        for (const id of writes)
+          values.set(id, parameters.get(id)!.rest)
+        writes.length = 0
+      }
+    },
+  }
+}
+
+/** The times that a walk over one action looks at: 30 in a second, and every point of its tracks. */
+function walkTimes(name: ActionName): number[] {
+  const times = new Set<number>()
+  for (let at = 0; at <= ACTION_MS[name]; at += 1000 / 30)
+    times.add(at)
+  const { tracks, front } = ACTIONS[name]
+  for (const track of [...Object.values(tracks), ...Object.values(front?.tracks ?? {})]) {
+    for (const [t] of track)
+      times.add(t * ACTION_MS[name])
+  }
+  return [...times].sort((a, b) => a - b)
 }
 
 /** Steps a performer at 60 frames a second from `from` to `to` and returns the last frame. */
@@ -256,15 +303,13 @@ describe('the actions', () => {
     expect(size(sampleAction(name, 0))).toBe(0)
     expect(size(sampleAction(name, ACTION_MS[name]))).toBe(0)
     let moved = 0
-    for (let at = 0; at <= ACTION_MS[name]; at += 16) {
+    const range = rangeCheck()
+    for (const at of walkTimes(name)) {
       const values = sampleAction(name, at)
       moved = Math.max(moved, size(values))
-      for (const direction of DIRECTIONS) {
-        const { core, values: written } = fakeCore(direction.parameters)
-        writePerformance(core, values, false)
-        expectInRange(direction.parameters, written, `${name} ${direction.name}`)
-      }
+      range.write(values, `${name} at ${Math.round(at)}`)
     }
+    expect(range.wrong).toEqual([])
     expect(moved).toBeGreaterThan(0.3)
   })
 

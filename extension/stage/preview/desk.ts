@@ -11,6 +11,7 @@ import type { StageInbound, StageOutbound } from '../../shared/messages'
 import { createCharacter } from '../../body/character'
 import { DragTracker, withSway } from '../../main/drag-tracker'
 import { THROW_SPEED } from '../../shared/performances'
+import { frameIn, windowSizeFor } from '../../shared/stage-frame'
 import { createRoamDesk } from './roam'
 
 const SCREENS = [
@@ -20,7 +21,7 @@ const SCREENS = [
 ]
 const BOUNDS = SCREENS.map(screen => ({ x: screen.x, y: 0, width: 1920, height: 1080 }))
 const AREAS = SCREENS.map(screen => ({ x: screen.x, y: screen.top, width: 1920, height: screen.bottom - screen.top }))
-const WINDOW = { width: 216, height: 312 }
+const WINDOW = windowSizeFor(0.6)
 /** One point of the desktop on the canvas. */
 const SCALE = 1 / 6
 const TRAIL_SECONDS = 4
@@ -56,7 +57,7 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
   let windows = WINDOWS.map(window => ({ ...window }))
   let figure: Figure | undefined
   let character: Character | undefined
-  let place = { x: 852, y: SCREENS[1]!.bottom - WINDOW.height }
+  let place = { x: 852 - frameIn(WINDOW).x, y: SCREENS[1]!.bottom - WINDOW.height }
   let trail: Array<{ x: number, y: number, at: number }> = []
   let hint: { x1: number, x2: number, y: number } | undefined
   let motion: string = 'standing'
@@ -250,7 +251,7 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
     windows = WINDOWS.map(win => ({ ...win }))
     trail = []
     snapshot()
-    character?.home(852, SCREENS[1]!.bottom - WINDOW.height)
+    character?.home(852 - frameIn(WINDOW).x, SCREENS[1]!.bottom - WINDOW.height)
     send({ v: 1, type: 'perform.stop' })
     director.reset()
   }

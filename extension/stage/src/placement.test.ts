@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { windowSizeFor } from '../../shared/stage-frame'
 import { artInWindow, computeStandFit, faceRegion } from './placement'
 
 const window = { width: 360, height: 520 }
@@ -47,6 +48,16 @@ describe('computeStandFit', () => {
     expect(large.scale).toBeCloseTo(small.scale * 2, 10)
     expect(large.x).toBeCloseTo(small.x * 2, 6)
     expect(large.y).toBeCloseTo(small.y * 2, 6)
+  })
+
+  it('gives a window with room at its sides the size of the frame, in the middle (PRO-1245)', () => {
+    const wide = { x: 0, y: 0, width: 2000, height: 1000 }
+    const framed = computeStandFit({ width: 216, height: 312 }, wide, { x: 1000, y: 500 })!
+    const roomy = computeStandFit(windowSizeFor(0.6), wide, { x: 1000, y: 500 })!
+
+    expect(roomy.scale).toBeCloseTo(framed.scale, 10)
+    expect(roomy.x).toBeCloseTo(framed.x + 84, 10)
+    expect(roomy.y).toBeCloseTo(framed.y, 10)
   })
 
   it('gives nothing for a drawn area or a window without size', () => {

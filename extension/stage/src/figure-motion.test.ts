@@ -6,6 +6,7 @@ import type { PoseGeometry } from './pose-anchors'
 import { describe, expect, it } from 'vitest'
 
 import { ACTION_MS, ACTION_NAMES, BLINK_ACTIONS } from '../../shared/performances'
+import { frameIn, windowSizeFor } from '../../shared/stage-frame'
 import {
   createDeform,
   deformSpecOf,
@@ -142,6 +143,21 @@ describe('the bend (PRO-1235)', () => {
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(DESIGN_SIZE.width + 1e-6)
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(DESIGN_SIZE.height + 1e-6)
       expect(Math.abs(kept.angle)).toBeGreaterThan(8 * Math.PI / 180)
+    }
+  })
+
+  it('keeps the whole of a swing of 25 degrees in a window with room at its sides (PRO-1245)', () => {
+    const window = windowSizeFor(0.6)
+    const side = frameIn(window).x
+    const body = { ...BODY, x: BODY.x + side }
+    for (const tilt of [-25, 25]) {
+      const transform = figureTransform({ tilt }, window.height, 'grip', body.width)
+      const kept = keepInWindow(transform, { x: POSES.grip.x + side, y: POSES.grip.y }, body, window, { pinned: true })
+      expect(kept.angle).toBeCloseTo(transform.angle, 9)
+      expect(kept.x).toBeCloseTo(0, 9)
+      // A window with no such room makes the swing smaller.
+      const narrow = keepInWindow(transform, POSES.grip, BODY, DESIGN_SIZE, { pinned: true })
+      expect(Math.abs(narrow.angle)).toBeLessThan(Math.abs(transform.angle))
     }
   })
 

@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { openControlSocket } from './control-socket'
 import { Director } from './director'
+import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MainLayer } from './main-layer'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
@@ -536,6 +537,19 @@ describe('main layer: the mouse', () => {
     expect(t.win().bounds).toEqual({ ...from, y: 10 - 400 })
   })
 
+  it('takes no account of a display that is only above the room at the side of the window', async () => {
+    const lower = { x: 0, y: 0, width: 1440, height: 900 }
+    // It ends where the frame of the home place begins.
+    const upper = { x: 0, y: -900, width: 1440 - FRAME_SIZE.width - 24, height: 900 }
+    const t = await startReady({ body: true, screens: [lower], displayBounds: [lower, upper] })
+    const from = t.win().bounds
+    const press = { x: from.x + 200, y: from.y + 400 }
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', ...press })
+    t.clock.advance(20)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: press.x, y: 0 })
+    expect(t.win().bounds).toEqual({ ...from, y: 0 })
+  })
+
   it('does not move the window to a grip point at the press: it keeps the grab until the stage tells one', async () => {
     const t = await startReady({ body: true })
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 100, y: HOME.y + 400 })
@@ -1037,7 +1051,8 @@ describe('main layer: what is kept between two runs', () => {
     t.children[0]?.events.onMessage(dockFrame(1, 300))
     t.children[0]?.events.onMessage(dockFrame(2, 340))
     t.clock.advance(1000)
-    expect(t.writes.at(-1)?.text).toBe('{"v":1,"scale":2,"dockX":340}\n')
+    // The left side of the frame is kept, not that of the window.
+    expect(t.writes.at(-1)?.text).toBe(`{"v":1,"scale":2,"dockX":${340 + 2 * SIDE_ROOM}}\n`)
     expect(t.writes).toHaveLength(2)
     // Nothing changed: nothing is written again.
     t.children[0]?.events.onMessage(dockFrame(3, 340))
@@ -1068,7 +1083,7 @@ describe('main layer: what is kept between two runs', () => {
   it('keeps the window inside the screen when the kept place is outside it', async () => {
     const t = await startReady({ placement: true, placementText: '{"v":1,"scale":1,"dockX":99999}' })
     const bounds = t.windows[0]?.bounds
-    expect(bounds?.x).toBe(WORK_AREA.width - HOME.width)
+    expect(bounds?.x).toBe(WORK_AREA.width - FRAME_SIZE.width - SIDE_ROOM)
     expect(bounds?.y).toBe(HOME.y)
   })
 

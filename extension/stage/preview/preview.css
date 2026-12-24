@@ -32,18 +32,18 @@ main {
 
 #stage {
   display: block;
-  width: 216px;
+  width: 384px;
   height: 312px;
   border: 0;
 }
 
 #stage.size-80 {
-  width: 288px;
+  width: 512px;
   height: 416px;
 }
 
 #stage.size-100 {
-  width: 360px;
+  width: 640px;
   height: 520px;
 }
 
