@@ -2990,3 +2990,12 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
   })
 })
+
+describe('main layer: trying another rest rate (PRO-1275)', () => {
+  it('passes the rate on to the stage, and refuses one that is not on the list', async () => {
+    const t = await startReady()
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'rest-fps', fps: 24 })).toEqual([{ v: 1, ok: true }])
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'rest-fps', fps: 25 })).toMatchObject([{ ok: false }])
+    expect(t.win().toStage.filter(message => message.type === 'rest-fps.set')).toEqual([{ v: 1, type: 'rest-fps.set', fps: 24 }])
+  })
+})

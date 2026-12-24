@@ -1536,6 +1536,10 @@ export class MainLayer {
       if (silent)
         return silent
     }
+    if (command.type === 'rest-fps') {
+      this.postToStage({ v: 1, type: 'rest-fps.set', fps: command.fps })
+      return this.stageReady
+    }
     // It tells whether she left: there may be nowhere to go.
     if (command.type === 'roam')
       return this.roaming?.moveNow() ?? false

@@ -45,7 +45,7 @@ const ACCOUNT_CODE = `new Promise((resolve) => {
 })`
 
 async function main(): Promise<void> {
-  const { url, seconds, scale, budgetMs } = JSON.parse(process.argv.at(-1)!) as { url: string, seconds: number, scale: number, budgetMs: number }
+  const { url, seconds, scale, budgetMs, restFps } = JSON.parse(process.argv.at(-1)!) as { url: string, seconds: number, scale: number, budgetMs: number, restFps?: number }
   await app.whenReady()
   setTimeout(() => {
     console.error('\n时间到了还没量完，停在这里。上面印出来的结果有效。')
@@ -128,6 +128,10 @@ async function main(): Promise<void> {
   }
 
   console.info(`主屏 ${screen.getPrimaryDisplay().displayFrequency} Hz，缩放 ${scale}，每段量 ${seconds} 秒。百分比按单核算。`)
+  if (restFps === 30 || restFps === 24 || restFps === 20) {
+    console.info(`休息档按 ${restFps} 帧量。`)
+    await send({ v: 1, type: 'rest-fps.set', fps: restFps })
+  }
   await measure('站着只呼吸', false)
   await measure('平常待着', true)
   console.info('\n量完了。')

@@ -94,3 +94,32 @@ describe('the rates that may be lowered (PRO-1256)', () => {
     expect(strideOf('rest', 144, rates)).toBe(7)
   })
 })
+
+describe('a rest rate that the display is not divided by (PRO-1275)', () => {
+  /** The refreshes of a display of 60 hertz after which a frame was drawn, seen one after the other. */
+  const drawn = (fps: number, uneven: boolean): number[] => {
+    const pacer = createFramePacer()
+    const rates = { rest: fps, moving: 60, fast: 144, uneven }
+    const at: number[] = []
+    for (let refresh = 0; refresh < 600; refresh += 1) {
+      if (pacer.tick(refresh * 1000 / 60, 'rest', rates) !== undefined)
+        at.push(refresh)
+    }
+    return at
+  }
+
+  it('draws 24 a second after 2 and 3 refreshes in turn', () => {
+    const at = drawn(24, true)
+    const gaps = at.slice(1).map((refresh, i) => refresh - at[i]!)
+    expect(new Set(gaps)).toEqual(new Set([2, 3]))
+    // Ten seconds of them.
+    expect(at.length).toBeGreaterThanOrEqual(239)
+    expect(at.length).toBeLessThanOrEqual(241)
+  })
+
+  it('draws 20 a second after every third refresh', () => {
+    expect(drawn(20, true).slice(0, 4)).toEqual([0, 3, 6, 9])
+    expect(strideOf('rest', 59.94, { rest: 20, moving: 60, fast: 144, uneven: true })).toBe(3)
+    expect(strideOf('rest', 60, { rest: 24, moving: 60, fast: 144, uneven: true })).toBeCloseTo(2.5)
+  })
+})

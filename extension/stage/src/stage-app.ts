@@ -307,6 +307,9 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         else
           seatView.setHint({ state: message.state, x1: message.x1, x2: message.x2, y: message.y })
         return
+      case 'rest-fps.set':
+        stage.setRestFps(message.fps)
+        return
       case 'stats.measure':
         void stage.measure(message.ms).then((stats) => {
           if (stats)

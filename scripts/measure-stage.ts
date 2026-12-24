@@ -7,6 +7,7 @@
  *   npm run measure:stage
  *   npm run measure:stage -- --seconds 30 --scale 0.6 --app <AIRI.app>
  *   npm run measure:stage -- --repo <another checkout>     (the stage of an older version, to compare)
+ *   npm run measure:stage -- --rest-fps 24                 (another rate while she only breathes: 30, 24, or 20)
  *
  * The window goes to the main display, so the numbers are those of its refresh rate.
  */
@@ -35,7 +36,7 @@ const OTHER_SECONDS = 15
 
 async function main(): Promise<void> {
   const startedAt = performance.now()
-  const { values } = parseArgs({ options: { app: { type: 'string' }, repo: { type: 'string' }, seconds: { type: 'string' }, scale: { type: 'string' } } })
+  const { values } = parseArgs({ options: { app: { type: 'string' }, repo: { type: 'string' }, seconds: { type: 'string' }, scale: { type: 'string' }, 'rest-fps': { type: 'string' } } })
   const expand = (path: string): string => resolve(path.replace(/^~(?=\/)/, homedir()))
   const app = expand(values.app ?? '/Applications/AIRI.app')
   const target = values.repo ? expand(values.repo) : repoRoot
@@ -69,7 +70,7 @@ async function main(): Promise<void> {
       const seconds = Math.max(1, Math.min(MOST_SECONDS, Number(values.seconds ?? SECONDS) || SECONDS))
       // The end comes at this time, whatever hangs: Electron stops itself first, and is killed if it does not.
       const leftMs = (2 * seconds + OTHER_SECONDS) * 1000 - (performance.now() - startedAt)
-      const options = JSON.stringify({ url: `http://127.0.0.1:${port}/stage/index.html`, seconds, scale: Number(values.scale ?? 0.6), budgetMs: leftMs - 1000 })
+      const options = JSON.stringify({ url: `http://127.0.0.1:${port}/stage/index.html`, seconds, scale: Number(values.scale ?? 0.6), budgetMs: leftMs - 1000, restFps: values['rest-fps'] === undefined ? undefined : Number(values['rest-fps']) })
       const child = spawn(electron, [mainScript, options], { stdio: 'inherit' })
       const kill = setTimeout(() => child.kill('SIGKILL'), leftMs)
       process.exitCode = await new Promise<number>(done => child.on('exit', code => done(code ?? 1)))

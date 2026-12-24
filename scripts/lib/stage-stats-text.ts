@@ -6,9 +6,9 @@
 import type { StageStats } from '../../extension/shared/messages'
 
 /** The parts that do not lie inside one another: what they leave of `frame` is the rest of it. */
-const APART = ['cloth', 'soft', 'glint', 'render', 'hair', 'hit', 'symbols']
+const APART = ['cloth', 'soft', 'glint', 'render', 'pace', 'hair', 'hit', 'symbols']
 /** These parts are counted only, and take no time of their own. */
-const COUNTS = ['refresh', 'sleep', 'woken', 'fill']
+const COUNTS = ['refresh', 'sleep', 'woken', 'fill', 'bendAgain', 'meshKept']
 
 export function stageStatsLines(stats: StageStats): string[] {
   const seconds = stats.seconds > 0 ? stats.seconds : 1

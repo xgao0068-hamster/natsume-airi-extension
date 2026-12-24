@@ -27,6 +27,8 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/figure-motion.ts` | The motion of the whole character: the bend, the slide, the tilt, the squash and stretch, their limits, and the edges of the window. |
 | `src/mesh-deform.ts` | Bends the meshes while they are drawn, and keeps the points as drawn for the hit mask. |
 | `src/outline-gate.ts` | Whether the hit mask has to be filled again. |
+| `src/motion-speed.ts` | How fast her points move on the screen, so that what is slow is drawn at the rest rate. |
+| `src/update-gate.ts` | Whether the Cubism Core has to work out the meshes again. |
 | `src/hair-field.ts`, `src/hair-swing.ts`, `src/hair-layer.ts` | How the loose hair hangs: the move of the points of the hair, the pendulum that says which way is down now, and the meshes and turns of each model. |
 | `src/hair-paint.ts` | The clothes that are painted into the hair meshes, which stay with the clothes. |
 | `src/hair-preview.ts` | The poses of the offline preview that show the hair. |

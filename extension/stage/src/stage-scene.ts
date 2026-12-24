@@ -9,7 +9,7 @@ import type { DrawnFrame } from './drawn-face'
 import type { FaceCore, FaceLayer, FaceRenderer } from './drawn-face-layer'
 import type { Eyelid } from './face-life'
 import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
-import type { Pace } from './frame-rate'
+import type { Pace, PaceRates } from './frame-rate'
 import type { FlightFrame } from './flight'
 import type { Rect, Size } from './geometry'
 import type { HairPins, PaintCore, Pixels } from './hair-paint'
@@ -42,6 +42,7 @@ import type { ActionName, FaceName, GestureName, SymbolName } from '../../shared
 import type { BreathCore } from './breath'
 import type { Inertia, InertiaCore, LiftCore } from './inertia'
 import type { MeshCapture, MeshCore, MeshLayer } from './mesh-deform'
+import type { GateModel } from './update-gate'
 import type { ChannelValues } from './performance-data'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, gestureOf, isGesture, kneesOf, resolveFaceName } from '../../shared/performances'
@@ -79,10 +80,12 @@ import { findPins, paintFollowsAt, paintLayer } from './hair-paint'
 import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-preview'
 import { createHairSwing, turnKick } from './hair-swing'
 import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
-import { compose, createMeshBender, createMeshCapture } from './mesh-deform'
+import { compose, createBendMemory, createMeshBender, createMeshCapture } from './mesh-deform'
+import { createMotionMeter, createSlowGate } from './motion-speed'
 import { createOutlineGate } from './outline-gate'
 import { refineCore } from './mesh-refine'
 import { createSoftBody, wearLayer, wornParts } from './soft'
+import { createUpdateGate } from './update-gate'
 import { REFINE } from './softness'
 import { clearMask, createMask, fillMesh, maskContains, maskToRects } from './hit-mask'
 import { computeModelFit } from './model-fit'
@@ -222,19 +225,24 @@ export interface StageSceneOptions {
 }
 
 /** The time between two updates of the hit mask, in milliseconds. */
-const shapeIntervalMs = 100
-/** The outline of a resting pose only moves a little, so resample it less often. */
-const stillShapeIntervalMs = 200
-/** While she only breathes, its outline as good as stands, so it is resampled less often still. */
-const restShapeIntervalMs = 400
+const shapeIntervalMs = 250
+/** While nothing swings and she only breathes, her outline as good as stands, so it is resampled less often. */
+const restShapeIntervalMs = 1000
 /** The most frames a second while osu! is played. */
 const GAME_FPS = 30
 /** The side of one cell of the hit mask, in CSS pixels. */
-const maskCellPx = 6
+const maskCellPx = 12
 /** The outputs of the physics for the locks of hair. The hair that hangs takes their float over. */
 const HAIR_OUTPUT = /^Param(?:Front|Back)_/
 /** A drawn mesh with less opacity than this is not part of the body. */
 const minDrawableOpacity = 0.05
+
+/**
+ * What may be drawn at the rest rate while it moves no point by a pixel in a frame: the springs while they come
+ * to rest, and a small move of the idle time. An action of a reaction, a walk, a throw, and a change of pose
+ * always have the full rate.
+ */
+const REST_WHEN_SMALL = ['hairSwing', 'skirt', 'soft', 'idleMotion'] as const
 
 /** The names of what is true of these, for the account of `stage-stats`. */
 function reasonsOf(moving: Readonly<Record<string, boolean>>): string[] {
@@ -415,6 +423,17 @@ export class StageScene {
     this.meter.on = (event as CustomEvent<unknown>).detail === true
     this.loop.wake()
   }
+
+  /** How far the points of her meshes went since the last frame, and whether that has been little for a while. */
+  private readonly motionMeter = createMotionMeter()
+  private readonly slowGate = createSlowGate()
+  private slowOnScreen = false
+  /** Nothing moves but her breath and the air: then half of the updates and of the bends can be left out. */
+  private quiet = false
+  /** The hit mask was looked at since it became quiet. */
+  private lookedQuiet = false
+  /** The most frames a second while she only breathes, to try a lower rate (`rest-fps`). */
+  private restFps = RATES.full.rest
 
   /** The account that is counted now for `stage-stats`, and what was true of the pace in the last frame. */
   private ledger: Ledger | undefined
@@ -836,28 +855,65 @@ export class StageScene {
     })
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     const draw = internalModel.draw.bind(internalModel)
+    const memory = createBendMemory()
+    /** Whether the core worked out the meshes anew for this frame, and whether the last bend was left out. */
+    let updated = true
+    let bentAgain = false
     internalModel.draw = (gl: WebGLRenderingContext) => {
-      const hair = this.shapeHairOf(loaded) ?? this.paintedOf(loaded)
-      const deform = this.deformOf(loaded)
+      const toWindow = this.toFigure(loaded.model)
+      // While nothing swings, the moves of the last bend are added to the new places of the meshes, and nothing
+      // is worked out. Not twice in a row: a frame has new meshes from the core, or a new bend.
+      const again: boolean = this.quiet && updated && !bentAgain && memory.holds(toWindow)
+      bentAgain = again
+      if (again)
+        this.meter.count('bendAgain')
+      let hair: MeshLayer | undefined
+      let deform: Deform | undefined
+      if (!again) {
+        let done = this.meter.start('shape')
+        hair = this.shapeHairOf(loaded) ?? this.paintedOf(loaded)
+        done()
+        done = this.meter.start('deform')
+        deform = this.deformOf(loaded)
+        done()
+      }
       internalModel.renderer.setModelColor(this.tint.r, this.tint.g, this.tint.b, 1)
       // The light and the drawn features both read the places of the meshes as they are drawn, so both are
       // worked out inside the bend.
       const features = this.withDrawnFace(loaded, gl, () => draw(gl))
       const paint = (): void => {
+        const done = this.meter.start('sheen')
         this.sheenNow = this.sheenOf(loaded)
+        done()
         features()
         this.sheenNow = undefined
       }
       let capture = this.captures.get(loaded.model)
       if (!capture)
         this.captures.set(loaded.model, capture = createMeshCapture())
-      if (!deform && !hair) {
+      if (!again && !deform && !hair) {
         capture.clear()
+        memory.start(toWindow)
         return paint()
       }
-      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, paint, hair, capture)
+      const done = this.meter.start('bend')
+      this.bend(core as unknown as MeshCore, toWindow, deform, () => {
+        done()
+        paint()
+      }, hair, capture, memory, again)
     }
     this.hookDrawnFace(loaded)
+    // Outside all other hooks of the update, so that one that is left out costs nothing.
+    const meshes = core as unknown as { update: () => void, getModel: () => GateModel }
+    const gate = createUpdateGate(meshes.getModel())
+    const update = meshes.update.bind(meshes)
+    meshes.update = () => {
+      updated = gate.due(this.quiet)
+      if (updated)
+        update()
+      else
+        this.meter.count('meshKept')
+    }
   }
 
   /** The pictures of the textures of a model, or none when they cannot be read. */
@@ -1610,18 +1666,32 @@ export class StageScene {
     return next
   }
 
+  /** Measures how fast the points of her meshes go on the screen, as they were drawn in this frame. */
+  private measureMotion(deltaMS: number, nowMs: number): void {
+    this.motionMeter.begin()
+    for (const model of this.visibleModels()) {
+      const core = model.internalModel.coreModel
+      const toScreen = compose(this.toFigure(model), this.figure.transform.worldTransform)
+      const capture = this.captures.get(model)
+      for (let drawable = 0; drawable < core.getDrawableCount(); drawable++) {
+        if (!core.getDrawableDynamicFlagIsVisible(drawable) || core.getDrawableOpacity(drawable) < minDrawableOpacity)
+          continue
+        this.motionMeter.add(model, drawable, capture?.get(drawable) ?? core.getDrawableVertices(drawable), toScreen)
+      }
+    }
+    const perSecond = this.motionMeter.farthest * this.app.renderer.resolution / deltaMS * 1000
+    this.slowOnScreen = this.slowGate.step(perSecond, nowMs)
+  }
+
   /** Fills the mask from the meshes that are drawn now and tells the page. It runs after the frame is drawn. */
   private updateShape(force = false): void {
     const now = performance.now()
-    const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const quiet = still && !this.walkLook.walking && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && isStill(this.figureNow)
-    // A move to a song is small: the outline follows it well enough at the slower rate.
-    const interval = this.groove.awake && still && !this.walkLook.walking && !this.crossfader.fading && !this.thrown.active
-      ? stillShapeIntervalMs
-      : !quiet ? shapeIntervalMs : this.pace === 'rest' ? restShapeIntervalMs : stillShapeIntervalMs
+    // The first look of a quiet time comes soon: the move before it may have ended after the last one.
+    const interval = this.quiet && this.lookedQuiet ? restShapeIntervalMs : shapeIntervalMs
     if (!force && now - this.lastShapeAt < interval)
       return
     this.lastShapeAt = now
+    this.lookedQuiet = this.quiet
     const done = this.meter.start('hit')
 
     this.spans.length = 0
@@ -1721,6 +1791,9 @@ export class StageScene {
     this.updateGlint(deltaMS)
     done()
     this.app.render()
+    done = this.meter.start('pace')
+    this.measureMotion(deltaMS, now)
+    done()
     done = this.meter.start('hair')
     this.updateHair()
     done()
@@ -1737,7 +1810,8 @@ export class StageScene {
 
   /**
    * What moves now. She only breathes when none of it does: the slow motion of the art is part of that, and so
-   * are a blink and the slow move of her weight, which the rest rate draws well.
+   * are a blink and the slow move of her weight, which the rest rate draws well. So is what moves no point by a
+   * pixel in a frame, of `REST_WHEN_SMALL`.
    */
   private updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
@@ -1748,7 +1822,8 @@ export class StageScene {
       airborne: !still,
       speech: this.speech !== undefined,
       crossfade: this.crossfader.fading,
-      performance: this.frame.busy !== 'none',
+      performance: this.frame.busy === 'full',
+      idleMotion: this.frame.busy === 'idle',
       drawnFace: this.drawnFace.moving,
       hairSwing: !grooving && this.hairSwing.awake,
       preview: this.previewPose !== undefined,
@@ -1761,6 +1836,12 @@ export class StageScene {
       walk: this.walkLook.walking,
       wobble: this.walkView.wobbling,
     }
+    // Not even anything slow: then only her breath and the air move her, and frames can be made of less.
+    this.quiet = !grooving && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && !Object.values(moving).some(Boolean)
+    if (this.slowOnScreen) {
+      for (const name of REST_WHEN_SMALL)
+        moving[name] = false
+    }
     this.moving = moving
     this.pace = this.gameMode && !this.thrown.active && still
       ? 'rest'
@@ -1768,12 +1849,19 @@ export class StageScene {
   }
 
   /** How often she may draw now, and whether the extras are on. */
-  private get rates(): Readonly<Rates> {
-    const rates = RATES[this.governor.tier]
+  private get rates(): Readonly<Rates & PaceRates> {
+    const tier = RATES[this.governor.tier]
+    const rates = this.restFps < RATES.full.rest ? { ...tier, rest: Math.min(tier.rest, this.restFps), uneven: true } : tier
     // During a play: no more frames than the game needs, and nothing that is only for the eye.
     return this.gameMode
       ? { rest: Math.min(rates.rest, GAME_FPS), moving: GAME_FPS, fast: rates.fast, extras: false, segments: false, breeze: false, sheen: false }
       : rates
+  }
+
+  /** Tries another rate while she only breathes. It holds until the page goes. */
+  setRestFps(fps: number): void {
+    this.restFps = fps
+    this.loop.wake()
   }
 
   setGroove(input: GrooveInput): void {

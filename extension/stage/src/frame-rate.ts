@@ -26,8 +26,11 @@ export function paceOf(input: PaceInput): Pace {
   return input.moving.includes(true) ? 'moving' : 'rest'
 }
 
-/** The rates that the stage aims at, which `governor.ts` may lower. */
-export type PaceRates = Readonly<Record<Pace, number>>
+/**
+ * The rates that the stage aims at, which `governor.ts` may lower. With `uneven`, the rest rate is kept on a
+ * display that it does not divide: 24 of 60 hertz draws after 2 and after 3 refreshes in turn, not every 3.
+ */
+export type PaceRates = Readonly<Record<Pace, number>> & { readonly uneven?: boolean }
 
 const FULL_RATES: PaceRates = Object.freeze({ rest: REST_FPS, moving: MOVING_FPS, fast: FAST_FPS })
 
@@ -36,7 +39,11 @@ export function strideOf(pace: Pace, hertz: number, rates: PaceRates = FULL_RATE
   if (pace === 'moving')
     // A little room, for a display that says 59.94 or 119.88.
     return Math.max(1, Math.floor(hertz / rates.moving + 0.1))
-  return Math.max(1, Math.round(hertz / rates[pace]))
+  const stride = hertz / rates[pace]
+  // A little room here too: 59.94 hertz at 20 a second is every 3 refreshes.
+  if (pace === 'rest' && rates.uneven && Math.abs(stride - Math.round(stride)) > 0.05)
+    return Math.max(1, stride)
+  return Math.max(1, Math.round(stride))
 }
 
 /** How many intervals the rate of the display is read from. */
@@ -59,6 +66,8 @@ export function createFramePacer() {
   let refreshMs = USUAL_MS
   let seenAt: number | undefined
   let drawnAt: number | undefined
+  /** The time that the next frame is counted from. An uneven rate keeps it apart from that of the last frame. */
+  let countFrom = 0
   /** The samples since the last full reading, and when that was. */
   let fresh = 0
   let readAt = Number.NEGATIVE_INFINITY
@@ -89,13 +98,17 @@ export function createFramePacer() {
         }
       }
       if (drawnAt === undefined) {
-        drawnAt = nowMs
+        drawnAt = countFrom = nowMs
         return USUAL_MS
       }
-      const delta = nowMs - drawnAt
-      // Half a refresh of room: the times of the refreshes are not exact.
-      if (delta < (strideOf(pace, 1000 / refreshMs, rates) - 0.5) * refreshMs)
+      const stride = strideOf(pace, 1000 / refreshMs, rates)
+      const even = Number.isInteger(stride)
+      // Some room, as the times of the refreshes are not exact: half of one, and more when a frame may be due
+      // half way between two.
+      if (nowMs - (even ? drawnAt : countFrom) < (stride - (even ? 0.5 : 0.6)) * refreshMs)
         return undefined
+      countFrom = even ? nowMs : Math.max(countFrom + stride * refreshMs, nowMs - refreshMs)
+      const delta = nowMs - drawnAt
       drawnAt = nowMs
       return Math.min(MAX_DELTA_MS, delta)
     },
@@ -107,7 +120,8 @@ export function createFramePacer() {
       if (pace !== 'rest' || drawnAt === undefined || intervals.length < SAMPLES || nowMs - readAt >= READ_AGAIN_MS)
         return 0
       // The end of the sleep is counted from the last drawn frame, so that a late timer does not add up.
-      const wait = drawnAt + (strideOf(pace, 1000 / refreshMs, rates) - 1) * refreshMs + WAKE_AFTER_MS - nowMs
+      const stride = strideOf(pace, 1000 / refreshMs, rates)
+      const wait = (Number.isInteger(stride) ? drawnAt : countFrom) + (Math.ceil(stride - 0.6) - 1) * refreshMs + WAKE_AFTER_MS - nowMs
       if (wait <= SHORTEST_MS)
         return 0
       // A reading is made of refreshes in a row.
