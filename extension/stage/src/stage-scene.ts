@@ -60,7 +60,7 @@ import { createFramePacer, paceOf } from './frame-rate'
 import { createGovernor, RATES } from './governor'
 import { createGroove } from './groove'
 import { DAY_TINT, hourOf, tintAt } from './light'
-import { boxOf as sheenBoxOf, createGlint, materialsOf, sheenFrame, sheenHead } from './material-light'
+import { boxOf as sheenBoxOf, createGlint, materialsOf, sheenFaultCode, sheenFrame, sheenHead } from './material-light'
 import { attachSheen } from './material-light-view'
 import { createSpeedLines } from './speed-lines'
 import { contactShadow, createShadowFade } from './shadow'
@@ -823,11 +823,11 @@ export class StageScene {
       attachSheen((internalModel as unknown as { renderer: SheenRenderer }).renderer, {
         materials,
         frame: () => this.sheenNow,
-        onFault: error => this.options.onFault(errorCode('sheen-failed', error)),
+        onFault: error => this.options.onFault(sheenFaultCode(error)),
       })
     }
     catch (error) {
-      this.options.onFault(errorCode('sheen-failed', error))
+      this.options.onFault(sheenFaultCode(error))
     }
   }
 

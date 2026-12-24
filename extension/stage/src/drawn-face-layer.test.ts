@@ -200,8 +200,8 @@ describe('the drawn frame on the model', () => {
     const { gl } = fakeGl()
     ;(gl as unknown as Record<string, unknown>).drawElements = () => drawn.push('light')
     // The fake draws give a mesh its name for a texture.
-    const model = fakeSheenParts(gl).getModel()
-    const lit = Object.assign(renderer, fakeSheenParts(gl), {
+    const model = fakeSheenParts().getModel()
+    const lit = Object.assign(renderer, fakeSheenParts(), {
       canShareBuffers: () => true,
       getModel: () => ({ ...model, getDrawableTextureIndices: (drawable: number) => IDS[drawable] as unknown as number }),
     })
@@ -212,6 +212,8 @@ describe('the drawn frame on the model', () => {
       onFault: (error) => { throw error },
     })
     const layer = createFaceLayer(core, lit, measureFace(core)!)!
+    // The first draw of the model gives the renderer its context.
+    lit.startUp(gl)
     const now = frame({ mouth: { part: 'cat', size: 1 } })
     const sprites = spritesOf(now, OPEN)
     layer.around(now, sprites, sheetFor(sprites), drawAll)

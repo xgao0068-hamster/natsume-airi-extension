@@ -1,5 +1,6 @@
 /**
  * How the light is drawn (PRO-1261): in the one draw of a mesh, and not at all where the shader does not compile.
+ * The renderer here has no context before its first draw, as the one of the library.
  */
 import type { Material, SheenFrame } from './material-light'
 import type { SheenRenderer } from './material-light-view'
@@ -10,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 import { fakeGl, fakeSheenParts } from './fixtures/fake-gl'
-import { SHEEN_FRAGMENT_SHADER } from './material-light'
+import { SHEEN_FRAGMENT_SHADER, SHEEN_VERTEX_SHADER } from './material-light'
 import { attachSheen } from './material-light-view'
 
 /** The meshes by their numbers. */
@@ -23,14 +24,14 @@ function frameOf(part: Partial<SheenFrame> = {}): SheenFrame {
   return { head: { x: 0, y: 0.2, unit: 0.2 }, tilt: [1, 0], slide: [0, 0], hair: 1, skirt: 1, back: [0, 0, 0], glint: { amount: 1, sweep: 0 }, bowBox: BOX, skirtBox: BOX, ...part }
 }
 
-function setup(options: FakeGlOptions & { patched?: boolean } = {}) {
+function setup(options: FakeGlOptions & { patched?: boolean, started?: boolean } = {}) {
   const context = fakeGl(options)
   /** The meshes that the library drew. */
   const library: unknown[] = []
   const faults: string[] = []
   const scene = { frame: frameOf() as SheenFrame | undefined, clip: null as unknown, mask: null as unknown }
-  const renderer: SheenRenderer = {
-    ...fakeSheenParts(context.gl),
+  const renderer: SheenRenderer & { startUp: (gl: WebGLRenderingContext) => void } = {
+    ...fakeSheenParts(),
     drawMesh: (...args) => {
       library.push(args[9])
       scene.clip = null
@@ -41,40 +42,83 @@ function setup(options: FakeGlOptions & { patched?: boolean } = {}) {
     setClippingContextBufferForDraw: clip => scene.clip = clip,
     getClippingContextBufferForMask: () => scene.mask,
   }
-  const original = { drawMesh: renderer.drawMesh, canShareBuffers: renderer.canShareBuffers }
+  const original = { drawMesh: renderer.drawMesh }
   if (options.patched === false)
     delete (renderer as Partial<SheenRenderer>).canShareBuffers
   const attach = (): void => attachSheen(renderer, { materials: MATERIALS, frame: () => scene.frame, onFault: error => faults.push((error as Error).message) })
+  // The stage takes the renderer over while it gets the model ready, before the first draw.
   attach()
+  const untouched = context.calls.length
+  if (options.started !== false)
+    renderer.startUp(context.gl)
   /** Draws one mesh as the renderer does: the texture, the counts, the points, the opacity, the blend, the mesh. */
   const draw = (mesh: number, { texture = 0, blend = 0 } = {}): void =>
     renderer.drawMesh(texture, 6, 4, new Uint16Array(6), new Float32Array(8), new Float32Array(8), 1, blend, false, mesh)
   const share = (a: number, b: number): boolean => renderer.canShareBuffers(undefined, undefined, a, b)
-  return { ...context, renderer, original, library, faults, scene, draw, share, attach }
+  return { ...context, renderer, original, library, faults, scene, untouched, draw, share, attach }
 }
 
-describe('where the shader of the light cannot be built', () => {
-  it.each([
-    ['the vertex shader does not compile', { uncompiled: 'VERTEX_SHADER' as const }, 'sheen-shader-uncompiled'],
-    ['the fragment shader does not compile', { uncompiled: 'FRAGMENT_SHADER' as const }, 'sheen-shader-uncompiled'],
-    ['the program does not link', { unlinked: true }, 'sheen-program-unlinked'],
-    ['the renderer is not patched', { patched: false }, 'sheen-renderer-unpatched'],
-  ])('leaves the renderer as it was when %s', (_, options, fault) => {
-    const { renderer, original, library, faults, of, draw } = setup(options)
-    expect(renderer.drawMesh).toBe(original.drawMesh)
-    if (!('patched' in options))
-      expect(renderer.canShareBuffers).toBe(original.canShareBuffers)
-    expect(() => draw(HAIR)).not.toThrow()
+describe('before the first draw of a model', () => {
+  it('takes the renderer over without a context, and builds the shader at the first draw', () => {
+    const { renderer, gl, faults, of, untouched, library, draw, share } = setup({ started: false })
+    expect(untouched).toBe(0)
+    expect(renderer.gl).toBeUndefined()
+    expect(share(HAIR, PLAIN)).toBe(true)
+    draw(HAIR)
     expect(library).toEqual([HAIR])
+    expect(of('createProgram')).toEqual([])
+    renderer.startUp(gl)
+    draw(HAIR)
+    draw(MORE_HAIR)
+    expect(library).toEqual([HAIR])
+    expect(of('createProgram')).toHaveLength(1)
+    expect(faults).toEqual([])
+  })
+})
+
+describe('where the shader of the light cannot be built', () => {
+  const log = 'ERROR: 0:7: \'x\' : undeclared identifier'
+
+  it.each([
+    ['the vertex shader does not compile', { uncompiled: 'VERTEX_SHADER' as const }, `sheen-shader-uncompiled:vertex:${log}`],
+    ['the fragment shader does not compile', { uncompiled: 'FRAGMENT_SHADER' as const }, `sheen-shader-uncompiled:fragment:${log}`],
+    ['the program does not link', { unlinked: true }, 'sheen-program-unlinked:Varyings do not match'],
+  ])('leaves every draw to the library, and reports the log once, when %s', (_, options, fault) => {
+    const { library, faults, of, draw, share } = setup(options)
+    expect(share(HAIR, PLAIN)).toBe(true)
+    draw(HAIR)
+    draw(MORE_HAIR)
+    expect(library).toEqual([HAIR, MORE_HAIR])
     expect(of('drawElements')).toEqual([])
     expect(faults).toEqual([fault])
   })
 
-  it('builds the shader once for the models of one context', () => {
-    const { of, attach, renderer, original } = setup({ unlinked: true })
-    attach()
-    expect(of('linkProgram')).toHaveLength(1)
+  it('leaves the renderer as it was when it is not patched', () => {
+    const { renderer, original, faults } = setup({ patched: false })
     expect(renderer.drawMesh).toBe(original.drawMesh)
+    expect(faults).toEqual(['sheen-renderer-unpatched'])
+  })
+
+  it('builds and reports once for the models of one context', () => {
+    const { gl, of, faults, draw, renderer } = setup({ unlinked: true })
+    draw(HAIR)
+    const other = setup({ started: false })
+    other.renderer.startUp(gl)
+    other.draw(HAIR)
+    expect(other.library).toEqual([HAIR])
+    expect(other.faults).toEqual([])
+    expect(of('linkProgram')).toHaveLength(1)
+    expect(faults).toHaveLength(1)
+    expect(renderer.gl).toBe(gl)
+  })
+
+  it('tries again when the context was lost and is back', () => {
+    const { canvas, of, faults, draw } = setup({ unlinked: true })
+    draw(HAIR)
+    canvas.dispatchEvent(new Event('webglcontextlost'))
+    draw(HAIR)
+    expect(of('linkProgram')).toHaveLength(2)
+    expect(faults).toHaveLength(2)
   })
 
   it('goes back to the draw of the library when the light fails in a draw', () => {
@@ -166,6 +210,17 @@ describe('the shader of a mesh with light', () => {
     for (const statement of color)
       expect(SHEEN_FRAGMENT_SHADER).toContain(statement)
     expect(statements).toContain('gl_FragColor = texColor * u_baseColor')
-    expect(SHEEN_FRAGMENT_SHADER).toContain('gl_FragColor = texColor * u_baseColor + vec4(add * texel.a * u_baseColor.rgb, 0.0);')
+    expect(SHEEN_FRAGMENT_SHADER).toContain('gl_FragColor = texColor * u_baseColor;')
+  })
+
+  it('keeps the light under the cover of the texel, as premultiplied colors must', () => {
+    expect(SHEEN_FRAGMENT_SHADER).toContain('gl_FragColor.rgb = min(gl_FragColor.rgb + add * texel.a * u_baseColor.rgb, vec3(gl_FragColor.a));')
+  })
+
+  // GLSL ES 1.00, as the shaders of the library, which a WebGL 1 and a WebGL 2 context both take.
+  it('names no version, and asks for no precision that the GPU does not have', () => {
+    for (const source of [SHEEN_VERTEX_SHADER, SHEEN_FRAGMENT_SHADER])
+      expect(source).not.toContain('#version')
+    expect(SHEEN_FRAGMENT_SHADER).toMatch(/#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif/)
   })
 })

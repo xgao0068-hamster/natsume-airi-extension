@@ -204,8 +204,9 @@ the stage draws at its moving rate.
   under them too. Meshes of one kind of light still go into one batch; a bow at rest has no glint and is drawn by
   the library. A clipped mesh gets none, and neither do the white apron and its frills, which have no room to get
   brighter. It is off while she is calm, on the battery, in game mode, and as the first step of a slow machine.
-  With reduced motion it does not move. Where the shader does not compile, the renderer is left as it is, and she
-  is drawn without the light.
+  With reduced motion it does not move. The renderer gets its WebGL context at the first draw of a model, so the
+  shader is built there, and anew after the context was lost. Where it cannot be built, every draw is left to the
+  library, she is drawn without the light, and the fault report gives the log of the compiler.
 - **Inner points.** A mesh of the hair or the skirt that has large triangles in its middle would fold flat where
   its neighbors bend. `mesh-refine.ts` cuts the long edges once when the model loads, and the core model gives out
   the new points. At rest the picture is the same.

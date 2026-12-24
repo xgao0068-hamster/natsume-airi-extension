@@ -12,6 +12,7 @@
  */
 
 import type { Tint } from './light'
+import { LIMITS } from '../../shared/limits'
 import { EVENING_TINT, NIGHT_TINT } from './light'
 import type { Pixels } from './hair-paint'
 import { SHEEN, SHEEN_COLORS } from './softness'
@@ -135,6 +136,15 @@ export function litAs(materials: ReadonlyArray<Material | undefined>, frame: She
   if (material === 'bow')
     return frame.bowBox && frame.glint.amount > 0 ? material : undefined
   return frame.skirtBox && frame.skirt > 0 ? material : undefined
+}
+
+/**
+ * The fault report of a failure of the light. The failures of this code say what went wrong, with the log of the
+ * compiler; of any other only the kind is sent, as for every fault of the stage.
+ */
+export function sheenFaultCode(error: unknown): string {
+  const what = error instanceof Error ? (error.message.startsWith('sheen-') ? error.message : error.name) : 'unknown'
+  return `sheen-failed:${what}`.slice(0, LIMITS.faultChars)
 }
 
 /** A box in model units, by its middle and half of its sides. */
@@ -382,7 +392,11 @@ void main() {
  * over half of its sides. `u_baseColor` is the color of the hour times the opacity, both premultiplied.
  */
 export const SHEEN_FRAGMENT_SHADER = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
+#else
+precision mediump float;
+#endif
 varying vec2 v_uv;
 varying vec2 v_at;
 uniform sampler2D u_texture;
@@ -428,6 +442,8 @@ void main() {
     float rim = u_amount.w * ${number(SHEEN.skirt.gain)} * smoothstep(${number(SHEEN.skirt.from)}, 1.0, abs(v_at.x - u_box.x) * u_box.z);
     add = color * (1.0 - luma) * gate * rim * ${vector(SHEEN.skirt.color)};
   }
-  gl_FragColor = texColor * u_baseColor + vec4(add * texel.a * u_baseColor.rgb, 0.0);
+  gl_FragColor = texColor * u_baseColor;
+  // Premultiplied: no color goes above the cover, or the soft edges of the hair would shine over the desktop.
+  gl_FragColor.rgb = min(gl_FragColor.rgb + add * texel.a * u_baseColor.rgb, vec3(gl_FragColor.a));
 }
 `

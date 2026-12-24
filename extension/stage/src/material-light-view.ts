@@ -4,7 +4,9 @@
  * the library. The order of the draws stays as it was, so what is over a mesh covers its light, and no picture is
  * drawn first. Every other mesh is drawn by the library.
  *
- * Where the shader does not compile, nothing is wrapped, and she is drawn as without the light.
+ * The renderer has no WebGL context until its first draw, so the shader is built at the first draw that has light,
+ * and anew after the context was lost. Where it cannot be built, every draw is left to the library, and she is
+ * drawn as without the light.
  */
 
 import type { Material, SheenFrame } from './material-light'
@@ -18,7 +20,8 @@ interface SheenModel {
 
 /** The part of the Cubism renderer of `pixi-live2d-display`, as patched, that is used here. */
 export interface SheenRenderer {
-  gl: WebGLRenderingContext
+  /** Not there before the first draw of the model: the library gives the renderer its context then. */
+  gl: WebGLRenderingContext | undefined
   drawMesh: (...args: any[]) => void
   /** Whether two drawables go into one batch. */
   canShareBuffers: (model: unknown, clips: unknown, a: number, b: number) => boolean
@@ -39,7 +42,7 @@ export interface SheenSource {
   materials: ReadonlyArray<Material | undefined>
   /** The light of the frame that is drawn now, or `undefined` when there is none. */
   frame: () => SheenFrame | undefined
-  /** Called once when the light cannot be drawn. It stays off then, and she is drawn without it. */
+  /** Called once when the light cannot be drawn. It stays off then, until the context is made anew. */
   onFault: (error: unknown) => void
 }
 
@@ -52,15 +55,24 @@ interface Program {
 
 /** The program of each context, or why it has none: the models share a context, so it is tried once. */
 const programs = new WeakMap<WebGLRenderingContext, Program | Error>()
+/** The contexts whose loss is watched. */
+const watched = new WeakSet<WebGLRenderingContext>()
+/** The failures that were reported. The models of one context meet the same one. */
+const reported = new WeakSet<Error>()
 
-function compile(gl: WebGLRenderingContext, type: number, source: string): WebGLShader {
+/** The log of the compiler on one line, for the fault report. */
+function oneLine(log: string | null | undefined): string {
+  return (log ?? '').replace(/[\0\s]+/g, ' ').trim()
+}
+
+function compile(gl: WebGLRenderingContext, type: number, source: string, kind: 'vertex' | 'fragment'): WebGLShader {
   const shader = gl.createShader(type)
   if (!shader)
-    throw new Error('sheen-shader-unmade')
+    throw new Error(`sheen-shader-unmade:${kind}`)
   gl.shaderSource(shader, source)
   gl.compileShader(shader)
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
-    throw new Error('sheen-shader-uncompiled')
+    throw new Error(`sheen-shader-uncompiled:${kind}:${oneLine(gl.getShaderInfoLog(shader))}`)
   return shader
 }
 
@@ -68,54 +80,68 @@ function build(gl: WebGLRenderingContext): Program {
   const program = gl.createProgram()
   if (!program)
     throw new Error('sheen-program-unmade')
-  gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, SHEEN_VERTEX_SHADER))
-  gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, SHEEN_FRAGMENT_SHADER))
+  gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, SHEEN_VERTEX_SHADER, 'vertex'))
+  gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, SHEEN_FRAGMENT_SHADER, 'fragment'))
   gl.bindAttribLocation(program, 0, 'a_position')
   gl.bindAttribLocation(program, 1, 'a_texCoord')
   gl.linkProgram(program)
   if (!gl.getProgramParameter(program, gl.LINK_STATUS))
-    throw new Error('sheen-program-unlinked')
+    throw new Error(`sheen-program-unlinked:${oneLine(gl.getProgramInfoLog(program))}`)
   const at = Object.fromEntries(UNIFORMS.map(name => [name, gl.getUniformLocation(program, name)])) as Program['at']
   return { program, at }
 }
 
-function programOf(gl: WebGLRenderingContext): Program {
+function programOf(gl: WebGLRenderingContext): Program | Error {
   let known = programs.get(gl)
   if (!known) {
+    // A context that is lost takes its programs with it, and one that could not build may do so when it is back.
+    if (!watched.has(gl)) {
+      watched.add(gl)
+      ;(gl.canvas as Partial<EventTarget> | undefined)?.addEventListener?.('webglcontextlost', () => programs.delete(gl))
+    }
     try {
       known = build(gl)
-      // A context that is lost takes its programs with it.
-      ;(gl.canvas as Partial<EventTarget> | undefined)?.addEventListener?.('webglcontextlost', () => programs.delete(gl), { once: true })
     }
     catch (error) {
       known = error as Error
     }
     programs.set(gl, known)
   }
-  if (known instanceof Error)
-    throw known
   return known
 }
 
 /** Adds the light to the draws of one model. */
 export function attachSheen(renderer: SheenRenderer, source: SheenSource): void {
-  try {
-    // Without the batches of the patched library, the arguments of a mesh are not these.
-    if (typeof renderer.canShareBuffers !== 'function')
-      throw new Error('sheen-renderer-unpatched')
-    programOf(renderer.gl)
-  }
-  catch (error) {
-    source.onFault(error)
+  // Without the batches of the patched library, the arguments of a mesh are not these.
+  if (typeof renderer.canShareBuffers !== 'function') {
+    source.onFault(new Error('sheen-renderer-unpatched'))
     return
   }
   const base = renderer.drawMesh
-  let broken = false
 
-  const draw = (args: any[], frame: SheenFrame, material: Material): void => {
-    const [textureNo, indexCount, , indices, positions, uvs, opacity, , , drawable] = args
+  const report = (failure: Error): void => {
+    if (reported.has(failure))
+      return
+    reported.add(failure)
+    source.onFault(failure)
+  }
+
+  /** The light and the program of this draw, or `undefined` when she is drawn without light. */
+  const lit = (): { frame: SheenFrame, gl: WebGLRenderingContext, program: Program } | undefined => {
+    const frame = source.frame()
     const { gl } = renderer
-    const { program, at } = programOf(gl)
+    if (!frame || !gl || gl.isContextLost())
+      return undefined
+    const program = programOf(gl)
+    if (program instanceof Error) {
+      report(program)
+      return undefined
+    }
+    return { frame, gl, program }
+  }
+
+  const draw = (args: any[], { frame, gl, program: { program, at } }: NonNullable<ReturnType<typeof lit>>, material: Material): void => {
+    const [textureNo, indexCount, , indices, positions, uvs, opacity, , , drawable] = args
     const buffers = renderer._bufferData
     if (renderer.isCulling())
       gl.enable(gl.CULL_FACE)
@@ -181,23 +207,24 @@ export function attachSheen(renderer: SheenRenderer, source: SheenSource): void 
   const shares = renderer.canShareBuffers
   renderer.canShareBuffers = function canShareBuffersWithSheen(this: SheenRenderer, model, clips, a, b): boolean {
     // One batch is drawn by one shader, with one kind of light.
-    const frame = broken ? undefined : source.frame()
+    const frame = lit()?.frame
     if (litAs(source.materials, frame, a) !== litAs(source.materials, frame, b))
       return false
     return shares.call(this, model, clips, a, b)
   }
 
   renderer.drawMesh = function drawMeshWithSheen(this: SheenRenderer, ...args: any[]): void {
-    const frame = broken || renderer.gl.isContextLost() ? undefined : source.frame()
-    const material = frame && materialOf(args, frame)
-    if (material) {
+    const light = lit()
+    const material = light && materialOf(args, light.frame)
+    if (light && material) {
       try {
-        draw(args, frame, material)
+        draw(args, light, material)
         return
       }
       catch (error) {
-        broken = true
-        source.onFault(error)
+        const failure = error instanceof Error ? error : new Error('sheen-draw-failed')
+        programs.set(light.gl, failure)
+        report(failure)
       }
     }
     base.apply(this, args)

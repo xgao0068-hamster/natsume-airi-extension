@@ -7,11 +7,12 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import { LIMITS } from '../../shared/limits'
 import { readTexture } from './fixtures/read-texture'
 import { texelKind } from './hair-paint'
 import type { Pixels } from './hair-paint'
 import { DAY_TINT, EVENING_TINT, NIGHT_TINT } from './light'
-import { backLight, boxOf, createGlint, gateOf, lightAt, litAs, materialsOf, sheenFrame, sheenHead, SHEEN_FRAGMENT_SHADER, SHEEN_PARTS } from './material-light'
+import { backLight, boxOf, createGlint, gateOf, lightAt, litAs, materialsOf, sheenFaultCode, sheenFrame, sheenHead, SHEEN_FRAGMENT_SHADER, SHEEN_PARTS } from './material-light'
 import type { MaterialCore, Rgb, SheenState } from './material-light'
 import { SHEEN } from './softness'
 
@@ -77,6 +78,18 @@ function sum(values: readonly number[]): number {
 
 /** The place of the brightest part of the band. */
 const BAND = { x: HEAD.x + SHEEN.hair.lightX * HEAD.unit, y: HEAD.y + SHEEN.hair.height * HEAD.unit }
+
+describe('the fault report of the light', () => {
+  it('says the log of the compiler after the code, within the length of a report', () => {
+    expect(sheenFaultCode(new Error('sheen-shader-uncompiled:fragment:ERROR: 0:7'))).toBe('sheen-failed:sheen-shader-uncompiled:fragment:ERROR: 0:7')
+    expect(sheenFaultCode(new Error(`sheen-program-unlinked:${'x'.repeat(900)}`))).toHaveLength(LIMITS.faultChars)
+  })
+
+  it('says of any other failure only its kind', () => {
+    expect(sheenFaultCode(new TypeError('a text of a page'))).toBe('sheen-failed:TypeError')
+    expect(sheenFaultCode('a text')).toBe('sheen-failed:unknown')
+  })
+})
 
 describe('which meshes get light', () => {
   it('gives the light of hair to the locks of every model, and nothing to her face, eyes, ears, or hands', () => {
