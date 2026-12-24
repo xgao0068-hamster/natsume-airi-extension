@@ -246,6 +246,7 @@ export class MainLayer {
         face: (name, options) => this.postToStage({ v: 1, type: 'expression.set', name, ...options }),
         action: (name, idle) => this.postToStage({ v: 1, type: 'action.play', name, ...(idle ? { idle } : {}) }),
         gaze: (x, y, durationMs) => this.postToStage({ v: 1, type: 'gaze.set', x, y, durationMs }),
+        mark: name => this.postToStage({ v: 1, type: 'symbol.show', name }),
         stop: () => this.postToStage({ v: 1, type: 'perform.stop' }),
       },
     })
@@ -1371,6 +1372,8 @@ export class MainLayer {
       ...(vy === undefined ? {} : { vy }),
       ...(state === 'sitting' ? { board } : {}),
       ...(impact === undefined ? {} : { impact }),
+      // Quiet, a game, do-not-disturb, and hidden: the stage adds nothing of its own to the throw.
+      ...(this.quiet || !this.effectiveVisible() ? { calm: true } : {}),
     })
   }
 

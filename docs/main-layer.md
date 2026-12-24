@@ -207,6 +207,11 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
 - From the motion of the body: lifted (another row for the third time within a minute), shaken, the rise and the
   long fall, a hit on a side or on the top of the screen, a light or a hard landing, sitting down, and a window
   that is gone under her or shook her off.
+- A release at 400 points per second or more is a throw. After she lands from it she reacts once: smug or
+  relieved after a light landing, puffed or angry after a hard one (a fall of 1600 points per second or more), and
+  dizzy or protesting at the third throw within 20 seconds. Picking her up again drops the reaction.
+- The movement of her body in the air and on the landing is the stage's (`flight.ts`). The director picks only
+  the face, the comic mark, and the reaction.
 - In the idle time she blinks, looks toward the pointer now and then, and does a small action every 9 to 20
   seconds. After 150 seconds without your hand she is also lost in thought, and late at night sleepy.
 - While she is quiet, hidden, in a game, or in do-not-disturb, she does nothing.
@@ -299,7 +304,8 @@ A `body.frame` in the air makes a `motion.set` with the speed (at most one in 33
 the ground after the air makes `landing` when it has the event `landed`, and `standing` when it has
 not. A frame with `impact` (she hit the ground, a side, or the top) puts the same `impact` on its
 `motion.set`: a hit in the air is not held back by the 33 ms limit, and a landing hit makes `landing`.
-The stage does not read it yet.
+While she is quiet, hidden, in a game, or in do-not-disturb, `motion.set` has `calm`, and the stage adds no
+movement of its own to the flight.
 The lines `……掉下来了。` (a closed window) and `……喂。` (a shaking window)
 come from the events `say-close` and `say-shake`; the body process picks the one time in three.
 

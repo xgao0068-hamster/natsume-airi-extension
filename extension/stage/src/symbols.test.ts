@@ -21,7 +21,7 @@ const HEAD = headBox({ x: 43.2, y: 49, width: 129.6, height: 261 }, { x: 108, to
 /** The face that a mark beside the head must not cover: between the brows and the chin, inside the hair. */
 const FACE: Rect = { x: HEAD.x - HEAD.halfWidth * 0.6, y: HEAD.eye - 16, width: HEAD.halfWidth * 1.2, height: HEAD.chin - HEAD.eye + 16 }
 
-const BESIDE = SYMBOL_NAMES.filter(name => !['blush', 'tear', 'sigh', 'gloom'].includes(name))
+const BESIDE = SYMBOL_NAMES.filter(name => !['blush', 'tear', 'sigh', 'gloom', 'dust'].includes(name))
 
 function names(symbols: ReturnType<typeof createSymbols>, nowMs: number): SymbolName[] {
   return symbols.step(nowMs).map(item => item.name)
@@ -164,6 +164,29 @@ describe('the idea after a time of thought', () => {
     symbols.face('neutral', 200, { fresh: false })
     symbols.speech(3000)
     expect(names(symbols, 3016)).toEqual([])
+  })
+})
+
+describe('the marks of a flight (PRO-1235)', () => {
+  it('come with no face, go sooner than the others, and are two at most', () => {
+    const symbols = createSymbols()
+    symbols.mark('stars', 0)
+    expect(names(symbols, 16)).toEqual(['stars'])
+    expect(names(symbols, 1200)).toEqual([])
+    symbols.mark('sweat', 2000)
+    symbols.mark('speedLines', 2000)
+    symbols.mark('dust', 2000)
+    expect(names(symbols, 2016)).toHaveLength(2)
+  })
+
+  it('puts the dust at the ground on both sides of her shoes, and leaves it there while her head moves', () => {
+    const feet = { x: 108, y: 310 }
+    const puffs = layout([active('dust')], { feet, follow: point => ({ x: point.x + 40, y: point.y - 60 }) })
+    expect(puffs).toHaveLength(2)
+    expect(puffs[0]!.x).toBeLessThan(feet.x)
+    expect(puffs[1]!.x).toBeGreaterThan(feet.x)
+    for (const puff of puffs)
+      expect(puff.y).toBeGreaterThan(280)
   })
 })
 

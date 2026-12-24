@@ -4,7 +4,7 @@
  * `shared/performances.ts`.
  */
 
-import type { ActionName, FaceName, TriggerName } from '../shared'
+import type { ActionName, FaceName, SymbolName, TriggerName } from '../shared'
 
 /** A higher one stops a lower one. What her body does comes first, then your hand, then the desktop, then herself. */
 export const PRIORITY = Object.freeze({ idle: 0, desktop: 1, user: 2, body: 3 })
@@ -19,6 +19,8 @@ export interface Performance {
   holdMs?: number
   /** The face comes with no comic mark. */
   plain?: boolean
+  /** A comic mark that comes with no face, or beside a plain one. */
+  mark?: SymbolName
 }
 
 export interface Trigger {
@@ -54,12 +56,18 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   liftedAgain: body({ face: 'puffed', holdMs: WHILE_ALOFT_MS }, { face: 'speechless', holdMs: WHILE_ALOFT_MS }),
   shaken: body({ face: 'dizzy', action: 'dizzySway', holdMs: WHILE_ALOFT_MS }, { face: 'dizzy', action: 'sway', holdMs: WHILE_ALOFT_MS }),
   stillDizzy: body({ face: 'dizzy', action: 'dizzySway', holdMs: 4000 }, { face: 'dizzy', action: 'sway', holdMs: 4000 }),
-  airRise: body({ face: 'surprised', holdMs: WHILE_ALOFT_MS }, { face: 'startled', holdMs: WHILE_ALOFT_MS }),
-  airFall: body({ face: 'squeeze', holdMs: WHILE_ALOFT_MS }, { face: 'brace', holdMs: WHILE_ALOFT_MS }),
-  // A hit on a side or on the top of the screen while she flies.
-  bump: body({ face: 'brace', action: 'flinch', holdMs: 1200 }, { face: 'angry', action: 'flinch', intensity: 0.6, holdMs: 1200 }),
-  landLight: body({ action: 'crouch' }, { face: 'relieved', action: 'crouch', holdMs: 1500 }),
-  landHeavy: body({ face: 'dizzy', action: 'deepCrouch', holdMs: 2200 }, { face: 'brace', action: 'deepCrouch', holdMs: 1500 }),
+  // The body in the air and at a landing is moved by the stage (`stage/src/flight.ts`). Here are its face and
+  // its marks: the face brings no mark of its own, so that the marks stay few.
+  airRise: body({ face: 'surprised', holdMs: WHILE_ALOFT_MS, plain: true }, { face: 'startled', holdMs: WHILE_ALOFT_MS, plain: true }),
+  airFall: body({ face: 'worried', holdMs: WHILE_ALOFT_MS, plain: true, mark: 'speedLines' }, { face: 'brace', holdMs: WHILE_ALOFT_MS, plain: true, mark: 'sweat' }),
+  // A hit on a side or on the top of the screen while she flies. Her eyes screw up.
+  bump: body({ face: 'brace', holdMs: 700, plain: true, mark: 'stars' }, { face: 'squeeze', holdMs: 700, plain: true, mark: 'stars' }),
+  // At first she does not know what happened.
+  landLight: body({ face: 'surprised', holdMs: 600, plain: true, mark: 'dust' }, { face: 'blank', holdMs: 600, mark: 'dust' }),
+  landHeavy: body({ face: 'blank', holdMs: 1400, mark: 'dust' }, { face: 'dizzy', holdMs: 1400, mark: 'dust' }),
+  thrownLight: body({ face: 'smug', holdMs: 2500 }, { face: 'relieved', holdMs: 2500 }),
+  thrownHeavy: body({ face: 'puffed', holdMs: 3000 }, { face: 'angry', holdMs: 3000 }),
+  thrownAgain: body({ face: 'dizzy', action: 'dizzySway', holdMs: 3500 }, { face: 'puffed', action: 'shake', holdMs: 3000 }),
   sitDown: body({ face: 'relieved', holdMs: 2500 }, { face: 'relieved', action: 'deepBreath', holdMs: 3000 }),
   windowClosed: body({ face: 'surprised', action: 'flinch' }, { face: 'startled', action: 'recoil' }),
   shakenOff: body({ face: 'angry', action: 'shake' }, { face: 'puffed' }),

@@ -1,7 +1,8 @@
 import type { Renderer } from '@pixi/core'
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
-import type { FigureTransform, Point, Support } from './figure-motion'
+import type { Deform, FigureTransform, Point, Support } from './figure-motion'
+import type { FlightFrame } from './flight'
 import type { Rect, Size } from './geometry'
 import type { Mask } from './hit-mask'
 import type { MultiAngle, MultiAngleManifest, MultiAngleSelector } from './multi-angle'
@@ -19,18 +20,25 @@ import { TickerPlugin } from '@pixi/ticker'
 import { install as installUnsafeEval } from '@pixi/unsafe-eval'
 import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 
-import type { ActionName } from '../../shared/performances'
+import type { MotionImpact } from '../../shared/messages'
+import type { ActionName, SymbolName } from '../../shared/performances'
+import type { Inertia, InertiaCore, LiftCore } from './inertia'
+import type { MeshCore } from './mesh-deform'
+import type { ChannelValues } from './performance-data'
 
 import { FACE_HOLD_DEFAULT_MS, resolveFaceName } from '../../shared/performances'
 import { createBodyTurn } from './body-turn'
-import { figureTransform, IDENTITY, isStill, keepInWindow, pivotOf } from './figure-motion'
+import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from './crossfade'
+import { BODY_KEYS, createDeform, deformSpecOf, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, transformPoint } from './figure-motion'
+import { createFlight } from './flight'
+import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
+import { compose, createMeshBender } from './mesh-deform'
 import { clearMask, createMask, fillMesh, maskContains, maskToRects } from './hit-mask'
 import { computeModelFit } from './model-fit'
 import { mouthOpenAt } from './mouth'
 import { createPerformer, writePerformance } from './performer'
 import {
   createMultiAngleSelector,
-  crossfadeAlpha,
   isCurrentAngleTurn,
   parseMultiAngleManifest,
   resolveMultiAngleModelUrl,
@@ -54,7 +62,8 @@ import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from '.
  * WebGL and the Cubism Core. What it does is on the black-box list. Every rule that can be tested
  * without them is in its own file, with a test: `multi-angle.ts` (the turn), `placement.ts` (where she
  * stands), `pose-anchors.ts` (where the poses are), `hit-mask.ts` (the mask), `performer.ts` (faces and actions),
- * `figure-motion.ts` (the whole character), `symbols.ts` (the comic marks), and `mouth.ts`.
+ * `figure-motion.ts` (the whole character and its bend), `flight.ts` (the throw), `mesh-deform.ts` (the bend on
+ * the meshes), `inertia.ts` (what the physics feels of it), `symbols.ts` (the comic marks), and `mouth.ts`.
  *
  * The scene holds three suites: the standing pose (six directions), the carried pose, and the sit pose
  * (the front only for each). The standing front loads first, and the page is ready after it. The carried
@@ -80,15 +89,6 @@ interface Suite {
   loaded: Map<number, Loaded>
   /** The directions that load now, so that none loads twice. */
   loading: Map<number, Promise<Loaded | undefined>>
-}
-
-interface Crossfade {
-  incoming: Model
-  /** The directions below. They stay solid until the incoming one is solid. */
-  underlays: Model[]
-  fromOpacity: number
-  elapsedMs: number
-  durationMs: number
 }
 
 /** What the scene tells the page about the shape of her body. */
@@ -161,8 +161,9 @@ export class StageScene {
   private wantedPose: PoseId = 'standing'
   private anchors: PoseAnchors | undefined
   private geometry: PoseGeometry | undefined
-  private crossfade: Crossfade | undefined
-  private readonly fadeFilters = new Map<Model, OpacityFilter>()
+  private readonly crossfader = new Crossfader<Model>(new OpacityFilter())
+  /** Until then, a change of model belongs to a throw, and is quick. */
+  private quickFadeUntil = Number.NEGATIVE_INFINITY
   /** Counts the loads and the teardowns, so that a load that ends after a teardown knows it is stale. */
   private generation = 0
   private destroyed = false
@@ -186,6 +187,18 @@ export class StageScene {
   /** The faces and the actions. See `performer.ts`. */
   private readonly performer = createPerformer({ reducedMotion: prefersReducedMotion() })
   private frame: PerformanceFrame = { values: {}, yaw: undefined, busy: 'none', body: {}, eyesHeld: false }
+  /** The throw: what her body does from the launch to the landing. */
+  private readonly flight = createFlight({ reducedMotion: prefersReducedMotion() })
+  private thrown: FlightFrame = { phase: undefined, art: undefined, values: {}, body: {}, yaw: undefined, lift: 0, airborne: false, active: false }
+  /** The face, the action, and the throw together: what the models are written with. */
+  private values: ChannelValues = {}
+  private readonly inertia = createInertia()
+  private push: Readonly<Inertia> = { side: 0, up: 0 }
+  /** The speed of the body in the air, for what the physics feels. */
+  private airSpeed = { x: 0, y: 0 }
+  /** The bend of the figure now. */
+  private deform: Deform | undefined
+  private readonly bend = createMeshBender()
   /** Every model is in this container, so that the whole character can move. */
   private readonly figure = new Container()
   private figureNow: Readonly<FigureTransform> = IDENTITY
@@ -347,25 +360,55 @@ export class StageScene {
     return load
   }
 
-  /** Hooks one model into the frame: the faces and actions, the switch parameter, and the mouth. */
+  /** Hooks one model into the frame: the faces and actions, the switch parameter, the mouth, and the bend. */
   private prepare(loaded: Loaded, switchParameter: string): void {
     const internalModel = loaded.model.internalModel
     const core = internalModel.coreModel
+    // The ids of the model, for the loose ends of the hair and the skirt. Each direction has its own.
+    const ids = (core as unknown as { getModel: () => { parameters: { ids: string[] } } }).getModel().parameters.ids
+    const looseEnds = ids.filter(id => LOOSE_END.test(id))
+    let pullBack: (() => void) | undefined
     // The idle motion carries the breath, so the SDK breath is replaced, or she would breathe twice. The
     // library calls this slot after it saved the parameters and before the physics, so the hair and the
     // skirt follow the head and the body, and nothing adds up from frame to frame.
     ;(internalModel as unknown as { breath: { updateParameters: () => void } }).breath = {
-      updateParameters: () => writePerformance(core as unknown as PerformanceCore, this.frame.values, this.speech !== undefined, this.frame.eyesHeld),
+      updateParameters: () => {
+        writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'early')
+        pullBack = pushPhysics(core as unknown as InertiaCore, this.push)
+      },
     }
     // The event runs after the motion, the expression, and the physics, and before the model is
     // updated. What the hook writes is the last word for this frame.
     internalModel.on('beforeModelUpdate', () => {
+      // The head does not turn by the push of the physics.
+      pullBack?.()
+      pullBack = undefined
       core.setParameterValueById(switchParameter, loaded.angle.switchId)
+      writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'late')
       writePose(core, this.poseValues)
+      writeLift(core as unknown as LiftCore, looseEnds, this.thrown.lift)
       const speech = this.speech
       if (speech)
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
     })
+    // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
+    const draw = internalModel.draw.bind(internalModel)
+    internalModel.draw = (gl: WebGLRenderingContext) => {
+      const deform = this.deform
+      if (!deform)
+        return draw(gl)
+      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, () => draw(gl))
+    }
+  }
+
+  /** From the points of a model to where they are in the window, before the figure moves. */
+  private toFigure(model: Model): { a: number, b: number, c: number, d: number, tx: number, ty: number } {
+    const internalModel = model.internalModel
+    const { CanvasOriginX, CanvasOriginY, PixelsPerUnit } = internalModel.coreModel.getModel().canvasinfo
+    // The units of the model grow upward, and the canvas grows downward.
+    const canvas = { a: PixelsPerUnit, b: 0, c: 0, d: -PixelsPerUnit, tx: CanvasOriginX, ty: CanvasOriginY }
+    model.transform.updateLocalTransform()
+    return compose(compose(canvas, internalModel.localTransform), model.transform.localTransform)
   }
 
   private showFirst(loaded: Loaded): void {
@@ -586,6 +629,7 @@ export class StageScene {
     if (this.destroyed || !applyResolution(this.app.renderer, resolution, this.size))
       return
     this.resolution = resolution
+    this.crossfader.setResolution(resolution)
     this.app.render()
     this.drawSymbols()
   }
@@ -611,28 +655,53 @@ export class StageScene {
   // ---------------------------------------------------------------------------
 
   /**
-   * Puts the offsets of the frame on the container of the models. The hit mask reads the meshes where they
-   * are drawn, so it moves with her. Her figure, which the main layer stands on the ground, stays as it is.
+   * Puts the offsets of the frame on the container of the models, and sets the bend that the draw and the hit
+   * mask use. The hit mask reads the meshes where they are drawn, so it moves with her. Her figure, which the
+   * main layer stands on the ground, stays as it is.
    */
   private applyFigure(): void {
     const { bodyRect, geometry, size } = this
     const pose = this.shown?.pose ?? 'standing'
-    const support: Support = pose === 'sit' ? 'seat' : pose === 'carry' ? 'grip' : 'feet'
+    const support: Support = pose === 'sit' ? 'seat' : pose === 'carry' ? 'grip' : this.thrown.airborne ? 'air' : 'feet'
     let next: Readonly<FigureTransform> = IDENTITY
+    let deform: Deform | undefined
     if (bodyRect) {
       // A sitting body reaches down to the soles of the sit pose.
       const rect = support === 'seat' && geometry ? { ...bodyRect, height: geometry.sit.bottom - bodyRect.y } : bodyRect
       this.figurePivot = pivotOf(support, rect, geometry)
-      const wanted = figureTransform(this.frame.body, size.height, support, rect.width)
+      const spec = deformSpecOf(support, rect, geometry)
+      const offsets = { ...this.frame.body }
+      for (const key of BODY_KEYS) {
+        const added = this.thrown.body[key]
+        if (added !== undefined)
+          offsets[key] = (offsets[key] ?? 0) + added
+      }
+      const wanted = figureTransform(limitSquash(offsets), size.height, support, rect.width)
       // At rest nothing is corrected: she stays where she stands.
-      next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size)
+      next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air' })
+      deform = createDeform(spec, next.bend, next.bow)
     }
     this.figureNow = next
+    this.deform = deform
     const origin = isStill(next) ? { x: 0, y: 0 } : this.figurePivot
     this.figure.pivot.set(origin.x, origin.y)
     this.figure.position.set(origin.x + next.x, origin.y + next.y)
     this.figure.scale.set(next.scaleX, next.scaleY)
     this.figure.rotation = next.angle
+  }
+
+  /** What the physics of the models feels of the figure and the flight. It is for the next frame. */
+  private updateInertia(): void {
+    const head = this.restHead()
+    if (!head)
+      return
+    const rest = { x: head.x, y: (head.top + head.chin) / 2 }
+    const now = transformPoint(this.figureNow, this.figurePivot, this.deform ? this.deform(rest) : rest)
+    this.push = this.inertia.step({
+      nowMs: this.frameTime,
+      head: { x: now.x - rest.x, y: now.y - rest.y },
+      flight: this.thrown.airborne ? this.airSpeed : { x: 0, y: 0 },
+    })
   }
 
   /** Where her head is at rest. The heads of all poses are at the standing head. */
@@ -658,7 +727,8 @@ export class StageScene {
           head,
           view: headViewOf(this.shown?.angle.yawDeg ?? 0),
           window: this.size,
-          follow: followHead(head, this.frame.values, this.figureNow, this.figurePivot),
+          follow: followHead(head, this.values, this.figureNow, this.figurePivot, this.deform),
+          feet: this.bodyRect ? { x: this.bodyRect.x + this.bodyRect.width / 2, y: this.bodyRect.y + this.bodyRect.height } : undefined,
           bubble: this.options.bubbleRect(),
           reducedMotion: this.reducedMotion,
         })
@@ -700,20 +770,12 @@ export class StageScene {
   private fillModelMask(model: Model): void {
     const internalModel = model.internalModel
     const core = internalModel.coreModel
-    const local = internalModel.localTransform
-    const world = model.transform.worldTransform
-    // Compose the Cubism-to-canvas and canvas-to-window transforms once for the whole mesh.
-    const { CanvasOriginX, CanvasOriginY, PixelsPerUnit } = core.getModel().canvasinfo
-    const a = world.a * local.a + world.c * local.b
-    const b = world.b * local.a + world.d * local.b
-    const c = world.a * local.c + world.c * local.d
-    const d = world.b * local.c + world.d * local.d
-    const scaleX = a * PixelsPerUnit
-    const skewY = b * PixelsPerUnit
-    const skewX = -c * PixelsPerUnit
-    const scaleY = -d * PixelsPerUnit
-    const tx = a * CanvasOriginX + c * CanvasOriginY + world.a * local.tx + world.c * local.ty + world.tx
-    const ty = b * CanvasOriginX + d * CanvasOriginY + world.b * local.tx + world.d * local.ty + world.ty
+    // Compose the Cubism-to-window transforms once for the whole mesh: where the figure rests, and then the
+    // move of the figure. The bend comes between the two, as in the draw.
+    const rest = this.toFigure(model)
+    const world = this.figure.transform.worldTransform
+    const deform = this.deform
+    const { a: scaleX, b: skewY, c: skewX, d: scaleY, tx, ty } = deform ? rest : compose(rest, world)
 
     for (let drawable = 0; drawable < core.getDrawableCount(); drawable++) {
       if (!core.getDrawableDynamicFlagIsVisible(drawable) || core.getDrawableOpacity(drawable) < minDrawableOpacity)
@@ -724,8 +786,15 @@ export class StageScene {
       for (let i = 0; i + 1 < vertices.length; i += 2) {
         const x = vertices[i]!
         const y = vertices[i + 1]!
-        this.positions[i] = scaleX * x + skewX * y + tx
-        this.positions[i + 1] = skewY * x + scaleY * y + ty
+        let windowX = scaleX * x + skewX * y + tx
+        let windowY = skewY * x + scaleY * y + ty
+        if (deform) {
+          const bent = deform({ x: windowX, y: windowY })
+          windowX = world.a * bent.x + world.c * bent.y + world.tx
+          windowY = world.b * bent.x + world.d * bent.y + world.ty
+        }
+        this.positions[i] = windowX
+        this.positions[i + 1] = windowY
       }
       fillMesh(this.mask, this.positions.subarray(0, vertices.length), core.getDrawableVertexIndices(drawable), core.getDrawableVertexIndexCount(drawable))
     }
@@ -735,7 +804,7 @@ export class StageScene {
   private updateShape(force = false): void {
     const now = performance.now()
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const interval = still && !this.crossfade && isStill(this.figureNow) ? stillShapeIntervalMs : shapeIntervalMs
+    const interval = still && !this.crossfader.fading && !this.thrown.active && isStill(this.figureNow) ? stillShapeIntervalMs : shapeIntervalMs
     if (!force && now - this.lastShapeAt < interval)
       return
     this.lastShapeAt = now
@@ -754,14 +823,20 @@ export class StageScene {
     this.poseValues = this.motion.step(this.frameTime)
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
-    if (this.frame.yaw !== this.actionYaw) {
-      this.actionYaw = this.frame.yaw
+    this.thrown = this.flight.step(this.frameTime)
+    this.values = { ...this.frame.values }
+    for (const [channel, value] of Object.entries(this.thrown.values) as Array<[keyof ChannelValues, number]>)
+      this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
+    const yaw = this.thrown.yaw ?? this.frame.yaw
+    if (yaw !== this.actionYaw) {
+      this.actionYaw = yaw
       this.turnToYaw()
     }
     for (const model of this.visibleModels())
       model.update(deltaMS)
     this.updateCrossfade(deltaMS)
     this.applyFigure()
+    this.updateInertia()
     this.app.render()
     this.updateShape()
     this.drawSymbols()
@@ -772,7 +847,7 @@ export class StageScene {
 
   private updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const idle = still && !this.speech && !this.crossfade && this.frame.busy !== 'full'
+    const idle = still && !this.speech && !this.crossfader.fading && !this.thrown.active && this.frame.busy !== 'full'
     this.app.ticker.maxFPS = idle ? idleFps : maxFps
   }
 
@@ -870,75 +945,19 @@ export class StageScene {
     this.switchTo(loaded, suite.manifest.crossfadeMs)
   }
 
-  /**
-   * Fades a direction in over the directions that are visible.
-   *
-   * The directions below stay opaque until the new one is solid. A fade out of the old direction in
-   * step with the fade in would show the desktop through both in the middle frames.
-   */
-  private startCrossfade(incoming: Model, durationMs: number): void {
-    const underlays = this.visibleModels().filter(model => model !== incoming)
-
-    let fade = this.fadeFilters.get(incoming)
-    if (!fade) {
-      fade = new OpacityFilter()
-      fade.opacity = 0
-      this.fadeFilters.set(incoming, fade)
-    }
-    // A hidden direction did not update. Its first frame must not run the time that passed meanwhile.
-    incoming.deltaTime = 0
-    incoming.visible = true
+  /** Fades a model in over the one that is visible. See `crossfade.ts`. */
+  private startCrossfade(incoming: Model, usualMs: number): void {
+    const quick = this.thrown.active || performance.now() < this.quickFadeUntil
+    this.crossfader.start(incoming, this.visibleModels(), crossfadeDuration(usualMs, quick), this.resolution)
     // A later child draws on top.
     this.figure.addChild(incoming)
-
-    this.crossfade = { incoming, underlays, fromOpacity: fade.opacity, elapsedMs: 0, durationMs }
     this.lastShapeAt = Number.NEGATIVE_INFINITY
-    this.updateFilters()
-    if (durationMs <= 0) {
-      this.finishCrossfade()
-      return
-    }
     this.updateFrameRate()
   }
 
   private updateCrossfade(deltaMs: number): void {
-    const running = this.crossfade
-    const fade = running && this.fadeFilters.get(running.incoming)
-    if (!running || !fade)
-      return
-    running.elapsedMs += deltaMs
-    const progress = crossfadeAlpha(running.elapsedMs, running.durationMs)
-    fade.opacity = running.fromOpacity + (1 - running.fromOpacity) * progress
-    if (progress >= 1)
-      this.finishCrossfade()
-  }
-
-  private finishCrossfade(): void {
-    const finished = this.crossfade
-    if (!finished)
-      return
-    this.crossfade = undefined
-    this.lastShapeAt = Number.NEGATIVE_INFINITY
-    for (const underlay of finished.underlays)
-      underlay.visible = false
-    // Every direction that was fading is solid or hidden now. A filter can go only after no model lists it.
-    const filters = [...this.fadeFilters.values()]
-    this.fadeFilters.clear()
-    this.updateFilters()
-    for (const filter of filters)
-      filter.destroy()
-  }
-
-  /** A model that is not solid has its fade filter. The others have none. */
-  private updateFilters(): void {
-    for (const loaded of this.allLoaded()) {
-      const fade = this.fadeFilters.get(loaded.model)
-      const wanted = fade ? [fade] : null
-      const current = loaded.model.filters
-      const same = (current?.length ?? 0) === (wanted?.length ?? 0) && (current ?? []).every((filter, index) => filter === wanted?.[index])
-      if (!same)
-        loaded.model.filters = wanted
-    }
+    if (this.crossfader.step(deltaMs))
+      this.lastShapeAt = Number.NEGATIVE_INFINITY
   }
 
   // ---------------------------------------------------------------------------
@@ -964,6 +983,12 @@ export class StageScene {
     this.symbols.action(name, now, idle)
   }
 
+  /** One comic mark that comes with no face. */
+  showMark(name: SymbolName): void {
+    if (!this.destroyed)
+      this.symbols.mark(name, performance.now())
+  }
+
   /** The face and the action end, smoothly. */
   stopPerformance(): void {
     if (this.destroyed)
@@ -982,10 +1007,15 @@ export class StageScene {
    * pose, and a sitting body is in the sit pose. The air and the landing are the standing pose with the make-do
    * motion. The face for it comes from the main layer.
    */
-  setMotion(state: MotionState, vx = 0, vy = 0): void {
+  setMotion(state: MotionState, vx = 0, vy = 0, impact?: MotionImpact, calm = false): void {
     if (this.destroyed)
       return
-    this.motion.set(state, performance.now(), vx, vy)
+    const now = performance.now()
+    if (isThrowSwitch(this.motion.state, state))
+      this.quickFadeUntil = now + THROW_SWITCH_MS
+    this.motion.set(state, now, vx, vy)
+    this.flight.set(state, now, { vx, vy, impact, calm })
+    this.airSpeed = state === 'air' ? { x: vx, y: vy } : { x: 0, y: 0 }
     this.updateFrameRate()
     const pose = poseOfMotion(state)
     // When she is picked up, the offsets of the action that runs go at once.
@@ -1030,10 +1060,7 @@ export class StageScene {
     this.destroyed = true
     this.generation += 1
     this.app.ticker.remove(this.drawFrame)
-    this.crossfade = undefined
-    for (const filter of this.fadeFilters.values())
-      filter.destroy()
-    this.fadeFilters.clear()
+    this.crossfader.dispose()
     this.suite = undefined
     this.otherSuites.clear()
     this.shown = undefined

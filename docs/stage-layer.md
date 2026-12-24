@@ -23,10 +23,11 @@ access. The main layer owns the window, its place, and its size.
 | `action.play` | Plays one action of the table, once. See "The whole character" below. |
 | `gaze.set` | Looks to a side for a moment. |
 | `perform.stop` | The face and the action ease back to the plain one, and the comic marks go at once. |
+| `symbol.show` | One comic mark, with no face. |
 | `speech.start`, `speech.stop` | Opens and closes the mouth for the announced time. The mouth does not follow the real voice. The channel has no sound level. |
 | `bubble.show`, `bubble.hide` | Shows the text, or hides it. |
 | `visibility.set` | Stops drawing while the window is hidden. |
-| `motion.set` | Shows a pose for what her body does: `held` (with the speed of the pointer), `sitting` (with `board`), `air` (with the speed), `landing`, or `standing`. See below. |
+| `motion.set` | Shows a pose for what her body does: `held` (with the speed of the pointer), `sitting` (with `board`), `air` (with the speed), `landing`, or `standing`. `impact` is a hit, and `calm` asks for no movement of the stage's own. See below. |
 | `seat.hint` | The line of the seat while she is held: `hint` is dashed, `sure` is solid, `off` hides it. The ends and the height are in screen points, so the page keeps the line still while its own window moves. |
 
 | To the main layer | When |
@@ -43,22 +44,50 @@ access. The main layer owns the window, its place, and its size.
 ## The whole character
 
 The parameters of the model move her only a little, so an action also has `body` tracks in
-`performance-data.ts`: a slide to the side, a tilt, and a squash or stretch. `figure-motion.ts` turns
-them into one transform of the container that holds all models. The numbers are written for a window of
-216 by 312 points and grow with the window.
+`performance-data.ts`: a bend (`bend`), a bow from the waist (`bow`), a slide to the side, a very small tilt,
+and a squash or stretch. `figure-motion.ts` turns them into a transform of the container that holds all
+models, and a deformation of the meshes. The numbers are written for a window of 216 by 312 points and grow with
+the window.
 
-- It turns and scales about the feet while she stands, the seat line while she sits, and the grip point
-  while she is carried. It never lifts her from the ground.
-- Every action except the blinks and the two glances moves her head or body by 8 points or more, or
-  changes her height by 6 percent or more, at 216 by 312. A test reads this from the table.
-- The hit mask reads the meshes where they are drawn, so it moves with her. `stage.figure` does not
-  change, so the body process keeps her place, her click area at rest, and her seat.
-- The tracks are written to fit the window. `keepInWindow` only shrinks a transform for a body that is
-  wider than usual.
+- The bend keeps the resting point still and moves higher parts more, as at a waist. `mesh-deform.ts` moves the
+  points of the meshes just before they are drawn and puts them back after, so nothing is rendered to a
+  texture and nothing gets blurry. The hit mask and the comic marks use the same deformation.
+- It bends, turns, and scales about the feet while she stands, the seat line while she sits, the grip point
+  while she is carried, and her middle while she flies.
+- `limitSquash` is the one place that holds the limits: a side changes by 6 percent at most, 10 for a flinch,
+  tiptoe, a stretch, and a yawn, 12 for a small crouch, and 22 for a deep one and a hard landing. The other
+  side goes the other way.
+- The head starts first, the body 60 ms later, and the arms 110 ms later. They follow on springs
+  (`spring.ts`), so they go a little past the place where they stop. A held action drifts a little, and each
+  play differs by up to a tenth in size and speed. An action marked `mirror` also changes left and right.
+- The movement of the head and the body is fed to the inputs of the physics of the model (`inertia.ts`), so
+  the hair, the ribbon, and the skirt lag behind and go on after she stops.
+- Every action except the blinks and the two glances moves her head or body by 6 points or more, changes her
+  height by 4 percent or more, or turns her head or body far, at 216 by 312. A test reads this from the table.
+- `stage.figure` does not change, so the body process keeps her place, her click area at rest, and her seat.
+- `keepInWindow` shrinks a transform that would leave the window. In the air it may also move her up or down.
 - When she is picked up, the transform of the running action goes at once.
 - With reduced motion it goes three tenths of the way.
 - In a pose with the front only she cannot turn, so the two turns have `front` tracks: the head and the
   body go all the way to the side, and she slides.
+
+## Thrown
+
+`flight.ts` moves her body from the motion state and the speed: the launch, the way up, the top, the way
+down, a hit on a side or on the top, and a light or a hard landing. It does not change the physics of the
+body process. When she falls, the arms wave, faster with the speed, and the hair and the skirt float up.
+Over 1500 points per second she swings and shows one direction after another; `SPIN_SHOWS_DIRECTIONS`
+turns the change of direction off, and then she only swings. A catch in the air takes every offset away
+within 100 ms. With `calm` it does nothing. `art` in its frame names the pose that a later picture stands
+for: `rise`, `apex`, `fall`, or `land`.
+
+## A change of direction or pose
+
+`crossfade.ts` keeps at most two models on the screen. The one below stays solid until the new one on top is
+solid, and then it goes. A change back to the one before swaps the two, and a third one gets the one that shows
+more below it, so the desktop never shows through where she was. The fade filter has the resolution of the
+canvas. A change takes the 90 ms of the manifest, and at most 60 ms while she is thrown, flies, is caught, or
+lands.
 
 ## Comic marks
 
@@ -68,6 +97,7 @@ has none. The canvas is no part of the hit region, so a press on a mark goes thr
 
 - A mark comes when a face newly appears, and goes after 2.2 seconds, however long the face stays. There
   are two at most.
+- A flight has marks of its own: speed lines, stars, and dust at her feet. They go sooner.
 - A face of an idle time brings none, apart from a small `zzz` for her sleep.
 - A bulb comes when a time of thought ends: she begins to speak, or another face follows `thinking`.
 - A mark beside the head takes a slot that the bubble does not cover, and follows her head.
@@ -79,7 +109,9 @@ For the first 0.8 seconds of a face she does not blink, and an eye that the idle
 ## The offline preview
 
 `npm run preview:stage` serves the stage page on the loopback address without AIRI, with buttons for
-every face, action, pose, and direction, a light and a dark ground, and three sizes. It reads the Cubism
+every face, action, pose, and direction, a light and a dark ground, and three sizes. 「丢起来」 runs a throw
+with the physics of the body process and the choices of the director; the window of the preview stays where it
+is. It reads the Cubism
 Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
 
 ## A pose, its directions, and the hit region
@@ -175,7 +207,8 @@ running app. She does nothing while she is hidden or quiet.
 
 ## The make-do poses
 
-The art has no pose for being in the air or landing yet. `pose-motion.ts` makes them with the parameters that
+The art has no pose for being in the air or landing yet. `flight.ts` moves the whole of her (see "Thrown"),
+and `pose-motion.ts` adds what stays when she is calm. It makes them with the parameters that
 every direction has. The values are added on top of what the motion and the physics wrote, so the breath and
 the sway stay: the tilt of the body to the side (`ParamBodyAngleZ`, `X`), the lean (`ParamBodyLean`), the swing of
 the arms (`ParamArmLSwing`, `ParamArmRSwing`), and the bust (`ParamBustY`). The skirt and the hair follow by the
