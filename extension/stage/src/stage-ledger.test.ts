@@ -40,9 +40,24 @@ describe('the account of a few seconds of the stage (PRO-1275)', () => {
     expect(stats.messages).toEqual([{ name: 'gaze.set', count: 2, ms: 0.5 }, { name: 'action.play', count: 1, ms: 1 }])
   })
 
+  it('gives how fast her body and face went, and the meshes that went over a pixel in a frame', () => {
+    const ledger = createLedger({ atMs: 0, pace: 'rest', reasons: [] })
+    for (let i = 0; i < 10; i += 1)
+      ledger.speed({ body: { perSecond: i * 10, mesh: i < 8 ? 'ArtMeshHair' : 'ArtMeshSkirt' }, face: { perSecond: 0, mesh: undefined } })
+    const stats = ledger.finish(1000, FACTS)
+
+    expect(stats.speeds).toEqual([
+      { name: 'body', frames: 10, median: 50, p90: 90, max: 90 },
+      { name: 'face', frames: 10, median: 0, p90: 0, max: 0 },
+    ])
+    // Only the frames over 60 pixels a second name a mesh: 70 of the hair, 80 and 90 of the skirt.
+    expect(stats.fastest).toEqual([{ name: 'ArtMeshSkirt', frames: 2, max: 90 }, { name: 'ArtMeshHair', frames: 1, max: 70 }])
+  })
+
   it('is a message that the main layer takes', () => {
     const ledger = createLedger({ atMs: 0, pace: 'moving', reasons: ['walk'] })
     ledger.frame(16, 'moving', ['walk'])
+    ledger.speed({ body: { perSecond: 300, mesh: 'ArtMeshBottomwearR_with_a_long_name_of_a_model' }, face: { perSecond: 0, mesh: undefined } })
     const message = { v: 1, type: 'stats.report', stats: ledger.finish(10_000, FACTS) }
     expect(stageOutboundChannel.parse(JSON.stringify(message)).ok).toBe(true)
   })

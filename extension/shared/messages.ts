@@ -89,6 +89,8 @@ const tally = pipe(number(), integer(), minValue(0), maxValue(1_000_000_000))
 const span = bounded(0, 1e9)
 /** A name of the code: a pace, a part of a frame, a reason, or a type of message. Never a text of the desktop. */
 const statsName = pipe(string(), minLength(1), maxLength(32))
+/** The id of a mesh of a model: longer than a name of the code. */
+const modelName = pipe(string(), minLength(1), maxLength(96))
 
 /**
  * What the stage did in a few seconds. It has numbers and names of the code only, so it can be printed and
@@ -119,6 +121,13 @@ export const stageStatsSchema = strictObject({
   parts: boundedArray(strictObject({ name: statsName, calls: tally, ms: span }), 32),
   /** For each type of message from the main layer: how many, and the time to handle them. */
   messages: boundedArray(strictObject({ name: statsName, count: tally, ms: span }), 40),
+  /**
+   * How fast the points of her body and of her face went in the frames, in pixels of the screen a second:
+   * the middle one, the one that nine in ten are under, and the fastest.
+   */
+  speeds: optional(boundedArray(strictObject({ name: statsName, frames: tally, median: span, p90: span, max: span }), 2)),
+  /** The meshes that were the fastest in the most frames that went faster than a pixel in a frame. */
+  fastest: optional(boundedArray(strictObject({ name: modelName, frames: tally, max: span }), 5)),
 })
 export type StageStats = InferOutput<typeof stageStatsSchema>
 

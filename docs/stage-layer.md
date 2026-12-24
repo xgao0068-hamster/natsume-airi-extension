@@ -264,11 +264,25 @@ It then sees one refresh for each frame, and every five seconds a row of 17, to 
 which changes when her window goes to another screen. A message that starts something ends the sleep, so its
 first frame comes at the next refresh. Hidden, or covered so that the page is hidden, nothing is asked for.
 
+Drawing at once when a sleep ends, and sleeping longer, were tried: on the Mac the timer then came 8 to 23 ms
+late, the frames of the rest pace fell to 23 a second and were not evenly apart, so the loop does neither.
+
 | State | 60 Hz | 120 Hz | 144 Hz |
 | --- | --- | --- | --- |
-| Something moves: an action or face (also a small idle one, but not a blink of the idle time), eyes on the way, speech, hair that still swings, a skirt that is off its rest by half a point or so, a swing or a lean, a mark, a change of pose | 60 | 60 | 72 |
+| Something moves: an action or face of a reaction, speech, a swing or a lean, a mark, a walk, a change of pose. Hair, a skirt, and a small move of the idle time count only while a point of her moves by a pixel of the screen in a frame | 60 | 60 | 72 |
 | Thrown | 60 | 120 | 144 |
-| She only breathes (the slow motion of the art, a blink, the move of her weight, and a look that is held, are part of that) | 30 | 30 | 28.8 |
+| She only breathes (the slow motion of the art, a blink, the move of her weight, and a look that is held, are part of that), or what moves is slow | 30 | 30 | 28.8 |
+
+What is slow is measured, not guessed from the springs (`motion-speed.ts`): every fourth point of the meshes is
+followed on the screen, in pixels of the screen, not of the canvas. Under 45 pixels a second for 300 ms, the
+full rate is no longer asked for; over 60 pixels a second, one pixel in a frame of 60, it is at once. Her eyes
+and mouth are measured apart. The hair, the skirt, and the soft pieces go by the rest of her, so a blink does not
+hold them at the full rate; a small move of the idle time goes by both.
+
+A bend also serves one more frame while her body goes less than a pixel of the screen in two frames, at either
+rate: the moves of the last bend are added to the new places of the points (`createBendMemory` in
+`mesh-deform.ts`), and the hair, the skirt, and the bend of the figure are not worked out. No frame after such a
+one does. The meshes themselves are new in every frame.
 
 `governor.ts` lowers these rates:
 
@@ -285,13 +299,13 @@ What a frame costs can be read in two ways. Both give the share of one core, as 
 
 | Command | What it measures |
 | --- | --- |
-| `npm run measure:cpu` | The installed app, as it runs now: the renderer process that draws her, the graphics process, and the main process, over 30 seconds. It reads `ps` and changes nothing. An installed version that cannot say which process is hers is measured too: then the busiest renderer is taken for hers. In the last 10 seconds it also asks for the account of the stage (`stage-stats`): the time at each pace and why it was not the rest pace, the frames a second, the time of each part of a frame, and the messages from the main layer by type. |
+| `npm run measure:cpu` | The installed app, as it runs now: the renderer process that draws her, the graphics process, and the main process, over 30 seconds. It reads `ps` and changes nothing. An installed version that cannot say which process is hers is measured too: then the busiest renderer is taken for hers. In the last 10 seconds it also asks for the account of the stage (`stage-stats`): the time at each pace and why it was not the rest pace, the frames a second, the time of each part of a frame, how fast her points went on the screen and which meshes were the fastest, the frames of the rest pace that came late and how late its timers were, and the messages from the main layer by type. |
 | `npm run measure:stage` | The stage page alone in Electron, in two parts of 15 seconds: she only breathes, and her usual time, with the director of the main layer, a scripted pointer near her, a small scene, blinks, and a turn (`scripts/lib/usual-time.ts`). Each part prints the share of the processor and the account of the stage over the same seconds. It ends within 45 seconds. `-- --repo <directory>` measures the stage of another checkout, to compare; one without the account gives the share only. It needs the installed app for the Cubism Core. |
 
 The offline preview shows the same parts live, under 「性能」. They are off otherwise.
 
-The hit mask is filled from the meshes of those frames, up to 10 times a second during movement,
-five times a second while only small things move, and two and a half times while she only breathes. It also refreshes when the visible pose changes. It takes the points as the draw bent them, so no point is bent
+The hit mask is filled from the meshes of those frames, up to four times a second, and once a second while
+nothing swings and she only breathes. It also refreshes when the visible pose changes. It takes the points as the draw bent them, so no point is bent
 a second time. Each of these looks fills the mask only when a point has moved by more than 1.5 points since the
 last fill, a mesh came or went, or five seconds have passed (`outline-gate.ts`). It is a little larger than the
 drawn pixels and never smaller. It is reduced to at most 63 rectangles for the main layer, and the bubble takes the last one. The

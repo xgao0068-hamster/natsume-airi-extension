@@ -2,7 +2,7 @@ import type { Affine, MeshCore } from './mesh-deform'
 
 import { describe, expect, it } from 'vitest'
 
-import { apply, compose, createMeshBender, createMeshCapture, invert } from './mesh-deform'
+import { apply, compose, createBendMemory, createMeshBender, createMeshCapture, invert } from './mesh-deform'
 
 /** Model units to the window: a unit is 100 points, up is up, and the middle is at (108, 160). */
 const TO_WINDOW: Affine = { a: 100, b: 0, c: 0, d: -100, tx: 108, ty: 160 }
@@ -134,5 +134,72 @@ describe('the points as they were drawn, for the hit mask (PRO-1275)', () => {
     // A later draw that moves nothing leaves nothing behind.
     bend(core, TO_WINDOW, undefined, () => {}, () => undefined, capture)
     expect(capture.get(0)).toBeUndefined()
+  })
+})
+
+describe('adding the moves of the last bend to new points (PRO-1275)', () => {
+  const deform = ({ x, y }: { x: number, y: number }) => ({ x: x + 10, y })
+
+  it('moves the points as they are now by as much as the last bend moved them, without working it out', () => {
+    const { core, meshes, copy } = fakeCore()
+    const bend = createMeshBender()
+    const memory = createBendMemory()
+    const capture = createMeshCapture()
+    expect(memory.holds(TO_WINDOW)).toBe(false)
+    bend(core, TO_WINDOW, deform, () => {}, undefined, capture, memory)
+    expect(memory.holds(TO_WINDOW)).toBe(true)
+    // She breathed: the core wrote new places.
+    meshes[0]![0] = 0.2
+    const before = copy()
+    let drawn: number[][] = []
+    bend(core, TO_WINDOW, undefined, () => {
+      drawn = copy()
+    }, undefined, capture, memory, true)
+    expect(drawn[0]![0]).toBeCloseTo(0.3)
+    expect(drawn[1]![0]).toBeCloseTo(0.6)
+    expect(capture.get(0)![0]).toBeCloseTo(0.3)
+    expect(copy()).toEqual(before)
+  })
+
+  it('keeps only the meshes of the last bend', () => {
+    const { core, copy } = fakeCore()
+    const bend = createMeshBender()
+    const memory = createBendMemory()
+    bend(core, TO_WINDOW, deform, () => {}, undefined, undefined, memory)
+    bend(core, TO_WINDOW, undefined, () => {}, drawable => drawable === 1 ? ({ x, y }) => ({ x: x * 2, y }) : undefined, undefined, memory)
+    const before = copy()
+    let drawn: number[][] = []
+    bend(core, TO_WINDOW, undefined, () => {
+      drawn = copy()
+    }, undefined, undefined, memory, true)
+    expect(drawn[0]).toEqual(before[0])
+    expect(drawn[1]![0]).toBeCloseTo(2.08)
+  })
+
+  it('does not hold for a model that stands elsewhere now', () => {
+    const { core } = fakeCore()
+    const memory = createBendMemory()
+    createMeshBender()(core, TO_WINDOW, deform, () => {}, undefined, undefined, memory)
+    expect(memory.holds({ ...TO_WINDOW, tx: TO_WINDOW.tx + 1 })).toBe(false)
+  })
+})
+
+describe('a mesh that the move leaves as it is (PRO-1275)', () => {
+  it('is neither kept for the hit mask nor for the next frame', () => {
+    const { core, copy } = fakeCore()
+    const before = copy()
+    const capture = createMeshCapture()
+    const memory = createBendMemory()
+    let drawn: number[][] = []
+    // Only the second mesh is low enough in the window to be moved.
+    createMeshBender()(core, TO_WINDOW, point => point.y > 200 ? { x: point.x + 10, y: point.y } : point, () => {
+      drawn = copy()
+    }, undefined, capture, memory)
+    expect(capture.get(0)).toBeUndefined()
+    expect(memory.get(0)).toBeUndefined()
+    expect(capture.get(1)).toBeDefined()
+    expect(memory.get(1)).toBeDefined()
+    expect(drawn[0]).toEqual(before[0])
+    expect(copy()).toEqual(before)
   })
 })

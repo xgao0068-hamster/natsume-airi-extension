@@ -9,7 +9,7 @@ import { RATES } from './governor'
  * A display and its timers on a made-up clock. A frame that is asked for comes at the next refresh, and gets
  * the time of it, as `requestAnimationFrame` does.
  */
-function setup(hertz = 144) {
+function setup(hertz = 144, options: { lateMs?: number } = {}) {
   let now = 0
   let refresh = 1000 / hertz
   /** A refresh of the display. */
@@ -19,7 +19,9 @@ function setup(hertz = 144) {
   /** The pace that each drawn frame finds that she has. */
   let found: Pace = 'rest'
   const draws: Array<{ at: number, delta: number }> = []
-  const seen = { refresh: 0, sleep: 0, woken: 0 }
+  const seen = { refresh: 0, sleep: 0, woken: 0, late: 0, timerLate: 0, refreshWait: 0 }
+  /** The milliseconds that came with the counts. */
+  const waited = { timerLate: 0, refreshWait: 0 }
 
   const loop = createFrameLoop({
     host: {
@@ -31,7 +33,7 @@ function setup(hertz = 144) {
       cancelFrame: () => { asked = undefined },
       setTimer: (run, delayMs) => {
         expect(timer).toBeUndefined()
-        timer = { at: now + delayMs, run }
+        timer = { at: now + delayMs + (options.lateMs ?? 0), run }
         return timer
       },
       clearTimer: () => { timer = undefined },
@@ -42,7 +44,11 @@ function setup(hertz = 144) {
       draws.push({ at: now, delta })
       loop.pace = found
     },
-    count: (what) => { seen[what] += 1 },
+    count: (what, ms = 0) => {
+      seen[what] += 1
+      if (what === 'timerLate' || what === 'refreshWait')
+        waited[what] += ms
+    },
   })
 
   /** Runs the display and the timers up to a time. */
@@ -83,6 +89,7 @@ function setup(hertz = 144) {
   return {
     loop,
     seen,
+    waited,
     draws,
     until,
     perSecond,
@@ -216,5 +223,31 @@ describe('the first frame of what begins (PRO-1275)', () => {
 
     f.loop.start()
     expect(f.perSecond(1).draws).toBeGreaterThan(27)
+  })
+})
+
+describe('what a late timer costs, for the account of the stage (PRO-1275)', () => {
+  it('counts how late the timer comes, how long the refresh after it takes, and the frames that are late', () => {
+    const f = setup(60, { lateMs: 25 })
+    f.loop.start()
+    f.until(2000)
+    const before = { ...f.seen }
+    const waited = { ...f.waited }
+    f.until(3000)
+    const timers = f.seen.timerLate - before.timerLate
+
+    // The timer runs past the refresh that was due, and the frame comes a refresh after it.
+    expect(timers).toBeGreaterThan(15)
+    expect(f.seen.late - before.late).toBeGreaterThan(15)
+    expect((f.waited.timerLate - waited.timerLate) / timers).toBeCloseTo(25, 6)
+    expect((f.waited.refreshWait - waited.refreshWait) / (f.seen.refreshWait - before.refreshWait)).toBeCloseTo(50 - 1000 / 60 - 1 - 25, 6)
+  })
+
+  it('counts no late frame while the timers are on time', () => {
+    const f = setup(60)
+    f.loop.start()
+    f.until(3000)
+    expect(f.seen.timerLate).toBeGreaterThan(30)
+    expect(f.seen.late).toBe(0)
   })
 })

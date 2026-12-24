@@ -8,9 +8,15 @@
 import type { StageStats } from '../../shared/messages'
 import type { Pace } from './frame-rate'
 import type { StatsReport } from './frame-stats'
+import type { MotionPart } from './motion-speed'
+
+import { SEEN_PX_PER_SECOND } from './motion-speed'
 
 /** What of the report is not counted here, but is the same for all of its time. */
-export type StageFacts = Omit<StageStats, 'seconds' | 'paces' | 'why' | 'parts' | 'messages'>
+export type StageFacts = Omit<StageStats, 'seconds' | 'paces' | 'why' | 'parts' | 'messages' | 'speeds' | 'fastest'>
+
+/** How fast her body and her face went in one frame, in pixels of the screen a second, and by which mesh. */
+export type SpeedSample = Readonly<Record<MotionPart, { perSecond: number, mesh: string | undefined }>>
 
 export interface Ledger {
   /** A frame was drawn at `atMs`, and from now on the pace is this, for these reasons. */
@@ -19,11 +25,14 @@ export interface Ledger {
   parts: (parts: StatsReport['parts']) => void
   /** A message of this type came, and took this long to handle. */
   message: (type: string, ms: number) => void
+  speed: (sample: SpeedSample) => void
   finish: (atMs: number, facts: StageFacts) => StageStats
 }
 
 /** The names that go out. More than this are not named, and the message would be refused with them. */
 const MOST_NAMES = 32
+/** The fastest meshes that are named. */
+const MOST_WORST = 5
 
 const round = (ms: number): number => Math.round(ms * 100) / 100
 
@@ -32,6 +41,8 @@ export function createLedger(start: { atMs: number, pace: Pace, reasons: readonl
   const why = new Map<string, { ms: number, rises: number }>()
   const parts = new Map<string, { calls: number, ms: number }>()
   const messages = new Map<string, { count: number, ms: number }>()
+  const speeds: Record<MotionPart, number[]> = { body: [], face: [] }
+  const fastest = new Map<string, { frames: number, max: number }>()
   let { atMs: last, pace, reasons } = start
 
   const paceAt = (name: Pace) => paces.get(name) ?? paces.set(name, { ms: 0, frames: 0, entered: 0 }).get(name)!
@@ -72,6 +83,19 @@ export function createLedger(start: { atMs: number, pace: Pace, reasons: readonl
       message.count += 1
       message.ms += ms
     },
+    speed(sample) {
+      for (const part of ['body', 'face'] as const) {
+        const { perSecond, mesh } = sample[part]
+        if (!Number.isFinite(perSecond))
+          continue
+        speeds[part].push(perSecond)
+        if (mesh === undefined || perSecond <= SEEN_PX_PER_SECOND)
+          continue
+        const seen = fastest.get(mesh) ?? fastest.set(mesh, { frames: 0, max: 0 }).get(mesh)!
+        seen.frames += 1
+        seen.max = Math.max(seen.max, perSecond)
+      }
+    },
     finish(atMs, facts) {
       spend(atMs)
       return {
@@ -81,6 +105,12 @@ export function createLedger(start: { atMs: number, pace: Pace, reasons: readonl
         why: [...why].slice(0, MOST_NAMES).map(([name, value]) => ({ name, ...value, ms: round(value.ms) })),
         parts: [...parts].slice(0, MOST_NAMES).map(([name, value]) => ({ name, ...value, ms: round(value.ms) })),
         messages: [...messages].map(([name, value]) => ({ name, ...value, ms: round(value.ms) })),
+        speeds: (['body', 'face'] as const).filter(part => speeds[part].length > 0).map((name) => {
+          const sorted = [...speeds[name]].sort((a, b) => a - b)
+          const under = (share: number): number => round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))]!)
+          return { name, frames: sorted.length, median: under(0.5), p90: under(0.9), max: round(sorted.at(-1)!) }
+        }),
+        fastest: [...fastest].sort(([, a], [, b]) => b.frames - a.frames).slice(0, MOST_WORST).map(([name, value]) => ({ name, frames: value.frames, max: round(value.max) })),
       }
     },
   }

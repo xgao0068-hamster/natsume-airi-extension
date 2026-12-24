@@ -11,6 +11,9 @@ import type { Pace, PaceRates } from './frame-rate'
 
 import { createFramePacer } from './frame-rate'
 
+/** A frame of a rest that comes later than this many of its intervals is counted as late. */
+const LATE = 1.25
+
 /** What the loop needs of the page. */
 export interface LoopHost {
   /** As `requestAnimationFrame`: the callback gets the time of the refresh. */
@@ -28,10 +31,12 @@ export interface FrameLoopOptions {
   /** Draws a frame, with the time since the last one. It sets the pace of the next one. */
   draw: (deltaMs: number) => void
   /**
-   * Told of each refresh that is seen, of each sleep, and of each frame that came early because something
-   * began while she was at rest, for the numbers of the preview and of `stage-stats`.
+   * Told of each refresh that is seen, of each sleep, of each frame that came early because something
+   * began while she was at rest, and of each frame of a rest that came late, for the numbers of the preview
+   * and of `stage-stats`. After a sleep it is also told how long after its end the timer ran (`timerLate`),
+   * and how long the refresh that was then asked for took to come (`refreshWait`), each in milliseconds.
    */
-  count?: (what: 'refresh' | 'sleep' | 'woken') => void
+  count?: (what: 'refresh' | 'sleep' | 'woken' | 'late' | 'timerLate' | 'refreshWait', ms?: number) => void
 }
 
 export function createFrameLoop(options: FrameLoopOptions) {
@@ -45,6 +50,10 @@ export function createFrameLoop(options: FrameLoopOptions) {
   let timer: unknown
   /** The refresh before the next one is seen too. */
   let follows = false
+  /** When the sleep that runs is to end. */
+  let wakeAt = 0
+  /** When the refresh at the end of a sleep was asked for. */
+  let askedAt: number | undefined
 
   const ask = (): void => {
     frame = host.requestFrame(onRefresh)
@@ -61,6 +70,8 @@ export function createFrameLoop(options: FrameLoopOptions) {
 
   const onTimer = (): void => {
     timer = undefined
+    askedAt = host.now()
+    options.count?.('timerLate', Math.max(0, askedAt - wakeAt))
     ask()
   }
 
@@ -69,12 +80,17 @@ export function createFrameLoop(options: FrameLoopOptions) {
     if (!running)
       return
     options.count?.('refresh')
+    if (askedAt !== undefined)
+      options.count?.('refreshWait', host.now() - askedAt)
+    askedAt = undefined
     let sleep = 0
     try {
       const deltaMs = pacer.tick(refreshMs, woken && pace === 'rest' ? 'moving' : pace, options.rates(), follows)
       if (deltaMs !== undefined) {
         if (woken && pace === 'rest')
           options.count?.('woken')
+        else if (pace === 'rest' && deltaMs > 1000 / options.rates().rest * LATE)
+          options.count?.('late')
         woken = false
         options.draw(deltaMs)
       }
@@ -89,6 +105,7 @@ export function createFrameLoop(options: FrameLoopOptions) {
         }
         else {
           options.count?.('sleep')
+          wakeAt = host.now() + sleep
           timer = host.setTimer(onTimer, sleep)
         }
       }
@@ -126,7 +143,7 @@ export function createFrameLoop(options: FrameLoopOptions) {
         host.cancelFrame(frame)
       if (timer !== undefined)
         host.clearTimer(timer)
-      frame = timer = undefined
+      frame = timer = askedAt = undefined
     },
   }
 }
