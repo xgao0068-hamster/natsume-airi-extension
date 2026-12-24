@@ -5,6 +5,8 @@
 
 import type { Performance } from '../triggers'
 
+import { withDrawnPetting } from '../drawn-face-triggers'
+
 export type PetPart = 'head' | 'face' | 'body' | 'skirt' | 'feet'
 
 /** A touch within this time of the one before goes on the same row. */
@@ -13,9 +15,9 @@ export const PET_GAP_MS = 6000
 export const ENJOY_FROM = 3
 export const EMBARRASSED_FROM = 5
 
-type Stages = readonly [shy: readonly Performance[], enjoy: readonly Performance[], embarrassed: readonly Performance[]]
+export type Stages = readonly [shy: readonly Performance[], enjoy: readonly Performance[], embarrassed: readonly Performance[]]
 
-export const PETTING: Readonly<Record<PetPart, Stages>> = Object.freeze({
+const ROWS: Record<PetPart, Stages> = {
   head: [
     [{ face: 'shy' }, { face: 'shy', action: 'tiltRight' }],
     [{ face: 'bliss', action: 'tiltLeft' }, { face: 'bliss', action: 'sway' }],
@@ -41,7 +43,9 @@ export const PETTING: Readonly<Record<PetPart, Stages>> = Object.freeze({
     [{ face: 'smile', action: 'tiptoe' }, { face: 'mischief', action: 'sway' }],
     [{ face: 'awkward', action: 'recoil' }, { face: 'shy', action: 'tiptoe' }],
   ],
-})
+}
+
+export const PETTING = withDrawnPetting(ROWS)
 
 export class Petting {
   private row = 0

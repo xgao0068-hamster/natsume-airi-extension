@@ -1,0 +1,191 @@
+/**
+ * Which drawn features a face has, and how one gives way to the next. The performer blends the channels of
+ * two faces, but two mouths cannot be blended: so there is one mouth and one pair of eyes at a time. The one
+ * that is on shrinks or shuts, the next one takes its place and grows, with a small swing past its size.
+ *
+ * A face of this table is also a face of `performance-data.ts`: its channels make the old face that is
+ * nearest to it. Where the drawn features cannot show, she has that face.
+ *
+ * It does not touch the page or Live2D, so a test can run it. `drawn-face-layer.ts` puts the result on a model.
+ */
+
+import type { FaceName } from '../../shared/performances'
+import type { ExtraPart, EyePart, MouthPart } from './drawn-face-art'
+
+import { POP_MS } from './drawn-face-art'
+
+export interface DrawnFaceDefinition {
+  mouth?: MouthPart
+  eyes?: EyePart
+  extras?: ReadonlyArray<Exclude<ExtraPart, 'pop'>>
+}
+
+export const DRAWN_FACES: Readonly<Partial<Record<FaceName, DrawnFaceDefinition>>> = Object.freeze({
+  catSmile: { mouth: 'cat', extras: ['blush'] },
+  catSmug: { mouth: 'cat' },
+  catPlead: { mouth: 'cat', eyes: 'teary' },
+  catGiggle: { mouth: 'catFang' },
+  tongueOut: { mouth: 'tongue' },
+  starEyes: { eyes: 'star' },
+  heartEyes: { eyes: 'heart', extras: ['blush'] },
+  scrunch: { eyes: 'scrunch' },
+  dizzy: { eyes: 'spiral' },
+  beanStare: { mouth: 'triangle', eyes: 'bean' },
+  teary: { eyes: 'teary' },
+  drool: { mouth: 'drool' },
+  flustered: { mouth: 'wavy', eyes: 'bean', extras: ['gloom'] },
+  snooze: { extras: ['bubble'] },
+})
+
+/** What of the eyes of the art a drawn eye takes the place of. */
+export type EyeCover = 'none' | 'irises' | 'all'
+export const EYE_COVER: Readonly<Record<EyePart, EyeCover>> = Object.freeze({
+  star: 'irises',
+  heart: 'irises',
+  teary: 'none',
+  scrunch: 'all',
+  spiral: 'all',
+  bean: 'all',
+})
+
+/** The drawn eyes that shut with a blink of hers. The others have no lids to shut. */
+export const BLINKING_EYES: ReadonlySet<EyePart> = new Set<EyePart>(['star', 'heart', 'teary', 'bean'])
+
+/** The one that is on goes in this time, and the next one comes in the second. Together it is 170 ms. */
+export const SWAP_OUT_MS = 70
+export const SWAP_IN_MS = 100
+/** A face that is weaker than this has no drawn features. */
+export const DRAWN_FROM = 0.5
+/** The time that the moving pictures are drawn at when nothing may move. */
+const STILL_MS = 2000
+/** The faces that a sleeping one goes to without waking: the bubble only shrinks. */
+const ASLEEP: ReadonlySet<FaceName> = new Set<FaceName>(['sleepy', 'snooze', 'yawn'])
+
+/** A mouth or a pair of eyes now. Without `part` it is the one of the art. */
+export interface SlotFrame<P> {
+  part?: P
+  /** The share of its size, from 0 to a little over 1. */
+  size: number
+}
+
+export interface DrawnFrame {
+  mouth: SlotFrame<MouthPart>
+  eyes: SlotFrame<EyePart>
+  extras: Array<{ part: ExtraPart, size: number, ms: number }>
+  /** The clock of the moving pictures of the mouth and the eyes. */
+  ms: number
+}
+
+export interface DrawnFaceInput {
+  nowMs: number
+  /** The face that she has now, if it is strong enough. */
+  face: FaceName | undefined
+  /** The direction that shows can have drawn features. */
+  canShow: boolean
+  /** The mouth belongs to the speech. */
+  speaking: boolean
+}
+
+/** Grows past its size and settles. */
+function swingIn(u: number): number {
+  const t = u - 1
+  return 1 + 2.4 * t * t * t + 1.4 * t * t
+}
+
+function createSlot<P>() {
+  let shown: P | undefined
+  let amount = 1
+  let leaving = false
+  return {
+    step(wanted: P | undefined, dt: number): void {
+      leaving = wanted !== shown
+      if (!leaving) {
+        amount = Math.min(1, amount + dt / SWAP_IN_MS)
+        return
+      }
+      amount -= dt / SWAP_OUT_MS
+      if (amount <= 0) {
+        shown = wanted
+        amount = 0
+        leaving = false
+      }
+    },
+    frame(swing: boolean): SlotFrame<P> {
+      const size = shown !== undefined && !leaving && swing && amount < 1 ? swingIn(amount) : amount
+      return shown === undefined ? { size } : { part: shown, size }
+    },
+    /** The one of the art, at its full size. */
+    get atRest(): boolean {
+      return shown === undefined && amount >= 1 && !leaving
+    },
+    get moving(): boolean {
+      return leaving || amount < 1
+    },
+    get shown(): P | undefined {
+      return shown
+    },
+  }
+}
+
+export function createDrawnFace(options: { reducedMotion?: boolean } = {}) {
+  const mouth = createSlot<MouthPart>()
+  const eyes = createSlot<EyePart>()
+  const extras = new Map<ExtraPart, { amount: number, startedAt: number, wanted: boolean }>()
+  let lastAt: number | undefined
+
+  return {
+    /** The features of this frame, or `undefined` while she has her own face. */
+    step({ nowMs, face, canShow, speaking }: DrawnFaceInput): DrawnFrame | undefined {
+      const dt = lastAt === undefined ? 16 : Math.max(0, Math.min(100, nowMs - lastAt))
+      lastAt = nowMs
+      const definition = canShow && face !== undefined ? DRAWN_FACES[face] : undefined
+      // A poke or a start wakes her: the bubble bursts.
+      const bubble = extras.get('bubble')
+      if (bubble && face !== undefined && !ASLEEP.has(face) && canShow) {
+        extras.delete('bubble')
+        if (!options.reducedMotion)
+          extras.set('pop', { amount: 1, startedAt: nowMs, wanted: true })
+      }
+      mouth.step(speaking ? undefined : definition?.mouth, dt)
+      eyes.step(definition?.eyes, dt)
+
+      const wanted = new Set<ExtraPart>(definition?.extras)
+      for (const part of wanted) {
+        if (!extras.has(part))
+          extras.set(part, { amount: 0, startedAt: nowMs, wanted: true })
+      }
+      for (const [part, extra] of extras) {
+        if (part === 'pop') {
+          if (nowMs - extra.startedAt >= POP_MS)
+            extras.delete(part)
+          continue
+        }
+        extra.wanted = wanted.has(part)
+        extra.amount = extra.wanted ? Math.min(1, extra.amount + dt / SWAP_IN_MS) : extra.amount - dt / SWAP_OUT_MS
+        if (extra.amount <= 0 && !extra.wanted)
+          extras.delete(part)
+      }
+
+      if (mouth.atRest && eyes.atRest && extras.size === 0)
+        return undefined
+      const still = options.reducedMotion === true
+      return {
+        mouth: mouth.frame(!still),
+        eyes: eyes.frame(!still),
+        extras: [...extras].map(([part, extra]) => ({
+          part,
+          size: Math.max(0, extra.amount),
+          ms: still && part !== 'pop' ? STILL_MS : nowMs - extra.startedAt,
+        })),
+        ms: still ? STILL_MS : nowMs,
+      }
+    },
+    /** Something of it moves fast, and needs the full frame rate. A breath of the bubble does not. */
+    get moving(): boolean {
+      return mouth.moving || eyes.moving || (eyes.shown === 'spiral' && options.reducedMotion !== true)
+        || [...extras].some(([part, extra]) => part === 'pop' || !extra.wanted || extra.amount < 1)
+    },
+  }
+}
+
+export type DrawnFace = ReturnType<typeof createDrawnFace>

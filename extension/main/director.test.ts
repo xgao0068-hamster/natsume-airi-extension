@@ -101,6 +101,29 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['unhushed', ['smile', 'expectant', 'tiptoe', 'leanIn']],
 ]
 
+/** The faces whose features are drawn by code, and what else came into a row with them. */
+const DRAWN_ROWS: Partial<Record<TriggerName, string[]>> = {
+  tapHead: ['catSmile', 'heartEyes'],
+  tapBody: ['scrunch', 'tongueOut', 'tiltRight'],
+  rub: ['catSmile', 'heartEyes'],
+  thrownLight: ['catSmug'],
+  success: ['catSmug', 'starEyes'],
+  failure: ['teary'],
+  unclear: ['beanStare'],
+  praise: ['catSmile', 'heartEyes', 'tiltLeft'],
+  waiting: ['catPlead', 'beanStare'],
+  undo: ['tongueOut', 'catGiggle'],
+  greet: ['catSmile', 'catGiggle'],
+  meal: ['drool', 'starEyes'],
+  bedtime: ['snooze'],
+  tea: ['drool'],
+  chargingLow: ['catPlead'],
+  netDown: ['flustered'],
+  download: ['starEyes'],
+  commandSucceeded: ['catSmug', 'starEyes'],
+  commandFailed: ['flustered'],
+}
+
 describe('the trigger table', () => {
   it('has a row for every trigger, and this test names every row', () => {
     expect(Object.keys(TRIGGERS).sort()).toEqual([...TRIGGER_NAMES].sort())
@@ -114,7 +137,7 @@ describe('the trigger table', () => {
     for (const { face, action } of candidates) {
       expect(face ?? action).toBeDefined()
       for (const used of [face, action].filter(Boolean))
-        expect(allowed).toContain(used)
+        expect([...allowed, ...DRAWN_ROWS[name] ?? []]).toContain(used)
       if (face)
         expect(FACE_NAMES).toContain(face)
       if (action)
@@ -136,6 +159,23 @@ describe('the trigger table', () => {
       for (let i = 1; i < seen.length; i += 1)
         expect(seen[i], name).not.toBe(seen[i - 1])
     }
+  })
+
+  it('has each face of a row of drawn faces in that row', () => {
+    for (const [name, listed] of Object.entries(DRAWN_ROWS)) {
+      const used = TRIGGERS[name as TriggerName].candidates.map(candidate => candidate.face)
+      for (const face of listed.filter(item => (FACE_NAMES as readonly string[]).includes(item)))
+        expect(used, name).toContain(face)
+    }
+  })
+
+  it('does not show the same drawn face for one trigger and then for the next', () => {
+    // The last candidate of both rows is the heart eyes.
+    const t = setup({ random: () => 0.999999 })
+    t.director.trigger('tapHead')
+    t.clock.advance(30_000)
+    t.director.trigger('praise')
+    expect(faces(t.take())).toEqual(['heartEyes', 'catSmile'])
   })
 
   it('takes the fall from a window and its line as one', () => {

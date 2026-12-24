@@ -37,6 +37,20 @@ export const FACE_NAMES = [
   'dizzy',
   'squeeze',
   'brace',
+  // The faces with drawn features (PRO-1260). `stage/src/drawn-face.ts` says which each one has.
+  'catSmile',
+  'catSmug',
+  'catPlead',
+  'catGiggle',
+  'tongueOut',
+  'starEyes',
+  'heartEyes',
+  'scrunch',
+  'beanStare',
+  'teary',
+  'drool',
+  'flustered',
+  'snooze',
 ] as const
 export type FaceName = typeof FACE_NAMES[number]
 
@@ -293,6 +307,19 @@ export const FACE_SYMBOLS: Readonly<Record<FaceName, FaceSymbols>> = Object.free
   dizzy: ['swirl'],
   squeeze: ['crack'],
   brace: ['sweat'],
+  catSmile: ['flower'],
+  catSmug: ['sparkle'],
+  catPlead: { none: '泪汪汪的大眼已经说明了' },
+  catGiggle: ['note'],
+  tongueOut: { none: '吐舌头本身就是记号' },
+  starEyes: ['sparkle'],
+  heartEyes: ['heart'],
+  scrunch: ['crack'],
+  beanStare: ['ellipsis'],
+  teary: { none: '眼泪画在脸上了' },
+  drool: { none: '口水画在嘴角了' },
+  flustered: ['sweat'],
+  snooze: ['zzz'],
 })
 
 /** An action that says something by itself. */

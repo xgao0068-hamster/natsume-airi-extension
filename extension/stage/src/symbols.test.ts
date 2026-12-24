@@ -50,7 +50,8 @@ describe('the marks of the faces', () => {
       expect(table.length, name).toBeGreaterThanOrEqual(1)
       expect(table.length, name).toBeLessThanOrEqual(2)
     }
-    expect(FACE_NAMES.filter(name => 'none' in FACE_SYMBOLS[name])).toEqual(['blank'])
+    // Those with drawn features say it with them: a mark would say it a second time.
+    expect(FACE_NAMES.filter(name => 'none' in FACE_SYMBOLS[name])).toEqual(['blank', 'catPlead', 'tongueOut', 'teary', 'drool'])
   })
 
   it.each([

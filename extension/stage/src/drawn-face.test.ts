@@ -1,0 +1,170 @@
+import type { FaceName } from '../../shared/performances'
+import type { DrawnFaceInput, DrawnFrame } from './drawn-face'
+
+import { describe, expect, it } from 'vitest'
+
+import { ACT_NAMES, FACE_NAMES, FACE_SYMBOLS } from '../../shared/performances'
+import { createDrawnFace, DRAWN_FACES, SWAP_IN_MS, SWAP_OUT_MS } from './drawn-face'
+import { bubbleRadius, BUBBLE_PERIOD_MS, piecesOf, POP_MS } from './drawn-face-art'
+import { FACES } from './performance-data'
+import { createPerformer } from './performer'
+
+const NEW_FACES: ReadonlyArray<[FaceName, string]> = [
+  ['catSmile', '猫猫笑'],
+  ['catSmug', '猫猫得意'],
+  ['catPlead', '猫猫求你'],
+  ['catGiggle', '猫猫偷笑'],
+  ['tongueOut', '吐舌头'],
+  ['starEyes', '星星眼'],
+  ['heartEyes', '爱心眼'],
+  ['scrunch', '用力闭眼'],
+  ['beanStare', '豆豆眼'],
+  ['teary', '泪汪汪'],
+  ['drool', '流口水'],
+  ['flustered', '慌张'],
+  ['snooze', '鼻涕泡'],
+]
+
+/** Plays frames of one input, 10 ms apart, and returns the last one. */
+function player(options: { reducedMotion?: boolean } = {}) {
+  const drawn = createDrawnFace(options)
+  let nowMs = 1000
+  const play = (input: Partial<DrawnFaceInput>, ms = 400, each?: (frame: DrawnFrame | undefined) => void): DrawnFrame | undefined => {
+    let frame: DrawnFrame | undefined
+    for (const end = nowMs + ms; nowMs < end;) {
+      nowMs += 10
+      frame = drawn.step({ face: undefined, canShow: true, speaking: false, ...input, nowMs })
+      each?.(frame)
+    }
+    return frame
+  }
+  return { drawn, play }
+}
+
+describe('the drawn faces', () => {
+  it('can each be asked for by name, with a Chinese label and features of its own', () => {
+    for (const [name, label] of NEW_FACES) {
+      expect(FACE_NAMES, name).toContain(name)
+      expect(ACT_NAMES, name).toContain(`face.${name}`)
+      expect(FACES[name].label, name).toBe(label)
+      expect(FACE_SYMBOLS[name], name).toBeDefined()
+      const definition = DRAWN_FACES[name]!
+      expect(definition.mouth ?? definition.eyes ?? definition.extras, name).toBeDefined()
+    }
+    expect(Object.keys(DRAWN_FACES).sort()).toEqual([...NEW_FACES.map(([name]) => name), 'dizzy'].sort())
+  })
+
+  it('has a picture for each of its parts', () => {
+    for (const definition of Object.values(DRAWN_FACES)) {
+      for (const part of [definition.mouth, definition.eyes, ...definition.extras ?? []]) {
+        if (part)
+          expect(piecesOf(part).length, part).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  it('brings the features of the face, at their full size after the change', () => {
+    for (const [name] of NEW_FACES) {
+      const frame = player().play({ face: name })!
+      const definition = DRAWN_FACES[name]!
+      expect(frame.mouth, name).toEqual(definition.mouth ? { part: definition.mouth, size: 1 } : { size: 1 })
+      expect(frame.eyes, name).toEqual(definition.eyes ? { part: definition.eyes, size: 1 } : { size: 1 })
+      expect(frame.extras.map(extra => extra.part), name).toEqual(definition.extras ?? [])
+    }
+  })
+
+  it('costs nothing while she has her own face', () => {
+    const { drawn, play } = player()
+    for (const face of [undefined, 'neutral', 'smile'] as const) {
+      expect(play({ face })).toBeUndefined()
+      expect(drawn.moving).toBe(false)
+    }
+    play({ face: 'catPlead' })
+    expect(drawn.moving).toBe(false)
+    // Back to her own face: the drawn features go, and nothing is left to draw.
+    expect(play({ face: 'smile' })).toBeUndefined()
+    expect(drawn.moving).toBe(false)
+  })
+
+  it('has one mouth and one pair of eyes at a time: the one goes, and then the next comes', () => {
+    const { play } = player()
+    play({ face: 'beanStare' })
+    const seen: DrawnFrame[] = []
+    play({ face: 'catPlead' }, SWAP_OUT_MS + SWAP_IN_MS + 30, frame => seen.push(frame!))
+    for (const slot of ['mouth', 'eyes'] as const) {
+      const parts = seen.map(frame => frame[slot].part)
+      const changed = parts.findIndex(part => part !== parts[0])
+      expect(changed, slot).toBeGreaterThan(0)
+      expect(parts.slice(changed).every(part => part === parts[changed]), slot).toBe(true)
+      // It is gone to nothing where the next one takes its place.
+      expect(seen[changed]![slot].size, slot).toBeCloseTo(0)
+      expect(Math.max(...seen.map(frame => frame[slot].size)), slot).toBeGreaterThan(1)
+      expect(seen.at(-1)![slot].size, slot).toBe(1)
+    }
+  })
+
+  it('gives the mouth back to the speech, and takes it again after', () => {
+    const { play } = player()
+    play({ face: 'catSmile' })
+    const talking = play({ face: 'catSmile', speaking: true })!
+    expect(talking.mouth).toEqual({ size: 1 })
+    expect(talking.extras.map(extra => extra.part)).toEqual(['blush'])
+    expect(play({ face: 'catSmile' })!.mouth).toEqual({ part: 'cat', size: 1 })
+    // A face with a mouth only is all her own while she speaks.
+    play({ face: 'catSmug' })
+    expect(play({ face: 'catSmug', speaking: true })).toBeUndefined()
+  })
+
+  it('has her own face in a direction that cannot show them', () => {
+    const { play } = player()
+    expect(play({ face: 'catPlead', canShow: false })).toBeUndefined()
+    play({ face: 'catPlead' })
+    expect(play({ face: 'catPlead', canShow: false })).toBeUndefined()
+  })
+
+  it('bursts the bubble when something wakes her, and not when she sleeps on', () => {
+    const { drawn, play } = player()
+    play({ face: 'snooze' })
+    expect(play({ face: 'sleepy' })).toBeUndefined()
+    play({ face: 'snooze' })
+    const woken = play({ face: 'startled' }, 30)!
+    expect(woken.extras.map(extra => extra.part)).toContain('pop')
+    expect(drawn.moving).toBe(true)
+    expect(play({ face: 'startled' }, POP_MS + SWAP_OUT_MS)).toBeUndefined()
+  })
+
+  it('grows and shrinks the bubble with a slow breath, at the low frame rate', () => {
+    const sizes = [0, 0.25, 0.5, 0.75].map(share => bubbleRadius(share * BUBBLE_PERIOD_MS))
+    expect(Math.max(...sizes)).toBeGreaterThan(Math.min(...sizes) * 1.5)
+    const { drawn, play } = player()
+    play({ face: 'snooze' })
+    expect(drawn.moving).toBe(false)
+  })
+
+  it('turns the spiral eyes, and holds everything still when motion is reduced', () => {
+    const turning = player()
+    const first = turning.play({ face: 'dizzy' })!
+    expect(turning.drawn.moving).toBe(true)
+    expect(turning.play({ face: 'dizzy' })!.ms).toBeGreaterThan(first.ms)
+
+    const still = player({ reducedMotion: true })
+    const held = still.play({ face: 'dizzy' })!
+    expect(still.drawn.moving).toBe(false)
+    expect(still.play({ face: 'dizzy' })!.ms).toBe(held.ms)
+    let most = 0
+    still.play({ face: 'catSmile' }, 400, frame => most = Math.max(most, frame?.mouth.size ?? 0))
+    expect(most).toBe(1)
+  })
+})
+
+describe('the face that the performer was asked for', () => {
+  it('is that one while it is on, and none after its time or when it is weak', () => {
+    const performer = createPerformer({ random: () => 0.5 })
+    expect(performer.wantedFace(0)).toBeUndefined()
+    performer.setFace('catSmile', 1000, { holdMs: 2000 })
+    expect(performer.wantedFace(1000)).toBe('catSmile')
+    expect(performer.wantedFace(3100)).toBeUndefined()
+    performer.setFace('starEyes', 4000, { intensity: 0.2 })
+    expect(performer.wantedFace(4000)).toBeUndefined()
+  })
+})

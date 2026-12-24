@@ -140,6 +140,19 @@ const MOOD: Readonly<Record<FaceName, Mood>> = Object.freeze({
   dizzy: 'wide',
   squeeze: 'wide',
   brace: 'dark',
+  catSmile: 'bright',
+  catSmug: 'bright',
+  catPlead: 'quiet',
+  catGiggle: 'bright',
+  tongueOut: 'bright',
+  starEyes: 'bright',
+  heartEyes: 'bright',
+  scrunch: 'wide',
+  beanStare: 'quiet',
+  teary: 'dark',
+  drool: 'quiet',
+  flustered: 'wide',
+  snooze: 'quiet',
 })
 
 /** How long the face in between shows, and how long the new face waits for it. */

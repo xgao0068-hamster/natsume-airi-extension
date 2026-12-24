@@ -275,6 +275,60 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
     label: '咬牙忍着',
     channels: { ...eyes(-0.8), eyeSquint: 0.8, eyeForm: 0.8, browY: -0.7, browAngle: -0.7, mouthForm: -0.8, mouthOpen: 0.2, press: 0.5, headY: -0.3, lean: 0.3 },
   },
+  // The faces with drawn features (`drawn-face.ts`). Their channels make the old face that is nearest, which
+  // is what shows where the drawn ones cannot.
+  catSmile: {
+    label: '猫猫笑',
+    channels: { ...eyes(-0.65), eyeSmile: 1, browY: 0.3, browAngle: 0.2, mouthForm: 1, cheek: 0.6, headY: 0.15, headZ: -0.35, bodyZ: -0.2 },
+  },
+  catSmug: {
+    label: '猫猫得意',
+    channels: { ...eyes(-0.45), eyeSmile: 0.2, browYL: 0.7, browYR: -0.35, mouthForm: 0.8, headY: 0.3, headZ: 0.35, lean: -0.2 },
+  },
+  catPlead: {
+    label: '猫猫求你',
+    channels: { ballForm: 0.8, browY: 0.5, browAngle: 1, mouthForm: 0.5, gazeY: 0.65, headY: -0.4, headZ: 0.15, lean: 0.2 },
+  },
+  catGiggle: {
+    label: '猫猫偷笑',
+    channels: { ...eyes(-0.2), eyeSmile: 0.45, gazeX: 0.85, browY: 0.2, mouthForm: 1, mouthOpen: 0.2, cheek: 0.5, headY: -0.2, headZ: -0.4 },
+  },
+  tongueOut: {
+    label: '吐舌头',
+    channels: { eyeOpenR: -1, browYL: 0.4, browYR: -0.4, mouthForm: 0.6, mouthOpen: 0.25, cheek: 0.3, headZ: -0.4, bodyZ: -0.2 },
+  },
+  starEyes: {
+    label: '星星眼',
+    channels: { ...eyes(0.1), ballForm: 0.7, browY: 0.8, mouthForm: 0.9, mouthOpen: 0.5, cheek: 0.3, headY: 0.25, headZ: 0.2, lean: 0.2 },
+  },
+  heartEyes: {
+    label: '爱心眼',
+    channels: { cheek: 1, browY: 0.35, browAngle: 0.4, mouthForm: 0.9, mouthOpen: 0.3, headY: 0.1, headZ: -0.3, lean: 0.3 },
+  },
+  scrunch: {
+    label: '用力闭眼',
+    channels: { ...eyes(-1), eyeSquint: 1, browY: -0.3, browAngle: 0.6, mouthForm: -0.3, mouthOpen: 0.6, headY: -0.1, headZ: 0.45, bodyY: -0.2, lean: -0.25 },
+  },
+  beanStare: {
+    label: '豆豆眼',
+    channels: { ballForm: -0.4, browY: 0.15, mouthOpen: 0.15, headY: 0.1, headZ: -0.3 },
+  },
+  teary: {
+    label: '泪汪汪',
+    channels: { eyeForm: -0.7, browY: -0.2, browAngle: 1, browForm: 0.4, mouthForm: -0.7, mouthOpen: 0.2, cheek: 0.25, headY: -0.15, headZ: -0.35 },
+  },
+  drool: {
+    label: '流口水',
+    channels: { ...eyes(-0.1), eyeSmile: 0.2, browY: 0.5, mouthForm: 0.6, mouthOpen: 0.35, gazeY: 0.3, cheek: 0.3, headY: 0.2, headZ: 0.35, lean: 0.35 },
+  },
+  flustered: {
+    label: '慌张',
+    channels: { ...eyes(0.15), browY: 0.45, browAngle: 0.9, mouthForm: -0.3, mouthOpen: 0.35, headX: -0.25, headZ: -0.2, lean: -0.25 },
+  },
+  snooze: {
+    label: '鼻涕泡',
+    channels: { ...eyes(-1), browY: -0.1, browAngle: 0.3, mouthForm: 0.1, mouthOpen: 0.12, headY: -0.4, headZ: 0.45 },
+  },
 })
 
 /** A track of one channel: points `[t, value]`, with `t` from 0 to 1. It starts and ends at 0. */

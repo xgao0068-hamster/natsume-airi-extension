@@ -36,6 +36,7 @@ import {
 } from './performance-data'
 import { hasSettled, restingSpring, stepSpring } from './spring'
 import { ACTION_TEMPO, liftProgress, stepProgress, TEMPOS } from './tempo'
+import { DRAWN_FROM } from './drawn-face'
 
 /** The time constant of the fade of a face. It is 95 % in three times this. */
 const FACE_TAU_MS = 130
@@ -369,6 +370,11 @@ export function createPerformer(options: PerformerOptions = {}) {
     /** The faces that are on or going, the strongest last. */
     get faces(): ReadonlyArray<{ name: FaceName, weight: number }> {
       return faces.map(layer => ({ name: layer.name, weight: lively() ? layer.parts.weight('eye') : layer.weight }))
+    },
+
+    /** The face that was asked for and is still on, unless it is a weak one. The drawn features go by it. */
+    wantedFace(nowMs: number): FaceName | undefined {
+      return faces.findLast(layer => layer.target >= DRAWN_FROM && nowMs < layer.until)?.name
     },
 
     /** Turns the rhythm of the actions, or the order of the parts of a face, off and on. */
