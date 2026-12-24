@@ -23,7 +23,10 @@ export function fakeGl(options: FakeGlOptions = {}) {
   const functions: Record<string, unknown> = {}
   // A name in capitals is a number of WebGL, and it stands for itself. Every other name is a call.
   const gl = new Proxy({} as Record<string, unknown>, {
-    get: (_target, name: string) => {
+    get: (_target, name: string | symbol) => {
+      // A failed assertion asks for symbols when it prints the context.
+      if (typeof name !== 'string')
+        return undefined
       if (name === 'canvas')
         return canvas
       if (/^[A-Z0-9_]+$/.test(name))
