@@ -8,7 +8,9 @@ import type { StageStats } from '../../extension/shared/messages'
 /** The parts that do not lie inside one another: what they leave of `frame` is the rest of it. */
 const APART = ['cloth', 'soft', 'glint', 'render', 'pace', 'hair', 'hit', 'symbols']
 /** These parts are counted only, and take no time of their own. */
-const COUNTS = ['refresh', 'sleep', 'woken', 'fill', 'bendAgain', 'meshKept']
+const COUNTS = ['refresh', 'sleep', 'woken', 'late', 'fill', 'bendAgain', 'meshKept', 'bodySlow', 'allSlow']
+/** These are waits, not work: how late the timer of a sleep and the refresh after it came. */
+const WAITS = ['timerLate', 'refreshWait']
 
 export function stageStatsLines(stats: StageStats): string[] {
   const seconds = stats.seconds > 0 ? stats.seconds : 1
@@ -33,7 +35,7 @@ export function stageStatsLines(stats: StageStats): string[] {
     '每帧各项（占单核、每秒次数、每次毫秒）：',
   ]
 
-  const timed = stats.parts.filter(part => !COUNTS.includes(part.name)).sort((a, b) => b.ms - a.ms)
+  const timed = stats.parts.filter(part => !COUNTS.includes(part.name) && !WAITS.includes(part.name)).sort((a, b) => b.ms - a.ms)
   for (const part of timed)
     lines.push(`  ${part.name}：${core(part.ms)}，${perSecond(part.calls)} 次，${part.calls > 0 ? (part.ms / part.calls).toFixed(2) : '0'} ms`)
   const frame = stats.parts.find(part => part.name === 'frame')
@@ -44,6 +46,28 @@ export function stageStatsLines(stats: StageStats): string[] {
   const counted = stats.parts.filter(part => COUNTS.includes(part.name)).map(part => `${part.name} ${perSecond(part.calls)}`)
   if (counted.length > 0)
     lines.push(`  只计次（每秒）：${counted.join('，')}`)
+
+  const waits = stats.parts.filter(part => WAITS.includes(part.name) && part.calls > 0)
+  if (waits.length > 0) {
+    const each = waits.map(part => `${part.name} ${perSecond(part.calls)} 次 ${(part.ms / part.calls).toFixed(2)} ms`)
+    lines.push(`  睡后的耽搁（每秒次数、平均毫秒）：${each.join('，')}`)
+  }
+
+  if (stats.speeds?.length) {
+    lines.push('', '网格点在屏幕上的速度（屏幕像素/秒：中位、九成、最大；超过 60 就是一帧挪过 1 像素）：')
+    for (const speed of stats.speeds)
+      lines.push(`  ${speed.name}：${speed.median}、${speed.p90}、${speed.max}（${speed.frames} 帧）`)
+  }
+  if (stats.fastest?.length) {
+    lines.push('', '超过 60 像素/秒时最快的网格（帧数、最大像素/秒）：')
+    for (const mesh of stats.fastest)
+      lines.push(`  ${mesh.name}：${mesh.frames} 帧，${mesh.max}`)
+  }
+  if (stats.jumps?.length) {
+    lines.push('', '判成跳变、没省掉网格更新的参数和部件（每秒次数）：')
+    for (const jump of stats.jumps)
+      lines.push(`  ${jump.name}：${perSecond(jump.count)}`)
+  }
 
   lines.push('', '主层发来的消息（条数、每秒条数、处理占单核）：')
   if (stats.messages.length === 0)

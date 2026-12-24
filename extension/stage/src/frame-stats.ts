@@ -55,10 +55,10 @@ export function createMeter(options: {
       parts = {}
     },
     start,
-    /** Counts something that takes no time of its own. */
-    count(name: string): void {
+    /** Counts something that takes no time of its own, or a wait of this long. */
+    count(name: string, ms = 0): void {
       if (on)
-        add(name, 0)
+        add(name, ms)
     },
     /** Times every call of a method. A target that has no such method is left as it is. */
     timeCalls(target: object | undefined, key: string, name: string): void {

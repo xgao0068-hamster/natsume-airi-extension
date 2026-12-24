@@ -9,7 +9,8 @@ import { RATES } from './governor'
  * A display and its timers on a made-up clock. A frame that is asked for comes at the next refresh, and gets
  * the time of it, as `requestAnimationFrame` does.
  */
-function setup(hertz = 144) {
+function setup(hertz = 144, options: { rest?: number } = {}) {
+  const rates = { ...RATES.full, rest: options.rest ?? RATES.full.rest }
   let now = 0
   let refresh = 1000 / hertz
   /** A refresh of the display. */
@@ -19,7 +20,9 @@ function setup(hertz = 144) {
   /** The pace that each drawn frame finds that she has. */
   let found: Pace = 'rest'
   const draws: Array<{ at: number, delta: number }> = []
-  const seen = { refresh: 0, sleep: 0, woken: 0 }
+  const seen = { refresh: 0, sleep: 0, woken: 0, late: 0, timerLate: 0, refreshWait: 0 }
+  /** The refreshes in a row that nothing was asked for, now and at the most. */
+  const unasked = { now: 0, most: 0 }
 
   const loop = createFrameLoop({
     host: {
@@ -37,7 +40,7 @@ function setup(hertz = 144) {
       clearTimer: () => { timer = undefined },
       now: () => now,
     },
-    rates: () => RATES.full,
+    rates: () => rates,
     draw: (delta) => {
       draws.push({ at: now, delta })
       loop.pace = found
@@ -59,6 +62,8 @@ function setup(hertz = 144) {
         next += refresh
         const callback = asked
         asked = undefined
+        unasked.now = callback ? 0 : unasked.now + 1
+        unasked.most = Math.max(unasked.most, unasked.now)
         callback?.(now)
       }
       else {
@@ -83,6 +88,7 @@ function setup(hertz = 144) {
   return {
     loop,
     seen,
+    unasked,
     draws,
     until,
     perSecond,
@@ -216,5 +222,20 @@ describe('the first frame of what begins (PRO-1275)', () => {
 
     f.loop.start()
     expect(f.perSecond(1).draws).toBeGreaterThan(27)
+  })
+})
+
+describe('a sleep does not go over two refreshes of 60 hertz (PRO-1275)', () => {
+  it.each([20, 30])('at %i frames a second asks at least for every second refresh, and draws every frame', (rest) => {
+    const f = setup(60, { rest })
+    f.loop.start()
+    f.until(2000)
+    f.unasked.most = 0
+    const late = f.seen.late
+    expect(f.perSecond(10).draws).toBeCloseTo(rest, 0)
+    expect(f.unasked.most).toBe(1)
+    expect(f.seen.late - late).toBe(0)
+    expect(f.seen.timerLate).toBeGreaterThan(0)
+    expect(f.seen.refreshWait).toBeGreaterThan(0)
   })
 })

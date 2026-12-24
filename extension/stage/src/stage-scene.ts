@@ -42,6 +42,7 @@ import type { ActionName, FaceName, GestureName, SymbolName } from '../../shared
 import type { BreathCore } from './breath'
 import type { Inertia, InertiaCore, LiftCore } from './inertia'
 import type { MeshCapture, MeshCore, MeshLayer } from './mesh-deform'
+import type { MotionPart } from './motion-speed'
 import type { GateModel } from './update-gate'
 import type { ChannelValues } from './performance-data'
 
@@ -81,7 +82,7 @@ import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-p
 import { createHairSwing, turnKick } from './hair-swing'
 import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
 import { compose, createBendMemory, createMeshBender, createMeshCapture } from './mesh-deform'
-import { createMotionMeter, createSlowGate } from './motion-speed'
+import { createMotionMeter, createSlowGate, motionPartOf } from './motion-speed'
 import { createOutlineGate } from './outline-gate'
 import { refineCore } from './mesh-refine'
 import { createSoftBody, wearLayer, wornParts } from './soft'
@@ -233,18 +234,20 @@ const BEND_HELD_MS = 150
 /** The most frames a second while osu! is played. */
 const GAME_FPS = 30
 /** The side of one cell of the hit mask, in CSS pixels. */
-const maskCellPx = 12
+const maskCellPx = 6
 /** The outputs of the physics for the locks of hair. The hair that hangs takes their float over. */
 const HAIR_OUTPUT = /^Param(?:Front|Back)_/
 /** A drawn mesh with less opacity than this is not part of the body. */
 const minDrawableOpacity = 0.05
 
 /**
- * What may be drawn at the rest rate while it moves no point by a pixel in a frame: the springs while they come
- * to rest, and a small move of the idle time. An action of a reaction, a walk, a throw, and a change of pose
- * always have the full rate.
+ * What may be drawn at the rest rate while it moves no point by a pixel of the screen in a frame: the springs
+ * while they come to rest, which move her body only, and a small move of the idle time, which moves her eyes
+ * too. An action of a reaction, a walk, a throw, and a change of pose always have the full rate.
  */
-const REST_WHEN_SMALL = ['hairSwing', 'skirt', 'soft', 'idleMotion'] as const
+const REST_WHEN_BODY_SLOW = ['hairSwing', 'skirt', 'soft'] as const
+/** A bend may be used for one more frame while her body goes less than this far in two frames, in screen pixels. */
+const BEND_AGAIN_PX = 1
 
 /** The names of what is true of these, for the account of `stage-stats`. */
 function reasonsOf(moving: Readonly<Record<string, boolean>>): string[] {
@@ -428,8 +431,16 @@ export class StageScene {
 
   /** How far the points of her meshes went since the last frame, and whether that has been little for a while. */
   private readonly motionMeter = createMotionMeter()
-  private readonly slowGate = createSlowGate()
-  private slowOnScreen = false
+  private readonly bodyGate = createSlowGate()
+  private readonly allGate = createSlowGate()
+  private slowBody = false
+  private slowAll = false
+  /** How fast her body went in the frame before, in screen pixels a second. */
+  private bodySpeed = Number.POSITIVE_INFINITY
+  /** She goes so slowly that the bend of the frame before serves this one too. */
+  private bendCalm = false
+  /** The meshes of each model that are of her eyes and her mouth, by their names. */
+  private readonly motionParts = new WeakMap<Model, MotionPart[]>()
   /** Nothing moves but her breath and the air: then half of the updates and of the bends can be left out. */
   private quiet = false
   /** The hit mask was looked at since it became quiet. */
@@ -501,7 +512,7 @@ export class StageScene {
       now: () => performance.now(),
     },
     rates: () => this.rates,
-    count: what => this.meter.count(what),
+    count: (what, ms) => this.meter.count(what, ms),
     draw: (deltaMs) => {
       const done = this.meter.start('frame')
       this.drawFrame(deltaMs)
@@ -865,9 +876,10 @@ export class StageScene {
     let drawnAt = Number.NEGATIVE_INFINITY
     internalModel.draw = (gl: WebGLRenderingContext) => {
       const toWindow = this.toFigure(loaded.model)
-      // While nothing swings, the moves of the last bend are added to the new places of the meshes, and nothing
-      // is worked out. Not twice in a row: a frame has new meshes from the core, or a new bend.
-      const again: boolean = this.quiet && updated && !bentAgain && this.frameTime - drawnAt < BEND_HELD_MS && memory.holds(toWindow)
+      // While nothing swings, or all of her body goes very slowly, the moves of the last bend are added to the
+      // new places of the meshes, and nothing is worked out. Not twice in a row: a frame has new meshes from the
+      // core, or a new bend.
+      const again: boolean = (this.quiet || this.bendCalm) && updated && !bentAgain && this.frameTime - drawnAt < BEND_HELD_MS && memory.holds(toWindow)
       bentAgain = again
       drawnAt = this.frameTime
       if (again)
@@ -913,7 +925,7 @@ export class StageScene {
     const gate = createUpdateGate(meshes.getModel())
     const update = meshes.update.bind(meshes)
     meshes.update = () => {
-      updated = gate.due(this.quiet)
+      updated = gate.due(this.quiet, name => this.ledger?.jump(name))
       if (updated)
         update()
       else
@@ -1674,18 +1686,47 @@ export class StageScene {
   /** Measures how fast the points of her meshes go on the screen, as they were drawn in this frame. */
   private measureMotion(deltaMS: number, nowMs: number): void {
     this.motionMeter.begin()
+    /** The model that the fastest mesh of each part is of. */
+    const of: Partial<Record<MotionPart, Model>> = {}
     for (const model of this.visibleModels()) {
       const core = model.internalModel.coreModel
       const toScreen = compose(this.toFigure(model), this.figure.transform.worldTransform)
       const capture = this.captures.get(model)
+      let parts = this.motionParts.get(model)
+      if (!parts)
+        this.motionParts.set(model, parts = Array.from({ length: core.getDrawableCount() }, (_, drawable) => motionPartOf(String(core.getDrawableId(drawable)))))
       for (let drawable = 0; drawable < core.getDrawableCount(); drawable++) {
         if (!core.getDrawableDynamicFlagIsVisible(drawable) || core.getDrawableOpacity(drawable) < minDrawableOpacity)
           continue
-        this.motionMeter.add(model, drawable, capture?.get(drawable) ?? core.getDrawableVertices(drawable), toScreen)
+        const part = parts[drawable]!
+        const before = this.motionMeter.farthest(part).far
+        this.motionMeter.add(model, drawable, capture?.get(drawable) ?? core.getDrawableVertices(drawable), toScreen, part)
+        if (this.motionMeter.farthest(part).far > before)
+          of[part] = model
       }
     }
-    const perSecond = this.motionMeter.farthest * this.app.renderer.resolution / deltaMS * 1000
-    this.slowOnScreen = this.slowGate.step(perSecond, nowMs)
+    // Pixels of the screen, not of the canvas, which is finer (see `resolution.ts`).
+    const perPoint = (window.devicePixelRatio || 1) * 1000 / Math.max(1, deltaMS)
+    const speedOf = (part: MotionPart): number => this.motionMeter.farthest(part).far * perPoint
+    const body = speedOf('body')
+    const face = speedOf('face')
+    this.slowBody = this.bodyGate.step(body, nowMs)
+    this.slowAll = this.allGate.step(Math.max(body, face), nowMs)
+    // The faster of two frames: one that works the bend out anew shows the moves of two.
+    this.bendCalm = Math.max(body, this.bodySpeed) * 2 * deltaMS / 1000 < BEND_AGAIN_PX
+    this.bodySpeed = body
+    if (this.slowBody)
+      this.meter.count('bodySlow')
+    if (this.slowAll)
+      this.meter.count('allSlow')
+    if (this.ledger) {
+      const sample = (part: MotionPart, perSecond: number) => {
+        const { drawable } = this.motionMeter.farthest(part)
+        const model = of[part]
+        return { perSecond, mesh: model && drawable !== undefined ? String(model.internalModel.coreModel.getDrawableId(drawable)) : undefined }
+      }
+      this.ledger.speed({ body: sample('body', body), face: sample('face', face) })
+    }
   }
 
   /** Fills the mask from the meshes that are drawn now and tells the page. It runs after the frame is drawn. */
@@ -1816,7 +1857,7 @@ export class StageScene {
   /**
    * What moves now. She only breathes when none of it does: the slow motion of the art is part of that, and so
    * are a blink and the slow move of her weight, which the rest rate draws well. So is what moves no point by a
-   * pixel in a frame, of `REST_WHEN_SMALL`.
+   * pixel of the screen in a frame: the springs of `REST_WHEN_BODY_SLOW`, and an idle motion.
    */
   private updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
@@ -1843,10 +1884,12 @@ export class StageScene {
     }
     // Not even anything slow: then only her breath and the air move her, and frames can be made of less.
     this.quiet = !grooving && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && !Object.values(moving).some(Boolean)
-    if (this.slowOnScreen) {
-      for (const name of REST_WHEN_SMALL)
+    if (this.slowBody) {
+      for (const name of REST_WHEN_BODY_SLOW)
         moving[name] = false
     }
+    if (this.slowAll)
+      moving.idleMotion = false
     this.moving = moving
     this.pace = this.gameMode && !this.thrown.active && still
       ? 'rest'

@@ -43,6 +43,24 @@ describe('the account of the stage in words (PRO-1275)', () => {
     expect(text).toContain('gaze.set：40 条，每秒 4.0，0.05%')
   })
 
+  it('gives how fast she went, the fastest meshes, and what jumped, when the stage says it', () => {
+    const text = stageStatsLines({
+      ...STATS,
+      speeds: [{ name: 'body', frames: 330, median: 12, p90: 45, max: 300 }],
+      fastest: [{ name: 'ArtMeshBackHair', frames: 7, max: 300 }],
+      jumps: [{ name: 'ParamEyeBallX', count: 120 }],
+    }).join('\n')
+    expect(text).toContain('body：12、45、300（330 帧）')
+    expect(text).toContain('ArtMeshBackHair：7 帧，300')
+    expect(text).toContain('ParamEyeBallX：12.0')
+  })
+
+  it('gives the waits after a sleep apart from the work', () => {
+    const text = stageStatsLines({ ...STATS, parts: [...STATS.parts, { name: 'timerLate', calls: 100, ms: 50 }, { name: 'refreshWait', calls: 100, ms: 900 }] }).join('\n')
+    expect(text).toContain('睡后的耽搁（每秒次数、平均毫秒）：timerLate 10.0 次 0.50 ms，refreshWait 10.0 次 9.00 ms')
+    expect(text).not.toContain('refreshWait：')
+  })
+
   it('says so when nothing moved and nothing came', () => {
     const text = stageStatsLines({ ...STATS, why: [], messages: [] }).join('\n')
     expect(text).toContain('一直是休息档')

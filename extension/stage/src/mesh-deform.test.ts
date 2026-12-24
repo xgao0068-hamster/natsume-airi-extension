@@ -183,3 +183,23 @@ describe('adding the moves of the last bend to new points (PRO-1275)', () => {
     expect(memory.holds({ ...TO_WINDOW, tx: TO_WINDOW.tx + 1 })).toBe(false)
   })
 })
+
+describe('a mesh that the move leaves as it is (PRO-1275)', () => {
+  it('is neither kept for the hit mask nor for the next frame', () => {
+    const { core, copy } = fakeCore()
+    const before = copy()
+    const capture = createMeshCapture()
+    const memory = createBendMemory()
+    let drawn: number[][] = []
+    // Only the second mesh is low enough in the window to be moved.
+    createMeshBender()(core, TO_WINDOW, point => point.y > 200 ? { x: point.x + 10, y: point.y } : point, () => {
+      drawn = copy()
+    }, undefined, capture, memory)
+    expect(capture.get(0)).toBeUndefined()
+    expect(memory.get(0)).toBeUndefined()
+    expect(capture.get(1)).toBeDefined()
+    expect(memory.get(1)).toBeDefined()
+    expect(drawn[0]).toEqual(before[0])
+    expect(copy()).toEqual(before)
+  })
+})

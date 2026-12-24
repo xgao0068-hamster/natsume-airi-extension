@@ -60,6 +60,12 @@ const READ_AGAIN_MS = 5000
 const READ_AGAIN_SAMPLES = 17
 /** A sleep ends this long after the last refresh that is left out, so that the next one seen is the due one. */
 const WAKE_AFTER_MS = 1
+/**
+ * A sleep ends this long after the last refresh that was seen, at the latest. At 30 and 24 frames a second on 60
+ * hertz a sleep goes over one refresh, at 20 over two, and only there did the Mac draw far too few frames
+ * (13 instead of 20). Why is not known yet: `stage-stats` counts how late the timer and the refresh come.
+ */
+const LONGEST_UNSEEN_MS = 30
 
 export function createFramePacer() {
   const intervals: number[] = []
@@ -117,11 +123,12 @@ export function createFramePacer() {
      * moves, or the rate of the display has to be read.
      */
     sleepMs(nowMs: number, pace: Pace, rates?: PaceRates): number {
-      if (pace !== 'rest' || drawnAt === undefined || intervals.length < SAMPLES || nowMs - readAt >= READ_AGAIN_MS)
+      if (pace !== 'rest' || drawnAt === undefined || seenAt === undefined || intervals.length < SAMPLES || nowMs - readAt >= READ_AGAIN_MS)
         return 0
       // The end of the sleep is counted from the last drawn frame, so that a late timer does not add up.
       const stride = strideOf(pace, 1000 / refreshMs, rates)
-      const wait = (Number.isInteger(stride) ? drawnAt : countFrom) + (Math.ceil(stride - 0.6) - 1) * refreshMs + WAKE_AFTER_MS - nowMs
+      const end = (Number.isInteger(stride) ? drawnAt : countFrom) + (Math.ceil(stride - 0.6) - 1) * refreshMs + WAKE_AFTER_MS
+      const wait = Math.min(end, seenAt + LONGEST_UNSEEN_MS) - nowMs
       if (wait <= SHORTEST_MS)
         return 0
       // A reading is made of refreshes in a row.

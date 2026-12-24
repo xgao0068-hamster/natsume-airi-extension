@@ -2,7 +2,7 @@ import type { Affine } from './mesh-deform'
 
 import { describe, expect, it } from 'vitest'
 
-import { CALM_MS, createMotionMeter, createSlowGate } from './motion-speed'
+import { CALM_MS, createMotionMeter, createSlowGate, motionPartOf } from './motion-speed'
 
 const AS_IS: Affine = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }
 
@@ -16,14 +16,14 @@ describe('how far her points go in a frame (PRO-1275)', () => {
     meter.begin()
     meter.add(model, 0, mesh(0), AS_IS)
     // Nothing was seen before.
-    expect(meter.farthest).toBe(0)
+    expect(meter.farthest().far).toBe(0)
     meter.begin()
     meter.add(model, 0, mesh(0.5), { ...AS_IS, a: 1, d: 2 })
     // The points stand twice as far down: the last followed one, at 17, went that far.
-    expect(meter.farthest).toBeCloseTo(17)
+    expect(meter.farthest().far).toBeCloseTo(17)
     meter.begin()
     meter.add(model, 0, mesh(2), { ...AS_IS, d: 2 })
-    expect(meter.farthest).toBeCloseTo(1.5)
+    expect(meter.farthest().far).toBeCloseTo(1.5)
   })
 
   it('keeps the meshes and the models apart', () => {
@@ -37,7 +37,7 @@ describe('how far her points go in a frame (PRO-1275)', () => {
     meter.add(one, 0, mesh(1), AS_IS)
     meter.add(other, 0, mesh(100), AS_IS)
     meter.add(one, 1, mesh(50), AS_IS)
-    expect(meter.farthest).toBeCloseTo(1)
+    expect(meter.farthest().far).toBeCloseTo(1)
   })
 
   it('gives no speed to a mesh that was away for a frame', () => {
@@ -48,7 +48,32 @@ describe('how far her points go in a frame (PRO-1275)', () => {
     meter.begin()
     meter.begin()
     meter.add(model, 0, mesh(40), AS_IS)
-    expect(meter.farthest).toBe(0)
+    expect(meter.farthest().far).toBe(0)
+  })
+})
+
+describe('her eyes and mouth apart from the rest (PRO-1275)', () => {
+  it('tells the meshes of the face by their names', () => {
+    expect(['ArtMeshIridesL', 'ArtMeshEyelashR2', 'ArtMeshEyebrowL', 'ArtMeshEyeCloseR', 'ArtMeshMouthOpen', 'ArtMeshToothT', 'ArtMeshTongue'].map(motionPartOf))
+      .toEqual(Array.from({ length: 7 }, () => 'face'))
+    expect(['ArtMeshFace', 'ArtMeshFrontHairL', 'ArtMeshEarsR', 'ArtMeshBottomwear3'].map(motionPartOf))
+      .toEqual(Array.from({ length: 4 }, () => 'body'))
+  })
+
+  it('keeps a quick eyelid out of how fast her body goes, and names the fastest mesh of each', () => {
+    const meter = createMotionMeter()
+    const model = {}
+    const frame = (body: number, face: number) => {
+      meter.begin()
+      meter.add(model, 3, mesh(body), AS_IS, 'body')
+      meter.add(model, 7, mesh(face), AS_IS, 'face')
+    }
+    frame(0, 0)
+    frame(0.25, 6)
+    expect(meter.farthest('body')).toEqual({ far: expect.closeTo(0.25), drawable: 3 })
+    expect(meter.farthest('face')).toEqual({ far: expect.closeTo(6), drawable: 7 })
+    frame(0.25, 6)
+    expect(meter.farthest('body')).toEqual({ far: 0, drawable: undefined })
   })
 })
 

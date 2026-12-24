@@ -172,7 +172,8 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
       if (delta ? delta.length !== vertices.length : !own && deform!.top !== undefined && !reachesBelow(vertices, toWindow, deform!.top))
         continue
       saved.set(vertices, at)
-      touched.push([drawable, at])
+      // A move may leave every point of a mesh as it is, and then there is nothing to put back or to keep.
+      let changed = delta !== undefined
       if (delta) {
         for (let i = 0; i < vertices.length; i += 1)
           vertices[i] = vertices[i]! + delta[i]!
@@ -190,11 +191,19 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
             moved = own(moved, i / 2)
           if (deform)
             moved = deform(moved)
+          // The point object itself came back: the point stays, and is not written through the two matrices.
+          if (moved === point)
+            continue
+          changed = true
           vertices[i] = back.a * moved.x + back.c * moved.y + back.tx
           vertices[i + 1] = back.b * moved.x + back.d * moved.y + back.ty
         }
-        memory?.keep(drawable, saved, at, vertices)
+        if (changed)
+          memory?.keep(drawable, saved, at, vertices)
       }
+      if (!changed)
+        continue
+      touched.push([drawable, at])
       at += vertices.length
       capture?.keep(drawable, vertices)
     }

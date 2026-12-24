@@ -168,9 +168,12 @@ export function createDeform(spec: DeformSpec, bend: number, bow = 0): Deform | 
   const sign = spec.down ? 1 : -1
   const waist = spec.length * WAIST
 
+  // Below this the line has not begun to turn, and a bow does not reach: a point stays, and no new one is made.
+  const fixed = spec.length * BEND_FROM
+
   return (point) => {
     let s = (point.y - spec.y) * sign
-    if (s <= 0)
+    if (s <= fixed)
       return point
     let d = point.x - spec.x
     // The bow is for a body that stands or sits. What is above the waist gets shorter and a little wider.

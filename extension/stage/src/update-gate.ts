@@ -8,35 +8,47 @@
 /** What the gate reads of the core model. The arrays are the same from frame to frame, and change in place. */
 export interface GateModel {
   parameters: { ids: readonly string[], values: Float32Array, minimumValues: Float32Array, maximumValues: Float32Array }
-  parts: { opacities: Float32Array }
+  parts: { ids: readonly string[], opacities: Float32Array }
 }
 
-/** A parameter that moved by more than this share of its range since the last update is not left out. */
-export const JUMP_SHARE = 0.04
-/** The eyes and the mouth: a lid is small on the screen and quick, so any change of it is drawn. */
-const EXACT = /^Param(?:Eye|Mouth)/
-/** Below this a value did not change. */
-const SAME = 0.001
+/**
+ * A parameter that moved by more than this share of its range since the last update is not left out. Her breath
+ * alone moves by about 5 % in a frame at 20 frames a second, and her idle motion lets her eyes wander all the
+ * time, so neither of those may count.
+ */
+export const JUMP_SHARE = 0.08
+/** The openings of the eyes and of the mouth: a lid is small on the screen and quick. A blink is far above this. */
+export const LID_JUMP = 0.02
+const LID = /^Param(?:Eye[LR]Open|MouthOpenY)$/
+/** A part that changed by more than this is not left out. */
+const PART_JUMP = 0.02
 
 export function createUpdateGate(model: GateModel) {
   const { ids, values, minimumValues, maximumValues } = model.parameters
   const { opacities } = model.parts
-  const most = Float32Array.from(ids, (id, i) => EXACT.test(id) ? SAME : Math.max(SAME, (maximumValues[i]! - minimumValues[i]!) * JUMP_SHARE))
+  const most = Float32Array.from(ids, (id, i) => LID.test(id) ? LID_JUMP : Math.max(0.001, (maximumValues[i]! - minimumValues[i]!) * JUMP_SHARE))
   const held = new Float32Array(values.length)
   const heldParts = new Float32Array(opacities.length)
   let filled = false
   let left = false
 
-  function jumped(): boolean {
+  /** Whether anything jumped. Each one that did is named to `blame`, for the account of `stage-stats`. */
+  function jumped(blame?: (name: string) => void): boolean {
+    let any = false
     for (let i = 0; i < held.length; i += 1) {
-      if (!(Math.abs(values[i]! - held[i]!) <= most[i]!))
-        return true
+      // Written so that a value that is not a number counts as a jump.
+      if (!(Math.abs(values[i]! - held[i]!) <= most[i]!)) {
+        any = true
+        blame?.(ids[i]!)
+      }
     }
     for (let i = 0; i < heldParts.length; i += 1) {
-      if (!(Math.abs(opacities[i]! - heldParts[i]!) <= SAME))
-        return true
+      if (!(Math.abs(opacities[i]! - heldParts[i]!) <= PART_JUMP)) {
+        any = true
+        blame?.(model.parts.ids[i]!)
+      }
     }
-    return false
+    return any
   }
 
   return {
@@ -44,8 +56,8 @@ export function createUpdateGate(model: GateModel) {
      * Whether to update now. Unless `quiet`, it always says yes. In a quiet time it leaves out every second
      * update, when nothing jumped.
      */
-    due(quiet: boolean): boolean {
-      if (quiet && filled && !left && !jumped()) {
+    due(quiet: boolean, blame?: (name: string) => void): boolean {
+      if (quiet && filled && !left && !jumped(blame)) {
         left = true
         return false
       }
