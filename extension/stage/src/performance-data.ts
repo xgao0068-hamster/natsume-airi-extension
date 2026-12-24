@@ -755,6 +755,9 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
   }),
   shush: action('shush', GESTURES.shush.label, {
     ...acting('shush', [0.06, HUSHING], [0.82, 'smile']),
+    gazeX: timed('shush', [90, 0.08], [310, 0]),
+    // Her lids come down a little with the hush, and then with the smile at the end.
+    ...both('eyeOpen', timed('shush', [520, -0.14], [880, -0.05], [2350, 0], [2788, 0], [2898, -0.25], [3140, -0.25])),
     headZ: hold(-0.16, 0.18, 0.8),
     headY: hold(-0.1, 0.18, 0.8),
     lean: hold(0.3, 0.2, 0.75),
@@ -769,6 +772,8 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
   }),
   holdTea: action('holdTea', GESTURES.holdTea.label, {
     ...acting('holdTea', [0.04, AT_EASE], [0.36, BLOWING], [0.53, SAVOURING], [0.78, AT_EASE]),
+    // Her eyes go to the cup.
+    gazeY: timed('holdTea', [260, -0.18], [1120, -0.32], [1750, -0.12], [2360, 0]),
     headY: keys([0.2, 0], [0.36, -0.35], [0.56, -0.3], [0.76, 0.05]),
     headZ: hold(0.14, 0.2, 0.82),
   }),
@@ -832,16 +837,41 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
   shake: action('shake', '摇头', { headX: through(-0.9, 0.8, -0.65, 0.4), headZ: through(0.15, -0.15, 0.1), bodyX: through(-0.2, 0.18, -0.12) }, {
     bend: keys([0.25, -2], [0.45, 2], [0.65, -1.4], [0.82, 0.8]),
   }, { mirror: true, stiffness: 1.3 }),
-  tiltLeft: action('tiltLeft', '歪头（左）', { headZ: hold(-0.85), bodyZ: hold(-0.25), headX: hold(-0.15) }, {
+  // The times of the tilts, the looks up and down, and the breath are those of PRO-1285. They go as far as before.
+  tiltLeft: action('tiltLeft', '歪头（左）', {
+    gazeX: timed('tiltLeft', [65, -0.2], [400, -0.09]),
+    headZ: timed('tiltLeft', [105, 0.07], [390, -0.9], [630, -0.8], [1110, -0.72], [1390, 0.04]),
+    bodyZ: timed('tiltLeft', [520, -0.26], [1050, -0.19]),
+    headX: hold(-0.15),
+  }, {
     bend: keys([0.1, 1], [0.3, -5.5], [0.42, -4.5], [0.75, -4.5], [0.9, 0.8]),
   }),
-  tiltRight: action('tiltRight', '歪头（右）', { headZ: hold(0.85), bodyZ: hold(0.25), headX: hold(0.15) }, {
+  // A little later and lighter than the left one.
+  tiltRight: action('tiltRight', '歪头（右）', {
+    gazeX: timed('tiltRight', [90, 0.2], [560, 0]),
+    headZ: timed('tiltRight', [120, -0.06], [425, 0.9], [700, 0.8], [1050, 0.72], [1400, -0.035]),
+    bodyZ: timed('tiltRight', [560, 0.26], [1080, 0.19]),
+    headX: hold(0.15),
+    browYR: timed('tiltRight', [380, 0.13], [850, 0]),
+  }, {
     bend: keys([0.1, -1], [0.3, 5.5], [0.42, 4.5], [0.75, 4.5], [0.9, -0.8]),
   }),
-  lookUp: action('lookUp', '仰头', { headY: hold(0.9), gazeY: hold(0.7), lean: hold(-0.2), headZ: hold(0.1) }, {
+  // Her eyes find what is up there before her head goes, and it does not stop dead at the top.
+  lookUp: action('lookUp', '仰头', {
+    gazeY: timed('lookUp', [80, 0.77], [260, 0.68], [1080, 0.55], [1320, 0]),
+    headY: timed('lookUp', [110, -0.05], [420, 0.95], [650, 0.86], [1090, 0.78], [1460, -0.035]),
+    browY: timed('lookUp', [230, 0.12], [800, 0]),
+    lean: hold(-0.2),
+    headZ: hold(0.1),
+  }, {
     sy: keys([0.1, -0.008], [0.3, 0.015], [0.75, 0.012]),
   }),
-  lookDown: action('lookDown', '低头', { headY: hold(-0.9), gazeY: hold(-0.7), bodyY: hold(-0.2), lean: hold(0.2) }, {
+  lookDown: action('lookDown', '低头', {
+    gazeY: timed('lookDown', [90, -0.75], [280, -0.66], [1250, -0.56], [1510, 0]),
+    headY: timed('lookDown', [130, 0.045], [470, -0.95], [760, -0.85], [1320, -0.77], [1690, 0.03]),
+    bodyY: timed('lookDown', [550, -0.22], [1220, -0.16]),
+    lean: hold(0.2),
+  }, {
     bow: hold(0.03),
   }),
   flinch: action('flinch', '缩一下', { headY: peak(-0.55, 0.2), bodyY: peak(-0.6, 0.2), armL: peak(0.7, 0.2), armR: peak(0.7, 0.2), ...both('eyeOpen', peak(-0.7, 0.2)) }, {
@@ -904,7 +934,14 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     // She draws a breath and grows, and then she lets go and sinks a little.
     sy: keys([0.1, -0.025], [0.36, 0.085], [0.62, 0.075], [0.8, -0.04], [0.9, 0.01]),
   }, { squash: 0.1 }),
-  deepBreath: action('deepBreath', '深呼吸', { bodyY: [[0, 0], [0.4, 0.55], [0.75, -0.25], [1, 0]], lean: peak(-0.3, 0.4), bust: peak(0.9, 0.4), headY: [[0, 0], [0.4, 0.4], [0.75, -0.25], [1, 0]] }, {
+  // The chest draws in first, and the shoulders come down after it.
+  deepBreath: action('deepBreath', '深呼吸', {
+    bust: timed('deepBreath', [1060, 0.9], [1530, 0.82], [2320, -0.09]),
+    bodyY: timed('deepBreath', [1220, 0.53], [2220, -0.25]),
+    headY: timed('deepBreath', [1420, 0.38], [2430, -0.23], [2810, 0.03]),
+    lean: peak(-0.3, 0.4),
+    ...both('eyeOpen', timed('deepBreath', [850, -0.28], [1950, -0.2], [2560, 0])),
+  }, {
     sy: keys([0.4, 0.045], [0.75, -0.025]),
   }),
   sway: action('sway', '轻轻左右晃', { bodyZ: through(0.5, -0.5, 0.45, -0.4), headZ: through(-0.35, 0.35, -0.3, 0.3), armL: through(0.5, -0.5, 0.5), armR: through(-0.5, 0.5, -0.5) }, {

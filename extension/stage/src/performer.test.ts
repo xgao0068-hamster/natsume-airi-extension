@@ -676,8 +676,9 @@ describe('the order and the springs (PRO-1235)', () => {
   }
 
   it('moves the head first, the body 60 to 90 ms later, and the arms after that', () => {
-    const tilt = record('tiltRight', () => 0.5)
-    const lag = halfway(tilt, 'bodyZ', 700) - halfway(tilt, 'headZ', 700)
+    // An action whose head and body go at the same times by their tracks.
+    const peek = record('peek', () => 0.5)
+    const lag = halfway(peek, 'bodyZ', 1200) - halfway(peek, 'headZ', 1200)
     expect(lag).toBeGreaterThanOrEqual(50)
     expect(lag).toBeLessThanOrEqual(100)
     const stretch = record('stretch', () => 0.5)

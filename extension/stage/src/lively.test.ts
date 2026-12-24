@@ -3,9 +3,10 @@ import type { Channel, ChannelValues, Track } from './performance-data'
 
 import { describe, expect, it } from 'vitest'
 
+import { GESTURES } from '../../shared/performances'
 import { GESTURE_SETTLE_MS, gestureValues, handIsOut } from './gesture'
 import { ACTIONS } from './performance-data'
-import { createPerformer, EYE_LEAD_MS, heldLife, HOLD_LIFE_MS } from './performer'
+import { createPerformer, EYE_LEAD_MS, heldLife, HOLD_LIFE_MS, sampleAction } from './performer'
 
 /** The frames of one play, one every 4 ms. Reduced motion leaves only the tracks, with no drift. */
 function record(name: ActionName, options: { random?: number, reducedMotion?: boolean, until?: number } = {}) {
@@ -36,12 +37,12 @@ describe('the eyes go before the head in a reaction (PRO-1285)', () => {
   })
 
   it('brings the eyes back a little once the head has arrived', () => {
-    const frames = record('shush', { reducedMotion: true })
-    const early = Math.max(...frames.filter(frame => frame.at < 900).map(frame => Math.abs(frame.values.gazeX ?? 0)))
-    const late = Math.abs(nearest(frames, 2000).gazeX!)
+    const frames = record('giggle', { reducedMotion: true })
+    const early = Math.max(...frames.filter(frame => frame.at < 900).map(frame => Math.abs(frame.values.gazeY ?? 0)))
+    const late = Math.abs(nearest(frames, 2000).gazeY!)
     expect(late).toBeGreaterThan(early * 0.4)
     expect(late).toBeLessThan(early * 0.85)
-    expect(Math.abs(nearest(frames, 2000).headZ!)).toBeGreaterThan(0.04)
+    expect(Math.abs(nearest(frames, 2000).headY!)).toBeGreaterThan(0.04)
   })
 
   it('leaves the gaze of an action that has one, and the eyes of a rhythm or a jolt', () => {
@@ -157,5 +158,75 @@ describe('one gesture changes into another (PRO-1285)', () => {
     interrupt(performer)
     for (let at = 1000; at <= 1400; at += 16)
       expect(performer.step(at).gesture?.name).not.toBe('chin')
+  })
+})
+
+/** The lowest and the highest that the track of a channel of an action goes. */
+function extreme(name: ActionName, channel: Channel): [number, number] {
+  const values = Array.from({ length: ACTIONS[name].durationMs / 4 + 1 }, (_, i) => sampleAction(name, i * 4)[channel] ?? 0)
+  return [Math.min(...values), Math.max(...values)]
+}
+
+describe('the reactions of the report (PRO-1285)', () => {
+  // How far each went before PRO-1285: they go at least nine tenths as far.
+  it.each([
+    ['lookUp', 'headY', 0.99],
+    ['lookUp', 'gazeY', 0.77],
+    ['lookDown', 'headY', -0.99],
+    ['lookDown', 'gazeY', -0.77],
+    ['lookDown', 'bodyY', -0.22],
+    ['tiltLeft', 'headZ', -0.935],
+    ['tiltLeft', 'bodyZ', -0.275],
+    ['tiltRight', 'headZ', 0.935],
+    ['tiltRight', 'bodyZ', 0.275],
+    ['deepBreath', 'bust', 0.9],
+    ['deepBreath', 'bodyY', 0.55],
+    ['deepBreath', 'bodyY', -0.25],
+    ['deepBreath', 'headY', 0.4],
+    ['deepBreath', 'headY', -0.25],
+  ] as const)('%s: %s goes about as far as before', (name, channel, before) => {
+    const [low, high] = extreme(name, channel)
+    expect((before < 0 ? low : high) / before).toBeGreaterThanOrEqual(0.9)
+    expect((before < 0 ? low : high) / before).toBeLessThanOrEqual(1.02)
+  })
+
+  it.each(['lookUp', 'lookDown', 'tiltLeft', 'tiltRight'] as const)('%s: the eyes are on their way while the head still winds up', (name) => {
+    const early = sampleAction(name, 80)
+    const gaze = early.gazeX ?? early.gazeY!
+    const channel = name.startsWith('look') ? 'headY' : 'headZ'
+    expect(Math.abs(gaze)).toBeGreaterThan(0.15)
+    expect(Math.abs(early[channel]!)).toBeLessThan(0.1)
+    // The head draws back first, the other way.
+    expect(Math.sign(early[channel]!)).toBe(-Math.sign(gaze))
+  })
+
+  it('takes the finger of the hush as far as before, and the cup no farther than its limit', () => {
+    const walk = (name: 'shush' | 'holdTea', parameter: string) => Array.from({ length: GESTURES[name].ms / 4 + 1 }, (_, i) =>
+      gestureValues(name, i * 4).find(item => item.parameter === parameter)!.value)
+    expect(Math.max(...walk('shush', 'ParamShushFinger'))).toBeGreaterThanOrEqual(0.81)
+    expect(Math.max(...walk('holdTea', 'ParamTeaSip'))).toBeGreaterThanOrEqual(0.34)
+    expect(Math.max(...walk('holdTea', 'ParamTeaSip'))).toBeLessThanOrEqual(GESTURES.holdTea.limits.ParamTeaSip)
+  })
+})
+
+describe('the three gestures that had a tilt of the head only (PRO-1285)', () => {
+  it.each(['wave', 'chin', 'hips'] as const)('%s: has eyes that go first, a body that follows, and a way back to rest', (name) => {
+    const { tracks, body } = ACTIONS[name]
+    for (const channel of ['gazeX', 'headZ', 'bodyZ'] as const)
+      expect(tracks[channel], channel).toBeDefined()
+    expect(tracks.gazeX![1]![0]).toBeLessThan(tracks.headZ![1]![0])
+    for (const track of [...Object.values(tracks), ...Object.values(body!)]) {
+      expect(track[0]).toEqual([0, 0])
+      expect(track.at(-1)).toEqual([1, 0])
+      expect(track.map(point => point[0])).toEqual([...track.map(point => point[0])].sort((a, b) => a - b))
+    }
+    // The head changes its mind once or twice before it comes back: it is not one hold.
+    const turns = tracks.headZ!.slice(1, -1).map((point, index, all) => index === 0 ? 0 : Math.sign(point[1] - all[index - 1]![1])).filter(Boolean)
+    expect(turns.filter((sign, index) => index > 0 && sign !== turns[index - 1]).length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('keeps the head of the chin on the hand inside its limit in a large play', () => {
+    const [low, high] = extreme('chin', 'headZ')
+    expect(Math.max(-low, high) * 30 * 1.1).toBeLessThanOrEqual(GESTURES.chin.limits.ParamAngleZ)
   })
 })

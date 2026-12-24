@@ -119,7 +119,7 @@ export const GESTURES = Object.freeze({
     label: '手指放唇前',
     ms: 3400,
     limits: { ParamAngleX: 6, ParamAngleY: 6, ParamAngleZ: 6 },
-    curves: [{ parameter: 'ParamShushFinger', keys: [[0, 0], [0.14, 0.9], [0.24, -0.35], [0.36, 0.85], [0.68, 0.85], [0.8, -0.25], [0.9, 0], [1, 0]] }],
+    curves: [{ parameter: 'ParamShushFinger', keys: ([[0, 0], [480, 0.9], [820, -0.3], [1250, 0.85], [2100, 0.8], [2550, -0.25], [2880, 0], [3400, 0]] as const).map(([ms, value]) => [ms / 3400, value] as const) }],
     fallback: 'nod',
   },
   readPaper: {
@@ -136,7 +136,8 @@ export const GESTURES = Object.freeze({
     // Higher than this, skin shows beside the cuffs.
     limits: { ParamTeaSip: 0.35 },
     curves: [
-      { parameter: 'ParamTeaSip', keys: [[0, 0], [0.18, 0], [0.34, 0.35], [0.58, 0.35], [0.76, 0], [1, 0]] },
+      // Up, down a little, up once more, and down.
+      { parameter: 'ParamTeaSip', keys: ([[0, 0], [930, 0], [1830, 0.33], [2260, 0.31], [2739, 0.35], [3080, 0.32], [3980, 0], [5200, 0]] as const).map(([ms, value]) => [ms / 5200, value] as const) },
       { parameter: 'ParamTeaSteam', keys: [[0, 0], [0.16, 1], [0.34, 0.35], [0.58, 0.25], [0.76, 1], [0.86, 1], [1, 0]], still: true, rest: 0 },
     ],
     fallback: 'deepBreath',
