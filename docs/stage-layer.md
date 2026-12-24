@@ -21,7 +21,7 @@ access. The main layer owns the window, its place, and its size.
 | `facing.set` | Wraps the yaw into one turn and picks the direction. The direction changes with 4 degrees of hysteresis, and the new one fades in over 90 ms above the old one. |
 | `expression.set` | Shows a face of the table in `performance-data.ts`, and `neutral` clears it. It can have a strength (`intensity`), a time (`holdMs`, 8 seconds without one), and `idle`. |
 | `action.play` | Plays one action of the table, once. See "The whole character" below. |
-| `gaze.set` | Looks to a side for a moment. |
+| `gaze.set` | Looks to a side for a moment: the eyes first, and the head 120 ms later. With `eyesOnly` the head stays. |
 | `perform.stop` | The face and the action ease back to the plain one, and the comic marks go at once. |
 | `symbol.show` | One comic mark, with no face. |
 | `speech.start`, `speech.stop` | Opens and closes the mouth for the announced time. The mouth does not follow the real voice. The channel has no sound level. |
@@ -36,7 +36,7 @@ access. The main layer owns the window, its place, and its size.
 | `hit.region` | When the rectangles of the body, or the bubble, change. At most about ten times a second. |
 | `drag` | A press on her body, its moves, and its end, in screen points. |
 | `menu.open` | A native right click, including Control-click, inside the visible body mask. |
-| `body.tap` | A single tap on the head or body. |
+| `body.tap` | A single tap, with its part: head, face, body, skirt, or feet. |
 | `chat.open` | A double click on her body. |
 | `stage.figure` | The drawn body in window coordinates: after the first fit, and after each resize, when it changed. The body process puts her feet on a window edge by it. With the anchors read, it also has `sit` (the seat line and the soles of the sit pose) and `grip` (the point of the carried pose that she is held by). |
 | `stage.fault` | A short code. Never a path, a title, or a text. |
@@ -57,7 +57,8 @@ the window.
 - `limitSquash` is the one place that holds the limits: a side changes by 6 percent at most, 10 for a flinch,
   tiptoe, a stretch, and a yawn, 12 for a small crouch, and 22 for a deep one and a hard landing. The other
   side goes the other way.
-- The head starts first, the body 60 ms later, and the arms 110 ms later. They follow on springs
+- In an idle time the eyes go first and come back first, the head starts 120 ms later, and the body 280 ms.
+  Else the head starts first, the body 60 ms later, and the arms 110 ms later. They follow on springs
   (`spring.ts`), so they go a little past the place where they stop. A held action drifts a little, and each
   play differs by up to a tenth in size and speed. An action marked `mirror` also changes left and right.
 - The movement of the head and the body is fed to the inputs of the physics of the model (`inertia.ts`), so
@@ -111,7 +112,7 @@ For the first 0.8 seconds of a face she does not blink, and an eye that the idle
 `npm run preview:stage` serves the stage page on the loopback address without AIRI, with buttons for
 every face, action, pose, and direction, a light and a dark ground, and three sizes. 「丢起来」 runs a throw
 with the physics of the body process and the choices of the director; the window of the preview stays where it
-is. It reads the Cubism
+is. 「日常」 plays each scene of her own, one by one. It reads the Cubism
 Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
 
 ## A pose, its directions, and the hit region
@@ -140,7 +141,7 @@ shown, a tap on it or the body just dismisses it.
 For a body tap, the stage checks the point against the body mask and compares its height
 with the chin anchor transformed by the currently drawn pose's fit and head offset. This
 uses the art coordinates for both standing and sitting. Without a chin anchor there is
-no tap reaction.
+no tap reaction. The parts below and above the chin are split by shares of the height (`tap-zones.ts`).
 
 ## The carried pose and the sit pose
 

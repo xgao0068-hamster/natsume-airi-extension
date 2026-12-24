@@ -11,6 +11,7 @@ import type { PoseDefinition, PoseId } from './pose'
 import type { PoseAnchors, PoseGeometry } from './pose-anchors'
 import type { MotionState } from './pose-motion'
 import type { HeadBox } from './symbols'
+import type { TapZone } from './tap-zones'
 
 import { Application } from '@pixi/app'
 import { ShaderSystem } from '@pixi/core'
@@ -51,6 +52,7 @@ import { canvasPointInWindow, parsePoseAnchors, poseChinInWindow, poseFit, poseG
 import { createPoseMotion, writePose } from './pose-motion'
 import { applyResolution } from './resolution'
 import { SymbolView } from './symbol-view'
+import { tapZone } from './tap-zones'
 import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from './symbols'
 
 /**
@@ -741,14 +743,16 @@ export class StageScene {
   // ---------------------------------------------------------------------------
 
   /** Classifies the height of a tap already checked against the body mask. */
-  tapPart(y: number): 'head' | 'body' | undefined {
-    const { anchors, currentFit, pivot, shown } = this
-    if (!anchors || !currentFit || !pivot)
+  tapPart(y: number): TapZone | undefined {
+    const { anchors, currentFit, pivot, shown, bodyRect, geometry } = this
+    if (!anchors || !currentFit || !pivot || !bodyRect)
       return undefined
-    const chin = poseChinInWindow(anchors, currentFit, pivot, shown?.pose ?? 'standing')
+    const pose = shown?.pose ?? 'standing'
+    const chin = poseChinInWindow(anchors, currentFit, pivot, pose)
     if (chin === undefined)
       return undefined
-    return y <= chin ? 'head' : 'body'
+    const bottom = pose === 'sit' && geometry ? geometry.sit.bottom : bodyRect.y + bodyRect.height
+    return tapZone(y, bodyRect.y, chin, bottom)
   }
 
   /** Tells whether a point of the window is on her body. */
@@ -997,9 +1001,9 @@ export class StageScene {
     this.symbols.clear()
   }
 
-  lookAt(x: number, y: number, durationMs: number): void {
+  lookAt(x: number, y: number, durationMs: number, eyesOnly = false): void {
     if (!this.destroyed)
-      this.performer.look(x, y, performance.now(), durationMs)
+      this.performer.look(x, y, performance.now(), durationMs, eyesOnly)
   }
 
   /**

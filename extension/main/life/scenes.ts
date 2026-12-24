@@ -1,0 +1,299 @@
+/**
+ * The scenes that she plays by herself, as data. A scene is a row of steps, made of the faces and actions that
+ * she has already. `runner.ts` plays it, `selector.ts` picks a daily one, and the preview of the stage plays
+ * each one by its name.
+ */
+
+import type { ActionName, FaceName, SymbolName } from '../../shared'
+
+/** One step. Its parts start together, and the next step comes `ms` later. */
+export interface Step {
+  ms: number
+  face?: FaceName
+  intensity?: number
+  action?: ActionName
+  mark?: SymbolName
+  /** Where she looks: a place from -1 to 1 with `y` up, toward the pointer, or away from it. */
+  look?: readonly [number, number] | 'pointer' | 'away'
+  eyesOnly?: boolean
+  /** The direction of her body, in degrees. 0 is the front, 180 the back, and above 0 is to the right. */
+  facing?: number
+}
+
+export interface Scene {
+  name: string
+  /** The name that the preview shows. */
+  label: string
+  steps: readonly Step[]
+}
+
+export type DayPart = 'morning' | 'afternoon' | 'evening' | 'night'
+
+export function dayPart(hour: number): DayPart {
+  if (hour >= 6 && hour < 12)
+    return 'morning'
+  if (hour >= 12 && hour < 18)
+    return 'afternoon'
+  return hour >= 18 && hour < 23 ? 'evening' : 'night'
+}
+
+export interface DailyScene extends Scene {
+  weight: number
+  cooldownMs: number
+  /** How much more often it comes in a part of the day. */
+  prefers?: Partial<Record<DayPart, number>>
+  /** A lively one comes less when she is tired, and a sleepy one more. */
+  energy?: 'lively' | 'sleepy'
+  /** It can be played while she sits: it needs no turn and no whole-body step back. */
+  sitting?: boolean
+}
+
+const MINUTE = 60_000
+
+export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
+  {
+    name: 'noise',
+    label: '听到动静',
+    weight: 1,
+    cooldownMs: 12 * MINUTE,
+    prefers: { afternoon: 1.5, evening: 1.3 },
+    sitting: true,
+    steps: [
+      { ms: 500, look: [-0.9, 0.1], face: 'surprised', intensity: 0.5 },
+      { ms: 3000, action: 'lookAround', face: 'serious', intensity: 0.6 },
+      { ms: 900, look: [0, 0] },
+      { ms: 2000, face: 'relieved', action: 'nod' },
+    ],
+  },
+  {
+    name: 'idea',
+    label: '想事情，灯泡亮了又灭',
+    weight: 1,
+    cooldownMs: 15 * MINUTE,
+    prefers: { afternoon: 2 },
+    sitting: true,
+    steps: [
+      { ms: 2400, face: 'thinking', look: [-0.6, 0.8], action: 'tiltRight' },
+      { ms: 600, face: 'thinking' },
+      { ms: 1800, face: 'expectant', mark: 'bulb', action: 'lookUp' },
+      { ms: 1600, face: 'puzzled', action: 'shake' },
+      { ms: 1400, face: 'blank', mark: 'sigh' },
+    ],
+  },
+  {
+    name: 'stayAwake',
+    label: '硬撑着不睡',
+    weight: 0.5,
+    cooldownMs: 12 * MINUTE,
+    prefers: { night: 6, evening: 2 },
+    energy: 'sleepy',
+    sitting: true,
+    steps: [
+      { ms: 1800, face: 'sleepy', action: 'nod' },
+      { ms: 2600, face: 'sleepy', action: 'doze' },
+      { ms: 900, face: 'startled', action: 'flinch' },
+      { ms: 3000, face: 'awkward', action: 'lookAround' },
+      { ms: 1600, face: 'serious', action: 'deepBreath' },
+    ],
+  },
+  {
+    name: 'tiptoe',
+    label: '踮脚往屏幕外看',
+    weight: 1,
+    cooldownMs: 15 * MINUTE,
+    prefers: { morning: 1.5, afternoon: 1.3 },
+    energy: 'lively',
+    steps: [
+      { ms: 400, look: [1, 0.3] },
+      { ms: 1400, action: 'tiptoe', face: 'expectant', intensity: 0.6 },
+      { ms: 1500, action: 'tiptoe', look: [1, 0.3] },
+      { ms: 500 },
+      { ms: 1800, action: 'recoil', face: 'awkward' },
+      { ms: 600, look: [0, 0] },
+    ],
+  },
+  {
+    name: 'tidy',
+    label: '理一下站姿，打量旁边的窗口',
+    weight: 1,
+    cooldownMs: 12 * MINUTE,
+    prefers: { morning: 2 },
+    steps: [
+      { ms: 1200, action: 'hairFlick' },
+      { ms: 2200, action: 'deepBreath', face: 'relieved', intensity: 0.5 },
+      { ms: 300, look: [1, -0.1] },
+      { ms: 2200, facing: 45, face: 'puzzled', intensity: 0.7, action: 'tiltRight' },
+      { ms: 300, look: [0, 0], action: 'blink' },
+      { ms: 800, facing: 0 },
+    ],
+  },
+  {
+    name: 'hum',
+    label: '哼歌，发现有人在看',
+    weight: 1,
+    cooldownMs: 15 * MINUTE,
+    prefers: { afternoon: 1.3, evening: 1.5 },
+    energy: 'lively',
+    sitting: true,
+    steps: [
+      { ms: 4100, face: 'bliss', mark: 'note', action: 'sway' },
+      { ms: 500, look: 'pointer', eyesOnly: true },
+      { ms: 900, face: 'startled', intensity: 0.6, look: 'pointer' },
+      { ms: 1800, face: 'awkward', look: 'away' },
+    ],
+  },
+  {
+    name: 'peekAtYou',
+    label: '偷看一眼，装作没看',
+    weight: 1,
+    cooldownMs: 12 * MINUTE,
+    sitting: true,
+    steps: [
+      { ms: 1200, look: 'pointer', eyesOnly: true },
+      { ms: 900, look: 'pointer', face: 'smile', intensity: 0.5 },
+      { ms: 1800, look: 'away', face: 'pout', action: 'tiltLeft' },
+      { ms: 700, look: 'pointer', eyesOnly: true },
+      { ms: 1000, look: 'away' },
+    ],
+  },
+  {
+    name: 'stretch',
+    label: '伸懒腰打哈欠',
+    weight: 0.8,
+    cooldownMs: 15 * MINUTE,
+    prefers: { morning: 3, night: 1.5 },
+    sitting: true,
+    steps: [
+      { ms: 3200, action: 'stretch', face: 'bliss' },
+      { ms: 3000, action: 'yawning', face: 'yawn' },
+      { ms: 1200, face: 'relieved' },
+    ],
+  },
+  {
+    name: 'daydream',
+    label: '走神',
+    weight: 1,
+    cooldownMs: 10 * MINUTE,
+    prefers: { afternoon: 1.8, night: 1.3 },
+    sitting: true,
+    steps: [
+      { ms: 3500, face: 'blank', look: [0.4, 0.6] },
+      { ms: 2500, face: 'blank', action: 'tiltLeft' },
+      { ms: 600, action: 'blinkDouble' },
+      { ms: 1600, action: 'shake', face: 'awkward', intensity: 0.6 },
+    ],
+  },
+  {
+    name: 'feet',
+    label: '看看脚下',
+    weight: 0.8,
+    cooldownMs: 12 * MINUTE,
+    steps: [
+      { ms: 400, look: [0, -1] },
+      { ms: 2000, action: 'lookDown', face: 'puzzled' },
+      { ms: 600 },
+      { ms: 1800, action: 'tiltRight', face: 'thinking', intensity: 0.6 },
+      { ms: 1200, face: 'relieved', look: [0, 0] },
+    ],
+  },
+  {
+    name: 'proud',
+    label: '自己得意一下',
+    weight: 0.8,
+    cooldownMs: 15 * MINUTE,
+    prefers: { morning: 1.3, afternoon: 1.5 },
+    energy: 'lively',
+    sitting: true,
+    steps: [
+      { ms: 1600, action: 'hairFlick', face: 'smug' },
+      { ms: 1900, action: 'lookUp', face: 'smug' },
+      { ms: 500 },
+      { ms: 900, look: 'pointer', eyesOnly: true },
+      { ms: 1200, face: 'awkward', intensity: 0.5, look: [0, 0] },
+    ],
+  },
+  {
+    name: 'chill',
+    label: '打个寒颤',
+    weight: 0.4,
+    cooldownMs: 20 * MINUTE,
+    prefers: { night: 3, evening: 2 },
+    steps: [
+      { ms: 1200, face: 'worried', action: 'shiver' },
+      { ms: 1100, action: 'shiver' },
+      { ms: 800, look: [-0.8, 0] },
+      { ms: 3000, action: 'deepBreath', face: 'relieved' },
+    ],
+  },
+])
+
+/** Which way a turn goes: -1 to the left of the screen, and 1 to the right. */
+export type Side = -1 | 1
+
+/** After a throw: she is stunned, turns her back, glances at you, and turns to the front again. */
+export function sulkScene(side: Side): Scene {
+  return {
+    name: 'sulk',
+    label: '被丢之后背过身',
+    steps: [
+      { ms: 1200, face: 'blank' },
+      { ms: 250, facing: 90 * side },
+      { ms: 10_000, facing: 180 },
+      { ms: 2200, facing: 45 * side, look: 'pointer', face: 'pout', intensity: 0.6 },
+      { ms: 300, look: [0, 0], action: 'blink' },
+      { ms: 600, facing: 0 },
+    ],
+  }
+}
+
+/** The longest look of one `gaze.set` is 10 s, so a long one is renewed. */
+const SKY_RENEW_MS = 8000
+
+/** The evening sky: her back to you, the head a little up, and almost still. */
+export function skyScene(side: Side, durationMs: number): Scene {
+  const stays = Math.max(1, Math.round(durationMs / SKY_RENEW_MS))
+  return {
+    name: 'sky',
+    label: '傍晚看天',
+    steps: [
+      { ms: 300, look: [0, 0.6] },
+      { ms: 250, facing: 90 * side },
+      ...Array.from({ length: stays }, (): Step => ({ ms: SKY_RENEW_MS, facing: 180, look: [0, 1] })),
+      { ms: 400, look: [0, 0] },
+      { ms: 250, facing: 90 * side },
+      { ms: 600, facing: 0 },
+    ],
+  }
+}
+
+/** She dozes on her feet. It goes round until you are back. The head drops slowly, and `doze` jerks it up. */
+export const NAP_SCENE: Scene = {
+  name: 'nap',
+  label: '站着打盹',
+  steps: [
+    { ms: 5000, face: 'sleepy', action: 'lookDown' },
+    { ms: 4000, face: 'sleepy' },
+    { ms: 5000, face: 'sleepy', action: 'lookDown' },
+    { ms: 3000, face: 'sleepy' },
+    { ms: 5000, face: 'sleepy', action: 'doze' },
+  ],
+}
+
+/** You are back: she starts awake, looks round, and stands straight as if she had not slept. */
+export const WAKE_SCENE: Scene = {
+  name: 'wake',
+  label: '惊醒',
+  steps: [
+    { ms: 900, face: 'startled', action: 'flinch', mark: 'exclaim' },
+    { ms: 2900, face: 'surprised', intensity: 0.6, action: 'lookAround' },
+    { ms: 2000, face: 'serious', action: 'deepBreath' },
+    { ms: 1800, face: 'smile', intensity: 0.6, look: 'pointer' },
+  ],
+}
+
+/** After the full one has played enough for a day, she only lifts her head. */
+export const WAKE_SHORT_SCENE: Scene = {
+  name: 'wakeShort',
+  label: '抬一下头',
+  steps: [{ ms: 1800, action: 'lookUp' }],
+}
