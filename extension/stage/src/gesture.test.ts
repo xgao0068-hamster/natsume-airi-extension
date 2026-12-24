@@ -106,7 +106,8 @@ describe('where the gestures come in her own life (PRO-1237)', () => {
   const actionsOf = (name: string) => DAILY_SCENES.find(scene => scene.name === name)!.steps.map(step => step.action)
 
   it('waves when you are back, has her chin on her hand while she thinks, and her hands on her hips after a throw', () => {
-    expect(WAKE_SCENE.steps.at(-1)!.action).toBe('wave')
+    // She waves, and then she hops for joy before she can stop it.
+    expect(WAKE_SCENE.steps.slice(-2).map(step => step.action)).toEqual(['wave', 'hopTwice'])
     expect(actionsOf('idea')).toContain('chin')
     expect(actionsOf('daydream')).toContain('chin')
     expect(sulkScene(1).steps.at(-1)).toMatchObject({ facing: 0, action: 'hips' })

@@ -47,6 +47,8 @@ export interface PickContext {
   /** The names of the scenes that played, the latest last. */
   recent: readonly string[]
   lastRun: ReadonlyMap<string, number>
+  /** How often each scene played today. */
+  today?: ReadonlyMap<string, number>
   /** A number from 0 to 1. */
   random: () => number
 }
@@ -72,6 +74,7 @@ export function pickScene(scenes: readonly DailyScene[], context: PickContext): 
     const last = context.lastRun.get(scene.name)
     return (!context.sitting || scene.sitting === true)
       && !recent.includes(scene.name)
+      && (scene.perDay === undefined || (context.today?.get(scene.name) ?? 0) < scene.perDay)
       && (last === undefined || context.now - last >= scene.cooldownMs)
   })
   const weights = fits.map(scene => sceneWeight(scene, context.hour, context.energy, context.ignoredMs))

@@ -6,6 +6,8 @@
 
 import type { ActionName, FaceName, SymbolName } from '../../shared'
 
+import { ACTION_MS } from '../../shared/performances'
+
 /** One step. Its parts start together, and the next step comes `ms` later. */
 export interface Step {
   ms: number
@@ -48,6 +50,8 @@ export interface DailyScene extends Scene {
   solo?: boolean
   /** It can be played while she sits: it needs no turn and no whole-body step back. */
   sitting?: boolean
+  /** The most times in one day. */
+  perDay?: number
 }
 
 const MINUTE = 60_000
@@ -233,6 +237,116 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
       { ms: 3000, action: 'deepBreath', face: 'relieved' },
     ],
   },
+  {
+    name: 'hops',
+    label: '开心连跳两下',
+    weight: 0.8,
+    cooldownMs: 15 * MINUTE,
+    energy: 'lively',
+    steps: [
+      { ms: ACTION_MS.hopTwice, action: 'hopTwice' },
+      { ms: 3000 },
+    ],
+  },
+  {
+    name: 'twirl',
+    label: '自己转一圈',
+    weight: 0.6,
+    cooldownMs: 60 * MINUTE,
+    energy: 'lively',
+    steps: [
+      { ms: ACTION_MS.spin, action: 'spin' },
+      { ms: 3000 },
+    ],
+  },
+  {
+    name: 'dance',
+    label: '踩着拍子小碎步',
+    weight: 0.7,
+    cooldownMs: 20 * MINUTE,
+    energy: 'lively',
+    solo: true,
+    steps: [
+      { ms: ACTION_MS.stepDance, action: 'stepDance' },
+      { ms: 2500 },
+    ],
+  },
+  {
+    name: 'sneeze',
+    label: '打个喷嚏',
+    weight: 0.5,
+    cooldownMs: 60 * MINUTE,
+    perDay: 2,
+    steps: [
+      { ms: ACTION_MS.sneeze, action: 'sneeze' },
+      { ms: 2500 },
+    ],
+  },
+  {
+    name: 'hiccups',
+    label: '打嗝',
+    weight: 0.4,
+    cooldownMs: 60 * MINUTE,
+    perDay: 2,
+    steps: [
+      { ms: ACTION_MS.hiccup, action: 'hiccup' },
+      { ms: 2500 },
+    ],
+  },
+  {
+    name: 'popUp',
+    label: '沉下去再冒出来',
+    weight: 0.6,
+    cooldownMs: 60 * MINUTE,
+    steps: [
+      { ms: ACTION_MS.popUp, action: 'popUp' },
+      { ms: 2500 },
+    ],
+  },
+  {
+    name: 'hideAndPeek',
+    label: '躲一半探头看你',
+    weight: 0.7,
+    cooldownMs: 30 * MINUTE,
+    steps: [
+      { ms: ACTION_MS.halfHide, action: 'halfHide' },
+      { ms: 2500 },
+    ],
+  },
+  {
+    name: 'nodOff',
+    label: '困得直打晃',
+    weight: 0.5,
+    cooldownMs: 20 * MINUTE,
+    energy: 'sleepy',
+    solo: true,
+    prefers: { night: 4, evening: 2 },
+    steps: [
+      { ms: ACTION_MS.nodOff, action: 'nodOff' },
+      { ms: 2500 },
+    ],
+  },
+  {
+    name: 'showOff',
+    label: '得意地挺胸',
+    weight: 0.6,
+    cooldownMs: 20 * MINUTE,
+    energy: 'lively',
+    steps: [
+      { ms: ACTION_MS.puffChest, action: 'puffChest' },
+      { ms: 2500 },
+    ],
+  },
+  {
+    name: 'wiggle',
+    label: '自己害羞起来',
+    weight: 0.5,
+    cooldownMs: 20 * MINUTE,
+    steps: [
+      { ms: ACTION_MS.squirm, action: 'squirm' },
+      { ms: 2500 },
+    ],
+  },
 ])
 
 /** Which way a turn goes: -1 to the left of the screen, and 1 to the right. */
@@ -296,6 +410,8 @@ export const WAKE_SCENE: Scene = {
     { ms: 2900, face: 'surprised', intensity: 0.6, action: 'lookAround' },
     { ms: 2000, face: 'serious', action: 'deepBreath' },
     { ms: 1800, face: 'smile', intensity: 0.6, look: 'pointer', action: 'wave' },
+    // You are back: it shows before she can stop it.
+    { ms: ACTION_MS.hopTwice, action: 'hopTwice' },
   ],
 }
 

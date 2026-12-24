@@ -12,7 +12,7 @@
 
 import type { ActionName, FaceName, GestureName } from '../../shared/performances'
 import type { BodyKey, BodyValues } from './figure-motion'
-import type { ActionTracks, Channel, ChannelValues, MotionGroup, Track } from './performance-data'
+import type { ActionCue, ActionTracks, Channel, ChannelValues, MotionGroup, Track } from './performance-data'
 import type { PoseId } from './pose'
 import type { Spring } from './spring'
 
@@ -153,6 +153,8 @@ export interface PerformanceFrame {
   busy: 'full' | 'idle' | 'none'
   /** The offsets of the whole character. See `figure-motion.ts`. */
   body: BodyValues
+  /** The marks and words of the action whose time came with this frame. */
+  cues?: ActionCue[]
   /** A face just appeared: a blink of the motions does not close the eyes now. */
   eyesHeld: boolean
 }
@@ -179,6 +181,8 @@ interface Playing {
   idle: boolean
   /** It began in a pose that has the front only. */
   front: boolean
+  /** How many of its cues have gone out. */
+  cued: number
   /** She was picked up while it ran: its offsets of the whole character are gone. */
   noBody?: boolean
   /** How large and how fast this play is, and whether left and right are changed. */
@@ -319,7 +323,8 @@ export function createPerformer(options: PerformerOptions = {}) {
     const size = (): number => (vary ? 1 + (random() * 2 - 1) * VARIATION : 1)
     const amplitude = size()
     const rate = size()
-    return { name, startedAt: nowMs, idle, front, amplitude, rate, mirrored: vary && ACTIONS[name].mirror === true && random() < 0.5 }
+    // A lively one plays in full also in a scene of her own: at the idle frame rate a hop stutters.
+    return { name, startedAt: nowMs, idle: idle && !ACTIONS[name].lively, cued: 0, front, amplitude, rate, mirrored: vary && ACTIONS[name].mirror === true && random() < 0.5 }
   }
 
   /** The blink or the action that is stopped goes on as a residual on the eyes, so that they do not jump. */
@@ -392,8 +397,14 @@ export function createPerformer(options: PerformerOptions = {}) {
         return
       stance = next
       bodySprings.clear()
-      if (next === 'carry' && playing)
-        playing.noBody = true
+      if (next !== 'carry' || !playing)
+        return
+      playing.noBody = true
+      // The acting of a lively one would mix with the face of being picked up: it ends.
+      if (ACTIONS[playing.name].lively) {
+        release(playing, lastAt ?? playing.startedAt)
+        playing = undefined
+      }
     },
 
     /** The gesture that runs ends, smoothly. Another action goes on. */
@@ -455,6 +466,16 @@ export function createPerformer(options: PerformerOptions = {}) {
         playing = undefined
       if (blinking && isOver(blinking, nowMs))
         blinking = undefined
+
+      const cues: ActionCue[] = []
+      if (playing) {
+        const list = ACTIONS[playing.name].cues ?? []
+        const t = timeOf(playing, nowMs) / ACTIONS[playing.name].durationMs
+        while (playing.cued < list.length && list[playing.cued]![0] <= t) {
+          cues.push(list[playing.cued]![1])
+          playing.cued += 1
+        }
+      }
 
       const targets: ChannelValues = playing ? playValues(playing, nowMs) : {}
       const bodyTargets: BodyValues = playing ? playBody(playing, nowMs) : {}
@@ -555,7 +576,7 @@ export function createPerformer(options: PerformerOptions = {}) {
         values[channel] = clamp(values[channel]! * scale)
       }
       const gesture = playing && isGesture(playing.name) ? { name: playing.name, elapsedMs: timeOf(playing, nowMs) } : undefined
-      return { values, yaw, busy, body, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS, ...(gesture ? { gesture } : {}) }
+      return { values, yaw, busy, body, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS, ...(gesture ? { gesture } : {}), ...(cues.length > 0 ? { cues } : {}) }
     },
   }
 }
