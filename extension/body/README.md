@@ -12,6 +12,7 @@ The body process: window scanning and physics. It runs in an Electron utility pr
 | `ground.ts` | The range on a window edge, the follow rule, the shake detector, and the jump between windows. |
 | `window-seat.ts` | The rules for dropping her on a window edge by hand. |
 | `window-rules.ts` | When she may jump up or sit on a video window, and small window helpers. |
+| `hop.ts` | The jumps that she makes by herself: the speed to leave the ground with, and one jump or two. |
 | `window-tracker.ts` | The follower of the window she stands on. It works through a host interface, so a test can replace the system. |
 | `windows.swift` | Reads visible WindowServer geometry on the current desktop. |
 | `window-scanner.ts` | Polls and supervises the native helper and publishes changed snapshots inside the body process. |
@@ -128,6 +129,19 @@ the seat line and the soles of the sit pose in the world (`sit`), the character 
 - On the top edge she follows the window, falls when it is closed, moved by something else, shaken, or when it hides
   her, with the rules of the table below. The board has its own rules (above). The whole board must be inside the top edge, and the head must be in the work area. She
   can be lifted again from the seat.
+
+### Going somewhere by herself
+
+`body.go` names a display, a distance across it, the Dock edge or a top edge, and stand or sit. The character picks
+the place within 150 points of it, asks `hop.ts` for the jumps, crouches, and flies them with the same steps as a
+throw. An arc is aimed so that the slide after the landing ends at the place; a jump into a seat has no slide. In
+her own jump only the edge that she aims at takes her, and her head may go 16 points above the top of the screen,
+so that a seat near the top can be reached. She does not fall and leaves no reason behind: whatever takes her off
+(your hand, a game, a window that goes or moves) ends the trip with a code of `TRIP_REASONS`. Every `body.go` gets
+one end.
+
+Its frames have `own`, so the main layer draws no reaction to them. When the window under her comes to the front
+and stays there for 3 seconds, the body sends `body.in-the-way`.
 
 ### What the follower is told
 

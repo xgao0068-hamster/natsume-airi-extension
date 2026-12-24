@@ -420,3 +420,28 @@ describe('the idle time', () => {
     expect(watch(t, 600_000)).toEqual([])
   })
 })
+
+describe('director: a jump of her own', () => {
+  const impact = { kind: 'land' as const, vx: 300, vy: 1500 }
+
+  function jump(own: boolean) {
+    const t = setup()
+    const before = t.director.lastAttended
+    t.director.motion('air', 400, -900, undefined, own)
+    t.clock.advance(300)
+    t.director.motion('landing', 0, 0, impact, own)
+    t.clock.advance(3000)
+    return { ...t, before }
+  }
+
+  it('draws no reaction, and does not count as time with her', () => {
+    const t = jump(true)
+    expect(faces(t.sent)).toEqual([])
+    expect(actions(t.sent)).toEqual([])
+    expect(t.director.lastAttended).toBe(t.before)
+  })
+
+  it('differs from a throw, which does draw reactions', () => {
+    expect(faces(jump(false).sent)).not.toEqual([])
+  })
+})

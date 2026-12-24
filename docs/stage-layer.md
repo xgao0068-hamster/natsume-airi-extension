@@ -154,7 +154,8 @@ frame rate while she stands or sits.
 `npm run preview:stage` serves the stage page on the loopback address without AIRI, with buttons for
 every face, action, pose, and direction, a light and a dark ground, and three sizes. Under the stage is a small
 desktop of three displays with a few windows: 「丢起来」 runs the body process on it, with her place and her trail,
-and a drag with the mouse in the stage picks her up there. 「日常」 plays each scene of her own, one by one. It reads the Cubism
+and a drag with the mouse in the stage picks her up there. 「日常」 plays each scene of her own, one by one.
+「自己换地方」 runs her trips there: it draws her places, where she goes next, and why. It reads the Cubism
 Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
 
 ## A pose, its directions, and the hit region
