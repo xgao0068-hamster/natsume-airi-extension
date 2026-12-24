@@ -41,6 +41,7 @@ export const POSE_TRIGGERS: Readonly<Record<string, TriggerName>> = Object.freez
   watch: 'bedtime',
   stretch: 'sit',
   tray: 'meal',
+  pourTea: 'tea',
   akimbo: 'commandFailed',
   plugRed: 'chargingLow',
   plugGreen: 'charging',
@@ -54,6 +55,8 @@ export const POSE_TRIGGERS: Readonly<Record<string, TriggerName>> = Object.freez
   volDownMid: 'volume',
   volDownHigh: 'volume',
   unmute: 'unmute',
+  // A finger to her lips. Hammerspoon has no such gesture of its own.
+  mute: 'hushed',
   screenDim: 'screenDim',
   screenBright: 'screenBright',
 })

@@ -1,9 +1,9 @@
 /**
- * The rules of the gestures: when their pose shows, what it moves, how far the head may turn in it, and when
+ * The rules of the gestures: when their pose shows, what it moves, how far its parameters may go, and when
  * its model is released. It does not touch Live2D, so a test can run it.
  */
 
-import type { GestureDefinition, GestureName } from '../../shared/performances'
+import type { ActionName, GestureDefinition, GestureName } from '../../shared/performances'
 import type { PoseId } from './pose'
 import type { MotionState } from './pose-motion'
 
@@ -39,11 +39,43 @@ export function swingValue(name: GestureName, elapsedMs: number, reducedMotion =
   return { parameter: swing.parameter, value: value * (reducedMotion ? REDUCED_SWING_SCALE : 1) }
 }
 
-export function headLimitsOf(pose: PoseId): Readonly<Record<string, number>> | undefined {
+/** The value of a curve at a share of its time. It comes to each of its points softly, so that she stops there. */
+function curveAt(keys: ReadonlyArray<readonly [number, number]>, t: number): number {
+  const next = Math.max(1, keys.findIndex(([at]) => at >= t))
+  const [fromAt, from] = keys[next - 1]!
+  const [toAt, to] = keys[next]!
+  const u = Math.max(0, Math.min(1, (t - fromAt) / (toAt - fromAt)))
+  return from + (to - from) * u * u * (3 - 2 * u)
+}
+
+/**
+ * The parameters that the pose of a gesture writes now. Without `elapsedMs` the gesture does not play: the
+ * pose is fading in or out, and only what must not show at the start of its model is written.
+ */
+export function gestureValues(name: GestureName, elapsedMs: number | undefined, reducedMotion = false): Array<{ parameter: string, value: number }> {
+  const { curves = [], ms } = GESTURES[name] as GestureDefinition
+  if (elapsedMs === undefined)
+    return curves.flatMap(({ parameter, rest }) => rest === undefined ? [] : [{ parameter, value: rest }])
+  const swing = swingValue(name, elapsedMs, reducedMotion)
+  const t = Math.max(0, Math.min(1, elapsedMs / ms))
+  return [
+    ...(swing ? [swing] : []),
+    ...curves.map(({ parameter, keys, still }) => ({ parameter, value: curveAt(keys, t) * (reducedMotion && !still ? REDUCED_SWING_SCALE : 1) })),
+  ]
+}
+
+/** What plays when she is asked for an action: the older one, when the pose of a gesture that has one cannot show. */
+export function playedAction(name: ActionName, state: MotionState, front: boolean): ActionName {
+  if (!isGesture(name) || wantedPoseOf(state, name, front) === name)
+    return name
+  return (GESTURES[name] as GestureDefinition).fallback ?? name
+}
+
+export function limitsOf(pose: PoseId): Readonly<Record<string, number>> | undefined {
   return isGesture(pose) ? (GESTURES[pose] as GestureDefinition).limits : undefined
 }
 
-export function clampHead(
+export function clampPose(
   core: { getParameterValueById: (id: string) => number, setParameterValueById: (id: string, value: number) => void },
   limits: Readonly<Record<string, number>> | undefined,
 ): void {

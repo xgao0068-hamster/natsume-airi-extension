@@ -237,6 +237,8 @@ export class MainLayer {
   /** The reasons of the desktop watchers. A `quiet` command neither sets nor clears them. */
   private readonly deskQuiet = new Set<DeskQuietReason>()
   private game = false
+  /** Whether Hammerspoon has her own voice muted, as it told last. */
+  private ownMuted: boolean | undefined
   private lastSentVisible: boolean | undefined
   private scale = 1
   /** The drawn body in the window, as the stage measured it. */
@@ -1356,10 +1358,13 @@ export class MainLayer {
         this.postToStage({ v: 1, type: 'bubble.show', text: command.text })
         this.control?.publishVoice({ event: 'silent', id: command.id })
         return
+      case 'voice-gate':
+        this.answerMute(command.muted)
+        this.speech?.command(command)
+        return
       case 'voice-stop':
       case 'voice-hold':
       case 'voice-config':
-      case 'voice-gate':
       case 'app-open-hold':
         this.speech?.command(command)
         return
@@ -1444,6 +1449,14 @@ export class MainLayer {
       case 'act':
         this.act(command.name)
     }
+  }
+
+  /** You muted her voice: a finger to her lips. The first report only says how things are. */
+  private answerMute(muted: boolean): void {
+    const before = this.ownMuted
+    this.ownMuted = muted
+    if (before === false && muted && !this.quiet && this.effectiveVisible())
+      this.director.trigger('hushed')
   }
 
   /** Changes the reasons to be quiet, and carries out what follows from them. */
