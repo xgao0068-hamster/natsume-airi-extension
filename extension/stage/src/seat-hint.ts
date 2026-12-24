@@ -1,11 +1,12 @@
 import type { Rect, Size } from './geometry'
 
 /**
- * The line that shows where she will sit, and the board under her when she sits below the top edge of a window.
+ * The line that shows where she will sit, and the swing under her when she sits below the top edge of a window:
+ * a wooden board on two ropes that hang from the top of the stage window.
  *
  * The rules of the seat (which edge takes her, and when the line is sure) are in `body/window-seat.ts`, and the
  * body process sends the line in screen points. This file only turns it into places in the stage window, so
- * a test can run it. The page draws it with CSS (`seat-hint-view.ts`).
+ * a test can run it. The page draws the line with CSS and the swing with SVG (`seat-hint-view.ts`).
  */
 
 /** The look of the line, in CSS pixels. A dashed line is a hint, and a solid one is sure. */
@@ -17,10 +18,6 @@ export const HINT_LINE = Object.freeze({
   minWidth: 12,
 })
 
-/** The time that the board needs to open, in milliseconds (`windowseat` of the design). */
-export const BOARD_OPEN_MS = 170
-/** The thickness of the board, in CSS pixels. */
-export const BOARD_THICKNESS = 6
 /** The share of the width of her figure that the board takes. */
 export const BOARD_FIGURE_SHARE = 0.85
 
@@ -64,6 +61,11 @@ export interface BoardBox {
   height: number
 }
 
+/** The thickness of the board, in CSS pixels. A wider board is thicker. */
+export function boardThickness(width: number): number {
+  return Math.round(Math.max(8, Math.min(16, width * 0.07)))
+}
+
 /**
  * The board under her when she sits below the top edge of a window. Its top is the seat line of the sit pose,
  * and it is centered under her figure, a little narrower than the figure. Like the line, it stays inside the
@@ -76,13 +78,94 @@ export function boardBox(window: Size, figure: Rect, seatY: number): BoardBox {
     left: Math.max(HINT_LINE.inset, Math.min(window.width - HINT_LINE.inset - width, centered)),
     top: seatY,
     width,
-    height: BOARD_THICKNESS,
+    height: boardThickness(width),
   }
 }
 
-/** How far the board is open at `elapsedMs` after it began to open, from 0 to 1. With reduced motion it is open at once. */
-export function boardOpenProgress(elapsedMs: number, reducedMotion: boolean): number {
-  if (reducedMotion || !(elapsedMs > 0))
-    return reducedMotion ? 1 : 0
-  return Math.min(1, elapsedMs / BOARD_OPEN_MS)
+/** The sizes and colors of the swing. They are the same on a light and on a dark background. */
+export const SWING = Object.freeze({
+  /** The ropes start this far above the window, so they stay whole while the board drops in. */
+  ropeAbove: 40,
+  /** The distance from an end of the board to its rope, as a share of the width. */
+  ropeInset: 0.07,
+  ropeWidth: 2.4,
+  /** The distance between two turns of the twisted rope. */
+  twist: 4,
+  rope: '#e6d5b3',
+  ropeTwist: '#ac9066',
+  ropeRim: '#8a7150',
+  woodTop: '#c48d5e',
+  woodFront: '#8c5836',
+  woodLight: '#e4bb8c',
+  woodGrain: '#6f4228',
+  woodRim: '#5c3721',
+  shadow: '#24160e',
+})
+
+export interface Shape {
+  tag: 'rect' | 'path' | 'ellipse'
+  /** Presentation attributes of SVG. The policy of the page does not allow a style attribute. */
+  attrs: Readonly<Record<string, string | number>>
+}
+
+/** A number with at most two decimals. */
+function round(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+/** The place of the two ropes, from the left end of the board. */
+export function ropePlaces(width: number): [left: number, right: number] {
+  const inset = round(Math.max(5, width * SWING.ropeInset))
+  return [inset, round(width - inset)]
+}
+
+/**
+ * The shapes of the swing, back to front. The origin is the left end of the board at the top of the window, so
+ * the board begins at `box.top`: the seat line. The page puts them all behind her.
+ */
+export function swingShapes(box: BoardBox): Shape[] {
+  const { width, top, height } = box
+  const w = SWING.ropeWidth
+  const shapes: Shape[] = []
+  const line = (d: string, stroke: string, strokeWidth: number, opacity = 1): void => {
+    shapes.push({ tag: 'path', attrs: { d, 'fill': 'none', stroke, 'stroke-width': strokeWidth, 'stroke-linecap': 'round', 'opacity': opacity } })
+  }
+  const oval = (cx: number, cy: number, rx: number, ry: number, attrs: Shape['attrs']): void => {
+    shapes.push({ tag: 'ellipse', attrs: { cx: round(cx), cy: round(cy), rx: round(rx), ry: round(ry), ...attrs } })
+  }
+
+  // A soft shadow below the board: three faint ovals, one over the other.
+  for (const share of [0.5, 0.42, 0.32])
+    oval(width / 2, top + height + 5, width * share, height * share, { fill: SWING.shadow, opacity: 0.06 })
+
+  const ropes = ropePlaces(width)
+  for (const x of ropes) {
+    const rope = `M ${x} ${-SWING.ropeAbove} V ${round(top + 1)}`
+    line(rope, SWING.ropeRim, w + 1.2)
+    line(rope, SWING.rope, w)
+    let turns = ''
+    for (let y = -SWING.ropeAbove + SWING.twist; y < top - 2; y += SWING.twist)
+      turns += `M ${round(x - w / 2)} ${round(y + 1)} L ${round(x + w / 2)} ${round(y - 1)} `
+    line(turns.trim(), SWING.ropeTwist, 0.9)
+  }
+
+  // The board: a darker front edge, and the lit top over it.
+  shapes.push({ tag: 'rect', attrs: { x: 0, y: top, width: round(width), height, 'rx': 3.5, 'fill': SWING.woodFront, 'stroke': SWING.woodRim, 'stroke-width': 1 } })
+  const face = round(height * 0.45)
+  shapes.push({ tag: 'rect', attrs: { x: 0.5, y: round(top + 0.5), width: round(width - 1), height: face, rx: 3, fill: SWING.woodTop } })
+  line(`M 3 ${round(top + 1.4)} H ${round(width - 3)}`, SWING.woodLight, 1, 0.85)
+  // The grain.
+  const at = (share: number): number => round(width * share)
+  line(`M ${at(0.08)} ${round(top + face * 0.6)} Q ${at(0.26)} ${round(top + face * 0.3)} ${at(0.46)} ${round(top + face * 0.65)}`, SWING.woodGrain, 0.8, 0.35)
+  line(`M ${at(0.55)} ${round(top + height * 0.68)} Q ${at(0.72)} ${round(top + height * 0.58)} ${at(0.93)} ${round(top + height * 0.72)}`, SWING.woodGrain, 0.8, 0.45)
+  line(`M ${at(0.14)} ${round(top + height * 0.76)} Q ${at(0.28)} ${round(top + height * 0.86)} ${at(0.42)} ${round(top + height * 0.74)}`, SWING.woodGrain, 0.8, 0.4)
+
+  // The knots: the rope goes through the board, with a turn above it and a short end below.
+  for (const x of ropes) {
+    const knot = { 'fill': SWING.rope, 'stroke': SWING.ropeRim, 'stroke-width': 0.8 }
+    oval(x, top + 1, w * 1.3, w * 0.85, knot)
+    line(`M ${x} ${round(top + height)} l -1 ${round(w * 2.2)}`, SWING.rope, w * 0.8)
+    oval(x, top + height + w * 0.5, w * 1.1, w * 0.8, knot)
+  }
+  return shapes
 }

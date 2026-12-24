@@ -70,6 +70,12 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     windowSize: () => ({ width: window.innerWidth, height: window.innerHeight }),
   })
 
+  // The swing is placed again when the window or the figure changes.
+  let swinging = false
+  function placeSwing(): void {
+    seatView.setBoard(swinging, scene?.body.body, scene?.poses?.sit.seatY)
+  }
+
   /**
    * Tells the main layer where the drawn body is in the window. The body process stands her feet on
    * a window edge by it. A body that could not be measured gets a guess from the size of the window.
@@ -122,6 +128,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     bubbleRect: () => bubble.currentRect,
     onGeometry: () => {
       publishFigure()
+      placeSwing()
       bubble.relayout()
     },
   })
@@ -212,8 +219,9 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         if (message.state === 'standing')
           pointer.cancelDrag()
         stage.setMotion(message.state, message.vx, message.vy)
-        // The board is under her while she sits below the top edge of a window. It closes when she leaves.
-        seatView.setBoard(message.state === 'sitting' && message.board === true, stage.body.body, stage.poses?.sit.seatY)
+        // The swing is under her while she sits below the top edge of a window. It fades when she leaves.
+        swinging = message.state === 'sitting' && message.board === true
+        placeSwing()
         // The line is only for a body that is held.
         if (message.state !== 'held')
           seatView.setHint(undefined)
@@ -229,6 +237,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   window.addEventListener('resize', () => {
     resolutionWatch.check()
     stage.resize({ width: window.innerWidth, height: window.innerHeight })
+    placeSwing()
     bubble.relayout()
     publishFigure()
   })

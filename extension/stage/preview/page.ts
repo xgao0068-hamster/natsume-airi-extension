@@ -95,6 +95,28 @@ section('姿势', [
 section('表情', FACE_NAMES.map((name, index) => [`${index + 1} ${FACES[name].label}`, () => showFace(name)]))
 section('动作', ACTION_NAMES.map((name, index) => [`${FACE_NAMES.length + index + 1} ${ACTIONS[name].label}`, () => playAction(name)]))
 
+/** A line of the seat at a place in the stage window. The stage takes it in screen points. */
+function seatHint(state: 'hint' | 'sure'): void {
+  const box = stage.getBoundingClientRect()
+  const inner = stage.contentWindow!
+  send({ v: 1, type: 'seat.hint', state, x1: inner.screenX + box.width * 0.2, x2: inner.screenX + box.width * 0.8, y: inner.screenY + box.height * 0.65 })
+}
+
+section('秋千', [
+  ['坐秋千', () => send({ v: 1, type: 'motion.set', state: 'sitting', board: true })],
+  ['下秋千', () => send({ v: 1, type: 'motion.set', state: 'standing' })],
+  ['浅底', () => { screen.className = 'light' }],
+  ['深底', () => { screen.className = 'dark' }],
+  ['找座位（虚线）', () => {
+    send({ v: 1, type: 'motion.set', state: 'held' })
+    seatHint('hint')
+  }],
+  ['确定（木板轮廓）', () => {
+    send({ v: 1, type: 'motion.set', state: 'held' })
+    seatHint('sure')
+  }],
+])
+
 window.addEventListener('message', (event) => {
   if (event.source !== stage.contentWindow)
     return

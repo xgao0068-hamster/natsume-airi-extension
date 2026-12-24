@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { BOARD_OPEN_MS, BOARD_THICKNESS, boardBox, boardOpenProgress, HINT_LINE, hintLineInWindow } from './seat-hint'
+import { boardBox, boardThickness, HINT_LINE, hintLineInWindow, ropePlaces, SWING, swingShapes } from './seat-hint'
 
 const window = { width: 360, height: 520 }
 
@@ -43,7 +43,7 @@ describe('the board', () => {
   it('has its top on the seat line, and is centered under the figure and narrower than it', () => {
     const board = boardBox(window, { x: 40, y: 90, width: 280, height: 420 }, 300)
     expect(board.top).toBe(300)
-    expect(board.height).toBe(BOARD_THICKNESS)
+    expect(board.height).toBe(boardThickness(board.width))
     expect(board.width).toBeLessThan(280)
     expect(board.left + board.width / 2).toBeCloseTo(180)
   })
@@ -53,17 +53,35 @@ describe('the board', () => {
     expect(board.left).toBeGreaterThanOrEqual(0)
     expect(board.left + board.width).toBeLessThanOrEqual(100)
   })
+})
 
-  it('opens in 0.17 seconds', () => {
-    expect(BOARD_OPEN_MS).toBe(170)
-    expect(boardOpenProgress(0, false)).toBe(0)
-    expect(boardOpenProgress(85, false)).toBeCloseTo(0.5)
-    expect(boardOpenProgress(170, false)).toBe(1)
-    expect(boardOpenProgress(5000, false)).toBe(1)
+describe('the swing', () => {
+  const box = boardBox(window, { x: 40, y: 90, width: 280, height: 420 }, 300)
+  const paths = swingShapes(box).filter(shape => shape.tag === 'path').map(shape => String(shape.attrs.d))
+
+  it('hangs on two ropes from above the window, inside the ends of the board', () => {
+    const [left, right] = ropePlaces(box.width)
+    expect(left).toBeGreaterThan(0)
+    expect(right).toBeLessThan(box.width)
+    for (const x of [left, right])
+      expect(paths).toContain(`M ${x} ${-SWING.ropeAbove} V ${box.top + 1}`)
   })
 
-  it('is open at once with reduced motion', () => {
-    expect(boardOpenProgress(0, true)).toBe(1)
-    expect(boardOpenProgress(10, true)).toBe(1)
+  it('has a thick board with its top on the seat line, lit on top and dark in front', () => {
+    const rects = swingShapes(box).filter(shape => shape.tag === 'rect')
+    expect(rects.map(rect => rect.attrs.fill)).toEqual([SWING.woodFront, SWING.woodTop])
+    expect(rects[0]?.attrs).toMatchObject({ y: 300, height: box.height })
+    expect(box.height).toBeGreaterThanOrEqual(8)
+  })
+
+  it('is thicker when it is wider, within limits', () => {
+    expect(boardThickness(60)).toBe(8)
+    expect(boardThickness(180)).toBeGreaterThan(boardThickness(120))
+    expect(boardThickness(2000)).toBe(16)
+  })
+
+  it('uses only presentation attributes, so the policy of the page allows it', () => {
+    for (const shape of swingShapes(box))
+      expect(Object.keys(shape.attrs)).not.toContain('style')
   })
 })

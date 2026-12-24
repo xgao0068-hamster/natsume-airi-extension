@@ -7,9 +7,9 @@
   --bubble-bg: #151917;
   --bubble-fg: #efe6d2;
   --bubble-rule: #efe6d2;
-  /* The line of the seat and the board: the accent of the tokens, with the ground color around it so it is read on any window. */
-  --seat-line: #9fb8a4;
-  --seat-halo: #151917;
+  /* The line of the seat: the brown of the swing, with a dark rim so it is read on any window. */
+  --seat-line: #c99a68;
+  --seat-halo: rgb(61 36 22 / 55%);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   color-scheme: dark light;
 }
@@ -19,8 +19,6 @@
     --bubble-bg: #f4ecdc;
     --bubble-fg: #1f2e28;
     --bubble-rule: #1f2e28;
-    --seat-line: #2f5245;
-    --seat-halo: #f4ecdc;
   }
 }
 
@@ -126,50 +124,70 @@ body {
     visibility 0s;
 }
 
+/* A sure line is the outline of the board. Its height is near the one of the swing. */
 #seat-hint.sure {
-  border-top-style: solid;
+  height: 12px;
+  border: 2px solid var(--seat-line);
+  border-radius: 4px;
 }
 
-/* The board under her when she sits below the top edge of a window. It opens from the middle in 170 ms. */
+/*
+ * The swing under her when she sits below the top edge of a window. It drops from above in 250 ms with a small
+ * bounce, then it does not move, and it fades when she leaves.
+ */
 #seat-board {
   position: absolute;
   left: 0;
   top: 0;
-  box-sizing: border-box;
-  border: 2px solid var(--seat-line);
-  outline: 1px solid var(--seat-halo);
-  background: var(--seat-halo);
   pointer-events: none;
   visibility: hidden;
   opacity: 0;
-  transform: scaleX(0);
-  transform-origin: 50% 0;
   transition:
-    transform 170ms var(--ease),
-    opacity 60ms var(--ease),
-    visibility 0s linear 60ms;
+    opacity 160ms var(--ease),
+    visibility 0s linear 160ms;
+}
+
+#seat-board svg {
+  display: block;
+  overflow: visible;
 }
 
 #seat-board.shown {
   visibility: visible;
   opacity: 1;
-  transform: none;
   transition:
-    transform 170ms var(--ease),
-    opacity 60ms var(--ease),
+    opacity 120ms var(--ease),
     visibility 0s;
+  animation: swing-drop 250ms var(--ease);
+}
+
+@keyframes swing-drop {
+  0% {
+    transform: translateY(-28px);
+  }
+
+  65% {
+    transform: translateY(3px);
+  }
+
+  82% {
+    transform: translateY(-1px);
+  }
+
+  100% {
+    transform: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   #seat-hint,
-  #seat-hint.shown,
-  #seat-board,
-  #seat-board.shown {
+  #seat-hint.shown {
     transition: none;
   }
 
-  #seat-board {
-    transform: none;
+  /* The swing only fades. */
+  #seat-board.shown {
+    animation: none;
   }
 
   #bubble,

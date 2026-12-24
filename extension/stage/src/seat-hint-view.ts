@@ -1,19 +1,21 @@
 import type { Rect, Size } from './geometry'
-import type { ScreenHint } from './seat-hint'
+import type { BoardBox, ScreenHint } from './seat-hint'
 
-import { boardBox, hintLineInWindow } from './seat-hint'
+import { boardBox, hintLineInWindow, swingShapes } from './seat-hint'
+
+const SVG = 'http://www.w3.org/2000/svg'
 
 export interface SeatHintViewOptions {
   /** The dashed or solid line. */
   line: HTMLElement
-  /** The board under her. */
+  /** The swing under her. It gets an SVG drawing. */
   board: HTMLElement
   /** The size of the stage window. */
   windowSize: () => Size
 }
 
 /**
- * The line of the seat and the board, on the page.
+ * The line of the seat and the swing, on the page.
  *
  * The places come from `seat-hint.ts`. This class only sets them on two elements, and follows the window while a line
  * is shown: the line is kept in screen points, and the window moves with the pointer, so the line is placed again
@@ -23,6 +25,7 @@ export class SeatHintView {
   private hint: ScreenHint | undefined
   private frame: number | undefined
   private boardOn = false
+  private drawn = ''
 
   constructor(private readonly options: SeatHintViewOptions) {}
 
@@ -40,7 +43,7 @@ export class SeatHintView {
     this.frame ??= requestAnimationFrame(this.tick)
   }
 
-  /** Opens the board under her at the seat line, or closes it. */
+  /** Lets the swing down to the seat line under her, or takes it away. */
   setBoard(on: boolean, figure: Rect | undefined, seatY: number | undefined): void {
     const { board } = this.options
     if (!on || !figure || seatY === undefined) {
@@ -49,16 +52,34 @@ export class SeatHintView {
       return
     }
     const box = boardBox(this.options.windowSize(), figure, seatY)
-    board.style.left = `${box.left}px`
-    board.style.top = `${box.top}px`
-    board.style.width = `${box.width}px`
-    board.style.height = `${box.height}px`
+    this.draw(box)
     if (!this.boardOn) {
       this.boardOn = true
-      // The class goes on after the first layout, so that the board opens from where it stands.
+      // The class goes on after the first layout, so that the drop starts from above.
       void board.offsetWidth
       board.classList.add('shown')
     }
+  }
+
+  private draw(box: BoardBox): void {
+    const key = JSON.stringify(box)
+    if (key === this.drawn)
+      return
+    this.drawn = key
+    const { board } = this.options
+    board.style.left = `${box.left}px`
+    board.style.width = `${box.width}px`
+    board.style.height = `${box.top + box.height}px`
+    const svg = document.createElementNS(SVG, 'svg')
+    svg.setAttribute('width', String(box.width))
+    svg.setAttribute('height', String(box.top + box.height))
+    for (const shape of swingShapes(box)) {
+      const element = document.createElementNS(SVG, shape.tag)
+      for (const [name, value] of Object.entries(shape.attrs))
+        element.setAttribute(name, String(value))
+      svg.append(element)
+    }
+    board.replaceChildren(svg)
   }
 
   private place(): void {

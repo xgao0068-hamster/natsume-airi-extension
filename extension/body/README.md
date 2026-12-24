@@ -60,10 +60,30 @@ reports. The bottom of the figure is the sole, and the gap below it is the foot 
   full screen moves the floor between the screen bottom and the work-area bottom. When her display is
   disconnected, she goes to the main one.
 - A full-screen window can be sat on, on the board below its top edge, when she is put there by hand. A throw
-  never lands on its top edge. The toolbar that the window slides out does not hide the edge. When the window
-  leaves full screen (its size changes), she falls.
-- When the scanner fails, she forgets the windows and goes from a window to the Dock edge. She stands and sits on a
-  window again only after the new scanner sent a list.
+  never lands on its top edge. The toolbar that the window slides out does not hide the edge.
+- When the scanner fails, she forgets the windows and goes from a window to the Dock edge (from the board only
+  when no new list came after 0.8 seconds). She stands and sits on a window again only after the new scanner sent a
+  list.
+
+### On the board
+
+The board is under her on a full-screen window and on a window at the top of the screen. There only these take her
+off, and each must hold for 0.8 seconds without a break (`watchBoard`):
+
+| What | Reason |
+| --- | --- |
+| The window is gone: closed, minimized, or hidden. | `closed`, `app-hidden` |
+| It is gone after a Space switch. | `space-change` |
+| A full-screen window has another size than when she sat. | `left-full-screen` |
+| One window in front covers at least half of the area of hers. | `covered` |
+| The window list is lost. | `windows-lost` |
+
+Lifting her and a game take her off at once. A menu, a notice, a player control bar, a small window, a shake, a drag
+of another window, and a moment of wrong geometry do not. A window at the top that is moved takes her along, and one
+that becomes narrower than the board keeps her at its middle.
+
+Every time she leaves a window, the frame has `fell` with a code, and the main layer keeps the latest 20 for the
+`falls` command.
 
 ### Sitting
 
@@ -83,8 +103,8 @@ the seat line and the soles of the sit pose in the world (`sit`), the character 
 - A release with a solid line puts her on the window: the seat line of the pose is on the top edge, or on the board.
   The frame has `sitting`. A release without a solid line is as before: she stands on a top edge that is near, or she
   flies. A throw that lands on an edge makes her stand. Nothing sits in a game, or without the sit pose in the world.
-- She follows the window, falls when it is closed, moved by something else, shaken, or when it hides her, with the rules
-  of the table below. The whole board must be inside the top edge, and the head must be in the work area. She
+- On the top edge she follows the window, falls when it is closed, moved by something else, shaken, or when it hides
+  her, with the rules of the table below. The board has its own rules (above). The whole board must be inside the top edge, and the head must be in the work area. She
   can be lifted again from the seat.
 
 ### What the follower is told
