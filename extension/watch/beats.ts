@@ -57,8 +57,10 @@ export function parseBeatLine(line: string): BeatLine | undefined {
     return { kind: 'permission', granted: value.granted }
   if (value?.kind === 'failed')
     return { kind: 'failed' }
-  const { t, hop, low, full } = value ?? {}
-  if (value?.kind === 'sound' && finite(t) && finite(hop) && hop > 5 && hop < 100 && loudness(low) && loudness(full) && low.length === full.length)
+  if (value?.kind !== 'sound')
+    return undefined
+  const { t, hop, low, full } = value
+  if (finite(t) && finite(hop) && hop > 5 && hop < 100 && loudness(low) && loudness(full) && low.length === full.length)
     return { kind: 'sound', t, hop, low, full }
   return undefined
 }
