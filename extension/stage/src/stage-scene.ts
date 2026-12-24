@@ -839,7 +839,7 @@ export class StageScene {
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
       if (isGesture(loaded.pose)) {
         const gesture = this.frame.gesture?.name === loaded.pose ? this.frame.gesture : undefined
-        for (const { parameter, value } of gestureValues(loaded.pose, gesture?.elapsedMs, this.reducedMotion, gesture?.knees))
+        for (const { parameter, value } of gestureValues(loaded.pose, gesture?.elapsedMs, this.reducedMotion, gesture?.knees, gesture?.size))
           core.setParameterValueById(parameter, value)
       }
       // What the motions, the face, and the action gave the eyes: they shut at once and open slowly.

@@ -49,7 +49,7 @@ function curveAt(keys: ReadonlyArray<readonly [number, number]>, t: number): num
  * pose is fading in or out, and only what must not show at the start of its model is written. `knees` is the
  * value of the parameter that goes with her knees, for a gesture that has one.
  */
-export function gestureValues(name: GestureName, elapsedMs: number | undefined, reducedMotion = false, knees = 0): Array<{ parameter: string, value: number }> {
+export function gestureValues(name: GestureName, elapsedMs: number | undefined, reducedMotion = false, knees = 0, size = 1): Array<{ parameter: string, value: number }> {
   const { curves = [], ms } = GESTURES[name] as GestureDefinition
   const follows = kneesOf(name)
   const scale = reducedMotion ? REDUCED_CURVE_SCALE : 1
@@ -58,7 +58,7 @@ export function gestureValues(name: GestureName, elapsedMs: number | undefined, 
     return [...curves.flatMap(({ parameter, rest }) => rest === undefined ? [] : [{ parameter, value: rest }]), ...followed]
   const t = Math.max(0, Math.min(1, elapsedMs / ms))
   return [
-    ...curves.map(({ parameter, keys, still }) => ({ parameter, value: curveAt(keys, t) * (still ? 1 : scale) })),
+    ...curves.map(({ parameter, keys, still }) => ({ parameter, value: curveAt(keys, t) * (still ? 1 : scale * Math.min(1, size)) })),
     ...followed,
   ]
 }
