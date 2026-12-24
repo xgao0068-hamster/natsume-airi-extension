@@ -1,4 +1,4 @@
-import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, SilentReason, StageInbound, TriggerName } from '../shared'
+import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FallEntry, SilentReason, StageInbound, TriggerName } from '../shared'
 import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
@@ -9,7 +9,7 @@ import type { ReactionState, ReactionStep } from './reactions'
 import type { DisplayPort, StageWindowPort } from './stage-window'
 import type { SpawnChild } from './supervisor'
 
-import { ACTION_NAMES, FACE_NAMES, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, TRIGGER_NAMES } from '../shared'
+import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, TRIGGER_NAMES } from '../shared'
 import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
 import { openControlSocket } from './control-socket'
@@ -228,6 +228,8 @@ export class MainLayer {
   /** The echo of an event that is on the way from Hammerspoon. */
   private echoes: Array<{ name: string, until: number }> = []
   private disposed = false
+  /** The latest reasons why she left a window. They are only read with the `falls` command. */
+  private falls: FallEntry[] = []
   private started = false
 
   constructor(private readonly deps: MainLayerDeps) {
@@ -1053,6 +1055,7 @@ export class MainLayer {
       guard: this.guard,
       onCommand: command => this.handleCommand(command),
       readAiriState: async () => this.deps.readOfficialChatState?.() ?? 'unknown',
+      readFalls: () => [...this.falls],
     })
     if (result.ok) {
       if (this.disposed)
@@ -1248,6 +1251,9 @@ export class MainLayer {
   }
 
   private handleFrame(frame: Extract<BodyOutbound, { type: 'body.frame' }>): void {
+    // The reason is kept even when the frame does not move the window.
+    if (frame.fell)
+      this.falls = [...this.falls, { at: new Date().toISOString(), reason: frame.fell }].slice(-FALL_LOG_SIZE)
     const window = this.window
     if (!window || window.isDestroyed() || this.drag.active)
       return

@@ -21,6 +21,7 @@
  * the sizes are multiplied by the share of the two.
  */
 import type { Rect, WindowRect } from './geometry'
+import type { FallReason } from '../shared/messages'
 import type { BodyState, Impact, Landing, Segment, World } from './physics'
 import type { WindowSnapshot } from './window-scanner'
 import type { Pending, SeatTarget, SeatWindow } from './window-seat'
@@ -28,9 +29,10 @@ import type { CharacterPort, GroundState, MoveResult, Timer, WindowLine, WindowT
 
 import { follow, LEFT, MINW, RIGHT } from './ground'
 import { advance, body as figureOf, K, recover, segments, snap } from './physics'
-import { covers, ownToolbar, same } from './window-rules'
+import { FALL_REASONS } from '../shared/messages'
+import { covers, coversMost, ownToolbar, same } from './window-rules'
 import { confirm, SEAT, target as seatTarget, viewport } from './window-seat'
-import { createWindowTracker } from './window-tracker'
+import { createWindowTracker, SETTLE_SECONDS } from './window-tracker'
 
 /** The scan rates that the character asks for, in Hz. The body process takes the larger of this and the rate that was configured. */
 export const SCAN_IDLE_HZ = 5
@@ -50,6 +52,8 @@ const MISSING_WINDOW_SECONDS = 0.6
 /** A drag that does not change in this many seconds is over. */
 const DRAG_END_SECONDS = 0.2
 const DRAG_WATCH_SECONDS = 0.05
+/** A missing window this soon after a Space switch is on the desktop that was left. */
+const SPACE_GONE_SECONDS = 2
 /** The tick of the follower in the tracker. It is driven by the snapshots, not by a timer. */
 const FRAME_HOOK_SECONDS = 1 / 30
 
@@ -94,6 +98,8 @@ export interface FrameOut {
   sitting?: { below: boolean }
   /** She hit the ground, a side, or the top since the last frame. The velocity is the one just before the hit. */
   impact?: Impact
+  /** She left a window in this frame, and why. */
+  fell?: FallReason
 }
 
 export interface CharacterDeps {
@@ -259,6 +265,15 @@ export function createCharacter(deps: CharacterDeps) {
   let fallingToFloor = false
   let away = false
   let spaceChange: object | undefined
+  let spaceChangedAt = Number.NEGATIVE_INFINITY
+  /** Set while she waits on the board to see whether the trouble with her window stays. */
+  let boardWait: { prevWins: readonly WindowRect[] } | undefined
+  /** The window list was lost and no new one has come. */
+  let listLost = false
+  /** Why she leaves a window, for the next frame. */
+  let fellWhy: FallReason | undefined
+  /** The reason that the follower logged last, just before it calls `fall`. */
+  let trackerWhy: string | undefined
   let missingWindow: { id: number } | undefined
   let recentWindowMotion: { id: number, x: number, y: number, at: number } | undefined
   let stopped = false
@@ -350,6 +365,10 @@ export function createCharacter(deps: CharacterDeps) {
       return
     seq = { x, y, kind: on.kind, id, sit: sitKey }
     const frame: FrameOut = { x, y, standingOn: on, events: [...new Set(all)].slice(0, 8) }
+    if (fellWhy) {
+      frame.fell = fellWhy
+      fellWhy = undefined
+    }
     if (sit)
       frame.sitting = { below: sit.below }
     if (impact)
@@ -368,6 +387,18 @@ export function createCharacter(deps: CharacterDeps) {
     else if (ground.kind === 'window')
       hz = SCAN_ON_WINDOW_HZ
     deps.scanRate(hz)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Why she left a window
+  // ---------------------------------------------------------------------------
+
+  /** Keeps the reason when she is on a window now. A reason is a code of `FALL_REASONS`, maybe with a detail after `:`. */
+  function noteFall(why: string | undefined) {
+    if (mode !== 'stand' || ground.kind !== 'window')
+      return
+    const head = why?.split(':')[0]
+    fellWhy = FALL_REASONS.find(reason => reason === head) ?? 'unknown'
   }
 
   // ---------------------------------------------------------------------------
@@ -431,6 +462,7 @@ export function createCharacter(deps: CharacterDeps) {
     stopLoop()
     mode = 'stand'
     sitting = undefined
+    boardWait = undefined
     b.vx = 0
     b.vy = 0
     b.x = clampX(b.x)
@@ -507,9 +539,11 @@ export function createCharacter(deps: CharacterDeps) {
     emitFrame()
   }
 
-  function startFall(vx: number, vy: number, events: FrameEvent[], toFloor = false) {
+  function startFall(vx: number, vy: number, events: FrameEvent[], toFloor = false, why?: string) {
     if (!layout)
       return
+    noteFall(why)
+    boardWait = undefined
     if (game)
       return standOnDock(events)
     const [cx, cy] = capSpeed(vx, vy)
@@ -549,25 +583,28 @@ export function createCharacter(deps: CharacterDeps) {
     const lay = layout
     const sit = lay?.sit
     if (!lay || !sit) {
-      startFall(0, 0, ['left-window'])
+      startFall(0, 0, ['left-window'], false, 'no-seat')
       return { ok: false, reason: 'no-seat' }
     }
-    // The window left full screen. A window that only slides with a change of desktop keeps its size.
-    if (ground.fullscreen && ground.f && (Math.abs(f.w - ground.f.w) > 2 || Math.abs(f.h - ground.f.h) > 2)) {
-      startFall(0, 0, ['left-window'])
-      return { ok: false, reason: 'left-full-screen' }
-    }
-    const { lo, hi } = seatRange(f)
+    // The window left full screen, or its size is wrong for a moment. She stays where she is, and `watchBoard` decides.
+    if (leftFullScreen(f))
+      return { ok: true }
+    let { lo, hi } = seatRange(f)
     if (hi < lo) {
-      startFall(0, 0, ['left-window'])
-      return { ok: false, reason: 'window-too-narrow' }
+      // A narrow window is not a reason to leave the board: she sits at its middle.
+      if (!ground.board) {
+        startFall(0, 0, ['left-window'], false, 'window-too-narrow')
+        return { ok: false, reason: 'window-too-narrow' }
+      }
+      lo = hi = (lo + hi) / 2
     }
     // A window that is dragged to another display takes her to it.
     useArea(areaAt(Math.max(lo, Math.min(hi, f.x + seat)) + middle(), f.y + 1))
     const edge = f.y + (seated.below ? SEAT.boardDepth * sit.k : 0)
-    // The head must stay in the work area, as when she stands.
-    if (edge - sit.height < lay.workArea.y - 1) {
-      startFall(0, 0, ['left-window'])
+    // The head must stay in the work area, as when she stands. The board goes no higher than her window can, so
+    // on the board the head is always in it.
+    if (!seated.below && edge - sit.height < lay.workArea.y - 1) {
+      startFall(0, 0, ['left-window'], false, 'no-room-above')
       return { ok: false, reason: 'no-room-above' }
     }
     b.x = Math.max(lo, Math.min(hi, f.x + seat))
@@ -583,7 +620,87 @@ export function createCharacter(deps: CharacterDeps) {
    * the menu bar, or take her head off the screen.
    */
   function highestSeat(lay: Layout, sit: SitLayout): number {
-    return lay.workArea.y + lay.windowHeight - sit.drop
+    // In full screen the top is the one of the display. A moment in which the screen does not look full screen
+    // must not move her down by the menu bar.
+    const area = lay.displayArea
+    const display = ground.fullscreen
+      ? lay.displayBounds.find(bounds => hasPoint(bounds, area.x + area.w / 2, area.y + area.h / 2))
+      : undefined
+    return (display ?? lay.workArea).y + lay.windowHeight - sit.drop
+  }
+
+  /** Whether the full-screen window under her has another size than when she sat. A window that only slides keeps its size. */
+  function leftFullScreen(f: Rect): boolean {
+    return ground.fullscreen === true && ground.f !== undefined
+      && (Math.abs(f.w - ground.f.w) > 2 || Math.abs(f.h - ground.f.h) > 2)
+  }
+
+  // ---------------------------------------------------------------------------
+  // On the board: a full-screen window, or one at the top of the screen
+  // ---------------------------------------------------------------------------
+
+  // A temporary layer, a menu, a notice, and a moment of wrong geometry must not drop her here. Only these do:
+  // her window is gone, it left full screen, another desktop, or one window covers half of it. Each must hold for
+  // `SETTLE_SECONDS`. Lifting her and a game take her off at once.
+
+  function onBoard(): boolean {
+    return mode === 'stand' && ground.kind === 'window' && ground.board === true
+  }
+
+  /** What is wrong with her window now, or `undefined`. */
+  function boardTrouble(): FallReason | undefined {
+    if (listLost)
+      return 'windows-lost'
+    const index = wins.findIndex(w => w.id === ground.id)
+    const here = wins[index]
+    if (!here)
+      return 'window-gone'
+    if (leftFullScreen(here))
+      return 'left-full-screen'
+    const front = wins.slice(0, index).filter(w => !(ground.fullscreen && ownToolbar(here, w)))
+    return coversMost(here, front) ? 'covered' : undefined
+  }
+
+  /** Follows the window under the board, and starts or ends the wait for a fall. `prevWins` is the list before this one. */
+  function watchBoard(prevWins: readonly WindowRect[]) {
+    if (stopped || away || !onBoard()) {
+      boardWait = undefined
+      return
+    }
+    if (!boardTrouble()) {
+      boardWait = undefined
+      const f = ground.id === undefined ? undefined : frames.get(ground.id)
+      if (f && !sameRect(ground.f, f))
+        port.windowMoved(f, true)
+      return
+    }
+    if (boardWait)
+      return
+    const wait = { prevWins }
+    boardWait = wait
+    // A list that changes and is still wrong does not start the wait again, and a list that is right ends it.
+    deps.after(SETTLE_SECONDS, () => {
+      if (boardWait !== wait)
+        return
+      boardWait = undefined
+      if (stopped || away || !onBoard())
+        return
+      const why = boardTrouble()
+      if (why)
+        leaveBoard(why, wait.prevWins)
+    })
+  }
+
+  function leaveBoard(why: FallReason, prevWins: readonly WindowRect[]) {
+    if (why !== 'window-gone')
+      return startFall(0, 0, ['left-window'], false, why)
+    if (deps.now() - spaceChangedAt < SPACE_GONE_SECONDS)
+      return startFall(0, 0, ['left-window'], true, 'space-change')
+    // The follower knows whether the window closed or its application hid, and says the line.
+    if (ground.id !== undefined)
+      windowGone(ground.id, prevWins, frames)
+    if (onBoard())
+      startFall(0, 0, ['left-window'], false, why)
   }
 
   /** The window that she may sit on and the place of the seat for the pointer and the window now, or `undefined`. */
@@ -679,6 +796,7 @@ export function createCharacter(deps: CharacterDeps) {
       return false
     useArea(areaAt(tgt.x, f.y + 1))
     stopLoop()
+    boardWait = undefined
     mode = 'stand'
     sitting = { below: tgt.below }
     b.vx = 0
@@ -686,7 +804,7 @@ export function createCharacter(deps: CharacterDeps) {
     b.x = tgt.x - lay.sit.center
     b.y = tgt.y + lay.sit.drop
     seat = b.x - f.x
-    ground = { kind: 'window', id: tgt.id, f: { ...f }, seatedByDrag: true, fullscreen: lay.fullscreen && covers(f, lay.workArea) }
+    ground = { kind: 'window', id: tgt.id, f: { ...f }, seatedByDrag: true, fullscreen: lay.fullscreen && covers(f, lay.workArea), board: tgt.below }
     tracker.onGround('window', tgt.id)
     syncRate()
     emitFrame(['landed'], true)
@@ -716,14 +834,14 @@ export function createCharacter(deps: CharacterDeps) {
       if (sitting)
         return seatMoved(f, sitting)
       if (f.w < MINW) {
-        startFall(0, 0, ['left-window'])
+        startFall(0, 0, ['left-window'], false, 'window-too-narrow')
         return { ok: false, reason: 'window-too-narrow' }
       }
       // A window that is dragged to another display takes her to it.
       useArea(areaAt(f.x + seat + middle(), f.y + 1))
       const moved = follow({ win: f, scr: layout.workArea, k: 1, bh: layout.boxHeight, foot: layout.foot }, seat)
       if (!moved.ok) {
-        startFall(0, 0, ['left-window'])
+        startFall(0, 0, ['left-window'], false, moved.reason)
         return moved
       }
       b.x = moved.x
@@ -734,10 +852,11 @@ export function createCharacter(deps: CharacterDeps) {
     },
     fall(vx = 0, vy = 0, toFloor = false) {
       if (mode === 'stand')
-        startFall(vx, vy, ['left-window'], toFloor)
+        startFall(vx, vy, ['left-window'], toFloor, trackerWhy)
     },
     push(dx: number, vx: number) {
-      if (!layout || mode !== 'stand')
+      // A window that someone drags does not push her off the board.
+      if (!layout || mode !== 'stand' || onBoard())
         return
       stopRecovery()
       const wanted = b.x + dx
@@ -748,7 +867,7 @@ export function createCharacter(deps: CharacterDeps) {
         const { lo, hi } = range
         if (next < lo || next > hi) {
           b.x = Math.max(lo, Math.min(hi, next))
-          startFall(vx, 0, ['pushed', 'left-window'])
+          startFall(vx, 0, ['pushed', 'left-window'], false, 'pushed')
           return
         }
         seat = next - f.x
@@ -758,8 +877,10 @@ export function createCharacter(deps: CharacterDeps) {
     },
     pushed() {},
     toDock() {
-      if (mode === 'stand')
+      if (mode === 'stand') {
+        noteFall('game')
         standOnDock(['left-window'])
+      }
     },
     stay: { active: () => true },
     away: () => away,
@@ -799,7 +920,11 @@ export function createCharacter(deps: CharacterDeps) {
       if (mode === 'stand')
         emitFrame([], true)
     },
-    log: deps.log,
+    log(event, detail) {
+      if (event === 'window' && typeof detail?.fall === 'string')
+        trackerWhy = detail.fall
+      deps.log(event, detail)
+    },
   }, { read: 'list', game: false })
 
   // ---------------------------------------------------------------------------
@@ -880,6 +1005,11 @@ export function createCharacter(deps: CharacterDeps) {
   function observe(prev: ReadonlyMap<number, Rect>, prevWins: readonly WindowRect[]) {
     if (mode !== 'stand' || spaceChange)
       return
+    // A window that is missing under the board is left to `watchBoard`.
+    if (onBoard() && ground.id !== undefined && !frames.has(ground.id)) {
+      clearDrag()
+      return
+    }
     if (ground.kind === 'window' && ground.id !== undefined && !frames.has(ground.id)) {
       const id = ground.id
       if (missingWindow?.id === id)
@@ -974,8 +1104,9 @@ export function createCharacter(deps: CharacterDeps) {
       const f = frames.get(ground.id)
       if (f)
         port.windowMoved(f, true)
-      else
-        startFall(0, 0, ['left-window'])
+      else if (!onBoard())
+        startFall(0, 0, ['left-window'], false, 'window-gone')
+      watchBoard(wins)
     }
     else {
       emitFrame([], true)
@@ -990,6 +1121,7 @@ export function createCharacter(deps: CharacterDeps) {
     if (!layout || stopped)
       return
     clearDrag()
+    boardWait = undefined
     mode = 'held'
     recentWindowMotion = undefined
     sitting = undefined
@@ -1075,8 +1207,10 @@ export function createCharacter(deps: CharacterDeps) {
   function setGame(on: boolean) {
     game = on
     tracker.setGame(on)
-    if (on && layout && mode !== 'held' && !(mode === 'stand' && ground.kind === 'dock'))
+    if (on && layout && mode !== 'held' && !(mode === 'stand' && ground.kind === 'dock')) {
+      noteFall('game')
       standOnDock(['left-window'])
+    }
   }
 
   function onSpaceChange() {
@@ -1088,6 +1222,7 @@ export function createCharacter(deps: CharacterDeps) {
     const origin = recentWindowMotion
     recentWindowMotion = undefined
     missingWindow = undefined
+    spaceChangedAt = deps.now()
     clearDrag()
     const outsideDisplay = layout && (b.x < layout.world.left || b.x > layout.world.right)
     if (layout && outsideDisplay && origin && mode === 'stand' && ground.id === origin.id
@@ -1117,8 +1252,11 @@ export function createCharacter(deps: CharacterDeps) {
       onSpaceChange()
     }
     // While the stage is hidden or missing, this list cannot move the character.
-    if (away)
+    if (away) {
+      boardWait = undefined
       return
+    }
+    listLost = false
     const prev = frames
     const prevWins = wins
     const nextFrames = new Map<number, Rect>()
@@ -1140,6 +1278,7 @@ export function createCharacter(deps: CharacterDeps) {
     observe(prev, prevWins)
     for (const hook of [...frameHooks])
       hook()
+    watchBoard(prevWins)
   }
 
   /**
@@ -1150,15 +1289,24 @@ export function createCharacter(deps: CharacterDeps) {
     if (stopped)
       return
     clearDrag()
+    const prevWins = wins
     wins = []
     frames = new Map()
     away = false
     if (layout)
       useArea(layout.displayArea)
-    if (mode === 'held')
+    if (mode === 'held') {
       updateSeat()
-    else if (mode === 'stand')
+    }
+    else if (onBoard()) {
+      // A new scanner usually sends a list before the wait is over.
+      listLost = true
+      watchBoard(prevWins)
+    }
+    else if (mode === 'stand') {
+      noteFall('windows-lost')
       standOnDock(['left-window'])
+    }
   }
 
   function stop() {

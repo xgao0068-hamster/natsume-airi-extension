@@ -7,9 +7,8 @@
   --bubble-bg: #151917;
   --bubble-fg: #efe6d2;
   --bubble-rule: #efe6d2;
-  /* The line of the seat and the board: the accent of the tokens, with the ground color around it so it is read on any window. */
-  --seat-line: #9fb8a4;
-  --seat-halo: #151917;
+  /* The line of the seat: the brown of the swing, faint, behind her. */
+  --seat-line: rgb(201 154 104 / 65%);
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   color-scheme: dark light;
 }
@@ -19,8 +18,6 @@
     --bubble-bg: #f4ecdc;
     --bubble-fg: #1f2e28;
     --bubble-rule: #1f2e28;
-    --seat-line: #2f5245;
-    --seat-halo: #f4ecdc;
   }
 }
 
@@ -98,7 +95,7 @@ body {
 }
 
 /*
- * The line of the seat while she is held: dashed, and solid when it is sure. It is two pixels thick, and it
+ * The line of the seat while she is held and it is not sure yet: dashed, behind her. It is two pixels thick, and it
  * comes in with 120 ms and goes with 60 ms like the other parts. The page puts its place with the style
  * properties, because the policy does not allow a style attribute.
  */
@@ -109,7 +106,6 @@ body {
   height: 0;
   box-sizing: border-box;
   border-top: 2px dashed var(--seat-line);
-  outline: 1px solid var(--seat-halo);
   pointer-events: none;
   visibility: hidden;
   opacity: 0;
@@ -126,50 +122,109 @@ body {
     visibility 0s;
 }
 
-#seat-hint.sure {
-  border-top-style: solid;
+/*
+ * A sure seat shows the board of the swing, see-through, behind her. When the swing takes its place it goes at
+ * once, and the swing comes up from the same strength, so nothing flashes.
+ */
+#seat-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 60ms var(--ease),
+    visibility 0s linear 60ms;
 }
 
-/* The board under her when she sits below the top edge of a window. It opens from the middle in 170 ms. */
+#seat-ghost svg {
+  display: block;
+  overflow: visible;
+}
+
+#seat-ghost.shown {
+  visibility: visible;
+  opacity: 0.45;
+  transition:
+    opacity 120ms var(--ease),
+    visibility 0s;
+}
+
+#seat-ghost.taken {
+  transition: none;
+}
+
+/*
+ * The swing under her when she sits below the top edge of a window. It drops from above in 250 ms with a small
+ * bounce, then it does not move, and it fades when she leaves.
+ */
 #seat-board {
   position: absolute;
   left: 0;
   top: 0;
-  box-sizing: border-box;
-  border: 2px solid var(--seat-line);
-  outline: 1px solid var(--seat-halo);
-  background: var(--seat-halo);
   pointer-events: none;
   visibility: hidden;
   opacity: 0;
-  transform: scaleX(0);
-  transform-origin: 50% 0;
   transition:
-    transform 170ms var(--ease),
-    opacity 60ms var(--ease),
-    visibility 0s linear 60ms;
+    opacity 160ms var(--ease),
+    visibility 0s linear 160ms;
+}
+
+#seat-board svg {
+  display: block;
+  overflow: visible;
 }
 
 #seat-board.shown {
   visibility: visible;
   opacity: 1;
-  transform: none;
   transition:
-    transform 170ms var(--ease),
-    opacity 60ms var(--ease),
+    opacity 120ms var(--ease),
     visibility 0s;
+  animation: swing-drop 250ms var(--ease);
+}
+
+#seat-board.shown.taken {
+  transition: none;
+  animation: swing-take 120ms var(--ease);
+}
+
+@keyframes swing-take {
+  from {
+    opacity: 0.45;
+  }
+}
+
+@keyframes swing-drop {
+  0% {
+    transform: translateY(-28px);
+  }
+
+  65% {
+    transform: translateY(3px);
+  }
+
+  82% {
+    transform: translateY(-1px);
+  }
+
+  100% {
+    transform: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   #seat-hint,
   #seat-hint.shown,
-  #seat-board,
-  #seat-board.shown {
+  #seat-ghost,
+  #seat-ghost.shown {
     transition: none;
   }
 
-  #seat-board {
-    transform: none;
+  /* The swing only fades. */
+  #seat-board.shown {
+    animation: none;
   }
 
   #bubble,

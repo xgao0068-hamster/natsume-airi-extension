@@ -126,21 +126,25 @@ pose is from the standing head. `pose-anchors.ts` turns them into window points.
   The press point is not where she is held: the main layer glides the window so that the grip point (the back of the
   collar) is under the pointer.
 - Sitting: the sit pose shows. The body process puts the seat line on the top edge of the window. When she sits
-  on the board below the top edge, the stage also draws a board under her (170 ms to open, from the middle).
+  on the board below the top edge, the stage also draws a swing under her (see below).
 - The yaw is kept while she is held or sits. The carried pose and the sit pose have the front only, and she turns
   again when she stands.
 - If a pose does not load, she stays in the pose that she has, and the stage reports `pose-preload-failed` or
   `pose-failed`. The anchors are read after the first frame. Without them the poses show at the standing place, and
   the body process does not offer a seat.
 
-### The line of the seat and the board
+### The line of the seat and the swing
 
-`seat.hint` comes from the body process while she is held. The page draws a line of 2 pixels at the edge, as wide
-as the board: dashed for `hint`, solid for `sure`. It comes in with 120 ms and goes with 60 ms, and it takes the
-accent color of the design tokens, with the color of the ground around it so it is read on any window. The
-line is placed again in each frame from the position of the stage window, because the window moves with
-the pointer and the line does not. The board has the colors of the line and a thickness of 6 pixels, and it opens in
-170 ms. With reduced motion nothing moves: the board is there at once.
+`seat.hint` comes from the body process while she is held. The page draws it behind her: a faint dashed line of
+2 pixels for `hint`, and for `sure` the board of the swing at 45% strength, without a rim. It comes in with 120 ms
+and goes with 60 ms. It is placed again in each frame from the position of the stage window, because the window
+moves with the pointer and the seat does not. When she is let go, the swing takes the place of the board: it does
+not drop, and it comes up to full strength in 120 ms.
+
+The swing is drawn with SVG (`swingShapes` in `seat-hint.ts`): two twisted ropes from the top of the stage window,
+a wooden board with a lit top and a dark front on the seat line, knots, and a soft shadow. It is all behind her and
+takes no mouse. It drops from above in 250 ms with a small bounce, does not move while she sits, and fades when she
+leaves. With reduced motion it only fades.
 
 ### What the poses cost
 
