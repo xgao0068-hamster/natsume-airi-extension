@@ -165,16 +165,23 @@ describe('the draw of a mesh with light', () => {
   })
 
   it('is left to the library while the context is lost, and builds the shader anew when it is back', () => {
-    const { canvas, state, library, of, draw } = setup()
+    const { canvas, state, renderer, gl, library, of, draw } = setup()
+    // The shader of the first context is built at this draw.
+    draw(HAIR)
     state.lost = true
     canvas.dispatchEvent(new Event('webglcontextlost'))
-    draw(HAIR)
-    expect(library).toEqual([HAIR])
+    draw(MORE_HAIR)
+    expect(library).toEqual([MORE_HAIR])
     state.lost = false
+    // The library gives the renderer the context once more, with new buffers.
+    renderer._bufferData = { vertex: null, uv: null, index: null }
+    renderer.startUp(gl)
     draw(HAIR)
-    expect(library).toEqual([HAIR])
+    expect(library).toEqual([MORE_HAIR])
     expect(of('createProgram')).toHaveLength(2)
-    expect(of('drawElements')).toHaveLength(1)
+    expect(of('drawElements')).toHaveLength(2)
+    const [first, second] = of('useProgram').flatMap(([program]) => program ? [program] : [])
+    expect(second).not.toBe(first)
   })
 })
 
