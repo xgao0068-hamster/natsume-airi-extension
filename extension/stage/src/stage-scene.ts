@@ -3,6 +3,8 @@ import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
 import type { BreathFrame } from './breath'
 import type { ClothCore, ClothModel } from './cloth-field'
+import type { DrawnFrame } from './drawn-face'
+import type { FaceCore, FaceLayer, FaceRenderer } from './drawn-face-layer'
 import type { Eyelid } from './face-life'
 import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
 import type { Pace } from './frame-rate'
@@ -45,6 +47,9 @@ import { createBodyTurn } from './body-turn'
 import { createBreath, writeBreath } from './breath'
 import { clothLines, clothRuleOf, createClothDeform, measureCloth, NATSUME_CLOTH } from './cloth-field'
 import { createClothSwing } from './cloth-swing'
+import { createDrawnFace } from './drawn-face'
+import { createFaceLayer, measureFace, spritesOf, writeFaceParameters } from './drawn-face-layer'
+import { DrawnFaceView } from './drawn-face-view'
 import { createEyelid } from './face-life'
 import { createFramePacer, paceOf } from './frame-rate'
 import { createGovernor, RATES } from './governor'
@@ -101,8 +106,9 @@ import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from '.
  * `figure-motion.ts` (the whole character and its bend), `flight.ts` (the throw), `mesh-deform.ts` (the bend on
  * the meshes), `inertia.ts` (what the physics feels of it), `hair-layer.ts`, `hair-field.ts`, and `hair-swing.ts`
  * (how the loose hair hangs), `symbols.ts` (the comic marks), `mouth.ts`, `frame-rate.ts` (how often it draws),
- * `shadow.ts` (the contact shadow), `breath.ts`, `face-life.ts` (the eyelids), `cloth-swing.ts` and
- * `cloth-field.ts` (the skirt that follows), `speed-lines.ts`, `light.ts`, and `governor.ts` (what it may cost),
+ * `shadow.ts` (the contact shadow), `breath.ts`, `face-life.ts` (the eyelids), `drawn-face.ts` and
+ * `drawn-face-layer.ts` (the drawn mouths and eyes), `cloth-swing.ts` and
+ * `cloth-field.ts` (the skirt that follows), `speed-lines.ts`, `light.ts`, `governor.ts` (what it may cost),
  * `soft.ts` (the soft pieces of the hair and the clothes), and `mesh-refine.ts` (the points that they need).
  *
  * The scene keeps three suites: the standing pose (six directions), the carried pose, and the sit pose
@@ -126,6 +132,10 @@ interface Loaded {
   lids: readonly Eyelid[]
   /** Where the skirt of the model is, or `undefined` when it does not follow her. */
   cloth?: ClothModel
+  /** Puts the drawn features on the model, or `undefined` for one that cannot have them. */
+  face?: FaceLayer
+  /** How far her eyes were open at the last update, which drawn eyes follow. */
+  eyeOpen: { eyeR: number, eyeL: number }
   /** The skirt of a sitting body, which only falls in and spreads as she sits down. */
   seatCloth?: ClothModel
   /** The small cloth of each drawable, for a model whose hair hangs. */
@@ -299,6 +309,10 @@ export class StageScene {
   /** The faces and the actions. See `performer.ts`. */
   private readonly performer = createPerformer({ reducedMotion: prefersReducedMotion() })
   private frame: PerformanceFrame = { values: {}, yaw: undefined, busy: 'none', body: {}, eyesHeld: false }
+  /** The features that are drawn over her face: which of them show, and their pictures. See `drawn-face.ts`. */
+  private readonly drawnFace = createDrawnFace({ reducedMotion: prefersReducedMotion() })
+  private readonly drawnView = new DrawnFaceView()
+  private drawn: DrawnFrame | undefined
   /** The throw: what her body does from the launch to the landing. */
   private readonly flight = createFlight({ reducedMotion: prefersReducedMotion() })
   private thrown: FlightFrame = { phase: undefined, art: undefined, values: {}, body: {}, yaw: undefined, lift: 0, airborne: false, active: false }
@@ -564,7 +578,7 @@ export class StageScene {
           return undefined
         }
 
-        const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0, lids: EYE_OPEN.map(() => createEyelid()) }
+        const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0, lids: EYE_OPEN.map(() => createEyelid()), eyeOpen: { eyeR: 1, eyeL: 1 } }
         this.prepare(loaded, suite.manifest.switchParameter)
         model.anchor.set(0.5, 0.5)
         model.visible = false
@@ -655,10 +669,51 @@ export class StageScene {
       const hair = this.shapeHairOf(loaded)
       const deform = this.deformOf(loaded)
       internalModel.renderer.setModelColor(this.tint.r, this.tint.g, this.tint.b, 1)
+      // Inside the bend, so that the drawn features go by the meshes where they are drawn.
+      const paint = this.withDrawnFace(loaded, gl, () => draw(gl))
       if (!deform && !hair)
-        return draw(gl)
-      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, () => draw(gl), hair)
+        return paint()
+      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, paint, hair)
     }
+    this.hookDrawnFace(loaded)
+  }
+
+  /** Gets the drawn features ready for a model. It runs last, so that its update hook comes after the others. */
+  private hookDrawnFace(loaded: Loaded): void {
+    const internalModel = loaded.model.internalModel
+    const core = internalModel.coreModel as unknown as FaceCore & { update: () => void }
+    core.update()
+    const meshes = measureFace(core)
+    if (!meshes)
+      return
+    loaded.face = createFaceLayer(core, internalModel.renderer as unknown as FaceRenderer, meshes)
+    internalModel.on('beforeModelUpdate', () => {
+      // After the eyelids, so that a change of eyes shuts and opens them.
+      if (this.drawn && loaded.face)
+        loaded.eyeOpen = writeFaceParameters(core, this.drawn)
+    })
+  }
+
+  /** A draw of a model with the drawn features of this frame, if it has any. */
+  private withDrawnFace(loaded: Loaded, gl: WebGLRenderingContext, draw: () => void): () => void {
+    const { face } = loaded
+    const frame = this.drawn
+    if (!face || !frame)
+      return draw
+    const sprites = spritesOf(frame, loaded.eyeOpen)
+    const { PixelsPerUnit } = (loaded.model.internalModel.coreModel as unknown as FaceCore).getModel().canvasinfo
+    const { a, b } = this.toFigure(loaded.model)
+    let sheet
+    try {
+      sheet = this.drawnView.sheet(gl, sprites, Math.hypot(a, b) / PixelsPerUnit * this.resolution)
+    }
+    catch (error) {
+      // Her own face stays.
+      this.options.onFault(errorCode('drawn-face-failed', error))
+      return draw
+    }
+    // Without its pictures nothing of her own face is hidden.
+    return !sheet && sprites.length > 0 ? draw : () => face.around(frame, sprites, sheet, draw)
   }
 
   /** Holds the clothes that are painted into the hair meshes of a model. Without its textures the hair moves whole. */
@@ -1318,6 +1373,12 @@ export class StageScene {
       face: strongestFace(this.performer.faces),
       mayShift: this.motion.state === 'standing' && !this.calm,
     })
+    this.drawn = this.drawnFace.step({
+      nowMs: this.frameTime,
+      face: this.performer.wantedFace(this.frameTime),
+      canShow: this.shown?.face !== undefined,
+      speaking: this.speech !== undefined,
+    })
     const yaw = this.thrown.yaw ?? this.frame.yaw
     if (yaw !== this.actionYaw) {
       this.actionYaw = yaw
@@ -1360,6 +1421,7 @@ export class StageScene {
         this.speech !== undefined,
         this.crossfader.fading,
         this.frame.busy !== 'none',
+        this.drawnFace.moving,
         this.hairSwing.awake,
         this.previewPose !== undefined,
         this.weight.swing !== 0 || this.weight.hang !== 0 || this.weight.lean !== 0 || this.weight.knee !== 0,

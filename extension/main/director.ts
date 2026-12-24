@@ -11,6 +11,7 @@ import type { Clock, Point, TimerHandle } from './ports'
 import type { Performance, Priority } from './triggers'
 
 import { ACTION_MS, FACE_HOLD_DEFAULT_MS, HEAVY_FALL_SPEED, THROW_SPEED } from '../shared'
+import { withoutRepeat } from './drawn-face-triggers'
 import { RubDetector, ShakeDetector } from './gestures'
 import { Fading, FADING } from './life/fading'
 import { Life } from './life/life'
@@ -94,6 +95,8 @@ const GAZE_SPREAD_MS = 25_000
 export class Director {
   private current: { priority: Priority, until: number } | undefined
   private readonly lastPick = new Map<TriggerName, number>()
+  /** The last face that a performance showed. */
+  private lastFace: FaceName | undefined
   private readonly lastRun = new Map<TriggerName, number>()
   private body: BodyState = 'standing'
   private airPhase: 'rise' | 'fall' | undefined
@@ -282,6 +285,7 @@ export class Director {
       return false
     const idle = priority === PRIORITY.idle
     if (performance.face !== undefined) {
+      this.lastFace = performance.face
       this.options.stage.face(performance.face, {
         ...(performance.intensity === undefined ? {} : { intensity: performance.intensity }),
         ...(performance.holdMs === undefined ? {} : { holdMs: performance.holdMs }),
@@ -304,7 +308,9 @@ export class Director {
   /** A candidate of a trigger, never the one of the time before. */
   private pick(name: TriggerName): number {
     const last = this.lastPick.get(name)
-    const pool = TRIGGERS[name].candidates.map((_, index) => index).filter(index => index !== last)
+    const { candidates } = TRIGGERS[name]
+    const others = candidates.map((_, index) => index).filter(index => index !== last)
+    const pool = withoutRepeat(others, index => candidates[index]!.face, this.lastFace)
     return pool[Math.min(pool.length - 1, Math.floor(this.options.random() * pool.length))]!
   }
 
@@ -377,7 +383,7 @@ export class Director {
     // A hand on her wakes her from a nap, and that is the whole reaction.
     if (this.life.touch())
       return
-    this.play(this.petting.next(part, now, this.options.random), sulking ? PRIORITY.body : PRIORITY.user)
+    this.play(this.petting.next(part, now, this.options.random, this.lastFace), sulking ? PRIORITY.body : PRIORITY.user)
   }
 
   /** One place of the pointer over the window, with no button down. */
