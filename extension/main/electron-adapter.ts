@@ -4,6 +4,7 @@ import type { AiriChatMode } from './airi-chat'
 import type { SessionGuardState } from './airi-session-guard'
 import type { AiriChatState, BodyInbound } from '../shared'
 import type { VoiceInbound } from '../voice/messages'
+import type { WatchInbound } from '../watch/messages'
 import type { SocketLike } from './channel-client'
 import type { MainLayerDeps } from './main-layer'
 import type { OfficialWindow } from './official-windows'
@@ -163,8 +164,15 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   const stagePreload = join(paths.extensionDir, 'stage', 'preload.cjs')
   const bodyScript = join(paths.extensionDir, 'body.mjs')
   const voiceScript = join(paths.extensionDir, 'voice.mjs')
+  const watchScript = join(paths.extensionDir, 'watch.mjs')
+  const windowHelper = join(paths.extensionDir, 'natsume-windows')
   const playerHelper = join(paths.extensionDir, 'natsume-play')
   const voiceSettings = join(support, 'voice.json')
+  /** A small file of the extension, which only you can read. */
+  const writePrivate = async (path: string, text: string): Promise<void> => {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    await writeFile(path, text, { mode: 0o600 })
+  }
   const ownIds = new Set<number>()
 
   function createStageWindow(bounds: { x: number, y: number, width: number, height: number }): StageWindowPort {
@@ -423,12 +431,36 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
         },
       },
     },
+    desk: {
+      checkAssets: async () => await exists(watchScript) && await exists(windowHelper),
+      spawn: events => utilityChildHandle<WatchInbound>(utilityProcess.fork(watchScript, [], { serviceName: 'natsume-watch', stdio: 'ignore' }), events),
+      watchPower: (callback) => {
+        const events = [
+          ['lock-screen', 'lock'],
+          ['unlock-screen', 'unlock'],
+          ['suspend', 'suspend'],
+          ['resume', 'resume'],
+          ['on-ac', 'power'],
+          ['on-battery', 'power'],
+        ] as const
+        const listeners = events.map(([name, event]) => {
+          const listener = (): void => callback(event)
+          powerMonitor.on(name as 'resume', listener)
+          return [name, listener] as const
+        })
+        return () => {
+          for (const [name, listener] of listeners)
+            powerMonitor.removeListener(name as 'resume', listener)
+        }
+      },
+    },
     placement: {
       path: join(support, 'placement.json'),
-      writeText: async (path, text) => {
-        await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-        await writeFile(path, text, { mode: 0o600 })
-      },
+      writeText: writePrivate,
+    },
+    spots: {
+      path: join(support, 'places.json'),
+      writeText: writePrivate,
     },
     // Only the number of idle seconds, and whether the screen is locked.
     readIdle: () => ({ seconds: powerMonitor.getSystemIdleTime(), locked: powerMonitor.getSystemIdleState(1) === 'locked' }),

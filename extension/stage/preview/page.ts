@@ -172,6 +172,8 @@ section('头发', [
   ['低头', () => hair('down')],
   ['快速左右摇头', () => hair('shake')],
   ['弯腰', () => hair('bow')],
+  ['横飞的风', () => hair('gust')],
+  ['下落的风', () => hair('fall')],
   ['回正', () => hair('off')],
 ])
 
@@ -192,6 +194,8 @@ const director = new Director({
   calm: () => false,
   random: Math.random,
   hour: () => 12,
+  // Nothing else of hers begins while she is on a trip. `desk` is there by the time that the director asks.
+  travelling: () => desk.roam.travelling(),
 })
 
 const desk = createDesk({
@@ -260,4 +264,24 @@ section('丢起来', [
   ['关掉脚下窗口', () => desk.closeWindow(12)],
   ['放上秋千', () => desk.putOn(14)],
   ['回主屏', () => desk.reset()],
+])
+
+// ---------------------------------------------------------------------------
+// 自己换地方. The same rules as on the desktop: her places, where she goes next, and why. A drag with the mouse
+// that puts her down three times at one place makes a place of hers. The diamonds on the desktop are the places.
+// ---------------------------------------------------------------------------
+
+section('自己换地方', [
+  ['记住三个位子', () => {
+    desk.addStep()
+    desk.roam.remember()
+  }],
+  ['现在换一个', () => desk.roam.go('asked')],
+  ['累了', () => desk.roam.go('tired')],
+  ['歇够了', () => desk.roam.go('rested')],
+  ['待久了', () => desk.roam.go('bored')],
+  ['到晚上了', () => desk.roam.evening()],
+  ['主人走开了', () => desk.roam.go('away')],
+  ['待在这里别动（开关）', () => desk.roam.toggleStay()],
+  ['忘掉记住的位子', () => desk.roam.forget()],
 ])

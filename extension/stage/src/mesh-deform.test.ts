@@ -69,6 +69,18 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
     expect(meshes.map(mesh => [...mesh])).toEqual(before)
   })
 
+  it('tells the layer the number of each point of its mesh (PRO-1245)', () => {
+    const { core, meshes } = fakeCore()
+    const seen: number[] = []
+    createMeshBender()(core, TO_WINDOW, undefined, () => {}, drawable => drawable === 1
+      ? (point, vertex) => {
+          seen.push(vertex)
+          return point
+        }
+      : undefined)
+    expect(seen).toEqual(Array.from({ length: meshes[1]!.length / 2 }, (_, vertex) => vertex))
+  })
+
   it('leaves every point as it is when nothing moves (PRO-1245)', () => {
     const { core, copy } = fakeCore()
     const before = copy()

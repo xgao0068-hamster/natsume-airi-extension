@@ -6,7 +6,9 @@
  * Hammerspoon goes by that answer and not by the file.
  */
 
-export const MOVED_ITEMS = ['voice', 'app-open'] as const
+import { deskItems } from '../shared/desk'
+
+export const MOVED_ITEMS = ['voice', 'app-open', ...deskItems] as const
 export type MovedItem = typeof MOVED_ITEMS[number]
 
 const MAX_CHARS = 4096

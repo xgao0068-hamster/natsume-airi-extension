@@ -33,6 +33,8 @@ export interface MouseGateOptions {
 export class MouseGate {
   private rects: readonly Rect[] = []
   private dragging = false
+  /** Every click goes through until the pointer was on her once and has left. */
+  private pass: { seen: boolean } | undefined
   private ignoring: boolean | undefined
   private timer: TimerHandle | undefined
   private running = false
@@ -60,6 +62,18 @@ export class MouseGate {
     this.dragging = dragging
     if (this.running)
       this.guardedCheck()
+  }
+
+  /**
+   * She came down by herself, maybe where a click was about to go: clicks go through her until the pointer has
+   * been on her and left.
+   */
+  passUntilLeft(): void {
+    this.pass = { seen: false }
+    if (this.running) {
+      this.apply(true)
+      this.guardedCheck()
+    }
   }
 
   start(): void {
@@ -90,7 +104,14 @@ export class MouseGate {
     const cursor = this.options.getCursor()
     const local = { x: cursor.x - bounds.x, y: cursor.y - bounds.y }
     const inside = this.dragging || containsPoint(this.rects, local)
-    this.apply(!inside)
+    if (this.pass) {
+      if (inside)
+        this.pass.seen = true
+      // A drag that runs already is left alone.
+      if (this.dragging || (!inside && this.pass.seen))
+        this.pass = undefined
+    }
+    this.apply(this.pass !== undefined || !inside)
     if (!this.dragging)
       this.options.onPointer?.(local)
     const near = nearRect({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, cursor, 32)

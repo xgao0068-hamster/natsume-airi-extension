@@ -58,6 +58,8 @@ export interface LifeHost {
   pointer: () => Point | undefined
   idle: () => IdleState | undefined
   fullscreen: () => boolean
+  /** She is on a trip to another place, or about to leave: nothing else of her own begins. */
+  travelling: () => boolean
 }
 
 export class Life {
@@ -99,6 +101,19 @@ export class Life {
   /** The scene that runs, by name. */
   get running(): string | undefined {
     return this.runner.running
+  }
+
+  /** Her energy, from 0 to 100. */
+  get energyLevel(): number {
+    return this.energy.value
+  }
+
+  /** She is about to go somewhere: what she does of her own ends now, and she faces the front. */
+  depart(): void {
+    this.sulkFrom = undefined
+    this.clearWake()
+    this.runner.cancel()
+    this.attention.release(this.host.clock.now())
   }
 
   /** She is in something of her own, so no small look is added. */
@@ -147,9 +162,17 @@ export class Life {
       this.runner.cancel()
   }
 
-  /** What her body does now. A new pose has no turn of the old one. */
-  moved(posture: Posture): void {
+  /**
+   * What her body does now. A new pose has no turn of the old one. With `own` she moves by herself: that does
+   * not say that you are here.
+   */
+  moved(posture: Posture, own = false): void {
     const now = this.host.clock.now()
+    if (own && posture === 'air') {
+      this.depart()
+      this.turn(0)
+      return
+    }
     if (posture === 'held' || posture === 'air') {
       this.sulkFrom = undefined
       this.clearWake()
@@ -249,7 +272,7 @@ export class Life {
         this.cancel()
       return
     }
-    if (posture === 'held' || posture === 'air')
+    if (posture === 'held' || posture === 'air' || host.travelling())
       return
     const pointer = host.pointer()
     const fullscreen = host.fullscreen()

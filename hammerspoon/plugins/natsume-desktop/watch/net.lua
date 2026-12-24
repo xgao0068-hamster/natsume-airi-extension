@@ -24,6 +24,7 @@ function N.start(D)
     if checking then checking:stop(); C.drop(checking) end
     checking = C.after(5, function()
       checking = nil
+      if D.owned and D.owned("net") then return end            -- the extension watches the network
       if D.cfg.net == false or D.flags.game then return end   -- 打游戏时不发确认请求（不联网），切出去后再看
       confirm(function(up)
         if not up and not saidDown then

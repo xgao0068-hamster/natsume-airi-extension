@@ -20,6 +20,7 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
+import { deskConfigSchema, deskFactsEntries, deskFlagEntries } from './desk'
 import { ACT_NAMES, ACTION_NAMES, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
 
@@ -223,13 +224,17 @@ const menuAction = variant('type', [
   strictObject({ type: literal('home') }),
   strictObject({ type: literal('quiet') }),
   strictObject({ type: literal('hide') }),
+  /** She stays where she is for the rest of the day, or no longer. */
+  strictObject({ type: literal('stay') }),
+  /** Forgets the places that she was put at. */
+  strictObject({ type: literal('forget') }),
 ])
 
 export const bodyInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('body.activate-chat') }),
   strictObject({
     v: version, type: literal('body.menu-open'), windowId: nativeWindowId, request: sequence,
-    x: coordinate, y: coordinate, scale: bounded(0.1, 4), quiet: boolean(),
+    x: coordinate, y: coordinate, scale: bounded(0.1, 4), quiet: boolean(), stay: optional(boolean()),
   }),
   strictObject({
     v: version,
@@ -321,6 +326,23 @@ export const bodyInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('body.home'), windowX: optional(coordinate), windowY: optional(coordinate) }),
   /** A game is in front, or it is not. In a game she goes to the Dock edge and stays there. */
   strictObject({ v: version, type: literal('body.game'), on: boolean() }),
+  /**
+   * She goes to another place by herself. `area` is the work area of the display, and `x` the middle of her body
+   * there, in screen points. `on` is the Dock edge or the top edge of a window, which the body process picks.
+   * `pointer` is where the pointer is: she does not come down near it. The answer is `body.trip` with this `id`.
+   */
+  strictObject({
+    v: version,
+    type: literal('body.go'),
+    id: sequence,
+    area: rectangle,
+    x: coordinate,
+    on: picklist(['floor', 'window']),
+    pose: picklist(['stand', 'sit']),
+    pointer: optional(strictObject({ x: coordinate, y: coordinate })),
+  }),
+  /** The trip with this `id` goes no further. A jump that is under way ends where it was aimed. */
+  strictObject({ v: version, type: literal('body.go-stop'), id: sequence }),
   /** Watch which application Raycast opens, or stop. */
   strictObject({ v: version, type: literal('body.app-watch'), on: boolean() }),
 ])
@@ -368,6 +390,32 @@ export interface FallEntry {
   reason: FallReason
 }
 
+/** Why she did not go, or did not get there: a short code, with no window title, application name, or number. */
+export const TRIP_REASONS = [
+  'no-world',
+  'busy',
+  'game',
+  'no-screen',
+  'fullscreen',
+  'no-place',
+  'front-window',
+  'near-pointer',
+  'no-path',
+  'already-there',
+  'held',
+  'home',
+  'stopped',
+  'fell',
+  'window-gone',
+  'windows-lost',
+  'space-change',
+  'world-changed',
+  'missed',
+  'restarted',
+  'timeout',
+] as const
+export type TripReason = typeof TRIP_REASONS[number]
+
 const standingOn = variant('kind', [
   strictObject({ kind: literal('air') }),
   strictObject({ kind: literal('dock') }),
@@ -405,6 +453,8 @@ export const bodyOutboundSchema = variant('type', [
     fell: optional(picklist(FALL_REASONS)),
     /** She is on a display that shows a full-screen window now. Absent means no. */
     fullscreen: optional(boolean()),
+    /** She moves by herself: a jump of her own and its landing. Absent means no. */
+    own: optional(boolean()),
     /**
      * `say-close` and `say-shake` ask for the line of a window that closed and of a window that shook her
      * off. The body process decides when to say them, one time in three. The text is in the main layer.
@@ -427,6 +477,21 @@ export const bodyOutboundSchema = variant('type', [
     x2: optional(coordinate),
     y: optional(coordinate),
   }),
+  /**
+   * A trip of `body.go`. `crouch` comes before each jump, with where she will land: `look` is the middle of her
+   * body there and `landing` the figure, in screen points. Then one of the other three ends the trip.
+   */
+  strictObject({
+    v: version,
+    type: literal('body.trip'),
+    id: sequence,
+    phase: picklist(['crouch', 'arrived', 'failed', 'interrupted']),
+    reason: optional(picklist(TRIP_REASONS)),
+    look: optional(strictObject({ x: coordinate, y: coordinate })),
+    landing: optional(rectangle),
+  }),
+  /** The window that she is on came to the front a while ago, and it is still there. */
+  strictObject({ v: version, type: literal('body.in-the-way') }),
   strictObject({ v: version, type: literal('body.fault'), message: faultText }),
   /** Whether the watch of `body.app-watch` runs now. */
   strictObject({ v: version, type: literal('body.app-watch'), running: boolean() }),
@@ -466,6 +531,13 @@ export const controlCommandSchema = variant('type', [
    * `FALL_LOG_SIZE` reasons why she left a window, the oldest first. It changes nothing.
    */
   strictObject({ v: version, type: literal('falls') }),
+  /**
+   * A question: the places that she was put at, whether she stays today, and how the last trip of her own ended.
+   * It changes nothing. A place has numbers only: a screen, a distance from its left side, and counts.
+   */
+  strictObject({ v: version, type: literal('places') }),
+  /** She goes to another place now, as if it were time to. The count of the hour does not hold her back. */
+  strictObject({ v: version, type: literal('roam') }),
   /** Brings the official chat window to the front, as a double click on her does. */
   strictObject({ v: version, type: literal('open-chat') }),
   /**
@@ -483,6 +555,16 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('voice-gate'), muted: boolean(), listening: boolean(), meeting: boolean() }),
   /** A voice command of the sender started: say nothing about an opened application for a moment. */
   strictObject({ v: version, type: literal('app-open-hold') }),
+  /** The reasons to be quiet that only the sender knows, for the watchers that moved to the extension. */
+  strictObject({ v: version, type: literal('desk'), ...deskFlagEntries }),
+  /** The `desktop.*` settings of the sender. What it leaves out is the default. */
+  strictObject({ v: version, type: literal('desk-config'), config: deskConfigSchema }),
+  /** The sender said a line of this kind: it counts for the hour. */
+  strictObject({ v: version, type: literal('desk-spent'), kind: pipe(string(), maxLength(32)) }),
+  /** The tea of the menu, or "move your wrist": the time at the desk starts anew. */
+  strictObject({ v: version, type: literal('desk-event'), name: picklist(['tea', 'sit-reset']) }),
+  /** The answer to the event `ask` with the same `id`. */
+  strictObject({ v: version, type: literal('desk-facts'), id: pipe(sequence, minValue(1)), ...deskFactsEntries }),
   /** A question: the answer is `{"v":1,"ok":true,"moved":[...]}` with what the extension took over. */
   strictObject({ v: version, type: literal('moved') }),
   strictObject({
@@ -506,6 +588,17 @@ export type VoiceEvent
   = | { event: 'speaking', id: number, ms: number }
     | { event: 'spoke', id: number }
     | { event: 'silent', id: number }
+
+/**
+ * What the subscriber is told of the watchers that moved. `said`: a line of this kind was shown. `mark`: keep
+ * this day, so that Hammerspoon can take over again. `ask`: answer with `desk-facts`. `nag`: she just told
+ * you to stand up or to eat.
+ */
+export type DeskEvent
+  = | { event: 'said', kind: string, text?: string }
+    | { event: 'mark', key: string, value: string }
+    | { event: 'ask', id: number, what: 'greet' | 'bed' | 'back' }
+    | { event: 'nag', sit: boolean, meal: boolean }
 
 /** Whether the official chat can answer now. See `main/airi-chat-state.ts`. */
 export const AIRI_CHAT_STATES = ['idle', 'answering', 'no-model', 'no-session', 'unknown'] as const

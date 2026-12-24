@@ -34,6 +34,11 @@ C.EVENTS = { touch = true, fell = true, shake = true }
 C.VOICE_EVENTS = { speaking = true, spoke = true, silent = true }
 C.MAX_HOLD_MS = 60000
 C.MIN_TIMEOUT_S, C.MAX_TIMEOUT_S = 1, 60
+-- The words of DeskEvent. They come with their fields, which need a JSON decoder (deps.decode).
+C.DESK_EVENTS = { said = true, mark = true, ask = true, nag = true }
+-- The flags of `desk`, all booleans.
+C.DESK_FLAGS = { "meeting", "focus", "game", "wechat", "wechatNight", "studying", "appQuiet", "appMore", "busy", "chatOpen" }
+C.DESK_EVENT_NAMES = { tea = true, ["sit-reset"] = true }
 
 local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
 
@@ -63,6 +68,33 @@ end
 
 local function finite(value)
   return math.type(value) ~= nil and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+-- A value of `desk-config` or `desk-facts` as JSON. The keys go in order, so the same table gives the same line.
+-- A table with a first item is a list; the callers leave an empty table out.
+local function json(value)
+  local kind = type(value)
+  if kind == "boolean" then return tostring(value) end
+  if kind == "string" then return utf8.len(value) and quote(value) or nil end
+  if kind == "number" then
+    if not finite(value) then return nil end
+    return math.type(value) == "integer" and string.format("%d", value) or (string.format("%.3f", value):gsub(",", "."))
+  end
+  if kind ~= "table" then return nil end
+  local parts = {}
+  if value[1] ~= nil then
+    for i, item in ipairs(value) do parts[i] = json(item); if not parts[i] then return nil end end
+    return "[" .. table.concat(parts, ",") .. "]"
+  end
+  local keys = {}
+  for k in pairs(value) do keys[#keys + 1] = k end
+  table.sort(keys)
+  for i, k in ipairs(keys) do
+    local item = json(value[k])
+    if type(k) ~= "string" or not item then return nil end
+    parts[i] = quote(k) .. ":" .. item
+  end
+  return "{" .. table.concat(parts, ",") .. "}"
 end
 
 -- command -> line (without the end of line), or nil and the reason.
@@ -113,6 +145,37 @@ function C.encode(command)
     end
     line = head .. ',"muted":' .. tostring(command.muted) .. ',"listening":' .. tostring(command.listening)
       .. ',"meeting":' .. tostring(command.meeting) .. "}"
+  elseif kind == "desk" then
+    line = head
+    for _, key in ipairs(C.DESK_FLAGS) do
+      if type(command[key]) ~= "boolean" then return nil, "invalid" end
+      line = line .. ',"' .. key .. '":' .. tostring(command[key])
+    end
+    line = line .. "}"
+  elseif kind == "desk-config" then
+    local config = json(command.config)
+    if type(command.config) ~= "table" or not config then return nil, "invalid" end
+    line = head .. ',"config":' .. config .. "}"
+  elseif kind == "desk-spent" then
+    local k = command.kind
+    if type(k) ~= "string" or not k:match("^%w+$") or #k > 32 then return nil, "invalid" end
+    line = head .. ',"kind":' .. quote(k) .. "}"
+  elseif kind == "desk-event" then
+    if not C.DESK_EVENT_NAMES[command.name] then return nil, "invalid" end
+    line = head .. ',"name":' .. quote(command.name) .. "}"
+  elseif kind == "desk-facts" then
+    local id = math.tointeger(command.id)
+    if not id or id < 1 or type(command.facts) ~= "table" then return nil, "invalid" end
+    line = head .. ',"id":' .. string.format("%d", id)
+    for _, key in ipairs({ "events", "tally", "wechatChat" }) do
+      local value = command.facts[key]
+      if value ~= nil then
+        local made = json(value)
+        if not made then return nil, "invalid" end
+        line = line .. ',"' .. key .. '":' .. made
+      end
+    end
+    line = line .. "}"
   elseif kind == "size" then
     local scale = command.scale
     if math.type(scale) == nil or scale ~= scale or scale == math.huge or scale == -math.huge then return nil, "invalid" end
@@ -308,6 +371,9 @@ function C.new(deps)
       read()
       local word = data:match('"event":"(%a+)"')
       if word and C.EVENTS[word] then pcall(onEvent, word)
+      elseif word and C.DESK_EVENTS[word] then
+        local read_, event = pcall(deps.decode or function() end, data)
+        if read_ and type(event) == "table" then pcall(onEvent, word, event) end
       elseif word and C.VOICE_EVENTS[word] then
         pcall(onEvent, word, math.tointeger(tonumber(data:match('"id":(%d+)'))), tonumber(data:match('"ms":(%d+)')))
       end
@@ -370,6 +436,20 @@ function C.new(deps)
     return client.send({ type = "voice-gate", muted = gate.muted, listening = gate.listening, meeting = gate.meeting })
   end
   function client.appHold() return client.send({ type = "app-open-hold" }) end
+  local function deskCommand(flags)
+    local command = { type = "desk" }
+    for _, key in ipairs(C.DESK_FLAGS) do command[key] = flags[key] end
+    return command
+  end
+  -- The line that `desk` would send, to tell whether something changed.
+  function client.encodeDesk(flags) return C.encode(deskCommand(flags)) end
+  function client.desk(flags) return client.send(deskCommand(flags)) end
+  -- The line that `deskConfig` would send, to tell whether something changed.
+  function client.encodeConfig(config) return C.encode({ type = "desk-config", config = config }) end
+  function client.deskConfig(config) return client.send({ type = "desk-config", config = config }) end
+  function client.deskSpent(kind) return client.send({ type = "desk-spent", kind = kind }) end
+  function client.deskEvent(name) return client.send({ type = "desk-event", name = name }) end
+  function client.deskFacts(id, facts) return client.send({ type = "desk-facts", id = id, facts = facts }) end
   -- The socket of an extension that does not know `moved`: it is not asked again.
   local noMoved
   -- done(set) with what the extension says it took over, such as { voice = true }. An extension that does not

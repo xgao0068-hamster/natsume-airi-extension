@@ -12,6 +12,7 @@
 import type { Deform, Point } from './figure-motion'
 import { createHairDeform, hairKindOf, hairLines, hairRuleOf, turnOf } from './hair-field'
 import type { HairKind } from './hair-field'
+import type { HairPins } from './hair-paint'
 import type { HairSwing } from './hair-swing'
 import { apply } from './mesh-deform'
 import type { Affine, MeshLayer } from './mesh-deform'
@@ -51,6 +52,18 @@ export interface HairModel {
   perUnit: number
   /** For the hair behind: at a height of the model, the share of the turn of the head that the hair follows. */
   profile: ReadonlyArray<{ y: number, share: number }>
+  /** The points of the hair that are painted clothes (see `hair-paint.ts`). */
+  pins?: HairPins
+}
+
+/**
+ * Whether the hair of a direction of the body hangs: only the front does. In the art of the side directions the
+ * hair behind is cut out where the body covers it, and pieces of the clothes are painted into the same meshes.
+ * The art of the back has no body under the hair at all. Hair that moved there would show the holes and carry
+ * the pieces away, so it stays as the model has it.
+ */
+export function hairHangsAt(yawDeg: number): boolean {
+  return yawDeg === 0
 }
 
 /** The points in model units, with `y` turned down as on the screen. */
@@ -120,6 +133,11 @@ export function measureHair(core: HairCore, pose: string): HairModel | undefined
   return { kinds, head, headRest, perUnit, profile }
 }
 
+/** The height of the lowest point of the head at rest, in model units. */
+export function chinOf(model: HairModel): number {
+  return -model.headRest.reduce((low, point) => Math.max(low, point.y), Number.NEGATIVE_INFINITY)
+}
+
 /** The value between the points of a line that goes down the hair, held at its ends. */
 function along(line: ReadonlyArray<{ depth: number, share: number }>, depth: number): number {
   const next = line.findIndex(point => point.depth >= depth)
@@ -167,10 +185,21 @@ export function shapeHair(core: HairCore, model: HairModel, frame: HairFrame): S
     back: createHairDeform('back', { ...pose, own: depth => fit.angle - (1 - along(profile, depth)) * tilt }),
     front: createHairDeform('front', { ...pose, own: () => fit.angle }),
   }
-  const layer = moves.back || moves.front
-    ? (drawable: number) => {
+  const held = model.pins?.move(core)
+  const layer: MeshLayer | undefined = moves.back || moves.front || held?.off.size
+    ? (drawable) => {
         const kind = model.kinds[drawable]
-        return kind && moves[kind]
+        const hang = kind && moves[kind]
+        const pinned = held?.points.get(drawable)
+        // A held point is held against the hang too, also when it is in its place.
+        if (!pinned || (!hang && !held!.off.has(drawable)))
+          return hang
+        return (point, vertex) => {
+          const to = pinned.get(vertex)
+          if (to)
+            return apply(frame.toWindow, to.x, to.y)
+          return hang ? hang(point) : point
+        }
       }
     : undefined
   return { layer, now, rest }

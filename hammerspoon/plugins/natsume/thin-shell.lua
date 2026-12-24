@@ -173,6 +173,8 @@ S.VOICE_WAIT = 30
 S.WAIT_TICKS = 5
 -- The reasons of `quiet` that the shell owns, and those of them that hide her.
 S.SWITCHES = { "dnd", "game" }
+-- The watchers of natsume-desktop that the extension can take (the file `moved`).
+S.DESK_ITEMS = { unlock = true, sitting = true, meal = true, battery = true, net = true }
 S.HIDING = { "meeting", "dnd" }
 
 -- The lines for a tap on her head, a window that closed, and one that shook her off (the old body's).
@@ -205,6 +207,7 @@ local function noop() end
 --   now()        seconds, for the marks of `hush` and `announce`
 --   screen()  the main screen, for `where`
 --   after(seconds, fn)  a one-shot timer, for a line whose sound never starts
+--   desk()     the `remote` of the desktop plugin, for the watchers that moved, or nil
 --   log(text) one line
 function S.new(deps)
   local control = deps.control
@@ -225,6 +228,8 @@ function S.new(deps)
   local lineId = 0
   local heardUntil = 0               -- until when the sound of the extension is heard
   local toldConfig, toldGate         -- what the extension was told last
+  local asked = false                -- whether it is known what the extension took over
+  local toldFlags, toldSettings      -- what the extension was told last about the watchers
 
   local self = {
     owner = "extension",
@@ -253,7 +258,32 @@ function S.new(deps)
     end,
   }, { __index = real })
 
-  function self.takes(item) return taken[item] == true end
+  -- While nobody knows yet whether the extension has a watcher, Hammerspoon holds it back: one side only.
+  function self.takes(item)
+    if S.DESK_ITEMS[item] and not asked then return true end
+    return taken[item] == true
+  end
+
+  local function deskTaken()
+    for item in pairs(S.DESK_ITEMS) do if taken[item] then return true end end
+    return false
+  end
+  local function desk() return deps.desk and deps.desk() end
+
+  -- The other reasons to be quiet and the settings, each when it changed.
+  function self.tellDesk()
+    if not deskTaken() then toldFlags, toldSettings = nil, nil; return end
+    local d = desk()
+    if not d then return end
+    local flags = d.flags()
+    local sent = control.encodeDesk(flags)
+    if sent and sent ~= toldFlags and control.desk(flags) then toldFlags = sent end
+    local config = d.config()
+    local line = control.encodeConfig(config)
+    if line and line ~= toldSettings and control.deskConfig(config) then toldSettings = line end
+  end
+  function self.deskSpent(kind) if deskTaken() then control.deskSpent(kind) end end
+  function self.deskEvent(name) if deskTaken() then control.deskEvent(name) end end
 
   -- A stand-in for the window of the old body. The plugins ask it if she is visible and where her frame is.
   local window = { isVisible = function() return self.visible() end, frame = function() return nil end }
@@ -458,7 +488,19 @@ function S.new(deps)
   function self.face(name) return act(S.FACES, name, S.EXPRESSIONS[name]) end
 
   -- An event of the extension. It already shows the face, and leaves the bubble to the shell.
+  local function onDesk(word, event)
+    local d = desk()
+    if not d then return end
+    if word == "said" and type(event.kind) == "string" then d.said(event.kind, event.text)
+    elseif word == "mark" then d.mark(event.key, event.value)
+    elseif word == "nag" then d.nag(event.sit, event.meal)
+    elseif word == "ask" and math.tointeger(event.id) then
+      d.facts(event.what, function(facts) control.deskFacts(math.tointeger(event.id), facts) end)
+    end
+  end
+
   local function onEvent(word, id, ms)
+    if type(id) == "table" then return onDesk(word, id) end
     if word == "speaking" then
       heardUntil = now() + (ms or 0) / 1000
       if id and waiting[id] then waiting[id]((ms or 0) / 1000) end
@@ -605,15 +647,24 @@ function S.new(deps)
   -- One look for the extension. It reconciles when the extension is new to us.
   function self.tick()
     control.probe(function(up)
-      if not up then synced, waited = nil, 0; control.unlisten(); dropWaiting(); return end
+      if not up then
+        synced, waited, asked = nil, 0, true
+        -- The watchers come back to Hammerspoon at once.
+        for item in pairs(S.DESK_ITEMS) do taken[item] = nil end
+        control.unlisten(); dropWaiting()
+        return
+      end
       control.listen(onEvent)
       local identity = control.identity()
-      if identity ~= synced then toldConfig, toldGate = nil, nil end
+      if identity ~= synced then toldConfig, toldGate, toldFlags, toldSettings = nil, nil, nil, nil end
       if control.moved then
         control.moved(function(set)
-          taken = set
+          taken, asked = set, true
           tellVoice()
+          self.tellDesk()
         end)
+      else
+        asked = true
       end
       if identity == synced then return end
       if self.reconcile(waited >= S.WAIT_TICKS) then synced, waited = identity, 0
@@ -630,6 +681,7 @@ function S.start(ctx, deps)
   local Control = require("plugins.natsume.control")
   local control = Control.new({
     path = deps.path,
+    decode = function(text) return hs.json.decode(text) end,
     exists = function(path) return hs.fs.attributes(path, "mode") ~= nil end,
     identity = function(path)
       local a = hs.fs.attributes(path)
@@ -645,6 +697,10 @@ function S.start(ctx, deps)
   })
   local self = S.new({
     control = control,
+    desk = function()
+      local desktop = ctx.use("desktop")
+      return desktop and desktop.remote
+    end,
     ja = deps.ja,
     voice = deps.voice,
     store = require("core.store"),
@@ -683,7 +739,13 @@ function S.start(ctx, deps)
     }, deps.voice.config, 10)
   end
   self.sync()
-  ctx.on("desktop.game", function(on) self.quiet(on == true, "game") end)
+  ctx.on("desktop.said", function(kind) self.deskSpent(kind) end)
+  ctx.on("desktop.deskEvent", function(name) self.deskEvent(name) end)
+  for _, name in ipairs({ "natsume.meeting", "launcher.show", "launcher.hide", "chat.closed" }) do
+    -- After the other listeners of this event have set their flags.
+    ctx.on(name, function() ctx.after(0.1, self.tellDesk) end)
+  end
+  ctx.on("desktop.game", function(on) self.quiet(on == true, "game"); self.tellDesk() end)
   ctx.on("desktop.dnd", function(on) self.quiet(on == true, "dnd") end)
   ctx.keep(hs.timer.doEvery(S.POLL, self.tick))
   ctx.on("launcher.done", function(text) self.react("success", text) end)

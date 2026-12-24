@@ -133,3 +133,41 @@ describe('mouse gate: where the pointer is', () => {
     expect(seen).toHaveLength(count)
   })
 })
+
+describe('mouse gate: she came down by herself', () => {
+  const over = { x: 1150, y: 800 }
+  const beside = { x: 0, y: 0 }
+
+  function onHer() {
+    const t = setup()
+    t.gate.start()
+    t.gate.setRects([body])
+    /** Moves the pointer and waits for a check. */
+    const move = (cursor: Point) => {
+      t.state.cursor = cursor
+      t.clock.advance(200)
+      return t.gate.ignoringMouse
+    }
+    return { ...t, move }
+  }
+
+  it('lets clicks go through her until the pointer on her has left', () => {
+    const t = onHer()
+    expect(t.move(over)).toBe(false)
+    t.gate.passUntilLeft()
+    expect(t.gate.ignoringMouse).toBe(true)
+    expect(t.move(over)).toBe(true)
+    expect(t.move(beside)).toBe(true)
+    expect(t.move(over)).toBe(false)
+  })
+
+  it('waits for the first visit when the pointer was not on her', () => {
+    const t = onHer()
+    t.move(beside)
+    t.gate.passUntilLeft()
+    expect(t.move(beside)).toBe(true)
+    expect(t.move(over)).toBe(true)
+    t.move(beside)
+    expect(t.move(over)).toBe(false)
+  })
+})

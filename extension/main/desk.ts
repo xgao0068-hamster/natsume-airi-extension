@@ -1,0 +1,255 @@
+/**
+ * The desktop watchers, as the main layer sees them: it starts the watch process, feeds it what only the
+ * main process can read (idle time, the lock, the flags of her window), shows the lines that the process
+ * picks, and passes what goes to and from Hammerspoon.
+ *
+ * No judgement is made here. The text of a line is never logged.
+ */
+import type { DeskItem } from '../shared/desk'
+import type { ControlCommand, DeskEvent, TriggerName } from '../shared'
+import type { WatchInbound, WatchOutbound } from '../watch/messages'
+import type { MovedItem } from './moved'
+import type { Clock, Logger, TimerHandle } from './ports'
+import type { SpawnProcess } from './process-child'
+
+import { deskItems } from '../shared/desk'
+import { watchOutboundChannel } from '../watch/messages'
+import { logLine } from './ports'
+import { ProcessSupervisor } from './process-child'
+
+export type SpawnWatch = SpawnProcess<WatchInbound>
+export type WatchEvent = Exclude<WatchOutbound, { type: 'desk.heartbeat' }>
+
+export type DeskCommand = Extract<ControlCommand, { type: 'desk' | 'desk-config' | 'desk-spent' | 'desk-event' | 'desk-facts' }>
+const DESK_COMMANDS: ReadonlySet<string> = new Set(['desk', 'desk-config', 'desk-spent', 'desk-event', 'desk-facts'])
+export const isDeskCommand = (command: ControlCommand): command is DeskCommand => DESK_COMMANDS.has(command.type)
+
+/** What the main layer knows of her window and of the reasons to be quiet. */
+export interface WindowState {
+  hidden: boolean
+  meeting: boolean
+  dnd: boolean
+  game: boolean
+  fullscreen: boolean
+}
+
+/** What she does with a line, by the name of the feedback of Hammerspoon (`S.FEEDBACKS` of `thin-shell.lua`). */
+export const POSE_TRIGGERS: Readonly<Record<string, TriggerName>> = Object.freeze({
+  wave: 'greet',
+  watch: 'bedtime',
+  stretch: 'sit',
+  tray: 'meal',
+  akimbo: 'commandFailed',
+  plugRed: 'chargingLow',
+  plugGreen: 'charging',
+  netDown: 'netDown',
+  netUp: 'netUp',
+})
+
+export type PowerEvent = 'lock' | 'unlock' | 'suspend' | 'resume' | 'power'
+
+/** The idle time and the lock go to the watch process this often. */
+export const TICK_MS = 1000
+/** Without a sender that asks what was taken over, she starts to speak after this long. */
+export const ARM_MS = 10_000
+
+export interface DeskOptions {
+  clock: Clock
+  logger: Logger
+  moved: ReadonlySet<MovedItem>
+  spawn: SpawnWatch
+  /** Her voice is taken over. Without it the watchers stay with Hammerspoon. */
+  voiceTaken: () => boolean
+  readIdle: () => { seconds: number, locked: boolean }
+  window: () => WindowState
+  publish: (event: DeskEvent) => void
+  /** Shows a line, and says it when it is `voiced`. `false`: she is hidden or quiet now. */
+  show: (line: { text: string, japanese?: string, voiced: boolean, trigger?: TriggerName }) => boolean
+  watchPower?: (callback: (event: PowerEvent) => void) => () => void
+}
+
+/** Which watchers the file `moved` asks for. The meal and the return share one path, so they move together. */
+export function wantedItems(moved: ReadonlySet<MovedItem>): DeskItem[] {
+  const out = deskItems.filter(item => moved.has(item))
+  return moved.has('unlock') && moved.has('meal') ? out : out.filter(item => item !== 'unlock' && item !== 'meal')
+}
+
+export class Desk {
+  private supervisor: ProcessSupervisor<WatchInbound, WatchOutbound, WatchEvent> | undefined
+  private readonly items: DeskItem[]
+  private running: readonly DeskItem[] = []
+  private armed = false
+  private armTimer: TimerHandle | undefined
+  private tickTimer: TimerHandle | undefined
+  private lastMain = ''
+  private stopPower: (() => void) | undefined
+  /** The last of what the sender told, for a new process. */
+  private flags: Extract<DeskCommand, { type: 'desk' }> | undefined
+  private config: Extract<DeskCommand, { type: 'desk-config' }> | undefined
+
+  constructor(private readonly options: DeskOptions) {
+    this.items = wantedItems(options.moved)
+  }
+
+  start(): void {
+    if (this.items.length === 0 || !this.options.moved.has('voice'))
+      return
+    this.supervisor = new ProcessSupervisor('desk', watchOutboundChannel, 'desk.heartbeat', {
+      spawn: this.options.spawn,
+      clock: this.options.clock,
+      logger: this.options.logger,
+      onMessage: (message: WatchEvent) => this.handle(message),
+      onSpawn: () => this.configureChild(),
+      onLost: () => this.running = [],
+    })
+    this.supervisor.start()
+    this.stopPower = this.options.watchPower?.(event => this.send({ v: 1, type: 'desk.system', event }))
+    this.tick()
+  }
+
+  stop(): void {
+    this.stopPower?.()
+    this.stopPower = undefined
+    this.clear(this.tickTimer)
+    this.clear(this.armTimer)
+    this.supervisor?.stop()
+    this.running = []
+  }
+
+  /** What the watch process really does now. */
+  taken(): DeskItem[] {
+    if (!this.supervisor?.available || !this.options.voiceTaken())
+      return []
+    return [...this.running]
+  }
+
+  /** The sender has heard this list: from now on only one side speaks for each item. */
+  told(items: readonly string[]): void {
+    if (this.running.some(item => items.includes(item)))
+      this.arm()
+  }
+
+  command(command: DeskCommand): void {
+    switch (command.type) {
+      case 'desk':
+        this.flags = command
+        this.sendFlags()
+        return
+      case 'desk-config':
+        this.config = command
+        this.send({ v: 1, type: 'desk.config', config: command.config })
+        return
+      case 'desk-spent':
+        this.send({ v: 1, type: 'desk.spent', kind: command.kind })
+        return
+      case 'desk-event':
+        this.send({ v: 1, type: 'desk.event', name: command.name })
+        return
+      case 'desk-facts': {
+        const { v: _v, type: _type, ...facts } = command
+        this.send({ v: 1, type: 'desk.facts', ...facts })
+      }
+    }
+  }
+
+  headTap(): void {
+    this.send({ v: 1, type: 'desk.event', name: 'head-tap' })
+  }
+
+  /** A new subscriber hears what it must keep. */
+  subscribed(): void {
+    this.send({ v: 1, type: 'desk.sync' })
+  }
+
+  /** Hammerspoon went away: what it saw is over. */
+  forgetSender(): void {
+    this.flags = undefined
+    this.sendFlags()
+  }
+
+  private sendFlags(): void {
+    if (!this.flags) {
+      this.send({ v: 1, type: 'desk.hs', connected: false, meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false })
+      return
+    }
+    const { v: _v, type: _type, ...flags } = this.flags
+    this.send({ v: 1, type: 'desk.hs', connected: true, ...flags })
+  }
+
+  private configureChild(): void {
+    this.lastMain = ''
+    this.send({ v: 1, type: 'desk.start', items: this.items })
+    if (this.config)
+      this.send({ v: 1, type: 'desk.config', config: this.config.config })
+    if (this.flags)
+      this.sendFlags()
+  }
+
+  private send(message: WatchInbound): void {
+    this.supervisor?.send(message)
+  }
+
+  private tick(): void {
+    this.tickTimer = this.options.clock.setTimeout(() => this.tick(), TICK_MS)
+    const main = { ...this.options.window(), held: !this.armed }
+    const key = JSON.stringify(main)
+    if (key !== this.lastMain) {
+      this.lastMain = key
+      this.send({ v: 1, type: 'desk.main', ...main })
+    }
+    const { seconds, locked } = this.options.readIdle()
+    this.send({ v: 1, type: 'desk.tick', idle: Math.max(0, seconds), locked })
+  }
+
+  private arm(): void {
+    this.armed = true
+    this.clear(this.armTimer)
+    this.armTimer = undefined
+  }
+
+  private handle(message: WatchEvent): void {
+    switch (message.type) {
+      case 'desk.running':
+        this.running = message.items
+        if (!this.armed && this.armTimer === undefined && message.items.length > 0)
+          this.armTimer = this.options.clock.setTimeout(() => this.arm(), ARM_MS)
+        return
+      case 'desk.say': {
+        const trigger = message.pose === undefined ? undefined : POSE_TRIGGERS[message.pose]
+        const shown = this.options.show({
+          text: message.text,
+          ...(message.japanese === undefined ? {} : { japanese: message.japanese }),
+          voiced: message.voiced,
+          ...(trigger === undefined ? {} : { trigger }),
+        })
+        if (!shown)
+          return
+        // These two go into the record of the chat, so Hammerspoon needs the words.
+        const words = message.kind === 'meal' || message.kind === 'outBack'
+        this.options.publish({ event: 'said', kind: message.kind, ...(words ? { text: message.text } : {}) })
+        return
+      }
+      case 'desk.mark':
+        this.options.publish({ event: 'mark', key: message.key, value: message.value })
+        return
+      case 'desk.ask':
+        this.options.publish({ event: 'ask', id: message.id, what: message.what })
+        return
+      case 'desk.nag':
+        this.options.publish({ event: 'nag', sit: message.sit, meal: message.meal })
+        return
+      case 'desk.log':
+        this.options.logger.info(logLine(`desk-${message.event}`, {
+          ...(message.kind === undefined ? {} : { kind: message.kind }),
+          ...(message.why === undefined ? {} : { why: message.why }),
+          ...(message.watcher === undefined ? {} : { watcher: message.watcher }),
+          ...(message.error === undefined ? {} : { error: message.error }),
+        }))
+    }
+  }
+
+  private clear(timer: TimerHandle | undefined): void {
+    if (timer !== undefined)
+      this.options.clock.clearTimeout(timer)
+  }
+}

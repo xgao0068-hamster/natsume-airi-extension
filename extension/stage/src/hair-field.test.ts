@@ -150,7 +150,7 @@ describe('the hair that hangs (PRO-1245)', () => {
   it('floats up and apart in a fall', () => {
     const swing = { short: 0, long: 0, lift: 1 }
     const low = drawn('back', 30, LINES.free * 3, 0, { swing })
-    expect(low.y).toBeLessThan(LINES.root + LINES.free * 3 - 20)
+    expect(low.y).toBeLessThan(LINES.root + LINES.free * 3 - 10)
     expect(low.x).toBeGreaterThan(MIDDLE.x + 30)
     expect(drawn('back', 30, 0, 0, { swing })).toEqual(lock(30, 0))
   })

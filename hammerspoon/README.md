@@ -250,6 +250,10 @@ extension is the body.
 | --- | --- |
 | `voice` | It makes and plays the sound of her lines, and moves the mouth. |
 | `app-open` | It says which application Raycast opened. It works only together with `voice`. |
+| `unlock`, `meal` | The morning greeting, the word for your return, and the question about your meal. The two move only together, and with `voice`. |
+| `sitting` | "Stand up" and "go to bed". It works only together with `voice`. |
+| `battery` | The lines of the battery and of the power. It works only together with `voice`. |
+| `net` | "The network is down" and "it is back". Headphones and screens stay here. It works only together with `voice`. |
 
 Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file
 when it starts. Hammerspoon does not read it: it asks the extension over the control socket what it took
@@ -262,3 +266,10 @@ restart AIRI, and reload Hammerspoon again. The order matters: an older Hammersp
 taken over and goes on speaking, so each line of an opened application is then heard two times.
 To go back: remove the line, restart AIRI, and reload Hammerspoon.
 The sound cache in `~/Library/Caches/zhimo-natsume/tts` is used by both.
+
+The watchers (`unlock`, `sitting`, `meal`, `battery`, `net`) run in a process of their own in the extension.
+Until Hammerspoon hears what was taken over, it holds these items back, and the extension holds its
+lines until that answer was read. Hammerspoon keeps sending what only it knows: meeting, do-not-disturb,
+game, the other reasons to be quiet, the `desktop.*` settings, today's calendar, and the chat record. It
+also writes each day that the extension says something on (`greetDay` and the like) into its own store,
+so it goes on from there when you go back. See `docs/hammerspoon-move-batch2.md` for each behaviour.

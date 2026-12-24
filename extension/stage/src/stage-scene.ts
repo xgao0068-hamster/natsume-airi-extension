@@ -7,6 +7,7 @@ import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figu
 import type { Pace } from './frame-rate'
 import type { FlightFrame } from './flight'
 import type { Rect, Size } from './geometry'
+import type { PaintCore, Pixels } from './hair-paint'
 import type { HairCore, HairModel } from './hair-layer'
 import type { HairPreviewName, HairPreviewPose } from './hair-preview'
 import type { Mask } from './hit-mask'
@@ -47,7 +48,8 @@ import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
 import { clampHead, gesturesToRelease, headLimitsOf, isLateGesture, swingValue, wantedPoseOf } from './gesture'
 import { bendTurnAt } from './hair-field'
-import { measureHair, shapeHair } from './hair-layer'
+import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
+import { findPins } from './hair-paint'
 import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-preview'
 import { createHairSwing, turnKick } from './hair-swing'
 import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
@@ -198,6 +200,21 @@ function strongestFace(faces: ReadonlyArray<{ name: FaceName, weight: number }>)
 function errorCode(prefix: string, error: unknown): string {
   const name = error instanceof Error ? error.name : 'unknown'
   return `${prefix}:${name}`.slice(0, 60)
+}
+
+/** The widest picture of a texture that is read for the clothes in the hair. The rule was set at this size. */
+const readWidth = 1024
+
+/** The plain pixels of a texture of a model. */
+function readPixels(texture: { baseTexture: { resource?: unknown } }): Pixels {
+  const source = (texture.baseTexture.resource as { source: CanvasImageSource & { width: number, height: number } }).source
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.min(readWidth, source.width)
+  canvas.height = Math.round(source.height * canvas.width / source.width)
+  const context = canvas.getContext('2d', { willReadFrequently: true })!
+  context.imageSmoothingQuality = 'high'
+  context.drawImage(source, 0, 0, canvas.width, canvas.height)
+  return context.getImageData(0, 0, canvas.width, canvas.height)
 }
 
 export class StageScene {
@@ -473,7 +490,8 @@ export class StageScene {
     // The ids of the model, for the loose ends of the hair and the skirt. Each direction has its own.
     const ids = (core as unknown as { getModel: () => { parameters: { ids: string[] } } }).getModel().parameters.ids
     // No frame ran yet, so every parameter is at its default: the hair is measured as it rests.
-    loaded.hair = measureHair(core as unknown as HairCore, loaded.pose)
+    loaded.hair = hairHangsAt(loaded.angle.yawDeg) ? measureHair(core as unknown as HairCore, loaded.pose) : undefined
+    this.pinPaintedClothes(loaded)
     const looseEnds = ids.filter(id => LOOSE_END.test(id) && !(loaded.hair && HAIR_OUTPUT.test(id)))
     let pullBack: (() => void) | undefined
     // The idle motion carries the breath, so the SDK breath is replaced, or she would breathe twice. The
@@ -500,7 +518,7 @@ export class StageScene {
       // The library puts the parameters back after the update, so the tilt is read here.
       if (loaded.hair?.perUnit)
         loaded.tilt = core.getParameterValueById('ParamAngleZ')
-      writeLift(core as unknown as LiftCore, looseEnds, this.thrown.lift)
+      writeLift(core as unknown as LiftCore, looseEnds, this.previewPose?.lift || this.thrown.lift)
       const speech = this.speech
       if (speech)
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
@@ -524,6 +542,23 @@ export class StageScene {
       if (!deform && !hair)
         return draw(gl)
       this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, () => draw(gl), hair)
+    }
+  }
+
+  /** Holds the clothes that are painted into the hair meshes of a model. Without its textures the hair moves whole. */
+  private pinPaintedClothes(loaded: Loaded): void {
+    const { hair, model } = loaded
+    if (!hair)
+      return
+    try {
+      const found = findPins(model.internalModel.coreModel as unknown as PaintCore, hair.kinds, model.textures.map(readPixels), chinOf(hair))
+      if ('pins' in found)
+        hair.pins = found.pins
+      else
+        this.options.onFault(found.fault)
+    }
+    catch (error) {
+      this.options.onFault(errorCode('hair-paint-failed', error))
     }
   }
 
@@ -566,9 +601,9 @@ export class StageScene {
     this.hairSwing.step({
       nowMs: this.frameTime,
       moved: { x: now.x - seen.rest.x, y: now.y - seen.rest.y },
-      speed: this.windowSpeed,
+      speed: this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed,
       headHeight: head.chin - head.top,
-      lift: this.thrown.lift,
+      lift: this.previewPose?.lift || this.thrown.lift,
     })
   }
 
@@ -1007,7 +1042,7 @@ export class StageScene {
         if (moves) {
           let bent = { x: windowX, y: windowY }
           if (own)
-            bent = own(bent)
+            bent = own(bent, i / 2)
           if (deform)
             bent = deform(bent)
           windowX = world.a * bent.x + world.c * bent.y + world.tx

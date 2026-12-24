@@ -256,6 +256,11 @@ export class Japanese {
     return out
   }
 
+  /** One of the ways of a part of a sentence that is put together, such as the greeting. */
+  pickWay(list: Way | Way[] | undefined, key: string, now: Date): string | undefined {
+    return this.pick(list, key, now)
+  }
+
   private pick(list: Way | Way[] | undefined, key: string, now: Date): string | undefined {
     const here = this.periods(now)
     const candidates = expand(list)
