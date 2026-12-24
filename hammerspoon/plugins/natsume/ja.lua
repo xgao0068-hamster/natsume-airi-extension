@@ -168,6 +168,16 @@ function J.once(zh, jp, ttl)
   once[(zh:gsub("^%s+", ""):gsub("%s+$", ""))] = { jp = jp, untilT = os.time() + (ttl or 90) }
 end
 
+-- 取走登记过的那一句（没有或过期给 nil）。声音归扩展时，薄壳把它随中文台词一起交过去：扩展的表里没有这种拼出来的句子
+function J.takeOnce(text)
+  if type(text) ~= "string" then return nil end
+  local t = text:gsub("^%s+", ""):gsub("%s+$", "")
+  local o = once[t]
+  once[t] = nil
+  if o and o.untilT >= os.time() then return o.jp end
+  return nil
+end
+
 -- ---------------------------------------------------------------- 名字的读法
 -- 她只说日语：中文应用名原样塞进日语句子会被念成中文。先查 japanese-lines.json 的 names 读法表；
 -- 表里没有又含汉字的名字念不出来（返回 nil，句式改念不带名字的那句）；别的（英文、数字、假名）照旧。

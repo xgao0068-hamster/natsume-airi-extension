@@ -57,8 +57,9 @@ export function clampHead(
 /**
  * The gestures to release, of those that are loaded and off the screen. The one that was used last is kept for
  * a while, so that the same one comes again without a load. The others go at once, so that they do not add up.
+ * While another one loads, none is kept: one gesture at most is there beside the poses that stay.
  */
-export function gesturesToRelease(idle: ReadonlyArray<{ name: GestureName, usedAt: number }>, nowMs: number): GestureName[] {
+export function gesturesToRelease(idle: ReadonlyArray<{ name: GestureName, usedAt: number }>, nowMs: number, loading = false): GestureName[] {
   const newestFirst = [...idle].sort((a, b) => b.usedAt - a.usedAt)
-  return newestFirst.filter((item, index) => index > 0 || nowMs - item.usedAt >= GESTURE_KEEP_MS).map(item => item.name)
+  return newestFirst.filter((item, index) => loading || index > 0 || nowMs - item.usedAt >= GESTURE_KEEP_MS).map(item => item.name)
 }

@@ -30,6 +30,10 @@ C.REASONS = { meeting = true, dnd = true, game = true }
 C.MAX_SPEAK_MS = 600000
 -- The words of CONTROL_EVENTS in extension/shared/messages.ts. Another word does nothing.
 C.EVENTS = { touch = true, fell = true, shake = true }
+-- The words of VoiceEvent. They come with the id of the line, and `speaking` with the length of the sound.
+C.VOICE_EVENTS = { speaking = true, spoke = true, silent = true }
+C.MAX_HOLD_MS = 60000
+C.MIN_TIMEOUT_S, C.MAX_TIMEOUT_S = 1, 60
 
 local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
 
@@ -57,18 +61,58 @@ local function number(value)
   return (string.format("%.6g", value):gsub(",", "."))
 end
 
+local function finite(value)
+  return math.type(value) ~= nil and value == value and value ~= math.huge and value ~= -math.huge
+end
+
 -- command -> line (without the end of line), or nil and the reason.
 -- command: { type = "show" | "hide" | "home" } | { type = "size", scale } | { type = "say", text }
 --          | { type = "react", name } | { type = "act", name } | { type = "quiet", on, reason }
 --          | { type = "speak", durationMs }
---          | { type = "subscribe" }
+--          | { type = "subscribe" } | { type = "moved" } | { type = "voice-stop" } | { type = "app-open-hold" }
+--          | { type = "line", id, text, japanese } | { type = "voice-hold", durationMs }
+--          | { type = "voice-config", engine, vary, timeoutS, sovitsRoot }
+--          | { type = "voice-gate", muted, listening, meeting }
 function C.encode(command)
   if type(command) ~= "table" then return nil, "invalid" end
   local kind = command.type
   local head = '{"v":' .. C.VERSION .. ',"type":' .. quote(tostring(kind))
   local line
-  if kind == "show" or kind == "hide" or kind == "home" or kind == "subscribe" then
+  if kind == "show" or kind == "hide" or kind == "home" or kind == "subscribe" or kind == "moved"
+    or kind == "voice-stop" or kind == "app-open-hold" then
     line = head .. "}"
+  elseif kind == "line" then
+    local text = limitText(command.text, C.TEXT_UNITS)
+    local id = math.tointeger(command.id)
+    if not text or text == "" or not id or id < 1 then return nil, "invalid" end
+    line = head .. ',"id":' .. string.format("%d", id) .. ',"text":' .. quote(text)
+    if command.japanese ~= nil then
+      local japanese = limitText(command.japanese, C.TEXT_UNITS)
+      if not japanese then return nil, "invalid" end
+      line = line .. ',"japanese":' .. quote(japanese)
+    end
+    line = line .. "}"
+  elseif kind == "voice-hold" then
+    local ms = command.durationMs
+    if not finite(ms) then return nil, "invalid" end
+    ms = math.max(0, math.min(C.MAX_HOLD_MS, math.floor(ms + 0.5)))
+    line = head .. ',"durationMs":' .. string.format("%d", ms) .. "}"
+  elseif kind == "voice-config" then
+    local timeout = command.timeoutS
+    if (command.engine ~= "fish" and command.engine ~= "sovits") or type(command.vary) ~= "boolean" or not finite(timeout) then
+      return nil, "invalid"
+    end
+    timeout = math.max(C.MIN_TIMEOUT_S, math.min(C.MAX_TIMEOUT_S, timeout))
+    line = head .. ',"engine":' .. quote(command.engine) .. ',"vary":' .. tostring(command.vary) .. ',"timeoutS":' .. number(timeout)
+    local root = command.sovitsRoot
+    if type(root) == "string" and utf8.len(root) and #root <= 1024 then line = line .. ',"sovitsRoot":' .. quote(root) end
+    line = line .. "}"
+  elseif kind == "voice-gate" then
+    if type(command.muted) ~= "boolean" or type(command.listening) ~= "boolean" or type(command.meeting) ~= "boolean" then
+      return nil, "invalid"
+    end
+    line = head .. ',"muted":' .. tostring(command.muted) .. ',"listening":' .. tostring(command.listening)
+      .. ',"meeting":' .. tostring(command.meeting) .. "}"
   elseif kind == "size" then
     local scale = command.scale
     if math.type(scale) == nil or scale ~= scale or scale == math.huge or scale == -math.huge then return nil, "invalid" end
@@ -133,8 +177,8 @@ function C.new(deps)
 
   -- One short connection. connected(socket, close) runs when it gets through. lost() runs when it
   -- did not get through in TIMEOUT seconds. Returns true, or false and the reason.
-  -- answered(ok, reason), if given, is called one time: true when the extension took the line, false when it
-  -- refused it, with the reason of its answer, or did not answer in TIMEOUT seconds.
+  -- answered(ok, reason, answer), if given, is called one time: true when the extension took the line, false when it
+  -- refused it, with the reason of its answer, or did not answer in TIMEOUT seconds. `answer` is its answer line.
   local function connect(path, connected, lost, answered)
     local entry = { closed = false, through = false }
     local function close()
@@ -148,16 +192,16 @@ function C.new(deps)
     entry.close = close
 
     local told_ = false
-    local function answer(ok, reason)
+    local function answer(ok, reason, text)
       if told_ or not answered then return end
       told_ = true
-      answered(ok, reason)
+      answered(ok, reason, text)
     end
     local ok, made = pcall(deps.socket, function(data)          -- the answer line: the command is done
       if entry.closed then return end
       close()
       local text = type(data) == "string" and data or ""
-      answer(text:find('"ok":true', 1, true) ~= nil, text:match('"reason":"([%a%-]+)"'))
+      answer(text:find('"ok":true', 1, true) ~= nil, text:match('"reason":"([%a%-]+)"'), text)
     end)
     if not ok or not made then return false, "no-socket" end
     entry.socket = made
@@ -232,8 +276,14 @@ function C.new(deps)
     pcall(function() entry.socket:disconnect() end)
   end
 
+  -- True while the extension has taken the subscription: only then do events arrive.
+  function client.listening()
+    return listener ~= nil and listener.accepted == true
+  end
+
   -- Called again and again. It keeps one subscription: it makes a new one when there is none, when the
-  -- connection is gone, or when the socket file is new. onEvent(word) gets a word of C.EVENTS.
+  -- connection is gone, or when the socket file is new. onEvent(word, id, ms) gets a word of C.EVENTS or of
+  -- C.VOICE_EVENTS; id and ms are there for a voice event.
   function client.listen(onEvent)
     local path = socketPath()
     local identity = path and client.identity()
@@ -257,7 +307,10 @@ function C.new(deps)
       end
       read()
       local word = data:match('"event":"(%a+)"')
-      if word and C.EVENTS[word] then pcall(onEvent, word) end
+      if word and C.EVENTS[word] then pcall(onEvent, word)
+      elseif word and C.VOICE_EVENTS[word] then
+        pcall(onEvent, word, math.tointeger(tonumber(data:match('"id":(%d+)'))), tonumber(data:match('"ms":(%d+)')))
+      end
     end)
     if not ok or not made then return end
     entry.socket = made
@@ -305,6 +358,34 @@ function C.new(deps)
     end)
   end
   function client.quiet(on, reason) return client.send({ type = "quiet", on = on, reason = reason }) end
+  function client.line(id, text, japanese, delivered)
+    return client.send({ type = "line", id = id, text = text, japanese = japanese }, delivered)
+  end
+  function client.voiceStop() return client.send({ type = "voice-stop" }) end
+  function client.voiceHold(durationMs) return client.send({ type = "voice-hold", durationMs = durationMs }) end
+  function client.voiceConfig(config)
+    return client.send({ type = "voice-config", engine = config.engine, vary = config.vary, timeoutS = config.timeoutS, sovitsRoot = config.sovitsRoot })
+  end
+  function client.voiceGate(gate)
+    return client.send({ type = "voice-gate", muted = gate.muted, listening = gate.listening, meeting = gate.meeting })
+  end
+  function client.appHold() return client.send({ type = "app-open-hold" }) end
+  -- The socket of an extension that does not know `moved`: it is not asked again.
+  local noMoved
+  -- done(set) with what the extension says it took over, such as { voice = true }. An extension that does not
+  -- know the question took nothing. It is not called when there is no answer.
+  function client.moved(done)
+    local identity = client.identity()
+    if identity and identity == noMoved then done({}); return true end
+    return client.send({ type = "moved" }, function(ok, reason, answer)
+      local set = {}
+      if ok then
+        for item in (answer:match('"moved":%[([^%]]*)%]') or ""):gmatch('"([%a%-]+)"') do set[item] = true end
+      elseif not reason then return
+      elseif reason == "invalid" then noMoved = identity end
+      done(set)
+    end)
+  end
 
   return client
 end

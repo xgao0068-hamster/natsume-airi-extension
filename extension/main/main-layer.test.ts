@@ -5,6 +5,8 @@ import type { OfficialWindow } from './official-windows'
 import type { Rect } from './ports'
 import type { StageWindowPort } from './stage-window'
 import type { ChildEvents } from './supervisor'
+import type { SpawnVoice } from './voice-child'
+import type { VoiceInbound } from '../voice/messages'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -114,6 +116,8 @@ interface SetupOptions {
   owner?: string | undefined
   /** Lets her blink and do small actions by herself. */
   idle?: boolean
+  /** What the system tells of its idle time. The time of day is then the clock of the test. */
+  idleState?: { seconds: number, locked: boolean }
   stage?: boolean
   body?: boolean
   channel?: boolean
@@ -130,6 +134,8 @@ interface SetupOptions {
   /** The full frames of the displays. Without it the display port does not tell them. */
   displayBounds?: Rect[]
   openControl?: typeof openControlSocket
+  /** What the file `moved` holds. A missing value is a missing file. */
+  moved?: string
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -142,6 +148,7 @@ async function setup(options: SetupOptions = {}) {
   const windows: FakeStageWindow[] = []
   const sockets: FakeSocket[] = []
   const children: Array<{ events: ChildEvents, sent: BodyInbound[], killed: boolean }> = []
+  const voices: Array<{ events: Parameters<SpawnVoice>[0], sent: VoiceInbound[], killed: boolean }> = []
   const cursor = { x: 0, y: 0 }
   const writes: Array<{ path: string, text: string }> = []
   const systemCallbacks: Array<(kind: 'wake' | 'unlock' | 'screens') => void> = []
@@ -204,9 +211,15 @@ async function setup(options: SetupOptions = {}) {
     clock,
     logger,
     // No small actions by themselves, and always the first candidate: what a test sees stays fixed.
-    performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12 },
+    performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12, ...(options.idleState ? { wall: () => clock.now() } : {}) },
+    ...(options.idleState ? { readIdle: () => ({ ...options.idleState! }) } : {}),
     ownerFilePath: '/home/user/natsume/body-owner',
     readText: async (path) => {
+      if (path.endsWith('moved')) {
+        if (options.moved === undefined)
+          throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+        return options.moved
+      }
       if (path.endsWith('placement.json')) {
         if (options.placementText === undefined)
           throw Object.assign(new Error('missing'), { code: 'ENOENT' })
@@ -217,6 +230,15 @@ async function setup(options: SetupOptions = {}) {
       return options.owner ?? 'extension\n'
     },
     socketPath,
+    voice: {
+      movedPath: '/home/user/natsume/moved',
+      checkAssets: async () => true,
+      spawn: (handlers) => {
+        const child = { sent: [] as VoiceInbound[], killed: false, events: handlers }
+        voices.push(child)
+        return { send: message => child.sent.push(message), kill: () => (child.killed = true) }
+      },
+    },
     checkAssets: async () => ({ stage: options.stage ?? true, body: options.body ?? false }),
     createStageWindow: (bounds) => {
       if (options.failWindow)
@@ -290,7 +312,7 @@ async function setup(options: SetupOptions = {}) {
     for (const watcher of [...shownWatchers])
       watcher()
   }
-  return { layer, deps, clock, logger, events, windows, sockets, chats, children, official, officialShowsItself, shownWatchers, quitListeners, screens, cursor, socketPath, writes, systemCallbacks, systemWatch, win: () => windows[windows.length - 1] as FakeStageWindow }
+  return { layer, deps, clock, logger, events, windows, sockets, chats, children, voices, official, officialShowsItself, shownWatchers, quitListeners, screens, cursor, socketPath, writes, systemCallbacks, systemWatch, win: () => windows[windows.length - 1] as FakeStageWindow }
 }
 
 type Fixture = Awaited<ReturnType<typeof setup>>
@@ -1954,9 +1976,10 @@ describe('main layer: body interactions', () => {
     t.win().fromStage(tap('body'))
     expect(t.win().toStage).toEqual([
       { v: 1, type: 'expression.set', name: 'shy' }, { v: 1, type: 'bubble.show', text: '……别闹。' },
-      { v: 1, type: 'expression.set', name: 'bliss' }, { v: 1, type: 'action.play', name: 'tiltLeft' },
+      { v: 1, type: 'expression.set', name: 'shy' }, { v: 1, type: 'action.play', name: 'tiltRight' },
       { v: 1, type: 'bubble.show', text: '……干什么。' },
-      { v: 1, type: 'expression.set', name: 'smile' },
+      // The third touch in a row: she enjoys it.
+      { v: 1, type: 'expression.set', name: 'smile' }, { v: 1, type: 'action.play', name: 'sway' },
     ])
     choose(t, menu(t).request, { type: 'quiet' })
     expect(t.win().visible).toBe(true)
@@ -1977,7 +2000,7 @@ describe('main layer: body interactions', () => {
     t.win().fromStage(tap('body'))
     // The second tap on the body: another candidate than the first time.
     expect(t.win().toStage.slice(-2)).toEqual([
-      { v: 1, type: 'expression.set', name: 'puzzled' }, { v: 1, type: 'action.play', name: 'tiltLeft' },
+      { v: 1, type: 'expression.set', name: 'bliss' }, { v: 1, type: 'action.play', name: 'nod' },
     ])
   })
 
@@ -2103,5 +2126,156 @@ describe('main layer: the sounds of Hammerspoon', () => {
     const count = speeches(t).length
     socket.drop()
     expect(speeches(t)).toHaveLength(count)
+  })
+})
+
+describe('main layer: her own life (PRO-1241)', () => {
+  const sent = (t: Fixture, type: string) => t.win().toStage.filter(message => message.type === type)
+
+  it('takes a tap on the face as one on the head, and one on the skirt as not', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'body.tap', part: 'face' })
+    expect(sent(t, 'bubble.show')).toHaveLength(1)
+    t.win().fromStage({ v: 1, type: 'body.tap', part: 'skirt' })
+    expect(sent(t, 'bubble.show')).toHaveLength(1)
+    expect(sent(t, 'expression.set')).toHaveLength(2)
+  })
+
+  it('looks down when the body tells that the window under her is gone', async () => {
+    const t = await startReady({ body: true })
+    t.children[0]?.events.onMessage(sitFrame(1, false, { events: ['ledge-gone'] }))
+    expect(t.win().toStage).toContainEqual({ v: 1, type: 'action.play', name: 'lookDown' })
+    expect(t.win().toStage).toContainEqual({ v: 1, type: 'gaze.set', x: 0, y: -1, durationMs: 900 })
+  })
+
+  it('turns to a pointer that stays, and not while the body tells of a full-screen window', async () => {
+    for (const fullscreen of [false, true]) {
+      const t = await startReady({ body: true, idle: true })
+      t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, chin: 200 })
+      if (fullscreen)
+        t.children[0]?.events.onMessage({ ...dockFrame(1, HOME.x), y: HOME.y, fullscreen: true })
+      const head = { x: t.win().bounds.x + FIGURE.x + FIGURE.width / 2, y: t.win().bounds.y + (FIGURE.y + 200) / 2 }
+      t.cursor.x = head.x + 250
+      t.cursor.y = head.y
+      // With heartbeats, or the body process would be started again and forget the full screen.
+      for (let seq = 2; seq < 10; seq += 1) {
+        t.clock.advance(500)
+        t.children[0]?.events.onMessage({ v: 1, type: 'body.heartbeat', seq })
+      }
+      expect(sent(t, 'gaze.set').length).toBeGreaterThan(0)
+      expect(sent(t, 'facing.set')).toEqual(fullscreen ? [] : [{ v: 1, type: 'facing.set', degrees: 45 }])
+    }
+  })
+
+  it('starts awake after an unlock, once she is home, and takes the greeting in', async () => {
+    const idleState = { seconds: 0, locked: false }
+    const t = await startReady({ body: true, idle: true, idleState })
+    let seq = 1
+    const run = (ms: number) => {
+      for (let at = 0; at < ms; at += 500) {
+        t.clock.advance(500)
+        t.children[0]?.events.onMessage({ v: 1, type: 'body.heartbeat', seq: seq++ })
+      }
+    }
+    // She sits on a window when you leave.
+    t.children[0]?.events.onMessage(sitFrame(seq++, false))
+    Object.assign(idleState, { seconds: 400, locked: true })
+    run(2000)
+    Object.assign(idleState, { seconds: 0, locked: false })
+    const before = sent(t, 'expression.set').length
+    t.systemCallbacks[0]?.('unlock')
+    await sendCommand(t.socketPath, { v: 1, type: 'act', name: 'greet' })
+    // The body takes longer than usual to bring her home.
+    run(1000)
+    t.children[0]?.events.onMessage({ ...dockFrame(seq++, HOME.x), y: HOME.y, events: ['landed'] })
+    run(2000)
+    const after = sent(t, 'expression.set').slice(before).map(message => message.name)
+    expect(after.filter(name => name === 'startled')).toHaveLength(1)
+  })
+
+  it('makes a desktop event that comes again smaller', async () => {
+    const t = await startReady()
+    await sendCommand(t.socketPath, { v: 1, type: 'act', name: 'screenshot' })
+    const first = sent(t, 'expression.set').length
+    t.clock.advance(5000)
+    await sendCommand(t.socketPath, { v: 1, type: 'act', name: 'screenshot' })
+    expect(first).toBe(1)
+    expect(sent(t, 'expression.set')).toHaveLength(1)
+  })
+})
+
+describe('her voice', () => {
+  async function voiced(moved: string | undefined, options: SetupOptions = {}) {
+    const t = await setup({ ...options, moved })
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    t.voices[0]?.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    const send = async (command: object) => JSON.parse((await talk(t.socketPath, `${JSON.stringify({ v: 1, ...command })}\n`, 1))[0] ?? '{}') as Record<string, unknown>
+    const bubbles = () => t.win().toStage.filter(message => message.type === 'bubble.show').map(message => message.text)
+    const said = () => t.voices.at(-1)?.sent.filter(message => message.type === 'voice.say') ?? []
+    return { ...t, send, bubbles, said }
+  }
+
+  it('leaves it all with Hammerspoon without the file `moved`', async () => {
+    const t = await voiced(undefined)
+    expect(t.voices).toHaveLength(0)
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: [] })
+    expect(await t.send({ type: 'voice-stop' })).toEqual({ v: 1, ok: false, reason: 'not-ready' })
+  })
+
+  it('tells what it took over, and says a `line`; `say` stays a bubble', async () => {
+    const t = await voiced('voice\n')
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    await t.send({ type: 'say', text: '只是气泡' })
+    await t.send({ type: 'line', id: 3, text: '到点了' })
+    expect(t.bubbles()).toEqual(['只是气泡', '到点了'])
+    expect(t.said()).toMatchObject([{ text: '到点了' }])
+  })
+
+  it('refuses a `line` while she is hidden or quiet', async () => {
+    const t = await voiced('voice\n')
+    await t.send({ type: 'hide' })
+    expect(await t.send({ type: 'line', id: 1, text: '一' })).toMatchObject({ ok: false, reason: 'hidden' })
+    await t.send({ type: 'quiet', on: true, reason: 'game' })
+    expect(await t.send({ type: 'line', id: 2, text: '二' })).toMatchObject({ ok: false, reason: 'quiet' })
+    expect(t.said()).toEqual([])
+  })
+
+  it('stays as she is when the voice process fails for good, and still shows a line', async () => {
+    const t = await voiced('voice\n')
+    for (let i = 0; i < 3; i += 1) {
+      t.voices.at(-1)!.events.onExit('1')
+      t.clock.advance(500)
+    }
+    expect(t.layer.isStarted).toBe(true)
+    expect(t.official.visible).toBe(false)
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: [] })
+    await t.send({ type: 'line', id: 1, text: '到点了' })
+    expect(t.bubbles()).toContain('到点了')
+  })
+
+  it('asks the body to watch, says what Raycast opened, and logs no name', async () => {
+    const t = await voiced('voice\napp-open\n', { body: true })
+    expect(t.children[0]!.sent).toContainEqual({ v: 1, type: 'body.app-watch', on: true })
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.app-watch', running: true })
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice', 'app-open'] })
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.app-opened', name: 'Sentinel' })
+    expect(t.bubbles()).toContain('打开 Sentinel 了。')
+    expect(t.said()).toHaveLength(1)
+    expect(t.logger.text).not.toContain('Sentinel')
+  })
+
+  it('says nothing of an opened application while she is hidden', async () => {
+    const t = await voiced('voice\napp-open\n', { body: true })
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.app-watch', running: true })
+    await t.send({ type: 'hide' })
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.app-opened', name: 'Safari' })
+    expect(t.said()).toEqual([])
+  })
+
+  it('stops the voice process with the layer', async () => {
+    const t = await voiced('voice\n')
+    await t.layer.dispose()
+    expect(t.voices[0]!.killed).toBe(true)
   })
 })

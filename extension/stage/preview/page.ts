@@ -8,6 +8,7 @@ import type { StageInbound } from '../../shared/messages'
 
 import { advance } from '../../body/physics'
 import { Director } from '../../main/director'
+import { DAILY_SCENES } from '../../main/life/scenes'
 import { ACTION_MS, ACTION_NAMES, FACE_NAMES, GESTURE_NAMES, GESTURES } from '../../shared/performances'
 import { ACTIONS, FACES } from '../src/performance-data'
 import { SEAT_TIME_EVENT } from '../src/seat-hint-events'
@@ -171,7 +172,8 @@ const director = new Director({
   stage: {
     face: (name, options) => send({ v: 1, type: 'expression.set', name, ...options }),
     action: (name, idle) => send({ v: 1, type: 'action.play', name, ...(idle ? { idle } : {}) }),
-    gaze: (x, y, durationMs) => send({ v: 1, type: 'gaze.set', x, y, durationMs }),
+    gaze: (x, y, durationMs, eyesOnly) => send({ v: 1, type: 'gaze.set', x, y, durationMs, ...(eyesOnly ? { eyesOnly } : {}) }),
+    facing: degrees => send({ v: 1, type: 'facing.set', degrees }),
     mark: name => send({ v: 1, type: 'symbol.show', name }),
     stop: () => send({ v: 1, type: 'perform.stop' }),
   },
@@ -179,6 +181,34 @@ const director = new Director({
   random: Math.random,
   hour: () => 12,
 })
+
+// ---------------------------------------------------------------------------
+// 日常. The scenes that she plays by herself, one at a time, from the same table as the director.
+// ---------------------------------------------------------------------------
+
+function playScene(name: string, label: string): void {
+  director.stop()
+  director.playScene(name)
+  status.textContent = label
+}
+
+section('日常', [
+  ...[
+    ...DAILY_SCENES.map(scene => [scene.name, scene.label] as const),
+    ['nap', '站着打盹'],
+    ['wake', '惊醒'],
+    ['wakeShort', '抬一下头'],
+    ['sulk', '被丢之后背过身'],
+    ['sky', '傍晚看天'],
+  ].map(([name, label]): [string, () => void] => [label!, () => playScene(name!, label!)]),
+  ['脚下的窗口没了', () => director.ledgeGone()],
+  ['摸头', () => director.pet('head')],
+  ['摸脸', () => director.pet('face')],
+  ['摸身体', () => director.pet('body')],
+  ['摸裙子', () => director.pet('skirt')],
+  ['摸脚', () => director.pet('feet')],
+  ['停止日常', () => director.stop()],
+])
 
 function motion(state: 'held' | 'air' | 'landing', vx?: number, vy?: number, impact?: BodyState['hit']): void {
   director.motion(state, vx, vy, impact)

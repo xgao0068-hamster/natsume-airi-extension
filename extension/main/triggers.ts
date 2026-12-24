@@ -116,42 +116,4 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   unhushed: user({ face: 'smile', action: 'tiptoe' }, { face: 'expectant', action: 'leanIn' }),
 })
 
-/** The small actions of an idle time. The sit pose has the front only, so she does not turn there. */
-export const IDLE_STANDING: readonly Performance[] = Object.freeze([
-  { action: 'tiltLeft' },
-  { action: 'tiltRight' },
-  { action: 'lookAround' },
-  { action: 'peek' },
-  { action: 'sway' },
-  { action: 'deepBreath' },
-  { action: 'tiptoe' },
-  { action: 'hairFlick' },
-  { action: 'stretch' },
-  { action: 'turnLeft' },
-  { action: 'turnRight' },
-  { face: 'pout', holdMs: 3000 },
-  { face: 'smile', holdMs: 3000, intensity: 0.6 },
-])
-export const IDLE_SITTING: readonly Performance[] = Object.freeze([
-  { action: 'sway' },
-  { action: 'lookAround' },
-  { action: 'tiltLeft' },
-  { action: 'tiltRight' },
-  { action: 'deepBreath' },
-  { action: 'peek' },
-  { face: 'relieved', holdMs: 3000 },
-])
-/** When nothing happened for a while, she is also lost in thought. */
-export const IDLE_BORED: readonly Performance[] = Object.freeze([
-  { face: 'blank', holdMs: 7000 },
-  { face: 'blank', action: 'tiltLeft', holdMs: 6000 },
-  { face: 'yawn', action: 'yawning', holdMs: 2600 },
-  { face: 'blank', action: 'chin', holdMs: 8000 },
-])
-/** Late at night she is sleepy. */
-export const IDLE_NIGHT: readonly Performance[] = Object.freeze([
-  { face: 'sleepy', holdMs: 6000 },
-  { face: 'yawn', action: 'yawning', holdMs: 2600 },
-  { face: 'sleepy', action: 'doze', holdMs: 4000 },
-])
 export const IDLE_BLINKS: readonly ActionName[] = Object.freeze(['blink', 'blink', 'blink', 'blinkSlow', 'blinkDouble'])

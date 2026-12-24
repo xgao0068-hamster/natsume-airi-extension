@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 
 import { describe, expect, it } from 'vitest'
 
+import { PETTING } from '../../main/life/petting'
+import { DAILY_SCENES, sulkScene, WAKE_SCENE } from '../../main/life/scenes'
 import { ACTION_MS, GESTURE_NAMES, GESTURES } from '../../shared/performances'
 import { clampHead, GESTURE_KEEP_MS, GESTURE_LATE_MS, gesturesToRelease, headLimitsOf, isLateGesture, swingValue, wantedPoseOf } from './gesture'
 import { createPerformer } from './performer'
@@ -94,7 +96,24 @@ describe('the release of a gesture (PRO-1237)', () => {
   it('keeps the last one for a while, and drops the others at once', () => {
     const idle = [{ name: 'wave', usedAt: 1000 }, { name: 'hips', usedAt: 5000 }] as const
     expect(gesturesToRelease(idle, 6000)).toEqual(['wave'])
+    expect(gesturesToRelease(idle, 6000, true)).toEqual(['hips', 'wave'])
     expect(gesturesToRelease([idle[1]], 5000 + GESTURE_KEEP_MS - 1)).toEqual([])
     expect(gesturesToRelease([idle[1]], 5000 + GESTURE_KEEP_MS)).toEqual(['hips'])
+  })
+})
+
+describe('where the gestures come in her own life (PRO-1237)', () => {
+  const actionsOf = (name: string) => DAILY_SCENES.find(scene => scene.name === name)!.steps.map(step => step.action)
+
+  it('waves when you are back, has her chin on her hand while she thinks, and her hands on her hips after a throw', () => {
+    expect(WAKE_SCENE.steps.at(-1)!.action).toBe('wave')
+    expect(actionsOf('idea')).toContain('chin')
+    expect(actionsOf('daydream')).toContain('chin')
+    expect(sulkScene(1).steps.at(-1)).toMatchObject({ facing: 0, action: 'hips' })
+  })
+
+  it('has her hands on her hips as one answer to many taps in a row', () => {
+    for (const part of ['head', 'body'] as const)
+      expect(PETTING[part][2].map(item => item.action)).toContain('hips')
   })
 })

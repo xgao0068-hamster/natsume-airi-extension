@@ -11,13 +11,14 @@ import { fileURLToPath } from 'node:url'
 
 import { bodyInboundChannel, bodyOutboundChannel, PROTOCOL_VERSION } from '../shared'
 import { LineBuffer } from '../main/line-buffer'
+import { startAppWatch } from './app-watch'
 import { createCharacter } from './character'
 import { IDLE_SCAN_HZ, startWindowScanner } from './window-scanner'
 
 type PanelUpdate = Extract<BodyInbound, { type: 'body.input-panel' }>
 
 /** Connects the scan loop and heartbeat to the utility process port. A test gives its own `scan`. */
-export function startBody(port: ParentPort, executable: string, scan: typeof startWindowScanner = startWindowScanner) {
+export function startBody(port: ParentPort, executable: string, scan: typeof startWindowScanner = startWindowScanner, watchApps: typeof startAppWatch = startAppWatch) {
   function send(message: BodyOutbound) {
     port.postMessage(message)
   }
@@ -30,6 +31,23 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
   let scanner: ReturnType<typeof startWindowScanner> | undefined
   function applyRate() {
     scanner?.setRate(Math.max(configuredHz, wantedHz))
+  }
+  let apps: ReturnType<typeof startAppWatch> | undefined
+  function setAppWatch(on: boolean) {
+    if (!on) {
+      apps?.stop()
+      apps = undefined
+      send({ v: PROTOCOL_VERSION, type: 'body.app-watch', running: false })
+      return
+    }
+    if (apps)
+      return
+    apps = watchApps({
+      executable,
+      opened: name => send({ v: PROTOCOL_VERSION, type: 'body.app-opened', name }),
+      running: running => send({ v: PROTOCOL_VERSION, type: 'body.app-watch', running }),
+    })
+    apps.onSnapshot(windows)
   }
 
   // One counter for the heartbeat and the frames: the main layer drops a frame that is not newer than the last.
@@ -107,6 +125,7 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
     executable,
     (next) => {
       windows = next
+      apps?.onSnapshot(next)
       syncPanel()
       character.onSnapshot(next)
     },
@@ -124,6 +143,9 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
       return
     const message = parsed.value
     switch (message.type) {
+      case 'body.app-watch':
+        setAppWatch(message.on)
+        return
       case 'body.menu-open':
       case 'body.activate-chat':
         panel?.stdin.write(`${JSON.stringify(message)}\n`)
@@ -166,6 +188,7 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
     get windows() { return windows },
     stop() {
       stopping = true
+      apps?.stop()
       panel?.kill()
       port.off('message', receive)
       clearInterval(timer)

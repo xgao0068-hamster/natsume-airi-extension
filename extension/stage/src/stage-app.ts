@@ -203,7 +203,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         stage.showMark(message.name)
         return
       case 'gaze.set':
-        stage.lookAt(message.x, message.y, message.durationMs)
+        stage.lookAt(message.x, message.y, message.durationMs, message.eyesOnly)
         return
       case 'facing.set':
         stage.setYaw(message.degrees)

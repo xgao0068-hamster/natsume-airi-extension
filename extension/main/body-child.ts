@@ -1,13 +1,13 @@
 import type { BodyInbound } from '../shared'
-import type { ChildEvents, ChildHandle } from './supervisor'
+import type { ChildEvents } from './supervisor'
 
 import process from 'node:process'
 
 /** What is used of an Electron utility process. */
-export interface UtilityChild {
+export interface UtilityChild<M = BodyInbound> {
   /** The process id. It is `undefined` before the child is spawned and after it has exited. */
   readonly pid?: number
-  postMessage: (message: BodyInbound) => void
+  postMessage: (message: M) => void
   on: ((event: 'message', listener: (message: unknown) => void) => unknown)
     & ((event: 'exit', listener: (code: number) => void) => unknown)
     & ((event: 'spawn', listener: () => void) => unknown)
@@ -30,7 +30,7 @@ const killNow: KillProcess = (pid) => {
  *
  * Only the child that was started here is signalled: its own `pid`, and only while it has not exited.
  */
-export function utilityChildHandle(child: UtilityChild, events: ChildEvents, kill: KillProcess = killNow): ChildHandle {
+export function utilityChildHandle<M = BodyInbound>(child: UtilityChild<M>, events: ChildEvents, kill: KillProcess = killNow): { send: (message: M) => void, kill: () => void } {
   let wanted = false
   let exited = false
 

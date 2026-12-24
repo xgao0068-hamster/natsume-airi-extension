@@ -371,4 +371,33 @@ it("旧扩展拒收 speak：不报错，不记日志", function()
   eq(#w.logs, 0)
 end)
 
+it("moved：回的清单变成集合；不认识这句的旧扩展算什么都没接管；没回话不调", function()
+  local function ask(answer)
+    local w = world()
+    local got
+    w.client.moved(function(set) got = set end)
+    w.sockets[1].connectDone()
+    if answer then w.sockets[1].callback(answer) else w.timers[1].fn() end
+    return got
+  end
+  same(ask('{"v":1,"ok":true,"moved":["voice","app-open"]}\n'), { voice = true, ["app-open"] = true })
+  same(ask('{"v":1,"ok":true,"moved":[]}\n'), {})
+  same(ask('{"v":1,"ok":false,"reason":"invalid"}\n'), {})
+  eq(ask(nil), nil)
+end)
+
+it("订阅到的声音事件带着句子的编号和时长", function()
+  local w = world()
+  local got = {}
+  w.client.listen(function(word, id, ms) got[#got + 1] = { word, id, ms } end)
+  local s = w.sockets[1]
+  s.connectDone()
+  eq(w.client.listening(), false)
+  s.callback('{"v":1,"ok":true}\n')
+  eq(w.client.listening(), true)
+  s.callback('{"v":1,"event":"speaking","id":3,"ms":1200}\n')
+  s.callback('{"v":1,"event":"silent","id":4}\n')
+  same(got, { { "speaking", 3, 1200 }, { "silent", 4 } })
+end)
+
 T.done()

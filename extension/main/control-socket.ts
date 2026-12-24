@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { AiriChatState, ControlCommand, ControlEvent, FallEntry } from '../shared'
+import type { AiriChatState, ControlCommand, ControlEvent, FallEntry, VoiceEvent } from '../shared'
 import type { Guard } from './guard'
 import type { LineEvent } from './line-buffer'
 import type { Logger } from './ports'
@@ -26,6 +26,10 @@ export interface ControlSocketOptions {
   readAiriState?: () => Promise<AiriChatState>
   /** Answers `falls`. Without it the list is empty. */
   readFalls?: () => readonly FallEntry[]
+  /** Answers `moved`. Without it the list is empty. */
+  readMoved?: () => readonly string[]
+  /** The subscriber is gone and no other one took its place. */
+  onSubscriberGone?: () => void
   /** Connections at the same time. More are closed at once. The default is 8. */
   maxConnections?: number
   /** A connection that sends nothing for this time is closed. The default is 60 seconds. */
@@ -35,6 +39,8 @@ export interface ControlSocketOptions {
 export interface ControlSocket {
   /** Writes the event to the subscriber. It returns `false` when there is none. */
   publish: (event: ControlEvent) => boolean
+  /** Writes a voice event to the subscriber, if there is one. */
+  publishVoice: (event: VoiceEvent) => void
   close: () => Promise<void>
 }
 
@@ -123,7 +129,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   const connections = new Set<Socket>()
   let subscriber: Socket | undefined
   const usable = (socket: Socket): boolean => !socket.destroyed && socket.writable
-  function reply(socket: Socket, body: Record<string, string | boolean | readonly FallEntry[]>): void {
+  function reply(socket: Socket, body: Record<string, string | number | boolean | readonly FallEntry[] | readonly string[]>): void {
     if (usable(socket))
       socket.write(`${JSON.stringify({ v: 1, ...body })}\n`)
   }
@@ -132,6 +138,10 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
       return false
     reply(subscriber, { event })
     return true
+  }
+  function publishVoice(event: VoiceEvent): void {
+    if (subscriber && usable(subscriber))
+      reply(subscriber, { ...event })
   }
 
   const server = createServer(guard('control-connection', (socket: Socket) => {
@@ -179,6 +189,10 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
           reply(socket, { ok: true, falls: options.readFalls?.() ?? [] })
           continue
         }
+        if (parsed.value.type === 'moved') {
+          reply(socket, { ok: true, moved: options.readMoved?.() ?? [] })
+          continue
+        }
         const done = options.onCommand(parsed.value)
         const silent = SILENT_REASONS.find(reason => reason === done)
         reply(socket, silent ? { ok: false, reason: silent } : done === false ? { ok: false, reason: 'not-ready' } : { ok: true })
@@ -190,8 +204,10 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
     socket.on('error', error => logger.warn(logLine('control-connection-error', { code: errorCode(error), error: errorName(error) })))
     socket.on('close', () => {
       connections.delete(socket)
-      if (subscriber === socket)
+      if (subscriber === socket) {
         subscriber = undefined
+        options.onSubscriberGone?.()
+      }
     })
   }))
 
@@ -216,7 +232,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
 
   logger.info(logLine('control-socket-listening'))
-  return { ok: true, socket: { publish, close: () => closeServer(server, connections, path) } }
+  return { ok: true, socket: { publish, publishVoice, close: () => closeServer(server, connections, path) } }
 }
 
 async function closeServer(server: Server, connections: Set<Socket>, path: string): Promise<void> {

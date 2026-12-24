@@ -254,6 +254,120 @@
     "v": 1,
     "type": "subscribe"
    }
+  },
+  {
+   "label": "line",
+   "command": {
+    "type": "line",
+    "id": 1,
+    "text": "到点了"
+   },
+   "line": "{\"v\":1,\"type\":\"line\",\"id\":1,\"text\":\"到点了\"}",
+   "message": {
+    "v": 1,
+    "type": "line",
+    "id": 1,
+    "text": "到点了"
+   }
+  },
+  {
+   "label": "line with Japanese",
+   "command": {
+    "type": "line",
+    "id": 2,
+    "text": "今天有雨。",
+    "japanese": "今日は雨。"
+   },
+   "line": "{\"v\":1,\"type\":\"line\",\"id\":2,\"text\":\"今天有雨。\",\"japanese\":\"今日は雨。\"}",
+   "message": {
+    "v": 1,
+    "type": "line",
+    "id": 2,
+    "text": "今天有雨。",
+    "japanese": "今日は雨。"
+   }
+  },
+  {
+   "label": "voice stop",
+   "command": {
+    "type": "voice-stop"
+   },
+   "line": "{\"v\":1,\"type\":\"voice-stop\"}",
+   "message": {
+    "v": 1,
+    "type": "voice-stop"
+   }
+  },
+  {
+   "label": "voice hold",
+   "command": {
+    "type": "voice-hold",
+    "durationMs": 1600
+   },
+   "line": "{\"v\":1,\"type\":\"voice-hold\",\"durationMs\":1600}",
+   "message": {
+    "v": 1,
+    "type": "voice-hold",
+    "durationMs": 1600
+   }
+  },
+  {
+   "label": "voice config",
+   "command": {
+    "type": "voice-config",
+    "engine": "fish",
+    "vary": true,
+    "timeoutS": 8,
+    "sovitsRoot": "/home/user/natsume"
+   },
+   "line": "{\"v\":1,\"type\":\"voice-config\",\"engine\":\"fish\",\"vary\":true,\"timeoutS\":8,\"sovitsRoot\":\"/home/user/natsume\"}",
+   "message": {
+    "v": 1,
+    "type": "voice-config",
+    "engine": "fish",
+    "vary": true,
+    "timeoutS": 8,
+    "sovitsRoot": "/home/user/natsume"
+   }
+  },
+  {
+   "label": "voice gate",
+   "command": {
+    "type": "voice-gate",
+    "muted": false,
+    "listening": true,
+    "meeting": false
+   },
+   "line": "{\"v\":1,\"type\":\"voice-gate\",\"muted\":false,\"listening\":true,\"meeting\":false}",
+   "message": {
+    "v": 1,
+    "type": "voice-gate",
+    "muted": false,
+    "listening": true,
+    "meeting": false
+   }
+  },
+  {
+   "label": "app open hold",
+   "command": {
+    "type": "app-open-hold"
+   },
+   "line": "{\"v\":1,\"type\":\"app-open-hold\"}",
+   "message": {
+    "v": 1,
+    "type": "app-open-hold"
+   }
+  },
+  {
+   "label": "moved",
+   "command": {
+    "type": "moved"
+   },
+   "line": "{\"v\":1,\"type\":\"moved\"}",
+   "message": {
+    "v": 1,
+    "type": "moved"
+   }
   }
  ],
  "rejects": [
