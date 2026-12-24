@@ -28,7 +28,7 @@ export class DrawnFaceView {
     if (sprites.length === 0)
       return undefined
     const scale = Math.round(Math.max(MIN_SCALE, Math.min(MAX_SCALE, pixels * SHARPNESS)) * 100) / 100
-    const key = `${scale} ${sprites.map(({ piece, ms }) => `${piece.part}.${piece.anchor}${piece.animated ? `@${Math.round(ms)}` : ''}`).join(' ')}`
+    const key = `${scale} ${sprites.map(({ piece, ms, round }) => `${piece.part}.${piece.anchor}${piece.animated ? `@${Math.round(ms)}` : ''}~${Math.round((round ?? 0) * 40)}`).join(' ')}`
     if (key !== this.drawnKey || gl !== this.gl || !this.texture)
       this.redraw(gl, sprites, scale, key)
     return { texture: this.texture, rects: this.rects }
@@ -43,13 +43,13 @@ export class DrawnFaceView {
     // A new size also clears the canvas.
     this.canvas.width = packed.width
     this.canvas.height = packed.height
-    sprites.forEach(({ piece, ms }, index) => {
+    sprites.forEach(({ piece, ms, round }, index) => {
       const place = packed.places[index]!
       context.save()
       context.translate(place.x, place.y)
       context.scale(scale, scale)
       context.translate(piece.half[0], piece.half[1])
-      piece.draw(context, ms)
+      piece.draw(context, ms, round)
       context.restore()
     })
 

@@ -17,11 +17,13 @@ const IDS = [
   'ArtMeshIridesR5',
   'ArtMeshIridesR',
   'ArtMeshEyelashR',
+  'ArtMeshEyelashR2',
   'ArtMeshEyeCloseR',
   'ArtMeshEyewhiteL',
   'ArtMeshIridesL5',
   'ArtMeshIridesL',
   'ArtMeshEyelashL',
+  'ArtMeshEyelashL2',
   'ArtMeshEyeCloseL',
   'ArtMeshMouthSmile',
   'ArtMeshMouthClose',
@@ -272,6 +274,66 @@ describe('the drawn frame on the model', () => {
     const { renderer } = fakeRenderer()
     delete renderer.canShareBuffers
     expect(createFaceLayer(core, renderer, measureFace(core)!)).toBeUndefined()
+  })
+})
+
+describe('the cat eyes on the model', () => {
+  const slit = (size = 1, pupil = 0) => frame({ eyes: { part: 'slit', size }, pupil })
+  const onIris = (sprite: FaceSprite): boolean => sprite.piece.anchor.startsWith('iris')
+
+  it('lie in the iris at their full size through a change, so the painted pupil never shows', () => {
+    const sprites = spritesOf(slit(0.4, 0.8), OPEN)
+    expect(sprites.filter(onIris).map(({ scaleX, scaleY, round }) => [scaleX, scaleY, round])).toEqual([[1, 1, 0.8], [1, 1, 0.8]])
+    // The points of the lashes grow with the change.
+    expect(sprites.filter(sprite => !onIris(sprite)).map(({ piece, scaleY }) => [piece.anchor, scaleY])).toEqual([['lashR', 0.4], ['lashL', 0.4]])
+    expect(spritesOf(slit(0), OPEN)).toEqual([])
+    // A blink takes the points; the lids of the art lie over the pupil.
+    expect(spritesOf(slit(), { eyeR: 0.1, eyeL: 0.1 }).map(sprite => sprite.piece.anchor)).toEqual(['irisR', 'irisL'])
+  })
+
+  it('are drawn in the mask of each eye, and leave all of her own eyes there', () => {
+    const { core, opacities } = fakeCore()
+    const { renderer, drawn, drawAll } = fakeRenderer()
+    const layer = createFaceLayer(core, renderer, measureFace(core)!)!
+    const now = slit()
+    const sprites = spritesOf(now, OPEN)
+    const hidden: number[] = []
+    layer.around(now, sprites, sheetFor(sprites), () => {
+      hidden.push(...opacities.filter(value => value === 0))
+      drawAll()
+    })
+    expect(hidden).toEqual([])
+    for (const side of ['R', 'L'])
+      expect(drawn[drawn.indexOf(`pictures 1 mask of ${side} false`) - 1], side).toBe(`ArtMeshIrides${side}`)
+    // The two points of the lashes, after the mouth.
+    expect(drawn[drawn.indexOf('pictures 2 null false') - 1]).toBe('ArtMeshMouthClose')
+  })
+
+  it('move the points with the lashes and the pupils with the eyeballs', () => {
+    const { core, vertices } = fakeCore()
+    const meshes = measureFace(core)!
+    const sprites = spritesOf(slit(), OPEN)
+    const { rects } = sheetFor(sprites)
+    const before = quadsOf(core, meshes, sprites, rects).positions
+    for (const id of ['ArtMeshEyelashR2', 'ArtMeshEyelashL2']) {
+      const points = vertices[at(id)]!
+      for (let i = 1; i < points.length; i += 2)
+        points[i] = points[i]! + 0.02
+    }
+    const after = quadsOf(core, meshes, sprites, rects).positions
+    sprites.forEach((sprite, index) => {
+      expect(after[index * 8 + 1]! - before[index * 8 + 1]!, sprite.piece.anchor).toBeCloseTo(onIris(sprite) ? 0 : 0.02, 4)
+    })
+  })
+
+  it('are there without the points on a model that lacks the lashes', () => {
+    const { core } = fakeCore(IDS.filter(id => !id.endsWith('2')))
+    const meshes = measureFace(core)!
+    const sprites = spritesOf(slit(), OPEN)
+    const { positions } = quadsOf(core, meshes, sprites, sheetFor(sprites).rects)
+    sprites.forEach((sprite, index) => {
+      expect(positions.slice(index * 8, index * 8 + 8).some(value => value !== 0), sprite.piece.anchor).toBe(onIris(sprite))
+    })
   })
 })
 

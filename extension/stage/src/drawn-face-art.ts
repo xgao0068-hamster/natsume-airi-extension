@@ -13,13 +13,13 @@ export type FaceContext = Pick<
   | 'save' | 'restore' | 'translate' | 'scale'
   | 'beginPath' | 'closePath' | 'moveTo' | 'lineTo' | 'quadraticCurveTo' | 'bezierCurveTo' | 'arc' | 'ellipse'
   | 'fill' | 'stroke'
-  | 'fillStyle' | 'strokeStyle' | 'lineWidth' | 'lineCap' | 'lineJoin' | 'globalAlpha'
+  | 'fillStyle' | 'strokeStyle' | 'lineWidth' | 'lineCap' | 'lineJoin' | 'globalAlpha' | 'createLinearGradient'
 >
 
 export const MOUTH_PARTS = ['cat', 'catFang', 'tongue', 'wavy', 'triangle', 'drool'] as const
 export type MouthPart = typeof MOUTH_PARTS[number]
 
-export const EYE_PARTS = ['star', 'heart', 'scrunch', 'spiral', 'bean', 'teary'] as const
+export const EYE_PARTS = ['star', 'slit', 'heart', 'scrunch', 'spiral', 'bean', 'teary'] as const
 export type EyePart = typeof EYE_PARTS[number]
 
 export const EXTRA_PARTS = ['blush', 'gloom', 'bubble', 'pop'] as const
@@ -29,9 +29,10 @@ export type FacePartName = MouthPart | EyePart | ExtraPart
 
 /**
  * The mesh of the art that a piece is placed by. `eyeR` is her right eye, on the left of the screen. A piece
- * on an iris goes with the eyeball, and is drawn right over it, under the lids.
+ * on an iris goes with the eyeball, and is drawn right over it, under the lids. A piece on a lash goes with the
+ * outer end of the upper lashes.
  */
-export type AnchorName = 'eyeR' | 'eyeL' | 'irisR' | 'irisL' | 'nose' | 'mouth'
+export type AnchorName = 'eyeR' | 'eyeL' | 'irisR' | 'irisL' | 'lashR' | 'lashL' | 'nose' | 'mouth'
 
 /** The line of the lashes, the line of the mouth, and the inside of an open mouth. */
 export const LASH = '#3b2027'
@@ -45,6 +46,13 @@ const GLOOM = '#6c6fa6'
 const WATER = '#c5e8ff'
 const WATER_EDGE = '#6fa9d8'
 const GLINT = '#ffffff'
+/** The pupil of a cat eye, its soft rim, and the light that comes back from the back of the eye. */
+const PUPIL = '#32140b'
+const PUPIL_RIM = '#4a2010'
+const GLOW = '#ffe98f'
+const GLOW_CORE = '#fff4b8'
+/** The lashes at their outer end, where the art turns them warmer. */
+const LASH_END = '#4d2229'
 
 type Vertex = readonly [number, number]
 /** A cubic curve: its start, two controls, and its end. */
@@ -276,7 +284,90 @@ const HEART: readonly Curve[] = [
 const SPIRAL_TURNS = 2.75
 export const SPIRAL_PERIOD_MS = 1100
 
-const EYES: Readonly<Record<EyePart, (ctx: FaceContext, side: -1 | 1, ms: number) => void>> = {
+/**
+ * The painted iris of the art has a round pupil in its middle. These are the middle of that pupil from the
+ * middle of the iris, and the small glint of the art that lies close to it, for each side.
+ */
+const PAINTED_PUPIL: Readonly<Record<-1 | 1, { at: Vertex, glint: Vertex }>> = Object.freeze({
+  [-1]: { at: [7.5, -4], glint: [-19, -12.5] },
+  [1]: { at: [-3, -4], glint: [-25, -14] },
+})
+/** The colors of the iris beside the pupil, from above to below. They cover the painted pupil. */
+const IRIS_BESIDE: ReadonlyArray<readonly [number, string]> = [
+  [-38, '#4a2b1c'],
+  [-18, '#4f301c'],
+  [-4, '#6a4a2c'],
+  [6, '#94773f'],
+  [16, '#c2a154'],
+  [34, '#dcbe6c'],
+]
+
+/**
+ * The half outline of the pupil of a cat, a spindle from the top to the bottom. `round` is from 0, the thin
+ * slit with sharp ends, to 1, nearly the round pupil.
+ */
+export function pupilShape(round: number): { width: number, height: number, curves: [Curve, Curve] } {
+  const between = (slit: number, full: number) => slit + (full - slit) * Math.max(0, Math.min(1, round))
+  const width = between(17, 27)
+  const height = between(54, 32)
+  // How near the ends the controls stand: near the middle the ends are sharp.
+  const pull = height * between(0.5, 1)
+  const reach = width / 0.75
+  return {
+    width,
+    height,
+    curves: [
+      [[0, -height], [reach, -pull], [reach, pull], [0, height]],
+      [[0, height], [-reach, pull], [-reach, -pull], [0, -height]],
+    ],
+  }
+}
+
+/**
+ * The open eye of a cat, inside the iris of the art, which stays. Its origin is the middle of the painted
+ * pupil. The pupil of the art is covered with the colors of the iris, and the slit is drawn in its place.
+ */
+function slit(ctx: FaceContext, side: -1 | 1, round: number): void {
+  const [top, bottom] = [IRIS_BESIDE[0]![0], IRIS_BESIDE.at(-1)![0]]
+  const paint = ctx.createLinearGradient(0, top, 0, bottom)
+  for (const [y, color] of IRIS_BESIDE)
+    paint.addColorStop((y - top) / (bottom - top), color)
+  // Soft at its edge, so that no border shows on the iris.
+  for (const [rx, ry, alpha] of [[33, 39, 0.3], [30, 36, 0.6], [27, 33, 1]] as const) {
+    shade(ctx, alpha, () => {
+      ctx.beginPath()
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
+      ctx.fillStyle = paint
+      ctx.fill()
+    })
+  }
+  shade(ctx, 0.42, () => dot(ctx, GLOW, 0, 37, 32, 16))
+  shade(ctx, 0.55, () => dot(ctx, GLOW_CORE, 0, 43, 21, 9))
+  const { width, height, curves } = pupilShape(round)
+  shade(ctx, 0.4, () => {
+    ctx.save()
+    ctx.scale((width + 3) / width, (height + 2) / height)
+    fillShape(ctx, PUPIL_RIM, curves)
+    ctx.restore()
+  })
+  fillShape(ctx, PUPIL, curves)
+  const { at, glint } = PAINTED_PUPIL[side]
+  dot(ctx, GLINT, glint[0] - at[0], glint[1] - at[1], 4.5)
+}
+
+/**
+ * The point of the upper lashes of a cat, up and out from their outer end. The origin is that end of the lashes
+ * of the art. It is a stroke that starts inside the lashes and tapers, and it stands more up than out, because
+ * the side locks of her hair hang just past the corners. The two ends are at different heights in the art.
+ */
+function wing(ctx: FaceContext, side: -1 | 1): void {
+  const curve: Curve = side < 0
+    ? [[46, -27], [32, -31], [20, -37], [13, -54]]
+    : [[-47, -25], [-33, -28], [-21, -35], [-15, -54]]
+  brush(ctx, flatten([curve]), u => 1.5 + 17 * (1 - u), LASH_END)
+}
+
+const EYES: Readonly<Record<Exclude<EyePart, 'slit'>, (ctx: FaceContext, side: -1 | 1, ms: number) => void>> = {
   // Inside the iris of the art, which stays: its origin is the middle of the iris.
   star(ctx) {
     const outer = starCurves(50, 24)
@@ -441,8 +532,8 @@ export interface FacePiece {
   pivot: Vertex
   /** The picture changes with time. */
   animated: boolean
-  /** Draws around `at` as the origin. */
-  draw: (ctx: FaceContext, ms: number) => void
+  /** Draws around `at` as the origin. `round` is how round the pupil of a cat eye is, from 0 to 1. */
+  draw: (ctx: FaceContext, ms: number, round?: number) => void
 }
 
 /** The middle of an eye of the art from the anchor of that eye. */
@@ -450,6 +541,7 @@ export const EYE_CENTER = Object.freeze({ eyeR: [27, -43] as Vertex, eyeL: [-23,
 
 const EYE_SIDES = [['eyeR', -1], ['eyeL', 1]] as const
 const IRIS_SIDES = [['irisR', -1], ['irisL', 1]] as const
+const LASH_SIDES = [['lashR', -1], ['lashL', 1]] as const
 const ANIMATED: ReadonlySet<FacePartName> = new Set<FacePartName>(['spiral', 'teary', 'bubble', 'pop'])
 
 function piece(part: FacePartName, anchor: AnchorName, at: Vertex, half: Vertex, draw: FacePiece['draw'], pivot: Vertex = at): FacePiece {
@@ -469,8 +561,14 @@ export function piecesOf(part: FacePartName): FacePiece[] {
   }
   if (part === 'star')
     return IRIS_SIDES.map(([anchor, side]) => piece(part, anchor, [0, 6], [62, 62], (ctx, ms) => EYES.star(ctx, side, ms)))
+  if (part === 'slit') {
+    return [
+      ...IRIS_SIDES.map(([anchor, side]) => piece(part, anchor, PAINTED_PUPIL[side].at, [42, 58], (ctx, _ms, round = 0) => slit(ctx, side, round))),
+      ...LASH_SIDES.map(([anchor, side]) => piece(part, anchor, [0, 0], [56, 56], ctx => wing(ctx, side), [0, 0])),
+    ]
+  }
   if ((EYE_PARTS as readonly string[]).includes(part))
-    return EYE_SIDES.map(([anchor, side]) => piece(part, anchor, EYE_CENTER[anchor], [108, 100], (ctx, ms) => EYES[part as EyePart](ctx, side, ms)))
+    return EYE_SIDES.map(([anchor, side]) => piece(part, anchor, EYE_CENTER[anchor], [108, 100], (ctx, ms) => EYES[part as Exclude<EyePart, 'slit'>](ctx, side, ms)))
   if (part === 'blush')
     return EYE_SIDES.map(([anchor, side]) => piece(part, anchor, [EYE_CENTER[anchor][0] + side * 30, EYE_CENTER[anchor][1] + 108], [84, 40], ctx => blush(ctx)))
   if (part === 'gloom')

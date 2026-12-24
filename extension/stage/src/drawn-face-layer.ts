@@ -20,7 +20,8 @@ import { apply } from './mesh-deform'
 /** The texture place of the renderer that the pictures use. The models use the first few. */
 export const FACE_TEXTURE_SLOT = 64
 
-const ANCHOR_IDS: Readonly<Record<AnchorName, string>> = {
+type LashAnchor = 'lashR' | 'lashL'
+const ANCHOR_IDS: Readonly<Record<Exclude<AnchorName, LashAnchor>, string>> = {
   eyeR: 'ArtMeshEyeCloseR',
   eyeL: 'ArtMeshEyeCloseL',
   irisR: 'ArtMeshIridesR5',
@@ -28,6 +29,13 @@ const ANCHOR_IDS: Readonly<Record<AnchorName, string>> = {
   nose: 'ArtMeshNose',
   mouth: 'ArtMeshMouthClose',
 }
+/** The upper lashes, and the way to their outer end: the left of the screen for her right eye. */
+const LASH_IDS: Readonly<Record<LashAnchor, { id: string, outward: -1 | 1 }>> = {
+  lashR: { id: 'ArtMeshEyelashR2', outward: -1 },
+  lashL: { id: 'ArtMeshEyelashL2', outward: 1 },
+}
+/** The points of a lash within this of its outer end say how that end moves, in canvas pixels. */
+const LASH_END_REACH = 45
 const MOUTH_MESH = /^ArtMesh(?:Mouth|Tooth|Tongue)/
 /** The meshes of one eye: the last letter before the number says which. */
 const eyeMesh = (side: 'R' | 'L') => new RegExp(`^ArtMesh(?:Eyewhite|Irides|Eyelash|EyeClose)${side}\\d*$`)
@@ -38,7 +46,10 @@ export type EyeSide = 'eyeR' | 'eyeL'
 const ON_THE_SKIN: ReadonlySet<ExtraPart> = new Set<ExtraPart>(['gloom', 'blush'])
 const IN_FRONT: ReadonlySet<ExtraPart> = new Set<ExtraPart>(['bubble', 'pop'])
 
-const sideOf = (anchor: AnchorName): EyeSide => (anchor === 'eyeR' || anchor === 'irisR' ? 'eyeR' : 'eyeL')
+const sideOf = (anchor: AnchorName): EyeSide => (anchor.endsWith('R') ? 'eyeR' : 'eyeL')
+const isLash = (anchor: AnchorName): boolean => anchor === 'lashR' || anchor === 'lashL'
+/** The lids must be this far open for a lash to have its point: a shut eye has other lines. */
+const WING_FROM = 0.6
 const isEyePart = (part: string): part is EyePart => (EYE_PARTS as readonly string[]).includes(part)
 
 /** The parameters that shape the mouth. Under a drawn mouth they rest, so the mesh that places it keeps its shape. */
@@ -75,9 +86,23 @@ export interface FaceCore {
   setParameterValueById: (id: string, value: number) => void
 }
 
+export interface FaceAnchor {
+  drawable: number
+  /** The points that are followed, at rest. */
+  rest: Float32Array
+  /** Which points of the mesh those are, when not all of them. */
+  points?: readonly number[]
+  /** The place of the anchor at rest, in canvas pixels. */
+  x: number
+  y: number
+}
+
 export interface FaceMeshes {
-  /** For each anchor: its drawable, its points at rest, and the middle of its box in canvas pixels. */
-  anchors: Readonly<Record<AnchorName, { drawable: number, rest: Float32Array, x: number, y: number }>>
+  /**
+   * For each anchor its mesh. Its place is the middle of the box of the mesh, or the outer end of a lash. A
+   * model without the lashes has the rest.
+   */
+  anchors: Readonly<Record<Exclude<AnchorName, LashAnchor>, FaceAnchor> & Partial<Record<LashAnchor, FaceAnchor>>>
   mouth: readonly number[]
   eyes: Readonly<Record<EyeSide, Readonly<Record<EyeCover, readonly number[]>>>>
 }
@@ -94,6 +119,18 @@ function boxOf(points: Float32Array): { x: number, y: number } {
   return { x: (left + right) / 2, y: (bottom + top) / 2 }
 }
 
+function pick(points: Float32Array, which: readonly number[]): Float32Array {
+  return Float32Array.from(which.flatMap(point => [points[point * 2]!, points[point * 2 + 1]!]))
+}
+
+/** The outer end of a lash mesh, and the points near it. `reach` is in model units. */
+function lashEnd(vertices: Float32Array, outward: -1 | 1, reach: number): { points: number[], x: number, y: number } {
+  const all = Array.from({ length: vertices.length >> 1 }, (_, point) => point)
+  const end = all.reduce((most, point) => (vertices[point * 2]! * outward > vertices[most * 2]! * outward ? point : most), 0)
+  const [x, y] = [vertices[end * 2]!, vertices[end * 2 + 1]!]
+  return { points: all.filter(point => Math.hypot(vertices[point * 2]! - x, vertices[point * 2 + 1]! - y) <= reach), x, y }
+}
+
 /**
  * Finds the meshes of the face by name. It is to be called while every parameter is at its default. A
  * direction that lacks one of them gets no drawn features: the sides and the back.
@@ -101,14 +138,22 @@ function boxOf(points: Float32Array): { x: number, y: number } {
 export function measureFace(core: FaceCore): FaceMeshes | undefined {
   const ids = Array.from({ length: core.getDrawableCount() }, (_, drawable) => String(core.getDrawableId(drawable)))
   const { CanvasOriginX, CanvasOriginY, PixelsPerUnit } = core.getModel().canvasinfo
-  const anchors = {} as Record<AnchorName, FaceMeshes['anchors'][AnchorName]>
-  for (const [name, id] of Object.entries(ANCHOR_IDS) as Array<[AnchorName, string]>) {
+  const anchors = {} as Record<AnchorName, FaceAnchor>
+  for (const [name, id] of Object.entries(ANCHOR_IDS) as Array<[Exclude<AnchorName, LashAnchor>, string]>) {
     const drawable = ids.indexOf(id)
     if (drawable < 0)
       return undefined
     const rest = core.getDrawableVertices(drawable).slice()
     const middle = boxOf(rest)
     anchors[name] = { drawable, rest, x: middle.x * PixelsPerUnit + CanvasOriginX, y: -middle.y * PixelsPerUnit + CanvasOriginY }
+  }
+  for (const [name, { id, outward }] of Object.entries(LASH_IDS) as Array<[LashAnchor, { id: string, outward: -1 | 1 }]>) {
+    const drawable = ids.indexOf(id)
+    if (drawable < 0)
+      continue
+    const vertices = core.getDrawableVertices(drawable)
+    const { points, x, y } = lashEnd(vertices, outward, LASH_END_REACH / PixelsPerUnit)
+    anchors[name] = { drawable, rest: pick(vertices, points), points, x: x * PixelsPerUnit + CanvasOriginX, y: -y * PixelsPerUnit + CanvasOriginY }
   }
   const named = (pattern: RegExp) => ids.flatMap((id, drawable) => (pattern.test(id) ? [drawable] : []))
   const eye = (side: 'R' | 'L') => ({ none: [], irises: named(irisMesh(side)), all: named(eyeMesh(side)) })
@@ -156,6 +201,8 @@ export interface FaceSprite {
   scaleY: number
   /** The clock of its picture. */
   ms: number
+  /** How round the pupil of a cat eye is, from 0 to 1. */
+  round?: number
 }
 
 /**
@@ -181,6 +228,14 @@ export function spritesOf(frame: DrawnFrame, open: { eyeR: number, eyeL: number 
       // An eye that is shut, or all but shut, is the shut one of the art.
       if (!eyeShows(eyes.part, eyes.size, lids))
         continue
+      if (eyes.part === 'slit') {
+        // The pupil is never smaller than its place, or the painted one would show: the lids of the art shut
+        // over it. The point of the lashes grows with the change, and a blink takes it.
+        const size = isLash(piece.anchor) ? Math.min(1, eyes.size) : 1
+        if (!isLash(piece.anchor) || lids >= WING_FROM)
+          sprites.push({ piece, scaleX: size, scaleY: size, ms: frame.ms, round: frame.pupil ?? 0 })
+        continue
+      }
       const tall = BLINKING_EYES.has(eyes.part) ? lids : 1
       sprites.push({ piece, scaleX: 0.6 + 0.4 * eyes.size, scaleY: eyes.size * tall, ms: frame.ms })
     }
@@ -248,9 +303,13 @@ export function quadsOf(core: FaceCore, meshes: FaceMeshes, sprites: readonly Fa
   const indices = new Uint16Array(sprites.length * 6)
   sprites.forEach(({ piece, scaleX, scaleY }, index) => {
     const anchor = meshes.anchors[piece.anchor]
+    // A model without that mesh: the four corners stay as one point, and nothing is drawn.
+    if (!anchor)
+      return
     let fit = fits.get(piece.anchor)
     if (!fit) {
-      fit = fitAffine(anchor.rest, core.getDrawableVertices(anchor.drawable))
+      const now = core.getDrawableVertices(anchor.drawable)
+      fit = fitAffine(anchor.rest, anchor.points ? pick(now, anchor.points) : now)
       fits.set(piece.anchor, fit)
     }
     const rect = rects[index]!

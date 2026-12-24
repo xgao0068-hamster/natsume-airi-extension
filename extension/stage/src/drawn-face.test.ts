@@ -4,8 +4,8 @@ import type { DrawnFaceInput, DrawnFrame } from './drawn-face'
 import { describe, expect, it } from 'vitest'
 
 import { ACT_NAMES, ACTION_MS, FACE_NAMES, FACE_SYMBOLS, resolveFaceName } from '../../shared/performances'
-import { createDrawnFace, DRAWN_FACES, SWAP_IN_MS, SWAP_OUT_MS } from './drawn-face'
-import { BUBBLE_PERIOD_MS, bubbleRadius, piecesOf, POP_MS } from './drawn-face-art'
+import { createDrawnFace, DRAWN_FACES, PUPIL_NARROW_MS, PUPIL_WIDEN_EVERY_MS, PUPIL_WIDEN_FIRST_MS, PUPIL_WIDEN_MS, pupilRound, SWAP_IN_MS, SWAP_OUT_MS } from './drawn-face'
+import { BUBBLE_PERIOD_MS, bubbleRadius, piecesOf, POP_MS, pupilShape } from './drawn-face-art'
 import { FACES } from './performance-data'
 import { createPerformer } from './performer'
 
@@ -219,5 +219,58 @@ describe('an action that brings a face of its own', () => {
     nodding.play('nod', 1000)
     nodding.step(1016)
     expect(nodding.wantedFace(1016)).toBe('starEyes')
+  })
+})
+
+describe('the cat eyes of the cat smile', () => {
+  /** The width of her iris in canvas pixels. */
+  const IRIS = 141
+
+  it('are open, with the slit in place of the crescents', () => {
+    expect(DRAWN_FACES.catSmile!.eyes).toBe('slit')
+    expect(FACES.catSmile.channels.eyeOpenL).toBeUndefined()
+    expect(FACES.catSmile.channels.eyeOpenR).toBeUndefined()
+    // The lower lids still smile.
+    expect(FACES.catSmile.channels.eyeSmile).toBeGreaterThan(0)
+  })
+
+  it('have a tall pupil, no wider than about a quarter of the iris, that can be nearly round', () => {
+    const slit = pupilShape(0)
+    expect(slit.width * 2 / IRIS).toBeLessThanOrEqual(0.26)
+    expect(slit.height * 2 / IRIS).toBeGreaterThan(0.7)
+    const round = pupilShape(1)
+    expect(round.width).toBeGreaterThan(slit.width)
+    expect(round.height / round.width).toBeLessThan(1.3)
+  })
+
+  it('narrow from round to the slit as they appear, and widen a little now and then', () => {
+    expect(pupilRound(0)).toBe(1)
+    expect(pupilRound(SWAP_IN_MS)).toBe(1)
+    expect(pupilRound(SWAP_IN_MS + PUPIL_NARROW_MS / 2)).toBeCloseTo(0.5)
+    expect(pupilRound(SWAP_IN_MS + PUPIL_NARROW_MS)).toBe(0)
+    for (const start of [PUPIL_WIDEN_FIRST_MS, PUPIL_WIDEN_FIRST_MS + PUPIL_WIDEN_EVERY_MS]) {
+      expect(pupilRound(start - 10)).toBe(0)
+      expect(pupilRound(start + PUPIL_WIDEN_MS / 2)).toBeGreaterThan(0.5)
+      expect(pupilRound(start + PUPIL_WIDEN_MS)).toBe(0)
+    }
+  })
+
+  it('need frames only while the pupil moves', () => {
+    const { drawn, play } = player()
+    expect(play({ face: 'catSmile' }, SWAP_OUT_MS + 30)!.pupil).toBe(1)
+    expect(drawn.moving).toBe(true)
+    expect(play({ face: 'catSmile' }, 600)!.pupil).toBe(0)
+    expect(drawn.moving).toBe(false)
+    play({ face: 'catSmile' }, PUPIL_WIDEN_FIRST_MS - 600)
+    expect(drawn.moving).toBe(true)
+    // Another pair of eyes has no pupil of this kind.
+    expect(play({ face: 'starEyes' })!.pupil).toBeUndefined()
+  })
+
+  it('keep the slit where nothing may move', () => {
+    const { drawn, play } = player({ reducedMotion: true })
+    expect(play({ face: 'catSmile' }, SWAP_OUT_MS + 30)!.pupil).toBe(0)
+    play({ face: 'catSmile' })
+    expect(drawn.moving).toBe(false)
   })
 })

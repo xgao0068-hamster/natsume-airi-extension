@@ -21,7 +21,7 @@ export interface DrawnFaceDefinition {
 }
 
 export const DRAWN_FACES: Readonly<Partial<Record<FaceName, DrawnFaceDefinition>>> = Object.freeze({
-  catSmile: { mouth: 'cat', extras: ['blush'] },
+  catSmile: { mouth: 'cat', eyes: 'slit', extras: ['blush'] },
   catSmug: { mouth: 'cat' },
   catPlead: { mouth: 'cat', eyes: 'teary' },
   catGiggle: { mouth: 'catFang' },
@@ -41,6 +41,7 @@ export const DRAWN_FACES: Readonly<Partial<Record<FaceName, DrawnFaceDefinition>
 export type EyeCover = 'none' | 'irises' | 'all'
 export const EYE_COVER: Readonly<Record<EyePart, EyeCover>> = Object.freeze({
   star: 'none',
+  slit: 'none',
   heart: 'irises',
   teary: 'none',
   scrunch: 'all',
@@ -50,7 +51,7 @@ export const EYE_COVER: Readonly<Record<EyePart, EyeCover>> = Object.freeze({
 
 /**
  * The drawn eyes that shut with a blink of hers. The others have no lids to shut, or lie under the lids of
- * the art, as the star in the iris does.
+ * the art, as the star and the cat pupil in the iris do.
  */
 export const BLINKING_EYES: ReadonlySet<EyePart> = new Set<EyePart>(['heart', 'teary', 'bean'])
 
@@ -64,7 +65,7 @@ export const MOUTH_FLOOR = 0.5
 
 /** Whether a drawn eye is drawn in a frame. `lids` is how far that eye of hers is open, from 0 to 1. */
 export function eyeShows(part: EyePart, size: number, lids: number): boolean {
-  return part === 'star' ? size > 0 : size * (BLINKING_EYES.has(part) ? lids : 1) >= CLOSE_AT
+  return part === 'star' || part === 'slit' ? size > 0 : size * (BLINKING_EYES.has(part) ? lids : 1) >= CLOSE_AT
 }
 
 /** The share of its size that a mouth is drawn at, from the size of its slot. */
@@ -87,6 +88,23 @@ const STILL_MS = 2000
 /** The faces that a sleeping one goes to without waking: the bubble only shrinks. */
 const ASLEEP: ReadonlySet<FaceName> = new Set<FaceName>(['sleepy', 'snooze', 'yawn'])
 
+/** The pupil of a cat eye narrows from round to a slit in this time, once her eyes are open. */
+export const PUPIL_NARROW_MS = 200
+/** While the face lasts it widens a little now and then: first after this, then this often, for this long. */
+export const PUPIL_WIDEN_FIRST_MS = 2600
+export const PUPIL_WIDEN_EVERY_MS = 3400
+export const PUPIL_WIDEN_MS = 700
+const PUPIL_WIDEN_MOST = 0.7
+
+/** How round the pupil is, `ms` after the cat eyes took their place: 1 is round, 0 is the slit. */
+export function pupilRound(ms: number): number {
+  const u = Math.max(0, Math.min(1, (ms - SWAP_IN_MS) / PUPIL_NARROW_MS))
+  if (u < 1)
+    return 1 - u * u * (3 - 2 * u)
+  const at = (ms - PUPIL_WIDEN_FIRST_MS) % PUPIL_WIDEN_EVERY_MS
+  return ms >= PUPIL_WIDEN_FIRST_MS && at < PUPIL_WIDEN_MS ? PUPIL_WIDEN_MOST * Math.sin(Math.PI * at / PUPIL_WIDEN_MS) : 0
+}
+
 /** A mouth or a pair of eyes now. Without `part` it is the one of the art. */
 export interface SlotFrame<P> {
   part?: P
@@ -100,6 +118,8 @@ export interface DrawnFrame {
   extras: Array<{ part: ExtraPart, size: number, ms: number }>
   /** The clock of the moving pictures of the mouth and the eyes. */
   ms: number
+  /** How round the pupil of the cat eyes is, while they are on. */
+  pupil?: number
 }
 
 export interface DrawnFaceInput {
@@ -158,6 +178,9 @@ export function createDrawnFace(options: { reducedMotion?: boolean } = {}) {
   const eyes = createSlot<EyePart>()
   const extras = new Map<ExtraPart, { amount: number, startedAt: number, wanted: boolean }>()
   let lastAt: number | undefined
+  /** When the cat eyes took their place, and whether their pupil moves now. */
+  let slitAt: number | undefined
+  let widening = false
 
   return {
     /** The features of this frame, or `undefined` while she has her own face. */
@@ -192,10 +215,14 @@ export function createDrawnFace(options: { reducedMotion?: boolean } = {}) {
           extras.delete(part)
       }
 
+      const still = options.reducedMotion === true
+      slitAt = eyes.shown === 'slit' ? slitAt ?? nowMs : undefined
+      const pupil = slitAt === undefined ? undefined : still ? 0 : pupilRound(nowMs - slitAt)
+      widening = pupil !== undefined && !still && (pupil > 0 || nowMs - slitAt! < SWAP_IN_MS + PUPIL_NARROW_MS)
       if (mouth.atRest && eyes.atRest && extras.size === 0)
         return undefined
-      const still = options.reducedMotion === true
       return {
+        ...(pupil === undefined ? {} : { pupil }),
         mouth: mouth.frame(!still),
         eyes: eyes.frame(!still),
         extras: [...extras].map(([part, extra]) => ({
@@ -208,7 +235,7 @@ export function createDrawnFace(options: { reducedMotion?: boolean } = {}) {
     },
     /** Something of it moves fast, and needs the full frame rate. A breath of the bubble does not. */
     get moving(): boolean {
-      return mouth.moving || eyes.moving || (eyes.shown === 'spiral' && options.reducedMotion !== true)
+      return mouth.moving || eyes.moving || widening || (eyes.shown === 'spiral' && options.reducedMotion !== true)
         || [...extras].some(([part, extra]) => part === 'pop' || !extra.wanted || extra.amount < 1)
     },
   }

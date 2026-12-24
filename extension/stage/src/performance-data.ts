@@ -279,7 +279,8 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   // is what shows where the drawn ones cannot.
   catSmile: {
     label: '猫猫笑',
-    channels: { ...eyes(-1), eyeSmile: 1, browY: 0.3, browAngle: 0.2, mouthForm: 1, cheek: 0.6, headY: 0.15, headZ: -0.35, bodyZ: -0.2 },
+    // Open eyes, a little round with the outer corners up, the lower lid pushed up by the smile.
+    channels: { eyeSmile: 0.5, eyeForm: 0.35, browY: 0.45, browAngle: 0.15, mouthForm: 1, cheek: 0.6, headY: 0.15, headZ: -0.35, bodyZ: -0.2 },
   },
   catSmug: {
     label: '猫猫得意',
