@@ -12,8 +12,8 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 import { hashOf, parseOsuLine, watchOsuLog } from './osu-log'
-import { neteasePlays, parseFact, parseNowPlaying } from './system'
-import { rig } from './test-support'
+import { createNowPlayingSource, neteasePlays, parseFact, parseNowPlaying, SONG_FIRST_SECONDS, SONG_IDLE_SECONDS, SONG_SILENT_SECONDS } from './system'
+import { FakeTime, rig } from './test-support'
 
 const APPLE_MUSIC = 'com.apple.Music'
 const SPOTIFY = 'com.spotify.client'
@@ -189,6 +189,64 @@ function osu() {
   }
   return self
 }
+
+describe('the script of "now playing" that stays', () => {
+  function source() {
+    const time = new FakeTime()
+    const started: Array<{ line: (text: string) => void, ended: () => void, killed: boolean }> = []
+    const song = createNowPlayingSource(time, (line, ended) => {
+      const script = { line, ended, killed: false }
+      started.push(script)
+      return () => script.killed = true
+    })
+    return { time, started, song }
+  }
+
+  it('is started once, and answers with what it said last', async () => {
+    const t = source()
+    const first = t.song.read()
+    t.started[0]!.line('{"playing":true,"track":7}')
+    expect(await first).toEqual({ playing: true, track: 7 })
+    t.time.advance(3)
+    expect(await t.song.read()).toEqual({ playing: true, track: 7 })
+    t.started[0]!.line('{"playing":false}')
+    expect(await t.song.read()).toEqual({ playing: false })
+    expect(t.started).toHaveLength(1)
+  })
+
+  it('says nothing when the script does not answer, and starts it again after it ended', async () => {
+    const t = source()
+    const first = t.song.read()
+    t.time.advance(SONG_FIRST_SECONDS)
+    expect(await first).toBeUndefined()
+    t.started[0]!.ended()
+    const second = t.song.read()
+    expect(t.started).toHaveLength(2)
+    // A late line of the one that ended is not heard.
+    t.started[0]!.line('{"playing":true}')
+    t.started[1]!.line('{"playing":false}')
+    expect(await second).toEqual({ playing: false })
+  })
+
+  it('ends it when nobody asks any more, and when it hangs', () => {
+    const idle = source()
+    void idle.song.read()
+    idle.started[0]!.line('{"playing":false}')
+    idle.time.advance(SONG_IDLE_SECONDS)
+    expect(idle.started[0]!.killed).toBe(true)
+    expect(idle.time.pending).toBe(0)
+
+    const hung = source()
+    void hung.song.read()
+    hung.started[0]!.line('{"playing":true}')
+    for (let second = 0; second < SONG_SILENT_SECONDS; second += 3) {
+      hung.time.advance(3)
+      if (!hung.started[0]!.killed)
+        void hung.song.read()
+    }
+    expect(hung.started[0]!.killed).toBe(true)
+  })
+})
 
 describe('the log of osu!', () => {
   it('reads only the lines that it knows', () => {

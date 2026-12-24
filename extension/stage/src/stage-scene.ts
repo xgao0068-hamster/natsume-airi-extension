@@ -18,6 +18,8 @@ import type { MultiAngle, MultiAngleManifest, MultiAngleSelector } from './multi
 import type { PerformanceCore, PerformanceFrame } from './performer'
 import type { PoseDefinition, PoseId } from './pose'
 import type { PoseAnchors, PoseGeometry } from './pose-anchors'
+import type { RefineCore } from './mesh-refine'
+import type { WornPart } from './soft'
 import type { Shadow, Surface } from './shadow'
 import type { Streak } from './speed-lines'
 import type { MotionState } from './pose-motion'
@@ -43,7 +45,7 @@ import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, isGesture, resolveF
 import { frameIn } from '../../shared/stage-frame'
 import { createBodyTurn } from './body-turn'
 import { createBreath, writeBreath } from './breath'
-import { clothLines, clothRuleOf, createClothDeform, measureCloth } from './cloth-field'
+import { clothLines, clothRuleOf, createClothDeform, measureCloth, NATSUME_CLOTH } from './cloth-field'
 import { createClothSwing } from './cloth-swing'
 import { createEyelid } from './face-life'
 import { createFramePacer, paceOf } from './frame-rate'
@@ -66,6 +68,9 @@ import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-p
 import { createHairSwing, turnKick } from './hair-swing'
 import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
 import { compose, createMeshBender } from './mesh-deform'
+import { refineCore } from './mesh-refine'
+import { createSoftBody, wearLayer, wornParts } from './soft'
+import { REFINE } from './softness'
 import { clearMask, createMask, fillMesh, maskContains, maskToRects } from './hit-mask'
 import { computeModelFit } from './model-fit'
 import { mouthOpenAt } from './mouth'
@@ -100,7 +105,8 @@ import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from '.
  * the meshes), `inertia.ts` (what the physics feels of it), `hair-layer.ts`, `hair-field.ts`, and `hair-swing.ts`
  * (how the loose hair hangs), `symbols.ts` (the comic marks), `mouth.ts`, `frame-rate.ts` (how often it draws),
  * `shadow.ts` (the contact shadow), `breath.ts`, `face-life.ts` (the eyelids), `cloth-swing.ts` and
- * `cloth-field.ts` (the skirt that follows), `speed-lines.ts`, `light.ts`, and `governor.ts` (what it may cost).
+ * `cloth-field.ts` (the skirt that follows), `speed-lines.ts`, `light.ts`, and `governor.ts` (what it may cost),
+ * `soft.ts` (the soft pieces of the hair and the clothes), and `mesh-refine.ts` (the points that they need).
  *
  * The scene keeps three suites: the standing pose (six directions), the carried pose, and the sit pose
  * (the front only for each). The suite of a gesture loads when she does it and is released after a while. The standing front loads first, and the page is ready after it. The carried
@@ -123,6 +129,10 @@ interface Loaded {
   lids: readonly Eyelid[]
   /** Where the skirt of the model is, or `undefined` when it does not follow her. */
   cloth?: ClothModel
+  /** The skirt of a sitting body, which only falls in and spreads as she sits down. */
+  seatCloth?: ClothModel
+  /** The small cloth of each drawable, for a model whose hair hangs. */
+  worn?: ReadonlyArray<WornPart | undefined>
 }
 
 interface Suite {
@@ -377,6 +387,16 @@ export class StageScene {
       case 'speed':
         this.streaksOn = change.on
         break
+      case 'soft':
+        this.soft.switches.segments = change.on
+        this.hairSwing.setSoft(change.on)
+        break
+      case 'breeze':
+        this.soft.switches.breeze = change.on
+        break
+      case 'touch':
+        this.soft.switches.touch = change.on
+        break
       case 'light':
         this.lightOn = change.on
         this.lightHour = change.hour
@@ -390,6 +410,8 @@ export class StageScene {
   /** The skirt follows her late. See `cloth-swing.ts`. */
   private readonly clothSwing = createClothSwing({ reducedMotion: prefersReducedMotion() })
   private skirtOn = true
+  /** The soft pieces of the hair and the clothes. See `soft.ts`. */
+  private readonly soft = createSoftBody({ reducedMotion: prefersReducedMotion() })
   /** The move of the skirt of each model, as its last draw used it, with the bend. The hit mask follows it. */
   private readonly clothDeforms = new WeakMap<Model, Deform | undefined>()
   private readonly speedLines = createSpeedLines()
@@ -583,6 +605,11 @@ export class StageScene {
       ;(core as unknown as { update: () => void }).update()
       loaded.cloth = measureCloth(core as unknown as ClothCore, loaded.angle.yawDeg, { ...hairRuleOf(loaded.pose), ...clothes })
     }
+    if (loaded.pose === 'sit') {
+      ;(core as unknown as { update: () => void }).update()
+      loaded.seatCloth = measureCloth(core as unknown as ClothCore, loaded.angle.yawDeg, { ...hairRuleOf(loaded.pose), ...NATSUME_CLOTH })
+    }
+    this.refine(loaded)
     const looseEnds = ids.filter(id => LOOSE_END.test(id) && !(loaded.hair && HAIR_OUTPUT.test(id)))
     let pullBack: (() => void) | undefined
     const places = placesOf(ids)
@@ -661,6 +688,28 @@ export class StageScene {
     }
   }
 
+  /**
+   * Gives the large triangles of the hair and the skirt more points, so that they bend with the pieces over them.
+   * It comes after the measures, which count points, and before the first draw.
+   */
+  private refine(loaded: Loaded): void {
+    const core = loaded.model.internalModel.coreModel as unknown as RefineCore
+    if (loaded.hair)
+      loaded.worn = wornParts(Array.from({ length: core.getDrawableCount() }, (_, drawable) => String(core.getDrawableId(drawable))), loaded.pose)
+    try {
+      refineCore(core, { ...REFINE, held: loaded.hair?.pins?.held })
+    }
+    catch (error) {
+      this.options.onFault(errorCode('refine-failed', error))
+    }
+  }
+
+  /** A hand on her head: the hair under it goes down, and comes back. The point is of the window. */
+  pressHead(x: number, y: number): void {
+    this.soft.pressHead(x - this.figureNow.x, y - this.figureNow.y, this.size.height / DESIGN_SIZE.height, performance.now())
+    this.updateFrameRate()
+  }
+
   /** The move of the hair of a model for the meshes of this frame. It runs after the update of the model. */
   private shapeHairOf(loaded: Loaded): MeshLayer | undefined {
     const head = loaded.hair && this.restHead()
@@ -674,11 +723,17 @@ export class StageScene {
       tilt: loaded.tilt,
       swing: this.hairSwing.value,
       outer: y => tilted + (bent ? bendTurnAt(bent.spec, bent.bend, y) : 0),
+      strands: this.soft.strands,
+      breeze: this.soft.breeze,
+      press: this.soft.press,
     })
-    this.hairLayers.set(loaded.model, shaped.layer)
+    const layer = loaded.worn
+      ? wearLayer(loaded.worn, shaped.layer, this.soft.worn, this.soft.press, this.size.height / DESIGN_SIZE.height)
+      : shaped.layer
+    this.hairLayers.set(loaded.model, layer)
     if (loaded === this.shown)
       this.hairHead = { now: shaped.now, rest: shaped.rest }
-    return shaped.layer
+    return layer
   }
 
   /** The move of every point of a model: the skirt and the long hair first, and then the bend of the figure. */
@@ -686,8 +741,11 @@ export class StageScene {
     const figure = this.deform
     let cloth: Deform | undefined
     if (loaded.cloth && this.skirtOn && !this.calm && this.rates.extras) {
-      const state = { ...this.clothSwing.value, hair: this.hairSwing.value.long }
+      const state = { ...this.clothSwing.value, hair: this.soft.tail(this.hairSwing.value.long), soft: this.soft.cloth }
       cloth = createClothDeform(clothLines(loaded.cloth, this.toFigure(loaded.model)), state, this.size.height / DESIGN_SIZE.height)
+    }
+    else if (loaded.seatCloth && this.skirtOn && this.soft.seat !== 0) {
+      cloth = createClothDeform(clothLines(loaded.seatCloth, this.toFigure(loaded.model)), { puff: this.soft.seat, sway: 0, hair: 0 }, this.size.height / DESIGN_SIZE.height)
     }
     const both = cloth && figure ? (point: Point) => figure(cloth(point)) : cloth ?? figure
     this.clothDeforms.set(loaded.model, both)
@@ -1223,7 +1281,7 @@ export class StageScene {
   private updateShape(force = false): void {
     const now = performance.now()
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const quiet = still && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && isStill(this.figureNow)
+    const quiet = still && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && isStill(this.figureNow)
     // A move to a song is small: the outline follows it well enough at the slower rate.
     const interval = this.groove.awake && still && !this.crossfader.fading && !this.thrown.active
       ? stillShapeIntervalMs
@@ -1259,6 +1317,8 @@ export class StageScene {
         this.symbols.mark(cue.mark, this.frameTime)
       if (cue.say)
         this.options.onSay(cue.say)
+      if (cue.swell)
+        this.clothSwing.swell(cue.swell)
       this.burst ||= cue.burst === true
     }
     const { lean, knee } = this.balance.step(this.frameTime)
@@ -1294,6 +1354,14 @@ export class StageScene {
     this.updateCrossfade(deltaMS)
     this.applyFigure()
     this.updateCloth()
+    this.soft.step({
+      nowMs: this.frameTime,
+      swing: this.hairSwing.value,
+      skirt: this.clothSwing.value,
+      // During a play the soft pieces rest as well: no lag, no air, no dent.
+      calm: this.calm || this.gameMode,
+      allow: RATES[this.governor.tier],
+    })
     this.options.onSwing?.(this.weight.swing, this.hang)
     this.updateInertia()
     this.app.render()
@@ -1327,6 +1395,7 @@ export class StageScene {
         this.symbols.active.length > 0,
         !grooving && this.shadowFade.moving,
         !grooving && this.clothSwing.awake,
+        !grooving && this.soft.awake,
         this.streaking,
       ],
     })
@@ -1451,10 +1520,18 @@ export class StageScene {
       const angle = turnKick(this.shown.angle.yawDeg, loaded.angle.yawDeg)
       this.hairSwing.kick(angle)
       this.clothSwing.turn(angle)
+      this.soft.turn(angle)
       const now = performance.now()
       this.turnedFast = now - this.switchedAt < fastTurnMs
       this.switchedAt = now
     }
+    // She is picked up, or sits down: the cloth takes the weight of it.
+    if (loaded.pose === 'carry' && this.shown && this.shown.pose !== 'carry' && this.soft.switches.touch && !this.calm) {
+      this.hairSwing.drag()
+      this.clothSwing.drop()
+    }
+    if (loaded.pose === 'sit' && this.shown && this.shown.pose !== 'sit')
+      this.soft.sit()
     this.shown = loaded
     this.handover.begin()
     this.startCrossfade(loaded.model, left ?? crossfadeMs)
@@ -1657,6 +1734,8 @@ export class StageScene {
     if (state !== 'standing' && state !== 'sitting')
       this.balance.stop()
     this.motion.set(state, now, vx, vy)
+    if (state === 'landing')
+      this.soft.land()
     this.flight.set(state, now, { vx, vy, impact, calm, eta })
     this.airSpeed = state === 'air' ? { x: vx, y: vy } : { x: 0, y: 0 }
     this.windowSpeed = state === 'air' || state === 'held' ? { x: vx, y: vy } : { x: 0, y: 0 }
@@ -1714,6 +1793,7 @@ export class StageScene {
       this.symbols.clear()
       this.speedLines.clear()
       this.clothSwing.stop()
+      this.soft.stop()
       this.symbolView.clear(this.size, this.resolution)
     }
     else

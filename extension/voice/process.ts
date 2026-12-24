@@ -68,7 +68,7 @@ export function startVoice(port: VoicePort, system: VoiceSystem) {
     const message: VoiceInbound = parsed.value
     switch (message.type) {
       case 'voice.say':
-        void voice.say(message.id, message.text, message.japanese)
+        void voice.say(message.id, message.text, message.japanese, message.waitMs)
         return
       case 'voice.stop':
         voice.stop()

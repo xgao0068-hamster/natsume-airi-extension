@@ -192,6 +192,8 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       bubble.hide()
     const part = onBody && !hadBubble ? stage.tapPart(y) : undefined
     pointer.down(point, onBody, part ? () => {
+      if (part === 'head')
+        stage.pressHead(x, y)
       if (bubble.currentRect)
         bubble.hide()
       else

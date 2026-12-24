@@ -1,4 +1,5 @@
 import type { BodyInbound } from '../shared'
+import type { ActionName } from '../shared/performances'
 import type { MainLayerDeps } from './main-layer'
 import type { ControlSocketStart } from './control-socket'
 import type { OfficialWindow } from './official-windows'
@@ -21,6 +22,8 @@ import { Director } from './director'
 import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MainLayer } from './main-layer'
+import { GREETING_JAPANESE, GREETING_TIMES } from '../shared/greetings'
+import { ACTION_MS } from '../shared/performances'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
 
 const WORK_AREA: Rect = { x: 0, y: 0, width: 1440, height: 900 }
@@ -143,6 +146,8 @@ interface SetupOptions {
   openControl?: typeof openControlSocket
   /** What the file `moved` holds. A missing value is a missing file. */
   moved?: string
+  /** Gives the layer a place to keep the switch of the greeting for Raycast, so it greets. */
+  summon?: boolean
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -241,6 +246,16 @@ async function setup(options: SetupOptions = {}) {
       return options.owner ?? 'extension\n'
     },
     socketPath,
+    summon: options.summon
+      ? {
+          read: async () => {
+            throw new Error('missing')
+          },
+          write: async (text) => {
+            writes.push({ path: 'raycast-greet.json', text })
+          },
+        }
+      : undefined,
     voice: {
       movedPath: '/home/user/natsume/moved',
       checkAssets: async () => true,
@@ -2361,6 +2376,105 @@ describe('her voice', () => {
     expect(t.said()).toEqual([])
   })
 
+  describe('when you call Raycast (PRO-1262)', () => {
+    const call = (t: Fixture) => t.children[0]!.events.onMessage({ v: 1, type: 'body.panel', x: 720, y: 300 })
+    const played = (t: Fixture) => t.win().toStage.filter(message => message.type === 'action.play' && String(message.name).startsWith('curtsy')).map(message => message.name)
+    const greeted = (moved: string | undefined) => voiced(moved, { body: true, summon: true })
+
+    it('watches the panel also when the opened applications stay with Hammerspoon, curtsies, and greets', async () => {
+      const t = await greeted('voice\n')
+      expect(t.children[0]!.sent).toContainEqual({ v: 1, type: 'body.app-watch', on: true })
+      call(t)
+      expect(played(t)).toEqual(['curtsy'])
+      const line = t.said()[0] as Extract<VoiceInbound, { type: 'voice.say' }>
+      expect(GREETING_JAPANESE).toContain(line.japanese)
+      expect(line.waitMs).toBe(GREETING_TIMES.soundWaitMs)
+      expect(t.bubbles()).toEqual([line.text])
+    })
+
+    it('does not curtsy while osu! is in front, also when nothing says that a game runs', async () => {
+      const t = await greeted('voice\nosu\n')
+      t.desks.at(-1)!.events.onMessage({ v: 1, type: 'desk.osu', screen: 'play', move: true })
+      call(t)
+      expect(played(t)).toEqual([])
+      expect(t.said()).toEqual([])
+    })
+
+    it('curtsies with no words when her voice stays with Hammerspoon', async () => {
+      const t = await greeted(undefined)
+      expect(t.children[0]!.sent).toContainEqual({ v: 1, type: 'body.app-watch', on: true })
+      call(t)
+      expect(played(t)).toEqual(['curtsy'])
+      expect(t.bubbles()).toEqual([])
+    })
+
+    it('says the line of an opened application after the greeting, which the new line stops', async () => {
+      const t = await greeted('voice\napp-open\n')
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.app-watch', running: true })
+      call(t)
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.app-opened', name: 'Safari' })
+      expect(t.said().map(message => (message as { text: string }).text).at(-1)).toBe('打开 Safari 了。')
+      expect(t.bubbles().at(-1)).toBe('打开 Safari 了。')
+    })
+
+    it('makes a light curtsy in silence while the switch of her menu keeps her quiet', async () => {
+      const t = await greeted('voice\n')
+      t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
+      const menu = t.children[0]!.sent.filter(message => message.type === 'body.menu-open').at(-1) as Extract<BodyInbound, { type: 'body.menu-open' }>
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.menu-result', request: menu.request, windowId: 4242, action: { type: 'quiet' } })
+      // Her goodbye to the switch runs to its end. The two child processes go on beating meanwhile, or they would
+      // be taken for lost.
+      const goodbye = t.win().toStage.filter(message => message.type === 'action.play').at(-1)!.name as ActionName
+      for (let passed = 0, seq = 1; passed < ACTION_MS[goodbye]; passed += 250, seq += 1) {
+        t.clock.advance(Math.min(250, ACTION_MS[goodbye] - passed))
+        t.children[0]!.events.onMessage({ v: 1, type: 'body.heartbeat', seq })
+        t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+      }
+      expect([t.children.length, t.voices.length]).toEqual([1, 1])
+      const before = { said: t.said().length, bubbles: t.bubbles().length }
+      call(t)
+      expect(played(t)).toEqual(['curtsyLight'])
+      expect(t.said()).toHaveLength(before.said)
+      expect(t.bubbles()).toHaveLength(before.bubbles)
+    })
+
+    it('makes a light curtsy in silence while she is muted or a meeting is seen', async () => {
+      for (const gate of [{ muted: true, meeting: false }, { muted: false, meeting: true }]) {
+        const t = await greeted('voice\n')
+        await t.send({ type: 'voice-gate', listening: false, ...gate })
+        call(t)
+        expect(played(t)).toEqual(['curtsyLight'])
+        expect(t.said()).toEqual([])
+      }
+    })
+
+    it('does nothing while she is hidden or in a game', async () => {
+      for (const command of [{ type: 'hide' }, { type: 'quiet', on: true, reason: 'game' }, { type: 'quiet', on: true, reason: 'dnd' }]) {
+        const t = await greeted('voice\n')
+        await t.send(command)
+        call(t)
+        expect(played(t), JSON.stringify(command)).toEqual([])
+        expect(t.said()).toEqual([])
+      }
+    })
+
+    it('has a switch in the menu, which stops the watch when nothing else needs it', async () => {
+      const t = await greeted('voice\n')
+      const open = () => {
+        t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
+        return t.children[0]!.sent.filter(message => message.type === 'body.menu-open').at(-1) as Extract<BodyInbound, { type: 'body.menu-open' }>
+      }
+      const menu = open()
+      expect(menu.greet).toBe(true)
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.menu-result', request: menu.request, windowId: 4242, action: { type: 'greet' } })
+      expect(t.children[0]!.sent.at(-1)).toEqual({ v: 1, type: 'body.app-watch', on: false })
+      expect(t.writes.at(-1)).toEqual({ path: 'raycast-greet.json', text: '{"v":1,"on":false}' })
+      call(t)
+      expect(played(t)).toEqual([])
+      expect(open().greet).toBe(false)
+    })
+  })
+
   it('stops the voice process with the layer', async () => {
     const t = await voiced('voice\n')
     await t.layer.dispose()
@@ -2669,7 +2783,16 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     const fromWatch = (message: object) => t.desks.at(-1)!.events.onMessage({ v: 1, ...message })
     const stage = (type: string) => t.win().toStage.filter(message => message.type === type)
     const voiceSays = () => t.voices.at(-1)?.sent.filter(message => message.type === 'voice.say') ?? []
-    return { ...t, send, fromWatch, stage, voiceSays }
+    /** Time goes on while both processes say that they live: without that they are taken for dead. */
+    const pass = (ms: number): void => {
+      for (let done = 0; done < ms; done += 500) {
+        t.voices.at(-1)?.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+        fromWatch({ type: 'desk.heartbeat' })
+        t.clock.advance(Math.min(500, ms - done))
+      }
+    }
+    fromWatch({ type: 'desk.heartbeat' })
+    return { ...t, send, fromWatch, stage, voiceSays, pass }
   }
 
   it('takes both over once the watch process runs them', async () => {
@@ -2707,21 +2830,30 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     const t = await watched()
     t.fromWatch({ type: 'desk.quiet', reason: 'game', on: true })
     t.fromWatch({ type: 'desk.music', event: 'start' })
-    t.clock.advance(10_000)
+    t.pass(10_000)
     expect(t.stage('groove.set')).toEqual([])
     expect(t.stage('action.play')).toEqual([])
     expect(t.stage('bubble.show')).toEqual([])
   })
 
+  it('does not move for a moment when the watch process goes during another game', async () => {
+    const t = await watched()
+    t.fromWatch({ type: 'desk.quiet', reason: 'game', on: true })
+    t.fromWatch({ type: 'desk.music', event: 'start' })
+    t.pass(5000)
+    t.desks.at(-1)!.events.onExit('1')
+    expect(t.stage('groove.set')).toEqual([])
+  })
+
   it('moves to a song, and stops when you record or when the watch process is gone', async () => {
     const t = await watched()
     t.fromWatch({ type: 'desk.music', event: 'start' })
-    t.clock.advance(5000)
+    t.pass(5000)
     expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
     await t.send({ type: 'voice-gate', muted: false, listening: true, meeting: false })
     expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'none' })
     await t.send({ type: 'voice-gate', muted: false, listening: false, meeting: false })
-    t.clock.advance(1000)
+    t.pass(1000)
     expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
     t.desks.at(-1)!.events.onExit('1')
     expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'none' })
@@ -2732,11 +2864,11 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     expect(await t.send({ type: 'act', name: 'osu.pass' })).toEqual({ v: 1, ok: true })
     expect(t.stage('action.play')).toHaveLength(1)
     await t.send({ type: 'act', name: 'music.start' })
-    t.clock.advance(5000)
+    t.pass(5000)
     // osu! is still "in front" of the song until it is stopped.
     expect(t.stage('groove.set')).toEqual([])
     await t.send({ type: 'act', name: 'osu.stop' })
-    t.clock.advance(1000)
+    t.pass(1000)
     expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
   })
 })

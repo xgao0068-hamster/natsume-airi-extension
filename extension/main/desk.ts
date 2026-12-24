@@ -147,11 +147,12 @@ export class Desk {
 
   /** Nobody watches any more: she is not left hidden or quiet for it. */
   private release(): void {
+    // The song and osu! end first: lifting a reason to be quiet with a song still on would move her for a moment.
+    this.options.music('stop')
+    this.options.osu({ screen: 'none', move: false })
     for (const reason of deskQuietReasons)
       this.options.quiet(reason, false)
     this.options.meeting(false)
-    this.options.music('stop')
-    this.options.osu({ screen: 'none', move: false })
   }
 
   /** A command showed her. */

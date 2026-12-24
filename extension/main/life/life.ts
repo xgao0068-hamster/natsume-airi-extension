@@ -118,6 +118,19 @@ export class Life {
     this.attention.release(this.host.clock.now())
   }
 
+  /** You called for her: what she does of her own ends, a nap too, and she faces the front. */
+  summoned(): void {
+    this.depart()
+    this.away.forget()
+    this.napped = false
+    this.turn(0)
+  }
+
+  /** The direction that she is turned to, in degrees. 0 is the front. */
+  get facing(): number {
+    return this.yaw
+  }
+
   /** She is in something of her own, so no small look is added. */
   get occupied(): boolean {
     return this.runner.running !== undefined || this.away.away || this.attention.watchedMs(this.host.clock.now()) !== undefined

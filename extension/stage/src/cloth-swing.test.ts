@@ -74,3 +74,22 @@ describe('the springs of the skirt (PRO-1256)', () => {
     expect(swing.value).toEqual({ puff: 0, sway: 0 })
   })
 })
+
+describe('the skirt in a curtsy (PRO-1262)', () => {
+  it('is blown out, falls back, and comes to rest', () => {
+    const swing = createClothSwing()
+    run(swing, 0, 100)
+    swing.swell(0.5)
+    expect(swing.awake).toBe(true)
+    const seen = run(swing, 116, 3000)
+    expect(Math.max(...seen.map(value => value.puff))).toBeGreaterThan(0.2)
+    expect(swing.value.puff).toBe(0)
+    expect(swing.awake).toBe(false)
+  })
+
+  it('stays as it is with reduced motion', () => {
+    const swing = createClothSwing({ reducedMotion: true })
+    swing.swell(0.5)
+    expect(swing.awake).toBe(false)
+  })
+})
