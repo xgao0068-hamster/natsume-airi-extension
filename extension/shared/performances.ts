@@ -103,10 +103,12 @@ export const GESTURES = Object.freeze({
   wave: {
     label: '挥手',
     ms: 3000,
+    // Beyond these her back hair comes out from under the headband. The chin and the hips have the same.
+    limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 },
     curves: [{ parameter: 'ParamWave', keys: ([[0, 0], [110, -0.1], [340, 0.86], [640, -0.74], [960, 0.78], [1280, -0.58], [1610, 0.62], [1950, -0.43], [2280, 0.38], [2570, -0.18], [2810, 0.07], [3000, 0]] as const).map(([ms, value]) => [ms / 3000, value] as const) }],
   },
   chin: { label: '托腮', ms: 8000, limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 } },
-  hips: { label: '叉腰', ms: 4000 },
+  hips: { label: '叉腰', ms: 4000, limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 } },
   // The hands of PRO-1249. Their curves follow the motion files of the art, but once and with a rest at the
   // ends, and the limits keep out of the picture what breaks in the art beyond them.
   giggle: {
