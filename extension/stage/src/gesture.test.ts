@@ -94,16 +94,15 @@ describe('what a gesture moves (PRO-1237)', () => {
     expect(gestureValues('hips', 100)).toEqual([])
   })
 
-  it('keeps the head within the limits of the chin on the hand, and leaves the other poses alone', () => {
+  it.each(['wave', 'chin', 'hips'] as const)('keeps the head within the limits of %s, and leaves the standing pose alone', (name) => {
     const values: Record<string, number> = { ParamAngleX: 28, ParamAngleY: -20, ParamAngleZ: 4 }
     const core = {
       getParameterValueById: (id: string) => values[id]!,
       setParameterValueById: (id: string, value: number) => { values[id] = value },
     }
     clampPose(core, limitsOf('standing'))
-    clampPose(core, limitsOf('wave'))
     expect(values).toEqual({ ParamAngleX: 28, ParamAngleY: -20, ParamAngleZ: 4 })
-    clampPose(core, limitsOf('chin'))
+    clampPose(core, limitsOf(name))
     expect(values).toEqual({ ParamAngleX: 15, ParamAngleY: -12, ParamAngleZ: 4 })
   })
 })
