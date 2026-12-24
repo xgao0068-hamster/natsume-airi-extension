@@ -104,6 +104,8 @@ export const ACTION_TEMPO: Readonly<Record<ActionName, TempoName>> = Object.free
   puffChest: 'soft',
   squirm: 'soft',
   jumpBack: 'snap',
+  curtsy: 'soft',
+  curtsyLight: 'soft',
   blink: 'even',
   blinkSlow: 'even',
   blinkDouble: 'even',

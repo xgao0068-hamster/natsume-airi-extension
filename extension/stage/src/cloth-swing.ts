@@ -108,6 +108,13 @@ export function createClothSwing(options: { reducedMotion?: boolean } = {}) {
       now.puff = clamp(puff.value, -1, 1) || 0
       now.sway = clamp(sway.value, -MAX_SWAY, MAX_SWAY) || 0
     },
+    /** She curtsies: the skirt is blown out, and falls back with a bounce. `share` is from 0 to 1. */
+    swell(share: number): void {
+      if (options.reducedMotion || !(share > 0))
+        return
+      puff.velocity = clamp(puff.velocity + PUFF_OMEGA * share, -PUFF_OMEGA, PUFF_OMEGA)
+      awake = true
+    },
     /**
      * She turns to another direction: the skirt swings out, and to the side that she turned from. `angle` is
      * the offset that the hair gets for the same turn, in radians.

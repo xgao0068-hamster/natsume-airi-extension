@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FakeClock } from '../main/test-support'
+import { GREETING_JAPANESE } from '../shared/greetings'
 import { startVoice } from './process'
 
 const KEY = 'sentinel-key-4711'
@@ -114,6 +115,24 @@ describe('the voice process', () => {
     // One from the fixed list, one that is only in `japanese-lines.json`.
     expect(p.asked).toEqual(expect.arrayContaining(['ちょっと待って。', '休憩はおしまい。']))
     expect(p.spawned).toEqual([])
+  })
+
+  it('makes the sounds of the greetings ahead of time too (PRO-1262)', async () => {
+    const p = await setup()
+    await p.voice.warm()
+    expect(p.asked).toEqual(expect.arrayContaining([...GREETING_JAPANESE]))
+  })
+
+  it('leaves a line that may wait only a moment without a sound when the sound is late', async () => {
+    const p = await setup()
+    p.tell({ v: 1, type: 'voice.say', id: 1, text: '您叫我吗？', japanese: 'お呼びですか？', waitMs: 400 })
+    p.clock.advance(400)
+    await vi.waitFor(() => expect(p.messages()).toEqual([{ v: 1, type: 'voice.silent', id: 1 }]))
+    // The sound is made all the same, and the next time it is there at once.
+    await vi.waitFor(async () => expect(await readdir(p.dir)).toHaveLength(1))
+    p.tell({ v: 1, type: 'voice.say', id: 2, text: '您叫我吗？', japanese: 'お呼びですか？', waitMs: 400 })
+    await vi.waitFor(() => expect(p.spawned).toHaveLength(1))
+    expect(p.asked).toEqual(['お呼びですか？'])
   })
 
   it('beats while it runs', async () => {

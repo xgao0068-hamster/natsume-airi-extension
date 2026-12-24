@@ -9,6 +9,7 @@ import type { VoiceOutbound } from './messages'
 import type { Player, PlayerClock } from './player'
 import type { Synth } from './synth'
 
+import { GREETING_JAPANESE } from '../shared/greetings'
 import { speakable } from './text'
 
 /** The lines that are said often. Their sounds are made ahead of time, in Chinese here and in Japanese there. */
@@ -41,8 +42,11 @@ export class Voice {
 
   constructor(private readonly options: VoiceOptions) {}
 
-  /** `japanese` is given for a sentence that was put together and is in no table, such as a weather report. */
-  async say(id: number, text: string, japanese?: string): Promise<void> {
+  /**
+   * `japanese` is given for a sentence that was put together and is in no table, such as a weather report.
+   * With `waitMs`, the line stays without a sound when the sound is not there in that time.
+   */
+  async say(id: number, text: string, japanese?: string, waitMs?: number): Promise<void> {
     this.stop()
     const line: Line = { id, state: 'waiting' }
     this.current = line
@@ -52,7 +56,8 @@ export class Voice {
         this.silent(line)
         return
       }
-      const path = await this.options.synth.get(said, true)
+      const made = this.options.synth.get(said, true)
+      const path = await (waitMs === undefined ? made : this.within(made, waitMs))
       // A newer line or a stop came. The answer for this one went out then.
       if (this.current !== line)
         return
@@ -83,9 +88,22 @@ export class Voice {
   }
 
   /** Makes the sounds of the lines that are said often, without playing them. */
-  async warm(lines: readonly string[] = [...WARM_LINES, ...this.options.japanese.sentences()]): Promise<void> {
-    const all = new Set(lines.flatMap(line => this.options.japanese.all(line)).filter(speakable))
+  async warm(
+    lines: readonly string[] = [...WARM_LINES, ...this.options.japanese.sentences()],
+    /** Lines that are in Japanese already. They come first: a greeting is not waited for. */
+    spoken: readonly string[] = GREETING_JAPANESE,
+  ): Promise<void> {
+    const all = new Set([...spoken, ...lines.flatMap(line => this.options.japanese.all(line))].filter(speakable))
     await Promise.all([...all].map(line => this.options.synth.get(line, false).catch(() => undefined)))
+  }
+
+  /** What `made` gives within `ms`, or `undefined`. The work behind it goes on. */
+  private within(made: Promise<string | undefined>, ms: number): Promise<string | undefined> {
+    const { clock } = this.options
+    return new Promise((resolve, reject) => {
+      const timer = clock.setTimeout(() => resolve(undefined), ms)
+      void made.then(resolve, reject).finally(() => clock.clearTimeout(timer))
+    })
   }
 
   private silent(line: Line): void {

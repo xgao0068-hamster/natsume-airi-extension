@@ -184,11 +184,19 @@ describe('the watch', () => {
     const helpers: Array<{ data: (chunk: Buffer) => void, close: () => void, killed: boolean }> = []
     const told: string[] = []
     const running: boolean[] = []
+    const observing: Array<boolean | undefined> = []
+    const appeared: Array<{ x: number, w: number }> = []
+    let looks = 0
     let time = 0
     const apps = startAppWatch({
       executable: '/home/user/natsume-windows',
       opened: name => told.push(name),
-      running: on => running.push(on),
+      running: (on, observes) => {
+        running.push(on)
+        observing.push(observes)
+      },
+      appeared: ({ x, w }) => appeared.push({ x, w }),
+      lookNow: () => (looks += 1),
       now: () => time,
       spawn: (): HelperProcess => {
         const helper = { data: (_: Buffer) => {}, close: () => {}, killed: false }
@@ -198,7 +206,7 @@ describe('the watch', () => {
     })
     const event = (value: object) => helpers.at(-1)!.data(Buffer.from(`${JSON.stringify(value)}\n`))
     const panel = (on: boolean) => apps.onSnapshot(on ? [{ id: 1, pid: 11, layer: 8, x: 0, y: 0, w: 750, h: 475 }] : [])
-    return { apps, helpers, told, running, event, panel, pass: (seconds: number) => (time += seconds) }
+    return { apps, helpers, told, running, observing, appeared, looks: () => looks, event, panel, pass: (seconds: number) => (time += seconds) }
   }
 
   it('joins the events of the helper with the window list', () => {
@@ -209,6 +217,52 @@ describe('the watch', () => {
     w.panel(false)
     w.event({ kind: 'activated', ...SAFARI, raycast: 11 })
     expect(w.told).toEqual(['Safari'])
+  })
+
+  it('tells one time that the panel came, and nothing when it stays or closes (PRO-1262)', () => {
+    const w = watch()
+    w.panel(false)
+    w.event({ kind: 'ready', raycast: 11 })
+    w.panel(true)
+    w.panel(true)
+    expect(w.appeared).toEqual([{ x: 0, w: 750 }])
+    w.panel(false)
+    expect(w.appeared).toHaveLength(1)
+    w.panel(true)
+    expect(w.appeared).toHaveLength(2)
+  })
+
+  it('does not take a panel that was there when the watch began for a call', () => {
+    const w = watch()
+    w.panel(true)
+    w.event({ kind: 'ready', raycast: 11 })
+    w.panel(true)
+    expect(w.appeared).toEqual([])
+    w.panel(false)
+    w.panel(true)
+    expect(w.appeared).toHaveLength(1)
+  })
+
+  it('asks for the window list at once, and once more, when the system tells of a window of Raycast', () => {
+    const w = watch()
+    w.panel(false)
+    w.event({ kind: 'ready', raycast: 11, observing: true })
+    w.event({ kind: 'window', raycast: 11 })
+    expect(w.looks()).toBe(1)
+    vi.advanceTimersByTime(60)
+    expect(w.looks()).toBe(2)
+    // While the panel is up, the changes of its own focus ask for nothing.
+    w.panel(true)
+    w.event({ kind: 'window', raycast: 11 })
+    expect(w.looks()).toBe(2)
+  })
+
+  it('tells whether the system says when a window comes, also when that changes later', () => {
+    const w = watch()
+    w.event({ kind: 'ready', raycast: 0, observing: false })
+    w.event({ kind: 'launched', raycast: 11, observing: true })
+    w.event({ kind: 'activated', raycast: 11, observing: true })
+    expect(w.observing).toEqual([false, true])
   })
 
   it('remembers the application that was in front, for Esc', () => {

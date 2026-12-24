@@ -229,6 +229,8 @@ const menuAction = variant('type', [
   strictObject({ type: literal('stay') }),
   /** Forgets the places that she was put at. */
   strictObject({ type: literal('forget') }),
+  /** Turns the greeting for Raycast on or off. */
+  strictObject({ type: literal('greet') }),
 ])
 
 export const bodyInboundSchema = variant('type', [
@@ -236,6 +238,8 @@ export const bodyInboundSchema = variant('type', [
   strictObject({
     v: version, type: literal('body.menu-open'), windowId: nativeWindowId, request: sequence,
     x: coordinate, y: coordinate, scale: bounded(0.1, 4), quiet: boolean(), stay: optional(boolean()),
+    /** Whether she greets you when you call Raycast. */
+    greet: optional(boolean()),
   }),
   strictObject({
     v: version,
@@ -494,8 +498,13 @@ export const bodyOutboundSchema = variant('type', [
   /** The window that she is on came to the front a while ago, and it is still there. */
   strictObject({ v: version, type: literal('body.in-the-way') }),
   strictObject({ v: version, type: literal('body.fault'), message: faultText }),
-  /** Whether the watch of `body.app-watch` runs now. */
-  strictObject({ v: version, type: literal('body.app-watch'), running: boolean() }),
+  /**
+   * Whether the watch of `body.app-watch` runs now. `observing`: the system tells the watch when a window of
+   * Raycast comes. Without that the panel is seen at the next look at the windows.
+   */
+  strictObject({ v: version, type: literal('body.app-watch'), running: boolean(), observing: optional(boolean()) }),
+  /** The panel of Raycast came on the screen. `x` and `y` are its middle. Nothing that is in it is read. */
+  strictObject({ v: version, type: literal('body.panel'), x: coordinate, y: coordinate }),
   /** Raycast opened this application. The name is only for the one line that she says. It is never logged. */
   strictObject({ v: version, type: literal('body.app-opened'), name: appName }),
 ])

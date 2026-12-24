@@ -180,6 +180,9 @@ export const ACTION_MS = Object.freeze({
   puffChest: 2800,
   squirm: 3400,
   jumpBack: 2400,
+  // Her answer when you call Raycast (PRO-1262): down, a moment, and up.
+  curtsy: 1350,
+  curtsyLight: 1350,
   blink: 220,
   blinkSlow: 700,
   blinkDouble: 520,
