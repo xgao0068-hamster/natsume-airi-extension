@@ -50,6 +50,33 @@ describe('the frame rate (PRO-1256)', () => {
     expect(pacer.tick(21 * 1000 / 60, 'moving')).not.toBeUndefined()
   })
 
+  it('reads the rate of the display from refreshes in a row only, not across a sleep (PRO-1275)', () => {
+    const pacer = createFramePacer()
+    for (let index = 0; index <= 40; index += 1)
+      pacer.tick(index * 1000 / 144, 'rest')
+    // One refresh seen after each sleep of a thirtieth of a second.
+    for (let index = 1; index <= 40; index += 1)
+      pacer.tick((40 + 5 * index) * 1000 / 144, 'rest', undefined, false)
+    expect(pacer.hertz).toBeCloseTo(144, 6)
+  })
+
+  it('lets the loop sleep only at rest, once the rate is read (PRO-1275)', () => {
+    const pacer = createFramePacer()
+    pacer.tick(0, 'rest')
+    expect(pacer.sleepMs(0, 'rest')).toBe(0)
+    let drawnAt = 0
+    for (let index = 1; index <= 40; index += 1) {
+      if (pacer.tick(index * 1000 / 144, 'rest') !== undefined)
+        drawnAt = index * 1000 / 144
+    }
+    // Up to just after the fourth refresh, so that the fifth, which is due, is the next one seen.
+    expect(pacer.sleepMs(drawnAt, 'rest')).toBeCloseTo(4000 / 144 + 1, 6)
+    expect(pacer.sleepMs(drawnAt, 'moving')).toBe(0)
+    expect(pacer.sleepMs(drawnAt, 'fast')).toBe(0)
+    // The rate was read long ago by now.
+    expect(pacer.sleepMs(drawnAt + 6000, 'rest')).toBe(0)
+  })
+
   it('is at rest only when nothing moves', () => {
     expect(paceOf({ thrown: false, moving: [false, false] })).toBe('rest')
     expect(paceOf({ thrown: false, moving: [false, true] })).toBe('moving')

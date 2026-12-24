@@ -49,6 +49,8 @@ export interface StageWindowPort {
    * list: it is there when the window is on the desktop in front of the user.
    */
   nativeId?: () => number | undefined
+  /** The process id of the page in the window, for measuring what it costs. */
+  processId?: () => number | undefined
   isDestroyed: () => boolean
   isVisible: () => boolean
   getBounds: () => Rect

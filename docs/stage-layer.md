@@ -254,9 +254,13 @@ move her. The first run measures the drawn area of the front, and puts the feet 
 window, because the main layer treats the bottom edge as the ground. The body takes 82 percent of the
 height. The rest, above her head, is for the bubble.
 
-One ticker advances and draws the visible models. It runs in every refresh of the display, and `frame-rate.ts`
-picks the refreshes that are drawn: a rate is the rate of the display divided by a whole number, so the frames
-are evenly apart.
+One loop (`frame-loop.ts`) advances and draws the visible models, and `frame-rate.ts` picks the refreshes of
+the display that are drawn: a rate is the rate of the display divided by a whole number, so the frames are
+evenly apart. While something moves, the loop sees every refresh. While she only breathes, it sleeps on a timer
+from one frame to the next, so the browser does not work at the rate of the display for 30 pictures a second.
+It then sees one refresh for each frame, and every five seconds a row of 17, to read the rate of the display,
+which changes when her window goes to another screen. A message that starts something ends the sleep, so its
+first frame comes at the next refresh. Hidden, or covered so that the page is hidden, nothing is asked for.
 
 | State | 60 Hz | 120 Hz | 144 Hz |
 | --- | --- | --- | --- |
@@ -274,6 +278,15 @@ are evenly apart.
 
 It goes back up from heavy frames after 20 seconds of frames under 7 ms. The charge comes from the battery API of
 the page.
+
+What a frame costs can be read in two ways. Both give the share of one core, as Activity Monitor does.
+
+| Command | What it measures |
+| --- | --- |
+| `npm run measure:cpu` | The installed app, as it runs now: the renderer process that draws her, the graphics process, and the main process, over 30 seconds. It reads `ps` and changes nothing. An installed version that cannot say which process is hers is measured too: then the busiest renderer is taken for hers. |
+| `npm run measure:stage` | The stage page alone in Electron, standing and then moving, with the time of each part of a frame. `-- --repo <directory>` measures the stage of another checkout, to compare. It needs the installed app for the Cubism Core. |
+
+The offline preview shows the same parts live, under 「性能」. They are off otherwise.
 
 The hit mask is filled from the meshes of those frames, up to 10 times a second during movement,
 five times a second while only small things move, and two and a half times while she only breathes. It also refreshes when the visible pose changes. It is a little larger than the drawn pixels and never

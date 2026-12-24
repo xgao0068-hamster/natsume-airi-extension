@@ -62,7 +62,7 @@ export async function compileWindowHelper(sourceFile: string, outputFile: string
  * The page cannot import a package at run time, so every package goes into the file. The Live2D
  * Cubism Core is not one of them: the page loads it with its own script tag from the install folder.
  */
-export async function buildStageScript(repoRoot: string, outFile: string): Promise<void> {
+export async function buildStageScript(repoRoot: string, outFile: string, nodeModules = join(repoRoot, 'node_modules')): Promise<void> {
   await build({
     entryPoints: [join(repoRoot, 'extension', 'stage', 'src', 'main.ts')],
     outfile: outFile,
@@ -72,7 +72,7 @@ export async function buildStageScript(repoRoot: string, outFile: string): Promi
     platform: 'browser',
     target: 'chrome120',
     absWorkingDir: repoRoot,
-    nodePaths: [join(repoRoot, 'node_modules')],
+    nodePaths: [nodeModules],
     tsconfig: join(repoRoot, 'extension', 'stage', 'tsconfig.json'),
     define: { 'process.env.NODE_ENV': '"production"' },
     sourcemap: false,

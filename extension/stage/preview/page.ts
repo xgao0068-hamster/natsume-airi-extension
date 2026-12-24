@@ -9,6 +9,8 @@ import type { AccompanyAct } from '../../shared/performances'
 import { Director } from '../../main/director'
 import { Accompany } from '../../main/life/accompany'
 import { DAILY_SCENES } from '../../main/life/scenes'
+import { STATS_EVENT, STATS_REPORT_EVENT } from '../src/frame-stats'
+import type { StatsReport } from '../src/frame-stats'
 import { ACTION_MS, ACTION_NAMES, FACE_NAMES, GESTURE_NAMES, GESTURES } from '../../shared/performances'
 import { HAIR_PREVIEW_EVENT } from '../src/hair-preview'
 import type { HairPreviewName } from '../src/hair-preview'
@@ -438,3 +440,46 @@ section('走路', [
     status.textContent = following ? '地面上的刻度不动：踩住的脚应当停在同一格上。点下面的桌面可以走到那里' : '舞台不再跟着走'
   }],
 ])
+
+// ---------------------------------------------------------------------------
+// 性能. What the stage itself does in a second: the frames, the refreshes that it sees, and what each part of a
+// frame takes. This page draws its own small desktop in every refresh, so measure the CPU with
+// `npm run measure:stage`, not here.
+// ---------------------------------------------------------------------------
+
+const statsLine = document.createElement('pre')
+
+const PART_LABELS: ReadonlyArray<readonly [part: string, label: string]> = [
+  ['frame', '整帧'],
+  ['model', '模型更新'],
+  ['mesh', '网格计算和补点'],
+  ['draw', '分段变形和绘制'],
+  ['gl', '其中绘制（含上传顶点、遮罩）'],
+  ['masks', '其中遮罩重画'],
+  ['hit', '点击范围'],
+]
+
+function showStats(event: Event): void {
+  const { seconds, parts } = (event as CustomEvent<StatsReport>).detail
+  const rate = (part: string): string => ((parts[part]?.calls ?? 0) / seconds).toFixed(0)
+  statsLine.textContent = [
+    `每秒 ${rate('frame')} 帧，看屏幕刷新 ${rate('refresh')} 次，定时器睡 ${rate('sleep')} 次，重算网格 ${rate('mesh')} 次`,
+    ...PART_LABELS.flatMap(([part, label]) => {
+      const found = parts[part]
+      return found?.calls ? [`${label}：每次 ${(found.ms / found.calls).toFixed(2)} ms，每秒 ${(found.ms / seconds).toFixed(1)} ms`] : []
+    }),
+  ].join('\n')
+}
+
+function stats(on: boolean): void {
+  // The same listener is added one time only.
+  stage.contentWindow?.addEventListener(STATS_REPORT_EVENT, showStats)
+  stage.contentWindow?.dispatchEvent(new CustomEvent(STATS_EVENT, { detail: on }))
+  statsLine.textContent = on ? '一秒后出数……' : ''
+}
+
+section('性能', [
+  ['看帧率和耗时', () => stats(true)],
+  ['不看了', () => stats(false)],
+])
+controls.lastElementChild!.append(statsLine)

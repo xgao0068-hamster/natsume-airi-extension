@@ -600,6 +600,11 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('places') }),
   /** A question: whether she listens to the beat now, and whether the permission for it is there. */
   strictObject({ v: version, type: literal('beats') }),
+  /**
+   * A question for measuring: the answer is `{"v":1,"ok":true,"pid":123}`, the process that draws her, so that
+   * `npm run measure:cpu` reads the right one of the renderer processes.
+   */
+  strictObject({ v: version, type: literal('stage-process') }),
   /** She goes to another place now, as if it were time to. The count of the hour does not hold her back. */
   strictObject({ v: version, type: literal('roam') }),
   /**
