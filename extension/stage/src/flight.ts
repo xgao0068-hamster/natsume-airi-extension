@@ -73,6 +73,18 @@ const WAVE_FAST_HZ = 6.5
 /** With the art of the air, the whole picture is pressed and drawn out, and bent in the air, only this much. */
 export const DRAWN_SQUASH = 0.2
 export const DRAWN_BEND = 0.3
+/**
+ * With the art of the air she springs up a little as she stands, so that the change to the standing picture is
+ * inside a move and is not seen. It stretches her from her soles, which stay on the ground. The picture changes
+ * when the landing ends, as she rises fastest, and the standing one settles.
+ */
+export const REBOUND_STRETCH = 0.025
+export const REBOUND_RISE_MS = 160
+export const REBOUND_SETTLE_MS = 240
+/** The stretch of the rebound, this long after the change of picture. Before it the time is under 0. */
+export function reboundAt(sinceMs: number): number {
+  return REBOUND_STRETCH * curve(sinceMs, [[-REBOUND_RISE_MS / 2, 0], [REBOUND_RISE_MS / 2, 1], [REBOUND_RISE_MS / 2 + REBOUND_SETTLE_MS, 0]])
+}
 /** What the art of the air does by itself: the arms and the waist. The head, the eyes, and the side lean stay. */
 export const DRAWN_CHANNELS: readonly Channel[] = Object.freeze(['armL', 'armR', 'bodyX', 'bodyY', 'lean'])
 /** How far the hardest hit presses her flat. */
@@ -183,6 +195,8 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
   let vy = 0
   let drawn = false
   let launchVy = 0
+  /** When the landing of the art of the air changes to the standing picture, while the rebound around it runs. */
+  let rebound: number | undefined
   let launchUntil = Number.NEGATIVE_INFINITY
   let bump: { at: number, kind: 'wall' | 'ceiling', side: number, strength: number } | undefined
   let land: { at: number, heavy: boolean, speed: number } | undefined
@@ -395,16 +409,18 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
         catching = undefined
         state = 'standing'
         drawn = false
+        rebound = undefined
         rest()
         return
       }
       if (next === 'held') {
         // Caught, in the air or after a landing: all of it goes back to the carried pose at once.
-        if (moving())
+        if (moving() || rebound !== undefined)
           catching = { at: nowMs, frame: last }
         clearAir()
         land = undefined
         drawn = false
+        rebound = undefined
         return
       }
       if (next === 'air') {
@@ -412,6 +428,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
           clearAir()
           land = undefined
           catching = undefined
+          rebound = undefined
           peakFall = 0
           drawn = input.drawn === true
           launchVy = vy
@@ -435,6 +452,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
       if (next === 'landing') {
         const speed = Math.max(peakFall, input.impact?.kind === 'land' ? input.impact.vy : 0)
         land = { at: nowMs, heavy: speed >= HEAVY_FALL_SPEED, speed }
+        rebound = drawn ? nowMs + (land.heavy ? LAND_HEAVY_MS : LAND_LIGHT_MS) : undefined
         catching = undefined
         clearAir()
         peakFall = 0
@@ -450,6 +468,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
       if (next === 'sitting') {
         land = undefined
         drawn = false
+        rebound = undefined
       }
     },
 
@@ -543,6 +562,17 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
         liftSpring.velocity = 0
       }
 
+      if (rebound !== undefined) {
+        if (nowMs - rebound >= REBOUND_RISE_MS / 2 + REBOUND_SETTLE_MS) {
+          rebound = undefined
+        }
+        else {
+          const up = reboundAt(nowMs - rebound)
+          if (up !== 0)
+            moved.sy = (moved.sy ?? 0) + up
+        }
+      }
+
       const gentle = land || phase === 'apex' || phase === 'bump' ? PRESS_SQUASH : STRETCH_SQUASH
       const body = limitSquash(moved, land?.heavy ? MAX_SQUASH : gentle)
       if (options.reducedMotion) {
@@ -575,7 +605,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
         yaw,
         lift,
         airborne: state === 'air',
-        active: phase !== undefined || moving(),
+        active: phase !== undefined || moving() || rebound !== undefined,
       }
     },
   }

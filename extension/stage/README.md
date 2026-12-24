@@ -15,6 +15,7 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/stage-app.ts` | Wires the scene, the bubble, the hit region, and the pointer to the messages. |
 | `src/stage-scene.ts` | The Pixi application and the models. The only file that needs WebGL. |
 | `src/bubble.ts` | The bubble on the page. |
+| `src/model-texture.ts`, `src/model-texture-resource.ts` | The textures of the models as bitmaps: decoded away from the thread that draws, closed after their upload, and decoded again when the card lost them. Where that fails they load as images. The second file is the Pixi resource. |
 | `src/multi-angle.ts`, `src/body-turn.ts` | The directions of a suite: which one owns a yaw, the 4 degree hysteresis, and the crossfade. |
 | `src/pose.ts`, `src/pose-anchors.ts` | The registry of the poses (standing, carried, sit, and the three of the air), and the anchors of the art: the seat line, the grip point, and where each pose is placed. |
 | `src/gesture.ts` | The gestures: when their pose shows, how their parts move, what stays within a limit, what plays instead where the pose cannot show, and when a model is released. |
@@ -60,7 +61,7 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/pointer.ts` | The drag message for a pointer event, with the time of the event. |
 | `src/bridge.ts`, `src/geometry.ts` | The checked bridge and rectangle helpers. |
 
-Every file with logic has a test next to it. `stage-scene.ts`, `stage-app.ts`, `bubble.ts`, `symbol-view.ts`, and `shadow-view.ts` have none,
+Every file with logic has a test next to it. `stage-scene.ts`, `stage-app.ts`, `bubble.ts`, `symbol-view.ts`, `shadow-view.ts`, and `model-texture-resource.ts` have none,
 because they need a browser, WebGL, and the Cubism Core. They are on the black-box list.
 
 ## Poses
@@ -80,6 +81,7 @@ middle of the body in the poses that a throw goes through, in the pixels of the 
 The three poses of the air have no motion of their own: the stage writes their parameters while a throw runs
 (`src/air-pose.ts`). Their models load as she is picked up and are released a while after she is back on her feet.
 Where they are not loaded as she leaves the hand, the whole flight uses the standing art and the body of `flight.ts`.
+A model loads in steps with a frame between them, so that loading does not stop her while she is held.
 
 The tests of the hair read the meshes of a model from `src/fixtures/hair/<pose>.bin.gz`. Make the file again when
 the model of a pose changes, with a copy of the Cubism Core:

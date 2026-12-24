@@ -3,7 +3,7 @@ import type { MotionState } from './pose-motion'
 
 import { describe, expect, it } from 'vitest'
 
-import { APEX_HOLD_MS, CATCH_MS, createFlight, LAND_HEAVY_MS, LAND_LIGHT_MS } from './flight'
+import { APEX_HOLD_MS, CATCH_MS, createFlight, LAND_HEAVY_MS, LAND_LIGHT_MS, REBOUND_RISE_MS, REBOUND_SETTLE_MS, REBOUND_STRETCH, reboundAt } from './flight'
 
 /** Sends one motion message and steps a flight at 60 frames a second for a while, as the scene does. */
 function driver(options: { reducedMotion?: boolean } = {}) {
@@ -274,6 +274,34 @@ describe('the body around the art of the air (PRO-1293)', () => {
     expect(last.art).toBeUndefined()
     expect(last.active).toBe(false)
     expect(still(last)).toBe(true)
+  })
+
+  it('springs up a little as she stands, rising fastest where the picture changes', () => {
+    const step = (at: number) => reboundAt(at + 8) - reboundAt(at - 8)
+    expect(step(0)).toBeGreaterThan(step(-48))
+    expect(step(0)).toBeGreaterThan(step(48))
+    expect(reboundAt(-REBOUND_RISE_MS / 2)).toBe(0)
+    expect(reboundAt(REBOUND_RISE_MS / 2)).toBeCloseTo(REBOUND_STRETCH)
+    expect(reboundAt(REBOUND_RISE_MS / 2 + REBOUND_SETTLE_MS)).toBe(0)
+
+    const { land } = thrown(true)
+    const change = land.findIndex(frame => frame.art === undefined)
+    const heights = of(land, frame => frame.body.sy)
+    expect(heights[change]).toBeGreaterThan(heights[change - 1]!)
+    expect(heights[change + 1]).toBeGreaterThan(heights[change]!)
+    expect(Math.max(...heights.slice(change))).toBeGreaterThan(REBOUND_STRETCH * 0.8)
+    expect(heights.at(-1)).toBe(0)
+    expect(land[change]!.airborne).toBe(false)
+  })
+
+  it('drops the spring when she is picked up again in it', () => {
+    const t = driver()
+    t.run('held', {}, 100)
+    t.run('air', { vx: 0, vy: -900, drawn: true }, 300)
+    t.run('landing', { impact: { kind: 'land', vx: 0, vy: 900 } }, LAND_LIGHT_MS + 32)
+    const caught = t.run('held', {}, CATCH_MS + 100)
+    expect(still(caught.at(-1)!)).toBe(true)
+    expect(caught.at(-1)!.active).toBe(false)
   })
 
   it('decides it as she leaves the hand, and drops it when she is caught, seated, or calm', () => {

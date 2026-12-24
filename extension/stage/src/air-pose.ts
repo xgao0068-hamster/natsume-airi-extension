@@ -47,6 +47,16 @@ export const AIR_LIMITS: Readonly<Record<string, number>> = Object.freeze({
   ParamBodyAngleZ: 3.5,
 })
 
+/** The longest a change between two of these models takes. Longer, and two pairs of feet and two skirts show. */
+export const AIR_FADE_MS = 50
+/** The changes of a throw: picked up to thrown, thrown to falling, falling to landing, and landing to standing. */
+const AIR_CHANGES: ReadonlyArray<readonly [PoseId, PoseId]> = [['carry', 'toss_up'], ['toss_up', 'fall_flail'], ['fall_flail', 'land_cushion'], ['land_cushion', 'standing']]
+
+/** How long a change from one pose to another takes, of the time that it would take. */
+export function airFadeMs(from: PoseId | undefined, to: PoseId, usualMs: number): number {
+  return AIR_CHANGES.some(([before, after]) => before === from && after === to) ? Math.min(usualMs, AIR_FADE_MS) : usualMs
+}
+
 export function airPoseOf(art: ArtPhase): AirPoseId {
   return art === 'fall' ? 'fall_flail' : art === 'land' ? 'land_cushion' : 'toss_up'
 }
@@ -132,6 +142,24 @@ const LAND_SOFT_SPEED = 600
 /** The head dips this far with her at the bottom of a hard landing, in degrees. */
 const LAND_HEAD_DEG = 0.95
 
+/** The shake of herself at the end of a hard landing, in shares of its time. Her body shakes then too. */
+export const SHAKE_FROM = 0.7
+export const SHAKE_TO = 0.92
+export const SHAKES = 3
+/** How far the shake goes: the waist to both sides, the hands and the ends of her hair out and back. */
+const SHAKE_HIP = 0.45
+const SHAKE_WRIST = 0.6
+const SHAKE_HAIR = 0.5
+
+/** The shake at a share of the landing, each turn weaker than the one before: `swing` from -1 to 1, `pulse` from 0 to 1. */
+export function landShake(share: number): { swing: number, pulse: number } {
+  const p = (share - SHAKE_FROM) / (SHAKE_TO - SHAKE_FROM)
+  if (!(p > 0 && p < 1))
+    return { swing: 0, pulse: 0 }
+  const angle = 2 * Math.PI * SHAKES * p
+  return { swing: (1 - p) * Math.sin(angle), pulse: (1 - p) * (1 - Math.cos(angle)) / 2 }
+}
+
 /** How late each follower is, in frames, and how much of the arms the twist of her waist takes. */
 const LAG = Object.freeze({
   toss: { elbow: 5, wrist: 10, hair: 11, ankle: 5, hip: 2, twist: 0.55 },
@@ -200,13 +228,14 @@ function land({ sinceMs, ms, speed }: NonNullable<AirSense['land']>): AirWrite {
   const lateness = Math.min(1, ms / LAND_PREVIEW_MS)
   const dip = (frames: number): number => curve(clamp((sinceMs - frames * FRAME_S * 1000 * lateness) / ms), LAND_DIP)
   const axis = (frames: number): number => -1 + 2 * depth * dip(frames)
+  const { swing, pulse } = speed >= HEAVY_FALL_SPEED ? landShake(sinceMs / ms) : { swing: 0, pulse: 0 }
   return {
     set: {
       ParamLandCushion: axis(0),
       ParamElbowFollow: axis(lag.elbow),
-      ParamWristFollow: axis(lag.wrist),
-      ParamHairEnd: axis(lag.hair),
-      ParamHipTwist: lag.twist * axis(lag.hip),
+      ParamWristFollow: clamp(axis(lag.wrist) + SHAKE_WRIST * pulse, -1, 1),
+      ParamHairEnd: clamp(axis(lag.hair) + SHAKE_HAIR * pulse, -1, 1),
+      ParamHipTwist: clamp(lag.twist * axis(lag.hip) + SHAKE_HIP * swing, -1, 1),
     },
     headY: -LAND_HEAD_DEG * depth * dip(0),
   }

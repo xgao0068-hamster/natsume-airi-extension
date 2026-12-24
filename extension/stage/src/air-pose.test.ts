@@ -11,7 +11,9 @@ import { readFileSync } from 'node:fs'
 
 import { describe, expect, it } from 'vitest'
 
-import { AIR_KEEP_MS, AIR_LIMITS, airChannels, airInUse, airPoseOf, airPoseValues, ALIGN_MS, createAirMotion, createAlignment, landDepth, loadsAir, TOSS_HOVER, wantedBodyPose } from './air-pose'
+import { HEAVY_FALL_SPEED } from '../../shared/performances'
+
+import { AIR_FADE_MS, AIR_KEEP_MS, AIR_LIMITS, airChannels, airFadeMs, airInUse, airPoseOf, airPoseValues, ALIGN_MS, createAirMotion, createAlignment, landDepth, landShake, loadsAir, SHAKE_FROM, SHAKE_TO, TOSS_HOVER, wantedBodyPose } from './air-pose'
 import { createFlight, LAND_HEAVY_MS, LAND_LIGHT_MS } from './flight'
 import { clampPose } from './gesture'
 import { AIR_POSE_IDS, PRELOAD_POSE_IDS } from './pose'
@@ -216,6 +218,65 @@ describe('the parameters of the art', () => {
     const again = t.run('air', { vx: 0, vy: -1500 }, 32)
     expect(again[0]!.writes.toss_up!.set.ParamTossArmSwing).toBe(0)
     expect(again[0]!.writes.toss_up!.set.ParamTossSkirtDrag).toBeCloseTo(0.2)
+  })
+})
+
+describe('the shake of herself after a hard landing', () => {
+  /** What the landing art gets at this share of a hard landing, at this speed. */
+  const at = (share: number, speed: number) => createAirMotion().step(0, {
+    art: 'land',
+    drawn: true,
+    air: { vy: 0, launchVy: -900, land: { sinceMs: share * LAND_HEAVY_MS, ms: LAND_HEAVY_MS, speed } },
+  }).land_cushion!.set
+  const shares = Array.from({ length: 501 }, (_, i) => i / 500)
+  /** What the shake adds: just under the speed of a hard landing she goes as deep, and does not shake. */
+  const added = (parameter: string) => shares.map(share => at(share, HEAVY_FALL_SPEED)[parameter]! - at(share, HEAVY_FALL_SPEED - 0.001)[parameter]!)
+    .map(value => Math.abs(value) < 1e-4 ? 0 : value)
+  const peaks = (values: number[]) => values.filter((value, i) => value > 0.02 && value > (values[i - 1] ?? 0) && value >= (values[i + 1] ?? 0))
+
+  it.each(['ParamWristFollow', 'ParamHairEnd'])('moves %s out and back three times, each time less', (parameter) => {
+    const found = peaks(added(parameter))
+    expect(found).toHaveLength(3)
+    expect(found[0]).toBeGreaterThan(0.25)
+    expect(found[1]).toBeLessThan(found[0]!)
+    expect(found[2]).toBeLessThan(found[1]!)
+  })
+
+  it('twists her waist to both sides in turn, each time less', () => {
+    const twist = added('ParamHipTwist')
+    const [right, left] = [peaks(twist), peaks(twist.map(value => -value))]
+    expect(right).toHaveLength(3)
+    expect(left).toHaveLength(3)
+    for (const side of [right, left]) {
+      expect(side[1]).toBeLessThan(side[0]!)
+      expect(side[2]).toBeLessThan(side[1]!)
+    }
+    expect(Math.max(...right)).toBeGreaterThan(0.25)
+  })
+
+  it('is at the end of the landing only, and stays within -1 to 1', () => {
+    for (const parameter of ['ParamHipTwist', 'ParamWristFollow', 'ParamHairEnd']) {
+      expect(added(parameter).filter((_, i) => shares[i]! <= SHAKE_FROM || shares[i]! >= SHAKE_TO).every(value => value === 0), parameter).toBe(true)
+      for (const share of shares)
+        expect(Math.abs(at(share, 2600)[parameter]!), parameter).toBeLessThanOrEqual(1)
+    }
+    expect(landShake(0.3)).toEqual({ swing: 0, pulse: 0 })
+  })
+})
+
+describe('the crossfade of a throw', () => {
+  it('takes 50 ms at most for its four changes', () => {
+    expect(AIR_FADE_MS).toBeLessThanOrEqual(50)
+    for (const [from, to] of [['carry', 'toss_up'], ['toss_up', 'fall_flail'], ['fall_flail', 'land_cushion'], ['land_cushion', 'standing']] as const) {
+      expect(airFadeMs(from, to, 90), `${from} ${to}`).toBe(AIR_FADE_MS)
+      expect(airFadeMs(from, to, 30), `${from} ${to}`).toBe(30)
+    }
+  })
+
+  it('leaves every other change its time', () => {
+    for (const [from, to] of [['standing', 'carry'], ['fall_flail', 'carry'], ['carry', 'standing'], ['standing', 'wave'], ['standing', 'standing']] as const)
+      expect(airFadeMs(from, to, 90), `${from} ${to}`).toBe(90)
+    expect(airFadeMs(undefined, 'standing', 90)).toBe(90)
   })
 })
 
