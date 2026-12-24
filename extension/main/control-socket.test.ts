@@ -324,3 +324,27 @@ describe('control socket: what was moved and the voice events', () => {
     await vi.waitFor(() => expect(gone).toBe(1))
   })
 })
+
+describe('the question for her places', () => {
+  it('answers with the places, whether she stays, and how the last trip ended, and runs no command', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'natsume-places-'))
+    cleanups.push(() => rm(dir, { recursive: true, force: true }))
+    const path = join(dir, 'natsume.sock')
+    const logger = new MemoryLogger()
+    const commands: ControlCommand[] = []
+    const place = { screen: 0, on: 'floor' as const, x: 300, sit: false, puts: 3, takes: 0, back: 0, times: [3, 0, 0] as [number, number, number], at: 1 }
+    const result = await openControlSocket({
+      path,
+      logger,
+      guard: createGuard({ clock: new FakeClock(), logger }),
+      onCommand: command => commands.push(command),
+      readPlaces: () => ({ places: [place], stay: true, last: { why: 'bored', result: 'no-path' } }),
+    })
+    if (!result.ok)
+      throw new Error('no socket')
+    cleanups.push(() => result.socket.close())
+    const [answer] = await talk(path, '{"v":1,"type":"places"}\n', 1)
+    expect(JSON.parse(answer!)).toEqual({ v: 1, ok: true, places: [place], stay: true, last: { why: 'bored', result: 'no-path' } })
+    expect(commands).toEqual([])
+  })
+})

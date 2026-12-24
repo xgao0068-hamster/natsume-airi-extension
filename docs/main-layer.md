@@ -26,7 +26,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `process-child.ts` | The same for the voice and the watch processes (`voice-child.ts`, `desk.ts`). |
 | `speech.ts`, `desk.ts`, `moved.ts` | What moved from Hammerspoon: her lines, the watchers, and the file that names them. |
 | `director.ts`, `triggers.ts`, `gestures.ts` | What she does and when: the table of triggers, the priority, and the rub and the shake of the pointer. |
-| `life/` | What she does with herself: the daily scenes, the watch of the pointer, the nap, the evening sky, the back turn after a throw, petting, and fading. |
+| `life/` | What she does with herself: the daily scenes, the watch of the pointer, the nap, the evening sky, the back turn after a throw, petting, fading, and her trips to other places. |
 | `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
 | `body-child.ts` | The handle of the body process: messages, exit, and how it is ended. |
 | `placement-store.ts` | Reads and encodes the kept size and Dock place. |
@@ -87,8 +87,8 @@ The guard is removed when the layer stops.
 ## The control socket
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
-The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, `subscribe`, `airi-state`, `falls`, and
-`open-chat`; the shapes
+The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, `subscribe`, `airi-state`, `falls`,
+`places`, `roam`, and `open-chat`; the shapes
 are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
 answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
@@ -112,6 +112,14 @@ answer alone. The one that started last wins.
 reasons why she left a window, the oldest first. An entry has only the time in UTC and a code of `FALL_REASONS`
 (`extension/shared/messages.ts`): no window title, application name, or number. The list is in memory only.
 `windows-lost` is a restart of the window scanner, and `game` a game.
+
+`places` changes nothing and answers `{"v":1,"ok":true,"places":[...],"stay":false,"last":{"why":...,"result":...}}`:
+the places that she was put at (see "Her places and her trips"), whether she stays today, and why the last trip of
+her own began and how it ended. `last` is absent before the first trip.
+
+`roam` sends her to another place now, without the wait and the count of the hour. It answers `ok: false` with
+`not-ready` when she does not leave: there is no place to go to, or something keeps her (quiet, a full screen, a
+talk, your hand, or the menu item to stay).
 
 `subscribe` keeps the connection open, without the idle time limit. The layer writes
 `{"v":1,"event":"touch"}` for a tap on her head, `fell` for a window that closed, and `shake` for one that shook
@@ -249,6 +257,42 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
 The pointer and the idle seconds are used when they are read. They are not kept and not logged. The counts
 of the day are in memory only, so they start over with AIRI.
 
+## Her places and her trips
+
+She remembers where you put her and goes there by herself. `life/spots.ts` holds the places, `life/roam.ts` the
+rules, and `life/roaming.ts` the trips.
+
+**Places.** A put is a drag that you end slower than a throw. It counts the display, the Dock edge or a top edge,
+how far from the left of the work area, stand or sit, and the part of the day. Puts within 150 points are one
+place. Three puts make it a place of hers. When you take her away twice from a place that she went to by herself,
+she leaves it alone until you put her there three times again. The menu item 「忘掉记住的位子」 drops all of them.
+
+**Why and when.** She goes only to places of hers. With none, she only goes down to the Dock edge from a window.
+
+| Why | Where |
+|---|---|
+| Her energy is under 30. | A place where she sits. She stays until the energy is 80. |
+| She has been at one place for 20 to 35 minutes. | Another place of hers. |
+| The part of the day changes. | The place that you put her at most then. |
+| You leave (5 minutes of idle time). | A place to nap, on her feet first. |
+| The window that she is on comes to the front, and nobody touches her for 3 seconds. | Another place of hers, else the Dock edge. |
+
+While you used the computer all of the last five minutes she goes at most twice an hour, else six times, and at
+least 4 minutes apart. After you put her down she stays 10 minutes, and after a touch or a talk one minute. Being
+in the way ignores these. She does not go in quiet (a meeting, a game, do not disturb, the menu item), in a full
+screen, or when the menu item 「待在这里别动」 is on, which lasts until midnight.
+
+**The jump.** The main layer sends `body.go` with a place; the body process picks the top edge or the seat within
+150 points of it and finds the jumps (`extension/body/hop.ts`). One jump goes at most 500 points to a side and 350
+up; else she rests once on the way, and else she does not go. A short way on the same edge is one or two small
+hops: there is no walk yet. She does not go to the window in front, to a display with a full-screen window, or to
+a place within 200 points of the pointer, which is looked at again as she crouches. `body.trip` tells the crouch
+before each jump and how the trip ended, with a code of `TRIP_REASONS`. Your hand, a throw, a closed window, a
+game, and a call home end a trip. After she landed by herself, clicks go through her until the pointer has been on
+her and left.
+
+The log has one line for a trip, with why and the result, and no number of a place.
+
 To see what this costs, run AIRI on the same Mac with the build before and with this one, leave it alone for
 10 minutes, and compare the average `%CPU` of the AIRI main process and of the renderer of the stage, for
 example with `top -stats pid,command,cpu`. The main layer adds a read of the pointer five times a second and
@@ -360,10 +404,16 @@ come from the events `say-close` and `say-shake`; the body process picks the one
 ### What is kept
 
 `~/Library/Application Support/natsume/placement.json` holds `{"v":1,"scale":2,"dockX":340}`: the size
-and the left side of the window while she stands on the Dock. Nothing else is kept: not a window
+and the left side of the window while she stands on the Dock. This file keeps nothing else: not a window
 number, not a place on a window. The layer reads it when it starts, writes it one second after the last
 change, and writes what is left when it stops. A file that is missing, longer than 1 KB, or wrong is
 no place. The file is written with the mode `0600` and without a synchronous call.
+
+`~/Library/Application Support/natsume/places.json` holds the places of her trips, at most 30, and until when she
+stays. A place is the number of the display from the left, `floor` or `window`, a distance from the left of the
+work area, stand or sit, counts, and the time of the last change. It has no window number, window title, or
+application name. A file that is missing, longer than 16 KB, or wrong has no places. It is written with the mode
+`0600`. Deleting it makes her forget.
 
 ## The watchers
 

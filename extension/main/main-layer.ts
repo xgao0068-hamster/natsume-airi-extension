@@ -24,6 +24,8 @@ import { Director } from './director'
 import { DragTracker, withSway } from './drag-tracker'
 import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, sizeForScale, workAreaFor, workAreaForDockX } from './geometry'
 import { createGuard, guardClock } from './guard'
+import { loadSpots, encodeSpots } from './life/spot-store'
+import { Roaming } from './life/roaming'
 import { MouseGate } from './mouse-gate'
 import { readMoved } from './moved'
 import { OfficialWindowHider } from './official-windows'
@@ -111,6 +113,11 @@ export interface MainLayerDeps {
   stageReadyTimeoutMs?: number
   /** Where the size and the place on the Dock are kept between two runs. Without it nothing is kept. */
   placement?: {
+    path: string
+    writeText: (path: string, text: string) => Promise<void>
+  }
+  /** Where the places that you put her at are kept. Without it she does not go anywhere by herself. */
+  spots?: {
     path: string
     writeText: (path: string, text: string) => Promise<void>
   }
@@ -253,6 +260,7 @@ export class MainLayer {
   /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */
   private speechSource: 'answer' | 'control' | undefined
   private readonly director: Director
+  private readonly roaming: Roaming | undefined
   /** The later faces of a long answer. */
   private faceTimers: TimerHandle[] = []
   /** The echo of an event that is on the way from Hammerspoon. */
@@ -277,6 +285,7 @@ export class MainLayer {
       pointer: () => this.pointerFromHead(),
       idle: deps.readIdle,
       fullscreen: () => this.fullscreen,
+      travelling: () => this.roaming?.travelling ?? false,
       wall: deps.performance?.wall,
       stage: {
         face: (name, options) => this.postToStage({ v: 1, type: 'expression.set', name, ...options }),
@@ -287,6 +296,57 @@ export class MainLayer {
         stop: () => this.postToStage({ v: 1, type: 'perform.stop' }),
       },
     })
+    this.roaming = deps.spots && this.createRoaming(deps.spots)
+  }
+
+  /** Her trips. This gives them what they need of the layer. */
+  private createRoaming(store: NonNullable<MainLayerDeps['spots']>): Roaming {
+    const { clock, display, logger, performance } = this.deps
+    return new Roaming({
+      clock,
+      guard: (name, callback) => this.guard(name, callback),
+      random: performance?.random ?? Math.random,
+      hour: performance?.hour ?? (() => new Date().getHours()),
+      wall: performance?.wall ?? (() => Date.now()),
+      idle: () => this.deps.readIdle?.(),
+      pointer: () => display.getCursor(),
+      screens: () => [...display.getWorkAreas()].sort((a, b) => a.x - b.x || a.y - b.y),
+      figure: () => this.figureOnScreen(),
+      posture: () => this.drag.active ? 'held' : this.motion,
+      calm: () => this.disposed || !this.stageReady || this.quiet || !this.effectiveVisible(),
+      fullscreen: () => this.fullscreen,
+      engaged: () => this.director.engaged,
+      attendedAt: () => this.director.lastAttended,
+      energy: () => this.director.energy,
+      send: message => this.supervisor?.send(message) ?? false,
+      depart: () => this.director.depart(),
+      perform: performed => void this.director.play(performed, PRIORITY.idle),
+      look: point => this.lookAt(point),
+      landed: () => this.gate?.passUntilLeft(),
+      read: () => loadSpots(store.path, this.deps.readText),
+      write: file => store.writeText(store.path, encodeSpots(file)),
+      log: (event, fields) => logger.info(logLine(event, fields)),
+    })
+  }
+
+  /** The drawn body in screen points. */
+  private figureOnScreen(): Rect | undefined {
+    const window = this.window
+    if (!window || window.isDestroyed() || !this.figure)
+      return undefined
+    const bounds = window.getBounds()
+    return { x: bounds.x + this.figure.x, y: bounds.y + this.figure.y, width: this.figure.width, height: this.figure.height }
+  }
+
+  /** She looks toward a place on the screen for a moment. */
+  private lookAt(point: Point): void {
+    const figure = this.figureOnScreen()
+    if (!figure)
+      return
+    const clamp = (value: number) => Math.max(-1, Math.min(1, value))
+    const x = clamp((point.x - figure.x - figure.width / 2) / 500)
+    const y = clamp((figure.y + figure.height / 4 - point.y) / 400)
+    this.postToStage({ v: 1, type: 'gaze.set', x, y, durationMs: 900 })
   }
 
   get isStarted(): boolean {
@@ -474,6 +534,7 @@ export class MainLayer {
     this.clearSpeechTimer()
     this.clearFaceTimers()
     this.director.dispose()
+    this.roaming?.dispose()
     this.stopOfficialWatch?.()
     this.stopOfficialWatch = undefined
     this.stopSessionGuard?.()
@@ -574,6 +635,7 @@ export class MainLayer {
       // The new window starts at its kept place.
     }
     this.stopDrag()
+    this.roaming?.cancel()
     this.director.reset()
     this.figure = undefined
     this.chin = undefined
@@ -706,6 +768,7 @@ export class MainLayer {
     if (this.supervisor?.send({
       v: 1, type: 'body.menu-open', windowId, request,
       x: point.x, y: point.y, scale: this.scale, quiet: this.quietReasons.has(MENU_QUIET),
+      ...(this.roaming ? { stay: this.roaming.staying } : {}),
     }))
       this.activeMenu = request
   }
@@ -721,6 +784,10 @@ export class MainLayer {
     this.deps.logger.info(logLine('menu-action', { type: action.type }))
     if (action.type === 'chat')
       this.openChat()
+    else if (action.type === 'stay')
+      this.roaming?.toggleStay()
+    else if (action.type === 'forget')
+      this.roaming?.forget()
     else if (action.type === 'quiet')
       this.runCommand(window, { v: 1, type: 'quiet', on: !this.quietReasons.has(MENU_QUIET) }, MENU_QUIET)
     else
@@ -873,6 +940,8 @@ export class MainLayer {
   private handleDrag(window: StageWindowPort, phase: 'start' | 'move' | 'end', pointer: Point, time?: number, sway?: { vx: number, vy: number }): void {
     const now = this.deps.clock.now()
     if (phase === 'start') {
+      // Before the window moves: where she is taken from.
+      this.roaming?.dragStarted()
       const bounds = window.getBounds()
       this.stopDrag()
       // She is held by the collar of the carried pose: the window glides until that point is under the pointer.
@@ -911,6 +980,7 @@ export class MainLayer {
     this.dragFrame = undefined
     const placed = window.getBounds()
     const velocity = withSway(release.velocity, sway, THROW_SPEED)
+    this.roaming?.released(Math.hypot(velocity.x, velocity.y))
     this.callBody({
       v: 1,
       type: 'body.release',
@@ -1216,6 +1286,7 @@ export class MainLayer {
         this.desk?.told(moved)
         return moved
       },
+      readPlaces: () => this.roaming?.status() ?? { places: [], stay: false },
       onSubscriberGone: () => {
         this.speech?.forgetSender()
         this.desk?.forgetSender()
@@ -1254,6 +1325,9 @@ export class MainLayer {
       if (silent)
         return silent
     }
+    // It tells whether she left: there may be nowhere to go.
+    if (command.type === 'roam')
+      return this.roaming?.moveNow() ?? false
     this.runCommand(window, command)
     return this.stageReady
   }
@@ -1340,6 +1414,7 @@ export class MainLayer {
         this.director.trigger('resized')
         return
       case 'home': {
+        this.roaming?.cancel()
         const bounds = homeBounds(this.deps.display.getWorkArea(), this.scale)
         // A body that knows its world moves her there without a jump. Without it the window goes at once.
         if (!this.supervisor || this.lastWorldKey === undefined)
@@ -1427,6 +1502,8 @@ export class MainLayer {
           this.postToStage({ v, type: 'pointer.native', ...pointer })
       },
       onMenuResult: message => this.handleMenuResult(message),
+      onTrip: message => this.roaming?.report(message),
+      onInTheWay: () => this.roaming?.inTheWay(),
       onAppWatch: running => this.speech?.setAppWatch(running),
       onAppOpened: name => this.handleAppOpened(name),
       onRestarted: () => {
@@ -1445,6 +1522,7 @@ export class MainLayer {
       this.useInputPanel(this.window)
     this.sendWorld()
     this.startAppWatch()
+    void this.roaming?.start()
   }
 
   private startAppWatch(): void {
@@ -1477,6 +1555,7 @@ export class MainLayer {
     if (frame.events.includes('landed'))
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     this.showMotion(frame)
+    this.roaming?.frame(frame)
     if (frame.events.includes('ledge-gone'))
       this.director.ledgeGone()
     this.reactToFall(frame)
@@ -1508,6 +1587,7 @@ export class MainLayer {
     if (!window || window.isDestroyed())
       return
     this.cancelDrag()
+    this.roaming?.bodyRestarted()
     this.fullscreen = false
     // The body does not know where it was. The window goes home on its display, and the body ticks slowly again.
     const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
@@ -1583,10 +1663,11 @@ export class MainLayer {
     board = false,
     impact?: Extract<BodyOutbound, { type: 'body.frame' }>['impact'],
     eta?: number,
+    own = false,
   ): void {
     this.motion = state === 'landing' ? 'standing' : state
     this.board = state === 'sitting' && board
-    this.director.motion(state satisfies BodyState, vx, vy, impact)
+    this.director.motion(state satisfies BodyState, vx, vy, impact, own)
     this.postToStage({
       v: 1,
       type: 'motion.set',
@@ -1611,23 +1692,23 @@ export class MainLayer {
       // A hit is not held back: it comes in one frame only.
       if (frame.impact || this.motion !== 'air' || now - this.lastAirMotionAt >= AIR_MOTION_INTERVAL_MS) {
         this.lastAirMotionAt = now
-        this.setMotion('air', frame.vx, frame.vy, false, frame.impact, frame.eta)
+        this.setMotion('air', frame.vx, frame.vy, false, frame.impact, frame.eta, frame.own)
       }
       return
     }
     if (frame.sitting) {
       // She sits on a window that she was put on by hand. The sit pose shows, and the board when she sits below the edge.
       if (this.motion !== 'sitting' || this.board !== frame.sitting.below)
-        this.setMotion('sitting', undefined, undefined, frame.sitting.below)
+        this.setMotion('sitting', undefined, undefined, frame.sitting.below, undefined, undefined, frame.own)
       return
     }
     if (frame.impact?.kind === 'land') {
-      this.setMotion('landing', undefined, undefined, false, frame.impact)
+      this.setMotion('landing', undefined, undefined, false, frame.impact, undefined, frame.own)
       return
     }
     // Sitting does not come from the air: a window that closes under her, a game, or a restart of the body ends it here.
     if (this.motion !== 'standing')
-      this.setMotion(frame.events.includes('landed') ? 'landing' : 'standing')
+      this.setMotion(frame.events.includes('landed') ? 'landing' : 'standing', undefined, undefined, false, undefined, undefined, frame.own)
   }
 
   /** The window under her feet is gone, or it shook her off. She is startled or angry, with or without a line. */
@@ -1719,6 +1800,7 @@ export class MainLayer {
       if (this.disposed || !window || window.isDestroyed())
         return
       this.deps.logger.info(logLine('system-event', { kind }))
+      this.roaming?.cancel()
       this.lastWorldKey = undefined
       this.sendWorld()
       this.supervisor?.send({ v: 1, type: 'body.home' })

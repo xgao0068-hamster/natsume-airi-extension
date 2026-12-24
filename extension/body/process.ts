@@ -71,6 +71,12 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
     hint: (hint) => {
       send({ v: PROTOCOL_VERSION, type: 'body.hint', ...hint })
     },
+    trip: (report) => {
+      send({ v: PROTOCOL_VERSION, type: 'body.trip', ...report })
+    },
+    inTheWay: () => {
+      send({ v: PROTOCOL_VERSION, type: 'body.in-the-way' })
+    },
   })
 
   function heartbeat() {
@@ -177,6 +183,12 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
         return
       case 'body.home':
         character.home(message.windowX, message.windowY)
+        return
+      case 'body.go':
+        character.go(message)
+        return
+      case 'body.go-stop':
+        character.stopTrip(message.id)
         return
       case 'body.game':
         character.setGame(message.on)

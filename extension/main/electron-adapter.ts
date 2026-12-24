@@ -168,6 +168,11 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   const windowHelper = join(paths.extensionDir, 'natsume-windows')
   const playerHelper = join(paths.extensionDir, 'natsume-play')
   const voiceSettings = join(support, 'voice.json')
+  /** A small file of the extension, which only you can read. */
+  const writePrivate = async (path: string, text: string): Promise<void> => {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    await writeFile(path, text, { mode: 0o600 })
+  }
   const ownIds = new Set<number>()
 
   function createStageWindow(bounds: { x: number, y: number, width: number, height: number }): StageWindowPort {
@@ -451,10 +456,11 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     },
     placement: {
       path: join(support, 'placement.json'),
-      writeText: async (path, text) => {
-        await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-        await writeFile(path, text, { mode: 0o600 })
-      },
+      writeText: writePrivate,
+    },
+    spots: {
+      path: join(support, 'places.json'),
+      writeText: writePrivate,
     },
     // Only the number of idle seconds, and whether the screen is locked.
     readIdle: () => ({ seconds: powerMonitor.getSystemIdleTime(), locked: powerMonitor.getSystemIdleState(1) === 'locked' }),

@@ -131,6 +131,8 @@ interface SetupOptions {
   placement?: boolean
   /** What the kept file holds. A missing value is a missing file. */
   placementText?: string
+  /** What the file of the places holds. With it the layer may send her on a trip. */
+  spotsText?: string
   /** How many official chat windows exist. The default is none. */
   chatWindows?: number
   /** The work areas of all displays. The first is the main one. The default is one display. */
@@ -232,6 +234,8 @@ async function setup(options: SetupOptions = {}) {
           throw Object.assign(new Error('missing'), { code: 'ENOENT' })
         return options.placementText
       }
+      if (path.endsWith('places.json'))
+        return options.spotsText ?? ''
       if (options.owner === undefined && 'owner' in options)
         throw Object.assign(new Error('missing'), { code: 'ENOENT' })
       return options.owner ?? 'extension\n'
@@ -295,6 +299,14 @@ async function setup(options: SetupOptions = {}) {
           },
         }
       : undefined,
+    spots: options.spotsText === undefined
+      ? undefined
+      : {
+          path: '/home/user/natsume/places.json',
+          writeText: async (path, text) => {
+            writes.push({ path, text })
+          },
+        },
     onSystemEvent: (callback) => {
       systemCallbacks.push(callback)
       return () => {
@@ -2474,5 +2486,82 @@ describe('the desktop watchers (PRO-1251)', () => {
     const t = await watched('voice\nbattery\n')
     await t.layer.dispose()
     expect(t.desks[0]!.killed).toBe(true)
+  })
+})
+
+describe('main layer: trips of her own', () => {
+  const place = { screen: 0, on: 'floor', x: 300, sit: false, puts: 3, takes: 0, back: 0, times: [3, 0, 0], at: 1 }
+  const spotsText = JSON.stringify({ v: 1, places: [place] })
+  const landing = { x: 240, y: 662, width: 120, height: 238 }
+
+  /** She stands, the stage told her figure, and nothing else of hers runs. */
+  async function standing() {
+    const t = await startReady({ body: true, spotsText })
+    let seq = 100
+    /** Moves the time, with the heartbeats that keep the body process. */
+    const run = (ms: number) => {
+      for (let at = 0; at < ms; at += 500) {
+        t.clock.advance(500)
+        t.children[0]?.events.onMessage({ v: 1, type: 'body.heartbeat', seq: seq++ })
+      }
+    }
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.children[0]?.events.onMessage(dockFrame(1, HOME.x))
+    run(10_000)
+    const sent = (type: BodyInbound['type']) => t.children[0]!.sent.filter(message => message.type === type)
+    return { ...t, run, sent }
+  }
+
+  it('sends the body to your place when asked, and lets clicks through her after she lands', async () => {
+    const t = await standing()
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'roam' })).toEqual([{ v: 1, ok: true }])
+    t.run(3500)
+    expect(t.sent('body.go')).toMatchObject([{ id: 1, x: 300, on: 'floor', pose: 'stand', area: { width: WORK_AREA.width } }])
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.trip', id: 1, phase: 'crouch', look: { x: 300, y: 780 }, landing })
+    expect(t.win().toStage.some(message => message.type === 'gaze.set')).toBe(true)
+    // The pointer is on her as she jumps.
+    t.win().fromStage({ v: 1, type: 'hit.region', rects: [FIGURE] })
+    t.cursor.x = HOME.x + FIGURE.x + FIGURE.width / 2
+    t.cursor.y = 380 + FIGURE.y + FIGURE.height / 2
+    t.children[0]!.events.onMessage(dockFrame(2, HOME.x))
+    t.run(500)
+    expect(t.win().ignoring.at(-1)).toBe(false)
+    const before = t.win().toStage.length
+    t.children[0]!.events.onMessage({ ...airFrame(3), own: true })
+    t.children[0]!.events.onMessage({ ...dockFrame(4, HOME.x, ['landed']), own: true, impact: { kind: 'land', vx: 100, vy: 900 } })
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.trip', id: 1, phase: 'arrived' })
+    expect(t.win().ignoring.at(-1)).toBe(true)
+    // Her own jump draws no face of surprise.
+    expect(t.win().toStage.slice(before).filter(message => message.type === 'expression.set')).toEqual([])
+    const [answer] = await sendCommand(t.socketPath, { v: 1, type: 'places' })
+    expect(answer).toMatchObject({ ok: true, stay: false, places: [place], last: { why: 'asked', result: 'arrived' } })
+  })
+
+  it('has the two rows in the menu, and keeps what you choose', async () => {
+    const t = await standing()
+    const open = () => {
+      t.win().fromStage({ v: 1, type: 'menu.open', x: -25, y: 60 })
+      return t.sent('body.menu-open').at(-1) as Extract<BodyInbound, { type: 'body.menu-open' }>
+    }
+    const choose = async (type: 'stay' | 'forget') => {
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.menu-result', request: open().request, windowId: 4242, action: { type } })
+      await flush()
+    }
+    expect(open().stay).toBe(false)
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.menu-result', request: open().request, windowId: 4242 })
+    await choose('stay')
+    expect(open().stay).toBe(true)
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.menu-result', request: open().request, windowId: 4242 })
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'roam' })).toMatchObject([{ ok: false }])
+    await choose('forget')
+    expect(JSON.parse(t.writes.at(-1)!.text)).toMatchObject({ v: 1, places: [] })
+  })
+
+  it('ends the trip when you send her home', async () => {
+    const t = await standing()
+    await sendCommand(t.socketPath, { v: 1, type: 'roam' })
+    t.run(3500)
+    await sendCommand(t.socketPath, { v: 1, type: 'home' })
+    expect(t.sent('body.go-stop')).toEqual([{ v: 1, type: 'body.go-stop', id: 1 }])
   })
 })

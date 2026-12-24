@@ -257,3 +257,26 @@ it('keeps the old pointer packets and strictly validates the added native fields
   expect(bodyOutboundChannel.parse({ ...result, action: { type: 'size', scale: 1.3 } }).ok).toBe(false)
   expect(bodyOutboundChannel.parse({ ...result, action: { type: 'quiet', reason: 'meeting' } }).ok).toBe(false)
 })
+
+describe('messages of a trip of her own', () => {
+  it('reads the order, the answers, the questions, and the two menu rows', () => {
+    const rect = { x: 0, y: 25, width: 1440, height: 875 }
+    const go = { v: 1, type: 'body.go', id: 3, area: rect, x: 600, on: 'window', pose: 'sit', pointer: { x: 1, y: 2 } }
+    const cases = [
+      [bodyInboundChannel, go],
+      [bodyInboundChannel, { v: 1, type: 'body.go-stop', id: 3 }],
+      [bodyInboundChannel, { v: 1, type: 'body.menu-open', windowId: 4, request: 1, x: 0, y: 0, scale: 1, quiet: false, stay: true }],
+      [bodyOutboundChannel, { v: 1, type: 'body.trip', id: 3, phase: 'crouch', look: { x: 1, y: 2 }, landing: rect }],
+      [bodyOutboundChannel, { v: 1, type: 'body.trip', id: 3, phase: 'failed', reason: 'front-window' }],
+      [bodyOutboundChannel, { v: 1, type: 'body.in-the-way' }],
+      [bodyOutboundChannel, { v: 1, type: 'body.menu-result', request: 1, windowId: 4, action: { type: 'stay' } }],
+      [bodyOutboundChannel, { v: 1, type: 'body.menu-result', request: 1, windowId: 4, action: { type: 'forget' } }],
+      [controlChannel, { v: 1, type: 'places' }],
+      [controlChannel, { v: 1, type: 'roam' }],
+    ] as const
+    for (const [channel, message] of cases)
+      expect(channel.parse(message), JSON.stringify(message)).toMatchObject({ ok: true })
+    expect(bodyInboundChannel.parse({ ...go, title: 'a window' })).toMatchObject({ ok: false })
+    expect(bodyOutboundChannel.parse({ v: 1, type: 'body.trip', id: 3, phase: 'failed', reason: 'something else' })).toMatchObject({ ok: false })
+  })
+})

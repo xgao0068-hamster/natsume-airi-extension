@@ -2,6 +2,7 @@ import type { Server, Socket } from 'node:net'
 
 import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, VoiceEvent } from '../shared'
 import type { Guard } from './guard'
+import type { RoamingStatus } from './life/roaming'
 import type { LineEvent } from './line-buffer'
 import type { Logger } from './ports'
 import { chmod, mkdir, stat, unlink } from 'node:fs/promises'
@@ -28,6 +29,8 @@ export interface ControlSocketOptions {
   readFalls?: () => readonly FallEntry[]
   /** Answers `moved`. Without it the list is empty. */
   readMoved?: () => readonly string[]
+  /** The places that you put her at, for the question `places`. */
+  readPlaces?: () => RoamingStatus
   /** The subscriber is gone and no other one took its place. */
   onSubscriberGone?: () => void
   /** A connection subscribed. */
@@ -133,7 +136,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   const connections = new Set<Socket>()
   let subscriber: Socket | undefined
   const usable = (socket: Socket): boolean => !socket.destroyed && socket.writable
-  function reply(socket: Socket, body: Record<string, string | number | boolean | readonly FallEntry[] | readonly string[]>): void {
+  function reply(socket: Socket, body: Record<string, string | number | boolean | readonly FallEntry[] | readonly string[] | RoamingStatus['places'] | NonNullable<RoamingStatus['last']>>): void {
     if (usable(socket))
       socket.write(`${JSON.stringify({ v: 1, ...body })}\n`)
   }
@@ -196,6 +199,10 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
         }
         if (parsed.value.type === 'falls') {
           reply(socket, { ok: true, falls: options.readFalls?.() ?? [] })
+          continue
+        }
+        if (parsed.value.type === 'places') {
+          reply(socket, { ok: true, ...(options.readPlaces?.() ?? { places: [], stay: false }) })
           continue
         }
         if (parsed.value.type === 'moved') {
