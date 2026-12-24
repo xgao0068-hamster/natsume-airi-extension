@@ -132,6 +132,13 @@ it("japanese-lines.json 自己写的抓文字句式走同一处；没写 nameles
   ja.data = keep
 end)
 
+it("ja.takeOnce：取走登记过的那句，只给一次；没登记的给 nil", function()
+  ja.once("今天有雨。", "今日は雨。")
+  eq(ja.takeOnce("  今天有雨。"), "今日は雨。")
+  eq(ja.takeOnce("今天有雨。"), nil)
+  eq(ja.takeOnce("好了。"), nil)
+end)
+
 T.section("桌面互动的主动台词")
 
 local lines = require("plugins.natsume-desktop.lines")

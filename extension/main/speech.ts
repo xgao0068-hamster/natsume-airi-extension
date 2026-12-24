@@ -1,0 +1,249 @@
+/**
+ * Her voice, as the main layer sees it: it shows the bubble of a line, asks the voice process for the
+ * sound, moves the mouth while the sound is heard, and tells the subscriber. No sound is made here.
+ *
+ * The text of a line and the name of an application are never logged.
+ */
+import type { ControlCommand, VoiceEvent } from '../shared'
+import type { MovedItem } from './moved'
+import type { Clock, Logger } from './ports'
+import type { SpawnVoice, VoiceEventMessage } from './voice-child'
+
+import { LIMITS } from '../shared'
+import { logLine } from './ports'
+import { VoiceSupervisor } from './voice-child'
+
+/** The settings of the voice that are kept between two runs, so they hold without Hammerspoon too. */
+export interface VoiceSettings {
+  muted: boolean
+  engine: 'fish' | 'sovits'
+  vary: boolean
+  timeoutS: number
+  sovitsRoot?: string
+}
+
+export const DEFAULT_VOICE_SETTINGS: Readonly<VoiceSettings> = Object.freeze({ muted: false, engine: 'fish', vary: true, timeoutS: 8 })
+
+export function parseVoiceSettings(text: string): VoiceSettings {
+  const out: VoiceSettings = { ...DEFAULT_VOICE_SETTINGS }
+  try {
+    const value = JSON.parse(text) as Record<string, unknown>
+    if (typeof value.muted === 'boolean')
+      out.muted = value.muted
+    if (value.engine === 'fish' || value.engine === 'sovits')
+      out.engine = value.engine
+    if (typeof value.vary === 'boolean')
+      out.vary = value.vary
+    if (typeof value.timeoutS === 'number' && value.timeoutS >= 1 && value.timeoutS <= 60)
+      out.timeoutS = value.timeoutS
+    if (typeof value.sovitsRoot === 'string' && value.sovitsRoot.length <= 1024)
+      out.sovitsRoot = value.sovitsRoot
+  }
+  catch {
+    // The defaults.
+  }
+  return out
+}
+
+export interface SpeechOptions {
+  clock: Clock
+  logger: Logger
+  moved: ReadonlySet<MovedItem>
+  /** Without it, the voice is not taken over. */
+  spawn?: SpawnVoice
+  settings?: { read: () => Promise<string>, write: (text: string) => Promise<void> }
+  bubble: (text: string, ttlMs?: number) => void
+  mouth: (durationMs: number) => void
+  stopMouth: () => void
+  publish: (event: VoiceEvent) => void
+}
+
+interface Line {
+  /** The number that the sender gave. 0: a line of the extension itself. */
+  sender: number
+  text: string
+}
+
+/** The line that she says when Raycast opened an application, as `raycast-open.lua` had it. */
+export const openedLine = (name: string): string => `打开 ${name} 了。`
+
+export class Speech {
+  private supervisor: VoiceSupervisor | undefined
+  private settings: VoiceSettings = { ...DEFAULT_VOICE_SETTINGS }
+  private readonly lines = new Map<number, Line>()
+  private count = 0
+  /** The line whose bubble is up, and the line whose sound moves the mouth. */
+  private bubbleOf: number | undefined
+  private mouthOf: number | undefined
+  private listening = false
+  private meeting = false
+  private appHoldUntil = 0
+  private appWatch = false
+
+  constructor(private readonly options: SpeechOptions) {}
+
+  async start(): Promise<void> {
+    const { moved, spawn } = this.options
+    if (!moved.has('voice') || !spawn)
+      return
+    try {
+      const text = await this.options.settings?.read()
+      if (text !== undefined)
+        this.settings = parseVoiceSettings(text)
+    }
+    catch {
+      // No file yet.
+    }
+    this.supervisor = new VoiceSupervisor({
+      spawn,
+      clock: this.options.clock,
+      logger: this.options.logger,
+      onMessage: message => this.handle(message),
+      onSpawn: () => this.configureChild(),
+      onLost: () => this.loseLines(),
+    })
+    this.supervisor.start()
+  }
+
+  stop(): void {
+    this.supervisor?.send({ v: 1, type: 'voice.stop' })
+    this.supervisor?.stop()
+    this.lines.clear()
+  }
+
+  /** Whether the applications that Raycast opens are to be watched. It needs the voice to be moved too. */
+  get wantsAppWatch(): boolean {
+    return this.options.moved.has('app-open') && this.supervisor !== undefined
+  }
+
+  setAppWatch(running: boolean): void {
+    this.appWatch = running
+  }
+
+  /** What the extension really does now. Hammerspoon does the rest. */
+  taken(): MovedItem[] {
+    if (!this.supervisor?.available)
+      return []
+    return this.options.moved.has('app-open') && this.appWatch ? ['voice', 'app-open'] : ['voice']
+  }
+
+  /** A bubble of somebody else: a sound that starts later does not bring the old text back. */
+  bubbleChanged(): void {
+    this.bubbleOf = undefined
+  }
+
+  /** Shows the line and says it. The caller has checked that she may be heard. */
+  line(text: string, japanese: string | undefined, sender: number): void {
+    const id = ++this.count
+    this.options.bubble(text)
+    this.lines.set(id, { sender, text })
+    this.bubbleOf = id
+    const sent = this.supervisor?.send({ v: 1, type: 'voice.say', id, text, ...(japanese === undefined ? {} : { japanese }) })
+    if (!sent) {
+      this.lines.delete(id)
+      this.options.publish({ event: 'silent', id: sender })
+    }
+  }
+
+  /** The line of an application that Raycast opened. The caller has checked that a bubble may be shown. */
+  opened(name: string): boolean {
+    if (this.options.clock.now() < this.appHoldUntil)
+      return false
+    const text = openedLine(name).slice(0, LIMITS.textChars)
+    if (this.settings.muted || this.listening || this.meeting)
+      this.options.bubble(text)
+    else
+      this.line(text, undefined, 0)
+    return true
+  }
+
+  command(command: Extract<ControlCommand, { type: 'voice-stop' | 'voice-hold' | 'voice-config' | 'voice-gate' | 'app-open-hold' }>): void {
+    switch (command.type) {
+      case 'voice-stop':
+        this.supervisor?.send({ v: 1, type: 'voice.stop' })
+        return
+      case 'voice-hold':
+        this.supervisor?.send({ v: 1, type: 'voice.hold', durationMs: command.durationMs })
+        return
+      case 'voice-config': {
+        const { v: _v, type: _type, ...config } = command
+        this.settings = { muted: this.settings.muted, ...config }
+        this.configureChild()
+        this.keep()
+        return
+      }
+      case 'voice-gate':
+        this.listening = command.listening
+        this.meeting = command.meeting
+        if (command.muted !== this.settings.muted) {
+          this.settings.muted = command.muted
+          this.keep()
+          if (command.muted)
+            this.supervisor?.send({ v: 1, type: 'voice.stop' })
+        }
+        return
+      case 'app-open-hold':
+        // A voice command started: its receipt is the only line.
+        this.appHoldUntil = this.options.clock.now() + 2000
+    }
+  }
+
+  /** Hammerspoon went away: it does not listen and sees no meeting any more. */
+  forgetSender(): void {
+    this.listening = false
+    this.meeting = false
+  }
+
+  private configureChild(): void {
+    const { muted: _muted, ...config } = this.settings
+    this.supervisor?.send({ v: 1, type: 'voice.configure', ...config })
+  }
+
+  private keep(): void {
+    void this.options.settings?.write(JSON.stringify(this.settings)).catch(() => {
+      this.options.logger.warn(logLine('voice-settings-not-written'))
+    })
+  }
+
+  private handle(message: VoiceEventMessage): void {
+    const line = this.lines.get(message.id)
+    if (!line)
+      return
+    switch (message.type) {
+      case 'voice.started':
+        this.mouthOf = message.id
+        this.options.mouth(message.durationMs)
+        // The bubble stays until the sound is over.
+        if (this.bubbleOf === message.id) {
+          this.options.bubble(line.text, Math.max(2500, Math.min(60_000, message.durationMs + 800)))
+          this.bubbleOf = message.id
+        }
+        this.options.publish({ event: 'speaking', id: line.sender, ms: message.durationMs })
+        return
+      case 'voice.ended':
+        this.lines.delete(message.id)
+        this.endMouth(message.id)
+        this.options.publish({ event: 'spoke', id: line.sender })
+        return
+      case 'voice.silent':
+        this.lines.delete(message.id)
+        this.options.publish({ event: 'silent', id: line.sender })
+    }
+  }
+
+  private endMouth(id: number): void {
+    if (this.mouthOf !== id)
+      return
+    this.mouthOf = undefined
+    this.options.stopMouth()
+  }
+
+  private loseLines(): void {
+    const lost = [...this.lines]
+    this.lines.clear()
+    for (const [id, line] of lost) {
+      this.options.publish({ event: this.mouthOf === id ? 'spoke' : 'silent', id: line.sender })
+      this.endMouth(id)
+    }
+  }
+}

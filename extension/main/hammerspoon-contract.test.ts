@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { LIMITS } from '../shared/limits'
+import type { VoiceEvent } from '../shared/messages'
 import { CONTROL_EVENTS, controlChannel } from '../shared/messages'
 import { ACT_NAMES, resolveFaceName } from '../shared/performances'
 import { resolveBodyOwner } from './body-owner'
@@ -55,12 +56,12 @@ describe('the lines that the adapter writes to the control socket', () => {
         types.add(result.value.type)
     }
     // Every command that the adapter can send is in the fixture.
-    expect([...types].sort()).toEqual(['act', 'hide', 'home', 'quiet', 'react', 'say', 'show', 'size', 'speak', 'subscribe'])
+    expect([...types].sort()).toEqual(['act', 'app-open-hold', 'hide', 'home', 'line', 'moved', 'quiet', 'react', 'say', 'show', 'size', 'speak', 'subscribe', 'voice-config', 'voice-gate', 'voice-hold', 'voice-stop'])
   })
 
   it('carry no field of a window title, a clipboard text, or an app name', async () => {
     const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
-    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs'])
+    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting'])
     for (const { label, line } of lines) {
       for (const key of Object.keys(JSON.parse(line) as object))
         expect(allowed.has(key), `${label}: ${key}`).toBe(true)
@@ -96,6 +97,15 @@ describe('the lines that the adapter writes to the control socket', () => {
     const source = await readFile(join(root, 'plugins', 'natsume', 'control.lua'), 'utf8')
     const body = /C\.EVENTS = \{([^}]*)\}/.exec(source)?.[1] ?? ''
     expect([...body.matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual([...CONTROL_EVENTS])
+  })
+
+  it('knows the same voice event words as the extension', async () => {
+    const source = await readFile(join(root, 'plugins', 'natsume', 'control.lua'), 'utf8')
+    const body = /C\.VOICE_EVENTS = \{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect([...body.matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual(['speaking', 'spoke', 'silent'])
+    // The client reads an event word as letters only.
+    for (const event of [{ event: 'speaking', id: 1, ms: 5 }, { event: 'spoke', id: 1 }, { event: 'silent', id: 1 }] satisfies VoiceEvent[])
+      expect(event.event).toMatch(/^[a-z]+$/)
   })
 
   it('offers only the reasons of the quiet command that the extension knows', async () => {

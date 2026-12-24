@@ -32,6 +32,15 @@
 -- quiet line, so a reload does not show her for a moment while do-not-disturb is on. After WAIT_TICKS
 -- looks without the plugin, it is taken as off: a plugin that is turned off must not leave her hidden.
 --
+-- Moved to the extension. The extension can take the voice, and the line of an application that Raycast
+-- opened, over from Hammerspoon (the file `natsume/moved`, which only the extension reads). The shell goes
+-- by what the extension answers to `moved`, and by nothing else:
+--   * With `voice`, a line that is to be spoken goes as `line`, and no sound is made here. A line that must
+--     stay quiet goes as `say`, as before. `voice.stop`, `voice.holdFor`, and `voice.speaking` go to the
+--     extension and come back as events, so the callers of the voice module stay as they are.
+--   * With `app-open`, init.lua drops the line of raycast-open.lua: the extension says it.
+--   * While the extension is not there, the last answer holds: no sound and no error here.
+--
 -- What goes through the socket is only a command of the fixed list, a line of text for `say`, and the
 -- length of a sound for `speak`.
 -- The text is shown in a bubble, and its Japanese form goes to the voice service, as the old body did.
@@ -159,6 +168,8 @@ S.MIN_STEP_SCALE, S.MAX_STEP_SCALE = 0.5, 2
 S.POLL = 3
 -- How long `hush` (bubble only) and `announce` (speak in a meeting) stay valid for a line.
 S.MARK_TTL = 15
+-- How long a line waits for the extension to say that its sound started, or that there is none.
+S.VOICE_WAIT = 30
 S.WAIT_TICKS = 5
 -- The reasons of `quiet` that the shell owns, and those of them that hide her.
 S.SWITCHES = { "dnd", "game" }
@@ -193,6 +204,7 @@ local function noop() end
 --   touchLine(lines)  the line for a tap on her head (the desktop plugin), or nil
 --   now()        seconds, for the marks of `hush` and `announce`
 --   screen()  the main screen, for `where`
+--   after(seconds, fn)  a one-shot timer, for a line whose sound never starts
 --   log(text) one line
 function S.new(deps)
   local control = deps.control
@@ -208,15 +220,40 @@ function S.new(deps)
   local now = deps.now or os.time
   local hushed, announced = {}, {}   -- line -> the time when the mark ends
   local mouthUntil                   -- until when the mouth that the shell started moves
+  local taken = {}                   -- what the extension says it took over
+  local waiting = {}                 -- id of a line -> what to call when its sound starts or there is none
+  local lineId = 0
+  local heardUntil = 0               -- until when the sound of the extension is heard
+  local toldConfig, toldGate         -- what the extension was told last
 
   local self = {
     owner = "extension",
     ja = deps.ja,
-    voice = deps.voice,
     -- Read by the watchers. The sizes of the old body do not mean anything here.
     config = { box = { w = 0, h = 0 }, scale = { default = S.DEFAULT_SCALE, min = S.MIN_STEP_SCALE, max = S.MAX_STEP_SCALE, step = S.SCALE_STEP } },
     walking = false,   -- a field in the old body, not a function
   }
+
+  -- The voice that the other plugins use. It reads like the voice module; the calls that concern what is
+  -- heard now also go to the extension when the voice is there.
+  local real = deps.voice or {}
+  local function heard(margin) return now() < heardUntil + (margin or 0) end
+  self.voice = setmetatable({
+    stop = function()
+      if real.stop then pcall(real.stop) end
+      if taken.voice then heardUntil = 0; control.voiceStop() end
+    end,
+    holdFor = function(seconds)
+      if real.holdFor then pcall(real.holdFor, seconds) end
+      if taken.voice then control.voiceHold((tonumber(seconds) or 0) * 1000) end
+    end,
+    speaking = function(margin)
+      if taken.voice and heard(margin) then return true end
+      return real.speaking ~= nil and real.speaking(margin) == true
+    end,
+  }, { __index = real })
+
+  function self.takes(item) return taken[item] == true end
 
   -- A stand-in for the window of the old body. The plugins ask it if she is visible and where her frame is.
   local window = { isVisible = function() return self.visible() end, frame = function() return nil end }
@@ -309,6 +346,53 @@ function S.new(deps)
     end
   end
 
+  -- The voice is in the extension: a line that may be spoken goes as `line`, and it is the extension that
+  -- shows the bubble, makes the sound, and moves the mouth. `say` is for a line that stays quiet.
+  local function quietLine(text, done)
+    return control.say(text, function() done(0) end)
+  end
+
+  local function handOver(text, done, inMeeting, checkListening)
+    local ja = deps.ja
+    local reason = quietReason(inMeeting, checkListening)
+    if reason then
+      if deps.log then deps.log("voice: silent (" .. reason .. ")") end
+      return quietLine(text, done)
+    end
+    -- A sentence that was put together is in no table: its Japanese goes with it.
+    local japanese = ja and ja.takeOnce and ja.takeOnce(text) or nil
+    if not japanese and ja and ja.all and #ja.all(text) == 0 then
+      if deps.voice and deps.voice.note then deps.voice.note("没有日语：" .. text) end
+      return quietLine(text, done)
+    end
+    lineId = lineId + 1
+    local id, timer = lineId, nil
+    waiting[id] = function(seconds)
+      waiting[id] = nil
+      if timer then pcall(function() timer:stop() end) end
+      done(seconds)
+    end
+    local function finish(seconds) if waiting[id] then waiting[id](seconds) end end
+    local sent = control.line(id, text, japanese, function(delivered, why)
+      if not delivered then
+        finish(0)
+        -- An older extension took the place of the one that answered.
+        if why == "invalid" then taken = {}; control.say(text) end
+      elseif not (control.listening and control.listening()) then finish(0)   -- no event would come
+      end
+    end)
+    if not sent then finish(0)
+    elseif waiting[id] and deps.after then timer = deps.after(S.VOICE_WAIT, function() timer = nil; finish(0) end) end
+    return sent
+  end
+
+  local function dropWaiting()
+    heardUntil = 0
+    local all = {}
+    for _, finish in pairs(waiting) do all[#all + 1] = finish end
+    for _, finish in ipairs(all) do finish(0) end
+  end
+
   -- Sends the bubble, and speaks when the extension has taken it.
   local function line(text, onStart, checkListening)
     local called = false
@@ -319,6 +403,12 @@ function S.new(deps)
     end
     local quietOnly, inMeeting = false, false
     if type(text) == "string" then quietOnly, inMeeting = take(hushed, text), take(announced, text) end
+    if taken.voice and type(text) == "string" and text ~= "" then
+      local sent
+      if quietOnly then sent = quietLine(text, done) else sent = handOver(text, done, inMeeting, checkListening) end
+      if not sent then done(0) end
+      return sent
+    end
     local sent = control.say(text, function(delivered)
       if not delivered or quietOnly then return done(0) end
       voiceLine(text, done, inMeeting, checkListening)
@@ -368,8 +458,14 @@ function S.new(deps)
   function self.face(name) return act(S.FACES, name, S.EXPRESSIONS[name]) end
 
   -- An event of the extension. It already shows the face, and leaves the bubble to the shell.
-  local function onEvent(word)
-    if word == "touch" then
+  local function onEvent(word, id, ms)
+    if word == "speaking" then
+      heardUntil = now() + (ms or 0) / 1000
+      if id and waiting[id] then waiting[id]((ms or 0) / 1000) end
+    elseif word == "spoke" then heardUntil = math.min(heardUntil, now())
+    elseif word == "silent" then
+      if id and waiting[id] then waiting[id](0) end
+    elseif word == "touch" then
       local lines = S.TOUCH_LINES
       local ok, text = pcall(function() return deps.touchLine and deps.touchLine(lines) end)
       tell("touch", ok and text or lines[math.random(#lines)])
@@ -382,6 +478,7 @@ function S.new(deps)
   -- listens or thinks, and the plugins that listen on the bus are told.
   function self.turn(event, payload)
     act(S.TURNS, event)
+    if event == "task_started" and taken["app-open"] then control.appHold() end
     emit("natsume.turn", event, payload)
   end
 
@@ -398,11 +495,32 @@ function S.new(deps)
   function self.claimClick() return noop end                -- the undo function of a click claim
   -- The extension has no pose for a cup of tea: "not started" makes the watcher show a bubble instead.
   function self.tea() return false, "extension" end
-  function self.stopVoice() if deps.voice and deps.voice.stop then pcall(deps.voice.stop) end end
+  function self.stopVoice() self.voice.stop() end
+
+  -- What the extension needs to know for the sounds it makes: the settings of the voice, and the reasons to
+  -- keep quiet that only Hammerspoon sees. Each is sent when it changed.
+  local function tellVoice()
+    if not taken.voice then toldConfig, toldGate = nil, nil; return end
+    local c = deps.voice and deps.voice.config
+    if c then
+      local config = { engine = c.engine, vary = c.vary ~= false, timeoutS = c.fish and c.fish.timeout or 8, sovitsRoot = c.sovits and c.sovits.root }
+      local key = table.concat({ tostring(config.engine), tostring(config.vary), tostring(config.timeoutS), tostring(config.sovitsRoot) }, "\n")
+      if key ~= toldConfig and control.voiceConfig(config) then toldConfig = key end
+    end
+    local gate = {
+      muted = muted,
+      listening = deps.listening ~= nil and deps.listening() == true,
+      meeting = deps.meeting ~= nil and deps.meeting() == true,
+    }
+    local key = tostring(gate.muted) .. tostring(gate.listening) .. tostring(gate.meeting)
+    if key ~= toldGate and control.voiceGate(gate) then toldGate = key end
+  end
+
   function self.setMuted(value)
     muted = value == true
     store.set(S.KEYS.muted, muted)
     if muted then self.stopVoice() end
+    tellVoice()
   end
   function self.setMode(value)
     if value == "top" or value == "desktop" then mode = value; store.set(S.KEYS.mode, mode) end
@@ -487,9 +605,16 @@ function S.new(deps)
   -- One look for the extension. It reconciles when the extension is new to us.
   function self.tick()
     control.probe(function(up)
-      if not up then synced, waited = nil, 0; control.unlisten(); return end
+      if not up then synced, waited = nil, 0; control.unlisten(); dropWaiting(); return end
       control.listen(onEvent)
       local identity = control.identity()
+      if identity ~= synced then toldConfig, toldGate = nil, nil end
+      if control.moved then
+        control.moved(function(set)
+          taken = set
+          tellVoice()
+        end)
+      end
       if identity == synced then return end
       if self.reconcile(waited >= S.WAIT_TICKS) then synced, waited = identity, 0
       else waited = waited + 1 end
@@ -539,6 +664,10 @@ function S.start(ctx, deps)
       return desktop ~= nil and desktop.meeting ~= nil and desktop.meeting() == true
     end,
     now = function() return hs.timer.secondsSinceEpoch() end,
+    after = function(seconds, fn)
+      local timer = ctx.after(seconds, fn)
+      return { stop = function() pcall(function() timer:stop() end); if ctx.drop then ctx.drop(timer) end end }
+    end,
     touchLine = function(lines)
       local desktop = ctx.use("desktop")
       return desktop ~= nil and desktop.touchLine ~= nil and desktop.touchLine(lines) or nil
