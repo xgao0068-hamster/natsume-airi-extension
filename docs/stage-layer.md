@@ -376,8 +376,10 @@ arms and the older face for now.
   a body of their own (`knees` of its row in `GESTURES`). The action starts at once. The art goes with it only when
   its model is there at that moment and she stands at the front and does not walk; else she curtsies with her body,
   and the art does not come later in that run. `ParamCurtsy` goes with how far her knees give, so her hands and her
-  body are on one time line: down in 0.45 s, held 0.25 s, up in 0.5 s. At the bottom it is 0.55, or 0.3 in the light
-  form (`CURTSY_REACH`): above about 0.55 the hands of this art leave the corners of the skirt. The head turns no
+  body are on one time line: down in 0.45 s, held 0.25 s, up in 0.5 s. At the bottom it is 0.85, or 0.3 in the light
+  form (`CURTSY_REACH`). The art (PRO-1278) also dips her body, by 56 px of its canvas at 1, with her front foot on
+  the ground. So her knees give 0.085 of her height, or 0.05 in the light form. Without the art she goes that much
+  less low. The head turns no
   farther than 8 degrees either way.
 - A suite loads when the gesture is wanted, but the curtsy: that one loads after the standing directions and stays,
   so that no call waits for it. The pose and the time of the action start together when the model is

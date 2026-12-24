@@ -83,9 +83,18 @@ function frames(name: typeof FORMS[number], art = true) {
 describe('the art of the curtsy on her body (PRO-1262, art of PRO-1263)', () => {
   it('is one pose for both forms, which takes her hands up less far in the light one', () => {
     expect(FORMS.map(gestureOf)).toEqual(['curtsy', 'curtsy'])
-    expect(CURTSY_REACH).toEqual({ curtsy: 0.55, curtsyLight: 0.3 })
+    expect(CURTSY_REACH).toEqual({ curtsy: 0.85, curtsyLight: 0.3 })
     expect(GESTURES.curtsy.knees).toEqual({ parameter: 'ParamCurtsy', reach: CURTSY_REACH })
     expect(gestureOf('nod')).toBeUndefined()
+  })
+
+  it.each([['curtsy', 0.1], ['curtsyLight', 0.055]] as const)('%s: goes as low as before the mended art, or a little lower', (name, before) => {
+    // In pixels of the canvas of the art. She stands 2526 high on it, and `ParamCurtsy` at 1 dips her body 56.
+    const height = 2526
+    const knees = -Math.min(...ACTIONS[name].body!.sy!.map(point => point[1]))
+    const total = knees * height + (1 - knees) * 56 * CURTSY_REACH[name]
+    expect(total).toBeGreaterThanOrEqual(before * height)
+    expect(total).toBeLessThanOrEqual(before * height * 1.05)
   })
 
   it.each(FORMS)('%s: moves her hands with her knees, from rest to its reach and back', (name) => {

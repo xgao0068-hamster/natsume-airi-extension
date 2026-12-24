@@ -66,9 +66,10 @@ export interface GestureCurve {
 
 /**
  * How far each curtsy takes the hands of the art up with the corners of her skirt: `ParamCurtsy`, from 0 to 1,
- * at the bottom. Above about 0.55 the hands leave the corners. When the art is mended, change it here.
+ * at the bottom. The art dips her body by itself (56 px of its canvas at 1, her legs stay), so the knees that
+ * her body gives in these two actions (`stage/src/performance-data.ts`) go with these values.
  */
-export const CURTSY_REACH = Object.freeze({ curtsy: 0.55, curtsyLight: 0.3 })
+export const CURTSY_REACH = Object.freeze({ curtsy: 0.85, curtsyLight: 0.3 })
 
 /** What a hand gesture of the art needs. */
 export interface GestureDefinition {
