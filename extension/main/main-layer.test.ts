@@ -2641,3 +2641,85 @@ describe('main layer: trips of her own', () => {
     expect(t.sent('body.go-stop')).toEqual([{ v: 1, type: 'body.go-stop', id: 1 }])
   })
 })
+
+describe('main layer: music and osu! (PRO-1264)', () => {
+  async function watched() {
+    const t = await setup({ moved: 'voice\ngame\nmusic\nosu\n' })
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    t.voices[0]?.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    const send = async (command: object) => JSON.parse((await talk(t.socketPath, `${JSON.stringify({ v: 1, ...command })}\n`, 1))[0] ?? '{}') as Record<string, unknown>
+    const fromWatch = (message: object) => t.desks.at(-1)!.events.onMessage({ v: 1, ...message })
+    const stage = (type: string) => t.win().toStage.filter(message => message.type === type)
+    const voiceSays = () => t.voices.at(-1)?.sent.filter(message => message.type === 'voice.say') ?? []
+    return { ...t, send, fromWatch, stage, voiceSays }
+  }
+
+  it('takes both over once the watch process runs them', async () => {
+    const t = await watched()
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    t.fromWatch({ type: 'desk.running', items: ['game', 'music', 'osu'] })
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice', 'game', 'music', 'osu'] })
+  })
+
+  it('goes on in osu! although the game keeps her quiet, with no voice and no bubble during a play', async () => {
+    const t = await watched()
+    t.fromWatch({ type: 'desk.quiet', reason: 'game', on: true })
+    t.fromWatch({ type: 'desk.osu', screen: 'play', move: true })
+    expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'nod' })
+    expect(t.stage('stage.mode').at(-1)).toMatchObject({ game: true })
+    expect(t.stage('bubble.show')).toEqual([])
+    t.fromWatch({ type: 'desk.osu', screen: 'results', move: true, cue: 'pass' })
+    expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'none' })
+    expect(t.stage('action.play')).toHaveLength(1)
+    expect(t.stage('bubble.show')).toHaveLength(1)
+    expect(t.voiceSays()).toEqual([])
+  })
+
+  it('stops for a meeting in the middle of a play', async () => {
+    const t = await watched()
+    t.fromWatch({ type: 'desk.quiet', reason: 'game', on: true })
+    t.fromWatch({ type: 'desk.osu', screen: 'play', move: true })
+    t.fromWatch({ type: 'desk.quiet', reason: 'meeting', on: true })
+    expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'none' })
+    t.fromWatch({ type: 'desk.osu', screen: 'results', move: true, cue: 'pass' })
+    expect(t.stage('bubble.show')).toEqual([])
+  })
+
+  it('stays as quiet as before in another game', async () => {
+    const t = await watched()
+    t.fromWatch({ type: 'desk.quiet', reason: 'game', on: true })
+    t.fromWatch({ type: 'desk.music', event: 'start' })
+    t.clock.advance(10_000)
+    expect(t.stage('groove.set')).toEqual([])
+    expect(t.stage('action.play')).toEqual([])
+    expect(t.stage('bubble.show')).toEqual([])
+  })
+
+  it('moves to a song, and stops when you record or when the watch process is gone', async () => {
+    const t = await watched()
+    t.fromWatch({ type: 'desk.music', event: 'start' })
+    t.clock.advance(5000)
+    expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
+    await t.send({ type: 'voice-gate', muted: false, listening: true, meeting: false })
+    expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'none' })
+    await t.send({ type: 'voice-gate', muted: false, listening: false, meeting: false })
+    t.clock.advance(1000)
+    expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
+    t.desks.at(-1)!.events.onExit('1')
+    expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'none' })
+  })
+
+  it('shows one of them by its name from the control socket', async () => {
+    const t = await watched()
+    expect(await t.send({ type: 'act', name: 'osu.pass' })).toEqual({ v: 1, ok: true })
+    expect(t.stage('action.play')).toHaveLength(1)
+    await t.send({ type: 'act', name: 'music.start' })
+    t.clock.advance(5000)
+    // osu! is still "in front" of the song until it is stopped.
+    expect(t.stage('groove.set')).toEqual([])
+    await t.send({ type: 'act', name: 'osu.stop' })
+    t.clock.advance(1000)
+    expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
+  })
+})

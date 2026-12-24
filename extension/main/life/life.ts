@@ -47,6 +47,8 @@ export interface LifeHost {
   wall: () => number
   posture: () => Posture
   calm: () => boolean
+  /** A song plays: she moves to it, and starts nothing else of her own. */
+  listening?: () => boolean
   speaking: () => boolean
   /** A reaction runs or is about to. */
   reacting: () => boolean
@@ -292,7 +294,13 @@ export class Life {
       this.startSulk(now, posture, fullscreen)
       return
     }
+    const listening = host.listening?.() === true
     if (this.away.away) {
+      if (listening) {
+        // She does not fall asleep while a song plays.
+        this.attention.tick(now, pointer, posture === 'standing' && !fullscreen)
+        return
+      }
       if (posture === 'standing' && !fullscreen && !host.speaking() && !host.reacting()) {
         this.attention.release(now)
         this.napped = true
@@ -302,7 +310,7 @@ export class Life {
     }
     if (!host.speaking())
       this.attention.tick(now, pointer, posture === 'standing' && !fullscreen)
-    if (fullscreen || host.speaking() || host.reacting())
+    if (fullscreen || listening || host.speaking() || host.reacting())
       return
     if (!this.startSky(now, posture, pointer))
       this.startDaily(now, posture)

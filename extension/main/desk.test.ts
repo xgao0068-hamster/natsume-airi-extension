@@ -68,6 +68,8 @@ describe('a sender that never asks what was taken over', () => {
       quiet: () => {},
       meeting: () => {},
       act: () => {},
+      music: () => {},
+      osu: () => {},
     })
     desk.start()
     const held = () => sent.filter(message => message.type === 'desk.main').at(-1)

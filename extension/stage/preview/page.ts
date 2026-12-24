@@ -4,8 +4,10 @@
  */
 
 import type { StageInbound, StageOutbound } from '../../shared/messages'
+import type { AccompanyAct } from '../../shared/performances'
 
 import { Director } from '../../main/director'
+import { Accompany } from '../../main/life/accompany'
 import { DAILY_SCENES } from '../../main/life/scenes'
 import { ACTION_MS, ACTION_NAMES, FACE_NAMES, GESTURE_NAMES, GESTURES } from '../../shared/performances'
 import { HAIR_PREVIEW_EVENT } from '../src/hair-preview'
@@ -249,6 +251,59 @@ section('日常', [
   ['摸裙子', () => director.pet('skirt')],
   ['摸脚', () => director.pet('feet')],
   ['停止日常', () => director.stop()],
+])
+
+// ---------------------------------------------------------------------------
+// 听歌 and osu!. The same rules as on the desktop (`main/life/accompany.ts`). Nothing forbids them here.
+// ---------------------------------------------------------------------------
+
+const accompany = new Accompany({
+  clock: {
+    now: () => performance.now(),
+    setTimeout: (callback, delayMs) => window.setTimeout(callback, delayMs),
+    clearTimeout: handle => window.clearTimeout(handle as number),
+  },
+  guard: (_name, callback) => callback,
+  random: Math.random,
+  still: () => false,
+  osuStill: () => false,
+  sitting: () => false,
+  inward: () => -1,
+  groove: state => send({ v: 1, type: 'groove.set', ...state }),
+  playing: on => send({ v: 1, type: 'stage.mode', game: on }),
+  facing: degrees => send({ v: 1, type: 'facing.set', degrees }),
+  perform: (performed, inGame) => void director.accompany(performed, inGame),
+  glance: () => send({ v: 1, type: 'gaze.set', x: -0.7, y: 0.1, durationMs: 2200 }),
+  bubble: text => send({ v: 1, type: 'bubble.show', text }),
+  hideBubble: () => send({ v: 1, type: 'bubble.hide' }),
+  goHome: () => {},
+})
+
+const accompanyButton = (act: AccompanyAct, label: string): [string, () => void] => [label, () => {
+  accompany.demo(act)
+  status.textContent = label
+}]
+
+section('听歌', [
+  accompanyButton('music.start', '开始放歌'),
+  accompanyButton('music.change', '切歌'),
+  accompanyButton('music.pause', '暂停'),
+  accompanyButton('music.big', '来一个大的'),
+  accompanyButton('music.stop', '停'),
+])
+
+section('osu', [
+  accompanyButton('osu.select', '选歌'),
+  accompanyButton('osu.peek', '换图探头'),
+  accompanyButton('osu.wait', '停很久'),
+  accompanyButton('osu.play', '打歌'),
+  accompanyButton('osu.pass', '过了'),
+  accompanyButton('osu.passLong', '过了长图'),
+  accompanyButton('osu.fail', '掉了'),
+  accompanyButton('osu.failQuiet', '连掉'),
+  accompanyButton('osu.failCare', '第五次'),
+  accompanyButton('osu.comeback', '终于过了'),
+  accompanyButton('osu.stop', '退出 osu!'),
 ])
 
 // ---------------------------------------------------------------------------

@@ -202,6 +202,11 @@ export class Speech {
     }
   }
 
+  /** Hammerspoon records you now: a talk key, a recording, or the wake word. */
+  get recording(): boolean {
+    return this.listening
+  }
+
   ownMeeting(on: boolean): void {
     this.seenMeeting = on
   }
