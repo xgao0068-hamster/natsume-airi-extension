@@ -1,4 +1,4 @@
-import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FallEntry, SilentReason, StageInbound, TriggerName } from '../shared'
+import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FallEntry, SilentReason, StageInbound, StageStats, TriggerName } from '../shared'
 import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
@@ -16,7 +16,7 @@ import type { DisplayPort, StageWindowPort } from './stage-window'
 import type { SpawnChild } from './supervisor'
 import type { SpawnVoice } from './voice-child'
 
-import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, TRIGGER_NAMES } from '../shared'
+import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, STATS_MEASURE_MS, TRIGGER_NAMES } from '../shared'
 import { ACCOMPANY_ACTS, THROW_SPEED } from '../shared/performances'
 import { frameIn } from '../shared/stage-frame'
 import { resolveBodyOwner } from './body-owner'
@@ -153,6 +153,8 @@ const PLACEMENT_SAVE_DELAY_MS = 1000
 /** What she says when the window under her closes, and when it throws her off. One time in three, the body process decides. */
 const LINE_CLOSE = '……掉下来了。'
 const LINE_SHAKE = '……喂。'
+/** How much longer than the count of the stage a `stage-stats` question waits for the answer. */
+const STATS_GRACE_MS = 5000
 /** The messages for the stage that wait for it to be ready. */
 const MAX_QUEUED_STAGE_MESSAGES = 16
 /** The window is made again after a crash of its renderer at most this many times in a row. */
@@ -660,6 +662,7 @@ export class MainLayer {
 
   private async stop(): Promise<void> {
     this.disposed = true
+    this.statsAsk?.()
     // The official window comes back first, so the desktop never has no character.
     this.hider.restore()
     this.clearTimer(this.stageReadyTimer)
@@ -867,7 +870,12 @@ export class MainLayer {
     this.stageMessageType = message.type === 'drag' ? `drag.${message.phase}` : message.type
     switch (message.type) {
       case 'stage.ready':
+        // A page that loaded again has lost what it was counting.
+        this.statsAsk?.()
         this.handleStageReady(window)
+        return
+      case 'stats.report':
+        this.statsAsk?.(message.stats)
         return
       case 'hit.region':
         this.gate?.setRects(message.rects)
@@ -1265,6 +1273,30 @@ export class MainLayer {
   // Messages to the stage
   // ---------------------------------------------------------------------------
 
+  /** Ends the `stage-stats` question that waits for the stage, with the account or without one. */
+  private statsAsk: ((stats?: StageStats) => void) | undefined
+
+  /**
+   * Has the stage count for `STATS_MEASURE_MS`. `undefined` when she has no page that is ready, when one is
+   * counted already, or when no answer comes. The question is never kept for a page that comes later.
+   */
+  private readStageStats(): Promise<StageStats | undefined> {
+    if (this.disposed || !this.stageReady || !this.window || this.window.isDestroyed() || this.statsAsk)
+      return Promise.resolve(undefined)
+    return new Promise((resolve) => {
+      const done = (stats?: StageStats): void => {
+        if (this.statsAsk !== done)
+          return
+        this.statsAsk = undefined
+        this.clearTimer(timer)
+        resolve(stats)
+      }
+      const timer = this.deps.clock.setTimeout(this.guard('stats-timeout', () => done()), STATS_MEASURE_MS + STATS_GRACE_MS)
+      this.statsAsk = done
+      this.postToStage({ v: 1, type: 'stats.measure', ms: STATS_MEASURE_MS })
+    })
+  }
+
   private postToStage(message: StageInbound): void {
     if (message.type === 'bubble.show' || message.type === 'bubble.hide')
       this.speech?.bubbleChanged()
@@ -1451,6 +1483,7 @@ export class MainLayer {
       readAiriState: async () => this.deps.readOfficialChatState?.() ?? 'unknown',
       readFalls: () => [...this.falls],
       readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
+      readStageStats: () => this.readStageStats(),
       readMoved: () => {
         const moved = [...this.speech?.taken() ?? [], ...this.desk?.taken() ?? []]
         this.desk?.told(moved)

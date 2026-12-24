@@ -85,6 +85,15 @@ describe('the hair that hangs (PRO-1245)', () => {
     }
   })
 
+  it('leaves the hair as it is when no point would move as far as can be seen (PRO-1275)', () => {
+    const little = 0.6 * DEGREE
+    for (const kind of ['back', 'front'] as const) {
+      expect(createHairDeform(kind, pose(little))).toBeDefined()
+      expect(createHairDeform(kind, pose(little, { still: 1 }))).toBeUndefined()
+      expect(createHairDeform(kind, pose(tilt, { still: 1 }))).toBeDefined()
+    }
+  })
+
   it('leaves the roots on the head, and what is above them', () => {
     for (const depth of [-30, -1, 0]) {
       for (const side of [-40, 0, 40]) {

@@ -1,3 +1,4 @@
+import type { StageInbound } from '../../shared/messages'
 import type { StageBridge } from './bridge'
 import type { Rect } from './geometry'
 import type { PointerPlace } from './pointer'
@@ -207,6 +208,17 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   document.addEventListener('visibilitychange', syncPaused)
 
   bridge.onMessage((message) => {
+    // Counted for `stage-stats`, with the time that the handling takes. The content is not looked at.
+    const handled = stage.noteMessage(message.type)
+    try {
+      handle(message)
+    }
+    finally {
+      handled()
+    }
+  })
+
+  function handle(message: StageInbound): void {
     switch (message.type) {
       case 'pointer.native': {
         const point = { screenX: message.x, screenY: message.y, timeStamp: message.t }
@@ -294,8 +306,14 @@ export async function startStage(bridge: StageBridge): Promise<void> {
           seatView.setHint(undefined)
         else
           seatView.setHint({ state: message.state, x1: message.x1, x2: message.x2, y: message.y })
+        return
+      case 'stats.measure':
+        void stage.measure(message.ms).then((stats) => {
+          if (stats)
+            bridge.send({ v: 1, type: 'stats.report', stats })
+        })
     }
-  })
+  }
 
   window.addEventListener('resize', () => {
     resolutionWatch.check()

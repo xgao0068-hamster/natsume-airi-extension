@@ -641,9 +641,11 @@ export function createPerformer(options: PerformerOptions = {}) {
         }, speechWeight)
       }
 
+      // A blink of the idle time is not counted: the rate of her breathing draws it well, as it draws the
+      // eyelids of the art, and at its own rate she would draw twice as often for a tenth of the time.
       if ((playing && !playing.idle) || (blinking && !blinking.idle) || left || speaking || (swinging && !springsIdle))
         busy = 'full'
-      else if (busy === 'none' && (playing || blinking || gazing || swinging))
+      else if (busy === 'none' && (playing || gazing || swinging))
         busy = 'idle'
 
       for (const channel of Object.keys(values) as Channel[]) {

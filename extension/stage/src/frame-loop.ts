@@ -27,8 +27,11 @@ export interface FrameLoopOptions {
   rates: () => PaceRates
   /** Draws a frame, with the time since the last one. It sets the pace of the next one. */
   draw: (deltaMs: number) => void
-  /** Told of each refresh that is seen and of each sleep, for the numbers of the preview. */
-  count?: (what: 'refresh' | 'sleep') => void
+  /**
+   * Told of each refresh that is seen, of each sleep, and of each frame that came early because something
+   * began while she was at rest, for the numbers of the preview and of `stage-stats`.
+   */
+  count?: (what: 'refresh' | 'sleep' | 'woken') => void
 }
 
 export function createFrameLoop(options: FrameLoopOptions) {
@@ -70,6 +73,8 @@ export function createFrameLoop(options: FrameLoopOptions) {
     try {
       const deltaMs = pacer.tick(refreshMs, woken && pace === 'rest' ? 'moving' : pace, options.rates(), follows)
       if (deltaMs !== undefined) {
+        if (woken && pace === 'rest')
+          options.count?.('woken')
         woken = false
         options.draw(deltaMs)
       }
@@ -91,6 +96,10 @@ export function createFrameLoop(options: FrameLoopOptions) {
   }
 
   return {
+    /** The rate of the display, as it was last read. */
+    get hertz(): number {
+      return pacer.hertz
+    },
     get pace(): Pace {
       return pace
     },

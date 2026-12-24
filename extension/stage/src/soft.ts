@@ -17,7 +17,7 @@ import type { Spring } from './spring'
 
 import { createFollowers } from './follow'
 import { MAX_SWING } from './hair-swing'
-import { APRON_LINK, BOW_LINK, BREEZE, CUFF_LINK, FRILL_CHAIN, HAIR_CHAIN, HEM_COLUMNS, HEM_LINK, LACE_LINK, LANES, POSE_KICKS, PRESS, SMALL_CLOTH } from './softness'
+import { APRON_LINK, BOW_LINK, BREEZE, CLOTH_SEEN, CUFF_LINK, FRILL_CHAIN, HAIR_CHAIN, HEM_COLUMNS, HEM_LINK, LACE_LINK, LANES, POSE_KICKS, PRESS, SMALL_CLOTH } from './softness'
 import { restingSpring, stepSpring } from './spring'
 
 /** A gap longer than this is a pause, and everything starts over at rest. */
@@ -114,14 +114,14 @@ export function createSoftBody(options: { reducedMotion?: boolean } = {}) {
   const locks = { back: chain('back'), front: chain('front') }
   const hemLinks = Array.from({ length: HEM_COLUMNS }, () => HEM_LINK)
   const cloth = {
-    puff: createFollowers(hemLinks, { limit: 1, still: 0.002 }),
-    sway: createFollowers(hemLinks, { limit: 4, still: 0.012 }),
-    frillPuff: createFollowers(FRILL_CHAIN, { limit: 1, still: 0.002 }),
-    frillSway: createFollowers(FRILL_CHAIN, { limit: 4, still: 0.012 }),
-    apronPuff: createFollowers([APRON_LINK], { limit: 1, still: 0.002 }),
-    apronSway: createFollowers([APRON_LINK], { limit: 4, still: 0.012 }),
-    bowPuff: createFollowers([BOW_LINK], { limit: 1, still: 0.002 }),
-    bowSway: createFollowers([BOW_LINK], { limit: 4, still: 0.012 }),
+    puff: createFollowers(hemLinks, { limit: 1, still: 0.002, seen: CLOTH_SEEN.puff }),
+    sway: createFollowers(hemLinks, { limit: 4, still: 0.012, seen: CLOTH_SEEN.sway }),
+    frillPuff: createFollowers(FRILL_CHAIN, { limit: 1, still: 0.002, seen: CLOTH_SEEN.puff }),
+    frillSway: createFollowers(FRILL_CHAIN, { limit: 4, still: 0.012, seen: CLOTH_SEEN.sway }),
+    apronPuff: createFollowers([APRON_LINK], { limit: 1, still: 0.002, seen: CLOTH_SEEN.puff }),
+    apronSway: createFollowers([APRON_LINK], { limit: 4, still: 0.012, seen: CLOTH_SEEN.sway }),
+    bowPuff: createFollowers([BOW_LINK], { limit: 1, still: 0.002, seen: CLOTH_SEEN.puff }),
+    bowSway: createFollowers([BOW_LINK], { limit: 4, still: 0.012, seen: CLOTH_SEEN.sway }),
     cuff: createFollowers([CUFF_LINK], { limit: 1, still: 0.002 }),
     lace: createFollowers([LACE_LINK], { limit: 1, still: 0.002 }),
   }

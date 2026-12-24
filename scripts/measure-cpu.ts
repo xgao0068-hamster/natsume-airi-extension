@@ -6,7 +6,8 @@
  *   npm run measure:cpu -- --seconds 60 --pid <renderer pid> --app AIRI.app
  *
  * It asks her which process draws her. An installed version that cannot say so is measured too: then the
- * busiest renderer is taken for hers.
+ * busiest renderer is taken for hers. In the last 10 seconds it also has her stage count what it does
+ * (`stage-stats`), and prints that account beside the share of the same seconds.
  */
 
 import { execFile } from 'node:child_process'
@@ -17,36 +18,47 @@ import process from 'node:process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs, promisify } from 'node:util'
 
+import type { StageStats } from '../extension/shared/messages'
+
 import { cpuShares, parsePs, processKind, PS_ARGS } from './lib/cpu-sample'
+import { stageStatsLines } from './lib/stage-stats-text'
 
 const run = promisify(execFile)
 
-/** The process id of her page, or `undefined` when nothing answers or the installed version cannot say. */
-function askStagePid(): Promise<number | undefined> {
+/** The time that the stage counts for one `stage-stats` question, as `STATS_MEASURE_MS` of the extension. */
+const ACCOUNT_MS = 10_000
+
+/** Asks her one question on the control socket. `undefined` when nothing answers in time. */
+function ask(type: string, timeoutMs: number): Promise<Record<string, unknown> | undefined> {
   const path = join(homedir(), 'Library', 'Application Support', 'natsume', 'natsume.sock')
   return new Promise((resolve) => {
     const socket = createConnection(path)
     let text = ''
-    const done = (pid?: number): void => {
+    const done = (reply?: Record<string, unknown>): void => {
       socket.destroy()
-      resolve(pid)
+      resolve(reply)
     }
-    socket.setTimeout(2000, () => done())
+    socket.setTimeout(timeoutMs, () => done())
     socket.on('error', () => done())
-    socket.on('connect', () => socket.write(`${JSON.stringify({ v: 1, type: 'stage-process' })}\n`))
+    socket.on('connect', () => socket.write(`${JSON.stringify({ v: 1, type })}\n`))
     socket.on('data', (data) => {
       text += data.toString('utf8')
       if (!text.includes('\n'))
         return
       try {
-        const reply = JSON.parse(text.slice(0, text.indexOf('\n'))) as { pid?: unknown }
-        done(typeof reply.pid === 'number' ? reply.pid : undefined)
+        done(JSON.parse(text.slice(0, text.indexOf('\n'))) as Record<string, unknown>)
       }
       catch {
         done()
       }
     })
   })
+}
+
+/** The process id of her page, or `undefined` when nothing answers or the installed version cannot say. */
+async function askStagePid(): Promise<number | undefined> {
+  const reply = await ask('stage-process', 2000)
+  return typeof reply?.pid === 'number' ? reply.pid : undefined
 }
 
 async function main(): Promise<void> {
@@ -64,9 +76,17 @@ async function main(): Promise<void> {
     throw new Error(`没有找到 ${app} 的进程。先打开 AIRI。`)
   const from = performance.now()
   console.info(`量 ${seconds} 秒，这段时间别碰她……`)
-  await sleep(seconds * 1000)
+  const lead = Math.min(ACCOUNT_MS, seconds * 1000)
+  await sleep(seconds * 1000 - lead)
+  const middle = await look()
+  const middleFrom = performance.now()
+  // The answer comes when the stage has counted. It is taken after the second look, so that the look is on time.
+  const account = ask('stage-stats', ACCOUNT_MS + 10_000)
+  await sleep(lead)
   const after = await look()
-  const shares = cpuShares(before, after, performance.now() - from).sort((a, b) => b.share - a.share)
+  const until = performance.now()
+  const shares = cpuShares(before, after, until - from).sort((a, b) => b.share - a.share)
+  const reply = await account
 
   const busiest = shares.find(sample => processKind(sample.command) === 'renderer')
   const hers = shares.find(sample => sample.pid === asked) ?? (values.pid === undefined ? busiest : undefined)
@@ -80,6 +100,15 @@ async function main(): Promise<void> {
   console.info('\n全部渲染进程：')
   for (const sample of shares.filter(sample => processKind(sample.command) === 'renderer'))
     console.info(`  pid ${sample.pid}：${sample.share.toFixed(1)}%`)
+
+  if (reply?.ok !== true || !reply.stats) {
+    console.info('\n没拿到她的账单：装着的版本还不会列账，或者她的页面没好。')
+    return
+  }
+  const same = cpuShares(middle, after, until - middleFrom).find(sample => sample.pid === hers.pid)
+  if (same)
+    console.info(`\n数账单的那 ${(lead / 1000).toFixed(0)} 秒里，这个进程：${same.share.toFixed(1)}%`)
+  console.info(stageStatsLines(reply.stats as StageStats).join('\n'))
 }
 
 main().catch((error: unknown) => {

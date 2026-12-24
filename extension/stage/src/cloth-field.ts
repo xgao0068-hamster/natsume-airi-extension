@@ -283,21 +283,34 @@ export function createClothDeform(lines: ClothLines, state: Readonly<ClothState>
   if (!skirt && tips === 0 && !bow)
     return undefined
 
+  // Every point of a skirt passes here in every frame, so what is nothing for a point is not worked out.
+  const air = hem !== undefined && hem.breeze.some(value => value !== 0)
+  const apronHalf = lines.half * APRON_SHARE
+  /** What `softened` found. It is kept here so that no point makes an object for it. */
+  let softX = 0
+  let softY = 0
   /** The frill, the apron, and the air, where the skirt of the point is at `depth`. */
-  const softened = (point: Point, moved: Point, depth: number, dx: number, outer: number, here: ClothOff): void => {
+  const softened = (point: Point, depth: number, dx: number, outer: number, here: ClothOff): void => {
     const u = clamp(dx / lines.half, 1)
     const side = 0.25 + 0.75 * outer
-    const band = smooth((depth - FRILL_FROM) / (1 - FRILL_FROM))
-    const behind = clamp(soft!.frill.puff - here.puff, SMALL_CLOTH.behind)
-    const aside = clamp(soft!.frill.sway - here.sway, SWAY_APART)
-    // While the frill is behind, it ripples.
-    const ripple = (behind + aside / CLOTH_LIMITS.sway) * SMALL_CLOTH.ripple * Math.sin(2 * Math.PI * u)
-    moved.x += band * side * aside * scale + depth * side * across(hem!.breeze, u) * scale
-    moved.y -= band * outer * (behind * CLOTH_LIMITS.rise + ripple) * scale
+    softX = air ? depth * side * across(hem!.breeze, u) * scale : 0
+    softY = 0
+    // The frill begins below `FRILL_FROM`.
+    if (depth > FRILL_FROM) {
+      const band = smooth((depth - FRILL_FROM) / (1 - FRILL_FROM))
+      const behind = clamp(soft!.frill.puff - here.puff, SMALL_CLOTH.behind)
+      const aside = clamp(soft!.frill.sway - here.sway, SWAY_APART)
+      // While the frill is behind, it ripples.
+      const ripple = (behind + aside / CLOTH_LIMITS.sway) * SMALL_CLOTH.ripple * Math.sin(2 * Math.PI * u)
+      softX += band * side * aside * scale
+      softY -= band * outer * (behind * CLOTH_LIMITS.rise + ripple) * scale
+    }
     // The apron lies in front, above the hem only, so that it never moves a leg.
-    const apron = depth * (1 - smooth(Math.abs(dx) / (lines.half * APRON_SHARE))) * smooth((lines.hem - point.y) / (length * 0.25))
-    moved.x += apron * clamp(soft!.apron.sway - here.sway, SWAY_APART) * SMALL_CLOTH.apron * scale
-    moved.y -= apron * clamp(soft!.apron.puff - here.puff, SMALL_CLOTH.behind) * SMALL_CLOTH.apron * CLOTH_LIMITS.rise * scale
+    if (point.y < lines.hem && Math.abs(dx) < apronHalf) {
+      const apron = depth * (1 - smooth(Math.abs(dx) / apronHalf)) * smooth((lines.hem - point.y) / (length * 0.25))
+      softX += apron * clamp(soft!.apron.sway - here.sway, SWAY_APART) * SMALL_CLOTH.apron * scale
+      softY -= apron * clamp(soft!.apron.puff - here.puff, SMALL_CLOTH.behind) * SMALL_CLOTH.apron * CLOTH_LIMITS.rise * scale
+    }
   }
 
   const deform: Deform = (point: Point): Point => {
@@ -321,10 +334,9 @@ export function createClothDeform(lines: ClothLines, state: Readonly<ClothState>
       x += depth * (here.puff * CLOTH_LIMITS.flare * clamp(dx, lines.half) + here.sway * scale * (0.25 + 0.75 * outer))
       y -= depth * here.puff * CLOTH_LIMITS.rise * scale * outer
       if (hem) {
-        const moved = { x, y }
-        softened(point, moved, depth, dx, outer, here)
-        x = moved.x
-        y = moved.y
+        softened(point, depth, dx, outer, here)
+        x += softX
+        y += softY
       }
     }
     if (tips !== 0) {

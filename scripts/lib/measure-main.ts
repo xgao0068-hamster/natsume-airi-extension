@@ -25,6 +25,10 @@ const LOAD_MS = 15_000
 const SETTLE_MS = 5000
 /** While she moves, something new begins this often. */
 const ACT_EVERY_MS = 2000
+/** After the share is taken, the numbers of the page are counted for this long. */
+const PARTS_MS = 5500
+/** A call into the page that does not come back in this time is a fault, and not waited for. */
+const PAGE_MS = 15_000
 
 const ACTS: readonly StageInbound[] = [
   { v: 1, type: 'speech.start', durationMs: 1800 },
@@ -48,7 +52,19 @@ async function main(): Promise<void> {
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   })
   await window.loadURL(url)
-  const page = <T>(code: string): Promise<T> => window.webContents.executeJavaScript(code) as Promise<T>
+  const page = <T>(code: string): Promise<T> => {
+    const answered = new AbortController()
+    return Promise.race([
+      window.webContents.executeJavaScript(code) as Promise<T>,
+      sleep(PAGE_MS, undefined, { signal: answered.signal }).then((): never => {
+        throw new Error(`舞台页面 ${PAGE_MS / 1000} 秒没有回应。`)
+      }),
+    ]).finally(() => answered.abort())
+  }
+  window.webContents.on('render-process-gone', (_, details) => {
+    console.error(`舞台页面的进程没了：${details.reason}。`)
+    app.exit(1)
+  })
   const send = (message: StageInbound): Promise<unknown> => page(`window.postMessage(${JSON.stringify(message)}, location.origin)`)
   await sleep(LOAD_MS)
   await page(`window.__reports = []; window.addEventListener(${JSON.stringify(STATS_REPORT_EVENT)}, event => window.__reports.push(event.detail))`)
@@ -57,7 +73,11 @@ async function main(): Promise<void> {
   const renderer = window.webContents.getOSProcessId()
   const gpu = app.getAppMetrics().find(metric => metric.type === 'GPU')?.pid
 
+  /** What one part takes, about: she settles, the share is taken, and the parts are counted. */
+  const partSeconds = Math.round((SETTLE_MS + PARTS_MS) / 1000 + seconds)
+
   async function measure(title: string, during?: () => Promise<void>): Promise<void> {
+    console.info(`\n开始量「${title}」，约 ${partSeconds} 秒……`)
     await send({ v: 1, type: 'motion.set', state: 'standing' })
     await sleep(SETTLE_MS)
     const before = await look()
@@ -83,7 +103,7 @@ async function main(): Promise<void> {
       while (more && during)
         await during()
     })()
-    await sleep(5500)
+    await sleep(PARTS_MS)
     more = false
     await again
     const reports = await page<StatsReport[]>(`window.dispatchEvent(new CustomEvent(${JSON.stringify(STATS_EVENT)}, { detail: false })), window.__reports`)
@@ -105,12 +125,14 @@ async function main(): Promise<void> {
   }
 
   console.info(`主屏 ${screen.getPrimaryDisplay().displayFrequency} Hz，缩放 ${scale}，每段量 ${seconds} 秒。百分比按单核算。`)
+  console.info(`两段一共约 ${2 * partSeconds} 秒，两段都出了结果才算完。`)
   await measure('站着只呼吸')
   let next = 0
   await measure('有动作', async () => {
     await send(ACTS[next++ % ACTS.length]!)
     await sleep(ACT_EVERY_MS)
   })
+  console.info('\n量完了。')
   app.quit()
 }
 

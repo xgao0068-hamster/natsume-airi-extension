@@ -75,6 +75,19 @@ describe('the springs of the skirt (PRO-1256)', () => {
   })
 })
 
+describe('the end of a swing (PRO-1275)', () => {
+  it('asks for no frames once the skirt is off by under half a point, and still comes to rest', () => {
+    const swing = createClothSwing()
+    run(swing, 0, 100)
+    swing.swell(0.07)
+    run(swing, 116, 100)
+    expect(swing.value.puff).toBeGreaterThan(0.02)
+    expect(swing.awake).toBe(false)
+    run(swing, 232, 2000)
+    expect(swing.value.puff).toBe(0)
+  })
+})
+
 describe('the skirt in a curtsy (PRO-1262)', () => {
   it('is blown out, falls back, and comes to rest', () => {
     const swing = createClothSwing()

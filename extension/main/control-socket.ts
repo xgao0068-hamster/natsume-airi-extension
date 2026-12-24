@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, VoiceEvent } from '../shared'
+import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, StageStats, VoiceEvent } from '../shared'
 import type { Guard } from './guard'
 import type { RoamingStatus } from './life/roaming'
 import type { LineEvent } from './line-buffer'
@@ -31,6 +31,8 @@ export interface ControlSocketOptions {
   readMoved?: () => readonly string[]
   /** Answers `stage-process`: the process id of her page, when she has one. */
   readStageProcess?: () => number | undefined
+  /** Answers `stage-stats`, after the time that the stage counts for. `undefined` when it cannot. */
+  readStageStats?: () => Promise<StageStats | undefined>
   /** The places that you put her at, for the question `places`. */
   readPlaces?: () => RoamingStatus
   /** Answers `beats`: whether the beat of the sound is listened to, and whether it may be. */
@@ -140,7 +142,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   const connections = new Set<Socket>()
   let subscriber: Socket | undefined
   const usable = (socket: Socket): boolean => !socket.destroyed && socket.writable
-  function reply(socket: Socket, body: Record<string, string | number | boolean | readonly FallEntry[] | readonly string[] | RoamingStatus['places'] | NonNullable<RoamingStatus['last']>>): void {
+  function reply(socket: Socket, body: Record<string, string | number | boolean | readonly FallEntry[] | readonly string[] | RoamingStatus['places'] | NonNullable<RoamingStatus['last']> | StageStats>): void {
     if (usable(socket))
       socket.write(`${JSON.stringify({ v: 1, ...body })}\n`)
   }
@@ -216,6 +218,12 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
         if (parsed.value.type === 'stage-process') {
           const pid = options.readStageProcess?.()
           reply(socket, pid === undefined ? { ok: false, reason: 'not-ready' } : { ok: true, pid })
+          continue
+        }
+        if (parsed.value.type === 'stage-stats') {
+          void Promise.resolve(options.readStageStats?.())
+            .catch(() => undefined)
+            .then(stats => reply(socket, stats ? { ok: true, stats } : { ok: false, reason: 'not-ready' }))
           continue
         }
         if (parsed.value.type === 'moved') {

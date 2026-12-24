@@ -156,6 +156,11 @@ export interface HairPose {
   /** The pieces of a soft lock. Without them a lock hangs by the two angles of `swing`. */
   strands?: Strands
   breeze?: Breeze
+  /**
+   * The hair is left as the model has it when no point of it would move farther than this, in window points.
+   * Without it, any move counts.
+   */
+  still?: number
 }
 
 /** The turn of a soft lock at a depth, from the pieces above and below it. */
@@ -181,12 +186,14 @@ const BREEZE_OVER = 2
  * The move of the points of one kind of hair, or `undefined` when no point moves: then the meshes are drawn as
  * the model has them.
  */
-export function createHairDeform(kind: HairKind, { head, lines, swing, own, outer, strands, breeze }: HairPose): Deform | undefined {
+export function createHairDeform(kind: HairKind, { head, lines, swing, own, outer, strands, breeze, still = 0 }: HairPose): Deform | undefined {
   const step = lines.free / STEPS_PER_FREE
   if (!(step > 0))
     return undefined
   const count = STEPS_PER_FREE * REACH
   let moves = swing.lift !== 0
+  /** The farthest that a step of any lock goes, to a side or down. */
+  let farthest = 0
 
   /** The way of one lock: how far each depth of it goes to a side and down from where the model has it. */
   const trace = (side: number): { x: Float64Array, y: Float64Array } => {
@@ -214,13 +221,14 @@ export function createHairDeform(kind: HairKind, { head, lines, swing, own, oute
       // A step of the lock went down at the turn of the model, and now goes down at that turn less what it gives back.
       x[i + 1] = x[i]! + (Math.sin(model) - Math.sin(model - give)) * step
       y[i + 1] = y[i]! + (Math.cos(model - give) - Math.cos(model)) * step
+      farthest = Math.max(farthest, Math.abs(x[i + 1]!), Math.abs(y[i + 1]!))
     }
     return { x, y }
   }
   // Without pieces and without air the whole head hangs one way.
   const middle = trace(1)
   const sides = strands || breeze ? [trace(0), trace(2)] as const : undefined
-  if (!moves)
+  if (!moves || (swing.lift === 0 && farthest < still))
     return undefined
   const sin = Math.sin(head.turn)
   const cos = Math.cos(head.turn)

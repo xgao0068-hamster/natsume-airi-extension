@@ -165,6 +165,8 @@ export interface HairFrame {
   breeze?: Readonly<Record<HairKind, Breeze>>
   /** The dent of a hand in her hair, on the points where they are drawn. */
   press?: Deform
+  /** A lock that would move no farther than this, in window points, is left as the model has it. */
+  still?: number
 }
 
 export interface ShapedHair {
@@ -185,7 +187,7 @@ export function shapeHair(core: HairCore, model: HairModel, frame: HairFrame): S
   // What the hair behind does not follow of the tilt of the head.
   const tilt = model.perUnit * frame.tilt
   const profile = model.profile.map(({ y, share }) => ({ depth: apply(frame.toWindow, 0, y).y - lines.root, share }))
-  const pose = { head: { now, rest, turn: fit.angle }, lines, swing: frame.swing, outer: frame.outer }
+  const pose = { head: { now, rest, turn: fit.angle }, lines, swing: frame.swing, outer: frame.outer, still: frame.still }
   const moves: Record<HairKind, Deform | undefined> = {
     back: createHairDeform('back', { ...pose, strands: frame.strands?.back, breeze: frame.breeze?.back, own: depth => fit.angle - (1 - along(profile, depth)) * tilt }),
     front: createHairDeform('front', { ...pose, strands: frame.strands?.front, breeze: frame.breeze?.front, own: () => fit.angle }),

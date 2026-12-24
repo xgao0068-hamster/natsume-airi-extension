@@ -79,6 +79,50 @@ const pointerFields = {
 }
 
 // ---------------------------------------------------------------------------
+// The account of the stage, for measuring on the real machine
+// ---------------------------------------------------------------------------
+
+/** How long the stage counts for one `stage-stats` question. */
+export const STATS_MEASURE_MS = 10_000
+
+const tally = pipe(number(), integer(), minValue(0), maxValue(1_000_000_000))
+const span = bounded(0, 1e9)
+/** A name of the code: a pace, a part of a frame, a reason, or a type of message. Never a text of the desktop. */
+const statsName = pipe(string(), minLength(1), maxLength(32))
+
+/**
+ * What the stage did in a few seconds. It has numbers and names of the code only, so it can be printed and
+ * passed on: no window title, application name, text, or place of the pointer.
+ */
+export const stageStatsSchema = strictObject({
+  seconds: span,
+  /** The rate of the display, the tier of the governor, and the rates of that tier. */
+  hertz: span,
+  tier: statsName,
+  restFps: span,
+  movingFps: span,
+  /** The canvas in pixels of the display, and how many of them one point is. */
+  width: span,
+  height: span,
+  resolution: span,
+  /** How many models are drawn: two while one angle fades into another. */
+  models: tally,
+  breeze: boolean(),
+  sheen: boolean(),
+  extras: boolean(),
+  game: boolean(),
+  /** For each pace: the time that it was the pace, the frames drawn in it, and how often it began. */
+  paces: boundedArray(strictObject({ name: statsName, ms: span, frames: tally, entered: tally }), 4),
+  /** For each reason not to rest: the time that it was true, and how often it became true. */
+  why: boundedArray(strictObject({ name: statsName, ms: span, rises: tally }), 32),
+  /** For each part of a frame: how often it ran, and the time that it took. Some are counts only. */
+  parts: boundedArray(strictObject({ name: statsName, calls: tally, ms: span }), 32),
+  /** For each type of message from the main layer: how many, and the time to handle them. */
+  messages: boundedArray(strictObject({ name: statsName, count: tally, ms: span }), 40),
+})
+export type StageStats = InferOutput<typeof stageStatsSchema>
+
+// ---------------------------------------------------------------------------
 // Main layer -> stage (renderer process)
 // ---------------------------------------------------------------------------
 
@@ -156,6 +200,8 @@ export const stageInboundSchema = variant('type', [
   }),
   strictObject({ v: version, type: literal('speech.stop') }),
   strictObject({ v: version, type: literal('visibility.set'), visible: boolean() }),
+  /** Counts for this long what the stage does, and answers with `stats.report`. It changes nothing she shows. */
+  strictObject({ v: version, type: literal('stats.measure'), ms: bounded(100, 30_000) }),
   /**
    * What she does with her body: held, sitting, in the air, landing, or standing. The stage shows a pose for it:
    * the carried pose while she is held, the sit pose while she sits, and the standing pose for the rest.
@@ -241,6 +287,7 @@ export const stageOutboundSchema = variant('type', [
     stride: optional(bounded(1, 10_000)),
   }),
   strictObject({ v: version, type: literal('stage.fault'), message: faultText }),
+  strictObject({ v: version, type: literal('stats.report'), stats: stageStatsSchema }),
 ])
 export type StageOutbound = InferOutput<typeof stageOutboundSchema>
 
@@ -605,6 +652,11 @@ export const controlCommandSchema = variant('type', [
    * `npm run measure:cpu` reads the right one of the renderer processes.
    */
   strictObject({ v: version, type: literal('stage-process') }),
+  /**
+   * A question for measuring: the stage counts for `STATS_MEASURE_MS`, and the answer is
+   * `{"v":1,"ok":true,"stats":...}`, a `StageStats`. The answer comes after that time.
+   */
+  strictObject({ v: version, type: literal('stage-stats') }),
   /** She goes to another place now, as if it were time to. The count of the hour does not hold her back. */
   strictObject({ v: version, type: literal('roam') }),
   /**
