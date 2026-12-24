@@ -69,6 +69,11 @@ function programOf(gl: WebGLRenderingContext): Program {
 
 /** Adds the light to the draws of one model. */
 export function attachSheen(renderer: SheenRenderer, source: SheenSource): void {
+  // Without the batches of the patched library, the arguments of a mesh are not these.
+  if (typeof renderer.canShareBuffers !== 'function') {
+    source.onFault(new Error('sheen-renderer-unpatched'))
+    return
+  }
   const base = renderer.drawMesh
   let broken = false
 
