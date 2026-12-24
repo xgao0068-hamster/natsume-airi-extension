@@ -245,7 +245,7 @@ function S.new(deps)
     end,
     holdFor = function(seconds)
       if real.holdFor then pcall(real.holdFor, seconds) end
-      if taken.voice then control.voiceHold((tonumber(seconds) or 0) * 1000) end
+      if taken.voice then control.voiceHold(math.floor((tonumber(seconds) or 0) * 1000 + 0.5)) end
     end,
     speaking = function(margin)
       if taken.voice and heard(margin) then return true end
