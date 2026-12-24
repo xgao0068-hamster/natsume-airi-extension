@@ -118,6 +118,11 @@ export class SeatHintView {
     this.options.ghost.classList.remove('shown')
   }
 
+  /** While she is calm, nothing on the seat moves. */
+  setCalm(calm: boolean): void {
+    this.options.board.classList.toggle('calm', calm)
+  }
+
   /** Brings the seat to the seat line under her, or takes it away. */
   setBoard(on: boolean, figure: Rect | undefined, seatY: number | undefined): void {
     const { board } = this.options
@@ -202,13 +207,15 @@ export class SeatHintView {
     ghost.style.left = `${box.left}px`
     ghost.style.top = `${box.top}px`
     this.ghostKind = this.now()
+    ghost.classList.toggle('night', this.ghostKind === 'night')
     const window = this.options.windowSize()
     const key = JSON.stringify([box.width, box.height, window, this.ghostKind])
     if (key !== this.ghostDrawn) {
       this.ghostDrawn = key
-      // The moon is placed by the board box in the middle of the window, where she will be.
-      const centered = { ...box, left: (window.width - box.width) / 2 }
-      ghost.replaceChildren(drawing(box.width, box.height, seatHintShapes(this.ghostKind, centered, window, 'seat-ghost')))
+      // The moon is placed as it will be under her: by the box of the board in the window, not where the hint is now.
+      const figure = this.options.figure()
+      const seated = { ...box, left: figure ? boardBox(window, figure, 0).left : (window.width - box.width) / 2 }
+      ghost.replaceChildren(drawing(box.width, box.height, seatHintShapes(this.ghostKind, seated, window, 'seat-ghost')))
     }
   }
 

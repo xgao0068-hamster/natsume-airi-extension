@@ -857,6 +857,15 @@ describe('main layer: the pose and the lines', () => {
     expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'sitting', board: true })
   })
 
+  it('tells the stage again when quiet turns while she sits, so her seat stops and moves on', async () => {
+    const t = await startReady({ body: true })
+    t.children[0]?.events.onMessage(sitFrame(1, true))
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true })
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'sitting', board: true, calm: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false })
+    expect(motions(t).at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'sitting', board: true })
+  })
+
   it('shows her standing when the seat ends without a fall: a game, a restart, or being called home', async () => {
     const t = await startReady({ body: true })
     const child = t.children[0]
