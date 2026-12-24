@@ -5,7 +5,7 @@ import { array, boolean, integer, literal, maxLength, maxValue, minValue, number
 
 import { defineChannel } from '../shared/codec'
 import { LIMITS } from '../shared/limits'
-import { deskConfigSchema, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskNags } from '../shared/desk'
+import { deskConfigSchema, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskNags, deskQuietReasons, deskStateEntries } from '../shared/desk'
 import { STATE_KEYS } from './state'
 
 const version = literal(1)
@@ -20,7 +20,7 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.tick'), idle: pipe(number(), minValue(0)), locked: boolean() }),
   strictObject({ v: version, type: literal('desk.system'), event: picklist(['lock', 'unlock', 'suspend', 'resume', 'power']) }),
   /** What the main layer knows. `held`: the sender may not know yet what was taken over, so she waits. */
-  strictObject({ v: version, type: literal('desk.main'), hidden: boolean(), meeting: boolean(), dnd: boolean(), game: boolean(), fullscreen: boolean(), held: boolean() }),
+  strictObject({ v: version, type: literal('desk.main'), hidden: boolean(), meeting: boolean(), dnd: boolean(), game: boolean(), fullscreen: boolean(), held: boolean(), userHidden: optional(boolean()) }),
   /** What Hammerspoon knows. `connected: false` clears it. */
   strictObject({ v: version, type: literal('desk.hs'), connected: boolean(), ...deskFlagEntries }),
   strictObject({ v: version, type: literal('desk.config'), config: deskConfigSchema }),
@@ -40,6 +40,12 @@ export const watchOutboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.mark'), key: picklist(STATE_KEYS), value: word }),
   strictObject({ v: version, type: literal('desk.ask'), id, what: picklist(['greet', 'bed', 'back']) }),
   strictObject({ v: version, type: literal('desk.nag'), ...deskNags }),
+  /** The meeting, do-not-disturb, or a game asks her to be quiet, or lets her be again. */
+  strictObject({ v: version, type: literal('desk.quiet'), reason: picklist(deskQuietReasons), on: boolean() }),
+  /** A small action without a line, by the name of a feedback of Hammerspoon. */
+  strictObject({ v: version, type: literal('desk.act'), pose: word }),
+  /** The states that the watchers own, after each change. */
+  strictObject({ v: version, type: literal('desk.state'), ...deskStateEntries }),
   /** Short words only: the name of an event, a kind, a reason, a watcher, the name of an error. */
   strictObject({ v: version, type: literal('desk.log'), event: word, kind: optional(word), why: optional(word), watcher: optional(word), error: optional(word) }),
 ])

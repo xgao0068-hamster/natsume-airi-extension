@@ -24,6 +24,8 @@
 --   * A game (`desktop.game`) is `quiet` with the reason `game`: she stays on the Dock and says nothing.
 --   * Do-not-disturb (`desktop.dnd`) is `quiet` with the reason `dnd`: she is hidden.
 --   * A meeting uses `hide` and `show` (watch/meeting.lua, with its own setting and its line before she goes).
+-- A meeting, do-not-disturb, or a game whose watcher moved to the extension is not sent: the extension
+-- sees it itself, and tells the shell (`state`), which gives it to the desktop plugin.
 -- The other things that make the watchers quiet (WeChat in front, a study timer, a quiet app) are not sent.
 -- The extension forgets all of this when it starts again, and Hammerspoon forgets what it sent when it
 -- reloads. So the shell looks for the extension every POLL seconds, and tells it the whole state again
@@ -174,7 +176,10 @@ S.WAIT_TICKS = 5
 -- The reasons of `quiet` that the shell owns, and those of them that hide her.
 S.SWITCHES = { "dnd", "game" }
 -- The watchers of natsume-desktop that the extension can take (the file `moved`).
-S.DESK_ITEMS = { unlock = true, sitting = true, meal = true, battery = true, net = true }
+S.DESK_ITEMS = { unlock = true, sitting = true, meal = true, battery = true, net = true,
+  game = true, apps = true, meeting = true, volume = true, screen = true, focus = true }
+-- The reasons of `quiet` and the watcher that sees each of them.
+S.QUIET_ITEM = { game = "game", dnd = "focus" }
 S.HIDING = { "meeting", "dnd" }
 
 -- The lines for a tap on her head, a window that closed, and one that shook her off (the old body's).
@@ -230,6 +235,7 @@ function S.new(deps)
   local toldConfig, toldGate         -- what the extension was told last
   local asked = false                -- whether it is known what the extension took over
   local toldFlags, toldSettings      -- what the extension was told last about the watchers
+  local ownershipChanged             -- defined with the look for the extension
 
   local self = {
     owner = "extension",
@@ -263,6 +269,8 @@ function S.new(deps)
     if S.DESK_ITEMS[item] and not asked then return true end
     return taken[item] == true
   end
+  -- Only once the extension said so: for a state that is read here until then.
+  function self.taken(item) return taken[item] == true end
 
   local function deskTaken()
     for item in pairs(S.DESK_ITEMS) do if taken[item] then return true end end
@@ -297,6 +305,10 @@ function S.new(deps)
   function self.quiet(on, reason)
     if reason then quietOn[reason] = on == true or nil
     elseif not on then quietOn = {} end
+    -- The extension sees this one itself. An echo of it would keep her quiet after this side is gone, so
+    -- only "off" goes, which also takes back what was sent before it was taken over.
+    local item = reason and S.QUIET_ITEM[reason]
+    if on and item and taken[item] then on = false end
     return control.quiet(on, reason)
   end
 
@@ -407,7 +419,7 @@ function S.new(deps)
       if not delivered then
         finish(0)
         -- An older extension took the place of the one that answered.
-        if why == "invalid" then taken = {}; control.say(text) end
+        if why == "invalid" then taken = {}; ownershipChanged(); control.say(text) end
       elseif not (control.listening and control.listening()) then finish(0)   -- no event would come
       end
     end)
@@ -491,7 +503,8 @@ function S.new(deps)
   local function onDesk(word, event)
     local d = desk()
     if not d then return end
-    if word == "said" and type(event.kind) == "string" then d.said(event.kind, event.text)
+    if word == "state" then if d.state then d.state(event) end
+    elseif word == "said" and type(event.kind) == "string" then d.said(event.kind, event.text)
     elseif word == "mark" then d.mark(event.key, event.value)
     elseif word == "nag" then d.nag(event.sit, event.meal)
     elseif word == "ask" and math.tointeger(event.id) then
@@ -520,6 +533,8 @@ function S.new(deps)
   -- listens or thinks, and the plugins that listen on the bus are told.
   function self.turn(event, payload)
     act(S.TURNS, event)
+    -- A recording starts: the extension must not take it for a meeting.
+    if event == "listen_start" and taken.meeting and deps.after then deps.after(0.1, self.tellDesk) end
     if event == "task_started" and taken["app-open"] then control.appHold() end
     emit("natsume.turn", event, payload)
   end
@@ -572,6 +587,8 @@ function S.new(deps)
 
   function self.visible()
     if not shown then return false end
+    -- The extension hides her for a meeting by itself.
+    if taken.meeting and deps.meeting and deps.meeting() then return false end
     for _, reason in ipairs(S.HIDING) do
       if quietOn[reason] then return false end
     end
@@ -644,6 +661,26 @@ function S.new(deps)
     return true
   end
 
+  -- Which watchers are the extension's changed: the quiet reasons are said again, each in its new way, and
+  -- the desktop plugin takes back what it now has to see itself.
+  local owned = ""
+  function ownershipChanged()
+    local names = { asked and "asked" or "" }
+    for item in pairs(S.DESK_ITEMS) do if taken[item] then names[#names + 1] = item end end
+    table.sort(names)
+    local key = table.concat(names, ",")
+    if key == owned then return false end
+    owned = key
+    emit("desktop.owned")
+    return true
+  end
+  -- Only the reasons that are on: an "off" for a switch that was not read yet could show her for a moment.
+  local function quietAgain()
+    for _, reason in ipairs(S.SWITCHES) do
+      if quietOn[reason] then self.quiet(true, reason) end
+    end
+  end
+
   -- One look for the extension. It reconciles when the extension is new to us.
   function self.tick()
     control.probe(function(up)
@@ -652,6 +689,9 @@ function S.new(deps)
         -- The watchers come back to Hammerspoon at once.
         for item in pairs(S.DESK_ITEMS) do taken[item] = nil end
         control.unlisten(); dropWaiting()
+        local d = desk()
+        if d and d.state then d.state(nil) end
+        ownershipChanged()
         return
       end
       control.listen(onEvent)
@@ -660,11 +700,13 @@ function S.new(deps)
       if control.moved then
         control.moved(function(set)
           taken, asked = set, true
+          if ownershipChanged() then quietAgain() end
           tellVoice()
           self.tellDesk()
         end)
       else
         asked = true
+        ownershipChanged()
       end
       if identity == synced then return end
       if self.reconcile(waited >= S.WAIT_TICKS) then synced, waited = identity, 0
@@ -741,7 +783,7 @@ function S.start(ctx, deps)
   self.sync()
   ctx.on("desktop.said", function(kind) self.deskSpent(kind) end)
   ctx.on("desktop.deskEvent", function(name) self.deskEvent(name) end)
-  for _, name in ipairs({ "natsume.meeting", "launcher.show", "launcher.hide", "chat.closed" }) do
+  for _, name in ipairs({ "natsume.meeting", "desktop.mic", "launcher.show", "launcher.hide", "chat.closed" }) do
     -- After the other listeners of this event have set their flags.
     ctx.on(name, function() ctx.after(0.1, self.tellDesk) end)
   end

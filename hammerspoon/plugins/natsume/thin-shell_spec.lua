@@ -849,9 +849,10 @@ local function handed(moved, opts)
   local w = { sent = {}, spoken = {}, notes = {}, clock = 100, switches = { dnd = false, game = false }, timers = {}, stops = 0 }
   local function record(kind, value) w.sent[#w.sent + 1] = { kind, value } end
   local control = {}
-  for _, kind in ipairs({ "show", "hide", "home", "size", "quiet", "unlisten", "react", "act", "speak" }) do
+  for _, kind in ipairs({ "show", "hide", "home", "size", "unlisten", "react", "act", "speak" }) do
     control[kind] = function() return true end
   end
+  function control.quiet(on, reason) record("quiet", tostring(reason) .. (on and " on" or " off")); return true end
   function control.probe(done) done(opts.up == nil or opts.up()) end
   function control.identity() return "a" end
   function control.listen(onEvent) w.event = onEvent end
@@ -894,7 +895,8 @@ local function handed(moved, opts)
     store = { get = function() return nil end, set = function() end },
     switches = function() return w.switches end,
     listening = function() return w.listening == true end,
-    meeting = function() return false end,
+    meeting = function() return w.meeting == true end,
+    emit = function(name) record("emit", name) end,
     desk = opts.desk and function() return opts.desk end,
     now = function() return w.clock end,
     after = function(seconds, fn) local t = { seconds = seconds, fn = fn, stop = function(self) self.stopped = true end }; w.timers[#w.timers + 1] = t; return t end,
@@ -1021,6 +1023,7 @@ local function fakeRemote()
   function r.mark(key, value) r.calls[#r.calls + 1] = { "mark", key, value } end
   function r.nag(sit, meal) r.calls[#r.calls + 1] = { "nag", sit, meal } end
   function r.facts(what, cb) r.calls[#r.calls + 1] = { "facts", what }; cb({ tally = "今天。" }) end
+  function r.state(state) r.calls[#r.calls + 1] = { "state", state and "given" or "gone", state and state.meeting } end
   return r
 end
 
@@ -1078,6 +1081,72 @@ it("扩展的观察进程停了（回报里没了）：下一跳就回到这边"
   set = { voice = true }
   w.svc.tick()
   eq(w.svc.takes("net"), false)
+end)
+
+it("taken：扩展回报了才算（读状态的那几项，回报前还在这边读）", function()
+  local w = handed({}, { noAnswer = true })
+  eq(w.svc.takes("game"), true); eq(w.svc.taken("game"), false)
+  local v = handed({ voice = true, game = true }, { desk = fakeRemote() })
+  eq(v.svc.taken("game"), true); eq(v.svc.taken("apps"), false)
+end)
+
+it("游戏、勿扰归扩展时这边只发 off；开会、没接管的照旧", function()
+  local w = handed({ voice = true, game = true, focus = true }, { desk = fakeRemote() })
+  w.sent = {}
+  w.svc.quiet(true, "game"); w.svc.quiet(true, "dnd"); w.svc.quiet(true, "meeting"); w.svc.quiet(false, "game")
+  same(w.kinds("quiet"), { "game off", "dnd off", "meeting on", "game off" })
+  local v = handed({ voice = true }, { desk = fakeRemote() })
+  v.sent = {}
+  v.svc.quiet(true, "game"); v.svc.quiet(true, "dnd")
+  same(v.kinds("quiet"), { "game on", "dnd on" })
+end)
+
+it("接管、交还时把开着的理由按新办法再说一遍；关着的不说", function()
+  local set = { voice = true }
+  local w = handed({}, { moved = function() return set end, desk = fakeRemote() })
+  w.svc.quiet(true, "game")
+  w.sent = {}
+  set = { voice = true, game = true, focus = true }
+  w.svc.tick()
+  same(w.kinds("quiet"), { "game off" })
+  w.sent = {}
+  set = { voice = true }
+  w.svc.tick()
+  same(w.kinds("quiet"), { "game on" })
+end)
+
+it("接管了什么变了才发 desktop.owned", function()
+  local set = { voice = true }
+  local w = handed({}, { moved = function() return set end, desk = fakeRemote() })
+  eq(#w.kinds("emit"), 1)
+  w.svc.tick()
+  eq(#w.kinds("emit"), 1)
+  set = { voice = true, meeting = true }
+  w.svc.tick()
+  same(w.kinds("emit"), { "desktop.owned", "desktop.owned" })
+end)
+
+it("扩展报来的 state 交给 remote；扩展断开时交给它一个空的", function()
+  local up, r = true, fakeRemote()
+  local w = handed({ voice = true, meeting = true }, { up = function() return up end, desk = r })
+  w.event("state", { meeting = true })
+  up = false
+  w.svc.tick()
+  same(r.calls, { { "state", "given", true }, { "state", "gone" } })
+end)
+
+it("开会归扩展：开会时她算不在（藏她是扩展做的）；开始录音时马上告诉扩展", function()
+  local w = handed({ voice = true, meeting = true }, { desk = fakeRemote() })
+  eq(w.svc.visible(), true)
+  w.meeting = true
+  eq(w.svc.visible(), false)
+  local v = handed({ voice = true }, { desk = fakeRemote() })
+  v.meeting = true
+  eq(v.svc.visible(), true, "没接管时藏她的是这边的 hide")
+  w.svc.turn("listen_start")
+  eq(w.timers[#w.timers].seconds, 0.1)
+  v.svc.turn("listen_start")
+  eq(#v.timers, 0)
 end)
 
 T.done()

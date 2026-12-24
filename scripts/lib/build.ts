@@ -45,7 +45,7 @@ function isProvidedByHost(specifier: string): boolean {
 
 export async function compileWindowHelper(sourceFile: string, outputFile: string): Promise<void> {
   if (process.platform !== 'darwin')
-    throw new Error('构建 natsume-windows 和 natsume-play 需要 macOS、Swift 编译器（swiftc）和 macOS SDK。')
+    throw new Error('构建 natsume-windows、natsume-play 和 natsume-sense 需要 macOS、Swift 编译器（swiftc）和 macOS SDK。')
   const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64'
   try {
     await run('swiftc', ['-O', '-target', `${arch}-apple-macosx12.0`, sourceFile, '-o', outputFile])
@@ -157,6 +157,8 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   await copyFile(windowHelper, join(dirname(entryFile), 'natsume-input'))
   // The player of her voice. It is the same source that Hammerspoon compiles on its own.
   await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume', 'play.swift'), join(dirname(entryFile), 'natsume-play'))
+  // The sensors of the desktop watchers: the application in front, camera and microphone in use, volume, theme.
+  await compile(join(options.repoRoot, 'extension', 'watch', 'sense.swift'), join(dirname(entryFile), 'natsume-sense'))
   // The stage page and its preload script are loaded by the window as files. The preload
   // script is CommonJS and cannot be bundled into the entry module.
   await mkdir(join(outDir, 'stage'), { recursive: true })

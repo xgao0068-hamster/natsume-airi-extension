@@ -417,14 +417,19 @@ application name. A file that is missing, longer than 16 KB, or wrong has no pla
 
 ## The watchers
 
-The status observers of Hammerspoon (`unlock`, `sitting`, `meal`, `battery`, `net`) run in a utility process
-of their own (`extension/watch/`, built as `watch.mjs`), only when the file `moved` has one of them and
+The status observers of Hammerspoon (`unlock`, `sitting`, `meal`, `battery`, `net`, `game`, `apps`,
+`meeting`, `volume`, `screen`, `focus`) run in a utility process of their own (`extension/watch/`, built as `watch.mjs`), only when the file `moved` has one of them and
 `voice`. It is supervised apart from the body and the voice: after three failures in a row the watchers go
 back to Hammerspoon. `desk.ts` gives it what only the main process can read (idle time, lock, sleep, power,
 the state of her window), shows the lines that it picks, and passes what goes to and from Hammerspoon over
 the control socket (`desk`, `desk-config`, `desk-spent`, `desk-event`, `desk-facts`, and the events `said`,
-`mark`, `ask`, `nag`). The log has the kind of a line and the reason, never its text. The behaviour is
-listed in `hammerspoon-move-batch2.md`.
+`mark`, `ask`, `nag`, `state`). The log has the kind of a line and the reason, never its text. The behaviour
+is listed in `hammerspoon-move-batch2.md`.
+
+The observers that need macOS notifications get them from `natsume-sense` (`extension/watch/sense.swift`),
+which the watch process starts once for each source. A watcher can also ask the layer to hide or silence her
+(`desk.quiet`: meeting, do-not-disturb, game). The layer keeps those reasons apart from the ones of the
+`quiet` command, so one does not clear the other, and drops them when the watch process is gone.
 
 ## Her voice
 

@@ -25,6 +25,7 @@ describe('the file of what was moved', () => {
 
   it('moves the desktop watchers, one line each', async () => {
     expect(await read('net\nunlock\nsitting\nmeal\nbattery\n')).toEqual(['unlock', 'sitting', 'meal', 'battery', 'net'])
+    expect(await read('focus\nscreen\nvolume\nmeeting\napps\ngame\n')).toEqual(['game', 'apps', 'meeting', 'volume', 'screen', 'focus'])
   })
 
   it('moves each item of its lines, and ignores a line that it does not know', async () => {

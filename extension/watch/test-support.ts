@@ -1,6 +1,6 @@
 /** A time and a host that the tests of the watchers move by hand. */
 import type { DeskFlags, DeskItem } from '../shared/desk'
-import type { Facts } from './context'
+import type { Fact, Facts } from './context'
 import type { WatchInbound, WatchOutbound } from './messages'
 import type { Scheduler } from './say'
 import type { DeskConfigPatch } from './settings'
@@ -99,11 +99,21 @@ export function rig(options: RigOptions = {}) {
     },
     of,
     said: () => of('desk.say'),
+    /** A sensor reports. */
+    sense: (fact: Fact) => host.sense(fact),
+    /** The reasons to be quiet that the watchers asked for, in order: `meeting:true`. */
+    quiets: () => of('desk.quiet').map(message => `${message.reason}:${message.on}`),
+    acts: () => of('desk.act').map(message => message.pose),
+    /** The last states that were told to Hammerspoon. */
+    state: () => {
+      const { v: _v, type: _type, time: _time, ...state } = of('desk.state').at(-1)!
+      return state
+    },
     texts: () => of('desk.say').map(line => line.text),
     /** What Hammerspoon sees. It is then connected. */
     hs: (flags: Partial<DeskFlags> = {}) => handle({ v: 1, type: 'desk.hs', connected: true, ...HS_FLAGS, ...flags }),
     gone: () => handle({ v: 1, type: 'desk.hs', connected: false, ...HS_FLAGS }),
-    main: (flags: Partial<Record<'hidden' | 'meeting' | 'dnd' | 'game' | 'fullscreen' | 'held', boolean>> = {}) =>
+    main: (flags: Partial<Record<'hidden' | 'userHidden' | 'meeting' | 'dnd' | 'game' | 'fullscreen' | 'held', boolean>> = {}) =>
       handle({ v: 1, type: 'desk.main', hidden: false, meeting: false, dnd: false, game: false, fullscreen: false, held: false, ...flags }),
     system: (event: 'lock' | 'unlock' | 'suspend' | 'resume' | 'power') => handle({ v: 1, type: 'desk.system', event }),
     handle,

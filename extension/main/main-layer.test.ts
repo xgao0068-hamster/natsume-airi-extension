@@ -2482,6 +2482,74 @@ describe('the desktop watchers (PRO-1251)', () => {
     expect(t.logger.text).toContain('desk-disabled')
   })
 
+  const hidden = (t: Awaited<ReturnType<typeof watched>>) => t.win().toStage.filter(message => message.type === 'visibility.set').at(-1)
+
+  it('hides her for a meeting and for do-not-disturb, and keeps her on the Dock for a game', async () => {
+    const t = await watched('voice\nmeeting\nfocus\ngame\n')
+    for (const reason of ['meeting', 'dnd']) {
+      t.fromWatch({ type: 'desk.quiet', reason, on: true })
+      expect(hidden(t), reason).toMatchObject({ visible: false })
+      t.fromWatch({ type: 'desk.quiet', reason, on: false })
+      expect(hidden(t), reason).toMatchObject({ visible: true })
+    }
+    t.fromWatch({ type: 'desk.quiet', reason: 'game', on: true })
+    expect(hidden(t)).toMatchObject({ visible: true })
+    expect(await t.send({ type: 'say', text: '好了。' })).toMatchObject({ ok: false, reason: 'quiet' })
+    t.fromWatch({ type: 'desk.quiet', reason: 'game', on: false })
+    expect(await t.send({ type: 'say', text: '好了。' })).toEqual({ v: 1, ok: true })
+  })
+
+  it('keeps the reasons of the watchers apart from those of the quiet command', async () => {
+    const t = await watched('voice\nfocus\n')
+    t.fromWatch({ type: 'desk.quiet', reason: 'dnd', on: true })
+    await t.send({ type: 'quiet', on: false, reason: 'dnd' })
+    await t.send({ type: 'quiet', on: false })
+    expect(hidden(t)).toMatchObject({ visible: false })
+    t.fromWatch({ type: 'desk.quiet', reason: 'dnd', on: false })
+    expect(hidden(t)).toMatchObject({ visible: true })
+    t.clock.advance(1000)
+    expect(t.toWatch('desk.main').at(-1)).toMatchObject({ dnd: false, meeting: false, game: false })
+  })
+
+  it('shows her out of a meeting on `show`, and tells the watch process', async () => {
+    const t = await watched('voice\nmeeting\n')
+    t.fromWatch({ type: 'desk.quiet', reason: 'meeting', on: true })
+    expect(await t.send({ type: 'show' })).toEqual({ v: 1, ok: true })
+    expect(hidden(t)).toMatchObject({ visible: true })
+    expect(t.toWatch('desk.event')).toContainEqual({ v: 1, type: 'desk.event', name: 'shown' })
+  })
+
+  it('does not leave her hidden when the watch process is gone', async () => {
+    const t = await watched('voice\nmeeting\n')
+    t.fromWatch({ type: 'desk.quiet', reason: 'meeting', on: true })
+    t.desks.at(-1)!.events.onExit('1')
+    expect(hidden(t)).toMatchObject({ visible: true })
+  })
+
+  it('speaks her lines about a meeting in it, and no other line', async () => {
+    const t = await watched('voice\nmeeting\n')
+    t.fromWatch({ type: 'desk.state', meeting: true })
+    t.fromWatch({ type: 'desk.say', kind: 'meeting', pose: 'bow', text: '……我先躲开。', voiced: true })
+    expect(t.voiceSays()).toMatchObject([{ text: '……我先躲开。' }])
+    t.fromWatch({ type: 'desk.say', kind: 'event', text: '到点了。', voiced: true })
+    expect(t.voiceSays()).toHaveLength(1)
+  })
+
+  it('tells the subscriber the states that the watchers own', async () => {
+    const t = await watched('voice\nmeeting\nfocus\n')
+    const { received } = await t.subscribe()
+    t.fromWatch({ type: 'desk.state', meeting: true, focus: false })
+    await vi.waitFor(() => expect(received.text).toContain('{"v":1,"event":"state","meeting":true,"focus":false}'))
+  })
+
+  it('takes over the watchers of the second part that the watch process runs', async () => {
+    const all = ['game', 'apps', 'meeting', 'volume', 'screen', 'focus']
+    const t = await watched(`voice\n${all.join('\n')}\n`)
+    expect(t.toWatch('desk.start')).toEqual([{ v: 1, type: 'desk.start', items: all }])
+    t.fromWatch({ type: 'desk.running', items: all })
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice', ...all] })
+  })
+
   it('stops the watch process with the layer', async () => {
     const t = await watched('voice\nbattery\n')
     await t.layer.dispose()

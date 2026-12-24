@@ -5,14 +5,14 @@
  *
  * No judgement is made here. The text of a line is never logged.
  */
-import type { DeskItem } from '../shared/desk'
+import type { DeskItem, DeskQuietReason } from '../shared/desk'
 import type { ControlCommand, DeskEvent, TriggerName } from '../shared'
 import type { WatchInbound, WatchOutbound } from '../watch/messages'
 import type { MovedItem } from './moved'
 import type { Clock, Logger, TimerHandle } from './ports'
 import type { SpawnProcess } from './process-child'
 
-import { deskItems } from '../shared/desk'
+import { deskItems, deskQuietReasons } from '../shared/desk'
 import { watchOutboundChannel } from '../watch/messages'
 import { logLine } from './ports'
 import { ProcessSupervisor } from './process-child'
@@ -27,6 +27,8 @@ export const isDeskCommand = (command: ControlCommand): command is DeskCommand =
 /** What the main layer knows of her window and of the reasons to be quiet. */
 export interface WindowState {
   hidden: boolean
+  /** A command hid her: not the switch of her menu. */
+  userHidden: boolean
   meeting: boolean
   dnd: boolean
   game: boolean
@@ -44,6 +46,16 @@ export const POSE_TRIGGERS: Readonly<Record<string, TriggerName>> = Object.freez
   plugGreen: 'charging',
   netDown: 'netDown',
   netUp: 'netUp',
+  bow: 'meeting',
+  volUpLow: 'volume',
+  volUpMid: 'volume',
+  volUpHigh: 'volume',
+  volDownLow: 'volume',
+  volDownMid: 'volume',
+  volDownHigh: 'volume',
+  unmute: 'unmute',
+  screenDim: 'screenDim',
+  screenBright: 'screenBright',
 })
 
 export type PowerEvent = 'lock' | 'unlock' | 'suspend' | 'resume' | 'power'
@@ -64,7 +76,13 @@ export interface DeskOptions {
   window: () => WindowState
   publish: (event: DeskEvent) => void
   /** Shows a line, and says it when it is `voiced`. `false`: she is hidden or quiet now. */
-  show: (line: { text: string, japanese?: string, voiced: boolean, trigger?: TriggerName }) => boolean
+  show: (line: { text: string, japanese?: string, voiced: boolean, trigger?: TriggerName, aboutMeeting?: boolean }) => boolean
+  /** A watcher asks her to be quiet, or lets her be. */
+  quiet: (reason: DeskQuietReason, on: boolean) => void
+  /** Whether the watchers see a meeting, for her voice. */
+  meeting: (on: boolean) => void
+  /** A gesture without a line. */
+  act: (trigger: TriggerName) => void
   watchPower?: (callback: (event: PowerEvent) => void) => () => void
 }
 
@@ -100,7 +118,10 @@ export class Desk {
       logger: this.options.logger,
       onMessage: (message: WatchEvent) => this.handle(message),
       onSpawn: () => this.configureChild(),
-      onLost: () => this.running = [],
+      onLost: () => {
+        this.running = []
+        this.release()
+      },
     })
     this.supervisor.start()
     this.stopPower = this.options.watchPower?.(event => this.send({ v: 1, type: 'desk.system', event }))
@@ -114,6 +135,19 @@ export class Desk {
     this.clear(this.armTimer)
     this.supervisor?.stop()
     this.running = []
+    this.release()
+  }
+
+  /** Nobody watches any more: she is not left hidden or quiet for it. */
+  private release(): void {
+    for (const reason of deskQuietReasons)
+      this.options.quiet(reason, false)
+    this.options.meeting(false)
+  }
+
+  /** A command showed her. */
+  shown(): void {
+    this.send({ v: 1, type: 'desk.event', name: 'shown' })
   }
 
   /** What the watch process really does now. */
@@ -221,6 +255,7 @@ export class Desk {
           ...(message.japanese === undefined ? {} : { japanese: message.japanese }),
           voiced: message.voiced,
           ...(trigger === undefined ? {} : { trigger }),
+          ...(message.kind === 'meeting' ? { aboutMeeting: true } : {}),
         })
         if (!shown)
           return
@@ -238,6 +273,21 @@ export class Desk {
       case 'desk.nag':
         this.options.publish({ event: 'nag', sit: message.sit, meal: message.meal })
         return
+      case 'desk.quiet':
+        this.options.quiet(message.reason, message.on)
+        return
+      case 'desk.act': {
+        const trigger = POSE_TRIGGERS[message.pose]
+        if (trigger !== undefined)
+          this.options.act(trigger)
+        return
+      }
+      case 'desk.state': {
+        const { v: _v, type: _type, ...state } = message
+        this.options.meeting(state.meeting === true)
+        this.options.publish({ event: 'state', ...state })
+        return
+      }
       case 'desk.log':
         this.options.logger.info(logLine(`desk-${message.event}`, {
           ...(message.kind === undefined ? {} : { kind: message.kind }),

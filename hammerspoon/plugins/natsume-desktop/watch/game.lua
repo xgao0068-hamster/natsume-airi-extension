@@ -117,8 +117,8 @@ function Ga.start(D)
   D.flushBacklog = flush
   C.on("chat.closed", function() C.after(2, flush) end)   -- 关卡后补说（#223）；正在补、刚歇着的照旧由 flush 自己挡
 
-  local function update()
-    local on, bid = front()
+  -- 前台是不是游戏这件事变了：自己查到的和扩展说的（remote.lua）都走这里
+  local function apply(on, bid)
     if on == F.game then return end
     F.game = on
     if on then restUntil = 0 end                           -- 又进游戏：下次切出来马上补，不接着歇
@@ -132,7 +132,18 @@ function Ga.start(D)
       if osu and osu.leaving and osu.owns(prev) then osu.leaving(flush) else flush() end
     end
   end
+  -- 扩展接管了（moved 里有 game）就不自己看前台，等它说
+  local function update()
+    if D.taken and D.taken("game") then return end
+    apply(front())
+  end
   Ga.update = update
+  -- 切出的是哪个游戏这边自己记（osu! 的收工小结要用），不从控制口传应用名
+  function Ga.apply(on)
+    local _, bid = front()
+    apply(on == true, on and bid or nil)
+  end
+  Ga.handover = update
 
   C.keep(hs.application.watcher.new(function(_, ev)
     if ev == hs.application.watcher.activated or ev == hs.application.watcher.terminated then update() end
@@ -140,7 +151,7 @@ function Ga.start(D)
   F.game = false
   update()
 
-  Ga.test = { set = function(on) F.game = not on; local f = front; front = function() return on, "test" end; update(); front = f end }
+  Ga.test = { set = function(on) F.game = not on; apply(on and true or false, "test") end }
   return Ga
 end
 

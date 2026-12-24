@@ -430,6 +430,79 @@
    }
   },
   {
+   "label": "desk: with her own use of the microphone",
+   "command": {
+    "type": "desk",
+    "meeting": false,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": true,
+    "chatOpen": false,
+    "micSelf": true
+   },
+   "line": "{\"v\":1,\"type\":\"desk\",\"meeting\":false,\"focus\":false,\"game\":false,\"wechat\":false,\"wechatNight\":true,\"studying\":false,\"appQuiet\":false,\"appMore\":false,\"busy\":true,\"chatOpen\":false,\"micSelf\":true}",
+   "message": {
+    "v": 1,
+    "type": "desk",
+    "meeting": false,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": true,
+    "chatOpen": false,
+    "micSelf": true
+   }
+  },
+  {
+   "label": "desk-config: the settings of the second part",
+   "command": {
+    "type": "desk-config",
+    "config": {
+     "appModes": {
+      "com.example.editor": "quiet",
+      "com.example.player": "more"
+     },
+     "meeting": false,
+     "perApp": true
+    }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-config\",\"config\":{\"appModes\":{\"com.example.editor\":\"quiet\",\"com.example.player\":\"more\"},\"meeting\":false,\"perApp\":true}}",
+   "message": {
+    "v": 1,
+    "type": "desk-config",
+    "config": {
+     "appModes": {
+      "com.example.editor": "quiet",
+      "com.example.player": "more"
+     },
+     "meeting": false,
+     "perApp": true
+    }
+   }
+  },
+  {
+   "label": "desk-event: a check of the meeting",
+   "command": {
+    "type": "desk-event",
+    "name": "meeting-test-on"
+   },
+   "line": "{\"v\":1,\"type\":\"desk-event\",\"name\":\"meeting-test-on\"}",
+   "message": {
+    "v": 1,
+    "type": "desk-event",
+    "name": "meeting-test-on"
+   }
+  },
+  {
    "label": "desk-spent",
    "command": {
     "type": "desk-spent",

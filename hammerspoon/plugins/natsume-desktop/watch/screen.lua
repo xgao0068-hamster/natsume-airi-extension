@@ -37,11 +37,17 @@ function Sc.start(D)
   end
   D.on("wake", function() quietUntil = D.now() + 10; last = nil end)
 
+  -- 扩展接管了（moved 里有 screen）：深浅外观归它；亮度轮询还在这边（它不搬）
+  local function theirs() return D.owned ~= nil and D.owned("screen") end
   C.keep(hs.distributednotifications.new(function()
+    if theirs() then return end
     C.after(0.5, function() act(hs.host.interfaceStyle() == "Dark" and "screenDim" or "screenBright") end)
   end, "AppleInterfaceThemeChangedNotification"):start())
 
-  D.on("unlockedQuiet", function() C.after(2, function() act("screenBright") end) end)
+  D.on("unlockedQuiet", function()
+    if theirs() and D.owned("unlock") then return end       -- 解锁和屏幕都归扩展时它自己挡光
+    C.after(2, function() act("screenBright") end)
+  end)
 
   Sc.test = { pick = Sc.pick, bright = function() return act("screenBright") end, dim = function() return act("screenDim") end }
   return Sc
