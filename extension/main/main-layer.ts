@@ -5,8 +5,9 @@ import type { ControlSocket } from './control-socket'
 import type { PowerEvent, SpawnWatch } from './desk'
 import type { BodyState } from './director'
 import type { PetPart } from './life/petting'
+import type { AccompanyAct } from '../shared/performances'
 import type { OfficialWindow } from './official-windows'
-import type { DeskQuietReason } from '../shared/desk'
+import type { BeatPermission, DeskQuietReason } from '../shared/desk'
 import type { MovedItem } from './moved'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
 import type { SummonState } from './raycast-greet'
@@ -16,7 +17,7 @@ import type { SpawnChild } from './supervisor'
 import type { SpawnVoice } from './voice-child'
 
 import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, TRIGGER_NAMES } from '../shared'
-import { THROW_SPEED } from '../shared/performances'
+import { ACCOMPANY_ACTS, THROW_SPEED } from '../shared/performances'
 import { frameIn } from '../shared/stage-frame'
 import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
@@ -26,6 +27,7 @@ import { Director } from './director'
 import { DragTracker, withSway } from './drag-tracker'
 import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, sizeForScale, workAreaFor, workAreaForDockX } from './geometry'
 import { createGuard, guardClock } from './guard'
+import { Accompany } from './life/accompany'
 import { loadSpots, encodeSpots } from './life/spot-store'
 import { Roaming } from './life/roaming'
 import { MouseGate } from './mouse-gate'
@@ -181,6 +183,9 @@ const MINOR_STAGE_FAULTS: readonly string[] = [
   'anchors-failed',
   'pose-failed',
   'turn-failed',
+  // She is drawn without the light, or without what goes by her textures.
+  'sheen-failed',
+  'textures-unread',
 ]
 /** The fault names that may be written to the log. A fault with another name is logged by its size only. */
 const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'cubism-core-missing', 'stage-start-failed', 'webgl-context-lost']
@@ -240,6 +245,8 @@ export class MainLayer {
   private readonly quietReasons = new Set<string>()
   /** The reasons of the desktop watchers. A `quiet` command neither sets nor clears them. */
   private readonly deskQuiet = new Set<DeskQuietReason>()
+  /** What the watch process said last about the beat, for the question `beats`. */
+  private beats: { listening: boolean, permission: BeatPermission, failed: boolean, period?: number } = { listening: false, permission: 'unknown', failed: false }
   private game = false
   /** Whether Hammerspoon has her own voice muted, as it told last. */
   private ownMuted: boolean | undefined
@@ -248,6 +255,10 @@ export class MainLayer {
   /** The drawn body in the window, as the stage measured it. */
   private figure: { x: number, y: number, width: number, height: number } | undefined
   private chin: number | undefined
+  /** How far one cycle of her step goes at the size that the stage shows, in points. */
+  private stride: number | undefined
+  /** The stage shows a walk now. */
+  private walking = false
   private lastWorldKey: string | undefined
   /** The seat line of the sit pose and the grip point of the carried pose in the window, as the stage measured them. */
   private poses: { sit?: { seatY: number, bottom: number }, grip?: { x: number, y: number } } = {}
@@ -269,6 +280,8 @@ export class MainLayer {
   /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */
   private speechSource: 'answer' | 'control' | undefined
   private readonly director: Director
+  /** What she does with a song and with osu!. */
+  private readonly accompany: Accompany
   private readonly roaming: Roaming | undefined
   /** What she does when you call Raycast. */
   private readonly greeting: RaycastGreeting | undefined
@@ -292,6 +305,9 @@ export class MainLayer {
       hour: deps.performance?.hour ?? (() => new Date().getHours()),
       guard: (name, callback) => this.guard(name, callback),
       calm: () => this.disposed || this.quiet || !this.effectiveVisible(),
+      calmInGame: () => this.disposed || this.quietBesidesGame || !this.effectiveVisible(),
+      company: () => this.accompany.company,
+      listening: () => this.accompany.listening,
       cursor: () => this.cursorFromHead(),
       pointer: () => this.pointerFromHead(),
       idle: deps.readIdle,
@@ -309,6 +325,49 @@ export class MainLayer {
     })
     this.roaming = deps.spots && this.createRoaming(deps.spots)
     this.greeting = deps.summon && this.createGreeting(deps.summon)
+    this.accompany = this.createAccompany()
+  }
+
+  /** What she does with a song and with osu!. This gives it what it needs of the layer. */
+  private createAccompany(): Accompany {
+    const { clock, performance } = this.deps
+    /** What forbids it both with a song and in osu!. */
+    const away = (): boolean => this.disposed || !this.stageReady || !this.effectiveVisible()
+      || this.speech?.recording === true || this.drag.active || this.motion === 'air' || this.motion === 'held'
+      || this.deps.readIdle?.().locked === true
+    return new Accompany({
+      clock,
+      guard: (name, callback) => this.guard(name, callback),
+      random: performance?.random ?? Math.random,
+      still: () => away() || this.quiet || this.fullscreen || this.roaming?.travelling === true,
+      osuStill: () => away() || this.quietBesidesGame,
+      sitting: () => this.motion === 'sitting',
+      inward: () => this.inward(),
+      groove: state => this.postToStage({ v: 1, type: 'groove.set', ...state }),
+      listenBeats: on => this.desk?.listenBeats(on),
+      keepBeat: beat => this.postToStage({ v: 1, type: 'groove.beat', ...(beat ? { beat } : {}) }),
+      playing: on => this.postToStage({ v: 1, type: 'stage.mode', game: on }),
+      facing: degrees => this.postToStage({ v: 1, type: 'facing.set', degrees }),
+      perform: (performed, inGame) => void this.director.accompany(performed, inGame),
+      glance: () => {
+        const place = this.cursorFromHead()
+        if (place)
+          this.postToStage({ v: 1, type: 'gaze.set', ...place, durationMs: 2200 })
+      },
+      bubble: text => this.postToStage({ v: 1, type: 'bubble.show', text }),
+      hideBubble: () => this.postToStage({ v: 1, type: 'bubble.hide' }),
+      goHome: () => this.supervisor?.send({ v: 1, type: 'body.home' }),
+    })
+  }
+
+  /** To which side the middle of her screen is: -1 is left. */
+  private inward(): -1 | 1 {
+    const figure = this.figureOnScreen()
+    const window = this.window
+    if (!figure || !window || window.isDestroyed())
+      return -1
+    const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
+    return figure.x + figure.width / 2 > area.x + area.width / 2 ? -1 : 1
   }
 
   private createGreeting(store: NonNullable<MainLayerDeps['summon']>): RaycastGreeting {
@@ -336,7 +395,8 @@ export class MainLayer {
   private summonState(): SummonState {
     return {
       hidden: !this.stageReady || !this.effectiveVisible(),
-      game: this.quietReasons.has('game') || this.deskQuiet.has('game'),
+      // osu! is a game, whether or not a watcher says so: no curtsy in it.
+      game: this.quietReasons.has('game') || this.deskQuiet.has('game') || this.accompany.inOsu,
       quiet: this.quiet,
       silenced: this.speech?.silenced ?? false,
       voice: this.speech?.taken().includes('voice') === true,
@@ -366,6 +426,7 @@ export class MainLayer {
       engaged: () => this.director.engaged,
       attendedAt: () => this.director.lastAttended,
       energy: () => this.director.energy,
+      noWalk: () => this.accompany.soundOn,
       send: message => this.supervisor?.send(message) ?? false,
       depart: () => this.director.depart(),
       perform: performed => void this.director.play(performed, PRIORITY.idle),
@@ -512,6 +573,23 @@ export class MainLayer {
         }),
         quiet: (reason, on) => this.setDeskQuiet(reason, on),
         meeting: on => this.speech?.ownMeeting(on),
+        music: (event) => {
+          if (!this.disposed)
+            this.accompany.song(event)
+        },
+        osu: (state) => {
+          if (!this.disposed)
+            this.accompany.game(state)
+        },
+        beat: (beat) => {
+          if (this.disposed)
+            return
+          this.beats = { ...this.beats, period: beat?.period }
+          this.accompany.beat(beat)
+        },
+        beatState: (state) => {
+          this.beats = state ?? { ...this.beats, listening: false, failed: false, period: undefined }
+        },
         act: (trigger) => {
           if (!this.disposed && this.window && !this.quiet && this.effectiveVisible())
             this.director.trigger(trigger)
@@ -591,6 +669,7 @@ export class MainLayer {
     this.blindTimer = undefined
     this.clearSpeechTimer()
     this.clearFaceTimers()
+    this.accompany.dispose()
     this.director.dispose()
     this.roaming?.dispose()
     this.greeting?.dispose()
@@ -697,6 +776,8 @@ export class MainLayer {
     this.roaming?.cancel()
     this.director.reset()
     this.figure = undefined
+    this.stride = undefined
+    this.walking = false
     this.chin = undefined
     this.lastWorldKey = undefined
     this.gate?.setDragging(false)
@@ -797,13 +878,16 @@ export class MainLayer {
       case 'stage.figure':
         this.figure = message.rect
         this.chin = message.chin
+        this.stride = message.stride
         this.poses = { sit: message.sit, grip: message.grip }
         this.sendWorld()
         return
       case 'menu.open':
+        this.roaming?.halt()
         this.openMenu(window, message)
         return
       case 'body.tap':
+        this.roaming?.halt()
         if (this.canInteract() && !this.quiet)
           this.reactToTap(message.part)
         return
@@ -967,6 +1051,7 @@ export class MainLayer {
     this.applyVisibility(window)
     for (const message of this.queued.splice(0))
       this.postToStage(message)
+    this.accompany.reset()
     // The page sent its figure before it said it is ready, so the body has its world. The first `body.home`
     // may have come before that world.
     if (this.returnHome) {
@@ -1183,6 +1268,11 @@ export class MainLayer {
   private postToStage(message: StageInbound): void {
     if (message.type === 'bubble.show' || message.type === 'bubble.hide')
       this.speech?.bubbleChanged()
+    // Her own voice is not the song: the beat is not listened for while she speaks.
+    if (message.type === 'speech.start')
+      this.desk?.holdBeats(Math.min(600_000, message.durationMs + 300))
+    else if (message.type === 'speech.stop')
+      this.desk?.holdBeats(0)
     const window = this.window
     if (!window || window.isDestroyed())
       return
@@ -1212,6 +1302,11 @@ export class MainLayer {
   /** Any quiet reason, a game too: she says nothing and shows no face. */
   private get quiet(): boolean {
     return this.quietReasons.size > 0 || this.deskQuiet.size > 0
+  }
+
+  /** A quiet reason that is not a game. osu! goes on in a game, and in nothing else. */
+  private get quietBesidesGame(): boolean {
+    return [...this.quietReasons, ...this.deskQuiet].some(reason => reason !== 'game')
   }
 
   // ---------------------------------------------------------------------------
@@ -1336,6 +1431,8 @@ export class MainLayer {
         this.director.stop()
       this.lastSentVisible = visible
       this.postToStage({ v: 1, type: 'visibility.set', visible })
+      // Hidden, she does not move to a song, and nothing is listened to for it.
+      this.accompany.refresh()
     }
     this.enforceOfficial()
   }
@@ -1359,9 +1456,17 @@ export class MainLayer {
         return moved
       },
       readPlaces: () => this.roaming?.status() ?? { places: [], stay: false },
+      readBeats: () => ({
+        listening: this.beats.listening,
+        permission: this.beats.permission,
+        failed: this.beats.failed,
+        ...(this.beats.listening && this.beats.period ? { period: this.beats.period } : {}),
+      }),
       onSubscriberGone: () => {
         this.speech?.forgetSender()
         this.desk?.forgetSender()
+        // Nobody records you any more.
+        this.accompany.refresh()
       },
       onSubscribed: () => this.desk?.subscribed(),
     })
@@ -1400,6 +1505,10 @@ export class MainLayer {
     // It tells whether she left: there may be nowhere to go.
     if (command.type === 'roam')
       return this.roaming?.moveNow() ?? false
+    if (command.type === 'walk') {
+      const way = { ...(command.by === undefined ? {} : { by: command.by }), ...(command.x === undefined ? {} : { x: command.x }) }
+      return this.roaming?.walk(way) ?? false
+    }
     this.runCommand(window, command)
     return this.stageReady
   }
@@ -1421,6 +1530,8 @@ export class MainLayer {
       case 'voice-gate':
         this.answerMute(command.muted)
         this.speech?.command(command)
+        // A recording began or ended.
+        this.accompany.refresh()
         return
       case 'voice-stop':
       case 'voice-hold':
@@ -1451,6 +1562,7 @@ export class MainLayer {
         return
       }
       case 'hide':
+        this.roaming?.cancel()
         this.wantVisible = false
         this.applyVisibility(window)
         return
@@ -1532,6 +1644,10 @@ export class MainLayer {
         this.director.stop()
     }
     this.applyVisibility(window)
+    // She goes nowhere while she is quiet: a walk ends now, not at the next look of the clock.
+    if (this.quiet || !this.effectiveVisible())
+      this.roaming?.cancel()
+    this.accompany.refresh()
     // No motion changes when quiet turns while she sits or stands, so the stage is told again: her seat stops or
     // moves on, and what the stage adds of its own stops or comes back. In the air and held, the next frame says it.
     if (this.motion === 'sitting')
@@ -1588,6 +1704,9 @@ export class MainLayer {
     const action = ACTION_NAMES.find(item => `action.${item}` === name)
     if (face !== undefined || action !== undefined)
       this.director.play({ face, action }, PRIORITY.user)
+    const accompany = ACCOMPANY_ACTS.find(item => item === name)
+    if (accompany !== undefined)
+      this.accompany.demo(accompany satisfies AccompanyAct)
   }
 
   // ---------------------------------------------------------------------------
@@ -1611,8 +1730,12 @@ export class MainLayer {
       onFrame: frame => this.handleFrame(frame),
       onHint: hint => this.handleHint(hint),
       onPointer: ({ windowId, type: _type, v, ...pointer }) => {
-        if (this.stageReady && this.effectiveVisible() && this.window?.nativeId?.() === windowId)
-          this.postToStage({ v, type: 'pointer.native', ...pointer })
+        if (!this.stageReady || !this.effectiveVisible() || this.window?.nativeId?.() !== windowId)
+          return
+        // A press on her ends a walk at once, before it is known what kind of click it is.
+        if (pointer.phase === 'down')
+          this.roaming?.halt()
+        this.postToStage({ v, type: 'pointer.native', ...pointer })
       },
       onMenuResult: message => this.handleMenuResult(message),
       onTrip: message => this.roaming?.report(message),
@@ -1675,6 +1798,8 @@ export class MainLayer {
     if (frame.events.includes('landed'))
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     this.showMotion(frame)
+    // The window is at its new place: the stage gets the frame of the step that goes with it.
+    this.showWalk(frame.walk)
     this.roaming?.frame(frame)
     if (frame.events.includes('ledge-gone'))
       this.director.ledgeGone()
@@ -1686,6 +1811,15 @@ export class MainLayer {
       this.savedDockX = left
       this.queuePlacementSave()
     }
+  }
+
+  /** Tells the stage how she walks now, and once that she no longer does. */
+  private showWalk(walk: Extract<BodyOutbound, { type: 'body.frame' }>['walk']): void {
+    if (walk)
+      this.postToStage({ v: 1, type: 'walk.set', dir: walk.dir, phase: walk.phase, speed: walk.speed })
+    else if (this.walking)
+      this.postToStage({ v: 1, type: 'walk.set', dir: 0 })
+    this.walking = walk !== undefined
   }
 
   /** The line of the seat goes on to the stage. The body process sends it only while she is held. */
@@ -1707,6 +1841,7 @@ export class MainLayer {
     if (!window || window.isDestroyed())
       return
     this.cancelDrag()
+    this.showWalk(undefined)
     this.roaming?.bodyRestarted()
     this.fullscreen = false
     // The body does not know where it was. The window goes home on its display, and the body ticks slowly again.
@@ -1754,6 +1889,7 @@ export class MainLayer {
       windowX: bounds.x,
       windowY: bounds.y,
       figure: { x: figure.x, y: figure.y, width: figure.width, height: figure.height },
+      ...(this.stride === undefined ? {} : { stride: this.stride }),
       ...(this.poses.sit ? { sit: { seatY: this.poses.sit.seatY, bottom: this.poses.sit.bottom } } : {}),
       ...(ownWindowId === undefined ? {} : { ownWindowId }),
     }
@@ -1786,6 +1922,9 @@ export class MainLayer {
     own = false,
   ): void {
     this.motion = state === 'landing' ? 'standing' : state
+    // The stage ends a walk by itself when she does anything but stand.
+    if (this.motion !== 'standing')
+      this.walking = false
     this.board = state === 'sitting' && board
     this.director.motion(state satisfies BodyState, vx, vy, impact, own)
     this.postToStage({
@@ -1799,6 +1938,8 @@ export class MainLayer {
       ...(eta === undefined ? {} : { eta }),
       ...this.calmFlag(),
     })
+    // Held and in the air, she does not move to a song.
+    this.accompany.refresh()
   }
 
   /** Quiet, a game, do-not-disturb, and hidden: the stage adds nothing of its own to a throw or to a seat. */

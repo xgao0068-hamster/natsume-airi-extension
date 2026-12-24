@@ -1,11 +1,12 @@
 /** What a watcher gets, and what it is asked. Each watcher has its own context, so that one failure stops only it. */
-import type { DeskQuietReason, DeskState, deskEventNames } from '../shared/desk'
+import type { DeskQuietReason, DeskState, MusicEvent, OsuCue, OsuScreen, deskEventNames } from '../shared/desk'
 import type { Flags } from './gate'
 import type { CalendarEvent, Lines } from './lines'
 import type { SayOptions, Scheduler } from './say'
 import type { DeskConfig } from './settings'
+import type { OsuLine } from './osu-log'
 import type { StateKey } from './state'
-import type { SenseFact } from './system'
+import type { NowPlaying, SenseFact } from './system'
 
 export type AskWhat = 'greet' | 'bed' | 'back'
 
@@ -43,12 +44,18 @@ export interface WatchContext {
   /** Whether the network has a link, and whether a page on the Internet answers. */
   online: () => boolean
   probe: () => Promise<boolean>
+  /** The system "now playing". `netease`: also ask whether NetEase plays. `undefined` when it cannot be read. */
+  nowPlaying: (netease: boolean, callback: (now: NowPlaying | undefined) => void) => void
+  /** What the song does. */
+  music: (event: MusicEvent) => void
+  /** The screen of osu!, and what happened. */
+  osu: (state: { screen: OsuScreen, move: boolean, cue?: OsuCue, long?: boolean }) => void
 }
 
 export type DeskEventName = typeof deskEventNames[number]
 
 /** What the sensors report. */
-export type Fact = SenseFact | { kind: 'focus', on: boolean }
+export type Fact = SenseFact | { kind: 'focus', on: boolean } | { kind: 'osu', line: OsuLine }
 
 export interface Watcher {
   /** Every 10 seconds, not during a game. `idle` is how long the keyboard and the pointer rest, in seconds. */

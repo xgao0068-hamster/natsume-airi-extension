@@ -1,14 +1,22 @@
 import { describe, expect, it } from 'vitest'
 
 import { controlChannel, stageInboundChannel } from './messages'
-import { ACT_NAMES, ACTION_NAMES, FACE_NAMES, resolveFaceName, TRIGGER_NAMES } from './performances'
+import { ACCOMPANY_ACTS, ACT_NAMES, ACTION_NAMES, FACE_NAMES, resolveFaceName, TRIGGER_NAMES } from './performances'
 
 describe('the names of faces and actions', () => {
   it('lists every trigger, face, and action once', () => {
     expect(new Set(ACT_NAMES).size).toBe(ACT_NAMES.length)
-    expect(ACT_NAMES).toHaveLength(TRIGGER_NAMES.length + FACE_NAMES.length + ACTION_NAMES.length)
+    expect(ACT_NAMES).toHaveLength(TRIGGER_NAMES.length + FACE_NAMES.length + ACTION_NAMES.length + ACCOMPANY_ACTS.length)
     expect(ACT_NAMES).toContain('face.smug')
     expect(ACT_NAMES).toContain('action.nod')
+  })
+
+  it('reads each face by its own name, however it is written', () => {
+    // Some names have capital letters. A name that is read as no face is a face that never shows.
+    for (const name of FACE_NAMES) {
+      for (const written of [name, name.toLowerCase(), name.toUpperCase(), ` ${name} `])
+        expect(resolveFaceName(written), written).toBe(name)
+    }
   })
 
   it('reads the names of a `react` command, with the old ones', () => {

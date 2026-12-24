@@ -47,14 +47,14 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/mesh-refine.ts` | The points that the large triangles of the hair and the skirt get when a model loads. |
 | `src/speed-lines.ts` | The short lines of a throw, a spin, and a sneeze. |
 | `src/light.ts` | The faint color of the evening and the night. |
-| `src/material-light.ts`, `src/material-light-view.ts` | The light that slides over her hair, the glint of her bow, the rim of the skirt, and the light from behind: the rules (tested) and the drawing (on the black-box list). |
+| `src/material-light.ts`, `src/material-light-view.ts` | The light that slides over her hair, the glint of her bow, the rim of the skirt, and the light from behind: the rules and the drawing (tested on a fake WebGL; how it looks is on the black-box list). |
 | `src/governor.ts` | The rates on the battery and on a slow machine. |
 | `src/texture-events.ts` | The switches of the offline preview for these. |
 | `src/resolution.ts` | How sharp the canvas is: it follows the ratio of the screen, and is twice as fine as it, up to 4. |
 | `src/pointer.ts` | The drag message for a pointer event, with the time of the event. |
 | `src/bridge.ts`, `src/geometry.ts` | The checked bridge and rectangle helpers. |
 
-Every file with logic has a test next to it. `stage-scene.ts`, `stage-app.ts`, `bubble.ts`, `symbol-view.ts`, `shadow-view.ts`, and `material-light-view.ts` have none,
+Every file with logic has a test next to it. `stage-scene.ts`, `stage-app.ts`, `bubble.ts`, `symbol-view.ts`, and `shadow-view.ts` have none,
 because they need a browser, WebGL, and the Cubism Core. They are on the black-box list.
 
 ## Poses

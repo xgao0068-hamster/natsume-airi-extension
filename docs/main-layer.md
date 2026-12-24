@@ -88,7 +88,7 @@ The guard is removed when the layer stops.
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
 The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, `subscribe`, `airi-state`, `falls`,
-`places`, `roam`, and `open-chat`; the shapes
+`places`, `roam`, `walk`, and `open-chat`; the shapes
 are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
 answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
@@ -96,7 +96,8 @@ taken, but the stage page is not ready yet, so nothing shows. A `say`, or a `spe
 with `hidden` or `quiet` when she is hidden or quiet, and nothing is shown. The sender must not speak the line then.
 
 `act` does one thing from the list in `extension/shared/performances.ts`: a trigger (`success`), a face
-(`face.smug`), or an action (`action.nod`). Another name is refused. `react` is the older command: it takes the
+(`face.smug`), an action (`action.nod`), or one of the reactions to music and osu! (`music.start`, `osu.pass`).
+Another name is refused. `react` is the older command: it takes the
 name of a face.
 
 `speak` moves the mouth for `durationMs`; 0 stops a mouth that `speak` started, and leaves the mouth of an
@@ -120,6 +121,9 @@ her own began and how it ended. `last` is absent before the first trip.
 `roam` sends her to another place now, without the wait and the count of the hour. It answers `ok: false` with
 `not-ready` when she does not leave: there is no place to go to, or something keeps her (quiet, a full screen, a
 talk, your hand, or the menu item to stay).
+
+`walk` walks her along the edge that she stands on: `by` points to a side (positive to the right), or `x`, a place
+on the screen. Without both she goes 300 points to the right. It answers like `roam`, also while she sits.
 
 `subscribe` keeps the connection open, without the idle time limit. The layer writes
 `{"v":1,"event":"touch"}` for a tap on her head, `fell` for a window that closed, and `shake` for one that shook
@@ -282,12 +286,28 @@ least 4 minutes apart. After you put her down she stays 10 minutes, and after a 
 in the way ignores these. She does not go in quiet (a meeting, a game, do not disturb, the menu item), in a full
 screen, or when the menu item 「待在这里别动」 is on, which lasts until midnight.
 
+**The walk.** A way of 60 to 700 points along the edge that she stands on (the Dock edge, or the top edge of a
+window) is walked. For another edge she walks first when that helps: to the end of a window before she goes down,
+and toward the goal when no jump reaches it from where she is. `walk.ts` has the rules of the step. The stage says
+how far one cycle of it goes at her size, and the body moves her window by the same way, so the planted foot stays
+on its place. A walk is a whole number of cycles, so it ends within half a cycle of the place. About one cycle
+goes in a second, faster in a hurry and slower when she is sleepy. A walk counts as a trip.
+
+While a song plays or osu! is in front she takes no walk: the `walk` command is refused, and a trip goes by jumps
+(`body.go` with `noWalk`). A walk that already runs when a song begins goes to its end, and she does not move to
+the song while she is on a trip.
+
+On the way she may stop once to look round. At the end of a window she looks down, and then stays, sits, walks a
+little back, or jumps down. When her energy drops under 30 on the way, she sits down where she is on a window, and
+stops on the Dock edge. Your hand, a click, quiet, a full screen, a game, and a window that moves, closes, or comes
+in front of the way stop her at once.
+
 **The jump.** The main layer sends `body.go` with a place; the body process picks the top edge or the seat within
 150 points of it and finds the jumps (`extension/body/hop.ts`). One jump goes at most 500 points to a side and 350
-up; else she rests once on the way, and else she does not go. A short way on the same edge is one or two small
-hops: there is no walk yet. She does not go to the window in front, to a display with a full-screen window, or to
-a place within 200 points of the pointer, which is looked at again as she crouches. `body.trip` tells the crouch
-before each jump and how the trip ended, with a code of `TRIP_REASONS`. Your hand, a throw, a closed window, a
+up; else she rests once on the way, and else she does not go. A short way on the same edge that is not walked is
+one or two small hops. She does not go to the window in front, to a display with a full-screen window, or to
+a place within 200 points of the pointer, which is looked at again as she crouches or sets out. `body.trip` tells
+the crouch before each jump, the walk and its stops, and how the trip ended, with a code of `TRIP_REASONS`. Your hand, a throw, a closed window, a
 game, and a call home end a trip. After she landed by herself, clicks go through her until the pointer has been on
 her and left.
 
@@ -419,16 +439,24 @@ application name. A file that is missing, longer than 16 KB, or wrong has no pla
 ## The watchers
 
 The status observers of Hammerspoon (`unlock`, `sitting`, `meal`, `battery`, `net`, `game`, `apps`,
-`meeting`, `volume`, `screen`, `focus`) run in a utility process of their own (`extension/watch/`, built as `watch.mjs`), only when the file `moved` has one of them and
+`meeting`, `volume`, `screen`, `focus`, `music`, `osu`) run in a utility process of their own (`extension/watch/`, built as `watch.mjs`), only when the file `moved` has one of them and
 `voice`. It is supervised apart from the body and the voice: after three failures in a row the watchers go
 back to Hammerspoon. `desk.ts` gives it what only the main process can read (idle time, lock, sleep, power,
 the state of her window), shows the lines that it picks, and passes what goes to and from Hammerspoon over
 the control socket (`desk`, `desk-config`, `desk-spent`, `desk-event`, `desk-facts`, and the events `said`,
 `mark`, `ask`, `nag`, `state`). The log has the kind of a line and the reason, never its text. The behaviour
-is listed in `hammerspoon-move-batch2.md`.
+is listed in `hammerspoon-move-batch2.md` and `hammerspoon-move-batch3.md`.
+
+For `music` and `osu` the process only says what happens (`desk.music`, `desk.osu`). What she does with it,
+and when she may, is in `main/life/accompany.ts`: during a play of osu! it is the one thing that goes on
+although a game keeps her quiet. The stage draws the moves that go on for long (`stage/src/groove.ts`) at
+its rest rate.
 
 The observers that need macOS notifications get them from `natsume-sense` (`extension/watch/sense.swift`),
-which the watch process starts once for each source. A watcher can also ask the layer to hide or silence her
+which the watch process starts once for each source. The system "now playing" is read by `nowplaying.js`
+with one `osascript` that stays, and the log of osu! by `osu-log.ts`. The beat of the sound comes from
+`natsume-beats` (`beats.swift`, `beats.ts`): the layer asks for it with `desk.beats` while a song plays or osu!
+is in front, and hands it to the stage as `groove.beat`. A watcher can also ask the layer to hide or silence her
 (`desk.quiet`: meeting, do-not-disturb, game). The layer keeps those reasons apart from the ones of the
 `quiet` command, so one does not clear the other, and drops them when the watch process is gone.
 

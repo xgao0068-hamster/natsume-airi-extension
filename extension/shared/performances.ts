@@ -37,6 +37,20 @@ export const FACE_NAMES = [
   'dizzy',
   'squeeze',
   'brace',
+  // The faces with drawn features (PRO-1260). `stage/src/drawn-face.ts` says which each one has.
+  'catSmile',
+  'catSmug',
+  'catPlead',
+  'catGiggle',
+  'tongueOut',
+  'starEyes',
+  'heartEyes',
+  'scrunch',
+  'beanStare',
+  'teary',
+  'drool',
+  'flustered',
+  'snooze',
 ] as const
 export type FaceName = typeof FACE_NAMES[number]
 
@@ -265,11 +279,43 @@ export const TRIGGER_NAMES = [
 ] as const
 export type TriggerName = typeof TRIGGER_NAMES[number]
 
-/** The names that the `act` command takes: a trigger, `face.<face>`, or `action.<action>`. */
+/**
+ * The ways in which she moves to a song or during a play, for as long as it lasts. The stage draws them
+ * (`stage/src/groove.ts`). `seat` is the one of her seat: her body and legs swing.
+ */
+export const GROOVE_MOVES = ['nod', 'sway', 'tap', 'shoulder', 'seat'] as const
+export type GrooveMove = typeof GROOVE_MOVES[number]
+
+/** What she does with a song and with osu! (`main/life/accompany.ts`), each one by itself, for a look at it. */
+export const ACCOMPANY_ACTS = [
+  'music.start',
+  'music.change',
+  'music.pause',
+  'music.big',
+  'music.stop',
+  /** Whether she keeps the beat of the sound, for a comparison: it starts on. */
+  'beats.on',
+  'beats.off',
+  'osu.select',
+  'osu.play',
+  'osu.pass',
+  'osu.passLong',
+  'osu.comeback',
+  'osu.fail',
+  'osu.failQuiet',
+  'osu.failCare',
+  'osu.peek',
+  'osu.wait',
+  'osu.stop',
+] as const
+export type AccompanyAct = typeof ACCOMPANY_ACTS[number]
+
+/** The names that the `act` command takes: a trigger, `face.<face>`, `action.<action>`, or one of `ACCOMPANY_ACTS`. */
 export const ACT_NAMES: readonly string[] = Object.freeze([
   ...TRIGGER_NAMES,
   ...FACE_NAMES.map(name => `face.${name}`),
   ...ACTION_NAMES.map(name => `action.${name}`),
+  ...ACCOMPANY_ACTS,
 ])
 
 /** Names that other parts of the desktop use for the same face. */
@@ -290,7 +336,8 @@ export function resolveFaceName(requested: string): FaceName | 'neutral' | undef
   if (neutralNames.has(wanted))
     return 'neutral'
   const key = Object.hasOwn(FACE_ALIASES, wanted) ? FACE_ALIASES[wanted]! : wanted
-  return FACE_NAMES.find(name => name === key)
+  // Some names have capital letters, and a caller may write any of them.
+  return FACE_NAMES.find(name => name.toLowerCase() === key.toLowerCase())
 }
 
 /** How long a face stays when nothing says otherwise, in milliseconds. */
@@ -358,6 +405,19 @@ export const FACE_SYMBOLS: Readonly<Record<FaceName, FaceSymbols>> = Object.free
   dizzy: ['swirl'],
   squeeze: ['crack'],
   brace: ['sweat'],
+  catSmile: ['flower'],
+  catSmug: ['sparkle'],
+  catPlead: { none: '泪汪汪的大眼已经说明了' },
+  catGiggle: ['note'],
+  tongueOut: { none: '吐舌头本身就是记号' },
+  starEyes: ['sparkle'],
+  heartEyes: ['heart'],
+  scrunch: ['crack'],
+  beanStare: ['ellipsis'],
+  teary: { none: '眼泪画在脸上了' },
+  drool: { none: '口水画在嘴角了' },
+  flustered: ['sweat'],
+  snooze: ['zzz'],
 })
 
 /** An action that says something by itself. */

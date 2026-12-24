@@ -1,14 +1,20 @@
 /**
  * Draws the light on her hair and cloth (see `material-light.ts`). It wraps the draw of a mesh of the Cubism
- * renderer: right after a mesh with a material is drawn, the same points and triangles are drawn once more, and
- * the light is added to them. So what is drawn later covers the light as it covers the mesh, and nothing is
- * drawn to a picture first. For that, a mesh with light goes into no batch (see `mayBatch`).
+ * renderer: a mesh that has light in this frame is drawn once, by the shader of the light in place of the one of
+ * the library. The order of the draws stays as it was, so what is over a mesh covers its light, and no picture is
+ * drawn first. Every other mesh is drawn by the library.
  *
- * It needs WebGL and the renderer of the library, so it has no test. It is on the black-box list.
+ * Where the shader does not compile, nothing is wrapped, and she is drawn as without the light.
  */
 
 import type { Material, SheenFrame } from './material-light'
-import { MATERIAL_CODES, mayBatch, SHEEN_FRAGMENT_SHADER, SHEEN_VERTEX_SHADER } from './material-light'
+import { litAs, MATERIAL_CODES, SHEEN_FRAGMENT_SHADER, SHEEN_VERTEX_SHADER } from './material-light'
+
+/** The part of the model of the renderer that is used here. */
+interface SheenModel {
+  getDrawableTextureIndices: (drawable: number) => number
+  getModel: () => { drawables: { multiplyColors: Float32Array, screenColors: Float32Array } }
+}
 
 /** The part of the Cubism renderer of `pixi-live2d-display`, as patched, that is used here. */
 export interface SheenRenderer {
@@ -17,8 +23,14 @@ export interface SheenRenderer {
   /** Whether two drawables go into one batch. */
   canShareBuffers: (model: unknown, clips: unknown, a: number, b: number) => boolean
   _bufferData: { vertex: WebGLBuffer | null, uv: WebGLBuffer | null, index: WebGLBuffer | null }
+  /** The textures of the model, by their numbers. */
+  _textures: Record<number, WebGLTexture | null | undefined>
+  getModel: () => SheenModel
+  isCulling: () => boolean
   getClippingContextBufferForMask: () => unknown
   getClippingContextBufferForDraw: () => unknown
+  setClippingContextBufferForMask: (clip: any) => void
+  setClippingContextBufferForDraw: (clip: any) => void
   getModelColor: () => { R: number, G: number, B: number, A: number }
   getMvpMatrix: () => { getArray: () => Float32Array }
 }
@@ -27,21 +39,24 @@ export interface SheenSource {
   materials: ReadonlyArray<Material | undefined>
   /** The light of the frame that is drawn now, or `undefined` when there is none. */
   frame: () => SheenFrame | undefined
-  /** Called once when the light cannot be drawn. It stays off then. */
+  /** Called once when the light cannot be drawn. It stays off then, and she is drawn without it. */
   onFault: (error: unknown) => void
 }
 
-const UNIFORMS = ['u_matrix', 'u_texture', 'u_kind', 'u_scale', 'u_head', 'u_turn', 'u_box', 'u_amount', 'u_back'] as const
+const UNIFORMS = ['u_matrix', 'u_texture', 'u_kind', 'u_baseColor', 'u_multiplyColor', 'u_screenColor', 'u_head', 'u_turn', 'u_box', 'u_amount', 'u_back'] as const
 
 interface Program {
   program: WebGLProgram
   at: Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>
 }
 
-const programs = new WeakMap<WebGLRenderingContext, Program>()
+/** The program of each context, or why it has none: the models share a context, so it is tried once. */
+const programs = new WeakMap<WebGLRenderingContext, Program | Error>()
 
 function compile(gl: WebGLRenderingContext, type: number, source: string): WebGLShader {
-  const shader = gl.createShader(type)!
+  const shader = gl.createShader(type)
+  if (!shader)
+    throw new Error('sheen-shader-unmade')
   gl.shaderSource(shader, source)
   gl.compileShader(shader)
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
@@ -49,11 +64,10 @@ function compile(gl: WebGLRenderingContext, type: number, source: string): WebGL
   return shader
 }
 
-function programOf(gl: WebGLRenderingContext): Program {
-  const known = programs.get(gl)
-  if (known)
-    return known
-  const program = gl.createProgram()!
+function build(gl: WebGLRenderingContext): Program {
+  const program = gl.createProgram()
+  if (!program)
+    throw new Error('sheen-program-unmade')
   gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, SHEEN_VERTEX_SHADER))
   gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, SHEEN_FRAGMENT_SHADER))
   gl.bindAttribLocation(program, 0, 'a_position')
@@ -62,45 +76,79 @@ function programOf(gl: WebGLRenderingContext): Program {
   if (!gl.getProgramParameter(program, gl.LINK_STATUS))
     throw new Error('sheen-program-unlinked')
   const at = Object.fromEntries(UNIFORMS.map(name => [name, gl.getUniformLocation(program, name)])) as Program['at']
-  const made = { program, at }
-  programs.set(gl, made)
-  return made
+  return { program, at }
+}
+
+function programOf(gl: WebGLRenderingContext): Program {
+  let known = programs.get(gl)
+  if (!known) {
+    try {
+      known = build(gl)
+      // A context that is lost takes its programs with it.
+      ;(gl.canvas as Partial<EventTarget> | undefined)?.addEventListener?.('webglcontextlost', () => programs.delete(gl), { once: true })
+    }
+    catch (error) {
+      known = error as Error
+    }
+    programs.set(gl, known)
+  }
+  if (known instanceof Error)
+    throw known
+  return known
 }
 
 /** Adds the light to the draws of one model. */
 export function attachSheen(renderer: SheenRenderer, source: SheenSource): void {
-  // Without the batches of the patched library, the arguments of a mesh are not these.
-  if (typeof renderer.canShareBuffers !== 'function') {
-    source.onFault(new Error('sheen-renderer-unpatched'))
+  try {
+    // Without the batches of the patched library, the arguments of a mesh are not these.
+    if (typeof renderer.canShareBuffers !== 'function')
+      throw new Error('sheen-renderer-unpatched')
+    programOf(renderer.gl)
+  }
+  catch (error) {
+    source.onFault(error)
     return
   }
   const base = renderer.drawMesh
   let broken = false
 
-  const light = (args: any[], frame: SheenFrame): void => {
-    const [, indexCount, , , , , opacity, , , drawable] = args as number[]
-    const material = source.materials[drawable!]
-    if (!material || (material === 'bow' && !(frame.bowBox && frame.glint.amount > 0)) || (material === 'skirt' && !(frame.skirtBox && frame.skirt > 0)))
-      return
+  const draw = (args: any[], frame: SheenFrame, material: Material): void => {
+    const [textureNo, indexCount, , indices, positions, uvs, opacity, , , drawable] = args
     const { gl } = renderer
     const { program, at } = programOf(gl)
     const buffers = renderer._bufferData
-    // The mesh that was just drawn left its points in these buffers, and its texture in the first unit.
+    if (renderer.isCulling())
+      gl.enable(gl.CULL_FACE)
+    else
+      gl.disable(gl.CULL_FACE)
+    gl.frontFace(gl.CCW)
     gl.useProgram(program)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, renderer._textures[textureNo] ?? null)
+    buffers.vertex ??= gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, buffers.vertex)
+    gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW)
     gl.enableVertexAttribArray(0)
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
+    buffers.uv ??= gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, buffers.uv)
+    gl.bufferData(gl.ARRAY_BUFFER, uvs, gl.DYNAMIC_DRAW)
     gl.enableVertexAttribArray(1)
     gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0)
+    buffers.index ??= gl.createBuffer()
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.index)
-    // The color is added, and the cover of the window stays as it is.
-    gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE)
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.DYNAMIC_DRAW)
+    // The blend of a normal mesh, with premultiplied colors.
+    gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+
     const color = renderer.getModelColor()
-    const cover = color.A * opacity!
+    const cover = color.A * opacity
+    const { multiplyColors, screenColors } = renderer.getModel().getModel().drawables
     gl.uniformMatrix4fv(at.u_matrix, false, renderer.getMvpMatrix().getArray())
     gl.uniform1i(at.u_texture, 0)
-    gl.uniform3f(at.u_scale, color.R * cover, color.G * cover, color.B * cover)
+    gl.uniform4f(at.u_baseColor, color.R * cover, color.G * cover, color.B * cover, cover)
+    gl.uniform4fv(at.u_multiplyColor, multiplyColors.subarray(drawable * 4, drawable * 4 + 4))
+    gl.uniform4fv(at.u_screenColor, screenColors.subarray(drawable * 4, drawable * 4 + 4))
     gl.uniform3f(at.u_head, frame.head.x, frame.head.y, 1 / frame.head.unit)
     gl.uniform4f(at.u_turn, frame.tilt[0], frame.tilt[1], frame.slide[0], frame.slide[1])
     gl.uniform4f(at.u_amount, frame.hair, frame.glint.amount, frame.glint.sweep, frame.skirt)
@@ -109,33 +157,49 @@ export function attachSheen(renderer: SheenRenderer, source: SheenSource): void 
     gl.uniform1f(at.u_kind, MATERIAL_CODES[material])
     if (box)
       gl.uniform4f(at.u_box, box.x, box.y, 1 / box.halfW, 1 / box.halfH)
-    gl.drawElements(gl.TRIANGLES, indexCount!, gl.UNSIGNED_SHORT, 0)
+    gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0)
+
+    // As the renderer leaves things after a mesh.
     gl.useProgram(null)
+    renderer.setClippingContextBufferForDraw(null)
+    renderer.setClippingContextBufferForMask(null)
+  }
+
+  /**
+   * The light that a draw of the renderer takes. A mask, a clipped mesh, and a mesh with another blend take
+   * none, and neither does a draw of another picture in the name of a mesh (the drawn features of her face).
+   */
+  const materialOf = (args: any[], frame: SheenFrame): Material | undefined => {
+    const [textureNo, , , , , , , blend, , drawable] = args
+    // The blend mode 0 is the normal one.
+    if (drawable === undefined || blend !== 0 || renderer.getClippingContextBufferForMask() != null || renderer.getClippingContextBufferForDraw() != null)
+      return undefined
+    const material = litAs(source.materials, frame, drawable)
+    return material && renderer.getModel().getDrawableTextureIndices(drawable) === textureNo ? material : undefined
   }
 
   const shares = renderer.canShareBuffers
   renderer.canShareBuffers = function canShareBuffersWithSheen(this: SheenRenderer, model, clips, a, b): boolean {
-    if (!broken && source.frame() && !mayBatch(source.materials, a, b))
+    // One batch is drawn by one shader, with one kind of light.
+    const frame = broken ? undefined : source.frame()
+    if (litAs(source.materials, frame, a) !== litAs(source.materials, frame, b))
       return false
     return shares.call(this, model, clips, a, b)
   }
 
   renderer.drawMesh = function drawMeshWithSheen(this: SheenRenderer, ...args: any[]): void {
-    // A mask and a clipped mesh get no light. The renderer forgets both at the end of the mesh.
-    const plain = this.getClippingContextBufferForMask() == null && this.getClippingContextBufferForDraw() == null
+    const frame = broken || renderer.gl.isContextLost() ? undefined : source.frame()
+    const material = frame && materialOf(args, frame)
+    if (material) {
+      try {
+        draw(args, frame, material)
+        return
+      }
+      catch (error) {
+        broken = true
+        source.onFault(error)
+      }
+    }
     base.apply(this, args)
-    // The blend mode is the eighth of the arguments: 0 is the normal one.
-    if (broken || !plain || args[7] !== 0)
-      return
-    const frame = source.frame()
-    if (!frame)
-      return
-    try {
-      light(args, frame)
-    }
-    catch (error) {
-      broken = true
-      source.onFault(error)
-    }
   }
 }

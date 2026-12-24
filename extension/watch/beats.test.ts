@@ -1,0 +1,212 @@
+/**
+ * The beat of the sound: how a tempo and a beat are found in the loudness, and when `natsume-beats` runs at
+ * all. The sound is made up: a short thump at each beat.
+ */
+import type { BeatState, Tracked } from './beats'
+import type { BeatEstimate } from '../shared/desk'
+
+import { describe, expect, it } from 'vitest'
+
+import { BeatTracker, createBeats, MAX_FAILURES, parseBeatLine, RETRY_SECONDS, SILENT_MS, START_MS } from './beats'
+import { FakeTime } from './test-support'
+
+const HOP = 1024 / 48
+
+/** Four pieces from `from` on: a thump of the low end at each beat, a stronger one on every second beat. */
+function piece(from: number, period: number, origin: number, accent = 0): { t: number, low: number[], full: number[] } {
+  const low: number[] = []
+  const full: number[] = []
+  for (let i = 0; i < 4; i++) {
+    const at = from + i * HOP - origin
+    const beat = Math.floor(at / period)
+    const into = at - beat * period
+    const thump = into >= 0 && into < HOP ? 0.3 * (1 + (beat % 2 === 0 ? accent : -accent)) : 0
+    low.push(0.01 + thump)
+    full.push(0.05 + thump)
+  }
+  return { t: from, low, full }
+}
+
+/** What the tracker says of `seconds` of thumps. */
+function track(period: number, seconds: number, accent = 0): Array<Tracked | 'none'> {
+  const tracker = new BeatTracker()
+  const out: Array<Tracked | 'none'> = []
+  for (let t = 100_000; t < 100_000 + seconds * 1000; t += 4 * HOP) {
+    const { low, full } = piece(t, period, 100_000, accent)
+    const found = tracker.push(t, HOP, low, full)
+    if (found !== undefined)
+      out.push(found)
+  }
+  return out
+}
+
+/** How far `at` is from the nearest beat of `period`. */
+const off = (at: number, period: number): number => Math.abs((((at - 100_000) % period) + period * 1.5) % period - period / 2)
+
+describe('the tracker of the beat', () => {
+  it('finds the tempo and where the beat is', () => {
+    for (const period of [500, 600, 750]) {
+      const found = track(period, 12).at(-1) as Tracked
+      expect(Math.abs(found.period - period), String(period)).toBeLessThan(period * 0.03)
+      expect(off(found.at, period), String(period)).toBeLessThan(60)
+    }
+  })
+
+  it('takes every second beat when they are close', () => {
+    const found = track(400, 12).at(-1) as Tracked
+    expect(Math.abs(found.period - 800)).toBeLessThan(25)
+  })
+
+  it('gives the time of the stronger beat, and how much stronger it is', () => {
+    const found = track(600, 12, 0.4).at(-1) as Tracked
+    expect(off(found.at, 1200)).toBeLessThan(70)
+    expect(found.accent).toBeGreaterThan(0.05)
+  })
+
+  it('says that there is none in a sound that does not repeat', () => {
+    const tracker = new BeatTracker()
+    let seed = 7
+    const next = (): number => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647
+    const out: Array<Tracked | 'none'> = []
+    for (let t = 0; t < 12_000; t += 4 * HOP) {
+      const level = [0.1, 0.1, 0.1, 0.1].map(value => value + 0.002 * next())
+      const found = tracker.push(t, HOP, level, level)
+      if (found !== undefined)
+        out.push(found)
+    }
+    expect(out.at(-1)).toBe('none')
+  })
+})
+
+function world() {
+  const time = new FakeTime()
+  const runs: Array<{ line: (value: object) => void, ended: () => void, killed: boolean }> = []
+  const beats: Array<BeatEstimate | undefined> = []
+  const states: BeatState[] = []
+  const checks = { answer: '{"kind":"permission","granted":false}' }
+  const listener = createBeats({
+    time,
+    listen: (onLine, ended) => {
+      const run = { line: (value: object) => onLine(JSON.stringify(value)), ended, killed: false }
+      runs.push(run)
+      return () => run.killed = true
+    },
+    check: async () => checks.answer,
+    beat: beat => beats.push(beat),
+    state: state => states.push(state),
+  })
+  /** `seconds` of thumps from the program that runs now, as time passes. */
+  const play = (seconds: number, level = 1): void => {
+    const start = time.now() * 1000
+    for (let t = start; t < start + seconds * 1000; t += 4 * HOP) {
+      const { low, full } = piece(t, 500, 0)
+      time.advance(4 * HOP / 1000)
+      runs.at(-1)!.line({ kind: 'sound', t, hop: HOP, low: low.map(value => value * level), full: full.map(value => value * level) })
+    }
+  }
+  const granted = (): void => runs.at(-1)!.line({ kind: 'permission', granted: true })
+  return { time, runs, beats, states, checks, listener, play, granted }
+}
+
+describe('when the sound is listened to', () => {
+  it('only while it is asked for', () => {
+    const t = world()
+    expect(t.runs).toHaveLength(0)
+    t.listener.want(true)
+    t.listener.want(true)
+    expect(t.runs).toHaveLength(1)
+    t.granted()
+    expect(t.states.at(-1)).toEqual({ listening: true, permission: 'granted', failed: false })
+    t.listener.want(false)
+    expect(t.runs[0]!.killed).toBe(true)
+    expect(t.states.at(-1)).toEqual({ listening: false, permission: 'granted', failed: false })
+    expect(t.time.pending).toBe(0)
+  })
+
+  it('tells the next beat as a time from now, and takes it back when it ends', () => {
+    const t = world()
+    t.listener.want(true)
+    t.granted()
+    t.play(8)
+    const beat = t.beats.at(-1)!
+    expect(Math.abs(beat.period - 500)).toBeLessThan(15)
+    expect(beat.in).toBeGreaterThanOrEqual(0)
+    expect(beat.in).toBeLessThan(1100)
+    t.listener.want(false)
+    expect(t.beats.at(-1)).toBeUndefined()
+  })
+
+  it('says that the permission is missing, and does not start it over and over', () => {
+    const t = world()
+    t.listener.want(true)
+    t.runs[0]!.line({ kind: 'permission', granted: false })
+    t.runs[0]!.ended()
+    expect(t.states.at(-1)).toEqual({ listening: false, permission: 'missing', failed: false })
+    t.time.advance(600)
+    expect(t.runs).toHaveLength(1)
+    // Asked anew, it looks again: the permission may be there now.
+    t.listener.want(false)
+    t.listener.want(true)
+    expect(t.runs).toHaveLength(2)
+  })
+
+  it('asks about the permission without starting to listen', async () => {
+    const t = world()
+    await t.listener.check()
+    expect(t.states.at(-1)).toEqual({ listening: false, permission: 'missing', failed: false })
+    expect(t.runs).toHaveLength(0)
+  })
+
+  it('ends after a few seconds of silence, or of nothing, and looks again later', () => {
+    for (const silent of [true, false]) {
+      const t = world()
+      t.listener.want(true)
+      t.granted()
+      t.play(2)
+      if (silent)
+        t.play(SILENT_MS / 1000 + 0.2, 0)
+      else
+        t.time.advance(SILENT_MS / 1000)
+      expect(t.runs[0]!.killed, String(silent)).toBe(true)
+      expect(t.states.at(-1)!.listening).toBe(false)
+      t.time.advance(RETRY_SECONDS)
+      expect(t.runs).toHaveLength(2)
+      // Still nothing: the next look is later.
+      t.time.advance((START_MS + SILENT_MS) / 1000 + RETRY_SECONDS)
+      expect(t.runs).toHaveLength(2)
+      t.time.advance(RETRY_SECONDS)
+      expect(t.runs).toHaveLength(3)
+    }
+  })
+
+  it('does not count what comes while she speaks', () => {
+    const t = world()
+    t.listener.want(true)
+    t.granted()
+    t.listener.hold(60_000)
+    t.play(20)
+    expect(t.beats).toEqual([])
+    expect(t.runs[0]!.killed).toBe(false)
+  })
+
+  it('gives up after a few failures, until it is asked anew', () => {
+    const t = world()
+    t.listener.want(true)
+    for (let i = 0; i < MAX_FAILURES; i++) {
+      t.runs.at(-1)!.ended()
+      t.time.advance(RETRY_SECONDS)
+    }
+    expect(t.runs).toHaveLength(MAX_FAILURES)
+    expect(t.states.at(-1)!.failed).toBe(true)
+  })
+})
+
+describe('the lines of natsume-beats', () => {
+  it('reads only what it knows', () => {
+    expect(parseBeatLine('{"kind":"permission","granted":true}')).toEqual({ kind: 'permission', granted: true })
+    expect(parseBeatLine('{"kind":"sound","t":1,"hop":21.3,"low":[0.1],"full":[0.2]}')).toBeDefined()
+    expect(parseBeatLine('{"kind":"sound","t":1,"hop":21.3,"low":[0.1],"full":[]}')).toBeUndefined()
+    expect(parseBeatLine('{"kind":"sound","t":1,"hop":0,"low":[],"full":[]}')).toBeUndefined()
+    expect(parseBeatLine('not json')).toBeUndefined()
+  })
+})

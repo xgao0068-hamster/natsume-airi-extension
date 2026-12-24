@@ -17,7 +17,7 @@ export interface Rates {
   segments: boolean
   /** The air that moves her while she stands. It costs a little in every frame. */
   breeze: boolean
-  /** The light on her hair and cloth (see `material-light.ts`). It draws those meshes a second time. */
+  /** The light on her hair and cloth (see `material-light.ts`). */
   sheen: boolean
 }
 

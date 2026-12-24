@@ -51,6 +51,16 @@ main {
   display: block;
 }
 
+/* Marks of the ground under the stage, ten points apart, to see whether a planted foot slips. */
+#screen.ground {
+  overflow: hidden;
+  padding: 24px 180px;
+  background-image: repeating-linear-gradient(90deg, #888 0 1px, transparent 1px 10px);
+  background-size: 100% 16px;
+  background-position: left bottom 16px;
+  background-repeat: no-repeat;
+}
+
 nav section {
   margin-bottom: 12px;
 }

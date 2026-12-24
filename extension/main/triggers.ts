@@ -6,6 +6,8 @@
 
 import type { ActionName, FaceName, SymbolName, TriggerName } from '../shared'
 
+import { withDrawnTriggers } from './drawn-face-triggers'
+
 /** A higher one stops a lower one. What her body does comes first, then your hand, then the desktop, then herself. */
 export const PRIORITY = Object.freeze({ idle: 0, desktop: 1, user: 2, body: 3 })
 export type Priority = typeof PRIORITY[keyof typeof PRIORITY]
@@ -43,7 +45,7 @@ const WHILE_ALOFT_MS = 60_000
 /** A rub keeps the face for this long after its last stroke, and then it fades. */
 export const RUB_HOLD_MS = 2500
 
-export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
+const ROWS: Record<TriggerName, Trigger> = {
   // What you do to her.
   tapHead: user({ face: 'shy' }, { face: 'bliss', action: 'tiltLeft' }, { face: 'shy', action: 'tiltRight' }),
   tapStreak3: user({ face: 'speechless' }, { face: 'speechless', action: 'lookUp' }),
@@ -115,6 +117,9 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   // The goodbye before a quiet time, and her answer to a mute. No mark is drawn while she is quiet.
   hushed: user({ face: 'wink', action: 'shush', holdMs: 3000, plain: true }, { face: 'serious', action: 'shush', holdMs: 3000, plain: true }),
   unhushed: user({ face: 'smile', action: 'tiptoe' }, { face: 'expectant', action: 'leanIn' }),
-})
+}
+
+/** The rows above, and the faces of `drawn-face-triggers.ts`. */
+export const TRIGGERS = withDrawnTriggers(ROWS)
 
 export const IDLE_BLINKS: readonly ActionName[] = Object.freeze(['blink', 'blink', 'blink', 'blinkSlow', 'blinkDouble'])

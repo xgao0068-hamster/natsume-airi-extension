@@ -5,9 +5,10 @@
  *
  * No judgement is made here. The text of a line is never logged.
  */
-import type { DeskItem, DeskQuietReason } from '../shared/desk'
+import type { BeatEstimate, DeskItem, DeskQuietReason, MusicEvent } from '../shared/desk'
 import type { ControlCommand, DeskEvent, TriggerName } from '../shared'
 import type { WatchInbound, WatchOutbound } from '../watch/messages'
+import type { OsuState } from './life/accompany'
 import type { MovedItem } from './moved'
 import type { Clock, Logger, TimerHandle } from './ports'
 import type { SpawnProcess } from './process-child'
@@ -86,6 +87,13 @@ export interface DeskOptions {
   meeting: (on: boolean) => void
   /** A gesture without a line. */
   act: (trigger: TriggerName) => void
+  /** What the song does, and what happens in osu!. */
+  music: (event: MusicEvent) => void
+  osu: (state: OsuState) => void
+  /** The beat that is heard, or none that is clear. */
+  beat: (beat: BeatEstimate | undefined) => void
+  /** Whether the sound is listened to. `undefined`: the watch process is gone. */
+  beatState: (state: Omit<Extract<WatchEvent, { type: 'desk.beat-state' }>, 'v' | 'type'> | undefined) => void
   watchPower?: (callback: (event: PowerEvent) => void) => () => void
 }
 
@@ -99,6 +107,7 @@ export class Desk {
   private supervisor: ProcessSupervisor<WatchInbound, WatchOutbound, WatchEvent> | undefined
   private readonly items: DeskItem[]
   private running: readonly DeskItem[] = []
+  private beatsWanted = false
   private armed = false
   private armTimer: TimerHandle | undefined
   private tickTimer: TimerHandle | undefined
@@ -143,6 +152,11 @@ export class Desk {
 
   /** Nobody watches any more: she is not left hidden or quiet for it. */
   private release(): void {
+    this.options.beat(undefined)
+    this.options.beatState(undefined)
+    // The song and osu! end first: lifting a reason to be quiet with a song still on would move her for a moment.
+    this.options.music('stop')
+    this.options.osu({ screen: 'none', move: false })
     for (const reason of deskQuietReasons)
       this.options.quiet(reason, false)
     this.options.meeting(false)
@@ -189,6 +203,20 @@ export class Desk {
     }
   }
 
+  /** Asks the watch process for the beat, or no more. */
+  listenBeats(on: boolean): void {
+    if (on === this.beatsWanted)
+      return
+    this.beatsWanted = on
+    this.send({ v: 1, type: 'desk.beats', on })
+  }
+
+  /** She speaks, or stopped: her own voice is not the song. */
+  holdBeats(ms: number): void {
+    if (this.beatsWanted)
+      this.send({ v: 1, type: 'desk.beats-hold', ms })
+  }
+
   headTap(): void {
     this.send({ v: 1, type: 'desk.event', name: 'head-tap' })
   }
@@ -216,6 +244,8 @@ export class Desk {
   private configureChild(): void {
     this.lastMain = ''
     this.send({ v: 1, type: 'desk.start', items: this.items })
+    if (this.beatsWanted)
+      this.send({ v: 1, type: 'desk.beats', on: true })
     if (this.config)
       this.send({ v: 1, type: 'desk.config', config: this.config.config })
     if (this.flags)
@@ -283,6 +313,22 @@ export class Desk {
         const trigger = POSE_TRIGGERS[message.pose]
         if (trigger !== undefined)
           this.options.act(trigger)
+        return
+      }
+      case 'desk.music':
+        this.options.music(message.event)
+        return
+      case 'desk.beat':
+        this.options.beat(message.beat)
+        return
+      case 'desk.beat-state': {
+        const { v: _v, type: _type, ...state } = message
+        this.options.beatState(state)
+        return
+      }
+      case 'desk.osu': {
+        const { v: _v, type: _type, ...state } = message
+        this.options.osu(state)
         return
       }
       case 'desk.state': {

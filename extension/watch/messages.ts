@@ -5,7 +5,7 @@ import { array, boolean, integer, literal, maxLength, maxValue, minValue, number
 
 import { defineChannel } from '../shared/codec'
 import { LIMITS } from '../shared/limits'
-import { deskConfigSchema, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskNags, deskQuietReasons, deskStateEntries } from '../shared/desk'
+import { beatEntries, beatPermissions, deskConfigSchema, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskNags, deskQuietReasons, deskStateEntries, musicEvents, osuCues, osuScreens } from '../shared/desk'
 import { STATE_KEYS } from './state'
 
 const version = literal(1)
@@ -27,6 +27,10 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.spent'), kind: word }),
   strictObject({ v: version, type: literal('desk.event'), name: picklist(deskEventNames) }),
   strictObject({ v: version, type: literal('desk.facts'), id, ...deskFactsEntries }),
+  /** Whether the beat of the sound of the Mac is wanted now: a song plays, or osu! is in front. */
+  strictObject({ v: version, type: literal('desk.beats'), on: boolean() }),
+  /** She speaks for this long, and what is heard then is not the song. 0: she stopped. */
+  strictObject({ v: version, type: literal('desk.beats-hold'), ms: pipe(number(), integer(), minValue(0), maxValue(600_000)) }),
   /** A new subscriber: tell it everything that it keeps. */
   strictObject({ v: version, type: literal('desk.sync') }),
 ])
@@ -42,6 +46,14 @@ export const watchOutboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.nag'), ...deskNags }),
   /** The meeting, do-not-disturb, or a game asks her to be quiet, or lets her be again. */
   strictObject({ v: version, type: literal('desk.quiet'), reason: picklist(deskQuietReasons), on: boolean() }),
+  /** What the song does. No title, artist, or player is in it. */
+  strictObject({ v: version, type: literal('desk.music'), event: picklist(musicEvents) }),
+  /** The screen of osu!, and what happened. `long`: the play took long. `move`: the setting `osuMove`. */
+  strictObject({ v: version, type: literal('desk.osu'), screen: picklist(osuScreens), move: boolean(), cue: optional(picklist(osuCues)), long: optional(boolean()) }),
+  /** The beat that is heard now. Without `beat` there is none that is clear. */
+  strictObject({ v: version, type: literal('desk.beat'), beat: optional(strictObject(beatEntries)) }),
+  /** Whether the sound is listened to, and whether it may be. */
+  strictObject({ v: version, type: literal('desk.beat-state'), listening: boolean(), permission: picklist(beatPermissions), failed: boolean() }),
   /** A small action without a line, by the name of a feedback of Hammerspoon. */
   strictObject({ v: version, type: literal('desk.act'), pose: word }),
   /** The states that the watchers own, after each change. */

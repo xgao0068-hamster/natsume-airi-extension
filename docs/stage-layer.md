@@ -27,6 +27,7 @@ access. The main layer owns the window, its place, and its size.
 | `speech.start`, `speech.stop` | Opens and closes the mouth for the announced time. The mouth does not follow the real voice. The channel has no sound level. |
 | `bubble.show`, `bubble.hide` | Shows the text, or hides it. |
 | `visibility.set` | Stops drawing while the window is hidden. |
+| `walk.set` | Shows her side while her window moves along an edge: `dir`, the frame of the step, and the speed. `dir` 0 ends the walk. See "Walking" below. |
 | `motion.set` | Shows a pose for what her body does: `held` (with the speed of the pointer), `sitting` (with `board`), `air` (with the speed), `landing`, or `standing`. `impact` is a hit, and `calm` asks for no movement of the stage's own. See below. |
 | `seat.hint` | The line of the seat while she is held: `hint` is dashed, `sure` is solid, `off` hides it. The ends and the height are in screen points, so the page keeps the line still while its own window moves. |
 
@@ -38,7 +39,7 @@ access. The main layer owns the window, its place, and its size.
 | `menu.open` | A native right click, including Control-click, inside the visible body mask. |
 | `body.tap` | A single tap, with its part: head, face, body, skirt, or feet. |
 | `chat.open` | A double click on her body. |
-| `stage.figure` | The drawn body in window coordinates: after the first fit, and after each resize, when it changed. The body process puts her feet on a window edge by it. With the anchors read, it also has `sit` (the seat line and the soles of the sit pose) and `grip` (the point of the carried pose that she is held by). |
+| `stage.figure` | The drawn body in window coordinates: after the first fit, and after each resize, when it changed. The body process puts her feet on a window edge by it. With the anchors read, it also has `sit` (the seat line and the soles of the sit pose), `grip` (the point of the carried pose that she is held by), and `stride` (the way of one cycle of her step). |
 | `stage.fault` | A short code. Never a path, a title, or a text. |
 
 ## The whole character
@@ -177,8 +178,9 @@ the stage draws at its moving rate.
   takes about a second. Between two faces there is a short face in between. The eyes jump and then adjust, shut at
   once and open slowly, and a blink comes twice now and then. Reduced motion has none of this order.
 - **Breath.** `breath.ts` replaces the breath of the motion of the art, before the physics. The face that shows
-  sets how fast and how deep. While she stands, her weight moves to the other foot every 14 to 30 seconds. It does
-  not while she is calm or with reduced motion.
+  sets how fast and how deep. While she stands, her weight moves to the other foot every 14 to 30 seconds: with
+  `ParamWeightShift` on art that has it, else by a small tilt of the body. It does not while she is calm or with
+  reduced motion.
 - **Contact shadow.** `shadow.ts` and `shadow-view.ts`: a soft ellipse behind her, under her feet or on her seat.
   It is not part of the hit mask. She has none while she is held or in the air.
 - **Skirt.** `cloth-swing.ts` has two springs that her motion kicks: the skirt blows out in a fall, goes down on a
@@ -192,14 +194,18 @@ the stage draws at its moving rate.
   come late by their own spring. In gusts the air moves the tips and the hem a little. A click on her head presses
   the hair there down, and picking her up draws the hair and the skirt down. `softness.ts` has every number. The
   governor drops the air on the battery, and the pieces too in its low tier.
-- **Light on hair and cloth.** `material-light.ts` and `material-light-view.ts`. A mesh with light is drawn a second
-  time right after itself, and the light is added: a soft band that slides over the hair against the turn of her
-  head, a glint on the gold bow while she turns, a faint rim at the sides of the blue skirt, and a warm light from
-  behind in the tips of the long hair, with the color of the hour. A mesh is picked by its name and a texel by its
-  color, so it needs no mask of one texture. A dark texel gets light by its own brightness and nothing is blurred,
-  so lines stay as sharp. What is drawn over a mesh covers its light, so such a mesh goes into no batch. A clipped
-  mesh gets none, and neither do the white apron and its frills, which have no room to get brighter. It is off
-  while she is calm, on the battery, and as the first step of a slow machine. With reduced motion it does not move.
+- **Light on hair and cloth.** `material-light.ts` and `material-light-view.ts`. A mesh with light is drawn once,
+  by a shader that gives its color as the library does and adds the light: a soft band that slides over the hair
+  against the turn of her head, a glint on the gold bow while she turns, a faint rim at the sides of the blue
+  skirt, and a warm light from behind in the tips of the long hair, with the color of the hour. A mesh is picked by
+  its name and a texel by its color, so it needs no mask of one texture. A dark texel gets light by its own
+  brightness and nothing is blurred, so lines stay as sharp. There is no second draw and the order of drawing
+  stays, so what is over a mesh covers its light, the bangs cover the drawn features of her face, and the hair
+  under them too. Meshes of one kind of light still go into one batch; a bow at rest has no glint and is drawn by
+  the library. A clipped mesh gets none, and neither do the white apron and its frills, which have no room to get
+  brighter. It is off while she is calm, on the battery, in game mode, and as the first step of a slow machine.
+  With reduced motion it does not move. Where the shader does not compile, the renderer is left as it is, and she
+  is drawn without the light.
 - **Inner points.** A mesh of the hair or the skirt that has large triangles in its middle would fold flat where
   its neighbors bend. `mesh-refine.ts` cuts the long edges once when the model loads, and the core model gives out
   the new points. At rest the picture is the same.
@@ -209,13 +215,26 @@ the stage draws at its moving rate.
   cool one late at night.
 - None of the motion of these runs while she is calm or with reduced motion. The light of the hour stays.
 
+## Walking
+
+`walk-view.ts`. While she walks the side model of that direction shows, whatever the body yaw and the actions ask
+for. Her weight moves first, then the step begins. The frame of the step (`ParamWalkPhase`) comes from the body
+with each move of the window, and the stage does not go on with it by itself: the planted foot goes back in the art
+by 400 canvas pixels in a cycle, and the window goes forward by as much. So nothing else moves the figure while she
+walks. The hair and the skirt feel a small bounce and the way of the window. After a walk that she ended she turns
+to the front and wobbles a little. A move to a song (`groove.ts`) waits until the walk and the wobble are over, so
+the two never add up. The side models have no drawn features (`drawn-face-layer.ts` needs the meshes of the front
+face), so none of them shows while she walks.
+
 ## The offline preview
 
 `npm run preview:stage` serves the stage page on the loopback address without AIRI, with buttons for
 every face, action, pose, and direction, a light and a dark ground, and three sizes. Under the stage is a small
 desktop of three displays with a few windows: 「丢起来」 runs the body process on it, with her place and her trail,
 and a drag with the mouse in the stage picks her up there. 「日常」 plays each scene of her own, one by one.
-「自己换地方」 runs her trips there: it draws her places, where she goes next, and why. 「质感」 turns the shadow,
+「自己换地方」 runs her trips there: it draws her places, where she goes next, and why. 「走路」 walks her left and
+right, a click on the small desktop walks her there, and the stage can follow her window over fixed marks, to see
+whether the planted foot slips. 「质感」 turns the shadow,
 the order of the face, the rhythm, the breath, the skirt, the light of the hour, the speed lines, the soft pieces,
 the air, the soft touch, and each light on her hair and cloth off and on, to record the two next to each other. It reads the
 Cubism Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.

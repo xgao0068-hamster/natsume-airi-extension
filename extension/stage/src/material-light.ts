@@ -3,8 +3,8 @@
  * on the satin of her bow while she turns, a faint rim on the blue skirt, and the light from behind in the tips
  * of her long hair. The light that is painted in the art stays where it is, and these lie over it.
  *
- * Each light is added to a mesh right after the mesh is drawn (see `material-light-view.ts`), so what is in front
- * of the mesh covers the light too. A mesh is picked by its name, and a texel of it by its color. Nothing is
+ * A mesh with light is drawn once with its light in it (see `material-light-view.ts`), so what is in front of the
+ * mesh covers the light too. A mesh is picked by its name, and a texel of it by its color. Nothing is
  * blurred: a texel gets light by its own color alone, so lines stay as sharp as they were.
  *
  * The shader and `lightAt` here are the same rule, both from the numbers of `softness.ts`: a test can run the one
@@ -28,8 +28,7 @@ const BOW = /^ArtMesh(?:Neckwear|Topwear)(?:[LR]2?)?$/
 const SKIRT = /^ArtMeshBottomwear/
 /**
  * A mesh with less of its paint in gold than the first is no gold bow (the apron, the collar), and one with less in
- * blue than the second is no part of the blue skirt (the petticoat, the tiers of the apron). Those are not drawn
- * a second time.
+ * blue than the second is no part of the blue skirt (the petticoat, the tiers of the apron). Those get no light.
  */
 const GOLD_SHARE = 0.3
 const BLUE_SHARE = 0.15
@@ -124,12 +123,18 @@ export function materialsOf(core: MaterialCore, images: ReadonlyArray<Pixels>): 
 }
 
 /**
- * Whether the renderer may draw two meshes in one batch while the light is on. The light of a mesh is drawn right
- * after it, so a mesh with a material is drawn by itself: in a batch, its light would lie over the meshes that
- * are drawn over it, and would show on her clothes.
+ * The light that a mesh is drawn with in a frame, or `undefined` when it gets none. A bow at rest and a skirt
+ * without a rim are drawn as if they had no material.
  */
-export function mayBatch(materials: ReadonlyArray<Material | undefined>, a: number, b: number): boolean {
-  return !materials[a] && !materials[b]
+export function litAs(materials: ReadonlyArray<Material | undefined>, frame: SheenFrame | undefined, drawable: number): Material | undefined {
+  const material = materials[drawable]
+  if (!frame || !material)
+    return undefined
+  if (material === 'hair')
+    return frame.hair > 0 || frame.back.some(part => part > 0) ? material : undefined
+  if (material === 'bow')
+    return frame.bowBox && frame.glint.amount > 0 ? material : undefined
+  return frame.skirtBox && frame.skirt > 0 ? material : undefined
 }
 
 /** A box in model units, by its middle and half of its sides. */
@@ -368,8 +373,13 @@ void main() {
 `
 
 /**
+ * A mesh with light is drawn once, by this shader in place of the one of the library: its color as the library
+ * gives it, and the light added to it. So it costs no second draw, what is drawn later covers the light as it
+ * covers the mesh, and meshes of one material still go into one batch. It is only for a mesh that no mask clips
+ * and that is blended in the normal way.
+ *
  * `u_amount` is the band, the glint, its place, and the rim. `u_box` is the middle of the bow or the skirt and one
- * over half of its sides. `u_scale` is the color of the hour times the opacity, as the mesh was drawn with.
+ * over half of its sides. `u_baseColor` is the color of the hour times the opacity, both premultiplied.
  */
 export const SHEEN_FRAGMENT_SHADER = `
 precision highp float;
@@ -377,7 +387,9 @@ varying vec2 v_uv;
 varying vec2 v_at;
 uniform sampler2D u_texture;
 uniform float u_kind;
-uniform vec3 u_scale;
+uniform vec4 u_baseColor;
+uniform vec4 u_multiplyColor;
+uniform vec4 u_screenColor;
 uniform vec3 u_head;
 uniform vec4 u_turn;
 uniform vec4 u_box;
@@ -385,8 +397,10 @@ uniform vec4 u_amount;
 uniform vec3 u_back;
 void main() {
   vec4 texel = texture2D(u_texture, v_uv);
-  if (texel.a < 0.004) discard;
-  vec3 color = texel.rgb / texel.a;
+  vec4 texColor = texel;
+  texColor.rgb *= u_multiplyColor.rgb;
+  texColor.rgb = texColor.rgb + u_screenColor.rgb * texColor.a - texColor.rgb * u_screenColor.rgb;
+  vec3 color = texel.rgb / max(texel.a, 0.004);
   float luma = dot(color, vec3(0.299, 0.587, 0.114));
   float warmth = color.r - color.b;
   float hue = (color.g - color.b) / max(warmth, 0.001);
@@ -414,6 +428,6 @@ void main() {
     float rim = u_amount.w * ${number(SHEEN.skirt.gain)} * smoothstep(${number(SHEEN.skirt.from)}, 1.0, abs(v_at.x - u_box.x) * u_box.z);
     add = color * (1.0 - luma) * gate * rim * ${vector(SHEEN.skirt.color)};
   }
-  gl_FragColor = vec4(add * texel.a * u_scale, 0.0);
+  gl_FragColor = texColor * u_baseColor + vec4(add * texel.a * u_baseColor.rgb, 0.0);
 }
 `

@@ -11,7 +11,7 @@ import { readTexture } from './fixtures/read-texture'
 import { texelKind } from './hair-paint'
 import type { Pixels } from './hair-paint'
 import { DAY_TINT, EVENING_TINT, NIGHT_TINT } from './light'
-import { backLight, boxOf, createGlint, gateOf, lightAt, materialsOf, mayBatch, sheenFrame, sheenHead, SHEEN_FRAGMENT_SHADER, SHEEN_PARTS } from './material-light'
+import { backLight, boxOf, createGlint, gateOf, lightAt, litAs, materialsOf, sheenFrame, sheenHead, SHEEN_FRAGMENT_SHADER, SHEEN_PARTS } from './material-light'
 import type { MaterialCore, Rgb, SheenState } from './material-light'
 import { SHEEN } from './softness'
 
@@ -109,12 +109,13 @@ describe('which meshes get light', () => {
     expect(materialsOf(coreOf(ids), [])).toEqual([undefined, undefined, undefined, undefined])
   })
 
-  it('draws a mesh with light by itself, so that what covers the mesh covers its light', () => {
-    const materials = materialsOf(coreOf(['ArtMeshBackHair', 'ArtMeshHandwearL', 'ArtMeshTopwearL', 'ArtMeshFrontHair']), [paint(WHITE)])
-    expect(mayBatch(materials, 1, 2)).toBe(true)
-    expect(mayBatch(materials, 0, 1)).toBe(false)
-    expect(mayBatch(materials, 1, 3)).toBe(false)
-    expect(mayBatch(materials, 0, 3)).toBe(false)
+  it('gives a mesh its light only in a frame that has some for it', () => {
+    const materials = materialsOf(coreOf(['ArtMeshBackHair', 'ArtMeshHandwearL', 'ArtMeshTopwearL']), [paint(GOLD)])
+    expect([0, 1, 2].map(drawable => litAs(materials, frameOf(), drawable))).toEqual(['hair', undefined, 'bow'])
+    expect(litAs(materials, undefined, 0)).toBeUndefined()
+    // The bow has a glint only while she turns.
+    expect(litAs(materials, frameOf({ glint: { amount: 0, sweep: 0 } }), 2)).toBeUndefined()
+    expect(litAs(materials, frameOf({ on: { ...ALL_ON, hair: false, back: false } }), 0)).toBeUndefined()
   })
 
   it('takes for the skirt the blue meshes only, not the white petticoat of the same names', () => {

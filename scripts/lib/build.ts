@@ -43,12 +43,12 @@ function isProvidedByHost(specifier: string): boolean {
     || builtinModules.includes(specifier)
 }
 
-export async function compileWindowHelper(sourceFile: string, outputFile: string): Promise<void> {
+export async function compileWindowHelper(sourceFile: string, outputFile: string, minMacos = '12.0'): Promise<void> {
   if (process.platform !== 'darwin')
     throw new Error('构建 natsume-windows、natsume-play 和 natsume-sense 需要 macOS、Swift 编译器（swiftc）和 macOS SDK。')
   const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64'
   try {
-    await run('swiftc', ['-O', '-target', `${arch}-apple-macosx12.0`, sourceFile, '-o', outputFile])
+    await run('swiftc', ['-O', '-target', `${arch}-apple-macosx${minMacos}`, sourceFile, '-o', outputFile])
   }
   catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
@@ -159,6 +159,10 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume', 'play.swift'), join(dirname(entryFile), 'natsume-play'))
   // The sensors of the desktop watchers: the application in front, camera and microphone in use, volume, theme.
   await compile(join(options.repoRoot, 'extension', 'watch', 'sense.swift'), join(dirname(entryFile), 'natsume-sense'))
+  // The beat of the sound of the Mac. ScreenCaptureKit gives sound from macOS 13 on.
+  await compile(join(options.repoRoot, 'extension', 'watch', 'beats.swift'), join(dirname(entryFile), 'natsume-beats'), '13.0')
+  // The watch process runs this with `osascript`: the system "now playing".
+  await copyFile(join(options.repoRoot, 'extension', 'watch', 'nowplaying.js'), join(dirname(entryFile), 'nowplaying.js'))
   // The stage page and its preload script are loaded by the window as files. The preload
   // script is CommonJS and cannot be bundled into the entry module.
   await mkdir(join(outDir, 'stage'), { recursive: true })

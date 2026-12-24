@@ -2,7 +2,11 @@ import type { Renderer } from '@pixi/core'
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
 import type { BreathFrame } from './breath'
+import type { Rates } from './governor'
+import type { GrooveBeat, GrooveFrame, GrooveInput } from './groove'
 import type { ClothCore, ClothModel } from './cloth-field'
+import type { DrawnFrame } from './drawn-face'
+import type { FaceCore, FaceLayer, FaceRenderer } from './drawn-face-layer'
 import type { Eyelid } from './face-life'
 import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
 import type { Pace } from './frame-rate'
@@ -21,6 +25,7 @@ import type { WornPart } from './soft'
 import type { Shadow, Surface } from './shadow'
 import type { Streak } from './speed-lines'
 import type { MotionState } from './pose-motion'
+import type { WalkCore } from './walk-view'
 import type { HeadBox } from './symbols'
 import type { Material, MaterialCore, SheenAngles, SheenFrame, SheenPart } from './material-light'
 import type { SheenRenderer } from './material-light-view'
@@ -47,9 +52,13 @@ import { createBodyTurn } from './body-turn'
 import { createBreath, writeBreath } from './breath'
 import { clothLines, clothRuleOf, createClothDeform, measureCloth, NATSUME_CLOTH } from './cloth-field'
 import { createClothSwing } from './cloth-swing'
+import { createDrawnFace } from './drawn-face'
+import { createFaceLayer, measureFace, spritesOf, writeFaceParameters } from './drawn-face-layer'
+import { DrawnFaceView } from './drawn-face-view'
 import { createEyelid } from './face-life'
 import { createFramePacer, paceOf } from './frame-rate'
 import { createGovernor, RATES } from './governor'
+import { createGroove } from './groove'
 import { DAY_TINT, hourOf, tintAt } from './light'
 import { boxOf as sheenBoxOf, createGlint, materialsOf, sheenFrame, sheenHead } from './material-light'
 import { attachSheen } from './material-light-view'
@@ -92,6 +101,7 @@ import { applyResolution } from './resolution'
 import { SymbolView } from './symbol-view'
 import { tapZone } from './tap-zones'
 import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from './symbols'
+import { createWalkView, WALK_VIEW, writeWalkBody, writeWalkStep } from './walk-view'
 
 /**
  * The Live2D scene of the stage: the Pixi application, the models of one pose, the turn between
@@ -105,9 +115,11 @@ import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from '.
  * `figure-motion.ts` (the whole character and its bend), `flight.ts` (the throw), `mesh-deform.ts` (the bend on
  * the meshes), `inertia.ts` (what the physics feels of it), `hair-layer.ts`, `hair-field.ts`, and `hair-swing.ts`
  * (how the loose hair hangs), `symbols.ts` (the comic marks), `mouth.ts`, `frame-rate.ts` (how often it draws),
- * `shadow.ts` (the contact shadow), `breath.ts`, `face-life.ts` (the eyelids), `cloth-swing.ts` and
- * `cloth-field.ts` (the skirt that follows), `speed-lines.ts`, `light.ts`, and `governor.ts` (what it may cost),
- * `soft.ts` (the soft pieces of the hair and the clothes), and `mesh-refine.ts` (the points that they need).
+ * `shadow.ts` (the contact shadow), `breath.ts`, `face-life.ts` (the eyelids), `drawn-face.ts` and
+ * `drawn-face-layer.ts` (the drawn mouths and eyes), `cloth-swing.ts` and
+ * `cloth-field.ts` (the skirt that follows), `speed-lines.ts`, `light.ts`, `governor.ts` (what it may cost),
+ * `soft.ts` (the soft pieces of the hair and the clothes), `mesh-refine.ts` (the points that they need), and
+ * `walk-view.ts` (her side while she walks).
  *
  * The scene keeps three suites: the standing pose (six directions), the carried pose, and the sit pose
  * (the front only for each). The suite of a gesture loads when she does it and is released after a while. The standing front loads first, and the page is ready after it. The carried
@@ -130,6 +142,10 @@ interface Loaded {
   lids: readonly Eyelid[]
   /** Where the skirt of the model is, or `undefined` when it does not follow her. */
   cloth?: ClothModel
+  /** Puts the drawn features on the model, or `undefined` for one that cannot have them. */
+  face?: FaceLayer
+  /** How far her eyes were open at the last update, which drawn eyes follow. */
+  eyeOpen: { eyeR: number, eyeL: number }
   /** The skirt of a sitting body, which only falls in and spreads as she sits down. */
   seatCloth?: ClothModel
   /** The small cloth of each drawable, for a model whose hair hangs. */
@@ -206,6 +222,8 @@ const shapeIntervalMs = 100
 const stillShapeIntervalMs = 200
 /** While she only breathes, its outline as good as stands, so it is resampled less often still. */
 const restShapeIntervalMs = 400
+/** The most frames a second while osu! is played. */
+const GAME_FPS = 30
 /** The side of one cell of the hit mask, in CSS pixels. */
 const maskCellPx = 6
 /** The outputs of the physics for the locks of hair. The hair that hangs takes their float over. */
@@ -314,6 +332,10 @@ export class StageScene {
   /** The faces and the actions. See `performer.ts`. */
   private readonly performer = createPerformer({ reducedMotion: prefersReducedMotion() })
   private frame: PerformanceFrame = { values: {}, yaw: undefined, busy: 'none', body: {}, eyesHeld: false }
+  /** The features that are drawn over her face: which of them show, and their pictures. See `drawn-face.ts`. */
+  private readonly drawnFace = createDrawnFace({ reducedMotion: prefersReducedMotion() })
+  private readonly drawnView = new DrawnFaceView()
+  private drawn: DrawnFrame | undefined
   /** The throw: what her body does from the launch to the landing. */
   private readonly flight = createFlight({ reducedMotion: prefersReducedMotion() })
   private thrown: FlightFrame = { phase: undefined, art: undefined, values: {}, body: {}, yaw: undefined, lift: 0, airborne: false, active: false }
@@ -365,11 +387,19 @@ export class StageScene {
   private weight = { swing: 0, hang: 0, lean: 0, knee: 0 }
 
   private poseValues = this.motion.step(0)
+  /** Her side and the frame of her step while the body moves her window along an edge. See `walk-view.ts`. */
+  private readonly walkView = createWalkView({ reducedMotion: prefersReducedMotion() })
+  private walkLook = this.walkView.step(0)
   /** How often the stage draws, and the pace that the last frame asked for. See `frame-rate.ts`. */
   private readonly pacer = createFramePacer()
   private pace: Pace = 'moving'
   private readonly breath = createBreath({ reducedMotion: prefersReducedMotion() })
   private breathFrame: Readonly<BreathFrame> | undefined
+  /** How she moves to a song or during a play. See `groove.ts`. */
+  private readonly groove = createGroove({ reducedMotion: prefersReducedMotion() })
+  private grooveFrame: GrooveFrame = { values: {}, body: {} }
+  /** A play of osu! goes on: she draws less, and no more often than the rest rate. */
+  private gameMode = false
   /** She is quiet, in a game, in do-not-disturb, or hidden, as the last message about her body said. */
   private calm = false
   private readonly shadowFade = createShadowFade()
@@ -597,7 +627,7 @@ export class StageScene {
           return undefined
         }
 
-        const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0, lids: EYE_OPEN.map(() => createEyelid()) }
+        const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0, lids: EYE_OPEN.map(() => createEyelid()), eyeOpen: { eyeR: 1, eyeL: 1 } }
         this.prepare(loaded, suite.manifest.switchParameter)
         model.anchor.set(0.5, 0.5)
         model.visible = false
@@ -646,6 +676,7 @@ export class StageScene {
         writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'early')
         if (this.breathFrame)
           writeBreath(core as unknown as BreathCore, this.breathFrame)
+        writeWalkBody(core as unknown as WalkCore, this.walkLook)
         pullBack = pushPhysics(core as unknown as InertiaCore, this.push)
       },
     }
@@ -658,6 +689,7 @@ export class StageScene {
       core.setParameterValueById(switchParameter, loaded.angle.switchId)
       writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'late')
       writePose(core, this.poseValues)
+      writeWalkStep(core as unknown as WalkCore, this.walkLook, this.crossfader.fading)
       this.writePreview(core as unknown as HairCore)
       writeLift(core as unknown as LiftCore, looseEnds, this.previewPose?.lift || this.thrown.lift)
       const speech = this.speech
@@ -694,16 +726,19 @@ export class StageScene {
       const hair = this.shapeHairOf(loaded)
       const deform = this.deformOf(loaded)
       internalModel.renderer.setModelColor(this.tint.r, this.tint.g, this.tint.b, 1)
-      // The light reads the places of the meshes as they are drawn, so it is worked out inside the bend.
-      const lit = (): void => {
+      // The light and the drawn features both read the places of the meshes as they are drawn, so both are
+      // worked out inside the bend.
+      const features = this.withDrawnFace(loaded, gl, () => draw(gl))
+      const paint = (): void => {
         this.sheenNow = this.sheenOf(loaded)
-        draw(gl)
+        features()
         this.sheenNow = undefined
       }
       if (!deform && !hair)
-        return lit()
-      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, lit, hair)
+        return paint()
+      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, paint, hair)
     }
+    this.hookDrawnFace(loaded)
   }
 
   /** The pictures of the textures of a model, or none when they cannot be read. */
@@ -715,6 +750,44 @@ export class StageScene {
       this.options.onFault(errorCode('textures-unread', error))
       return []
     }
+  }
+
+  /** Gets the drawn features ready for a model. It runs last, so that its update hook comes after the others. */
+  private hookDrawnFace(loaded: Loaded): void {
+    const internalModel = loaded.model.internalModel
+    const core = internalModel.coreModel as unknown as FaceCore & { update: () => void }
+    core.update()
+    const meshes = measureFace(core)
+    if (!meshes)
+      return
+    loaded.face = createFaceLayer(core, internalModel.renderer as unknown as FaceRenderer, meshes)
+    internalModel.on('beforeModelUpdate', () => {
+      // After the eyelids, so that a change of eyes shuts and opens them.
+      if (this.drawn && loaded.face)
+        loaded.eyeOpen = writeFaceParameters(core, this.drawn)
+    })
+  }
+
+  /** A draw of a model with the drawn features of this frame, if it has any. */
+  private withDrawnFace(loaded: Loaded, gl: WebGLRenderingContext, draw: () => void): () => void {
+    const { face } = loaded
+    const frame = this.drawn
+    if (!face || !frame)
+      return draw
+    const sprites = spritesOf(frame, loaded.eyeOpen)
+    const { PixelsPerUnit } = (loaded.model.internalModel.coreModel as unknown as FaceCore).getModel().canvasinfo
+    const { a, b } = this.toFigure(loaded.model)
+    let sheet
+    try {
+      sheet = this.drawnView.sheet(gl, sprites, Math.hypot(a, b) / PixelsPerUnit * this.resolution)
+    }
+    catch (error) {
+      // Her own face stays.
+      this.options.onFault(errorCode('drawn-face-failed', error))
+      return draw
+    }
+    // Without its pictures nothing of her own face is hidden.
+    return !sheet && sprites.length > 0 ? draw : () => face.around(frame, sprites, sheet, draw)
   }
 
   /** Holds the clothes that are painted into the hair meshes of a model. Without its textures the hair moves whole. */
@@ -761,7 +834,7 @@ export class StageScene {
   /** The light of a model for this draw, or `undefined` while she has none. */
   private sheenOf(loaded: Loaded): SheenFrame | undefined {
     const { sheen } = loaded
-    if (!sheen || this.calm || !RATES[this.governor.tier].sheen)
+    if (!sheen || this.calm || !this.rates.sheen)
       return undefined
     const core = loaded.model.internalModel.coreModel as unknown as MaterialCore
     const head = sheenHead(sheenBoxOf(core, sheen.face), sheenBoxOf(core, sheen.headband))
@@ -844,7 +917,7 @@ export class StageScene {
   private deformOf(loaded: Loaded): Deform | undefined {
     const figure = this.deform
     let cloth: Deform | undefined
-    if (loaded.cloth && this.skirtOn && !this.calm && RATES[this.governor.tier].extras) {
+    if (loaded.cloth && this.skirtOn && !this.calm && this.rates.extras) {
       const state = { ...this.clothSwing.value, hair: this.soft.tail(this.hairSwing.value.long), soft: this.soft.cloth }
       cloth = createClothDeform(clothLines(loaded.cloth, this.toFigure(loaded.model)), state, this.size.height / DESIGN_SIZE.height)
     }
@@ -860,7 +933,7 @@ export class StageScene {
   private updateCloth(): void {
     const body = this.bodyRect
     // Nothing draws the springs in the low tier, so they rest and ask for no frames.
-    if (!body || this.calm || !this.skirtOn || !this.shown?.cloth || !RATES[this.governor.tier].extras) {
+    if (!body || this.calm || !this.skirtOn || !this.shown?.cloth || !this.rates.extras) {
       this.clothSwing.stop()
       return
     }
@@ -879,7 +952,7 @@ export class StageScene {
   private streaksNow(): Streak[] {
     const body = this.bodyRect
     const head = this.restHead()
-    if (!body || !head || !this.streaksOn || this.reducedMotion || this.calm || !RATES[this.governor.tier].extras) {
+    if (!body || !head || !this.streaksOn || this.reducedMotion || this.calm || !this.rates.extras) {
       this.speedLines.clear()
       return []
     }
@@ -911,12 +984,15 @@ export class StageScene {
     if (!head || !seen)
       return
     const now = transformPoint(this.figureNow, this.figurePivot, this.deform ? this.deform(seen.now) : seen.now)
+    // During a play the hair moves with her head and does not swing on its own: the springs are told that
+    // she stands, so a swing that was there comes to rest.
+    const stands = this.gameMode
     this.hairSwing.step({
       nowMs: this.frameTime,
-      moved: { x: now.x - seen.rest.x, y: now.y - seen.rest.y },
-      speed: this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed,
+      moved: stands ? { x: 0, y: 0 } : { x: now.x - seen.rest.x, y: now.y - seen.rest.y },
+      speed: stands ? { x: 0, y: 0 } : this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed,
       headHeight: head.chin - head.top,
-      lift: this.previewPose?.lift || this.thrown.lift,
+      lift: stands ? 0 : this.previewPose?.lift || this.thrown.lift,
     })
   }
 
@@ -1165,6 +1241,17 @@ export class StageScene {
     return anchors && currentFit && pivot ? poseChinInWindow(anchors, currentFit, pivot, 'standing') : undefined
   }
 
+  /**
+   * How far her window goes in one cycle of her step, in points, so that the planted foot stays where it is.
+   * It is `undefined` until the anchors are read.
+   */
+  get stride(): number | undefined {
+    const { anchors, currentFit, pivot } = this
+    if (!anchors || !currentFit || !pivot)
+      return undefined
+    return canvasPointInWindow(currentFit, pivot, WALK_VIEW.cycleCanvasPx, 0).x - canvasPointInWindow(currentFit, pivot, 0, 0).x
+  }
+
   /** The seat line, the soles of the sit pose, and the grip point of the carried pose, in the window. They are `undefined` until the anchors are read. */
   get poses(): PoseGeometry | undefined {
     return this.geometry
@@ -1191,6 +1278,13 @@ export class StageScene {
       this.figurePivot = pivotOf(support, rect, geometry)
       const spec = deformSpecOf(support, rect, geometry)
       const offsets = { ...this.frame.body }
+      if (support === 'feet' && this.walkLook.tilt !== 0)
+        offsets.tilt = (offsets.tilt ?? 0) + this.walkLook.tilt
+      for (const key of BODY_KEYS) {
+        const added = this.grooveFrame.body[key]
+        if (added !== undefined)
+          offsets[key] = (offsets[key] ?? 0) + added
+      }
       if (this.previewPose?.bend)
         offsets.bend = (offsets.bend ?? 0) + this.previewPose.bend
       for (const key of BODY_KEYS) {
@@ -1209,7 +1303,8 @@ export class StageScene {
       }
       const wanted = figureTransform(limitSquash(offsets), size.height, support, rect.width, rect.height)
       // At rest nothing is corrected: she stays where she stands.
-      next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air', pinned: support === 'grip' })
+      // While she walks, only her window moves her: a lean or a shift of the figure would slide her feet.
+      next = this.walkLook.walking || isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air', pinned: support === 'grip' })
       if (this.onBoard && support === 'seat' && geometry)
         this.hang = seatHang(bodyRect, geometry.sit.seatY)
       // The swing turns her and the seat by the same angle about the same point.
@@ -1377,8 +1472,11 @@ export class StageScene {
   private updateShape(force = false): void {
     const now = performance.now()
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const quiet = still && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && isStill(this.figureNow)
-    const interval = !quiet ? shapeIntervalMs : this.pace === 'rest' ? restShapeIntervalMs : stillShapeIntervalMs
+    const quiet = still && !this.walkLook.walking && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && isStill(this.figureNow)
+    // A move to a song is small: the outline follows it well enough at the slower rate.
+    const interval = this.groove.awake && still && !this.walkLook.walking && !this.crossfader.fading && !this.thrown.active
+      ? stillShapeIntervalMs
+      : !quiet ? shapeIntervalMs : this.pace === 'rest' ? restShapeIntervalMs : stillShapeIntervalMs
     if (!force && now - this.lastShapeAt < interval)
       return
     this.lastShapeAt = now
@@ -1393,18 +1491,19 @@ export class StageScene {
 
   private readonly drawFrame = (): void => {
     const now = performance.now()
-    const deltaMS = this.pacer.tick(now, this.pace, RATES[this.governor.tier])
+    const deltaMS = this.pacer.tick(now, this.pace, this.rates)
     if (deltaMS === undefined)
       return
     this.frameTime = now
     if (now - this.lightAt >= lightEveryMs) {
       this.lightAt = now
-      this.tint = this.lightOn ? tintAt(this.lightHour ?? hourOf(new Date())) : DAY_TINT
+      this.tint = this.lightOn && !this.gameMode ? tintAt(this.lightHour ?? hourOf(new Date())) : DAY_TINT
     }
     this.poseValues = this.motion.step(this.frameTime)
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
     this.thrown = this.flight.step(this.frameTime)
+    this.walkLook = this.walkView.step(this.frameTime)
     for (const cue of this.frame.cues ?? []) {
       if (cue.mark)
         this.symbols.mark(cue.mark, this.frameTime)
@@ -1428,9 +1527,22 @@ export class StageScene {
     this.values = { ...this.frame.values }
     for (const [channel, value] of Object.entries(this.thrown.values) as Array<[keyof ChannelValues, number]>)
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
+    // A gesture has limits for its head that a move would pass, and off the ground there is nothing to move to.
+    // While she walks, and until she stands firm again, a song does not move her: the two do not add up.
+    const offGround = this.motion.state !== 'standing' && this.motion.state !== 'sitting'
+    const onHerWay = this.walkLook.walking || this.walkView.wobbling
+    this.grooveFrame = this.groove.step(this.frameTime, offGround || onHerWay || this.frame.gesture !== undefined)
+    for (const [channel, value] of Object.entries(this.grooveFrame.values) as Array<[keyof ChannelValues, number]>)
+      this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
     this.breathFrame = this.breath.step(this.frameTime, {
       face: strongestFace(this.performer.faces),
-      mayShift: this.motion.state === 'standing' && !this.calm,
+      mayShift: this.motion.state === 'standing' && !this.calm && !this.walkLook.walking,
+    })
+    this.drawn = this.drawnFace.step({
+      nowMs: this.frameTime,
+      face: this.performer.wantedFace(this.frameTime),
+      canShow: this.shown?.face !== undefined,
+      speaking: this.speech !== undefined,
     })
     const yaw = this.thrown.yaw ?? this.frame.yaw
     if (yaw !== this.actionYaw) {
@@ -1446,7 +1558,8 @@ export class StageScene {
       nowMs: this.frameTime,
       swing: this.hairSwing.value,
       skirt: this.clothSwing.value,
-      calm: this.calm,
+      // During a play the soft pieces rest as well: no lag, no air, no dent.
+      calm: this.calm || this.gameMode,
       allow: RATES[this.governor.tier],
     })
     this.options.onSwing?.(this.weight.swing, this.hang)
@@ -1468,23 +1581,53 @@ export class StageScene {
    */
   private updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    this.pace = paceOf({
+    // A move to a song is slow and goes on for long, so the rest rate draws it, with what it stirs up.
+    const grooving = this.groove.awake
+    this.pace = this.gameMode && !this.thrown.active && still ? 'rest' : paceOf({
       thrown: this.thrown.active,
       moving: [
         !still,
         this.speech !== undefined,
         this.crossfader.fading,
         this.frame.busy !== 'none',
-        this.hairSwing.awake,
+        this.drawnFace.moving,
+        !grooving && this.hairSwing.awake,
         this.previewPose !== undefined,
         this.weight.swing !== 0 || this.weight.hang !== 0 || this.weight.lean !== 0 || this.weight.knee !== 0,
         this.symbols.active.length > 0,
-        this.shadowFade.moving,
-        this.clothSwing.awake,
-        this.soft.awake,
+        !grooving && this.shadowFade.moving,
+        !grooving && this.clothSwing.awake,
+        !grooving && this.soft.awake,
         this.streaking,
+        this.walkLook.walking,
+        this.walkView.wobbling,
       ],
     })
+  }
+
+  /** How often she may draw now, and whether the extras are on. */
+  private get rates(): Readonly<Rates> {
+    const rates = RATES[this.governor.tier]
+    // During a play: no more frames than the game needs, and nothing that is only for the eye.
+    return this.gameMode
+      ? { rest: Math.min(rates.rest, GAME_FPS), moving: GAME_FPS, fast: rates.fast, extras: false, segments: false, breeze: false, sheen: false }
+      : rates
+  }
+
+  setGroove(input: GrooveInput): void {
+    this.groove.set(input)
+  }
+
+  syncGroove(beat: GrooveBeat | undefined): void {
+    this.groove.sync(beat, performance.now())
+  }
+
+  setGameMode(on: boolean): void {
+    this.gameMode = on
+    if (on) {
+      this.clothSwing.stop()
+      this.speedLines.clear()
+    }
   }
 
   start(): void {
@@ -1507,11 +1650,16 @@ export class StageScene {
     this.turnToYaw()
   }
 
+  /** The yaw that she shows: her side while she walks, else what an action asks for, else that of the body. */
+  private shownYaw(): number {
+    return this.walkLook.yawDeg ?? this.actionYaw ?? this.bodyTurn.yawDeg
+  }
+
   private turnToYaw(): void {
     const suite = this.suite
     if (!suite || this.destroyed)
       return
-    const angle = suite.selector.update(this.actionYaw ?? this.bodyTurn.yawDeg)
+    const angle = suite.selector.update(this.shownYaw())
     // A gesture has the front only. When she turns away, it ends.
     if (angle.switchId !== 0) {
       this.performer.dropGesture(performance.now())
@@ -1528,7 +1676,7 @@ export class StageScene {
     if (!suite || this.destroyed)
       return
     if (pose === 'standing') {
-      const angle = suite.selector.update(this.actionYaw ?? this.bodyTurn.yawDeg)
+      const angle = suite.selector.update(this.shownYaw())
       if (angle !== this.shown?.angle)
         await this.showAngle(suite, angle)
       return
@@ -1811,6 +1959,40 @@ export class StageScene {
     // When she is picked up, the offsets of the action that runs go at once.
     this.performer.setStance(poseOfMotion(state))
     this.updateWantedPose()
+    // Off her feet, or landed: a walk that ran is over.
+    if (state !== 'standing')
+      this.cutWalk()
+  }
+
+  /**
+   * The body moves her window along an edge, or no longer does. `phase` is the frame of the step that goes with
+   * the place of the window now, and `speed` is in points per second.
+   */
+  setWalk(dir: -1 | 0 | 1, phase = 0, speed = 0): void {
+    if (this.destroyed || (dir === 0 && !this.walkView.walking))
+      return
+    const now = performance.now()
+    const before = this.walkLook.yawDeg
+    if (dir === 0)
+      this.walkView.stop(now, !this.calm)
+    else
+      this.walkView.set(dir, phase, speed, now)
+    this.walkLook = this.walkView.step(now)
+    // The hair and the skirt feel the way of the window.
+    this.windowSpeed = { x: dir === 0 ? 0 : speed, y: 0 }
+    if (before !== this.walkLook.yawDeg)
+      this.turnToYaw()
+    this.updateFrameRate()
+  }
+
+  /** A walk ends with no wobble. */
+  private cutWalk(): void {
+    if (!this.walkView.walking)
+      return
+    const now = performance.now()
+    this.walkView.stop(now, false)
+    this.walkLook = this.walkView.step(now)
+    this.turnToYaw()
   }
 
   /** A place of the pointer that drags her, in screen points, with the time of its event. */
@@ -1856,6 +2038,7 @@ export class StageScene {
     if (this.destroyed)
       return
     if (paused) {
+      this.cutWalk()
       this.app.stop()
       // A mark does not wait for her to be shown again.
       this.symbols.clear()

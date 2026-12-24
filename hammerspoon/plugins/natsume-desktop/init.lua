@@ -24,7 +24,7 @@ return {
     greet = true, followUp = true, backAfter = 10, eventLead = 10, bedtime = "00:30", sitMinutes = 50,
     battery = true, net = true, devices = false, meeting = true, focus = true,
     shellSeconds = 30, downloads = true, shots = true, claudeWait = true, claudeSeconds = 60,
-    osuSummary = true, osuWrist = 40, osuMaps = true, osuChat = true, osuLauncher = true,
+    osuSummary = true, osuWrist = 40, osuMaps = true, osuChat = true, osuLauncher = true, osuMove = true,
     drag = true, climb = false, perHour = 3, speak = false,
     speakGreet = true,                                    -- 11-07：早上打招呼念出来（日语：天气、带不带伞、第一个日程几点），不管 speak 开没开
     focusMode = true, faceMouse = true, rain = true,      -- 第四批：陪你专注、脸朝鼠标、下雨
@@ -110,6 +110,7 @@ return {
       { key = "wechat.quiet", label = "不偷看", help = "微信在前台时不主动说话、不溜达", page = "你做完的事", group = "微信", dim = "desktop.wechat", kind = "bool", path = { "wechatQuiet" } },
       { key = "wechat.night", label = "深夜还在聊", help = "过了催睡时间还在微信里，催睡换成「还在聊？」", page = "你做完的事", group = "微信", dim = "desktop.wechat", kind = "bool", path = { "wechatNight" } },
       { key = "wechat.call", label = "语音时安静", help = "微信在前台、麦克风在用时不出气泡、不溜达", page = "你做完的事", group = "微信", dim = "desktop.wechat", kind = "bool", path = { "wechatCall" } },
+      { key = "desktop.osuMove", label = "打歌时陪着点头", help = "打歌时她在角落看着屏幕轻轻点头；关掉后打歌时完全不动", page = "你做完的事", group = "osu!", kind = "bool" },   -- 打歌时动不动（扩展接手 osu 后才用）
       { key = "desktop.perHour", label = "主动开口上限", help = "日程提醒和电量 10% 不算", page = "日常", group = "总的",      kind = "int", min = 1, max = 30, unit = "句" },
       { key = "desktop.speak", label = "主动的话也念出来", help = "关着时只出气泡", page = "日常", group = "总的",        kind = "bool" },
       { key = "desktop.speakGreet", label = "早上的招呼念出来", help = "用她的声音念天气、要不要带伞、第一个日程几点（日语，说法换着来）；关着时跟着下面「主动的话也念出来」", page = "她看见的事", group = "她看见的事",   kind = "bool" },                                   -- 早上打招呼念出来（watch/unlock.lua）

@@ -7,6 +7,7 @@
 import type { ActionName, FaceName, SymbolName } from '../../shared'
 
 import { ACTION_MS } from '../../shared/performances'
+import { DRAWN_SCENES } from '../drawn-face-triggers'
 
 /** One step. Its parts start together, and the next step comes `ms` later. */
 export interface Step {
@@ -194,6 +195,7 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
       { ms: 1600, action: 'shake', face: 'awkward', intensity: 0.6 },
     ],
   },
+  ...DRAWN_SCENES,
   {
     name: 'feet',
     solo: true,
@@ -418,10 +420,11 @@ export const NAP_SCENE: Scene = {
   label: '站着打盹',
   steps: [
     { ms: 5000, face: 'sleepy', action: 'lookDown' },
-    { ms: 4000, face: 'sleepy' },
-    { ms: 5000, face: 'sleepy', action: 'lookDown' },
-    { ms: 3000, face: 'sleepy' },
-    { ms: 5000, face: 'sleepy', action: 'doze' },
+    // A bubble grows at her nose once she is off. It pops when something wakes her.
+    { ms: 4000, face: 'snooze' },
+    { ms: 5000, face: 'snooze', action: 'lookDown' },
+    { ms: 3000, face: 'snooze' },
+    { ms: 5000, face: 'snooze', action: 'doze' },
   ],
 }
 
@@ -444,5 +447,6 @@ export const WAKE_SCENE: Scene = {
 export const WAKE_SHORT_SCENE: Scene = {
   name: 'wakeShort',
   label: '抬一下头',
-  steps: [{ ms: 1800, action: 'lookUp' }],
+  // The dazed face of one who just woke: the sleep, and a bubble at her nose, end with it.
+  steps: [{ ms: 1800, face: 'blank', action: 'lookUp' }],
 }

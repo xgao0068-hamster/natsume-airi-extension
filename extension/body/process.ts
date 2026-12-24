@@ -190,7 +190,7 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
         character.go(message)
         return
       case 'body.go-stop':
-        character.stopTrip(message.id)
+        character.stopTrip(message.id, message.sit)
         return
       case 'body.game':
         character.setGame(message.on)

@@ -21,8 +21,8 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
-import { deskConfigSchema, deskFactsEntries, deskFlagEntries, senderEventNames } from './desk'
-import { ACT_NAMES, ACTION_NAMES, SYMBOL_NAMES } from './performances'
+import { beatEntries, deskConfigSchema, deskFactsEntries, deskFlagEntries, senderEventNames } from './desk'
+import { ACT_NAMES, ACTION_NAMES, GROOVE_MOVES, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
 
 /**
@@ -121,6 +121,34 @@ export const stageInboundSchema = variant('type', [
     eyesOnly: optional(boolean()),
   }),
   strictObject({ v: version, type: literal('facing.set'), degrees: bounded(-360, 360) }),
+  /**
+   * She walks: her side that way, at this frame of the step. The message comes with each move of her window, so
+   * that the picture and the place go together. `dir` 0 ends the walk. `speed` is in points per second, with
+   * the sign of the direction. It is 0 while she turns, before the first step.
+   */
+  strictObject({
+    v: version,
+    type: literal('walk.set'),
+    dir: picklist([-1, 0, 1]),
+    phase: optional(bounded(0, 1)),
+    speed: optional(velocity),
+  }),
+  /**
+   * How she moves to what she hears, until the next one. `none` ends it. `level` is how large, and `relax`
+   * how much she has let herself go after some time with one song.
+   */
+  strictObject({
+    v: version,
+    type: literal('groove.set'),
+    move: picklist(['none', ...GROOVE_MOVES]),
+    bpm: bounded(40, 220),
+    level: bounded(0, 1),
+    relax: bounded(0, 1),
+  }),
+  /** The beat of the song, which her moves then keep. Without `beat` she moves at the speed of `groove.set`. */
+  strictObject({ v: version, type: literal('groove.beat'), beat: optional(strictObject(beatEntries)) }),
+  /** A play of osu! goes on: the stage draws less, and no more often than it must. */
+  strictObject({ v: version, type: literal('stage.mode'), game: boolean() }),
   strictObject({
     v: version,
     type: literal('speech.start'),
@@ -209,6 +237,8 @@ export const stageOutboundSchema = variant('type', [
     grip: optional(strictObject({ x: coordinate, y: coordinate })),
     /** The height of the chin in the window. A point above it is on her head. */
     chin: optional(coordinate),
+    /** How far one cycle of her step goes, in points, at the size that she is shown at. Without it she does not walk. */
+    stride: optional(bounded(1, 10_000)),
   }),
   strictObject({ v: version, type: literal('stage.fault'), message: faultText }),
 ])
@@ -322,6 +352,8 @@ export const bodyInboundSchema = variant('type', [
     /** Where the seat line and the soles are when she sits, in window coordinates. Without it she does not sit. */
     sit: optional(strictObject({ seatY: coordinate, bottom: coordinate })),
     ownWindowId: optional(pipe(number(), integer(), minValue(1), maxValue(0xFFFFFFFF))),
+    /** The way of one cycle of her step, as `stage.figure` says it. Without it she jumps and does not walk. */
+    stride: optional(bounded(1, 10_000)),
   }),
   /**
    * She goes to the Dock edge at once. `windowX` is the left edge of the window. Without it she keeps her place.
@@ -333,8 +365,13 @@ export const bodyInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('body.game'), on: boolean() }),
   /**
    * She goes to another place by herself. `area` is the work area of the display, and `x` the middle of her body
-   * there, in screen points. `on` is the Dock edge or the top edge of a window, which the body process picks.
-   * `pointer` is where the pointer is: she does not come down near it. The answer is `body.trip` with this `id`.
+   * there, in screen points. `on` is the Dock edge or the top edge of a window, which the body process picks, or
+   * `here`: a walk along the edge that she stands on, and nothing else. `pointer` is where the pointer is: she does
+   * not come down near it. The answer is `body.trip` with this `id`.
+   *
+   * For a walk: `pace` is how she goes, `pause` stops her once on the way to look round, and `edge` is what she
+   * does after she looked down at the end of a window: sit there, go back, or jump down. Without it she stays.
+   * With `noWalk` the whole trip goes by jumps, as while a song plays.
    */
   strictObject({
     v: version,
@@ -342,12 +379,19 @@ export const bodyInboundSchema = variant('type', [
     id: sequence,
     area: rectangle,
     x: coordinate,
-    on: picklist(['floor', 'window']),
+    on: picklist(['floor', 'window', 'here']),
     pose: picklist(['stand', 'sit']),
     pointer: optional(strictObject({ x: coordinate, y: coordinate })),
+    pace: optional(picklist(['hurry', 'sleepy'])),
+    pause: optional(boolean()),
+    edge: optional(picklist(['sit', 'back', 'down'])),
+    noWalk: optional(boolean()),
   }),
-  /** The trip with this `id` goes no further. A jump that is under way ends where it was aimed. */
-  strictObject({ v: version, type: literal('body.go-stop'), id: sequence }),
+  /**
+   * The trip with this `id` goes no further. A jump that is under way ends where it was aimed, and a walk stops
+   * at once. With `sit` she sits down where she is, when she is on a window that has room.
+   */
+  strictObject({ v: version, type: literal('body.go-stop'), id: sequence, sit: optional(boolean()) }),
   /** Watch which application Raycast opens, or stop. */
   strictObject({ v: version, type: literal('body.app-watch'), on: boolean() }),
 ])
@@ -418,6 +462,8 @@ export const TRIP_REASONS = [
   'missed',
   'restarted',
   'timeout',
+  'window-moved',
+  'tired',
 ] as const
 export type TripReason = typeof TRIP_REASONS[number]
 
@@ -458,8 +504,10 @@ export const bodyOutboundSchema = variant('type', [
     fell: optional(picklist(FALL_REASONS)),
     /** She is on a display that shows a full-screen window now. Absent means no. */
     fullscreen: optional(boolean()),
-    /** She moves by herself: a jump of her own and its landing. Absent means no. */
+    /** She moves by herself: a walk, or a jump of her own and its landing. Absent means no. */
     own: optional(boolean()),
+    /** She walks: the direction, the frame of the step that goes with `x`, and the speed in points per second. */
+    walk: optional(strictObject({ dir: picklist([-1, 1]), phase: bounded(0, 1), speed: velocity })),
     /**
      * `say-close` and `say-shake` ask for the line of a window that closed and of a window that shook her
      * off. The body process decides when to say them, one time in three. The text is in the main layer.
@@ -483,17 +531,21 @@ export const bodyOutboundSchema = variant('type', [
     y: optional(coordinate),
   }),
   /**
-   * A trip of `body.go`. `crouch` comes before each jump, with where she will land: `look` is the middle of her
-   * body there and `landing` the figure, in screen points. Then one of the other three ends the trip.
+   * A trip of `body.go`. `crouch` comes before each jump, and `walk` before each walk, with where it ends: `look`
+   * is the middle of her body there and `landing` the figure, in screen points. `ms` is the longest that the
+   * walk takes. On the way, `pause` says that she stopped to look round, and `edge` that she looks down at the
+   * end of a window. Then one of the last three ends the trip. `sat`: she ended it sitting down where she was.
    */
   strictObject({
     v: version,
     type: literal('body.trip'),
     id: sequence,
-    phase: picklist(['crouch', 'arrived', 'failed', 'interrupted']),
+    phase: picklist(['crouch', 'walk', 'pause', 'edge', 'arrived', 'failed', 'interrupted']),
     reason: optional(picklist(TRIP_REASONS)),
     look: optional(strictObject({ x: coordinate, y: coordinate })),
     landing: optional(rectangle),
+    ms: optional(bounded(0, 600_000)),
+    sat: optional(boolean()),
   }),
   /** The window that she is on came to the front a while ago, and it is still there. */
   strictObject({ v: version, type: literal('body.in-the-way') }),
@@ -546,8 +598,15 @@ export const controlCommandSchema = variant('type', [
    * It changes nothing. A place has numbers only: a screen, a distance from its left side, and counts.
    */
   strictObject({ v: version, type: literal('places') }),
+  /** A question: whether she listens to the beat now, and whether the permission for it is there. */
+  strictObject({ v: version, type: literal('beats') }),
   /** She goes to another place now, as if it were time to. The count of the hour does not hold her back. */
   strictObject({ v: version, type: literal('roam') }),
+  /**
+   * She walks along the edge that she stands on: `by` points to a side, or until the middle of her body is at
+   * the screen place `x`. A positive `by` goes to the right. One of the two is given.
+   */
+  strictObject({ v: version, type: literal('walk'), by: optional(bounded(-700, 700)), x: optional(coordinate) }),
   /** Brings the official chat window to the front, as a double click on her does. */
   strictObject({ v: version, type: literal('open-chat') }),
   /**
