@@ -62,7 +62,7 @@ describe('the lines that the adapter writes to the control socket', () => {
 
   it('carry no field of a window title, a clipboard text, or an app name', async () => {
     const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
-    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting', 'focus', 'game', 'wechat', 'wechatNight', 'studying', 'appQuiet', 'appMore', 'busy', 'chatOpen', 'config', 'kind', 'events', 'tally', 'wechatChat'])
+    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting', 'focus', 'game', 'wechat', 'wechatNight', 'studying', 'appQuiet', 'appMore', 'busy', 'chatOpen', 'config', 'kind', 'events', 'tally', 'wechatChat', 'micSelf'])
     for (const { label, line } of lines) {
       for (const key of Object.keys(JSON.parse(line) as object))
         expect(allowed.has(key), `${label}: ${key}`).toBe(true)

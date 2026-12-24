@@ -445,7 +445,9 @@ describe('a new sender', () => {
     const t = rig({ items: ['battery', 'sitting'], state: { greetDay: '2026-11-02' } })
     t.sent.length = 0
     t.handle({ v: 1, type: 'desk.sync' })
-    expect(t.sent.map(message => message.type)).toEqual(['desk.mark', 'desk.nag', 'desk.running'])
+    expect(t.sent.map(message => message.type)).toEqual(['desk.mark', 'desk.nag', 'desk.running', 'desk.state'])
     expect(t.of('desk.running')[0]!.items).toEqual(['sitting', 'battery'])
+    // It names only the states that were taken over, and here none was.
+    expect(t.of('desk.state')[0]).toEqual({ v: 1, type: 'desk.state' })
   })
 })
