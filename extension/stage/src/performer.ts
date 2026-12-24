@@ -22,6 +22,7 @@ import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, gestureOf, kneesOf } from '../../s
 import { DRAWN_FROM, OWN_FACE_ACTIONS } from './drawn-face'
 import { BRIDGE_LEAD_MS, BRIDGE_MS, bridgeLook, bridgeWeight, createFaceWeights, createGazeJump, facePartOf, shimmerAt, startleShake } from './face-life'
 import { BODY_EPSILON, BODY_KEYS, limitSquash, REDUCED_FIGURE_SCALE } from './figure-motion'
+import { GESTURE_SETTLE_MS, handIsOut } from './gesture'
 import {
   ACTIONS,
   CHANNEL_GROUPS,
@@ -442,6 +443,29 @@ export function createPerformer(options: PerformerOptions = {}) {
     return { name, startedAt: nowMs, idle: idle && !ACTIONS[name].lively, cued: 0, front, art: true, amplitude, rate, mirrored: vary && ACTIONS[name].mirror === true && random() < 0.5 }
   }
 
+  /** A gesture that waits while the hand of the one that plays comes back. */
+  let waiting: { name: ActionName, idle: boolean, art: boolean, since: number, elapsedMs: number } | undefined
+
+  function begin(name: ActionName, nowMs: number, idle: boolean, art: boolean): void {
+    waiting = undefined
+    release(playing, nowMs)
+    playing = start(name, nowMs, idle, stance !== 'standing' && ACTIONS[name].front !== undefined, true)
+    playing.art = art
+    squash = ACTIONS[name].squash
+    limit = Math.max(limit, squash)
+    stiffness = ACTIONS[name].stiffness ?? 1
+  }
+
+  /**
+   * Whether the gesture that plays has its hand out, and `name` is another one that may wait for it. One that
+   * goes on a body of its own answers a click, and does not wait.
+   */
+  function waitsFor(name: ActionName, nowMs: number): boolean {
+    const from = playing && gestureOf(playing.name)
+    const to = gestureOf(name)
+    return from !== undefined && to !== undefined && from !== to && !kneesOf(to) && handIsOut(from, waiting?.elapsedMs ?? timeOf(playing!, nowMs))
+  }
+
   /** The blink or the action that is stopped goes on as a residual on the eyes, so that they do not jump. */
   function release(current: Playing | undefined, nowMs: number): void {
     if (!current)
@@ -465,6 +489,11 @@ export function createPerformer(options: PerformerOptions = {}) {
       return undefined
     const elapsedMs = timeOf(current, nowMs)
     const follows = kneesOf(name)
+    if (!follows && waiting) {
+      // The hand stays where it was in its own time, and goes back to its rest from there.
+      const u = clamp((nowMs - waiting.since) / GESTURE_SETTLE_MS, 0, 1)
+      return { name, elapsedMs: waiting.elapsedMs, size: Math.min(1, current.amplitude) * (1 - u * u * (3 - 2 * u)) }
+    }
     // The hand only goes less far than the art, and never farther: some parts are on their limit already.
     if (!follows)
       return { name, elapsedMs, ...(current.amplitude < 1 ? { size: current.amplitude } : {}) }
@@ -532,20 +561,24 @@ export function createPerformer(options: PerformerOptions = {}) {
       return fresh
     },
 
-    /** `art` is `false` when an action plays without the pose that would go on it. */
-    play(name: ActionName, nowMs: number, idle = false, art = true): void {
+    /**
+     * `art` is `false` when an action plays without the pose that would go on it. A gesture that is not
+     * `urgent` waits a moment for the hand of the gesture before it to come back; one that answers your hand
+     * does not.
+     */
+    play(name: ActionName, nowMs: number, idle = false, art = true, urgent = false): void {
       if (BLINK_ACTIONS.includes(name)) {
         const blink = name === 'blink' && random() < DOUBLE_BLINK_SHARE ? 'blinkDouble' : name
         if (nowMs - faceAt >= FACE_BLINK_HOLD_MS)
           blinking = start(blink, nowMs, idle, false, false)
         return
       }
-      release(playing, nowMs)
-      playing = start(name, nowMs, idle, stance !== 'standing' && ACTIONS[name].front !== undefined, true)
-      playing.art = art
-      squash = ACTIONS[name].squash
-      limit = Math.max(limit, squash)
-      stiffness = ACTIONS[name].stiffness ?? 1
+      if (!urgent && waitsFor(name, nowMs)) {
+        // The hand that is on its way back goes on from where it is.
+        waiting = { name, idle, art, since: waiting?.since ?? nowMs, elapsedMs: waiting?.elapsedMs ?? timeOf(playing!, nowMs) }
+        return
+      }
+      begin(name, nowMs, idle, art)
     },
 
     /**
@@ -556,6 +589,7 @@ export function createPerformer(options: PerformerOptions = {}) {
     setStance(next: PoseId): void {
       if (next === stance)
         return
+      waiting = undefined
       stance = next
       bodySprings.clear()
       if (next !== 'carry' || !playing)
@@ -570,6 +604,7 @@ export function createPerformer(options: PerformerOptions = {}) {
 
     /** The gesture that runs ends, smoothly. Another action goes on. */
     dropGesture(nowMs: number): void {
+      waiting = undefined
       const name = playing && gestureOf(playing.name)
       if (!playing || !name)
         return
@@ -604,6 +639,7 @@ export function createPerformer(options: PerformerOptions = {}) {
       release(blinking, nowMs)
       playing = undefined
       blinking = undefined
+      waiting = undefined
       looks = []
     },
 
@@ -641,6 +677,8 @@ export function createPerformer(options: PerformerOptions = {}) {
         busy = busy === 'none' ? 'idle' : busy
       }
 
+      if (waiting && nowMs - waiting.since >= GESTURE_SETTLE_MS)
+        begin(waiting.name, nowMs, waiting.idle, waiting.art)
       if (playing && isOver(playing, nowMs))
         playing = undefined
       if (blinking && isOver(blinking, nowMs))

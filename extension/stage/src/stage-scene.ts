@@ -265,6 +265,8 @@ function prefersReducedMotion(): boolean {
 
 /** Two turns this near to each other are a fast turn, as in a spin. */
 const fastTurnMs = 350
+/** An action that comes this soon after a tap on her is the answer to it. */
+const tapAnswerMs = 800
 /** The hour of the day is looked at this often for the light. */
 const lightEveryMs = 10_000
 
@@ -319,6 +321,8 @@ export class StageScene {
   private readonly gestureUsedAt = new Map<GestureName, number>()
   /** Counts what ends a gesture that still loads: another action, a stop, and a change of the body. */
   private actionTicket = 0
+  /** When your hand was on her last. */
+  private tappedAt = Number.NEGATIVE_INFINITY
   /** The pose that the body asks for now. The model of it shows as soon as it is loaded. */
   private wantedPose: PoseId = 'standing'
   private anchors: PoseAnchors | undefined
@@ -2163,6 +2167,11 @@ export class StageScene {
     this.loop.wake()
   }
 
+  /** Your hand was on her: what answers it in the next moment does not wait for another gesture to end. */
+  noteTap(): void {
+    this.tappedAt = performance.now()
+  }
+
   /** Runs an action one time. An idle one is drawn at the idle frame rate. */
   playAction(name: ActionName, idle = false): void {
     if (this.destroyed)
@@ -2193,7 +2202,7 @@ export class StageScene {
 
   private startAction(name: ActionName, idle: boolean, art = true): void {
     const now = performance.now()
-    this.performer.play(name, now, idle, art)
+    this.performer.play(name, now, idle, art, now - this.tappedAt < tapAnswerMs)
     this.symbols.action(name, now, idle)
     this.loop.wake()
   }

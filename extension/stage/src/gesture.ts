@@ -63,6 +63,21 @@ export function gestureValues(name: GestureName, elapsedMs: number | undefined, 
   ]
 }
 
+/**
+ * Before one gesture changes into another, the hand of the old one comes back to its rest in this time, so that
+ * two hands in two places are not seen through each other (PRO-1285).
+ */
+export const GESTURE_SETTLE_MS = 100
+/** A part of a hand that is this near its rest needs no time to come back. */
+const SETTLED_HAND = 0.05
+
+/** Whether a part of the hand of a gesture is away from its rest now. */
+export function handIsOut(name: GestureName, elapsedMs: number): boolean {
+  const { curves = [], ms } = GESTURES[name] as GestureDefinition
+  const t = Math.max(0, Math.min(1, elapsedMs / ms))
+  return curves.some(({ keys, still }) => !still && Math.abs(curveAt(keys, t)) > SETTLED_HAND)
+}
+
 /** What plays when she is asked for an action: the older one, when the pose of a gesture that has one cannot show. */
 export function playedAction(name: ActionName, state: MotionState, front: boolean): ActionName {
   if (!isGesture(name) || wantedPoseOf(state, name, front) === name)

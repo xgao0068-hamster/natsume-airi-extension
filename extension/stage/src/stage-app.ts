@@ -199,8 +199,10 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         stage.pressHead(x, y)
       if (bubble.currentRect)
         bubble.hide()
-      else
+      else {
+        stage.noteTap()
         bridge.send({ v: 1, type: 'body.tap', part })
+      }
     } : undefined, double)
     return onBody
   }

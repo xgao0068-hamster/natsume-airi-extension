@@ -3,7 +3,7 @@ import type { Channel, ChannelValues, Track } from './performance-data'
 
 import { describe, expect, it } from 'vitest'
 
-import { gestureValues } from './gesture'
+import { GESTURE_SETTLE_MS, gestureValues, handIsOut } from './gesture'
 import { ACTIONS } from './performance-data'
 import { createPerformer, EYE_LEAD_MS, heldLife, HOLD_LIFE_MS } from './performer'
 
@@ -106,5 +106,56 @@ describe('no two plays of a hand alike (PRO-1285)', () => {
     expect(value(0.9)).toBeCloseTo(value(1) * 0.9, 6)
     const sip = (size: number) => gestureValues('holdTea', 2400, false, 0, size).find(item => item.parameter === 'ParamTeaSip')!.value
     expect(sip(1.1)).toBeLessThanOrEqual(0.35)
+  })
+})
+
+describe('one gesture changes into another (PRO-1285)', () => {
+  /** A wave whose hand is out, and a chin that is asked for after it. */
+  function change(urgent = false) {
+    const performer = createPerformer({ random: () => 0.5 })
+    performer.step(0)
+    performer.play('wave', 0)
+    performer.step(960)
+    performer.play('chin', 960, false, true, urgent)
+    return performer
+  }
+
+  const hand = (gesture: { elapsedMs: number, size?: number }) => gestureValues('wave', gesture.elapsedMs, false, 0, gesture.size)[0]!.value
+
+  it('lets the hand of the old one come back first, and then changes', () => {
+    expect(handIsOut('wave', 960)).toBe(true)
+    const performer = change()
+    let before = 0.78
+    for (let at = 976; at < 960 + GESTURE_SETTLE_MS; at += 16) {
+      const { gesture } = performer.step(at)
+      expect(gesture!.name).toBe('wave')
+      expect(hand(gesture!)).toBeLessThanOrEqual(before)
+      before = hand(gesture!)
+    }
+    expect(before).toBeLessThan(0.1)
+    const next = performer.step(960 + GESTURE_SETTLE_MS)
+    expect(next.gesture).toEqual({ name: 'chin', elapsedMs: 0 })
+  })
+
+  it('changes at once for your hand, and for a hand that is at rest already', () => {
+    expect(change(true).step(976).gesture?.name).toBe('chin')
+    const performer = createPerformer({ random: () => 0.5 })
+    performer.step(0)
+    performer.play('hips', 0)
+    performer.step(1000)
+    performer.play('chin', 1000)
+    expect(performer.step(1016).gesture?.name).toBe('chin')
+  })
+
+  it.each([
+    ['she is picked up', (performer: ReturnType<typeof createPerformer>) => performer.setStance('carry')],
+    ['the gesture is dropped', (performer: ReturnType<typeof createPerformer>) => performer.dropGesture(990)],
+    ['all stops', (performer: ReturnType<typeof createPerformer>) => performer.stop(990)],
+    ['another action comes', (performer: ReturnType<typeof createPerformer>) => performer.play('nod', 990)],
+  ])('forgets the gesture that waits when %s', (_, interrupt) => {
+    const performer = change()
+    interrupt(performer)
+    for (let at = 1000; at <= 1400; at += 16)
+      expect(performer.step(at).gesture?.name).not.toBe('chin')
   })
 })
