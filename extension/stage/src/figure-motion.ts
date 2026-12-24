@@ -231,6 +231,23 @@ export function transformPoint(transform: Readonly<FigureTransform>, pivot: Poin
   }
 }
 
+/**
+ * A transform that is turned on by `angle` about `center`, as she is with the swing that she sits on. It is
+ * still a transform about `pivot`.
+ */
+export function turnAbout(transform: Readonly<FigureTransform>, pivot: Point, center: Point, angle: number): FigureTransform {
+  const dx = pivot.x + transform.x - center.x
+  const dy = pivot.y + transform.y - center.y
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  return {
+    ...transform,
+    x: center.x + dx * cos - dy * sin - pivot.x,
+    y: center.y + dx * sin + dy * cos - pivot.y,
+    angle: transform.angle + angle,
+  }
+}
+
 /** The points of the sides of a rectangle that a bend can carry farthest. */
 function outline(rect: Rect): Point[] {
   const points: Point[] = []
@@ -256,6 +273,8 @@ export interface KeepOptions {
   spec?: DeformSpec
   /** She flies: the window may hold her above her feet, so she is moved up or down to stay in it. */
   free?: boolean
+  /** She is held: the pivot stays under the pointer, so a tilt that does not fit gets smaller, and she does not slide. */
+  pinned?: boolean
 }
 
 /**
@@ -267,7 +286,7 @@ export interface KeepOptions {
  */
 export function keepInWindow(transform: Readonly<FigureTransform>, pivot: Point, body: Rect, window: Size, options: KeepOptions = {}): FigureTransform {
   const result: FigureTransform = { ...transform }
-  const { spec, free = false } = options
+  const { spec, free = false, pinned = false } = options
   const above = pivot.y - body.y
   const below = body.y + body.height - pivot.y
   if (!free && above > 0)
@@ -282,6 +301,25 @@ export function keepInWindow(transform: Readonly<FigureTransform>, pivot: Point,
   for (let step = 0; step < 12 && result.bend !== 0 && (bounds.x < 0 || bounds.x + bounds.width > window.width); step += 1) {
     result.bend *= 0.8
     bounds = measure(result.x)
+  }
+  if (pinned && result.angle !== 0) {
+    const fits = (box: Rect): boolean => box.x >= 0 && box.x + box.width <= window.width
+    bounds = measure(result.x)
+    if (!fits(bounds)) {
+      // The largest tilt that fits, so that a swing stops at the edge of the window and not in steps.
+      const full = result.angle
+      let low = 0
+      let high = 1
+      for (let step = 0; step < 10; step += 1) {
+        const middle = (low + high) / 2
+        result.angle = full * middle
+        if (fits(measure(result.x)))
+          low = middle
+        else
+          high = middle
+      }
+      result.angle = full * low
+    }
   }
   bounds = measure(0)
   for (let step = 0; step < 12 && bounds.width > window.width && result.angle !== 0; step += 1) {

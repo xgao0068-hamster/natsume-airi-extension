@@ -6,6 +6,9 @@ The body process: window scanning and physics. It runs in an Electron utility pr
 | --- | --- |
 | `geometry.ts` | The rectangle types. Positions are screen points, and `y` grows downward. |
 | `physics.ts` | The ground as one-way platforms, the fixed-step fall and throw, the snap on release, and the push by a window. |
+| `screens.ts` | The sides, the top, and the floor at a place of her on several displays. |
+| `slide.ts` | The slide after a landing, with the small hops of a fast one. |
+| `ease.ts` | The short move to a new place, so that she does not jump there. |
 | `ground.ts` | The range on a window edge, the follow rule, the shake detector, and the jump between windows. |
 | `window-seat.ts` | The rules for dropping her on a window edge by hand. |
 | `window-rules.ts` | When she may jump up or sit on a video window, and small window helpers. |
@@ -40,24 +43,41 @@ reports. The bottom of the figure is the sole, and the gap below it is the foot 
 - A release takes the speed of the pointer, capped in length at 3500 points per second. If she is put down
   gently (250 points per second or slower) and the feet are 24 points above to 60 points below a top edge that can
   hold her, she stands there at once. If not, she flies. She lands on the first top edge that she crosses going
-  down, or on the Dock. The landing does not bounce. A landing with a sideways speed makes a short recovery step
-  that does not leave the edge.
+  down, or on the Dock. A landing with a sideways speed slides on and brakes (`slide.ts`): a little over 80 points
+  at 1000 points per second, about 260 at 3000, and a very fast one makes one or two small hops first. A slide that
+  is still fast at the end of a window edge takes her off it, and a slow one stops there.
 - In the air the gravity is the same up and down, and the sideways air drag grows with the speed. A side of the
   screen and the top of the screen throw her back by the speed of the hit. The top is where the stage window can
-  go, because the system keeps the window below the top of the work area.
+  go, because the system keeps the window below the top of the work area. Against a side she slides down with a
+  little friction, and a slow hit on the top does not hold her there.
 - The numbers that set how heavy she feels are the sets in `FEELS` (`physics.ts`). `FEEL` names the set in use.
 - A frame has `impact` (`land`, `wall`, or `ceiling`, with the velocity before the hit) when she hit something.
 - The windows are the ones in layer 0 that are at least 40 points on each side. Of those, a window that is at least
   300 points wide can hold her. The left 90 and the right 20 points of its top edge do not, and nor does a top edge
   that leaves no room above it, or that a window in front hides at the height of her figure.
 - A fall from a window starts one point below the edge, so she does not land on the same edge in the first step.
-- A game: a release, a fall, and the start of the game put her on the Dock edge at once, and no window pushes her.
+- A game: a release, a fall, and the start of the game put her on the Dock edge, and no window pushes her.
+
+### Drawn smoothly, and without jumps
+
+These are on when `body.world` has `displayRates`.
+
+- The physics keeps its steps of 1/60 second. A frame is drawn between two steps by the time that is left, at the
+  rate of the display that she is on, so each frame moves her by about as much as the time that passed. The rate
+  comes from a timer: the process has no display sync.
+- A change of place that is no flight (a drop to a near edge, back to the Dock, another floor) takes 80 to 150 ms.
+- In the air a frame has `eta`, the seconds to the landing.
+- On a window that moves, a frame has `jolt`, the change of the speed of the window. A very fast change to the side
+  makes her take half a step back. A window that closes under her gives her its speed.
 
 ### Displays and a lost window list
 
 - `body.world` supplies each display's work area and full bounds. A visible window that matches the
   full bounds identifies a full-screen display. Each display is evaluated independently. The pointer
-  selects the display during a drag and on release. A throw stays on that display.
+  selects the display during a drag and on release.
+- A throw goes on to the next display where that one is beside her at her height. Only an outer edge of the desktop,
+  and the part of an edge with no display beside it, is a wall. The floor and the top are those of the display that
+  the middle of her is over, so a higher floor beside her lifts her up onto it.
 - Standing on the floor keeps the same horizontal position on a Space switch. Entering and leaving
   full screen moves the floor between the screen bottom and the work-area bottom. When her display is
   disconnected, she goes to the main one.

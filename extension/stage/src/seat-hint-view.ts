@@ -68,6 +68,8 @@ export class SeatHintView {
   private hint: ScreenHint | undefined
   private frame: number | undefined
   private boardOn = false
+  private boardLeft = 0
+  private turned = false
   private drawn = ''
   private ghostDrawn = ''
   private linger: ReturnType<typeof setTimeout> | undefined
@@ -123,6 +125,21 @@ export class SeatHintView {
     this.options.board.classList.toggle('calm', calm)
   }
 
+  /** Turns the seat by the angle that she is turned by, about the point that it hangs from. */
+  tilt(radians: number, hang: { x: number, y: number } | undefined): void {
+    const { style } = this.options.board
+    if (radians === 0 || !hang) {
+      if (this.turned)
+        style.rotate = style.transformOrigin = ''
+      this.turned = false
+      return
+    }
+    this.turned = true
+    style.transformOrigin = `${hang.x - this.boardLeft}px ${hang.y}px`
+    // `rotate` stays apart from the `transform` of the drop.
+    style.rotate = `${radians}rad`
+  }
+
   /** Brings the seat to the seat line under her, or takes it away. */
   setBoard(on: boolean, figure: Rect | undefined, seatY: number | undefined): void {
     const { board } = this.options
@@ -155,6 +172,7 @@ export class SeatHintView {
   }
 
   private draw(box: BoardBox, kind: SeatKind): void {
+    this.boardLeft = box.left
     const size = this.options.windowSize()
     const key = JSON.stringify([box, size, kind])
     if (key === this.drawn)

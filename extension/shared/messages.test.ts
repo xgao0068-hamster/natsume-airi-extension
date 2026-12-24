@@ -21,6 +21,8 @@ describe('message channels', () => {
       [stageInboundChannel, { v: 1, type: 'motion.set', state: 'held', vx: -300, vy: 40 }],
       [stageInboundChannel, { v: 1, type: 'motion.set', state: 'sitting', board: true }],
       [stageInboundChannel, { v: 1, type: 'motion.set', state: 'air', vx: 0, vy: 0, calm: true }],
+      [stageInboundChannel, { v: 1, type: 'motion.set', state: 'air', vx: 900, vy: 0, eta: 0.4 }],
+      [stageInboundChannel, { v: 1, type: 'motion.jolt', vx: 900, vy: -200 }],
       [stageInboundChannel, { v: 1, type: 'symbol.show', name: 'dust' }],
       [stageInboundChannel, { v: 1, type: 'seat.hint', state: 'sure', x1: 400, x2: 600, y: 500 }],
       [stageInboundChannel, { v: 1, type: 'seat.hint', state: 'off' }],

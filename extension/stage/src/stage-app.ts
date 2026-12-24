@@ -136,6 +136,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     },
     marks: required('marks') as HTMLCanvasElement,
     bubbleRect: () => bubble.currentRect,
+    onSwing: (radians, hang) => seatView.tilt(radians, hang),
     onGeometry: () => {
       publishFigure()
       placeSwing()
@@ -156,7 +157,18 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   // -------------------------------------------------------------------------
 
   let wantVisible = true
-  const pointer = new StagePointer(message => bridge.send(message))
+  const pointer = new StagePointer((message) => {
+    if (message.type !== 'drag')
+      return bridge.send(message)
+    const time = message.t ?? performance.now()
+    if (message.phase !== 'end') {
+      stage.dragPointer(message.x, time)
+      return bridge.send(message)
+    }
+    // The swing of her body goes with her when she is let go.
+    const sway = stage.releaseDrag()
+    return bridge.send(sway.vx === 0 && sway.vy === 0 ? message : { ...message, sway })
+  })
   function pointerDown(point: PointerPlace, x: number, y: number, double?: boolean): boolean {
     const onBubble = bubble.contains(x, y)
     const onBody = !onBubble && stage.contains(x, y)
@@ -231,14 +243,18 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       case 'motion.set':
         if (message.state === 'standing')
           pointer.cancelDrag()
-        stage.setMotion(message.state, message.vx, message.vy, message.impact, message.calm)
+        stage.setMotion(message.state, message.vx, message.vy, message.impact, message.calm, message.eta)
         // The swing is under her while she sits below the top edge of a window. It fades when she leaves.
         swinging = message.state === 'sitting' && message.board === true
+        stage.setSwing(swinging, message.calm === true)
         seatView.setCalm(message.calm === true)
         placeSwing()
         // The line is only for a body that is held. The swing took the place of the board above.
         if (message.state !== 'held')
           seatView.clearHint()
+        return
+      case 'motion.jolt':
+        stage.jolt(message.vx, message.vy)
         return
       case 'seat.hint':
         if (message.state === 'off' || message.x1 === undefined || message.x2 === undefined || message.y === undefined)

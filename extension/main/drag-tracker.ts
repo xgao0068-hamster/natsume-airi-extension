@@ -16,6 +16,27 @@ const MAX_SPEED = 100_000
 /** The time that the window needs to glide, so the grip point comes under the pointer, in milliseconds (the move time of the tokens). */
 export const GRIP_GLIDE_MS = 140
 
+/** A pointer slower than this, in points per second, puts her down: it does not throw her. */
+export const STILL_POINTER_SPEED = 150
+
+/**
+ * The speed that she is let go with: that of the pointer, and that of the swing of her body about it. A swing
+ * against a pointer that moves does not take speed away from the throw. A swing under a still pointer does
+ * not get to the speed of a throw, so that putting her down stays putting her down.
+ */
+export function withSway(pointer: Point, sway: { vx: number, vy: number } | undefined, throwSpeed: number): Point {
+  if (!sway)
+    return pointer
+  const still = Math.hypot(pointer.x, pointer.y) < STILL_POINTER_SPEED
+  const add = (speed: number, swing: number): number =>
+    still || Math.abs(speed) < STILL_POINTER_SPEED || Math.sign(speed) === Math.sign(swing) ? speed + swing : speed
+  const x = add(pointer.x, sway.vx)
+  const y = add(pointer.y, sway.vy)
+  const total = Math.hypot(x, y)
+  const share = still && total >= throwSpeed ? (throwSpeed - 1) / total : 1
+  return { x: clamp(x * share), y: clamp(y * share) }
+}
+
 export interface DragRelease {
   /** Where the window goes, in screen points. */
   position: Point

@@ -2,7 +2,7 @@ import type { BodyState, Landing, PlatformWindow, Segment, SegmentOptions, World
 
 import { describe, expect, it } from 'vitest'
 
-import { advance, below, body, covered, FEEL, FEELS, K, push, recover, recovery, segments, snap, step, velocity } from './physics'
+import { advance, below, body, covered, FEEL, FEELS, K, push, segments, snap, step, velocity } from './physics'
 
 // Size 2: the box is 236 by 282, the foot gap is 4, and the figure is 32 to 206 inside the box.
 // The top edge does not take the left 90 points and the right 20 points.
@@ -264,46 +264,31 @@ describe('the air and the walls', () => {
   })
 })
 
-describe('the recovery step after a landing', () => {
-  function run(b: BodyState): number {
-    let steps = 0
-    while (b.recover !== undefined && steps < 60) {
-      recover(b, K.dt)
-      steps++
-    }
-    return steps
-  }
-
-  it('goes in the direction of the speed, by 0.04 of it, at most the limit of the feel', () => {
-    expect(recovery(500, 500, 0, 1000)).toBeCloseTo(20)
-    expect(recovery(500, -500, 0, 1000)).toBeCloseTo(-20)
-    expect(recovery(500, 3000, 0, 1000)).toBe(K.recoverMax)
-    expect(recovery(500, 0, 0, 1000)).toBe(0)
-  })
-
-  it('does not leave the edge', () => {
-    expect(recovery(990, 3000, 0, 1000)).toBe(10)
-    expect(recovery(5, -3000, 0, 1000)).toBe(-5)
-  })
-
-  it('is over in a quarter of a second', () => {
-    const b: BodyState = { x: 500, y: 504, vx: 0, vy: 0, recover: 46 }
-    expect(run(b)).toBeLessThanOrEqual(15)
-    expect(b.x).toBeCloseTo(546)
-  })
-
-  it('a landing sets it and the hit, and clears the speed', () => {
+describe('against a side and at the top', () => {
+  it('a landing leaves the speed that she landed with in the hit, for the slide', () => {
     const segs = segments([win(1, 100, 500, 800, 400)], O)
     const b: BodyState = { x: 400, y: 500, vx: 800, vy: 600 }
     expect(step(b, K.dt, WORLD, segs)).toBe(segs[0])
     expect(b.vx).toBe(0)
     expect(b.hit?.kind).toBe('land')
+    expect(b.hit!.vx).toBeGreaterThan(700)
     expect(b.hit!.vy).toBeGreaterThan(600)
-    expect(b.recover).toBeGreaterThan(25)
-    const x = b.x
-    run(b)
-    expect(b.x).toBeGreaterThan(x + 25)
-    expect(b.x).toBeLessThanOrEqual(segs[0]!.hi)
+  })
+
+  it('falls slower while she is against a side', () => {
+    const wall: BodyState = { x: WORLD.right, y: 500, vx: 0, vy: 300 }
+    const open: BodyState = { x: 600, y: 500, vx: 0, vy: 300 }
+    step(wall, K.dt, WORLD, [])
+    step(open, K.dt, WORLD, [])
+    expect(wall.vy).toBeLessThan(open.vy - 5)
+    expect(wall.vy).toBeGreaterThan(300)
+  })
+
+  it('a slow touch of the top is no hit, and she leaves it at once', () => {
+    const b: BodyState = { x: 600, y: WORLD.top + WORLD.bh + 0.1, vx: 0, vy: -40 }
+    step(b, K.dt, WORLD, [])
+    expect(b.hit).toBeUndefined()
+    expect(b.vy).toBeGreaterThanOrEqual(K.ceilingMin)
   })
 })
 
@@ -323,9 +308,9 @@ describe('feels', () => {
 
   it('keeps the numbers of each set', () => {
     expect(FEELS).toEqual({
-      realistic: { g: 2600, ceilingKeepY: 0.35, ceilingKeepX: 0.65, wallKeep: 0.42, drag: 0.1, dragSpeed: 0.00012, recoverMax: 46 },
-      light: { g: 1500, ceilingKeepY: 0.55, ceilingKeepX: 0.8, wallKeep: 0.62, drag: 0.3, dragSpeed: 0.00022, recoverMax: 60 },
-      steady: { g: 3900, ceilingKeepY: 0.15, ceilingKeepX: 0.5, wallKeep: 0.2, drag: 0.1, dragSpeed: 0.0001, recoverMax: 24 },
+      realistic: { g: 2600, ceilingKeepY: 0.35, ceilingKeepX: 0.65, wallKeep: 0.42, drag: 0.1, dragSpeed: 0.00012 },
+      light: { g: 1500, ceilingKeepY: 0.55, ceilingKeepX: 0.8, wallKeep: 0.62, drag: 0.3, dragSpeed: 0.00022 },
+      steady: { g: 3900, ceilingKeepY: 0.15, ceilingKeepX: 0.5, wallKeep: 0.2, drag: 0.1, dragSpeed: 0.0001 },
     })
   })
 })
