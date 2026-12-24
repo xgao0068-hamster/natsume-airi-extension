@@ -1,4 +1,5 @@
 import type { BodyInbound } from '../shared'
+import type { ActionName } from '../shared/performances'
 import type { MainLayerDeps } from './main-layer'
 import type { ControlSocketStart } from './control-socket'
 import type { OfficialWindow } from './official-windows'
@@ -22,6 +23,7 @@ import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MainLayer } from './main-layer'
 import { GREETING_JAPANESE, GREETING_TIMES } from '../shared/greetings'
+import { ACTION_MS } from '../shared/performances'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
 
 const WORK_AREA: Rect = { x: 0, y: 0, width: 1440, height: 900 }
@@ -2412,8 +2414,15 @@ describe('her voice', () => {
       t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
       const menu = t.children[0]!.sent.filter(message => message.type === 'body.menu-open').at(-1) as Extract<BodyInbound, { type: 'body.menu-open' }>
       t.children[0]!.events.onMessage({ v: 1, type: 'body.menu-result', request: menu.request, windowId: 4242, action: { type: 'quiet' } })
-      // Her goodbye to the switch is over, and the body child is not yet given up.
-      t.clock.advance(2500)
+      // Her goodbye to the switch runs to its end. The two child processes go on beating meanwhile, or they would
+      // be taken for lost.
+      const goodbye = t.win().toStage.filter(message => message.type === 'action.play').at(-1)!.name as ActionName
+      for (let passed = 0, seq = 1; passed < ACTION_MS[goodbye]; passed += 250, seq += 1) {
+        t.clock.advance(Math.min(250, ACTION_MS[goodbye] - passed))
+        t.children[0]!.events.onMessage({ v: 1, type: 'body.heartbeat', seq })
+        t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+      }
+      expect([t.children.length, t.voices.length]).toEqual([1, 1])
       const before = { said: t.said().length, bubbles: t.bubbles().length }
       call(t)
       expect(played(t)).toEqual(['curtsyLight'])

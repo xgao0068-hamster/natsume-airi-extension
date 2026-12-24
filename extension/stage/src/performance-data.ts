@@ -686,13 +686,15 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
 
 /**
  * A curtsy (PRO-1262), made of the motion of her body until she has the art of one (PRO-1263): her knees
- * give, she leans in, her head goes down with her eyes almost closed, her hands go out to the hem, the skirt
+ * give, she leans in, her head goes down with her eyes shut in a smile, her hands go out to the hem, the skirt
  * is blown out, and she comes up with a smile. Down in 0.45 s, held 0.25 s, up in 0.5 s. `depth` is 1 for
  * the whole one, and less for the quiet one. On the seat (`front`) her height stays as it is.
  */
 function curtsy(name: 'curtsy' | 'curtsyLight', label: string, depth: number, extra: ActionExtra = {}): ActionDefinition {
   const dip = (value: number): Track => keys([0.333, value * depth], [0.52, value * depth], [0.89, 0])
-  const face = acting(name, [0.08, { eyeOpenL: -0.55, eyeOpenR: -0.55, mouthForm: 0.5 }], [0.6, 'smile'])
+  // At the bottom her eyes are shut in a smile. Half open, with level brows, she looked cross.
+  const shut: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: 1, browY: 0.25, browAngle: 0.2, mouthForm: 0.5 }
+  const face = acting(name, [0.08, shut], [0.6, 'smile'])
   return action(name, label, {
     ...face,
     headY: dip(-0.75),

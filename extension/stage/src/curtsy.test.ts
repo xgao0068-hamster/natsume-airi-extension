@@ -30,11 +30,23 @@ describe('the curtsy of her body, until she has the art of one (PRO-1262)', () =
     expect(at(curtsy.body!.bow!, half)).toBeGreaterThan(0)
     for (const channel of ['lean', 'armL', 'armR'] as const)
       expect(at(curtsy.tracks[channel]!, half), channel).toBeGreaterThan(0)
-    expect(at(curtsy.tracks.eyeOpenL!, half)).toBeLessThan(-0.4)
     expect(curtsy.cues?.some(([, cue]) => (cue.swell ?? 0) > 0)).toBe(true)
   })
 
-  it('ends with a smile', () => {
+  it('shuts her eyes in a smile while she is down, standing, on the seat, and in the light form', () => {
+    for (const { durationMs, tracks, front } of [curtsy, curtsyLight]) {
+      for (const seen of [tracks, front!.tracks]) {
+        for (const ms of [450, 700]) {
+          expect(at(seen.eyeOpenL!, ms / durationMs)).toBeCloseTo(-1)
+          expect(at(seen.eyeOpenR!, ms / durationMs)).toBeCloseTo(-1)
+          expect(at(seen.eyeSmile!, ms / durationMs)).toBeCloseTo(1)
+        }
+      }
+    }
+  })
+
+  it('opens them and smiles as she comes up', () => {
+    expect(at(curtsy.tracks.eyeOpenL!, 0.75)).toBeGreaterThan(-0.5)
     expect(at(curtsy.tracks.eyeSmile!, 0.75)).toBeGreaterThan(0.5)
     expect(at(curtsy.tracks.mouthForm!, 0.75)).toBeGreaterThan(0.5)
   })
