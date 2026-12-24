@@ -190,6 +190,9 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       case 'perform.stop':
         stage.stopPerformance()
         return
+      case 'symbol.show':
+        stage.showMark(message.name)
+        return
       case 'gaze.set':
         stage.lookAt(message.x, message.y, message.durationMs)
         return
@@ -211,7 +214,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       case 'motion.set':
         if (message.state === 'standing')
           pointer.cancelDrag()
-        stage.setMotion(message.state, message.vx, message.vy)
+        stage.setMotion(message.state, message.vx, message.vy, message.impact, message.calm)
         // The board is under her while she sits below the top edge of a window. It closes when she leaves.
         seatView.setBoard(message.state === 'sitting' && message.board === true, stage.body.body, stage.poses?.sit.seatY)
         // The line is only for a body that is held.

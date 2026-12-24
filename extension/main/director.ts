@@ -4,11 +4,11 @@
  * nothing by itself. The main layer gives it the way to the stage.
  */
 
-import type { ActionName, FaceName, TriggerName } from '../shared'
+import type { ActionName, FaceName, SymbolName, TriggerName } from '../shared'
 import type { Clock, Point, TimerHandle } from './ports'
 import type { Performance, Priority } from './triggers'
 
-import { ACTION_MS, FACE_HOLD_DEFAULT_MS } from '../shared'
+import { ACTION_MS, FACE_HOLD_DEFAULT_MS, HEAVY_FALL_SPEED, THROW_SPEED } from '../shared'
 import { RubDetector, ShakeDetector } from './gestures'
 import { IDLE_BLINKS, IDLE_BORED, IDLE_NIGHT, IDLE_SITTING, IDLE_STANDING, PRIORITY, RUB_HOLD_MS, TRIGGERS } from './triggers'
 
@@ -16,6 +16,8 @@ export interface DirectorStage {
   face: (name: FaceName | 'neutral', options?: { intensity?: number, holdMs?: number, idle?: boolean, symbols?: boolean }) => void
   action: (name: ActionName, idle: boolean) => void
   gaze: (x: number, y: number, durationMs: number) => void
+  /** One comic mark, with no face. */
+  mark: (name: SymbolName) => void
   /** The face and the action end. */
   stop: () => void
 }
@@ -50,8 +52,12 @@ export const LIFT_WINDOW_MS = 60_000
 /** A speed up in the air above this is a rise, and a speed down above the next one a long fall, in points per second. */
 export const RISE_SPEED = 250
 export const FALL_SPEED = 900
-/** A fall that was faster than this lands hard. */
-export const HEAVY_FALL_SPEED = 1600
+/** What she does after a landing from the air comes this long after it, when the body has stood up. */
+export const AFTER_LIGHT_MS = 600
+export const AFTER_HEAVY_MS = 1400
+/** This many throws within this time, and she has had enough. */
+export const THROWS_TOO_MANY = 3
+export const THROW_WINDOW_MS = 20_000
 /** The same desktop event again within this time is one event that came by two ways. */
 export const REPEAT_WINDOW_MS = 1000
 /** The body reports the fall from a window, and one time in three also a line for it. They are one event. */
@@ -83,6 +89,7 @@ export class Director {
   private shaken = false
   private dizzyUntil = Number.NEGATIVE_INFINITY
   private lifts: number[] = []
+  private throws: number[] = []
   private readonly shake = new ShakeDetector()
   private readonly rubs = new RubDetector()
   private rubbing: { performance: Performance, at: number, sentAt: number } | undefined
@@ -92,6 +99,8 @@ export class Director {
   private lastFidget: Performance | undefined
   private speaking = false
   private readonly timers = new Map<'fidget' | 'blink' | 'gaze', TimerHandle>()
+  /** The reaction that waits for her to stand after a landing. */
+  private after: TimerHandle | undefined
   private running = false
 
   constructor(private readonly options: DirectorOptions) {
@@ -111,6 +120,7 @@ export class Director {
 
   dispose(): void {
     this.running = false
+    this.forgetAfter()
     for (const timer of this.timers.values())
       this.options.clock.clearTimeout(timer)
     this.timers.clear()
@@ -120,6 +130,7 @@ export class Director {
   stop(): void {
     this.current = undefined
     this.rubbing = undefined
+    this.forgetAfter()
     this.options.stage.stop()
   }
 
@@ -127,6 +138,7 @@ export class Director {
   reset(): void {
     this.current = undefined
     this.rubbing = undefined
+    this.forgetAfter()
     this.body = 'standing'
     this.shaken = false
     this.dizzyUntil = Number.NEGATIVE_INFINITY
@@ -159,6 +171,8 @@ export class Director {
     }
     if (performance.action !== undefined)
       this.options.stage.action(performance.action, idle)
+    if (performance.mark !== undefined)
+      this.options.stage.mark(performance.mark)
     const faceMs = performance.face === undefined ? 0 : Math.min(performance.holdMs ?? FACE_HOLD_DEFAULT_MS, FACE_BLOCK_MS)
     const actionMs = performance.action === undefined ? 0 : ACTION_MS[performance.action]
     this.current = { priority, until: now + Math.max(faceMs, actionMs) }
@@ -251,6 +265,7 @@ export class Director {
         this.lastActivity = now
         this.body = 'held'
         if (before !== 'held') {
+          this.forgetAfter()
           this.shake.reset()
           this.shaken = false
           this.lifts = [...this.lifts.filter(at => now - at < LIFT_WINDOW_MS), now]
@@ -262,12 +277,18 @@ export class Director {
         return
       }
       case 'air': {
+        let thrown = false
         if (before !== 'air') {
+          this.forgetAfter()
           this.airPhase = undefined
           this.maxFall = 0
           this.body = 'air'
-          if (before === 'held')
+          if (before === 'held') {
             this.landed()
+            thrown = Math.hypot(vx, vy) >= THROW_SPEED
+            if (thrown)
+              this.throws = [...this.throws.filter(at => now - at < THROW_WINDOW_MS), now]
+          }
         }
         this.maxFall = Math.max(this.maxFall, vy)
         if (now < this.dizzyUntil)
@@ -276,7 +297,8 @@ export class Director {
           this.bumpUntil = now + BUMP_HOLD_MS
         if (now < this.bumpUntil)
           return
-        if (vy < -RISE_SPEED && this.airPhase !== 'rise') {
+        // A throw to the side or downward surprises her too.
+        if ((vy < -RISE_SPEED || (thrown && vy <= FALL_SPEED)) && this.airPhase !== 'rise') {
           this.airPhase = 'rise'
           this.trigger('airRise')
         }
@@ -292,11 +314,11 @@ export class Director {
         this.body = 'standing'
         if (before === 'held' || before === 'air')
           this.landed()
-        // A dizzy one keeps her dizzy face. Only the dip is added.
+        // A dizzy one keeps her dizzy face. Only the dust is added. The stage moves her body.
         if (now < this.dizzyUntil)
-          this.play({ action: heavy ? 'deepCrouch' : 'crouch' }, PRIORITY.body)
-        else
-          this.trigger(heavy ? 'landHeavy' : 'landLight')
+          this.play({ mark: 'dust' }, PRIORITY.body)
+        else if (this.trigger(heavy ? 'landHeavy' : 'landLight') && before === 'air')
+          this.reactAfter(heavy)
         return
       }
       case 'sitting': {
@@ -313,6 +335,27 @@ export class Director {
           this.landed()
       }
     }
+  }
+
+  private forgetAfter(): void {
+    if (this.after !== undefined)
+      this.options.clock.clearTimeout(this.after)
+    this.after = undefined
+  }
+
+  /** How she takes a throw, once she stands again: by how hard she landed, and how often she was thrown. */
+  private reactAfter(heavy: boolean): void {
+    this.forgetAfter()
+    const callback = (): void => {
+      this.after = undefined
+      const now = this.options.clock.now()
+      const tooMany = this.throws.filter(at => now - at < THROW_WINDOW_MS).length >= THROWS_TOO_MANY
+      this.trigger(tooMany ? 'thrownAgain' : heavy ? 'thrownHeavy' : 'thrownLight')
+    }
+    this.after = this.options.clock.setTimeout(
+      this.options.guard?.('after-landing', callback) ?? callback,
+      heavy ? AFTER_HEAVY_MS : AFTER_LIGHT_MS,
+    )
   }
 
   // ---------------------------------------------------------------------------

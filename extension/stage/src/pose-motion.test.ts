@@ -226,3 +226,19 @@ describe('writing the pose into a model', () => {
     expect(second.added).toEqual([[POSE_PARAMETERS.bodyAngleZ, 10]])
   })
 })
+
+describe('a body that is caught in the air (PRO-1235)', () => {
+  it('is nearly back to the carried pose within 100 ms', () => {
+    const motion = createPoseMotion()
+    motion.step(0)
+    motion.set('air', 0, 1800, 0)
+    let time = 0
+    for (; time <= 600; time += 16)
+      motion.step(time)
+    const flying = motion.step(time).bodyAngleZ
+    motion.set('held', time, 0, 0)
+    for (const end = time + 96; time <= end; time += 16)
+      motion.step(time)
+    expect(Math.abs(motion.step(time).bodyAngleZ)).toBeLessThan(flying * 0.05)
+  })
+})

@@ -10,7 +10,7 @@
  */
 
 import type { ActionName, FaceName, SymbolName } from '../../shared/performances'
-import type { FigureTransform, Point } from './figure-motion'
+import type { FigureTransform, Point, Warp } from './figure-motion'
 import type { Rect, Size } from './geometry'
 import type { ChannelValues } from './performance-data'
 
@@ -20,6 +20,8 @@ import { rectsOverlap } from './geometry'
 
 /** How long a mark stays, with its way in and out. */
 export const SYMBOL_MS = 2200
+/** The marks of a flight go sooner. */
+const SHORT_MS: Partial<Record<SymbolName, number>> = { stars: 1100, speedLines: 800, dust: 650 }
 export const SYMBOL_IN_MS = 180
 export const SYMBOL_OUT_MS = 260
 export const MAX_SYMBOLS = 2
@@ -58,7 +60,7 @@ export function createSymbols() {
   function add(name: SymbolName, nowMs: number, small: boolean, ofFace: boolean): void {
     if (active.some(item => item.name === name && item.endsAt - nowMs > SYMBOL_OUT_MS))
       return
-    active.push({ name, startedAt: nowMs, endsAt: nowMs + SYMBOL_MS, small, ofFace })
+    active.push({ name, startedAt: nowMs, endsAt: nowMs + (SHORT_MS[name] ?? SYMBOL_MS), small, ofFace })
     // The one that goes first makes room.
     while (active.length > MAX_SYMBOLS) {
       const first = active.reduce((best, item) => (item.endsAt < best.endsAt ? item : best))
@@ -104,6 +106,11 @@ export function createSymbols() {
         add('bulb', nowMs, false, false)
       for (const item of names)
         add(item, nowMs, show.idle === true, true)
+    },
+
+    /** One mark that comes with no face. */
+    mark(name: SymbolName, nowMs: number): void {
+      add(name, nowMs, false, false)
     },
 
     action(name: ActionName, nowMs: number, idle = false): void {
@@ -168,7 +175,7 @@ export function headViewOf(yawDeg: number): HeadView {
  * Where a point of the resting head is now: the head turns about the neck as the parameters say, and then
  * the whole character moves.
  */
-export function followHead(head: HeadBox, values: Readonly<ChannelValues>, transform: Readonly<FigureTransform>, pivot: Point): (point: Point) => Point {
+export function followHead(head: HeadBox, values: Readonly<ChannelValues>, transform: Readonly<FigureTransform>, pivot: Point, warp?: Warp): (point: Point) => Point {
   const height = head.chin - head.top
   const roll = (values.headZ ?? 0) * 10 * Math.PI / 180
   const shiftX = (values.headX ?? 0) * height * 0.075
@@ -176,20 +183,21 @@ export function followHead(head: HeadBox, values: Readonly<ChannelValues>, trans
   return (point) => {
     const dx = point.x - head.x
     const dy = point.y - head.chin
-    return transformPoint(transform, pivot, {
+    const turned = {
       x: head.x + dx * Math.cos(roll) - dy * Math.sin(roll) + shiftX,
       y: head.chin + dx * Math.sin(roll) + dy * Math.cos(roll) + shiftY,
-    })
+    }
+    return transformPoint(transform, pivot, warp ? warp(turned) : turned)
   }
 }
 
 /** The marks that sit on the face itself. The others go beside the head or over it. */
 type FaceMark = 'blush' | 'tear' | 'sigh' | 'gloom'
 
-const SIZE_SCALE: Partial<Record<SymbolName, number>> = { sweat: 0.8, sweatBig: 1.2, blush: 0.7, tear: 0.6, sigh: 0.85, gloom: 1.2, swirl: 1.1 }
+const SIZE_SCALE: Partial<Record<SymbolName, number>> = { sweat: 0.8, sweatBig: 1.2, blush: 0.7, tear: 0.6, sigh: 0.85, gloom: 1.2, swirl: 1.1, speedLines: 1.2, dust: 1.1 }
 
 /** The places that a mark beside the head likes, the best first. */
-const SLOTS: Readonly<Record<Exclude<SymbolName, FaceMark>, readonly Slot[]>> = Object.freeze({
+const SLOTS: Readonly<Record<Exclude<SymbolName, FaceMark | 'dust'>, readonly Slot[]>> = Object.freeze({
   vein: ['upperRight', 'upperLeft', 'top'],
   sweat: ['upperRight', 'upperLeft', 'top'],
   sweatBig: ['upperRight', 'upperLeft', 'top'],
@@ -207,6 +215,8 @@ const SLOTS: Readonly<Record<Exclude<SymbolName, FaceMark>, readonly Slot[]>> = 
   crack: ['upperLeft', 'upperRight', 'top'],
   focus: ['top', 'upperLeft', 'upperRight'],
   scribble: ['upperRight', 'upperLeft', 'top'],
+  stars: ['top', 'upperRight', 'upperLeft'],
+  speedLines: ['top', 'upperLeft', 'upperRight'],
 })
 
 function isFaceMark(name: SymbolName): name is FaceMark {
@@ -265,6 +275,8 @@ export interface SymbolLayoutInput {
   bubble?: Rect
   /** The marks only fade in and out. */
   reducedMotion?: boolean
+  /** The point between her feet, for the dust of a landing. Without it the dust is at the foot of the window. */
+  feet?: Point
 }
 
 /**
@@ -293,6 +305,22 @@ export function layoutSymbols(active: readonly ActiveSymbol[], input: SymbolLayo
     }
 
     let places: Point[]
+    if (item.name === 'dust') {
+      // At the ground, on both sides of the shoes. It stays there while her body moves.
+      const feet = input.feet ?? { x: head.x, y: window.height }
+      for (const side of [-1, 1]) {
+        placed.push({
+          name: item.name,
+          x: Math.max(size / 2, Math.min(window.width - size / 2, feet.x + side * head.halfWidth * 1.15)),
+          y: Math.max(size / 2, Math.min(window.height - size / 2, feet.y)),
+          size,
+          alpha: Math.max(0, alpha),
+          scale,
+          ms: reducedMotion ? STILL_MS : age,
+        })
+      }
+      continue
+    }
     if (isFaceMark(item.name)) {
       places = facePlaces(item.name, head, view)
     }

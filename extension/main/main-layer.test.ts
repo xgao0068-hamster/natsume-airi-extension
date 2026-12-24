@@ -1745,7 +1745,7 @@ describe('main layer: the work of one move of a drag', () => {
 })
 
 describe('main layer: faces and actions (PRO-1159)', () => {
-  const performed = (t: Fixture) => t.win().toStage.filter(message => ['expression.set', 'action.play', 'perform.stop', 'gaze.set'].includes(String(message.type)))
+  const performed = (t: Fixture) => t.win().toStage.filter(message => ['expression.set', 'action.play', 'perform.stop', 'gaze.set', 'symbol.show'].includes(String(message.type)))
   const act = (t: Fixture, name: string) => sendCommand(t.socketPath, { v: 1, type: 'act', name })
 
   it('does one face, one action, or one trigger for `act`, and refuses a name that is not on the list', async () => {
@@ -1815,9 +1815,16 @@ describe('main layer: faces and actions (PRO-1159)', () => {
     const t = await startReady({ body: true })
     t.children[0]?.events.onMessage(airFrame(1, { impact: { kind: 'wall', vx: 900, vy: 100 } }))
     expect(performed(t)).toEqual([
-      { v: 1, type: 'expression.set', name: 'brace', holdMs: 1200 },
-      { v: 1, type: 'action.play', name: 'flinch' },
+      { v: 1, type: 'expression.set', name: 'brace', holdMs: 700, symbols: false },
+      { v: 1, type: 'symbol.show', name: 'stars' },
     ])
+  })
+
+  it.each(['game', 'meeting', 'dnd'])('tells the stage that she is calm while quiet for %s, so it adds nothing to a throw', async (reason) => {
+    const t = await startReady({ body: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason })
+    t.children[0]?.events.onMessage(airFrame(1))
+    expect(motions(t).at(-1)).toMatchObject({ state: 'air', calm: true })
   })
 
   it('does not take a move to the Dock as a fall', async () => {

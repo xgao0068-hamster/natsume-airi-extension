@@ -283,6 +283,41 @@ const DRAWINGS: Readonly<Record<SymbolName, (ctx: MarkContext, ms: number) => vo
       ctx.bezierCurveTo(22, 38, -10, 30, 4, 8)
     })
   },
+  stars: (ctx, ms) => {
+    // Three stars that circle over her head.
+    for (let index = 0; index < 3; index += 1) {
+      const angle = ms / 170 + index * Math.PI * 2 / 3
+      const x = 30 * Math.cos(angle)
+      const y = 13 * Math.sin(angle)
+      shape(ctx, YELLOW, () => {
+        for (let point = 0; point < 10; point += 1) {
+          const radius = point % 2 === 0 ? 14 : 6
+          const turn = point * Math.PI / 5 - Math.PI / 2
+          if (point === 0)
+            ctx.moveTo(x + radius * Math.cos(turn), y + radius * Math.sin(turn))
+          else
+            ctx.lineTo(x + radius * Math.cos(turn), y + radius * Math.sin(turn))
+        }
+        ctx.closePath()
+      })
+    }
+  },
+  speedLines: (ctx, ms) => {
+    // Lines that stream up past her while she falls.
+    const rise = (ms / 12) % 14
+    for (const [x, top, length] of [[-24, -20, 34], [0, -30, 46], [24, -16, 30]] as const) {
+      line(ctx, BLUE, 6, () => {
+        ctx.moveTo(x, top - rise)
+        ctx.lineTo(x, top + length - rise)
+      })
+    }
+  },
+  dust: (ctx, ms) => {
+    // Small puffs that spread and settle.
+    const spread = Math.min(12, ms / 40)
+    for (const [x, y, radius] of [[-12 - spread, 6, 12], [6, -2 - spread / 3, 15], [20 + spread, 10, 9]] as const)
+      shape(ctx, CLOUD, () => ctx.arc(x, y, radius, 0, Math.PI * 2))
+  },
 })
 
 export function drawSymbol(ctx: MarkContext, name: SymbolName, size: number, ms: number): void {

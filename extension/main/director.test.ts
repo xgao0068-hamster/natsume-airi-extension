@@ -5,7 +5,7 @@ import type { Performance } from './triggers'
 import { describe, expect, it } from 'vitest'
 
 import { ACTION_NAMES, FACE_NAMES, TRIGGER_NAMES } from '../shared'
-import { BORED_AFTER_MS, Director } from './director'
+import { AFTER_HEAVY_MS, BORED_AFTER_MS, Director, THROW_WINDOW_MS } from './director'
 import { RubDetector, ShakeDetector } from './gestures'
 import { FakeClock } from './test-support'
 import { IDLE_BORED, IDLE_NIGHT, IDLE_SITTING, IDLE_STANDING, PRIORITY, TRIGGERS } from './triggers'
@@ -18,6 +18,7 @@ function setup(options: { random?: () => number, hour?: number } = {}) {
     face: (name, extra) => sent.push({ face: name, ...extra }),
     action: (name, idle) => sent.push({ action: name, ...(idle ? { idle } : {}) }),
     gaze: (x, y) => sent.push({ gaze: [x, y] }),
+    mark: name => sent.push({ mark: name }),
     stop: () => sent.push({ stop: true }),
   }
   const director = new Director({
@@ -48,10 +49,13 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['shaken', ['dizzy', 'dizzySway', 'sway']],
   ['stillDizzy', ['dizzy', 'dizzySway', 'sway']],
   ['airRise', ['surprised', 'startled']],
-  ['airFall', ['squeeze', 'brace']],
-  ['bump', ['brace', 'angry', 'flinch']],
-  ['landLight', ['relieved', 'crouch']],
-  ['landHeavy', ['dizzy', 'brace', 'deepCrouch']],
+  ['airFall', ['worried', 'brace']],
+  ['bump', ['brace', 'squeeze']],
+  ['landLight', ['surprised', 'blank']],
+  ['landHeavy', ['blank', 'dizzy']],
+  ['thrownLight', ['smug', 'relieved']],
+  ['thrownHeavy', ['puffed', 'angry']],
+  ['thrownAgain', ['dizzy', 'puffed', 'dizzySway', 'shake']],
   ['sitDown', ['relieved', 'deepBreath']],
   ['windowClosed', ['surprised', 'startled', 'flinch', 'recoil']],
   ['shakenOff', ['angry', 'puffed', 'shake']],
@@ -278,45 +282,100 @@ describe('her body', () => {
       expect(shake.push(i % 2 ? 300 : -300, i * 100)).toBe(false)
   })
 
-  it('is surprised going up, shuts her eyes in a long fall, and ducks deep at a hard landing', () => {
+  it('is surprised going up, worried in a long fall, and dazed at a hard landing', () => {
     const t = setup()
     t.director.motion('air', 0, -900)
-    expect(faces(t.take())).toEqual(['surprised'])
+    expect(t.take()).toEqual([{ face: 'surprised', holdMs: 60_000, symbols: false }])
     t.director.motion('air', 0, 2000)
-    expect(faces(t.take())).toEqual(['squeeze'])
+    expect(t.take()).toEqual([{ face: 'worried', holdMs: 60_000, symbols: false }, { mark: 'speedLines' }])
     t.director.motion('landing')
     const sent = t.take()
-    expect(actions(sent)).toEqual(['deepCrouch'])
-    expect(faces(sent)).toEqual(['neutral', 'dizzy'])
+    expect(faces(sent)).toEqual(['neutral', 'blank'])
+    expect(sent).toContainEqual({ mark: 'dust' })
+    // The stage moves her body. The director adds no action on top of it.
+    expect(actions(sent)).toEqual([])
   })
 
-  it('winces at a hit on a side or on the top, and keeps that face over the fall for a moment', () => {
+  it('screws her eyes up at a hit on a side or on the top, with stars, and keeps that face over the fall for a moment', () => {
     for (const kind of ['wall', 'ceiling'] as const) {
       const t = setup()
       t.director.motion('air', 800, 100)
       t.take()
       t.director.motion('air', -300, 100, { kind, vx: 800, vy: 100 })
-      expect(faces(t.take()), kind).toEqual(['brace'])
+      expect(t.take(), kind).toEqual([{ face: 'brace', holdMs: 700, symbols: false }, { mark: 'stars' }])
       t.clock.advance(100)
       t.director.motion('air', -300, 1200)
       expect(t.take()).toEqual([])
       t.clock.advance(700)
       t.director.motion('air', -300, 1400)
-      expect(faces(t.take())).toEqual(['squeeze'])
+      expect(faces(t.take())).toEqual(['worried'])
     }
   })
 
   it('reads a hard landing from the speed of the hit', () => {
     const t = setup()
     t.director.motion('landing', 0, 0, { kind: 'land', vx: 0, vy: 2200 })
-    expect(actions(t.take())).toEqual(['deepCrouch'])
+    expect(t.take()).toContainEqual({ face: 'blank', holdMs: 1400 })
   })
 
-  it('only dips at a light landing', () => {
+  /** A throw to the side and up, and the landing after it, with what comes then. */
+  function thrown(t: ReturnType<typeof setup>, speed: number) {
+    t.director.motion('held')
+    t.director.motion('air', 600, -600)
+    t.director.motion('air', 300, speed)
+    t.director.motion('landing', 0, 0, { kind: 'land', vx: 0, vy: speed })
+    t.take()
+    t.clock.advance(AFTER_HEAVY_MS)
+    return faces(t.take())
+  }
+
+  it('is surprised by a throw to the side, which does not rise', () => {
     const t = setup()
-    t.director.motion('air', 0, 500)
+    t.director.motion('held')
+    t.take()
+    t.director.motion('air', 900, 0)
+    expect(faces(t.take())).toEqual(['neutral', 'surprised'])
+  })
+
+  it('is smug after a soft landing from a throw, and cross after a hard one', () => {
+    const soft = setup()
+    expect(thrown(soft, 800)).toEqual(['smug'])
+    const hard = setup()
+    expect(thrown(hard, 2200)).toEqual(['puffed'])
+  })
+
+  it('has had enough at the third throw in a short time', () => {
+    const t = setup()
+    for (const expected of ['smug', 'relieved', 'dizzy']) {
+      expect(thrown(t, 800)).toEqual([expected])
+      t.clock.advance(3000)
+    }
+    t.clock.advance(THROW_WINDOW_MS)
+    expect(['smug', 'relieved']).toContain(thrown(t, 800)[0])
+  })
+
+  it('does not react to the landing when she is picked up again first, or when she was only put down', () => {
+    const t = setup()
+    t.director.motion('held')
+    t.director.motion('air', 600, -600)
     t.director.motion('landing')
-    expect(actions(t.take())).toEqual(['crouch'])
+    t.director.motion('held')
+    t.take()
+    t.clock.advance(AFTER_HEAVY_MS)
+    expect(faces(t.take())).toEqual([])
+
+    const put = setup()
+    put.director.motion('held')
+    put.director.motion('landing')
+    put.take()
+    put.clock.advance(AFTER_HEAVY_MS)
+    expect(faces(put.take())).toEqual([])
+  })
+
+  it('says nothing about a throw while she is calm', () => {
+    const t = setup()
+    t.calm.on = true
+    expect(thrown(t, 2200)).toEqual([])
   })
 
   it('breathes out when she sits down, one time', () => {

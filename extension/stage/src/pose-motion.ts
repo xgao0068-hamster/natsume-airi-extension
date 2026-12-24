@@ -14,6 +14,10 @@
 
 export type MotionState = 'standing' | 'held' | 'sitting' | 'air' | 'landing'
 
+/** A body that is caught in the air is back to the carried pose within this time, so its smoothing is quick then. */
+const CAUGHT_MS = 100
+const CAUGHT_SMOOTHING_MS = 25
+
 /** How long the landing lasts, in milliseconds. She sinks and comes back up in this time. */
 export const LANDING_MS = 150
 
@@ -135,6 +139,7 @@ export function createPoseMotion(options: PoseMotionOptions = {}) {
   let vy = 0
   let startedAt = 0
   let lastAt: number | undefined
+  let caughtAt = Number.NEGATIVE_INFINITY
   const values = neutralPose()
   const keys = Object.keys(values) as Array<keyof PoseValues>
 
@@ -146,6 +151,8 @@ export function createPoseMotion(options: PoseMotionOptions = {}) {
     set(next: MotionState, nowMs: number, speedX = 0, speedY = 0) {
       if (next !== state)
         startedAt = nowMs
+      if (next === 'held' && state === 'air')
+        caughtAt = nowMs
       state = next
       vx = Number.isFinite(speedX) ? speedX : 0
       vy = Number.isFinite(speedY) ? speedY : 0
@@ -157,7 +164,7 @@ export function createPoseMotion(options: PoseMotionOptions = {}) {
       if (state === 'landing' && nowMs - startedAt >= LANDING_MS)
         state = 'standing'
       const target = targetPose({ state, vx, vy, sinceMs: nowMs - startedAt })
-      const k = 1 - Math.exp(-dt / smoothingMs(state))
+      const k = 1 - Math.exp(-dt / (nowMs - caughtAt <= CAUGHT_MS ? CAUGHT_SMOOTHING_MS : smoothingMs(state)))
       const scale = options.reducedMotion ? 0.25 : 1
       for (const key of keys)
         values[key] += (target[key] * scale - values[key]) * k

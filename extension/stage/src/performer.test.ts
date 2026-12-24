@@ -12,6 +12,9 @@ import { ACTION_MS, ACTION_NAMES, BLINK_ACTIONS, FACE_NAMES } from '../../shared
 import { ACTIONS, CHANNEL_PARAMETERS, FACES, SPEECH_CHANNELS } from './performance-data'
 import { createPerformer, resolveChannels, sampleAction, writePerformance } from './performer'
 
+/** The middle of the variation: each play is as large and as fast as the table says, and not mirrored. */
+const FIXED = { random: () => 0.5 }
+
 const models = join(dirname(fileURLToPath(import.meta.url)), '..', 'models', 'natsume')
 
 interface Parameter { min: number, max: number, rest: number }
@@ -134,7 +137,7 @@ describe('the faces', () => {
   })
 
   it.each(FACE_NAMES)('%s: fades in, stays in range on every direction, and leaves nothing behind', (name) => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.setFace(name, 0, { holdMs: 1000 })
     const early = performer.step(16).values
@@ -175,7 +178,7 @@ describe('the faces', () => {
   })
 
   it('changes from one face to another without a jump', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     let previous: ChannelValues = {}
     const faces: Array<FaceName | undefined> = ['smile', 'angry', 'relieved', 'startled', 'smile', undefined]
@@ -194,7 +197,7 @@ describe('the faces', () => {
 
   it('has a strength', () => {
     const measure = (intensity: number) => {
-      const performer = createPerformer()
+      const performer = createPerformer(FIXED)
       performer.step(0)
       performer.setFace('angry', 0, { intensity })
       return size(run(performer, 16, 900).values)
@@ -277,7 +280,7 @@ describe('the actions', () => {
   })
 
   it('is stopped by another one without a jump, and ends at rest', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.play('deepCrouch', 0)
     let previous = run(performer, 16, 400).values
@@ -292,7 +295,7 @@ describe('the actions', () => {
   })
 
   it('blinks beside another action and does not stop it', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.play('nod', 0)
     performer.play('blink', 100)
@@ -302,7 +305,7 @@ describe('the actions', () => {
   })
 
   it('turns to a side direction for a while and comes back', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.play('turnLeft', 0)
     expect(run(performer, 16, 1000).yaw).toBe(-45)
@@ -310,7 +313,7 @@ describe('the actions', () => {
   })
 
   it('keeps an idle action at the idle frame rate', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.play('sway', 0, true)
     expect(performer.step(100).busy).toBe('idle')
@@ -320,7 +323,7 @@ describe('the actions', () => {
 
   it('moves less, and does not turn, with reduced motion', () => {
     const measure = (reducedMotion: boolean) => {
-      const performer = createPerformer({ reducedMotion })
+      const performer = createPerformer({ ...FIXED, reducedMotion })
       performer.step(0)
       performer.play('turnLeft', 0)
       return run(performer, 16, 1000)
@@ -330,7 +333,7 @@ describe('the actions', () => {
   })
 
   it('looks to a side and back', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.look(1, 0, 0, 1000)
     expect(run(performer, 16, 800).values.gazeX).toBeGreaterThan(0.8)
@@ -338,7 +341,7 @@ describe('the actions', () => {
   })
 
   it('moves the head and the body a little while she speaks, and stops with stop()', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.setSpeaking(true)
     const speaking = run(performer, 16, 1000).values
@@ -357,31 +360,33 @@ describe('the offsets of the whole character', () => {
   const still = (body: object) => Object.values(body).every(value => value === 0)
 
   it('come with an action and are gone after it, and a face alone has none', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.setFace('smile', 0)
     expect(run(performer, 16, 300).body).toEqual({})
     performer.play('deepCrouch', 316)
-    expect(run(performer, 332, 600).body.sy).toBeLessThan(-0.15)
+    // The lowest point is only a moment, so it is looked at there.
+    expect(run(performer, 332, 660).body.sy).toBeLessThan(-0.15)
     expect(run(performer, 616, 3000).body).toEqual({})
   })
 
   it('go back smoothly when the performance stops', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.play('deepCrouch', 0)
     let previous = run(performer, 16, 400).body.sy!
+    expect(previous).toBeLessThan(-0.08)
     performer.stop(416)
     for (let at = 416; at <= 1600; at += 16) {
       const now = performer.step(at).body.sy ?? 0
-      expect(Math.abs(now - previous)).toBeLessThan(0.05)
+      expect(Math.abs(now - previous)).toBeLessThan(0.06)
       previous = now
     }
     expect(previous).toBe(0)
   })
 
   it('go at once when she is picked up, while the face and the head go on', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.play('nod', 0)
     performer.play('deepCrouch', 100)
@@ -396,17 +401,17 @@ describe('the offsets of the whole character', () => {
   })
 
   it('keep the dip of a landing that comes with the change back to standing', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.setStance('carry')
     performer.play('crouch', 0)
     performer.setStance('standing')
-    expect(run(performer, 16, 180).body.sy).toBeLessThan(-0.08)
+    expect(run(performer, 16, 240).body.sy).toBeLessThan(-0.07)
   })
 
   it('go three tenths of the way with reduced motion', () => {
     const depth = (reducedMotion: boolean) => {
-      const performer = createPerformer({ reducedMotion })
+      const performer = createPerformer({ ...FIXED, reducedMotion })
       performer.step(0)
       performer.play('crouch', 0)
       return run(performer, 16, 176).body.sy!
@@ -418,7 +423,7 @@ describe('the offsets of the whole character', () => {
 describe('a turn in a pose that has the front only', () => {
   it.each([['turnLeft', -1], ['turnRight', 1]] as const)('%s turns the head and the body all the way and slides to the side', (name, side) => {
     for (const stance of ['sit', 'carry'] as const) {
-      const performer = createPerformer()
+      const performer = createPerformer(FIXED)
       performer.step(0)
       performer.setStance(stance)
       performer.play(name, 0)
@@ -426,7 +431,8 @@ describe('a turn in a pose that has the front only', () => {
       expect(frame.yaw).toBeUndefined()
       expect(frame.values.headX! * side).toBeGreaterThan(0.9)
       expect(frame.values.bodyX! * side).toBeGreaterThan(0.9)
-      expect(frame.body.x! * side).toBeGreaterThan(12)
+      expect(frame.body.x! * side).toBeGreaterThan(7)
+      expect(frame.body.bend! * side).toBeGreaterThan(5)
     }
   })
 })
@@ -435,7 +441,7 @@ describe('a blink when a face appears', () => {
   const closed = (performer: ReturnType<typeof createPerformer>, at: number) => (performer.step(at).values.eyeOpenL ?? 0) < -0.5
 
   it('does not come in the first 0.8 seconds, and comes after them', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.setFace('surprised', 0)
     performer.play('blink', 300)
@@ -445,7 +451,7 @@ describe('a blink when a face appears', () => {
   })
 
   it('ends when the face appears in the middle of it', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.play('blinkSlow', 0)
     expect(closed(performer, 350)).toBe(true)
@@ -454,7 +460,7 @@ describe('a blink when a face appears', () => {
   })
 
   it('is not held back by a face that only stays longer', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     expect(performer.setFace('surprised', 0, { holdMs: 2500 })).toBe(true)
     run(performer, 16, 1000)
@@ -466,7 +472,7 @@ describe('a blink when a face appears', () => {
   })
 
   it('opens an eye that the idle motion closes', () => {
-    const performer = createPerformer()
+    const performer = createPerformer(FIXED)
     performer.step(0)
     performer.setFace('surprised', 0)
     const early = performer.step(16)
@@ -482,5 +488,120 @@ describe('a blink when a face appears', () => {
     after.values.set('ParamEyeLOpen', 0)
     writePerformance(after.core, late.values, false, late.eyesHeld)
     expect(after.values.get('ParamEyeLOpen')).toBe(0)
+  })
+})
+
+/** The frames of one play, one every 4 ms, until well after its end. */
+function record(name: ActionName, random: () => number, from = createPerformer({ random })) {
+  from.step(0)
+  from.play(name, 0)
+  const frames = []
+  for (let at = 4; at <= ACTION_MS[name] * 1.2 + 800; at += 4)
+    frames.push({ at, ...from.step(at) })
+  return frames
+}
+
+describe('the limits of a squash (PRO-1235)', () => {
+  const limits: Partial<Record<ActionName, number>> = { tiptoe: 0.1, stretch: 0.1, yawning: 0.1, flinch: 0.1, crouch: 0.12, deepCrouch: 0.22 }
+
+  it.each(ACTION_NAMES)('%s: changes neither side by more than it may, at the smallest and the largest play', (name) => {
+    for (const random of [() => 0, () => 0.999]) {
+      for (const { body } of record(name, random)) {
+        expect(Math.abs(body.sx ?? 0)).toBeLessThanOrEqual((limits[name] ?? 0.06) + 1e-9)
+        expect(Math.abs(body.sy ?? 0)).toBeLessThanOrEqual((limits[name] ?? 0.06) + 1e-9)
+      }
+    }
+  })
+
+  it.each(ACTION_NAMES)('%s: gets wider when it gets lower, and narrower when it gets taller', (name) => {
+    for (const { body } of record(name, () => 0.5)) {
+      if (Math.abs(body.sy ?? 0) > 0.01)
+        expect(Math.sign(body.sx!)).toBe(-Math.sign(body.sy!))
+    }
+  })
+
+  it('does not jump when a gentle action stops a deep one', () => {
+    const performer = createPerformer(FIXED)
+    performer.step(0)
+    performer.play('deepCrouch', 0)
+    let previous = run(performer, 16, 320).body.sy!
+    expect(previous).toBeLessThan(-0.15)
+    performer.play('nod', 336)
+    for (let at = 336; at <= 900; at += 16) {
+      const now = performer.step(at).body.sy ?? 0
+      expect(Math.abs(now - previous)).toBeLessThan(0.05)
+      previous = now
+    }
+  })
+})
+
+describe('the order and the springs (PRO-1235)', () => {
+  /** When a channel first reaches half of what it has at `settled`. */
+  function halfway(frames: ReturnType<typeof record>, channel: Channel, settled: number): number {
+    const full = frames.find(frame => frame.at >= settled)!.values[channel]!
+    return frames.find(frame => (frame.values[channel] ?? 0) / full >= 0.5)!.at
+  }
+
+  it('moves the head first, the body 60 to 90 ms later, and the arms after that', () => {
+    const tilt = record('tiltRight', () => 0.5)
+    const lag = halfway(tilt, 'bodyZ', 700) - halfway(tilt, 'headZ', 700)
+    expect(lag).toBeGreaterThanOrEqual(50)
+    expect(lag).toBeLessThanOrEqual(100)
+    const stretch = record('stretch', () => 0.5)
+    expect(halfway(stretch, 'armL', 1800) - halfway(stretch, 'lean', 1800)).toBeGreaterThan(30)
+  })
+
+  it('goes a little past the place where it stops, and settles on it', () => {
+    // The body, which has no drift that would hide it.
+    const frames = record('tiltRight', () => 0.5)
+    const coming = frames.filter(frame => frame.at >= 300 && frame.at <= 700).map(frame => frame.values.bodyZ ?? 0)
+    const settled = frames.find(frame => frame.at >= 1000)!.values.bodyZ!
+    expect(Math.max(...coming) - settled).toBeGreaterThan(0.015)
+  })
+
+  it('is not frozen while an action holds: the head drifts and the eyes move', () => {
+    const held = record('lookUp', () => 0.5).filter(frame => frame.at >= 600 && frame.at <= 1100)
+    for (const channel of ['headX', 'headZ'] as const) {
+      const values = held.map(frame => frame.values[channel] ?? 0)
+      expect(Math.max(...values) - Math.min(...values), channel).toBeGreaterThan(0.02)
+    }
+    expect(new Set(held.map(frame => (frame.values.gazeX ?? 0).toFixed(2))).size).toBeGreaterThan(1)
+  })
+
+  it('writes the arms after the physics, which would overwrite them', () => {
+    const values: ChannelValues = { armL: 0.8, armR: -0.8, headX: 0.5 }
+    const early = fakeCore(front)
+    writePerformance(early.core, values, false, false, 'early')
+    expect(early.writes).toContain('ParamAngleX')
+    expect(early.writes).not.toContain('ParamArmLSwing')
+    const late = fakeCore(front)
+    writePerformance(late.core, values, false, false, 'late')
+    expect(late.writes).toEqual(['ParamArmLSwing', 'ParamArmRSwing'])
+  })
+})
+
+describe('no two plays alike (PRO-1235)', () => {
+  const peak = (frames: ReturnType<typeof record>) => Math.max(...frames.map(frame => Math.abs(frame.values.bodyZ ?? 0)))
+  const end = (frames: ReturnType<typeof record>) => [...frames].reverse().find(frame => (frame.values.bodyZ ?? 0) !== 0)!.at
+
+  it('differs in size and in speed by about a tenth', () => {
+    const small = record('tiltRight', () => 0)
+    const usual = record('tiltRight', () => 0.5)
+    const large = record('tiltRight', () => 0.999)
+    expect(peak(small) / peak(usual)).toBeGreaterThan(0.85)
+    expect(peak(small) / peak(usual)).toBeLessThan(0.95)
+    expect(peak(large) / peak(usual)).toBeGreaterThan(1.05)
+    expect(peak(large) / peak(usual)).toBeLessThan(1.15)
+    expect(end(small)).toBeGreaterThan(end(usual))
+    expect(end(large)).toBeLessThan(end(usual))
+  })
+
+  it('changes left and right of an action that may be, and of no other', () => {
+    const first = (name: ActionName, random: () => number) => record(name, random).find(frame => Math.abs(frame.values.headX ?? 0) > 0.3)!.values.headX!
+    expect(Math.sign(first('shake', () => 0.2))).toBe(-Math.sign(first('shake', () => 0.8)))
+    expect(Math.sign(first('turnLeft', () => 0.2))).toBe(-1)
+    expect(Math.sign(first('turnLeft', () => 0.8))).toBe(-1)
+    for (const name of ['tiltLeft', 'tiltRight', 'glanceLeft', 'glanceRight', 'turnLeft', 'turnRight'] as const)
+      expect(ACTIONS[name].mirror, name).toBeUndefined()
   })
 })

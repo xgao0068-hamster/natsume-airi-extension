@@ -3,8 +3,11 @@
  * The names and the numbers are those of `scripts/preview-acts.ts`.
  */
 
+import type { BodyState, World } from '../../body/physics'
 import type { StageInbound } from '../../shared/messages'
 
+import { advance } from '../../body/physics'
+import { Director } from '../../main/director'
 import { ACTION_MS, ACTION_NAMES, FACE_NAMES } from '../../shared/performances'
 import { ACTIONS, FACES } from '../src/performance-data'
 
@@ -104,3 +107,125 @@ window.addEventListener('message', (event) => {
   else if (message.type === 'stage.fault')
     status.textContent = `舞台报错：${message.message}`
 })
+
+// ---------------------------------------------------------------------------
+// 丢起来. The flight is the one of the body process, with its constants, and the faces, the marks, and
+// the reactions are the ones that the director picks for it. Her window here stays where it is.
+// ---------------------------------------------------------------------------
+
+/** A screen of 1440 by 900 points, and her window of 216 by 312 in it. */
+const WORLD: World = { left: 0, right: 1440 - 216, top: 0, bh: 312, floor: 900 }
+/** The main layer sends a flying body to the stage at most this often. */
+const AIR_SEND_MS = 33
+/** She is held this long before the hand lets go. */
+const HELD_MS = 500
+/** The time from a landing to the next throw of a row. It leaves room for what she does after it. */
+const BETWEEN_THROWS_MS = 2200
+
+let flightTimer: number | undefined
+let nextTimer: number | undefined
+
+const director = new Director({
+  clock: {
+    now: () => performance.now(),
+    setTimeout: (callback, delayMs) => window.setTimeout(callback, delayMs),
+    clearTimeout: handle => window.clearTimeout(handle as number),
+  },
+  stage: {
+    face: (name, options) => send({ v: 1, type: 'expression.set', name, ...options }),
+    action: (name, idle) => send({ v: 1, type: 'action.play', name, ...(idle ? { idle } : {}) }),
+    gaze: (x, y, durationMs) => send({ v: 1, type: 'gaze.set', x, y, durationMs }),
+    mark: name => send({ v: 1, type: 'symbol.show', name }),
+    stop: () => send({ v: 1, type: 'perform.stop' }),
+  },
+  calm: () => false,
+  random: Math.random,
+  hour: () => 12,
+})
+
+function motion(state: 'held' | 'air' | 'landing', vx?: number, vy?: number, impact?: BodyState['hit']): void {
+  director.motion(state, vx, vy, impact)
+  send({
+    v: 1,
+    type: 'motion.set',
+    state,
+    ...(vx === undefined ? {} : { vx }),
+    ...(vy === undefined ? {} : { vy }),
+    ...(impact === undefined ? {} : { impact }),
+  })
+}
+
+function stopThrow(): void {
+  window.clearInterval(flightTimer)
+  window.clearTimeout(nextTimer)
+}
+
+interface Throw {
+  /** The left edge of her window on the screen when the hand lets go. She starts on the ground. */
+  x: number
+  /** The speed of the release, in points per second. Up is below 0. */
+  vx: number
+  vy: number
+  /** The hand takes her again after this long in the air. */
+  catchAfterMs?: number
+}
+
+/** Picks her up, lets go, and follows the flight to the ground. */
+function throwHer({ x, vx, vy, catchAfterMs }: Throw, done?: () => void): void {
+  stopThrow()
+  motion('held', 0, 0)
+  status.textContent = '拎起'
+  nextTimer = window.setTimeout(() => {
+    const body: BodyState = { x, y: WORLD.floor, vx, vy }
+    const started = performance.now()
+    let last = started
+    let sent = started
+    let left = 0
+    motion('air', vx, vy)
+    flightTimer = window.setInterval(() => {
+      const now = performance.now()
+      if (catchAfterMs !== undefined && now - started >= catchAfterMs) {
+        stopThrow()
+        motion('held', 0, 0)
+        status.textContent = '空中接住'
+        return
+      }
+      const result = advance(body, left, (now - last) / 1000, WORLD)
+      last = now
+      left = result.acc
+      const impact = body.hit
+      body.hit = undefined
+      if (result.landed) {
+        window.clearInterval(flightTimer)
+        motion('landing', undefined, undefined, impact)
+        status.textContent = `落地，下落速度 ${Math.round(impact?.vy ?? 0)}`
+        done?.()
+        return
+      }
+      if (impact || now - sent >= AIR_SEND_MS) {
+        sent = now
+        motion('air', body.vx, body.vy, impact)
+        const hit = impact ? (impact.kind === 'wall' ? '撞墙' : '撞顶') : body.vy < 0 ? '上升' : '下落'
+        status.textContent = `${hit}　横 ${Math.round(body.vx)}　竖 ${Math.round(body.vy)}`
+      }
+    }, 1000 / 60)
+  }, HELD_MS)
+}
+
+function throwRow(times: number): void {
+  if (times <= 0)
+    return
+  throwHer({ x: 612, vx: 300, vy: -900 }, () => {
+    nextTimer = window.setTimeout(() => throwRow(times - 1), BETWEEN_THROWS_MS)
+  })
+}
+
+section('丢起来', [
+  ['轻轻一抛', () => throwHer({ x: 612, vx: 450, vy: -500 })],
+  ['往上抛', () => throwHer({ x: 612, vx: 0, vy: -1100 })],
+  ['高抛撞顶（重落地）', () => throwHer({ x: 612, vx: 250, vy: -2600 })],
+  ['向右猛甩撞墙', () => throwHer({ x: 900, vx: 2800, vy: -900 })],
+  ['向左猛甩', () => throwHer({ x: 600, vx: -3000, vy: -1100 })],
+  ['空中接住', () => throwHer({ x: 612, vx: 300, vy: -1300, catchAfterMs: 500 })],
+  ['连丢三次', () => throwRow(3)],
+])

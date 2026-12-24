@@ -20,7 +20,7 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
-import { ACT_NAMES, ACTION_NAMES } from './performances'
+import { ACT_NAMES, ACTION_NAMES, SYMBOL_NAMES } from './performances'
 
 /**
  * The messages between the three layers and the control socket.
@@ -52,6 +52,7 @@ const text = pipe(string(), maxLength(LIMITS.textChars))
 const faultText = pipe(string(), maxLength(LIMITS.faultChars))
 /** A hit on the ground, a side, or the top of the screen. The velocity is the one just before the hit. */
 const impact = strictObject({ kind: picklist(['land', 'wall', 'ceiling']), vx: velocity, vy: velocity })
+export type MotionImpact = InferOutput<typeof impact>
 
 const rectangle = strictObject({
   x: coordinate,
@@ -102,6 +103,8 @@ export const stageInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('action.play'), name: picklist(ACTION_NAMES), idle: optional(boolean()) }),
   /** The face and the action end now, smoothly. */
   strictObject({ v: version, type: literal('perform.stop') }),
+  /** One comic mark that comes with no face, as the dust of a landing. */
+  strictObject({ v: version, type: literal('symbol.show'), name: picklist(SYMBOL_NAMES) }),
   /** She looks toward a side for a while. `x` and `y` are from -1 to 1, with `x` to the right and `y` up. */
   strictObject({
     v: version,
@@ -123,7 +126,8 @@ export const stageInboundSchema = variant('type', [
    * the carried pose while she is held, the sit pose while she sits, and the standing pose for the rest.
    * `vx` and `vy` are the speed of the pointer while she is held and the speed of the body in the air, in points
    * per second. `board` is true while she sits on the board below the top edge of a window. `impact` comes with
-   * the message of the moment she hits something.
+   * the message of the moment she hits something. `calm` is true while she is quiet, in a game, in
+   * do-not-disturb, or hidden: the stage then adds nothing of its own to the throw.
    */
   strictObject({
     v: version,
@@ -133,6 +137,7 @@ export const stageInboundSchema = variant('type', [
     vy: optional(velocity),
     board: optional(boolean()),
     impact: optional(impact),
+    calm: optional(boolean()),
   }),
   /**
    * The line that shows where she will sit while she is held. It is drawn at the top edge of a window, or at the

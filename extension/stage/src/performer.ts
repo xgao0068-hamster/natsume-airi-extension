@@ -1,22 +1,37 @@
 /**
  * Plays the faces and actions of `performance-data.ts` over a model: the fades, the change from one to
- * another without a jump, the gaze, the small movement while she speaks, what a direction that lacks a
- * parameter does instead, and the offsets of the whole character. It does not touch Live2D, so a test can
- * run it. The scene asks for one frame, writes it with `writePerformance`, and gives the body offsets to
- * `figure-motion.ts`.
+ * another without a jump, the order and the springs of the head, the body, and the arms, the small life of a
+ * held action, the gaze, the small movement while she speaks, what a direction that lacks a parameter does
+ * instead, and the offsets of the whole character. It does not touch Live2D, so a test can run it. The scene
+ * asks for one frame, writes it with `writePerformance`, and gives the body offsets to `figure-motion.ts`.
  *
  * The write must happen before the physics of the model and after the library saved the parameters:
  * then the hair and the skirt follow the head and the body, and nothing adds up from frame to frame.
+ * `LATE_CHANNELS` are the exception, because the physics writes them too.
  */
 
 import type { ActionName, FaceName } from '../../shared/performances'
 import type { BodyKey, BodyValues } from './figure-motion'
-import type { ActionTracks, Channel, ChannelValues, Track } from './performance-data'
+import type { ActionTracks, Channel, ChannelValues, MotionGroup, Track } from './performance-data'
 import type { PoseId } from './pose'
+import type { Spring } from './spring'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS } from '../../shared/performances'
-import { BODY_EPSILON, BODY_KEYS, REDUCED_FIGURE_SCALE } from './figure-motion'
-import { ACTIONS, CHANNEL_PARAMETERS, FACES, FALLBACKS, MOTION_CHANNELS, SCALED_CHANNELS, SPEECH_CHANNELS } from './performance-data'
+import { BODY_EPSILON, BODY_KEYS, limitSquash, REDUCED_FIGURE_SCALE } from './figure-motion'
+import {
+  ACTIONS,
+  CHANNEL_GROUPS,
+  CHANNEL_PARAMETERS,
+  DEFAULT_SQUASH,
+  FACES,
+  FALLBACKS,
+  LATE_CHANNELS,
+  MOTION_CHANNELS,
+  MOTION_GROUPS,
+  SCALED_CHANNELS,
+  SPEECH_CHANNELS,
+} from './performance-data'
+import { hasSettled, restingSpring, stepSpring } from './spring'
 
 /** The time constant of the fade of a face. It is 95 % in three times this. */
 const FACE_TAU_MS = 130
@@ -29,6 +44,18 @@ const REDUCED_MOTION_SCALE = 0.35
 const MIN_OFFSET = 0.002
 /** She does not blink for this long after a face appears, or the blink would hide the face. */
 export const FACE_BLINK_HOLD_MS = 800
+/** One play of an action is up to this much larger or smaller, and faster or slower, than the table. */
+export const VARIATION = 0.1
+/** The eyes of a held action move to another place after this long. */
+const SACCADE_MS = 650
+/** The limit of a squash goes down to the one of a gentler action by this much in a millisecond, so nothing jumps. */
+const SQUASH_RELEASE_PER_MS = 0.0006
+/** The share of an action at each end in which the drift of a held one comes and goes. */
+const DRIFT_EDGE = 0.2
+
+/** The channels that change sides in a mirrored play. */
+const MIRRORED: ReadonlySet<Channel> = new Set<Channel>(['headX', 'headZ', 'bodyX', 'bodyZ', 'gazeX', 'mouthX'])
+const MIRRORED_BODY: ReadonlySet<BodyKey> = new Set<BodyKey>(['x', 'tilt', 'bend'])
 
 function clamp(value: number, low = -1, high = 1): number {
   return Math.max(low, Math.min(high, Number.isFinite(value) ? value : 0))
@@ -53,6 +80,20 @@ export function sampleTrack(track: Track, t: number): number {
 function addInto<K extends string>(target: Partial<Record<K, number>>, source: Partial<Record<K, number>>, weight = 1): void {
   for (const [key, value] of Object.entries(source) as Array<[K, number]>)
     target[key] = (target[key] ?? 0) + value * weight
+}
+
+/**
+ * The time that the tracks of a part that starts `lagMs` later are read at. It still ends with the action,
+ * so the part runs a little faster instead of going on after the end.
+ */
+export function laggedTime(elapsedMs: number, durationMs: number, lagMs: number): number {
+  return Math.max(0, elapsedMs - lagMs) * durationMs / (durationMs - lagMs)
+}
+
+/** A number from -1 to 1 that is fixed for each step, without a pattern that the eye finds. */
+function scatter(step: number): number {
+  const value = Math.sin(step * 12.9898) * 43_758.5453
+  return (value - Math.floor(value)) * 2 - 1
 }
 
 /** The tracks of an action: the ones for a pose that has the front only, when `front` asks and it has them. */
@@ -105,6 +146,8 @@ export interface PerformanceFrame {
 export interface PerformerOptions {
   /** The system asks for reduced motion: the head, the body, and the gaze move less, and she does not turn. */
   reducedMotion?: boolean
+  /** A number from 0 to 1, for how large, how fast, and which way round a play is. */
+  random?: () => number
 }
 
 interface FaceLayer {
@@ -124,15 +167,97 @@ interface Playing {
   front: boolean
   /** She was picked up while it ran: its offsets of the whole character are gone. */
   noBody?: boolean
+  /** How large and how fast this play is, and whether left and right are changed. */
+  amplitude: number
+  rate: number
+  mirrored: boolean
+}
+
+/** The time of an action in its own tracks. */
+function timeOf(current: Playing, nowMs: number): number {
+  return (nowMs - current.startedAt) * current.rate
+}
+
+function isOver(current: Playing, nowMs: number): boolean {
+  return timeOf(current, nowMs) >= ACTIONS[current.name].durationMs
+}
+
+/** The values of a play, with the parts of her each at their own time, its size, and its side. */
+function playValues(current: Playing, nowMs: number): ChannelValues {
+  const elapsed = timeOf(current, nowMs)
+  const duration = ACTIONS[current.name].durationMs
+  const atGroup = new Map<MotionGroup | undefined, ChannelValues>()
+  const values: ChannelValues = {}
+  for (const channel of Object.keys(tracksOf(current.name, current.front).tracks) as Channel[]) {
+    const group = CHANNEL_GROUPS[channel]
+    let sample = atGroup.get(group)
+    if (!sample) {
+      const lag = group ? MOTION_GROUPS[group].lagMs : 0
+      sample = sampleAction(current.name, laggedTime(elapsed, duration, lag), current.front)
+      atGroup.set(group, sample)
+    }
+    let to = channel
+    let value = sample[channel]!
+    if (MOTION_CHANNELS.has(channel))
+      value *= current.amplitude
+    if (current.mirrored) {
+      if (MIRRORED.has(channel))
+        value = -value
+      to = channel === 'armL' ? 'armR' : channel === 'armR' ? 'armL' : channel
+    }
+    values[to] = (values[to] ?? 0) + value
+  }
+  return values
+}
+
+function playBody(current: Playing, nowMs: number): BodyValues {
+  if (current.noBody)
+    return {}
+  const duration = ACTIONS[current.name].durationMs
+  const sample = sampleBody(current.name, laggedTime(timeOf(current, nowMs), duration, MOTION_GROUPS.body.lagMs), current.front)
+  const body: BodyValues = {}
+  for (const [key, value] of Object.entries(sample) as Array<[BodyKey, number]>)
+    body[key] = value * current.amplitude * (current.mirrored && MIRRORED_BODY.has(key) ? -1 : 1)
+  return body
+}
+
+/** A held action is not still: the head and the body drift a little, and the eyes move now and then. */
+function addDrift(current: Playing, nowMs: number, values: ChannelValues, body: BodyValues): void {
+  const tracks = tracksOf(current.name, current.front)
+  if (!tracks.body && !tracks.tracks.headY && !tracks.tracks.headZ)
+    return
+  const t = timeOf(current, nowMs) / ACTIONS[current.name].durationMs
+  const edge = Math.max(0, Math.min(1, t / DRIFT_EDGE, (1 - t) / DRIFT_EDGE))
+  const weight = edge * edge * (3 - 2 * edge)
+  if (weight <= 0)
+    return
+  const step = Math.floor(nowMs / SACCADE_MS)
+  addInto(values, {
+    headX: 0.05 * Math.sin(nowMs / 380),
+    headZ: 0.06 * Math.sin(nowMs / 470 + 1),
+    bodyX: 0.04 * Math.sin(nowMs / 610 + 2),
+    gazeX: 0.13 * scatter(step),
+    gazeY: 0.08 * scatter(step + 7),
+  }, weight)
+  if (!current.noBody)
+    body.bend = (body.bend ?? 0) + 0.6 * Math.sin(nowMs / 640) * weight
 }
 
 export function createPerformer(options: PerformerOptions = {}) {
+  const random = options.random ?? Math.random
   let faces: FaceLayer[] = []
   let playing: Playing | undefined
   let blinking: Playing | undefined
-  /** What is left of an action that another one stopped. It goes to zero. */
+  /** What is left of an action or a blink on the eyes and the mouth after something stopped it. It goes to zero. */
   let residual: ChannelValues = {}
-  let residualBody: BodyValues = {}
+  /** The springs of the moving channels and of the whole character. One that rests is not in the list. */
+  const channelSprings = new Map<Channel, Spring>()
+  const bodySprings = new Map<BodyKey, Spring>()
+  /** The limit and the stiffness of the last action. The springs go on under them after it ends. */
+  let squash = DEFAULT_SQUASH
+  /** The limit that holds now. It goes up at once, and down little by little. */
+  let limit = DEFAULT_SQUASH
+  let stiffness = 1
   let stance: PoseId = 'standing'
   let faceAt = Number.NEGATIVE_INFINITY
   let gaze = { x: 0, y: 0, until: 0 }
@@ -140,22 +265,24 @@ export function createPerformer(options: PerformerOptions = {}) {
   let speaking = false
   let speechWeight = 0
   let lastAt: number | undefined
+  /** The springs rest after an idle action, so they stay at the idle frame rate. */
+  let springsIdle = false
 
-  function actionValues(current: Playing | undefined, nowMs: number): ChannelValues {
-    return current ? sampleAction(current.name, nowMs - current.startedAt, current.front) : {}
+  function start(name: ActionName, nowMs: number, idle: boolean, front: boolean, vary: boolean): Playing {
+    const size = (): number => (vary ? 1 + (random() * 2 - 1) * VARIATION : 1)
+    const amplitude = size()
+    const rate = size()
+    return { name, startedAt: nowMs, idle, front, amplitude, rate, mirrored: vary && ACTIONS[name].mirror === true && random() < 0.5 }
   }
 
-  function bodyValues(current: Playing | undefined, nowMs: number): BodyValues {
-    return current && !current.noBody ? sampleBody(current.name, nowMs - current.startedAt, current.front) : {}
-  }
-
-  /** The action that runs goes on as a residual, so that what comes next starts where she is. */
-  function release(nowMs: number): void {
-    if (playing) {
-      addInto(residual, actionValues(playing, nowMs))
-      addInto(residualBody, bodyValues(playing, nowMs))
+  /** The blink or the action that is stopped goes on as a residual on the eyes, so that they do not jump. */
+  function release(current: Playing | undefined, nowMs: number): void {
+    if (!current)
+      return
+    for (const [channel, value] of Object.entries(playValues(current, nowMs)) as Array<[Channel, number]>) {
+      if (!CHANNEL_GROUPS[channel])
+        residual[channel] = (residual[channel] ?? 0) + value
     }
-    playing = undefined
   }
 
   return {
@@ -189,7 +316,7 @@ export function createPerformer(options: PerformerOptions = {}) {
       if (fresh) {
         faceAt = nowMs
         // A blink that runs would hide the face that appears.
-        addInto(residual, actionValues(blinking, nowMs))
+        release(blinking, nowMs)
         blinking = undefined
       }
       return fresh
@@ -198,11 +325,14 @@ export function createPerformer(options: PerformerOptions = {}) {
     play(name: ActionName, nowMs: number, idle = false): void {
       if (BLINK_ACTIONS.includes(name)) {
         if (nowMs - faceAt >= FACE_BLINK_HOLD_MS)
-          blinking = { name, startedAt: nowMs, idle, front: false }
+          blinking = start(name, nowMs, idle, false, false)
         return
       }
-      release(nowMs)
-      playing = { name, startedAt: nowMs, idle, front: stance !== 'standing' && ACTIONS[name].front !== undefined }
+      release(playing, nowMs)
+      playing = start(name, nowMs, idle, stance !== 'standing' && ACTIONS[name].front !== undefined, true)
+      squash = ACTIONS[name].squash
+      limit = Math.max(limit, squash)
+      stiffness = ACTIONS[name].stiffness ?? 1
     },
 
     /**
@@ -214,7 +344,7 @@ export function createPerformer(options: PerformerOptions = {}) {
       if (next === stance)
         return
       stance = next
-      residualBody = {}
+      bodySprings.clear()
       if (next === 'carry' && playing)
         playing.noBody = true
     },
@@ -232,7 +362,9 @@ export function createPerformer(options: PerformerOptions = {}) {
     stop(nowMs: number): void {
       for (const layer of faces)
         layer.target = 0
-      release(nowMs)
+      release(playing, nowMs)
+      release(blinking, nowMs)
+      playing = undefined
       blinking = undefined
       gaze.until = 0
     },
@@ -259,15 +391,56 @@ export function createPerformer(options: PerformerOptions = {}) {
       }
       faces = faces.filter(layer => layer.target > 0 || layer.weight > MIN_OFFSET)
 
-      if (playing && nowMs - playing.startedAt >= ACTIONS[playing.name].durationMs)
+      if (playing && isOver(playing, nowMs))
         playing = undefined
-      if (blinking && nowMs - blinking.startedAt >= ACTIONS[blinking.name].durationMs)
+      if (blinking && isOver(blinking, nowMs))
         blinking = undefined
-      addInto(values, actionValues(playing, nowMs))
-      addInto(values, actionValues(blinking, nowMs))
-      const yaw = playing && !playing.front && !options.reducedMotion ? yawOf(playing.name, nowMs - playing.startedAt) : undefined
-      const body: BodyValues = {}
-      addInto(body, bodyValues(playing, nowMs))
+
+      const targets: ChannelValues = playing ? playValues(playing, nowMs) : {}
+      const bodyTargets: BodyValues = playing ? playBody(playing, nowMs) : {}
+      if (playing && !options.reducedMotion)
+        addDrift(playing, nowMs, targets, bodyTargets)
+      if (blinking)
+        addInto(values, playValues(blinking, nowMs))
+      const yaw = playing && !playing.front && !options.reducedMotion ? yawOf(playing.name, timeOf(playing, nowMs)) : undefined
+      if (playing)
+        springsIdle = playing.idle
+
+      // The head, the body, and the arms follow their tracks on springs. The rest follows as it is.
+      let swinging = false
+      for (const channel of new Set([...channelSprings.keys(), ...Object.keys(targets) as Channel[]])) {
+        const group = CHANNEL_GROUPS[channel]
+        const target = targets[channel] ?? 0
+        if (!group) {
+          addInto(values, { [channel]: target })
+          continue
+        }
+        const spring = channelSprings.get(channel) ?? restingSpring()
+        stepSpring(spring, target, dt, MOTION_GROUPS[group].omega * stiffness)
+        if (!playing && hasSettled(spring, 0, MIN_OFFSET)) {
+          channelSprings.delete(channel)
+          continue
+        }
+        channelSprings.set(channel, spring)
+        values[channel] = (values[channel] ?? 0) + spring.value
+        swinging ||= !playing
+      }
+      const moved: BodyValues = {}
+      for (const key of BODY_KEYS) {
+        let spring = bodySprings.get(key)
+        const target = bodyTargets[key] ?? 0
+        if (!spring && target === 0)
+          continue
+        spring ??= restingSpring()
+        stepSpring(spring, target, dt, MOTION_GROUPS.body.omega * stiffness)
+        if (!playing && hasSettled(spring, 0, BODY_EPSILON[key])) {
+          bodySprings.delete(key)
+          continue
+        }
+        bodySprings.set(key, spring)
+        moved[key] = spring.value
+        swinging ||= !playing
+      }
 
       const decay = Math.exp(-dt / RESIDUAL_TAU_MS)
       let left = false
@@ -281,16 +454,9 @@ export function createPerformer(options: PerformerOptions = {}) {
         left = true
       }
       addInto(values, residual)
-      for (const key of BODY_KEYS) {
-        const next = (residualBody[key] ?? 0) * decay
-        if (Math.abs(next) < BODY_EPSILON[key]) {
-          delete residualBody[key]
-          continue
-        }
-        residualBody[key] = next
-        left = true
-      }
-      addInto(body, residualBody)
+
+      limit = Math.max(squash, limit - dt * SQUASH_RELEASE_PER_MS)
+      const body = limitSquash(moved, limit)
       for (const key of Object.keys(body) as BodyKey[]) {
         const value = body[key]! * (options.reducedMotion ? REDUCED_FIGURE_SCALE : 1)
         body[key] = Math.abs(value) < BODY_EPSILON[key] ? 0 : value
@@ -316,9 +482,9 @@ export function createPerformer(options: PerformerOptions = {}) {
         }, speechWeight)
       }
 
-      if ((playing && !playing.idle) || (blinking && !blinking.idle) || left || speaking)
+      if ((playing && !playing.idle) || (blinking && !blinking.idle) || left || speaking || (swinging && !springsIdle))
         busy = 'full'
-      else if (busy === 'none' && (playing || blinking || gazing))
+      else if (busy === 'none' && (playing || blinking || gazing || swinging))
         busy = 'idle'
 
       for (const channel of Object.keys(values) as Channel[]) {
@@ -375,9 +541,12 @@ export function resolveChannels(core: PerformanceCore, values: Readonly<ChannelV
 /**
  * Lays a frame over a model, on top of what its motion and expression wrote already. With `eyesHeld`, an
  * eye that a motion closed more than its default is opened first.
+ *
+ * The scene writes a frame in two `pass`es: `early`, before the physics, so that the hair and the skirt
+ * follow, and `late`, after it, for `LATE_CHANNELS`. Without a pass it writes all of them.
  */
-export function writePerformance(core: PerformanceCore, values: Readonly<ChannelValues>, speaking: boolean, eyesHeld = false): void {
-  if (eyesHeld) {
+export function writePerformance(core: PerformanceCore, values: Readonly<ChannelValues>, speaking: boolean, eyesHeld = false, pass?: 'early' | 'late'): void {
+  if (eyesHeld && pass !== 'late') {
     for (const id of [...CHANNEL_PARAMETERS.eyeOpenL, ...CHANNEL_PARAMETERS.eyeOpenR]) {
       const index = indexOf(core, id)
       if (index !== undefined && core.getParameterValueById(id) < core.getParameterDefaultValue(index))
@@ -386,7 +555,7 @@ export function writePerformance(core: PerformanceCore, values: Readonly<Channel
   }
   for (const [channel, value] of Object.entries(resolveChannels(core, values, speaking)) as Array<[Channel, number]>) {
     const norm = clamp(value)
-    if (Math.abs(norm) < MIN_OFFSET)
+    if (Math.abs(norm) < MIN_OFFSET || (pass !== undefined && LATE_CHANNELS.has(channel) !== (pass === 'late')))
       continue
     for (const id of CHANNEL_PARAMETERS[channel]) {
       const index = indexOf(core, id)

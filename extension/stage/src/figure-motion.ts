@@ -1,17 +1,19 @@
 /**
- * The motion of the whole character, on top of the parameters of the model: a slide to the side, a tilt,
- * and a squash or stretch. The parameters of the model move her only a little, so this is what makes an
- * action readable at a small size.
+ * The motion of the whole character, on top of the parameters of the model: a bend, a slide to the side, a
+ * small tilt, and a small squash or stretch.
  *
- * The transform turns and scales about the point that she rests on: the feet while she stands, the seat
- * while she sits, and the grip point while she is carried. It never lifts her from the ground. It does not
- * touch Pixi, so a test can run it. The scene puts the result on the container of the models.
+ * The bend is the main one. The point that she rests on does not move, and the higher a part is over it, the
+ * more it goes to the side, as at a waist (see `createWarp`). The scene moves the points of the meshes by it.
+ *
+ * The tilt and the scale turn about the point that she rests on: the feet while she stands, the seat while she
+ * sits, the grip point while she is carried, and her middle while she flies. On the ground it never lifts her.
+ * It does not touch Pixi, so a test can run it. The scene puts the result on the container of the models.
  */
 
 import type { Rect, Size } from './geometry'
 import type { PoseGeometry } from './pose-anchors'
 
-export type BodyKey = 'x' | 'tilt' | 'sx' | 'sy'
+export type BodyKey = 'x' | 'tilt' | 'sx' | 'sy' | 'bend' | 'bow'
 
 /**
  * The offsets of an action from her rest.
@@ -19,19 +21,45 @@ export type BodyKey = 'x' | 'tilt' | 'sx' | 'sy'
  * - `x`: to the right, in points of the design window.
  * - `tilt`: in degrees. Above 0 the top goes to the right.
  * - `sx` and `sy`: added to a scale of 1, so -0.1 is a tenth narrower or lower.
+ * - `bend`: the angle of the upper body in degrees. Above 0 the far end goes to the right.
+ * - `bow`: the share by which the body above the waist is folded toward the viewer, from 0.
  */
 export type BodyValues = Partial<Record<BodyKey, number>>
 
-export const BODY_KEYS: readonly BodyKey[] = Object.freeze(['x', 'tilt', 'sx', 'sy'])
+export const BODY_KEYS: readonly BodyKey[] = Object.freeze(['x', 'tilt', 'sx', 'sy', 'bend', 'bow'])
 
 /** The window that the numbers of the tracks are written for: her window at the size 0.6. */
 export const DESIGN_SIZE = Object.freeze({ width: 216, height: 312 })
 /** With reduced motion, the transform goes this much of the way. */
 export const REDUCED_FIGURE_SCALE = 0.3
 /** Below this, a value is no offset. */
-export const BODY_EPSILON: Readonly<Record<BodyKey, number>> = Object.freeze({ x: 0.05, tilt: 0.02, sx: 0.001, sy: 0.001 })
+export const BODY_EPSILON: Readonly<Record<BodyKey, number>> = Object.freeze({ x: 0.05, tilt: 0.02, sx: 0.001, sy: 0.001, bend: 0.05, bow: 0.001 })
 /** Half of the distance between the outer edges of her shoes, as a share of the width of the drawn body. */
 export const FOOT_HALF_WIDTH = 0.18
+/** No squash and no stretch changes a side by more than this share. */
+export const MAX_SQUASH = 0.22
+/** How much of a squash goes to the other side, so that she seems to keep her volume. */
+export const VOLUME_SHARE = 0.65
+/** The bend begins at this share of the length from the resting point, and is complete at the second one. */
+export const BEND_FROM = 0.12
+export const BEND_TO = 0.62
+/** The waist, as a share of the height over the resting point. A bow folds what is above it. */
+export const WAIST = 0.45
+
+/**
+ * The one place that holds the limits of a squash: no side changes by more than `limit`, and a side that no
+ * track moved goes against the other one.
+ */
+export function limitSquash(values: BodyValues, limit = MAX_SQUASH): BodyValues {
+  const max = Math.min(limit, MAX_SQUASH)
+  const hold = (value: number): number => Math.max(-max, Math.min(max, value))
+  const { sx, sy } = values
+  if (sx === undefined && sy === undefined)
+    return values
+  const across = hold(sx ?? -VOLUME_SHARE * hold(sy!))
+  const along = hold(sy ?? -VOLUME_SHARE * hold(sx!))
+  return { ...values, sx: across, sy: along }
+}
 
 export interface Point {
   x: number
@@ -46,16 +74,21 @@ export interface FigureTransform {
   angle: number
   scaleX: number
   scaleY: number
+  /** The bend, in radians. */
+  bend: number
+  /** The share of the fold above the waist. */
+  bow: number
 }
 
-export const IDENTITY: Readonly<FigureTransform> = Object.freeze({ x: 0, y: 0, angle: 0, scaleX: 1, scaleY: 1 })
+export const IDENTITY: Readonly<FigureTransform> = Object.freeze({ x: 0, y: 0, angle: 0, scaleX: 1, scaleY: 1, bend: 0, bow: 0 })
 
 export function isStill(transform: Readonly<FigureTransform>): boolean {
   return transform.x === 0 && transform.y === 0 && transform.angle === 0 && transform.scaleX === 1 && transform.scaleY === 1
+    && transform.bend === 0 && transform.bow === 0
 }
 
-/** What she rests on. */
-export type Support = 'feet' | 'seat' | 'grip'
+/** What she rests on. `air` is nothing: she turns about her middle. */
+export type Support = 'feet' | 'seat' | 'grip' | 'air'
 
 /** The point that stays while she tilts and scales. Without the anchors of the poses it is the point under her feet. */
 export function pivotOf(support: Support, body: Rect, poses: PoseGeometry | undefined): Point {
@@ -64,7 +97,89 @@ export function pivotOf(support: Support, body: Rect, poses: PoseGeometry | unde
     return { x, y: poses.sit.seatY }
   if (support === 'grip' && poses)
     return { x: poses.grip.x, y: poses.grip.y }
+  if (support === 'air')
+    return { x, y: body.y + body.height / 2 }
   return { x, y: body.y + body.height }
+}
+
+/** Where a bend starts and which way it goes. */
+export interface WarpSpec {
+  /** The point that stays. */
+  x: number
+  y: number
+  /** The distance from it to the far end of her. */
+  length: number
+  /** The far end is below the point: she hangs from it. */
+  down: boolean
+}
+
+/** A standing and a flying body bend from the feet, a sitting one from the seat, and a carried one hangs from the grip. */
+export function warpSpecOf(support: Support, body: Rect, poses: PoseGeometry | undefined): WarpSpec {
+  const x = body.x + body.width / 2
+  if (support === 'seat' && poses)
+    return { x, y: poses.sit.seatY, length: poses.sit.seatY - body.y, down: false }
+  if (support === 'grip' && poses)
+    return { x: poses.grip.x, y: poses.grip.y, length: body.y + body.height - poses.grip.y, down: true }
+  return { x, y: body.y + body.height, length: body.height, down: false }
+}
+
+/** Moves a point of the resting figure. */
+export type Warp = (point: Point) => Point
+
+/** The steps of the middle line of a bend, and how far past the far end it is worked out. */
+const BEND_STEPS = 40
+const BEND_REACH = 1.25
+
+function smooth(value: number): number {
+  const u = Math.max(0, Math.min(1, value))
+  return u * u * (3 - 2 * u)
+}
+
+/**
+ * The bend and the bow as a move of each point, or `undefined` when there is none.
+ *
+ * The middle line of her turns by an angle that grows from nothing near the resting point to the full angle
+ * at the chest, and keeps its length. Each level of her turns with the line. So the shoes do not move at all,
+ * the waist curves, and the head goes over without a change of its shape.
+ */
+export function createWarp(spec: WarpSpec, bend: number, bow = 0): Warp | undefined {
+  if ((bend === 0 && bow === 0) || !(spec.length > 0))
+    return undefined
+  const step = spec.length * BEND_REACH / BEND_STEPS
+  const angleAt = (s: number): number => bend * smooth((s / spec.length - BEND_FROM) / (BEND_TO - BEND_FROM))
+  const across = new Float64Array(BEND_STEPS + 1)
+  const along = new Float64Array(BEND_STEPS + 1)
+  for (let index = 1; index <= BEND_STEPS; index += 1) {
+    const angle = angleAt((index - 0.5) * step)
+    across[index] = across[index - 1]! + Math.sin(angle) * step
+    along[index] = along[index - 1]! + Math.cos(angle) * step
+  }
+  const sign = spec.down ? 1 : -1
+  const waist = spec.length * WAIST
+
+  return (point) => {
+    let s = (point.y - spec.y) * sign
+    if (s <= 0)
+      return point
+    let d = point.x - spec.x
+    // The bow is for a body that stands or sits. What is above the waist gets shorter and a little wider.
+    if (bow !== 0 && !spec.down) {
+      d *= 1 + bow * 0.5 * smooth((s / spec.length - (WAIST - 0.15)) / 0.3)
+      if (s > waist)
+        s -= (s - waist) * bow
+    }
+    const index = Math.min(BEND_STEPS - 1, Math.floor(s / step))
+    // Past the end of the line it goes straight on.
+    const rest = s - index * step
+    const angle = angleAt(s)
+    const inside = rest <= step
+    const x = across[index]! + (inside ? (across[index + 1]! - across[index]!) * (rest / step) : Math.sin(bend) * rest)
+    const h = along[index]! + (inside ? (along[index + 1]! - along[index]!) * (rest / step) : Math.cos(bend) * rest)
+    return {
+      x: spec.x + x + d * Math.cos(angle),
+      y: spec.y + sign * h - sign * d * Math.sin(angle),
+    }
+  }
 }
 
 /**
@@ -82,6 +197,8 @@ export function figureTransform(values: Readonly<BodyValues>, windowHeight: numb
     angle,
     scaleX,
     scaleY: 1 + (values.sy ?? 0),
+    bend: (values.bend ?? 0) * Math.PI / 180,
+    bow: Math.max(0, values.bow ?? 0),
   }
 }
 
@@ -97,19 +214,31 @@ export function transformPoint(transform: Readonly<FigureTransform>, pivot: Poin
   }
 }
 
-/** The box around a rectangle after the transform. */
-export function transformedBounds(transform: Readonly<FigureTransform>, pivot: Point, rect: Rect): Rect {
-  const corners = [
-    { x: rect.x, y: rect.y },
-    { x: rect.x + rect.width, y: rect.y },
-    { x: rect.x, y: rect.y + rect.height },
-    { x: rect.x + rect.width, y: rect.y + rect.height },
-  ].map(corner => transformPoint(transform, pivot, corner))
-  const xs = corners.map(corner => corner.x)
-  const ys = corners.map(corner => corner.y)
+/** The points of the sides of a rectangle that a bend can carry farthest. */
+function outline(rect: Rect): Point[] {
+  const points: Point[] = []
+  for (let level = 0; level <= 8; level += 1) {
+    const y = rect.y + rect.height * level / 8
+    points.push({ x: rect.x, y }, { x: rect.x + rect.width, y })
+  }
+  return points
+}
+
+/** The box around a rectangle after the bend and the transform. */
+export function transformedBounds(transform: Readonly<FigureTransform>, pivot: Point, rect: Rect, warp?: Warp): Rect {
+  const points = outline(rect).map(point => transformPoint(transform, pivot, warp ? warp(point) : point))
+  const xs = points.map(point => point.x)
+  const ys = points.map(point => point.y)
   const x = Math.min(...xs)
   const y = Math.min(...ys)
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }
+}
+
+export interface KeepOptions {
+  /** How she bends. It must be given when the transform bends or bows. */
+  spec?: WarpSpec
+  /** She flies: the window may hold her above her feet, so she is moved up or down to stay in it. */
+  free?: boolean
 }
 
 /**
@@ -119,29 +248,48 @@ export function transformedBounds(transform: Readonly<FigureTransform>, pivot: P
  *
  * @param body - The drawn body at rest. For the sit pose it reaches down to the soles.
  */
-export function keepInWindow(transform: Readonly<FigureTransform>, pivot: Point, body: Rect, window: Size): FigureTransform {
+export function keepInWindow(transform: Readonly<FigureTransform>, pivot: Point, body: Rect, window: Size, options: KeepOptions = {}): FigureTransform {
   const result: FigureTransform = { ...transform }
+  const { spec, free = false } = options
   const above = pivot.y - body.y
   const below = body.y + body.height - pivot.y
-  if (above > 0)
+  if (!free && above > 0)
     result.scaleY = Math.min(result.scaleY, Math.max(1, (pivot.y + result.y) / above))
-  if (below > 0.5)
+  if (!free && below > 0.5)
     result.scaleY = Math.min(result.scaleY, Math.max(1, (window.height - pivot.y) / below))
   result.scaleX = Math.min(result.scaleX, Math.max(1, window.width / body.width))
 
-  let bounds = transformedBounds({ ...result, x: 0 }, pivot, body)
+  const measure = (x: number): Rect => transformedBounds({ ...result, x }, pivot, body, spec && createWarp(spec, result.bend, result.bow))
+  let bounds = measure(result.x)
+  // A bend gives way before she slides, so that the feet stay where they are.
+  for (let step = 0; step < 12 && result.bend !== 0 && (bounds.x < 0 || bounds.x + bounds.width > window.width); step += 1) {
+    result.bend *= 0.8
+    bounds = measure(result.x)
+  }
+  bounds = measure(0)
   for (let step = 0; step < 12 && bounds.width > window.width && result.angle !== 0; step += 1) {
     result.angle *= 0.7
-    bounds = transformedBounds({ ...result, x: 0 }, pivot, body)
+    bounds = measure(0)
+  }
+  // In the air she can be moved up and down too, so only a body taller than the window is left. It gets a
+  // little lower: that changes smoothly from frame to frame, where a smaller tilt would jump.
+  for (let step = 0; step < 4 && free && bounds.height > window.height; step += 1) {
+    result.scaleY *= (window.height - 0.5) / bounds.height
+    bounds = measure(0)
   }
   // The higher corner of a tilted head rises a little more.
-  if (bounds.y < 0 && above > 0) {
+  if (!free && bounds.y < 0 && above > 0) {
     result.scaleY = Math.max(1, result.scaleY + bounds.y / above)
-    bounds = transformedBounds({ ...result, x: 0 }, pivot, body)
+    bounds = measure(0)
   }
   // The slide that keeps the left and the right inside. A body wider than the window goes to the middle.
   const lowest = -bounds.x
   const highest = window.width - (bounds.x + bounds.width)
   result.x = lowest <= highest ? Math.max(lowest, Math.min(highest, result.x)) : (lowest + highest) / 2
+  if (free) {
+    const up = -bounds.y
+    const down = window.height - (bounds.y + bounds.height)
+    result.y += up <= down ? Math.max(up, Math.min(down, 0)) : (up + down) / 2
+  }
   return result
 }

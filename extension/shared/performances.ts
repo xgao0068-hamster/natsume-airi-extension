@@ -77,6 +77,11 @@ export const ACTION_MS = Object.freeze({
 export type ActionName = keyof typeof ACTION_MS
 export const ACTION_NAMES = Object.keys(ACTION_MS) as [ActionName, ...ActionName[]]
 
+/** A release that is faster than this, in points per second, is a throw. */
+export const THROW_SPEED = 400
+/** A fall that was faster than this, in points per second, lands hard. */
+export const HEAVY_FALL_SPEED = 1600
+
 /** The blinks run beside the other actions, so a blink never stops a nod. */
 export const BLINK_ACTIONS: readonly ActionName[] = Object.freeze(['blink', 'blinkSlow', 'blinkDouble'])
 
@@ -97,6 +102,10 @@ export const TRIGGER_NAMES = [
   'bump',
   'landLight',
   'landHeavy',
+  // What she does after a landing from the air.
+  'thrownLight',
+  'thrownHeavy',
+  'thrownAgain',
   'sitDown',
   'windowClosed',
   'shakenOff',
@@ -197,6 +206,10 @@ export const SYMBOL_NAMES = [
   'crack',
   'focus',
   'scribble',
+  // The marks of a flight.
+  'stars',
+  'speedLines',
+  'dust',
 ] as const
 export type SymbolName = typeof SYMBOL_NAMES[number]
 
