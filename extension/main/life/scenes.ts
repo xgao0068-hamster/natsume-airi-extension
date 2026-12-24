@@ -44,6 +44,8 @@ export interface DailyScene extends Scene {
   prefers?: Partial<Record<DayPart, number>>
   /** A lively one comes less when she is tired, and a sleepy one more. */
   energy?: 'lively' | 'sleepy'
+  /** A quiet one of her own, with nobody in it: it comes more the longer she is left alone. */
+  solo?: boolean
   /** It can be played while she sits: it needs no turn and no whole-body step back. */
   sitting?: boolean
 }
@@ -67,6 +69,7 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
   },
   {
     name: 'idea',
+    solo: true,
     label: '想事情，灯泡亮了又灭',
     weight: 1,
     cooldownMs: 15 * MINUTE,
@@ -82,6 +85,7 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
   },
   {
     name: 'stayAwake',
+    solo: true,
     label: '硬撑着不睡',
     weight: 0.5,
     cooldownMs: 12 * MINUTE,
@@ -114,6 +118,7 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
   },
   {
     name: 'tidy',
+    solo: true,
     label: '理一下站姿，打量旁边的窗口',
     weight: 1,
     cooldownMs: 12 * MINUTE,
@@ -158,6 +163,7 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
   },
   {
     name: 'stretch',
+    solo: true,
     label: '伸懒腰打哈欠',
     weight: 0.8,
     cooldownMs: 15 * MINUTE,
@@ -171,6 +177,7 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
   },
   {
     name: 'daydream',
+    solo: true,
     label: '走神',
     weight: 1,
     cooldownMs: 10 * MINUTE,
@@ -185,6 +192,7 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
   },
   {
     name: 'feet',
+    solo: true,
     label: '看看脚下',
     weight: 0.8,
     cooldownMs: 12 * MINUTE,

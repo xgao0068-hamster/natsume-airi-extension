@@ -51,6 +51,8 @@ export class Attention {
   private yaw = 0
   private leftAt: number | undefined
   private blinkedAt: number | undefined
+  /** When she came back to the front on the way to the other side. */
+  private crossedAt: number | undefined
   private sent: { x: number, y: number, at: number } | undefined
   private readonly turnedAt = new Map<number, number>()
 
@@ -73,6 +75,7 @@ export class Attention {
     this.since = undefined
     this.leftAt = undefined
     this.blinkedAt = undefined
+    this.crossedAt = undefined
     this.sent = undefined
   }
 
@@ -108,8 +111,18 @@ export class Attention {
     const before = this.turnedAt.get(side)
     if (before !== undefined && now - before < SAME_SIDE_MS)
       return
-    if (this.yaw !== 0)
+    // From one side to the other: first to the front and a blink, then on.
+    if (this.yaw !== 0) {
       this.turnedAt.set(Math.sign(this.yaw), now)
+      this.yaw = 0
+      this.crossedAt = now
+      this.host.turn(0)
+      this.host.blink()
+      return
+    }
+    if (this.crossedAt !== undefined && now - this.crossedAt < BLINK_LEAD_MS)
+      return
+    this.crossedAt = undefined
     this.turnedAt.set(side, now)
     this.yaw = side * TURN_YAW
     this.host.turn(this.yaw)

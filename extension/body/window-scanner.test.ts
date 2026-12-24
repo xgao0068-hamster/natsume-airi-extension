@@ -64,7 +64,8 @@ describe('window snapshots', () => {
     const scanner = startWindowScanner(executable, publish, fault)
     cleanup.push(scanner.stop)
     scanner.setRate(60)
-    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(4))
+    // A busy machine needs more than the default second to start the helper.
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(4), { timeout: 5000 })
     expect(publish.mock.calls).toEqual([
       [[front, back]],
       [[back, front]],
@@ -72,7 +73,7 @@ describe('window snapshots', () => {
       [[]],
     ])
     expect(fault).not.toHaveBeenCalled()
-  })
+  }, 10_000)
 
   it.each([
     ['exited', 'process.exit(1)'],

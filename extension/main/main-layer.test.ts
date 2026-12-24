@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { openControlSocket } from './control-socket'
+import { Director } from './director'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MainLayer } from './main-layer'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
@@ -2131,6 +2132,23 @@ describe('main layer: the sounds of Hammerspoon', () => {
 
 describe('main layer: her own life (PRO-1241)', () => {
   const sent = (t: Fixture, type: string) => t.win().toStage.filter(message => message.type === type)
+
+  it('takes a talk and her words as someone being with her', async () => {
+    const attend = vi.spyOn(Director.prototype, 'attend')
+    cleanups.push(async () => attend.mockRestore())
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    for (const act of [
+      () => sendCommand(t.socketPath, { v: 1, type: 'say', text: 'x' }),
+      // No word of a face and nothing to say aloud is needed: the message itself counts.
+      async () => answer(socket, '......'),
+      async () => socket.receive({ type: 'output:gen-ai:chat:tool-call', data: {} }),
+    ]) {
+      attend.mockClear()
+      await act()
+      expect(attend).toHaveBeenCalled()
+    }
+  })
 
   it('takes a tap on the face as one on the head, and one on the skirt as not', async () => {
     const t = await startReady({ body: true })

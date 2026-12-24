@@ -113,8 +113,9 @@ export class SceneRunner {
     if (!run)
       return
     const step = run.scene.steps[run.index]!
-    this.host.perform(step)
+    // Armed first: a step that throws does not leave the scene without its next one.
     this.arm(step.ms)
+    this.host.perform(step)
   }
 
   private next(): void {
