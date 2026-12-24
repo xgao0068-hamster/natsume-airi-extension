@@ -77,15 +77,8 @@ export interface GestureDefinition {
   label: string
   /** How long it stays, in milliseconds. */
   ms: number
-  /**
-   * The tilt of the head that goes with it, from -1 to 1. It is also all she does where the pose cannot show.
-   * A gesture with a move of its own in `stage/src/performance-data.ts` has none.
-   */
-  tilt?: number
   /** The most of a parameter that the art of the pose can show, either way: degrees of the head, or a share. */
   limits?: Readonly<Record<string, number>>
-  /** A parameter of the art that the gesture moves over and over, as points `[t, value]` of one period. */
-  swing?: { parameter: string, periodMs: number, keys: ReadonlyArray<readonly [number, number]> }
   /** The parameters of the art that the gesture moves once, with a start, a stop, and a way back. */
   curves?: readonly GestureCurve[]
   /** The older action that plays in its place where the pose cannot show: while she sits or faces aside. */
@@ -101,13 +94,19 @@ export interface GestureDefinition {
 
 /**
  * The gestures. A gesture is an action and also a pose of the stage with the same name, whose suite is in
- * `stage/models/natsume/<name>/`. A new one is one row here and that folder.
+ * `stage/models/natsume/<name>/`. A new one is one row here, its move in `stage/src/performance-data.ts`, and
+ * that folder.
  */
 export const GESTURES = Object.freeze({
-  // The curve is the one of `wave.motion3.json` of the art, with the time as a share of its period.
-  wave: { label: '挥手', ms: 3000, tilt: 0.65, swing: { parameter: 'ParamWave', periodMs: 1500, keys: [[0, 0], [0.147, 1], [0.347, -1], [0.547, 1], [0.747, -0.9], [0.9, 0.45], [1, 0]] } },
-  chin: { label: '托腮', ms: 8000, tilt: -0.65, limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 } },
-  hips: { label: '叉腰', ms: 4000, tilt: 0.65 },
+  // One wave that dies down (PRO-1285): a small draw back, then each way less than the one before, and not
+  // two rounds that are alike. The times are in milliseconds of the gesture.
+  wave: {
+    label: '挥手',
+    ms: 3000,
+    curves: [{ parameter: 'ParamWave', keys: ([[0, 0], [110, -0.1], [340, 0.86], [640, -0.74], [960, 0.78], [1280, -0.58], [1610, 0.62], [1950, -0.43], [2280, 0.38], [2570, -0.18], [2810, 0.07], [3000, 0]] as const).map(([ms, value]) => [ms / 3000, value] as const) }],
+  },
+  chin: { label: '托腮', ms: 8000, limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 } },
+  hips: { label: '叉腰', ms: 4000 },
   // The hands of PRO-1249. Their curves follow the motion files of the art, but once and with a rest at the
   // ends, and the limits keep out of the picture what breaks in the art beyond them.
   giggle: {

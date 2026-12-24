@@ -18,10 +18,10 @@
  * from the expression files of the art. The black-box test judges the look, and a wrong sign is changed here.
  */
 
-import type { ActionName, FaceName, GestureDefinition, GestureName, SymbolName } from '../../shared/performances'
+import type { ActionName, FaceName, SymbolName } from '../../shared/performances'
 import type { BodyKey } from './figure-motion'
 
-import { ACTION_MS, GESTURE_NAMES, GESTURES } from '../../shared/performances'
+import { ACTION_MS, GESTURES } from '../../shared/performances'
 
 export const CHANNEL_PARAMETERS = Object.freeze({
   eyeOpenL: ['ParamEyeLOpen'],
@@ -438,9 +438,9 @@ function turn(name: 'turnLeft' | 'turnRight', label: string, side: -1 | 1): Acti
   )
 }
 
-/** A gesture moves the head only: the arms are in the art of its pose. */
-function gestureAction(name: GestureName): ActionDefinition {
-  return action(name, GESTURES[name].label, { headZ: hold((GESTURES[name] as GestureDefinition).tilt ?? 0, 0.15, 0.85) })
+/** A track with its points at times in milliseconds of `name`. It starts and ends at 0. */
+function timed(name: ActionName, ...points: Array<readonly [number, number]>): Track {
+  return keys(...points.map(([ms, value]) => [ms / ACTION_MS[name], value] as const))
 }
 
 /** How long a face of an action takes to come in, and the last one to go. */
@@ -694,13 +694,55 @@ const SAVOURING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: 0.8
 const STRETCHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: 0.7, mouthForm: 0.4 }
 const SIGHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: 0.9, mouthForm: 0.55, mouthOpen: 0.3, mouthO: 0.3 }
 
-type HandName = 'giggle' | 'shush' | 'readPaper' | 'holdTea' | 'bigStretch'
+type HandName = 'wave' | 'chin' | 'hips' | 'giggle' | 'shush' | 'readPaper' | 'holdTea' | 'bigStretch'
 
 /**
- * The gestures of PRO-1249, with a face and a move of the head of their own. The hand is in the curves of
- * `GESTURES`, and the head stays inside its `limits`, where 0.2 is 6 degrees.
+ * The gestures of the hands, each with a move of its own. The hand is in the art of its pose and in the curves
+ * of `GESTURES`, and the head stays inside its `limits`, where 0.2 is 6 degrees.
+ *
+ * `wave`, `chin`, and `hips` (PRO-1285) have no face of their own, only small touches, so that the face of a
+ * trigger goes with them. Her eyes go first, her head comes, her body and her weight follow, and she changes
+ * a little once or twice before she comes back softly. No track slides her feet.
  */
 const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
+  wave: action('wave', GESTURES.wave.label, {
+    gazeX: timed('wave', [75, 0.12], [440, 0]),
+    headZ: timed('wave', [320, 0.29], [1150, 0.21], [1750, 0.25], [2450, 0.13]),
+    headY: timed('wave', [180, -0.05], [520, 0.1], [1400, 0.02], [1900, 0.08], [2600, 0]),
+    bodyZ: timed('wave', [420, -0.09], [1200, -0.05], [1900, -0.08], [2600, -0.02]),
+    mouthForm: timed('wave', [420, 0.3], [2480, 0.18]),
+    eyeSmile: timed('wave', [420, 0.35], [2480, 0.22]),
+  }, {
+    // She lifts a little into the wave, and leans with it.
+    sy: timed('wave', [150, -0.012], [450, 0.012], [800, 0]),
+    bend: timed('wave', [120, -0.4], [520, 2.8], [1200, 1.6], [1850, 2.4], [2600, 0.5]),
+  }),
+  chin: action('chin', GESTURES.chin.label, {
+    // Her eyes wander first, and she thinks, and only then does her head lean on her hand.
+    gazeX: timed('chin', [80, -0.17], [2600, -0.17], [2800, 0.1], [5450, 0.1], [5650, -0.05], [7400, -0.05]),
+    headZ: timed('chin', [120, 0.035], [520, -0.26], [980, -0.22], [3550, -0.245], [5950, -0.19], [7540, -0.08]),
+    headY: timed('chin', [600, -0.1], [1100, -0.07], [2900, -0.07], [3400, 0.07], [4500, 0.04], [5200, -0.1], [7000, -0.06]),
+    bodyZ: timed('chin', [700, 0.08], [1300, 0.06], [5600, 0.075], [7400, 0.02]),
+    browY: timed('chin', [2700, 0], [3000, 0.12], [3650, 0]),
+    mouthForm: timed('chin', [3000, 0], [3400, 0.18], [5000, 0.12], [7400, 0.04]),
+    eyeSmile: timed('chin', [5500, 0], [5900, 0.22], [7200, 0.12]),
+  }, {
+    // Her weight settles into the arm, and moves once while she rests on it.
+    sy: timed('chin', [200, 0.004], [650, -0.018], [1200, -0.008], [5200, -0.008], [5700, -0.016], [6500, -0.008]),
+    bend: timed('chin', [150, 0.3], [700, -2.7], [1300, -2.2], [3600, -2.4], [4300, -1.8], [6000, -2.3], [7500, -0.4]),
+  }),
+  hips: action('hips', GESTURES.hips.label, {
+    gazeX: timed('hips', [80, 0.14], [500, 0.05], [1750, 0.05], [1950, -0.09], [2850, -0.06], [3650, 0]),
+    headZ: timed('hips', [130, -0.04], [510, 0.3], [830, 0.23], [1700, 0.23], [1980, 0.29], [2300, 0.22], [2900, 0.18], [3720, -0.025]),
+    headY: timed('hips', [600, 0.1], [1700, 0.06], [2100, 0.11], [3000, 0.07]),
+    bodyZ: timed('hips', [560, -0.1], [2600, -0.065], [3600, 0]),
+    // One brow stays up: that is the attitude.
+    browYL: timed('hips', [320, 0.14], [1020, 0.04], [2900, 0.04], [3500, 0]),
+    mouthForm: timed('hips', [500, 0.25], [3000, 0.18]),
+  }, {
+    sy: timed('hips', [170, -0.012], [430, 0.009], [770, 0]),
+    bend: timed('hips', [150, 0.4], [620, -2.8], [1700, -2], [2100, -2.6], [2900, -1.8], [3700, 0.3]),
+  }),
   giggle: action('giggle', GESTURES.giggle.label, {
     ...acting('giggle', [0.06, GIGGLING], [0.84, 'smile']),
     headZ: keys([0.2, 0.18], [0.45, -0.15], [0.7, 0.12]),
@@ -778,7 +820,6 @@ function curtsy(name: 'curtsy' | 'curtsyLight', label: string, depth: number, kn
 }
 
 export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.freeze({
-  ...Object.fromEntries(GESTURE_NAMES.map(name => [name, gestureAction(name)])) as Record<GestureName, ActionDefinition>,
   ...HANDS,
   curtsy: curtsy('curtsy', '提裙礼', 1, 0.085, { squash: 0.11, cues: [[0.3, { swell: 0.5 }]] }),
   curtsyLight: curtsy('curtsyLight', '轻提裙礼', 0.55, 0.05),

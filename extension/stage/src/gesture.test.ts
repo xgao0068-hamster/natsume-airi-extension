@@ -8,7 +8,7 @@ import { PETTING } from '../../main/life/petting'
 import { DAILY_SCENES, sulkScene, WAKE_SCENE } from '../../main/life/scenes'
 import { TRIGGERS } from '../../main/triggers'
 import { ACT_NAMES, ACTION_MS, GESTURE_NAMES, GESTURES } from '../../shared/performances'
-import { clampPose, GESTURE_KEEP_MS, GESTURE_LATE_MS, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, swingValue, wantedPoseOf } from './gesture'
+import { clampPose, GESTURE_KEEP_MS, GESTURE_LATE_MS, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, wantedPoseOf } from './gesture'
 import { createPerformer, sampleAction } from './performer'
 import { POSES, PRELOAD_POSE_IDS } from './pose'
 import { headOffsetOf, parsePoseAnchors, poseChinInWindow } from './pose-anchors'
@@ -72,13 +72,26 @@ describe('the pose of a gesture (PRO-1237)', () => {
 })
 
 describe('what a gesture moves (PRO-1237)', () => {
-  it('waves the hand over and back in each period, and less with reduced motion', () => {
-    const period = GESTURES.wave.swing.periodMs
-    expect(swingValue('wave', 0)).toEqual({ parameter: 'ParamWave', value: 0 })
-    expect(swingValue('wave', period * 0.147)!.value).toBeCloseTo(1)
-    expect(swingValue('wave', period * 1.347)!.value).toBeCloseTo(-1)
-    expect(swingValue('wave', period * 0.147, true)!.value).toBeCloseTo(0.35)
-    expect(swingValue('hips', 100)).toBeUndefined()
+  it('waves once, each way less than the one before, and less with reduced motion (PRO-1285)', () => {
+    const wave = (at: number, reduced = false) => gestureValues('wave', at, reduced)[0]!.value
+    // The draw back comes first.
+    expect(wave(110)).toBeCloseTo(-0.1, 6)
+    const toOne = [340, 960, 1610, 2280].map(at => wave(at))
+    const toOther = [640, 1280, 1950, 2570].map(at => wave(at))
+    for (const [index, value] of toOne.entries()) {
+      expect(value).toBeGreaterThan(0.3)
+      expect(toOther[index]!).toBeLessThan(-0.1)
+      if (index > 0) {
+        expect(value).toBeLessThan(toOne[index - 1]!)
+        expect(toOther[index]!).toBeGreaterThan(toOther[index - 1]!)
+      }
+    }
+    expect([wave(0), wave(GESTURES.wave.ms)]).toEqual([0, 0])
+    // Smooth: no step of a frame moves the hand far.
+    for (let at = 16; at <= GESTURES.wave.ms; at += 16)
+      expect(Math.abs(wave(at) - wave(at - 16)), `at ${at}`).toBeLessThan(0.15)
+    expect(wave(340, true)).toBeCloseTo(0.86 * 0.35, 6)
+    expect(gestureValues('hips', 100)).toEqual([])
   })
 
   it('keeps the head within the limits of the chin on the hand, and leaves the other poses alone', () => {

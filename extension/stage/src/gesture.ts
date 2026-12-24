@@ -14,8 +14,8 @@ import { poseOfMotion } from './pose'
 export const GESTURE_KEEP_MS = 60_000
 /** A gesture whose model takes longer than this to load is not done: its moment is over. */
 export const GESTURE_LATE_MS = 1500
-/** With reduced motion, the swing goes this much of the way. */
-const REDUCED_SWING_SCALE = 0.35
+/** With reduced motion, the parts of a gesture go this much of the way. */
+const REDUCED_CURVE_SCALE = 0.35
 
 /** The body comes first. A gesture shows only while she stands and faces the front. */
 export function wantedPoseOf(state: MotionState, gesture: GestureName | undefined, front: boolean): PoseId {
@@ -35,19 +35,6 @@ export function isLateGesture(askedAtMs: number, nowMs: number): boolean {
   return nowMs - askedAtMs > GESTURE_LATE_MS
 }
 
-/** The parameter that a gesture moves and its value now, or `undefined` for a gesture that holds still. */
-export function swingValue(name: GestureName, elapsedMs: number, reducedMotion = false): { parameter: string, value: number } | undefined {
-  const swing = (GESTURES[name] as GestureDefinition).swing
-  if (!swing)
-    return undefined
-  const t = (elapsedMs % swing.periodMs) / swing.periodMs
-  const next = Math.max(1, swing.keys.findIndex(([at]) => at >= t))
-  const [fromAt, from] = swing.keys[next - 1]!
-  const [toAt, to] = swing.keys[next]!
-  const value = from + (to - from) * Math.max(0, Math.min(1, (t - fromAt) / (toAt - fromAt)))
-  return { parameter: swing.parameter, value: value * (reducedMotion ? REDUCED_SWING_SCALE : 1) }
-}
-
 /** The value of a curve at a share of its time. It comes to each of its points softly, so that she stops there. */
 function curveAt(keys: ReadonlyArray<readonly [number, number]>, t: number): number {
   const next = Math.max(1, keys.findIndex(([at]) => at >= t))
@@ -65,14 +52,12 @@ function curveAt(keys: ReadonlyArray<readonly [number, number]>, t: number): num
 export function gestureValues(name: GestureName, elapsedMs: number | undefined, reducedMotion = false, knees = 0): Array<{ parameter: string, value: number }> {
   const { curves = [], ms } = GESTURES[name] as GestureDefinition
   const follows = kneesOf(name)
-  const scale = reducedMotion ? REDUCED_SWING_SCALE : 1
+  const scale = reducedMotion ? REDUCED_CURVE_SCALE : 1
   const followed = follows ? [{ parameter: follows.parameter, value: elapsedMs === undefined ? 0 : knees * scale }] : []
   if (elapsedMs === undefined)
     return [...curves.flatMap(({ parameter, rest }) => rest === undefined ? [] : [{ parameter, value: rest }]), ...followed]
-  const swing = swingValue(name, elapsedMs, reducedMotion)
   const t = Math.max(0, Math.min(1, elapsedMs / ms))
   return [
-    ...(swing ? [swing] : []),
     ...curves.map(({ parameter, keys, still }) => ({ parameter, value: curveAt(keys, t) * (still ? 1 : scale) })),
     ...followed,
   ]
