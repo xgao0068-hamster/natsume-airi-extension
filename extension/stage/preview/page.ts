@@ -147,7 +147,8 @@ function hair(name: HairPreviewName): void {
 /** Turns one part of the look off or on, to record the two next to each other. */
 function texture(part: TexturePart, on: boolean, hour?: number): void {
   stage.contentWindow?.dispatchEvent(new CustomEvent(TEXTURE_EVENT, { detail: { part, on, ...(hour === undefined ? {} : { hour }) } }))
-  status.textContent = `${on ? '开' : '关'}：${TEXTURE_LABELS[part]}${hour === undefined ? '' : `（按 ${hour} 点）`}`
+  const at = hour === undefined ? '' : '（按 ' + hour + ' 点）'
+  status.textContent = `${on ? '开' : '关'}：${TEXTURE_LABELS[part]}${at}`
 }
 
 const TEXTURE_LABELS: Readonly<Record<TexturePart, string>> = {
