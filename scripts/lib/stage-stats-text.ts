@@ -8,7 +8,7 @@ import type { StageStats } from '../../extension/shared/messages'
 /** The parts that do not lie inside one another: what they leave of `frame` is the rest of it. */
 const APART = ['cloth', 'soft', 'glint', 'render', 'pace', 'hair', 'hit', 'symbols']
 /** These parts are counted only, and take no time of their own. */
-const COUNTS = ['refresh', 'sleep', 'woken', 'late', 'fill', 'bendAgain', 'meshKept', 'bodySlow', 'allSlow']
+const COUNTS = ['refresh', 'sleep', 'woken', 'late', 'fill', 'bendAgain', 'bodySlow', 'allSlow']
 /** These are waits, not work: how late the timer of a sleep and the refresh after it came. */
 const WAITS = ['timerLate', 'refreshWait']
 
@@ -62,11 +62,6 @@ export function stageStatsLines(stats: StageStats): string[] {
     lines.push('', '超过 60 像素/秒时最快的网格（帧数、最大像素/秒）：')
     for (const mesh of stats.fastest)
       lines.push(`  ${mesh.name}：${mesh.frames} 帧，${mesh.max}`)
-  }
-  if (stats.jumps?.length) {
-    lines.push('', '判成跳变、没省掉网格更新的参数和部件（每秒次数）：')
-    for (const jump of stats.jumps)
-      lines.push(`  ${jump.name}：${perSecond(jump.count)}`)
   }
 
   lines.push('', '主层发来的消息（条数、每秒条数、处理占单核）：')

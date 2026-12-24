@@ -61,11 +61,10 @@ const READ_AGAIN_SAMPLES = 17
 /** A sleep ends this long after the last refresh that is left out, so that the next one seen is the due one. */
 const WAKE_AFTER_MS = 1
 /**
- * A sleep ends this long after the last refresh that was seen, at the latest. At 30 and 24 frames a second on 60
- * hertz a sleep goes over one refresh, at 20 over two, and only there did the Mac draw far too few frames
- * (13 instead of 20). Why is not known yet: `stage-stats` counts how late the timer and the refresh come.
+ * No sleep reaches further than this from the last drawn frame, or lasts longer: on the Mac a timer is later the
+ * longer it sleeps. At 30, 24 and 20 frames a second it came 8, 16.5 and 22.7 ms late.
  */
-const LONGEST_UNSEEN_MS = 30
+const LONGEST_SLEEP_MS = 30
 
 export function createFramePacer() {
   const intervals: number[] = []
@@ -83,12 +82,20 @@ export function createFramePacer() {
     get hertz(): number {
       return 1000 / refreshMs
     },
+    /** The time that the last frame was drawn for. */
+    get drawnAt(): number | undefined {
+      return drawnAt
+    },
     /**
      * Call it in a refresh. It returns the time since the last drawn frame when a frame is due, and
      * `undefined` when this refresh is left out. `follows` says that the refresh before this one was seen too.
      * Only then is the time between the two one refresh, which the rate of the display is read from.
+     *
+     * `askedAtMs` is given for the refresh that was asked for at the end of a sleep. It may come at once, with
+     * the time of a refresh that began before it was asked for. When the frame is due at the refresh after that
+     * one, it is drawn at once, for the time of that refresh, so that the frames stay evenly apart.
      */
-    tick(nowMs: number, pace: Pace, rates?: PaceRates, follows = true): number | undefined {
+    tick(nowMs: number, pace: Pace, rates?: PaceRates, follows = true, askedAtMs?: number): number | undefined {
       const interval = seenAt === undefined || !follows ? 0 : nowMs - seenAt
       seenAt = nowMs
       if (interval >= SHORTEST_MS && interval <= LONGEST_MS) {
@@ -111,11 +118,17 @@ export function createFramePacer() {
       const even = Number.isInteger(stride)
       // Some room, as the times of the refreshes are not exact: half of one, and more when a frame may be due
       // half way between two.
-      if (nowMs - (even ? drawnAt : countFrom) < (stride - (even ? 0.5 : 0.6)) * refreshMs)
-        return undefined
-      countFrom = even ? nowMs : Math.max(countFrom + stride * refreshMs, nowMs - refreshMs)
-      const delta = nowMs - drawnAt
-      drawnAt = nowMs
+      const from = even ? drawnAt : countFrom
+      const least = (stride - (even ? 0.5 : 0.6)) * refreshMs
+      let at = nowMs
+      if (at - from < least) {
+        if (askedAtMs === undefined || nowMs >= askedAtMs || nowMs + refreshMs - from < least)
+          return undefined
+        at = nowMs + refreshMs
+      }
+      countFrom = even ? at : Math.max(countFrom + stride * refreshMs, at - refreshMs)
+      const delta = at - drawnAt
+      drawnAt = at
       return Math.min(MAX_DELTA_MS, delta)
     },
     /**
@@ -123,12 +136,14 @@ export function createFramePacer() {
      * moves, or the rate of the display has to be read.
      */
     sleepMs(nowMs: number, pace: Pace, rates?: PaceRates): number {
-      if (pace !== 'rest' || drawnAt === undefined || seenAt === undefined || intervals.length < SAMPLES || nowMs - readAt >= READ_AGAIN_MS)
+      if (pace !== 'rest' || drawnAt === undefined || intervals.length < SAMPLES || nowMs - readAt >= READ_AGAIN_MS)
         return 0
       // The end of the sleep is counted from the last drawn frame, so that a late timer does not add up.
       const stride = strideOf(pace, 1000 / refreshMs, rates)
-      const end = (Number.isInteger(stride) ? drawnAt : countFrom) + (Math.ceil(stride - 0.6) - 1) * refreshMs + WAKE_AFTER_MS
-      const wait = Math.min(end, seenAt + LONGEST_UNSEEN_MS) - nowMs
+      // How many refreshes after the last drawn frame the next one is due.
+      const due = Math.ceil(((Number.isInteger(stride) ? drawnAt : countFrom) - drawnAt) / refreshMs + stride - 0.6)
+      const end = drawnAt + (due - 1) * refreshMs + WAKE_AFTER_MS
+      const wait = Math.min(end, Math.min(drawnAt, nowMs) + LONGEST_SLEEP_MS) - nowMs
       if (wait <= SHORTEST_MS)
         return 0
       // A reading is made of refreshes in a row.

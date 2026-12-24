@@ -260,12 +260,16 @@ One loop (`frame-loop.ts`) advances and draws the visible models, and `frame-rat
 the display that are drawn: a rate is the rate of the display divided by a whole number, so the frames are
 evenly apart. While something moves, the loop sees every refresh. While she only breathes, it sleeps on a timer
 from one frame to the next, so the browser does not work at the rate of the display for 30 pictures a second.
-No more than 30 ms go by without a refresh asked for: at 20 frames a second on 60 hertz one sleep over two
-refreshes drew 13 frames a second on the Mac. Why is not known yet; `stage-stats` counts how late the timer of a
-sleep and the refresh after it come.
 It then sees one refresh for each frame, and every five seconds a row of 17, to read the rate of the display,
 which changes when her window goes to another screen. A message that starts something ends the sleep, so its
 first frame comes at the next refresh. Hidden, or covered so that the page is hidden, nothing is asked for.
+
+No sleep is longer than 30 ms, or reaches further than that from the last frame: on the Mac a timer is later the
+longer it sleeps. At 30, 24 and 20 frames a second it came 8, 16.5 and 22.7 ms late on a 60 hertz display, and
+`stage-stats` counts it (`timerLate`). The refresh that is asked for at the end of a sleep may come at once, with
+the time of one that has begun. When the frame is due at the refresh after that one, it is drawn at once, for the
+time of that refresh, so her motion stays evenly apart. Whether such frames also reach the screen evenly is not
+measured.
 
 | State | 60 Hz | 120 Hz | 144 Hz |
 | --- | --- | --- | --- |
@@ -280,19 +284,9 @@ and mouth are measured apart. The hair, the skirt, and the soft pieces go by the
 hold them at the full rate; a small move of the idle time goes by both.
 
 A bend also serves one more frame while her body goes less than a pixel of the screen in two frames, at either
-rate. No frame after such a one does.
-
-While nothing swings at all, a frame at the rest rate is made of less:
-
-- The Cubism Core works out the meshes for every second frame (`update-gate.ts`). A parameter that jumped by
-  more than 8 % of its range since the last time, a lid or an opening of the mouth that changed by more than
-  0.02, and a part that changed by more than 0.02 are drawn at once. Her idle motion lets her eyes wander all
-  the time, and that does not count.
-- In the frames between, the hair, the skirt, and the bend of the figure are not worked out. The moves of the
-  last bend are added to the new places of the points (`createBendMemory` in `mesh-deform.ts`).
-
-So each frame has either new meshes or a new bend. Her breath and her weight go on at half the rest rate, by far
-less than a pixel a step.
+rate: the moves of the last bend are added to the new places of the points (`createBendMemory` in
+`mesh-deform.ts`), and the hair, the skirt, and the bend of the figure are not worked out. No frame after such a
+one does. The meshes themselves are new in every frame.
 
 To try another rest rate, send `{"v":1,"type":"rest-fps","fps":24}` (30, 24, or 20) to the control socket, or
 run `npm run measure:cpu -- --rest-fps 24`. On a display that 24 does not divide, the frames come after 2 and 3
@@ -313,7 +307,7 @@ What a frame costs can be read in two ways. Both give the share of one core, as 
 
 | Command | What it measures |
 | --- | --- |
-| `npm run measure:cpu` | The installed app, as it runs now: the renderer process that draws her, the graphics process, and the main process, over 30 seconds. It reads `ps` and changes nothing. An installed version that cannot say which process is hers is measured too: then the busiest renderer is taken for hers. In the last 10 seconds it also asks for the account of the stage (`stage-stats`): the time at each pace and why it was not the rest pace, the frames a second, the time of each part of a frame, how fast her points went on the screen and which meshes were the fastest, the parameters and parts that kept an update of the core from being left out, and the messages from the main layer by type. |
+| `npm run measure:cpu` | The installed app, as it runs now: the renderer process that draws her, the graphics process, and the main process, over 30 seconds. It reads `ps` and changes nothing. An installed version that cannot say which process is hers is measured too: then the busiest renderer is taken for hers. In the last 10 seconds it also asks for the account of the stage (`stage-stats`): the time at each pace and why it was not the rest pace, the frames a second, the time of each part of a frame, how fast her points went on the screen and which meshes were the fastest, and the messages from the main layer by type. |
 | `npm run measure:stage` | The stage page alone in Electron, in two parts of 15 seconds: she only breathes, and her usual time, with the director of the main layer, a scripted pointer near her, a small scene, blinks, and a turn (`scripts/lib/usual-time.ts`). Each part prints the share of the processor and the account of the stage over the same seconds. It ends within 45 seconds. `-- --rest-fps 24` measures at another rest rate. `-- --repo <directory>` measures the stage of another checkout, to compare; one without the account gives the share only. It needs the installed app for the Cubism Core. |
 
 The offline preview shows the same parts live, under 「性能」. They are off otherwise.

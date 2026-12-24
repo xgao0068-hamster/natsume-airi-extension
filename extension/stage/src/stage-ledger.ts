@@ -13,7 +13,7 @@ import type { MotionPart } from './motion-speed'
 import { SEEN_PX_PER_SECOND } from './motion-speed'
 
 /** What of the report is not counted here, but is the same for all of its time. */
-export type StageFacts = Omit<StageStats, 'seconds' | 'paces' | 'why' | 'parts' | 'messages' | 'speeds' | 'fastest' | 'jumps'>
+export type StageFacts = Omit<StageStats, 'seconds' | 'paces' | 'why' | 'parts' | 'messages' | 'speeds' | 'fastest'>
 
 /** How fast her body and her face went in one frame, in pixels of the screen a second, and by which mesh. */
 export type SpeedSample = Readonly<Record<MotionPart, { perSecond: number, mesh: string | undefined }>>
@@ -26,14 +26,12 @@ export interface Ledger {
   /** A message of this type came, and took this long to handle. */
   message: (type: string, ms: number) => void
   speed: (sample: SpeedSample) => void
-  /** This parameter or part jumped, and kept an update of the core from being left out. */
-  jump: (name: string) => void
   finish: (atMs: number, facts: StageFacts) => StageStats
 }
 
 /** The names that go out. More than this are not named, and the message would be refused with them. */
 const MOST_NAMES = 32
-/** The meshes, and the parameters and parts, that are named. */
+/** The fastest meshes that are named. */
 const MOST_WORST = 5
 
 const round = (ms: number): number => Math.round(ms * 100) / 100
@@ -45,7 +43,6 @@ export function createLedger(start: { atMs: number, pace: Pace, reasons: readonl
   const messages = new Map<string, { count: number, ms: number }>()
   const speeds: Record<MotionPart, number[]> = { body: [], face: [] }
   const fastest = new Map<string, { frames: number, max: number }>()
-  const jumps = new Map<string, number>()
   let { atMs: last, pace, reasons } = start
 
   const paceAt = (name: Pace) => paces.get(name) ?? paces.set(name, { ms: 0, frames: 0, entered: 0 }).get(name)!
@@ -99,9 +96,6 @@ export function createLedger(start: { atMs: number, pace: Pace, reasons: readonl
         seen.max = Math.max(seen.max, perSecond)
       }
     },
-    jump(name) {
-      jumps.set(name, (jumps.get(name) ?? 0) + 1)
-    },
     finish(atMs, facts) {
       spend(atMs)
       return {
@@ -117,7 +111,6 @@ export function createLedger(start: { atMs: number, pace: Pace, reasons: readonl
           return { name, frames: sorted.length, median: under(0.5), p90: under(0.9), max: round(sorted.at(-1)!) }
         }),
         fastest: [...fastest].sort(([, a], [, b]) => b.frames - a.frames).slice(0, MOST_WORST).map(([name, value]) => ({ name, frames: value.frames, max: round(value.max) })),
-        jumps: [...jumps].sort(([, a], [, b]) => b - a).slice(0, MOST_WORST).map(([name, count]) => ({ name, count })),
       }
     },
   }

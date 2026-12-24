@@ -8,9 +8,12 @@ import { RATES } from './governor'
 /**
  * A display and its timers on a made-up clock. A frame that is asked for comes at the next refresh, and gets
  * the time of it, as `requestAnimationFrame` does.
+ *
+ * With `atOnce`, a frame that is asked for after a refresh that nothing was asked for comes at once, with the
+ * time of that refresh. `lateMs` makes the timers late, by each of these in turn.
  */
-function setup(hertz = 144, options: { rest?: number } = {}) {
-  const rates = { ...RATES.full, rest: options.rest ?? RATES.full.rest }
+function setup(hertz = 144, options: { rest?: number, atOnce?: boolean, lateMs?: number[] } = {}) {
+  const rates = { ...RATES.full, rest: options.rest ?? RATES.full.rest, uneven: false }
   let now = 0
   let refresh = 1000 / hertz
   /** A refresh of the display. */
@@ -19,30 +22,36 @@ function setup(hertz = 144, options: { rest?: number } = {}) {
   let timer: { at: number, run: () => void } | undefined
   /** The pace that each drawn frame finds that she has. */
   let found: Pace = 'rest'
-  const draws: Array<{ at: number, delta: number }> = []
+  /** When each frame was drawn, the time since the last one, and the time that it was drawn for. */
+  const draws: Array<{ at: number, delta: number, for: number }> = []
   const seen = { refresh: 0, sleep: 0, woken: 0, late: 0, timerLate: 0, refreshWait: 0 }
-  /** The refreshes in a row that nothing was asked for, now and at the most. */
-  const unasked = { now: 0, most: 0 }
+  /** The last refresh, and whether a frame was given for it. */
+  const last = { at: 0, given: true }
+  /** A frame that comes at once. */
+  let due = false
+  let timers = 0
 
   const loop = createFrameLoop({
     host: {
       requestFrame: (callback) => {
         expect(asked).toBeUndefined()
         asked = callback
+        due = options.atOnce === true && !last.given
         return 1
       },
       cancelFrame: () => { asked = undefined },
       setTimer: (run, delayMs) => {
         expect(timer).toBeUndefined()
-        timer = { at: now + delayMs, run }
+        const late = options.lateMs?.[timers++ % options.lateMs.length] ?? 0
+        timer = { at: now + delayMs + late, run }
         return timer
       },
       clearTimer: () => { timer = undefined },
       now: () => now,
     },
     rates: () => rates,
-    draw: (delta) => {
-      draws.push({ at: now, delta })
+    draw: (delta, atMs) => {
+      draws.push({ at: now, delta, for: atMs })
       loop.pace = found
     },
     count: (what) => { seen[what] += 1 },
@@ -51,7 +60,14 @@ function setup(hertz = 144, options: { rest?: number } = {}) {
   /** Runs the display and the timers up to a time. */
   function until(end: number): void {
     for (;;) {
-      if (timer && timer.at <= Math.min(next, end)) {
+      if (due && asked) {
+        const callback = asked
+        asked = undefined
+        due = false
+        last.given = true
+        callback(last.at)
+      }
+      else if (timer && timer.at <= Math.min(next, end)) {
         const { at, run } = timer
         now = at
         timer = undefined
@@ -62,8 +78,8 @@ function setup(hertz = 144, options: { rest?: number } = {}) {
         next += refresh
         const callback = asked
         asked = undefined
-        unasked.now = callback ? 0 : unasked.now + 1
-        unasked.most = Math.max(unasked.most, unasked.now)
+        last.at = now
+        last.given = callback !== undefined
         callback?.(now)
       }
       else {
@@ -88,13 +104,13 @@ function setup(hertz = 144, options: { rest?: number } = {}) {
   return {
     loop,
     seen,
-    unasked,
     draws,
     until,
     perSecond,
     get now() { return now },
     get pending() { return { frame: asked !== undefined, timer: timer !== undefined } },
     find(pace: Pace) { found = pace },
+    uneven() { rates.uneven = true },
     display(value: number) {
       refresh = 1000 / value
       next = now + refresh
@@ -225,17 +241,40 @@ describe('the first frame of what begins (PRO-1275)', () => {
   })
 })
 
-describe('a sleep does not go over two refreshes of 60 hertz (PRO-1275)', () => {
-  it.each([20, 30])('at %i frames a second asks at least for every second refresh, and draws every frame', (rest) => {
-    const f = setup(60, { rest })
+describe('a frame that is asked for after a sleep and comes at once (PRO-1275)', () => {
+  // The timers come late by about what was measured on the Mac at each rate, and not by the same each time.
+  it.each([
+    [30, [4, 8, 12, 6], 2],
+    [24, [12, 17, 21, 15], 2.5],
+    [20, [18, 23, 27, 20], 3],
+  ])('at %i a second on 60 hertz, with timers late by %j ms, takes about one refresh a frame', (rest, lateMs, stride) => {
+    const f = setup(60, { rest, atOnce: true, lateMs })
+    if (rest === 24)
+      f.uneven()
     f.loop.start()
     f.until(2000)
-    f.unasked.most = 0
-    const late = f.seen.late
-    expect(f.perSecond(10).draws).toBeCloseTo(rest, 0)
-    expect(f.unasked.most).toBe(1)
-    expect(f.seen.late - late).toBe(0)
-    expect(f.seen.timerLate).toBeGreaterThan(0)
-    expect(f.seen.refreshWait).toBeGreaterThan(0)
+    const before = { draws: f.draws.length, late: f.seen.late }
+    const rate = f.perSecond(20)
+
+    expect(rate.draws).toBeCloseTo(rest, 0)
+    // The reading of the rate of the display every five seconds adds 17 refreshes each time.
+    expect(rate.refreshes).toBeLessThan(rest + 5)
+    expect(f.seen.late - before.late).toBe(0)
+    for (const frame of f.draws.slice(before.draws)) {
+      // An uneven rate draws after 2 and after 3 refreshes in turn.
+      expect(frame.delta).toBeGreaterThan(Math.floor(stride) * 1000 / 60 - 0.1)
+      expect(frame.delta).toBeLessThan(Math.ceil(stride) * 1000 / 60 + 0.1)
+    }
+  })
+
+  it('takes the time of the refresh that the frame stands for, not that of the late timer', () => {
+    const f = setup(60, { atOnce: true, lateMs: [8] })
+    f.loop.start()
+    f.until(2000)
+    const from = f.draws.length
+    f.until(3000)
+    const refresh = 1000 / 60
+    for (const frame of f.draws.slice(from))
+      expect(frame.for / refresh).toBeCloseTo(Math.round(frame.for / refresh), 6)
   })
 })

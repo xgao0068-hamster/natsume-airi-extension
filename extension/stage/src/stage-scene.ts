@@ -43,7 +43,6 @@ import type { BreathCore } from './breath'
 import type { Inertia, InertiaCore, LiftCore } from './inertia'
 import type { MeshCapture, MeshCore, MeshLayer } from './mesh-deform'
 import type { MotionPart } from './motion-speed'
-import type { GateModel } from './update-gate'
 import type { ChannelValues } from './performance-data'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, gestureOf, isGesture, kneesOf, resolveFaceName } from '../../shared/performances'
@@ -86,7 +85,6 @@ import { createMotionMeter, createSlowGate, motionPartOf } from './motion-speed'
 import { createOutlineGate } from './outline-gate'
 import { refineCore } from './mesh-refine'
 import { createSoftBody, wearLayer, wornParts } from './soft'
-import { createUpdateGate } from './update-gate'
 import { REFINE } from './softness'
 import { clearMask, createMask, fillMesh, maskContains, maskToRects } from './hit-mask'
 import { computeModelFit } from './model-fit'
@@ -441,7 +439,7 @@ export class StageScene {
   private bendCalm = false
   /** The meshes of each model that are of her eyes and her mouth, by their names. */
   private readonly motionParts = new WeakMap<Model, MotionPart[]>()
-  /** Nothing moves but her breath and the air: then half of the updates and of the bends can be left out. */
+  /** Nothing moves but her breath and the air: then the hit mask is looked at less often. */
   private quiet = false
   /** The hit mask was looked at since it became quiet. */
   private lookedQuiet = false
@@ -513,9 +511,9 @@ export class StageScene {
     },
     rates: () => this.rates,
     count: (what, ms) => this.meter.count(what, ms),
-    draw: (deltaMs) => {
+    draw: (deltaMs, atMs) => {
       const done = this.meter.start('frame')
-      this.drawFrame(deltaMs)
+      this.drawFrame(deltaMs, atMs)
       done()
       const report = this.meter.report()
       if (report) {
@@ -869,17 +867,15 @@ export class StageScene {
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     const draw = internalModel.draw.bind(internalModel)
     const memory = createBendMemory()
-    /** Whether the core worked out the meshes anew for this frame, and whether the last bend was left out. */
-    let updated = true
+    /** Whether the last bend was left out. */
     let bentAgain = false
     /** When this model was drawn last: the moves of a model that was away are old. */
     let drawnAt = Number.NEGATIVE_INFINITY
     internalModel.draw = (gl: WebGLRenderingContext) => {
       const toWindow = this.toFigure(loaded.model)
-      // While nothing swings, or all of her body goes very slowly, the moves of the last bend are added to the
-      // new places of the meshes, and nothing is worked out. Not twice in a row: a frame has new meshes from the
-      // core, or a new bend.
-      const again: boolean = (this.quiet || this.bendCalm) && updated && !bentAgain && this.frameTime - drawnAt < BEND_HELD_MS && memory.holds(toWindow)
+      // While her body goes very slowly, the moves of the last bend are added to the new places of the meshes,
+      // and nothing is worked out. Not twice in a row.
+      const again: boolean = this.bendCalm && !bentAgain && this.frameTime - drawnAt < BEND_HELD_MS && memory.holds(toWindow)
       bentAgain = again
       drawnAt = this.frameTime
       if (again)
@@ -920,17 +916,6 @@ export class StageScene {
       }, hair, capture, memory, again)
     }
     this.hookDrawnFace(loaded)
-    // Outside all other hooks of the update, so that one that is left out costs nothing.
-    const meshes = core as unknown as { update: () => void, getModel: () => GateModel }
-    const gate = createUpdateGate(meshes.getModel())
-    const update = meshes.update.bind(meshes)
-    meshes.update = () => {
-      updated = gate.due(this.quiet, name => this.ledger?.jump(name))
-      if (updated)
-        update()
-      else
-        this.meter.count('meshKept')
-    }
   }
 
   /** The pictures of the textures of a model, or none when they cannot be read. */
@@ -1757,8 +1742,9 @@ export class StageScene {
     done()
   }
 
-  private drawFrame(deltaMS: number): void {
-    const now = performance.now()
+  private drawFrame(deltaMS: number, atMs: number): void {
+    // A frame that is drawn ahead of its refresh takes the time of that refresh, so that her breath stays even.
+    const now = Math.max(performance.now(), atMs)
     this.frameTime = now
     if (now - this.lightAt >= lightEveryMs) {
       this.lightAt = now
@@ -1882,7 +1868,7 @@ export class StageScene {
       walk: this.walkLook.walking,
       wobble: this.walkView.wobbling,
     }
-    // Not even anything slow: then only her breath and the air move her, and frames can be made of less.
+    // Not even anything slow: then only her breath and the air move her.
     this.quiet = !grooving && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && !Object.values(moving).some(Boolean)
     if (this.slowBody) {
       for (const name of REST_WHEN_BODY_SLOW)

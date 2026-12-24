@@ -54,20 +54,10 @@ describe('the account of a few seconds of the stage (PRO-1275)', () => {
     expect(stats.fastest).toEqual([{ name: 'ArtMeshSkirt', frames: 2, max: 90 }, { name: 'ArtMeshHair', frames: 1, max: 70 }])
   })
 
-  it('names the five that jumped most often', () => {
-    const ledger = createLedger({ atMs: 0, pace: 'rest', reasons: [] })
-    for (const [times, name] of ['a', 'b', 'c', 'd', 'e', 'f'].entries()) {
-      for (let i = 0; i <= times; i += 1)
-        ledger.jump(name)
-    }
-    expect(ledger.finish(1000, FACTS).jumps).toEqual([{ name: 'f', count: 6 }, { name: 'e', count: 5 }, { name: 'd', count: 4 }, { name: 'c', count: 3 }, { name: 'b', count: 2 }])
-  })
-
   it('is a message that the main layer takes', () => {
     const ledger = createLedger({ atMs: 0, pace: 'moving', reasons: ['walk'] })
     ledger.frame(16, 'moving', ['walk'])
     ledger.speed({ body: { perSecond: 300, mesh: 'ArtMeshBottomwearR_with_a_long_name_of_a_model' }, face: { perSecond: 0, mesh: undefined } })
-    ledger.jump('m38_simulation_ParamSimpresetskirt_Y_2485c1ecda')
     const message = { v: 1, type: 'stats.report', stats: ledger.finish(10_000, FACTS) }
     expect(stageOutboundChannel.parse(JSON.stringify(message)).ok).toBe(true)
   })

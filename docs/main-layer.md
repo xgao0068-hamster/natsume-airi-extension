@@ -116,7 +116,7 @@ answer alone. The one that started last wins.
 `{"v":1,"ok":true,"stats":{...}}`, or `not-ready` when her page is not ready, another count runs, or no answer
 comes. The account (`StageStats` in `extension/shared/messages.ts`) has numbers and names of the code and of
 the model only: the paces and why, the parts of a frame, the speeds of her points on the screen, the ids of the
-fastest meshes and of the parameters that jumped, and the message types from the main layer with their counts. It has no
+fastest meshes, and the message types from the main layer with their counts. It has no
 window title, application name, text, or place of the pointer. `npm run measure:cpu` prints it.
 
 `falls` changes nothing and answers `{"v":1,"ok":true,"falls":[{"at":...,"reason":...}]}` with the latest 20
