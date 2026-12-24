@@ -258,6 +258,8 @@ extension is the body.
 | `meeting` | It sees the meeting, hides her, and says the two lines. It works only together with `voice`. |
 | `volume`, `screen` | The gesture at a change of the volume or of the appearance. The brightness stays here. Each works only together with `voice`. |
 | `focus` | It reads the focus file and hides her for do-not-disturb. It works only together with `voice`. |
+| `music` | She moves to the song that plays. The title on hover and in the chat stays here. It works only together with `voice`. |
+| `osu` | She keeps you company in osu!: a nod during a play, a joy or a kind word after it. The summary, the history, and the import of maps stay here. It works only together with `voice`. |
 
 Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file
 when it starts. Hammerspoon does not read it: it asks the extension over the control socket what it took
