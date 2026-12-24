@@ -33,12 +33,16 @@ export interface ClothCore {
 export interface ClothRule {
   skirt: RegExp
   shoes: RegExp
+  /** The shoes of art that has no mesh with the name of `shoes`. */
+  heels?: RegExp
   bow: RegExp
 }
 
 export const NATSUME_CLOTH: ClothRule = Object.freeze({
   skirt: /^ArtMeshBottomwear/,
   shoes: /^ArtMeshFootwear/,
+  // The side models with legs that walk: the near heel and the far one.
+  heels: /^ArtMeshLayer3?$/,
   bow: /^ArtMeshNeckwear/,
 })
 
@@ -100,7 +104,7 @@ const WAIST_SHARE = 0.18
  */
 export function measureCloth(core: ClothCore, yawDeg: number, names: ClothRule & { back: RegExp, head: readonly RegExp[] }): ClothModel | undefined {
   const skirt = boxOf(core, names.skirt)
-  const shoes = boxOf(core, names.shoes)
+  const shoes = boxOf(core, names.shoes) ?? (names.heels && boxOf(core, names.heels))
   if (!skirt || !shoes || !(skirt.high > skirt.low))
     return undefined
   // Only the face has its low edge at the chin, so the other parts of the head do not stand in for it.

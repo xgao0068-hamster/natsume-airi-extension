@@ -166,6 +166,13 @@ describe('the measure of a model for its skirt (PRO-1256)', () => {
     expect(measure(FRONT, 180)!.hairSide).toBe(0)
   })
 
+  it('takes the heels of the side models with legs that walk for their shoes', () => {
+    const { ArtMeshFootwear: _, ...rest } = FRONT
+    const model = measure({ ...rest, ArtMeshLayer: [-0.1, -0.7, 0, -0.6], ArtMeshLayer3: [0, -0.7, 0.1, -0.6], ArtMeshLayer2: [-1, -1, 1, 0] }, 90)!
+    expect(model.sole).toBeCloseTo(-0.7)
+    expect(model.legs).toBeCloseTo(0.1)
+  })
+
   it('leaves a model with no skirt or no shoes alone', () => {
     expect(measure({ ArtMeshFace: [0, 0, 1, 1] }, 0)).toBeUndefined()
     expect(measure({ ArtMeshBottomwear: [0, 0, 1, 1] }, 0)).toBeUndefined()

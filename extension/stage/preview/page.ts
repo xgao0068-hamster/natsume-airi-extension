@@ -210,8 +210,23 @@ const director = new Director({
   travelling: () => desk.roam.travelling(),
 })
 
+/** The ground moves under the stage as far as her window does, and starts again after this many points. */
+const GROUND_LOOP = 300
+let following = false
+let startX: number | undefined
+
+/** With the stage following the window, a planted foot that stays on one mark of the ground does not slip. */
+function follow(x: number): void {
+  if (!following)
+    return
+  startX ??= x
+  const way = (((x - startX) % GROUND_LOOP) + GROUND_LOOP * 1.5) % GROUND_LOOP - GROUND_LOOP / 2
+  stage.style.transform = `translateX(${way}px)`
+}
+
 const desk = createDesk({
   canvas: document.getElementById('desk') as HTMLCanvasElement,
+  moved: follow,
   send,
   director,
   say: (text) => { status.textContent = text },
@@ -402,4 +417,20 @@ section('自己换地方', [
   ['主人走开了', () => desk.roam.go('away')],
   ['待在这里别动（开关）', () => desk.roam.toggleStay()],
   ['忘掉记住的位子', () => desk.roam.forget()],
+])
+
+// ---------------------------------------------------------------------------
+// 走路. Along the edge that she stands on. A click on the small desktop walks to that place.
+// ---------------------------------------------------------------------------
+
+section('走路', [
+  ['向左走', () => desk.roam.walk({ by: -300 })],
+  ['向右走', () => desk.roam.walk({ by: 300 })],
+  ['舞台跟着走，看脚打不打滑（开关）', () => {
+    following = !following
+    startX = undefined
+    stage.style.transform = ''
+    screen.classList.toggle('ground', following)
+    status.textContent = following ? '地面上的刻度不动：踩住的脚应当停在同一格上。点下面的桌面可以走到那里' : '舞台不再跟着走'
+  }],
 ])

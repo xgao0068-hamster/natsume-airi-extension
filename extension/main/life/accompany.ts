@@ -154,6 +154,11 @@ export class Accompany {
     this.clear(this.osuSteps)
   }
 
+  /** A song plays or osu! is in front, whether or not she may move now. She does not walk then. */
+  get soundOn(): boolean {
+    return this.music === 'playing' || this.osu.screen !== 'none'
+  }
+
   /** osu! is in front, whether or not she may move now. */
   get inOsu(): boolean {
     return this.osu.screen !== 'none'

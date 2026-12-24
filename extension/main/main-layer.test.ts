@@ -844,6 +844,20 @@ describe('main layer: the world of the body', () => {
     expect(worlds()).toBe(2)
   })
 
+  it('gives the body the way of her step, and the stage the frame of the step with each move of the window', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, stride: 44.5 })
+    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.world', stride: 44.5 })
+    const walks = () => t.win().toStage.filter(message => message.type === 'walk.set')
+    t.children[0]?.events.onMessage({ ...dockFrame(1, 500), own: true, walk: { dir: -1, phase: 0.25, speed: -44 } })
+    expect(t.win().bounds).toMatchObject({ x: 500, y: 380 })
+    expect(walks()).toEqual([{ v: 1, type: 'walk.set', dir: -1, phase: 0.25, speed: -44 }])
+    // The end of the walk is told once.
+    t.children[0]?.events.onMessage(dockFrame(2, 489))
+    t.children[0]?.events.onMessage(dockFrame(3, 489))
+    expect(walks().slice(1)).toEqual([{ v: 1, type: 'walk.set', dir: 0 }])
+  })
+
   it('sends the world to the new body after a restart', async () => {
     const t = await startReady({ body: true })
     t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
@@ -2762,6 +2776,23 @@ describe('main layer: trips of her own', () => {
     expect(await sendCommand(t.socketPath, { v: 1, type: 'roam' })).toMatchObject([{ ok: false }])
     await choose('forget')
     expect(JSON.parse(t.writes.at(-1)!.text)).toMatchObject({ v: 1, places: [] })
+  })
+
+  it('takes no walk while a song plays or osu! is in front, and may again after', async () => {
+    const t = await standing()
+    const act = (name: string) => sendCommand(t.socketPath, { v: 1, type: 'act', name })
+    const walk = async () => (await sendCommand(t.socketPath, { v: 1, type: 'walk', by: 200 }))[0]
+    for (const [start, stop] of [['music.start', 'music.stop'], ['osu.select', 'osu.stop']] as const) {
+      await act(start)
+      // Past what she does when it starts, so that nothing but the sound holds her back.
+      t.run(6000)
+      expect(await walk(), start).toMatchObject({ ok: false })
+      await act(stop)
+    }
+    expect(t.sent('body.go')).toEqual([])
+    t.run(6000)
+    expect(await walk()).toMatchObject({ ok: true })
+    expect(t.sent('body.go')).toMatchObject([{ on: 'here' }])
   })
 
   it('ends the trip when you send her home', async () => {

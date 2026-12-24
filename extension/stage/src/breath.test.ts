@@ -83,4 +83,20 @@ describe('the breath (PRO-1256)', () => {
     }, { breath: 0.4, bust: 0.05, bodyY: 0.1, headY: 0.1, bodyZ: 0.1, headZ: 0.1 })
     expect([...values]).toEqual([['ParamBreath', 0.4], ['ParamBustY', 0.6]])
   })
+
+  it('moves the weight by its own parameter on art that has one, and tilts the body on other art', () => {
+    const written = (ids: string[]) => {
+      const values = new Map<string, number>()
+      writeBreath({
+        getParameterIndex: id => (ids.includes(id) ? ids.indexOf(id) : ids.length),
+        getParameterCount: () => ids.length,
+        getParameterMaximumValue: () => 10,
+        setParameterValueById: (id, value) => values.set(id, value),
+        addParameterValueById: (id, value) => values.set(id, (values.get(id) ?? 0) + value),
+      }, { breath: 0, bust: 0, bodyY: 0, headY: 0, bodyZ: 0.13, headZ: -0.05, weight: 1 })
+      return Object.fromEntries(values)
+    }
+    expect(written(['ParamBodyAngleZ', 'ParamAngleZ', 'ParamWeightShift'])).toEqual({ ParamWeightShift: 1 })
+    expect(written(['ParamBodyAngleZ', 'ParamAngleZ'])).toEqual({ ParamBodyAngleZ: 1.3, ParamAngleZ: -0.5 })
+  })
 })

@@ -44,6 +44,7 @@ interface Figure {
   rect: { x: number, y: number, width: number, height: number }
   sit?: { seatY: number, bottom: number }
   grip?: { x: number, y: number }
+  stride?: number
 }
 
 export interface DeskOptions {
@@ -51,9 +52,11 @@ export interface DeskOptions {
   send: (message: StageInbound) => void
   director: Director
   say: (text: string) => void
+  /** The place of her window moved, or she was put at another. */
+  moved: (x: number) => void
 }
 
-export function createDesk({ canvas, send, director, say }: DeskOptions) {
+export function createDesk({ canvas, send, director, say, moved }: DeskOptions) {
   let windows = WINDOWS.map(window => ({ ...window }))
   let figure: Figure | undefined
   let character: Character | undefined
@@ -62,6 +65,8 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
   let hint: { x1: number, x2: number, y: number } | undefined
   let motion: string = 'standing'
   let airSentAt = 0
+  /** The stage shows a walk now. */
+  let walking = false
   const timers = new Set<number>()
   const drag = new DragTracker()
   /** From the screen of the browser to the desktop, for a drag with the mouse in the frame. */
@@ -90,6 +95,8 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
 
   function setMotion(message: Omit<Extract<StageInbound, { type: 'motion.set' }>, 'v' | 'type'>, own = false): void {
     motion = message.state
+    if (motion !== 'standing')
+      walking = false
     director.motion(message.state, message.vx, message.vy, message.impact, own)
     send({ v: 1, type: 'motion.set', ...message })
   }
@@ -98,6 +105,7 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
     if (dragged)
       return
     place = { x: frame.x, y: frame.y }
+    moved(place.x)
     trail.push({ ...place, at: performance.now() })
     roam.frame(frame)
     if (frame.jolt)
@@ -121,6 +129,12 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
     else if (motion !== 'standing' && motion !== 'landing') {
       setMotion({ state: frame.events.includes('landed') ? 'landing' : 'standing' }, frame.own)
     }
+    // The frame of the step goes with the place of the window, as from the main layer.
+    if (frame.walk)
+      send({ v: 1, type: 'walk.set', ...frame.walk })
+    else if (walking)
+      send({ v: 1, type: 'walk.set', dir: 0 })
+    walking = frame.walk !== undefined
     if (frame.events.includes('ledge-gone'))
       director.ledgeGone()
     if (frame.events.includes('left-window') && frame.standingOn.kind !== 'dock')
@@ -145,6 +159,7 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
       windowY: place.y,
       figure: figure.rect,
       sit: figure.sit,
+      stride: figure.stride,
     }
     if (!character) {
       character = createCharacter({
@@ -259,7 +274,7 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
   /** What the frame sends: the body that it drew, and a drag with the mouse. */
   function fromStage(message: StageOutbound): void {
     if (message.type === 'stage.figure') {
-      figure = { rect: message.rect, sit: message.sit, grip: message.grip }
+      figure = { rect: message.rect, sit: message.sit, grip: message.grip, stride: message.stride }
       start()
       return
     }
@@ -345,6 +360,12 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
     roam.draw(context, x, y)
     window.requestAnimationFrame(draw)
   }
+
+  /** A click on the desktop: the place of it on the desktop of the displays. */
+  canvas.addEventListener('click', (event) => {
+    const box = canvas.getBoundingClientRect()
+    roam.walk({ x: SCREENS[0]!.x + (event.clientX - box.left) * (canvas.width / box.width) / SCALE })
+  })
 
   window.requestAnimationFrame(draw)
   return { fromStage, throwHer, putOn, moveWindow, closeWindow, addStep, reset, roam }

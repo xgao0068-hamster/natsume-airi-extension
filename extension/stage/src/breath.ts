@@ -74,6 +74,8 @@ export interface BreathFrame {
   headY: number
   bodyZ: number
   headZ: number
+  /** `ParamWeightShift`, from -1 to 1. A model that has it takes it, and no `bodyZ` and `headZ`. */
+  weight?: number
 }
 
 export const NO_BREATH: Readonly<BreathFrame> = Object.freeze({ breath: 0, bust: 0, bodyY: 0, headY: 0, bodyZ: 0, headZ: 0 })
@@ -148,6 +150,7 @@ export function createBreath(options: { reducedMotion?: boolean, random?: () => 
         headY: (chest - 0.5) * depth * 0.02,
         bodyZ: weight * 0.13,
         headZ: -weight * 0.05,
+        weight,
       }
     },
   }
@@ -181,8 +184,14 @@ export function writeBreath(core: BreathCore, frame: Readonly<BreathFrame>): voi
   // The breath of the motion of the art is replaced, or two rhythms would run at once.
   if (indexOf('ParamBreath') !== undefined)
     core.setParameterValueById('ParamBreath', frame.breath)
+  // Art with a parameter for the weight moves the hips, with both soles on the ground. Without it the body tilts.
+  const shifts = frame.weight !== undefined && indexOf('ParamWeightShift') !== undefined
+  if (shifts)
+    core.setParameterValueById('ParamWeightShift', frame.weight!)
   for (const [id, key] of ADDED) {
     const index = indexOf(id)
+    if (shifts && (key === 'bodyZ' || key === 'headZ'))
+      continue
     if (index !== undefined && frame[key] !== 0)
       core.addParameterValueById(id, frame[key] * core.getParameterMaximumValue(index))
   }

@@ -31,6 +31,7 @@ async function setup(places: Place[] = [spot(300)], stored: Partial<SpotFile> = 
     calm: false,
     fullscreen: false,
     engaged: false,
+    noWalk: false,
     attendedAt: Number.NEGATIVE_INFINITY,
     energy: 100,
     figure: { x: 1040, y: 662, width: 120, height: 238 },
@@ -54,6 +55,7 @@ async function setup(places: Place[] = [spot(300)], stored: Partial<SpotFile> = 
     calm: () => state.calm,
     fullscreen: () => state.fullscreen,
     engaged: () => state.engaged,
+    noWalk: () => state.noWalk,
     attendedAt: () => state.attendedAt,
     energy: () => state.energy,
     send: (message) => {
@@ -367,5 +369,99 @@ describe('what she remembers', () => {
     await flush()
     expect(t.roaming.status().places).toEqual([])
     expect(t.writes.at(-1)).toEqual({ places: [] })
+  })
+})
+
+describe('a walk', () => {
+  type Setup = Awaited<ReturnType<typeof setup>>
+  const walking = (t: Setup, ms = 8000) => t.roaming.report({ v: 1, type: 'body.trip', id: t.goes().at(-1)!.id, phase: 'walk', look: { x: 300, y: 781 }, landing: { x: 240, y: 662, width: 120, height: 238 }, ms })
+  /** A trip that she has set out on, on foot. */
+  async function onTheWay(places?: Place[]): Promise<Setup> {
+    const t = await setup(places)
+    t.clock.advance(BORED_MIN_MS + ACTION_MS.lookAround)
+    walking(t)
+    return t
+  }
+
+  it('counts as a trip, has the time that it takes, and ends like any other', async () => {
+    const t = await onTheWay()
+    expect(t.looks).toEqual([{ x: 300, y: 781 }])
+    // Longer than the wait for an answer: a walk is not a body that is silent.
+    t.clock.advance(25_000)
+    expect(t.roaming.travelling).toBe(true)
+    t.arrive()
+    expect(t.roaming.status().last).toEqual({ why: 'bored', result: 'arrived' })
+  })
+
+  it('is not taken while a song plays or osu! is in front: her trips go by jumps then', async () => {
+    const t = await setup()
+    t.state.noWalk = true
+    expect(t.roaming.walk({ by: 200 })).toBe(false)
+    expect(t.goes()).toEqual([])
+    t.clock.advance(BORED_MIN_MS + ACTION_MS.lookAround)
+    expect(t.goes()).toMatchObject([{ noWalk: true }])
+  })
+
+  it('is held to the count of the hour like a jump', async () => {
+    const t = await setup([spot(300), spot(600, { on: 'window', sit: true })])
+    let trips = 0
+    while (t.clock.now() < 59 * MINUTE) {
+      t.state.energy = trips % 2 === 0 ? 20 : 85
+      const before = t.goes().length
+      t.clock.advance(1000)
+      if (t.goes().length === before)
+        continue
+      walking(t)
+      t.arrive()
+      trips += 1
+      if (trips % 2 === 1)
+        t.frame('window', { sitting: { below: false } })
+      else
+        t.frame('dock')
+    }
+    expect(trips).toBe(2)
+  })
+
+  it('sits down where she is when her energy runs out on the way, and rests there', async () => {
+    const t = await onTheWay()
+    t.clock.advance(1000)
+    expect(t.sent.filter(message => message.type === 'body.go-stop')).toEqual([])
+    t.state.energy = 20
+    t.clock.advance(3000)
+    expect(t.sent.filter(message => message.type === 'body.go-stop')).toEqual([{ v: 1, type: 'body.go-stop', id: 1, sit: true }])
+    t.roaming.report({ v: 1, type: 'body.trip', id: 1, phase: 'interrupted', reason: 'tired', sat: true })
+    t.frame('window', { sitting: { below: false } })
+    expect(t.tripsIn(60 * MINUTE)).toBe(0)
+  })
+
+  it('looks round at a stop on the way, and down at the end of a window', async () => {
+    const t = await onTheWay()
+    t.roaming.report({ v: 1, type: 'body.trip', id: 1, phase: 'pause' })
+    expect(t.performed.at(-1)).toBe('lookAround')
+    t.roaming.report({ v: 1, type: 'body.trip', id: 1, phase: 'edge' })
+    expect(t.performed.at(-1)).toBe('lookDown')
+    expect(t.looks.at(-1)!.y).toBeGreaterThan(900)
+  })
+
+  it('ends at a click, and a jump does not', async () => {
+    const t = await onTheWay()
+    t.roaming.halt()
+    expect(t.sent.at(-1)).toEqual({ v: 1, type: 'body.go-stop', id: 1 })
+    expect(t.roaming.travelling).toBe(false)
+    const jumping = await setup()
+    jumping.clock.advance(BORED_MIN_MS + ACTION_MS.lookAround)
+    jumping.crouch()
+    jumping.roaming.halt()
+    expect(jumping.roaming.travelling).toBe(true)
+  })
+
+  it('is taken on request along the edge that she stands on', async () => {
+    const t = await setup()
+    expect(t.roaming.walk({ by: -300 })).toBe(true)
+    expect(t.goes().at(-1)).toMatchObject({ on: 'here', x: 800, pose: 'stand' })
+    expect(t.roaming.walk({ x: 200 })).toBe(false)
+    t.arrive()
+    expect(t.roaming.walk({ x: 200 })).toBe(true)
+    expect(t.goes().at(-1)).toMatchObject({ on: 'here', x: 200 })
   })
 })
