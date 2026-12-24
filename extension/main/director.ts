@@ -45,6 +45,8 @@ export interface DirectorOptions {
   idle?: () => IdleState | undefined
   /** She is on a display with a full-screen window: she only breathes, blinks, and looks. */
   fullscreen?: () => boolean
+  /** She is on a trip to another place, or about to leave. */
+  travelling?: () => boolean
   /** The time of day in milliseconds. */
   wall?: () => number
   /** Runs a timer callback in the guard of the main layer. */
@@ -136,7 +138,28 @@ export class Director {
       pointer: () => options.pointer?.(),
       idle: () => options.idle?.(),
       fullscreen: () => options.fullscreen?.() ?? false,
+      travelling: () => options.travelling?.() ?? false,
     })
+  }
+
+  /** Her energy, from 0 to 100. */
+  get energy(): number {
+    return this.life.energyLevel
+  }
+
+  /** She speaks, or a reaction runs or is about to. */
+  get engaged(): boolean {
+    return this.speaking || this.reacting
+  }
+
+  /** When someone was with her last, on the clock. */
+  get lastAttended(): number {
+    return this.attendedAt
+  }
+
+  /** She is about to go somewhere by herself. */
+  depart(): void {
+    this.life.depart()
   }
 
   /** Starts the small actions of the idle time. */
@@ -389,15 +412,31 @@ export class Director {
       this.options.stage.face('neutral')
   }
 
-  /** The motion state of the body. `vx` and `vy` are the speed of the pointer while held, and of the body in the air. */
-  motion(state: BodyState, vx = 0, vy = 0, impact?: Impact): void {
+  /**
+   * The motion state of the body. `vx` and `vy` are the speed of the pointer while held, and of the body in the
+   * air. With `own` she jumps by herself: it is nothing that was done to her, so she does not react to it.
+   */
+  motion(state: BodyState, vx = 0, vy = 0, impact?: Impact, own = false): void {
     const landedFromThrow = this.inThrow && state === 'landing'
-    this.moveBody(state, vx, vy, impact)
-    this.life.moved(this.body === 'landing' ? 'standing' : this.body)
+    if (own)
+      this.moveByHerself(state)
+    else
+      this.moveBody(state, vx, vy, impact)
+    this.life.moved(this.body === 'landing' ? 'standing' : this.body, own)
     if (state !== 'air')
       this.inThrow = false
     if (landedFromThrow && !this.options.calm())
       this.life.thrown()
+  }
+
+  private moveByHerself(state: BodyState): void {
+    if (state === 'air' && this.body !== 'air') {
+      this.forgetAfter()
+      this.airPhase = undefined
+    }
+    this.maxFall = 0
+    this.ledgeAt = Number.NEGATIVE_INFINITY
+    this.body = state === 'landing' ? 'standing' : state
   }
 
   private moveBody(state: BodyState, vx: number, vy: number, impact: Impact | undefined): void {

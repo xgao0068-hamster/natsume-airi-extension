@@ -11,6 +11,7 @@ import type { StageInbound, StageOutbound } from '../../shared/messages'
 import { createCharacter } from '../../body/character'
 import { DragTracker, withSway } from '../../main/drag-tracker'
 import { THROW_SPEED } from '../../shared/performances'
+import { createRoamDesk } from './roam'
 
 const SCREENS = [
   { label: '左屏 60Hz', rate: 60, x: -1920, top: 25, bottom: 1080 },
@@ -35,6 +36,8 @@ const WINDOWS: readonly Win[] = [
   // At the top of its display: she sits on the swing below its top edge.
   { id: 14, x: 1360, y: 40, w: 460, h: 330 },
 ]
+
+const STEP: Win = { id: 15, x: 1180, y: 780, w: 420, h: 200 }
 
 interface Figure {
   rect: { x: number, y: number, width: number, height: number }
@@ -72,9 +75,21 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
     timers.add(id)
   }
 
-  function setMotion(message: Omit<Extract<StageInbound, { type: 'motion.set' }>, 'v' | 'type'>): void {
+  const roam = createRoamDesk({
+    character: () => character,
+    /** The drawn body on the desktop. */
+    figure: () => figure && { x: place.x + figure.rect.x, y: place.y + figure.rect.y, width: figure.rect.width, height: figure.rect.height },
+    posture: () => dragged || motion === 'held' ? 'held' : motion === 'air' ? 'air' : motion === 'sitting' ? 'sitting' : 'standing',
+    screens: AREAS,
+    windows: () => windows,
+    send,
+    director,
+    say,
+  })
+
+  function setMotion(message: Omit<Extract<StageInbound, { type: 'motion.set' }>, 'v' | 'type'>, own = false): void {
     motion = message.state
-    director.motion(message.state, message.vx, message.vy, message.impact)
+    director.motion(message.state, message.vx, message.vy, message.impact, own)
     send({ v: 1, type: 'motion.set', ...message })
   }
 
@@ -83,26 +98,27 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
       return
     place = { x: frame.x, y: frame.y }
     trail.push({ ...place, at: performance.now() })
+    roam.frame(frame)
     if (frame.jolt)
       send({ v: 1, type: 'motion.jolt', vx: frame.jolt.vx, vy: frame.jolt.vy })
     if (frame.standingOn.kind === 'air') {
       const now = performance.now()
       if (frame.impact || motion !== 'air' || now - airSentAt >= AIR_SEND_MS) {
         airSentAt = now
-        setMotion({ state: 'air', vx: frame.vx, vy: frame.vy, impact: frame.impact, eta: frame.eta })
+        setMotion({ state: 'air', vx: frame.vx, vy: frame.vy, impact: frame.impact, eta: frame.eta }, frame.own)
         say(`${frame.impact ? (frame.impact.kind === 'wall' ? '撞墙' : '撞顶') : (frame.vy ?? 0) < 0 ? '上升' : '下落'}　横 ${Math.round(frame.vx ?? 0)}　竖 ${Math.round(frame.vy ?? 0)}`)
       }
     }
     else if (frame.sitting) {
       if (motion !== 'sitting')
-        setMotion({ state: 'sitting', board: frame.sitting.below })
+        setMotion({ state: 'sitting', board: frame.sitting.below }, frame.own)
     }
     else if (frame.impact?.kind === 'land') {
-      setMotion({ state: 'landing', impact: frame.impact })
+      setMotion({ state: 'landing', impact: frame.impact }, frame.own)
       say(`落地，下落速度 ${Math.round(frame.impact.vy)}`)
     }
     else if (motion !== 'standing' && motion !== 'landing') {
-      setMotion({ state: frame.events.includes('landed') ? 'landing' : 'standing' })
+      setMotion({ state: frame.events.includes('landed') ? 'landing' : 'standing' }, frame.own)
     }
     if (frame.events.includes('ledge-gone'))
       director.ledgeGone()
@@ -141,6 +157,8 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
         emit: onFrame,
         scanRate: () => {},
         hint: (next) => { hint = next.state === 'off' ? undefined : next },
+        trip: report => roam.report(report),
+        inTheWay: () => roam.inTheWay(),
       })
       window.setInterval(snapshot, SNAPSHOT_MS)
     }
@@ -219,8 +237,16 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
     snapshot()
   }
 
+  /** A low window, a step on the way up: only for the trips, so the throws stay as they were. */
+  function addStep(): void {
+    if (!windows.some(win => win.id === STEP.id))
+      windows.push({ ...STEP })
+    snapshot()
+  }
+
   function reset(): void {
     stop()
+    roam.cancel()
     windows = WINDOWS.map(win => ({ ...win }))
     trail = []
     snapshot()
@@ -246,6 +272,7 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
       hand = { x: place.x + grip.x - message.x, y: place.y + grip.y - message.y }
       drag.start({ x: message.x + hand.x, y: message.y + hand.y }, place, now, figure?.grip, message.t)
       dragged = true
+      roam.dragStarted()
       grab(place.x, place.y)
       return
     }
@@ -266,6 +293,7 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
     if (!release)
       return
     const velocity = withSway(release.velocity, message.sway, THROW_SPEED)
+    roam.released(Math.hypot(velocity.x, velocity.y))
     character.release(velocity.x, velocity.y, release.position.x, release.position.y, pointer.x, pointer.y)
   }
 
@@ -313,9 +341,10 @@ export function createDesk({ canvas, send, director, say }: DeskOptions) {
       context.arc(x(place.x + foot.x), y(place.y + foot.y), 3, 0, Math.PI * 2)
       context.fill()
     }
+    roam.draw(context, x, y)
     window.requestAnimationFrame(draw)
   }
 
   window.requestAnimationFrame(draw)
-  return { fromStage, throwHer, putOn, moveWindow, closeWindow, reset }
+  return { fromStage, throwHer, putOn, moveWindow, closeWindow, addStep, reset, roam }
 }

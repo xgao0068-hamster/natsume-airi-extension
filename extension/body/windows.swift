@@ -111,6 +111,7 @@ private struct PanelUpdate: Decodable {
     let y: CGFloat?
     let scale: Double?
     let quiet: Bool?
+    let stay: Bool?
 }
 
 // Tells when an application starts or comes to the front, for "Raycast opened it". The bundle and the
@@ -255,6 +256,13 @@ private final class InputView: NSView {
         let quiet = item("安静", "quiet")
         quiet.state = update.quiet == true ? .on : .off
         popup.addItem(quiet)
+        // Absent when she does not go anywhere by herself.
+        if let stay = update.stay {
+            let choice = item("待在这里别动", "stay")
+            choice.state = stay ? .on : .off
+            popup.addItem(choice)
+            popup.addItem(item("忘掉记住的位子", "forget"))
+        }
         popup.addItem(item("藏起来（用 Raycast「显示夏目」再叫出来）", "hide"))
 
         activeMenu = popup
