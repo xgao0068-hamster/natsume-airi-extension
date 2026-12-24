@@ -27,7 +27,7 @@ export const HAIR_DAMPING = 0.3
 const LIFT_OMEGA = 14
 const LIFT_DAMPING = 0.4
 /** How fast the hair starts to swing, in radians per second, when the head gains one head height per second. */
-export const KICK = 7
+export const KICK = 4.5
 /** The largest gain of speed of one frame, in head heights per second. A jump of a window is no more than this. */
 const MAX_GAIN = 1.5
 /** No lock swings farther from straight down than this. */
@@ -40,6 +40,9 @@ const SMOOTH_MS = 40
 const PAUSE_MS = 250
 /** Below this, a spring has arrived. */
 const SETTLED = 0.003
+/** A spring farther from its target or faster than this moves enough to be seen, and wants the full frame rate. */
+const SEEN_OFF = 0.01
+const SEEN_SPEED = 0.1
 
 export interface HairSwingInput {
   nowMs: number
@@ -72,11 +75,11 @@ export function createHairSwing(options: HairSwingOptions = {}) {
   let speed = 0
   let awake = false
 
-  /** Moves one spring, and tells whether it still moves. */
+  /** Moves one spring, and tells whether it still moves enough to be seen. */
   const run = (spring: Spring, target: number, dt: number, omega: number, damping: number): boolean => {
     stepSpring(spring, target, dt, omega, damping)
     if (!hasSettled(spring, target, SETTLED))
-      return true
+      return Math.abs(spring.value - target) > SEEN_OFF || Math.abs(spring.velocity) > SEEN_SPEED
     spring.value = target
     spring.velocity = 0
     return false
