@@ -673,7 +673,8 @@ export class StageScene {
       this.options.onFault(errorCode('drawn-face-failed', error))
       return draw
     }
-    return () => face.around(frame, sprites, sheet, draw)
+    // Without its pictures nothing of her own face is hidden.
+    return !sheet && sprites.length > 0 ? draw : () => face.around(frame, sprites, sheet, draw)
   }
 
   /** Holds the clothes that are painted into the hair meshes of a model. Without its textures the hair moves whole. */

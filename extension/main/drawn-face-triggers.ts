@@ -6,8 +6,8 @@
  */
 
 import type { FaceName, TriggerName } from '../shared'
-import type { DailyScene } from './life/scenes'
 import type { PetPart, Stages } from './life/petting'
+import type { DailyScene } from './life/scenes'
 import type { Performance, Trigger } from './triggers'
 
 /** A second new face of the same one in a row is left out, when there is another to choose. */
@@ -41,7 +41,6 @@ export const DRAWN_TRIGGERS: Readonly<Partial<Record<TriggerName, readonly Perfo
   greet: [{ face: 'catSmile', action: 'wave' }, { face: 'catGiggle' }],
   meal: [{ face: 'drool', action: 'sway' }, { face: 'starEyes' }],
   bedtime: [{ face: 'snooze', action: 'doze' }],
-  tea: [{ face: 'drool' }],
   chargingLow: [{ face: 'catPlead' }],
   netDown: [{ face: 'flustered', action: 'lookAround' }],
   download: [{ face: 'starEyes' }],
@@ -68,6 +67,20 @@ export const DRAWN_SCENES: readonly DailyScene[] = Object.freeze([
       { ms: 1400, look: [0, 0] },
     ],
   },
+  {
+    // Tea time comes to her mind.
+    name: 'sweetTooth',
+    label: '想起下午茶流口水',
+    weight: 0.4,
+    cooldownMs: 40 * 60_000,
+    prefers: { afternoon: 4 },
+    sitting: true,
+    steps: [
+      { ms: 1800, face: 'beanStare', look: [-0.5, 0.6] },
+      { ms: 2800, face: 'drool' },
+      { ms: 1600, face: 'awkward', intensity: 0.6, look: [0, 0] },
+    ],
+  },
 ])
 
 export function withDrawnTriggers(rows: Record<TriggerName, Trigger>): Readonly<Record<TriggerName, Trigger>> {
@@ -88,10 +101,10 @@ export function withDrawnPetting(rows: Record<PetPart, Stages>): Readonly<Record
   return Object.freeze(Object.fromEntries(added) as Record<PetPart, Stages>)
 }
 
-/** The candidates that do not show the same new face as the last one, or all of them when each does. */
-export function withoutRepeat(pool: readonly number[], candidates: readonly Performance[], lastFace: FaceName | undefined): readonly number[] {
+/** What of a pool does not show the same new face as the last one, or all of it when each does. */
+export function withoutRepeat<T>(pool: readonly T[], faceOf: (item: T) => FaceName | undefined, lastFace: FaceName | undefined): readonly T[] {
   if (lastFace === undefined || !ONCE_IN_A_ROW.has(lastFace))
     return pool
-  const others = pool.filter(index => candidates[index]!.face !== lastFace)
+  const others = pool.filter(item => faceOf(item) !== lastFace)
   return others.length > 0 ? others : pool
 }

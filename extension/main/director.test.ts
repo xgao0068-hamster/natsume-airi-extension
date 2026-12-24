@@ -8,6 +8,7 @@ import { ACTION_NAMES, FACE_NAMES, TRIGGER_NAMES } from '../shared'
 import { AFTER_HEAVY_MS, Director, THROW_WINDOW_MS } from './director'
 import { RubDetector, ShakeDetector } from './gestures'
 import { FADE_WINDOW_MS } from './life/fading'
+import { Petting } from './life/petting'
 import { FakeClock } from './test-support'
 import { PRIORITY, TRIGGERS } from './triggers'
 
@@ -116,7 +117,6 @@ const DRAWN_ROWS: Partial<Record<TriggerName, string[]>> = {
   greet: ['catSmile', 'catGiggle'],
   meal: ['drool', 'starEyes'],
   bedtime: ['snooze'],
-  tea: ['drool'],
   chargingLow: ['catPlead'],
   netDown: ['flustered'],
   download: ['starEyes'],
@@ -164,7 +164,7 @@ describe('the trigger table', () => {
   it('has each face of a row of drawn faces in that row', () => {
     for (const [name, listed] of Object.entries(DRAWN_ROWS)) {
       const used = TRIGGERS[name as TriggerName].candidates.map(candidate => candidate.face)
-      for (const face of listed.filter(item => (FACE_NAMES as readonly string[]).includes(item)))
+      for (const face of listed!.filter(item => (FACE_NAMES as readonly string[]).includes(item)))
         expect(used, name).toContain(face)
     }
   })
@@ -176,6 +176,19 @@ describe('the trigger table', () => {
     t.clock.advance(30_000)
     t.director.trigger('praise')
     expect(faces(t.take())).toEqual(['heartEyes', 'catSmile'])
+  })
+
+  it('does not show the same drawn face for a row and then for a hand on her', () => {
+    const last = () => 0.999999
+    expect(new Petting().next('head', 0, last).face).toBe('catSmile')
+    expect(new Petting().next('head', 0, last, 'catSmile').face).toBe('shy')
+
+    // The last of both is the tongue: the hand gets the one before it.
+    const t = setup({ random: last })
+    t.director.trigger('tapBody')
+    t.clock.advance(30_000)
+    t.director.pet('body')
+    expect(faces(t.take())).toEqual(['tongueOut', 'scrunch'])
   })
 
   it('takes the fall from a window and its line as one', () => {

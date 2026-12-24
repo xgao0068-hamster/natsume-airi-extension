@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ACT_NAMES, FACE_NAMES, FACE_SYMBOLS } from '../../shared/performances'
 import { createDrawnFace, DRAWN_FACES, SWAP_IN_MS, SWAP_OUT_MS } from './drawn-face'
-import { bubbleRadius, BUBBLE_PERIOD_MS, piecesOf, POP_MS } from './drawn-face-art'
+import { BUBBLE_PERIOD_MS, bubbleRadius, piecesOf, POP_MS } from './drawn-face-art'
 import { FACES } from './performance-data'
 import { createPerformer } from './performer'
 
@@ -56,7 +56,7 @@ describe('the drawn faces', () => {
 
   it('has a picture for each of its parts', () => {
     for (const definition of Object.values(DRAWN_FACES)) {
-      for (const part of [definition.mouth, definition.eyes, ...definition.extras ?? []]) {
+      for (const part of [definition!.mouth, definition!.eyes, ...definition!.extras ?? []]) {
         if (part)
           expect(piecesOf(part).length, part).toBeGreaterThan(0)
       }
@@ -75,7 +75,7 @@ describe('the drawn faces', () => {
 
   it('costs nothing while she has her own face', () => {
     const { drawn, play } = player()
-    for (const face of [undefined, 'neutral', 'smile'] as const) {
+    for (const face of [undefined, 'smile', 'sad'] as const) {
       expect(play({ face })).toBeUndefined()
       expect(drawn.moving).toBe(false)
     }

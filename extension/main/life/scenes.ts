@@ -422,5 +422,6 @@ export const WAKE_SCENE: Scene = {
 export const WAKE_SHORT_SCENE: Scene = {
   name: 'wakeShort',
   label: '抬一下头',
-  steps: [{ ms: 1800, action: 'lookUp' }],
+  // The dazed face of one who just woke: the sleep, and a bubble at her nose, end with it.
+  steps: [{ ms: 1800, face: 'blank', action: 'lookUp' }],
 }

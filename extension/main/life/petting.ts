@@ -3,9 +3,10 @@
  * she enjoys it, and then it gets embarrassing.
  */
 
+import type { FaceName } from '../../shared'
 import type { Performance } from '../triggers'
 
-import { withDrawnPetting } from '../drawn-face-triggers'
+import { withDrawnPetting, withoutRepeat } from '../drawn-face-triggers'
 
 export type PetPart = 'head' | 'face' | 'body' | 'skirt' | 'feet'
 
@@ -52,12 +53,16 @@ export class Petting {
   private at = Number.NEGATIVE_INFINITY
   private readonly last = new Map<PetPart, Performance>()
 
-  /** The next reaction of a part. It is never the one of the time before on the same part. */
-  next(part: PetPart, now: number, random: () => number): Performance {
+  /**
+   * The next reaction of a part. It is never the one of the time before on the same part, and not the drawn
+   * face that she showed last.
+   */
+  next(part: PetPart, now: number, random: () => number, lastFace?: FaceName): Performance {
     this.row = now - this.at <= PET_GAP_MS ? this.row + 1 : 1
     this.at = now
     const stage = this.row >= EMBARRASSED_FROM ? 2 : this.row >= ENJOY_FROM ? 1 : 0
-    const pool = PETTING[part][stage].filter(item => item !== this.last.get(part))
+    const others = PETTING[part][stage].filter(item => item !== this.last.get(part))
+    const pool = withoutRepeat(others, item => item.face, lastFace)
     const pick = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]!
     this.last.set(part, pick)
     return pick

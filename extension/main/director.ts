@@ -297,7 +297,7 @@ export class Director {
     const last = this.lastPick.get(name)
     const { candidates } = TRIGGERS[name]
     const others = candidates.map((_, index) => index).filter(index => index !== last)
-    const pool = withoutRepeat(others, candidates, this.lastFace)
+    const pool = withoutRepeat(others, index => candidates[index]!.face, this.lastFace)
     return pool[Math.min(pool.length - 1, Math.floor(this.options.random() * pool.length))]!
   }
 
@@ -370,7 +370,7 @@ export class Director {
     // A hand on her wakes her from a nap, and that is the whole reaction.
     if (this.life.touch())
       return
-    this.play(this.petting.next(part, now, this.options.random), sulking ? PRIORITY.body : PRIORITY.user)
+    this.play(this.petting.next(part, now, this.options.random, this.lastFace), sulking ? PRIORITY.body : PRIORITY.user)
   }
 
   /** One place of the pointer over the window, with no button down. */
