@@ -97,6 +97,11 @@ const BLINK_MIN_MS = 3000
 const BLINK_SPREAD_MS = 4000
 const GAZE_MIN_MS = 20_000
 const GAZE_SPREAD_MS = 25_000
+/** The looks of her own, and none of the last two comes again (PRO-1285). */
+const GLANCES = ['pointer', 'left', 'right', 'down'] as const
+type Glance = (typeof GLANCES)[number]
+/** A look that is not toward the pointer is short and near, and her head goes with every third one. */
+const SHORT_GLANCE = { minMs: 420, spreadMs: 480, reach: 0.13, reachSpread: 0.11, down: -0.25, headEvery: 3 }
 
 export class Director {
   private current: { priority: Priority, until: number } | undefined
@@ -124,6 +129,9 @@ export class Director {
   /** When someone was with her last. The scenes and the evening sky go by it. */
   private attendedAt: number
   private speaking = false
+  private readonly glanced: Glance[] = []
+  private shortGlances = 0
+  private lastBlink: ActionName | undefined
   private readonly timers = new Map<'blink' | 'gaze', TimerHandle>()
   /** The reaction that waits for her to stand after a landing. */
   private after: TimerHandle | undefined
@@ -616,15 +624,36 @@ export class Director {
     if ((this.options.calm() && this.options.company?.() !== true) || this.aloft)
       return
     const index = Math.min(IDLE_BLINKS.length - 1, Math.floor(this.options.random() * IDLE_BLINKS.length))
-    this.options.stage.action(IDLE_BLINKS[index]!, true)
+    // A double blink does not come twice in a row.
+    const picked = IDLE_BLINKS[index]!
+    const blink = picked === 'blinkDouble' && this.lastBlink === 'blinkDouble' ? 'blink' : picked
+    this.lastBlink = blink
+    this.options.stage.action(blink, true)
   }
 
-  /** Now and then she looks toward the pointer for a moment. */
+  /** Now and then she looks away for a moment: toward the pointer, to a side, or down and back. */
   private glance(): void {
     if (!this.resting || this.life.occupied)
       return
+    // Where the pointer is not known, she has no window to look from: no look at all.
     const place = this.options.cursor?.()
-    if (place)
-      this.options.stage.gaze(place.x, place.y, Math.round(1200 + this.options.random() * 1800))
+    if (!place)
+      return
+    const kinds = GLANCES.filter(kind => !this.glanced.includes(kind))
+    // One number for the kind, and what is left of it for how long and how far.
+    const roll = Math.min(0.999999, this.options.random()) * kinds.length
+    const kind = kinds[Math.floor(roll)]!
+    const share = roll - Math.floor(roll)
+    this.glanced.push(kind)
+    this.glanced.splice(0, this.glanced.length - 2)
+    if (kind === 'pointer') {
+      this.options.stage.gaze(place.x, place.y, Math.round(1200 + share * 1800))
+      return
+    }
+    this.shortGlances += 1
+    const { minMs, spreadMs, reach, reachSpread, down, headEvery } = SHORT_GLANCE
+    const far = reach + share * reachSpread
+    const [x, y] = kind === 'left' ? [-far, 0] : kind === 'right' ? [far, 0] : [0, down]
+    this.options.stage.gaze(x, y, Math.round(minMs + share * spreadMs), this.shortGlances % headEvery !== 0)
   }
 }

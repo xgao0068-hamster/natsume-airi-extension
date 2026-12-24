@@ -635,7 +635,7 @@ function record(name: ActionName, random: () => number, from = createPerformer({
 }
 
 describe('the limits of a squash (PRO-1235)', () => {
-  const limits: Partial<Record<ActionName, number>> = { tiptoe: 0.1, stretch: 0.1, yawning: 0.1, flinch: 0.1, crouch: 0.12, deepCrouch: 0.22, hop: 0.1, hopTwice: 0.1, spin: 0.08, huffStomp: 0.1, sneeze: 0.1, hiccup: 0.09, popUp: 0.1, starryEyes: 0.08, jumpBack: 0.1, curtsy: 0.11 }
+  const limits: Partial<Record<ActionName, number>> = { tiptoe: 0.1, stretch: 0.1, yawning: 0.1, flinch: 0.1, crouch: 0.12, deepCrouch: 0.22, hop: 0.1, hopTwice: 0.1, spin: 0.08, huffStomp: 0.1, sneeze: 0.1, hiccup: 0.09, popUp: 0.1, starryEyes: 0.08, jumpBack: 0.1, curtsy: 0.11, deepBreath: 0.1 }
 
   it.each(ACTION_NAMES)('%s: changes neither side by more than it may, at the smallest and the largest play', (name) => {
     for (const random of [() => 0, () => 0.999]) {
@@ -676,8 +676,9 @@ describe('the order and the springs (PRO-1235)', () => {
   }
 
   it('moves the head first, the body 60 to 90 ms later, and the arms after that', () => {
-    const tilt = record('tiltRight', () => 0.5)
-    const lag = halfway(tilt, 'bodyZ', 700) - halfway(tilt, 'headZ', 700)
+    // An action whose head and body go at the same times by their tracks.
+    const peek = record('peek', () => 0.5)
+    const lag = halfway(peek, 'bodyZ', 1200) - halfway(peek, 'headZ', 1200)
     expect(lag).toBeGreaterThanOrEqual(50)
     expect(lag).toBeLessThanOrEqual(100)
     const stretch = record('stretch', () => 0.5)

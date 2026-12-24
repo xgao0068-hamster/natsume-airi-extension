@@ -22,6 +22,7 @@ import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, gestureOf, kneesOf } from '../../s
 import { DRAWN_FROM, OWN_FACE_ACTIONS } from './drawn-face'
 import { BRIDGE_LEAD_MS, BRIDGE_MS, bridgeLook, bridgeWeight, createFaceWeights, createGazeJump, facePartOf, shimmerAt, startleShake } from './face-life'
 import { BODY_EPSILON, BODY_KEYS, limitSquash, REDUCED_FIGURE_SCALE } from './figure-motion'
+import { GESTURE_SETTLE_MS, handIsOut, SWAP_DOWN_MS, SWAP_SINK, swapAt } from './gesture'
 import {
   ACTIONS,
   CHANNEL_GROUPS,
@@ -53,8 +54,16 @@ const MIN_OFFSET = 0.002
 export const FACE_BLINK_HOLD_MS = 800
 /** One play of an action is up to this much larger or smaller, and faster or slower, than the table. */
 export const VARIATION = 0.1
-/** A blink that is asked for comes twice this often. */
+/** A blink that is asked for comes twice this often. One of the idle time is picked so already. */
 export const DOUBLE_BLINK_SHARE = 0.15
+/**
+ * A blink of the idle time that comes this soon after a new look or the start of her speech waits this long,
+ * so that the small things do not all start at once (PRO-1285).
+ */
+export const BLINK_CLEAR_MS = 200
+export const BLINK_WAIT_MS = { least: 180, spread: 120 }
+/** A look that is this far from the one before it is a new one, and no renewal. */
+const NEW_LOOK = 0.1
 /** The eyes of a held action move to another place after this long. */
 const SACCADE_MS = 650
 /** The limit of a squash goes down to the one of a gentler action by this much in a millisecond, so nothing jumps. */
@@ -69,14 +78,58 @@ export const HEAD_LEAD_MS = 120
 export const BODY_LEAD_MS = 280
 /** A short action leads by no more than this share of its length. */
 const LEAD_SHARE = 0.3
-/** An action with no gaze of its own still looks where its head will go: this much of the head track. */
-const GAZE_FROM_HEAD = 0.8
+/**
+ * An action with no gaze of its own still looks where its head will go (PRO-1285): her eyes leave this much
+ * before the head, and the head, the body, and the arms of a reaction start as much later.
+ */
+export const EYE_LEAD_MS = 80
+/** How far the eyes go for a turn, a nod, and a tilt of the head, as a share of the track of the head. */
+const HEAD_GAZE: ReadonlyArray<readonly [head: Channel, gaze: Channel, reaction: number, idle: number]> = [
+  ['headX', 'gazeX', 0.6, 0.8],
+  ['headY', 'gazeY', 0.6, 0.8],
+  ['headZ', 'gazeX', 0.3, 0.3],
+]
+/** When her head has arrived, the eyes come back by this share of their way, this long after. */
+const EYE_SETTLE_SHARE = 0.35
+const EYE_SETTLE_MS = 350
+/**
+ * The reactions whose head moves in a rhythm or by a jolt, with no look before it: her eyes stay where they
+ * are, and nothing of her waits for them.
+ */
+export const EYES_STAY: ReadonlySet<ActionName> = new Set<ActionName>(['nod', 'nodTwice', 'shake', 'shiver', 'sway', 'dizzySway', 'hairFlick', 'hiccup', 'stepDance', 'fidget', 'squirm', 'spin', 'flinch', 'crouch', 'deepCrouch'])
+/** An action with a tilt or a turn of the head and none of the body: her waist and weight do this much of it. */
+const BODY_FOLLOW: ReadonlyArray<readonly [head: Channel, body: Channel, share: number]> = [
+  ['headZ', 'bodyZ', -0.15],
+  ['headX', 'bodyX', 0.25],
+]
+/** A part of a track that stays in one place for longer than this is not left still (PRO-1285). */
+export const HOLD_LIFE_MS = 700
+/** A step of a track that changes by no more than this is a place where she stays. */
+const HELD_SLACK = 0.12
+/**
+ * A held part swells away from its rest and back, and once comes a little back toward it, by shares of it. A
+ * part that is held near its rest moves by `least` instead, or its share would be too small to see.
+ */
+const HELD_DRIFT = { share: 0.05, least: 0.01, most: 0.03 }
+const HELD_REBOUND = { share: 0.08, least: 0.014, most: 0.05, ms: 500, at: 0.55 }
+/** `least` is never more than this share of the place where the part stays. */
+const HELD_LEAST_SHARE = 0.15
+/**
+ * The last return of a part to its rest does not fade out (PRO-1285): it arrives early, goes a little past
+ * its rest, and stops.
+ */
+export const LANDING = { arrive: 0.7, past: 0.18, leastMs: 200 }
+/** A part that is nearer to its rest than this when it starts back comes back as its track says. */
+const LANDING_LEAST = 0.1
+const BODY_LANDING: ReadonlyArray<readonly [BodyKey, number]> = [['sy', 0.01], ['bend', 1]]
+/** A gesture begins to hide the change back to her standing pose this long before it ends. */
+const SWAP_LEAD_MS = SWAP_DOWN_MS + 20
 /** Where she was told to look, for the head, comes this much after the eyes. */
 const GAZE_HEAD_LAG_MS = HEAD_LEAD_MS
 
 /** The channels that change sides in a mirrored play. */
 const MIRRORED: ReadonlySet<Channel> = new Set<Channel>(['headX', 'headZ', 'bodyX', 'bodyZ', 'gazeX', 'mouthX'])
-const MIRRORED_BODY: ReadonlySet<BodyKey> = new Set<BodyKey>(['x', 'tilt', 'bend'])
+const MIRRORED_BODY: ReadonlySet<BodyKey> = new Set<BodyKey>(['x', 'sway', 'tilt', 'bend'])
 
 function clamp(value: number, low = -1, high = 1): number {
   return Math.max(low, Math.min(high, Number.isFinite(value) ? value : 0))
@@ -114,6 +167,51 @@ export function laggedTime(elapsedMs: number, durationMs: number, lagMs: number)
   return Math.max(0, elapsedMs - lagMs) * durationMs / (durationMs - lagMs)
 }
 
+/** From 0 to 1 and back over `u` from 0 to 1, at rest at both ends. */
+function swell(u: number): number {
+  return u <= 0 || u >= 1 ? 0 : Math.sin(Math.PI * u) ** 2
+}
+
+/**
+ * What a part that stays in one place does at `t`, from 0 to 1 of the action: a slow drift over the whole of
+ * the stay, and one small rebound past its middle. It is 0 where the stay begins and ends.
+ */
+export function heldLife(track: Track, t: number, durationMs: number): number {
+  const index = track.findIndex(([to], at) => at > 0 && t <= to)
+  if (index < 0)
+    return 0
+  const [from, before] = track[index - 1]!
+  const [to, value] = track[index]!
+  const stayMs = (to - from) * durationMs
+  if (stayMs <= HOLD_LIFE_MS || Math.abs(value - before) > HELD_SLACK)
+    return 0
+  const level = (value + before) / 2
+  const size = ({ share, least, most }: { share: number, least: number, most: number }): number =>
+    Math.sign(level) * Math.min(most, Math.max(Math.abs(level) * share, Math.min(least, Math.abs(level) * HELD_LEAST_SHARE)))
+  const u = (t - from) / (to - from)
+  const reboundShare = Math.min(0.7, HELD_REBOUND.ms / stayMs)
+  return size(HELD_DRIFT) * swell(u) - size(HELD_REBOUND) * swell((u - HELD_REBOUND.at) / reboundShare + 0.5)
+}
+
+/**
+ * The value of a track at `t` in its last step, which goes back to its rest, or `undefined` when `t` is not
+ * in that step or the step is too short or starts too near the rest for it to show.
+ */
+export function landing(track: Track, t: number, durationMs: number, least = LANDING_LEAST): number | undefined {
+  if (track.length < 3)
+    return undefined
+  const [from, value] = track[track.length - 2]!
+  const [to, rest] = track[track.length - 1]!
+  if (rest !== 0 || t <= from || Math.abs(value) < least || (to - from) * durationMs < LANDING.leastMs)
+    return undefined
+  const u = Math.min(1, (t - from) / (to - from))
+  if (u < LANDING.arrive) {
+    const v = u / LANDING.arrive
+    return value * (1 - v * v * (3 - 2 * v))
+  }
+  return -value * LANDING.past * Math.sin(Math.PI * (u - LANDING.arrive) / (1 - LANDING.arrive))
+}
+
 /** A number from -1 to 1 that is fixed for each step, without a pattern that the eye finds. */
 function scatter(step: number): number {
   const value = Math.sin(step * 12.9898) * 43_758.5453
@@ -144,6 +242,11 @@ export function sampleAction(name: ActionName, elapsedMs: number, front = false,
   return sampleTracks<Channel>(name, elapsedMs, tracksOf(name, front).tracks, even)
 }
 
+/** The face that an action makes where no face was asked for, at `elapsedMs` after its start. */
+export function sampleFace(name: ActionName, elapsedMs: number, even = false): ChannelValues {
+  return sampleTracks<Channel>(name, elapsedMs, ACTIONS[name].ownFace ?? {}, even)
+}
+
 /** The offsets of the whole character at `elapsedMs` after the start of an action. */
 export function sampleBody(name: ActionName, elapsedMs: number, front = false, even = false): BodyValues {
   return sampleTracks<BodyKey>(name, elapsedMs, tracksOf(name, front).body ?? {}, even)
@@ -161,11 +264,16 @@ function yawOf(name: ActionName, elapsedMs: number): number | undefined {
 }
 
 export interface PerformanceFrame {
-  /** The gesture that plays now, and how far into it she is. `knees` is what goes with her knees. */
-  gesture?: { name: GestureName, elapsedMs: number, knees?: number }
+  /**
+   * The gesture that plays now, and how far into it she is. `knees` is what goes with her knees. `size` is
+   * there for a play that moves its hand less than the art does.
+   */
+  gesture?: { name: GestureName, elapsedMs: number, knees?: number, size?: number }
   values: ChannelValues
   /** The direction that an action asks for, or `undefined` for the direction she has. */
   yaw: number | undefined
+  /** She is hiding a change of pose: the change fades fast (see `swapAt`). */
+  swapping?: boolean
   /** `full` while something of a reaction moves, `idle` while only a small idle action moves, else `none`. */
   busy: 'full' | 'idle' | 'none'
   /** The offsets of the whole character. See `figure-motion.ts`. */
@@ -207,12 +315,27 @@ interface Playing {
   cued: number
   /** She was picked up while it ran: its offsets of the whole character are gone. */
   noBody?: boolean
-  /** The art of its pose goes with it, for a pose that goes on a body of its own. */
+  /** The art of its pose goes with it: for a gesture whose pose can show, and one that goes on a body of its own. */
   art: boolean
   /** How large and how fast this play is, and whether left and right are changed. */
   amplitude: number
   rate: number
   mirrored: boolean
+  /** How much of the face of its own she makes, from 0 to 1. */
+  ownShare: number
+  /** A face was asked for while it ran: its own does not come back. */
+  borrowed: boolean
+  /** It has begun to hide the change back to her standing pose. */
+  leaving: boolean
+}
+
+/**
+ * The gesture of an action whose pose is a hand, which a change of pose has to be hidden for. Where its art
+ * does not go with the action, as on the seat, there is no change.
+ */
+function handOf(name: ActionName, art = true): GestureName | undefined {
+  const gesture = gestureOf(name)
+  return art && gesture && !kneesOf(gesture) ? gesture : undefined
 }
 
 /** The time of an action in its own tracks. */
@@ -233,12 +356,25 @@ function partOf(channel: Channel): Part {
   return GAZE_CHANNELS.has(channel) ? 'eyes' : CHANNEL_GROUPS[channel] ?? 'face'
 }
 
+/** Whether the eyes of a play go by the track of its head, because it has no gaze of its own. */
+function eyesGoFirst(current: Playing): boolean {
+  const { tracks } = tracksOf(current.name, current.front)
+  if (BLINK_ACTIONS.includes(current.name) || tracks.gazeX || tracks.gazeY || !HEAD_GAZE.some(([head]) => tracks[head]))
+    return false
+  // A look of her own has always started with the eyes. A click response starts all at once.
+  return current.idle || !(EYES_STAY.has(current.name) || ACTIONS[current.name].bodyFirst)
+}
+
 /** The time that the tracks of a part of a play are read at. */
 function partTime(current: Playing, part: Part, elapsed: number): number {
   const { durationMs: duration, bodyFirst } = ACTIONS[current.name]
   // The mouth and the lids are not part of the look: they keep their own time.
-  if (!current.idle || part === 'face' || BLINK_ACTIONS.includes(current.name))
-    return laggedTime(elapsed, duration, part === 'eyes' || part === 'face' || (bodyFirst && part !== 'arm') ? 0 : MOTION_GROUPS[part].lagMs)
+  if (!current.idle || part === 'face' || BLINK_ACTIONS.includes(current.name)) {
+    if (part === 'eyes' || part === 'face')
+      return laggedTime(elapsed, duration, 0)
+    const wait = eyesGoFirst(current) ? EYE_LEAD_MS : 0
+    return laggedTime(elapsed, duration, (bodyFirst && part !== 'arm' ? 0 : MOTION_GROUPS[part].lagMs) + wait)
+  }
   const lead = Math.min(BODY_LEAD_MS, duration * LEAD_SHARE)
   // The chest leads the body. The hips and the arms arrive after it, in the same order as in a reaction.
   const after = part === 'eyes' || part === 'head' ? 0 : MOTION_GROUPS[part].lagMs - MOTION_GROUPS.body.lagMs
@@ -251,7 +387,8 @@ function playValues(current: Playing, nowMs: number, even: boolean): ChannelValu
   const elapsed = timeOf(current, nowMs)
   const atPart = new Map<Part, ChannelValues>()
   const values: ChannelValues = {}
-  const channels = Object.keys(tracksOf(current.name, current.front).tracks) as Channel[]
+  const { tracks } = tracksOf(current.name, current.front)
+  const { durationMs } = ACTIONS[current.name]
   const sampleAt = (part: Part): ChannelValues => {
     let sample = atPart.get(part)
     if (!sample) {
@@ -260,27 +397,45 @@ function playValues(current: Playing, nowMs: number, even: boolean): ChannelValu
     }
     return sample
   }
-  if (current.idle && !BLINK_ACTIONS.includes(current.name)) {
-    for (const [head, gaze] of [['headX', 'gazeX'], ['headY', 'gazeY']] as const) {
-      if (!channels.includes(head) || channels.includes(gaze))
-        continue
-      // The head track, read at the time of the eyes.
-      const value = sampleAction(current.name, partTime(current, 'eyes', elapsed), current.front, even)[head]!
-      values[gaze] = value * GAZE_FROM_HEAD * (current.mirrored && MIRRORED.has(gaze) ? -1 : 1)
-    }
-  }
-  for (const channel of channels) {
-    const sample = sampleAt(partOf(channel))
+  const add = (channel: Channel, value: number): void => {
     let to = channel
-    let value = sample[channel]!
-    if (MOTION_CHANNELS.has(channel))
-      value *= current.amplitude
+    let sized = MOTION_CHANNELS.has(channel) ? value * current.amplitude : value
     if (current.mirrored) {
       if (MIRRORED.has(channel))
-        value = -value
+        sized = -sized
       to = channel === 'armL' ? 'armR' : channel === 'armR' ? 'armL' : channel
     }
-    values[to] = (values[to] ?? 0) + value
+    values[to] = (values[to] ?? 0) + sized
+  }
+  for (const channel of Object.keys(tracks) as Channel[]) {
+    const part = partOf(channel)
+    let value = sampleAt(part)[channel]!
+    if (!even && (part === 'head' || part === 'body')) {
+      const t = clamp(partTime(current, part, elapsed) / durationMs, 0, 1)
+      value = landing(tracks[channel]!, t, durationMs) ?? value + heldLife(tracks[channel]!, t, durationMs)
+    }
+    add(channel, value)
+  }
+  if (current.ownShare > 0 && ACTIONS[current.name].ownFace) {
+    const face = sampleFace(current.name, partTime(current, 'face', elapsed), even)
+    for (const [channel, value] of Object.entries(face) as Array<[Channel, number]>)
+      add(channel, value * current.ownShare)
+  }
+  if (eyesGoFirst(current)) {
+    const now = sampleAt('eyes')
+    const was = sampleAction(current.name, partTime(current, 'eyes', Math.max(0, elapsed - EYE_SETTLE_MS)), current.front, even)
+    for (const [head, gaze, reaction, idle] of HEAD_GAZE) {
+      const at = now[head] ?? 0
+      const before = was[head] ?? 0
+      // What of the way the head has been at for a while, on the same side.
+      const arrived = at * before > 0 ? Math.sign(at) * Math.min(Math.abs(at), Math.abs(before)) : 0
+      if (at !== 0)
+        add(gaze, (current.idle ? idle : reaction) * (at - EYE_SETTLE_SHARE * arrived))
+    }
+  }
+  for (const [head, body, share] of BODY_FOLLOW) {
+    if (tracks[head] && !tracks[body])
+      add(body, share * sampleAt('body')[head]!)
   }
   return values
 }
@@ -288,7 +443,19 @@ function playValues(current: Playing, nowMs: number, even: boolean): ChannelValu
 function playBody(current: Playing, nowMs: number, even: boolean): BodyValues {
   if (current.noBody)
     return {}
-  const sample = sampleBody(current.name, partTime(current, 'hips', timeOf(current, nowMs)), current.front, even)
+  const at = partTime(current, 'hips', timeOf(current, nowMs))
+  const sample = sampleBody(current.name, at, current.front, even)
+  const { durationMs } = ACTIONS[current.name]
+  const gesture = gestureOf(current.name)
+  // The art that goes with her knees follows her height, so that one stays as its track says.
+  if (!even && !(gesture && kneesOf(gesture))) {
+    const tracks = tracksOf(current.name, current.front).body ?? {}
+    for (const [key, least] of BODY_LANDING) {
+      const landed = tracks[key] && landing(tracks[key], clamp(at / durationMs, 0, 1), durationMs, least)
+      if (landed !== undefined)
+        sample[key] = landed
+    }
+  }
   const body: BodyValues = {}
   for (const [key, value] of Object.entries(sample) as Array<[BodyKey, number]>)
     body[key] = value * current.amplitude * (current.mirrored && MIRRORED_BODY.has(key) ? -1 : 1)
@@ -313,8 +480,9 @@ function addDrift(current: Playing, nowMs: number, values: ChannelValues, body: 
     gazeX: 0.13 * scatter(step),
     gazeY: 0.08 * scatter(step + 7),
   }, weight)
+  // Less where the action bends her itself: its beats have to keep their sizes.
   if (!current.noBody)
-    body.bend = (body.bend ?? 0) + 0.6 * Math.sin(nowMs / 640) * weight
+    body.bend = (body.bend ?? 0) + (tracks.body?.bend ? 0.25 : 0.6) * Math.sin(nowMs / 640) * weight
 }
 
 export function createPerformer(options: PerformerOptions = {}) {
@@ -348,6 +516,11 @@ export function createPerformer(options: PerformerOptions = {}) {
   const lookAt = (atMs: number) => looks.findLast(look => look.from <= atMs && atMs < look.until)
   let speaking = false
   let speechWeight = 0
+  /** When her eyes last went somewhere new, when she last began to speak, and when her last blink starts. */
+  let lookedAt = Number.NEGATIVE_INFINITY
+  let spokeAt = Number.NEGATIVE_INFINITY
+  let blinkedAt = Number.NEGATIVE_INFINITY
+  let spoke = false
   let lastAt: number | undefined
   /** The springs rest after an idle action, so they stay at the idle frame rate. */
   let springsIdle = false
@@ -357,7 +530,65 @@ export function createPerformer(options: PerformerOptions = {}) {
     const amplitude = size()
     const rate = size()
     // A lively one plays in full also in a scene of her own: at the idle frame rate a hop stutters.
-    return { name, startedAt: nowMs, idle: idle && !ACTIONS[name].lively, cued: 0, front, art: true, amplitude, rate, mirrored: vary && ACTIONS[name].mirror === true && random() < 0.5 }
+    const mirrored = vary && ACTIONS[name].mirror === true && random() < 0.5
+    const borrowed = faceAsked(nowMs)
+    return { name, startedAt: nowMs, idle: idle && !ACTIONS[name].lively, cued: 0, front, art: true, amplitude, rate, mirrored, ownShare: borrowed ? 0 : 1, borrowed, leaving: false }
+  }
+
+  /** Whether a face that was asked for is on. */
+  function faceAsked(nowMs: number): boolean {
+    return faces.some(layer => layer.target > 0 && nowMs < layer.until)
+  }
+
+  /** When the change of pose that is being hidden began. */
+  let swapSince: number | undefined
+  /** The gesture that the frame still names, while she is on her way down for a change of pose. */
+  let held: { gesture: PerformanceFrame['gesture'], until: number } | undefined
+
+  /** Starts to hide a change of pose, unless she is on her way down for one already. */
+  function startSwap(nowMs: number): void {
+    if (swapSince === undefined || nowMs - swapSince >= SWAP_DOWN_MS)
+      swapSince = nowMs
+  }
+
+  /** The gesture whose hands show now. */
+  function shownHand(nowMs: number): PerformanceFrame['gesture'] {
+    if (held && nowMs < held.until)
+      return held.gesture
+    const name = playing && !isOver(playing, nowMs) ? handOf(playing.name, playing.art) : undefined
+    return name ? { name, elapsedMs: timeOf(playing!, nowMs) } : undefined
+  }
+
+  /** A gesture that waits while the hand of the one that plays comes back. */
+  let waiting: { name: ActionName, idle: boolean, art: boolean, since: number, elapsedMs: number } | undefined
+
+  /** `hide` hides the change of pose that this action makes, when it makes one. */
+  function begin(name: ActionName, nowMs: number, idle: boolean, art: boolean, hide: boolean): void {
+    waiting = undefined
+    const before = shownHand(nowMs)
+    const knees = [name, playing?.name].some(item => item !== undefined && gestureOf(item) !== undefined && !handOf(item))
+    held = undefined
+    if (hide && !knees && before?.name !== handOf(name, art)) {
+      // The hand of the old one is at its rest by now, or has none that shows.
+      held = { gesture: before && { ...before, size: 0 }, until: (swapSince !== undefined && nowMs - swapSince < SWAP_DOWN_MS ? swapSince : nowMs) + SWAP_DOWN_MS }
+      startSwap(nowMs)
+    }
+    release(playing, nowMs)
+    playing = start(name, nowMs, idle, stance !== 'standing' && ACTIONS[name].front !== undefined, true)
+    playing.art = art
+    squash = ACTIONS[name].squash
+    limit = Math.max(limit, squash)
+    stiffness = ACTIONS[name].stiffness ?? 1
+  }
+
+  /**
+   * Whether the gesture that plays has its hand out, and `name` is another one that may wait for it. One that
+   * goes on a body of its own answers a click, and does not wait.
+   */
+  function waitsFor(name: ActionName, nowMs: number): boolean {
+    const from = playing && gestureOf(playing.name)
+    const to = gestureOf(name)
+    return from !== undefined && to !== undefined && from !== to && !kneesOf(to) && handIsOut(from, waiting?.elapsedMs ?? timeOf(playing!, nowMs))
   }
 
   /** The blink or the action that is stopped goes on as a residual on the eyes, so that they do not jump. */
@@ -383,12 +614,29 @@ export function createPerformer(options: PerformerOptions = {}) {
       return undefined
     const elapsedMs = timeOf(current, nowMs)
     const follows = kneesOf(name)
+    if (!follows && waiting) {
+      // The hand stays where it was in its own time, and goes back to its rest from there.
+      const u = clamp((nowMs - waiting.since) / GESTURE_SETTLE_MS, 0, 1)
+      return { name, elapsedMs: waiting.elapsedMs, size: Math.min(1, current.amplitude) * (1 - u * u * (3 - 2 * u)) }
+    }
+    // The hand only goes less far than the art, and never farther: some parts are on their limit already.
     if (!follows)
-      return { name, elapsedMs }
+      return { name, elapsedMs, ...(current.amplitude < 1 ? { size: current.amplitude } : {}) }
     return current.art && !current.front ? { name, elapsedMs, knees: follows.reach[current.name]! * kneeShare(current.name) } : undefined
   }
 
+  /** Whether a face or the action that runs has her eyes shut already. */
+  function eyesShut(nowMs: number): boolean {
+    return (playing !== undefined && (playValues(playing, nowMs, even()).eyeOpenL ?? 0) <= -0.5)
+      || faces.some(layer => nowMs < layer.until && (FACES[layer.name].channels.eyeOpenL ?? 0) * layer.target <= -0.5)
+  }
+
   return {
+    /** When her eyes last did something of their own: a blink or a look. */
+    get eyesAt(): number {
+      return Math.max(lookedAt, blinkedAt)
+    },
+
     /** The faces that are on or going, the strongest last. */
     get faces(): ReadonlyArray<{ name: FaceName, weight: number }> {
       return faces.map(layer => ({ name: layer.name, weight: lively() ? layer.parts.weight('eye') : layer.weight }))
@@ -449,20 +697,29 @@ export function createPerformer(options: PerformerOptions = {}) {
       return fresh
     },
 
-    /** `art` is `false` when an action plays without the pose that would go on it. */
-    play(name: ActionName, nowMs: number, idle = false, art = true): void {
+    /**
+     * `art` is `false` when an action plays without the pose that would go on it. A gesture that is not
+     * `urgent` waits a moment for the hand of the gesture before it to come back; one that answers your hand
+     * does not.
+     */
+    play(name: ActionName, nowMs: number, idle = false, art = true, urgent = false): void {
       if (BLINK_ACTIONS.includes(name)) {
-        const blink = name === 'blink' && random() < DOUBLE_BLINK_SHARE ? 'blinkDouble' : name
-        if (nowMs - faceAt >= FACE_BLINK_HOLD_MS)
-          blinking = start(blink, nowMs, idle, false, false)
+        const blink = name === 'blink' && !idle && random() < DOUBLE_BLINK_SHARE ? 'blinkDouble' : name
+        if (nowMs - faceAt < FACE_BLINK_HOLD_MS || (idle && eyesShut(nowMs)))
+          return
+        const busy = idle && nowMs - Math.max(lookedAt, spokeAt) < BLINK_CLEAR_MS
+        blinkedAt = nowMs + (busy ? BLINK_WAIT_MS.least + random() * BLINK_WAIT_MS.spread : 0)
+        blinking = start(blink, blinkedAt, idle, false, false)
         return
       }
-      release(playing, nowMs)
-      playing = start(name, nowMs, idle, stance !== 'standing' && ACTIONS[name].front !== undefined, true)
-      playing.art = art
-      squash = ACTIONS[name].squash
-      limit = Math.max(limit, squash)
-      stiffness = ACTIONS[name].stiffness ?? 1
+      if (!urgent && waitsFor(name, nowMs)) {
+        // The hand that is on its way back goes on from where it is.
+        waiting = { name, idle, art, since: waiting?.since ?? nowMs, elapsedMs: waiting?.elapsedMs ?? timeOf(playing!, nowMs) }
+        // She goes down while the hand comes back.
+        startSwap(waiting.since)
+        return
+      }
+      begin(name, nowMs, idle, art, !urgent)
     },
 
     /**
@@ -473,6 +730,10 @@ export function createPerformer(options: PerformerOptions = {}) {
     setStance(next: PoseId): void {
       if (next === stance)
         return
+      waiting = undefined
+      // Your hand on her does not wait: the change shows at once.
+      held = undefined
+      swapSince = undefined
       stance = next
       bodySprings.clear()
       if (next !== 'carry' || !playing)
@@ -487,6 +748,8 @@ export function createPerformer(options: PerformerOptions = {}) {
 
     /** The gesture that runs ends, smoothly. Another action goes on. */
     dropGesture(nowMs: number): void {
+      waiting = undefined
+      held = undefined
       const name = playing && gestureOf(playing.name)
       if (!playing || !name)
         return
@@ -506,6 +769,9 @@ export function createPerformer(options: PerformerOptions = {}) {
     look(x: number, y: number, nowMs: number, durationMs: number, eyesOnly = false): void {
       // Only the newest one that began before the lag of the head is still read.
       const old = looks.findLastIndex(look => look.from <= nowMs - GAZE_HEAD_LAG_MS)
+      const before = lookAt(nowMs)
+      if (Math.hypot(clamp(x) - (before?.x ?? 0), clamp(y) - (before?.y ?? 0)) > NEW_LOOK)
+        lookedAt = nowMs
       looks = [...looks.slice(Math.max(0, old)), { x: clamp(x), y: clamp(y), from: nowMs, until: nowMs + durationMs, eyesOnly }]
     },
 
@@ -521,12 +787,17 @@ export function createPerformer(options: PerformerOptions = {}) {
       release(blinking, nowMs)
       playing = undefined
       blinking = undefined
+      waiting = undefined
+      held = undefined
       looks = []
     },
 
     step(nowMs: number): PerformanceFrame {
       const dt = lastAt === undefined ? 16 : Math.max(0, Math.min(100, nowMs - lastAt))
       lastAt = nowMs
+      if (speaking && !spoke)
+        spokeAt = nowMs
+      spoke = speaking
       const values: ChannelValues = {}
       let busy: PerformanceFrame['busy'] = 'none'
 
@@ -558,8 +829,19 @@ export function createPerformer(options: PerformerOptions = {}) {
         busy = busy === 'none' ? 'idle' : busy
       }
 
+      // She has gone down while she waited, so the change that follows is hidden already.
+      if (waiting && nowMs - waiting.since >= GESTURE_SETTLE_MS)
+        begin(waiting.name, nowMs, waiting.idle, waiting.art, false)
+      if (playing && !playing.leaving && !waiting && handOf(playing.name, playing.art) && (ACTIONS[playing.name].durationMs - timeOf(playing, nowMs)) / playing.rate <= SWAP_LEAD_MS) {
+        playing.leaving = true
+        startSwap(nowMs)
+      }
       if (playing && isOver(playing, nowMs))
         playing = undefined
+      if (playing && ACTIONS[playing.name].ownFace) {
+        playing.borrowed ||= faceAsked(nowMs)
+        playing.ownShare += ((playing.borrowed ? 0 : 1) - playing.ownShare) * faceStep
+      }
       if (blinking && isOver(blinking, nowMs))
         blinking = undefined
 
@@ -617,6 +899,17 @@ export function createPerformer(options: PerformerOptions = {}) {
         bodySprings.set(key, spring)
         moved[key] = spring.value
         swinging ||= !playing
+      }
+
+      // She presses down for a change of pose, on top of what the action does, and as low as that at least.
+      const swap = swapSince === undefined ? undefined : swapAt(nowMs - swapSince)
+      if (swap) {
+        const sy = moved.sy ?? 0
+        moved.sy = sy + (Math.min(sy, -SWAP_SINK) - sy) * swap.down + swap.hop
+        busy = 'full'
+      }
+      else if (swapSince !== undefined && nowMs > swapSince) {
+        swapSince = undefined
       }
 
       const decay = Math.exp(-dt / RESIDUAL_TAU_MS)
@@ -680,8 +973,17 @@ export function createPerformer(options: PerformerOptions = {}) {
         const scale = options.reducedMotion && MOTION_CHANNELS.has(channel) ? REDUCED_MOTION_SCALE : 1
         values[channel] = clamp(values[channel]! * scale)
       }
-      const gesture = playing && gestureNow(playing, nowMs)
-      return { values, yaw, busy, body, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS, ...(gesture ? { gesture } : {}), ...(cues.length > 0 ? { cues } : {}) }
+      // Her lids shut for the change, over whatever the face does with them.
+      if (swap && swap.shut > 0) {
+        for (const channel of ['eyeOpenL', 'eyeOpenR'] as const) {
+          const open = values[channel] ?? 0
+          values[channel] = open + (-1 - open) * swap.shut
+        }
+      }
+      if (held && nowMs >= held.until)
+        held = undefined
+      const gesture = held ? held.gesture : playing && gestureNow(playing, nowMs)
+      return { values, yaw, busy, body, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS, ...(gesture ? { gesture } : {}), ...(swap ? { swapping: true } : {}), ...(cues.length > 0 ? { cues } : {}) }
     },
   }
 }

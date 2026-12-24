@@ -91,6 +91,25 @@ describe('what an action shows at 216 by 312', () => {
   })
 })
 
+describe('the sway (PRO-1285)', () => {
+  const spec = deformSpecOf('feet', BODY, POSES)
+  const deform = createDeform(spec, 0, 0, 5)!
+  const feet = BODY.y + BODY.height
+
+  it('takes her middle and what is over it to the side, over soles that stay', () => {
+    expect(deform({ x: 100, y: feet })).toEqual({ x: 100, y: feet })
+    expect(deform({ x: 100, y: BODY.y }).x).toBeCloseTo(105, 6)
+    expect(deform({ x: 100, y: BODY.y }).y).toBeCloseTo(BODY.y, 6)
+    expect(createDeform(spec, 0, 0, 0)).toBeUndefined()
+  })
+
+  it('is no offset of the whole of her, and is not still', () => {
+    const transform = figureTransform({ sway: 4 }, DESIGN_SIZE.height, 'feet', BODY.width)
+    expect(transform).toMatchObject({ x: 0, sway: 4 })
+    expect(isStill(transform)).toBe(false)
+  })
+})
+
 describe('the bend (PRO-1235)', () => {
   const spec = deformSpecOf('feet', BODY, POSES)
   const deform = createDeform(spec, 0.2)!

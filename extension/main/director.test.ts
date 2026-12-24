@@ -10,9 +10,9 @@ import { RubDetector, ShakeDetector } from './gestures'
 import { FADE_WINDOW_MS } from './life/fading'
 import { Petting } from './life/petting'
 import { FakeClock } from './test-support'
-import { PRIORITY, TRIGGERS } from './triggers'
+import { IDLE_BLINKS, PRIORITY, TRIGGERS } from './triggers'
 
-function setup(options: { random?: () => number, hour?: number } = {}) {
+function setup(options: { random?: () => number, hour?: number, travelling?: boolean } = {}) {
   const clock = new FakeClock()
   const sent: Array<Record<string, unknown>> = []
   const calm = { on: false }
@@ -31,6 +31,8 @@ function setup(options: { random?: () => number, hour?: number } = {}) {
     random: options.random ?? (() => 0),
     hour: () => options.hour ?? 14,
     cursor: () => ({ x: 0.5, y: 0 }),
+    // On her way somewhere she begins no scene of her own, so only her blinks and looks are left.
+    travelling: () => options.travelling ?? false,
   })
   /** What was sent since the last call. */
   const take = () => sent.splice(0)
@@ -461,6 +463,25 @@ describe('the idle time', () => {
     expect(seen.some(item => item.gaze !== undefined)).toBe(true)
     for (const item of seen.filter(item => item.action !== undefined))
       expect(item.idle).toBe(true)
+  })
+
+  it('picks her blinks 20, 3, and 2 in 25, and no double one twice in a row (PRO-1285)', () => {
+    const shares = IDLE_BLINKS.reduce<Record<string, number>>((all, name) => ({ ...all, [name]: (all[name] ?? 0) + 1 }), {})
+    expect(shares).toEqual({ blink: 20, blinkSlow: 3, blinkDouble: 2 })
+    // This number picks the double blink every time.
+    const t = setup({ random: () => 0.999999, travelling: true })
+    t.director.start()
+    const blinks = actions(watch(t, 60_000))
+    expect(blinks.slice(0, 4)).toEqual(['blinkDouble', 'blink', 'blinkDouble', 'blink'])
+  })
+
+  it.each([0, 0.4, 0.999999])('looks several ways, none of the last two again (random %d) (PRO-1285)', (value) => {
+    const t = setup({ random: () => value, travelling: true })
+    t.director.start()
+    const looks = watch(t, 600_000).flatMap(item => (item.gaze ? [String(item.gaze)] : []))
+    expect(looks.length).toBeGreaterThan(8)
+    for (let index = 2; index < looks.length; index += 1)
+      expect([looks[index - 1], looks[index - 2]]).not.toContain(looks[index])
   })
 
   it('waits while she speaks and stops with dispose', () => {

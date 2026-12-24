@@ -19,12 +19,13 @@
 import type { Rect, Size } from './geometry'
 import type { PoseGeometry } from './pose-anchors'
 
-export type BodyKey = 'x' | 'tilt' | 'sx' | 'sy' | 'bend' | 'bow' | 'lift' | 'sink'
+export type BodyKey = 'x' | 'sway' | 'tilt' | 'sx' | 'sy' | 'bend' | 'bow' | 'lift' | 'sink'
 
 /**
  * The offsets of an action from her rest.
  *
  * - `x`: to the right, in points of the design window.
+ * - `sway`: her middle and what is over it to the right, in the same points, over soles that stay.
  * - `tilt`: in degrees. Above 0 the top goes to the right.
  * - `sx` and `sy`: added to a scale of 1, so -0.1 is a tenth narrower or lower.
  * - `bend`: the angle of the upper body in degrees. Above 0 the far end goes to the right.
@@ -32,14 +33,14 @@ export type BodyKey = 'x' | 'tilt' | 'sx' | 'sy' | 'bend' | 'bow' | 'lift' | 'si
  */
 export type BodyValues = Partial<Record<BodyKey, number>>
 
-export const BODY_KEYS: readonly BodyKey[] = Object.freeze(['x', 'tilt', 'sx', 'sy', 'bend', 'bow', 'lift', 'sink'])
+export const BODY_KEYS: readonly BodyKey[] = Object.freeze(['x', 'sway', 'tilt', 'sx', 'sy', 'bend', 'bow', 'lift', 'sink'])
 
 /** The frame that the numbers of the tracks are written for: that of her window at the size 0.6 (see `stage-frame.ts`). */
 export const DESIGN_SIZE = Object.freeze({ width: 216, height: 312 })
 /** With reduced motion, the transform goes this much of the way. */
 export const REDUCED_FIGURE_SCALE = 0.3
 /** Below this, a value is no offset. */
-export const BODY_EPSILON: Readonly<Record<BodyKey, number>> = Object.freeze({ x: 0.05, tilt: 0.02, sx: 0.001, sy: 0.001, bend: 0.05, bow: 0.001, lift: 0.001, sink: 0.001 })
+export const BODY_EPSILON: Readonly<Record<BodyKey, number>> = Object.freeze({ x: 0.05, sway: 0.05, tilt: 0.02, sx: 0.001, sy: 0.001, bend: 0.05, bow: 0.001, lift: 0.001, sink: 0.001 })
 /** Half of the distance between the outer edges of her shoes, as a share of the width of the drawn body. */
 export const FOOT_HALF_WIDTH = 0.18
 /** No squash and no stretch changes a side by more than this share. */
@@ -86,13 +87,15 @@ export interface FigureTransform {
   bend: number
   /** The share of the fold above the waist. */
   bow: number
+  /** Her middle to the side, in points of the window. */
+  sway?: number
 }
 
 export const IDENTITY: Readonly<FigureTransform> = Object.freeze({ x: 0, y: 0, angle: 0, scaleX: 1, scaleY: 1, bend: 0, bow: 0 })
 
 export function isStill(transform: Readonly<FigureTransform>): boolean {
   return transform.x === 0 && transform.y === 0 && transform.angle === 0 && transform.scaleX === 1 && transform.scaleY === 1
-    && transform.bend === 0 && transform.bow === 0
+    && transform.bend === 0 && transform.bow === 0 && !transform.sway
 }
 
 /** What she rests on. `air` is nothing: she turns about her middle. */
@@ -152,9 +155,12 @@ function smooth(value: number): number {
  * The middle line of her turns by an angle that grows from nothing near the resting point to the full angle
  * at the chest, and keeps its length. Each level of her turns with the line. So the shoes do not move at all,
  * the waist curves, and the head goes over without a change of its shape.
+ *
+ * `sway` moves her to the side by this many points of the window: nothing where the bend begins, and all of
+ * it from the waist up.
  */
-export function createDeform(spec: DeformSpec, bend: number, bow = 0): Deform | undefined {
-  if ((bend === 0 && bow === 0) || !(spec.length > 0))
+export function createDeform(spec: DeformSpec, bend: number, bow = 0, sway = 0): Deform | undefined {
+  if ((bend === 0 && bow === 0 && sway === 0) || !(spec.length > 0))
     return undefined
   const step = spec.length * BEND_REACH / BEND_STEPS
   const angleAt = (s: number): number => bend * smooth((s / spec.length - BEND_FROM) / (BEND_TO - BEND_FROM))
@@ -189,8 +195,9 @@ export function createDeform(spec: DeformSpec, bend: number, bow = 0): Deform | 
     const inside = rest <= step
     const x = across[index]! + (inside ? (across[index + 1]! - across[index]!) * (rest / step) : Math.sin(bend) * rest)
     const h = along[index]! + (inside ? (along[index + 1]! - along[index]!) * (rest / step) : Math.cos(bend) * rest)
+    const aside = sway === 0 ? 0 : sway * smooth((s - fixed) / (waist - fixed))
     return {
-      x: spec.x + x + d * Math.cos(angle),
+      x: spec.x + x + aside + d * Math.cos(angle),
       y: spec.y + sign * h - sign * d * Math.sin(angle),
     }
   }
@@ -222,6 +229,7 @@ export function figureTransform(
     scaleY: 1 + (values.sy ?? 0),
     bend: (values.bend ?? 0) * Math.PI / 180,
     bow: Math.max(0, values.bow ?? 0),
+    ...(values.sway ? { sway: values.sway * windowHeight / DESIGN_SIZE.height } : {}),
   }
 }
 
@@ -301,7 +309,7 @@ export function keepInWindow(transform: Readonly<FigureTransform>, pivot: Point,
     result.scaleY = Math.min(result.scaleY, Math.max(1, (window.height - pivot.y) / below))
   result.scaleX = Math.min(result.scaleX, Math.max(1, window.width / body.width))
 
-  const measure = (x: number): Rect => transformedBounds({ ...result, x }, pivot, body, spec && createDeform(spec, result.bend, result.bow))
+  const measure = (x: number): Rect => transformedBounds({ ...result, x }, pivot, body, spec && createDeform(spec, result.bend, result.bow, result.sway))
   let bounds = measure(result.x)
   // A bend gives way before she slides, so that the feet stay where they are.
   for (let step = 0; step < 12 && result.bend !== 0 && (bounds.x < 0 || bounds.x + bounds.width > window.width); step += 1) {

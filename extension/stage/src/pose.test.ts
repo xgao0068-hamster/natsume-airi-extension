@@ -8,7 +8,7 @@ import { parseMultiAngleManifest } from './multi-angle'
 import type { PoseId } from './pose'
 
 import { GESTURE_NAMES, GESTURES, isGesture } from '../../shared/performances'
-import { swingValue } from './gesture'
+import { gestureValues } from './gesture'
 import { anchorsUrl, DEFAULT_POSE_ID, POSE_IDS, PRELOAD_POSE_IDS, poseOfMotion, POSES, poseManifestUrl } from './pose'
 import { parsePoseAnchors } from './pose-anchors'
 
@@ -178,7 +178,6 @@ describe('the models of the gestures (PRO-1237)', () => {
       const gesture = GESTURES[name]
       const used = [
         ...Object.keys('limits' in gesture ? gesture.limits : {}),
-        ...('swing' in gesture ? [gesture.swing.parameter] : []),
         ...('curves' in gesture ? gesture.curves.map(curve => curve.parameter) : []),
         ...('knees' in gesture ? [gesture.knees.parameter] : []),
       ]
@@ -187,18 +186,17 @@ describe('the models of the gestures (PRO-1237)', () => {
     }
   })
 
-  it('waves the way the motion file of the art does', () => {
+  it('waves within the range that the motion file of the art uses', () => {
     const motion = readJson(join(front('wave'), 'wave.motion3.json'))
     const segments: number[] = motion.Curves.find((curve: any) => curve.Id === 'ParamWave').Segments
     // The first point, and then `[0, t, value]` for each straight segment.
-    const points: Array<[number, number]> = [[segments[0]!, segments[1]!]]
-    for (let i = 2; i < segments.length; i += 3) {
-      expect(segments[i]).toBe(0)
-      points.push([segments[i + 1]!, segments[i + 2]!])
+    const values = [segments[1]!]
+    for (let i = 2; i < segments.length; i += 3)
+      values.push(segments[i + 2]!)
+    for (let at = 0; at <= GESTURES.wave.ms; at += 16) {
+      const value = gestureValues('wave', at)[0]!.value
+      expect(value, `at ${at}`).toBeGreaterThanOrEqual(Math.min(...values))
+      expect(value, `at ${at}`).toBeLessThanOrEqual(Math.max(...values))
     }
-    const period = GESTURES.wave.swing.periodMs
-    expect(period).toBe(motion.Meta.Duration * 1000)
-    for (const [seconds, value] of points.slice(0, -1))
-      expect(swingValue('wave', seconds * 1000)!.value, `at ${seconds}`).toBeCloseTo(value, 1)
   })
 })
