@@ -351,7 +351,8 @@ describe('the soft skirt on the picture (PRO-1261)', () => {
     const rest = { puff: 0, sway: 0 }
     const soft = { puff: [1, 0.8, 0.5, 0.2, 0], sway: [0, 0, 0, 0, 0], frill: rest, apron: rest, bow: rest, breeze: [0, 0, 0, 0, 0] }
     const deform = createClothDeform(SKIRT, { puff: 0, sway: 0, hair: 0, soft }, 1)!
-    const lift = (dx: number) => SKIRT.hem - deform({ x: SKIRT.x + dx, y: SKIRT.hem }).y
+    // Above the band of the frill, which lags on its own.
+    const lift = (dx: number) => 220 - deform({ x: SKIRT.x + dx, y: 220 }).y
     expect(lift(-60)).toBeGreaterThan(lift(60) + 1)
   })
 })

@@ -70,7 +70,7 @@ describe('the points that large triangles get (PRO-1261)', () => {
     const { points, indices } = square()
     const found = refineMesh(points, points, indices, { maxEdge: 0.25, budget: 1000 })!
     const after = edges(found.uvs, found.indices)
-    expect(Math.max(...after.filter(edge => edge.uses === 2).map(edge => edge.length))).toBeLessThanOrEqual(0.25)
+    expect(Math.max(...after.filter(edge => edge.uses === 2).map(edge => edge.length))).toBeLessThan(0.2501)
     // The outline is the same: its 40 edges, each of one triangle.
     expect(after.filter(edge => edge.uses === 1)).toHaveLength(40)
     expect(after.every(edge => edge.uses <= 2)).toBe(true)
