@@ -54,7 +54,7 @@ import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from '.
 import { BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
 import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
-import { clampHead, gesturesToRelease, headLimitsOf, isLateGesture, swingValue, wantedPoseOf } from './gesture'
+import { clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, wantedPoseOf } from './gesture'
 import { bendTurnAt, hairRuleOf } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
 import { findPins } from './hair-paint'
@@ -591,24 +591,24 @@ export class StageScene {
       writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'late')
       writePose(core, this.poseValues)
       this.writePreview(core as unknown as HairCore)
-      // The library puts the parameters back after the update, so the tilt is read here.
-      if (loaded.hair?.perUnit)
-        loaded.tilt = core.getParameterValueById('ParamAngleZ')
       writeLift(core as unknown as LiftCore, looseEnds, this.previewPose?.lift || this.thrown.lift)
       const speech = this.speech
       if (speech)
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
-      const gesture = this.frame.gesture
-      if (gesture && gesture.name === loaded.pose) {
-        const swing = swingValue(gesture.name, gesture.elapsedMs, this.reducedMotion)
-        if (swing)
-          core.setParameterValueById(swing.parameter, swing.value)
+      if (isGesture(loaded.pose)) {
+        const gesture = this.frame.gesture
+        const elapsedMs = gesture?.name === loaded.pose ? gesture.elapsedMs : undefined
+        for (const { parameter, value } of gestureValues(loaded.pose, elapsedMs, this.reducedMotion))
+          core.setParameterValueById(parameter, value)
       }
       // What the motions, the face, and the action gave the eyes: they shut at once and open slowly.
       for (const [index, id] of EYE_OPEN.entries())
         core.setParameterValueById(id, loaded.lids[index]!.step(core.getParameterValueById(id), this.frameTime))
-      // Last, so that nothing turns the head past what the art of the pose can show.
-      clampHead(core, headLimitsOf(loaded.pose))
+      // Last, so that nothing goes past what the art of the pose can show.
+      clampPose(core, limitsOf(loaded.pose))
+      // The library puts the parameters back after the update, so the tilt is read here: the one of the meshes.
+      if (loaded.hair?.perUnit)
+        loaded.tilt = core.getParameterValueById('ParamAngleZ')
     })
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     const draw = internalModel.draw.bind(internalModel)
@@ -1504,16 +1504,17 @@ export class StageScene {
     if (!BLINK_ACTIONS.includes(name))
       this.actionTicket += 1
     const front = (this.suite?.selector.current.switchId ?? 0) === 0
-    if (!isGesture(name) || wantedPoseOf(this.motion.state, name, front) !== name) {
-      this.startAction(name, idle)
+    const played = playedAction(name, this.motion.state, front)
+    if (!isGesture(played) || wantedPoseOf(this.motion.state, played, front) !== played) {
+      this.startAction(played, idle)
       return
     }
     // Its pose and its time start together, once the model is there.
     const ticket = this.actionTicket
     const askedAt = performance.now()
-    void this.loadGesture(name).then(() => {
+    void this.loadGesture(played).then(() => {
       if (!this.destroyed && ticket === this.actionTicket && !isLateGesture(askedAt, performance.now()))
-        this.startAction(name, idle)
+        this.startAction(played, idle)
     })
   }
 

@@ -287,17 +287,26 @@ leaves. With reduced motion it only fades.
 
 ### The gestures
 
-`models/natsume/wave/`, `chin/`, and `hips/` are suites with the front only, on the canvas of the standing pose, with
-the head and the feet at the same places. So they need no anchors, and a change to one does not move her. The wave
-and the chin on the hand are the art with the repaired arms and the older face for now.
+`models/natsume/wave/`, `chin/`, `hips/`, `giggle/`, `shush/`, `readPaper/`, `holdTea/`, and `bigStretch/` are suites
+with the front only, on the canvas of the standing pose, with the head and the feet at the same places. So they need
+no anchors, and a change to one does not move her. The wave and the chin on the hand are the art with the repaired
+arms and the older face for now.
 
 - A gesture is an action with the name of its pose (`GESTURES` in `shared/performances.ts`): the main layer picks it
   like any other action, from the trigger table, her scenes (`main/life/scenes.ts`), and petting. A new one is its suite and one row there.
 - The pose shows while the action runs, and only while she stands and faces the front (`gesture.ts`). Elsewhere she
-  does the tilt of the head only. A change of the body, another action, a turn, or a stop ends it, so she can be
+  does the head and the face of the action only, and `bigStretch` gives its place to the older `stretch`. A change of the body, another action, a turn, or a stop ends it, so she can be
   picked up at any time. The change into it and back out of it takes 150 ms, or less in a throw.
 - The wave moves `ParamWave` along the curve of the motion file of the art. With the chin on the hand the head turns
   no farther than 15 degrees to a side, 12 up or down, and 10 of tilt: beyond it the collar opens.
+- The hands of PRO-1258 move their parameter once in the time of the action (`curves`), with a rest at both ends.
+  Their limits keep out what breaks in the art: 6 degrees of the head with the hand at the mouth, 12 to a side and of
+  tilt with the paper, 10, 10, and 8 in the stretch, and 0.35 of the lift of the cup. The steam of the tea comes and
+  goes with the cup, and is off while the pose only fades, because the model starts with it on.
+- Where they come: a giggle takes turns after praise, a thing done, and a pat on the head; a finger to her lips for
+  the quiet of her menu and for a mute; the paper for the calendar, the list, and a scene beside your work; tea for
+  the tea reminder and a scene of the afternoon; the stretch for a long sitting, a long time alone, and a wake.
+  Do-not-disturb and a meeting hide her at once, so they have none.
 - A suite loads when the gesture is wanted. The pose and the time of the action start together when the model is
   there; after 1.5 seconds it is given up. The last gesture is released when it was off the screen for 60 seconds,
   and an older one as soon as it is off the screen or another one loads.

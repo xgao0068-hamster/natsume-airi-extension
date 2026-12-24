@@ -14,6 +14,8 @@ interface Reading { volume?: number, muted?: boolean }
 export function pickVolume(from: Reading, to: Reading): string | undefined {
   if (from.muted && to.muted === false)
     return 'unmute'
+  if (from.muted === false && to.muted)
+    return 'mute'
   if (to.muted || from.volume === undefined || to.volume === undefined || Math.abs(to.volume - from.volume) < 1)
     return undefined
   return `${to.volume > from.volume ? 'volUp' : 'volDown'}${volumeLevel(to.volume)}`

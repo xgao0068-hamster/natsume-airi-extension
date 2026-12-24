@@ -17,7 +17,7 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/bubble.ts` | The bubble on the page. |
 | `src/multi-angle.ts`, `src/body-turn.ts` | The directions of a suite: which one owns a yaw, the 4 degree hysteresis, and the crossfade. |
 | `src/pose.ts`, `src/pose-anchors.ts` | The registry of the poses (standing, carried, sit), and the anchors of the art: the seat line, the grip point, and where each pose is placed. |
-| `src/gesture.ts` | The gestures: when their pose shows, the swing of the wave, the limits of the head, and when a model is released. |
+| `src/gesture.ts` | The gestures: when their pose shows, how their parts move, what stays within a limit, what plays instead where the pose cannot show, and when a model is released. |
 | `src/pose-motion.ts` | What the body adds to a pose: the sway of a held body, and the make-do air and landing. |
 | `src/seat-hint.ts`, `src/seat-hint-view.ts` | The line of the seat and the board under her: the places (tested) and the page (on the black-box list). |
 | `src/placement.ts`, `src/model-fit.ts` | Where her feet stand in the window, and the generic fit that is the fallback. |
@@ -60,7 +60,7 @@ one, put its suite in `models/natsume/<name>/` and add one row to `GESTURES` in 
 a state of the body shows also needs a line in `poseOfMotion` (`src/pose.ts`) and its anchors.
 
 The standing pose has six directions. The carried pose (`carry`), the sit pose (`sit`), and the gestures (`wave`,
-`chin`, `hips`) have the front only. Their
+`chin`, `hips`, `giggle`, `shush`, `readPaper`, `holdTea`, `bigStretch`) have the front only. Their
 files are the runtime files of the art (the model, the moc, the texture, the physics, the display info, the
 expressions, and the motions). The layered source files and the check scripts are not in this repository.
 `models/natsume/pose-anchors.json` has the seat surface of the sit pose and the grip point of the carried pose, in

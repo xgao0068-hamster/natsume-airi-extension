@@ -419,7 +419,7 @@ describe('away and back', () => {
     const woke = back(t)
     expect(faces(woke)).toContain('startled')
     expect(t.director.scene).toBe('wake')
-    expect(actions(t.run(5000))).toContain('deepBreath')
+    expect(actions(t.run(5000))).toContain('bigStretch')
   })
 
   it('plays the full wake four times a day, and then only lifts her head', () => {
