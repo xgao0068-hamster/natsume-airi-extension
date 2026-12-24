@@ -18,7 +18,7 @@
  * from the expression files of the art. The black-box test judges the look, and a wrong sign is changed here.
  */
 
-import type { ActionName, FaceName, GestureName } from '../../shared/performances'
+import type { ActionName, FaceName, GestureName, SymbolName } from '../../shared/performances'
 import type { BodyKey } from './figure-motion'
 
 import { ACTION_MS, GESTURE_NAMES, GESTURES } from '../../shared/performances'
@@ -286,7 +286,17 @@ export interface ActionTracks {
   body?: BodyTracks
 }
 
+/** Something that comes at a moment of an action and is no channel: a comic mark, or a word in the bubble. */
+export interface ActionCue {
+  mark?: SymbolName
+  say?: string
+}
+
 export interface ActionDefinition extends ActionTracks {
+  /** When each cue comes, as `[t, cue]` in the order of `t`. */
+  cues?: ReadonlyArray<readonly [number, ActionCue]>
+  /** It acts with its own faces and moves fast: it plays in full also by herself, and ends when she is picked up. */
+  lively?: boolean
   label: string
   durationMs: number
   /** The most that this action changes her height or her width, as a share. */
@@ -331,7 +341,7 @@ function both(channel: 'eyeOpen', track: Track): Partial<Record<Channel, Track>>
   return { [`${channel}L`]: track, [`${channel}R`]: track }
 }
 
-type ActionExtra = Partial<Pick<ActionDefinition, 'yaw' | 'front' | 'squash' | 'mirror' | 'stiffness'>>
+type ActionExtra = Partial<Pick<ActionDefinition, 'yaw' | 'front' | 'squash' | 'mirror' | 'stiffness' | 'cues' | 'lively'>>
 
 function action(
   name: ActionName,
@@ -368,6 +378,243 @@ function turn(name: 'turnLeft' | 'turnRight', label: string, side: -1 | 1): Acti
 /** A gesture moves the head only: the arms are in the art of its pose. */
 function gestureAction(name: GestureName): ActionDefinition {
   return action(name, GESTURES[name].label, { headZ: hold(GESTURES[name].tilt, 0.15, 0.85) })
+}
+
+/** How long a face of an action takes to come in, and the last one to go. */
+const ACT_IN_MS = 110
+const ACT_OUT_MS = 260
+
+/** A face of an action: one of the table, or channels of its own. */
+type Look = FaceName | ChannelValues
+
+/**
+ * The faces of an action as tracks: each one comes at its `t` and stays until the next one. The head and the
+ * body of a face of the table are left out, because the action moves them itself.
+ */
+function acting(name: ActionName, ...phases: Array<readonly [number, Look]>): Partial<Record<Channel, Track>> {
+  const looks = phases.map(([at, look]) => [at, typeof look === 'string' ? FACES[look].channels : look] as const)
+  const channels = new Set(looks.flatMap(([, look]) => Object.keys(look) as Channel[]).filter(channel => !CHANNEL_GROUPS[channel]))
+  const into = ACT_IN_MS / ACTION_MS[name]
+  const tracks: Partial<Record<Channel, Track>> = {}
+  for (const channel of channels) {
+    const points: Array<readonly [number, number]> = [[0, 0]]
+    let before = 0
+    for (const [at, look] of looks) {
+      const value = look[channel] ?? 0
+      points.push([at, before], [at + into, value])
+      before = value
+    }
+    points.push([1 - ACT_OUT_MS / ACTION_MS[name], before], [1, 0])
+    tracks[channel] = points
+  }
+  return tracks
+}
+
+/** Eyes that shine: wide, the irises large so that the light in them shows. */
+const STARRY: ChannelValues = { eyeOpenL: 0.45, eyeOpenR: 0.45, ballForm: 1, browY: 0.8, mouthForm: 0.8, mouthOpen: 0.4, cheek: 0.8 }
+/** Heavy lids that are not closed. */
+const DROWSY: ChannelValues = { eyeOpenL: -0.55, eyeOpenR: -0.55, browY: -0.3, mouthForm: -0.1 }
+
+type ActName = 'hop' | 'hopTwice' | 'spin' | 'stepDance' | 'fidget' | 'huffStomp' | 'sneeze' | 'hiccup' | 'popUp' | 'halfHide' | 'nodOff' | 'starryEyes' | 'puffChest' | 'squirm' | 'jumpBack'
+
+/**
+ * The cute ones (PRO-1247). Each winds up, goes past, bounces back, and often holds for a moment. Then comes
+ * half a beat in which she acts as if nothing had happened.
+ */
+const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
+  hop: action('hop', '原地小跳', {
+    ...acting('hop', [0, 'expectant'], [0.24, 'bliss'], [0.56, 'smile'], [0.74, 'awkward']),
+    headY: keys([0.1, -0.5], [0.3, 0.55], [0.46, -0.45], [0.58, 0.15]),
+    headZ: keys([0.3, 0.35], [0.5, -0.1], [0.72, 0], [0.82, -0.25], [0.92, -0.25]),
+    armL: keys([0.1, -0.3], [0.3, 0.9], [0.46, -0.5], [0.6, 0.2]),
+    armR: keys([0.1, -0.3], [0.3, 0.9], [0.46, -0.5], [0.6, 0.2]),
+  }, {
+    lift: keys([0.18, 0], [0.31, 0.11], [0.44, 0], [0.5, 0.02], [0.56, 0]),
+    sy: keys([0.14, -0.09], [0.22, 0.05], [0.31, 0.02], [0.46, -0.085], [0.56, 0.035], [0.66, -0.01]),
+  }, { squash: 0.1, stiffness: 2.2, lively: true, cues: [[0.24, { mark: 'sparkle' }]] }),
+  hopTwice: action('hopTwice', '开心连跳两下', {
+    ...acting('hopTwice', [0, 'smile'], [0.2, 'bliss'], [0.68, STARRY], [0.8, 'awkward']),
+    headY: keys([0.08, -0.45], [0.22, 0.5], [0.34, -0.4], [0.48, 0.65], [0.63, -0.5], [0.72, 0.15]),
+    headZ: keys([0.22, -0.4], [0.48, 0.45], [0.68, -0.15], [0.82, 0.2], [0.92, 0.2]),
+    armL: keys([0.22, 0.9], [0.34, -0.4], [0.48, 1], [0.63, -0.5], [0.72, 0.2]),
+    armR: keys([0.22, 0.9], [0.34, -0.4], [0.48, 1], [0.63, -0.5], [0.72, 0.2]),
+  }, {
+    lift: keys([0.13, 0], [0.22, 0.08], [0.31, 0], [0.38, 0], [0.48, 0.12], [0.59, 0], [0.65, 0.02], [0.7, 0]),
+    sy: keys([0.09, -0.08], [0.16, 0.045], [0.33, -0.085], [0.41, 0.05], [0.48, 0.025], [0.62, -0.095], [0.71, 0.04], [0.8, -0.012]),
+    bend: keys([0.22, -3], [0.48, 3.5], [0.66, -1.5]),
+  }, { squash: 0.1, stiffness: 2.2, lively: true, cues: [[0.2, { mark: 'note' }], [0.48, { mark: 'flower' }]] }),
+  spin: action('spin', '转一圈', {
+    ...acting('spin', [0, 'expectant'], [0.3, 'bliss'], [0.7, 'startled'], [0.82, 'serious']),
+    headZ: keys([0.08, 0.45], [0.2, -0.55], [0.5, -0.4], [0.68, -0.5], [0.77, 0.55], [0.86, -0.15]),
+    bodyZ: keys([0.08, 0.3], [0.22, -0.45], [0.6, -0.3], [0.76, 0.5], [0.87, -0.15]),
+    armL: keys([0.08, -0.4], [0.24, 0.9], [0.68, 0.9], [0.8, -0.3]),
+    armR: keys([0.08, -0.4], [0.24, 0.9], [0.68, 0.9], [0.8, -0.3]),
+  }, {
+    bend: keys([0.08, 4], [0.22, -3], [0.66, -3], [0.76, 6], [0.86, -2.5], [0.93, 1]),
+    lift: keys([0.14, 0], [0.28, 0.05], [0.5, 0.02], [0.64, 0.045], [0.72, 0]),
+    sy: keys([0.1, -0.055], [0.26, 0.04], [0.66, 0.025], [0.75, -0.055], [0.85, 0.02]),
+  }, {
+    squash: 0.08,
+    stiffness: 1.8,
+    lively: true,
+    cues: [[0.3, { mark: 'note' }], [0.71, { mark: 'sweat' }]],
+    yaw: [[0.15, 45], [0.23, 90], [0.33, 180], [0.46, -90], [0.56, -45], [0.66, 0]],
+    front: {
+      tracks: {
+        ...acting('spin', [0, 'expectant'], [0.3, 'bliss'], [0.7, 'startled'], [0.82, 'serious']),
+        headZ: keys([0.2, -0.8], [0.4, 0.8], [0.6, -0.6], [0.76, 0.4]),
+        bodyZ: keys([0.22, -0.5], [0.42, 0.5], [0.62, -0.4], [0.78, 0.25]),
+      },
+      body: { bend: keys([0.2, -6], [0.4, 6], [0.6, -5], [0.76, 3]) },
+    },
+  }),
+  stepDance: action('stepDance', '左右小碎步', {
+    ...acting('stepDance', [0, 'smile'], [0.24, 'bliss'], [0.62, 'wink'], [0.82, 'serious']),
+    headZ: keys([0.08, 0.3], [0.19, -0.6], [0.31, 0.6], [0.43, -0.6], [0.55, 0.6], [0.67, -0.7], [0.78, 0.15]),
+    bodyZ: keys([0.19, -0.4], [0.31, 0.4], [0.43, -0.4], [0.55, 0.4], [0.67, -0.5], [0.79, 0.1]),
+    armL: keys([0.19, 0.7], [0.31, -0.5], [0.43, 0.7], [0.55, -0.5], [0.67, 0.9]),
+    armR: keys([0.19, -0.5], [0.31, 0.7], [0.43, -0.5], [0.55, 0.7], [0.67, -0.3]),
+  }, {
+    x: keys([0.08, 3], [0.19, -10], [0.31, 10], [0.43, -10], [0.55, 10], [0.67, -12], [0.78, 2]),
+    bend: keys([0.19, 3.5], [0.31, -3.5], [0.43, 3.5], [0.55, -3.5], [0.67, 4.5], [0.79, -1]),
+    lift: keys([0.1, 0], [0.13, 0.025], [0.19, 0], [0.25, 0.025], [0.31, 0], [0.37, 0.025], [0.43, 0], [0.49, 0.025], [0.55, 0], [0.61, 0.035], [0.67, 0]),
+    sy: keys([0.13, 0.025], [0.19, -0.045], [0.25, 0.025], [0.31, -0.045], [0.37, 0.025], [0.43, -0.045], [0.49, 0.025], [0.55, -0.045], [0.61, 0.03], [0.67, -0.055], [0.77, 0.012]),
+  }, { mirror: true, stiffness: 2, lively: true, cues: [[0.2, { mark: 'note' }]] }),
+  fidget: action('fidget', '踮脚小跺步', {
+    ...acting('fidget', [0, 'worried'], [0.3, 'aggrieved'], [0.62, 'puffed'], [0.78, 'awkward']),
+    headY: keys([0.12, 0.45], [0.6, 0.35], [0.7, -0.3], [0.8, 0]),
+    headZ: keys([0.2, -0.35], [0.34, 0.35], [0.48, -0.35], [0.6, 0.3], [0.82, -0.2], [0.92, -0.2]),
+    armL: through(0.6, -0.6, 0.7, -0.7, 0.6, -0.4, 0.2),
+    armR: through(-0.6, 0.6, -0.7, 0.7, -0.6, 0.4, -0.2),
+  }, {
+    lift: keys([0.1, 0], [0.17, 0.035], [0.22, 0.008], [0.28, 0.035], [0.33, 0.008], [0.39, 0.04], [0.44, 0.008], [0.5, 0.04], [0.55, 0.008], [0.61, 0.045], [0.67, 0]),
+    sy: keys([0.08, -0.04], [0.17, 0.045], [0.22, -0.02], [0.28, 0.045], [0.33, -0.02], [0.39, 0.05], [0.44, -0.02], [0.5, 0.05], [0.55, -0.02], [0.61, 0.055], [0.69, -0.055], [0.8, 0.012]),
+    x: keys([0.17, -4], [0.28, 4], [0.39, -4], [0.5, 4], [0.61, -3]),
+  }, { mirror: true, stiffness: 2.4, lively: true, cues: [[0.14, { mark: 'sweat' }]] }),
+  huffStomp: action('huffStomp', '鼓腮跺一下脚', {
+    ...acting('huffStomp', [0, 'pout'], [0.18, 'puffed'], [0.64, 'speechless'], [0.8, 'serious']),
+    headY: keys([0.24, 0.55], [0.34, 0.6], [0.41, -0.55], [0.5, -0.15], [0.62, -0.2], [0.72, 0]),
+    headX: keys([0.44, 0], [0.54, -0.8], [0.66, -0.75], [0.8, 0]),
+    headZ: keys([0.24, -0.3], [0.41, 0.25], [0.54, -0.2], [0.7, 0]),
+    armL: keys([0.3, 0.8], [0.41, -0.8], [0.52, 0.2]),
+    armR: keys([0.3, 0.8], [0.41, -0.8], [0.52, 0.2]),
+  }, {
+    lift: keys([0.18, 0], [0.31, 0.07], [0.35, 0.065], [0.4, 0]),
+    sy: keys([0.14, -0.035], [0.3, 0.05], [0.42, -0.095], [0.51, 0.03], [0.6, -0.015]),
+    x: keys([0.4, 0], [0.43, -3], [0.46, 3], [0.49, -2], [0.52, 0]),
+  }, { squash: 0.1, mirror: true, stiffness: 2.4, lively: true, cues: [[0.41, { mark: 'vein' }], [0.54, { mark: 'dust' }]] }),
+  sneeze: action('sneeze', '打喷嚏', {
+    // The nose itches, she draws breath twice, holds it, and it comes.
+    ...acting('sneeze', [0, 'puzzled'], [0.14, 'yawn'], [0.4, 'brace'], [0.52, { ...FACES.squeeze.channels, mouthOpen: 0.95, jaw: 0.7 }], [0.66, 'startled'], [0.8, 'blank']),
+    headY: keys([0.16, 0.35], [0.22, 0.2], [0.34, 0.75], [0.42, 0.85], [0.5, 0.9], [0.55, -0.95], [0.63, -0.55], [0.7, 0.45], [0.8, 0]),
+    headZ: keys([0.14, 0.25], [0.42, -0.1], [0.55, 0.2], [0.68, -0.3], [0.82, 0.15], [0.92, 0.15]),
+    lean: keys([0.34, -0.45], [0.5, -0.6], [0.55, 0.9], [0.65, 0.4], [0.72, -0.3], [0.82, 0]),
+    bust: keys([0.34, 0.7], [0.5, 0.9], [0.55, -0.6], [0.68, 0.2]),
+    armL: keys([0.42, 0.4], [0.55, -0.7], [0.68, 0.9], [0.8, 0.2]),
+    armR: keys([0.42, 0.4], [0.55, -0.7], [0.68, 0.9], [0.8, 0.2]),
+  }, {
+    sy: keys([0.18, 0.025], [0.24, 0.01], [0.36, 0.055], [0.5, 0.06], [0.55, -0.095], [0.63, -0.04], [0.7, 0.045], [0.8, -0.012]),
+    bow: keys([0.5, 0], [0.55, 0.07], [0.62, 0.045], [0.7, 0]),
+    lift: keys([0.62, 0], [0.69, 0.05], [0.76, 0]),
+  }, { squash: 0.1, stiffness: 2.2, lively: true, cues: [[0.54, { say: '哈啾！' }], [0.66, { mark: 'exclaimDouble' }], [0.8, { mark: 'sweat' }]] }),
+  hiccup: action('hiccup', '打嗝', {
+    ...acting('hiccup', [0, 'blank'], [0.14, 'surprised'], [0.34, 'puzzled'], [0.64, 'aggrieved'], [0.82, 'serious']),
+    headY: keys([0.1, -0.15], [0.15, 0.55], [0.24, -0.1], [0.38, -0.15], [0.43, 0.6], [0.52, -0.1], [0.66, -0.15], [0.71, 0.75], [0.8, -0.2]),
+    headZ: keys([0.34, 0.3], [0.56, -0.35], [0.82, 0.2], [0.92, 0.2]),
+    bust: keys([0.15, 0.9], [0.24, -0.2], [0.43, 0.9], [0.52, -0.2], [0.71, 1], [0.8, -0.3]),
+    armL: keys([0.15, 0.5], [0.24, 0], [0.43, 0.6], [0.52, 0], [0.71, 0.8]),
+    armR: keys([0.15, 0.5], [0.24, 0], [0.43, 0.6], [0.52, 0], [0.71, 0.8]),
+  }, {
+    lift: keys([0.11, 0], [0.15, 0.035], [0.2, 0], [0.39, 0], [0.43, 0.04], [0.48, 0], [0.67, 0], [0.71, 0.055], [0.77, 0]),
+    sy: keys([0.11, -0.025], [0.15, 0.06], [0.21, -0.045], [0.27, 0], [0.39, -0.025], [0.43, 0.065], [0.49, -0.05], [0.55, 0], [0.67, -0.03], [0.71, 0.075], [0.78, -0.06], [0.86, 0.012]),
+  }, { squash: 0.09, stiffness: 2.8, lively: true, cues: [[0.14, { say: '嗝' }], [0.42, { say: '嗝' }], [0.7, { say: '嗝！' }]] }),
+  popUp: action('popUp', '沉下去再冒出头', {
+    ...acting('popUp', [0, 'mischief'], [0.3, 'blank'], [0.44, STARRY], [0.62, 'bliss'], [0.8, 'serious']),
+    headY: keys([0.1, 0.3], [0.2, -0.5], [0.4, 0.1], [0.5, 0.45], [0.66, -0.2], [0.76, 0.2]),
+    headZ: keys([0.44, 0], [0.52, 0.65], [0.6, 0.6], [0.7, -0.35], [0.82, 0.1]),
+    gazeX: keys([0.42, 0], [0.46, -0.9], [0.52, -0.9], [0.56, 0.9], [0.62, 0.9], [0.66, 0]),
+    armL: keys([0.62, 0], [0.68, 0.9], [0.78, -0.3]),
+    armR: keys([0.62, 0], [0.68, 0.9], [0.78, -0.3]),
+  }, {
+    // Down, a wait, her eyes over the edge, a look, and up with a hop.
+    sink: keys([0.11, 0], [0.24, 0.78], [0.38, 0.78], [0.46, 0.6], [0.6, 0.6], [0.64, 0.68], [0.7, 0]),
+    lift: keys([0.66, 0], [0.73, 0.09], [0.81, 0]),
+    sy: keys([0.09, -0.06], [0.18, 0.045], [0.3, 0], [0.62, 0], [0.64, -0.05], [0.71, 0.05], [0.82, -0.085], [0.91, 0.025]),
+  }, { squash: 0.1, mirror: true, stiffness: 2, lively: true, cues: [[0.45, { mark: 'sparkle' }], [0.74, { mark: 'flower' }]] }),
+  halfHide: action('halfHide', '躲一半探头', {
+    ...acting('halfHide', [0, 'shy'], [0.26, 'worried'], [0.42, 'expectant'], [0.66, 'startled'], [0.8, 'awkward']),
+    headZ: keys([0.14, -0.2], [0.38, -0.1], [0.48, 0.85], [0.62, 0.75], [0.69, -0.2], [0.8, 0]),
+    headX: keys([0.44, 0], [0.5, 0.5], [0.62, 0.45], [0.7, -0.2], [0.8, 0]),
+    gazeX: keys([0.34, 0], [0.42, 0.9], [0.62, 0.8], [0.68, -0.5], [0.78, 0]),
+    armL: keys([0.2, 0.7], [0.62, 0.6], [0.72, -0.3]),
+    armR: keys([0.2, 0.7], [0.62, 0.6], [0.72, -0.3]),
+  }, {
+    sink: keys([0.1, 0], [0.22, 0.56], [0.36, 0.52], [0.46, 0.4], [0.62, 0.4], [0.68, 0.66], [0.73, 0.64], [0.84, 0]),
+    bend: keys([0.34, -3], [0.48, 9], [0.62, 8], [0.7, -2], [0.84, 0]),
+    x: keys([0.38, -3], [0.48, 14], [0.62, 12], [0.7, -2]),
+    sy: keys([0.08, 0.025], [0.22, -0.055], [0.34, 0.01], [0.84, 0.045], [0.93, -0.03]),
+  }, { mirror: true, stiffness: 1.8, lively: true, cues: [[0.66, { mark: 'exclaim' }]] }),
+  nodOff: action('nodOff', '困得打晃再站直', {
+    ...acting('nodOff', [0, DROWSY], [0.3, 'sleepy'], [0.66, 'startled'], [0.78, 'serious']),
+    headY: keys([0.16, -0.35], [0.26, -0.15], [0.42, -0.65], [0.5, -0.4], [0.62, -0.9], [0.68, 0.6], [0.76, 0]),
+    headZ: keys([0.2, 0.55], [0.4, -0.6], [0.6, 0.75], [0.68, -0.15], [0.76, 0]),
+    bodyZ: keys([0.22, 0.45], [0.42, -0.5], [0.62, 0.6], [0.69, -0.2], [0.77, 0]),
+    armL: keys([0.62, 0], [0.69, 0.9], [0.78, -0.2]),
+    armR: keys([0.62, 0], [0.69, 0.9], [0.78, -0.2]),
+  }, {
+    bend: keys([0.2, 6], [0.4, -6.5], [0.61, 8], [0.69, -3], [0.77, 0]),
+    sy: keys([0.4, -0.02], [0.61, -0.05], [0.68, 0.055], [0.77, -0.02], [0.85, 0.008]),
+    lift: keys([0.63, 0], [0.69, 0.035], [0.74, 0]),
+  }, { mirror: true, lively: true, cues: [[0.12, { mark: 'zzz' }], [0.66, { mark: 'exclaim' }]] }),
+  starryEyes: action('starryEyes', '眼睛发亮往前探', {
+    ...acting('starryEyes', [0, 'surprised'], [0.22, STARRY], [0.72, 'awkward'], [0.86, 'serious']),
+    lean: keys([0.12, -0.5], [0.3, 1], [0.4, 0.85], [0.66, 0.9], [0.78, -0.35], [0.88, 0]),
+    headY: keys([0.12, 0.25], [0.3, -0.1], [0.4, 0.3], [0.66, 0.3], [0.78, -0.15]),
+    headZ: keys([0.32, 0.45], [0.48, -0.35], [0.62, 0.4], [0.76, -0.2], [0.9, -0.15]),
+    armL: keys([0.32, 0.8], [0.48, 0.4], [0.58, 0.8], [0.76, 0]),
+    armR: keys([0.32, 0.8], [0.48, 0.4], [0.58, 0.8], [0.76, 0]),
+  }, {
+    sy: keys([0.14, -0.045], [0.3, 0.075], [0.4, 0.055], [0.48, 0.07], [0.66, 0.06], [0.78, -0.035], [0.88, 0.01]),
+    lift: keys([0.2, 0], [0.3, 0.035], [0.38, 0.015], [0.46, 0.03], [0.54, 0]),
+  }, { squash: 0.08, stiffness: 1.6, lively: true, cues: [[0.24, { mark: 'sparkle' }], [0.46, { mark: 'heart' }]] }),
+  puffChest: action('puffChest', '得意挺胸晃两下', {
+    ...acting('puffChest', [0, 'smile'], [0.18, 'smug'], [0.44, 'bliss'], [0.74, 'awkward']),
+    lean: keys([0.1, 0.4], [0.24, -0.8], [0.66, -0.7], [0.78, 0.25], [0.88, 0]),
+    headY: keys([0.1, -0.25], [0.24, 0.8], [0.66, 0.7], [0.78, -0.2], [0.88, 0]),
+    headZ: keys([0.34, 0.6], [0.48, -0.55], [0.62, 0.55], [0.74, -0.15]),
+    bust: keys([0.1, -0.3], [0.24, 1], [0.66, 0.8], [0.78, -0.2]),
+    bodyZ: keys([0.34, 0.4], [0.48, -0.4], [0.62, 0.35], [0.74, -0.1]),
+  }, {
+    sy: keys([0.1, -0.045], [0.24, 0.06], [0.66, 0.045], [0.77, -0.035], [0.87, 0.01]),
+    bend: keys([0.34, 5], [0.48, -5], [0.62, 4.5], [0.74, -1.5]),
+    lift: keys([0.18, 0], [0.26, 0.025], [0.32, 0]),
+  }, { mirror: true, stiffness: 1.4, lively: true, cues: [[0.24, { mark: 'sparkle' }], [0.74, { mark: 'sweat' }]] }),
+  squirm: action('squirm', '害羞扭来扭去', {
+    ...acting('squirm', [0, 'surprised'], [0.14, 'shy'], [0.48, 'bliss'], [0.68, 'pout'], [0.84, 'serious']),
+    headY: keys([0.16, -0.6], [0.66, -0.5], [0.8, 0.2], [0.9, 0]),
+    headZ: keys([0.14, 0.3], [0.26, -0.65], [0.4, 0.55], [0.54, -0.6], [0.68, 0.45], [0.8, -0.15]),
+    bodyX: keys([0.26, 0.8], [0.4, -0.8], [0.54, 0.8], [0.68, -0.7], [0.8, 0.15]),
+    armL: keys([0.26, 0.6], [0.4, -0.4], [0.54, 0.6], [0.68, -0.4]),
+    armR: keys([0.26, -0.4], [0.4, 0.6], [0.54, -0.4], [0.68, 0.6]),
+    gazeX: keys([0.2, -0.7], [0.44, -0.6], [0.5, 0.2], [0.68, 0.8], [0.82, 0]),
+  }, {
+    bend: keys([0.14, 2.5], [0.26, -5], [0.4, 5], [0.54, -5], [0.68, 4], [0.8, -1]),
+    x: keys([0.26, -4], [0.4, 4], [0.54, -4], [0.68, 3]),
+    sy: keys([0.14, -0.055], [0.7, -0.045], [0.82, 0.03], [0.91, -0.008]),
+  }, { mirror: true, stiffness: 1.4, lively: true, cues: [[0.3, { mark: 'blush' }], [0.5, { mark: 'flower' }]] }),
+  jumpBack: action('jumpBack', '吃惊往后蹦半步', {
+    ...acting('jumpBack', [0, 'startled'], [0.42, 'surprised'], [0.62, 'relieved'], [0.8, 'serious']),
+    lean: keys([0.06, 0.3], [0.2, -0.9], [0.4, -0.6], [0.6, -0.25], [0.74, 0.25], [0.86, 0]),
+    headY: keys([0.06, -0.2], [0.2, 0.65], [0.4, 0.3], [0.64, -0.3], [0.78, 0]),
+    headZ: keys([0.22, -0.4], [0.46, 0.2], [0.82, -0.25], [0.92, -0.2]),
+    armL: keys([0.2, 1], [0.38, 0.6], [0.56, -0.2]),
+    armR: keys([0.2, 1], [0.38, 0.6], [0.56, -0.2]),
+  }, {
+    x: keys([0.06, -2], [0.24, 12], [0.6, 11], [0.76, -2], [0.86, 0]),
+    lift: keys([0.07, 0], [0.19, 0.08], [0.31, 0]),
+    bend: keys([0.06, -2], [0.22, 8], [0.4, 5], [0.6, 4], [0.76, -2], [0.88, 0]),
+    sy: keys([0.06, -0.05], [0.17, 0.055], [0.34, -0.085], [0.46, 0.035], [0.56, -0.01]),
+  }, { squash: 0.1, mirror: true, stiffness: 2.2, lively: true, cues: [[0.34, { mark: 'dust' }]] }),
 }
 
 export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.freeze({
@@ -500,6 +747,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
   }),
   glanceLeft: action('glanceLeft', '眼睛跟一下（左）', { gazeX: hold(-1, 0.25, 0.7), headX: hold(-0.3, 0.3, 0.7) }),
   glanceRight: action('glanceRight', '眼睛跟一下（右）', { gazeX: hold(1, 0.25, 0.7), headX: hold(0.3, 0.3, 0.7) }),
+  ...ACTS,
   blink: action('blink', '眨眼', both('eyeOpen', peak(-1))),
   blinkSlow: action('blinkSlow', '慢眨眼', both('eyeOpen', hold(-1, 0.35, 0.6))),
   blinkDouble: action('blinkDouble', '连眨两下', both('eyeOpen', [[0, 0], [0.2, -1], [0.45, 0], [0.7, -1], [1, 0]])),

@@ -36,6 +36,9 @@ function windowRect(): Rect {
   return { x: window.screenX, y: window.screenY, width: window.innerWidth, height: window.innerHeight }
 }
 
+/** How long the word of an action stays in the bubble. */
+const SAY_MS = 900
+
 /**
  * Starts the stage: the Live2D scene, the bubble, the hit region, and the pointer.
  *
@@ -126,6 +129,11 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       publishRegion()
     },
     onFault: code => reportFault(bridge, code),
+    onSay: (text) => {
+      // Words that she is showing stay.
+      if (!bubble.currentRect)
+        bubble.show(text, SAY_MS)
+    },
     marks: required('marks') as HTMLCanvasElement,
     bubbleRect: () => bubble.currentRect,
     onGeometry: () => {

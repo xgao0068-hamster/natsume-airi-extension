@@ -130,6 +130,8 @@ export interface StageSceneOptions {
   onFault: (code: string) => void
   /** Called when the places of the poses (the seat line, the grip point) are known or changed. */
   onGeometry: () => void
+  /** A short word of an action, such as a sneeze, for the bubble. */
+  onSay: (text: string) => void
   /** The canvas of the comic marks. */
   marks: HTMLCanvasElement
   /** The bubble while it is shown. The marks stay off it. */
@@ -779,7 +781,7 @@ export class StageScene {
         if (added !== undefined)
           offsets[key] = (offsets[key] ?? 0) + added
       }
-      const wanted = figureTransform(limitSquash(offsets), size.height, support, rect.width)
+      const wanted = figureTransform(limitSquash(offsets), size.height, support, rect.width, rect.height)
       // At rest nothing is corrected: she stays where she stands.
       next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air' })
       deform = createDeform(spec, next.bend, next.bow)
@@ -939,6 +941,12 @@ export class StageScene {
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
     this.thrown = this.flight.step(this.frameTime)
+    for (const cue of this.frame.cues ?? []) {
+      if (cue.mark)
+        this.symbols.mark(cue.mark, this.frameTime)
+      if (cue.say)
+        this.options.onSay(cue.say)
+    }
     this.updateWantedPose()
     this.releaseGestures()
     this.previewPose = this.preview && hairPreviewPose(this.preview.name, this.frameTime - this.preview.at)
