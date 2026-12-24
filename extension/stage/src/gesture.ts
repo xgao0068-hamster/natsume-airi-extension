@@ -68,6 +68,38 @@ export function gestureValues(name: GestureName, elapsedMs: number | undefined, 
  * two hands in two places are not seen through each other (PRO-1285).
  */
 export const GESTURE_SETTLE_MS = 100
+/**
+ * A change of the pose of a gesture is hidden (PRO-1285): she presses down and blinks, the two models fade
+ * into each other while she is down with her eyes shut, and she springs back up. Without it the two hands of
+ * the two models show through each other.
+ */
+export const SWAP_DOWN_MS = GESTURE_SETTLE_MS
+/** The fade of such a change, which starts when she is down. */
+export const SWAP_FADE_MS = 90
+/** How far down she presses, as a share of her height. */
+export const SWAP_SINK = 0.03
+/** She stays down this long: the fade, and a slow frame or two before it starts. */
+const SWAP_HOLD_MS = 120
+/** Then she comes up in this time, and hops a little past her height. */
+const SWAP_UP_MS = 140
+const SWAP_HOP = { size: 0.01, afterMs: 40, ms: 200 }
+/** The lids come down in this time before she is down, and open in this time after. */
+const SWAP_LID = { fromMs: 40, shutMs: 90, openMs: 60 }
+
+/** What a change of pose does to her, `sinceMs` after it began, or `undefined` when it is over. */
+export function swapAt(sinceMs: number): { down: number, shut: number, hop: number } | undefined {
+  const heldTo = SWAP_DOWN_MS + SWAP_HOLD_MS
+  const hopFrom = heldTo + SWAP_HOP.afterMs
+  if (!(sinceMs >= 0) || sinceMs >= hopFrom + SWAP_HOP.ms)
+    return undefined
+  const ramp = (u: number): number => Math.max(0, Math.min(1, u))
+  const soft = (u: number): number => ramp(u) * ramp(u) * (3 - 2 * ramp(u))
+  const down = sinceMs <= heldTo ? soft(sinceMs / SWAP_DOWN_MS) : 1 - soft((sinceMs - heldTo) / SWAP_UP_MS)
+  const shut = sinceMs <= heldTo ? ramp((sinceMs - SWAP_LID.fromMs) / (SWAP_LID.shutMs - SWAP_LID.fromMs)) : 1 - ramp((sinceMs - heldTo) / SWAP_LID.openMs)
+  const hop = SWAP_HOP.size * Math.sin(Math.PI * ramp((sinceMs - hopFrom) / SWAP_HOP.ms))
+  return { down, shut, hop }
+}
+
 /** A part of a hand that is this near its rest needs no time to come back. */
 const SETTLED_HAND = 0.05
 

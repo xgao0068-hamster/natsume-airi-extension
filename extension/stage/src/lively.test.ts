@@ -1,20 +1,21 @@
-import type { ActionName } from '../../shared/performances'
+import type { ActionName, FaceName } from '../../shared/performances'
+import type { BodyKey, BodyValues } from './figure-motion'
 import type { Channel, ChannelValues, Track } from './performance-data'
 
 import { describe, expect, it } from 'vitest'
 
 import { GESTURES } from '../../shared/performances'
 import { BREATHS, CALM_SPREAD, createBreath, SHIFT_CLEAR_MS, WAIST_SWAY } from './breath'
-import { GESTURE_SETTLE_MS, gestureValues, handIsOut } from './gesture'
+import { GESTURE_SETTLE_MS, gestureValues, handIsOut, SWAP_DOWN_MS, SWAP_FADE_MS, SWAP_SINK, swapAt } from './gesture'
 import { ACTIONS } from './performance-data'
-import { BLINK_WAIT_MS, createPerformer, EYE_LEAD_MS, heldLife, HOLD_LIFE_MS, sampleAction } from './performer'
+import { BLINK_WAIT_MS, createPerformer, EYE_LEAD_MS, heldLife, HOLD_LIFE_MS, landing, LANDING, sampleAction } from './performer'
 
 /** The frames of one play, one every 4 ms. Reduced motion leaves only the tracks, with no drift. */
 function record(name: ActionName, options: { random?: number, reducedMotion?: boolean, until?: number } = {}) {
   const performer = createPerformer({ random: () => options.random ?? 0.5, reducedMotion: options.reducedMotion })
   performer.step(0)
   performer.play(name, 0)
-  const frames: Array<{ at: number, values: ChannelValues, gesture?: { elapsedMs: number, size?: number } }> = []
+  const frames: Array<{ at: number, values: ChannelValues, body: BodyValues, gesture?: { elapsedMs: number, size?: number } }> = []
   for (let at = 4; at <= (options.until ?? ACTIONS[name].durationMs); at += 4)
     frames.push({ at, ...performer.step(at) })
   return frames
@@ -63,8 +64,11 @@ describe('her waist and weight answer a tilt of the head (PRO-1285)', () => {
   })
 
   it('keeps her feet where they are in the moves of the three gestures', () => {
-    for (const name of ['wave', 'chin', 'hips'] as const)
-      expect(Object.keys(ACTIONS[name].body ?? {}).sort(), name).toEqual(['bend', 'sy'])
+    // A bend, a sway, and a change of height move nothing at her soles. `x` would slide them.
+    for (const name of ['wave', 'chin', 'hips'] as const) {
+      for (const key of Object.keys(ACTIONS[name].body ?? {}))
+        expect(['bend', 'sway', 'sy'], `${name} ${key}`).toContain(key)
+    }
   })
 })
 
@@ -139,14 +143,16 @@ describe('one gesture changes into another (PRO-1285)', () => {
     expect(next.gesture).toEqual({ name: 'chin', elapsedMs: 0 })
   })
 
-  it('changes at once for your hand, and for a hand that is at rest already', () => {
+  it('changes at once for your hand, and waits for no hand that is at rest already', () => {
     expect(change(true).step(976).gesture?.name).toBe('chin')
     const performer = createPerformer({ random: () => 0.5 })
     performer.step(0)
     performer.play('hips', 0)
     performer.step(1000)
     performer.play('chin', 1000)
-    expect(performer.step(1016).gesture?.name).toBe('chin')
+    // Only the time that she needs to get down for the change.
+    expect(performer.step(1016).gesture?.name).toBe('hips')
+    expect(performer.step(1000 + SWAP_DOWN_MS).gesture?.name).toBe('chin')
   })
 
   it.each([
@@ -159,6 +165,175 @@ describe('one gesture changes into another (PRO-1285)', () => {
     interrupt(performer)
     for (let at = 1000; at <= 1400; at += 16)
       expect(performer.step(at).gesture?.name).not.toBe('chin')
+  })
+})
+
+describe('a change of pose is hidden (PRO-1285)', () => {
+  type Frame = ReturnType<ReturnType<typeof createPerformer>['step']> & { at: number }
+
+  it('is down with her eyes shut for the whole of the fade, at each change of the pose', () => {
+    const performer = createPerformer({ random: () => 0.5 })
+    performer.step(0)
+    const frames: Frame[] = []
+    for (let at = 4; at <= 10_000; at += 4) {
+      if (at === 100)
+        performer.play('wave', at)
+      if (at === 960)
+        performer.play('chin', at)
+      frames.push({ at, ...performer.step(at) })
+    }
+    const changes = frames.filter((frame, index) => index > 0 && frame.gesture?.name !== frames[index - 1]!.gesture?.name)
+    expect(changes.map(frame => frame.gesture?.name)).toEqual(['wave', 'chin', undefined])
+    for (const change of changes) {
+      for (const frame of frames.filter(item => item.at >= change.at && item.at <= change.at + SWAP_FADE_MS)) {
+        expect(frame.values.eyeOpenL, `at ${frame.at}`).toBeLessThanOrEqual(-0.95)
+        expect(frame.values.eyeOpenR, `at ${frame.at}`).toBeLessThanOrEqual(-0.95)
+        expect(frame.body.sy, `at ${frame.at}`).toBeLessThanOrEqual(-SWAP_SINK + 1e-9)
+        expect(frame.swapping, `at ${frame.at}`).toBe(true)
+      }
+    }
+  })
+
+  it('goes down, stays, and comes up, and is over', () => {
+    for (let ms = SWAP_DOWN_MS; ms <= SWAP_DOWN_MS + SWAP_FADE_MS; ms += 1)
+      expect(swapAt(ms), `at ${ms}`).toMatchObject({ down: 1, shut: 1, hop: 0 })
+    expect(swapAt(0)).toEqual({ down: 0, shut: 0, hop: 0 })
+    expect(swapAt(-1)).toBeUndefined()
+    expect(swapAt(1000)).toBeUndefined()
+  })
+
+  it('does not come before the answer to your hand, or where the art does not show', () => {
+    for (const [art, urgent] of [[true, true], [false, false]] as const) {
+      const performer = createPerformer({ random: () => 0.5 })
+      performer.step(0)
+      performer.play('wave', 0, false, art, urgent)
+      const first = performer.step(4)
+      expect(first.gesture?.name).toBe('wave')
+      expect(first.swapping).toBeUndefined()
+      expect(performer.step(150).values.eyeOpenL ?? 0).toBeGreaterThan(-0.05)
+    }
+  })
+})
+
+describe('the three gestures have a face where none is asked for (PRO-1285)', () => {
+  const most = (frames: ReturnType<typeof record>, channel: Channel, from = 0, to = Number.POSITIVE_INFINITY) =>
+    Math.max(...frames.filter(frame => frame.at >= from && frame.at <= to).map(frame => frame.values[channel] ?? 0))
+
+  it('waves with a happy face, and shuts her eyes in a smile in the middle', () => {
+    const frames = record('wave')
+    // Between the blinks of the two changes of pose.
+    const shut = frames.filter(frame => frame.at >= 500 && frame.at <= 2500 && (frame.values.eyeOpenL ?? 0) <= -0.95)
+    expect(shut.length * 4).toBeGreaterThanOrEqual(300)
+    expect(shut.length * 4).toBeLessThanOrEqual(420)
+    for (const frame of shut)
+      expect(frame.values.eyeSmile, `at ${frame.at}`).toBeGreaterThan(0.7)
+    expect(most(frames, 'eyeSmile')).toBeGreaterThanOrEqual(0.9)
+    expect(most(frames, 'mouthForm')).toBeGreaterThanOrEqual(0.8)
+    expect(most(frames, 'mouthOpen')).toBeGreaterThanOrEqual(0.4)
+  })
+
+  it('thinks with her eyes up, has it at about three seconds, and smiles at the end', () => {
+    const frames = record('chin')
+    const thinking = nearest(frames, 1500)
+    expect(thinking.gazeY).toBeGreaterThan(0.45)
+    expect(thinking.gazeX).toBeLessThan(-0.4)
+    expect(thinking.press).toBeLessThan(-0.6)
+    expect(thinking.browY ?? 0).toBeLessThan(0.1)
+    expect(most(frames, 'browY', 2900, 3600)).toBeGreaterThanOrEqual(0.8)
+    const after = nearest(frames, 6500)
+    expect(after.mouthForm).toBeGreaterThanOrEqual(0.7)
+    expect(after.eyeSmile).toBeGreaterThanOrEqual(0.6)
+  })
+
+  it('is proud with one brow up, and huffs with her chin up and her eyes shut', () => {
+    const frames = record('hips')
+    const proud = nearest(frames, 1000)
+    expect(proud.browYL! - proud.browYR!).toBeGreaterThan(0.5)
+    expect(proud.mouthForm).toBeGreaterThan(0.6)
+    expect(nearest(frames, 1600).eyeOpenL).toBeLessThanOrEqual(-0.95)
+    expect(most(frames, 'headY', 1400, 2000)).toBeGreaterThanOrEqual(0.35)
+    expect(most(frames, 'headY', 600, 1200)).toBeLessThan(0.2)
+  })
+
+  /** The frames of a play with a face that was asked for before it. */
+  function asked(name: ActionName, face: FaceName, holdMs: number) {
+    const performer = createPerformer({ random: () => 0.5 })
+    performer.step(0)
+    performer.setFace(face, 0, { holdMs })
+    performer.play(name, 0)
+    return Array.from({ length: ACTIONS[name].durationMs / 4 }, (_, i) => performer.step((i + 1) * 4).values)
+  }
+
+  it.each(['wave', 'chin', 'hips'] as const)('%s: keeps to the face that was asked for, also after that one ends', (name) => {
+    for (const holdMs of [60_000, 500]) {
+      // Her own face would take these far up. A face that goes may swing a little past its rest.
+      for (const values of asked(name, 'sad', holdMs)) {
+        for (const channel of ['mouthForm', 'browY', 'browYL', 'eyeSmile'] as const)
+          expect(values[channel] ?? 0, channel).toBeLessThanOrEqual(0.1)
+      }
+    }
+  })
+})
+
+describe('the body takes part, far enough to be seen (PRO-1285)', () => {
+  const span = (name: ActionName, key: BodyKey, from = 0, to = Number.POSITIVE_INFINITY): [number, number] => {
+    const values = record(name).filter(frame => frame.at >= from && frame.at <= to).map(frame => frame.body[key] ?? 0)
+    return [Math.min(...values), Math.max(...values)]
+  }
+
+  it('presses down and springs up into the wave, and sways with its beats, each less than the one before', () => {
+    expect(span('wave', 'sy', 0, 260)[0]).toBeLessThanOrEqual(-0.035)
+    expect(span('wave', 'sy', 260, 700)[1]).toBeGreaterThanOrEqual(0.035)
+    const beats = [span('wave', 'bend', 300, 650)[1], -span('wave', 'bend', 650, 1000)[0], span('wave', 'bend', 1000, 1350)[1]]
+    expect(beats[0]).toBeGreaterThanOrEqual(5)
+    expect(beats[0]).toBeLessThanOrEqual(6.2)
+    expect(beats[1]).toBeLessThan(beats[0]!)
+    expect(beats[2]).toBeLessThan(beats[1]!)
+    const [left, right] = span('wave', 'sway')
+    expect(Math.min(-left, right)).toBeGreaterThanOrEqual(2)
+  })
+
+  it('presses and draws up for the hands on her hips, and then puts her weight on the other side', () => {
+    expect(span('hips', 'sy')[0]).toBeLessThanOrEqual(-0.04)
+    expect(span('hips', 'sy')[1]).toBeGreaterThanOrEqual(0.03)
+    expect(span('hips', 'bend', 300, 1800)[0]).toBeLessThanOrEqual(-5)
+    expect(span('hips', 'sway', 300, 1800)[1]).toBeGreaterThanOrEqual(4)
+    expect(span('hips', 'sway', 2200, 3300)[0]).toBeLessThanOrEqual(-4)
+    expect(span('hips', 'bend', 2200, 3300)[1]).toBeGreaterThanOrEqual(4)
+  })
+
+  it('sinks into the hand under her chin, and rocks once', () => {
+    expect(span('chin', 'sy')[0]).toBeLessThanOrEqual(-0.035)
+    expect(span('chin', 'bend')[0]).toBeLessThanOrEqual(-4.5)
+    expect(span('chin', 'bend', 4000, 4500)[1] - span('chin', 'bend', 3400, 3600)[1]).toBeGreaterThanOrEqual(1.5)
+  })
+
+  it('goes up on her toes to look up, draws herself long to breathe in, and folds to look down', () => {
+    expect(span('lookUp', 'sy')[1]).toBeGreaterThanOrEqual(0.035)
+    expect(span('deepBreath', 'sy')[1]).toBeGreaterThanOrEqual(0.075)
+    expect(span('deepBreath', 'sy')[0]).toBeLessThanOrEqual(-0.045)
+    expect(span('lookDown', 'bow')[1]).toBeGreaterThanOrEqual(0.06)
+    expect(Math.max(...record('deepBreath').map(frame => frame.values.puff ?? 0))).toBeGreaterThanOrEqual(0.6)
+    const up = nearest(record('lookUp'), 600)
+    expect(up.eyeOpenL).toBeGreaterThanOrEqual(0.3)
+    expect(up.mouthOpen).toBeGreaterThanOrEqual(0.2)
+  })
+})
+
+describe('the last return of a part (PRO-1285)', () => {
+  const track: Track = [[0, 0], [0.2, 0.8], [0.6, 0.8], [1, 0]]
+  const back = (u: number) => landing(track, 0.6 + 0.4 * u, 2000)
+
+  it('arrives early, goes a little past its rest, and stops there', () => {
+    expect(back(LANDING.arrive)).toBeCloseTo(0, 6)
+    expect(back((1 + LANDING.arrive) / 2)).toBeCloseTo(-0.8 * LANDING.past, 6)
+    expect(back(1)).toBeCloseTo(0, 6)
+  })
+
+  it('leaves alone what is before it, a short return, and a part that is at its rest nearly', () => {
+    expect(landing(track, 0.5, 2000)).toBeUndefined()
+    expect(landing(track, 0.8, 400)).toBeUndefined()
+    expect(landing([[0, 0], [0.5, 0.05], [1, 0]], 0.8, 2000)).toBeUndefined()
   })
 })
 

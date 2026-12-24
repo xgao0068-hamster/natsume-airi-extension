@@ -635,7 +635,7 @@ function record(name: ActionName, random: () => number, from = createPerformer({
 }
 
 describe('the limits of a squash (PRO-1235)', () => {
-  const limits: Partial<Record<ActionName, number>> = { tiptoe: 0.1, stretch: 0.1, yawning: 0.1, flinch: 0.1, crouch: 0.12, deepCrouch: 0.22, hop: 0.1, hopTwice: 0.1, spin: 0.08, huffStomp: 0.1, sneeze: 0.1, hiccup: 0.09, popUp: 0.1, starryEyes: 0.08, jumpBack: 0.1, curtsy: 0.11 }
+  const limits: Partial<Record<ActionName, number>> = { tiptoe: 0.1, stretch: 0.1, yawning: 0.1, flinch: 0.1, crouch: 0.12, deepCrouch: 0.22, hop: 0.1, hopTwice: 0.1, spin: 0.08, huffStomp: 0.1, sneeze: 0.1, hiccup: 0.09, popUp: 0.1, starryEyes: 0.08, jumpBack: 0.1, curtsy: 0.11, deepBreath: 0.1 }
 
   it.each(ACTION_NAMES)('%s: changes neither side by more than it may, at the smallest and the largest play', (name) => {
     for (const random of [() => 0, () => 0.999]) {

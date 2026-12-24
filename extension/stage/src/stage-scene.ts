@@ -45,7 +45,7 @@ import type { MeshCapture, MeshCore, MeshLayer } from './mesh-deform'
 import type { MotionPart } from './motion-speed'
 import type { ChannelValues } from './performance-data'
 
-import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, gestureOf, isGesture, kneesOf, resolveFaceName } from '../../shared/performances'
+import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, gestureOf, GESTURES, isGesture, kneesOf, resolveFaceName } from '../../shared/performances'
 import { frameIn } from '../../shared/stage-frame'
 import { createBodyTurn, speakingYaw } from './body-turn'
 import { createBreath, writeBreath } from './breath'
@@ -72,7 +72,7 @@ import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from '.
 import { BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
 import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
-import { artGoesWith, clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, wantedPoseOf } from './gesture'
+import { artGoesWith, clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, SWAP_FADE_MS, wantedPoseOf } from './gesture'
 import { createHandover, headLimits, placesOf, sharesPlace } from './handover'
 import { bendTurnAt, hairRuleOf } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
@@ -845,7 +845,9 @@ export class StageScene {
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
       if (isGesture(loaded.pose)) {
         const gesture = this.frame.gesture?.name === loaded.pose ? this.frame.gesture : undefined
-        for (const { parameter, value } of gestureValues(loaded.pose, gesture?.elapsedMs, this.reducedMotion, gesture?.knees, gesture?.size))
+        // While its pose fades out, a hand that has ended stays at its end, and does not go by its motion.
+        const elapsedMs = gesture?.elapsedMs ?? (this.frame.swapping && !kneesOf(loaded.pose) ? GESTURES[loaded.pose].ms : undefined)
+        for (const { parameter, value } of gestureValues(loaded.pose, elapsedMs, this.reducedMotion, gesture?.knees, gesture?.size))
           core.setParameterValueById(parameter, value)
       }
       // What the motions, the face, and the action gave the eyes: they shut at once and open slowly.
@@ -1516,7 +1518,7 @@ export class StageScene {
       // The swing turns her and the seat by the same angle about the same point.
       if (this.weight.swing !== 0 && this.onBoard && support === 'seat' && this.hang)
         next = turnAbout(next, this.figurePivot, this.hang, this.weight.swing)
-      deform = createDeform(spec, next.bend, next.bow)
+      deform = createDeform(spec, next.bend, next.bow, next.sway)
       this.bendOf = { spec, bend: next.bend }
     }
     this.figureNow = next
@@ -2042,7 +2044,10 @@ export class StageScene {
       this.soft.sit()
     this.shown = loaded
     this.handover.begin()
-    this.startCrossfade(loaded.model, left ?? crossfadeMs)
+    // A change that she hides is over while she is down with her eyes shut.
+    const usual = left ?? crossfadeMs
+    const hidden = this.frame.swapping && (isGesture(loaded.pose) || left !== undefined)
+    this.startCrossfade(loaded.model, hidden ? Math.min(usual, SWAP_FADE_MS) : usual)
   }
 
   private async showAngle(suite: Suite, angle: MultiAngle): Promise<void> {
@@ -2202,7 +2207,8 @@ export class StageScene {
       return
     }
     if (!isGesture(played) || wantedPoseOf(this.motion.state, played, front) !== played) {
-      this.startAction(played, idle)
+      // A gesture whose pose cannot show here moves her head and body only.
+      this.startAction(played, idle, !isGesture(played))
       return
     }
     // Its pose and its time start together, once the model is there.
