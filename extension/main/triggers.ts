@@ -47,7 +47,7 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   // What you do to her.
   tapHead: user({ face: 'shy' }, { face: 'bliss', action: 'tiltLeft' }, { face: 'shy', action: 'tiltRight' }),
   tapStreak3: user({ face: 'speechless' }, { face: 'speechless', action: 'lookUp' }),
-  tapStreak5: user({ face: 'disgust', action: 'recoil' }, { face: 'disgust', action: 'shake' }),
+  tapStreak5: user({ face: 'disgust', action: 'recoil' }, { face: 'disgust', action: 'shake' }, { face: 'puffed', action: 'hips' }),
   tapBody: user({ face: 'smile' }, { face: 'puzzled', action: 'tiltLeft' }, { face: 'smile', action: 'leanIn' }),
   rub: user({ face: 'bliss', holdMs: RUB_HOLD_MS }, { face: 'shy', action: 'sway', holdMs: RUB_HOLD_MS }),
 
@@ -66,25 +66,25 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   landLight: body({ face: 'surprised', holdMs: 600, plain: true, mark: 'dust' }, { face: 'blank', holdMs: 600, mark: 'dust' }),
   landHeavy: body({ face: 'blank', holdMs: 1400, mark: 'dust' }, { face: 'dizzy', holdMs: 1400, mark: 'dust' }),
   thrownLight: body({ face: 'smug', holdMs: 2500 }, { face: 'relieved', holdMs: 2500 }),
-  thrownHeavy: body({ face: 'puffed', holdMs: 3000 }, { face: 'angry', holdMs: 3000 }),
+  thrownHeavy: body({ face: 'puffed', holdMs: 3000 }, { face: 'angry', holdMs: 3000 }, { face: 'angry', action: 'hips' }),
   thrownAgain: body({ face: 'dizzy', action: 'dizzySway', holdMs: 3500 }, { face: 'puffed', action: 'shake', holdMs: 3000 }),
   sitDown: body({ face: 'relieved', holdMs: 2500 }, { face: 'relieved', action: 'deepBreath', holdMs: 3000 }),
   windowClosed: body({ face: 'surprised', action: 'flinch' }, { face: 'startled', action: 'recoil' }),
-  shakenOff: body({ face: 'angry', action: 'shake' }, { face: 'puffed' }),
+  shakenOff: body({ face: 'angry', action: 'shake' }, { face: 'puffed' }, { face: 'angry', action: 'hips' }),
 
   // What happens on the desktop.
   success: desktop({ face: 'smile', action: 'nod' }, { face: 'smug' }, { face: 'smile' }),
-  failure: desktop({ face: 'aggrieved', action: 'lookDown' }, { face: 'sad', action: 'lookDown' }),
+  failure: desktop({ face: 'aggrieved', action: 'lookDown' }, { face: 'sad', action: 'lookDown' }, { face: 'aggrieved', action: 'hips' }),
   unclear: desktop({ face: 'puzzled', action: 'tiltLeft' }, { face: 'puzzled', action: 'tiltRight' }),
   praise: desktop({ face: 'shy' }, { face: 'smug', action: 'tiltRight' }, { face: 'smile', action: 'tiptoe' }),
   listen: desktop({ face: 'serious', action: 'leanIn' }, { face: 'expectant', action: 'leanIn' }),
-  think: desktop({ face: 'thinking', action: 'lookUp' }, { face: 'thinking', action: 'tiltRight' }),
-  waiting: desktop({ face: 'thinking', holdMs: 20_000 }, { face: 'thinking', action: 'tiltLeft', holdMs: 20_000 }),
+  think: desktop({ face: 'thinking', action: 'lookUp' }, { face: 'thinking', action: 'tiltRight' }, { face: 'thinking', action: 'chin' }),
+  waiting: desktop({ face: 'thinking', holdMs: 20_000 }, { face: 'thinking', action: 'tiltLeft', holdMs: 20_000 }, { face: 'thinking', action: 'chin', holdMs: 20_000 }),
   copied: desktop({ action: 'glanceLeft' }, { action: 'glanceRight' }, { action: 'nod' }),
   pasted: desktop({ action: 'nod' }, { action: 'glanceRight' }, { action: 'glanceLeft' }),
   saved: desktop({ face: 'relieved', holdMs: 2500 }, { action: 'nod' }),
   undo: desktop({ face: 'awkward', holdMs: 3000 }, { face: 'mischief', action: 'peek', holdMs: 3000 }),
-  greet: desktop({ face: 'expectant', action: 'leanIn' }, { face: 'smile', action: 'tiptoe' }, { face: 'wink', action: 'tiltRight' }),
+  greet: desktop({ face: 'expectant', action: 'leanIn' }, { face: 'smile', action: 'tiptoe' }, { face: 'wink', action: 'tiltRight' }, { face: 'smile', action: 'wave' }),
   schedule: desktop({ face: 'serious', action: 'lookUp' }, { face: 'serious', action: 'nod' }),
   meeting: desktop({ face: 'serious', action: 'bow' }, { face: 'smile', action: 'bow' }),
   meal: desktop({ face: 'expectant', action: 'sway' }, { face: 'smile', action: 'leanIn' }),
@@ -100,7 +100,7 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   screenshot: desktop({ face: 'wink', action: 'tiltRight' }, { face: 'surprised', action: 'flinch', holdMs: 2000 }),
   readPaper: desktop({ face: 'serious', action: 'lookDown' }, { face: 'thinking', action: 'lookDown' }),
   commandSucceeded: desktop({ face: 'smug' }, { face: 'smile', action: 'nodTwice' }),
-  commandFailed: desktop({ face: 'disgust' }, { face: 'speechless', action: 'shake' }, { face: 'puffed' }),
+  commandFailed: desktop({ face: 'disgust' }, { face: 'speechless', action: 'shake' }, { face: 'puffed' }, { face: 'puffed', action: 'hips' }),
   volume: desktop({ action: 'nod' }, { action: 'tiltRight' }),
   unmute: desktop({ face: 'smile' }, { face: 'expectant', action: 'leanIn' }),
   music: desktop({ face: 'bliss', action: 'sway' }, { face: 'smile', action: 'nodTwice' }),
@@ -108,7 +108,7 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   screenBright: desktop({ face: 'squeeze', action: 'flinch', holdMs: 1200 }, { face: 'surprised', action: 'recoil', holdMs: 2000 }),
 
   // What she does with herself.
-  appeared: user({ face: 'smile', action: 'tiptoe' }, { face: 'expectant', action: 'peek' }),
+  appeared: user({ face: 'smile', action: 'tiptoe' }, { face: 'expectant', action: 'peek' }, { face: 'smile', action: 'wave' }),
   resized: user({ face: 'surprised', action: 'tiptoe', holdMs: 2000 }, { face: 'puzzled', action: 'lookDown', holdMs: 2500 }),
   moved: user({ action: 'nod' }, { face: 'smile', action: 'sway' }),
   // The goodbye before a quiet time. No mark is drawn while she is quiet.
@@ -146,6 +146,7 @@ export const IDLE_BORED: readonly Performance[] = Object.freeze([
   { face: 'blank', holdMs: 7000 },
   { face: 'blank', action: 'tiltLeft', holdMs: 6000 },
   { face: 'yawn', action: 'yawning', holdMs: 2600 },
+  { face: 'blank', action: 'chin', holdMs: 8000 },
 ])
 /** Late at night she is sleepy. */
 export const IDLE_NIGHT: readonly Performance[] = Object.freeze([

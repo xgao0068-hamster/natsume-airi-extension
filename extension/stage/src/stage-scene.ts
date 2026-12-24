@@ -21,16 +21,17 @@ import { install as installUnsafeEval } from '@pixi/unsafe-eval'
 import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 
 import type { MotionImpact } from '../../shared/messages'
-import type { ActionName, SymbolName } from '../../shared/performances'
+import type { ActionName, GestureName, SymbolName } from '../../shared/performances'
 import type { Inertia, InertiaCore, LiftCore } from './inertia'
 import type { MeshCore } from './mesh-deform'
 import type { ChannelValues } from './performance-data'
 
-import { FACE_HOLD_DEFAULT_MS, resolveFaceName } from '../../shared/performances'
+import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, isGesture, resolveFaceName } from '../../shared/performances'
 import { createBodyTurn } from './body-turn'
 import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from './crossfade'
 import { BODY_KEYS, createDeform, deformSpecOf, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, transformPoint } from './figure-motion'
 import { createFlight } from './flight'
+import { clampHead, gesturesToRelease, headLimitsOf, isLateGesture, swingValue, wantedPoseOf } from './gesture'
 import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
 import { compose, createMeshBender } from './mesh-deform'
 import { clearMask, createMask, fillMesh, maskContains, maskToRects } from './hit-mask'
@@ -47,7 +48,7 @@ import {
 import { OpacityFilter } from './opacity-filter'
 import { artInWindow, computeStandFit, faceRegion } from './placement'
 import { anchorsUrl, POSES, PRELOAD_POSE_IDS, poseManifestUrl, poseOfMotion } from './pose'
-import { canvasPointInWindow, parsePoseAnchors, poseChinInWindow, poseFit, poseGeometry } from './pose-anchors'
+import { canvasPointInWindow, headOffsetOf, parsePoseAnchors, poseChinInWindow, poseFit, poseGeometry } from './pose-anchors'
 import { createPoseMotion, writePose } from './pose-motion'
 import { applyResolution } from './resolution'
 import { SymbolView } from './symbol-view'
@@ -65,8 +66,8 @@ import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from '.
  * `figure-motion.ts` (the whole character and its bend), `flight.ts` (the throw), `mesh-deform.ts` (the bend on
  * the meshes), `inertia.ts` (what the physics feels of it), `symbols.ts` (the comic marks), and `mouth.ts`.
  *
- * The scene holds three suites: the standing pose (six directions), the carried pose, and the sit pose
- * (the front only for each). The standing front loads first, and the page is ready after it. The carried
+ * The scene keeps three suites: the standing pose (six directions), the carried pose, and the sit pose
+ * (the front only for each). The suite of a gesture loads when she does it and is released after a while. The standing front loads first, and the page is ready after it. The carried
  * and the sit pose load next in the background, then the other standing directions, and each model gets its
  * texture on the graphics card at once. So a change of pose is a crossfade between models that are ready.
  */
@@ -134,8 +135,8 @@ const minDrawableOpacity = 0.05
 const maxFps = 60
 /** Slow idle and seated motion still runs, with a higher rate for speech and body movement. */
 const idleFps = 24
-/** Room for the standing directions, carried pose, and seated pose in one Cubism heap. */
-const cubismHeapBytes = 64 * 1024 * 1024
+/** Room for the standing directions, carried pose, seated pose, and two gestures (one fades into the next) in one Cubism heap. */
+const cubismHeapBytes = 128 * 1024 * 1024
 
 let unsafeEvalInstalled = false
 
@@ -157,6 +158,12 @@ export class StageScene {
   /** The suites of the poses that are not standing, by pose, once their manifests are read. */
   private readonly otherSuites = new Map<PoseId, Suite>()
   private shown: Loaded | undefined
+  /** The gestures that load now. */
+  private readonly gestureLoads = new Map<GestureName, Promise<void>>()
+  /** When each loaded gesture was last on the screen or wanted. */
+  private readonly gestureUsedAt = new Map<GestureName, number>()
+  /** Counts what ends a gesture that still loads: another action, a stop, and a change of the body. */
+  private actionTicket = 0
   /** The pose that the body asks for now. The model of it shows as soon as it is loaded. */
   private wantedPose: PoseId = 'standing'
   private anchors: PoseAnchors | undefined
@@ -390,6 +397,14 @@ export class StageScene {
       const speech = this.speech
       if (speech)
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
+      const gesture = this.frame.gesture
+      if (gesture && gesture.name === loaded.pose) {
+        const swing = swingValue(gesture.name, gesture.elapsedMs, this.reducedMotion)
+        if (swing)
+          core.setParameterValueById(swing.parameter, swing.value)
+      }
+      // Last, so that nothing turns the head past what the art of the pose can show.
+      clampHead(core, headLimitsOf(loaded.pose))
     })
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     const draw = internalModel.draw.bind(internalModel)
@@ -572,7 +587,7 @@ export class StageScene {
     const fit = this.currentFit
     if (!fit || pose === 'standing' || !this.anchors)
       return fit
-    return poseFit(fit, this.anchors[pose].headOffset)
+    return poseFit(fit, headOffsetOf(this.anchors, pose))
   }
 
   private placeModel(loaded: Loaded): void {
@@ -824,6 +839,8 @@ export class StageScene {
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
     this.thrown = this.flight.step(this.frameTime)
+    this.updateWantedPose()
+    this.releaseGestures()
     this.values = { ...this.frame.values }
     for (const [channel, value] of Object.entries(this.thrown.values) as Array<[keyof ChannelValues, number]>)
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
@@ -876,6 +893,11 @@ export class StageScene {
     if (!suite || this.destroyed)
       return
     const angle = suite.selector.update(this.actionYaw ?? this.bodyTurn.yawDeg)
+    // A gesture has the front only. When she turns away, it ends.
+    if (angle.switchId !== 0) {
+      this.performer.dropGesture(performance.now())
+      this.actionTicket += 1
+    }
     if (this.wantedPose === 'standing' && angle !== this.shown?.angle)
       void this.showAngle(suite, angle)
   }
@@ -917,8 +939,10 @@ export class StageScene {
   private switchTo(loaded: Loaded, crossfadeMs: number): void {
     if (this.shown?.model === loaded.model)
       return
+    // The way back from a gesture takes as long as the way into it.
+    const left = this.shown && isGesture(this.shown.pose) ? this.otherSuites.get(this.shown.pose)?.manifest.crossfadeMs : undefined
     this.shown = loaded
-    this.startCrossfade(loaded.model, crossfadeMs)
+    this.startCrossfade(loaded.model, left ?? crossfadeMs)
   }
 
   private async showAngle(suite: Suite, angle: MultiAngle): Promise<void> {
@@ -961,6 +985,74 @@ export class StageScene {
   }
 
   // ---------------------------------------------------------------------------
+  // Gestures
+  // ---------------------------------------------------------------------------
+
+  /** Loads the suite of a gesture, hidden. A gesture that did not load shows as its move of the head only. */
+  private loadGesture(name: GestureName): Promise<void> {
+    const pending = this.gestureLoads.get(name)
+    if (pending)
+      return pending
+    const generation = this.generation
+    const load = (async () => {
+      try {
+        const suite = this.otherSuites.get(name) ?? await this.openSuite(POSES[name])
+        if (this.destroyed || generation !== this.generation)
+          return
+        this.otherSuites.set(name, suite)
+        const loaded = await this.loadAngle(suite, suite.manifest.angles[0]!, generation)
+        if (loaded) {
+          this.gestureUsedAt.set(name, performance.now())
+          this.warmUp(loaded)
+        }
+      }
+      catch (error) {
+        this.options.onFault(errorCode('gesture-failed', error))
+      }
+      finally {
+        this.gestureLoads.delete(name)
+      }
+    })()
+    this.gestureLoads.set(name, load)
+    return load
+  }
+
+  /** Releases the gestures that were not on the screen for a while, and all but the last one that is off it. */
+  private releaseGestures(): void {
+    const now = performance.now()
+    const idle: Array<{ name: GestureName, usedAt: number }> = []
+    for (const name of GESTURE_NAMES) {
+      const suite = this.otherSuites.get(name)
+      if (!suite || this.gestureLoads.has(name))
+        continue
+      const inUse = this.wantedPose === name || this.shown?.pose === name
+        || [...suite.loaded.values()].some(loaded => loaded.model.visible)
+      if (inUse)
+        this.gestureUsedAt.set(name, now)
+      else
+        idle.push({ name, usedAt: this.gestureUsedAt.get(name) ?? now })
+    }
+    for (const name of gesturesToRelease(idle, now)) {
+      for (const { model } of this.otherSuites.get(name)!.loaded.values()) {
+        this.figure.removeChild(model)
+        model.destroy({ children: true, texture: true, baseTexture: true })
+      }
+      this.otherSuites.delete(name)
+      this.gestureUsedAt.delete(name)
+    }
+  }
+
+  /** The pose for the body and the gesture of this moment. */
+  private updateWantedPose(): void {
+    const front = (this.suite?.selector.current.switchId ?? 0) === 0
+    const pose = wantedPoseOf(this.motion.state, this.frame.gesture?.name, front)
+    if (pose === this.wantedPose)
+      return
+    this.wantedPose = pose
+    void this.showWantedPose()
+  }
+
+  // ---------------------------------------------------------------------------
   // Faces, actions, and speech
   // ---------------------------------------------------------------------------
 
@@ -978,6 +1070,23 @@ export class StageScene {
   playAction(name: ActionName, idle = false): void {
     if (this.destroyed)
       return
+    if (!BLINK_ACTIONS.includes(name))
+      this.actionTicket += 1
+    const front = (this.suite?.selector.current.switchId ?? 0) === 0
+    if (!isGesture(name) || wantedPoseOf(this.motion.state, name, front) !== name) {
+      this.startAction(name, idle)
+      return
+    }
+    // Its pose and its time start together, once the model is there.
+    const ticket = this.actionTicket
+    const askedAt = performance.now()
+    void this.loadGesture(name).then(() => {
+      if (!this.destroyed && ticket === this.actionTicket && !isLateGesture(askedAt, performance.now()))
+        this.startAction(name, idle)
+    })
+  }
+
+  private startAction(name: ActionName, idle: boolean): void {
     const now = performance.now()
     this.performer.play(name, now, idle)
     this.symbols.action(name, now, idle)
@@ -993,6 +1102,7 @@ export class StageScene {
   stopPerformance(): void {
     if (this.destroyed)
       return
+    this.actionTicket += 1
     this.performer.stop(performance.now())
     this.symbols.clear()
   }
@@ -1013,17 +1123,20 @@ export class StageScene {
     const now = performance.now()
     if (isThrowSwitch(this.motion.state, state))
       this.quickFadeUntil = now + THROW_SWITCH_MS
+    // A change of the body ends a gesture, so that she can be picked up at any time.
+    if (state !== this.motion.state) {
+      this.performer.dropGesture(now)
+      this.actionTicket += 1
+      // The frame still holds the gesture that was just dropped.
+      this.frame = { ...this.frame, gesture: undefined }
+    }
     this.motion.set(state, now, vx, vy)
     this.flight.set(state, now, { vx, vy, impact, calm })
     this.airSpeed = state === 'air' ? { x: vx, y: vy } : { x: 0, y: 0 }
     this.updateFrameRate()
-    const pose = poseOfMotion(state)
     // When she is picked up, the offsets of the action that runs go at once.
-    this.performer.setStance(pose)
-    if (pose !== this.wantedPose) {
-      this.wantedPose = pose
-      void this.showWantedPose()
-    }
+    this.performer.setStance(poseOfMotion(state))
+    this.updateWantedPose()
   }
 
   startSpeech(durationMs: number): void {
@@ -1063,6 +1176,8 @@ export class StageScene {
     this.crossfader.dispose()
     this.suite = undefined
     this.otherSuites.clear()
+    this.gestureLoads.clear()
+    this.gestureUsedAt.clear()
     this.shown = undefined
     this.lastMask = undefined
     this.app.destroy(true, { children: true, texture: true, baseTexture: true })

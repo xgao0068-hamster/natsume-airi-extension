@@ -10,13 +10,13 @@
  * `LATE_CHANNELS` are the exception, because the physics writes them too.
  */
 
-import type { ActionName, FaceName } from '../../shared/performances'
+import type { ActionName, FaceName, GestureName } from '../../shared/performances'
 import type { BodyKey, BodyValues } from './figure-motion'
 import type { ActionTracks, Channel, ChannelValues, MotionGroup, Track } from './performance-data'
 import type { PoseId } from './pose'
 import type { Spring } from './spring'
 
-import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS } from '../../shared/performances'
+import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, isGesture } from '../../shared/performances'
 import { BODY_EPSILON, BODY_KEYS, limitSquash, REDUCED_FIGURE_SCALE } from './figure-motion'
 import {
   ACTIONS,
@@ -132,6 +132,8 @@ function yawOf(name: ActionName, elapsedMs: number): number | undefined {
 }
 
 export interface PerformanceFrame {
+  /** The gesture that plays now, and how far into it she is. */
+  gesture?: { name: GestureName, elapsedMs: number }
   values: ChannelValues
   /** The direction that an action asks for, or `undefined` for the direction she has. */
   yaw: number | undefined
@@ -349,6 +351,14 @@ export function createPerformer(options: PerformerOptions = {}) {
         playing.noBody = true
     },
 
+    /** The gesture that runs ends, smoothly. Another action goes on. */
+    dropGesture(nowMs: number): void {
+      if (!playing || !isGesture(playing.name))
+        return
+      release(playing, nowMs)
+      playing = undefined
+    },
+
     /** She looks to a side for a while. `x` is to the right and `y` up, from -1 to 1. */
     look(x: number, y: number, nowMs: number, durationMs: number): void {
       gaze = { x: clamp(x), y: clamp(y), until: nowMs + durationMs }
@@ -491,7 +501,8 @@ export function createPerformer(options: PerformerOptions = {}) {
         const scale = options.reducedMotion && MOTION_CHANNELS.has(channel) ? REDUCED_MOTION_SCALE : 1
         values[channel] = clamp(values[channel]! * scale)
       }
-      return { values, yaw, busy, body, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS }
+      const gesture = playing && isGesture(playing.name) ? { name: playing.name, elapsedMs: timeOf(playing, nowMs) } : undefined
+      return { values, yaw, busy, body, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS, ...(gesture ? { gesture } : {}) }
     },
   }
 }

@@ -8,7 +8,7 @@ import type { StageInbound } from '../../shared/messages'
 
 import { advance } from '../../body/physics'
 import { Director } from '../../main/director'
-import { ACTION_MS, ACTION_NAMES, FACE_NAMES } from '../../shared/performances'
+import { ACTION_MS, ACTION_NAMES, FACE_NAMES, GESTURE_NAMES, GESTURES } from '../../shared/performances'
 import { ACTIONS, FACES } from '../src/performance-data'
 import { SEAT_TIME_EVENT } from '../src/seat-hint-events'
 
@@ -96,6 +96,11 @@ section('姿势', [
     ([label, degrees]): [string, () => void] => [String(label), () => send({ v: 1, type: 'facing.set', degrees: Number(degrees) })],
   ),
 ])
+section('手势', GESTURE_NAMES.map((name): [string, () => void] => [GESTURES[name].label, () => {
+  send({ v: 1, type: 'motion.set', state: 'standing' })
+  send({ v: 1, type: 'facing.set', degrees: 0 })
+  playAction(name)
+}]))
 section('表情', FACE_NAMES.map((name, index) => [`${index + 1} ${FACES[name].label}`, () => showFace(name)]))
 section('动作', ACTION_NAMES.map((name, index) => [`${FACE_NAMES.length + index + 1} ${ACTIONS[name].label}`, () => playAction(name)]))
 

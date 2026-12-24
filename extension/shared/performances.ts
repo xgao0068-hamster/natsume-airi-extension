@@ -40,8 +40,40 @@ export const FACE_NAMES = [
 ] as const
 export type FaceName = typeof FACE_NAMES[number]
 
+/** What a hand gesture of the art needs. */
+export interface GestureDefinition {
+  /** The name that the preview shows. */
+  label: string
+  /** How long it stays, in milliseconds. */
+  ms: number
+  /** The tilt of the head that goes with it, from -1 to 1. It is also all she does where the pose cannot show. */
+  tilt: number
+  /** The most that the head turns in this pose, in degrees either way. Beyond it the art opens at the collar. */
+  limits?: Readonly<Record<string, number>>
+  /** A parameter of the art that the gesture moves, as points `[t, value]` of one period. */
+  swing?: { parameter: string, periodMs: number, keys: ReadonlyArray<readonly [number, number]> }
+}
+
+/**
+ * The gestures. A gesture is an action and also a pose of the stage with the same name, whose suite is in
+ * `stage/models/natsume/<name>/`. A new one is one row here and that folder.
+ */
+export const GESTURES = Object.freeze({
+  // The curve is the one of `wave.motion3.json` of the art, with the time as a share of its period.
+  wave: { label: '挥手', ms: 3000, tilt: 0.65, swing: { parameter: 'ParamWave', periodMs: 1500, keys: [[0, 0], [0.147, 1], [0.347, -1], [0.547, 1], [0.747, -0.9], [0.9, 0.45], [1, 0]] } },
+  chin: { label: '托腮', ms: 8000, tilt: -0.65, limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 } },
+  hips: { label: '叉腰', ms: 4000, tilt: 0.65 },
+} satisfies Record<string, GestureDefinition>)
+export type GestureName = keyof typeof GESTURES
+export const GESTURE_NAMES = Object.keys(GESTURES) as GestureName[]
+
+export function isGesture(name: string): name is GestureName {
+  return Object.hasOwn(GESTURES, name)
+}
+
 /** Each action and how long it runs, in milliseconds. */
 export const ACTION_MS = Object.freeze({
+  ...Object.fromEntries(GESTURE_NAMES.map(name => [name, GESTURES[name].ms])) as Record<GestureName, number>,
   nod: 900,
   nodTwice: 1400,
   shake: 1400,

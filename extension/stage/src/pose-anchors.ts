@@ -1,4 +1,5 @@
 import type { StandFit } from './placement'
+import type { PoseId } from './pose'
 
 import { array, literal, number, object, optional, parse, pipe, tuple } from 'valibot'
 
@@ -107,13 +108,18 @@ export function canvasPointInWindow(fit: StandFit, pivot: Point, canvasX: number
   }
 }
 
+/** How far the head of a pose is from the standing head. A pose with no anchors, such as a gesture, has it at the standing head. */
+export function headOffsetOf(anchors: PoseAnchors, pose: PoseId): readonly [number, number] {
+  return pose === 'sit' || pose === 'carry' ? anchors[pose].headOffset : [0, 0]
+}
+
 /** The active art uses the same head offset as its transformed chin anchor. */
 export function poseChinInWindow(
-  anchors: PoseAnchors, fit: StandFit, pivot: Point, pose: 'standing' | 'sit' | 'carry',
+  anchors: PoseAnchors, fit: StandFit, pivot: Point, pose: PoseId,
 ): number | undefined {
   if (anchors.standingChinY === undefined)
     return undefined
-  const offset = pose === 'standing' ? [0, 0] as const : anchors[pose].headOffset
+  const offset = headOffsetOf(anchors, pose)
   return canvasPointInWindow(poseFit(fit, offset), pivot, offset[0], anchors.standingChinY + offset[1]).y
 }
 
