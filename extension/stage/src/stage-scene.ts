@@ -1,7 +1,10 @@
 import type { Renderer } from '@pixi/core'
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
+import type { BreathFrame } from './breath'
+import type { Eyelid } from './face-life'
 import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
+import type { Pace } from './frame-rate'
 import type { FlightFrame } from './flight'
 import type { Rect, Size } from './geometry'
 import type { PaintCore, Pixels } from './hair-paint'
@@ -12,6 +15,7 @@ import type { MultiAngle, MultiAngleManifest, MultiAngleSelector } from './multi
 import type { PerformanceCore, PerformanceFrame } from './performer'
 import type { PoseDefinition, PoseId } from './pose'
 import type { PoseAnchors, PoseGeometry } from './pose-anchors'
+import type { Shadow, Surface } from './shadow'
 import type { MotionState } from './pose-motion'
 import type { HeadBox } from './symbols'
 import type { TapZone } from './tap-zones'
@@ -25,7 +29,8 @@ import { install as installUnsafeEval } from '@pixi/unsafe-eval'
 import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 
 import type { MotionImpact } from '../../shared/messages'
-import type { ActionName, GestureName, SymbolName } from '../../shared/performances'
+import type { ActionName, FaceName, GestureName, SymbolName } from '../../shared/performances'
+import type { BreathCore } from './breath'
 import type { Inertia, InertiaCore, LiftCore } from './inertia'
 import type { MeshCore, MeshLayer } from './mesh-deform'
 import type { ChannelValues } from './performance-data'
@@ -33,6 +38,11 @@ import type { ChannelValues } from './performance-data'
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, isGesture, resolveFaceName } from '../../shared/performances'
 import { frameIn } from '../../shared/stage-frame'
 import { createBodyTurn } from './body-turn'
+import { createBreath, writeBreath } from './breath'
+import { createEyelid } from './face-life'
+import { createFramePacer, paceOf } from './frame-rate'
+import { contactShadow, createShadowFade } from './shadow'
+import { isTextureSwitch, TEXTURE_EVENT } from './texture-events'
 import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from './crossfade'
 import { BODY_KEYS, createDeform, deformSpecOf, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
 import { createFlight } from './flight'
@@ -77,7 +87,8 @@ import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from '.
  * stands), `pose-anchors.ts` (where the poses are), `hit-mask.ts` (the mask), `performer.ts` (faces and actions),
  * `figure-motion.ts` (the whole character and its bend), `flight.ts` (the throw), `mesh-deform.ts` (the bend on
  * the meshes), `inertia.ts` (what the physics feels of it), `hair-layer.ts`, `hair-field.ts`, and `hair-swing.ts`
- * (how the loose hair hangs), `symbols.ts` (the comic marks), and `mouth.ts`.
+ * (how the loose hair hangs), `symbols.ts` (the comic marks), `mouth.ts`, `frame-rate.ts` (how often it draws),
+ * `shadow.ts` (the contact shadow), `breath.ts`, and `face-life.ts` (the eyelids).
  *
  * The scene keeps three suites: the standing pose (six directions), the carried pose, and the sit pose
  * (the front only for each). The suite of a gesture loads when she does it and is released after a while. The standing front loads first, and the page is ready after it. The carried
@@ -96,6 +107,8 @@ interface Loaded {
   hair?: HairModel
   /** The tilt of the head that the meshes of the last frame were worked out with. */
   tilt: number
+  /** The eyelids of this model, which shut fast and open slowly. */
+  lids: readonly Eyelid[]
 }
 
 interface Suite {
@@ -145,22 +158,26 @@ export interface StageSceneOptions {
   marks: HTMLCanvasElement
   /** The bubble while it is shown. The marks stay off it. */
   bubbleRect: () => Rect | undefined
+  /** Called in each frame with the contact shadow, or with `undefined` when she has none. */
+  onShadow: (shadow: Shadow | undefined) => void
+  /** Whether her window stands on the bottom of the screen or on the top edge of a window. */
+  surface: () => Surface
 }
 
 /** The time between two updates of the hit mask, in milliseconds. */
 const shapeIntervalMs = 100
 /** The outline of a resting pose only moves a little, so resample it less often. */
 const stillShapeIntervalMs = 200
+/** While she only breathes, its outline as good as stands, so it is resampled less often still. */
+const restShapeIntervalMs = 400
 /** The side of one cell of the hit mask, in CSS pixels. */
 const maskCellPx = 6
 /** The outputs of the physics for the locks of hair. The hair that hangs takes their float over. */
 const HAIR_OUTPUT = /^Param(?:Front|Back)_/
 /** A drawn mesh with less opacity than this is not part of the body. */
 const minDrawableOpacity = 0.05
-/** The frame rate of the stage. The display may be faster, and the stage does not need it. */
-const maxFps = 60
-/** Slow idle and seated motion still runs, with a higher rate for speech and body movement. */
-const idleFps = 24
+/** The parameters of the eye openings. */
+const EYE_OPEN = ['ParamEyeLOpen', 'ParamEyeROpen'] as const
 /** Room for the standing directions, carried pose, seated pose, and two gestures (one fades into the next) in one Cubism heap. */
 const cubismHeapBytes = 128 * 1024 * 1024
 
@@ -169,6 +186,16 @@ let unsafeEvalInstalled = false
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+/** The face that shows the most now, if one clearly shows. */
+function strongestFace(faces: ReadonlyArray<{ name: FaceName, weight: number }>): FaceName | undefined {
+  let most: { name: FaceName, weight: number } | undefined
+  for (const face of faces) {
+    if (face.weight > (most?.weight ?? 0.3))
+      most = face
+  }
+  return most?.name
 }
 
 function errorCode(prefix: string, error: unknown): string {
@@ -286,6 +313,27 @@ export class StageScene {
   private weight = { swing: 0, hang: 0, lean: 0, knee: 0 }
 
   private poseValues = this.motion.step(0)
+  /** How often the stage draws, and the pace that the last frame asked for. See `frame-rate.ts`. */
+  private readonly pacer = createFramePacer()
+  private pace: Pace = 'moving'
+  private readonly breath = createBreath({ reducedMotion: prefersReducedMotion() })
+  private breathFrame: Readonly<BreathFrame> | undefined
+  /** She is quiet, in a game, in do-not-disturb, or hidden, as the last message about her body said. */
+  private calm = false
+  private readonly shadowFade = createShadowFade()
+  private shadowOn = true
+  private readonly onTexture = (event: Event): void => {
+    const change = (event as CustomEvent<unknown>).detail
+    if (!isTextureSwitch(change))
+      return
+    if (change.part === 'shadow')
+      this.shadowOn = change.on
+    else if (change.part === 'breath')
+      this.breath.enabled = change.on
+    else
+      this.performer.setStyle({ [change.part]: change.on })
+  }
+
   private frameTime = 0
   private speech: { startedAt: number, durationMs: number } | undefined
 
@@ -297,6 +345,7 @@ export class StageScene {
     this.symbolView = new SymbolView(options.marks)
     app.stage.addChild(this.figure)
     window.addEventListener(HAIR_PREVIEW_EVENT, this.onPreview)
+    window.addEventListener(TEXTURE_EVENT, this.onTexture)
   }
 
   /**
@@ -333,7 +382,8 @@ export class StageScene {
     const scene = new StageScene(options, app)
     // The same callback advances the models, draws them, and reads their geometry.
     app.ticker.remove(app.render, app)
-    app.ticker.maxFPS = idleFps
+    // The ticker runs in every refresh of the display, and `drawFrame` leaves out the ones that are not due.
+    app.ticker.maxFPS = 0
     options.host.appendChild(app.view)
     app.view.addEventListener('webglcontextlost', (event) => {
       event.preventDefault()
@@ -417,7 +467,7 @@ export class StageScene {
           return undefined
         }
 
-        const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0 }
+        const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0, lids: EYE_OPEN.map(() => createEyelid()) }
         this.prepare(loaded, suite.manifest.switchParameter)
         model.anchor.set(0.5, 0.5)
         model.visible = false
@@ -451,6 +501,8 @@ export class StageScene {
     ;(internalModel as unknown as { breath: { updateParameters: () => void } }).breath = {
       updateParameters: () => {
         writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'early')
+        if (this.breathFrame)
+          writeBreath(core as unknown as BreathCore, this.breathFrame)
         pullBack = pushPhysics(core as unknown as InertiaCore, this.push)
       },
     }
@@ -477,6 +529,9 @@ export class StageScene {
         if (swing)
           core.setParameterValueById(swing.parameter, swing.value)
       }
+      // What the motions, the face, and the action gave the eyes: they shut at once and open slowly.
+      for (const [index, id] of EYE_OPEN.entries())
+        core.setParameterValueById(id, loaded.lids[index]!.step(core.getParameterValueById(id), this.frameTime))
       // Last, so that nothing turns the head past what the art of the pose can show.
       clampHead(core, headLimitsOf(loaded.pose))
     })
@@ -853,11 +908,32 @@ export class StageScene {
     }
     this.figureNow = next
     this.deform = deform
+    this.applyShadow(support)
     const origin = isStill(next) ? { x: 0, y: 0 } : this.figurePivot
     this.figure.pivot.set(origin.x, origin.y)
     this.figure.position.set(origin.x + next.x, origin.y + next.y)
     this.figure.scale.set(next.scaleX, next.scaleY)
     this.figure.rotation = next.angle
+  }
+
+  private applyShadow(support: Support): void {
+    const { bodyRect, geometry, size } = this
+    // Her pose may still be loading, or she may be calm in the air: the state of her body says that she is off the ground.
+    const off = this.motion.state === 'held' || this.motion.state === 'air'
+    const wanted = this.shadowOn && !off && bodyRect
+      ? contactShadow({
+          support,
+          onBoard: this.onBoard,
+          surface: this.options.surface(),
+          body: bodyRect,
+          seatY: geometry?.sit.seatY,
+          transform: this.figureNow,
+          pivot: this.figurePivot,
+          deform: this.deform,
+          window: size,
+        })
+      : undefined
+    this.options.onShadow(this.shadowFade.step(wanted, this.frameTime))
   }
 
   /** What the physics of the models feels of the figure and the flight. It is for the next frame. */
@@ -985,7 +1061,8 @@ export class StageScene {
   private updateShape(force = false): void {
     const now = performance.now()
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const interval = still && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && isStill(this.figureNow) ? stillShapeIntervalMs : shapeIntervalMs
+    const quiet = still && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && isStill(this.figureNow)
+    const interval = !quiet ? shapeIntervalMs : this.pace === 'rest' ? restShapeIntervalMs : stillShapeIntervalMs
     if (!force && now - this.lastShapeAt < interval)
       return
     this.lastShapeAt = now
@@ -999,8 +1076,11 @@ export class StageScene {
   }
 
   private readonly drawFrame = (): void => {
-    const { deltaMS } = this.app.ticker
-    this.frameTime = performance.now()
+    const now = performance.now()
+    const deltaMS = this.pacer.tick(now, this.pace)
+    if (deltaMS === undefined)
+      return
+    this.frameTime = now
     this.poseValues = this.motion.step(this.frameTime)
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
@@ -1024,6 +1104,10 @@ export class StageScene {
     this.values = { ...this.frame.values }
     for (const [channel, value] of Object.entries(this.thrown.values) as Array<[keyof ChannelValues, number]>)
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
+    this.breathFrame = this.breath.step(this.frameTime, {
+      face: strongestFace(this.performer.faces),
+      mayShift: this.motion.state === 'standing' && !this.calm,
+    })
     const yaw = this.thrown.yaw ?? this.frame.yaw
     if (yaw !== this.actionYaw) {
       this.actionYaw = yaw
@@ -1044,11 +1128,25 @@ export class StageScene {
     this.updateFrameRate()
   }
 
+  /** What moves now. She only breathes when none of it does: the slow motion of the art is part of that. */
   private updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const idle = still && !this.speech && !this.crossfader.fading && !this.thrown.active && this.frame.busy !== 'full'
-      && !this.hairSwing.awake && !this.previewPose
-    this.app.ticker.maxFPS = idle ? idleFps : maxFps
+    this.pace = paceOf({
+      thrown: this.thrown.active,
+      moving: [
+        !still,
+        this.speech !== undefined,
+        this.crossfader.fading,
+        this.frame.busy !== 'none',
+        this.hairSwing.awake,
+        this.previewPose !== undefined,
+        this.weight.swing !== 0 || this.weight.hang !== 0 || this.weight.lean !== 0 || this.weight.knee !== 0,
+        this.symbols.active.length > 0,
+        this.shadowFade.moving,
+        this.breathFrame?.shifting === true,
+        this.shown?.lids.some(lid => lid.moving) === true,
+      ],
+    })
   }
 
   start(): void {
@@ -1306,6 +1404,7 @@ export class StageScene {
     if (this.destroyed)
       return
     const now = performance.now()
+    this.calm = calm
     if (isThrowSwitch(this.motion.state, state))
       this.quickFadeUntil = now + THROW_SWITCH_MS
     // A change of the body ends a gesture, so that she can be picked up at any time.
@@ -1392,6 +1491,7 @@ export class StageScene {
     this.destroyed = true
     this.generation += 1
     window.removeEventListener(HAIR_PREVIEW_EVENT, this.onPreview)
+    window.removeEventListener(TEXTURE_EVENT, this.onTexture)
     this.app.ticker.remove(this.drawFrame)
     this.crossfader.dispose()
     this.suite = undefined

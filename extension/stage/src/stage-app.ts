@@ -13,6 +13,7 @@ import { StagePointer } from './pointer'
 import { DEFAULT_POSE_ID, POSES } from './pose'
 import { canvasResolution, watchResolution } from './resolution'
 import { SeatHintView } from './seat-hint-view'
+import { ShadowView } from './shadow-view'
 import { StageScene } from './stage-scene'
 
 function required(id: string): HTMLElement {
@@ -80,6 +81,8 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     frame: () => frameIn({ width: window.innerWidth, height: window.innerHeight }),
   })
 
+  const shadowView = new ShadowView(required('shadow'))
+
   // The swing is placed again when the window or the figure changes.
   let swinging = false
   function placeSwing(): void {
@@ -143,6 +146,12 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     marks: required('marks') as HTMLCanvasElement,
     bubbleRect: () => bubble.currentRect,
     onSwing: (radians, hang) => seatView.tilt(radians, hang),
+    onShadow: shadow => shadowView.draw(shadow),
+    // Her window ends at the bottom of the work area when she stands there, and higher up on a window.
+    surface: () => {
+      const area = workArea()
+      return window.screenY + window.innerHeight >= area.y + area.height - 2 ? 'floor' : 'ledge'
+    },
     onGeometry: () => {
       publishFigure()
       placeSwing()

@@ -94,13 +94,15 @@ export const MOTION_CHANNELS: ReadonlySet<Channel> = new Set<Channel>([
 export const LATE_CHANNELS: ReadonlySet<Channel> = new Set<Channel>(['armL', 'armR', 'ballForm'])
 
 /**
- * The order in which the parts of her move: the head first, the body after it, and the arms last. `lagMs`
- * is how much later the tracks of a part start, and `omega` how stiff its spring is (see `spring.ts`).
+ * The order in which the parts of her arrive: the head first, then the chest, then the hips (the offsets of
+ * the whole character), and the arms last. The hair and the skirt come after them by their own physics.
+ * `lagMs` is how much later the tracks of a part start, and `omega` how stiff its spring is (see `spring.ts`).
  */
 export const MOTION_GROUPS = Object.freeze({
   head: { lagMs: 0, omega: 26 },
-  body: { lagMs: 60, omega: 20 },
-  arm: { lagMs: 110, omega: 16 },
+  body: { lagMs: 55, omega: 20 },
+  hips: { lagMs: 90, omega: 19 },
+  arm: { lagMs: 145, omega: 16 },
 })
 export type MotionGroup = keyof typeof MOTION_GROUPS
 
@@ -177,7 +179,7 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   smile: { label: '笑', channels: { ...eyes(-0.25), mouthForm: 1, browY: 0.3, eyeSmile: 1, browAngle: 0.2, cheek: 0.4, headZ: 0.15 } },
   sad: { label: '难过', channels: { ...eyes(-0.15), mouthForm: -0.8, browY: -0.5, eyeForm: -0.8, browAngle: 0.9, browForm: 0.4, headY: -0.35 } },
   angry: { label: '生气', channels: { ...eyes(-0.1), mouthForm: -0.5, browY: -0.8, eyeForm: 0.6, browAngle: -0.8, eyeSquint: 0.1, headY: -0.15, lean: 0.2 } },
-  surprised: { label: '惊讶', channels: { ...eyes(0.1), mouthOpen: 0.45, mouthO: 0.4, browY: 0.8, browAngle: 0.3, headY: 0.2, lean: -0.2 } },
+  surprised: { label: '惊讶', channels: { ...eyes(0.1), ballForm: -0.35, mouthOpen: 0.45, mouthO: 0.4, browY: 0.8, browAngle: 0.3, headY: 0.2, lean: -0.2 } },
   shy: { label: '害羞', channels: { cheek: 1, mouthForm: 0.4, gazeY: -0.4, eyeSquint: 0.35, browAngle: 0.5, headY: -0.25, headZ: -0.2, bodyX: -0.15 } },
   sleepy: { label: '困', channels: { ...eyes(-0.7), browY: -0.3, eyeSquint: 0.2, browAngle: 0.3, headY: -0.3, headZ: 0.2 } },
   smug: {
