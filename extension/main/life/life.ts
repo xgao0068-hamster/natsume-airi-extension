@@ -67,6 +67,8 @@ export class Life {
   private readonly attention: Attention
   private readonly recent: string[] = []
   private readonly lastRun = new Map<string, number>()
+  /** How often each scene played on `day`, by the wall clock. */
+  private counts = { day: '', of: new Map<string, number>() }
   private timer: TimerHandle | undefined
   private wakeTimer: TimerHandle | undefined
   /** When a greeting was taken in for a wake that has not begun. */
@@ -387,6 +389,9 @@ export class Life {
     const watched = this.attention.watchedMs(now)
     if (watched !== undefined && watched < WATCH_BEFORE_SCENE_MS)
       return
+    const day = new Date(this.host.wall()).toDateString()
+    if (this.counts.day !== day)
+      this.counts = { day, of: new Map() }
     const scene = pickScene(DAILY_SCENES, {
       now,
       hour: this.host.hour(),
@@ -395,6 +400,7 @@ export class Life {
       sitting: posture === 'sitting',
       recent: this.recent,
       lastRun: this.lastRun,
+      today: this.counts.of,
       random: this.host.random,
     })
     if (!scene) {
@@ -404,6 +410,7 @@ export class Life {
     this.recent.push(scene.name)
     this.recent.splice(0, this.recent.length - RECENT_SCENES)
     this.lastRun.set(scene.name, now)
+    this.counts.of.set(scene.name, (this.counts.of.get(scene.name) ?? 0) + 1)
     this.side = this.host.random() < 0.5 ? -1 : 1
     // A scene that is dropped half way counts too: the next one does not follow at once.
     this.nextSceneAt = now + this.gap()

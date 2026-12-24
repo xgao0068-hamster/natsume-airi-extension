@@ -171,7 +171,15 @@ describe('the start, the end, and the feet', () => {
     }
   })
 
-  it.each(ACTION_NAMES)('%s: the lower shoe stays on the ground', (name) => {
+  /** Only these leave the ground, by a hop or by going down behind the edge. */
+  const OFF_GROUND: readonly ActionName[] = ['hop', 'hopTwice', 'spin', 'stepDance', 'fidget', 'huffStomp', 'sneeze', 'hiccup', 'popUp', 'halfHide', 'nodOff', 'starryEyes', 'puffChest', 'jumpBack']
+
+  it('lets only the hops and the hiding leave the ground', () => {
+    const leaving = ACTION_NAMES.filter(name => ACTIONS[name].body?.lift || ACTIONS[name].body?.sink)
+    expect([...leaving].sort()).toEqual([...OFF_GROUND].sort())
+  })
+
+  it.each(ACTION_NAMES.filter(name => !OFF_GROUND.includes(name)))('%s: the lower shoe stays on the ground', (name) => {
     const pivot = pivotOf('feet', BODY, POSES)
     const half = BODY.width * FOOT_HALF_WIDTH
     for (const transform of transforms(name, 'feet')) {

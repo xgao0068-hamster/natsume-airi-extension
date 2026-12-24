@@ -8,12 +8,18 @@
  * The tilt and the scale turn about the point that she rests on: the feet while she stands, the seat while she
  * sits, the grip point while she is carried, and her middle while she flies. On the ground it never lifts her.
  * It does not touch Pixi, so a test can run it. The scene puts the result on the container of the models.
+ * - `lift`: how far her feet leave the ground, as a share of her drawn height, from 0. The window never
+ *   lets it cut her head.
+ * - `sink`: how far she goes down behind the bottom edge of the window, as a share of her drawn height,
+ *   from 0. The window cuts her there.
+ *
+ * `lift` and `sink` move a standing body only.
  */
 
 import type { Rect, Size } from './geometry'
 import type { PoseGeometry } from './pose-anchors'
 
-export type BodyKey = 'x' | 'tilt' | 'sx' | 'sy' | 'bend' | 'bow'
+export type BodyKey = 'x' | 'tilt' | 'sx' | 'sy' | 'bend' | 'bow' | 'lift' | 'sink'
 
 /**
  * The offsets of an action from her rest.
@@ -26,14 +32,14 @@ export type BodyKey = 'x' | 'tilt' | 'sx' | 'sy' | 'bend' | 'bow'
  */
 export type BodyValues = Partial<Record<BodyKey, number>>
 
-export const BODY_KEYS: readonly BodyKey[] = Object.freeze(['x', 'tilt', 'sx', 'sy', 'bend', 'bow'])
+export const BODY_KEYS: readonly BodyKey[] = Object.freeze(['x', 'tilt', 'sx', 'sy', 'bend', 'bow', 'lift', 'sink'])
 
 /** The window that the numbers of the tracks are written for: her window at the size 0.6. */
 export const DESIGN_SIZE = Object.freeze({ width: 216, height: 312 })
 /** With reduced motion, the transform goes this much of the way. */
 export const REDUCED_FIGURE_SCALE = 0.3
 /** Below this, a value is no offset. */
-export const BODY_EPSILON: Readonly<Record<BodyKey, number>> = Object.freeze({ x: 0.05, tilt: 0.02, sx: 0.001, sy: 0.001, bend: 0.05, bow: 0.001 })
+export const BODY_EPSILON: Readonly<Record<BodyKey, number>> = Object.freeze({ x: 0.05, tilt: 0.02, sx: 0.001, sy: 0.001, bend: 0.05, bow: 0.001, lift: 0.001, sink: 0.001 })
 /** Half of the distance between the outer edges of her shoes, as a share of the width of the drawn body. */
 export const FOOT_HALF_WIDTH = 0.18
 /** No squash and no stretch changes a side by more than this share. */
@@ -45,6 +51,8 @@ export const BEND_FROM = 0.12
 export const BEND_TO = 0.62
 /** The waist, as a share of the height over the resting point. A bow folds what is above it. */
 export const WAIST = 0.45
+/** The usual share of the window height that her body takes. `placement.ts` fits her so. */
+const USUAL_HEIGHT_FILL = 0.82
 
 /**
  * The one place that holds the limits of a squash: no side changes by more than `limit`, and a side that no
@@ -188,12 +196,21 @@ export function createDeform(spec: DeformSpec, bend: number, bow = 0): Deform | 
  * A tilt about the middle between the feet would push one shoe below the ground, so a standing body rolls
  * on the edge of that shoe: it goes up by as much.
  */
-export function figureTransform(values: Readonly<BodyValues>, windowHeight: number, support: Support, bodyWidth: number): FigureTransform {
+export function figureTransform(
+  values: Readonly<BodyValues>,
+  windowHeight: number,
+  support: Support,
+  bodyWidth: number,
+  bodyHeight = windowHeight * USUAL_HEIGHT_FILL,
+): FigureTransform {
   const angle = (values.tilt ?? 0) * Math.PI / 180
   const scaleX = 1 + (values.sx ?? 0)
+  const roll = support === 'feet' && angle !== 0 ? -Math.abs(Math.sin(angle)) * bodyWidth * scaleX * FOOT_HALF_WIDTH : 0
+  // A spring swings past its rest: a landing does not go through the ground, and coming up does not hop.
+  const rise = support === 'feet' ? (Math.max(0, values.lift ?? 0) - Math.max(0, values.sink ?? 0)) * bodyHeight : 0
   return {
     x: (values.x ?? 0) * windowHeight / DESIGN_SIZE.height,
-    y: support === 'feet' && angle !== 0 ? -Math.abs(Math.sin(angle)) * bodyWidth * scaleX * FOOT_HALF_WIDTH : 0,
+    y: roll - rise,
     angle,
     scaleX,
     scaleY: 1 + (values.sy ?? 0),
@@ -313,6 +330,11 @@ export function keepInWindow(transform: Readonly<FigureTransform>, pivot: Point,
   // little lower: that changes smoothly from frame to frame, where a smaller tilt would jump.
   for (let step = 0; step < 4 && free && bounds.height > window.height; step += 1) {
     result.scaleY *= (window.height - 0.5) / bounds.height
+    bounds = measure(0)
+  }
+  // A hop goes only as high as the room over her head.
+  if (!free && bounds.y < 0 && result.y < 0) {
+    result.y = Math.min(0, result.y - bounds.y)
     bounds = measure(0)
   }
   // The higher corner of a tilted head rises a little more.

@@ -138,6 +138,8 @@ export interface StageSceneOptions {
   onSwing?: (radians: number, hang: { x: number, y: number } | undefined) => void
   /** Called when the places of the poses (the seat line, the grip point) are known or changed. */
   onGeometry: () => void
+  /** A short word of an action, such as a sneeze, for the bubble. */
+  onSay: (text: string) => void
   /** The canvas of the comic marks. */
   marks: HTMLCanvasElement
   /** The bubble while it is shown. The marks stay off it. */
@@ -836,7 +838,7 @@ export class StageScene {
         if (this.weight.knee !== 0)
           offsets.sy = (offsets.sy ?? 0) + this.weight.knee * share
       }
-      const wanted = figureTransform(limitSquash(offsets), size.height, support, rect.width)
+      const wanted = figureTransform(limitSquash(offsets), size.height, support, rect.width, rect.height)
       // At rest nothing is corrected: she stays where she stands.
       next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air', pinned: support === 'grip' })
       if (this.onBoard && support === 'seat' && geometry)
@@ -1001,6 +1003,12 @@ export class StageScene {
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
     this.thrown = this.flight.step(this.frameTime)
+    for (const cue of this.frame.cues ?? []) {
+      if (cue.mark)
+        this.symbols.mark(cue.mark, this.frameTime)
+      if (cue.say)
+        this.options.onSay(cue.say)
+    }
     const { lean, knee } = this.balance.step(this.frameTime)
     this.weight = {
       swing: this.seatSwing.step(this.frameTime) * Math.PI / 180,
