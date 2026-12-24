@@ -40,8 +40,47 @@ describe('a move to a song', () => {
       groove.set({ move: 'nod', bpm: 90, level, relax: 0 })
       return Math.max(...run(groove, 0, 3000, held).map(size))
     }
-    expect(most(0.3)).toBeCloseTo(most(1) * 0.3, 5)
+    expect(most(0.3)).toBeCloseTo(most(1) * 0.3 / 1.7, 5)
     expect(most(1, true)).toBe(0)
+  })
+})
+
+describe('a move to music (PRO-1272)', () => {
+  /** The frames of ten seconds of a move, after it came in. */
+  function frames(move: 'sway' | 'seat' | 'nod' | 'tap', level: number, relax = 0) {
+    const groove = createGroove()
+    groove.set({ move, bpm: 90, level, relax })
+    return run(groove, 0, 10_000).slice(90)
+  }
+  const most = (values: number[]) => Math.max(...values.map(Math.abs))
+
+  it('takes her head and body 1.7 times as far as before, and leaves a play and her arms as they were', () => {
+    expect(most(frames('sway', 1).map(frame => frame.values.bodyZ!))).toBeCloseTo(0.3 * 1.7, 2)
+    expect(most(frames('sway', 1).map(frame => frame.body.bend!))).toBeCloseTo(3 * 1.7, 1)
+    expect(most(frames('sway', 1).map(frame => frame.values.armL!))).toBeCloseTo(0.2, 2)
+    expect(most(frames('nod', 0.3).map(frame => frame.values.headY!))).toBeCloseTo(0.35 * 0.3, 3)
+    // Her feet go no farther up or to a side than before.
+    expect(most(frames('tap', 1).map(frame => frame.body.lift!))).toBeLessThanOrEqual(0.006)
+    expect(most(frames('tap', 1).map(frame => frame.body.x!))).toBeLessThanOrEqual(1.5)
+  })
+
+  it('gets a little softer as she relaxes, and stays well over what it was', () => {
+    const fresh = most(frames('sway', 1).map(frame => frame.body.bend!))
+    const relaxed = most(frames('sway', 1, 1).map(frame => frame.body.bend!))
+    expect(relaxed).toBeLessThan(fresh)
+    expect(relaxed).toBeGreaterThan(3 * 1.35)
+  })
+
+  it('brings her head after her body from side to side', () => {
+    for (const [move, way] of [['sway', 1], ['seat', -1]] as const) {
+      const found = frames(move, 1)
+      const crossing = (values: number[]) => values.findIndex((value, i) => i > 0 && values[i - 1]! < 0 && value >= 0)
+      const body = crossing(found.map(frame => frame.values.bodyZ!))
+      const head = body + crossing(found.slice(body).map(frame => frame.values.headZ! * way))
+      // 0.35 of a beat at 90 a minute is 7 frames of 30 a second.
+      expect(head - body, move).toBeGreaterThanOrEqual(6)
+      expect(head - body, move).toBeLessThanOrEqual(8)
+    }
   })
 })
 
