@@ -11,7 +11,7 @@ function B.start(D)
   local prev, prevAC = hs.battery.percentage(), hs.battery.powerSource() == "AC Power"
 
   local function check(pct, ac)
-    if D.cfg.battery == false then prev, prevAC = pct, ac; return end
+    if D.cfg.battery == false or (D.owned and D.owned("battery")) then prev, prevAC = pct, ac; return end
     if ac and not prevAC then
       -- 11-12 美术检验通过：插电做「接上电源」，电量 ≤ 20% 捧红电池、其余绿（阈值宿主定）；原来顶上的叉腰 + 为难脸不用了。1 分钟内插拔多次只出气泡
       local pose = D.actRecent("plug") and (pct <= 20 and "plugRed" or "plugGreen") or nil

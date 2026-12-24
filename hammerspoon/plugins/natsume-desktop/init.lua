@@ -150,6 +150,11 @@ return {
       end,
     }
     local F = D.flags
+    -- Whether the extension took this watcher over (thin-shell.lua knows; the body in Hammerspoon takes nothing).
+    function D.owned(item)
+      local n = ctx.use("natsume")
+      return n ~= nil and n.takes ~= nil and n.takes(item) == true
+    end
 
     -- 「现在怎么样」：每次要开口时现取
     function D.status()
@@ -310,6 +315,7 @@ return {
         gate = D.gate, flags = F,   -- 自测：flags.testAwake = true（锁屏、走开、全屏也照说），gate.perHour 调大；测完改回
       },
     }
+    api.remote = require("plugins.natsume-desktop.remote").new(D)
     ctx.provide("desktop", api)
     return api
   end,

@@ -2,6 +2,7 @@ import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlE
 import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
+import type { PowerEvent, SpawnWatch } from './desk'
 import type { BodyState } from './director'
 import type { PetPart } from './life/petting'
 import type { OfficialWindow } from './official-windows'
@@ -17,6 +18,7 @@ import { THROW_SPEED } from '../shared/performances'
 import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
 import { openControlSocket } from './control-socket'
+import { Desk, isDeskCommand } from './desk'
 import { Director } from './director'
 import { DragTracker, withSway } from './drag-tracker'
 import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, workAreaFor, workAreaForDockX } from './geometry'
@@ -89,6 +91,13 @@ export interface MainLayerDeps {
     checkAssets: () => Promise<boolean>
     spawn: SpawnVoice
     settings?: { read: () => Promise<string>, write: (text: string) => Promise<void> }
+  }
+  /** The desktop watchers. Without it, or without the voice, they stay with Hammerspoon. */
+  desk?: {
+    /** Tells whether the watch script is there. */
+    checkAssets: () => Promise<boolean>
+    spawn: SpawnWatch
+    watchPower?: (callback: (event: PowerEvent) => void) => () => void
   }
   /** The official channel. Without it, no client runs. */
   channel?: {
@@ -249,6 +258,7 @@ export class MainLayer {
   private echoes: Array<{ name: string, until: number }> = []
   private disposed = false
   private speech: Speech | undefined
+  private desk: Desk | undefined
   /** The latest reasons why she left a window. They are only read with the `falls` command. */
   private falls: FallEntry[] = []
   private started = false
@@ -356,9 +366,55 @@ export class MainLayer {
       await this.speech.start()
       if (this.disposed)
         this.speech.stop()
+      else
+        await this.startDesk(moved)
     }
     catch (error) {
       this.deps.logger.warn(logLine('voice-start-failed', { error: errorName(error) }))
+    }
+  }
+
+  /** The desktop watchers that the file `moved` names. A failure leaves them with Hammerspoon. */
+  private async startDesk(moved: ReadonlySet<MovedItem>): Promise<void> {
+    const deps = this.deps.desk
+    if (!deps)
+      return
+    try {
+      if (!await deps.checkAssets() || this.disposed)
+        return
+      this.desk = new Desk({
+        clock: guardClock(this.deps.clock, this.guard, 'desk-timer'),
+        logger: this.deps.logger,
+        moved,
+        spawn: events => deps.spawn({
+          onMessage: this.guard('desk-message', events.onMessage),
+          onExit: this.guard('desk-exit', events.onExit),
+        }),
+        voiceTaken: () => this.speech?.taken().includes('voice') === true,
+        readIdle: () => this.deps.readIdle?.() ?? { seconds: 0, locked: false },
+        window: () => ({
+          hidden: !this.wantVisible || this.quietReasons.has(MENU_QUIET),
+          meeting: this.quietReasons.has('meeting'),
+          dnd: this.quietReasons.has('dnd'),
+          game: this.quietReasons.has('game'),
+          fullscreen: this.fullscreen,
+        }),
+        publish: event => this.control?.publishDesk(event),
+        show: (line) => {
+          const window = this.window
+          if (this.disposed || !window || window.isDestroyed() || this.quiet || !this.wantVisible || !this.speech)
+            return false
+          if (line.trigger)
+            this.director.trigger(line.trigger)
+          this.speech.own(line.text, line.japanese, line.voiced)
+          return true
+        },
+        watchPower: deps.watchPower && (callback => deps.watchPower!(this.guard('desk-power', callback))),
+      })
+      this.desk.start()
+    }
+    catch (error) {
+      this.deps.logger.warn(logLine('desk-start-failed', { error: errorName(error) }))
     }
   }
 
@@ -428,6 +484,7 @@ export class MainLayer {
     this.flushPlacement()
     this.gate?.stop()
     this.stopDrag()
+    this.desk?.stop()
     this.speech?.stop()
     this.supervisor?.stop()
     this.channel?.stop()
@@ -673,6 +730,7 @@ export class MainLayer {
     this.director.pet(part)
     if (part !== 'head' && part !== 'face')
       return
+    this.desk?.headTap()
     // A subscriber picks the line, shows it, and speaks it.
     if (this.publish('touch'))
       return
@@ -1150,8 +1208,16 @@ export class MainLayer {
       onCommand: command => this.handleCommand(command),
       readAiriState: async () => this.deps.readOfficialChatState?.() ?? 'unknown',
       readFalls: () => [...this.falls],
-      readMoved: () => this.speech?.taken() ?? [],
-      onSubscriberGone: () => this.speech?.forgetSender(),
+      readMoved: () => {
+        const moved = [...this.speech?.taken() ?? [], ...this.desk?.taken() ?? []]
+        this.desk?.told(moved)
+        return moved
+      },
+      onSubscriberGone: () => {
+        this.speech?.forgetSender()
+        this.desk?.forgetSender()
+      },
+      onSubscribed: () => this.desk?.subscribed(),
     })
     if (result.ok) {
       if (this.disposed)
@@ -1172,6 +1238,12 @@ export class MainLayer {
     // A voice that is not taken over takes no command of it: the sender goes by `moved`.
     if ((command.type === 'voice-stop' || command.type === 'voice-hold' || command.type === 'voice-config' || command.type === 'voice-gate' || command.type === 'app-open-hold') && !this.speech)
       return false
+    if (isDeskCommand(command)) {
+      if (!this.desk)
+        return false
+      this.desk.command(command)
+      return true
+    }
     this.deps.logger.info(logLine('control-command', { type: command.type }))
     // The sender speaks a line only when its bubble is shown, so the answer says why it is not.
     if (command.type === 'say' || command.type === 'line' || (command.type === 'speak' && command.durationMs > 0)) {
@@ -1203,6 +1275,13 @@ export class MainLayer {
       case 'voice-gate':
       case 'app-open-hold':
         this.speech?.command(command)
+        return
+      // These are handled before this switch, also without a window that is ready.
+      case 'desk':
+      case 'desk-config':
+      case 'desk-spent':
+      case 'desk-event':
+      case 'desk-facts':
         return
       case 'open-chat':
         this.openChat()

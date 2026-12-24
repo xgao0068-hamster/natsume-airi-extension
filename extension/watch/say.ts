@@ -1,0 +1,253 @@
+/**
+ * The one way out for a line that she says by herself: it asks the gate, waits while you are busy, keeps a
+ * line for later while a game is in front, and leaves a gap between two lines. The port of
+ * `natsume-desktop/say.lua` and of the catch-up of `watch/game.lua`.
+ *
+ * The log has the kind of a line and the reason, never its text: a line can hold the name of an event.
+ */
+import type { Flags, Gate, Queued } from './gate'
+import type { Lines } from './lines'
+
+import { pickBacklog, queue } from './gate'
+
+export interface Scheduler {
+  /** Seconds since 1970. */
+  now: () => number
+  /** It returns the function that stops the timer. */
+  after: (seconds: number, callback: () => void) => () => void
+}
+
+export interface SayOptions {
+  /** It is said aloud, whatever `speak` is set to. It also does not wait for the gap. */
+  voiced?: boolean
+  /** The Japanese of a sentence that is put together and is in no table. */
+  japanese?: string
+  /** How long it waits while you are busy, in seconds. The default is 60. */
+  wait?: number
+  /** Said or not, one time. */
+  done?: (said: boolean, why?: string) => void
+  /** Makes the text again when it is said later. `undefined`: it is over. */
+  retext?: () => string | undefined
+  expire?: number
+}
+
+export interface Spoken {
+  kind: string
+  /** What she does with it, by the name of a feedback of Hammerspoon. */
+  pose?: string
+  text: string
+  japanese?: string
+  voiced: boolean
+}
+
+export interface SpeakerDeps {
+  time: Scheduler
+  gate: Gate
+  lines: Lines
+  flags: () => Flags
+  speak: () => boolean
+  emit: (line: Spoken) => void
+  log: (event: string, fields: { kind?: string, why?: string }) => void
+}
+
+interface Held extends Queued {
+  text: string
+  options: SayOptions
+  why: string
+}
+
+/** Two lines that she says by herself are at least this far apart, in seconds. */
+export const GAP = 6
+/** At most this many are caught up in one go, then she rests. Those held by the chat card do not count. */
+export const BACKLOG_MAX = 2
+export const BACKLOG_REST = 30
+/** A held line that gets no answer in this time does not hold up the next one. */
+export const BACKLOG_STUCK = 70
+/** For these reasons a line is kept and said later. */
+const HOLD_FOR: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'chat'])
+
+export class Speaker {
+  private readonly waiting = new Map<string, object>()
+  private readonly backlog: Held[] = []
+  private nextAt = 0
+  private run: object | undefined
+  private restUntil = 0
+
+  constructor(private readonly deps: SpeakerDeps) {}
+
+  get held(): number {
+    return this.backlog.length
+  }
+
+  say(kind: string, pose: string | undefined, source: string | undefined, options: SayOptions = {}): void {
+    const { time, gate, lines, log } = this.deps
+    let text = lines.fix(source)
+    if (text === undefined)
+      return options.done?.(false, 'off')
+    if (options.retext) {
+      text = options.retext()
+      if (text === undefined)
+        return options.done?.(false, 'expired')
+    }
+    const slot = kind
+    const mine = {}
+    if (this.waiting.has(slot))
+      log('skip', { kind, why: 'replaced' })
+    this.waiting.set(slot, mine)
+    const started = time.now()
+    let waited = false
+    const attempt = (): void => {
+      if (this.waiting.get(slot) !== mine)
+        return
+      const verdict = gate.check(kind, time.now(), this.deps.flags())
+      let why: string | undefined
+      let patient = false
+      if (!verdict.ok) {
+        why = verdict.why
+        patient = verdict.wait === true
+      }
+      if (patient && time.now() - started < (options.wait ?? 60)) {
+        if (!waited) {
+          waited = true
+          log('wait', { kind, why })
+        }
+        time.after(why === 'typing' ? 0.5 : 2, attempt)
+        return
+      }
+      this.waiting.delete(slot)
+      if (why !== undefined) {
+        // You still type after a minute, or the chat card is still open: it is kept like the other reasons.
+        const keep = HOLD_FOR.has(why) && (!patient || why === 'typing' || why === 'chat')
+        if (keep && queue(this.backlog, { kind, text: text!, options, at: time.now(), expire: options.expire, why })) {
+          log('hold', { kind, why })
+          return options.done?.(false, why)
+        }
+        log('skip', { kind, why: patient ? 'too-long' : why })
+        return options.done?.(false, why)
+      }
+      if (options.retext) {
+        const fresh = options.retext()
+        if (fresh === undefined) {
+          log('skip', { kind, why: 'expired' })
+          return options.done?.(false, 'expired')
+        }
+        text = fresh
+      }
+      if (!options.voiced && time.now() < this.nextAt) {
+        this.waiting.set(slot, mine)
+        log('turn', { kind })
+        time.after(this.nextAt - time.now(), () => {
+          if (this.waiting.get(slot) !== mine)
+            return options.done?.(false, 'replaced')
+          attempt()
+        })
+        return
+      }
+      this.spent(kind)
+      this.drop(kind)
+      this.deps.emit({
+        kind,
+        ...(pose === undefined ? {} : { pose }),
+        text: text!,
+        ...(options.japanese === undefined ? {} : { japanese: options.japanese }),
+        voiced: options.voiced === true || this.deps.speak(),
+      })
+      log('say', { kind })
+      options.done?.(true)
+    }
+    attempt()
+  }
+
+  /** A line was said, here or in Hammerspoon: it counts for the hour, and the next one keeps its distance. */
+  spent(kind: string): void {
+    this.deps.gate.spent(kind, this.deps.time.now())
+    this.nextAt = this.deps.time.now() + GAP
+  }
+
+  /** A game came: what is left over is caught up at once when it ends. */
+  wake(): void {
+    this.restUntil = 0
+  }
+
+  private drop(kind: string): void {
+    for (let i = this.backlog.length - 1; i >= 0; i--) {
+      if (this.backlog[i]!.kind === kind)
+        this.backlog.splice(i, 1)
+    }
+  }
+
+  private quiet(): string | undefined {
+    const flags = this.deps.flags()
+    if (flags.game)
+      return 'game'
+    if (flags.wechat)
+      return 'wechat'
+    if (flags.studying)
+      return 'studying'
+    if (flags.appQuiet)
+      return 'apps'
+    return flags.chatOpen ? 'chat' : undefined
+  }
+
+  /** Says what was kept, one after the other. It is safe to call often. */
+  flush(): void {
+    const { time, log } = this.deps
+    if (this.quiet() !== undefined || this.run || time.now() < this.restUntil)
+      return
+    const all = pickBacklog(this.backlog, time.now(), this.backlog.length)
+    this.backlog.length = 0
+    this.backlog.push(...all)
+    let count = 0
+    const list = all.filter(item => item.why === 'chat' || count++ < BACKLOG_MAX)
+    if (list.length === 0)
+      return
+    log('backlog', { why: `n=${list.length}` })
+    const mine = {}
+    this.run = mine
+    const step = (index: number, delay: number): void => {
+      time.after(delay, () => {
+        if (this.run !== mine)
+          return
+        if (this.quiet() !== undefined) {
+          this.run = undefined
+          return
+        }
+        const item = list[index]!
+        const at = this.backlog.indexOf(item)
+        if (at >= 0)
+          this.backlog.splice(at, 1)
+        const live = at >= 0 && item.expire! > time.now()
+        let moved = false
+        let stopStuck: (() => void) | undefined
+        const next = (said: boolean): void => {
+          if (moved)
+            return
+          moved = true
+          stopStuck?.()
+          if (this.run !== mine)
+            return
+          if (index + 1 < list.length)
+            return step(index + 1, said ? GAP : 0)
+          this.run = undefined
+          if (this.backlog.length > 0) {
+            this.restUntil = time.now() + BACKLOG_REST
+            time.after(BACKLOG_REST, () => this.flush())
+          }
+        }
+        if (!live)
+          return next(false)
+        stopStuck = time.after(BACKLOG_STUCK, () => next(true))
+        // Only the words: what she did at that moment is over.
+        this.say(item.kind, undefined, item.text, {
+          ...item.options,
+          expire: item.options.expire ?? item.expire,
+          done: (said, why) => {
+            item.options.done?.(said, why)
+            next(said)
+          },
+        })
+      })
+    }
+    step(0, 2)
+  }
+}

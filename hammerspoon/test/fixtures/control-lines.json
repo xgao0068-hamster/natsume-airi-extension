@@ -368,6 +368,154 @@
     "v": 1,
     "type": "moved"
    }
+  },
+  {
+   "label": "desk: the reasons to be quiet",
+   "command": {
+    "type": "desk",
+    "meeting": true,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": false,
+    "chatOpen": false
+   },
+   "line": "{\"v\":1,\"type\":\"desk\",\"meeting\":true,\"focus\":false,\"game\":false,\"wechat\":false,\"wechatNight\":true,\"studying\":false,\"appQuiet\":false,\"appMore\":false,\"busy\":false,\"chatOpen\":false}",
+   "message": {
+    "v": 1,
+    "type": "desk",
+    "meeting": true,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": false,
+    "chatOpen": false
+   }
+  },
+  {
+   "label": "desk-config: the keys go in order",
+   "command": {
+    "type": "desk-config",
+    "config": {
+     "backAfter": 10,
+     "bedtime": "00:30",
+     "greet": false,
+     "lineOverrides": {
+      "net.down": "-",
+      "sit": "起来。"
+     }
+    }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-config\",\"config\":{\"backAfter\":10,\"bedtime\":\"00:30\",\"greet\":false,\"lineOverrides\":{\"net.down\":\"-\",\"sit\":\"起来。\"}}}",
+   "message": {
+    "v": 1,
+    "type": "desk-config",
+    "config": {
+     "backAfter": 10,
+     "bedtime": "00:30",
+     "greet": false,
+     "lineOverrides": {
+      "net.down": "-",
+      "sit": "起来。"
+     }
+    }
+   }
+  },
+  {
+   "label": "desk-spent",
+   "command": {
+    "type": "desk-spent",
+    "kind": "download"
+   },
+   "line": "{\"v\":1,\"type\":\"desk-spent\",\"kind\":\"download\"}",
+   "message": {
+    "v": 1,
+    "type": "desk-spent",
+    "kind": "download"
+   }
+  },
+  {
+   "label": "desk-event: tea",
+   "command": {
+    "type": "desk-event",
+    "name": "tea"
+   },
+   "line": "{\"v\":1,\"type\":\"desk-event\",\"name\":\"tea\"}",
+   "message": {
+    "v": 1,
+    "type": "desk-event",
+    "name": "tea"
+   }
+  },
+  {
+   "label": "desk-event: the sit timer starts anew",
+   "command": {
+    "type": "desk-event",
+    "name": "sit-reset"
+   },
+   "line": "{\"v\":1,\"type\":\"desk-event\",\"name\":\"sit-reset\"}",
+   "message": {
+    "v": 1,
+    "type": "desk-event",
+    "name": "sit-reset"
+   }
+  },
+  {
+   "label": "desk-facts with all three",
+   "command": {
+    "type": "desk-facts",
+    "id": 3,
+    "facts": {
+     "events": [
+      {
+       "end": 1794003600,
+       "loc": "教室",
+       "start": 1794000000,
+       "title": "组会"
+      }
+     ],
+     "tally": "今天专注了 75 分钟。",
+     "wechatChat": false
+    }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-facts\",\"id\":3,\"events\":[{\"end\":1794003600,\"loc\":\"教室\",\"start\":1794000000,\"title\":\"组会\"}],\"tally\":\"今天专注了 75 分钟。\",\"wechatChat\":false}",
+   "message": {
+    "v": 1,
+    "type": "desk-facts",
+    "id": 3,
+    "events": [
+     {
+      "end": 1794003600,
+      "loc": "教室",
+      "start": 1794000000,
+      "title": "组会"
+     }
+    ],
+    "tally": "今天专注了 75 分钟。",
+    "wechatChat": false
+   }
+  },
+  {
+   "label": "desk-facts with nothing",
+   "command": {
+    "type": "desk-facts",
+    "id": 1,
+    "facts": {}
+   },
+   "line": "{\"v\":1,\"type\":\"desk-facts\",\"id\":1}",
+   "message": {
+    "v": 1,
+    "type": "desk-facts",
+    "id": 1
+   }
   }
  ],
  "rejects": [
@@ -423,6 +571,34 @@
   {
    "label": "a command with no type",
    "command": {}
+  },
+  {
+   "label": "desk without all flags",
+   "command": {
+    "type": "desk",
+    "meeting": true
+   }
+  },
+  {
+   "label": "desk-spent with a kind that is no word",
+   "command": {
+    "type": "desk-spent",
+    "kind": "a b"
+   }
+  },
+  {
+   "label": "desk-event that only the extension has",
+   "command": {
+    "type": "desk-event",
+    "name": "head-tap"
+   }
+  },
+  {
+   "label": "desk-facts without an id",
+   "command": {
+    "type": "desk-facts",
+    "facts": {}
+   }
   }
  ]
 }

@@ -1,0 +1,49 @@
+/** The messages between the main layer and the watch process. */
+import type { InferOutput } from 'valibot'
+
+import { array, boolean, integer, literal, maxLength, maxValue, minValue, number, optional, picklist, pipe, strictObject, string, variant } from 'valibot'
+
+import { defineChannel } from '../shared/codec'
+import { LIMITS } from '../shared/limits'
+import { deskConfigSchema, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskNags } from '../shared/desk'
+import { STATE_KEYS } from './state'
+
+const version = literal(1)
+const id = pipe(number(), integer(), minValue(0), maxValue(Number.MAX_SAFE_INTEGER))
+const word = pipe(string(), maxLength(64))
+const text = pipe(string(), maxLength(LIMITS.textChars))
+const items = pipe(array(picklist(deskItems)), maxLength(deskItems.length))
+
+export const watchInboundSchema = variant('type', [
+  /** Which watchers run. It is sent once. */
+  strictObject({ v: version, type: literal('desk.start'), items }),
+  strictObject({ v: version, type: literal('desk.tick'), idle: pipe(number(), minValue(0)), locked: boolean() }),
+  strictObject({ v: version, type: literal('desk.system'), event: picklist(['lock', 'unlock', 'suspend', 'resume', 'power']) }),
+  /** What the main layer knows. `held`: the sender may not know yet what was taken over, so she waits. */
+  strictObject({ v: version, type: literal('desk.main'), hidden: boolean(), meeting: boolean(), dnd: boolean(), game: boolean(), fullscreen: boolean(), held: boolean() }),
+  /** What Hammerspoon knows. `connected: false` clears it. */
+  strictObject({ v: version, type: literal('desk.hs'), connected: boolean(), ...deskFlagEntries }),
+  strictObject({ v: version, type: literal('desk.config'), config: deskConfigSchema }),
+  strictObject({ v: version, type: literal('desk.spent'), kind: word }),
+  strictObject({ v: version, type: literal('desk.event'), name: picklist(deskEventNames) }),
+  strictObject({ v: version, type: literal('desk.facts'), id, ...deskFactsEntries }),
+  /** A new subscriber: tell it everything that it keeps. */
+  strictObject({ v: version, type: literal('desk.sync') }),
+])
+export type WatchInbound = InferOutput<typeof watchInboundSchema>
+
+export const watchOutboundSchema = variant('type', [
+  strictObject({ v: version, type: literal('desk.heartbeat') }),
+  /** The watchers that run now. */
+  strictObject({ v: version, type: literal('desk.running'), items }),
+  strictObject({ v: version, type: literal('desk.say'), kind: word, pose: optional(word), text, japanese: optional(text), voiced: boolean() }),
+  strictObject({ v: version, type: literal('desk.mark'), key: picklist(STATE_KEYS), value: word }),
+  strictObject({ v: version, type: literal('desk.ask'), id, what: picklist(['greet', 'bed', 'back']) }),
+  strictObject({ v: version, type: literal('desk.nag'), ...deskNags }),
+  /** Short words only: the name of an event, a kind, a reason, a watcher, the name of an error. */
+  strictObject({ v: version, type: literal('desk.log'), event: word, kind: optional(word), why: optional(word), watcher: optional(word), error: optional(word) }),
+])
+export type WatchOutbound = InferOutput<typeof watchOutboundSchema>
+
+export const watchInboundChannel = defineChannel('watch-inbound', watchInboundSchema, LIMITS.messageBytes)
+export const watchOutboundChannel = defineChannel('watch-outbound', watchOutboundSchema, LIMITS.messageBytes)

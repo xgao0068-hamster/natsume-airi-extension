@@ -1,0 +1,78 @@
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { describe, expect, it } from 'vitest'
+
+import type { MovedItem } from './moved'
+import type { WatchInbound } from '../watch/messages'
+
+import { ARM_MS, Desk, POSE_TRIGGERS, wantedItems } from './desk'
+import { FakeClock, MemoryLogger } from './test-support'
+
+const dir = dirname(fileURLToPath(import.meta.url))
+const moved = (...items: MovedItem[]) => new Set(items)
+
+describe('which watchers `moved` asks for', () => {
+  it('moves the meal and the return only together', () => {
+    expect(wantedItems(moved('unlock', 'battery'))).toEqual(['battery'])
+    expect(wantedItems(moved('meal', 'net'))).toEqual(['net'])
+    expect(wantedItems(moved('net', 'meal', 'unlock'))).toEqual(['unlock', 'meal', 'net'])
+    expect(wantedItems(moved('voice', 'app-open'))).toEqual([])
+  })
+})
+
+describe('the actions of her lines', () => {
+  it('has a trigger for every pose of the watchers', async () => {
+    const watchers = join(dir, '..', 'watch', 'observers')
+    const sources = await Promise.all(['unlock', 'sitting', 'meal', 'battery', 'net'].map(name => readFile(join(watchers, `${name}.ts`), 'utf8')))
+    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|akimbo|plugRed|plugGreen|netDown|netUp)'/g)!.map(word => word.slice(1, -1)))
+    expect([...poses].sort()).toEqual(Object.keys(POSE_TRIGGERS).sort())
+  })
+
+  it('are those that the thin shell of Hammerspoon plays for the same pose', async () => {
+    const shell = await readFile(join(dir, '..', '..', 'hammerspoon', 'plugins', 'natsume', 'thin-shell.lua'), 'utf8')
+    const table = (name: string) => Object.fromEntries([...new RegExp(`S\\.${name} = \\{([^}]*)\\}`).exec(shell)![1]!.matchAll(/(\w+) = "(\w+)"/g)].map(match => [match[1], match[2]]))
+    // `say.lua` sends her to bed with the kind "idle", which has a table of its own.
+    const played = { ...table('FEEDBACKS'), ...table('IDLE_FEEDBACKS') }
+    for (const [pose, trigger] of Object.entries(POSE_TRIGGERS))
+      expect(played[pose], pose).toBe(trigger)
+  })
+})
+
+describe('a sender that never asks what was taken over', () => {
+  it('holds her for a while, and then lets her speak', () => {
+    const clock = new FakeClock()
+    const sent: WatchInbound[] = []
+    let child: { onMessage: (raw: unknown) => void } | undefined
+    const desk = new Desk({
+      clock,
+      logger: new MemoryLogger(),
+      moved: moved('voice', 'battery'),
+      spawn: (events) => {
+        child = events
+        return { send: message => sent.push(message), kill: () => {} }
+      },
+      voiceTaken: () => true,
+      readIdle: () => ({ seconds: -1, locked: false }),
+      window: () => ({ hidden: false, meeting: false, dnd: false, game: false, fullscreen: false }),
+      publish: () => {},
+      show: () => true,
+    })
+    desk.start()
+    const held = () => sent.filter(message => message.type === 'desk.main').at(-1)
+    child!.onMessage({ v: 1, type: 'desk.running', items: ['battery'] })
+    expect(desk.taken()).toEqual(['battery'])
+    for (let ms = 0; ms < ARM_MS + 2000; ms += 1000) {
+      clock.advance(1000)
+      child!.onMessage({ v: 1, type: 'desk.heartbeat' })
+      if (ms === 0)
+        expect(held()).toMatchObject({ held: true })
+    }
+    expect(held()).toMatchObject({ held: false })
+    // The idle time never goes below zero.
+    expect(sent.filter(message => message.type === 'desk.tick').at(-1)).toMatchObject({ idle: 0 })
+    desk.stop()
+    expect(desk.taken()).toEqual([])
+  })
+})

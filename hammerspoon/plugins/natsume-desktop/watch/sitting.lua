@@ -18,7 +18,11 @@ function W.start(D)
     return m * 60
   end
 
+  local function theirs() return D.owned ~= nil and D.owned("sitting") end
+  local function tell(name) if theirs() and C.emit then C.emit("desktop.deskEvent", name) end end
+
   local function trySit(why)
+    if theirs() then return end
     local iv = interval()
     if not (iv and useStart) or D.now() - useStart < iv or D.now() < nextTry then return end
     local mins = math.floor((D.now() - useStart) / 60)
@@ -34,6 +38,7 @@ function W.start(D)
   end
 
   local function tryBed(idle, force)
+    if theirs() then return end
     local bed = L.parseHM(D.cfg.bedtime)
     local t = os.date("*t", D.now())
     if not (force or L.inBedWindow(t.hour * 60 + t.min, bed)) then return end
@@ -101,6 +106,7 @@ function W.start(D)
   C.on("natsume.command", function(cmd)
     if cmd ~= "tea" then return end
     useStart, nextTry, saidAt = D.now(), 0, nil
+    tell("tea")
     if tea then return end
     local N = C.use("natsume")
     local started, why = false, "没有夏目"
@@ -120,10 +126,16 @@ function W.start(D)
   end)
 
   -- 刚提醒过久坐、你还没离开（摸她时她问「……站起来了没？」，watch/touch.lua）
-  function W.nagged() return saidAt ~= nil and D.now() - saidAt < 10 * 60 and useStart ~= nil and useStart >= saidAt end
+  function W.nagged()
+    if theirs() then return D.remoteNag ~= nil and D.remoteNag.sit end
+    return saidAt ~= nil and D.now() - saidAt < 10 * 60 and useStart ~= nil and useStart >= saidAt
+  end
 
   -- osu! 切出来刚说了「手腕。」（watch/osu.lua）：久坐从现在重新计
-  function W.reset() useStart = D.now(); nextTry = 0 end
+  function W.reset()
+    useStart = D.now(); nextTry = 0
+    tell("sit-reset")
+  end
 
   W.test = {
     sit = function(mins) useStart = D.now() - (mins or 50) * 60; nextTry = 0; trySit("自测") end,

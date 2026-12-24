@@ -26,7 +26,7 @@ describe('the build', { timeout: 30_000 }, () => {
   it('packages the body bundle and executable next to the main entry', async () => {
     const outDir = join(await tempDir(), 'natsume')
     const report = await buildExtension({ ...buildOptions, outDir })
-    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'extension.airi.json', 'main.mjs', 'natsume-input', 'natsume-play', 'natsume-windows', 'stage', 'voice.mjs'])
+    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'extension.airi.json', 'main.mjs', 'natsume-input', 'natsume-play', 'natsume-windows', 'stage', 'voice.mjs', 'watch.mjs'])
     expect((await readdir(join(outDir, 'stage'))).sort()).toEqual(['index.html', 'models', 'preload.cjs', 'stage.css', 'stage.js'])
     expect(report.entryFile).toBe(join(outDir, 'main.mjs'))
     const manifest = parseManifestText(await readFile(join(outDir, 'extension.airi.json'), 'utf8'))

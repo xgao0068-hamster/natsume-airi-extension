@@ -10,6 +10,7 @@ function U.start(D)
   local wakeWait = nil
 
   local function greet()
+    if D.owned and D.owned("unlock") then return end          -- the extension greets
     C.state("greetDay", L.dayKey(D.now(), 4))
     C.after(1.5, function()
       local done, weather, ev = 0, nil, nil
@@ -150,6 +151,7 @@ function U.start(D)
   -- 第七批 6 出门回来问顺利吗：离开期间结束了一个带地点、不是线上会议的日程 →「回来了。<日程名>顺利吗？」，
   -- 点她开聊天卡、这句进聊天记录（第二天早上的追问也就有东西可问）；日程名只在气泡里，日志只记「外出日程回来」
   local function back(away)
+    if D.owned and D.owned("unlock") then return end          -- the extension says the word for your return
     if D.mealAway then D.mealAway(away) end                  -- 饭点走开过（第七批 5，watch/meal.lua）
     local cal = C.use("calendar")
     if D.cfg.backFromOut == false or away < 10 * 60 or not (cal and cal.events) then return plainBack(away) end
@@ -177,6 +179,7 @@ function U.start(D)
     if not away or (away < 10 * 60 and (mins <= 0 or away < mins * 60)) then D.emit("unlockedQuiet", away) end
   end
   U.unlocked = unlocked
+  D.followUpNow = function() U.followUp() end                 -- after a greeting of the extension (remote.lua)
 
   local W = hs.caffeinate.watcher
   C.keep(W.new(function(e)
