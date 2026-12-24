@@ -1404,7 +1404,10 @@ export class StageScene {
   /** How often she may draw now, and whether the extras are on. */
   private get rates(): Readonly<Rates> {
     const rates = RATES[this.governor.tier]
-    return this.gameMode ? { rest: Math.min(rates.rest, GAME_FPS), moving: GAME_FPS, fast: rates.fast, extras: false } : rates
+    // During a play: no more frames than the game needs, and nothing that is only for the eye.
+    return this.gameMode
+      ? { rest: Math.min(rates.rest, GAME_FPS), moving: GAME_FPS, fast: rates.fast, extras: false, segments: false, breeze: false }
+      : rates
   }
 
   setGroove(input: GrooveInput): void {
