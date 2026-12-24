@@ -1572,7 +1572,7 @@ export class StageScene {
    * Puts the points of the shown meshes of a model into `positions` from `at`, as the last draw had them, and
    * returns where the next one goes. The bend, the skirt, and the hair are not worked out again here.
    */
-  private placeModel(model: Model, at: number): number {
+  private placePoints(model: Model, at: number): number {
     const core = model.internalModel.coreModel
     // Where the figure rests, and then the move of the figure, as in the draw.
     const { a, b, c, d, tx, ty } = compose(this.toFigure(model), this.figure.transform.worldTransform)
@@ -1621,7 +1621,7 @@ export class StageScene {
     this.spans.length = 0
     let count = 0
     for (const model of this.visibleModels())
-      count = this.placeModel(model, count)
+      count = this.placePoints(model, count)
     // Most looks of a quiet time find her where the last fill had her.
     if (this.outline.due(this.positions, count, now, force)) {
       this.meter.count('fill')

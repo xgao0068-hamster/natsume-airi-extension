@@ -45,10 +45,10 @@ export function stageStatsLines(stats: StageStats): string[] {
   if (counted.length > 0)
     lines.push(`  只计次（每秒）：${counted.join('，')}`)
 
-  lines.push('', '主层发来的消息（每秒条数、处理占单核）：')
+  lines.push('', '主层发来的消息（条数、每秒条数、处理占单核）：')
   if (stats.messages.length === 0)
     lines.push('  没有')
   for (const message of [...stats.messages].sort((a, b) => b.count - a.count))
-    lines.push(`  ${message.name}：${perSecond(message.count)}，${core(message.ms)}`)
+    lines.push(`  ${message.name}：${message.count} 条，每秒 ${perSecond(message.count)}，${core(message.ms)}`)
   return lines
 }

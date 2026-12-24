@@ -40,7 +40,7 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/mouth.ts` | The mouth while she speaks. |
 | `src/frame-rate.ts` | How often the stage draws: the pace, and the refreshes of the display that it draws in. |
 | `src/frame-loop.ts` | Which refreshes are asked for: every one while something moves, a timer from frame to frame at rest. |
-| `src/frame-stats.ts` | The counts and times of the parts of a frame, for the preview and `npm run measure:stage`. |
+| `src/frame-stats.ts` | The counts and times of the parts of a frame, for the preview and the account of the stage. |
 | `src/stage-ledger.ts` | The account of a few seconds of the stage, for the `stage-stats` question of the control socket. |
 | `src/tempo.ts` | The speed curves of the actions, as data. |
 | `src/face-life.ts` | The order of the parts of a face, the face in between, the blush, and the eyes. |

@@ -284,7 +284,7 @@ What a frame costs can be read in two ways. Both give the share of one core, as 
 | Command | What it measures |
 | --- | --- |
 | `npm run measure:cpu` | The installed app, as it runs now: the renderer process that draws her, the graphics process, and the main process, over 30 seconds. It reads `ps` and changes nothing. An installed version that cannot say which process is hers is measured too: then the busiest renderer is taken for hers. In the last 10 seconds it also asks for the account of the stage (`stage-stats`): the time at each pace and why it was not the rest pace, the frames a second, the time of each part of a frame, and the messages from the main layer by type. |
-| `npm run measure:stage` | The stage page alone in Electron, standing and then moving, with the time of each part of a frame. It takes about 80 seconds, and says how long before each of the two parts. `-- --repo <directory>` measures the stage of another checkout, to compare. It needs the installed app for the Cubism Core. |
+| `npm run measure:stage` | The stage page alone in Electron, in two parts of 15 seconds: she only breathes, and her usual time, with the director of the main layer, a scripted pointer near her, a small scene, blinks, and a turn (`scripts/lib/usual-time.ts`). Each part prints the share of the processor and the account of the stage over the same seconds. It ends within 45 seconds. `-- --repo <directory>` measures the stage of another checkout, to compare; one without the account gives the share only. It needs the installed app for the Cubism Core. |
 
 The offline preview shows the same parts live, under 「性能」. They are off otherwise.
 

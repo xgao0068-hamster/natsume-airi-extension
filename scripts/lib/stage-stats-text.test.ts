@@ -40,7 +40,7 @@ describe('the account of the stage in words (PRO-1275)', () => {
     // `gl` lies inside `render`, and is not taken off a second time.
     expect(text).toContain('frame 里没分到项的：2.00%')
     expect(text).toContain('只计次（每秒）：woken 2.0')
-    expect(text).toContain('gaze.set：4.0，0.05%')
+    expect(text).toContain('gaze.set：40 条，每秒 4.0，0.05%')
   })
 
   it('says so when nothing moved and nothing came', () => {
