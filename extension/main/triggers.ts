@@ -85,7 +85,8 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   saved: desktop({ face: 'relieved', holdMs: 2500 }, { action: 'nod' }),
   undo: desktop({ face: 'awkward', holdMs: 3000 }, { face: 'mischief', action: 'peek', holdMs: 3000 }),
   greet: desktop({ face: 'expectant', action: 'leanIn' }, { face: 'smile', action: 'tiptoe' }, { face: 'wink', action: 'tiltRight' }, { face: 'smile', action: 'wave' }, { action: 'hopTwice' }),
-  schedule: desktop({ face: 'serious', action: 'readPaper' }, { action: 'readPaper' }),
+  // Reading is gentle: a faint smile without its flower, or her own face of the reading.
+  schedule: desktop({ face: 'smile', intensity: 0.3, plain: true, action: 'readPaper' }, { action: 'readPaper' }),
   meeting: desktop({ face: 'serious', action: 'bow' }, { face: 'smile', action: 'bow' }),
   meal: desktop({ face: 'expectant', action: 'sway' }, { face: 'smile', action: 'leanIn' }, { action: 'starryEyes' }),
   bedtime: desktop({ face: 'sleepy', action: 'yawning' }, { face: 'yawn', action: 'doze' }, { action: 'nodOff' }),
@@ -98,7 +99,7 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   netUp: desktop({ face: 'relieved' }, { face: 'smile', action: 'nod' }),
   download: desktop({ face: 'expectant', action: 'peek' }, { face: 'smile', action: 'nod' }, { action: 'starryEyes' }),
   screenshot: desktop({ face: 'wink', action: 'tiltRight' }, { face: 'surprised', action: 'flinch', holdMs: 2000 }),
-  readPaper: desktop({ face: 'serious', action: 'readPaper' }, { action: 'readPaper' }),
+  readPaper: desktop({ face: 'smile', intensity: 0.3, plain: true, action: 'readPaper' }, { action: 'readPaper' }),
   commandSucceeded: desktop({ face: 'smug' }, { face: 'smile', action: 'nodTwice' }, { action: 'hop' }, { action: 'giggle' }),
   commandFailed: desktop({ face: 'disgust' }, { face: 'speechless', action: 'shake' }, { face: 'puffed' }, { face: 'puffed', action: 'hips' }, { action: 'huffStomp' }),
   volume: desktop({ action: 'nod' }, { action: 'tiltRight' }),

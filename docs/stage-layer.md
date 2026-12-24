@@ -297,6 +297,10 @@ arms and the older face for now.
 - The pose shows while the action runs, and only while she stands and faces the front (`gesture.ts`). Elsewhere she
   does the head and the face of the action only, or the older action of its `fallback` plays in its place. A change of the body, another action, a turn, or a stop ends it, so she can be
   picked up at any time. The change into it and back out of it takes 150 ms, or less in a throw.
+- While both models of that change show, they stand at the same angles (`handover.ts`): each model has an idle
+  motion of its own, at its own time, and the art of a gesture limits its head. The standing head comes into the
+  limits first, which takes 200 ms at most. The model on top takes the head, the body, the breath, and the eyes of
+  the one below, and goes back to its own in 400 ms.
 - The wave moves `ParamWave` along the curve of the motion file of the art. With the chin on the hand the head turns
   no farther than 15 degrees to a side, 12 up or down, and 10 of tilt: beyond it the collar opens.
 - The hands of PRO-1258 move their parameter once in the time of the action (`curves`), with a rest at both ends.

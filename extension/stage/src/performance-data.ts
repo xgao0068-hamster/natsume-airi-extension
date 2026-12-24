@@ -625,11 +625,11 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
 const GIGGLING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: 1, browY: 0.3, mouthForm: 0.8, cheek: 0.9 }
 /** Hush: she means it. A wink or a serious face of the trigger comes on top. */
 const HUSHING: ChannelValues = { browY: -0.15, browAngle: -0.1, mouthForm: 0.35 }
-/** Eyes on the page. */
-const READING: ChannelValues = { eyeOpenL: -0.18, eyeOpenR: -0.18, browY: -0.2, browAngle: -0.15, mouthForm: -0.05, press: -0.3 }
+/** Eyes on the page, gently: the gaze goes down and not the lids, the brows are a little up, and the mouth turns up. */
+const READING: ChannelValues = { eyeOpenL: -0.06, eyeOpenR: -0.06, browY: 0.25, browAngle: 0.2, mouthForm: 0.3 }
 /** At ease with the cup, then a breath over it, and the eyes shut over the warmth. */
 const AT_EASE: ChannelValues = { eyeOpenL: -0.2, eyeOpenR: -0.2, eyeSmile: 0.3, browY: 0.1, mouthForm: 0.4, cheek: 0.25 }
-const BLOWING: ChannelValues = { eyeOpenL: -0.55, eyeOpenR: -0.55, mouthO: 0.6, mouthOpen: 0.15, pucker: -0.5, cheek: 0.25 }
+const BLOWING: ChannelValues = { eyeOpenL: -0.5, eyeOpenR: -0.5, eyeSmile: 0.7, browY: 0.3, browAngle: 0.25, mouthO: 0.6, mouthOpen: 0.15, pucker: -0.5, cheek: 0.4 }
 const SAVOURING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: 0.85, mouthForm: 0.6, cheek: 0.45 }
 /** A stretch with shut eyes, and the breath out at its top. */
 const STRETCHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: 0.7, mouthForm: 0.4 }
@@ -646,10 +646,11 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
     ...acting('giggle', [0.06, GIGGLING], [0.84, 'smile']),
     headZ: keys([0.2, 0.18], [0.45, -0.15], [0.7, 0.12]),
     headY: keys([0.16, -0.18], [0.75, -0.14]),
-    bust: through(0.5, -0.3, 0.45, -0.25, 0.3),
+    bust: through(0.9, -0.7, 0.9, -0.6, 0.7),
+    bodyY: through(0.45, -0.25, 0.4, -0.2, 0.3),
   }, {
-    // Her shoulders shake.
-    sy: keys([0.2, -0.02], [0.32, 0.012], [0.46, -0.018], [0.6, 0.01], [0.72, -0.012]),
+    // Her shoulders hop, and her body goes down and up with each breath of the laugh. It reads without the hand.
+    sy: keys([0.16, -0.055], [0.28, 0.03], [0.4, -0.05], [0.52, 0.025], [0.64, -0.042], [0.76, 0.018]),
   }),
   shush: action('shush', GESTURES.shush.label, {
     ...acting('shush', [0.06, HUSHING], [0.82, 'smile']),
