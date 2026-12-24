@@ -47,7 +47,7 @@ import type { ChannelValues } from './performance-data'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, gestureOf, isGesture, kneesOf, resolveFaceName } from '../../shared/performances'
 import { frameIn } from '../../shared/stage-frame'
-import { createBodyTurn } from './body-turn'
+import { createBodyTurn, speakingYaw } from './body-turn'
 import { createBreath, writeBreath } from './breath'
 import { clothLines, clothRuleOf, createClothDeform, measureCloth, NATSUME_CLOTH } from './cloth-field'
 import { createClothSwing } from './cloth-swing'
@@ -310,6 +310,8 @@ function readPixels(texture: { baseTexture: { resource?: unknown } }): Pixels {
 export class StageScene {
   private readonly app: Application
   private readonly bodyTurn = createBodyTurn(0)
+  /** She is turned from a side to speak. */
+  private turnedToSpeak = false
   /** The suite of the standing pose. It owns the yaw. */
   private suite: Suite | undefined
   /** The suites of the poses that are not standing, by pose, once their manifests are read. */
@@ -1052,12 +1054,12 @@ export class StageScene {
     const { shown } = this
     const angles = shown?.sheen?.angles
     const head = angles ? angles.body + angles.x * 0.5 : 0
-    this.glintNow = this.glint.step(this.bodyTurn.yawDeg + head, shown ? this.yawPast(shown) + head : 0, deltaMS)
+    this.glintNow = this.glint.step(this.bodyYaw() + head, shown ? this.yawPast(shown) + head : 0, deltaMS)
   }
 
   /** How far the body has turned past the direction of a model, in degrees. */
   private yawPast(loaded: Loaded): number {
-    return ((this.bodyTurn.yawDeg - loaded.angle.yawDeg) % 360 + 540) % 360 - 180
+    return ((this.bodyYaw() - loaded.angle.yawDeg) % 360 + 540) % 360 - 180
   }
 
   /**
@@ -1796,6 +1798,12 @@ export class StageScene {
       canShow: this.shown?.face !== undefined,
       speaking: this.speech !== undefined,
     })
+    // She turns partly to you as she begins to speak from a side, and back when she is done.
+    const toSpeak = this.bodyYaw() !== this.bodyTurn.yawDeg
+    if (toSpeak !== this.turnedToSpeak) {
+      this.turnedToSpeak = toSpeak
+      this.turnToYaw()
+    }
     const yaw = this.thrown.yaw ?? this.frame.yaw
     if (yaw !== this.actionYaw) {
       this.actionYaw = yaw
@@ -1929,9 +1937,14 @@ export class StageScene {
     this.loop.wake()
   }
 
+  /** The yaw that her body holds: that of the body, and partly to you while she speaks from a side. */
+  private bodyYaw(): number {
+    return speakingYaw(this.bodyTurn.yawDeg, this.speech !== undefined, this.motion.state === 'standing')
+  }
+
   /** The yaw that she shows: her side while she walks, else what an action asks for, else that of the body. */
   private shownYaw(): number {
-    return this.walkLook.yawDeg ?? this.actionYaw ?? this.bodyTurn.yawDeg
+    return this.walkLook.yawDeg ?? this.actionYaw ?? this.bodyYaw()
   }
 
   private turnToYaw(): void {

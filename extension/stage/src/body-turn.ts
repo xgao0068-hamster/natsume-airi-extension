@@ -25,3 +25,19 @@ export function createBodyTurn(initialYawDeg = 0): BodyTurn {
     },
   }
 }
+
+/** Where a side turns to while she speaks: the three-quarter direction of the same side. */
+export const SPEAKING_YAW_DEG = 45
+
+/**
+ * The yaw that she holds her body at. The mouths of the two side models do not move, so while she stands
+ * turned to a side and speaks, she turns partly to you first (PRO-1285). Sitting, carried, and in the air
+ * she is not turned for it.
+ */
+export function speakingYaw(yawDeg: number, speaking: boolean, standing: boolean): number {
+  const turned = normalizeYawDeg(yawDeg)
+  // Within a half step of a side: the directions of the art are 45 degrees apart.
+  if (!speaking || !standing || Math.abs(Math.abs(turned) - 90) >= 22.5)
+    return yawDeg
+  return SPEAKING_YAW_DEG * Math.sign(turned)
+}
