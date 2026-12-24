@@ -1,0 +1,54 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "natsume_land_cushion.moc3",
+    "Textures": [
+      "natsume_land_cushion.4096/texture_00.png"
+    ],
+    "Physics": "natsume_land_cushion.physics3.json",
+    "DisplayInfo": "natsume_land_cushion.cdi3.json",
+    "Expressions": [
+      {
+        "Name": "微笑",
+        "File": "natsume_land_cushion.smile.exp3.json"
+      },
+      {
+        "Name": "悲伤",
+        "File": "natsume_land_cushion.sad.exp3.json"
+      },
+      {
+        "Name": "生气",
+        "File": "natsume_land_cushion.angry.exp3.json"
+      },
+      {
+        "Name": "惊讶",
+        "File": "natsume_land_cushion.surprised.exp3.json"
+      },
+      {
+        "Name": "害羞",
+        "File": "natsume_land_cushion.shy.exp3.json"
+      },
+      {
+        "Name": "困倦",
+        "File": "natsume_land_cushion.sleepy.exp3.json"
+      }
+    ]
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "LipSync",
+      "Ids": [
+        "ParamMouthOpenY"
+      ]
+    }
+  ]
+}
