@@ -32,8 +32,9 @@ import type { ChannelValues } from './performance-data'
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, isGesture, resolveFaceName } from '../../shared/performances'
 import { createBodyTurn } from './body-turn'
 import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from './crossfade'
-import { BODY_KEYS, createDeform, deformSpecOf, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, transformPoint } from './figure-motion'
+import { BODY_KEYS, createDeform, deformSpecOf, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
 import { createFlight } from './flight'
+import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
 import { clampHead, gesturesToRelease, headLimitsOf, isLateGesture, swingValue, wantedPoseOf } from './gesture'
 import { bendTurnAt } from './hair-field'
 import { measureHair, shapeHair } from './hair-layer'
@@ -128,6 +129,11 @@ export interface StageSceneOptions {
   onShape: (shape: BodyShape) => void
   /** Called with a short code for a fault that the page should report. */
   onFault: (code: string) => void
+  /**
+   * Called in each frame with the angle of the swing that she sits on, in radians, and the point that it hangs
+   * from, so that the page turns the seat with her.
+   */
+  onSwing?: (radians: number, hang: { x: number, y: number } | undefined) => void
   /** Called when the places of the poses (the seat line, the grip point) are known or changed. */
   onGeometry: () => void
   /** The canvas of the comic marks. */
@@ -251,6 +257,13 @@ export class StageScene {
   private actionYaw: number | undefined
   /** The make-do pose for being held, in the air, and landing. See `pose-motion.ts`. */
   private readonly motion = createPoseMotion({ reducedMotion: prefersReducedMotion() })
+  /** How she hangs while held, keeps her balance on a moving window, and swings on the seat under a window. */
+  private readonly pendulum = createPendulum()
+  private readonly balance = createBalance()
+  private readonly seatSwing = createSeatSwing({ reducedMotion: prefersReducedMotion() })
+  private onBoard = false
+  private hang: { x: number, y: number } | undefined
+  private weight = { swing: 0, hang: 0, lean: 0, knee: 0 }
 
   private poseValues = this.motion.step(0)
   private frameTime = 0
@@ -779,9 +792,23 @@ export class StageScene {
         if (added !== undefined)
           offsets[key] = (offsets[key] ?? 0) + added
       }
+      const share = this.reducedMotion ? REDUCED_FIGURE_SCALE : 1
+      if (this.weight.hang !== 0)
+        offsets.tilt = (offsets.tilt ?? 0) + this.weight.hang * 180 / Math.PI * share
+      if (support === 'feet' || support === 'seat') {
+        if (this.weight.lean !== 0)
+          offsets.bend = (offsets.bend ?? 0) + this.weight.lean * share
+        if (this.weight.knee !== 0)
+          offsets.sy = (offsets.sy ?? 0) + this.weight.knee * share
+      }
       const wanted = figureTransform(limitSquash(offsets), size.height, support, rect.width)
       // At rest nothing is corrected: she stays where she stands.
-      next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air' })
+      next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air', pinned: support === 'grip' })
+      if (this.onBoard && support === 'seat' && geometry)
+        this.hang = seatHang(bodyRect, geometry.sit.seatY)
+      // The swing turns her and the seat by the same angle about the same point.
+      if (this.weight.swing !== 0 && this.onBoard && support === 'seat' && this.hang)
+        next = turnAbout(next, this.figurePivot, this.hang, this.weight.swing)
       deform = createDeform(spec, next.bend, next.bow)
       this.bendOf = { spec, bend: next.bend }
     }
@@ -939,6 +966,13 @@ export class StageScene {
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
     this.thrown = this.flight.step(this.frameTime)
+    const { lean, knee } = this.balance.step(this.frameTime)
+    this.weight = {
+      swing: this.seatSwing.step(this.frameTime) * Math.PI / 180,
+      hang: this.pendulum.step(this.frameTime),
+      lean,
+      knee,
+    }
     this.updateWantedPose()
     this.releaseGestures()
     this.previewPose = this.preview && hairPreviewPose(this.preview.name, this.frameTime - this.preview.at)
@@ -954,6 +988,7 @@ export class StageScene {
       model.update(deltaMS)
     this.updateCrossfade(deltaMS)
     this.applyFigure()
+    this.options.onSwing?.(this.weight.swing, this.hang)
     this.updateInertia()
     this.app.render()
     this.updateHair()
@@ -1222,7 +1257,7 @@ export class StageScene {
    * pose, and a sitting body is in the sit pose. The air and the landing are the standing pose with the make-do
    * motion. The face for it comes from the main layer.
    */
-  setMotion(state: MotionState, vx = 0, vy = 0, impact?: MotionImpact, calm = false): void {
+  setMotion(state: MotionState, vx = 0, vy = 0, impact?: MotionImpact, calm = false, eta?: number): void {
     if (this.destroyed)
       return
     const now = performance.now()
@@ -1235,14 +1270,47 @@ export class StageScene {
       // The frame still holds the gesture that was just dropped.
       this.frame = { ...this.frame, gesture: undefined }
     }
+    // Caught in the air, the rest of her goes on the way that she flew.
+    if (state === 'held' && !calm)
+      this.pendulum.hold(this.airSpeed.x)
+    else if (calm)
+      this.pendulum.stop()
+    else if (this.pendulum.held)
+      this.pendulum.release()
+    if (state !== 'standing' && state !== 'sitting')
+      this.balance.stop()
     this.motion.set(state, now, vx, vy)
-    this.flight.set(state, now, { vx, vy, impact, calm })
+    this.flight.set(state, now, { vx, vy, impact, calm, eta })
     this.airSpeed = state === 'air' ? { x: vx, y: vy } : { x: 0, y: 0 }
     this.windowSpeed = state === 'air' || state === 'held' ? { x: vx, y: vy } : { x: 0, y: 0 }
     this.updateFrameRate()
     // When she is picked up, the offsets of the action that runs go at once.
     this.performer.setStance(poseOfMotion(state))
     this.updateWantedPose()
+  }
+
+  /** A place of the pointer that drags her, in screen points, with the time of its event. */
+  dragPointer(x: number, timeMs: number): void {
+    this.pendulum.pointer(x, timeMs, performance.now())
+  }
+
+  /** The pointer lets her go. It returns the speed of her swing, in points per second, which goes with the throw. */
+  releaseDrag(): { vx: number, vy: number } {
+    const sway = this.pendulum.release()
+    const share = this.reducedMotion ? REDUCED_FIGURE_SCALE : 1
+    return { vx: sway.vx * share, vy: sway.vy * share }
+  }
+
+  /** The window that she is on changed its speed by this much, in points per second. */
+  jolt(vx: number, vy: number): void {
+    if (!this.destroyed)
+      this.balance.jolt(vx, vy)
+  }
+
+  /** She sits on the board below the top edge of a window, or she does not any more. */
+  setSwing(onBoard: boolean, calm: boolean): void {
+    this.onBoard = onBoard
+    this.seatSwing.set(onBoard, calm, performance.now())
   }
 
   startSpeech(durationMs: number): void {
