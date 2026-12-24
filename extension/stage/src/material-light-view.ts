@@ -15,6 +15,7 @@ import { litAs, MATERIAL_CODES, SHEEN_FRAGMENT_SHADER, SHEEN_VERTEX_SHADER } fro
 /** The part of the model of the renderer that is used here. */
 interface SheenModel {
   getDrawableTextureIndices: (drawable: number) => number
+  getDrawableVertexCount: (drawable: number) => number
   getModel: () => { drawables: { multiplyColors: Float32Array, screenColors: Float32Array } }
 }
 
@@ -25,7 +26,10 @@ export interface SheenRenderer {
   drawMesh: (...args: any[]) => void
   /** Whether two drawables go into one batch. */
   canShareBuffers: (model: unknown, clips: unknown, a: number, b: number) => boolean
-  _bufferData: { vertex: WebGLBuffer | null, uv: WebGLBuffer | null, index: WebGLBuffer | null }
+  /** `lit` is added here: the library makes the whole object anew with a new context. */
+  _bufferData: { vertex: WebGLBuffer | null, uv: WebGLBuffer | null, index: WebGLBuffer | null, lit?: WebGLBuffer | null }
+  /** The meshes in the order that they are drawn in: a batch is a run of them. */
+  _sortedDrawableIndexList: number[]
   /** The textures of the model, by their numbers. */
   _textures: Record<number, WebGLTexture | null | undefined>
   getModel: () => SheenModel
@@ -40,11 +44,16 @@ export interface SheenRenderer {
 
 export interface SheenSource {
   materials: ReadonlyArray<Material | undefined>
+  /** The points of a mesh that get no light: clothes that are painted into it. */
+  unlit?: ReadonlyMap<number, ReadonlySet<number>>
   /** The light of the frame that is drawn now, or `undefined` when there is none. */
   frame: () => SheenFrame | undefined
   /** Called once when the light cannot be drawn. It stays off then, until the context is made anew. */
   onFault: (error: unknown) => void
 }
+
+/** The attribute that says how much of the light a point takes. It is 1 where nothing says otherwise. */
+const LIT = 2
 
 const UNIFORMS = ['u_matrix', 'u_texture', 'u_kind', 'u_baseColor', 'u_multiplyColor', 'u_screenColor', 'u_head', 'u_turn', 'u_box', 'u_amount', 'u_back'] as const
 
@@ -84,6 +93,7 @@ function build(gl: WebGLRenderingContext): Program {
   gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, SHEEN_FRAGMENT_SHADER, 'fragment'))
   gl.bindAttribLocation(program, 0, 'a_position')
   gl.bindAttribLocation(program, 1, 'a_texCoord')
+  gl.bindAttribLocation(program, LIT, 'a_lit')
   gl.linkProgram(program)
   if (!gl.getProgramParameter(program, gl.LINK_STATUS))
     throw new Error(`sheen-program-unlinked:${oneLine(gl.getProgramInfoLog(program))}`)
@@ -118,6 +128,28 @@ export function attachSheen(renderer: SheenRenderer, source: SheenSource): void 
     return
   }
   const base = renderer.drawMesh
+  /**
+   * How much of the light each point of a draw takes, or `undefined` when every one takes it all. The points are
+   * those of one mesh, or of the meshes of a batch one after another, as the renderer lays them out.
+   */
+  const weightsOf = (vertexCount: number, drawable: number, start?: number, end?: number): Float32Array | undefined => {
+    const { unlit } = source
+    if (!unlit)
+      return undefined
+    const meshes = start !== undefined && end !== undefined && end > start + 1
+      ? renderer._sortedDrawableIndexList.slice(start, end)
+      : [drawable]
+    if (!meshes.some(mesh => unlit.has(mesh)))
+      return undefined
+    const weights = new Float32Array(vertexCount).fill(1)
+    let from = 0
+    for (const mesh of meshes) {
+      for (const vertex of unlit.get(mesh) ?? [])
+        weights[from + vertex] = 0
+      from += renderer.getModel().getDrawableVertexCount(mesh)
+    }
+    return weights
+  }
 
   const report = (failure: Error): void => {
     if (reported.has(failure))
@@ -141,7 +173,7 @@ export function attachSheen(renderer: SheenRenderer, source: SheenSource): void 
   }
 
   const draw = (args: any[], { frame, gl, program: { program, at } }: NonNullable<ReturnType<typeof lit>>, material: Material): void => {
-    const [textureNo, indexCount, , indices, positions, uvs, opacity, , , drawable] = args
+    const [textureNo, indexCount, vertexCount, indices, positions, uvs, opacity, , , drawable, start, end] = args
     const buffers = renderer._bufferData
     if (renderer.isCulling())
       gl.enable(gl.CULL_FACE)
@@ -161,6 +193,18 @@ export function attachSheen(renderer: SheenRenderer, source: SheenSource): void 
     gl.bufferData(gl.ARRAY_BUFFER, uvs, gl.DYNAMIC_DRAW)
     gl.enableVertexAttribArray(1)
     gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0)
+    const weights = weightsOf(vertexCount, drawable, start, end)
+    if (weights) {
+      buffers.lit ??= gl.createBuffer()
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffers.lit)
+      gl.bufferData(gl.ARRAY_BUFFER, weights, gl.DYNAMIC_DRAW)
+      gl.enableVertexAttribArray(LIT)
+      gl.vertexAttribPointer(LIT, 1, gl.FLOAT, false, 0, 0)
+    }
+    else {
+      gl.disableVertexAttribArray(LIT)
+      gl.vertexAttrib1f(LIT, 1)
+    }
     buffers.index ??= gl.createBuffer()
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.index)
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.DYNAMIC_DRAW)
@@ -186,6 +230,8 @@ export function attachSheen(renderer: SheenRenderer, source: SheenSource): void 
     gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0)
 
     // As the renderer leaves things after a mesh.
+    if (weights)
+      gl.disableVertexAttribArray(LIT)
     gl.useProgram(null)
     renderer.setClippingContextBufferForDraw(null)
     renderer.setClippingContextBufferForMask(null)

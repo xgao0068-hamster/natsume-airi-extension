@@ -12,7 +12,7 @@ import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figu
 import type { Pace } from './frame-rate'
 import type { FlightFrame } from './flight'
 import type { Rect, Size } from './geometry'
-import type { PaintCore, Pixels } from './hair-paint'
+import type { HairPins, PaintCore, Pixels } from './hair-paint'
 import type { HairCore, HairModel } from './hair-layer'
 import type { HairPreviewName, HairPreviewPose } from './hair-preview'
 import type { Mask } from './hit-mask'
@@ -73,7 +73,7 @@ import { clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, p
 import { createHandover, headLimits, placesOf, sharesPlace } from './handover'
 import { bendTurnAt, hairRuleOf } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
-import { findPins } from './hair-paint'
+import { findPins, paintFollowsAt, paintLayer } from './hair-paint'
 import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-preview'
 import { createHairSwing, turnKick } from './hair-swing'
 import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
@@ -136,6 +136,8 @@ interface Loaded {
   pose: PoseId
   /** The hair of the model, or `undefined` when none is known. */
   hair?: HairModel
+  /** The clothes painted into the hair of a 3/4 or side direction, which follow the clothes. */
+  painted?: HairPins
   /** The tilt of the head that the meshes of the last frame were worked out with. */
   tilt: number
   /** The eyelids of this model, which shut fast and open slowly. */
@@ -723,7 +725,7 @@ export class StageScene {
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     const draw = internalModel.draw.bind(internalModel)
     internalModel.draw = (gl: WebGLRenderingContext) => {
-      const hair = this.shapeHairOf(loaded)
+      const hair = this.shapeHairOf(loaded) ?? this.paintedOf(loaded)
       const deform = this.deformOf(loaded)
       internalModel.renderer.setModelColor(this.tint.r, this.tint.g, this.tint.b, 1)
       // The light and the drawn features both read the places of the meshes as they are drawn, so both are
@@ -790,21 +792,38 @@ export class StageScene {
     return !sheet && sprites.length > 0 ? draw : () => face.around(frame, sprites, sheet, draw)
   }
 
-  /** Holds the clothes that are painted into the hair meshes of a model. Without its textures the hair moves whole. */
+  /**
+   * Holds the clothes that are painted into the hair meshes of a model. Where the hair does not hang they follow the
+   * clothes. Without its textures the hair moves whole.
+   */
   private pinPaintedClothes(loaded: Loaded, images: Pixels[]): void {
-    const { hair, model } = loaded
-    if (!hair)
-      return
+    const { model } = loaded
+    const core = model.internalModel.coreModel
+    const follow = paintFollowsAt(loaded.angle.yawDeg)
     try {
-      const found = findPins(model.internalModel.coreModel as unknown as PaintCore, hair.kinds, images, chinOf(hair))
-      if ('pins' in found)
-        hair.pins = found.pins
-      else
+      const hair = follow ? measureHair(core as unknown as HairCore, loaded.pose) : loaded.hair
+      if (!hair)
+        return
+      const found = findPins(core as unknown as PaintCore, hair.kinds, images, chinOf(hair), { follow })
+      if (!('pins' in found))
         this.options.onFault(found.fault)
+      else if (follow)
+        loaded.painted = found.pins
+      else
+        hair.pins = found.pins
     }
     catch (error) {
       this.options.onFault(errorCode('hair-paint-failed', error))
     }
+  }
+
+  /** The move of the painted clothes of a model whose hair does not hang, for the meshes of this frame. */
+  private paintedOf(loaded: Loaded): MeshLayer | undefined {
+    if (!loaded.painted)
+      return undefined
+    const layer = paintLayer(loaded.model.internalModel.coreModel as unknown as PaintCore, loaded.painted, this.toFigure(loaded.model))
+    this.hairLayers.set(loaded.model, layer)
+    return layer
   }
 
   /** Gives the hair, the bow, and the skirt of a model their light. Without its textures it has no bow light. */
@@ -822,6 +841,8 @@ export class StageScene {
       loaded.sheen = sheen
       attachSheen((internalModel as unknown as { renderer: SheenRenderer }).renderer, {
         materials,
+        // The clothes that are painted into the hair of a turned direction are no hair (PRO-1272).
+        unlit: loaded.painted?.held,
         frame: () => this.sheenNow,
         onFault: error => this.options.onFault(sheenFaultCode(error)),
       })
@@ -874,7 +895,7 @@ export class StageScene {
     if (loaded.hair)
       loaded.worn = wornParts(Array.from({ length: core.getDrawableCount() }, (_, drawable) => String(core.getDrawableId(drawable))), loaded.pose)
     try {
-      refineCore(core, { ...REFINE, held: loaded.hair?.pins?.held })
+      refineCore(core, { ...REFINE, held: loaded.hair?.pins?.held ?? loaded.painted?.held })
     }
     catch (error) {
       this.options.onFault(errorCode('refine-failed', error))
@@ -939,7 +960,9 @@ export class StageScene {
     }
     const scale = this.size.height / DESIGN_SIZE.height
     const waist = { x: body.x + body.width / 2, y: body.y + body.height * 0.72 }
-    const now = transformPoint(this.figureNow, this.figurePivot, waist)
+    // To a song the bend alone moves her waist, and the skirt has to feel that too.
+    const bent = this.groove.awake && this.deform ? this.deform(waist) : waist
+    const now = transformPoint(this.figureNow, this.figurePivot, bent)
     const speed = this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed
     this.clothSwing.step({
       nowMs: this.frameTime,

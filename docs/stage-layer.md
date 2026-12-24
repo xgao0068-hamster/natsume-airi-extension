@@ -106,6 +106,10 @@ and gives the turn back on the way down, so that from the ears on it goes straig
   that the corner of the skirt stays with the skirt. A triangle with no hair in it that joins such a patch to a
   lock is no longer drawn. A pose with
   new art of other colors needs the rule to be looked at again, or art with no clothes in the hair meshes.
+- In the 3/4 and side directions (`paintFollowsAt`) the art paints a strip of the skirt, the apron, and the bow
+  along their outline into the hair behind. The model moves that hair by other amounts than the clothes, so the strip
+  came out as a ragged edge. There each painted point, and each point of its dim rim, goes by as much as the nearest
+  point of the clothes. At rest nothing moves, and no triangle is dropped.
 - How far the head is turned is read from the face mesh of each frame, not from the parameters. In the models of
   this version, one unit of `ParamAngleZ` turns the head by 1 degree (the front, carried, and sit poses) and by
   0.03 degree (the side views), and one of `ParamBodyAngleZ` by 0.3 degree (0.1 in the back view). In the
@@ -203,8 +207,10 @@ the stage draws at its moving rate.
   stays, so what is over a mesh covers its light, the bangs cover the drawn features of her face, and the hair
   under them too. Meshes of one kind of light still go into one batch; a bow at rest has no glint and is drawn by
   the library. A clipped mesh gets none, and neither do the white apron and its frills, which have no room to get
-  brighter. It is off while she is calm, on the battery, in game mode, and as the first step of a slow machine.
-  With reduced motion it does not move. The renderer gets its WebGL context at the first draw of a model, so the
+  brighter. The points of clothes that are painted into the hair of a 3/4 or side direction, which follow the
+  clothes (PRO-1272), take no light: the light of a mesh is worked out from its points as they are drawn, and the
+  vertex shader is told which of them are clothes. It is off while she is calm, on the battery, in game mode, and
+  as the first step of a slow machine. With reduced motion it does not move. The renderer gets its WebGL context at the first draw of a model, so the
   shader is built there, and anew after the context was lost. Where it cannot be built, every draw is left to the
   library, she is drawn without the light, and the fault report gives the log of the compiler.
 - **Inner points.** A mesh of the hair or the skirt that has large triangles in its middle would fold flat where

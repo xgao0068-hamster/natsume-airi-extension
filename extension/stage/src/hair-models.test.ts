@@ -8,7 +8,6 @@ import { gunzipSync } from 'node:zlib'
 
 import { describe, expect, it } from 'vitest'
 
-import { readTexture } from './fixtures/read-texture'
 import { hairKindOf, hairRuleOf } from './hair-field'
 import type { Strands } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
@@ -17,6 +16,7 @@ import { findPins, texelKind } from './hair-paint'
 import type { PaintCore, Pixels } from './hair-paint'
 import { refineCore } from './mesh-refine'
 import type { RefineCore } from './mesh-refine'
+import { readTexture } from './fixtures/read-png'
 import { LANES, REFINE } from './softness'
 
 const DEGREE = Math.PI / 180

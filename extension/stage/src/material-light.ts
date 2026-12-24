@@ -372,13 +372,16 @@ function step([from, to]: readonly [number, number], value: string): string {
 export const SHEEN_VERTEX_SHADER = `
 attribute vec2 a_position;
 attribute vec2 a_texCoord;
+attribute float a_lit;
 uniform mat4 u_matrix;
 varying vec2 v_uv;
 varying vec2 v_at;
+varying float v_lit;
 void main() {
   gl_Position = u_matrix * vec4(a_position, 0.0, 1.0);
   v_uv = vec2(a_texCoord.x, 1.0 - a_texCoord.y);
   v_at = a_position;
+  v_lit = a_lit;
 }
 `
 
@@ -387,6 +390,8 @@ void main() {
  * gives it, and the light added to it. So it costs no second draw, what is drawn later covers the light as it
  * covers the mesh, and meshes of one material still go into one batch. It is only for a mesh that no mask clips
  * and that is blended in the normal way.
+ *
+ * `a_lit` is 0 on a point of clothes that are painted into a hair mesh, which takes no light.
  *
  * `u_amount` is the band, the glint, its place, and the rim. `u_box` is the middle of the bow or the skirt and one
  * over half of its sides. `u_baseColor` is the color of the hour times the opacity, both premultiplied.
@@ -399,6 +404,7 @@ precision mediump float;
 #endif
 varying vec2 v_uv;
 varying vec2 v_at;
+varying float v_lit;
 uniform sampler2D u_texture;
 uniform float u_kind;
 uniform vec4 u_baseColor;
@@ -444,6 +450,6 @@ void main() {
   }
   gl_FragColor = texColor * u_baseColor;
   // Premultiplied: no color goes above the cover, or the soft edges of the hair would shine over the desktop.
-  gl_FragColor.rgb = min(gl_FragColor.rgb + add * texel.a * u_baseColor.rgb, vec3(gl_FragColor.a));
+  gl_FragColor.rgb = min(gl_FragColor.rgb + add * v_lit * texel.a * u_baseColor.rgb, vec3(gl_FragColor.a));
 }
 `

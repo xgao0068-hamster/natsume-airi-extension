@@ -24,7 +24,7 @@ function frameOf(part: Partial<SheenFrame> = {}): SheenFrame {
   return { head: { x: 0, y: 0.2, unit: 0.2 }, tilt: [1, 0], slide: [0, 0], hair: 1, skirt: 1, back: [0, 0, 0], glint: { amount: 1, sweep: 0 }, bowBox: BOX, skirtBox: BOX, ...part }
 }
 
-function setup(options: FakeGlOptions & { patched?: boolean, started?: boolean } = {}) {
+function setup(options: FakeGlOptions & { patched?: boolean, started?: boolean, unlit?: ReadonlyMap<number, ReadonlySet<number>> } = {}) {
   const context = fakeGl(options)
   /** The meshes that the library drew. */
   const library: unknown[] = []
@@ -45,7 +45,7 @@ function setup(options: FakeGlOptions & { patched?: boolean, started?: boolean }
   const original = { drawMesh: renderer.drawMesh }
   if (options.patched === false)
     delete (renderer as Partial<SheenRenderer>).canShareBuffers
-  const attach = (): void => attachSheen(renderer, { materials: MATERIALS, frame: () => scene.frame, onFault: error => faults.push((error as Error).message) })
+  const attach = (): void => attachSheen(renderer, { materials: MATERIALS, unlit: options.unlit, frame: () => scene.frame, onFault: error => faults.push((error as Error).message) })
   // The stage takes the renderer over while it gets the model ready, before the first draw.
   attach()
   const untouched = context.calls.length
@@ -185,6 +185,33 @@ describe('the draw of a mesh with light', () => {
   })
 })
 
+// Clothes that are painted into a hair mesh, which follow the clothes of a turned direction (PRO-1272).
+describe('the points that get no light', () => {
+  /** The weights that were uploaded: a buffer of one number for each point. */
+  const weights = (of: (name: string) => unknown[][]): number[][] =>
+    of('bufferData').flatMap(([, data]) => data instanceof Float32Array && data.length % 4 === 0 && [...data].every(value => value === 0 || value === 1) && data.includes(1) ? [[...data]] : [])
+
+  it('are left out of the light of their mesh, and of the same mesh in a batch', () => {
+    const unlit = new Map([[MORE_HAIR, new Set([1, 2])]])
+    const one = setup({ unlit })
+    one.draw(MORE_HAIR)
+    expect(weights(one.of)).toEqual([[1, 0, 0, 1]])
+    expect(one.of('vertexAttribPointer').map(([at]) => at)).toEqual([0, 1, 2])
+
+    // A batch lays the points of its meshes one after another, so the second one starts after the first.
+    const batch = setup({ unlit })
+    batch.renderer.drawMesh(0, 12, 8, new Uint16Array(12), new Float32Array(16), new Float32Array(16), 1, 0, false, HAIR, 0, 2)
+    expect(weights(batch.of)).toEqual([[1, 1, 1, 1, 1, 0, 0, 1]])
+  })
+
+  it('cost the other meshes nothing: they take the whole light without a buffer', () => {
+    const { of, draw } = setup({ unlit: new Map([[MORE_HAIR, new Set([1])]]) })
+    draw(HAIR)
+    expect(of('vertexAttribPointer').map(([at]) => at)).toEqual([0, 1])
+    expect(of('vertexAttrib1f')).toEqual([[2, 1]])
+  })
+})
+
 describe('the batches', () => {
   it('keep meshes of one light together, and apart from the others', () => {
     const { share } = setup()
@@ -221,7 +248,7 @@ describe('the shader of a mesh with light', () => {
   })
 
   it('keeps the light under the cover of the texel, as premultiplied colors must', () => {
-    expect(SHEEN_FRAGMENT_SHADER).toContain('gl_FragColor.rgb = min(gl_FragColor.rgb + add * texel.a * u_baseColor.rgb, vec3(gl_FragColor.a));')
+    expect(SHEEN_FRAGMENT_SHADER).toContain('gl_FragColor.rgb = min(gl_FragColor.rgb + add * v_lit * texel.a * u_baseColor.rgb, vec3(gl_FragColor.a));')
   })
 
   // GLSL ES 1.00, as the shaders of the library, which a WebGL 1 and a WebGL 2 context both take.

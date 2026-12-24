@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { LIMITS } from '../../shared/limits'
-import { readTexture } from './fixtures/read-texture'
+import { readTexture } from './fixtures/read-png'
 import { texelKind } from './hair-paint'
 import type { Pixels } from './hair-paint'
 import { DAY_TINT, EVENING_TINT, NIGHT_TINT } from './light'

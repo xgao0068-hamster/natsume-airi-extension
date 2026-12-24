@@ -40,12 +40,27 @@ export const BLEND_TAU_MS = 350
 const GONE = 0.002
 /** How much larger a move gets when she has let herself go. */
 const RELAXED_MORE = 0.35
+/** A play asks for this level or less: its moves stay small. */
+const QUIET_LEVEL = 0.3
+/** How much larger her head and body go to music (PRO-1272), and how much of that leaves as she relaxes. */
+const MUSIC_MORE = 0.7
+const MUSIC_SOFTER = 0.3
+/** How late her head comes after her body in a move from side to side, to music, in beats. */
+const HEAD_LAG = 0.35
+/** What music does not make larger: her arms, and what would take her feet off their place. */
+const AS_THEY_ARE: ReadonlySet<string> = new Set(['armL', 'armR', 'x', 'lift'])
+
+/** 0 for a play, 1 for music at its full level. */
+function musicOf(level: number): number {
+  return Math.max(0, Math.min(1, (level - QUIET_LEVEL) / (1 - QUIET_LEVEL)))
+}
 /** A beat that was not said again for this long is over. */
 export const BEAT_LOST_MS = 5000
 /** She comes onto the beat in about this long, and not with a jump. */
 const PHASE_TAU_MS = 400
 
-type Shape = (beat: number) => GrooveFrame
+/** `lag`: how late the head is, in beats. */
+type Shape = (beat: number, lag: number) => GrooveFrame
 
 /** How far each move is from landing on the beat, in beats, when it runs from 0. */
 const LANDS_AT: Readonly<Record<GrooveMove, number>> = Object.freeze({ nod: 0.25, tap: 0.25, sway: 0, seat: 0, shoulder: 0.5 })
@@ -64,10 +79,10 @@ const SHAPES: Readonly<Record<GrooveMove, Shape>> = Object.freeze({
     const down = pulse(beat)
     return { values: { headY: -0.35 * down, bodyY: -0.08 * down }, body: { bow: 0.009 * down } }
   },
-  sway: (beat: number) => {
+  sway: (beat: number, lag: number) => {
     const side = wave(beat, 4)
     return {
-      values: { bodyZ: 0.3 * side, headZ: 0.2 * side, armL: 0.2 * side, armR: -0.2 * side },
+      values: { bodyZ: 0.3 * side, headZ: 0.2 * wave(beat - lag, 4), armL: 0.2 * side, armR: -0.2 * side },
       body: { bend: 3 * side },
     }
   },
@@ -85,10 +100,10 @@ const SHAPES: Readonly<Record<GrooveMove, Shape>> = Object.freeze({
       body: { bend: 1.2 * side },
     }
   },
-  seat: (beat: number) => {
+  seat: (beat: number, lag: number) => {
     const side = wave(beat, 4)
     // The tilt is about the seat, so what hangs below it swings the other way.
-    return { values: { bodyZ: 0.3 * side, headZ: -0.2 * side }, body: { tilt: 2.2 * side, bend: 1.5 * side } }
+    return { values: { bodyZ: 0.3 * side, headZ: -0.2 * wave(beat - lag, 4) }, body: { tilt: 2.2 * side, bend: 1.5 * side } }
   },
 })
 
@@ -102,6 +117,9 @@ export function createGroove(options: { reducedMotion?: boolean } = {}) {
   let locked = 0
   let loud = 1
   let accent = 0
+  /** How much of it is to music, and how much she has let herself go there. */
+  let music = 0
+  let softened = 0
 
   return {
     set(next: GrooveInput): void {
@@ -140,7 +158,17 @@ export function createGroove(options: { reducedMotion?: boolean } = {}) {
       loud += ((on?.size ?? 1) - loud) * share
       accent += ((on?.accent ?? 0) - accent) * share
       const strength = 1 + locked * (loud * (1 + accent * Math.cos(Math.PI * beat)) - 1)
-      const size = (options.reducedMotion ? REDUCED_FIGURE_SCALE : 1) * (1 + RELAXED_MORE * input.relax) * strength
+      // A move that fades out keeps what it had.
+      if (input.move !== 'none') {
+        const to = musicOf(input.level)
+        const first = weights.size === 0
+        music += (to - music) * (first ? 1 : share)
+        softened += (input.relax - softened) * (first ? 1 : share)
+      }
+      const size = (options.reducedMotion ? REDUCED_FIGURE_SCALE : 1) * strength
+      const relaxed = 1 + RELAXED_MORE * softened
+      /** To music her head and body go farther from the start, and a little softer as she relaxes. */
+      const larger = relaxed + music * (1 + MUSIC_MORE - MUSIC_SOFTER * softened - relaxed)
       for (const move of GROOVE_MOVES) {
         const target = !held && input.move === move ? input.level : 0
         const before = weights.get(move) ?? 0
@@ -150,11 +178,11 @@ export function createGroove(options: { reducedMotion?: boolean } = {}) {
           continue
         }
         weights.set(move, weight)
-        const shape = SHAPES[move](beat + LANDS_AT[move] * locked)
+        const shape = SHAPES[move](beat + LANDS_AT[move] * locked, HEAD_LAG * music)
         for (const [key, value] of Object.entries(shape.values) as Array<[keyof ChannelValues, number]>)
-          frame.values[key] = (frame.values[key] ?? 0) + value * weight * size
+          frame.values[key] = (frame.values[key] ?? 0) + value * weight * size * (AS_THEY_ARE.has(key) ? relaxed : larger)
         for (const [key, value] of Object.entries(shape.body) as Array<[keyof BodyValues, number]>)
-          frame.body[key] = (frame.body[key] ?? 0) + value * weight * size
+          frame.body[key] = (frame.body[key] ?? 0) + value * weight * size * (AS_THEY_ARE.has(key) ? relaxed : larger)
       }
       return frame
     },

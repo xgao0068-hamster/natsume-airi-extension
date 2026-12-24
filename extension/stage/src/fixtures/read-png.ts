@@ -1,9 +1,10 @@
-/** Reads a texture of a model as plain pixels, for the tests that look at her own art. */
 import type { Pixels } from '../hair-paint'
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { inflateSync } from 'node:zlib'
+
+import { expect } from 'vitest'
 
 /** The pictures of a texture, a quarter as wide and as high: the size that the stage reads. */
 export function readTexture(url: URL): Pixels {
@@ -11,8 +12,7 @@ export function readTexture(url: URL): Pixels {
   const width = file.readUInt32BE(16)
   const height = file.readUInt32BE(20)
   // 8 bits for each of red, green, blue, and alpha, and no interlace.
-  if (file[24] !== 8 || file[25] !== 6 || file[28] !== 0)
-    throw new Error(`not an 8 bit RGBA picture: ${url.pathname}`)
+  expect([file[24], file[25], file[28]]).toEqual([8, 6, 0])
   const parts: Buffer[] = []
   for (let at = 8; at < file.length;) {
     const length = file.readUInt32BE(at)
