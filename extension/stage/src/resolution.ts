@@ -1,15 +1,20 @@
 import type { Size } from './geometry'
 
 /**
- * How sharp the canvas is: the device pixels for each CSS pixel. It follows the screen of the window,
+ * How sharp the canvas is: the canvas pixels for each CSS pixel. It follows the screen of the window,
  * which changes when the window goes to another screen or the scale of the screen changes.
  */
 
-/** A higher ratio costs more memory and power, and is not seen on a body of this size. */
-const maxResolution = 2
+/**
+ * The canvas is drawn finer than the screen, and the page scales it down. The texture is much larger than she
+ * is on the screen, and one sample for each pixel loses the thin strands and the lace.
+ */
+const superSampling = 2
+/** A higher resolution costs more memory and power, and is not seen on a body of this size. */
+const maxResolution = 4
 
 export function canvasResolution(devicePixelRatio: number): number {
-  return Math.min(maxResolution, devicePixelRatio || 1)
+  return Math.min(maxResolution, (devicePixelRatio || 1) * superSampling)
 }
 
 /** The part of the Pixi renderer that a new resolution needs. */
