@@ -428,6 +428,40 @@ describe('the actions', () => {
     expect(run(performer, 1616, 2400).values.gazeX).toBeGreaterThan(0.8)
   })
 
+  it('counts a look as motion only while the eyes go: a held one is rest (PRO-1256)', () => {
+    const performer = createPerformer(FIXED)
+    performer.step(0)
+    performer.look(0.6, 0.2, 0, 700)
+    expect(performer.step(16).busy).toBe('idle')
+    // The pointer rests, and the look is renewed again and again.
+    let held = performer.step(32)
+    for (let at = 48; at <= 4000; at += 16) {
+      if (at % 512 === 0)
+        performer.look(0.6, 0.2, at, 700)
+      held = performer.step(at)
+    }
+    expect(held.busy).toBe('none')
+    expect(held.values.gazeX).toBeGreaterThan(0.4)
+    performer.look(-0.6, 0.2, 4016, 700)
+    expect(performer.step(4032).busy).toBe('idle')
+  })
+
+  it('shakes a little as a surprise comes, and not by herself (PRO-1256)', () => {
+    const shaken = (options: { idle?: boolean, reducedMotion?: boolean }) => {
+      const performer = createPerformer({ ...FIXED, reducedMotion: options.reducedMotion })
+      performer.step(0)
+      performer.setFace('startled', 0, { idle: options.idle })
+      let most = 0
+      for (let at = 16; at <= 200; at += 16)
+        most = Math.max(most, Math.abs(performer.step(at).body.x ?? 0))
+      expect(run(performer, 232, 600).body.x ?? 0).toBe(0)
+      return most
+    }
+    expect(shaken({})).toBeGreaterThan(1.5)
+    expect(shaken({ idle: true })).toBe(0)
+    expect(shaken({ reducedMotion: true })).toBe(0)
+  })
+
   it('moves the head and the body a little while she speaks, and stops with stop()', () => {
     const performer = createPerformer(FIXED)
     performer.step(0)

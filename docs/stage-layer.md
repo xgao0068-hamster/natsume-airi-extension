@@ -181,6 +181,16 @@ the stage draws at its moving rate.
   not while she is calm or with reduced motion.
 - **Contact shadow.** `shadow.ts` and `shadow-view.ts`: a soft ellipse behind her, under her feet or on her seat.
   It is not part of the hit mask. She has none while she is held or in the air.
+- **Skirt.** `cloth-swing.ts` has two springs that her motion kicks: the skirt blows out in a fall, goes down on a
+  landing and bounces, stays behind when she sets off, and swings out on a turn. `cloth-field.ts` puts them on the
+  picture as one smooth move below the waist, of every mesh, so no seam can open, whatever is painted where. Her
+  legs stay. The bow lags a little. In the side and back directions the long hair swings by the same kind of move,
+  with the pendulum of the hair. The cuffs and the headband do not move on their own. A sitting skirt does not move.
+- **Speed lines.** `speed-lines.ts`: behind her in a fast throw, beside her waist in a spin, and from her mouth as
+  a sneeze comes out. They last a few frames. A surprise face that is a reaction shakes her once, hard and short.
+- **Light.** `light.ts`: the models are multiplied by a faint warm color in the evening and a faint cool one late
+  at night. The light on her hair is painted in the art and does not slide with her head.
+- None of the motion of these runs while she is calm or with reduced motion. The light stays.
 
 ## The offline preview
 
@@ -189,7 +199,8 @@ every face, action, pose, and direction, a light and a dark ground, and three si
 desktop of three displays with a few windows: 「丢起来」 runs the body process on it, with her place and her trail,
 and a drag with the mouse in the stage picks her up there. 「日常」 plays each scene of her own, one by one.
 「自己换地方」 runs her trips there: it draws her places, where she goes next, and why. 「质感」 turns the shadow,
-the order of the face, the rhythm, and the breath off and on, to record the two next to each other. It reads the
+the order of the face, the rhythm, the breath, the skirt, the light of the hour, and the speed lines off and on, to
+record the two next to each other. It reads the
 Cubism Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
 
 ## A pose, its directions, and the hit region
@@ -206,9 +217,20 @@ are evenly apart.
 
 | State | 60 Hz | 120 Hz | 144 Hz |
 | --- | --- | --- | --- |
-| Something moves: an action or face (also a small idle one), a blink, a look, speech, hair that still swings, a swing or a lean, a mark, a change of pose | 60 | 60 | 72 |
+| Something moves: an action or face (also a small idle one), eyes on the way, speech, hair or a skirt that still swings, a swing or a lean, a mark, a change of pose | 60 | 60 | 72 |
 | Thrown | 60 | 120 | 144 |
-| She only breathes (the slow motion of the art is part of that) | 30 | 30 | 28.8 |
+| She only breathes (the slow motion of the art, a blink, the move of her weight, and a look that is held, are part of that) | 30 | 30 | 28.8 |
+
+`governor.ts` lowers these rates:
+
+| When | Only breathes | Moves | Thrown | Skirt and speed lines |
+| --- | --- | --- | --- | --- |
+| On the charger, or no battery | 30 | 60 | 144 | yes |
+| On the battery | 20 | 60 | 60 | yes |
+| Battery at 20 % or less, or frames that take over 12 ms for 3 seconds | 20 | 30 | 60 | no |
+
+It goes back up from heavy frames after 20 seconds of frames under 7 ms. The charge comes from the battery API of
+the page.
 
 The hit mask is filled from the meshes of those frames, up to 10 times a second during movement,
 five times a second while only small things move, and two and a half times while she only breathes. It also refreshes when the visible pose changes. It is a little larger than the drawn pixels and never

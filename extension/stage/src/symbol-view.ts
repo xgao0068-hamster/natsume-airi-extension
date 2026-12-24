@@ -1,4 +1,5 @@
 import type { Size } from './geometry'
+import type { Streak } from './speed-lines'
 import type { PlacedSymbol } from './symbols'
 
 import { drawSymbol } from './symbol-art'
@@ -14,8 +15,8 @@ export class SymbolView {
 
   constructor(private readonly canvas: HTMLCanvasElement) {}
 
-  draw(marks: readonly PlacedSymbol[], window: Size, resolution: number): void {
-    if (marks.length === 0 && !this.dirty)
+  draw(marks: readonly PlacedSymbol[], window: Size, resolution: number, streaks: readonly Streak[] = []): void {
+    if (marks.length === 0 && streaks.length === 0 && !this.dirty)
       return
     const context = this.canvas.getContext('2d')
     if (!context)
@@ -29,6 +30,21 @@ export class SymbolView {
     }
     context.setTransform(resolution, 0, 0, resolution, 0, 0)
     context.clearRect(0, 0, window.width, window.height)
+    for (const { from, to, alpha, width: thick } of streaks) {
+      context.save()
+      context.globalAlpha = alpha
+      context.lineCap = 'round'
+      // A dark edge under a light line shows on every wallpaper.
+      for (const [color, size] of [['#5b4a6e', thick * 1.8], ['#ffffff', thick]] as const) {
+        context.strokeStyle = color
+        context.lineWidth = size
+        context.beginPath()
+        context.moveTo(from.x, from.y)
+        context.lineTo(to.x, to.y)
+        context.stroke()
+      }
+      context.restore()
+    }
     for (const mark of marks) {
       context.save()
       context.globalAlpha = mark.alpha
@@ -37,7 +53,7 @@ export class SymbolView {
       drawSymbol(context, mark.name, mark.size, mark.ms)
       context.restore()
     }
-    this.dirty = marks.length > 0
+    this.dirty = marks.length > 0 || streaks.length > 0
   }
 
   clear(window: Size, resolution: number): void {

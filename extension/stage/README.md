@@ -41,6 +41,10 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/face-life.ts` | The order of the parts of a face, the face in between, the blush, and the eyes. |
 | `src/breath.ts` | How she breathes in each state, and how her weight moves. |
 | `src/shadow.ts`, `src/shadow-view.ts` | The contact shadow: the rules (tested) and the page (on the black-box list). |
+| `src/cloth-swing.ts`, `src/cloth-field.ts` | The springs of the skirt, and the move of the picture that shows them. |
+| `src/speed-lines.ts` | The short lines of a throw, a spin, and a sneeze. |
+| `src/light.ts` | The faint color of the evening and the night. |
+| `src/governor.ts` | The rates on the battery and on a slow machine. |
 | `src/texture-events.ts` | The switches of the offline preview for these. |
 | `src/resolution.ts` | How sharp the canvas is: it follows the ratio of the screen, and is twice as fine as it, up to 4. |
 | `src/pointer.ts` | The drag message for a pointer event, with the time of the event. |

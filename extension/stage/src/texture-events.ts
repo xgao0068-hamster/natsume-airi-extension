@@ -4,12 +4,14 @@
  */
 export const TEXTURE_EVENT = 'natsume:texture'
 
-export const TEXTURE_PARTS = Object.freeze(['shadow', 'face', 'rhythm', 'breath'] as const)
+export const TEXTURE_PARTS = Object.freeze(['shadow', 'face', 'rhythm', 'breath', 'skirt', 'light', 'speed'] as const)
 export type TexturePart = typeof TEXTURE_PARTS[number]
 
 export interface TextureSwitch {
   part: TexturePart
   on: boolean
+  /** For the light: the hour of the day to show, in place of the one of now. */
+  hour?: number
 }
 
 export function isTextureSwitch(value: unknown): value is TextureSwitch {

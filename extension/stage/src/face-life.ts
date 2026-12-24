@@ -184,6 +184,24 @@ export function shimmerAt(face: FaceName, ageMs: number): number {
   return SHIMMER_AMPLITUDE * (1 - ageMs / SHIMMER_MS) * Math.sin(2 * Math.PI * ageMs / SHIMMER_PERIOD_MS)
 }
 
+/** The faces of a surprise. She shakes a little as one of them comes. */
+const STARTLING: ReadonlySet<FaceName> = new Set<FaceName>(['surprised', 'startled'])
+export const STARTLE_MS = 220
+const STARTLE_PERIOD_MS = 74
+/** In points of the design window, to each side at the start. */
+const STARTLE_REACH = 3.2
+
+/** A short, hard shake to the sides as a surprise comes: how far she is off now, in points of the design window. */
+export function startleShake(faces: ReadonlyArray<{ name: FaceName, shownAt: number, idle: boolean, target: number }>, nowMs: number): number {
+  for (const face of faces) {
+    const age = nowMs - face.shownAt
+    if (face.idle || !(face.target > 0) || !STARTLING.has(face.name) || age < 0 || age >= STARTLE_MS)
+      continue
+    return STARTLE_REACH * face.target * (1 - age / STARTLE_MS) * Math.sin(2 * Math.PI * age / STARTLE_PERIOD_MS)
+  }
+  return 0
+}
+
 /** The share of the way that the eyes jump at once. The rest is a slower adjustment. */
 const JUMP_SHARE = 0.84
 const JUMP_TAU_MS = 28
@@ -210,8 +228,6 @@ export function createGazeJump() {
 
 /** The time that an eye takes to open all the way. It shuts at once. */
 export const EYE_OPEN_MS = 140
-/** A change of the opening between two frames above this is a blink on its way. */
-const EYE_MOVES = 0.02
 
 /**
  * Lets an eye shut as fast as it is asked to, and open slowly. It takes the opening that the motions, the face,
@@ -219,21 +235,13 @@ const EYE_MOVES = 0.02
  */
 export function createEyelid() {
   let shown: number | undefined
-  let asked: number | undefined
   let lastAt = 0
-  let moving = false
   return {
     step(value: number, nowMs: number): number {
       const dt = Math.max(0, nowMs - lastAt)
       lastAt = nowMs
-      moving = asked !== undefined && Math.abs(value - asked) > EYE_MOVES
-      asked = value
       shown = shown === undefined || value <= shown ? value : Math.min(value, shown + dt / EYE_OPEN_MS)
-      moving ||= shown !== value
       return shown
-    },
-    get moving(): boolean {
-      return moving
     },
   }
 }

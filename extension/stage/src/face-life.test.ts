@@ -86,11 +86,8 @@ describe('the eyes (PRO-1256)', () => {
     const lid = createEyelid()
     expect(lid.step(1, 0)).toBe(1)
     expect(lid.step(0, 16)).toBe(0)
-    expect(lid.moving).toBe(true)
     expect(lid.step(1, 32)).toBeCloseTo(16 / 140, 6)
     expect(lid.step(1, 172)).toBe(1)
-    lid.step(1, 188)
-    expect(lid.moving).toBe(false)
   })
 
   it('trembles for a moment when something moves her much', () => {

@@ -25,12 +25,17 @@ export function paceOf(input: PaceInput): Pace {
   return input.moving.includes(true) ? 'moving' : 'rest'
 }
 
+/** The rates that the stage aims at, which `governor.ts` may lower. */
+export type PaceRates = Readonly<Record<Pace, number>>
+
+const FULL_RATES: PaceRates = Object.freeze({ rest: REST_FPS, moving: MOVING_FPS, fast: FAST_FPS })
+
 /** Every how many refreshes of a display a frame is drawn. */
-export function strideOf(pace: Pace, hertz: number): number {
+export function strideOf(pace: Pace, hertz: number, rates: PaceRates = FULL_RATES): number {
   if (pace === 'moving')
     // A little room, for a display that says 59.94 or 119.88.
-    return Math.max(1, Math.floor(hertz / MOVING_FPS + 0.1))
-  return Math.max(1, Math.round(hertz / (pace === 'fast' ? FAST_FPS : REST_FPS)))
+    return Math.max(1, Math.floor(hertz / rates.moving + 0.1))
+  return Math.max(1, Math.round(hertz / rates[pace]))
 }
 
 /** How many intervals the rate of the display is read from. */
@@ -57,7 +62,7 @@ export function createFramePacer() {
      * Call it in every refresh. It returns the time since the last drawn frame when a frame is due, and
      * `undefined` when this refresh is left out.
      */
-    tick(nowMs: number, pace: Pace): number | undefined {
+    tick(nowMs: number, pace: Pace, rates?: PaceRates): number | undefined {
       const interval = seenAt === undefined ? 0 : nowMs - seenAt
       seenAt = nowMs
       if (interval >= SHORTEST_MS && interval <= LONGEST_MS) {
@@ -73,7 +78,7 @@ export function createFramePacer() {
       }
       const delta = nowMs - drawnAt
       // Half a refresh of room: the times of the refreshes are not exact.
-      if (delta < (strideOf(pace, 1000 / refreshMs) - 0.5) * refreshMs)
+      if (delta < (strideOf(pace, 1000 / refreshMs, rates) - 0.5) * refreshMs)
         return undefined
       drawnAt = nowMs
       return Math.min(MAX_DELTA_MS, delta)
