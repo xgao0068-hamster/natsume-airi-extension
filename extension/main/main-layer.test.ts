@@ -114,6 +114,8 @@ interface SetupOptions {
   owner?: string | undefined
   /** Lets her blink and do small actions by herself. */
   idle?: boolean
+  /** What the system tells of its idle time. The time of day is then the clock of the test. */
+  idleState?: { seconds: number, locked: boolean }
   stage?: boolean
   body?: boolean
   channel?: boolean
@@ -204,7 +206,8 @@ async function setup(options: SetupOptions = {}) {
     clock,
     logger,
     // No small actions by themselves, and always the first candidate: what a test sees stays fixed.
-    performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12 },
+    performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12, ...(options.idleState ? { wall: () => clock.now() } : {}) },
+    ...(options.idleState ? { readIdle: () => ({ ...options.idleState! }) } : {}),
     ownerFilePath: '/home/user/natsume/body-owner',
     readText: async (path) => {
       if (path.endsWith('placement.json')) {
@@ -2143,6 +2146,32 @@ describe('main layer: her own life (PRO-1241)', () => {
       expect(sent(t, 'gaze.set').length).toBeGreaterThan(0)
       expect(sent(t, 'facing.set')).toEqual(fullscreen ? [] : [{ v: 1, type: 'facing.set', degrees: 45 }])
     }
+  })
+
+  it('starts awake after an unlock, once she is home, and takes the greeting in', async () => {
+    const idleState = { seconds: 0, locked: false }
+    const t = await startReady({ body: true, idle: true, idleState })
+    let seq = 1
+    const run = (ms: number) => {
+      for (let at = 0; at < ms; at += 500) {
+        t.clock.advance(500)
+        t.children[0]?.events.onMessage({ v: 1, type: 'body.heartbeat', seq: seq++ })
+      }
+    }
+    // She sits on a window when you leave.
+    t.children[0]?.events.onMessage(sitFrame(seq++, false))
+    Object.assign(idleState, { seconds: 400, locked: true })
+    run(2000)
+    Object.assign(idleState, { seconds: 0, locked: false })
+    const before = sent(t, 'expression.set').length
+    t.systemCallbacks[0]?.('unlock')
+    await sendCommand(t.socketPath, { v: 1, type: 'act', name: 'greet' })
+    // The body takes longer than usual to bring her home.
+    run(1000)
+    t.children[0]?.events.onMessage({ ...dockFrame(seq++, HOME.x), y: HOME.y, events: ['landed'] })
+    run(2000)
+    const after = sent(t, 'expression.set').slice(before).map(message => message.name)
+    expect(after.filter(name => name === 'startled')).toHaveLength(1)
   })
 
   it('makes a desktop event that comes again smaller', async () => {

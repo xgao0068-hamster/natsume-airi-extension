@@ -31,6 +31,8 @@ export const SKY_SPREAD_MS = 120_000
 export const SKY_STARTLE = 250
 /** After the unlock she goes back to the Dock edge first, and only then starts awake. */
 export const WAKE_DELAY_MS = 600
+/** She may not be home yet by then. The wake looks this many times for her to stand. */
+const WAKE_TRIES = 5
 /** A throw that could not be followed by the back turn within this time is forgotten. */
 const SULK_WAIT_MS = 15_000
 
@@ -241,9 +243,12 @@ export class Life {
       return
     const pointer = host.pointer()
     const fullscreen = host.fullscreen()
-    const running = this.runner.running
-    if (fullscreen && running !== undefined && running !== 'nap' && running !== 'wake')
+    // With a full-screen window she only breathes, blinks, and looks: no scene, no nap, no start from one.
+    if (fullscreen && this.runner.running !== undefined) {
       this.runner.cancel()
+      this.napped = false
+    }
+    const running = this.runner.running
     if (running === 'sky' && pointer && Math.hypot(pointer.x, pointer.y) <= SKY_STARTLE) {
       this.startle()
       return
@@ -255,7 +260,7 @@ export class Life {
       return
     }
     if (this.away.away) {
-      if (posture === 'standing' && !host.speaking() && !host.reacting()) {
+      if (posture === 'standing' && !fullscreen && !host.speaking() && !host.reacting()) {
         this.attention.release(now)
         this.napped = true
         this.runner.start(NAP_SCENE, { loop: true })
@@ -286,17 +291,28 @@ export class Life {
     this.clearWake()
     this.runner.cancel()
     this.attention.release(this.host.clock.now())
+    if (this.host.fullscreen())
+      return
     // Counted now, so that a greeting that comes before the scene is taken in.
     const scene = this.away.wake(this.host.wall()) ? WAKE_SCENE : WAKE_SHORT_SCENE
-    const start = (): void => {
-      this.wakeTimer = undefined
-      if (!this.host.calm() && this.host.posture() === 'standing')
-        this.runner.start(scene)
-    }
     if (delayMs <= 0)
-      start()
+      this.startWake(scene, 1)
     else
-      this.wakeTimer = this.host.clock.setTimeout(this.host.guard('life-wake', start), delayMs)
+      this.armWake(scene, delayMs, WAKE_TRIES)
+  }
+
+  private armWake(scene: Scene, delayMs: number, tries: number): void {
+    this.wakeTimer = this.host.clock.setTimeout(this.host.guard('life-wake', () => this.startWake(scene, tries)), delayMs)
+  }
+
+  private startWake(scene: Scene, tries: number): void {
+    this.wakeTimer = undefined
+    if (this.host.calm())
+      return
+    if (this.host.posture() === 'standing')
+      this.runner.start(scene)
+    else if (tries > 1)
+      this.armWake(scene, WAKE_DELAY_MS, tries - 1)
   }
 
   private clearWake(): void {

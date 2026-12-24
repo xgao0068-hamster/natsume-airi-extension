@@ -335,6 +335,22 @@ describe('away and back', () => {
     expect(faces(t.run(1000))).toContain('startled')
   })
 
+  it('does not nap or start awake with a full-screen window in front', () => {
+    const t = setup()
+    t.state.fullscreen = true
+    t.director.start()
+    t.state.idle = { seconds: 600, locked: false }
+    t.run(2000)
+    expect(t.director.scene).toBeUndefined()
+    expect(faces(back(t))).toEqual([])
+
+    const film = napping()
+    film.state.fullscreen = true
+    film.run(1000)
+    expect(film.director.scene).toBeUndefined()
+    expect(faces(back(film))).toEqual([])
+  })
+
   it('wakes from your hand, and does not wake after she was picked up', () => {
     const touched = napping()
     touched.director.pet('head')
@@ -485,7 +501,8 @@ describe('a desktop event that comes again', () => {
       expect(faces(t.take())).toHaveLength(1)
       t.clock.advance(10_000)
       t.director.trigger('success')
-      expect(faces(t.take()).length + actions(t.take()).length).toBeGreaterThan(0)
+      const seen = t.take()
+      expect(faces(seen).length + actions(seen).length).toBeGreaterThan(0)
     }
   })
 })
