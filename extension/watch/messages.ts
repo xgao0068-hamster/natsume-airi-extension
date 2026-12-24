@@ -5,7 +5,7 @@ import { array, boolean, integer, literal, maxLength, maxValue, minValue, number
 
 import { defineChannel } from '../shared/codec'
 import { LIMITS } from '../shared/limits'
-import { deskConfigSchema, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskNags, deskQuietReasons, deskStateEntries } from '../shared/desk'
+import { deskConfigSchema, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskNags, deskQuietReasons, deskStateEntries, musicEvents, osuCues, osuScreens } from '../shared/desk'
 import { STATE_KEYS } from './state'
 
 const version = literal(1)
@@ -42,6 +42,10 @@ export const watchOutboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.nag'), ...deskNags }),
   /** The meeting, do-not-disturb, or a game asks her to be quiet, or lets her be again. */
   strictObject({ v: version, type: literal('desk.quiet'), reason: picklist(deskQuietReasons), on: boolean() }),
+  /** What the song does. No title, artist, or player is in it. */
+  strictObject({ v: version, type: literal('desk.music'), event: picklist(musicEvents) }),
+  /** The screen of osu!, and what happened. `long`: the play took long. `move`: the setting `osuMove`. */
+  strictObject({ v: version, type: literal('desk.osu'), screen: picklist(osuScreens), move: boolean(), cue: optional(picklist(osuCues)), long: optional(boolean()) }),
   /** A small action without a line, by the name of a feedback of Hammerspoon. */
   strictObject({ v: version, type: literal('desk.act'), pose: word }),
   /** The states that the watchers own, after each change. */

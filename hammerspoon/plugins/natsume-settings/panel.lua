@@ -100,7 +100,7 @@ end
 -- 桌面互动那一组（settings.json 的 desktop.*，插件 natsume-desktop 声明）：它没起来就没有这一组
 local DESKTOP = { "greet", "followUp", "backAfter", "eventLead", "bedtime", "sitMinutes", "battery", "net", "devices", "meeting", "focus",
   "shellSeconds", "claudeWait", "claudeSeconds", "downloads", "shots", "drag", "perHour", "speak", "speakGreet",
-  "osuSummary", "osuWrist", "osuMaps", "focusMode", "faceMouse", "rain", "nowPlaying", "translateCopy", "menubar",
+  "osuSummary", "osuWrist", "osuMaps", "osuMove", "focusMode", "faceMouse", "rain", "nowPlaying", "translateCopy", "menubar",
   "waitTyping", "overdue", "meal", "lunch", "dinner", "dayTally", "backFromOut", "days", "season", "tea", "glance" }
 local function desktopState()
   if not svc("desktop") then return nil end

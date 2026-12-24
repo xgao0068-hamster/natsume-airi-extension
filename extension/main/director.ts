@@ -35,6 +35,12 @@ export interface DirectorOptions {
   stage: DirectorStage
   /** True while she is quiet, hidden, in a game, or in do-not-disturb: she does nothing then. */
   calm: () => boolean
+  /** The same for what she does with osu!: the game itself does not count. */
+  calmInGame?: () => boolean
+  /** osu! is in front and she keeps you company: she blinks, although a game keeps her calm. */
+  company?: () => boolean
+  /** A song plays: no scene of her own and no nap. */
+  listening?: () => boolean
   random: () => number
   /** The hour of the local time, from 0 to 23. */
   hour: () => number
@@ -142,6 +148,7 @@ export class Director {
       idle: () => options.idle?.(),
       fullscreen: () => options.fullscreen?.() ?? false,
       travelling: () => options.travelling?.() ?? false,
+      listening: () => options.listening?.() ?? false,
     })
   }
 
@@ -277,9 +284,19 @@ export class Director {
     return played
   }
 
-  private perform(performance: Performance, priority: Priority, evenQuiet = false): boolean {
+  /**
+   * One thing that she does with a song or with osu!. It never covers what was done to her. `inGame`: it is
+   * for osu!, which keeps her calm for everything else.
+   */
+  accompany(performance: Performance, inGame: boolean): boolean {
+    return this.perform(performance, inGame ? PRIORITY.desktop : PRIORITY.idle, false, inGame)
+  }
+
+  /** `evenQuiet` and `inGame` are two openings of their own. Neither one widens the other. */
+  private perform(performance: Performance, priority: Priority, evenQuiet = false, inGame = false): boolean {
     const now = this.options.clock.now()
-    if ((!evenQuiet && this.options.calm()) || (this.aloft && priority < PRIORITY.body))
+    const calm = inGame ? this.options.calmInGame?.() ?? this.options.calm() : this.options.calm()
+    if ((!evenQuiet && calm) || (this.aloft && priority < PRIORITY.body))
       return false
     if (this.current && now < this.current.until && priority < this.current.priority)
       return false
@@ -596,7 +613,7 @@ export class Director {
 
   /** A blink runs beside the other actions, so it takes no priority. */
   private blink(): void {
-    if (this.options.calm() || this.aloft)
+    if ((this.options.calm() && this.options.company?.() !== true) || this.aloft)
       return
     const index = Math.min(IDLE_BLINKS.length - 1, Math.floor(this.options.random() * IDLE_BLINKS.length))
     this.options.stage.action(IDLE_BLINKS[index]!, true)

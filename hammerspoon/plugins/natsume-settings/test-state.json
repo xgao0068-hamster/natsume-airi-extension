@@ -302,7 +302,7 @@
      "groups": [
       {
        "name": "osu!",
-       "note": "osu! 在前台时她不出声、不动，话等你切出来再说；只用本机日志，不连 osu! 接口"
+       "note": "osu! 在前台时她不出声，话等你切出来再说；只用本机日志，不连 osu! 接口"
       },
       {
        "name": "微信",
@@ -1476,7 +1476,7 @@
     {
      "id": "osu",
      "name": "osu!",
-     "note": "osu! 在前台时她不出声、不动，话等你切出来再说；只用本机日志，不连 osu! 接口",
+     "note": "osu! 在前台时她不出声，话等你切出来再说；只用本机日志，不连 osu! 接口",
      "sub": true,
      "items": [
       {
@@ -1516,6 +1516,13 @@
        "label": "启动器里看记录",
        "help": "打「osu」看今天和这周的首数、时长、打得最多的图",
        "kind": "bool"
+      },
+      {
+       "value": true,
+       "key": "desktop.osuMove",
+       "label": "打歌时陪着点头",
+       "help": "打歌时她在角落看着屏幕轻轻点头；关掉后打歌时完全不动",
+       "kind": "bool"
       }
      ],
      "entries": [
@@ -1533,6 +1540,9 @@
       },
       {
        "key": "osu.launcher"
+      },
+      {
+       "key": "desktop.osuMove"
       }
      ]
     },
@@ -2542,6 +2552,7 @@
   "desktop.noticeErrors": "int",
   "desktop.appModes": "map",
   "desktop.osuMaps": "bool",
+  "desktop.osuMove": "bool",
   "listen.deepseek": "bool",
   "reminders.voiceAdd": "bool",
   "desktop.glance": "bool",
@@ -2976,6 +2987,7 @@
    }
   ],
   "osuMaps": true,
+  "osuMove": true,
   "osuWrist": 40,
   "climb": false,
   "glance": true,

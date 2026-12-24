@@ -159,6 +159,8 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume', 'play.swift'), join(dirname(entryFile), 'natsume-play'))
   // The sensors of the desktop watchers: the application in front, camera and microphone in use, volume, theme.
   await compile(join(options.repoRoot, 'extension', 'watch', 'sense.swift'), join(dirname(entryFile), 'natsume-sense'))
+  // The watch process runs this with `osascript`: the system "now playing".
+  await copyFile(join(options.repoRoot, 'extension', 'watch', 'nowplaying.js'), join(dirname(entryFile), 'nowplaying.js'))
   // The stage page and its preload script are loaded by the window as files. The preload
   // script is CommonJS and cannot be bundled into the entry module.
   await mkdir(join(outDir, 'stage'), { recursive: true })

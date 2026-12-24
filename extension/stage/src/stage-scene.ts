@@ -2,6 +2,8 @@ import type { Renderer } from '@pixi/core'
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
 import type { BreathFrame } from './breath'
+import type { Rates } from './governor'
+import type { GrooveFrame, GrooveInput } from './groove'
 import type { ClothCore, ClothModel } from './cloth-field'
 import type { DrawnFrame } from './drawn-face'
 import type { FaceCore, FaceLayer, FaceRenderer } from './drawn-face-layer'
@@ -53,6 +55,7 @@ import { DrawnFaceView } from './drawn-face-view'
 import { createEyelid } from './face-life'
 import { createFramePacer, paceOf } from './frame-rate'
 import { createGovernor, RATES } from './governor'
+import { createGroove } from './groove'
 import { DAY_TINT, hourOf, tintAt } from './light'
 import { createSpeedLines } from './speed-lines'
 import { contactShadow, createShadowFade } from './shadow'
@@ -201,6 +204,8 @@ const shapeIntervalMs = 100
 const stillShapeIntervalMs = 200
 /** While she only breathes, its outline as good as stands, so it is resampled less often still. */
 const restShapeIntervalMs = 400
+/** The most frames a second while osu! is played. */
+const GAME_FPS = 30
 /** The side of one cell of the hit mask, in CSS pixels. */
 const maskCellPx = 6
 /** The outputs of the physics for the locks of hair. The hair that hangs takes their float over. */
@@ -369,6 +374,11 @@ export class StageScene {
   private pace: Pace = 'moving'
   private readonly breath = createBreath({ reducedMotion: prefersReducedMotion() })
   private breathFrame: Readonly<BreathFrame> | undefined
+  /** How she moves to a song or during a play. See `groove.ts`. */
+  private readonly groove = createGroove({ reducedMotion: prefersReducedMotion() })
+  private grooveFrame: GrooveFrame = { values: {}, body: {} }
+  /** A play of osu! goes on: she draws less, and no more often than the rest rate. */
+  private gameMode = false
   /** She is quiet, in a game, in do-not-disturb, or hidden, as the last message about her body said. */
   private calm = false
   private readonly shadowFade = createShadowFade()
@@ -785,7 +795,7 @@ export class StageScene {
   private deformOf(loaded: Loaded): Deform | undefined {
     const figure = this.deform
     let cloth: Deform | undefined
-    if (loaded.cloth && this.skirtOn && !this.calm && RATES[this.governor.tier].extras) {
+    if (loaded.cloth && this.skirtOn && !this.calm && this.rates.extras) {
       const state = { ...this.clothSwing.value, hair: this.soft.tail(this.hairSwing.value.long), soft: this.soft.cloth }
       cloth = createClothDeform(clothLines(loaded.cloth, this.toFigure(loaded.model)), state, this.size.height / DESIGN_SIZE.height)
     }
@@ -801,7 +811,7 @@ export class StageScene {
   private updateCloth(): void {
     const body = this.bodyRect
     // Nothing draws the springs in the low tier, so they rest and ask for no frames.
-    if (!body || this.calm || !this.skirtOn || !this.shown?.cloth || !RATES[this.governor.tier].extras) {
+    if (!body || this.calm || !this.skirtOn || !this.shown?.cloth || !this.rates.extras) {
       this.clothSwing.stop()
       return
     }
@@ -820,7 +830,7 @@ export class StageScene {
   private streaksNow(): Streak[] {
     const body = this.bodyRect
     const head = this.restHead()
-    if (!body || !head || !this.streaksOn || this.reducedMotion || this.calm || !RATES[this.governor.tier].extras) {
+    if (!body || !head || !this.streaksOn || this.reducedMotion || this.calm || !this.rates.extras) {
       this.speedLines.clear()
       return []
     }
@@ -852,12 +862,15 @@ export class StageScene {
     if (!head || !seen)
       return
     const now = transformPoint(this.figureNow, this.figurePivot, this.deform ? this.deform(seen.now) : seen.now)
+    // During a play the hair moves with her head and does not swing on its own: the springs are told that
+    // she stands, so a swing that was there comes to rest.
+    const stands = this.gameMode
     this.hairSwing.step({
       nowMs: this.frameTime,
-      moved: { x: now.x - seen.rest.x, y: now.y - seen.rest.y },
-      speed: this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed,
+      moved: stands ? { x: 0, y: 0 } : { x: now.x - seen.rest.x, y: now.y - seen.rest.y },
+      speed: stands ? { x: 0, y: 0 } : this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed,
       headHeight: head.chin - head.top,
-      lift: this.previewPose?.lift || this.thrown.lift,
+      lift: stands ? 0 : this.previewPose?.lift || this.thrown.lift,
     })
   }
 
@@ -1132,6 +1145,11 @@ export class StageScene {
       this.figurePivot = pivotOf(support, rect, geometry)
       const spec = deformSpecOf(support, rect, geometry)
       const offsets = { ...this.frame.body }
+      for (const key of BODY_KEYS) {
+        const added = this.grooveFrame.body[key]
+        if (added !== undefined)
+          offsets[key] = (offsets[key] ?? 0) + added
+      }
       if (this.previewPose?.bend)
         offsets.bend = (offsets.bend ?? 0) + this.previewPose.bend
       for (const key of BODY_KEYS) {
@@ -1319,7 +1337,10 @@ export class StageScene {
     const now = performance.now()
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
     const quiet = still && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && isStill(this.figureNow)
-    const interval = !quiet ? shapeIntervalMs : this.pace === 'rest' ? restShapeIntervalMs : stillShapeIntervalMs
+    // A move to a song is small: the outline follows it well enough at the slower rate.
+    const interval = this.groove.awake && still && !this.crossfader.fading && !this.thrown.active
+      ? stillShapeIntervalMs
+      : !quiet ? shapeIntervalMs : this.pace === 'rest' ? restShapeIntervalMs : stillShapeIntervalMs
     if (!force && now - this.lastShapeAt < interval)
       return
     this.lastShapeAt = now
@@ -1334,13 +1355,13 @@ export class StageScene {
 
   private readonly drawFrame = (): void => {
     const now = performance.now()
-    const deltaMS = this.pacer.tick(now, this.pace, RATES[this.governor.tier])
+    const deltaMS = this.pacer.tick(now, this.pace, this.rates)
     if (deltaMS === undefined)
       return
     this.frameTime = now
     if (now - this.lightAt >= lightEveryMs) {
       this.lightAt = now
-      this.tint = this.lightOn ? tintAt(this.lightHour ?? hourOf(new Date())) : DAY_TINT
+      this.tint = this.lightOn && !this.gameMode ? tintAt(this.lightHour ?? hourOf(new Date())) : DAY_TINT
     }
     this.poseValues = this.motion.step(this.frameTime)
     this.performer.setSpeaking(this.speech !== undefined)
@@ -1369,6 +1390,11 @@ export class StageScene {
     this.values = { ...this.frame.values }
     for (const [channel, value] of Object.entries(this.thrown.values) as Array<[keyof ChannelValues, number]>)
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
+    // A gesture has limits for its head that a move would pass, and off the ground there is nothing to move to.
+    const offGround = this.motion.state !== 'standing' && this.motion.state !== 'sitting'
+    this.grooveFrame = this.groove.step(this.frameTime, offGround || this.frame.gesture !== undefined)
+    for (const [channel, value] of Object.entries(this.grooveFrame.values) as Array<[keyof ChannelValues, number]>)
+      this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
     this.breathFrame = this.breath.step(this.frameTime, {
       face: strongestFace(this.performer.faces),
       mayShift: this.motion.state === 'standing' && !this.calm,
@@ -1393,7 +1419,8 @@ export class StageScene {
       nowMs: this.frameTime,
       swing: this.hairSwing.value,
       skirt: this.clothSwing.value,
-      calm: this.calm,
+      // During a play the soft pieces rest as well: no lag, no air, no dent.
+      calm: this.calm || this.gameMode,
       allow: RATES[this.governor.tier],
     })
     this.options.onSwing?.(this.weight.swing, this.hang)
@@ -1414,7 +1441,9 @@ export class StageScene {
    */
   private updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    this.pace = paceOf({
+    // A move to a song is slow and goes on for long, so the rest rate draws it, with what it stirs up.
+    const grooving = this.groove.awake
+    this.pace = this.gameMode && !this.thrown.active && still ? 'rest' : paceOf({
       thrown: this.thrown.active,
       moving: [
         !still,
@@ -1422,16 +1451,37 @@ export class StageScene {
         this.crossfader.fading,
         this.frame.busy !== 'none',
         this.drawnFace.moving,
-        this.hairSwing.awake,
+        !grooving && this.hairSwing.awake,
         this.previewPose !== undefined,
         this.weight.swing !== 0 || this.weight.hang !== 0 || this.weight.lean !== 0 || this.weight.knee !== 0,
         this.symbols.active.length > 0,
-        this.shadowFade.moving,
-        this.clothSwing.awake,
-        this.soft.awake,
+        !grooving && this.shadowFade.moving,
+        !grooving && this.clothSwing.awake,
+        !grooving && this.soft.awake,
         this.streaking,
       ],
     })
+  }
+
+  /** How often she may draw now, and whether the extras are on. */
+  private get rates(): Readonly<Rates> {
+    const rates = RATES[this.governor.tier]
+    // During a play: no more frames than the game needs, and nothing that is only for the eye.
+    return this.gameMode
+      ? { rest: Math.min(rates.rest, GAME_FPS), moving: GAME_FPS, fast: rates.fast, extras: false, segments: false, breeze: false }
+      : rates
+  }
+
+  setGroove(input: GrooveInput): void {
+    this.groove.set(input)
+  }
+
+  setGameMode(on: boolean): void {
+    this.gameMode = on
+    if (on) {
+      this.clothSwing.stop()
+      this.speedLines.clear()
+    }
   }
 
   start(): void {

@@ -5,6 +5,7 @@ import type { ControlSocket } from './control-socket'
 import type { PowerEvent, SpawnWatch } from './desk'
 import type { BodyState } from './director'
 import type { PetPart } from './life/petting'
+import type { AccompanyAct } from '../shared/performances'
 import type { OfficialWindow } from './official-windows'
 import type { DeskQuietReason } from '../shared/desk'
 import type { MovedItem } from './moved'
@@ -16,7 +17,7 @@ import type { SpawnChild } from './supervisor'
 import type { SpawnVoice } from './voice-child'
 
 import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, TRIGGER_NAMES } from '../shared'
-import { THROW_SPEED } from '../shared/performances'
+import { ACCOMPANY_ACTS, THROW_SPEED } from '../shared/performances'
 import { frameIn } from '../shared/stage-frame'
 import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
@@ -26,6 +27,7 @@ import { Director } from './director'
 import { DragTracker, withSway } from './drag-tracker'
 import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, sizeForScale, workAreaFor, workAreaForDockX } from './geometry'
 import { createGuard, guardClock } from './guard'
+import { Accompany } from './life/accompany'
 import { loadSpots, encodeSpots } from './life/spot-store'
 import { Roaming } from './life/roaming'
 import { MouseGate } from './mouse-gate'
@@ -269,6 +271,8 @@ export class MainLayer {
   /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */
   private speechSource: 'answer' | 'control' | undefined
   private readonly director: Director
+  /** What she does with a song and with osu!. */
+  private readonly accompany: Accompany
   private readonly roaming: Roaming | undefined
   /** What she does when you call Raycast. */
   private readonly greeting: RaycastGreeting | undefined
@@ -292,6 +296,9 @@ export class MainLayer {
       hour: deps.performance?.hour ?? (() => new Date().getHours()),
       guard: (name, callback) => this.guard(name, callback),
       calm: () => this.disposed || this.quiet || !this.effectiveVisible(),
+      calmInGame: () => this.disposed || this.quietBesidesGame || !this.effectiveVisible(),
+      company: () => this.accompany.company,
+      listening: () => this.accompany.listening,
       cursor: () => this.cursorFromHead(),
       pointer: () => this.pointerFromHead(),
       idle: deps.readIdle,
@@ -309,6 +316,47 @@ export class MainLayer {
     })
     this.roaming = deps.spots && this.createRoaming(deps.spots)
     this.greeting = deps.summon && this.createGreeting(deps.summon)
+    this.accompany = this.createAccompany()
+  }
+
+  /** What she does with a song and with osu!. This gives it what it needs of the layer. */
+  private createAccompany(): Accompany {
+    const { clock, performance } = this.deps
+    /** What forbids it both with a song and in osu!. */
+    const away = (): boolean => this.disposed || !this.stageReady || !this.effectiveVisible()
+      || this.speech?.recording === true || this.drag.active || this.motion === 'air' || this.motion === 'held'
+      || this.deps.readIdle?.().locked === true
+    return new Accompany({
+      clock,
+      guard: (name, callback) => this.guard(name, callback),
+      random: performance?.random ?? Math.random,
+      still: () => away() || this.quiet || this.fullscreen || this.roaming?.travelling === true,
+      osuStill: () => away() || this.quietBesidesGame,
+      sitting: () => this.motion === 'sitting',
+      inward: () => this.inward(),
+      groove: state => this.postToStage({ v: 1, type: 'groove.set', ...state }),
+      playing: on => this.postToStage({ v: 1, type: 'stage.mode', game: on }),
+      facing: degrees => this.postToStage({ v: 1, type: 'facing.set', degrees }),
+      perform: (performed, inGame) => void this.director.accompany(performed, inGame),
+      glance: () => {
+        const place = this.cursorFromHead()
+        if (place)
+          this.postToStage({ v: 1, type: 'gaze.set', ...place, durationMs: 2200 })
+      },
+      bubble: text => this.postToStage({ v: 1, type: 'bubble.show', text }),
+      hideBubble: () => this.postToStage({ v: 1, type: 'bubble.hide' }),
+      goHome: () => this.supervisor?.send({ v: 1, type: 'body.home' }),
+    })
+  }
+
+  /** To which side the middle of her screen is: -1 is left. */
+  private inward(): -1 | 1 {
+    const figure = this.figureOnScreen()
+    const window = this.window
+    if (!figure || !window || window.isDestroyed())
+      return -1
+    const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
+    return figure.x + figure.width / 2 > area.x + area.width / 2 ? -1 : 1
   }
 
   private createGreeting(store: NonNullable<MainLayerDeps['summon']>): RaycastGreeting {
@@ -336,7 +384,8 @@ export class MainLayer {
   private summonState(): SummonState {
     return {
       hidden: !this.stageReady || !this.effectiveVisible(),
-      game: this.quietReasons.has('game') || this.deskQuiet.has('game'),
+      // osu! is a game, whether or not a watcher says so: no curtsy in it.
+      game: this.quietReasons.has('game') || this.deskQuiet.has('game') || this.accompany.inOsu,
       quiet: this.quiet,
       silenced: this.speech?.silenced ?? false,
       voice: this.speech?.taken().includes('voice') === true,
@@ -512,6 +561,14 @@ export class MainLayer {
         }),
         quiet: (reason, on) => this.setDeskQuiet(reason, on),
         meeting: on => this.speech?.ownMeeting(on),
+        music: (event) => {
+          if (!this.disposed)
+            this.accompany.song(event)
+        },
+        osu: (state) => {
+          if (!this.disposed)
+            this.accompany.game(state)
+        },
         act: (trigger) => {
           if (!this.disposed && this.window && !this.quiet && this.effectiveVisible())
             this.director.trigger(trigger)
@@ -591,6 +648,7 @@ export class MainLayer {
     this.blindTimer = undefined
     this.clearSpeechTimer()
     this.clearFaceTimers()
+    this.accompany.dispose()
     this.director.dispose()
     this.roaming?.dispose()
     this.greeting?.dispose()
@@ -967,6 +1025,7 @@ export class MainLayer {
     this.applyVisibility(window)
     for (const message of this.queued.splice(0))
       this.postToStage(message)
+    this.accompany.reset()
     // The page sent its figure before it said it is ready, so the body has its world. The first `body.home`
     // may have come before that world.
     if (this.returnHome) {
@@ -1214,6 +1273,11 @@ export class MainLayer {
     return this.quietReasons.size > 0 || this.deskQuiet.size > 0
   }
 
+  /** A quiet reason that is not a game. osu! goes on in a game, and in nothing else. */
+  private get quietBesidesGame(): boolean {
+    return [...this.quietReasons, ...this.deskQuiet].some(reason => reason !== 'game')
+  }
+
   // ---------------------------------------------------------------------------
   // The reaction to the official app
   // ---------------------------------------------------------------------------
@@ -1362,6 +1426,8 @@ export class MainLayer {
       onSubscriberGone: () => {
         this.speech?.forgetSender()
         this.desk?.forgetSender()
+        // Nobody records you any more.
+        this.accompany.refresh()
       },
       onSubscribed: () => this.desk?.subscribed(),
     })
@@ -1421,6 +1487,8 @@ export class MainLayer {
       case 'voice-gate':
         this.answerMute(command.muted)
         this.speech?.command(command)
+        // A recording began or ended.
+        this.accompany.refresh()
         return
       case 'voice-stop':
       case 'voice-hold':
@@ -1532,6 +1600,7 @@ export class MainLayer {
         this.director.stop()
     }
     this.applyVisibility(window)
+    this.accompany.refresh()
     // No motion changes when quiet turns while she sits or stands, so the stage is told again: her seat stops or
     // moves on, and what the stage adds of its own stops or comes back. In the air and held, the next frame says it.
     if (this.motion === 'sitting')
@@ -1588,6 +1657,9 @@ export class MainLayer {
     const action = ACTION_NAMES.find(item => `action.${item}` === name)
     if (face !== undefined || action !== undefined)
       this.director.play({ face, action }, PRIORITY.user)
+    const accompany = ACCOMPANY_ACTS.find(item => item === name)
+    if (accompany !== undefined)
+      this.accompany.demo(accompany satisfies AccompanyAct)
   }
 
   // ---------------------------------------------------------------------------
@@ -1799,6 +1871,8 @@ export class MainLayer {
       ...(eta === undefined ? {} : { eta }),
       ...this.calmFlag(),
     })
+    // Held and in the air, she does not move to a song.
+    this.accompany.refresh()
   }
 
   /** Quiet, a game, do-not-disturb, and hidden: the stage adds nothing of its own to a throw or to a seat. */

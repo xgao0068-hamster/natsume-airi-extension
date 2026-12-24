@@ -14,6 +14,7 @@ import type { UnlockWatcher } from './observers/unlock'
 import type { SayOptions, Scheduler } from './say'
 import type { DeskConfig } from './settings'
 import type { Stored } from './state'
+import type { NowPlaying } from './system'
 
 import { deskItems } from '../shared/desk'
 import { Gate } from './gate'
@@ -24,7 +25,9 @@ import { createFocus } from './observers/focus'
 import { createGame } from './observers/game'
 import { createMeal } from './observers/meal'
 import { createMeeting } from './observers/meeting'
+import { createMusic } from './observers/music'
 import { createNet } from './observers/net'
+import { createOsu } from './observers/osu'
 import { createScreen } from './observers/screen'
 import { createSitting } from './observers/sitting'
 import { createUnlock } from './observers/unlock'
@@ -46,6 +49,7 @@ export interface HostDeps {
   send: (message: WatchOutbound) => void
   online: () => boolean
   probe: () => Promise<boolean>
+  nowPlaying: (netease: boolean) => Promise<NowPlaying | undefined>
 }
 
 type Main = Omit<Extract<WatchInbound, { type: 'desk.main' }>, 'v' | 'type'>
@@ -123,6 +127,8 @@ export class Host {
       volume: createVolume,
       screen: createScreen,
       focus: createFocus,
+      music: createMusic,
+      osu: createOsu,
     }
     for (const item of deskItems) {
       if (!items.includes(item))
@@ -381,6 +387,11 @@ export class Host {
       unlockedQuiet: () => this.each(watcher => watcher.unlockedQuiet?.()),
       online: this.deps.online,
       probe: () => this.deps.probe(),
+      nowPlaying: (netease, callback) => {
+        void this.deps.nowPlaying(netease).catch(() => undefined).then(now => void guarded(() => callback(now)))
+      },
+      music: event => this.deps.send({ v: 1, type: 'desk.music', event }),
+      osu: state => this.deps.send({ v: 1, type: 'desk.osu', ...state }),
     }
   }
 
@@ -465,6 +476,10 @@ export class Host {
     const name = error instanceof Error ? error.name : typeof error
     this.deps.send({ v: 1, type: 'desk.log', event: 'watcher-failed', watcher: item, error: name.slice(0, 64) })
     // She is not left hidden or quiet for a state that nobody watches any more.
+    if (item === 'music')
+      this.deps.send({ v: 1, type: 'desk.music', event: 'stop' })
+    if (item === 'osu')
+      this.deps.send({ v: 1, type: 'desk.osu', screen: 'none', move: false })
     const reason = QUIET_OF[item]
     if (reason !== undefined)
       this.deps.send({ v: 1, type: 'desk.quiet', reason, on: false })

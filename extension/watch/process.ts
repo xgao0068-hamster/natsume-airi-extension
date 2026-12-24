@@ -5,7 +5,8 @@
 import type { Scheduler } from './say'
 import type { DeskItem } from '../shared/desk'
 import type { WatchInbound, WatchOutbound } from './messages'
-import type { SenseFact, SenseMode } from './system'
+import type { OsuLine, OsuTail } from './osu-log'
+import type { NowPlaying, SenseFact, SenseMode } from './system'
 import type * as ElectronModule from 'electron'
 
 import { execFile } from 'node:child_process'
@@ -18,8 +19,10 @@ import { fileURLToPath } from 'node:url'
 import { Japanese } from '../voice/ja'
 import { Host } from './host'
 import { watchInboundChannel } from './messages'
+import { OSU_APPS } from './observers/osu'
+import { watchOsuLog } from './osu-log'
 import { mergeLegacy, parseStored } from './state'
-import { parseBattery, watchActivation, watchFocusFile, watchSense } from './system'
+import { createNowPlayingSource, neteasePlays, parseBattery, streamLines, watchActivation, watchFocusFile, watchSense } from './system'
 
 export const HEARTBEAT_MS = 1000
 export const BATTERY_MS = 30_000
@@ -44,14 +47,17 @@ export interface WatchSystem {
   watchFocus: (changed: (on: boolean) => void, gaveUp: () => void) => () => void
   online: () => boolean
   probe: () => Promise<boolean>
+  nowPlaying: (netease: boolean) => Promise<NowPlaying | undefined>
+  watchOsuLog: (line: (line: OsuLine) => void) => OsuTail
 }
 
 /** The watchers that read each source of `natsume-sense`. */
 const SENSE_USERS: Readonly<Record<SenseMode, readonly DeskItem[]>> = {
-  front: ['game', 'apps'],
+  front: ['game', 'apps', 'osu'],
   meeting: ['meeting'],
   volume: ['volume'],
   theme: ['screen'],
+  music: ['music'],
 }
 
 /** Joins the parts and answers the main layer. A test gives its own system. */
@@ -77,10 +83,20 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
     if (stopSources)
       return
     stopSources = []
+    let tail: OsuTail | undefined
+    if (items.includes('osu')) {
+      tail = system.watchOsuLog(line => host?.sense({ kind: 'osu', line }))
+      stopSources.push(() => tail?.close())
+    }
     for (const [mode, users] of Object.entries(SENSE_USERS) as [SenseMode, readonly DeskItem[]][]) {
       const wanted = users.filter(item => items.includes(item))
       if (wanted.length > 0)
-        stopSources.push(system.watchSense(mode, fact => host?.sense(fact), () => wanted.forEach(item => host?.lost(item))))
+        stopSources.push(system.watchSense(mode, (fact) => {
+          host?.sense(fact)
+          // osu! came to the front: a log or a folder that came meanwhile is picked up.
+          if (fact.kind === 'front' && fact.bundle !== undefined && OSU_APPS.has(fact.bundle))
+            tail?.poke()
+        }, () => wanted.forEach(item => host?.lost(item))))
     }
     if (items.includes('focus'))
       stopSources.push(system.watchFocus(on => host?.sense({ kind: 'focus', on }), () => host?.lost('focus')))
@@ -121,7 +137,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       const text = JSON.stringify(stored)
       writing = writing.then(() => system.writeStored(text)).catch(() => send({ v: 1, type: 'desk.log', event: 'state-not-written' }))
     }
-    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe })
+    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying })
     save()
     for (const message of early.splice(0))
       handle(message)
@@ -151,18 +167,23 @@ if (process.parentPort) {
   const file = join(homedir(), 'Library', 'Application Support', 'natsume', 'desk.json')
   const helper = fileURLToPath(new URL('./natsume-windows', import.meta.url))
   const sense = fileURLToPath(new URL('./natsume-sense', import.meta.url))
+  const nowPlayingScript = fileURLToPath(new URL('./nowplaying.js', import.meta.url))
+  const osuLogs = join(homedir(), 'Library', 'Application Support', 'osu', 'logs')
   /** The two shortcuts of do-not-disturb write here, as for `watch/focus.lua`. */
   const focusFile = join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'focus')
   let net: typeof ElectronModule.net | undefined
   void electronNet().then(value => net = value).catch(() => {})
-  const running = startWatch(process.parentPort as unknown as WatchPort, {
-    time: {
-      now: () => Date.now() / 1000,
-      after: (seconds, callback) => {
-        const timer = setTimeout(callback, seconds * 1000)
-        return () => clearTimeout(timer)
-      },
+  const time: Scheduler = {
+    now: () => Date.now() / 1000,
+    after: (seconds, callback) => {
+      const timer = setTimeout(callback, seconds * 1000)
+      return () => clearTimeout(timer)
     },
+  }
+  const song = createNowPlayingSource(time, (line, ended) =>
+    streamLines('/usr/bin/osascript', ['-l', 'JavaScript', nowPlayingScript, '--stream', String(process.pid)], line, ended))
+  const running = startWatch(process.parentPort as unknown as WatchPort, {
+    time,
     readStored: () => readFile(file, 'utf8'),
     writeStored: async (text) => {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
@@ -175,6 +196,13 @@ if (process.parentPort) {
     watchSense: (mode, fact, gaveUp) => watchSense(sense, mode, fact, gaveUp),
     watchFocus: (changed, gaveUp) => watchFocusFile(focusFile, changed, gaveUp),
     online: () => net?.isOnline() ?? true,
+    nowPlaying: async (netease) => {
+      const now = await song.read()
+      if (!netease || !neteasePlays(await run('/usr/bin/pmset', ['-g', 'assertions'])))
+        return now
+      return { playing: now?.playing ?? false, ...now, netease: true }
+    },
+    watchOsuLog: line => watchOsuLog(osuLogs, line),
     probe: async () => {
       try {
         const response = await net!.fetch(PROBE_URL, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
@@ -185,5 +213,8 @@ if (process.parentPort) {
       }
     },
   })
-  process.on('exit', () => running.stop())
+  process.on('exit', () => {
+    song.stop()
+    running.stop()
+  })
 }

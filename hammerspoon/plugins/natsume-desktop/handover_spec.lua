@@ -338,6 +338,13 @@ it("开会和录音的那一项、这几项的开关，只在接管了第二部�
   same(d.appModes, { [TERM] = "quiet" })
 end)
 
+it("osu：打歌时动不动的设置，只在接管了 osu 时给（旧扩展不认多出来的键）", function()
+  local cfg = { osuMove = false }
+  eq(R.new(fakeD(at(10, 0), { meeting = true }, cfg).D).config().osuMove, nil)
+  eq(R.new(fakeD(at(10, 0), { osu = true }, cfg).D).config().osuMove, false)
+  eq(R.new(fakeD(at(10, 0), { osu = true }, {}).D).config().osuMove, true)
+end)
+
 T.section("remote.lua：扩展问这边的几样")
 
 it("日程裁短：只留没过一天的、最早的 20 个，标题和地点截短", function()

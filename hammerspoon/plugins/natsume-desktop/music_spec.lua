@@ -102,6 +102,14 @@ it("订阅的是 com.apple.Music.playerInfo；开始放 3 秒后点一次头（�
   eq(E.D.fed[1], "music")
 end)
 
+it("扩展接管了 music：这边不点头，不会两边都动", function()
+  local E = setup()
+  E.D.owned = function(item) return item == "music" end
+  E.send(SONG_A); E.tick(10)
+  eq(count(E.D), 0)
+  eq(E.D.actCalls, 0)
+end)
+
 it("播放再切歌（相隔 1 秒）只反应一次", function()
   local E = setup()
   E.send(SONG_A); E.tick(1); E.send(SONG_B); E.tick(5)

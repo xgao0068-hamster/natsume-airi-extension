@@ -279,11 +279,40 @@ export const TRIGGER_NAMES = [
 ] as const
 export type TriggerName = typeof TRIGGER_NAMES[number]
 
-/** The names that the `act` command takes: a trigger, `face.<face>`, or `action.<action>`. */
+/**
+ * The ways in which she moves to a song or during a play, for as long as it lasts. The stage draws them
+ * (`stage/src/groove.ts`). `seat` is the one of her seat: her body and legs swing.
+ */
+export const GROOVE_MOVES = ['nod', 'sway', 'tap', 'shoulder', 'seat'] as const
+export type GrooveMove = typeof GROOVE_MOVES[number]
+
+/** What she does with a song and with osu! (`main/life/accompany.ts`), each one by itself, for a look at it. */
+export const ACCOMPANY_ACTS = [
+  'music.start',
+  'music.change',
+  'music.pause',
+  'music.big',
+  'music.stop',
+  'osu.select',
+  'osu.play',
+  'osu.pass',
+  'osu.passLong',
+  'osu.comeback',
+  'osu.fail',
+  'osu.failQuiet',
+  'osu.failCare',
+  'osu.peek',
+  'osu.wait',
+  'osu.stop',
+] as const
+export type AccompanyAct = typeof ACCOMPANY_ACTS[number]
+
+/** The names that the `act` command takes: a trigger, `face.<face>`, `action.<action>`, or one of `ACCOMPANY_ACTS`. */
 export const ACT_NAMES: readonly string[] = Object.freeze([
   ...TRIGGER_NAMES,
   ...FACE_NAMES.map(name => `face.${name}`),
   ...ACTION_NAMES.map(name => `action.${name}`),
+  ...ACCOMPANY_ACTS,
 ])
 
 /** Names that other parts of the desktop use for the same face. */

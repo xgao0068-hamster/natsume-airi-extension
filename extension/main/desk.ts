@@ -5,9 +5,10 @@
  *
  * No judgement is made here. The text of a line is never logged.
  */
-import type { DeskItem, DeskQuietReason } from '../shared/desk'
+import type { DeskItem, DeskQuietReason, MusicEvent } from '../shared/desk'
 import type { ControlCommand, DeskEvent, TriggerName } from '../shared'
 import type { WatchInbound, WatchOutbound } from '../watch/messages'
+import type { OsuState } from './life/accompany'
 import type { MovedItem } from './moved'
 import type { Clock, Logger, TimerHandle } from './ports'
 import type { SpawnProcess } from './process-child'
@@ -86,6 +87,9 @@ export interface DeskOptions {
   meeting: (on: boolean) => void
   /** A gesture without a line. */
   act: (trigger: TriggerName) => void
+  /** What the song does, and what happens in osu!. */
+  music: (event: MusicEvent) => void
+  osu: (state: OsuState) => void
   watchPower?: (callback: (event: PowerEvent) => void) => () => void
 }
 
@@ -143,6 +147,9 @@ export class Desk {
 
   /** Nobody watches any more: she is not left hidden or quiet for it. */
   private release(): void {
+    // The song and osu! end first: lifting a reason to be quiet with a song still on would move her for a moment.
+    this.options.music('stop')
+    this.options.osu({ screen: 'none', move: false })
     for (const reason of deskQuietReasons)
       this.options.quiet(reason, false)
     this.options.meeting(false)
@@ -283,6 +290,14 @@ export class Desk {
         const trigger = POSE_TRIGGERS[message.pose]
         if (trigger !== undefined)
           this.options.act(trigger)
+        return
+      }
+      case 'desk.music':
+        this.options.music(message.event)
+        return
+      case 'desk.osu': {
+        const { v: _v, type: _type, ...state } = message
+        this.options.osu(state)
         return
       }
       case 'desk.state': {

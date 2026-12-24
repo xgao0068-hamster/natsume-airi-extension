@@ -41,6 +41,11 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     watchFocus: (changed, gaveUp) => source('focus', changed as (fact: never) => void, gaveUp),
     online: () => true,
     probe: async () => true,
+    nowPlaying: async () => undefined,
+    watchOsuLog: (line) => {
+      const stop = source('osu-log', line as (fact: never) => void, () => {})
+      return { poke: () => {}, close: stop }
+    },
   }
   const running = startWatch({ postMessage: message => sent.push(message), on: (_event, on) => listener = on }, system)
   return { sent, written, activation, time, running, sources, batteryReads: () => batteryReads, send: (data: unknown) => listener({ data }) }
