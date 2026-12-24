@@ -79,16 +79,27 @@ the points of the hair meshes are moved too, before the bend of the figure. A lo
 and gives the turn back on the way down, so that from the ears on it goes straight down.
 
 - `hair-field.ts` is the move. It depends only on how deep a point is under the line of the roots along the
-  turned head, so meshes that lie on each other move as one, no seam opens, and no triangle turns over. Each
-  lock hangs from its own root. The hair behind gives back all of the turn, and the fringe and the locks beside
-  the face only a little, so that they do not cross the face.
+  turned head, so meshes that lie on each other move as one and no seam opens. Each lock hangs from its own
+  root. The hair behind gives back all of the turn, and the fringe and the locks beside the face only a little,
+  so that they do not cross the face. It gives back at most `MAX_GIVE`, and never takes a lock farther than
+  `MAX_LEAN` from straight down, so that no triangle is squeezed flat in a strong wind.
 - `hair-swing.ts` says which way is down now: a pendulum for the short locks and a slower one for the long ones.
   The hair is left behind when the head moves or the body turns to another direction, swings past once, and is
-  still again after about 0.6 seconds. In the air it trails behind, and floats up in a fall. With reduced motion
+  still again after about 0.6 seconds. In the air it trails behind, and floats up in a fall. The preview page has a button for each of these. With reduced motion
   it only hangs.
 - `hair-layer.ts` finds the hair of a model by the names of its meshes (`ArtMeshBackHair…` and
   `ArtMeshFrontHair…`; `HAIR_RULES` has a line for each pose) and measures it when it loads. A mesh with another
   name is left alone, so the headband, the ears, and the ribbons stay with the head.
+- The hair hangs from the front only (`hairHangsAt`). In the art of the side directions the hair behind is cut
+  out where the body covers it, and pieces of the clothes are painted into the same meshes. The art of the back
+  has no body under the hair. So the hair of these directions stays as the model has it.
+- `hair-paint.ts` finds the clothes that are painted into the hair meshes of the front: the corners of the skirt, the
+  ends of the headband. It reads the textures when the model loads and knows the colors of her: the hair is warm
+  brown, and the clothes are pale, blue, or yellow. The hair does not move a point of a patch of cloth. A patch on
+  the head stays where the model puts it; a patch below the chin goes with the nearest mesh that is not hair, so
+  that the corner of the skirt stays with the skirt. A triangle with no hair in it that joins such a patch to a
+  lock is no longer drawn. A pose with
+  new art of other colors needs the rule to be looked at again, or art with no clothes in the hair meshes.
 - How far the head is turned is read from the face mesh of each frame, not from the parameters. In the models of
   this version, one unit of `ParamAngleZ` turns the head by 1 degree (the front, carried, and sit poses) and by
   0.03 degree (the side views), and one of `ParamBodyAngleZ` by 0.3 degree (0.1 in the back view). In the
@@ -96,6 +107,9 @@ and gives the turn back on the way down, so that from the ears on it goes straig
   12 of 30 degrees. The measure at load finds that.
 - A head at rest moves no point. The hit mask follows the hair, and the comic marks follow the head.
 - The skirt and the apron do not use this.
+- `hair-models.test.ts` checks every pose whose hair hangs, on the points and triangles of its model
+  (`src/fixtures/hair/`): at the largest tilt and wind no triangle of the hair turns over or tears. A new pose
+  needs its fixture there: the points of its hair, face, headband, and skirt meshes.
 
 ## Thrown
 

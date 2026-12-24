@@ -58,7 +58,7 @@ export interface MeshCore {
 }
 
 /** A move of its own for the points of some meshes, before the move of the whole figure. The hair uses it. */
-export type MeshLayer = (drawable: number) => Deform | undefined
+export type MeshLayer = (drawable: number) => ((point: Point, vertex: number) => Point) | undefined
 
 /**
  * Returns a function that runs a draw with the meshes moved: by the layer of each mesh, and then by the bend of
@@ -92,7 +92,7 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
       for (let i = 0; i + 1 < vertices.length; i += 2) {
         let moved = apply(toWindow, vertices[i]!, vertices[i + 1]!)
         if (own)
-          moved = own(moved)
+          moved = own(moved, i / 2)
         if (deform)
           moved = deform(moved)
         vertices[i] = back.a * moved.x + back.c * moved.y + back.tx

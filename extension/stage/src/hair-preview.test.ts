@@ -10,6 +10,8 @@ describe('the poses of the preview for the hair (PRO-1245)', () => {
     expect(hairPreviewPose('bow', 9000)).toMatchObject({ bend: 20 })
     expect(hairPreviewPose('shake', 125)!.angleX).toBeCloseTo(30)
     expect(hairPreviewPose('shake', SHAKE_MS)!.angleX).toBe(0)
+    expect(hairPreviewPose('gust', 9000)).toMatchObject({ wind: 3500, lift: 0 })
+    expect(hairPreviewPose('fall', 9000)).toMatchObject({ wind: 0, lift: 1 })
     expect(hairPreviewPose('off', 0)).toBeUndefined()
   })
 
