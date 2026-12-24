@@ -215,14 +215,15 @@ describe('caught, calm, and reduced motion (PRO-1235)', () => {
     expect(reduced.frames.every(frame => frame.yaw === undefined && frame.lift === 0)).toBe(true)
   })
 
-  it('never changes a side by more than 22 percent', () => {
+  it('changes a side by a tenth in the air, a little more at the top and at a hit, and the most on a hard landing', () => {
     const t = driver()
     const { launch, rise, apex, fall } = throwUp(t, 2000)
     const hit = t.run('air', { vx: -500, vy: 2400, impact: { kind: 'wall', vx: 2000, vy: 2400 } }, 300)
     const land = t.run('landing', { impact: { kind: 'land', vx: 0, vy: 2600 } }, 1400)
-    for (const frame of [...launch, ...rise, ...apex, ...fall, ...hit, ...land]) {
-      expect(Math.abs(frame.body.sx ?? 0)).toBeLessThanOrEqual(0.22)
-      expect(Math.abs(frame.body.sy ?? 0)).toBeLessThanOrEqual(0.22)
-    }
+    const most = (frames: FlightFrame[]) => Math.max(...frames.flatMap(frame => [Math.abs(frame.body.sx ?? 0), Math.abs(frame.body.sy ?? 0)]))
+    expect(most([...launch, ...rise, ...fall])).toBeLessThanOrEqual(0.12)
+    expect(most(launch)).toBeLessThanOrEqual(0.1 + 1e-9)
+    expect(most([...apex, ...hit])).toBeLessThanOrEqual(0.12 + 1e-9)
+    expect(most(land)).toBeLessThanOrEqual(0.22 + 1e-9)
   })
 })

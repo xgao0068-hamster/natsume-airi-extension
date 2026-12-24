@@ -228,4 +228,10 @@ section('丢起来', [
   ['向左猛甩', () => throwHer({ x: 600, vx: -3000, vy: -1100 })],
   ['空中接住', () => throwHer({ x: 612, vx: 300, vy: -1300, catchAfterMs: 500 })],
   ['连丢三次', () => throwRow(3)],
+  ['停下', () => {
+    stopThrow()
+    send({ v: 1, type: 'perform.stop' })
+    send({ v: 1, type: 'motion.set', state: 'standing' })
+    director.reset()
+  }],
 ])

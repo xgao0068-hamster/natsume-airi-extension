@@ -18,7 +18,7 @@ import type { MotionState } from './pose-motion'
 import type { Spring } from './spring'
 
 import { HEAVY_FALL_SPEED, THROW_SPEED } from '../../shared/performances'
-import { BODY_EPSILON, BODY_KEYS, limitSquash, REDUCED_FIGURE_SCALE, VOLUME_SHARE } from './figure-motion'
+import { BODY_EPSILON, BODY_KEYS, limitSquash, MAX_SQUASH, REDUCED_FIGURE_SCALE, VOLUME_SHARE } from './figure-motion'
 import { CHANNEL_GROUPS, MOTION_GROUPS } from './performance-data'
 import { hasSettled, restingSpring, stepSpring } from './spring'
 
@@ -54,6 +54,15 @@ const FULL_FALL_SPEED = 2000
 /** The arms wave this many times a second when she starts to fall, and this many when she falls fast. */
 const WAVE_SLOW_HZ = 3
 const WAVE_FAST_HZ = 6.5
+/** How far a hit presses her flat. */
+const BUMP_PRESS = 0.12
+/**
+ * How much a side may change in the air and on the landing: a stretch and a swing as much as an action that
+ * stretches, the curl at the top, a hit, and a soft landing as much as a small crouch, and a hard landing as
+ * much as a deep one.
+ */
+const STRETCH_SQUASH = 0.1
+const PRESS_SQUASH = 0.12
 /** A hit is over fast, so its springs are stiffer. */
 const BUMP_STIFFNESS = 2.2
 /** The waving of the arms is fast. Springs of the usual stiffness would swallow most of it. */
@@ -226,8 +235,8 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
           values: { eyeOpenL: -1, eyeOpenR: -1, headZ: -bump!.side * 0.6 * press, headY: wall ? 0 : -0.7 * press, armL: 0.7 * press, armR: 0.7 * press },
           // Pressed flat toward what she hit, and back. The other side goes against it.
           body: wall
-            ? { sx: -0.18 * press, sy: 0.18 * VOLUME_SHARE * press, bend: -bump!.side * 8 * press }
-            : { sy: -0.18 * press, sx: 0.18 * VOLUME_SHARE * press },
+            ? { sx: -BUMP_PRESS * press, sy: BUMP_PRESS * VOLUME_SHARE * press, bend: -bump!.side * 8 * press }
+            : { sy: -BUMP_PRESS * press, sx: BUMP_PRESS * VOLUME_SHARE * press },
           lift: 0,
         }
       }
@@ -418,7 +427,8 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
         liftSpring.velocity = 0
       }
 
-      const body = limitSquash(moved)
+      const gentle = land || phase === 'apex' || phase === 'bump' ? PRESS_SQUASH : STRETCH_SQUASH
+      const body = limitSquash(moved, land?.heavy ? MAX_SQUASH : gentle)
       if (options.reducedMotion) {
         for (const key of Object.keys(body) as BodyKey[])
           body[key] = body[key]! * REDUCED_FIGURE_SCALE
