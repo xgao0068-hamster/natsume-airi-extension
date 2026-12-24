@@ -38,6 +38,11 @@ const FACES: Record<PoseId, Record<string, string[]>> = {
   wave: { front: ALL_FACES },
   chin: { front: ALL_FACES },
   hips: { front: ALL_FACES },
+  giggle: { front: ALL_FACES },
+  shush: { front: ALL_FACES },
+  readPaper: { front: ALL_FACES },
+  holdTea: { front: ALL_FACES },
+  bigStretch: { front: ALL_FACES },
 }
 
 describe('poses', () => {
@@ -164,10 +169,17 @@ describe('the models of the gestures (PRO-1237)', () => {
 
   it('has the parameters that a gesture moves and limits, in the model of its pose', () => {
     for (const name of GESTURE_NAMES) {
-      const display = readJson(join(front(name), `natsume_${name}.cdi3.json`))
+      // The files of the art have names of their own, so the manifest of the suite leads to them.
+      const suite = join(stageDir, 'models/natsume', name)
+      const model = join(suite, readJson(join(suite, 'multi-angle-switch.json')).angles[0].model3)
+      const display = readJson(join(dirname(model), readJson(model).FileReferences.DisplayInfo))
       const ids = new Set(display.Parameters.map((parameter: any) => parameter.Id))
       const gesture = GESTURES[name]
-      const used = [...Object.keys('limits' in gesture ? gesture.limits : {}), ...('swing' in gesture ? [gesture.swing.parameter] : [])]
+      const used = [
+        ...Object.keys('limits' in gesture ? gesture.limits : {}),
+        ...('swing' in gesture ? [gesture.swing.parameter] : []),
+        ...('curves' in gesture ? gesture.curves.map(curve => curve.parameter) : []),
+      ]
       for (const parameter of used)
         expect(ids.has(parameter), `${name}: ${parameter}`).toBe(true)
     }

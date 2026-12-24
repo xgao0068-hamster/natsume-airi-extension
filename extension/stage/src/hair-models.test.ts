@@ -36,7 +36,15 @@ const DESCRIPTIONS: Record<string, string> = {
   wave: 'wave/00_front/natsume_wave',
   chin: 'chin/00_front/natsume_chin',
   hips: 'hips/00_front/natsume_hips',
+  giggle: 'giggle/00_front/natsume_giggle',
+  shush: 'shush/00_front/natsume_shush',
+  readPaper: 'readPaper/00_front/natsume_read_paper',
+  holdTea: 'holdTea/00_front/natsume_hold_tea',
+  bigStretch: 'bigStretch/00_front/natsume_stretch',
 }
+
+/** The poses whose hair meshes have no clothes painted into them: their art keeps the locks by themselves. */
+const CLEAN_HAIR = ['standing', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch']
 
 /** The pictures of a texture, a quarter as wide and as high: the size that the stage reads. */
 function readTexture(url: URL): Pixels {
@@ -258,8 +266,8 @@ describe('the hair of each model in the strongest wind (PRO-1245)', () => {
       if (!('pins' in found))
         throw new Error(found.fault)
       hair.pins = found.pins
-      // Painted clothes are in the hair of every pose but the standing one seen from the front.
-      expect(found.pins.held.size > 0).toBe(pose !== 'standing')
+      // Painted clothes are in the hair of the older poses.
+      expect(found.pins.held.size > 0).toBe(!CLEAN_HAIR.includes(pose))
 
       const drawn = model.ids.map((_, drawable) => {
         if (hair.kinds[drawable] === undefined)

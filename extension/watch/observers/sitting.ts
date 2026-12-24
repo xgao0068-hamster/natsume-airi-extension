@@ -32,7 +32,7 @@ export function createSitting(ctx: WatchContext): Watcher {
     const minutes = Math.floor((now - useStart) / 60)
     nextTry = now + 5 * 60
     const tea = ctx.config().tea && teaTime(minuteOfDay(now)) && ctx.state.get('teaDay') !== dayKey(now, 4)
-    ctx.say('sit', tea ? 'tray' : 'stretch', tea ? ctx.lines.t('tea.sit') : ctx.lines.sit(minutes), {
+    ctx.say('sit', tea ? 'pourTea' : 'stretch', tea ? ctx.lines.t('tea.sit') : ctx.lines.sit(minutes), {
       done: (said) => {
         if (!said)
           return

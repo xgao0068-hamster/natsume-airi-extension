@@ -73,10 +73,10 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   shakenOff: body({ face: 'angry', action: 'shake' }, { face: 'puffed' }, { face: 'angry', action: 'hips' }),
 
   // What happens on the desktop.
-  success: desktop({ face: 'smile', action: 'nod' }, { face: 'smug' }, { face: 'smile' }, { action: 'hop' }),
+  success: desktop({ face: 'smile', action: 'nod' }, { face: 'smug' }, { face: 'smile' }, { action: 'hop' }, { action: 'giggle' }),
   failure: desktop({ face: 'aggrieved', action: 'lookDown' }, { face: 'sad', action: 'lookDown' }, { face: 'aggrieved', action: 'hips' }, { action: 'huffStomp' }),
   unclear: desktop({ face: 'puzzled', action: 'tiltLeft' }, { face: 'puzzled', action: 'tiltRight' }),
-  praise: desktop({ face: 'shy' }, { face: 'smug', action: 'tiltRight' }, { face: 'smile', action: 'tiptoe' }, { action: 'squirm' }, { action: 'puffChest' }),
+  praise: desktop({ face: 'shy' }, { face: 'smug', action: 'tiltRight' }, { face: 'smile', action: 'tiptoe' }, { action: 'squirm' }, { action: 'puffChest' }, { action: 'giggle' }),
   listen: desktop({ face: 'serious', action: 'leanIn' }, { face: 'expectant', action: 'leanIn' }),
   think: desktop({ face: 'thinking', action: 'lookUp' }, { face: 'thinking', action: 'tiltRight' }, { face: 'thinking', action: 'chin' }),
   waiting: desktop({ face: 'thinking', holdMs: 20_000 }, { face: 'thinking', action: 'tiltLeft', holdMs: 20_000 }, { face: 'thinking', action: 'chin', holdMs: 20_000 }, { action: 'fidget' }),
@@ -85,12 +85,13 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   saved: desktop({ face: 'relieved', holdMs: 2500 }, { action: 'nod' }),
   undo: desktop({ face: 'awkward', holdMs: 3000 }, { face: 'mischief', action: 'peek', holdMs: 3000 }),
   greet: desktop({ face: 'expectant', action: 'leanIn' }, { face: 'smile', action: 'tiptoe' }, { face: 'wink', action: 'tiltRight' }, { face: 'smile', action: 'wave' }, { action: 'hopTwice' }),
-  schedule: desktop({ face: 'serious', action: 'lookUp' }, { face: 'serious', action: 'nod' }),
+  // Reading is gentle: a faint smile without its flower, or her own face of the reading.
+  schedule: desktop({ face: 'smile', intensity: 0.3, plain: true, action: 'readPaper' }, { action: 'readPaper' }),
   meeting: desktop({ face: 'serious', action: 'bow' }, { face: 'smile', action: 'bow' }),
   meal: desktop({ face: 'expectant', action: 'sway' }, { face: 'smile', action: 'leanIn' }, { action: 'starryEyes' }),
   bedtime: desktop({ face: 'sleepy', action: 'yawning' }, { face: 'yawn', action: 'doze' }, { action: 'nodOff' }),
-  sit: desktop({ face: 'worried', action: 'stretch' }, { face: 'serious', action: 'deepBreath' }),
-  tea: desktop({ face: 'relieved', action: 'deepBreath' }, { face: 'smile', action: 'tiltLeft' }),
+  sit: desktop({ action: 'bigStretch' }, { face: 'relieved', action: 'bigStretch' }),
+  tea: desktop({ action: 'holdTea' }, { face: 'relieved', action: 'holdTea' }),
   focus: desktop({ face: 'serious', action: 'nod' }, { face: 'serious', action: 'leanIn' }),
   chargingLow: desktop({ face: 'relieved', action: 'deepBreath' }, { face: 'worried', action: 'nod' }),
   charging: desktop({ face: 'smile', action: 'nod' }, { face: 'relieved' }),
@@ -98,8 +99,8 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   netUp: desktop({ face: 'relieved' }, { face: 'smile', action: 'nod' }),
   download: desktop({ face: 'expectant', action: 'peek' }, { face: 'smile', action: 'nod' }, { action: 'starryEyes' }),
   screenshot: desktop({ face: 'wink', action: 'tiltRight' }, { face: 'surprised', action: 'flinch', holdMs: 2000 }),
-  readPaper: desktop({ face: 'serious', action: 'lookDown' }, { face: 'thinking', action: 'lookDown' }),
-  commandSucceeded: desktop({ face: 'smug' }, { face: 'smile', action: 'nodTwice' }, { action: 'hop' }),
+  readPaper: desktop({ face: 'smile', intensity: 0.3, plain: true, action: 'readPaper' }, { action: 'readPaper' }),
+  commandSucceeded: desktop({ face: 'smug' }, { face: 'smile', action: 'nodTwice' }, { action: 'hop' }, { action: 'giggle' }),
   commandFailed: desktop({ face: 'disgust' }, { face: 'speechless', action: 'shake' }, { face: 'puffed' }, { face: 'puffed', action: 'hips' }, { action: 'huffStomp' }),
   volume: desktop({ action: 'nod' }, { action: 'tiltRight' }),
   unmute: desktop({ face: 'smile' }, { face: 'expectant', action: 'leanIn' }),
@@ -111,8 +112,8 @@ export const TRIGGERS: Readonly<Record<TriggerName, Trigger>> = Object.freeze({
   appeared: user({ face: 'smile', action: 'tiptoe' }, { face: 'expectant', action: 'peek' }, { face: 'smile', action: 'wave' }, { action: 'hop' }),
   resized: user({ face: 'surprised', action: 'tiptoe', holdMs: 2000 }, { face: 'puzzled', action: 'lookDown', holdMs: 2500 }),
   moved: user({ action: 'nod' }, { face: 'smile', action: 'sway' }),
-  // The goodbye before a quiet time. No mark is drawn while she is quiet.
-  hushed: user({ face: 'pout', action: 'nod', holdMs: 2000, plain: true }, { face: 'awkward', action: 'tiltLeft', holdMs: 2000, plain: true }),
+  // The goodbye before a quiet time, and her answer to a mute. No mark is drawn while she is quiet.
+  hushed: user({ face: 'wink', action: 'shush', holdMs: 3000, plain: true }, { face: 'serious', action: 'shush', holdMs: 3000, plain: true }),
   unhushed: user({ face: 'smile', action: 'tiptoe' }, { face: 'expectant', action: 'leanIn' }),
 })
 

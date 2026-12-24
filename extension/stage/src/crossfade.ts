@@ -57,6 +57,11 @@ export class Crossfader<Layer extends FadeLayer> {
     return this.running !== undefined
   }
 
+  /** The two models of the change that runs: the solid one below, and the one that fades in on it. */
+  get layers(): { below: Layer, top: Layer } | undefined {
+    return this.running
+  }
+
   /**
    * Starts to show `incoming`. `visible` are the models on the screen now. `resolution` is the one of the
    * canvas: a filter with a lower one would blur her.
