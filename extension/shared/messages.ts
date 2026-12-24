@@ -112,6 +112,8 @@ export const stageInboundSchema = variant('type', [
     x: bounded(-1, 1),
     y: bounded(-1, 1),
     durationMs: pipe(number(), integer(), minValue(100), maxValue(10_000)),
+    /** Only the eyes move. The head stays. */
+    eyesOnly: optional(boolean()),
   }),
   strictObject({ v: version, type: literal('facing.set'), degrees: bounded(-360, 360) }),
   strictObject({
@@ -181,7 +183,7 @@ export const stageOutboundSchema = variant('type', [
   }),
   strictObject({ v: version, type: literal('chat.open') }),
   strictObject({ v: version, type: literal('menu.open'), x: coordinate, y: coordinate }),
-  strictObject({ v: version, type: literal('body.tap'), part: picklist(['head', 'body']) }),
+  strictObject({ v: version, type: literal('body.tap'), part: picklist(['head', 'face', 'body', 'skirt', 'feet']) }),
   /**
    * The drawn body in the window, in window coordinates. The body process stands her on a window edge
    * by it: its bottom is the sole, and its sides are the sides of the figure.
@@ -380,12 +382,15 @@ export const bodyOutboundSchema = variant('type', [
     impact: optional(impact),
     /** She left a window in this frame, and why. */
     fell: optional(picklist(FALL_REASONS)),
+    /** She is on a display that shows a full-screen window now. Absent means no. */
+    fullscreen: optional(boolean()),
     /**
      * `say-close` and `say-shake` ask for the line of a window that closed and of a window that shook her
      * off. The body process decides when to say them, one time in three. The text is in the main layer.
+     * `ledge-gone` comes when the window under her is gone, and she has not fallen yet.
      */
     events: boundedArray(
-      picklist(['landed', 'left-window', 'window-closed', 'covered', 'pushed', 'say-close', 'say-shake']),
+      picklist(['landed', 'left-window', 'window-closed', 'covered', 'pushed', 'say-close', 'say-shake', 'ledge-gone']),
       LIMITS.frameEvents,
     ),
   }),

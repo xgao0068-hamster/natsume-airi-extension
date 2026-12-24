@@ -1,0 +1,437 @@
+/**
+ * What she does with herself: the daily scenes, the watch of the pointer, the nap while you are away, the
+ * evening sky, and her back turned after a throw. The director owns it, and tells it what else happens to her.
+ *
+ * One timer drives it. In a tick it reads the place of the pointer, and once a second how long the system has
+ * been idle. It sends to the stage only when something is to change.
+ */
+
+import type { Clock, Point, TimerHandle } from '../ports'
+import type { IdleState } from './away'
+import type { Scene, Side, Step } from './scenes'
+import type { DirectorStage } from '../director'
+
+import { Attention } from './attention'
+import { Away } from './away'
+import { SceneRunner } from './runner'
+import { DAILY_SCENES, NAP_SCENE, skyScene, sulkScene, WAKE_SCENE, WAKE_SHORT_SCENE } from './scenes'
+import { Energy, pickScene, RECENT_SCENES, SCENE_GAP_SPREAD_MS, SCENE_MIN_GAP_MS, SCENE_RETRY_MS } from './selector'
+
+export const TICK_MS = 200
+const IDLE_READ_MS = 1000
+/** A scene may begin when she has watched a pointer this long: she goes on with her own day. */
+export const WATCH_BEFORE_SCENE_MS = 20_000
+/** She looks at the sky from this hour to the one before the last, when nobody has touched her for this long. */
+export const SKY_FROM_HOUR = 17
+export const SKY_TO_HOUR = 19
+export const SKY_IGNORED_MS = 10 * 60_000
+export const SKY_MIN_MS = 60_000
+export const SKY_SPREAD_MS = 120_000
+/** A pointer within this distance from her head, in points, turns her round at once. */
+export const SKY_STARTLE = 250
+/** After the unlock she goes back to the Dock edge first, and only then starts awake. */
+export const WAKE_DELAY_MS = 600
+/** A throw that could not be followed by the back turn within this time is forgotten. */
+const SULK_WAIT_MS = 15_000
+
+export type Posture = 'standing' | 'held' | 'sitting' | 'air'
+
+export interface LifeHost {
+  clock: Clock
+  guard: (name: string, callback: () => void) => () => void
+  stage: DirectorStage
+  random: () => number
+  hour: () => number
+  wall: () => number
+  posture: () => Posture
+  calm: () => boolean
+  speaking: () => boolean
+  /** A reaction runs or is about to. */
+  reacting: () => boolean
+  /** When your hand was on her last. */
+  touchedAt: () => number
+  /** Where the pointer is from her head, in points, with `y` up. */
+  pointer: () => Point | undefined
+  idle: () => IdleState | undefined
+  fullscreen: () => boolean
+}
+
+export class Life {
+  readonly away = new Away()
+  private readonly energy = new Energy()
+  private readonly runner: SceneRunner
+  private readonly attention: Attention
+  private readonly recent: string[] = []
+  private readonly lastRun = new Map<string, number>()
+  private timer: TimerHandle | undefined
+  private wakeTimer: TimerHandle | undefined
+  private nextSceneAt = 0
+  private idleReadAt = Number.NEGATIVE_INFINITY
+  private skyDay = ''
+  /** She dozed since you left, so there is something to wake from. */
+  private napped = false
+  private sulkFrom: number | undefined
+  private yaw = 0
+  private side: Side = 1
+
+  constructor(private readonly host: LifeHost) {
+    this.runner = new SceneRunner({
+      clock: host.clock,
+      guard: host.guard,
+      perform: step => this.perform(step),
+      front: () => this.turn(0),
+    })
+    this.attention = new Attention({
+      look: (x, y, durationMs, eyesOnly) => host.stage.gaze(x, y, durationMs, eyesOnly),
+      blink: () => host.stage.action('blink', true),
+      turn: degrees => this.turn(degrees),
+    })
+  }
+
+  /** The scene that runs, by name. */
+  get running(): string | undefined {
+    return this.runner.running
+  }
+
+  /** She is in something of her own, so no small look is added. */
+  get occupied(): boolean {
+    return this.runner.running !== undefined || this.away.away || this.attention.watchedMs(this.host.clock.now()) !== undefined
+  }
+
+  start(): void {
+    if (this.timer !== undefined)
+      return
+    this.nextSceneAt = this.host.clock.now() + this.gap()
+    this.arm()
+  }
+
+  dispose(): void {
+    if (this.timer !== undefined)
+      this.host.clock.clearTimeout(this.timer)
+    this.timer = undefined
+    this.clearWake()
+    this.runner.cancel()
+  }
+
+  /** Quiet or hidden: what she does ends now, and she faces the front. */
+  cancel(): void {
+    this.sulkFrom = undefined
+    this.clearWake()
+    this.runner.cancel()
+    this.attention.release(this.host.clock.now())
+  }
+
+  /** A new page: it faces the front already. */
+  reset(): void {
+    this.yaw = 0
+    this.cancel()
+  }
+
+  /** A reaction of a higher priority has her until `until`. */
+  interrupt(until: number): void {
+    this.runner.interrupt(until)
+  }
+
+  /** She began to speak. The wake goes on, because a greeting is spoken into it. */
+  spoke(): void {
+    this.sulkFrom = undefined
+    if (this.runner.running !== 'wake')
+      this.runner.cancel()
+  }
+
+  /** What her body does now. A new pose has no turn of the old one. */
+  moved(posture: Posture): void {
+    const now = this.host.clock.now()
+    if (posture === 'held' || posture === 'air') {
+      this.sulkFrom = undefined
+      this.clearWake()
+      this.away.forget()
+      this.napped = false
+      this.attention.release(now)
+      const running = this.runner.running
+      if (running !== undefined && DAILY_SCENES.some(scene => scene.name === running))
+        this.runner.hold()
+      else
+        this.runner.cancel()
+      this.turn(0)
+      return
+    }
+    if (posture === 'sitting') {
+      this.sulkFrom = undefined
+      this.attention.release(now)
+      const running = this.runner.running
+      if (running !== undefined && !DAILY_SCENES.some(scene => scene.name === running && scene.sitting))
+        this.runner.cancel()
+      this.turn(0)
+    }
+    this.runner.release()
+  }
+
+  /** She landed from a throw: she turns her back once the reaction to it has played. */
+  thrown(): void {
+    this.runner.cancel()
+    this.sulkFrom = this.host.clock.now()
+  }
+
+  /** Your hand is on her while her back is turned, or about to be. It returns whether she was. */
+  stopSulk(): boolean {
+    const sulking = this.sulkFrom !== undefined || this.runner.running === 'sulk'
+    this.sulkFrom = undefined
+    if (this.runner.running === 'sulk')
+      this.runner.cancel()
+    return sulking
+  }
+
+  /** Your hand wakes her from a nap. It returns whether she slept. */
+  touch(): boolean {
+    this.attention.release(this.host.clock.now())
+    this.away.forget()
+    if (this.runner.running !== 'nap') {
+      this.napped = false
+      return false
+    }
+    this.wake(0)
+    return true
+  }
+
+  /** The screen is unlocked, and she is back on the Dock edge. */
+  unlocked(): void {
+    if (this.away.unlocked(this.host.wall()))
+      this.wake(WAKE_DELAY_MS)
+  }
+
+  /** A greeting now is a part of the wake. */
+  absorbsGreeting(): boolean {
+    return this.away.absorbsGreeting(this.host.wall())
+  }
+
+  /** Plays one scene by its name, for the preview. */
+  play(name: string): boolean {
+    const scene: Scene | undefined = DAILY_SCENES.find(item => item.name === name)
+      ?? [NAP_SCENE, WAKE_SCENE, WAKE_SHORT_SCENE, sulkScene(this.side), skyScene(this.side, 16_000)].find(item => item.name === name)
+    if (!scene)
+      return false
+    this.runner.start(scene, { loop: name === 'nap' })
+    return true
+  }
+
+  private arm(): void {
+    this.timer = this.host.clock.setTimeout(this.host.guard('life-tick', () => {
+      this.timer = undefined
+      this.arm()
+      this.tick()
+    }), TICK_MS)
+  }
+
+  private tick(): void {
+    const { host } = this
+    const now = host.clock.now()
+    const posture = host.posture()
+    this.energy.update(now, posture === 'sitting' || this.runner.running === 'nap', host.hour())
+    if (now - this.idleReadAt >= IDLE_READ_MS) {
+      this.idleReadAt = now
+      this.readIdle()
+    }
+    if (host.calm()) {
+      if (this.runner.running !== undefined || this.sulkFrom !== undefined || this.yaw !== 0)
+        this.cancel()
+      return
+    }
+    if (posture === 'held' || posture === 'air')
+      return
+    const pointer = host.pointer()
+    const fullscreen = host.fullscreen()
+    const running = this.runner.running
+    if (fullscreen && running !== undefined && running !== 'nap' && running !== 'wake')
+      this.runner.cancel()
+    if (running === 'sky' && pointer && Math.hypot(pointer.x, pointer.y) <= SKY_STARTLE) {
+      this.startle()
+      return
+    }
+    if (this.wakeTimer !== undefined)
+      return
+    if (running !== undefined || this.sulkFrom !== undefined) {
+      this.startSulk(now, posture, fullscreen)
+      return
+    }
+    if (this.away.away) {
+      if (posture === 'standing' && !host.speaking() && !host.reacting()) {
+        this.attention.release(now)
+        this.napped = true
+        this.runner.start(NAP_SCENE, { loop: true })
+      }
+      return
+    }
+    if (!host.speaking())
+      this.attention.tick(now, pointer, posture === 'standing' && !fullscreen)
+    if (fullscreen || host.speaking() || host.reacting())
+      return
+    if (!this.startSky(now, posture, pointer))
+      this.startDaily(now, posture)
+  }
+
+  private readIdle(): void {
+    const idle = this.host.idle()
+    if (!idle)
+      return
+    const change = this.away.tick(this.host.wall(), idle)
+    if (change === 'back' && this.napped && !this.host.calm())
+      this.wake(WAKE_DELAY_MS)
+    if (change === 'back')
+      this.napped = false
+  }
+
+  private wake(delayMs: number): void {
+    this.napped = false
+    this.clearWake()
+    this.runner.cancel()
+    this.attention.release(this.host.clock.now())
+    // Counted now, so that a greeting that comes before the scene is taken in.
+    const scene = this.away.wake(this.host.wall()) ? WAKE_SCENE : WAKE_SHORT_SCENE
+    const start = (): void => {
+      this.wakeTimer = undefined
+      if (!this.host.calm() && this.host.posture() === 'standing')
+        this.runner.start(scene)
+    }
+    if (delayMs <= 0)
+      start()
+    else
+      this.wakeTimer = this.host.clock.setTimeout(this.host.guard('life-wake', start), delayMs)
+  }
+
+  private clearWake(): void {
+    if (this.wakeTimer !== undefined)
+      this.host.clock.clearTimeout(this.wakeTimer)
+    this.wakeTimer = undefined
+  }
+
+  private startSulk(now: number, posture: Posture, fullscreen: boolean): void {
+    if (this.sulkFrom === undefined || this.runner.running !== undefined)
+      return
+    if (now - this.sulkFrom > SULK_WAIT_MS || fullscreen || posture !== 'standing') {
+      this.sulkFrom = undefined
+      return
+    }
+    if (this.host.reacting())
+      return
+    this.sulkFrom = undefined
+    this.attention.release(now)
+    this.runner.start(sulkScene(this.sideOfPointer()))
+  }
+
+  private startSky(now: number, posture: Posture, pointer: Point | undefined): boolean {
+    const hour = this.host.hour()
+    const day = new Date(this.host.wall()).toDateString()
+    if (hour < SKY_FROM_HOUR || hour >= SKY_TO_HOUR || this.skyDay === day || posture !== 'standing'
+      || now - this.host.touchedAt() < SKY_IGNORED_MS
+      || (pointer && Math.hypot(pointer.x, pointer.y) <= SKY_STARTLE))
+      return false
+    this.skyDay = day
+    this.attention.release(now)
+    this.runner.start(skyScene(this.sideOfPointer(), SKY_MIN_MS + this.host.random() * SKY_SPREAD_MS), {
+      onDone: () => this.restAfterScene(),
+    })
+    return true
+  }
+
+  /** Her shoulder moves, and she stands to the front at once. */
+  private startle(): void {
+    this.runner.cancel()
+    this.host.stage.face('neutral')
+    this.host.stage.action('flinch', false)
+    this.restAfterScene()
+  }
+
+  private startDaily(now: number, posture: Posture): void {
+    if (now < this.nextSceneAt)
+      return
+    const watched = this.attention.watchedMs(now)
+    if (watched !== undefined && watched < WATCH_BEFORE_SCENE_MS)
+      return
+    const scene = pickScene(DAILY_SCENES, {
+      now,
+      hour: this.host.hour(),
+      energy: this.energy.value,
+      sitting: posture === 'sitting',
+      recent: this.recent,
+      lastRun: this.lastRun,
+      random: this.host.random,
+    })
+    if (!scene) {
+      this.nextSceneAt = now + SCENE_RETRY_MS
+      return
+    }
+    this.recent.push(scene.name)
+    this.recent.splice(0, this.recent.length - RECENT_SCENES)
+    this.lastRun.set(scene.name, now)
+    this.side = this.host.random() < 0.5 ? -1 : 1
+    // A scene that is dropped half way counts too: the next one does not follow at once.
+    this.nextSceneAt = now + this.gap()
+    this.attention.release(now)
+    this.runner.start(scene, { onDone: () => this.restAfterScene() })
+  }
+
+  private restAfterScene(): void {
+    this.nextSceneAt = this.host.clock.now() + this.gap()
+  }
+
+  private gap(): number {
+    return SCENE_MIN_GAP_MS + this.host.random() * SCENE_GAP_SPREAD_MS
+  }
+
+  private sideOfPointer(): Side {
+    const pointer = this.host.pointer()
+    this.side = pointer && pointer.x < 0 ? -1 : 1
+    return this.side
+  }
+
+  private turn(degrees: number): void {
+    if (degrees === this.yaw)
+      return
+    this.yaw = degrees
+    this.host.stage.facing(degrees)
+  }
+
+  private perform(step: Step): void {
+    const { stage } = this.host
+    // The sides of a scene are told to the right. A play to the left turns them round.
+    const flip = this.side
+    const action = step.action === undefined || flip === 1 ? step.action : MIRROR_ACTIONS[step.action] ?? step.action
+    if (step.look !== undefined) {
+      const at = this.lookAt(step.look, flip)
+      if (at)
+        stage.gaze(at.x, at.y, Math.max(100, Math.min(10_000, step.ms)), step.eyesOnly === true)
+    }
+    if (step.facing !== undefined) {
+      const sided = this.runner.running === 'sulk' || this.runner.running === 'sky'
+      this.turn(step.facing === 180 ? 180 : step.facing * (sided ? 1 : flip))
+    }
+    if (step.face !== undefined) {
+      stage.face(step.face, {
+        holdMs: Math.max(100, step.ms + 200),
+        idle: true,
+        ...(step.intensity === undefined ? {} : { intensity: step.intensity }),
+      })
+    }
+    if (action !== undefined)
+      stage.action(action, true)
+    if (step.mark !== undefined)
+      stage.mark(step.mark)
+  }
+
+  private lookAt(look: NonNullable<Step['look']>, flip: Side): Point | undefined {
+    if (typeof look !== 'string')
+      return { x: look[0] * flip, y: look[1] }
+    const pointer = this.host.pointer()
+    if (!pointer)
+      return undefined
+    const x = Math.max(-1, Math.min(1, pointer.x / 350))
+    const y = Math.max(-1, Math.min(1, pointer.y / 300))
+    return look === 'pointer' ? { x, y } : { x: x < 0 ? 0.8 : -0.8, y: 0 }
+  }
+}
+
+const MIRROR_ACTIONS: Partial<Record<NonNullable<Step['action']>, NonNullable<Step['action']>>> = {
+  tiltLeft: 'tiltRight',
+  tiltRight: 'tiltLeft',
+}
