@@ -22,6 +22,8 @@ import type { Shadow, Surface } from './shadow'
 import type { Streak } from './speed-lines'
 import type { MotionState } from './pose-motion'
 import type { HeadBox } from './symbols'
+import type { Material, MaterialCore, SheenAngles, SheenFrame, SheenPart } from './material-light'
+import type { SheenRenderer } from './material-light-view'
 import type { TapZone } from './tap-zones'
 
 import { Application } from '@pixi/app'
@@ -49,6 +51,8 @@ import { createEyelid } from './face-life'
 import { createFramePacer, paceOf } from './frame-rate'
 import { createGovernor, RATES } from './governor'
 import { DAY_TINT, hourOf, tintAt } from './light'
+import { boxOf as sheenBoxOf, createGlint, materialsOf, sheenFrame, sheenHead } from './material-light'
+import { attachSheen } from './material-light-view'
 import { createSpeedLines } from './speed-lines'
 import { contactShadow, createShadowFade } from './shadow'
 import { isTextureSwitch, TEXTURE_EVENT } from './texture-events'
@@ -130,6 +134,17 @@ interface Loaded {
   seatCloth?: ClothModel
   /** The small cloth of each drawable, for a model whose hair hangs. */
   worn?: ReadonlyArray<WornPart | undefined>
+  /** What the light on her hair and cloth needs of this model, when it has any. */
+  sheen?: ModelSheen
+}
+
+/** The meshes that the light reads, and the angles of the model in the last frame. */
+interface ModelSheen {
+  face: number[]
+  headband: number[]
+  bow: number[]
+  skirt: number[]
+  angles: Omit<SheenAngles, 'yaw' | 'lean'> & { body: number }
 }
 
 interface Suite {
@@ -387,6 +402,18 @@ export class StageScene {
       case 'touch':
         this.soft.switches.touch = change.on
         break
+      case 'sheenHair':
+        this.sheenOn.hair = change.on
+        break
+      case 'sheenBow':
+        this.sheenOn.bow = change.on
+        break
+      case 'sheenSkirt':
+        this.sheenOn.skirt = change.on
+        break
+      case 'sheenBack':
+        this.sheenOn.back = change.on
+        break
       case 'light':
         this.lightOn = change.on
         this.lightHour = change.hour
@@ -416,6 +443,12 @@ export class StageScene {
   private lightHour: number | undefined
   private lightAt = Number.NEGATIVE_INFINITY
   private readonly governor = createGovernor()
+  /** The light on her hair and cloth. See `material-light.ts`. */
+  private readonly sheenOn: Record<SheenPart, boolean> = { hair: true, bow: true, skirt: true, back: true }
+  private readonly glint = createGlint()
+  private glintNow = { amount: 0, sweep: 0 }
+  /** The light of the model that is drawn now. */
+  private sheenNow: SheenFrame | undefined
 
   private frameTime = 0
   private speech: { startedAt: number, durationMs: number } | undefined
@@ -589,7 +622,9 @@ export class StageScene {
     const ids = (core as unknown as { getModel: () => { parameters: { ids: string[] } } }).getModel().parameters.ids
     // No frame ran yet, so every parameter is at its default: the hair is measured as it rests.
     loaded.hair = hairHangsAt(loaded.angle.yawDeg) ? measureHair(core as unknown as HairCore, loaded.pose) : undefined
-    this.pinPaintedClothes(loaded)
+    const images = this.readTextures(loaded.model)
+    this.pinPaintedClothes(loaded, images)
+    this.prepareSheen(loaded, images)
     const clothes = clothRuleOf(loaded.pose)
     if (clothes) {
       ;(core as unknown as { update: () => void }).update()
@@ -648,6 +683,10 @@ export class StageScene {
       // The library puts the parameters back after the update, so the tilt is read here: the one of the meshes.
       if (loaded.hair?.perUnit)
         loaded.tilt = core.getParameterValueById('ParamAngleZ')
+      if (loaded.sheen) {
+        const value = (id: string): number => core.getParameterValueById(id)
+        loaded.sheen.angles = { x: value('ParamAngleX'), y: value('ParamAngleY'), z: value('ParamAngleZ'), body: value('ParamBodyAngleX') }
+      }
     })
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     const draw = internalModel.draw.bind(internalModel)
@@ -655,19 +694,36 @@ export class StageScene {
       const hair = this.shapeHairOf(loaded)
       const deform = this.deformOf(loaded)
       internalModel.renderer.setModelColor(this.tint.r, this.tint.g, this.tint.b, 1)
+      // The light reads the places of the meshes as they are drawn, so it is worked out inside the bend.
+      const lit = (): void => {
+        this.sheenNow = this.sheenOf(loaded)
+        draw(gl)
+        this.sheenNow = undefined
+      }
       if (!deform && !hair)
-        return draw(gl)
-      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, () => draw(gl), hair)
+        return lit()
+      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, lit, hair)
+    }
+  }
+
+  /** The pictures of the textures of a model, or none when they cannot be read. */
+  private readTextures(model: Model): Pixels[] {
+    try {
+      return model.textures.map(readPixels)
+    }
+    catch (error) {
+      this.options.onFault(errorCode('textures-unread', error))
+      return []
     }
   }
 
   /** Holds the clothes that are painted into the hair meshes of a model. Without its textures the hair moves whole. */
-  private pinPaintedClothes(loaded: Loaded): void {
+  private pinPaintedClothes(loaded: Loaded, images: Pixels[]): void {
     const { hair, model } = loaded
     if (!hair)
       return
     try {
-      const found = findPins(model.internalModel.coreModel as unknown as PaintCore, hair.kinds, model.textures.map(readPixels), chinOf(hair))
+      const found = findPins(model.internalModel.coreModel as unknown as PaintCore, hair.kinds, images, chinOf(hair))
       if ('pins' in found)
         hair.pins = found.pins
       else
@@ -676,6 +732,64 @@ export class StageScene {
     catch (error) {
       this.options.onFault(errorCode('hair-paint-failed', error))
     }
+  }
+
+  /** Gives the hair, the bow, and the skirt of a model their light. Without its textures it has no bow light. */
+  private prepareSheen(loaded: Loaded, images: Pixels[]): void {
+    const internalModel = loaded.model.internalModel
+    const core = internalModel.coreModel as unknown as MaterialCore
+    try {
+      const materials = materialsOf(core, images)
+      const ids = materials.map((_, drawable) => String(core.getDrawableId(drawable)))
+      const all = (wanted: Material): number[] => materials.flatMap((material, drawable) => material === wanted ? [drawable] : [])
+      const [face, headband] = hairRuleOf(loaded.pose).head.map(name => ids.flatMap((id, drawable) => name.test(id) ? [drawable] : []))
+      if (!materials.some(Boolean))
+        return
+      const sheen: ModelSheen = { face: face ?? [], headband: headband ?? [], bow: all('bow'), skirt: all('skirt'), angles: { x: 0, y: 0, z: 0, body: 0 } }
+      loaded.sheen = sheen
+      attachSheen((internalModel as unknown as { renderer: SheenRenderer }).renderer, {
+        materials,
+        frame: () => this.sheenNow,
+        onFault: error => this.options.onFault(errorCode('sheen-failed', error)),
+      })
+    }
+    catch (error) {
+      this.options.onFault(errorCode('sheen-failed', error))
+    }
+  }
+
+  /** The light of a model for this draw, or `undefined` while she has none. */
+  private sheenOf(loaded: Loaded): SheenFrame | undefined {
+    const { sheen } = loaded
+    if (!sheen || this.calm || !RATES[this.governor.tier].sheen)
+      return undefined
+    const core = loaded.model.internalModel.coreModel as unknown as MaterialCore
+    const head = sheenHead(sheenBoxOf(core, sheen.face), sheenBoxOf(core, sheen.headband))
+    if (!head)
+      return undefined
+    return sheenFrame({
+      head,
+      angles: { x: sheen.angles.x, y: sheen.angles.y, z: sheen.angles.z, yaw: this.yawPast(loaded), lean: this.figureNow.angle * 180 / Math.PI },
+      tint: this.tint,
+      glint: this.glintNow,
+      on: this.sheenOn,
+      still: this.reducedMotion,
+      bowBox: sheenBoxOf(core, sheen.bow),
+      skirtBox: sheenBoxOf(core, sheen.skirt),
+    })
+  }
+
+  /** The glint of the bow goes by how fast the body and the head turn. */
+  private updateGlint(deltaMS: number): void {
+    const { shown } = this
+    const angles = shown?.sheen?.angles
+    const head = angles ? angles.body + angles.x * 0.5 : 0
+    this.glintNow = this.glint.step(this.bodyTurn.yawDeg + head, shown ? this.yawPast(shown) + head : 0, deltaMS)
+  }
+
+  /** How far the body has turned past the direction of a model, in degrees. */
+  private yawPast(loaded: Loaded): number {
+    return ((this.bodyTurn.yawDeg - loaded.angle.yawDeg) % 360 + 540) % 360 - 180
   }
 
   /**
@@ -1337,6 +1451,7 @@ export class StageScene {
     })
     this.options.onSwing?.(this.weight.swing, this.hang)
     this.updateInertia()
+    this.updateGlint(deltaMS)
     this.app.render()
     this.updateHair()
     this.updateShape()

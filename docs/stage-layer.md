@@ -192,14 +192,22 @@ the stage draws at its moving rate.
   come late by their own spring. In gusts the air moves the tips and the hem a little. A click on her head presses
   the hair there down, and picking her up draws the hair and the skirt down. `softness.ts` has every number. The
   governor drops the air on the battery, and the pieces too in its low tier.
+- **Light on hair and cloth.** `material-light.ts` and `material-light-view.ts`. A mesh with light is drawn a second
+  time right after itself, and the light is added: a soft band that slides over the hair against the turn of her
+  head, a glint on the gold bow while she turns, a faint rim at the sides of the blue skirt, and a warm light from
+  behind in the tips of the long hair, with the color of the hour. A mesh is picked by its name and a texel by its
+  color, so it needs no mask of one texture. A dark texel gets light by its own brightness and nothing is blurred,
+  so lines stay as sharp. What is drawn over a mesh covers its light, so such a mesh goes into no batch. A clipped
+  mesh gets none, and neither do the white apron and its frills, which have no room to get brighter. It is off
+  while she is calm, on the battery, and as the first step of a slow machine. With reduced motion it does not move.
 - **Inner points.** A mesh of the hair or the skirt that has large triangles in its middle would fold flat where
   its neighbors bend. `mesh-refine.ts` cuts the long edges once when the model loads, and the core model gives out
   the new points. At rest the picture is the same.
 - **Speed lines.** `speed-lines.ts`: behind her in a fast throw, beside her waist in a spin, and from her mouth as
   a sneeze comes out. They last a few frames. A surprise face that is a reaction shakes her once, hard and short.
-- **Light.** `light.ts`: the models are multiplied by a faint warm color in the evening and a faint cool one late
-  at night. The light on her hair is painted in the art and does not slide with her head.
-- None of the motion of these runs while she is calm or with reduced motion. The light stays.
+- **Light of the hour.** `light.ts`: the models are multiplied by a faint warm color in the evening and a faint
+  cool one late at night.
+- None of the motion of these runs while she is calm or with reduced motion. The light of the hour stays.
 
 ## The offline preview
 
@@ -209,7 +217,7 @@ desktop of three displays with a few windows: 「丢起来」 runs the body proc
 and a drag with the mouse in the stage picks her up there. 「日常」 plays each scene of her own, one by one.
 「自己换地方」 runs her trips there: it draws her places, where she goes next, and why. 「质感」 turns the shadow,
 the order of the face, the rhythm, the breath, the skirt, the light of the hour, the speed lines, the soft pieces,
-the air, and the soft touch off and on, to record the two next to each other. It reads the
+the air, the soft touch, and each light on her hair and cloth off and on, to record the two next to each other. It reads the
 Cubism Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
 
 ## A pose, its directions, and the hit region
