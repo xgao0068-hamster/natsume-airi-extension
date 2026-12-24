@@ -1,0 +1,281 @@
+// What the watch process cannot read from Node: the application in front, whether a camera or a microphone
+// is in use, the output volume, and the light or dark appearance. It reports facts only; every rule is in
+// TypeScript. No camera and no microphone is opened: only the "is running somewhere" property is read.
+//
+// One process for each source, so that a call that hangs (CoreAudio can) stops only its own source.
+// Usage: natsume-sense --front|--meeting|--volume|--theme <pid of the parent>
+// Each prints one JSON object on a line, and ends when its input closes or its parent goes.
+import AppKit
+import CoreAudio
+import CoreMediaIO
+import Darwin
+import Dispatch
+import Foundation
+
+private func emit(_ packet: [String: Any]) {
+    do {
+        var line = try JSONSerialization.data(withJSONObject: packet, options: [.sortedKeys])
+        line.append(0x0A)
+        try FileHandle.standardOutput.write(contentsOf: line)
+    } catch {
+        exit(1)
+    }
+}
+
+// The meeting applications, by bundle identifier and, for those not measured, by name. Chat applications
+// that are always open are not here: the microphone is also used for dictation and recordings.
+private let meetingBundles: Set<String> = [
+    "us.zoom.xos", "com.microsoft.teams2", "com.microsoft.teams", "com.apple.FaceTime", "com.tencent.meeting",
+    "com.bytedance.macos.feishu", "com.electron.lark", "com.larksuite.macos.lark", "Cisco-Systems.Spark",
+]
+private let meetingNames: Set<String> = ["腾讯会议", "VooV Meeting", "飞书", "Lark", "Zoom", "Microsoft Teams", "FaceTime"]
+
+// What lives as long as the process does.
+private var volumeWatch: DeviceWatch?
+private var micWatch: DeviceWatch?
+private var watchedCameras = Set<CMIOObjectID>()
+private var meetingTimer: DispatchSourceTimer?
+private var themeWatch: ThemeWatch?
+
+// MARK: - The application in front
+
+private func watchFront() {
+    func report(_ running: NSRunningApplication?) {
+        var packet: [String: Any] = ["kind": "front"]
+        if let bundle = running?.bundleIdentifier { packet["bundle"] = String(bundle.prefix(200)) }
+        if let url = running?.bundleURL,
+           let category = Bundle(url: url)?.infoDictionary?["LSApplicationCategoryType"] as? String {
+            packet["category"] = String(category.prefix(100))
+        }
+        emit(packet)
+    }
+
+    // At the moment of a switch the application in front can still read as the one just left, and a quit
+    // sends no activation. So it is looked at once more a moment later.
+    var again: DispatchWorkItem?
+    func later() {
+        again?.cancel()
+        let item = DispatchWorkItem { report(NSWorkspace.shared.frontmostApplication) }
+        again = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
+    }
+
+    let center = NSWorkspace.shared.notificationCenter
+    _ = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+        report(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+        later()
+    }
+    for name in [NSWorkspace.didDeactivateApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+        _ = center.addObserver(forName: name, object: nil, queue: .main) { _ in later() }
+    }
+    report(NSWorkspace.shared.frontmostApplication)
+}
+
+// MARK: - CoreAudio
+
+private let systemAudio = AudioObjectID(kAudioObjectSystemObject)
+
+private func audioAddress(_ selector: AudioObjectPropertySelector,
+                          _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+}
+
+private func audioValue<T>(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, _ start: T) -> T? {
+    var address = address
+    var value = start
+    var size = UInt32(MemoryLayout<T>.size)
+    let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) }
+    return status == noErr ? value : nil
+}
+
+private func defaultDevice(_ selector: AudioObjectPropertySelector) -> AudioObjectID? {
+    guard let device = audioValue(systemAudio, audioAddress(selector), AudioObjectID(0)), device != 0 else { return nil }
+    return device
+}
+
+// Follows the default input or output device, and calls `changed` for a change of the device or of one of
+// its properties. `changed(true)` means that the device is another one.
+private final class DeviceWatch {
+    private let selector: AudioObjectPropertySelector
+    private let properties: [AudioObjectPropertyAddress]
+    private let changed: (Bool) -> Void
+    private var listener: AudioObjectPropertyListenerBlock?
+    private(set) var device: AudioObjectID?
+
+    init(_ selector: AudioObjectPropertySelector, _ properties: [AudioObjectPropertyAddress], _ changed: @escaping (Bool) -> Void) {
+        self.selector = selector
+        self.properties = properties
+        self.changed = changed
+        var address = audioAddress(selector)
+        AudioObjectAddPropertyListenerBlock(systemAudio, &address, .main) { [weak self] _, _ in
+            self?.bind()
+            self?.changed(true)
+        }
+        bind()
+    }
+
+    private func bind() {
+        if let old = device, let listener = listener {
+            for property in properties {
+                var address = property
+                AudioObjectRemovePropertyListenerBlock(old, &address, .main, listener)
+            }
+        }
+        device = defaultDevice(selector)
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.changed(false) }
+        listener = block
+        guard let current = device else { return }
+        for property in properties {
+            var address = property
+            AudioObjectAddPropertyListenerBlock(current, &address, .main, block)
+        }
+    }
+}
+
+// MARK: - The output volume
+
+// 'vmvc', the virtual main volume, as a number: the name of the constant differs between SDKs.
+private let mainVolume = AudioObjectPropertySelector(0x766D_7663)
+
+private func watchVolume() {
+    let volume = audioAddress(mainVolume, kAudioObjectPropertyScopeOutput)
+    let mute = audioAddress(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
+    func report(_ reset: Bool) {
+        var packet: [String: Any] = ["kind": "volume", "reset": reset]
+        if let device = volumeWatch?.device {
+            if let level = audioValue(device, volume, Float32(0)) { packet["volume"] = Double(level) * 100 }
+            if let muted = audioValue(device, mute, UInt32(0)) { packet["muted"] = muted != 0 }
+        }
+        emit(packet)
+    }
+    volumeWatch = DeviceWatch(kAudioHardwarePropertyDefaultOutputDevice, [volume, mute]) { reset in report(reset) }
+    report(true)
+}
+
+// MARK: - A camera or a microphone in use
+
+private func cameraAddress<T: BinaryInteger>(_ selector: T) -> CMIOObjectPropertyAddress {
+    CMIOObjectPropertyAddress(
+        mSelector: CMIOObjectPropertySelector(selector),
+        mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+        mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
+}
+
+private func cameras() -> [CMIOObjectID] {
+    var address = cameraAddress(kCMIOHardwarePropertyDevices)
+    let system = CMIOObjectID(kCMIOObjectSystemObject)
+    var size: UInt32 = 0
+    guard CMIOObjectGetPropertyDataSize(system, &address, 0, nil, &size) == 0, size > 0 else { return [] }
+    var list = [CMIOObjectID](repeating: 0, count: Int(size) / MemoryLayout<CMIOObjectID>.size)
+    var used: UInt32 = 0
+    guard CMIOObjectGetPropertyData(system, &address, 0, nil, size, &used, &list) == 0 else { return [] }
+    return Array(list.prefix(Int(used) / MemoryLayout<CMIOObjectID>.size))
+}
+
+private func cameraInUse(_ camera: CMIOObjectID) -> Bool {
+    var address = cameraAddress(kCMIODevicePropertyDeviceIsRunningSomewhere)
+    var value: UInt32 = 0
+    var used: UInt32 = 0
+    let size = UInt32(MemoryLayout<UInt32>.size)
+    return CMIOObjectGetPropertyData(camera, &address, 0, nil, size, &used, &value) == 0 && value != 0
+}
+
+private func watchMeeting() {
+    let running = audioAddress(kAudioDevicePropertyDeviceIsRunningSomewhere)
+    var last: [Bool]?
+
+    func meetingApplication() -> Bool {
+        NSWorkspace.shared.runningApplications.contains { application in
+            if let bundle = application.bundleIdentifier, meetingBundles.contains(bundle) { return true }
+            if let name = application.localizedName, meetingNames.contains(name) { return true }
+            return false
+        }
+    }
+
+    func report() {
+        let camera = cameras().contains(where: cameraInUse)
+        let mic = micWatch?.device.map { (audioValue($0, running, UInt32(0)) ?? 0) != 0 } ?? false
+        // The list of applications is only read while the microphone is in use.
+        let app = mic && meetingApplication()
+        let now = [camera, mic, app]
+        if now == last { return }
+        last = now
+        emit(["kind": "meeting", "camera": camera, "mic": mic, "app": app])
+    }
+
+    func watchCameras() {
+        for camera in cameras() where !watchedCameras.contains(camera) {
+            watchedCameras.insert(camera)
+            var address = cameraAddress(kCMIODevicePropertyDeviceIsRunningSomewhere)
+            CMIOObjectAddPropertyListenerBlock(camera, &address, .main) { _, _ in report() }
+        }
+    }
+
+    var devices = cameraAddress(kCMIOHardwarePropertyDevices)
+    CMIOObjectAddPropertyListenerBlock(CMIOObjectID(kCMIOObjectSystemObject), &devices, .main) { _, _ in
+        watchCameras()
+        report()
+    }
+    watchCameras()
+    micWatch = DeviceWatch(kAudioHardwarePropertyDefaultInputDevice, [running]) { _ in report() }
+    // Some cameras send no change. A slow look catches them.
+    let timer = DispatchSource.makeTimerSource(queue: .main)
+    timer.schedule(deadline: .now() + 5, repeating: 5)
+    timer.setEventHandler { report() }
+    timer.activate()
+    meetingTimer = timer
+    report()
+}
+
+// MARK: - Light and dark
+
+private final class ThemeWatch: NSObject {
+    override init() {
+        super.init()
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(changed),
+            name: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil,
+            suspensionBehavior: .deliverImmediately)
+    }
+
+    @objc private func changed() {
+        // The stored value is written a moment after the notification.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+            let style = CFPreferencesCopyAppValue("AppleInterfaceStyle" as CFString, kCFPreferencesAnyApplication) as? String
+            emit(["kind": "theme", "dark": style == "Dark"])
+        }
+    }
+}
+
+// MARK: - Entry
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+guard arguments.count == 2, let parent = pid_t(arguments[1]), parent > 1, getppid() == parent else { exit(2) }
+
+private let parentWatch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())
+parentWatch.setEventHandler { _exit(0) }
+parentWatch.activate()
+guard getppid() == parent else { exit(1) }
+
+private let application = NSApplication.shared
+application.setActivationPolicy(.prohibited)
+
+switch arguments[0] {
+case "--front":
+    watchFront()
+case "--meeting":
+    watchMeeting()
+case "--volume":
+    watchVolume()
+case "--theme":
+    themeWatch = ThemeWatch()
+default:
+    exit(2)
+}
+
+DispatchQueue.global().async {
+    while readLine() != nil {}
+    _exit(0)
+}
+application.run()

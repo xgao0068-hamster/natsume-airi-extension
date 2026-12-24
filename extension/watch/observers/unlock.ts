@@ -63,12 +63,20 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
 
   const due = (): boolean => ctx.config().greet && ctx.state.get('greetDay') !== dayKey(ctx.time.now(), 4)
 
+  /** She says nothing at this unlock: less than 10 minutes, and too short for "you are back". */
+  const silent = (away: number | undefined): boolean => {
+    const minutes = ctx.config().backAfter
+    return away === undefined || (away < 10 * 60 && (minutes <= 0 || away < minutes * 60))
+  }
+
   return {
     unlocked(away) {
       if (due())
         return greet()
       if (away !== undefined)
         back(away)
+      if (silent(away))
+        ctx.unlockedQuiet()
     },
     /** Without a lock: you left, and now you move again. */
     tick(idle) {

@@ -20,19 +20,26 @@ function Ap.start(D)
   end
 
   -- app：激活回调带来的那个应用（就是刚到前台的那个）；没给时现读前台。via：谁叫的（记进日志，看是哪一路改的）
-  local function update(app, via)
-    app = app or hs.application.frontmostApplication()
-    remember(app)
-    local mode = D.cfg.perApp ~= false and D.G.appMode(D.cfg.appModes, app and app:bundleID()) or "normal"
+  -- 两个标志：自己查到的和扩展说的（remote.lua）都走这里
+  local function apply(mode, bid, via)
     local quiet, more = mode == "quiet", mode == "more"
     if more ~= F.appMore then F.appMore = more end
     if quiet ~= F.appQuiet then
       F.appQuiet = quiet
-      D.log("app", { mode = mode, app = app and app:bundleID(), via = via })
+      D.log("app", { mode = mode, app = bid, via = via })
       if not quiet and D.flushBacklog then D.flushBacklog() end
     end
   end
+  local function update(app, via)
+    app = app or hs.application.frontmostApplication()
+    remember(app)                                                  -- 面板「加一行」用，接管了也照记
+    if D.taken and D.taken("apps") then return end
+    local mode = D.cfg.perApp ~= false and D.G.appMode(D.cfg.appModes, app and app:bundleID()) or "normal"
+    apply(mode, app and app:bundleID(), via)
+  end
   Ap.update = update
+  function Ap.apply(quiet, more) apply((quiet and "quiet") or (more and "more") or "normal", nil, "扩展") end
+  function Ap.handover() update(nil, "交还") end
 
   -- #242（新 MBP 在 7ee1dc10 上实测）：Terminal → Finder 后 30 秒 appQuiet 一直没清，日志里没有 Finder 的 normal。
   -- 原来激活回调里不用回调带来的应用、现读 frontmostApplication()：那一刻读到的可能还是刚离开的那个（读到旧前台就什么都不改），

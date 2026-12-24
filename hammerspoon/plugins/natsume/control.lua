@@ -35,10 +35,10 @@ C.VOICE_EVENTS = { speaking = true, spoke = true, silent = true }
 C.MAX_HOLD_MS = 60000
 C.MIN_TIMEOUT_S, C.MAX_TIMEOUT_S = 1, 60
 -- The words of DeskEvent. They come with their fields, which need a JSON decoder (deps.decode).
-C.DESK_EVENTS = { said = true, mark = true, ask = true, nag = true }
+C.DESK_EVENTS = { said = true, mark = true, ask = true, nag = true, state = true }
 -- The flags of `desk`, all booleans.
 C.DESK_FLAGS = { "meeting", "focus", "game", "wechat", "wechatNight", "studying", "appQuiet", "appMore", "busy", "chatOpen" }
-C.DESK_EVENT_NAMES = { tea = true, ["sit-reset"] = true }
+C.DESK_EVENT_NAMES = { tea = true, ["sit-reset"] = true, ["meeting-test-on"] = true, ["meeting-test-off"] = true }
 
 local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
 
@@ -151,6 +151,8 @@ function C.encode(command)
       if type(command[key]) ~= "boolean" then return nil, "invalid" end
       line = line .. ',"' .. key .. '":' .. tostring(command[key])
     end
+    -- Only an extension that has the second part knows this one, so it is left out unless it is given.
+    if type(command.micSelf) == "boolean" then line = line .. ',"micSelf":' .. tostring(command.micSelf) end
     line = line .. "}"
   elseif kind == "desk-config" then
     local config = json(command.config)
@@ -439,6 +441,7 @@ function C.new(deps)
   local function deskCommand(flags)
     local command = { type = "desk" }
     for _, key in ipairs(C.DESK_FLAGS) do command[key] = flags[key] end
+    command.micSelf = flags.micSelf
     return command
   end
   -- The line that `desk` would send, to tell whether something changed.

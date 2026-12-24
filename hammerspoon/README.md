@@ -254,6 +254,10 @@ extension is the body.
 | `sitting` | "Stand up" and "go to bed". It works only together with `voice`. |
 | `battery` | The lines of the battery and of the power. It works only together with `voice`. |
 | `net` | "The network is down" and "it is back". Headphones and screens stay here. It works only together with `voice`. |
+| `game`, `apps` | It sees the application in front: a game, or an application of `desktop.appModes`. Each works only together with `voice`. |
+| `meeting` | It sees the meeting, hides her, and says the two lines. It works only together with `voice`. |
+| `volume`, `screen` | The gesture at a change of the volume or of the appearance. The brightness stays here. Each works only together with `voice`. |
+| `focus` | It reads the focus file and hides her for do-not-disturb. It works only together with `voice`. |
 
 Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file
 when it starts. Hammerspoon does not read it: it asks the extension over the control socket what it took
@@ -267,9 +271,14 @@ taken over and goes on speaking, so each line of an opened application is then h
 To go back: remove the line, restart AIRI, and reload Hammerspoon.
 The sound cache in `~/Library/Caches/zhimo-natsume/tts` is used by both.
 
-The watchers (`unlock`, `sitting`, `meal`, `battery`, `net`) run in a process of their own in the extension.
-Until Hammerspoon hears what was taken over, it holds these items back, and the extension holds its
-lines until that answer was read. Hammerspoon keeps sending what only it knows: meeting, do-not-disturb,
-game, the other reasons to be quiet, the `desktop.*` settings, today's calendar, and the chat record. It
-also writes each day that the extension says something on (`greetDay` and the like) into its own store,
-so it goes on from there when you go back. See `docs/hammerspoon-move-batch2.md` for each behaviour.
+The watchers run in a process of their own in the extension. Until Hammerspoon hears what was taken over, it
+holds back the items that say or do something (the extension holds its lines until that answer was read); it
+keeps reading the states of `game`, `apps`, and `focus` until the answer names them. Hammerspoon
+keeps sending what only it knows: the reasons to be quiet that were not taken over, the `desktop.*` settings,
+today's calendar, and the chat record. The extension sends back the states that it owns (meeting,
+do-not-disturb, game, quiet application), so reminders, dictation, and passphrases work as before.
+Hammerspoon also writes each day that the extension says something on (`greetDay` and the like) into its own
+store, so it goes on from there when you go back. See `docs/hammerspoon-move-batch2.md` for each behaviour.
+
+For the items from `game` on, update Hammerspoon first as well: an older one does not know them and goes on
+watching, so she would react two times.

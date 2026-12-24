@@ -2,14 +2,19 @@
  * The words that Hammerspoon, the main layer, and the watch process share about the desktop watchers. The
  * control socket and the channel of the watch process are both made of them.
  */
-import { array, boolean, maxLength, maxValue, minValue, number, optional, pipe, record, strictObject, string } from 'valibot'
+import { array, boolean, check, maxLength, maxValue, minValue, number, optional, pipe, record, strictObject, string } from 'valibot'
 
 /** One watcher each. The file `moved` names them, one on each line. */
-export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net'] as const
+export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus'] as const
 export type DeskItem = typeof deskItems[number]
 
-/** What happens in Hammerspoon that a watcher wants to know: the tea of the menu, "move your wrist" of osu!. */
-export const deskEventNames = ['tea', 'sit-reset', 'head-tap'] as const
+/**
+ * What happens in Hammerspoon that a watcher wants to know: the tea of the menu, "move your wrist" of osu!.
+ * The two `meeting-test` names are for a check on a Mac: they stand for a camera that goes on and off.
+ */
+export const senderEventNames = ['tea', 'sit-reset', 'meeting-test-on', 'meeting-test-off'] as const
+/** `shown`: a command showed her, also out of a meeting. */
+export const deskEventNames = [...senderEventNames, 'head-tap', 'shown'] as const
 
 /** The reasons to be quiet that only Hammerspoon sees. */
 export const deskFlagEntries = {
@@ -23,12 +28,34 @@ export const deskFlagEntries = {
   appMore: boolean(),
   busy: boolean(),
   chatOpen: boolean(),
+  /**
+   * The sender itself uses the microphone (a talk key, a recording, the wake word), so that is no meeting.
+   * It is sent only when the meeting watcher is taken over.
+   */
+  micSelf: optional(boolean()),
 }
-export type DeskFlags = { [K in keyof typeof deskFlagEntries]: boolean }
+export type DeskFlags = { [K in Exclude<keyof typeof deskFlagEntries, 'micSelf'>]: boolean } & { micSelf?: boolean }
+
+/** What the extension tells the sender of the states that it took over. A state that it did not take is left out. */
+export const deskStateEntries = {
+  meeting: optional(boolean()),
+  focus: optional(boolean()),
+  game: optional(boolean()),
+  appQuiet: optional(boolean()),
+  appMore: optional(boolean()),
+}
+export type DeskState = { [K in keyof typeof deskStateEntries]?: boolean }
+
+/** The reasons to be quiet that a watcher puts on her. They are apart from the ones of the control commands. */
+export const deskQuietReasons = ['meeting', 'dnd', 'game'] as const
+export type DeskQuietReason = typeof deskQuietReasons[number]
+
+export const MAX_APP_MODES = 100
 
 const time = pipe(number(), minValue(0))
 const count = pipe(number(), minValue(0), maxValue(10_000))
 const short = pipe(string(), maxLength(64))
+const bundle = pipe(string(), maxLength(200))
 
 export const deskConfigEntries = {
   greet: optional(boolean()),
@@ -47,6 +74,13 @@ export const deskConfigEntries = {
   speak: optional(boolean()),
   speakGreet: optional(boolean()),
   waitTyping: optional(boolean()),
+  meeting: optional(boolean()),
+  focus: optional(boolean()),
+  perApp: optional(boolean()),
+  /** `desktop.appModes`: the bundle identifier of an application to `quiet`, `normal`, or `more`. */
+  appModes: optional(pipe(record(bundle, short), check(map => Object.keys(map).length <= MAX_APP_MODES))),
+  volume: optional(boolean()),
+  screen: optional(boolean()),
   /** `desktop.lineOverrides`: key to new text, `-` for off. */
   lineOverrides: optional(record(short, pipe(string(), maxLength(300)))),
 }

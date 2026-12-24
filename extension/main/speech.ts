@@ -77,6 +77,8 @@ export class Speech {
   private mouthOf: number | undefined
   private listening = false
   private meeting = false
+  /** The meeting that the desktop watchers of this extension see. */
+  private seenMeeting = false
   private appHoldUntil = 0
   private appWatch = false
 
@@ -150,16 +152,20 @@ export class Speech {
     if (this.options.clock.now() < this.appHoldUntil)
       return false
     const text = openedLine(name).slice(0, LIMITS.textChars)
-    if (this.settings.muted || this.listening || this.meeting)
+    if (this.settings.muted || this.listening || this.meeting || this.seenMeeting)
       this.options.bubble(text)
     else
       this.line(text, undefined, 0)
     return true
   }
 
-  /** A line that she says by herself. It is aloud only when nothing that the sender knows forbids it. */
-  own(text: string, japanese: string | undefined, voiced: boolean): void {
-    if (voiced && !this.settings.muted && !this.listening && !this.meeting)
+  /**
+   * A line that she says by herself. It is aloud only when nothing that the sender knows forbids it.
+   * `aboutMeeting`: one of her two lines about a meeting, which may be spoken in it.
+   */
+  own(text: string, japanese: string | undefined, voiced: boolean, aboutMeeting = false): void {
+    const inMeeting = !aboutMeeting && (this.meeting || this.seenMeeting)
+    if (voiced && !this.settings.muted && !this.listening && !inMeeting)
       this.line(text, japanese, 0)
     else
       this.options.bubble(text)
@@ -194,6 +200,10 @@ export class Speech {
         // A voice command started: its receipt is the only line.
         this.appHoldUntil = this.options.clock.now() + 2000
     }
+  }
+
+  ownMeeting(on: boolean): void {
+    this.seenMeeting = on
   }
 
   /** Hammerspoon went away: it does not listen and sees no meeting any more. */

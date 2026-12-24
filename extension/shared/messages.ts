@@ -1,4 +1,5 @@
 import type { InferOutput } from 'valibot'
+import type { DeskState } from './desk'
 
 import {
   boolean,
@@ -20,7 +21,7 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
-import { deskConfigSchema, deskFactsEntries, deskFlagEntries } from './desk'
+import { deskConfigSchema, deskFactsEntries, deskFlagEntries, senderEventNames } from './desk'
 import { ACT_NAMES, ACTION_NAMES, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
 
@@ -491,7 +492,7 @@ export const controlCommandSchema = variant('type', [
   /** The sender said a line of this kind: it counts for the hour. */
   strictObject({ v: version, type: literal('desk-spent'), kind: pipe(string(), maxLength(32)) }),
   /** The tea of the menu, or "move your wrist": the time at the desk starts anew. */
-  strictObject({ v: version, type: literal('desk-event'), name: picklist(['tea', 'sit-reset']) }),
+  strictObject({ v: version, type: literal('desk-event'), name: picklist(senderEventNames) }),
   /** The answer to the event `ask` with the same `id`. */
   strictObject({ v: version, type: literal('desk-facts'), id: pipe(sequence, minValue(1)), ...deskFactsEntries }),
   /** A question: the answer is `{"v":1,"ok":true,"moved":[...]}` with what the extension took over. */
@@ -521,13 +522,15 @@ export type VoiceEvent
 /**
  * What the subscriber is told of the watchers that moved. `said`: a line of this kind was shown. `mark`: keep
  * this day, so that Hammerspoon can take over again. `ask`: answer with `desk-facts`. `nag`: she just told
- * you to stand up or to eat.
+ * you to stand up or to eat. `state`: the meeting, do-not-disturb, the game, and the kind of the application
+ * in front, for what the sender still does with them.
  */
 export type DeskEvent
   = | { event: 'said', kind: string, text?: string }
     | { event: 'mark', key: string, value: string }
     | { event: 'ask', id: number, what: 'greet' | 'bed' | 'back' }
     | { event: 'nag', sit: boolean, meal: boolean }
+    | ({ event: 'state' } & DeskState)
 
 /** Whether the official chat can answer now. See `main/airi-chat-state.ts`. */
 export const AIRI_CHAT_STATES = ['idle', 'answering', 'no-model', 'no-session', 'unknown'] as const

@@ -17,8 +17,8 @@ end
 function Fo.start(D)
   local C, F = D.ctx, D.flags
   hs.fs.mkdir(Fo.dir)
-  local function update()
-    local on = D.cfg.focus ~= false and Fo.read()
+  -- 勿扰开关这件事：自己读文件的和扩展说的（remote.lua）都走这里
+  local function apply(on)
     local was = F.focus
     F.focus = on
     if on ~= was then
@@ -27,6 +27,12 @@ function Fo.start(D)
       C.emit("desktop.dnd", on)    -- 身体在扩展里时，薄壳凭这个让她藏起、回来（thin-shell.lua）
     end
   end
+  local function update()
+    if D.taken and D.taken("focus") then return end
+    apply(D.cfg.focus ~= false and Fo.read())
+  end
+  function Fo.apply(on) apply(on == true) end
+  Fo.handover = update
   update()
   C.keep(hs.pathwatcher.new(Fo.dir, function(paths)
     for _, p in ipairs(paths) do if p:match("/focus$") then return update() end end

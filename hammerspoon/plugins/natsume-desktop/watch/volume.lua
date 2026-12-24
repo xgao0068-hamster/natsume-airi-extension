@@ -29,6 +29,7 @@ function V.start(D)
     local f = V.pick(fromVol, v, fromMuted, m)
     fromVol, fromMuted = nil, nil
     lastVol, lastMuted = v, m
+    if D.owned and D.owned("volume") then return end          -- 扩展比划
     if f and D.cfg.volume ~= false then D.act("volume", f) end
   end
   local function changed()

@@ -1,9 +1,11 @@
 /** What a watcher gets, and what it is asked. Each watcher has its own context, so that one failure stops only it. */
+import type { DeskQuietReason, DeskState, deskEventNames } from '../shared/desk'
 import type { Flags } from './gate'
 import type { CalendarEvent, Lines } from './lines'
 import type { SayOptions, Scheduler } from './say'
 import type { DeskConfig } from './settings'
 import type { StateKey } from './state'
+import type { SenseFact } from './system'
 
 export type AskWhat = 'greet' | 'bed' | 'back'
 
@@ -28,18 +30,38 @@ export interface WatchContext {
   ask: (what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void) => void
   /** Whether this kind of small action was done in the last minute. It notes this one. */
   actRecent: (kind: string) => boolean
+  /** A gesture without a line, when nothing forbids it and this kind had none in the last minute. */
+  act: (kind: string, pose: string) => boolean
+  /** Sets the states that this watcher owns. */
+  own: (state: DeskState) => void
+  /** Puts a reason to be quiet on her window, or takes it off. */
+  quiet: (reason: DeskQuietReason, on: boolean) => void
+  /** You hid her. */
+  userHidden: () => boolean
+  /** An unlock after which she says nothing. */
+  unlockedQuiet: () => void
   /** Whether the network has a link, and whether a page on the Internet answers. */
   online: () => boolean
   probe: () => Promise<boolean>
 }
 
-export type DeskEventName = 'tea' | 'sit-reset' | 'head-tap'
+export type DeskEventName = typeof deskEventNames[number]
+
+/** What the sensors report. */
+export type Fact = SenseFact | { kind: 'focus', on: boolean }
 
 export interface Watcher {
   /** Every 10 seconds, not during a game. `idle` is how long the keyboard and the pointer rest, in seconds. */
   tick?: (idle: number) => void
   /** Another application came to the front. */
   activated?: () => void
+  /** A sensor reports. */
+  sense?: (fact: Fact) => void
+  /** Whether Hammerspoon records you itself now. */
+  mic?: (self: boolean) => void
+  /** The settings changed. */
+  configured?: () => void
+  unlockedQuiet?: () => void
   event?: (name: DeskEventName) => void
   gameEnded?: () => void
   /** She just told you something and you have not left since. */

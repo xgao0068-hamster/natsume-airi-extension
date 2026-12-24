@@ -27,6 +27,24 @@ export const DEFAULT_CONFIG: Readonly<DeskConfig> = Object.freeze({
   speakGreet: true,
   waitTyping: true,
   lineOverrides: {},
+  meeting: true,
+  focus: true,
+  perApp: true,
+  appModes: {
+    'com.jetbrains.pycharm': 'quiet',
+    'com.jetbrains.pycharm.ce': 'quiet',
+    'com.microsoft.VSCode': 'quiet',
+    'com.apple.dt.Xcode': 'quiet',
+    'com.todesktop.230313mt0lfpxv': 'quiet',
+    'dev.warp.Warp-Stable': 'quiet',
+    'com.apple.Terminal': 'quiet',
+    'com.googlecode.iterm2': 'quiet',
+    'com.mitchellh.ghostty': 'quiet',
+    'com.colliderli.iina': 'more',
+    'com.bilibili.bilibiliPC': 'more',
+  },
+  volume: true,
+  screen: true,
 })
 
 /** The whole configuration that the sender has. What it leaves out is the default. */

@@ -155,6 +155,11 @@ return {
       local n = ctx.use("natsume")
       return n ~= nil and n.takes ~= nil and n.takes(item) == true
     end
+    -- The same, but only once the extension said so. For what only reads a state: it reads here until then.
+    function D.taken(item)
+      local n = ctx.use("natsume")
+      return n ~= nil and n.taken ~= nil and n.taken(item) == true
+    end
 
     -- 「现在怎么样」：每次要开口时现取
     function D.status()
@@ -316,6 +321,14 @@ return {
       },
     }
     api.remote = require("plugins.natsume-desktop.remote").new(D)
+    -- What the extension has changed (moved, lost, or taken back): the states follow the one that has them.
+    ctx.on("desktop.owned", function()
+      api.remote.apply()
+      for _, name in ipairs({ "game", "apps", "meeting", "focus" }) do
+        local w = D.w[name]
+        if w and w.handover then w.handover() end
+      end
+    end)
     ctx.provide("desktop", api)
     return api
   end,

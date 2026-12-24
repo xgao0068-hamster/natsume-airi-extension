@@ -4,9 +4,8 @@ This is the checklist for the move of the status observers and their lines from
 `hammerspoon/plugins/natsume-desktop/` to the extension. It was copied from the Lua code and its
 specs. All `file:line` numbers are those of commit `6d1b8cd`, before this move.
 
-- `[x]` The behaviour is ported, and a test case has it. The cases run on a development machine, not
-  on the build server.
-- `[ ]` Not ported yet (second part of this batch).
+- `[x]` The behaviour is ported, and a test case has it, or it stays where it is as noted. The cases run
+  on a development machine, not on the build server.
 - **(Mac)** Also check it on the real machine.
 
 Part 1: the common layer, `unlock`, `sitting`, `meal`, `battery`, `net`.
@@ -134,52 +133,92 @@ answers the command `moved` with what it really does. Hammerspoon goes by that a
 
 ## Part 2
 
+The sensors are one small Swift program, `natsume-sense` (`extension/watch/sense.swift`). The watch process
+runs it once for each source that a taken observer reads: the application in front, camera and microphone,
+the output volume, the appearance. It reports raw facts; the rules are in TypeScript. The focus file is
+watched by the watch process itself. A sensor that cannot be kept running gives its observers back to
+Hammerspoon.
+
+Hammerspoon hears the states that the extension owns (the event `state`) and sets its own flags and bus
+events from them, so what has not moved yet asks the same questions as before. For each state there is one
+source: Hammerspoon does not also read it, and the extension does not take its own state back.
+
 ### `game` (`watch/game.lua`, `gate.lua:19-33`)
 
-- [ ] A game in front (osu!, or an application of the games category): no line, no action, no sound,
-  no request; other lines are kept.
-- [ ] Tells the other plugins (`desktop.game`), which stop walking and reminders.
+- [x] A game in front (osu!, or an application of the games category): no line, no action, no sound,
+  no request; other lines are kept. **(Mac)**
+- [x] Tells the other plugins (`desktop.game`), which stop walking and reminders. `gaming()` and
+  `switches().game` answer as before. **(Mac)**
+- Stays in Hammerspoon: its own kept lines and the word after osu! (`osu.lua`).
 
 ### `apps` (`watch/apps.lua`, `gate.lua:67-76`)
 
-- [ ] `quiet`: no walking, lines are kept; calendar, Claude wait, and end of study are still said.
-- [ ] `more`: the cap of the hour is 2 higher.
-- [ ] The list of recent applications for the panel. No name in a log or to a model.
+- [x] `quiet`: no walking, lines are kept; calendar, Claude wait, and end of study are still said.
+- [x] `more`: the cap of the hour is 2 higher.
+- [x] The list of recent applications for the panel. No name in a log or to a model. It stays in
+  Hammerspoon; the extension gets the identifiers of the table only, and writes none of them.
 
 ### `meeting` (`watch/meeting.lua`)
 
-- [ ] A camera in use, or the microphone in use (not by herself) with a meeting application open;
-  3 seconds in and out. `:13-61,97-105`
-- [ ] In: bow, `……我先躲开。`, hide. Out: `开完了？`. Only "in use" is read; nothing is opened. `:62-96`
-- [ ] Hammerspoon hears the state: reminders, dictation, and passphrases ask `desktop.meeting()`.
+- [x] A camera in use, or the microphone in use (not by herself) with a meeting application open;
+  3 seconds in and out. `:13-61,97-105` **(Mac)**
+- [x] In: bow, `……我先躲开。`, hide. Out: `开完了？`. Only "in use" is read; nothing is opened. `:62-96`
+  **(Mac)**
+- [x] Hammerspoon hears the state: reminders, dictation, and passphrases ask `desktop.meeting()`.
+  The voice gate and the WeChat count of the meeting work as before.
+- [x] Other lines during a meeting are dropped, not said later.
+- [x] You hid her: she is left as she is. You call her out during the meeting: no line at the end.
+- Stays in Hammerspoon: that it holds the microphone itself (talk key, always listening) is sent to the
+  extension as `micSelf`. The word about WeChat after a meeting is a bubble of its own after `开完了？`.
+- Changed: the self test `test.camera(on)` asks the extension (`desk-event` `meeting-test-on` / `-off`).
 
 ### `volume` (`watch/volume.lua`)
 
-- [ ] One second after the last change: louder or lower by level (under 34, under 67, else), or
-  unmute. At most once a minute, action only. `:7-37`
+- [x] One second after the last change: louder or lower by level (under 34, under 67, else), or
+  unmute. At most once a minute, action only. `:7-37` **(Mac)**
 
 ### `screen` (`watch/screen.lua`)
 
-- [ ] Theme change and the unlock without a line: dim or bright, once a minute each, action only.
-  `:40-45`
-- Not moved: reading the brightness uses a private interface. `:29`
+- [x] Theme change and the unlock without a line: dim or bright, once a minute each, action only.
+  `:40-45` **(Mac)**
+- Not moved: reading the brightness uses a private interface. `:29` Each side counts its own minute, so
+  a change of the appearance and of the brightness within one minute can give two gestures.
 
 ### `focus` (`watch/focus.lua`)
 
-- [ ] The same file `~/Library/Caches/zhimo-natsume/focus`: `on` means do-not-disturb. `:9-33`
-- [ ] Hammerspoon hears the state: `switches()` keeps working.
+- [x] The same file `~/Library/Caches/zhimo-natsume/focus`: `on` means do-not-disturb. `:9-33` **(Mac)**
+- [x] Hammerspoon hears the state: `switches()` keeps working.
 
-## What part 1 does not see yet
+## Without Hammerspoon
 
-Until part 2, meeting, do-not-disturb, game, and quiet applications come from Hammerspoon. Without
-Hammerspoon, the extension sees full screen (from the body process) and its own quiet reasons only,
-and it has no calendar events.
+What no taken observer sees comes from Hammerspoon. Without Hammerspoon, the extension sees full screen
+(from the body process), its own quiet reasons, and what its observers see, and it has no calendar events.
+
+## Cases of the Lua specs
+
+| Lua | TypeScript |
+| --- | --- |
+| `apps_spec.lua`: quiet in front, out, and back (guard) | `senses.test.ts`: holds her lines in a quiet application, lets them go outside it, and holds them again |
+| `apps_spec.lua`: the callback still sees the old application | `sense.swift` takes the application of the notification and looks again after 0.5 seconds; black-box step **(Mac)** |
+| `apps_spec.lua`: the quiet application quits | the same, and the case above |
+| `apps_spec.lua`: all events lost, the next question looks again | no such path: the helper is a process of its own, and it is started again when it ends |
+| `sysact_spec.lua`: volume up, down, levels, unmute | `senses.test.ts`: picks a gesture by the direction and by the volume you stopped at |
+| `sysact_spec.lua`: blockers, once a minute, typing allowed | `senses.test.ts`: "a gesture without a line", and "each once a minute" of the screen |
+| `natsume-desktop_spec.lua`: which application is a game, the mode of an application | `senses.test.ts`: "a game in front", "the application in front" |
+
+The Lua specs themselves stay: Hammerspoon keeps that code for the case that nothing is taken.
+`handover_spec.lua`, `thin-shell_spec.lua`, and `control_spec.lua` have the new cases for the switch.
 
 ## Privacy and permissions
 
 - The observers of part 1 read: idle time and lock state (Electron `powerMonitor`), `pmset -g batt`,
   whether there is a link, that another application came to the front (not which), and the six
   stored dates of Hammerspoon (`defaults read org.hammerspoon.Hammerspoon`, read only).
-- None of these asks for a new system permission. **(Mac)** Check that no prompt appears.
+- The observers of part 2 read: the bundle identifier and category of the application in front, whether a
+  camera or the default microphone is in use, which of the listed meeting applications runs (only while
+  the microphone is in use), volume and mute of the default output, and the appearance. The helper passes
+  identifiers to the watch process only. They are not logged, kept, or sent to a model.
+- No observer opens a camera or a microphone. Reading "in use" from Hammerspoon showed no prompt. That it
+  shows none from a helper that AIRI starts is **not verified**. **(Mac)**
 - The kept state is `~/Library/Application Support/natsume/desk.json`. The store of Hammerspoon is
   not written by the extension. Hammerspoon writes each new date itself, so it can take over again.

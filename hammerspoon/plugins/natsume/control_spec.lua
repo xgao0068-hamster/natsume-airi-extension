@@ -403,7 +403,7 @@ end)
 
 T.section("状态观察的那几句（PRO-1251）")
 
-it("订阅到的 said / mark / ask / nag 带着字段交过去；解不开的不理", function()
+it("订阅到的 said / mark / ask / nag / state 带着字段交过去；解不开的不理", function()
   local w = world({ decode = hs.json.decode })
   local got = {}
   w.client.listen(function(word, event) got[#got + 1] = { word, event } end)
@@ -414,8 +414,10 @@ it("订阅到的 said / mark / ask / nag 带着字段交过去；解不开的不
   s.callback('{"v":1,"event":"mark","key":"greetDay","value":"2026-11-02"}\n')
   s.callback('{"v":1,"event":"ask","id":7,"what":"bed"}\n')
   s.callback('{"v":1,"event":"nag","sit":true,"meal":false}\n')
+  s.callback('{"v":1,"event":"state","meeting":true,"focus":false}\n')
   s.callback('{"v":1,"event":"said",\n')
-  eq(#got, 4)
+  eq(#got, 5)
+  eq(got[5][1], "state"); eq(got[5][2].meeting, true); eq(got[5][2].focus, false); eq(got[5][2].game, nil)
   eq(got[1][1], "said"); eq(got[1][2].kind, "meal"); eq(got[1][2].text, "……午饭呢？")
   eq(got[2][1], "mark"); eq(got[2][2].value, "2026-11-02")
   eq(got[3][1], "ask"); eq(got[3][2].id, 7); eq(got[3][2].what, "bed")
@@ -450,6 +452,20 @@ it("发出去的行：desk、desk-config、desk-spent、desk-event、desk-facts"
   eq(lines[3], '{"v":1,"type":"desk-spent","kind":"download"}\n')
   eq(lines[4], '{"v":1,"type":"desk-event","name":"tea"}\n')
   eq(lines[5], '{"v":1,"type":"desk-facts","id":3,"tally":"今天。"}\n')
+end)
+
+it("desk 的 micSelf 只在给了布尔时带上；开会自测的两个事件名发得出去", function()
+  local w = world()
+  local flags = {}
+  for _, key in ipairs(C.DESK_FLAGS) do flags[key] = false end
+  eq(w.client.encodeDesk(flags):find("micSelf", 1, true), nil)
+  flags.micSelf = true
+  ok(w.client.encodeDesk(flags):find('"micSelf":true', 1, true))
+  w.client.deskEvent("meeting-test-on")
+  w.client.deskEvent("meeting-test-off")
+  local lines = {}
+  for i, s in ipairs(w.sockets) do s.connectDone(); lines[i] = s.written[1] end
+  same(lines, { '{"v":1,"type":"desk-event","name":"meeting-test-on"}\n', '{"v":1,"type":"desk-event","name":"meeting-test-off"}\n' })
 end)
 
 T.done()
