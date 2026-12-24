@@ -42,6 +42,8 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/breath.ts` | How she breathes in each state, and how her weight moves. |
 | `src/shadow.ts`, `src/shadow-view.ts` | The contact shadow: the rules (tested) and the page (on the black-box list). |
 | `src/cloth-swing.ts`, `src/cloth-field.ts` | The springs of the skirt, and the move of the picture that shows them. |
+| `src/soft.ts`, `src/follow.ts`, `src/softness.ts` | The soft pieces of the hair and the clothes, the rows of springs that they are made of, and every number to tune. |
+| `src/mesh-refine.ts` | The points that the large triangles of the hair and the skirt get when a model loads. |
 | `src/speed-lines.ts` | The short lines of a throw, a spin, and a sneeze. |
 | `src/light.ts` | The faint color of the evening and the night. |
 | `src/governor.ts` | The rates on the battery and on a slow machine. |

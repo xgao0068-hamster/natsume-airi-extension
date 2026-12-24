@@ -89,8 +89,8 @@ and gives the turn back on the way down, so that from the ears on it goes straig
   so that they do not cross the face. It gives back at most `MAX_GIVE`, and never takes a lock farther than
   `MAX_LEAN` from straight down, so that no triangle is squeezed flat in a strong wind.
 - `hair-swing.ts` says which way is down now: a pendulum for the short locks and a slower one for the long ones.
-  The hair is left behind when the head moves or the body turns to another direction, swings past once, and is
-  still again after about 0.6 seconds. In the air it trails behind, and floats up in a fall. The preview page has a button for each of these. With reduced motion
+  The hair is left behind when the head moves or the body turns to another direction, swings past once, softly,
+  and is still again within about a second (see Soft motion below for the pieces of a lock). In the air it trails behind, and floats up in a fall. The preview page has a button for each of these. With reduced motion
   it only hangs.
 - `hair-layer.ts` finds the hair of a model by the names of its meshes (`ArtMeshBackHair…` and
   `ArtMeshFrontHair…`; `HAIR_RULES` has a line for each pose) and measures it when it loads. A mesh with another
@@ -185,7 +185,16 @@ the stage draws at its moving rate.
   landing and bounces, stays behind when she sets off, and swings out on a turn. `cloth-field.ts` puts them on the
   picture as one smooth move below the waist, of every mesh, so no seam can open, whatever is painted where. Her
   legs stay. The bow lags a little. In the side and back directions the long hair swings by the same kind of move,
-  with the pendulum of the hair. The cuffs and the headband do not move on their own. A sitting skirt does not move.
+  with the pendulum of the hair. A sitting skirt only falls in and spreads as she sits down.
+- **Soft motion.** `soft.ts`, with the rows of springs of `follow.ts`. Each lock is four pieces from its root to its
+  tip, each later and wider than the one above, and the left, middle, and right of the head are not in step. The
+  hem has five places, so a wave runs along it, and the frill, the apron, the bow, the cuffs, and the headband each
+  come late by their own spring. In gusts the air moves the tips and the hem a little. A click on her head presses
+  the hair there down, and picking her up draws the hair and the skirt down. `softness.ts` has every number. The
+  governor drops the air on the battery, and the pieces too in its low tier.
+- **Inner points.** A mesh of the hair or the skirt that has large triangles in its middle would fold flat where
+  its neighbors bend. `mesh-refine.ts` cuts the long edges once when the model loads, and the core model gives out
+  the new points. At rest the picture is the same.
 - **Speed lines.** `speed-lines.ts`: behind her in a fast throw, beside her waist in a spin, and from her mouth as
   a sneeze comes out. They last a few frames. A surprise face that is a reaction shakes her once, hard and short.
 - **Light.** `light.ts`: the models are multiplied by a faint warm color in the evening and a faint cool one late
@@ -199,8 +208,8 @@ every face, action, pose, and direction, a light and a dark ground, and three si
 desktop of three displays with a few windows: 「丢起来」 runs the body process on it, with her place and her trail,
 and a drag with the mouse in the stage picks her up there. 「日常」 plays each scene of her own, one by one.
 「自己换地方」 runs her trips there: it draws her places, where she goes next, and why. 「质感」 turns the shadow,
-the order of the face, the rhythm, the breath, the skirt, the light of the hour, and the speed lines off and on, to
-record the two next to each other. It reads the
+the order of the face, the rhythm, the breath, the skirt, the light of the hour, the speed lines, the soft pieces,
+the air, and the soft touch off and on, to record the two next to each other. It reads the
 Cubism Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
 
 ## A pose, its directions, and the hit region

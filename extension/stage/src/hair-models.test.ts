@@ -10,10 +10,14 @@ import { gunzipSync, inflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 
 import { hairKindOf, hairRuleOf } from './hair-field'
+import type { Strands } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
 import type { HairCore } from './hair-layer'
 import { findPins, texelKind } from './hair-paint'
 import type { PaintCore, Pixels } from './hair-paint'
+import { refineCore } from './mesh-refine'
+import type { RefineCore } from './mesh-refine'
+import { LANES, REFINE } from './softness'
 
 const DEGREE = Math.PI / 180
 const MODELS = new URL('../models/natsume/', import.meta.url)
@@ -249,6 +253,12 @@ describe('the meshes that are taken for hair (PRO-1245)', () => {
   })
 })
 
+/** A soft lock in a wave: its root swings less than its tips, and its two sides are as far apart as they get. */
+function wave(wind: number): Strands {
+  const middle = [0.4, -0.4, 0.4, 1].map(share => share * wind * DEGREE)
+  return [middle.map(angle => angle - LANES.apart), middle, middle.map(angle => angle + LANES.apart)]
+}
+
 describe('the hair of each model in the strongest wind (PRO-1245)', () => {
   for (const pose of HANGING) {
     it(`stays in one piece: ${pose}`, { timeout: 60_000 }, () => {
@@ -277,8 +287,11 @@ describe('the hair of each model in the strongest wind (PRO-1245)', () => {
           for (const lift of [-1, 0, 1]) {
             for (const figure of [-25, 0, 25]) {
               const swing = { short: wind * DEGREE, long: wind * DEGREE, lift }
-              const { layer } = shapeHair(model.core, hair, { toWindow: TO_WINDOW, head: model.head, tilt, swing, outer: () => figure * DEGREE })
-              model.vertices.forEach((values, drawable) => {
+              const frame = { toWindow: TO_WINDOW, head: model.head, tilt, swing, outer: () => figure * DEGREE }
+              // Hanging as one rod, and (PRO-1261) in soft pieces.
+              const strands = lift === 0 ? { back: wave(wind), front: wave(-wind) } : undefined
+              const layers = [shapeHair(model.core, hair, frame).layer, ...(strands ? [shapeHair(model.core, hair, { ...frame, strands }).layer] : [])]
+              for (const layer of layers) model.vertices.forEach((values, drawable) => {
                 if (drawn[drawable]!.length === 0)
                   return
                 const own = layer?.(drawable)
@@ -308,4 +321,76 @@ describe('the hair of each model in the strongest wind (PRO-1245)', () => {
       expect(torn).toEqual([])
     })
   }
+})
+
+describe('the large piece of hair behind her, under its dense neighbors (PRO-1261)', () => {
+  /** The model with the methods that the refinement reads and replaces. */
+  function refinable(model: Model): RefineCore {
+    const core = model.core
+    return Object.assign(core, {
+      getDrawableVertexCount: (drawable: number) => model.vertices[drawable]!.length / 2,
+      getDrawableVertexIndexCount: (drawable: number) => model.indices[drawable]!.length,
+      getDrawableVertexPositions: (drawable: number) => model.vertices[drawable]!,
+    }) as unknown as RefineCore
+  }
+
+  /**
+   * How far apart, in points, a point of a neighbor and the place of the large piece under it move, at the most.
+   * The large piece moves as its triangle does.
+   */
+  function apart(refined: boolean): number {
+    const model = load('standing')
+    const hair = measureHair(model.core, 'standing')!
+    const core = refinable(model)
+    if (refined)
+      expect(refineCore(core, REFINE)).toBeGreaterThan(0)
+    const large = model.ids.indexOf('ArtMeshBackHair3')
+    model.turn(25)
+    model.core.setParameterValueById('ParamAngleZ', 25)
+    model.core.update()
+    const swing = { short: 20 * DEGREE, long: 20 * DEGREE, lift: 0 }
+    const strands = { back: wave(20), front: wave(20) }
+    const { layer } = shapeHair(model.core, hair, { toWindow: TO_WINDOW, head: model.head, tilt: 25, swing, strands, outer: () => 0 })
+    const windowOf = (values: Float32Array) => Array.from({ length: values.length / 2 }, (_, i) =>
+      ({ x: TO_WINDOW.a * values[i * 2]! + TO_WINDOW.tx, y: TO_WINDOW.d * values[i * 2 + 1]! + TO_WINDOW.ty }))
+    const move = layer!(large)!
+    const under = windowOf(core.getDrawableVertices(large))
+    const moved = under.map(point => move(point, 0))
+    const indices = core.getDrawableVertexIndices(large)
+
+    let most = 0
+    let seen = 0
+    for (const [drawable, kind] of hair.kinds.entries()) {
+      if (kind !== 'back' || drawable === large)
+        continue
+      for (const point of windowOf(core.getDrawableVertices(drawable))) {
+        for (let first = 0; first < indices.length; first += 3) {
+          const [a, b, c] = [indices[first]!, indices[first + 1]!, indices[first + 2]!]
+          const det = (under[b]!.y - under[c]!.y) * (under[a]!.x - under[c]!.x) + (under[c]!.x - under[b]!.x) * (under[a]!.y - under[c]!.y)
+          if (Math.abs(det) < 1)
+            continue
+          const u = ((under[b]!.y - under[c]!.y) * (point.x - under[c]!.x) + (under[c]!.x - under[b]!.x) * (point.y - under[c]!.y)) / det
+          const v = ((under[c]!.y - under[a]!.y) * (point.x - under[c]!.x) + (under[a]!.x - under[c]!.x) * (point.y - under[c]!.y)) / det
+          const w = 1 - u - v
+          if (u < 0 || v < 0 || w < 0)
+            continue
+          const own = move(point, 0)
+          const x = u * (moved[a]!.x - under[a]!.x) + v * (moved[b]!.x - under[b]!.x) + w * (moved[c]!.x - under[c]!.x)
+          const y = u * (moved[a]!.y - under[a]!.y) + v * (moved[b]!.y - under[b]!.y) + w * (moved[c]!.y - under[c]!.y)
+          most = Math.max(most, Math.hypot(own.x - point.x - x, own.y - point.y - y))
+          seen += 1
+          break
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(100)
+    return most
+  }
+
+  it('moves with them within a point and a half once it has its inner points, and not without', { timeout: 60_000 }, () => {
+    const without = apart(false)
+    const withPoints = apart(true)
+    expect(withPoints).toBeLessThan(1.5)
+    expect(withPoints).toBeLessThan(without / 2)
+  })
 })

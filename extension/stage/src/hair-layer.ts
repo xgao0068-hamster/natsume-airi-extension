@@ -11,7 +11,7 @@
 
 import type { Deform, Point } from './figure-motion'
 import { createHairDeform, hairKindOf, hairLines, hairRuleOf, turnOf } from './hair-field'
-import type { HairKind } from './hair-field'
+import type { Breeze, HairKind, Strands } from './hair-field'
 import type { HairPins } from './hair-paint'
 import type { HairSwing } from './hair-swing'
 import { apply } from './mesh-deform'
@@ -160,6 +160,11 @@ export interface HairFrame {
   swing: Readonly<HairSwing>
   /** The turn that the figure and the bend add at a height of the window. */
   outer: (y: number) => number
+  /** The pieces of the soft locks behind and in front, when she has them. */
+  strands?: Readonly<Record<HairKind, Strands>>
+  breeze?: Readonly<Record<HairKind, Breeze>>
+  /** The dent of a hand in her hair, on the points where they are drawn. */
+  press?: Deform
 }
 
 export interface ShapedHair {
@@ -182,14 +187,17 @@ export function shapeHair(core: HairCore, model: HairModel, frame: HairFrame): S
   const profile = model.profile.map(({ y, share }) => ({ depth: apply(frame.toWindow, 0, y).y - lines.root, share }))
   const pose = { head: { now, rest, turn: fit.angle }, lines, swing: frame.swing, outer: frame.outer }
   const moves: Record<HairKind, Deform | undefined> = {
-    back: createHairDeform('back', { ...pose, own: depth => fit.angle - (1 - along(profile, depth)) * tilt }),
-    front: createHairDeform('front', { ...pose, own: () => fit.angle }),
+    back: createHairDeform('back', { ...pose, strands: frame.strands?.back, breeze: frame.breeze?.back, own: depth => fit.angle - (1 - along(profile, depth)) * tilt }),
+    front: createHairDeform('front', { ...pose, strands: frame.strands?.front, breeze: frame.breeze?.front, own: () => fit.angle }),
   }
+  const { press } = frame
   const held = model.pins?.move(core)
-  const layer: MeshLayer | undefined = moves.back || moves.front || held?.off.size
+  const layer: MeshLayer | undefined = moves.back || moves.front || held?.off.size || press
     ? (drawable) => {
         const kind = model.kinds[drawable]
-        const hang = kind && moves[kind]
+        const swung = kind && moves[kind]
+        // A hand presses the hair where it hangs now.
+        const hang: Deform | undefined = kind && press ? (swung ? point => press(swung(point)) : press) : swung
         const pinned = held?.points.get(drawable)
         // A held point is held against the hang too, also when it is in its place.
         if (!pinned || (!hang && !held!.off.has(drawable)))

@@ -92,6 +92,18 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
     expect(copy()).toEqual(before)
   })
 
+  it('does no work on a mesh that lies above all that the move reaches (PRO-1261)', () => {
+    const { core } = fakeCore()
+    const seen: number[] = []
+    // The first mesh ends at 160 of the window, at its lowest, and the second is at 300.
+    const low = Object.assign((point: { x: number, y: number }) => {
+      seen.push(point.y)
+      return point
+    }, { top: 200 })
+    createMeshBender()(core, TO_WINDOW, low, () => {})
+    expect(seen).toEqual([expect.closeTo(300)])
+  })
+
   it('puts them back when the draw fails', () => {
     const { core, copy } = fakeCore()
     const before = copy()

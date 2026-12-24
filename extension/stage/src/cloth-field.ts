@@ -10,12 +10,16 @@
  * The long hair of the side and back directions swings by the same kind of move: from the chin down, on the
  * side that the hair is on.
  *
+ * A soft skirt (PRO-1261) does not move as one: five places along the hem each have their own puff and sway, so
+ * that a wave runs along the edge, the frill and the apron come a beat later, and the air moves the hem. All of
+ * it is still one smooth function of the place.
+ *
  * No triangle can turn over: the amounts are a small share of the distances that they are spread over.
  * All places are in the window, where `y` goes down. It does not touch Pixi or Live2D, so a test can run it.
- * It imports types only, so that a script can run it by itself.
  */
 
 import type { Deform, Point } from './figure-motion'
+import { SMALL_CLOTH } from './softness'
 
 /** What the measure needs of the core model of one direction. */
 export interface ClothCore {
@@ -177,12 +181,38 @@ export interface ClothState {
   sway: number
   /** The angle of the long hair from straight down, as the pendulum of the hair says it. */
   hair: number
+  /** The soft parts, which then take the place of `puff` and `sway` for the skirt and the bow. */
+  soft?: ClothSoft
+}
+
+/** How a piece of cloth is off its rest: as `puff` and `sway` of the skirt. */
+export interface ClothOff { puff: number, sway: number }
+
+/** The soft parts of the clothes, as the springs of `soft.ts` have them. */
+export interface ClothSoft {
+  /** At places along the hem, from left to right. */
+  puff: readonly number[]
+  sway: readonly number[]
+  frill: ClothOff
+  apron: ClothOff
+  bow: ClothOff
+  /** How far the air moves the hem at each of the places, in points of the design window. */
+  breeze: readonly number[]
 }
 
 /** Below these, a move is not seen, and no mesh is touched. */
 const DEAD_PUFF = 0.02
 const DEAD_SWAY = 0.12
 const DEAD_HAIR = 0.01
+/** The air moves the hem by little, and less than this is not seen. */
+const DEAD_BREEZE = 0.05
+/** No place of the hem is farther from the middle one than this, or the skirt would fold. */
+const PUFF_APART = 0.5
+const SWAY_APART = 1.5
+/** The frill takes over from the skirt from this share of the way down to the hem. */
+const FRILL_FROM = 0.6
+/** The apron is this share of the width of the skirt, to each side of the middle. */
+const APRON_SHARE = 0.55
 
 function smooth(value: number): number {
   const u = Math.max(0, Math.min(1, value))
@@ -191,6 +221,20 @@ function smooth(value: number): number {
 
 function clamp(value: number, limit: number): number {
   return Math.max(-limit, Math.min(limit, Number.isFinite(value) ? value : 0))
+}
+
+/** The values of the places of the hem, each near the middle one, and none that is too small to see. */
+function columns(values: readonly number[], dead: number, limit: number, apart: number): number[] {
+  const seen = values.map(value => Math.abs(value) < dead ? 0 : clamp(value, limit))
+  const middle = seen[seen.length >> 1] ?? 0
+  return seen.map(value => middle + clamp(value - middle, apart))
+}
+
+/** The value at a place across the skirt, from -1 at its left side to 1 at its right. */
+function across(values: readonly number[], u: number): number {
+  const at = (u + 1) / 2 * (values.length - 1)
+  const from = Math.max(0, Math.min(values.length - 2, Math.floor(at)))
+  return values[from]! + (values[from + 1]! - values[from]!) * smooth(at - from)
 }
 
 /**
@@ -205,38 +249,79 @@ export function createClothDeform(lines: ClothLines, state: Readonly<ClothState>
     return undefined
   const under = Math.max(lines.sole - lines.hem, 8 * scale)
 
+  const { soft } = state
   const puff = Math.abs(state.puff) < DEAD_PUFF ? 0 : clamp(state.puff, 1)
   const sway = Math.abs(state.sway) < DEAD_SWAY ? 0 : clamp(state.sway, CLOTH_LIMITS.sway) * scale
-  const flare = puff * CLOTH_LIMITS.flare
-  const rise = puff * CLOTH_LIMITS.rise * scale
+  // The places of a soft hem, and whether any of them, or a small cloth, is off its rest.
+  const hem = soft && {
+    puff: columns(soft.puff, DEAD_PUFF, 1, PUFF_APART),
+    sway: columns(soft.sway, DEAD_SWAY, CLOTH_LIMITS.sway, SWAY_APART),
+    breeze: soft.breeze.map(value => Math.abs(value) < DEAD_BREEZE ? 0 : value),
+  }
+  const late = soft !== undefined && [soft.frill, soft.apron].some(part => Math.abs(part.puff) >= DEAD_PUFF || Math.abs(part.sway) >= DEAD_SWAY)
+  const skirt = hem
+    ? late || [...hem.puff, ...hem.sway, ...hem.breeze].some(value => value !== 0)
+    : puff !== 0 || sway !== 0
 
   const fromChin = lines.chin === undefined ? 0 : lines.hem - lines.chin
   const tips = fromChin > 0 && Math.abs(state.hair) >= DEAD_HAIR
     ? clamp(-Math.sin(state.hair) * fromChin * 0.25, CLOTH_LIMITS.tips * scale)
     : 0
 
-  // The bow lags behind her, and the skirt does too.
-  const bow = lines.bow && puff !== 0 ? { ...lines.bow, reach: Math.max(lines.bow.radius * 1.6, 9 * scale), by: -puff * CLOTH_LIMITS.bow * scale } : undefined
+  // The bow lags behind her, and the skirt does too. A soft bow has a spring of its own.
+  const lag = soft
+    ? { puff: Math.abs(soft.bow.puff) < DEAD_PUFF ? 0 : clamp(soft.bow.puff, 1), sway: Math.abs(soft.bow.sway) < DEAD_SWAY ? 0 : clamp(soft.bow.sway, CLOTH_LIMITS.sway) }
+    : { puff, sway: 0 }
+  const bow = lines.bow && (lag.puff !== 0 || lag.sway !== 0)
+    ? { ...lines.bow, reach: Math.max(lines.bow.radius * 1.6, 9 * scale), by: -lag.puff * CLOTH_LIMITS.bow * scale, to: lag.sway * 0.25 * scale }
+    : undefined
 
-  if (flare === 0 && sway === 0 && tips === 0 && !bow)
+  if (!skirt && tips === 0 && !bow)
     return undefined
 
-  return (point: Point): Point => {
+  /** The frill, the apron, and the air, where the skirt of the point is at `depth`. */
+  const softened = (point: Point, moved: Point, depth: number, dx: number, outer: number, here: ClothOff): void => {
+    const u = clamp(dx / lines.half, 1)
+    const side = 0.25 + 0.75 * outer
+    const band = smooth((depth - FRILL_FROM) / (1 - FRILL_FROM))
+    const behind = clamp(soft!.frill.puff - here.puff, SMALL_CLOTH.behind)
+    const aside = clamp(soft!.frill.sway - here.sway, SWAY_APART)
+    // While the frill is behind, it ripples.
+    const ripple = (behind + aside / CLOTH_LIMITS.sway) * SMALL_CLOTH.ripple * Math.sin(2 * Math.PI * u)
+    moved.x += band * side * aside * scale + depth * side * across(hem!.breeze, u) * scale
+    moved.y -= band * outer * (behind * CLOTH_LIMITS.rise + ripple) * scale
+    // The apron lies in front, above the hem only, so that it never moves a leg.
+    const apron = depth * (1 - smooth(Math.abs(dx) / (lines.half * APRON_SHARE))) * smooth((lines.hem - point.y) / (length * 0.25))
+    moved.x += apron * clamp(soft!.apron.sway - here.sway, SWAY_APART) * SMALL_CLOTH.apron * scale
+    moved.y -= apron * clamp(soft!.apron.puff - here.puff, SMALL_CLOTH.behind) * SMALL_CLOTH.apron * CLOTH_LIMITS.rise * scale
+  }
+
+  const deform: Deform = (point: Point): Point => {
     let { x, y } = point
     const dx = point.x - lines.x
     if (bow) {
       const near = 1 - Math.hypot(point.x - bow.x, point.y - bow.y) / bow.reach
-      if (near > 0)
+      if (near > 0) {
+        x += bow.to * smooth(near)
         y += bow.by * smooth(near)
+      }
     }
     // 1 at the hem, and nothing at the waist and under the soles.
     const depth = point.y <= lines.hem
       ? smooth((point.y - lines.waist) / length)
       : 1 - smooth((point.y - lines.hem) / under)
-    if (depth > 0) {
+    if (depth > 0 && skirt) {
       const outer = smooth((Math.abs(dx) - lines.legs) / spread)
-      x += depth * (flare * clamp(dx, lines.half) + sway * (0.25 + 0.75 * outer))
-      y -= depth * rise * outer
+      const u = clamp(dx / lines.half, 1)
+      const here = hem ? { puff: across(hem.puff, u), sway: across(hem.sway, u) } : { puff, sway: sway / scale }
+      x += depth * (here.puff * CLOTH_LIMITS.flare * clamp(dx, lines.half) + here.sway * scale * (0.25 + 0.75 * outer))
+      y -= depth * here.puff * CLOTH_LIMITS.rise * scale * outer
+      if (hem) {
+        const moved = { x, y }
+        softened(point, moved, depth, dx, outer, here)
+        x = moved.x
+        y = moved.y
+      }
     }
     if (tips !== 0) {
       const down = point.y <= lines.hem ? smooth((point.y - lines.chin!) / fromChin) : depth
@@ -246,4 +331,7 @@ export function createClothDeform(lines: ClothLines, state: Readonly<ClothState>
     }
     return x === point.x && y === point.y ? point : { x, y }
   }
+  // The highest point that this move reaches.
+  deform.top = Math.min(lines.waist, bow ? bow.y - bow.reach : lines.waist, tips !== 0 ? lines.chin! : lines.waist)
+  return deform
 }
