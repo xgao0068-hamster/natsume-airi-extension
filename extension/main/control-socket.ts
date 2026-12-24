@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { AiriChatState, ControlCommand, ControlEvent } from '../shared'
+import type { AiriChatState, ControlCommand, ControlEvent, FallEntry } from '../shared'
 import type { Guard } from './guard'
 import type { LineEvent } from './line-buffer'
 import type { Logger } from './ports'
@@ -24,6 +24,8 @@ export interface ControlSocketOptions {
   onCommand: (command: ControlCommand) => unknown
   /** Answers `airi-state`. Without it the answer is `unknown`. */
   readAiriState?: () => Promise<AiriChatState>
+  /** Answers `falls`. Without it the list is empty. */
+  readFalls?: () => readonly FallEntry[]
   /** Connections at the same time. More are closed at once. The default is 8. */
   maxConnections?: number
   /** A connection that sends nothing for this time is closed. The default is 60 seconds. */
@@ -121,7 +123,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   const connections = new Set<Socket>()
   let subscriber: Socket | undefined
   const usable = (socket: Socket): boolean => !socket.destroyed && socket.writable
-  function reply(socket: Socket, body: Record<string, string | boolean>): void {
+  function reply(socket: Socket, body: Record<string, string | boolean | readonly FallEntry[]>): void {
     if (usable(socket))
       socket.write(`${JSON.stringify({ v: 1, ...body })}\n`)
   }
@@ -171,6 +173,10 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
           void Promise.resolve(options.readAiriState?.() ?? 'unknown')
             .catch(() => 'unknown')
             .then(state => reply(socket, { ok: true, state }))
+          continue
+        }
+        if (parsed.value.type === 'falls') {
+          reply(socket, { ok: true, falls: options.readFalls?.() ?? [] })
           continue
         }
         const done = options.onCommand(parsed.value)

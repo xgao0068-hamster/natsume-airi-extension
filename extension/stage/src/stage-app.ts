@@ -66,9 +66,17 @@ export async function startStage(bridge: StageBridge): Promise<void> {
 
   const seatView = new SeatHintView({
     line: required('seat-hint'),
+    ghost: required('seat-ghost'),
+    figure: () => scene?.body.body,
     board: required('seat-board'),
     windowSize: () => ({ width: window.innerWidth, height: window.innerHeight }),
   })
+
+  // The swing is placed again when the window or the figure changes.
+  let swinging = false
+  function placeSwing(): void {
+    seatView.setBoard(swinging, scene?.body.body, scene?.poses?.sit.seatY)
+  }
 
   /**
    * Tells the main layer where the drawn body is in the window. The body process stands her feet on
@@ -122,6 +130,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     bubbleRect: () => bubble.currentRect,
     onGeometry: () => {
       publishFigure()
+      placeSwing()
       bubble.relayout()
     },
   })
@@ -215,11 +224,12 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         if (message.state === 'standing')
           pointer.cancelDrag()
         stage.setMotion(message.state, message.vx, message.vy, message.impact, message.calm)
-        // The board is under her while she sits below the top edge of a window. It closes when she leaves.
-        seatView.setBoard(message.state === 'sitting' && message.board === true, stage.body.body, stage.poses?.sit.seatY)
-        // The line is only for a body that is held.
+        // The swing is under her while she sits below the top edge of a window. It fades when she leaves.
+        swinging = message.state === 'sitting' && message.board === true
+        placeSwing()
+        // The line is only for a body that is held. The swing took the place of the board above.
         if (message.state !== 'held')
-          seatView.setHint(undefined)
+          seatView.clearHint()
         return
       case 'seat.hint':
         if (message.state === 'off' || message.x1 === undefined || message.x2 === undefined || message.y === undefined)
@@ -232,6 +242,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   window.addEventListener('resize', () => {
     resolutionWatch.check()
     stage.resize({ width: window.innerWidth, height: window.innerHeight })
+    placeSwing()
     bubble.relayout()
     publishFigure()
   })

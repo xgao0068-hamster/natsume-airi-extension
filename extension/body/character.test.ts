@@ -1107,7 +1107,7 @@ describe('sitting on the board below a window at the top of the screen (B16)', (
     expect(t.last().y).toBeCloseTo(25)
   })
 
-  it('follows the window down and falls when the window goes up so that her head would leave the work area', () => {
+  it('follows the window down and up, and stays on the board when the window goes above the screen', () => {
     const t = setup()
     sitBelow(t)
     const rows = (y: number) => [{ ...TOP, y }]
@@ -1117,11 +1117,11 @@ describe('sitting on the board below a window at the top of the screen (B16)', (
     t.character.onSnapshot(snapshot(rows(100)))
     expect(t.last().y).toBeCloseTo(100 + 113 * K_SIT + SEAT_DROP - WINDOW_HEIGHT)
     expect(t.character.status().sitting).toEqual({ below: true })
-    // 110 points in 0.1 s is below the speed that shakes her off, so only the room above can make her fall.
     t.env.advance(0.1)
     t.character.onSnapshot(snapshot(rows(-10)))
-    expect(t.character.status().mode).toBe('air')
-    expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-shake')
+    t.env.advance(2)
+    expect(t.character.status()).toMatchObject({ mode: 'stand', sitting: { below: true } })
+    expect(t.last().y).toBeCloseTo(25)
   })
 })
 
@@ -1525,5 +1525,155 @@ describe('sitting on a full-screen window', () => {
     t.env.advance(1.5)
     settle(t)
     expect(t.character.status()).toMatchObject({ ground: { kind: 'dock' }, sitting: undefined })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// What may and may not take her off the board
+// ---------------------------------------------------------------------------
+
+describe('staying on the board of a full-screen window or of one at the top of the screen', () => {
+  const display = { x: 0, y: 0, width: 1440, height: 960 }
+  const full: Row = { id: 23, pid: 230, x: 0, y: 0, w: 1440, h: 960 }
+  const world: Partial<WorldInfo> = { displayBounds: [display], sit: SIT }
+  /** A window over the right part of the screen, where she sits at x = 500. It is far less than half of the screen. */
+  const popup: Row = { id: 60, pid: 600, x: 300, y: 100, w: 500, h: 400 }
+  /** A window of another application over two thirds of the screen. */
+  const cover: Row = { id: 61, pid: 610, x: 0, y: 0, w: 1440, h: 640 }
+
+  function onFull(extra: Partial<WorldInfo> = {}) {
+    const t = setup({ ...world, ...extra })
+    t.start()
+    t.character.onSnapshot(snapshot([full]))
+    hold(t, 400, 0, 500, 100)
+    t.env.advance(0.2)
+    t.character.release(0, 0, 400, 0, 500, 100)
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'window', id: 23, board: true }, sitting: { below: true } })
+    return t
+  }
+
+  /** Gives a new list after a short time. */
+  function show(t: Fixture, rows: Row[], seconds = 0.1) {
+    t.env.advance(seconds)
+    t.character.onSnapshot(snapshot(rows))
+  }
+
+  const seated = { mode: 'stand', ground: { kind: 'window', id: 23 }, sitting: { below: true } }
+  const reasons = (t: Fixture) => t.frames.flatMap(frame => frame.fell ? [frame.fell] : [])
+
+  // Old code: `windowMoved` started the fall itself when the new seat did not fit, before anything was checked again.
+  it('keeps the seat through a moment of wrong geometry', () => {
+    const t = onFull()
+    show(t, [{ ...full, w: 1200, h: 800 }])
+    t.character.setWorld({ ...WORLD, ...world })
+    show(t, [full])
+    t.env.advance(2)
+    expect(t.character.status()).toMatchObject(seated)
+    expect(reasons(t)).toEqual([])
+  })
+
+  // Old code: the screen did not look full screen for a moment, so the edge was above the work area: `no-room-above`.
+  it('does not move or fall when the screen does not look full screen for a moment', () => {
+    const t = onFull()
+    const y = t.last().y
+    show(t, [{ ...full, x: 40 }])
+    t.character.setWorld({ ...WORLD, ...world })
+    expect(t.character.status()).toMatchObject(seated)
+    expect(t.last().y).toBe(y)
+    show(t, [full])
+    t.env.advance(2)
+    expect(t.character.status()).toMatchObject(seated)
+    expect(t.last().y).toBe(y)
+  })
+
+  // Old code: any window that touched her body covered her, at the check of every second.
+  it('keeps the seat under a popup, a notice, and a small window over her', () => {
+    const t = onFull()
+    show(t, [popup, full])
+    t.env.advance(3)
+    show(t, [{ id: 62, pid: 620, x: 400, y: 150, w: 300, h: 80 }, popup, full])
+    t.env.advance(3)
+    expect(t.character.status()).toMatchObject(seated)
+    expect(reasons(t)).toEqual([])
+  })
+
+  // Old code: two changes in a row were a drag, and a fast one shook her off.
+  it('is not shaken by a window that changes several times in a row', () => {
+    const t = onFull()
+    for (const x of [300, -300, 300, -300])
+      show(t, [{ ...full, x }], 0.016)
+    show(t, [full], 0.016)
+    t.env.advance(2)
+    expect(t.character.status()).toMatchObject(seated)
+    expect(reasons(t)).toEqual([])
+    expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-shake')
+  })
+
+  it('keeps the seat when the window is missing for less than the wait', () => {
+    const t = onFull()
+    show(t, [])
+    show(t, [full], 0.7)
+    t.env.advance(2)
+    expect(t.character.status()).toMatchObject(seated)
+    expect(reasons(t)).toEqual([])
+  })
+
+  it('keeps the seat when the window list is lost and soon comes back', () => {
+    const t = onFull()
+    t.character.windowsLost()
+    show(t, [full], 0.5)
+    t.env.advance(2)
+    expect(t.character.status()).toMatchObject(seated)
+  })
+
+  it('falls when the window is closed, after the wait', () => {
+    const t = onFull()
+    show(t, [])
+    t.env.advance(0.7)
+    expect(t.character.status()).toMatchObject(seated)
+    t.env.advance(0.2)
+    expect(t.character.status().sitting).toBeUndefined()
+    expect(reasons(t)).toEqual(['closed'])
+  })
+
+  it('falls when the window leaves full screen and stays so', () => {
+    const t = onFull()
+    show(t, [{ ...full, x: 100, y: 100, w: 900, h: 600 }])
+    t.env.advance(1)
+    expect(t.character.status().sitting).toBeUndefined()
+    expect(reasons(t)).toEqual(['left-full-screen'])
+  })
+
+  it('falls when she is left on another desktop', () => {
+    const t = onFull()
+    t.character.onSpaceChange()
+    show(t, [])
+    t.env.advance(1)
+    expect(t.character.status().sitting).toBeUndefined()
+    expect(reasons(t)).toEqual(['space-change'])
+  })
+
+  it('falls when another window covers at least half of hers', () => {
+    const t = onFull()
+    show(t, [cover, full])
+    t.env.advance(1)
+    expect(t.character.status().sitting).toBeUndefined()
+    expect(reasons(t)).toEqual(['covered'])
+  })
+
+  it('falls when a game starts, and tells why', () => {
+    const t = onFull()
+    t.character.setGame(true)
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'dock' } })
+    expect(reasons(t)).toEqual(['game'])
+  })
+})
+
+describe('the reason why she left a window', () => {
+  it('goes with the frame of the fall on an ordinary window too, and only once', () => {
+    const t = setup()
+    standOnWindow4(t)
+    t.character.windowsLost()
+    expect(t.frames.filter(frame => frame.fell).map(frame => frame.fell)).toEqual(['windows-lost'])
   })
 })

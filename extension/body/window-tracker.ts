@@ -30,6 +30,11 @@ export interface GroundState {
   /** She was put there by hand. */
   seatedByDrag?: boolean
   fullscreen?: boolean
+  /**
+   * She sits on the board below the top edge: a full-screen window, or one at the top of the screen. The character
+   * then decides itself when she falls, and the follower neither shakes her off nor checks what covers her.
+   */
+  board?: boolean
 }
 
 export type MoveResult
@@ -253,7 +258,7 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
   function checkCovered(why: CheckReason, again?: boolean) {
     const n = host.character()
     const ground = n?.ground()
-    if (!(n && ground && st.id !== undefined && ground.kind === 'window') || st.spaceCheck)
+    if (!(n && ground && st.id !== undefined && ground.kind === 'window') || ground.board || st.spaceCheck)
       return
     if (away())
       return
@@ -305,12 +310,12 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
     if (st.last && st.last.t !== undefined && t > st.last.t)
       st.v = [(f.x - st.last.x) / (t - st.last.t), (f.y - st.last.y) / (t - st.last.t)]
     st.last = { x: f.x, y: f.y, t }
-    const why = st.shaker?.feed(f.x, f.y, t)
-    if (why)
-      return drop(`shaken:${why}`, 'shake', st.v[0], Math.min(0, st.v[1]))
     const n = host.character()
     if (!n)
       return stopTrack()
+    const why = n.ground().board ? undefined : st.shaker?.feed(f.x, f.y, t)
+    if (why)
+      return drop(`shaken:${why}`, 'shake', st.v[0], Math.min(0, st.v[1]))
     const moved = n.windowMoved(f, false, undefined, undefined, rows)
     if (!moved.ok) {
       host.log('window', { fall: moved.reason })

@@ -312,6 +312,43 @@ export type BodyInbound = InferOutput<typeof bodyInboundSchema>
 // Body process -> main layer
 // ---------------------------------------------------------------------------
 
+/**
+ * Why she left a window that she stood or sat on: a short code, with no window title, application name, or number.
+ */
+export const FALL_REASONS = [
+  'closed',
+  'minimized',
+  'app-hidden',
+  'window-gone',
+  'window-hidden-after-space-change',
+  'space-change',
+  'covered',
+  'shaken',
+  'moved-by-other',
+  'fullscreen',
+  'left-full-screen',
+  'window-too-narrow',
+  'no-room-above',
+  'card-too-narrow',
+  'would-cover-selection',
+  'no-seat',
+  'pushed',
+  'windows-lost',
+  'unreadable',
+  'game',
+  'unknown',
+] as const
+export type FallReason = typeof FALL_REASONS[number]
+
+/** How many of the latest reasons the main layer keeps. */
+export const FALL_LOG_SIZE = 20
+
+/** One entry of the answer to `falls`: the time in UTC and the code. */
+export interface FallEntry {
+  at: string
+  reason: FallReason
+}
+
 const standingOn = variant('kind', [
   strictObject({ kind: literal('air') }),
   strictObject({ kind: literal('dock') }),
@@ -341,6 +378,8 @@ export const bodyOutboundSchema = variant('type', [
     sitting: optional(strictObject({ below: boolean() })),
     /** She hit something since the last frame. */
     impact: optional(impact),
+    /** She left a window in this frame, and why. */
+    fell: optional(picklist(FALL_REASONS)),
     /**
      * `say-close` and `say-shake` ask for the line of a window that closed and of a window that shook her
      * off. The body process decides when to say them, one time in three. The text is in the main layer.
@@ -392,6 +431,11 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('subscribe') }),
   /** A question: the answer is `{"v":1,"ok":true,"state":<word>}` with one of `AIRI_CHAT_STATES`. It changes nothing. */
   strictObject({ v: version, type: literal('airi-state') }),
+  /**
+   * A question: the answer is `{"v":1,"ok":true,"falls":[{"at":<time>,"reason":<code>}]}` with the latest
+   * `FALL_LOG_SIZE` reasons why she left a window, the oldest first. It changes nothing.
+   */
+  strictObject({ v: version, type: literal('falls') }),
   /** Brings the official chat window to the front, as a double click on her does. */
   strictObject({ v: version, type: literal('open-chat') }),
   strictObject({

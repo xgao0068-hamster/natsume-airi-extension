@@ -1576,6 +1576,21 @@ describe('main layer: what a stop leaves behind', () => {
     expect(await sendCommand(t.socketPath, { v: 1, type: 'airi-state' })).toEqual([{ v: 1, ok: true, state: 'no-session' }])
   })
 
+  it('answers the falls question with the latest 20 reasons of the body frames, oldest first', async () => {
+    const t = await startReady({ body: true })
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'falls' })).toEqual([{ v: 1, ok: true, falls: [] }])
+    for (let seq = 1; seq <= 22; seq += 1) {
+      const fell = seq === 1 ? 'closed' : seq === 22 ? 'covered' : 'game'
+      t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq, x: 60, y: 80, standingOn: { kind: 'air' }, events: ['left-window'], fell })
+    }
+    const [reply] = await sendCommand(t.socketPath, { v: 1, type: 'falls' }) as Array<{ falls: Array<{ at: string, reason: string }> }>
+    expect(reply?.falls).toHaveLength(20)
+    expect(reply?.falls.at(-1)?.reason).toBe('covered')
+    expect(reply?.falls.some(fall => fall.reason === 'closed')).toBe(false)
+    expect(Number.isNaN(Date.parse(reply?.falls[0]?.at ?? ''))).toBe(false)
+    expect(Object.keys(reply?.falls[0] ?? {}).sort()).toEqual(['at', 'reason'])
+  })
+
   it('starts all the same when the session guard cannot start', async () => {
     const t = await setup()
     t.deps.guardOfficialSession = () => {

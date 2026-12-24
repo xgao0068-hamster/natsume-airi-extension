@@ -161,6 +161,18 @@ export function ownToolbar(seat: WindowRect, w: WindowRect): boolean {
     && w.h <= TOOLBAR.h && w.y <= seat.y + TOOLBAR.top
 }
 
+/**
+ * Whether one window of `front` covers at least half of the area of `seat`. A menu, a notice, the control bar
+ * of a player, and a small window stay below that.
+ */
+export function coversMost(seat: Rect, front: readonly Rect[]): boolean {
+  return front.some((w) => {
+    const width = Math.min(seat.x + seat.w, w.x + w.w) - Math.max(seat.x, w.x)
+    const height = Math.min(seat.y + seat.h, w.y + w.h) - Math.max(seat.y, w.y)
+    return width > 0 && height > 0 && width * height * 2 >= seat.w * seat.h
+  })
+}
+
 /** Whether two positions are nearly the same, by default within 2 points on each of the four numbers. */
 export function same(a: Rect | undefined, b: Rect | undefined, tol = 2): boolean {
   return a !== undefined && b !== undefined
