@@ -11,12 +11,18 @@
  * with the head too, away from the skirt. The rule knows the colors of her: the hair is warm brown, and her
  * clothes are pale, blue, or yellow.
  *
+ * The side directions have no hair that hangs, but their art paints a strip of the skirt and the apron along the
+ * outline into the hair behind (PRO-1272). The model moves that hair by other amounts than the skirt, so the strip
+ * came out as a ragged edge beside her. There each such point goes by as much as the nearest point of her clothes.
+ *
  * It does not touch the DOM, Pixi, or the Cubism Core, so a test can run it with plain objects.
  */
 
 import type { Point } from './figure-motion'
 import { turnOf } from './hair-field'
 import type { HairKind } from './hair-field'
+import { apply } from './mesh-deform'
+import type { Affine, MeshLayer } from './mesh-deform'
 
 /** The texture of a model as plain pixels, four bytes for each, from the top row down. */
 export interface Pixels {
@@ -67,6 +73,11 @@ const LEAST_HAIR = 0.5
 const MOST_HELD = 0.25
 /** The fewest points of a mesh that a held patch follows, so that it turns with the mesh. */
 const ANCHORS = 8
+/**
+ * Where the painted clothes follow, a point of a hair mesh this near to a point of the clothes, in model units,
+ * follows too when its triangles show some cloth or no hair: it is the rim of their outline.
+ */
+const RIM = 0.02
 /** A held point this near to its place is left where the model put it, in model units. */
 const STILL = 1e-4
 
@@ -117,6 +128,9 @@ interface Cloth {
   solid: number
   /** The triangles with no hair in them that join a held point to a free one, by their place in the indices. */
   seams: number[]
+  /** The points of the triangles that show hair, and of those that show cloth, in a patch or not. */
+  hairy: ReadonlySet<number>
+  clothy: ReadonlySet<number>
 }
 
 /** The patches that the points make where the triangles join them. */
@@ -197,7 +211,7 @@ function clothOf(core: PaintCore, drawable: number, image: Pixels, count: { hair
     const inside = triangle.filter(vertex => patchAt.has(vertex)).length
     return inside > 0 && inside < 3 && !locks.has(at) ? [at * 3] : []
   })
-  return { patches, solid: patches.length > 0 ? found.size : 0, seams }
+  return { patches, solid: patches.length > 0 ? found.size : 0, seams, hairy, clothy: found }
 }
 
 interface Candidate { drawable: number, vertex: number, point: Point }
@@ -216,6 +230,70 @@ function nearest(candidates: readonly Candidate[], to: Point): Candidate {
 }
 
 /**
+ * Whether the painted clothes of a direction of the body follow the clothes: the 3/4 and side ones. The front
+ * hangs its hair and holds them by patches. The back has no body under the hair to follow.
+ */
+export function paintFollowsAt(yawDeg: number): boolean {
+  return yawDeg !== 0 && Math.abs(yawDeg) < 135
+}
+
+/** The move of the meshes that puts the held points in their places, or `undefined` when all are there. */
+export function paintLayer(core: Pick<PaintCore, 'getDrawableVertices'>, pins: HairPins, toWindow: Affine): MeshLayer | undefined {
+  const { points, off } = pins.move(core)
+  if (off.size === 0)
+    return undefined
+  return (drawable) => {
+    const held = off.has(drawable) ? points.get(drawable) : undefined
+    return held && ((point, vertex) => {
+      const to = held.get(vertex)
+      return to ? apply(toWindow, to.x, to.y) : point
+    })
+  }
+}
+
+/** Holds each point of the patches under the chin where it rests by the nearest point of the other meshes. */
+function followPins(core: PaintCore, cloths: ReadonlyMap<number, Cloth>, others: readonly Candidate[], chin: number): HairPins {
+  const held = new Map<number, Set<number>>()
+  const links: Array<{ drawable: number, vertex: number, rest: Point, by: Candidate }> = []
+  for (const [drawable, cloth] of cloths) {
+    const vertices = core.getDrawableVertices(drawable)
+    const points = new Set<number>()
+    const painted = new Set(cloth.patches.flat())
+    for (let vertex = 0; vertex < vertices.length / 2; vertex += 1) {
+      const rest = pointAt(vertices, vertex)
+      // A piece on the head stays with the head.
+      if (rest.y > chin || others.length === 0 || (!painted.has(vertex) && cloth.hairy.has(vertex) && !cloth.clothy.has(vertex)))
+        continue
+      const by = nearest(others, rest)
+      if (!painted.has(vertex) && Math.hypot(by.point.x - rest.x, by.point.y - rest.y) > RIM)
+        continue
+      points.add(vertex)
+      links.push({ drawable, vertex, rest, by })
+    }
+    if (points.size > 0)
+      held.set(drawable, points)
+  }
+  const move: HairPins['move'] = (now) => {
+    const points = new Map<number, Map<number, Point>>()
+    const off = new Set<number>()
+    for (const { drawable, vertex, rest, by } of links) {
+      const at = pointAt(now.getDrawableVertices(by.drawable), by.vertex)
+      const to = { x: rest.x + at.x - by.point.x, y: rest.y + at.y - by.point.y }
+      const vertices = now.getDrawableVertices(drawable)
+      if (Math.abs(to.x - vertices[vertex * 2]!) > STILL || Math.abs(to.y - vertices[vertex * 2 + 1]!) > STILL)
+        off.add(drawable)
+      const mesh = points.get(drawable)
+      if (mesh)
+        mesh.set(vertex, to)
+      else
+        points.set(drawable, new Map([[vertex, to]]))
+    }
+    return { points, off }
+  }
+  return { held, move }
+}
+
+/**
  * Finds the painted clothes of the hair meshes, and what each patch goes with. It is to be called while every
  * parameter is at its default.
  *
@@ -229,6 +307,7 @@ export function findPins(
   kinds: ReadonlyArray<HairKind | undefined>,
   images: ReadonlyArray<Pixels>,
   chin: number,
+  options: { follow?: boolean } = {},
 ): { pins: HairPins } | { fault: 'hair-paint-unread' | 'hair-paint-unfit' } {
   const count = { hair: 0, cloth: 0 }
   const cloths = new Map<number, Cloth>()
@@ -250,13 +329,17 @@ export function findPins(
     const cloth = clothOf(core, drawable, image, count)
     points += vertices.length / 2
     solid += cloth.solid
-    if (cloth.solid > 0)
+    // A mesh with no patch of cloth may still have the rim of one.
+    if (cloth.solid > 0 || options.follow)
       cloths.set(drawable, cloth)
   }
   if (!(count.hair > (count.hair + count.cloth) * LEAST_HAIR))
     return { fault: 'hair-paint-unread' }
   if (solid > points * MOST_HELD)
     return { fault: 'hair-paint-unfit' }
+  // No hair hangs there, so no seam has to go, and a mesh at rest is drawn as before.
+  if (options.follow)
+    return { pins: followPins(core, cloths, others, chin) }
 
   const patches: Patch[] = []
   /** The points of the patches on the head. */

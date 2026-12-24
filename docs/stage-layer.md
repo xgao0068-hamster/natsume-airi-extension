@@ -106,6 +106,10 @@ and gives the turn back on the way down, so that from the ears on it goes straig
   that the corner of the skirt stays with the skirt. A triangle with no hair in it that joins such a patch to a
   lock is no longer drawn. A pose with
   new art of other colors needs the rule to be looked at again, or art with no clothes in the hair meshes.
+- In the 3/4 and side directions (`paintFollowsAt`) the art paints a strip of the skirt, the apron, and the bow
+  along their outline into the hair behind. The model moves that hair by other amounts than the clothes, so the strip
+  came out as a ragged edge. There each painted point, and each point of its dim rim, goes by as much as the nearest
+  point of the clothes. At rest nothing moves, and no triangle is dropped.
 - How far the head is turned is read from the face mesh of each frame, not from the parameters. In the models of
   this version, one unit of `ParamAngleZ` turns the head by 1 degree (the front, carried, and sit poses) and by
   0.03 degree (the side views), and one of `ParamBodyAngleZ` by 0.3 degree (0.1 in the back view). In the
