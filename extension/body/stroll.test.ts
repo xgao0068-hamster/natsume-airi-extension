@@ -204,6 +204,18 @@ describe('a walk on the top edge of a window', () => {
     expect(t.character.status().ground).toMatchObject({ kind: 'window', id: LOW.id })
   })
 
+  it('does not walk off the screen on a window that hangs over its side', () => {
+    const t = setup([FRONT, { ...LOW, w: 1200 }])
+    t.go({ x: 900, on: 'window' })
+    t.finish()
+    t.forget()
+    t.go({ x: 3000, on: 'here' })
+    t.finish()
+    expect(t.phases()).toContain('walk')
+    expect(middle(t)).toBeGreaterThan(1100)
+    expect(middle(t)).toBeLessThanOrEqual(1440)
+  })
+
   it('goes a little way back from the end', () => {
     const t = onWindow()
     t.go({ x: 1200, on: 'window', edge: 'back' })

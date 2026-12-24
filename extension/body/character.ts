@@ -1422,7 +1422,11 @@ export function createCharacter(deps: CharacterDeps) {
     if (ground.kind !== 'window' || ground.id === undefined)
       return undefined
     const found = platformSegments().find(s => s.id === ground.id && b.x >= s.lo - 1 && b.x <= s.hi + 1)
-    return found && { lo: found.lo, hi: found.hi, y: found.y, window: true, id: ground.id }
+    if (!found)
+      return undefined
+    // A window may hang off the desktop. She does not walk off with it.
+    const world = worldAt(b.x, found.y)
+    return { lo: Math.max(found.lo, world.left), hi: Math.min(found.hi, world.right), y: found.y, window: true, id: ground.id }
   }
 
   /** The walk that begins the way to a goal, or `undefined` when she does not walk for it. */
