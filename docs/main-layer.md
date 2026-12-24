@@ -222,18 +222,24 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
 
 - A scene (`life/scenes.ts`) is a chain of faces and actions with pauses, 5 to 10 seconds long. One comes
   every 2 to 4 minutes. `life/selector.ts` picks it by weight: the part of the day, her energy (0 to 100; it
-  falls while she stands, faster late at night, and rises while she sits), a cooldown of its own, and none of
-  the last four. While she sits only the scenes that keep her front come.
+  falls while she stands, faster late at night, and rises while she sits), how long nobody has been with her,
+  a cooldown of its own, and none of the last four. While she sits only the scenes that keep her front come.
+- Someone is with her when your hand is on her, a talk goes on, she speaks or her words are shown, or a
+  reaction to the desktop plays in full. A faded reaction does not count. For 3 minutes after that the quiet
+  scenes of her own (`solo`: a thought, fighting sleep, tidying, a stretch, a daydream, her feet) weigh half
+  and the others one and a half. From then to 20 minutes her own ones grow to twice and the others fall to half.
 - A reaction interrupts a scene. It goes on when that takes at most 3 seconds, and else it is dropped.
 - A pointer within 400 points that stays for half a second gets her eyes, then her head, and after a while her
   body turns 45 degrees. She blinks before she turns back, and does not turn to the same side again within 30
-  seconds. A pointer that moves fast gets only her eyes.
+  seconds. When it goes to the other side, she comes to the front and blinks first. A pointer that moves fast
+  gets only her eyes.
 - After 5 minutes of system idle time she naps on her feet. When you are back she starts awake, in full four
-  times a day and then only with a lift of her head. A greeting at the unlock is a part of this.
+  times a day and then only with a lift of her head. A greeting at the unlock is a part of this. When she does
+  not get to stand in time, the wake does not count and the greeting plays by itself.
 - After a throw, once she has reacted, she turns her back for 10 seconds, glances, and turns round. A hand on
   her head turns her round at once.
 - When the window under her closes, she looks down before she falls, and up at where it was after.
-- From 17 to 19, after 10 minutes without your hand, she looks at the sky with her back to you, once a day.
+- From 17 to 19, after 10 minutes with nobody with her, she looks at the sky with her back to you, once a day.
 - A desktop event of the same kind within 3 hours is full the first time, then a nod or a glance twice, then
   only her eyes (`life/fading.ts`). Your hand and the answers of a talk do not fade.
 - With a full-screen window on her display she only breathes, blinks, and looks.

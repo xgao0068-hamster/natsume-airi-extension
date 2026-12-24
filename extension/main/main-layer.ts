@@ -1085,6 +1085,7 @@ export class MainLayer {
   private handleAssistantMessage(text: string): void {
     if (this.disposed || this.quiet || !this.window)
       return
+    this.director.attend()
     // The later faces of the answer before this one are not shown over this one.
     this.clearFaceTimers()
     // Only counts and names go to the log. The text does not.
@@ -1100,6 +1101,7 @@ export class MainLayer {
   private handleToolCall(): void {
     if (this.disposed || this.quiet || !this.window)
       return
+    this.director.attend()
     const steps = planToolCall(this.reaction, this.deps.clock.now())
     this.deps.logger.info(logLine('chat-tool-call', { shown: steps.length > 0 }))
     this.runReaction(steps)
@@ -1275,8 +1277,10 @@ export class MainLayer {
         return
       case 'say':
         // The text is only shown. It goes to the stage and nowhere else.
-        if (!this.quiet)
+        if (!this.quiet) {
+          this.director.attend()
           this.postToStage({ v: 1, type: 'bubble.show', text: command.text })
+        }
         return
       case 'react':
         this.react(command.name)

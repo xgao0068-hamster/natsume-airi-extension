@@ -64,6 +64,12 @@ export class Away {
     return this.wakes.count <= WAKES_PER_DAY
   }
 
+  /** The wake that was counted last did not play. */
+  unwake(): void {
+    this.wokeAt = undefined
+    this.wakes.count = Math.max(0, this.wakes.count - 1)
+  }
+
   /** A greeting now would be the second one: the wake has it, or is about to. */
   absorbsGreeting(wall: number): boolean {
     return this.away || (this.wokeAt !== undefined && wall - this.wokeAt < GREET_MERGE_MS)

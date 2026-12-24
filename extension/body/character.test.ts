@@ -1779,4 +1779,17 @@ describe('the full-screen mark of a frame', () => {
     t.character.onSnapshot(snapshot([WINDOW_4]))
     expect(t.last().fullscreen).toBeUndefined()
   })
+
+  // A new body process after a restart: the main layer has forgotten the mark until a frame brings it.
+  it('is told by a new process, whether the windows or the world come first', () => {
+    const worldFirst = setup({ displayBounds: [DISPLAY] })
+    worldFirst.start()
+    worldFirst.character.onSnapshot(snapshot([{ id: 7, x: 0, y: 0, w: 1440, h: 900 }]))
+    expect(worldFirst.last().fullscreen).toBe(true)
+
+    const windowsFirst = setup({ displayBounds: [DISPLAY] })
+    windowsFirst.character.onSnapshot(snapshot([{ id: 7, x: 0, y: 0, w: 1440, h: 900 }]))
+    windowsFirst.start()
+    expect(windowsFirst.frames[0]?.fullscreen).toBe(true)
+  })
 })
