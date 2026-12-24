@@ -40,7 +40,7 @@ private func fail() -> Never {
 
 private final class Listener: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "natsume.beats")
-    var stream: SCStream?
+    private var running: SCStream?
 
     private var filtered = 0.0
     private var sumLow = 0.0
@@ -116,7 +116,7 @@ private final class Listener: NSObject, SCStreamOutput, SCStreamDelegate {
             } catch {
                 fail()
             }
-            self.stream = stream
+            self.running = stream
             stream.startCapture { error in
                 if error != nil { fail() }
             }

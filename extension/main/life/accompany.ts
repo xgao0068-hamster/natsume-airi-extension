@@ -2,12 +2,14 @@
  * What she does with a song and with osu!. The watchers say what happens (`watch/observers/music.ts` and
  * `osu.ts`); here is what she answers, and when she may.
  *
- * The first batch has no real beat. She moves at an easy speed of its own and does not try to hit the song.
+ * She moves at an easy speed of her own. While a song or osu! goes on, the beat of the sound is asked for
+ * (`watch/beats.ts`); when one is clear, her moves keep it, and without it or without the permission they
+ * stay at that easy speed.
  *
  * A game is a reason to be quiet for everything else, and this is the one thing that goes on in it: only for
  * osu!, without a voice, and during a play without a bubble, a step, or a jump.
  */
-import type { MusicEvent, OsuCue, OsuScreen } from '../../shared/desk'
+import type { BeatEstimate, MusicEvent, OsuCue, OsuScreen } from '../../shared/desk'
 import type { AccompanyAct, ActionName, GrooveMove } from '../../shared/performances'
 import type { Clock, TimerHandle } from '../ports'
 import type { Performance } from '../triggers'
@@ -66,6 +68,10 @@ export interface AccompanyHost {
   /** To which side the middle of the screen is from her: -1 is left. */
   inward: () => -1 | 1
   groove: (state: GrooveState) => void
+  /** Asks for the beat of the sound, or no more. */
+  listenBeats: (on: boolean) => void
+  /** The beat that her moves keep. `undefined`: none. */
+  keepBeat: (beat: BeatEstimate | undefined) => void
   /** A play goes on, or ended. */
   playing: (on: boolean) => void
   facing: (degrees: number) => void
@@ -117,6 +123,9 @@ export class Accompany {
   private sent: GrooveState = NO_GROOVE
   private sentPlaying = false
   private sentFacing = 0
+  private beatsOn = true
+  private sentBeats = false
+  private keeping = false
 
   constructor(private readonly host: AccompanyHost) {}
 
@@ -128,6 +137,15 @@ export class Accompany {
   /** osu! is in front, and she keeps you company. */
   get company(): boolean {
     return this.osu.screen !== 'none' && !this.host.osuStill()
+  }
+
+  /** What the watch process heard. It is dropped when nothing is asked for any more. */
+  beat(estimate: BeatEstimate | undefined): void {
+    const kept = this.sentBeats ? estimate : undefined
+    if (!kept && !this.keeping)
+      return
+    this.keeping = kept !== undefined
+    this.host.keepBeat(kept)
   }
 
   dispose(): void {
@@ -143,6 +161,7 @@ export class Accompany {
 
   /** A new page of the stage knows nothing of what was sent. */
   reset(): void {
+    this.keeping = false
     this.sent = NO_GROOVE
     this.sentPlaying = false
     this.sentFacing = 0
@@ -218,6 +237,8 @@ export class Accompany {
     }
     this.later(this.musicSteps, this.movesAt - this.host.clock.now(), () => this.apply())
     this.step()
+    // The beat is asked for at once, so that it is known when she starts to move.
+    this.apply()
   }
 
   private endSong(state: 'off' | 'paused'): void {
@@ -405,6 +426,10 @@ export class Accompany {
         return
       case 'music.stop':
         return this.song('stop')
+      case 'beats.on':
+      case 'beats.off':
+        this.beatsOn = act === 'beats.on'
+        return this.apply()
       case 'osu.select':
         return this.game({ screen: 'select', move: true })
       case 'osu.play':
@@ -427,6 +452,16 @@ export class Accompany {
   private apply(): void {
     const play = this.osu.screen === 'play'
     const joins = play && this.osu.move && !this.host.osuStill()
+    // The sound is listened to only while osu! is in front or a song plays, and only while she may move to it.
+    const listen = this.beatsOn && (this.osu.screen === 'none'
+      ? this.music === 'playing' && !this.host.still()
+      : this.osu.move && !this.host.osuStill())
+    if (listen !== this.sentBeats) {
+      this.sentBeats = listen
+      this.host.listenBeats(listen)
+      if (!listen)
+        this.beat(undefined)
+    }
     let groove = NO_GROOVE
     if (joins)
       groove = { move: 'nod', bpm: this.playBpm, level: PLAY_LEVEL, relax: 0 }

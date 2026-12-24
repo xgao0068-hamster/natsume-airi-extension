@@ -279,6 +279,9 @@ export const ACCOMPANY_ACTS = [
   'music.pause',
   'music.big',
   'music.stop',
+  /** Whether she keeps the beat of the sound, for a comparison: it starts on. */
+  'beats.on',
+  'beats.off',
   'osu.select',
   'osu.play',
   'osu.pass',

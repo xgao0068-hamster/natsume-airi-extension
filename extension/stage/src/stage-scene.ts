@@ -3,7 +3,7 @@ import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
 import type { BreathFrame } from './breath'
 import type { Rates } from './governor'
-import type { GrooveFrame, GrooveInput } from './groove'
+import type { GrooveBeat, GrooveFrame, GrooveInput } from './groove'
 import type { ClothCore, ClothModel } from './cloth-field'
 import type { Eyelid } from './face-life'
 import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
@@ -1409,6 +1409,10 @@ export class StageScene {
 
   setGroove(input: GrooveInput): void {
     this.groove.set(input)
+  }
+
+  syncGroove(beat: GrooveBeat | undefined): void {
+    this.groove.sync(beat, performance.now())
   }
 
   setGameMode(on: boolean): void {

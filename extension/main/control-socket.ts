@@ -31,6 +31,8 @@ export interface ControlSocketOptions {
   readMoved?: () => readonly string[]
   /** The places that you put her at, for the question `places`. */
   readPlaces?: () => RoamingStatus
+  /** Answers `beats`: whether the beat of the sound is listened to, and whether it may be. */
+  readBeats?: () => Record<string, unknown>
   /** The subscriber is gone and no other one took its place. */
   onSubscriberGone?: () => void
   /** A connection subscribed. */
@@ -203,6 +205,10 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
         }
         if (parsed.value.type === 'places') {
           reply(socket, { ok: true, ...(options.readPlaces?.() ?? { places: [], stay: false }) })
+          continue
+        }
+        if (parsed.value.type === 'beats') {
+          reply(socket, { ok: true, ...(options.readBeats?.() ?? { listening: false, permission: 'unknown', failed: false }) })
           continue
         }
         if (parsed.value.type === 'moved') {

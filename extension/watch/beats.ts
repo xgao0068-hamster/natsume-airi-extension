@@ -12,8 +12,10 @@ import type { Scheduler } from './say'
 
 /** The loudness below which a piece is silence. */
 export const SILENCE = 0.001
-/** After this long with only silence the program ends. */
+/** After this long with no sound the program ends: silence, and also nothing at all. */
 export const SILENT_MS = 4000
+/** The first sound comes after the start of the program and of the stream. */
+export const START_MS = 2000
 /** It looks again this soon, then twice as late each time, up to the longest wait. */
 export const RETRY_SECONDS = 10
 export const RETRY_MAX_SECONDS = 60
@@ -24,7 +26,9 @@ export const WINDOW_MS = 8000
 export const MIN_MS = 4000
 export const ESTIMATE_EVERY_MS = 1000
 /** How clear the repeat has to be, from 0 to 1. */
-export const MIN_CONFIDENCE = 0.12
+export const MIN_CONFIDENCE = 0.2
+/** A sound whose loudness never rises more than this has no beat, however regular it is. */
+const MIN_RISE = 0.05
 /** Beats closer than this are too many to move to: she takes every second one. */
 export const DOUBLE_BELOW_MS = 480
 const MIN_PERIOD_MS = 333
@@ -122,6 +126,8 @@ export class BeatTracker {
 
   private estimate(): Tracked | undefined {
     const n = this.onsets.length
+    if (Math.max(...this.onsets) < MIN_RISE)
+      return undefined
     const soft = this.onsets.map((value, i) => 0.25 * (this.onsets[i - 1] ?? 0) + 0.5 * value + 0.25 * (this.onsets[i + 1] ?? 0))
     const centre = mean(soft)
     const x = soft.map(value => value - centre)
@@ -234,8 +240,7 @@ export function createBeats(deps: BeatsDeps) {
   let failures = 0
   let permission: BeatPermission = 'unknown'
   let failed = false
-  /** How long only silence came. */
-  let silentMs = 0
+  let cancelQuiet: (() => void) | undefined
   /** She speaks until this time, and what is heard then is not the song. */
   let heldUntil = 0
   let told = false
@@ -252,7 +257,6 @@ export function createBeats(deps: BeatsDeps) {
 
   const forget = (): void => {
     tracker.reset()
-    silentMs = 0
     if (!told)
       return
     told = false
@@ -260,6 +264,8 @@ export function createBeats(deps: BeatsDeps) {
   }
 
   const halt = (): void => {
+    cancelQuiet?.()
+    cancelQuiet = undefined
     const running = kill
     kill = undefined
     running?.()
@@ -271,6 +277,18 @@ export function createBeats(deps: BeatsDeps) {
     cancelRetry = deps.time.after(seconds, () => {
       cancelRetry = undefined
       start()
+    })
+  }
+
+  /** Ends the program when no sound comes for this long, and looks again later. */
+  const awaitSound = (ms: number): void => {
+    cancelQuiet?.()
+    cancelQuiet = deps.time.after(ms / 1000, () => {
+      cancelQuiet = undefined
+      halt()
+      report()
+      retry(retrySeconds)
+      retrySeconds = Math.min(RETRY_MAX_SECONDS, retrySeconds * 2)
     })
   }
 
@@ -286,20 +304,12 @@ export function createBeats(deps: BeatsDeps) {
       broke()
       return
     }
-    if (deps.time.now() * 1000 < heldUntil)
+    if (deps.time.now() * 1000 < heldUntil) {
+      awaitSound(SILENT_MS)
       return
-    if (line.full.every(value => value < SILENCE)) {
-      silentMs += line.full.length * line.hop
-      if (silentMs >= SILENT_MS) {
-        halt()
-        report()
-        retry(retrySeconds)
-        retrySeconds = Math.min(RETRY_MAX_SECONDS, retrySeconds * 2)
-        return
-      }
     }
-    else {
-      silentMs = 0
+    if (line.full.some(value => value >= SILENCE)) {
+      awaitSound(SILENT_MS)
       retrySeconds = RETRY_SECONDS
       failures = 0
     }
@@ -365,6 +375,7 @@ export function createBeats(deps: BeatsDeps) {
       end()
     }
     failed = false
+    awaitSound(START_MS + SILENT_MS)
     report()
   }
 

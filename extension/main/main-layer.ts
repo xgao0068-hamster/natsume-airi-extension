@@ -7,7 +7,7 @@ import type { BodyState } from './director'
 import type { PetPart } from './life/petting'
 import type { AccompanyAct } from '../shared/performances'
 import type { OfficialWindow } from './official-windows'
-import type { DeskQuietReason } from '../shared/desk'
+import type { BeatPermission, DeskQuietReason } from '../shared/desk'
 import type { MovedItem } from './moved'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
 import type { SummonState } from './raycast-greet'
@@ -242,6 +242,8 @@ export class MainLayer {
   private readonly quietReasons = new Set<string>()
   /** The reasons of the desktop watchers. A `quiet` command neither sets nor clears them. */
   private readonly deskQuiet = new Set<DeskQuietReason>()
+  /** What the watch process said last about the beat, for the question `beats`. */
+  private beats: { listening: boolean, permission: BeatPermission, failed: boolean, period?: number } = { listening: false, permission: 'unknown', failed: false }
   private game = false
   /** Whether Hammerspoon has her own voice muted, as it told last. */
   private ownMuted: boolean | undefined
@@ -335,6 +337,8 @@ export class MainLayer {
       sitting: () => this.motion === 'sitting',
       inward: () => this.inward(),
       groove: state => this.postToStage({ v: 1, type: 'groove.set', ...state }),
+      listenBeats: on => this.desk?.listenBeats(on),
+      keepBeat: beat => this.postToStage({ v: 1, type: 'groove.beat', ...(beat ? { beat } : {}) }),
       playing: on => this.postToStage({ v: 1, type: 'stage.mode', game: on }),
       facing: degrees => this.postToStage({ v: 1, type: 'facing.set', degrees }),
       perform: (performed, inGame) => void this.director.accompany(performed, inGame),
@@ -568,6 +572,15 @@ export class MainLayer {
         osu: (state) => {
           if (!this.disposed)
             this.accompany.game(state)
+        },
+        beat: (beat) => {
+          if (this.disposed)
+            return
+          this.beats = { ...this.beats, period: beat?.period }
+          this.accompany.beat(beat)
+        },
+        beatState: (state) => {
+          this.beats = state ?? { ...this.beats, listening: false, failed: false, period: undefined }
         },
         act: (trigger) => {
           if (!this.disposed && this.window && !this.quiet && this.effectiveVisible())
@@ -1242,6 +1255,11 @@ export class MainLayer {
   private postToStage(message: StageInbound): void {
     if (message.type === 'bubble.show' || message.type === 'bubble.hide')
       this.speech?.bubbleChanged()
+    // Her own voice is not the song: the beat is not listened for while she speaks.
+    if (message.type === 'speech.start')
+      this.desk?.holdBeats(Math.min(600_000, message.durationMs + 300))
+    else if (message.type === 'speech.stop')
+      this.desk?.holdBeats(0)
     const window = this.window
     if (!window || window.isDestroyed())
       return
@@ -1400,6 +1418,8 @@ export class MainLayer {
         this.director.stop()
       this.lastSentVisible = visible
       this.postToStage({ v: 1, type: 'visibility.set', visible })
+      // Hidden, she does not move to a song, and nothing is listened to for it.
+      this.accompany.refresh()
     }
     this.enforceOfficial()
   }
@@ -1423,6 +1443,12 @@ export class MainLayer {
         return moved
       },
       readPlaces: () => this.roaming?.status() ?? { places: [], stay: false },
+      readBeats: () => ({
+        listening: this.beats.listening,
+        permission: this.beats.permission,
+        failed: this.beats.failed,
+        ...(this.beats.listening && this.beats.period ? { period: this.beats.period } : {}),
+      }),
       onSubscriberGone: () => {
         this.speech?.forgetSender()
         this.desk?.forgetSender()

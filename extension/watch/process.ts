@@ -17,6 +17,7 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 import { Japanese } from '../voice/ja'
+import { createBeats } from './beats'
 import { Host } from './host'
 import { watchInboundChannel } from './messages'
 import { OSU_APPS } from './observers/osu'
@@ -49,6 +50,10 @@ export interface WatchSystem {
   probe: () => Promise<boolean>
   nowPlaying: (netease: boolean) => Promise<NowPlaying | undefined>
   watchOsuLog: (line: (line: OsuLine) => void) => OsuTail
+  /** `natsume-beats --listen`, until the answer is called. */
+  listenBeats: (line: (line: string) => void, ended: () => void) => () => void
+  /** The line of `natsume-beats --check`. */
+  checkBeats: () => Promise<string | undefined>
 }
 
 /** The watchers that read each source of `natsume-sense`. */
@@ -69,6 +74,14 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
   let stopActivation: (() => void) | undefined
   let stopSources: (() => void)[] | undefined
   const send = (message: WatchOutbound): void => port.postMessage(message)
+
+  const beats = createBeats({
+    time: system.time,
+    listen: system.listenBeats,
+    check: system.checkBeats,
+    beat: beat => send({ v: 1, type: 'desk.beat', ...(beat ? { beat } : {}) }),
+    state: state => send({ v: 1, type: 'desk.beat-state', ...state }),
+  })
 
   const battery = (): void => {
     void system.readBattery().then((text) => {
@@ -107,8 +120,21 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       early.push(message)
       return
     }
+    if (message.type === 'desk.beats') {
+      beats.want(message.on)
+      return
+    }
+    if (message.type === 'desk.beats-hold') {
+      beats.hold(message.ms)
+      return
+    }
     host.handle(message)
+    if (message.type === 'desk.sync')
+      beats.sync()
     if (message.type === 'desk.start') {
+      // Said once at the start, so that a missing permission shows before the first song.
+      if (message.items.includes('music') || message.items.includes('osu'))
+        void beats.check()
       if (message.items.includes('battery') && batteryTimer === undefined) {
         battery()
         batteryTimer = setInterval(battery, BATTERY_MS)
@@ -148,6 +174,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
     stop() {
       clearInterval(heartbeat)
       clearInterval(batteryTimer)
+      beats.stop()
       stopActivation?.()
       stopSources?.forEach(stop => stop())
       host?.stop()
@@ -168,6 +195,7 @@ if (process.parentPort) {
   const helper = fileURLToPath(new URL('./natsume-windows', import.meta.url))
   const sense = fileURLToPath(new URL('./natsume-sense', import.meta.url))
   const nowPlayingScript = fileURLToPath(new URL('./nowplaying.js', import.meta.url))
+  const beatsHelper = fileURLToPath(new URL('./natsume-beats', import.meta.url))
   const osuLogs = join(homedir(), 'Library', 'Application Support', 'osu', 'logs')
   /** The two shortcuts of do-not-disturb write here, as for `watch/focus.lua`. */
   const focusFile = join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'focus')
@@ -203,6 +231,9 @@ if (process.parentPort) {
       return { playing: now?.playing ?? false, ...now, netease: true }
     },
     watchOsuLog: line => watchOsuLog(osuLogs, line),
+    // The parent of this process is the application, whose own sound is left out.
+    listenBeats: (line, ended) => streamLines(beatsHelper, ['--listen', String(process.pid), String(process.ppid)], line, ended),
+    checkBeats: () => run(beatsHelper, ['--check']),
     probe: async () => {
       try {
         const response = await net!.fetch(PROBE_URL, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })

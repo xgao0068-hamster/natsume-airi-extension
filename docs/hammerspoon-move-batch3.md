@@ -118,3 +118,31 @@ What she does, only while osu! is in front:
   playing", the power assertions, and the log of osu!.
 - No title or name leaves the place where it is read, except as a number that only says "the same one".
 - No new permission. Screen recording is not used in this part.
+
+## The beat of the song (second batch)
+
+The first batch moves at an easy speed of its own. The second one listens to the sound that the Mac plays, so
+that her moves land on the beat. It is new: Hammerspoon never had it.
+
+- **The beat of the official app is not used.** Its capture and its detector run inside the hidden
+  `beat-sync.html` window of AIRI, and its events go over the `BroadcastChannel` `airi::beat-sync`, which only
+  pages of the same origin and session receive. Her stage has a session of its own, and the main layer cannot
+  receive that channel. Reaching it would mean code injected into that window, which depends on an internal
+  message format, and would switch the beat sync of the official app on and off under your hand. So
+  `natsume-beats` (`extension/watch/beats.swift`) listens itself, and `extension/watch/beats.ts` finds the beat
+  with a small recognition of its own: the rise of the loudness, how well it repeats, and where its peaks are.
+- **Sound only.** It uses ScreenCaptureKit (macOS 13 or later). A stream of ScreenCaptureKit always has a
+  picture: here it is 2 by 2 points, at most one in a minute, and no output takes it. Only two numbers for
+  each 21 ms leave the program. The sound of AIRI itself is left out of the capture, and nothing is counted
+  while she speaks.
+- **The permission** is "Screen & System Audio Recording". macOS gives it to the application that is
+  responsible for the process, which for a helper that AIRI starts is `NatsumeAIRI`; the color picker of AIRI
+  uses the same grant for its helper (`docs/zhimo/mac-build.md` of the AIRI repository). The extension never
+  asks for it and never changes it: you switch it on in System Settings, and you may have to add `NatsumeAIRI`
+  with the "+" there and start it again. **(Mac)** the name that the list shows.
+- **Without it** she moves as in the first batch, and the control socket says so:
+  `{"v":1,"type":"beats"}` answers `{"v":1,"ok":true,"listening":false,"permission":"missing","failed":false}`.
+- **Only while it is needed:** while a song plays or osu! is in front, and she may move. It ends when that ends,
+  and after 4 seconds with no sound.
+- **To compare what it costs:** `act` with `beats.off` and `beats.on`.
+
