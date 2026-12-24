@@ -26,7 +26,7 @@ export const SIMPLIFIED_CHARS = [
 ].join('')
 
 const simplified = new Set(SIMPLIFIED_CHARS)
-const CJK_PUNCT = /[…—～·、，。！？：；“”‘’（）]/g
+const CJK_PUNCT = new RegExp('[…—～·、，。！？：；“”‘’（）]', 'g')
 
 /** A line of only ellipses and punctuation is not synthesized. */
 export function speakable(text: string): boolean {
