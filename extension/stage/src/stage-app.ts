@@ -10,6 +10,7 @@ import { sideTowardCenter, visibleAreaInWindow } from './bubble-layout'
 import { rectsEqual } from './geometry'
 import { StagePointer } from './pointer'
 import { DEFAULT_POSE_ID, POSES } from './pose'
+import { canvasResolution, watchResolution } from './resolution'
 import { SeatHintView } from './seat-hint-view'
 import { StageScene } from './stage-scene'
 
@@ -109,7 +110,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     pageUrl: window.location.href,
     pose: POSES[DEFAULT_POSE_ID],
     size: { width: window.innerWidth, height: window.innerHeight },
-    resolution: Math.min(2, window.devicePixelRatio || 1),
+    resolution: canvasResolution(window.devicePixelRatio),
     // One rectangle is kept for the bubble.
     maxRects: LIMITS.hitRects - 1,
     onShape: (next) => {
@@ -126,6 +127,12 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   })
   const stage = scene
   stage.start()
+
+  const resolutionWatch = watchResolution(
+    { devicePixelRatio: () => window.devicePixelRatio, matchMedia: query => window.matchMedia(query) },
+    resolution => stage.setResolution(resolution),
+  )
+  window.addEventListener('pagehide', () => resolutionWatch.dispose())
 
   // -------------------------------------------------------------------------
   // Messages from the main layer
@@ -220,6 +227,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   })
 
   window.addEventListener('resize', () => {
+    resolutionWatch.check()
     stage.resize({ width: window.innerWidth, height: window.innerHeight })
     bubble.relayout()
     publishFigure()

@@ -41,6 +41,7 @@ import { artInWindow, computeStandFit, faceRegion } from './placement'
 import { anchorsUrl, POSES, PRELOAD_POSE_IDS, poseManifestUrl, poseOfMotion } from './pose'
 import { canvasPointInWindow, parsePoseAnchors, poseChinInWindow, poseFit, poseGeometry } from './pose-anchors'
 import { createPoseMotion, writePose } from './pose-motion'
+import { applyResolution } from './resolution'
 import { SymbolView } from './symbol-view'
 import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from './symbols'
 
@@ -177,6 +178,7 @@ export class StageScene {
   private faceRect: Rect | undefined
 
   private size: Size
+  private resolution: number
   private mask: Mask
   private lastShapeAt = Number.NEGATIVE_INFINITY
   private lastMask: Mask | undefined
@@ -204,6 +206,7 @@ export class StageScene {
   private constructor(private readonly options: StageSceneOptions, app: Application) {
     this.app = app
     this.size = options.size
+    this.resolution = options.resolution
     this.mask = createMask(options.size.width, options.size.height, maskCellPx)
     this.symbolView = new SymbolView(options.marks)
     app.stage.addChild(this.figure)
@@ -575,6 +578,18 @@ export class StageScene {
     this.updateShape(true)
   }
 
+  /**
+   * The screen changed its ratio. The canvases get the new resolution and are drawn at once. Everything in
+   * CSS pixels stays: the place, the hit mask, the pose, and a turn that runs.
+   */
+  setResolution(resolution: number): void {
+    if (this.destroyed || !applyResolution(this.app.renderer, resolution, this.size))
+      return
+    this.resolution = resolution
+    this.app.render()
+    this.drawSymbols()
+  }
+
   /** The area of the body in the window and the face in it. They are `undefined` until the body is measured. */
   get body(): { body: Rect | undefined, face: Rect | undefined } {
     return { body: this.bodyRect, face: this.faceRect }
@@ -648,7 +663,7 @@ export class StageScene {
           reducedMotion: this.reducedMotion,
         })
       : []
-    this.symbolView.draw(marks, this.size, this.options.resolution)
+    this.symbolView.draw(marks, this.size, this.resolution)
   }
 
   // ---------------------------------------------------------------------------
@@ -1003,7 +1018,7 @@ export class StageScene {
       this.app.stop()
       // A mark does not wait for her to be shown again.
       this.symbols.clear()
-      this.symbolView.clear(this.size, this.options.resolution)
+      this.symbolView.clear(this.size, this.resolution)
     }
     else
       this.app.start()
