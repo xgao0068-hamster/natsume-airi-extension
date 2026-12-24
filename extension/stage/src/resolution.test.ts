@@ -62,8 +62,8 @@ function watched(start: number) {
 const SIZE = { width: 216, height: 312 }
 
 describe('the resolution of the canvas', () => {
-  it('follows the screen, up to 2', () => {
-    expect([1, 1.5, 2, 3, 0].map(canvasResolution)).toEqual([1, 1.5, 2, 2, 1])
+  it('is twice as fine as the screen, up to 4', () => {
+    expect([1, 1.5, 2, 3, 0].map(canvasResolution)).toEqual([2, 3, 4, 4, 2])
   })
 
   it('gives a new backing size when only the ratio changed, and keeps the CSS size', () => {
@@ -85,7 +85,7 @@ describe('the watch of the screen ratio', () => {
   it.each([[1, 2], [2, 1]])('tells a change from %d to %d', (from, to) => {
     const { display, seen } = watched(from)
     display.move(to)
-    expect(seen).toEqual([from, to])
+    expect(seen).toEqual([from * 2, to * 2])
   })
 
   it('tells every change of many, with one listener at a time', () => {
@@ -94,21 +94,21 @@ describe('the watch of the screen ratio', () => {
       display.move(ratio)
       expect(display.listeners()).toBe(1)
     }
-    expect(seen).toEqual([1, 2, 1, 2, 1, 2])
+    expect(seen).toEqual([2, 4, 2, 4, 2, 4])
   })
 
   it('tells nothing while the ratio stays', () => {
     const { display, seen, watch } = watched(2)
     watch.check()
     display.move(2)
-    expect(seen).toEqual([2])
+    expect(seen).toEqual([4])
   })
 
   it('still hears the next change after one above the limit', () => {
     const { display, seen } = watched(2)
     display.move(3)
     display.move(1)
-    expect(seen).toEqual([2, 2, 1])
+    expect(seen).toEqual([4, 4, 2])
   })
 
   it('finds on a check a change that no event told, and listens at the new ratio', () => {
@@ -116,7 +116,7 @@ describe('the watch of the screen ratio', () => {
     display.set(2)
     watch.check()
     display.move(1)
-    expect(seen).toEqual([1, 2, 1])
+    expect(seen).toEqual([2, 4, 2])
   })
 
   it('tells nothing after it is disposed, and keeps no listener', () => {
@@ -124,7 +124,7 @@ describe('the watch of the screen ratio', () => {
     watch.dispose()
     display.move(2)
     watch.check()
-    expect(seen).toEqual([1])
+    expect(seen).toEqual([2])
     expect(display.listeners()).toBe(0)
   })
 })
