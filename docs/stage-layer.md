@@ -205,13 +205,30 @@ a wooden board with a lit top and a dark front on the seat line, knots, and a so
 takes no mouse. It drops from above in 250 ms with a small bounce, does not move while she sits, and fades when she
 leaves. With reduced motion it only fades.
 
+### The gestures
+
+`models/natsume/wave/`, `chin/`, and `hips/` are suites with the front only, on the canvas of the standing pose, with
+the head and the feet at the same places. So they need no anchors, and a change to one does not move her. The wave
+and the chin on the hand are the art with the repaired arms and the older face for now.
+
+- A gesture is an action with the name of its pose (`GESTURES` in `shared/performances.ts`): the main layer picks it
+  like any other action, from the trigger table, her scenes (`main/life/scenes.ts`), and petting. A new one is its suite and one row there.
+- The pose shows while the action runs, and only while she stands and faces the front (`gesture.ts`). Elsewhere she
+  does the tilt of the head only. A change of the body, another action, a turn, or a stop ends it, so she can be
+  picked up at any time. The change into it and back out of it takes 150 ms, or less in a throw.
+- The wave moves `ParamWave` along the curve of the motion file of the art. With the chin on the hand the head turns
+  no farther than 15 degrees to a side, 12 up or down, and 10 of tilt: beyond it the collar opens.
+- A suite loads when the gesture is wanted. The pose and the time of the action start together when the model is
+  there; after 1.5 seconds it is given up. The last gesture is released when it was off the screen for 60 seconds,
+  and an older one as soon as it is off the screen or another one loads.
+
 ### What the poses cost
 
-The art of each of the two poses is one 4096 by 4096 texture of 10 MB (PNG) and a 10 MB `moc3`. The
-poses are loaded at the start and stay, so a change of pose does not wait. A texture of 4096 by 4096 is about 64 MB
-(RGBA, no mipmaps) on the graphics card, so the two poses add about 128 MB there, and the two moc files add about 20 MB
-in the renderer. These numbers are estimates from the sizes. The real figures, from the activity monitor of the
-renderer before and after, are on the black-box list.
+A texture of 4096 by 4096 is about 64 MB (RGBA, no mipmaps) on the graphics card. The carried pose and the sit pose
+have one texture each and stay, so they add about 128 MB there, and about 20 MB of `moc3` in the renderer. A gesture
+has two textures and a `moc3` of 11 MB: about 128 MB on the graphics card, once in use and for 60 seconds after. Two
+are loaded only while one fades into the next. The Cubism heap is reserved at 128 MB. These numbers are estimates from
+the sizes. The real figures, from the activity monitor of the renderer before and after, are on the black-box list.
 
 ## Faces and actions
 

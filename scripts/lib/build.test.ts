@@ -45,7 +45,7 @@ describe('the build', { timeout: 30_000 }, () => {
     const outDir = join(await tempDir(), 'natsume')
     await buildExtension({ ...buildOptions, outDir })
     const models = join(outDir, 'stage', 'models', 'natsume')
-    expect((await readdir(models)).sort()).toEqual(['carry', 'pose-anchors.json', 'sit', 'standing'])
+    expect((await readdir(models)).sort()).toEqual(['carry', 'chin', 'hips', 'pose-anchors.json', 'sit', 'standing', 'wave'])
     for (const [pose, prefix] of [['carry', 'natsume_carry'], ['sit', 'natsume_sit']] as const) {
       expect((await readdir(join(models, pose))).sort()).toEqual(['00_front', 'multi-angle-switch.json'])
       const front = await readdir(join(models, pose, '00_front'))

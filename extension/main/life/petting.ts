@@ -19,7 +19,7 @@ export const PETTING: Readonly<Record<PetPart, Stages>> = Object.freeze({
   head: [
     [{ face: 'shy' }, { face: 'shy', action: 'tiltRight' }],
     [{ face: 'bliss', action: 'tiltLeft' }, { face: 'bliss', action: 'sway' }],
-    [{ face: 'awkward', action: 'lookDown' }, { face: 'shy', action: 'recoil' }],
+    [{ face: 'awkward', action: 'lookDown' }, { face: 'shy', action: 'recoil' }, { face: 'pout', action: 'hips' }],
   ],
   face: [
     [{ face: 'surprised', action: 'blinkDouble' }, { face: 'shy', action: 'tiltLeft' }],
@@ -29,7 +29,7 @@ export const PETTING: Readonly<Record<PetPart, Stages>> = Object.freeze({
   body: [
     [{ face: 'smile', action: 'leanIn' }, { face: 'puzzled', action: 'tiltLeft' }],
     [{ face: 'smile', action: 'sway' }, { face: 'bliss', action: 'nod' }],
-    [{ face: 'awkward', action: 'recoil' }, { face: 'shy', action: 'lookDown' }],
+    [{ face: 'awkward', action: 'recoil' }, { face: 'shy', action: 'lookDown' }, { face: 'puffed', action: 'hips' }],
   ],
   skirt: [
     [{ face: 'startled', action: 'flinch' }, { face: 'puzzled', action: 'lookDown' }],

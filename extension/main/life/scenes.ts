@@ -73,7 +73,7 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
     prefers: { afternoon: 2 },
     sitting: true,
     steps: [
-      { ms: 2400, face: 'thinking', look: [-0.6, 0.8], action: 'tiltRight' },
+      { ms: 2400, face: 'thinking', look: [-0.6, 0.8], action: 'chin' },
       { ms: 600, face: 'thinking' },
       { ms: 1800, face: 'expectant', mark: 'bulb', action: 'lookUp' },
       { ms: 1600, face: 'puzzled', action: 'shake' },
@@ -178,7 +178,7 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
     sitting: true,
     steps: [
       { ms: 3500, face: 'blank', look: [0.4, 0.6] },
-      { ms: 2500, face: 'blank', action: 'tiltLeft' },
+      { ms: 2500, face: 'blank', action: 'chin' },
       { ms: 600, action: 'blinkDouble' },
       { ms: 1600, action: 'shake', face: 'awkward', intensity: 0.6 },
     ],
@@ -241,7 +241,7 @@ export function sulkScene(side: Side): Scene {
       { ms: 10_000, facing: 180 },
       { ms: 2200, facing: 45 * side, look: 'pointer', face: 'pout', intensity: 0.6 },
       { ms: 300, look: [0, 0], action: 'blink' },
-      { ms: 600, facing: 0 },
+      { ms: 600, facing: 0, action: 'hips' },
     ],
   }
 }
@@ -287,7 +287,7 @@ export const WAKE_SCENE: Scene = {
     { ms: 900, face: 'startled', action: 'flinch', mark: 'exclaim' },
     { ms: 2900, face: 'surprised', intensity: 0.6, action: 'lookAround' },
     { ms: 2000, face: 'serious', action: 'deepBreath' },
-    { ms: 1800, face: 'smile', intensity: 0.6, look: 'pointer' },
+    { ms: 1800, face: 'smile', intensity: 0.6, look: 'pointer', action: 'wave' },
   ],
 }
 
