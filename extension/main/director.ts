@@ -635,8 +635,11 @@ export class Director {
   private glance(): void {
     if (!this.resting || this.life.occupied)
       return
+    // Where the pointer is not known, she has no window to look from: no look at all.
     const place = this.options.cursor?.()
-    const kinds = GLANCES.filter(kind => !this.glanced.includes(kind) && (kind !== 'pointer' || place))
+    if (!place)
+      return
+    const kinds = GLANCES.filter(kind => !this.glanced.includes(kind))
     // One number for the kind, and what is left of it for how long and how far.
     const roll = Math.min(0.999999, this.options.random()) * kinds.length
     const kind = kinds[Math.floor(roll)]!
@@ -644,7 +647,7 @@ export class Director {
     this.glanced.push(kind)
     this.glanced.splice(0, this.glanced.length - 2)
     if (kind === 'pointer') {
-      this.options.stage.gaze(place!.x, place!.y, Math.round(1200 + share * 1800))
+      this.options.stage.gaze(place.x, place.y, Math.round(1200 + share * 1800))
       return
     }
     this.shortGlances += 1
