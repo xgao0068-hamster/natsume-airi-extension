@@ -1,14 +1,35 @@
+import type { FaceName } from '../../shared/performances'
 import type { DrawnFrame } from './drawn-face'
 import type { FaceCore, FaceMeshes, FaceRenderer, FaceSheet, FaceSprite } from './drawn-face-layer'
 
 import { describe, expect, it } from 'vitest'
 
+import { CLOSE_AT, createDrawnFace, MOUTH_FLOOR } from './drawn-face'
+import { EYE_PARTS } from './drawn-face-art'
 import { createFaceLayer, FACE_TEXTURE_SLOT, fitAffine, measureFace, packSprites, quadsOf, spritesOf, writeFaceParameters } from './drawn-face-layer'
 
-/** The meshes of a small face, in the order that the model draws them. The mouth, then a hand, then hair. */
-const IDS = ['ArtMeshFace', 'ArtMeshNose', 'ArtMeshEyewhiteR', 'ArtMeshIridesR', 'ArtMeshEyelashR', 'ArtMeshEyeCloseR', 'ArtMeshEyeCloseL', 'ArtMeshMouthSmile', 'ArtMeshMouthClose', 'ArtMeshLayerR', 'ArtMeshFrontHair']
+/** The meshes of a small face, in the order that the model draws them. The eyes, the mouth, a hand, then hair. */
+const IDS = [
+  'ArtMeshFace',
+  'ArtMeshNose',
+  'ArtMeshEyewhiteR',
+  'ArtMeshIridesR5',
+  'ArtMeshIridesR',
+  'ArtMeshEyelashR',
+  'ArtMeshEyeCloseR',
+  'ArtMeshEyewhiteL',
+  'ArtMeshIridesL5',
+  'ArtMeshIridesL',
+  'ArtMeshEyelashL',
+  'ArtMeshEyeCloseL',
+  'ArtMeshMouthSmile',
+  'ArtMeshMouthClose',
+  'ArtMeshLayerR',
+  'ArtMeshFrontHair',
+]
 const MOUTH = IDS.indexOf('ArtMeshMouthClose')
 const HAND = IDS.indexOf('ArtMeshLayerR')
+const at = (id: string): number => IDS.indexOf(id)
 
 /** A square of four corners about a middle, in model units. */
 const square = (x: number, y: number) => new Float32Array([x - 0.05, y - 0.05, x + 0.05, y - 0.05, x + 0.05, y + 0.05, x - 0.05, y + 0.05])
@@ -39,12 +60,16 @@ function fakeCore(ids: readonly string[] = IDS) {
 }
 
 function fakeRenderer() {
-  /** What was drawn: a mesh by its name, or the pictures. */
+  /** What was drawn: a mesh by its name, or the pictures with their triangles and their mask. */
   const drawn: string[] = []
-  let clip: unknown = 'a mask'
+  let clip: unknown = null
   let culling = true
   const renderer: FaceRenderer = {
-    drawMesh: (...args) => drawn.push(args[0] === FACE_TEXTURE_SLOT ? `pictures ${args[2]} ${clip} ${culling}` : String(args[0])),
+    drawMesh: (...args) => {
+      drawn.push(args[0] === FACE_TEXTURE_SLOT ? `pictures ${args[1] / 6} ${clip} ${culling}` : String(args[0]))
+      // The renderer lets go of the mask after each draw.
+      clip = null
+    },
     canShareBuffers: () => true,
     bindTexture: () => {},
     getClippingContextBufferForDraw: () => clip,
@@ -52,9 +77,13 @@ function fakeRenderer() {
     isCulling: () => culling,
     setIsCulling: next => culling = next,
   }
-  /** Draws every mesh of the model, as the renderer does. */
-  const drawAll = (): void => IDS.forEach((id, drawable) => renderer.drawMesh(id, 0, 0, [], [], [], 1, 0, false, drawable))
-  return { renderer, drawn, drawAll, state: () => ({ clip, culling }) }
+  /** Draws every mesh of the model, as the renderer does. The irises have the mask of their eye white. */
+  const drawAll = (): void => IDS.forEach((id, drawable) => {
+    clip = id.includes('Irides') ? `mask of ${id.includes('IridesR') ? 'R' : 'L'}` : null
+    culling = true
+    renderer.drawMesh(id, 0, 0, [], [], [], 1, 0, false, drawable)
+  })
+  return { renderer, drawn, drawAll }
 }
 
 const frame = (part: Partial<DrawnFrame> = {}): DrawnFrame => ({ mouth: { size: 1 }, eyes: { size: 1 }, extras: [], ms: 0, ...part })
@@ -137,20 +166,48 @@ describe('the meshes that the drawn features go by', () => {
 describe('the drawn frame on the model', () => {
   it('draws the pictures once, after the mouth and under a hand before it and the hair', () => {
     const { core } = fakeCore()
-    const { renderer, drawn, drawAll, state } = fakeRenderer()
+    const { renderer, drawn, drawAll } = fakeRenderer()
     const layer = createFaceLayer(core, renderer, measureFace(core)!)!
     const now = frame({ mouth: { part: 'cat', size: 1 } })
     const sprites = spritesOf(now, OPEN)
     layer.around(now, sprites, sheetFor(sprites), drawAll)
-    const at = drawn.indexOf('pictures 4 null false')
-    expect(drawn[at - 1]).toBe('ArtMeshMouthClose')
-    expect(drawn[at + 1]).toBe('ArtMeshLayerR')
+    const place = drawn.indexOf('pictures 1 null false')
+    expect(drawn[place - 1]).toBe('ArtMeshMouthClose')
+    expect(drawn[place + 1]).toBe('ArtMeshLayerR')
     expect(drawn.filter(item => item.startsWith('pictures'))).toHaveLength(1)
-    expect(state()).toEqual({ clip: 'a mask', culling: true })
     // The next draw of the model, with her own face, is as before.
     drawn.length = 0
     drawAll()
     expect(drawn).toEqual(IDS)
+  })
+
+  it('draws each star right over its iris, in the mask of that eye, and under the lashes', () => {
+    const { core } = fakeCore()
+    const { renderer, drawn, drawAll } = fakeRenderer()
+    const layer = createFaceLayer(core, renderer, measureFace(core)!)!
+    const now = frame({ eyes: { part: 'star', size: 1 }, mouth: { part: 'cat', size: 1 } })
+    const sprites = spritesOf(now, OPEN)
+    layer.around(now, sprites, sheetFor(sprites), drawAll)
+    for (const side of ['R', 'L']) {
+      const place = drawn.indexOf(`pictures 1 mask of ${side} false`)
+      expect(drawn[place - 1], side).toBe(`ArtMeshIrides${side}`)
+      expect(drawn[place + 1], side).toBe(`ArtMeshEyelash${side}`)
+    }
+    expect(drawn.filter(item => item.startsWith('pictures'))).toHaveLength(3)
+  })
+
+  it('draws the last mesh of an iris alone while a star lies on it', () => {
+    const { core } = fakeCore()
+    const { renderer } = fakeRenderer()
+    const layer = createFaceLayer(core, renderer, measureFace(core)!)!
+    const now = frame({ eyes: { part: 'star', size: 1 } })
+    const sprites = spritesOf(now, OPEN)
+    const share: boolean[] = []
+    layer.around(now, sprites, sheetFor(sprites), () => {
+      const top = at('ArtMeshIridesR')
+      share.push(renderer.canShareBuffers!({}, undefined, top - 1, top), renderer.canShareBuffers!({}, undefined, top, top + 1))
+    })
+    expect(share).toEqual([false, false])
   })
 
   it('does not let one draw of several meshes go across that place', () => {
@@ -180,8 +237,10 @@ describe('the drawn frame on the model', () => {
     }
     const mouth = ['ArtMeshMouthSmile', 'ArtMeshMouthClose']
     expect(hidden(frame({ mouth: { part: 'cat', size: 1 } }))).toEqual(mouth)
-    expect(hidden(frame({ eyes: { part: 'star', size: 1 } }))).toEqual(['ArtMeshIridesR'])
-    expect(hidden(frame({ eyes: { part: 'bean', size: 1 } }))).toEqual(['ArtMeshEyewhiteR', 'ArtMeshIridesR', 'ArtMeshEyelashR', 'ArtMeshEyeCloseR', 'ArtMeshEyeCloseL'])
+    // The iris of the art stays under a star.
+    expect(hidden(frame({ eyes: { part: 'star', size: 1 } }))).toEqual([])
+    expect(hidden(frame({ eyes: { part: 'heart', size: 1 } }))).toEqual(IDS.filter(id => id.includes('Irides')))
+    expect(hidden(frame({ eyes: { part: 'bean', size: 1 } }))).toEqual(IDS.filter(id => /Eyewhite|Irides|Eyelash|EyeClose/.test(id)))
     expect(hidden(frame({ eyes: { part: 'teary', size: 1 } }))).toEqual([])
     expect(hidden(frame({ extras: [{ part: 'bubble', size: 1, ms: 0 }] }))).toEqual([])
   })
@@ -192,11 +251,11 @@ describe('the drawn frame on the model', () => {
     const layer = createFaceLayer(core, renderer, measureFace(core)!)!
     const before = vertices[MOUTH]!.slice()
     let width = 0
-    expect(() => layer.around(frame({ mouth: { size: 0.5 } }), [], undefined, () => {
+    expect(() => layer.around(frame({ mouth: { size: 0 } }), [], undefined, () => {
       width = vertices[MOUTH]![2]! - vertices[MOUTH]![0]!
       throw new Error('lost context')
     })).toThrow('lost context')
-    expect(width).toBeCloseTo(0.05, 4)
+    expect(width).toBeCloseTo(0.1 * MOUTH_FLOOR, 4)
     expect(vertices[MOUTH]).toEqual(before)
   })
 
@@ -229,9 +288,13 @@ describe('the parameters under a drawn face', () => {
   })
 
   it('shuts the drawn eyes with her blink, when they have lids', () => {
-    const tall = (part: 'star' | 'spiral') => spritesOf(frame({ eyes: { part, size: 1 } }), { eyeR: 0.2, eyeL: 0.2 }).map(sprite => sprite.scaleY)
-    expect(tall('star')).toEqual([0.2, 0.2])
-    expect(tall('spiral')).toEqual([1, 1])
+    const tall = (part: 'heart' | 'spiral' | 'star', lids: number) => spritesOf(frame({ eyes: { part, size: 1 } }), { eyeR: lids, eyeL: lids }).map(sprite => sprite.scaleY)
+    expect(tall('heart', 0.5)).toEqual([0.5, 0.5])
+    // All but shut: the shut eye of the art shows.
+    expect(tall('heart', CLOSE_AT / 2)).toEqual([])
+    expect(tall('spiral', 0.2)).toEqual([1, 1])
+    // The lids of the art lie over the star, so it keeps its shape.
+    expect(tall('star', 0.2)).toEqual([1, 1])
   })
 
   it('gives each picture a place of its own in the sheet', () => {
@@ -240,5 +303,44 @@ describe('the parameters under a drawn face', () => {
     expect(places).toHaveLength(sprites.length)
     for (let i = 1; i < places.length; i += 1)
       expect(places[i]!.x).toBeGreaterThan(places[i - 1]!.x + places[i - 1]!.width)
+  })
+})
+
+describe('a change from one face to another', () => {
+  const FACES: ReadonlyArray<FaceName | undefined> = [undefined, 'scrunch', 'beanStare', 'catPlead', 'starEyes', 'heartEyes', 'dizzy', 'catSmile', 'tongueOut', 'flustered', undefined]
+
+  it('has no frame without eyes or without a mouth', () => {
+    const { core, vertices, opacities, values } = fakeCore()
+    const { renderer } = fakeRenderer()
+    const layer = createFaceLayer(core, renderer, measureFace(core)!)!
+    const drawnFace = createDrawnFace()
+    const width = () => vertices[MOUTH]![2]! - vertices[MOUTH]![0]!
+    const full = width()
+    const wrong: string[] = []
+    let nowMs = 0
+    for (const face of FACES) {
+      for (let i = 0; i < 40; i += 1) {
+        nowMs += 8
+        const now = drawnFace.step({ nowMs, face, canShow: true, speaking: false })
+        if (!now)
+          continue
+        values.splice(0, 2, 1, 1)
+        const sprites = spritesOf(now, writeFaceParameters(core, now))
+        layer.around(now, sprites, sprites.length > 0 ? sheetFor(sprites) : undefined, () => {
+          for (const side of ['R', 'L']) {
+            // The open or the shut eye of the art, and the drawn eyes that are tall enough to be seen.
+            const art = opacities[at(`ArtMeshEyelash${side}`)]!
+            const pictures = sprites.filter(({ piece, scaleY }) => (EYE_PARTS as readonly string[]).includes(piece.part) && piece.anchor === `eye${side}` && scaleY >= CLOSE_AT - 1e-9).length
+            if (art + pictures < 1)
+              wrong.push(`${face} ${nowMs} eye ${side}`)
+          }
+          const mouth = opacities[MOUTH]! * (width() / full)
+          const drawnMouth = sprites.filter(({ piece }) => piece.anchor === 'mouth').reduce((sum, sprite) => sum + sprite.scaleX, 0)
+          if (mouth + drawnMouth < MOUTH_FLOOR - 1e-6)
+            wrong.push(`${face} ${nowMs} mouth`)
+        })
+      }
+    }
+    expect(wrong).toEqual([])
   })
 })

@@ -10,7 +10,7 @@
 /** What the drawings need of a 2D context. */
 export type FaceContext = Pick<
   CanvasRenderingContext2D,
-  | 'save' | 'restore' | 'translate'
+  | 'save' | 'restore' | 'translate' | 'scale'
   | 'beginPath' | 'closePath' | 'moveTo' | 'lineTo' | 'quadraticCurveTo' | 'bezierCurveTo' | 'arc' | 'ellipse'
   | 'fill' | 'stroke'
   | 'fillStyle' | 'strokeStyle' | 'lineWidth' | 'lineCap' | 'lineJoin' | 'globalAlpha'
@@ -27,8 +27,11 @@ export type ExtraPart = typeof EXTRA_PARTS[number]
 
 export type FacePartName = MouthPart | EyePart | ExtraPart
 
-/** The mesh of the art that a piece is placed by. `eyeR` is her right eye, on the left of the screen. */
-export type AnchorName = 'eyeR' | 'eyeL' | 'nose' | 'mouth'
+/**
+ * The mesh of the art that a piece is placed by. `eyeR` is her right eye, on the left of the screen. A piece
+ * on an iris goes with the eyeball, and is drawn right over it, under the lids.
+ */
+export type AnchorName = 'eyeR' | 'eyeL' | 'irisR' | 'irisL' | 'nose' | 'mouth'
 
 /** The line of the lashes, the line of the mouth, and the inside of an open mouth. */
 export const LASH = '#3b2027'
@@ -135,6 +138,13 @@ function shade(ctx: FaceContext, alpha: number, draw: () => void): void {
 // Mouths. The origin is the middle of the closed mouth of the art.
 // ---------------------------------------------------------------------------
 
+/**
+ * The cat mouths and the tongue are drawn this much larger, so that they read at the size that she has on the
+ * screen. Their lines are given thinner here, and come out a little thicker than those of the other mouths.
+ */
+const LARGE = 1.4
+const LARGE_MOUTHS: ReadonlySet<string> = new Set<MouthPart>(['cat', 'catFang', 'tongue'])
+
 /** The two bows of a cat mouth, from left to right. */
 const OMEGA: readonly [Curve, Curve] = [
   [[-46, -9], [-44, 17], [-8, 19], [0, -5]],
@@ -143,7 +153,7 @@ const OMEGA: readonly [Curve, Curve] = [
 
 function omega(ctx: FaceContext): void {
   for (const bow of OMEGA)
-    brush(ctx, flatten([bow]), swell(9, 4), LIP)
+    brush(ctx, flatten([bow]), swell(8, 3.6), LIP)
 }
 
 const MOUTHS: Readonly<Record<MouthPart, (ctx: FaceContext) => void>> = {
@@ -163,18 +173,20 @@ const MOUTHS: Readonly<Record<MouthPart, (ctx: FaceContext) => void>> = {
       [[-11, 11], [-13, 17], [-16, 24], [-19, 27]],
       [[-19, 27], [-22, 22], [-26, 15], [-27, 10]],
     ])
-    brush(ctx, flatten([lower]), swell(7, 4), LIP)
+    brush(ctx, flatten([lower]), swell(6, 3.5), LIP)
     omega(ctx)
   },
+  // A smile that turns up, and the tongue out from under it, to one side.
   tongue(ctx) {
     const tongue: Curve[] = [
-      [[-22, 3], [-24, 30], [-18, 49], [1, 49]],
-      [[1, 49], [20, 49], [25, 30], [23, 3]],
+      [[-7, 3], [-10, 25], [0, 45], [16, 45]],
+      [[16, 45], [32, 45], [33, 22], [27, -2]],
     ]
     fillShape(ctx, TONGUE, tongue)
-    brush(ctx, flatten(tongue), swell(6, 4), LIP)
-    brush(ctx, flatten([[[1, 10], [2, 18], [2, 26], [1, 33]]]), swell(4, 1), TONGUE_SHADE)
-    brush(ctx, flatten([[[-42, -8], [-24, 10], [24, 10], [42, -8]]]), swell(9, 3), LIP)
+    for (const side of tongue)
+      brush(ctx, flatten([side]), swell(5, 3.5), LIP)
+    brush(ctx, flatten([[[10, 9], [11, 18], [12, 26], [14, 34]]]), swell(3.5, 1), TONGUE_SHADE)
+    brush(ctx, flatten([[[-46, -15], [-27, 10], [21, 13], [47, -19]]]), swell(8.5, 3.6), LIP)
   },
   wavy(ctx) {
     brush(ctx, flatten([
@@ -228,6 +240,15 @@ function starCurves(radius: number, inner: number): Vertex[] {
   })
 }
 
+/** A small glint with four points. */
+function sparkle(ctx: FaceContext, x: number, y: number, radius: number): void {
+  polygon(ctx, GLINT, Array.from({ length: 8 }, (_, index) => {
+    const angle = index * Math.PI / 4
+    const reach = index % 2 === 0 ? radius : radius * 0.3
+    return [x + Math.cos(angle) * reach, y + Math.sin(angle) * reach] as const
+  }))
+}
+
 function polygon(ctx: FaceContext, color: string, points: readonly Vertex[]): void {
   ctx.beginPath()
   ctx.moveTo(points[0]![0], points[0]![1])
@@ -256,13 +277,16 @@ const SPIRAL_TURNS = 2.75
 export const SPIRAL_PERIOD_MS = 1100
 
 const EYES: Readonly<Record<EyePart, (ctx: FaceContext, side: -1 | 1, ms: number) => void>> = {
+  // Inside the iris of the art, which stays: its origin is the middle of the iris.
   star(ctx) {
-    const outer = starCurves(64, 29)
-    polygon(ctx, '#ffd43b', outer)
-    polygon(ctx, '#fff1a8', starCurves(34, 16))
-    rim(ctx, outer, 8, '#a8621c')
-    dot(ctx, GLINT, -13, -10, 9)
-    dot(ctx, GLINT, 15, 13, 4.5)
+    const outer = starCurves(50, 24)
+    polygon(ctx, '#fff3a0', outer)
+    polygon(ctx, '#fffbe0', starCurves(26, 13))
+    rim(ctx, outer, 6, '#a8621c')
+    dot(ctx, GLINT, -9, -7, 7)
+    sparkle(ctx, -40, -32, 13)
+    sparkle(ctx, 43, 30, 10)
+    sparkle(ctx, 36, -40, 7)
   },
   heart(ctx) {
     fillShape(ctx, '#ff5d85', HEART)
@@ -425,6 +449,7 @@ export interface FacePiece {
 export const EYE_CENTER = Object.freeze({ eyeR: [27, -43] as Vertex, eyeL: [-23, -43] as Vertex })
 
 const EYE_SIDES = [['eyeR', -1], ['eyeL', 1]] as const
+const IRIS_SIDES = [['irisR', -1], ['irisL', 1]] as const
 const ANIMATED: ReadonlySet<FacePartName> = new Set<FacePartName>(['spiral', 'teary', 'bubble', 'pop'])
 
 function piece(part: FacePartName, anchor: AnchorName, at: Vertex, half: Vertex, draw: FacePiece['draw'], pivot: Vertex = at): FacePiece {
@@ -434,11 +459,16 @@ function piece(part: FacePartName, anchor: AnchorName, at: Vertex, half: Vertex,
 /** The pieces that a part is made of: one for a mouth, one for each eye, and so on. */
 export function piecesOf(part: FacePartName): FacePiece[] {
   // A mouth and the bubble are drawn around the anchor, and their box is around another point.
-  if ((MOUTH_PARTS as readonly string[]).includes(part))
-    return [piece(part, 'mouth', [0, 16], [68, 62], (ctx) => {
-      ctx.translate(0, -16)
+  if ((MOUTH_PARTS as readonly string[]).includes(part)) {
+    const size = LARGE_MOUTHS.has(part) ? LARGE : 1
+    return [piece(part, 'mouth', [0, 16 * size], [68 * size, 62 * size], (ctx) => {
+      ctx.translate(0, -16 * size)
+      ctx.scale(size, size)
       MOUTHS[part as MouthPart](ctx)
     }, [0, 0])]
+  }
+  if (part === 'star')
+    return IRIS_SIDES.map(([anchor, side]) => piece(part, anchor, [0, 6], [62, 62], (ctx, ms) => EYES.star(ctx, side, ms)))
   if ((EYE_PARTS as readonly string[]).includes(part))
     return EYE_SIDES.map(([anchor, side]) => piece(part, anchor, EYE_CENTER[anchor], [108, 100], (ctx, ms) => EYES[part as EyePart](ctx, side, ms)))
   if (part === 'blush')

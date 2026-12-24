@@ -3,7 +3,7 @@ import type { DrawnFaceInput, DrawnFrame } from './drawn-face'
 
 import { describe, expect, it } from 'vitest'
 
-import { ACT_NAMES, FACE_NAMES, FACE_SYMBOLS } from '../../shared/performances'
+import { ACT_NAMES, FACE_NAMES, FACE_SYMBOLS, resolveFaceName } from '../../shared/performances'
 import { createDrawnFace, DRAWN_FACES, SWAP_IN_MS, SWAP_OUT_MS } from './drawn-face'
 import { BUBBLE_PERIOD_MS, bubbleRadius, piecesOf, POP_MS } from './drawn-face-art'
 import { FACES } from './performance-data'
@@ -154,6 +154,23 @@ describe('the drawn faces', () => {
     let most = 0
     still.play({ face: 'catSmile' }, 400, frame => most = Math.max(most, frame?.mouth.size ?? 0))
     expect(most).toBe(1)
+  })
+})
+
+describe('a face that the stage is asked for by name', () => {
+  // The way of `StageScene.setExpression`: the name is read, the performer takes the face, and the drawn
+  // features follow it.
+  it('starts to show its drawn features, however the name is written', () => {
+    for (const [name] of NEW_FACES) {
+      for (const written of [name, name.toLowerCase()]) {
+        const face = resolveFaceName(written)
+        expect(face, written).toBe(name)
+        const performer = createPerformer({ random: () => 0.5 })
+        performer.setFace(face === 'neutral' ? undefined : face, 1000)
+        const frame = player().play({ face: performer.wantedFace(1000) })
+        expect(frame, written).toBeDefined()
+      }
+    }
   })
 })
 

@@ -11,6 +11,14 @@ describe('the names of faces and actions', () => {
     expect(ACT_NAMES).toContain('action.nod')
   })
 
+  it('reads each face by its own name, however it is written', () => {
+    // Some names have capital letters. A name that is read as no face is a face that never shows.
+    for (const name of FACE_NAMES) {
+      for (const written of [name, name.toLowerCase(), name.toUpperCase(), ` ${name} `])
+        expect(resolveFaceName(written), written).toBe(name)
+    }
+  })
+
   it('reads the names of a `react` command, with the old ones', () => {
     expect(resolveFaceName('smile')).toBe('smile')
     expect(resolveFaceName('happy')).toBe('smile')

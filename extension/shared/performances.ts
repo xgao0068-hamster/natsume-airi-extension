@@ -301,7 +301,8 @@ export function resolveFaceName(requested: string): FaceName | 'neutral' | undef
   if (neutralNames.has(wanted))
     return 'neutral'
   const key = Object.hasOwn(FACE_ALIASES, wanted) ? FACE_ALIASES[wanted]! : wanted
-  return FACE_NAMES.find(name => name === key)
+  // Some names have capital letters, and a caller may write any of them.
+  return FACE_NAMES.find(name => name.toLowerCase() === key.toLowerCase())
 }
 
 /** How long a face stays when nothing says otherwise, in milliseconds. */

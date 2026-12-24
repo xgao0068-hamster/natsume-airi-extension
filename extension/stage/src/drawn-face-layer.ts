@@ -9,12 +9,12 @@
  * it with plain objects.
  */
 
-import type { AnchorName, ExtraPart, FacePiece } from './drawn-face-art'
+import type { AnchorName, ExtraPart, EyePart, FacePiece } from './drawn-face-art'
 import type { DrawnFrame, EyeCover } from './drawn-face'
 import type { Affine } from './mesh-deform'
 
-import { piecesOf } from './drawn-face-art'
-import { BLINKING_EYES, EYE_COVER } from './drawn-face'
+import { EYE_PARTS, piecesOf } from './drawn-face-art'
+import { BLINKING_EYES, EYE_COVER, eyeShows, mouthScale } from './drawn-face'
 import { apply } from './mesh-deform'
 
 /** The texture place of the renderer that the pictures use. The models use the first few. */
@@ -23,15 +23,23 @@ export const FACE_TEXTURE_SLOT = 64
 const ANCHOR_IDS: Readonly<Record<AnchorName, string>> = {
   eyeR: 'ArtMeshEyeCloseR',
   eyeL: 'ArtMeshEyeCloseL',
+  irisR: 'ArtMeshIridesR5',
+  irisL: 'ArtMeshIridesL5',
   nose: 'ArtMeshNose',
   mouth: 'ArtMeshMouthClose',
 }
 const MOUTH_MESH = /^ArtMesh(?:Mouth|Tooth|Tongue)/
-const EYE_MESH = /^ArtMesh(?:Eyewhite|Irides|Eyelash|EyeClose)/
-const IRIS_MESH = /^ArtMeshIrides/
+/** The meshes of one eye: the last letter before the number says which. */
+const eyeMesh = (side: 'R' | 'L') => new RegExp(`^ArtMesh(?:Eyewhite|Irides|Eyelash|EyeClose)${side}\\d*$`)
+const irisMesh = (side: 'R' | 'L') => new RegExp(`^ArtMeshIrides${side}\\d*$`)
+
+export type EyeSide = 'eyeR' | 'eyeL'
 
 const ON_THE_SKIN: ReadonlySet<ExtraPart> = new Set<ExtraPart>(['gloom', 'blush'])
 const IN_FRONT: ReadonlySet<ExtraPart> = new Set<ExtraPart>(['bubble', 'pop'])
+
+const sideOf = (anchor: AnchorName): EyeSide => (anchor === 'eyeR' || anchor === 'irisR' ? 'eyeR' : 'eyeL')
+const isEyePart = (part: string): part is EyePart => (EYE_PARTS as readonly string[]).includes(part)
 
 /** The parameters that shape the mouth. Under a drawn mouth they rest, so the mesh that places it keeps its shape. */
 const MOUTH_PARAMETERS = [
@@ -71,7 +79,7 @@ export interface FaceMeshes {
   /** For each anchor: its drawable, its points at rest, and the middle of its box in canvas pixels. */
   anchors: Readonly<Record<AnchorName, { drawable: number, rest: Float32Array, x: number, y: number }>>
   mouth: readonly number[]
-  eyes: Readonly<Record<EyeCover, readonly number[]>>
+  eyes: Readonly<Record<EyeSide, Readonly<Record<EyeCover, readonly number[]>>>>
 }
 
 /** The box of points in model units, whose `y` grows upward. */
@@ -103,7 +111,8 @@ export function measureFace(core: FaceCore): FaceMeshes | undefined {
     anchors[name] = { drawable, rest, x: middle.x * PixelsPerUnit + CanvasOriginX, y: -middle.y * PixelsPerUnit + CanvasOriginY }
   }
   const named = (pattern: RegExp) => ids.flatMap((id, drawable) => (pattern.test(id) ? [drawable] : []))
-  return { anchors, mouth: named(MOUTH_MESH), eyes: { none: [], irises: named(IRIS_MESH), all: named(EYE_MESH) } }
+  const eye = (side: 'R' | 'L') => ({ none: [], irises: named(irisMesh(side)), all: named(eyeMesh(side)) })
+  return { anchors, mouth: named(MOUTH_MESH), eyes: { eyeR: eye('R'), eyeL: eye('L') } }
 }
 
 /** The affine map that takes the points `from` as near to the points `to` as one can, by least squares. */
@@ -168,13 +177,18 @@ export function spritesOf(frame: DrawnFrame, open: { eyeR: number, eyeL: number 
   addExtras(ON_THE_SKIN)
   if (eyes.part) {
     for (const piece of piecesOf(eyes.part)) {
-      const lids = BLINKING_EYES.has(eyes.part) ? open[piece.anchor === 'eyeR' ? 'eyeR' : 'eyeL'] : 1
-      sprites.push({ piece, scaleX: 0.6 + 0.4 * eyes.size, scaleY: eyes.size * lids, ms: frame.ms })
+      const lids = open[sideOf(piece.anchor)]
+      // An eye that is shut, or all but shut, is the shut one of the art.
+      if (!eyeShows(eyes.part, eyes.size, lids))
+        continue
+      const tall = BLINKING_EYES.has(eyes.part) ? lids : 1
+      sprites.push({ piece, scaleX: 0.6 + 0.4 * eyes.size, scaleY: eyes.size * tall, ms: frame.ms })
     }
   }
   if (mouth.part) {
+    const size = mouthScale(mouth.size)
     for (const piece of piecesOf(mouth.part))
-      sprites.push({ piece, scaleX: mouth.size, scaleY: mouth.size, ms: frame.ms })
+      sprites.push({ piece, scaleX: size, scaleY: size, ms: frame.ms })
   }
   addExtras(IN_FRONT)
   return sprites
@@ -266,14 +280,15 @@ export function writeFaceParameters(core: FaceCore, frame: DrawnFrame): { eyeR: 
     const full = rest(id)
     return full ? Math.max(0, Math.min(1, core.getParameterValueById(id) / full)) : 1
   })
-  // The eyes of the art shut before others take their place, and open again after them.
+  // The eyes of the art shut before others take their place, and open again after them. Where drawn eyes
+  // take the place of the whole eye and are not drawn, the eye of the art is shut.
   const { eyes, mouth } = frame
-  if (eyes.size < 1 && (!eyes.part || EYE_COVER[eyes.part] !== 'all')) {
-    for (const id of EYE_OPEN) {
-      if (rest(id) !== undefined)
-        core.setParameterValueById(id, core.getParameterValueById(id) * Math.max(0, eyes.size))
-    }
-  }
+  const whole = eyes.part && EYE_COVER[eyes.part] === 'all' ? eyes.part : undefined
+  EYE_OPEN.forEach((id, side) => {
+    const share = whole ? (eyeShows(whole, eyes.size, open[side]!) ? 1 : 0) : Math.max(0, Math.min(1, eyes.size))
+    if (share < 1 && rest(id) !== undefined)
+      core.setParameterValueById(id, core.getParameterValueById(id) * share)
+  })
   if (mouth.part) {
     for (const id of MOUTH_PARAMETERS) {
       const value = rest(id)
@@ -299,11 +314,25 @@ export interface FaceRenderer {
 /** The place in `drawMesh` of the number of the first mesh of a draw. */
 const DRAWABLE_ARGUMENT = 9
 
-interface Pending {
-  sheet: FaceSheet
-  sprites: readonly FaceSprite[]
+/** The pictures that go at one place of the order of drawing. */
+interface Batch {
   quads: FaceQuads
   drawn: boolean
+}
+
+interface Pending {
+  sheet: FaceSheet
+  /** Those that go after the mouth. */
+  face?: Batch
+  /** Those that lie on an iris, by the last mesh of that iris. */
+  irises: Map<number, Batch>
+}
+
+/** The quads of some of the sprites: the corners are those of all, and the triangles of these only. */
+function only(quads: FaceQuads, which: readonly number[]): FaceQuads {
+  const indices = new Uint16Array(which.length * 6)
+  which.forEach((sprite, index) => indices.set(quads.indices.subarray(sprite * 6, sprite * 6 + 6), index * 6))
+  return { positions: quads.positions, uvs: quads.uvs, indices }
 }
 
 /**
@@ -321,13 +350,34 @@ export function createFaceLayer(core: FaceCore, renderer: FaceRenderer, meshes: 
     const order = core.getDrawableRenderOrders()
     return meshes.mouth.reduce((most, drawable) => Math.max(most, order[drawable]!), order[meshes.anchors.mouth.drawable]!)
   }
+  /** The mesh of an iris that is drawn last. */
+  const irisTop = (side: EyeSide): number => {
+    const order = core.getDrawableRenderOrders()
+    return meshes.eyes[side].irises.reduce((top, drawable) => (order[drawable]! > order[top]! ? drawable : top))
+  }
+  /** Draws pictures with the mask that is given, in the plain colours of the mesh `drawable`. */
+  const paint = (batch: Batch, sheet: FaceSheet, drawable: number, mask: unknown): void => {
+    batch.drawn = true
+    const clip = renderer.getClippingContextBufferForDraw()
+    const culling = renderer.isCulling()
+    renderer.setClippingContextBufferForDraw(mask)
+    renderer.setIsCulling(false)
+    const { positions, uvs, indices } = batch.quads
+    renderer.bindTexture(FACE_TEXTURE_SLOT, sheet.texture)
+    drawMesh.call(renderer, FACE_TEXTURE_SLOT, indices.length, positions.length / 2, indices, positions, uvs, 1, 0, false, drawable)
+    renderer.setClippingContextBufferForDraw(clip)
+    renderer.setIsCulling(culling)
+  }
 
   renderer.canShareBuffers = (model, clips, first, next) => {
-    // A draw of several meshes must not go across the place of the pictures.
+    // A draw of several meshes must not go across a place of the pictures.
     if (pending) {
       const order = core.getDrawableRenderOrders()
       const at = mouthOrder()
-      if (order[first]! <= at && order[next]! > at)
+      if (pending.face && order[first]! <= at && order[next]! > at)
+        return false
+      // The last mesh of an iris is drawn alone, so that its draw names it.
+      if (pending.irises.has(first) || pending.irises.has(next))
         return false
     }
     return share.call(renderer, model, clips, first, next)
@@ -335,28 +385,29 @@ export function createFaceLayer(core: FaceCore, renderer: FaceRenderer, meshes: 
   renderer.drawMesh = (...args) => {
     const drawable = args[DRAWABLE_ARGUMENT] as number | undefined
     // The draws of the clipping masks name no mesh.
-    if (pending && !pending.drawn && drawable !== undefined && core.getDrawableRenderOrders()[drawable]! > mouthOrder()) {
-      pending.drawn = true
-      const clip = renderer.getClippingContextBufferForDraw()
-      const culling = renderer.isCulling()
-      renderer.setClippingContextBufferForDraw(null)
-      renderer.setIsCulling(false)
-      const { positions, uvs, indices } = pending.quads
-      renderer.bindTexture(FACE_TEXTURE_SLOT, pending.sheet.texture)
-      // The mesh number is the one of the mesh that comes: its colours are the plain ones.
-      drawMesh.call(renderer, FACE_TEXTURE_SLOT, indices.length, positions.length / 2, indices, positions, uvs, 1, 0, false, drawable)
-      renderer.setClippingContextBufferForDraw(clip)
-      renderer.setIsCulling(culling)
+    if (!pending || drawable === undefined) {
+      drawMesh.apply(renderer, args)
+      return
     }
+    const { face, sheet } = pending
+    if (face && !face.drawn && core.getDrawableRenderOrders()[drawable]! > mouthOrder())
+      // The mesh number is the one of the mesh that comes: its colours are the plain ones.
+      paint(face, sheet, drawable, null)
+    const iris = pending.irises.get(drawable)
+    // Read before the draw of the iris, which lets go of its mask.
+    const mask = iris ? renderer.getClippingContextBufferForDraw() : undefined
     drawMesh.apply(renderer, args)
+    // Over the iris and in its mask, so the lids lie over the picture as they lie over the eye.
+    if (iris && !iris.drawn)
+      paint(iris, sheet, drawable, mask)
   }
 
   return {
     meshes,
     /**
      * Draws the model with the features of a frame: the meshes that they take the place of are hidden, the
-     * mouth that goes shrinks to its middle, and the pictures are drawn after the mouth. Everything of the
-     * model is as it was after it.
+     * mouth that goes shrinks toward its middle, and the pictures are drawn after the mouth or on the iris.
+     * Everything of the model is as it was after it.
      */
     around(frame: DrawnFrame, sprites: readonly FaceSprite[], sheet: FaceSheet | undefined, draw: () => void): void {
       // The places come from the meshes before any of them is moved.
@@ -364,20 +415,19 @@ export function createFaceLayer(core: FaceCore, renderer: FaceRenderer, meshes: 
       const opacities = core.getModel().drawables.opacities
       const faded: Array<[number, number]> = []
       const moved: Array<[number, Float32Array]> = []
-      const hide = (drawable: number): void => {
-        faded.push([drawable, opacities[drawable]!])
-        opacities[drawable] = 0
-      }
-      if (frame.eyes.part) {
-        for (const drawable of meshes.eyes[EYE_COVER[frame.eyes.part]])
-          hide(drawable)
+      const hidden = new Set<number>()
+      for (const { piece } of sprites) {
+        if (isEyePart(piece.part)) {
+          for (const drawable of meshes.eyes[sideOf(piece.anchor)][EYE_COVER[piece.part]])
+            hidden.add(drawable)
+        }
       }
       if (frame.mouth.part) {
         for (const drawable of meshes.mouth)
-          hide(drawable)
+          hidden.add(drawable)
       }
       else if (frame.mouth.size < 1) {
-        const size = Math.max(0, frame.mouth.size)
+        const size = mouthScale(frame.mouth.size)
         const middle = boxOf(core.getDrawableVertices(meshes.anchors.mouth.drawable))
         for (const drawable of meshes.mouth) {
           const points = core.getDrawableVertices(drawable)
@@ -388,7 +438,19 @@ export function createFaceLayer(core: FaceCore, renderer: FaceRenderer, meshes: 
           }
         }
       }
-      pending = quads && sheet ? { sheet, sprites, quads, drawn: false } : undefined
+      for (const drawable of hidden) {
+        faded.push([drawable, opacities[drawable]!])
+        opacities[drawable] = 0
+      }
+      pending = undefined
+      if (quads && sheet) {
+        const onIris = (anchor: AnchorName): boolean => anchor === 'irisR' || anchor === 'irisL'
+        const rest = sprites.flatMap(({ piece }, index) => (onIris(piece.anchor) ? [] : [index]))
+        const irises = new Map(sprites.flatMap(({ piece }, index) => (
+          onIris(piece.anchor) ? [[irisTop(sideOf(piece.anchor)), { quads: only(quads, [index]), drawn: false }] as const] : []
+        )))
+        pending = { sheet, irises, ...(rest.length > 0 ? { face: { quads: only(quads, rest), drawn: false } } : {}) }
+      }
       try {
         draw()
       }

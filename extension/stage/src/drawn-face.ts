@@ -40,7 +40,7 @@ export const DRAWN_FACES: Readonly<Partial<Record<FaceName, DrawnFaceDefinition>
 /** What of the eyes of the art a drawn eye takes the place of. */
 export type EyeCover = 'none' | 'irises' | 'all'
 export const EYE_COVER: Readonly<Record<EyePart, EyeCover>> = Object.freeze({
-  star: 'irises',
+  star: 'none',
   heart: 'irises',
   teary: 'none',
   scrunch: 'all',
@@ -48,8 +48,29 @@ export const EYE_COVER: Readonly<Record<EyePart, EyeCover>> = Object.freeze({
   bean: 'all',
 })
 
-/** The drawn eyes that shut with a blink of hers. The others have no lids to shut. */
-export const BLINKING_EYES: ReadonlySet<EyePart> = new Set<EyePart>(['star', 'heart', 'teary', 'bean'])
+/**
+ * The drawn eyes that shut with a blink of hers. The others have no lids to shut, or lie under the lids of
+ * the art, as the star in the iris does.
+ */
+export const BLINKING_EYES: ReadonlySet<EyePart> = new Set<EyePart>(['heart', 'teary', 'bean'])
+
+/**
+ * A drawn eye that is flatter than this gives way to the shut eye of the art, so that there is no frame
+ * without eyes: in a change the eyes shut, the others take their place, and those open.
+ */
+export const CLOSE_AT = 0.3
+/** A mouth that changes shrinks to this share of its size and no further, so that there is no frame without one. */
+export const MOUTH_FLOOR = 0.5
+
+/** Whether a drawn eye is drawn in a frame. `lids` is how far that eye of hers is open, from 0 to 1. */
+export function eyeShows(part: EyePart, size: number, lids: number): boolean {
+  return part === 'star' ? size > 0 : size * (BLINKING_EYES.has(part) ? lids : 1) >= CLOSE_AT
+}
+
+/** The share of its size that a mouth is drawn at, from the size of its slot. */
+export function mouthScale(size: number): number {
+  return size >= 1 ? size : MOUTH_FLOOR + (1 - MOUTH_FLOOR) * Math.max(0, size)
+}
 
 /** The one that is on goes in this time, and the next one comes in the second. Together it is 170 ms. */
 export const SWAP_OUT_MS = 70
