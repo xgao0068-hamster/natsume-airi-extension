@@ -744,20 +744,20 @@ export class StageScene {
 
   /** Moves the pendulum of the hair by what the head did. It is for the next frame. */
   private updateHair(): void {
-    // During a play the hair moves with her and does not swing on its own.
-    if (this.gameMode)
-      return
     const head = this.restHead()
     const seen = this.hairHead
     if (!head || !seen)
       return
     const now = transformPoint(this.figureNow, this.figurePivot, this.deform ? this.deform(seen.now) : seen.now)
+    // During a play the hair moves with her head and does not swing on its own: the springs are told that
+    // she stands, so a swing that was there comes to rest.
+    const stands = this.gameMode
     this.hairSwing.step({
       nowMs: this.frameTime,
-      moved: { x: now.x - seen.rest.x, y: now.y - seen.rest.y },
-      speed: this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed,
+      moved: stands ? { x: 0, y: 0 } : { x: now.x - seen.rest.x, y: now.y - seen.rest.y },
+      speed: stands ? { x: 0, y: 0 } : this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed,
       headHeight: head.chin - head.top,
-      lift: this.previewPose?.lift || this.thrown.lift,
+      lift: stands ? 0 : this.previewPose?.lift || this.thrown.lift,
     })
   }
 
