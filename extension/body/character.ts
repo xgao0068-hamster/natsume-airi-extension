@@ -13,7 +13,9 @@
  * drawn body in it: the stage reports that rectangle, and the feet are its bottom edge.
  *
  * She can also go somewhere by herself (`go`): she crouches, jumps by the same physics as a throw, and comes
- * down on the Dock edge, on a top edge, or in a seat. `hop.ts` finds the jump.
+ * down on the Dock edge, on a top edge, or in a seat. `hop.ts` finds the jump. Along the edge that she stands
+ * on she walks instead, and she can walk to where she jumps from: `walk.ts` has the rules of the step. A walk
+ * stops at once when anything changes under her.
  *
  * She can also sit. While she is held, the pointer and the stage window come in (`drag`), and the rules of
  * `window-seat.ts` look for a top edge to sit on, and for the board below the top edge of a window at the top of
@@ -33,6 +35,7 @@ import type { FallReason, TripReason } from '../shared/messages'
 import type { Ease } from './ease'
 import type { Leg, Target } from './hop'
 import type { BodyState, Impact, Landing, Segment, World } from './physics'
+import type { Gait, Walk, WalkEdge, WalkPlan, WalkStep } from './walk'
 import type { Screen } from './screens'
 import type { Slide } from './slide'
 import type { WindowSnapshot } from './window-scanner'
@@ -41,10 +44,11 @@ import type { CharacterPort, GroundState, MoveResult, Timer, WindowLine, WindowT
 
 import { offsetAt, settleSeconds } from './ease'
 import { follow, LEFT, MINW, RIGHT } from './ground'
-import { HOP, ownWorld, planRoute, targetSegments } from './hop'
+import { HOP, ownWorld, planRoute, solveArc, targetSegments } from './hop'
 import { body as figureOf, K, segments, snap, step } from './physics'
 import { across } from './screens'
 import { createSlide, SLIDE, stateAt } from './slide'
+import { atEnd, createWalk, routeWalk, WALK, walkEnd, walkSeconds, walkStep, walkToward } from './walk'
 import { FALL_REASONS } from '../shared/messages'
 import { covers, coversMost, ownToolbar, same } from './window-rules'
 import { confirm, SEAT, target as seatTarget, viewport } from './window-seat'
@@ -104,6 +108,10 @@ export const IN_THE_WAY_SECONDS = 3
 const MAX_LEGS = 2
 /** A window that she aims at may move this little and still be the same place. */
 const AIM_EPSILON = 4
+/** She sits down where she is when the seat moves her no farther to a side than this. */
+const SIT_SHIFT = 40
+/** She jumps down from the end of a window to this far past where she stands. */
+const DOWN_STEP = 80
 
 export interface WorldInfo {
   /** The work area of the main display. */
@@ -130,6 +138,8 @@ export interface WorldInfo {
    * smoothly (see the top of this file). Without it each change of her place is sent as it is.
    */
   displayRates?: number[]
+  /** How far one cycle of her step goes, in points. Without it she does not walk. */
+  stride?: number
 }
 
 export type FrameEvent = 'landed' | 'left-window' | 'window-closed' | 'covered' | 'pushed' | 'say-close' | 'say-shake' | 'ledge-gone'
@@ -161,6 +171,8 @@ export interface FrameOut {
   eta?: number
   /** She moves by herself. Absent means no. */
   own?: boolean
+  /** She walks: the direction, the frame of the step that goes with `x`, and the speed in points per second. */
+  walk?: { dir: -1 | 1, phase: number, speed: number }
 }
 
 /** A place that she goes to by herself. */
@@ -170,16 +182,25 @@ export interface TripCommand {
   area: { x: number, y: number, width: number, height: number }
   /** The middle of her body at the place, in screen points. */
   x: number
-  on: 'floor' | 'window'
+  /** `here`: a walk along the edge that she stands on, and nothing else. */
+  on: 'floor' | 'window' | 'here'
   pose: 'stand' | 'sit'
   /** Where the pointer is now. */
   pointer?: { x: number, y: number }
+  /** How she walks. Without it she goes as usual. */
+  pace?: Exclude<Gait, 'usual'>
+  /** She stops once on a long walk to look round. */
+  pause?: boolean
+  /** What she does after she looked down at the end of a window. Without it she stays there. */
+  edge?: 'sit' | 'back' | 'down'
 }
 
 export type TripReport
   = | { id: number, phase: 'crouch', look: { x: number, y: number }, landing: { x: number, y: number, width: number, height: number } }
-    | { id: number, phase: 'arrived' }
-    | { id: number, phase: 'failed' | 'interrupted', reason: TripReason }
+    | { id: number, phase: 'walk', look: { x: number, y: number }, landing: { x: number, y: number, width: number, height: number }, ms: number }
+    | { id: number, phase: 'pause' | 'edge' }
+    | { id: number, phase: 'arrived', sat?: boolean }
+    | { id: number, phase: 'failed' | 'interrupted', reason: TripReason, sat?: boolean }
 
 /** Where a trip ends. */
 interface Goal {
@@ -195,6 +216,29 @@ interface Trip {
   flight?: { leg: Leg, goal: Goal, last: boolean, aim: Rect | undefined }
   /** It goes no further after the jump that she is in. */
   stopping: boolean
+  /** The walk that runs, and its last step. Absent while she stands. */
+  stroll?: Stroll
+  step?: WalkStep
+  /** The window that she walks on, as it was. It is kept while she stops on it. */
+  ledge?: { id: number, frame: Rect }
+  /** She stopped on the way already. */
+  paused?: boolean
+}
+
+/** A way along the edge that she stands on. */
+type Edge = WalkEdge & { y: number, id?: number }
+
+/** What a walk is for: the way, the edge, and what comes after it. */
+interface StrollPlan {
+  plan: WalkPlan
+  edge: Edge
+  then: 'arrive' | 'jump' | 'sit'
+}
+
+interface Stroll extends StrollPlan {
+  walk: Walk
+  /** The cycles that are left for after a stop on the way. */
+  later: number
 }
 
 export interface CharacterDeps {
@@ -248,6 +292,7 @@ interface Layout {
   rates: number[]
   /** The rate of the display that she is on, in Hz. */
   rate: number
+  stride: number | undefined
 }
 
 /** The numbers of the sit pose in the box. */
@@ -327,6 +372,7 @@ function layoutOf(info: WorldInfo): Layout {
     smooth: info.displayRates !== undefined,
     rates: info.displayRates ?? [],
     rate: MIN_RATE,
+    stride: info.stride !== undefined && info.stride > 0 ? info.stride : undefined,
   }
 }
 
@@ -419,7 +465,7 @@ export function createCharacter(deps: CharacterDeps) {
   /** The speed that her window had when it was gone. She takes it with her. */
   let goneSpeed: { x: number, y: number } | undefined
   let pending: FrameEvent[] = []
-  let seq: { x: number, y: number, kind: string, id: number | undefined, sit: string, full: boolean } | undefined
+  let seq: { x: number, y: number, kind: string, id: number | undefined, sit: string, full: boolean, walk: string } | undefined
   let drag: DragWatch | undefined
   let dragTimer: Timer | undefined
   let trip: Trip | undefined
@@ -532,17 +578,23 @@ export function createCharacter(deps: CharacterDeps) {
     b.hit = undefined
     const sit = mode === 'stand' ? sitting : undefined
     const sitKey = sit ? (sit.below ? 'board' : 'edge') : ''
-    const unchanged = seq !== undefined && seq.x === x && seq.y === y && seq.kind === on.kind && seq.id === id && seq.sit === sitKey && seq.full === layout.fullscreen
+    const walk = mode === 'stand' && trip?.stroll && trip.step
+      ? { dir: trip.stroll.walk.dir, phase: trip.step.phase, speed: trip.step.speed }
+      : undefined
+    const walkKey = walk ? `${walk.dir}:${walk.phase}` : ''
+    const unchanged = seq !== undefined && seq.x === x && seq.y === y && seq.kind === on.kind && seq.id === id && seq.sit === sitKey && seq.full === layout.fullscreen && seq.walk === walkKey
     const jolted = jolt
     jolt = undefined
     if (!force && unchanged && all.length === 0 && !impact && !jolted && mode !== 'air')
       return
-    seq = { x, y, kind: on.kind, id, sit: sitKey, full: layout.fullscreen }
+    seq = { x, y, kind: on.kind, id, sit: sitKey, full: layout.fullscreen, walk: walkKey }
     const frame: FrameOut = { x, y, standingOn: on, events: [...new Set(all)].slice(0, 8) }
     if (layout.fullscreen)
       frame.fullscreen = true
     if (trip)
       frame.own = true
+    if (walk)
+      frame.walk = walk
     if (fellWhy) {
       frame.fell = fellWhy
       fellWhy = undefined
@@ -651,7 +703,8 @@ export function createCharacter(deps: CharacterDeps) {
   function startLoop() {
     if (stopped)
       return
-    const seconds = layout?.smooth ? 1 / layout.rate : K.dt
+    // A walk goes at the rate that the stage draws while she moves, so that the window and the step go together.
+    const seconds = layout?.smooth && !trip?.stroll ? 1 / layout.rate : K.dt
     if (loop && seconds === loopSeconds)
       return
     if (loop)
@@ -861,11 +914,13 @@ export function createCharacter(deps: CharacterDeps) {
     lastTick = t
     if (layout && mode === 'air')
       return flyTick(elapsed)
-    if (layout && mode === 'stand' && slide)
+    if (layout && mode === 'stand' && trip?.stroll)
+      walkTick(elapsed)
+    else if (layout && mode === 'stand' && slide)
       slideTick()
     else if (layout && mode === 'stand' && ease)
       emitFrame()
-    if (mode !== 'air' && !(mode === 'stand' && (slide || ease)))
+    if (mode !== 'air' && !(mode === 'stand' && (trip?.stroll || slide || ease)))
       stopLoop()
   }
 
@@ -1157,20 +1212,23 @@ export function createCharacter(deps: CharacterDeps) {
   // ---------------------------------------------------------------------------
 
   /** Ends the trip that runs, when one does, and tells how. */
-  function endTrip(phase: 'failed' | 'interrupted', reason: TripReason) {
+  function endTrip(phase: 'failed' | 'interrupted', reason: TripReason, sat = false) {
     const current = trip
     if (!current)
       return
     trip = undefined
-    deps.trip?.({ id: current.command.id, phase, reason })
+    // A walk stops where she is, at once.
+    if (current.stroll)
+      emitFrame([], true)
+    deps.trip?.({ id: current.command.id, phase, reason, ...(sat ? { sat } : {}) })
   }
 
-  function arrive() {
+  function arrive(sat = false) {
     const current = trip
     if (!current)
       return
     trip = undefined
-    deps.trip?.({ id: current.command.id, phase: 'arrived' })
+    deps.trip?.({ id: current.command.id, phase: 'arrived', ...(sat ? { sat } : {}) })
   }
 
   /** The figure in screen points when the box is at `x` with its bottom at `y`. */
@@ -1235,6 +1293,13 @@ export function createCharacter(deps: CharacterDeps) {
     if (view.fullscreen)
       return 'fullscreen'
     const x = command.x - middle()
+    if (command.on === 'here') {
+      const edge = currentEdge()
+      if (!edge)
+        return 'no-place'
+      const at = Math.max(edge.lo, Math.min(edge.hi, x))
+      return { target: { x: at, y: edge.y, lo: edge.lo, hi: edge.hi, ...(edge.id === undefined ? { floor: true } : { id: edge.id }) } }
+    }
     const sits = command.pose === 'sit'
     let found: Goal[] = []
     if (command.on === 'floor') {
@@ -1277,20 +1342,26 @@ export function createCharacter(deps: CharacterDeps) {
     return goal.target.floor ? ground.kind === 'dock' : ground.kind === 'window' && ground.id === goal.target.id
   }
 
-  /** The jumps from where she is to the goal of a trip, or why there are none. `made` jumps are behind her. */
-  function routeOf(command: TripCommand, made = 0): { goal: Goal, legs: Leg[] } | TripReason {
+  /** The goal of a trip from where she is, or why she does not go. */
+  function aim(command: TripCommand): Goal | TripReason {
     if (!layout)
       return 'no-world'
     if (game)
       return 'game'
     if (mode !== 'stand' || away || drag)
       return 'busy'
-    const lay = layout
     const goal = goalOf(command)
     if (typeof goal === 'string')
       return goal
-    if (atGoal(goal))
-      return 'already-there'
+    return atGoal(goal) ? 'already-there' : goal
+  }
+
+  /** The jumps from where she is to the goal of a trip, or why there are none. `made` jumps are behind her. */
+  function routeOf(command: TripCommand, made = 0): { goal: Goal, legs: Leg[] } | TripReason {
+    const goal = aim(command)
+    if (typeof goal === 'string')
+      return goal
+    const lay = layout!
     const from = { x: b.x, y: b.y }
     const { target } = goal
     const sameEdge = sitting === undefined && goal.seat === undefined && Math.abs(from.y - target.y) < 1
@@ -1313,6 +1384,267 @@ export function createCharacter(deps: CharacterDeps) {
     }
     const legs = planRoute({ from, goal: target, rests, world: ownWorld(lay.world), sameEdge, jumps: made === 0 ? 2 : 1 })
     return legs ? { goal, legs } : 'no-path'
+  }
+
+  // ---------------------------------------------------------------------------
+  // Walking
+  // ---------------------------------------------------------------------------
+
+  /** The Dock edge that she is on. A display beside hers with the floor at the same height is part of it. */
+  function floorEdge(lay: Layout): Edge {
+    const worldOfArea = (area: Rect) => worldOf(screenOf(lay, area).view, lay)
+    const here = areaAt(b.x + middle(), b.y - lay.boxHeight / 2)
+    const own = worldOfArea(here)
+    const level = (area: Rect) => !screenOf(lay, area).view.fullscreen && Math.abs(worldOfArea(area).floor - own.floor) <= 1
+    let left = here
+    let right = here
+    for (;;) {
+      const next = lay.areas.find(area => Math.abs(area.x + area.w - left.x) <= 1 && level(area))
+      if (!next)
+        break
+      left = next
+    }
+    for (;;) {
+      const next = lay.areas.find(area => Math.abs(right.x + right.w - area.x) <= 1 && level(area))
+      if (!next)
+        break
+      right = next
+    }
+    return { lo: worldOfArea(left).left, hi: worldOfArea(right).right, y: own.floor, window: false }
+  }
+
+  /** The edge that she can walk along now: the Dock edge, or the part of the top edge under her that no window hides. */
+  function currentEdge(): Edge | undefined {
+    if (!layout || mode !== 'stand' || sitting || layout.fullscreen)
+      return undefined
+    if (ground.kind === 'dock')
+      return floorEdge(layout)
+    if (ground.kind !== 'window' || ground.id === undefined)
+      return undefined
+    const found = platformSegments().find(s => s.id === ground.id && b.x >= s.lo - 1 && b.x <= s.hi + 1)
+    return found && { lo: found.lo, hi: found.hi, y: found.y, window: true, id: ground.id }
+  }
+
+  /** The walk that begins the way to a goal, or `undefined` when she does not walk for it. */
+  function strollOf(command: TripCommand, goal: Goal): StrollPlan | undefined {
+    const lay = layout!
+    const edge = currentEdge()
+    const stride = lay.stride
+    if (!edge || !stride)
+      return undefined
+    const { target, seat: seatGoal } = goal
+    if (command.on === 'here') {
+      const way = Math.max(-WALK.far, Math.min(WALK.far, target.x - b.x))
+      const plan = walkToward(b.x, b.x + way, edge, stride)
+      return plan && { plan, edge, then: 'arrive' }
+    }
+    const sameEdge = seatGoal
+      ? !seatGoal.below && edge.id === seatGoal.id
+      : target.floor ? !edge.window && Math.abs(edge.y - target.y) < 1 : edge.id === target.id
+    const world = ownWorld(lay.world)
+    const found = routeWalk({
+      from: { x: b.x, y: edge.y },
+      // A seat on her own edge is walked to, and she sits down there.
+      goal: seatGoal && sameEdge ? { x: seatGoal.x - middle(), y: edge.y } : target,
+      edge,
+      sameEdge,
+      stride,
+      jumps: x => solveArc({ x, y: edge.y }, target, world) !== undefined,
+    })
+    if (!found || nearPointer(lay, command, { x: found.to, y: edge.y, lo: edge.lo, hi: edge.hi }, false))
+      return undefined
+    return { plan: found, edge, then: found.jump ? 'jump' : seatGoal ? 'sit' : 'arrive' }
+  }
+
+  function beginStroll(current: Trip, next: StrollPlan) {
+    const lay = layout!
+    interruptSlide()
+    stopLoop()
+    ease = undefined
+    easeFrom = undefined
+    frontWait = undefined
+    const { cycles, dir, to } = next.plan
+    // A stop on the way to look round makes two walks of one.
+    const now = current.command.pause && !current.paused && cycles >= 4 ? Math.floor(cycles / 2) : cycles
+    const gait = current.command.pace ?? 'usual'
+    const walk = createWalk(b.x, dir, now, lay.stride!, gait)
+    b.x = walk.x0
+    current.stroll = { ...next, walk, later: cycles - now }
+    current.step = { x: walk.x0, phase: 0, speed: 0, done: false }
+    const under = next.edge.id === undefined ? undefined : frames.get(next.edge.id)
+    current.ledge = next.edge.id !== undefined && under ? { id: next.edge.id, frame: { ...under } } : undefined
+    if (ground.kind === 'window' && ground.f)
+      seat = b.x - ground.f.x
+    const rect = figureAt(lay, to, next.edge.y, false)
+    deps.trip?.({
+      id: current.command.id,
+      phase: 'walk',
+      look: { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 },
+      landing: { x: rect.x, y: rect.y, width: rect.w, height: rect.h },
+      ms: Math.round((walkSeconds(cycles, gait) + (cycles > now ? WALK.pause : 0)) * 1000),
+    })
+    // The answer to the report may have ended the trip.
+    if (trip !== current)
+      return
+    startLoop()
+    emitFrame([], true)
+  }
+
+  function walkTick(elapsed: number) {
+    const current = trip!
+    const stroll = current.stroll!
+    const walked = walkStep(stroll.walk, Math.min(0.1, elapsed))
+    current.step = walked
+    b.x = walked.x
+    if (ground.kind === 'window' && ground.f)
+      seat = b.x - ground.f.x
+    else
+      followDisplay()
+    emitFrame()
+    if (walked.done)
+      walkDone(current, stroll)
+  }
+
+  /** She stands where a walk ended. */
+  function walkDone(current: Trip, stroll: Stroll) {
+    current.stroll = undefined
+    emitFrame([], true)
+    // Whatever runs after a wait is for this trip, and for no walk that began since.
+    const later = (seconds: number, fn: () => void) => deps.after(seconds, () => {
+      if (trip === current && !current.stroll && !current.flight)
+        fn()
+    })
+    if (stroll.later > 0) {
+      current.paused = true
+      deps.trip?.({ id: current.command.id, phase: 'pause' })
+      return later(WALK.pause, () => {
+        const edge = currentEdge()
+        if (!edge)
+          return endTrip('interrupted', layout?.fullscreen ? 'fullscreen' : 'window-gone')
+        const plan = walkToward(b.x, b.x + stroll.walk.dir * stroll.later * stroll.walk.stride, edge, stroll.walk.stride)
+        if (!plan)
+          return finishStroll(current, stroll.then)
+        beginStroll(current, { plan, edge, then: stroll.then })
+      })
+    }
+    if (atEnd({ dir: stroll.walk.dir, to: b.x }, stroll.edge, stroll.walk.stride)) {
+      deps.trip?.({ id: current.command.id, phase: 'edge' })
+      return later(WALK.peek, () => afterPeek(current, stroll))
+    }
+    finishStroll(current, stroll.then)
+  }
+
+  /** She looked down at the end of a window: she sits there, goes back, jumps down, or stays. */
+  function afterPeek(current: Trip, stroll: Stroll) {
+    // The way goes on: to a jump, or into a seat.
+    if (stroll.then !== 'arrive')
+      return finishStroll(current, stroll.then)
+    const { dir, stride } = stroll.walk
+    switch (current.command.edge) {
+      case 'sit':
+        return finishStroll(current, 'sit')
+      case 'back': {
+        const edge = currentEdge()
+        const plan = edge && walkToward(b.x, b.x - dir * WALK.back * stride, edge, stride)
+        if (!edge || !plan)
+          break
+        current.command = { ...current.command, edge: undefined, pause: false }
+        return beginStroll(current, { plan, edge, then: 'arrive' })
+      }
+      case 'down': {
+        const lay = layout!
+        const area = areaAt(b.x + middle(), b.y - lay.boxHeight / 2)
+        const command: TripCommand = {
+          ...current.command,
+          area: { x: area.x, y: area.y, width: area.w, height: area.h },
+          x: b.x + middle() + dir * DOWN_STEP,
+          on: 'floor',
+          pose: 'stand',
+          edge: undefined,
+          pause: false,
+        }
+        const route = routeOf(command, current.jumps)
+        if (typeof route === 'string')
+          break
+        current.command = command
+        current.ledge = undefined
+        return prepareLeg(route.legs)
+      }
+    }
+    arrive()
+  }
+
+  /** What comes after a walk: she is there, she sits down, or she jumps on. */
+  function finishStroll(current: Trip, then: StrollPlan['then']) {
+    if (then === 'sit') {
+      const found = seatHere()
+      if (found) {
+        current.ledge = undefined
+        sitOn(found)
+        if (trip === current)
+          arrive(true)
+        return
+      }
+      // A seat that was asked for and is not here is jumped into.
+      if (current.command.pose !== 'sit')
+        return arrive()
+    }
+    if (then === 'arrive')
+      return arrive()
+    const route = routeOf(current.command, current.jumps)
+    if (route === 'already-there')
+      return arrive()
+    if (typeof route === 'string')
+      return endTrip('interrupted', route)
+    current.ledge = undefined
+    prepareLeg(route.legs)
+  }
+
+  /** The seat that she can sit down into where she stands on a window, or `undefined`. */
+  function seatHere(): SeatTarget | undefined {
+    const lay = layout
+    const sit = lay?.sit
+    if (!lay || !sit || mode !== 'stand' || sitting || ground.kind !== 'window' || ground.id === undefined)
+      return undefined
+    const f = frames.get(ground.id)
+    if (!f)
+      return undefined
+    const { fullFrame, view } = screenOf(lay, areaAt(b.x + middle(), f.y + 1))
+    const candidates: SeatWindow[] = wins.map(w => ({ ...w, stand: w.w >= MINW }))
+    const half = SEAT.boardWidth * sit.k / 2 + 8 * sit.k
+    const reach = { head: (fullFrame ?? view).y + lay.figureTop, seat: view.y + lay.windowHeight - sit.drop }
+    const here = b.x + sit.center
+    const center = Math.max(f.x + half, Math.min(f.x + f.w - half, here))
+    const found = seatTarget(candidates, view, sit.k, center, undefined, 0, ground.id, undefined, { reach })
+    return found && Math.abs(found.x - here) <= SIT_SHIFT ? found : undefined
+  }
+
+  /** A walk, or the wait in it, ends when what she stands on changes. It runs with each new window list. */
+  function watchStroll(floor: number) {
+    const current = trip
+    if (!current || current.flight || !layout || (!current.stroll && !current.ledge))
+      return
+    if (layout.fullscreen)
+      return endTrip('interrupted', 'fullscreen')
+    const ledge = current.ledge
+    if (!ledge) {
+      if (layout.world.floor !== floor)
+        endTrip('interrupted', 'world-changed')
+      return
+    }
+    const f = frames.get(ledge.id)
+    if (!f)
+      return endTrip('interrupted', 'window-gone')
+    if (!sameRect(f, ledge.frame))
+      return endTrip('interrupted', 'window-moved')
+    const stroll = current.stroll
+    if (!stroll)
+      return
+    // A window that came in front may hide the rest of the way.
+    const edge = platformSegments().find(s => s.id === ledge.id && b.x >= s.lo - 1 && b.x <= s.hi + 1)
+    const to = walkEnd(stroll.walk)
+    if (!edge || to < edge.lo - 1 || to > edge.hi + 1)
+      endTrip('interrupted', 'window-moved')
   }
 
   /** She looks to where she will land and crouches, and leaves the ground after a moment. */
@@ -1427,7 +1759,14 @@ export function createCharacter(deps: CharacterDeps) {
       return
     }
     endTrip('interrupted', 'stopped')
-    const route = routeOf(command)
+    const goal = aim(command)
+    const stroll = typeof goal === 'string' ? undefined : strollOf(command, goal)
+    if (stroll) {
+      trip = { command, jumps: 0, stopping: false }
+      return beginStroll(trip, stroll)
+    }
+    // A walk that was asked for by itself is not made up for with a jump.
+    const route = typeof goal === 'string' ? goal : command.on === 'here' ? 'no-place' : routeOf(command)
     if (typeof route === 'string') {
       deps.trip?.({ id: command.id, phase: 'failed', reason: route })
       return
@@ -1436,13 +1775,22 @@ export function createCharacter(deps: CharacterDeps) {
     prepareLeg(route.legs)
   }
 
-  function stopTrip(id: number) {
-    if (trip?.command.id !== id)
+  function stopTrip(id: number, sit = false) {
+    const current = trip
+    if (current?.command.id !== id)
       return
-    if (trip.flight)
-      trip.stopping = true
-    else
-      endTrip('interrupted', 'stopped')
+    if (current.flight) {
+      current.stopping = true
+      return
+    }
+    const found = sit ? seatHere() : undefined
+    if (!found)
+      return endTrip('interrupted', sit ? 'tired' : 'stopped')
+    current.stroll = undefined
+    current.ledge = undefined
+    sitOn(found)
+    if (trip === current)
+      endTrip('interrupted', 'tired', true)
   }
 
   /** Her window came to the front: the one that is in use now is under her. */
@@ -1523,6 +1871,8 @@ export function createCharacter(deps: CharacterDeps) {
       if (!layout || mode !== 'stand' || ground.kind !== 'window')
         return { ok: false, reason: 'not-standing' }
       if (ground.id !== undefined && !sameRect(ground.f, f)) {
+        if (trip?.stroll || trip?.ledge)
+          endTrip('interrupted', 'window-moved')
         interruptSlide()
         feelWindow(ground.f, f)
         const now = deps.now()
@@ -1562,6 +1912,8 @@ export function createCharacter(deps: CharacterDeps) {
       // A window that someone drags does not push her off the board.
       if (!layout || mode !== 'stand' || onBoard())
         return
+      if (trip?.stroll || trip?.ledge)
+        endTrip('interrupted', 'window-moved')
       interruptSlide()
       const wanted = b.x + dx
       const next = clampX(wanted)
@@ -1582,6 +1934,8 @@ export function createCharacter(deps: CharacterDeps) {
     pushed() {},
     toDock() {
       if (mode === 'stand') {
+        if (trip?.stroll || trip?.ledge)
+          endTrip('interrupted', 'window-moved')
         easeFrom = seq && { x: seq.x, y: seq.y }
         noteFall('game')
         standOnDock(['left-window'])
@@ -2019,6 +2373,7 @@ export function createCharacter(deps: CharacterDeps) {
     if (layout) {
       const floor = layout.world.floor
       useArea(layout.displayArea)
+      watchStroll(floor)
       if (mode === 'stand' && ground.kind === 'dock' && layout.world.floor !== floor) {
         easeFrom = seq && { x: seq.x, y: seq.y }
         standOnDock()
