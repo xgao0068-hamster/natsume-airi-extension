@@ -2868,6 +2868,26 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'none' })
   })
 
+  it('asks for the beat while a song plays, hands it to the stage, and says when the permission is missing', async () => {
+    const t = await watched()
+    const asked = () => t.desks.at(-1)!.sent.filter(message => message.type === 'desk.beats').map(message => (message as { on: boolean }).on)
+    expect(await t.send({ type: 'beats' })).toEqual({ v: 1, ok: true, listening: false, permission: 'unknown', failed: false })
+    t.fromWatch({ type: 'desk.music', event: 'start' })
+    expect(asked()).toEqual([true])
+    const beat = { in: 200, period: 600, accent: 0.1, size: 1.1 }
+    t.fromWatch({ type: 'desk.beat-state', listening: true, permission: 'granted', failed: false })
+    t.fromWatch({ type: 'desk.beat', beat })
+    expect(t.stage('groove.beat').at(-1)).toEqual({ v: 1, type: 'groove.beat', beat })
+    expect(await t.send({ type: 'beats' })).toEqual({ v: 1, ok: true, listening: true, permission: 'granted', failed: false, period: 600 })
+    await t.send({ type: 'speak', durationMs: 2000 })
+    expect(t.desks.at(-1)!.sent.filter(message => message.type === 'desk.beats-hold').at(-1)).toEqual({ v: 1, type: 'desk.beats-hold', ms: 2300 })
+    t.fromWatch({ type: 'desk.music', event: 'pause' })
+    expect(asked()).toEqual([true, false])
+    expect(t.stage('groove.beat').at(-1)).toEqual({ v: 1, type: 'groove.beat' })
+    t.fromWatch({ type: 'desk.beat-state', listening: false, permission: 'missing', failed: false })
+    expect(await t.send({ type: 'beats' })).toMatchObject({ listening: false, permission: 'missing' })
+  })
+
   it('shows one of them by its name from the control socket', async () => {
     const t = await watched()
     expect(await t.send({ type: 'act', name: 'osu.pass' })).toEqual({ v: 1, ok: true })

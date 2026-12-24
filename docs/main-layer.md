@@ -435,7 +435,9 @@ its rest rate.
 
 The observers that need macOS notifications get them from `natsume-sense` (`extension/watch/sense.swift`),
 which the watch process starts once for each source. The system "now playing" is read by `nowplaying.js`
-with `osascript`, and the log of osu! by `osu-log.ts`. A watcher can also ask the layer to hide or silence her
+with one `osascript` that stays, and the log of osu! by `osu-log.ts`. The beat of the sound comes from
+`natsume-beats` (`beats.swift`, `beats.ts`): the layer asks for it with `desk.beats` while a song plays or osu!
+is in front, and hands it to the stage as `groove.beat`. A watcher can also ask the layer to hide or silence her
 (`desk.quiet`: meeting, do-not-disturb, game). The layer keeps those reasons apart from the ones of the
 `quiet` command, so one does not clear the other, and drops them when the watch process is gone.
 

@@ -22,7 +22,7 @@ messages between the layers. The physics and the chat are not wired in yet.
 
 It needs Node.js 22 or later and AIRI v0.16.2 on macOS. Building also needs the Swift
 compiler (`swiftc`) and macOS SDK from Xcode or its Command Line Tools. The build
-compiles `natsume-windows`, `natsume-play`, and `natsume-sense` for the architecture of the Node process running the build.
+compiles `natsume-windows`, `natsume-play`, `natsume-sense`, and `natsume-beats` for the architecture of the Node process running the build.
 
 ```sh
 npm ci

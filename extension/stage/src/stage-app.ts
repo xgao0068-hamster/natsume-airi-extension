@@ -250,6 +250,9 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         stage.setGroove(input)
         return
       }
+      case 'groove.beat':
+        stage.syncGroove(message.beat)
+        return
       case 'stage.mode':
         stage.setGameMode(message.game)
         return

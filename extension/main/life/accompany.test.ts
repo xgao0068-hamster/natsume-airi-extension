@@ -15,6 +15,8 @@ function world() {
   const facings: number[] = []
   const playing: boolean[] = []
   const calls: string[] = []
+  const listens: boolean[] = []
+  const kept: Parameters<AccompanyHost['keepBeat']>[0][] = []
   let seed = 0
   const host: AccompanyHost = {
     clock,
@@ -26,6 +28,8 @@ function world() {
     sitting: () => state.sitting,
     inward: () => -1,
     groove: groove => grooves.push(groove),
+    listenBeats: on => listens.push(on),
+    keepBeat: beat => kept.push(beat),
     playing: on => playing.push(on),
     facing: degrees => facings.push(degrees),
     perform: (performance, inGame) => performed.push({ ...performance, inGame, at: clock.now() }),
@@ -45,6 +49,8 @@ function world() {
     facings,
     playing,
     calls,
+    listens,
+    kept,
     groove: () => grooves.at(-1),
     actions: () => performed.flatMap(performance => performance.action ?? []),
     osu: (screen: 'none' | 'select' | 'play' | 'results', cue?: Parameters<Accompany['game']>[0]['cue'], more: { move?: boolean, long?: boolean } = {}) =>
@@ -258,5 +264,48 @@ describe('a play of osu!', () => {
     t.osu('none')
     t.clock.advance(1000)
     expect(t.groove()!.move).not.toBe('none')
+  })
+})
+
+describe('the beat', () => {
+  const beat = { in: 120, period: 500, accent: 0.1, size: 1.1 }
+
+  it('is asked for while a song plays, and no more when it pauses or she may not move', () => {
+    const t = world()
+    expect(t.listens).toEqual([])
+    t.accompany.song('start')
+    expect(t.listens).toEqual([true])
+    t.accompany.beat(beat)
+    expect(t.kept).toEqual([beat])
+    t.accompany.song('pause')
+    expect(t.listens).toEqual([true, false])
+    expect(t.kept).toEqual([beat, undefined])
+    // A late one is dropped.
+    t.accompany.beat(beat)
+    expect(t.kept).toEqual([beat, undefined])
+    t.accompany.song('resume')
+    t.state.still = true
+    t.accompany.refresh()
+    expect(t.listens).toEqual([true, false, true, false])
+  })
+
+  it('is asked for while osu! is in front, unless the setting keeps her still', () => {
+    const t = world()
+    t.osu('select')
+    t.osu('play')
+    t.osu('results', 'pass')
+    expect(t.listens).toEqual([true])
+    t.osu('none')
+    expect(t.listens).toEqual([true, false])
+    t.osu('play', undefined, { move: false })
+    expect(t.listens).toEqual([true, false])
+  })
+
+  it('can be switched off and on, to compare what it costs', () => {
+    const t = world()
+    t.osu('play')
+    t.accompany.demo('beats.off')
+    t.accompany.demo('beats.on')
+    expect(t.listens).toEqual([true, false, true])
   })
 })

@@ -42,6 +42,8 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     online: () => true,
     probe: async () => true,
     nowPlaying: async () => undefined,
+    listenBeats: () => () => {},
+    checkBeats: async () => undefined,
     watchOsuLog: (line) => {
       const stop = source('osu-log', line as (fact: never) => void, () => {})
       return { poke: () => {}, close: stop }

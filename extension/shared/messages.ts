@@ -21,7 +21,7 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
-import { deskConfigSchema, deskFactsEntries, deskFlagEntries, senderEventNames } from './desk'
+import { beatEntries, deskConfigSchema, deskFactsEntries, deskFlagEntries, senderEventNames } from './desk'
 import { ACT_NAMES, ACTION_NAMES, GROOVE_MOVES, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
 
@@ -133,6 +133,8 @@ export const stageInboundSchema = variant('type', [
     level: bounded(0, 1),
     relax: bounded(0, 1),
   }),
+  /** The beat of the song, which her moves then keep. Without `beat` she moves at the speed of `groove.set`. */
+  strictObject({ v: version, type: literal('groove.beat'), beat: optional(strictObject(beatEntries)) }),
   /** A play of osu! goes on: the stage draws less, and no more often than it must. */
   strictObject({ v: version, type: literal('stage.mode'), game: boolean() }),
   strictObject({
@@ -560,6 +562,8 @@ export const controlCommandSchema = variant('type', [
    * It changes nothing. A place has numbers only: a screen, a distance from its left side, and counts.
    */
   strictObject({ v: version, type: literal('places') }),
+  /** A question: whether she listens to the beat now, and whether the permission for it is there. */
+  strictObject({ v: version, type: literal('beats') }),
   /** She goes to another place now, as if it were time to. The count of the hour does not hold her back. */
   strictObject({ v: version, type: literal('roam') }),
   /** Brings the official chat window to the front, as a double click on her does. */
