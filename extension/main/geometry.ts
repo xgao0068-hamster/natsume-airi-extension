@@ -1,7 +1,9 @@
 import type { Point, Rect } from './ports'
 
-/** The window size at scale 1, in points. The stage draws the body in it. */
-export const BASE_SIZE = Object.freeze({ width: 360, height: 520 })
+import { frameIn, windowSizeFor } from '../shared/stage-frame'
+
+/** The window size at scale 1, in points. The stage draws the body in the frame in its middle (see `stage-frame.ts`). */
+export const BASE_SIZE = Object.freeze(windowSizeFor(1))
 
 /** The gap between the home position and the edge of the work area, in points. */
 export const HOME_MARGIN = 24
@@ -20,15 +22,15 @@ export function nearRect(rect: Rect, point: Point, margin: number): boolean {
 }
 
 export function sizeForScale(scale: number): { width: number, height: number } {
-  return { width: Math.round(BASE_SIZE.width * scale), height: Math.round(BASE_SIZE.height * scale) }
+  return windowSizeFor(scale)
 }
 
-/** The home place: the bottom right corner of the work area of the main display. */
+/** The home place: the frame in the bottom right corner of the work area of the main display. */
 export function homeBounds(workArea: Rect, scale: number): Rect {
   const size = sizeForScale(scale)
   return {
     ...size,
-    x: Math.round(workArea.x + workArea.width - size.width - HOME_MARGIN),
+    x: Math.round(workArea.x + workArea.width - frameIn(size).width - HOME_MARGIN) - frameIn(size).x,
     y: Math.round(workArea.y + workArea.height - size.height),
   }
 }
@@ -43,14 +45,18 @@ export function resizeAroundFeet(bounds: Rect, scale: number): Rect {
   }
 }
 
-/** The window on the Dock edge with its left side at `x`, kept inside the work area. */
-export function dockBounds(workArea: Rect, scale: number, x: number): Rect {
+/**
+ * The window on the Dock edge with the left side of its frame at `left`, the frame kept inside the work area.
+ * The room at the sides of the window may be outside of it.
+ */
+export function dockBounds(workArea: Rect, scale: number, left: number): Rect {
   const size = sizeForScale(scale)
+  const frame = frameIn(size)
   const lowest = workArea.x
-  const highest = Math.max(lowest, workArea.x + workArea.width - size.width)
+  const highest = Math.max(lowest, workArea.x + workArea.width - frame.width)
   return {
     ...size,
-    x: Math.round(Math.max(lowest, Math.min(highest, x))),
+    x: Math.round(Math.max(lowest, Math.min(highest, left))) - frame.x,
     y: Math.round(workArea.y + workArea.height - size.height),
   }
 }
@@ -68,11 +74,11 @@ export function workAreaFor(areas: readonly Rect[], primary: Rect, window: Rect)
 }
 
 /**
- * The work area for a kept place on the Dock edge. Only the left side of the window is kept, so the display
- * is the one that has the middle of the window from left to right. The main display wins a tie.
+ * The work area for a kept place on the Dock edge. Only the left side of the frame is kept, so the display
+ * is the one that has the middle of the frame from left to right. The main display wins a tie.
  */
 export function workAreaForDockX(areas: readonly Rect[], primary: Rect, scale: number, dockX: number): Rect {
-  const middle = dockX + sizeForScale(scale).width / 2
+  const middle = dockX + frameIn(sizeForScale(scale)).width / 2
   const has = (area: Rect): boolean => middle >= area.x && middle < area.x + area.width
   return has(primary) ? primary : (areas.find(has) ?? primary)
 }

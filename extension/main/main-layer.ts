@@ -15,13 +15,14 @@ import type { SpawnVoice } from './voice-child'
 
 import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, TRIGGER_NAMES } from '../shared'
 import { THROW_SPEED } from '../shared/performances'
+import { frameIn } from '../shared/stage-frame'
 import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
 import { openControlSocket } from './control-socket'
 import { Desk, isDeskCommand } from './desk'
 import { Director } from './director'
 import { DragTracker, withSway } from './drag-tracker'
-import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, workAreaFor, workAreaForDockX } from './geometry'
+import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, sizeForScale, workAreaFor, workAreaForDockX } from './geometry'
 import { createGuard, guardClock } from './guard'
 import { MouseGate } from './mouse-gate'
 import { readMoved } from './moved'
@@ -615,7 +616,7 @@ export class MainLayer {
   /** The window on the Dock edge of its display, straight below the given place. */
   private dockBelow(bounds: Rect): Rect {
     const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), bounds)
-    return dockBounds(area, this.scale, bounds.x)
+    return dockBounds(area, this.scale, bounds.x + frameIn(bounds).x)
   }
 
   /** Tells the body process to stand on the Dock where the window is, so it does not go on holding or seating her. */
@@ -1015,8 +1016,10 @@ export class MainLayer {
     const display = displays.find(bounds => containsPoint([bounds], pointer))
     if (!display)
       return Number.NEGATIVE_INFINITY
+    // The room at the sides of the window has nothing of her in it.
+    const inner = frameIn(frame)
     const above = displays.some(other => other.y + other.height <= display.y + 1
-      && other.x < frame.x + frame.width && frame.x < other.x + other.width)
+      && other.x < frame.x + inner.x + inner.width && frame.x + inner.x < other.x + other.width)
     return above ? Number.NEGATIVE_INFINITY : display.y
   }
 
@@ -1478,8 +1481,10 @@ export class MainLayer {
       this.director.ledgeGone()
     this.reactToFall(frame)
     this.showLines(frame.events)
-    if (frame.standingOn.kind === 'dock' && frame.x !== this.savedDockX) {
-      this.savedDockX = frame.x
+    // The left side of the frame is kept, so that the file means the same for a window with any room at its sides.
+    const left = frame.x + frameIn(sizeForScale(this.scale)).x
+    if (frame.standingOn.kind === 'dock' && left !== this.savedDockX) {
+      this.savedDockX = left
       this.queuePlacementSave()
     }
   }

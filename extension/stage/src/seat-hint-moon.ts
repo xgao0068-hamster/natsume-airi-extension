@@ -3,7 +3,7 @@
  * and a sharp horn on the right. A thin thread from the top of the screen holds its upper horn, and three small
  * stars hang beside it.
  *
- * Every place is fixed data, in the units of a stage window of 216 x 312 with the seat line at 245. The moon grows
+ * Every place is fixed data, in the units of a frame of the stage window of 216 x 312 (see `stage-frame.ts`) with the seat line at 245. The moon grows
  * with the board, and it is made smaller when it would leave the window.
  */
 import type { Size } from './geometry'

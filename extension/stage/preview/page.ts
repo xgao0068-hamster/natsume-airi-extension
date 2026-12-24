@@ -71,9 +71,9 @@ function size(className: string): void {
 }
 
 section('画面', [
-  ['216×312', () => size('')],
-  ['288×416', () => size('size-80')],
-  ['360×520', () => size('size-100')],
+  ['0.6', () => size('')],
+  ['0.8', () => size('size-80')],
+  ['1.0', () => size('size-100')],
   ['浅底', () => { screen.className = 'light' }],
   ['深底', () => { screen.className = 'dark' }],
   ['停', () => send({ v: 1, type: 'perform.stop' })],
