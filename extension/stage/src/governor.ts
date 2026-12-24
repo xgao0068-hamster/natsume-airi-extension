@@ -12,12 +12,16 @@ export interface Rates {
   fast: number
   /** The skirt, the hair of the side directions, and the speed lines. */
   extras: boolean
+  /** The pieces of the soft hair and hem (see `soft.ts`). */
+  segments: boolean
+  /** The air that moves her while she stands. It costs a little in every frame. */
+  breeze: boolean
 }
 
 export const RATES: Readonly<Record<Tier, Readonly<Rates>>> = Object.freeze({
-  full: Object.freeze({ rest: 30, moving: 60, fast: 144, extras: true }),
-  saving: Object.freeze({ rest: 20, moving: 60, fast: 60, extras: true }),
-  low: Object.freeze({ rest: 20, moving: 30, fast: 60, extras: false }),
+  full: Object.freeze({ rest: 30, moving: 60, fast: 144, extras: true, segments: true, breeze: true }),
+  saving: Object.freeze({ rest: 20, moving: 60, fast: 60, extras: true, segments: true, breeze: false }),
+  low: Object.freeze({ rest: 20, moving: 30, fast: 60, extras: false, segments: false, breeze: false }),
 })
 
 /** A battery at or under this share, and not on the charger, is low. */

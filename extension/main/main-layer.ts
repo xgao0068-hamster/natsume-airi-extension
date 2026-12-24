@@ -10,6 +10,7 @@ import type { OfficialWindow } from './official-windows'
 import type { DeskQuietReason } from '../shared/desk'
 import type { MovedItem } from './moved'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
+import type { SummonState } from './raycast-greet'
 import type { ReactionState, ReactionStep } from './reactions'
 import type { DisplayPort, StageWindowPort } from './stage-window'
 import type { SpawnChild } from './supervisor'
@@ -34,6 +35,7 @@ import { readMoved } from './moved'
 import { OfficialWindowHider } from './official-windows'
 import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
+import { RaycastGreeting } from './raycast-greet'
 import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall } from './reactions'
 import { Speech } from './speech'
 import { BodySupervisor } from './supervisor'
@@ -119,6 +121,8 @@ export interface MainLayerDeps {
     path: string
     writeText: (path: string, text: string) => Promise<void>
   }
+  /** Where the switch of the greeting for Raycast is kept. Without it she does not greet you. */
+  summon?: { read: () => Promise<string>, write: (text: string) => Promise<void> }
   /** Where the places that you put her at are kept. Without it she does not go anywhere by herself. */
   spots?: {
     path: string
@@ -270,6 +274,8 @@ export class MainLayer {
   /** What she does with a song and with osu!. */
   private readonly accompany: Accompany
   private readonly roaming: Roaming | undefined
+  /** What she does when you call Raycast. */
+  private readonly greeting: RaycastGreeting | undefined
   /** The later faces of a long answer. */
   private faceTimers: TimerHandle[] = []
   /** The echo of an event that is on the way from Hammerspoon. */
@@ -309,6 +315,7 @@ export class MainLayer {
       },
     })
     this.roaming = deps.spots && this.createRoaming(deps.spots)
+    this.greeting = deps.summon && this.createGreeting(deps.summon)
     this.accompany = this.createAccompany()
   }
 
@@ -350,6 +357,43 @@ export class MainLayer {
       return -1
     const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
     return figure.x + figure.width / 2 > area.x + area.width / 2 ? -1 : 1
+  }
+
+  private createGreeting(store: NonNullable<MainLayerDeps['summon']>): RaycastGreeting {
+    const { clock, logger, performance } = this.deps
+    return new RaycastGreeting({
+      clock,
+      guard: (name, callback) => this.guard(name, callback),
+      wall: performance?.wall ?? (() => Date.now()),
+      random: performance?.random ?? Math.random,
+      state: () => this.summonState(),
+      attention: () => this.director.summoned(),
+      // Quiet by the switch of her menu, she is still to be seen, and curtsies.
+      perform: (performed) => {
+        if (this.stageReady && this.effectiveVisible())
+          void this.director.play(performed, PRIORITY.desktop, true)
+      },
+      say: greeting => this.speech?.greet(greeting.zh, greeting.ja),
+      chatState: this.deps.readOfficialChatState,
+      look: point => this.lookAt(point),
+      store,
+      notKept: () => logger.warn(logLine('summon-not-written')),
+    })
+  }
+
+  private summonState(): SummonState {
+    return {
+      hidden: !this.stageReady || !this.effectiveVisible(),
+      // osu! is a game, whether or not a watcher says so: no curtsy in it.
+      game: this.quietReasons.has('game') || this.deskQuiet.has('game') || this.accompany.inOsu,
+      quiet: this.quiet,
+      silenced: this.speech?.silenced ?? false,
+      voice: this.speech?.taken().includes('voice') === true,
+      posture: this.drag.active ? 'held' : this.motion,
+      turned: Math.abs(this.director.facing) > 45,
+      travelling: this.roaming?.travelling ?? false,
+      talking: this.speechSource !== undefined || this.speech?.speaking === true,
+    }
   }
 
   /** Her trips. This gives them what they need of the layer. */
@@ -432,6 +476,7 @@ export class MainLayer {
       this.stopOfficialWatch = this.deps.watchOfficialWindows?.(this.guard('official-shown', () => this.enforceOfficial()))
       this.startSessionGuard()
       await this.startSpeech()
+      await this.greeting?.load()
       if (assets.body)
         this.startBody()
       this.startChannel()
@@ -549,6 +594,8 @@ export class MainLayer {
 
   /** Raycast opened an application: the line and the small joy that the launcher of Hammerspoon had. */
   private handleAppOpened(name: string): void {
+    // You picked an application: a greeting that is still to come is not said over its line.
+    this.greeting?.hush()
     const window = this.window
     if (this.disposed || !window || window.isDestroyed() || this.quiet || !this.wantVisible || !this.speech?.taken().includes('app-open'))
       return
@@ -604,6 +651,7 @@ export class MainLayer {
     this.accompany.dispose()
     this.director.dispose()
     this.roaming?.dispose()
+    this.greeting?.dispose()
     this.stopOfficialWatch?.()
     this.stopOfficialWatch = undefined
     this.stopSessionGuard?.()
@@ -838,6 +886,7 @@ export class MainLayer {
       v: 1, type: 'body.menu-open', windowId, request,
       x: point.x, y: point.y, scale: this.scale, quiet: this.quietReasons.has(MENU_QUIET),
       ...(this.roaming ? { stay: this.roaming.staying } : {}),
+      ...(this.greeting ? { greet: this.greeting.enabled } : {}),
     }))
       this.activeMenu = request
   }
@@ -857,10 +906,22 @@ export class MainLayer {
       this.roaming?.toggleStay()
     else if (action.type === 'forget')
       this.roaming?.forget()
+    else if (action.type === 'greet')
+      this.toggleGreeting()
     else if (action.type === 'quiet')
       this.runCommand(window, { v: 1, type: 'quiet', on: !this.quietReasons.has(MENU_QUIET) }, MENU_QUIET)
     else
       this.runCommand(window, { v: 1, ...action })
+  }
+
+  private toggleGreeting(): void {
+    if (!this.greeting)
+      return
+    this.greeting.toggle()
+    if (this.greeting.enabled)
+      this.startAppWatch()
+    else if (!this.speech?.wantsAppWatch)
+      this.supervisor?.send({ v: 1, type: 'body.app-watch', on: false })
   }
 
   private reactToTap(part: PetPart): void {
@@ -1626,7 +1687,13 @@ export class MainLayer {
       onMenuResult: message => this.handleMenuResult(message),
       onTrip: message => this.roaming?.report(message),
       onInTheWay: () => this.roaming?.inTheWay(),
-      onAppWatch: running => this.speech?.setAppWatch(running),
+      onAppWatch: (running, observing) => {
+        this.speech?.setAppWatch(running)
+        // Which of the two ways of seeing the panel is in use on this machine.
+        if (running && observing !== undefined)
+          this.deps.logger.info(logLine('raycast-watch', { observing }))
+      },
+      onPanel: panel => this.greeting?.appeared(panel),
       onAppOpened: name => this.handleAppOpened(name),
       onRestarted: () => {
         this.speech?.setAppWatch(false)
@@ -1647,8 +1714,9 @@ export class MainLayer {
     void this.roaming?.start()
   }
 
+  /** The watch of Raycast serves two things: the applications that it opens, and its panel. */
   private startAppWatch(): void {
-    if (this.speech?.wantsAppWatch)
+    if (this.speech?.wantsAppWatch || this.greeting?.enabled)
       this.supervisor?.send({ v: 1, type: 'body.app-watch', on: true })
   }
 

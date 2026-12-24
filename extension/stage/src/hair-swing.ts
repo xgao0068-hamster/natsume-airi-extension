@@ -6,6 +6,7 @@
  * It does not touch Live2D, so a test can run it.
  */
 
+import { PENDULUM, POSE_KICKS } from './softness'
 import { hasSettled, restingSpring, stepSpring } from './spring'
 import type { Spring } from './spring'
 
@@ -19,15 +20,8 @@ export interface HairSwing {
 
 export const STILL_HAIR: Readonly<HairSwing> = Object.freeze({ short: 0, long: 0, lift: 0 })
 
-/** The natural frequencies, in radians per second. A long lock is slower. */
-export const SHORT_OMEGA = 18
-export const LONG_OMEGA = 13
-/** With this damping there is one clear swing past the rest and a small one back. */
-export const HAIR_DAMPING = 0.3
 const LIFT_OMEGA = 14
 const LIFT_DAMPING = 0.4
-/** How fast the hair starts to swing, in radians per second, when the head gains one head height per second. */
-export const KICK = 4.5
 /** The largest gain of speed of one frame, in head heights per second. A jump of a window is no more than this. */
 const MAX_GAIN = 1.5
 /** No lock swings farther from straight down than this. */
@@ -70,6 +64,7 @@ export function createHairSwing(options: HairSwingOptions = {}) {
   const long = restingSpring()
   const lift = restingSpring()
   const now: HairSwing = { ...STILL_HAIR }
+  let feel = PENDULUM.soft
   let lastAt: number | undefined
   let place = 0
   let speed = 0
@@ -90,6 +85,17 @@ export function createHairSwing(options: HairSwingOptions = {}) {
     get awake(): boolean {
       return awake
     },
+    /** Swings softly, or the quick way that she had before, so that the preview can show the two. */
+    setSoft(on: boolean): void {
+      feel = on ? PENDULUM.soft : PENDULUM.plain
+    },
+    /** She is picked up: the hair is drawn down, and comes back. */
+    drag(): void {
+      if (options.reducedMotion)
+        return
+      lift.velocity = clamp(lift.velocity - LIFT_OMEGA * POSE_KICKS.liftHair, LIFT_OMEGA)
+      awake = true
+    },
     step(input: HairSwingInput): Readonly<HairSwing> {
       if (options.reducedMotion)
         return now
@@ -109,12 +115,12 @@ export function createHairSwing(options: HairSwingOptions = {}) {
       const gain = input.headHeight > 0 ? clamp((next - speed) / input.headHeight, MAX_GAIN) : 0
       speed = next
       // A hard jolt does not give more speed than a swing to the limit has, or the hair would go on for long.
-      short.velocity = clamp(short.velocity + gain * KICK, MAX_SWING * SHORT_OMEGA)
-      long.velocity = clamp(long.velocity + gain * KICK, MAX_SWING * LONG_OMEGA)
+      short.velocity = clamp(short.velocity + gain * feel.kick, MAX_SWING * feel.shortOmega)
+      long.velocity = clamp(long.velocity + gain * feel.kick, MAX_SWING * feel.longOmega)
       const target = clamp(wind / FULL_WIND_SPEED, 1) * MAX_SWING
       const moving = [
-        run(short, target, gap, SHORT_OMEGA, HAIR_DAMPING),
-        run(long, target, gap, LONG_OMEGA, HAIR_DAMPING),
+        run(short, target, gap, feel.shortOmega, feel.damping),
+        run(long, target, gap, feel.longOmega, feel.damping),
         run(lift, clamp(input.lift, 1), gap, LIFT_OMEGA, LIFT_DAMPING),
       ]
       awake = moving.includes(true)

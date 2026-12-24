@@ -11,6 +11,10 @@
  * root, because the move keeps the distance between two points of the same depth. And no triangle can turn over:
  * the map keeps a positive area as long as a turn is given back by less than a right angle.
  *
+ * A soft lock (PRO-1261) does not hang as one rod: each piece of it, from the root down, swings on its own and a
+ * little later than the one above. Its left, middle, and right do not swing in step, and the air moves the tips.
+ * The move then depends on how far a point is to a side of the head too, by a smooth blend of the three.
+ *
  * All places are in the window, where `y` goes down, and an angle above 0 is clockwise. It does not touch Pixi or
  * Live2D, so a test can run it.
  */
@@ -18,6 +22,7 @@
 import { BEND_FROM, BEND_TO } from './figure-motion'
 import type { Deform, DeformSpec, Point } from './figure-motion'
 import type { HairSwing } from './hair-swing'
+import { LANES, SEGMENT_DEPTHS } from './softness'
 
 export type HairKind = 'back' | 'front'
 
@@ -131,6 +136,15 @@ export interface HairHead {
   turn: number
 }
 
+/** The angles of the pieces of a lock from its root down, for the left, the middle, and the right of the head. */
+export type Strands = readonly [readonly number[], readonly number[], readonly number[]]
+
+/**
+ * The turn that the air gives to a lock of one side, at a depth in the depths at which a lock hangs free.
+ * The sides are numbered from the left: 0, 1, and 2.
+ */
+export type Breeze = (side: number, depth: number) => number
+
 export interface HairPose {
   head: HairHead
   lines: HairLines
@@ -139,37 +153,73 @@ export interface HairPose {
   own: (depth: number) => number
   /** The turn that the figure and the bend add at a height of the window. */
   outer: (y: number) => number
+  /** The pieces of a soft lock. Without them a lock hangs by the two angles of `swing`. */
+  strands?: Strands
+  breeze?: Breeze
 }
+
+/** The turn of a soft lock at a depth, from the pieces above and below it. */
+export function strandAt(pieces: readonly number[], depth: number): number {
+  const last = Math.min(pieces.length, SEGMENT_DEPTHS.length) - 1
+  if (depth <= SEGMENT_DEPTHS[0]!)
+    return pieces[0]!
+  for (let at = 1; at <= last; at += 1) {
+    const to = SEGMENT_DEPTHS[at]!
+    if (depth <= to) {
+      const from = SEGMENT_DEPTHS[at - 1]!
+      return pieces[at - 1]! + (pieces[at]! - pieces[at - 1]!) * smooth((depth - from) / (to - from))
+    }
+  }
+  return pieces[last]!
+}
+
+/** The air does nothing at the roots, and all of its turn from here on down, in the same depths. */
+const BREEZE_FROM = 0.6
+const BREEZE_OVER = 2
 
 /**
  * The move of the points of one kind of hair, or `undefined` when no point moves: then the meshes are drawn as
  * the model has them.
  */
-export function createHairDeform(kind: HairKind, { head, lines, swing, own, outer }: HairPose): Deform | undefined {
+export function createHairDeform(kind: HairKind, { head, lines, swing, own, outer, strands, breeze }: HairPose): Deform | undefined {
   const step = lines.free / STEPS_PER_FREE
   if (!(step > 0))
     return undefined
   const count = STEPS_PER_FREE * REACH
-  const x = new Float64Array(count + 1)
-  const y = new Float64Array(count + 1)
   let moves = swing.lift !== 0
-  for (let i = 0; i < count; i += 1) {
-    const depth = (i + 0.5) * step
-    const model = own(depth)
-    // Short locks swing as the short pendulum, and what is three free depths long as the long one.
-    const hang = kind === 'front' ? swing.short : swing.short + (swing.long - swing.short) * smooth((depth / lines.free - 1) / 2)
-    const off = model + outer(lines.root + depth) - hang
-    const wanted = Math.sign(off) * Math.min(MAX_GIVE, Math.max(0, Math.abs(off) - DEAD_TURN))
-    // The lock goes down at `model - give`.
-    const beyond = wanted < 0
-      ? Math.max(wanted, Math.min(0, model - MAX_LEAN))
-      : Math.min(wanted, Math.max(0, model + MAX_LEAN))
-    const give = hairWeight(kind, depth, lines.free) * beyond
-    moves ||= give !== 0
-    // A step of the lock went down at the turn of the model, and now goes down at that turn less what it gives back.
-    x[i + 1] = x[i]! + (Math.sin(model) - Math.sin(model - give)) * step
-    y[i + 1] = y[i]! + (Math.cos(model - give) - Math.cos(model)) * step
+
+  /** The way of one lock: how far each depth of it goes to a side and down from where the model has it. */
+  const trace = (side: number): { x: Float64Array, y: Float64Array } => {
+    const x = new Float64Array(count + 1)
+    const y = new Float64Array(count + 1)
+    for (let i = 0; i < count; i += 1) {
+      const depth = (i + 0.5) * step
+      const free = depth / lines.free
+      const model = own(depth)
+      // Short locks swing as the short pendulum, and what is three free depths long as the long one.
+      const hang = strands
+        ? strandAt(strands[side]!, free)
+        : kind === 'front' ? swing.short : swing.short + (swing.long - swing.short) * smooth((free - 1) / 2)
+      const off = model + outer(lines.root + depth) - hang
+      const wanted = Math.sign(off) * Math.min(MAX_GIVE, Math.max(0, Math.abs(off) - DEAD_TURN))
+      // The lock goes down at `model - give`.
+      const beyond = wanted < 0
+        ? Math.max(wanted, Math.min(0, model - MAX_LEAN))
+        : Math.min(wanted, Math.max(0, model + MAX_LEAN))
+      let give = hairWeight(kind, depth, lines.free) * beyond
+      // The air moves a lock that would not move by itself, so it goes past the dead band.
+      if (breeze)
+        give -= breeze(side, free) * smooth((free - BREEZE_FROM) / BREEZE_OVER)
+      moves ||= give !== 0
+      // A step of the lock went down at the turn of the model, and now goes down at that turn less what it gives back.
+      x[i + 1] = x[i]! + (Math.sin(model) - Math.sin(model - give)) * step
+      y[i + 1] = y[i]! + (Math.cos(model - give) - Math.cos(model)) * step
+    }
+    return { x, y }
   }
+  // Without pieces and without air the whole head hangs one way.
+  const middle = trace(1)
+  const sides = strands || breeze ? [trace(0), trace(2)] as const : undefined
   if (!moves)
     return undefined
   const sin = Math.sin(head.turn)
@@ -184,11 +234,18 @@ export function createHairDeform(kind: HairKind, { head, lines, swing, own, oute
     const at = Math.min(count - 1, Math.floor(depth / step))
     // Past the last step the lock goes on as the last step went.
     const part = depth / step - at
-    let movedX = point.x + x[at]! + (x[at + 1]! - x[at]!) * part
-    let movedY = point.y + y[at]! + (y[at + 1]! - y[at]!) * part
+    let movedX = point.x + middle.x[at]! + (middle.x[at + 1]! - middle.x[at]!) * part
+    let movedY = point.y + middle.y[at]! + (middle.y[at + 1]! - middle.y[at]!) * part
+    const across = cos * dx + sin * dy
+    if (sides) {
+      const way = sides[across < 0 ? 0 : 1]
+      const share = smooth(Math.abs(across) / (lines.free * LANES.span))
+      movedX += (way.x[at]! + (way.x[at + 1]! - way.x[at]!) * part + point.x - movedX) * share
+      movedY += (way.y[at]! + (way.y[at + 1]! - way.y[at]!) * part + point.y - movedY) * share
+    }
     if (swing.lift !== 0) {
       const weight = hairWeight(kind, depth, lines.free)
-      movedX += (cos * dx + sin * dy) * swing.lift * LIFT_SPREAD * weight
+      movedX += across * swing.lift * LIFT_SPREAD * weight
       movedY -= swing.lift * LIFT_RAISE * weight * depth
     }
     return { x: movedX, y: movedY }

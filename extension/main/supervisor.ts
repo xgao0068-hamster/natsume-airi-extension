@@ -36,8 +36,10 @@ export interface SupervisorOptions {
   onTrip?: (message: Extract<BodyOutbound, { type: 'body.trip' }>) => void
   /** The window that she is on came to the front a while ago. */
   onInTheWay?: () => void
-  /** Whether the watch of the opened applications runs now. */
-  onAppWatch?: (running: boolean) => void
+  /** Whether the watch of Raycast runs now, and whether the system tells it of its windows. */
+  onAppWatch?: (running: boolean, observing?: boolean) => void
+  /** The panel of Raycast came, with its middle. */
+  onPanel?: (panel: { x: number, y: number }) => void
   /** Raycast opened this application. */
   onAppOpened?: (name: string) => void
   /** The child was started again after a failure. The position of the body is not known any more. */
@@ -230,7 +232,9 @@ export class BodySupervisor {
     if (message.type === 'body.in-the-way')
       this.options.onInTheWay?.()
     if (message.type === 'body.app-watch')
-      this.options.onAppWatch?.(message.running)
+      this.options.onAppWatch?.(message.running, message.observing)
+    if (message.type === 'body.panel')
+      this.options.onPanel?.({ x: message.x, y: message.y })
     if (message.type === 'body.app-opened')
       this.options.onAppOpened?.(message.name)
     this.settleMatching(message)

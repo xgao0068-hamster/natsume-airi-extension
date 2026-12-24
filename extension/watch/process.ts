@@ -22,7 +22,7 @@ import { watchInboundChannel } from './messages'
 import { OSU_APPS } from './observers/osu'
 import { watchOsuLog } from './osu-log'
 import { mergeLegacy, parseStored } from './state'
-import { neteasePlays, parseBattery, parseNowPlaying, watchActivation, watchFocusFile, watchSense } from './system'
+import { createNowPlayingSource, neteasePlays, parseBattery, streamLines, watchActivation, watchFocusFile, watchSense } from './system'
 
 export const HEARTBEAT_MS = 1000
 export const BATTERY_MS = 30_000
@@ -173,14 +173,17 @@ if (process.parentPort) {
   const focusFile = join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'focus')
   let net: typeof ElectronModule.net | undefined
   void electronNet().then(value => net = value).catch(() => {})
-  const running = startWatch(process.parentPort as unknown as WatchPort, {
-    time: {
-      now: () => Date.now() / 1000,
-      after: (seconds, callback) => {
-        const timer = setTimeout(callback, seconds * 1000)
-        return () => clearTimeout(timer)
-      },
+  const time: Scheduler = {
+    now: () => Date.now() / 1000,
+    after: (seconds, callback) => {
+      const timer = setTimeout(callback, seconds * 1000)
+      return () => clearTimeout(timer)
     },
+  }
+  const song = createNowPlayingSource(time, (line, ended) =>
+    streamLines('/usr/bin/osascript', ['-l', 'JavaScript', nowPlayingScript, '--stream', String(process.pid)], line, ended))
+  const running = startWatch(process.parentPort as unknown as WatchPort, {
+    time,
     readStored: () => readFile(file, 'utf8'),
     writeStored: async (text) => {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
@@ -194,7 +197,7 @@ if (process.parentPort) {
     watchFocus: (changed, gaveUp) => watchFocusFile(focusFile, changed, gaveUp),
     online: () => net?.isOnline() ?? true,
     nowPlaying: async (netease) => {
-      const now = parseNowPlaying(await run('/usr/bin/osascript', ['-l', 'JavaScript', nowPlayingScript]))
+      const now = await song.read()
       if (!netease || !neteasePlays(await run('/usr/bin/pmset', ['-g', 'assertions'])))
         return now
       return { playing: now?.playing ?? false, ...now, netease: true }
@@ -210,5 +213,8 @@ if (process.parentPort) {
       }
     },
   })
-  process.on('exit', () => running.stop())
+  process.on('exit', () => {
+    song.stop()
+    running.stop()
+  })
 }

@@ -2,6 +2,7 @@
  * What the watch process reads from the system: the battery, which application came to the front, the facts of
  * `natsume-sense`, and the file of do-not-disturb.
  */
+import type { Scheduler } from './say'
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, watch } from 'node:fs'
 import { dirname } from 'node:path'
@@ -162,6 +163,121 @@ export function parseNowPlaying(output: string | undefined): NowPlaying | undefi
     ...(text(value.client) ? { client: value.client } : {}),
     ...(value.music === true ? { music: true } : {}),
     ...(typeof value.track === 'number' && Number.isFinite(value.track) ? { track: value.track } : {}),
+  }
+}
+
+/** Runs a program once and reads its lines. It calls `ended` when it ends, unless it was ended here. */
+export function streamLines(executable: string, args: string[], onLine: (line: string) => void, ended: () => void): () => void {
+  const child = spawn(executable, args, { stdio: ['pipe', 'pipe', 'ignore'] })
+  const lines = new LineBuffer(4096)
+  let done = false
+  const over = (): void => {
+    if (!done) {
+      done = true
+      ended()
+    }
+  }
+  child.on('error', over)
+  child.stdin.on('error', () => child.kill('SIGKILL'))
+  child.stdout.on('data', (chunk: Buffer) => {
+    for (const line of lines.push(chunk)) {
+      if (!done && line.kind === 'line')
+        onLine(line.text)
+    }
+  })
+  child.once('close', over)
+  return () => {
+    done = true
+    child.kill('SIGKILL')
+  }
+}
+
+/** Nobody asked for this long: the script that stays is ended. */
+export const SONG_IDLE_SECONDS = 30
+/** Its first line comes within this time, or the answer is that nothing is known. */
+export const SONG_FIRST_SECONDS = 10
+/** It prints at least every 30 seconds. After this long without a line it hangs. */
+export const SONG_SILENT_SECONDS = 90
+
+/**
+ * Keeps the script of "now playing" while somebody asks, and answers with what it said last. Starting
+ * `osascript` for each question costs much more than the question.
+ */
+export function createNowPlayingSource(
+  time: Scheduler,
+  start: (onLine: (line: string) => void, ended: () => void) => () => void,
+) {
+  let kill: (() => void) | undefined
+  let last: NowPlaying | undefined
+  let waiting: Array<(now: NowPlaying | undefined) => void> = []
+  let cancelIdle: (() => void) | undefined
+  let cancelSilent: (() => void) | undefined
+
+  const answer = (): void => {
+    for (const resolve of waiting.splice(0))
+      resolve(last)
+  }
+  const forget = (): void => {
+    cancelSilent?.()
+    cancelSilent = undefined
+    kill = undefined
+    last = undefined
+    answer()
+  }
+  const stop = (): void => {
+    cancelIdle?.()
+    cancelIdle = undefined
+    const running = kill
+    forget()
+    running?.()
+  }
+  const listenForSilence = (): void => {
+    cancelSilent?.()
+    cancelSilent = time.after(SONG_SILENT_SECONDS, stop)
+  }
+
+  return {
+    read(): Promise<NowPlaying | undefined> {
+      cancelIdle?.()
+      cancelIdle = time.after(SONG_IDLE_SECONDS, stop)
+      if (!kill) {
+        let current = true
+        const end = start(
+          (line) => {
+            if (!current)
+              return
+            last = parseNowPlaying(line)
+            listenForSilence()
+            answer()
+          },
+          () => {
+            if (current) {
+              current = false
+              forget()
+            }
+          },
+        )
+        kill = () => {
+          current = false
+          end()
+        }
+        listenForSilence()
+      }
+      if (last !== undefined)
+        return Promise.resolve(last)
+      return new Promise((resolve) => {
+        const cancel = time.after(SONG_FIRST_SECONDS, () => {
+          waiting = waiting.filter(item => item !== done)
+          resolve(undefined)
+        })
+        const done = (now: NowPlaying | undefined): void => {
+          cancel()
+          resolve(now)
+        }
+        waiting.push(done)
+      })
+    },
+    stop,
   }
 }
 

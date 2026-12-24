@@ -463,6 +463,10 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       path: join(support, 'places.json'),
       writeText: writePrivate,
     },
+    summon: {
+      read: () => readFile(join(support, 'raycast-greet.json'), 'utf8'),
+      write: text => writePrivate(join(support, 'raycast-greet.json'), text),
+    },
     // Only the number of idle seconds, and whether the screen is locked.
     readIdle: () => ({ seconds: powerMonitor.getSystemIdleTime(), locked: powerMonitor.getSystemIdleState(1) === 'locked' }),
     onSystemEvent: (callback) => {

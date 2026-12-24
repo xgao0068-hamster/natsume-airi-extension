@@ -136,6 +136,11 @@ export class Accompany {
     this.clear(this.osuSteps)
   }
 
+  /** osu! is in front, whether or not she may move now. */
+  get inOsu(): boolean {
+    return this.osu.screen !== 'none'
+  }
+
   /** A new page of the stage knows nothing of what was sent. */
   reset(): void {
     this.sent = NO_GROOVE

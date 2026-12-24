@@ -29,9 +29,11 @@ Sources:
 
 - [x] Apple Music sends `com.apple.Music.playerInfo` at each change. `natsume-sense --music` passes on the
   state only. `music.lua:21,38-44,112-126` **(Mac)**
-- [x] Every other player: the system "now playing" (MediaRemote), read with `osascript` every 3 seconds, and
-  only while a music application runs. `nowplaying.js:11-35`, `music.lua:19-20,138-145` **(Mac)** whether
-  `osascript` that AIRI starts can still read it.
+- [x] Every other player: the system "now playing" (MediaRemote), read only while a music application runs.
+  Starting `osascript` every 3 seconds costs more than the reading, so one `osascript` stays while somebody
+  asks: it looks once a second and prints a line when something changed. It ends with the watch process, 30
+  seconds after the last question, and after ten minutes. `nowplaying.js`, `music.lua:19-20,138-145` **(Mac)**
+  whether `osascript` that AIRI starts can still read it, and whether what a long-lived one reads stays fresh.
 - [x] NetEase can play while a video is "now playing": the power assertion of NetEase tells.
   `nowplaying.js:48-53`
 - [x] No Apple event is sent to any application, so no automation prompt. `nowplaying.js:37-46,69` is not

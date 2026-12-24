@@ -41,10 +41,14 @@ export interface AppOpenDeps {
 }
 
 /** A window of Raycast that floats above the normal windows and is big enough is its search panel. */
-export function panelOnScreen(windows: ReadonlyArray<{ pid: number, layer: number, w: number, h: number }> | undefined, raycast: number | undefined): boolean {
+export function panelWindow<Row extends { pid: number, layer: number, w: number, h: number }>(windows: ReadonlyArray<Row> | undefined, raycast: number | undefined): Row | undefined {
   if (!raycast)
-    return false
-  return windows?.some(window => window.pid === raycast && window.layer > 0 && window.w >= 300 && window.h >= 40) === true
+    return undefined
+  return windows?.find(window => window.pid === raycast && window.layer > 0 && window.w >= 300 && window.h >= 40)
+}
+
+export function panelOnScreen(windows: ReadonlyArray<{ pid: number, layer: number, w: number, h: number }> | undefined, raycast: number | undefined): boolean {
+  return panelWindow(windows, raycast) !== undefined
 }
 
 export function createAppOpenRule(deps: AppOpenDeps) {
