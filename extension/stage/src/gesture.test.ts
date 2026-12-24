@@ -189,12 +189,15 @@ describe('the five gestures of the hands (PRO-1258)', () => {
     expect(Math.max(...walk('holdTea', 'ParamTeaSteam', true))).toBeGreaterThan(0.95)
   })
 
-  it('stretches the older way while she sits or faces aside', () => {
+  it('gives way to an older action while she sits or faces aside', () => {
     expect(playedAction('bigStretch', 'standing', true)).toBe('bigStretch')
     expect(playedAction('bigStretch', 'standing', false)).toBe('stretch')
     expect(playedAction('bigStretch', 'sitting', true)).toBe('stretch')
     expect(playedAction('bigStretch', 'held', true)).toBe('stretch')
-    // The others have no older one: she moves her head and face as their action says.
+    // No finger, page, or cup to be seen: the older action says it.
+    expect((['shush', 'readPaper', 'holdTea'] as const).map(name => playedAction(name, 'sitting', true))).toEqual(['nod', 'lookDown', 'deepBreath'])
+    expect(playedAction('holdTea', 'standing', true)).toBe('holdTea')
+    // A laugh reads without the hand.
     expect(playedAction('giggle', 'sitting', true)).toBe('giggle')
     expect(playedAction('nod', 'sitting', false)).toBe('nod')
   })

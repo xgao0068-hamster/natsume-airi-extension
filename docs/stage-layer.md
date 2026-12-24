@@ -295,7 +295,7 @@ arms and the older face for now.
 - A gesture is an action with the name of its pose (`GESTURES` in `shared/performances.ts`): the main layer picks it
   like any other action, from the trigger table, her scenes (`main/life/scenes.ts`), and petting. A new one is its suite and one row there.
 - The pose shows while the action runs, and only while she stands and faces the front (`gesture.ts`). Elsewhere she
-  does the head and the face of the action only, and `bigStretch` gives its place to the older `stretch`. A change of the body, another action, a turn, or a stop ends it, so she can be
+  does the head and the face of the action only, or the older action of its `fallback` plays in its place. A change of the body, another action, a turn, or a stop ends it, so she can be
   picked up at any time. The change into it and back out of it takes 150 ms, or less in a throw.
 - The wave moves `ParamWave` along the curve of the motion file of the art. With the chin on the hand the head turns
   no farther than 15 degrees to a side, 12 up or down, and 10 of tilt: beyond it the collar opens.

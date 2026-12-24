@@ -68,7 +68,7 @@ export interface GestureDefinition {
   /** The parameters of the art that the gesture moves once, with a start, a stop, and a way back. */
   curves?: readonly GestureCurve[]
   /** The older action that plays in its place where the pose cannot show: while she sits or faces aside. */
-  fallback?: 'stretch'
+  fallback?: 'stretch' | 'nod' | 'lookDown' | 'deepBreath'
 }
 
 /**
@@ -93,6 +93,7 @@ export const GESTURES = Object.freeze({
     ms: 3400,
     limits: { ParamAngleX: 6, ParamAngleY: 6, ParamAngleZ: 6 },
     curves: [{ parameter: 'ParamShushFinger', keys: [[0, 0], [0.14, 0.9], [0.24, -0.35], [0.36, 0.85], [0.68, 0.85], [0.8, -0.25], [0.9, 0], [1, 0]] }],
+    fallback: 'nod',
   },
   readPaper: {
     label: '看纸',
@@ -100,6 +101,7 @@ export const GESTURES = Object.freeze({
     limits: { ParamAngleX: 12, ParamAngleZ: 12 },
     // A page now and then, and not one after another.
     curves: [{ parameter: 'ParamPaperFlip', keys: [[0, 0], [0.22, 0], [0.31, 0.85], [0.42, 0], [0.66, 0], [0.75, -0.8], [0.86, 0], [1, 0]] }],
+    fallback: 'lookDown',
   },
   holdTea: {
     label: '捧茶',
@@ -110,6 +112,7 @@ export const GESTURES = Object.freeze({
       { parameter: 'ParamTeaSip', keys: [[0, 0], [0.18, 0], [0.34, 0.35], [0.58, 0.35], [0.76, 0], [1, 0]] },
       { parameter: 'ParamTeaSteam', keys: [[0, 0], [0.16, 1], [0.34, 0.35], [0.58, 0.25], [0.76, 1], [0.86, 1], [1, 0]], still: true, rest: 0 },
     ],
+    fallback: 'deepBreath',
   },
   bigStretch: {
     label: '伸懒腰',
