@@ -28,6 +28,7 @@ import type { ChannelValues } from './performance-data'
 
 import { FACE_HOLD_DEFAULT_MS, resolveFaceName } from '../../shared/performances'
 import { createBodyTurn } from './body-turn'
+import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from './crossfade'
 import { BODY_KEYS, createDeform, deformSpecOf, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, transformPoint } from './figure-motion'
 import { createFlight } from './flight'
 import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
@@ -38,7 +39,6 @@ import { mouthOpenAt } from './mouth'
 import { createPerformer, writePerformance } from './performer'
 import {
   createMultiAngleSelector,
-  crossfadeAlpha,
   isCurrentAngleTurn,
   parseMultiAngleManifest,
   resolveMultiAngleModelUrl,
@@ -89,15 +89,6 @@ interface Suite {
   loaded: Map<number, Loaded>
   /** The directions that load now, so that none loads twice. */
   loading: Map<number, Promise<Loaded | undefined>>
-}
-
-interface Crossfade {
-  incoming: Model
-  /** The directions below. They stay solid until the incoming one is solid. */
-  underlays: Model[]
-  fromOpacity: number
-  elapsedMs: number
-  durationMs: number
 }
 
 /** What the scene tells the page about the shape of her body. */
@@ -170,8 +161,9 @@ export class StageScene {
   private wantedPose: PoseId = 'standing'
   private anchors: PoseAnchors | undefined
   private geometry: PoseGeometry | undefined
-  private crossfade: Crossfade | undefined
-  private readonly fadeFilters = new Map<Model, OpacityFilter>()
+  private readonly crossfader = new Crossfader<Model>(new OpacityFilter())
+  /** Until then, a change of model belongs to a throw, and is quick. */
+  private quickFadeUntil = Number.NEGATIVE_INFINITY
   /** Counts the loads and the teardowns, so that a load that ends after a teardown knows it is stale. */
   private generation = 0
   private destroyed = false
@@ -637,6 +629,7 @@ export class StageScene {
     if (this.destroyed || !applyResolution(this.app.renderer, resolution, this.size))
       return
     this.resolution = resolution
+    this.crossfader.setResolution(resolution)
     this.app.render()
     this.drawSymbols()
   }
@@ -811,7 +804,7 @@ export class StageScene {
   private updateShape(force = false): void {
     const now = performance.now()
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const interval = still && !this.crossfade && !this.thrown.active && isStill(this.figureNow) ? stillShapeIntervalMs : shapeIntervalMs
+    const interval = still && !this.crossfader.fading && !this.thrown.active && isStill(this.figureNow) ? stillShapeIntervalMs : shapeIntervalMs
     if (!force && now - this.lastShapeAt < interval)
       return
     this.lastShapeAt = now
@@ -854,7 +847,7 @@ export class StageScene {
 
   private updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const idle = still && !this.speech && !this.crossfade && !this.thrown.active && this.frame.busy !== 'full'
+    const idle = still && !this.speech && !this.crossfader.fading && !this.thrown.active && this.frame.busy !== 'full'
     this.app.ticker.maxFPS = idle ? idleFps : maxFps
   }
 
@@ -952,75 +945,19 @@ export class StageScene {
     this.switchTo(loaded, suite.manifest.crossfadeMs)
   }
 
-  /**
-   * Fades a direction in over the directions that are visible.
-   *
-   * The directions below stay opaque until the new one is solid. A fade out of the old direction in
-   * step with the fade in would show the desktop through both in the middle frames.
-   */
-  private startCrossfade(incoming: Model, durationMs: number): void {
-    const underlays = this.visibleModels().filter(model => model !== incoming)
-
-    let fade = this.fadeFilters.get(incoming)
-    if (!fade) {
-      fade = new OpacityFilter()
-      fade.opacity = 0
-      this.fadeFilters.set(incoming, fade)
-    }
-    // A hidden direction did not update. Its first frame must not run the time that passed meanwhile.
-    incoming.deltaTime = 0
-    incoming.visible = true
+  /** Fades a model in over the one that is visible. See `crossfade.ts`. */
+  private startCrossfade(incoming: Model, usualMs: number): void {
+    const quick = this.thrown.active || performance.now() < this.quickFadeUntil
+    this.crossfader.start(incoming, this.visibleModels(), crossfadeDuration(usualMs, quick), this.resolution)
     // A later child draws on top.
     this.figure.addChild(incoming)
-
-    this.crossfade = { incoming, underlays, fromOpacity: fade.opacity, elapsedMs: 0, durationMs }
     this.lastShapeAt = Number.NEGATIVE_INFINITY
-    this.updateFilters()
-    if (durationMs <= 0) {
-      this.finishCrossfade()
-      return
-    }
     this.updateFrameRate()
   }
 
   private updateCrossfade(deltaMs: number): void {
-    const running = this.crossfade
-    const fade = running && this.fadeFilters.get(running.incoming)
-    if (!running || !fade)
-      return
-    running.elapsedMs += deltaMs
-    const progress = crossfadeAlpha(running.elapsedMs, running.durationMs)
-    fade.opacity = running.fromOpacity + (1 - running.fromOpacity) * progress
-    if (progress >= 1)
-      this.finishCrossfade()
-  }
-
-  private finishCrossfade(): void {
-    const finished = this.crossfade
-    if (!finished)
-      return
-    this.crossfade = undefined
-    this.lastShapeAt = Number.NEGATIVE_INFINITY
-    for (const underlay of finished.underlays)
-      underlay.visible = false
-    // Every direction that was fading is solid or hidden now. A filter can go only after no model lists it.
-    const filters = [...this.fadeFilters.values()]
-    this.fadeFilters.clear()
-    this.updateFilters()
-    for (const filter of filters)
-      filter.destroy()
-  }
-
-  /** A model that is not solid has its fade filter. The others have none. */
-  private updateFilters(): void {
-    for (const loaded of this.allLoaded()) {
-      const fade = this.fadeFilters.get(loaded.model)
-      const wanted = fade ? [fade] : null
-      const current = loaded.model.filters
-      const same = (current?.length ?? 0) === (wanted?.length ?? 0) && (current ?? []).every((filter, index) => filter === wanted?.[index])
-      if (!same)
-        loaded.model.filters = wanted
-    }
+    if (this.crossfader.step(deltaMs))
+      this.lastShapeAt = Number.NEGATIVE_INFINITY
   }
 
   // ---------------------------------------------------------------------------
@@ -1074,6 +1011,8 @@ export class StageScene {
     if (this.destroyed)
       return
     const now = performance.now()
+    if (isThrowSwitch(this.motion.state, state))
+      this.quickFadeUntil = now + THROW_SWITCH_MS
     this.motion.set(state, now, vx, vy)
     this.flight.set(state, now, { vx, vy, impact, calm })
     this.airSpeed = state === 'air' ? { x: vx, y: vy } : { x: 0, y: 0 }
@@ -1121,10 +1060,7 @@ export class StageScene {
     this.destroyed = true
     this.generation += 1
     this.app.ticker.remove(this.drawFrame)
-    this.crossfade = undefined
-    for (const filter of this.fadeFilters.values())
-      filter.destroy()
-    this.fadeFilters.clear()
+    this.crossfader.dispose()
     this.suite = undefined
     this.otherSuites.clear()
     this.shown = undefined

@@ -81,6 +81,14 @@ turns the change of direction off, and then she only swings. A catch in the air 
 within 100 ms. With `calm` it does nothing. `art` in its frame names the pose that a later picture stands
 for: `rise`, `apex`, `fall`, or `land`.
 
+## A change of direction or pose
+
+`crossfade.ts` keeps at most two models on the screen. The one below stays solid until the new one on top is
+solid, and then it goes. A change back to the one before swaps the two, and a third one gets the one that shows
+more below it, so the desktop never shows through where she was. The fade filter has the resolution of the
+canvas. A change takes the 90 ms of the manifest, and at most 60 ms while she is thrown, flies, is caught, or
+lands.
+
 ## Comic marks
 
 `symbols.ts` has the rules and `symbol-art.ts` the drawings, as paths on a 2D canvas (`#marks`) over her
