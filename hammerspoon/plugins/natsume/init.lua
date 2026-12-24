@@ -35,6 +35,7 @@ return {
     if Launcher.read(Launcher.path(paths.support)) == Launcher.RAYCAST then
       local ok, made = pcall(function()
         return require("plugins.natsume.raycast-open").start(ctx, function(name)
+          if natsume.takes and natsume.takes("app-open") then return end   -- 扩展接管了这句（thin-shell 按它的回报）
           ctx.emit("launcher.done", "打开 " .. name .. " 了。")
         end)
       end)

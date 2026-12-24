@@ -394,6 +394,7 @@ local function wired(opts)
       local line = data:gsub("\n$", "")
       -- 订阅那条连接另记：它只答一次，之后等事件
       if line:find('"subscribe"', 1, true) then s.listens, w.listener = true, callback
+      elseif line == '{"v":1,"type":"moved"}' then w.askedMoved = (w.askedMoved or 0) + 1   -- 只是问扩展接管了什么，不改它的状态
       else w.lines[#w.lines + 1] = line end
     end
     function s:read() if not (s.listens and s.acked) then s.acked = true; callback('{"v":1,"ok":true}\n') end end
@@ -838,6 +839,166 @@ it("speak 发不出去：声音照念，不报错", function()
   w.svc.speakOnly("嗯？", function(s) secs[#secs + 1] = s end)
   same(w.spoken, { "ja:到点了", "ja:嗯？" })
   same(secs, { 1.5 })
+end)
+
+T.section("声音归扩展（PRO-1244）：按扩展的回报走")
+
+-- moved：扩展对 `moved` 的回答。控制口、对照表、声音都是假的。
+local function handed(moved, opts)
+  opts = opts or {}
+  local w = { sent = {}, spoken = {}, notes = {}, clock = 100, switches = { dnd = false, game = false }, timers = {}, stops = 0 }
+  local function record(kind, value) w.sent[#w.sent + 1] = { kind, value } end
+  local control = {}
+  for _, kind in ipairs({ "show", "hide", "home", "size", "quiet", "unlisten", "react", "act", "speak" }) do
+    control[kind] = function() return true end
+  end
+  function control.probe(done) done(opts.up == nil or opts.up()) end
+  function control.identity() return "a" end
+  function control.listen(onEvent) w.event = onEvent end
+  function control.listening() return opts.listening ~= false end
+  function control.moved(done) done(moved) end
+  function control.say(text, delivered) record("say", text); if delivered then delivered(true) end; return true end
+  function control.line(id, text, japanese, delivered)
+    record("line", { id = id, text = text, japanese = japanese })
+    delivered(opts.refuse == nil, opts.refuse)
+    return true
+  end
+  function control.voiceStop() record("stop") return true end
+  function control.voiceHold(ms) record("hold", ms) return true end
+  function control.voiceConfig(c) record("config", c) return true end
+  function control.voiceGate(g) record("gate", g) return true end
+  function control.appHold() record("appHold") return true end
+  w.svc = S.new({
+    control = control,
+    ja = {
+      say = function(text) return "ja:" .. text end,
+      all = function(text) return text == "没有对应。" and {} or { "ja:" .. text } end,
+      takeOnce = function(text) return text == "今天有雨。" and "今日は雨。" or nil end,
+    },
+    voice = {
+      say = function(text) w.spoken[#w.spoken + 1] = text end,
+      stop = function() w.stops = w.stops + 1 end,
+      speaking = function() return false end,
+      holdFor = function() end,
+      note = function(text) w.notes[#w.notes + 1] = text end,
+      config = { engine = "fish", vary = true, fish = { timeout = 8 }, sovits = { root = "/home/user/natsume" } },
+    },
+    store = { get = function() return nil end, set = function() end },
+    switches = function() return w.switches end,
+    listening = function() return w.listening == true end,
+    meeting = function() return false end,
+    now = function() return w.clock end,
+    after = function(seconds, fn) local t = { seconds = seconds, fn = fn, stop = function(self) self.stopped = true end }; w.timers[#w.timers + 1] = t; return t end,
+    log = function() end,
+  })
+  function w.kinds(kind)
+    local out = {}
+    for _, item in ipairs(w.sent) do if item[1] == kind then out[#out + 1] = item[2] or true end end
+    return out
+  end
+  w.svc.tick()
+  return w
+end
+
+it("接管了 voice：该念时发 line、自己不出声；开始出声才回秒数，只一次", function()
+  local w = handed({ voice = true })
+  local secs = {}
+  w.svc.speakOnly("嗯？", function(s) secs[#secs + 1] = s end)
+  same(w.kinds("line"), { { id = 1, text = "嗯？" } })
+  same(w.kinds("say"), {})
+  same(w.spoken, {}, "声音归扩展，这里不念")
+  same(secs, {})
+  w.event("speaking", 1, 2500)
+  w.event("spoke", 1)
+  w.event("silent", 1)
+  same(secs, { 2.5 })
+  eq(#w.timers, 1); eq(w.timers[1].stopped, true)
+end)
+
+it("接管了 voice：不该念时发 say；没有日语的记一笔、发 say；拼出来的句子带着日语发", function()
+  local w = handed({ voice = true })
+  w.svc.say("没有对应。")
+  same(w.notes, { "没有日语：没有对应。" })
+  w.switches.dnd = true
+  w.svc.say("到点了")
+  w.switches.dnd = false
+  w.svc.hush("自言自语。")
+  w.svc.say("自言自语。")
+  w.svc.say("今天有雨。")
+  same(w.kinds("say"), { "没有对应。", "到点了", "自言自语。" })
+  same(w.kinds("line"), { { id = 1, text = "今天有雨。", japanese = "今日は雨。" } })
+end)
+
+it("没接管（扩展旧、或回报里没有 voice）：和以前一样自己念", function()
+  local w = handed({})
+  w.svc.say("到点了")
+  same(w.kinds("line"), {})
+  same(w.spoken, { "ja:到点了" })
+  eq(w.svc.takes("app-open"), false)
+end)
+
+it("扩展没收下、没订阅上、超时：onStart(0)，不出声也不报错", function()
+  for _, opts in ipairs({ { refuse = "hidden" }, { listening = false } }) do
+    local w = handed({ voice = true }, opts)
+    local secs = {}
+    w.svc.speakOnly("嗯？", function(s) secs[#secs + 1] = s end)
+    same(secs, { 0 })
+    same(w.spoken, {})
+  end
+  local w = handed({ voice = true })
+  local secs = {}
+  w.svc.speakOnly("嗯？", function(s) secs[#secs + 1] = s end)
+  w.timers[1].fn()
+  w.event("speaking", 1, 1000)
+  same(secs, { 0 })
+end)
+
+it("扩展断开：等着的句子回 0，回报照旧算数，自己不出声", function()
+  local up = true
+  local w = handed({ voice = true }, { up = function() return up end })
+  local secs = {}
+  w.svc.speakOnly("嗯？", function(s) secs[#secs + 1] = s end)
+  up = false
+  w.svc.tick()
+  same(secs, { 0 })
+  eq(w.svc.takes("voice"), true)
+end)
+
+it("stop、holdFor、speaking 转给扩展，事件带回来开始和结束", function()
+  local w = handed({ voice = true })
+  w.event("speaking", 0, 2000)
+  eq(w.svc.voice.speaking(0), true, "扩展自己那句（打开应用）也算在说话")
+  w.clock = w.clock + 2.5
+  eq(w.svc.voice.speaking(0.3), false)
+  eq(w.svc.voice.speaking(0.6), true)
+  w.event("speaking", 0, 2000)
+  w.event("spoke", 0)
+  eq(w.svc.voice.speaking(0), false)
+  w.svc.voice.holdFor(1.6)
+  w.svc.voice.stop()
+  same(w.kinds("hold"), { 1600 })
+  eq(#w.kinds("stop"), 1)
+  eq(w.stops, 1)
+  eq(w.svc.voice.config.fish.timeout, 8, "别处读配置照旧")
+end)
+
+it("告诉扩展声音设置和不出声的理由，变了才发；静音马上发", function()
+  local w = handed({ voice = true })
+  w.svc.tick()
+  same(w.kinds("config"), { { engine = "fish", vary = true, timeoutS = 8, sovitsRoot = "/home/user/natsume" } })
+  same(w.kinds("gate"), { { muted = false, listening = false, meeting = false } })
+  w.listening = true
+  w.svc.tick()
+  w.svc.setMuted(true)
+  same(w.kinds("gate")[2], { muted = false, listening = true, meeting = false })
+  same(w.kinds("gate")[3], { muted = true, listening = true, meeting = false })
+end)
+
+it("接管了 app-open：语音命令开始时请扩展先别说打开的应用", function()
+  local w = handed({ voice = true, ["app-open"] = true })
+  eq(w.svc.takes("app-open"), true)
+  w.svc.turn("task_started")
+  eq(#w.kinds("appHold"), 1)
 end)
 
 T.done()

@@ -346,3 +346,23 @@ and the left side of the window while she stands on the Dock. Nothing else is ke
 number, not a place on a window. The layer reads it when it starts, writes it one second after the last
 change, and writes what is left when it stops. A file that is missing, longer than 1 KB, or wrong is
 no place. The file is written with the mode `0600` and without a synchronous call.
+
+## Her voice
+
+The voice runs in a utility process of its own (`extension/voice/`, built as `voice.mjs`), only when the
+file `moved` has `voice` (see `hammerspoon/README.md`). It is supervised apart from the body process
+(`voice-child.ts`): after three failures in a row only the sound is off. The main layer starts no program
+and does no network request for it; `speech.ts` shows the bubble, sends the line, and moves the mouth.
+
+The voice process makes the Japanese of a line (`ja.ts`), takes the sound from the cache or makes it with
+Fish Audio or the local GPT-SoVITS, and plays it with `natsume-play`. It reads the key from the login
+keychain with `/usr/bin/security`; the key stays in memory and goes only into the request. `net.fetch`
+follows the proxy settings of the system.
+
+With `app-open`, the body process runs `natsume-windows --apps` and applies the rule of `app-open.ts` to
+its events and to the window list.
+
+One exception to the rule that the extension sends no app name to a model: the line that she says for an
+application that Raycast opened has the name in it. When the cache has no sound for that line, its Japanese
+goes to the voice service (Fish Audio), as with Hammerspoon. Only the sentence that is spoken goes there,
+with nothing else. The name is not logged and goes nowhere else.

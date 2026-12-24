@@ -32,6 +32,10 @@ export interface SupervisorOptions {
   onHint?: (hint: Extract<BodyOutbound, { type: 'body.hint' }>) => void
   onPointer?: (pointer: Extract<BodyOutbound, { type: 'body.pointer' }>) => void
   onMenuResult?: (message: Extract<BodyOutbound, { type: 'body.menu-result' }>) => void
+  /** Whether the watch of the opened applications runs now. */
+  onAppWatch?: (running: boolean) => void
+  /** Raycast opened this application. */
+  onAppOpened?: (name: string) => void
   /** The child was started again after a failure. The position of the body is not known any more. */
   onRestarted?: () => void
   /** Three failures in a row. The supervisor does not start the child again. */
@@ -217,6 +221,10 @@ export class BodySupervisor {
       this.options.onPointer?.(message)
     if (message.type === 'body.menu-result')
       this.options.onMenuResult?.(message)
+    if (message.type === 'body.app-watch')
+      this.options.onAppWatch?.(message.running)
+    if (message.type === 'body.app-opened')
+      this.options.onAppOpened?.(message.name)
     this.settleMatching(message)
   }
 
