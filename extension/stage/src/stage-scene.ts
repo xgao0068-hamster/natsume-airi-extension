@@ -9,7 +9,7 @@ import type { DrawnFrame } from './drawn-face'
 import type { FaceCore, FaceLayer, FaceRenderer } from './drawn-face-layer'
 import type { Eyelid } from './face-life'
 import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
-import type { Pace, PaceRates } from './frame-rate'
+import type { Pace } from './frame-rate'
 import type { FlightFrame } from './flight'
 import type { Rect, Size } from './geometry'
 import type { HairPins, PaintCore, Pixels } from './hair-paint'
@@ -443,9 +443,6 @@ export class StageScene {
   private quiet = false
   /** The hit mask was looked at since it became quiet. */
   private lookedQuiet = false
-  /** The most frames a second while she only breathes, to try a lower rate (`rest-fps`). */
-  private restFps = RATES.full.rest
-
   /** The account that is counted now for `stage-stats`, and what was true of the pace in the last frame. */
   private ledger: Ledger | undefined
   private moving: Readonly<Record<string, boolean>> = {}
@@ -511,9 +508,9 @@ export class StageScene {
     },
     rates: () => this.rates,
     count: (what, ms) => this.meter.count(what, ms),
-    draw: (deltaMs, atMs) => {
+    draw: (deltaMs) => {
       const done = this.meter.start('frame')
-      this.drawFrame(deltaMs, atMs)
+      this.drawFrame(deltaMs)
       done()
       const report = this.meter.report()
       if (report) {
@@ -1742,9 +1739,8 @@ export class StageScene {
     done()
   }
 
-  private drawFrame(deltaMS: number, atMs: number): void {
-    // A frame that is drawn ahead of its refresh takes the time of that refresh, so that her breath stays even.
-    const now = Math.max(performance.now(), atMs)
+  private drawFrame(deltaMS: number): void {
+    const now = performance.now()
     this.frameTime = now
     if (now - this.lightAt >= lightEveryMs) {
       this.lightAt = now
@@ -1883,19 +1879,12 @@ export class StageScene {
   }
 
   /** How often she may draw now, and whether the extras are on. */
-  private get rates(): Readonly<Rates & PaceRates> {
-    const tier = RATES[this.governor.tier]
-    const rates = this.restFps < RATES.full.rest ? { ...tier, rest: Math.min(tier.rest, this.restFps), uneven: true } : tier
+  private get rates(): Readonly<Rates> {
+    const rates = RATES[this.governor.tier]
     // During a play: no more frames than the game needs, and nothing that is only for the eye.
     return this.gameMode
       ? { rest: Math.min(rates.rest, GAME_FPS), moving: GAME_FPS, fast: rates.fast, extras: false, segments: false, breeze: false, sheen: false }
       : rates
-  }
-
-  /** Tries another rate while she only breathes. It holds until the page goes. */
-  setRestFps(fps: number): void {
-    this.restFps = fps
-    this.loop.wake()
   }
 
   setGroove(input: GrooveInput): void {

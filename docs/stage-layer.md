@@ -264,12 +264,8 @@ It then sees one refresh for each frame, and every five seconds a row of 17, to 
 which changes when her window goes to another screen. A message that starts something ends the sleep, so its
 first frame comes at the next refresh. Hidden, or covered so that the page is hidden, nothing is asked for.
 
-No sleep is longer than 30 ms, or reaches further than that from the last frame: on the Mac a timer is later the
-longer it sleeps. At 30, 24 and 20 frames a second it came 8, 16.5 and 22.7 ms late on a 60 hertz display, and
-`stage-stats` counts it (`timerLate`). The refresh that is asked for at the end of a sleep may come at once, with
-the time of one that has begun. When the frame is due at the refresh after that one, it is drawn at once, for the
-time of that refresh, so her motion stays evenly apart. Whether such frames also reach the screen evenly is not
-measured.
+Drawing at once when a sleep ends, and sleeping longer, were tried: on the Mac the timer then came 8 to 23 ms
+late, the frames of the rest pace fell to 23 a second and were not evenly apart, so the loop does neither.
 
 | State | 60 Hz | 120 Hz | 144 Hz |
 | --- | --- | --- | --- |
@@ -288,10 +284,6 @@ rate: the moves of the last bend are added to the new places of the points (`cre
 `mesh-deform.ts`), and the hair, the skirt, and the bend of the figure are not worked out. No frame after such a
 one does. The meshes themselves are new in every frame.
 
-To try another rest rate, send `{"v":1,"type":"rest-fps","fps":24}` (30, 24, or 20) to the control socket, or
-run `npm run measure:cpu -- --rest-fps 24`. On a display that 24 does not divide, the frames come after 2 and 3
-refreshes in turn. The rate is not kept: it goes with the page.
-
 `governor.ts` lowers these rates:
 
 | When | Only breathes | Moves | Thrown | Skirt and speed lines |
@@ -307,8 +299,8 @@ What a frame costs can be read in two ways. Both give the share of one core, as 
 
 | Command | What it measures |
 | --- | --- |
-| `npm run measure:cpu` | The installed app, as it runs now: the renderer process that draws her, the graphics process, and the main process, over 30 seconds. It reads `ps` and changes nothing. An installed version that cannot say which process is hers is measured too: then the busiest renderer is taken for hers. In the last 10 seconds it also asks for the account of the stage (`stage-stats`): the time at each pace and why it was not the rest pace, the frames a second, the time of each part of a frame, how fast her points went on the screen and which meshes were the fastest, and the messages from the main layer by type. |
-| `npm run measure:stage` | The stage page alone in Electron, in two parts of 15 seconds: she only breathes, and her usual time, with the director of the main layer, a scripted pointer near her, a small scene, blinks, and a turn (`scripts/lib/usual-time.ts`). Each part prints the share of the processor and the account of the stage over the same seconds. It ends within 45 seconds. `-- --rest-fps 24` measures at another rest rate. `-- --repo <directory>` measures the stage of another checkout, to compare; one without the account gives the share only. It needs the installed app for the Cubism Core. |
+| `npm run measure:cpu` | The installed app, as it runs now: the renderer process that draws her, the graphics process, and the main process, over 30 seconds. It reads `ps` and changes nothing. An installed version that cannot say which process is hers is measured too: then the busiest renderer is taken for hers. In the last 10 seconds it also asks for the account of the stage (`stage-stats`): the time at each pace and why it was not the rest pace, the frames a second, the time of each part of a frame, how fast her points went on the screen and which meshes were the fastest, the frames of the rest pace that came late and how late its timers were, and the messages from the main layer by type. |
+| `npm run measure:stage` | The stage page alone in Electron, in two parts of 15 seconds: she only breathes, and her usual time, with the director of the main layer, a scripted pointer near her, a small scene, blinks, and a turn (`scripts/lib/usual-time.ts`). Each part prints the share of the processor and the account of the stage over the same seconds. It ends within 45 seconds. `-- --repo <directory>` measures the stage of another checkout, to compare; one without the account gives the share only. It needs the installed app for the Cubism Core. |
 
 The offline preview shows the same parts live, under 「性能」. They are off otherwise.
 

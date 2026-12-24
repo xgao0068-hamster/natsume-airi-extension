@@ -28,11 +28,8 @@ export interface LoopHost {
 export interface FrameLoopOptions {
   host: LoopHost
   rates: () => PaceRates
-  /**
-   * Draws a frame, with the time since the last one and the time that it is drawn for, which may be a little
-   * after now. It sets the pace of the next one.
-   */
-  draw: (deltaMs: number, atMs: number) => void
+  /** Draws a frame, with the time since the last one. It sets the pace of the next one. */
+  draw: (deltaMs: number) => void
   /**
    * Told of each refresh that is seen, of each sleep, of each frame that came early because something
    * began while she was at rest, and of each frame of a rest that came late, for the numbers of the preview
@@ -83,20 +80,19 @@ export function createFrameLoop(options: FrameLoopOptions) {
     if (!running)
       return
     options.count?.('refresh')
-    const slept = askedAt
+    if (askedAt !== undefined)
+      options.count?.('refreshWait', host.now() - askedAt)
     askedAt = undefined
-    if (slept !== undefined)
-      options.count?.('refreshWait', host.now() - slept)
     let sleep = 0
     try {
-      const deltaMs = pacer.tick(refreshMs, woken && pace === 'rest' ? 'moving' : pace, options.rates(), follows, woken ? undefined : slept)
+      const deltaMs = pacer.tick(refreshMs, woken && pace === 'rest' ? 'moving' : pace, options.rates(), follows)
       if (deltaMs !== undefined) {
         if (woken && pace === 'rest')
           options.count?.('woken')
         else if (pace === 'rest' && deltaMs > 1000 / options.rates().rest * LATE)
           options.count?.('late')
         woken = false
-        options.draw(deltaMs, pacer.drawnAt!)
+        options.draw(deltaMs)
       }
       sleep = woken ? 0 : pacer.sleepMs(host.now(), pace, options.rates())
     }

@@ -29,7 +29,7 @@ const run = promisify(execFile)
 const ACCOUNT_MS = 10_000
 
 /** Asks her one question on the control socket. `undefined` when nothing answers in time. */
-function ask(type: string, timeoutMs: number, more: Record<string, unknown> = {}): Promise<Record<string, unknown> | undefined> {
+function ask(type: string, timeoutMs: number): Promise<Record<string, unknown> | undefined> {
   const path = join(homedir(), 'Library', 'Application Support', 'natsume', 'natsume.sock')
   return new Promise((resolve) => {
     const socket = createConnection(path)
@@ -40,7 +40,7 @@ function ask(type: string, timeoutMs: number, more: Record<string, unknown> = {}
     }
     socket.setTimeout(timeoutMs, () => done())
     socket.on('error', () => done())
-    socket.on('connect', () => socket.write(`${JSON.stringify({ v: 1, type, ...more })}\n`))
+    socket.on('connect', () => socket.write(`${JSON.stringify({ v: 1, type })}\n`))
     socket.on('data', (data) => {
       text += data.toString('utf8')
       if (!text.includes('\n'))
@@ -62,19 +62,11 @@ async function askStagePid(): Promise<number | undefined> {
 }
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { 'seconds': { type: 'string' }, 'pid': { type: 'string' }, 'app': { type: 'string' }, 'rest-fps': { type: 'string' } } })
+  const { values } = parseArgs({ options: { seconds: { type: 'string' }, pid: { type: 'string' }, app: { type: 'string' } } })
   const seconds = Number(values.seconds ?? 30)
   if (!(seconds > 0))
     throw new Error('--seconds 要是大于 0 的数。')
   const app = `${values.app ?? 'AIRI.app'}/Contents/`
-  const restFps = values['rest-fps']
-  if (restFps !== undefined) {
-    // She keeps the rate after this run, until her page goes, so that her breathing can be looked at.
-    const reply = await ask('rest-fps', 2000, { fps: Number(restFps) })
-    if (reply?.ok !== true)
-      throw new Error('休息档帧率没有设上。--rest-fps 只能是 30、24 或 20，AIRI 要开着。')
-    console.info(`休息档改成 ${restFps} 帧。她的页面重载或 AIRI 重启后回到 30。`)
-  }
   const asked = values.pid === undefined ? await askStagePid() : Number(values.pid)
 
   const look = async () => parsePs((await run('ps', PS_ARGS, { maxBuffer: 16 * 1024 * 1024 })).stdout)

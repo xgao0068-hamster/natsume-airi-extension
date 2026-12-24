@@ -8,12 +8,8 @@ import { RATES } from './governor'
 /**
  * A display and its timers on a made-up clock. A frame that is asked for comes at the next refresh, and gets
  * the time of it, as `requestAnimationFrame` does.
- *
- * With `atOnce`, a frame that is asked for after a refresh that nothing was asked for comes at once, with the
- * time of that refresh. `lateMs` makes the timers late, by each of these in turn.
  */
-function setup(hertz = 144, options: { rest?: number, atOnce?: boolean, lateMs?: number[] } = {}) {
-  const rates = { ...RATES.full, rest: options.rest ?? RATES.full.rest, uneven: false }
+function setup(hertz = 144, options: { lateMs?: number } = {}) {
   let now = 0
   let refresh = 1000 / hertz
   /** A refresh of the display. */
@@ -22,52 +18,43 @@ function setup(hertz = 144, options: { rest?: number, atOnce?: boolean, lateMs?:
   let timer: { at: number, run: () => void } | undefined
   /** The pace that each drawn frame finds that she has. */
   let found: Pace = 'rest'
-  /** When each frame was drawn, the time since the last one, and the time that it was drawn for. */
-  const draws: Array<{ at: number, delta: number, for: number }> = []
+  const draws: Array<{ at: number, delta: number }> = []
   const seen = { refresh: 0, sleep: 0, woken: 0, late: 0, timerLate: 0, refreshWait: 0 }
-  /** The last refresh, and whether a frame was given for it. */
-  const last = { at: 0, given: true }
-  /** A frame that comes at once. */
-  let due = false
-  let timers = 0
+  /** The milliseconds that came with the counts. */
+  const waited = { timerLate: 0, refreshWait: 0 }
 
   const loop = createFrameLoop({
     host: {
       requestFrame: (callback) => {
         expect(asked).toBeUndefined()
         asked = callback
-        due = options.atOnce === true && !last.given
         return 1
       },
       cancelFrame: () => { asked = undefined },
       setTimer: (run, delayMs) => {
         expect(timer).toBeUndefined()
-        const late = options.lateMs?.[timers++ % options.lateMs.length] ?? 0
-        timer = { at: now + delayMs + late, run }
+        timer = { at: now + delayMs + (options.lateMs ?? 0), run }
         return timer
       },
       clearTimer: () => { timer = undefined },
       now: () => now,
     },
-    rates: () => rates,
-    draw: (delta, atMs) => {
-      draws.push({ at: now, delta, for: atMs })
+    rates: () => RATES.full,
+    draw: (delta) => {
+      draws.push({ at: now, delta })
       loop.pace = found
     },
-    count: (what) => { seen[what] += 1 },
+    count: (what, ms = 0) => {
+      seen[what] += 1
+      if (what === 'timerLate' || what === 'refreshWait')
+        waited[what] += ms
+    },
   })
 
   /** Runs the display and the timers up to a time. */
   function until(end: number): void {
     for (;;) {
-      if (due && asked) {
-        const callback = asked
-        asked = undefined
-        due = false
-        last.given = true
-        callback(last.at)
-      }
-      else if (timer && timer.at <= Math.min(next, end)) {
+      if (timer && timer.at <= Math.min(next, end)) {
         const { at, run } = timer
         now = at
         timer = undefined
@@ -78,8 +65,6 @@ function setup(hertz = 144, options: { rest?: number, atOnce?: boolean, lateMs?:
         next += refresh
         const callback = asked
         asked = undefined
-        last.at = now
-        last.given = callback !== undefined
         callback?.(now)
       }
       else {
@@ -104,13 +89,13 @@ function setup(hertz = 144, options: { rest?: number, atOnce?: boolean, lateMs?:
   return {
     loop,
     seen,
+    waited,
     draws,
     until,
     perSecond,
     get now() { return now },
     get pending() { return { frame: asked !== undefined, timer: timer !== undefined } },
     find(pace: Pace) { found = pace },
-    uneven() { rates.uneven = true },
     display(value: number) {
       refresh = 1000 / value
       next = now + refresh
@@ -241,40 +226,28 @@ describe('the first frame of what begins (PRO-1275)', () => {
   })
 })
 
-describe('a frame that is asked for after a sleep and comes at once (PRO-1275)', () => {
-  // The timers come late by about what was measured on the Mac at each rate, and not by the same each time.
-  it.each([
-    [30, [4, 8, 12, 6], 2],
-    [24, [12, 17, 21, 15], 2.5],
-    [20, [18, 23, 27, 20], 3],
-  ])('at %i a second on 60 hertz, with timers late by %j ms, takes about one refresh a frame', (rest, lateMs, stride) => {
-    const f = setup(60, { rest, atOnce: true, lateMs })
-    if (rest === 24)
-      f.uneven()
+describe('what a late timer costs, for the account of the stage (PRO-1275)', () => {
+  it('counts how late the timer comes, how long the refresh after it takes, and the frames that are late', () => {
+    const f = setup(60, { lateMs: 25 })
     f.loop.start()
     f.until(2000)
-    const before = { draws: f.draws.length, late: f.seen.late }
-    const rate = f.perSecond(20)
+    const before = { ...f.seen }
+    const waited = { ...f.waited }
+    f.until(3000)
+    const timers = f.seen.timerLate - before.timerLate
 
-    expect(rate.draws).toBeCloseTo(rest, 0)
-    // The reading of the rate of the display every five seconds adds 17 refreshes each time.
-    expect(rate.refreshes).toBeLessThan(rest + 5)
-    expect(f.seen.late - before.late).toBe(0)
-    for (const frame of f.draws.slice(before.draws)) {
-      // An uneven rate draws after 2 and after 3 refreshes in turn.
-      expect(frame.delta).toBeGreaterThan(Math.floor(stride) * 1000 / 60 - 0.1)
-      expect(frame.delta).toBeLessThan(Math.ceil(stride) * 1000 / 60 + 0.1)
-    }
+    // The timer runs past the refresh that was due, and the frame comes a refresh after it.
+    expect(timers).toBeGreaterThan(15)
+    expect(f.seen.late - before.late).toBeGreaterThan(15)
+    expect((f.waited.timerLate - waited.timerLate) / timers).toBeCloseTo(25, 6)
+    expect((f.waited.refreshWait - waited.refreshWait) / (f.seen.refreshWait - before.refreshWait)).toBeCloseTo(50 - 1000 / 60 - 1 - 25, 6)
   })
 
-  it('takes the time of the refresh that the frame stands for, not that of the late timer', () => {
-    const f = setup(60, { atOnce: true, lateMs: [8] })
+  it('counts no late frame while the timers are on time', () => {
+    const f = setup(60)
     f.loop.start()
-    f.until(2000)
-    const from = f.draws.length
     f.until(3000)
-    const refresh = 1000 / 60
-    for (const frame of f.draws.slice(from))
-      expect(frame.for / refresh).toBeCloseTo(Math.round(frame.for / refresh), 6)
+    expect(f.seen.timerLate).toBeGreaterThan(30)
+    expect(f.seen.late).toBe(0)
   })
 })

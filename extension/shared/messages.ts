@@ -85,9 +85,6 @@ const pointerFields = {
 /** How long the stage counts for one `stage-stats` question. */
 export const STATS_MEASURE_MS = 10_000
 
-/** The rates that the rest pace can be tried at, to see which still draws her breathing evenly. */
-const restFps = picklist([30, 24, 20])
-
 const tally = pipe(number(), integer(), minValue(0), maxValue(1_000_000_000))
 const span = bounded(0, 1e9)
 /** A name of the code: a pace, a part of a frame, a reason, or a type of message. Never a text of the desktop. */
@@ -214,8 +211,6 @@ export const stageInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('visibility.set'), visible: boolean() }),
   /** Counts for this long what the stage does, and answers with `stats.report`. It changes nothing she shows. */
   strictObject({ v: version, type: literal('stats.measure'), ms: bounded(100, 30_000) }),
-  /** The most frames a second while she only breathes, until the page goes. 30 is what she has without it. */
-  strictObject({ v: version, type: literal('rest-fps.set'), fps: restFps }),
   /**
    * What she does with her body: held, sitting, in the air, landing, or standing. The stage shows a pose for it:
    * the carried pose while she is held, the sit pose while she sits, and the standing pose for the rest.
@@ -671,8 +666,6 @@ export const controlCommandSchema = variant('type', [
    * `{"v":1,"ok":true,"stats":...}`, a `StageStats`. The answer comes after that time.
    */
   strictObject({ v: version, type: literal('stage-stats') }),
-  /** For trying a rate: she draws at this many frames a second while she only breathes. It is not kept. */
-  strictObject({ v: version, type: literal('rest-fps'), fps: restFps }),
   /** She goes to another place now, as if it were time to. The count of the hour does not hold her back. */
   strictObject({ v: version, type: literal('roam') }),
   /**
