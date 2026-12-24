@@ -3,6 +3,8 @@
  * process to take her there, and looks after what comes of it. `spots.ts` holds the places and `roam.ts` the
  * rules. The main layer only gives it what it needs.
  *
+ * The body process walks a short way along one edge, and jumps the rest. A walk counts as a trip like a jump.
+ *
  * It keeps screen numbers, positions, counts, and times. It reads no window title and no application name.
  */
 
@@ -29,8 +31,16 @@ const TOUCH_KEEPS_MS = 3000
 const YIELD_WAIT_MS = 30_000
 /** After a trip that did not work out, the same reason waits this long. */
 const GIVE_UP_MS = 5 * 60_000
-/** The body process answers well within this. */
+/** The body process answers well within this. A walk, and each stop in it, gets this much more. */
 const TRIP_TIMEOUT_MS = 20_000
+/** The way of a walk that the control socket asks for without a distance or a place, in points. */
+const WALK_WAY = 300
+/** At the end of a window she looks this far below her feet. */
+const LOOK_DOWN = 200
+/** What she does at the end of a window after the look down. The first is to stay. */
+const AT_EDGE = [undefined, 'sit', 'back', 'down'] as const
+/** Out of this many trips, on one she stops on the way to look round. */
+const PAUSE_ONE_IN = 4
 /** The small thing that she does when she has arrived comes this long after it. */
 const ARRIVAL_MS = 600
 /** She does not jump down next to the pointer: the same room as in the body process. */
@@ -91,9 +101,17 @@ interface Trip {
   reason: RoamReason
   places: Destination[]
   index: number
-  /** She crouched at least once, so the trip counts. */
+  /** She crouched or walked at least once, so the trip counts. */
   left: boolean
   deadline: number
+  /** She is on her feet on the way: she walks, or has stopped in a walk. */
+  onFoot: boolean
+  /** She had energy when she left, so she may sit down on the way when it runs out. */
+  fresh: boolean
+  /** She was told to sit down where she is. */
+  sitting: boolean
+  /** A walk along the edge that she stands on, and nothing else. */
+  here: boolean
 }
 
 export interface RoamingStatus {
@@ -210,6 +228,36 @@ export class Roaming {
     return this.leave(why)
   }
 
+  /**
+   * Walks along the edge that she stands on: `by` points to a side, or to the screen coordinate `x`. Like
+   * `moveNow` the count of the hour does not hold it back.
+   */
+  walk(way: { by?: number, x?: number } = {}): boolean {
+    if (this.trip || !this.free())
+      return false
+    const here = this.where()
+    const figure = this.host.figure()
+    if (!here || !figure || here.sit)
+      return false
+    // What she was about to do at the end of the last trip is left out.
+    if (this.stepTimer !== undefined)
+      this.host.clock.clearTimeout(this.stepTimer)
+    this.stepTimer = undefined
+    const area = this.host.screens()[here.screen]!
+    const x = way.x ?? figure.x + figure.width / 2 + (way.by ?? WALK_WAY)
+    const trip = this.newTrip('asked', [{ ...here, x: Math.round(x - area.x) }])
+    trip.here = true
+    this.host.depart()
+    this.sendTrip(trip)
+    return this.trip === trip
+  }
+
+  /** You clicked her: a walk ends there. A jump goes on. */
+  halt(): void {
+    if (this.trip?.onFoot)
+      this.cancel()
+  }
+
   /** The trip goes no further. */
   cancel(): void {
     const trip = this.trip
@@ -290,10 +338,29 @@ export class Roaming {
       return
     switch (message.phase) {
       case 'crouch':
-        this.crouching(trip, message)
+        trip.onFoot = false
+        if (this.leaving(trip, message))
+          this.host.perform({ action: 'crouch' })
         return
+      case 'walk':
+        trip.onFoot = true
+        trip.deadline = this.host.clock.now() + TRIP_TIMEOUT_MS + (message.ms ?? 0)
+        this.leaving(trip, message)
+        return
+      case 'pause':
+        trip.deadline = this.host.clock.now() + TRIP_TIMEOUT_MS
+        this.host.perform({ action: 'lookAround' })
+        return
+      case 'edge': {
+        trip.deadline = this.host.clock.now() + TRIP_TIMEOUT_MS
+        const figure = this.host.figure()
+        if (figure)
+          this.host.look({ x: figure.x + figure.width / 2, y: figure.y + figure.height + LOOK_DOWN })
+        this.host.perform({ action: 'lookDown' })
+        return
+      }
       case 'arrived':
-        this.arrived(trip)
+        this.arrived(trip, message.sat === true)
         return
       case 'failed': {
         const reason = message.reason ?? 'no-path'
@@ -306,6 +373,13 @@ export class Roaming {
         return
       }
       case 'interrupted':
+        // Tired on the way, she sat down where she was, and rests there.
+        if (message.sat) {
+          this.settled()
+          this.wentThere = true
+          this.sitting = true
+          this.resting = true
+        }
         this.end(trip, message.reason ?? 'stopped')
     }
   }
@@ -347,6 +421,8 @@ export class Roaming {
         this.cancel()
       else if (host.calm() || host.fullscreen())
         this.cancel()
+      else if (this.tiredOnTheWay(this.trip))
+        this.sitDown(this.trip)
       return
     }
     if (!this.loaded || !this.free())
@@ -361,6 +437,16 @@ export class Roaming {
     const reason = this.reasonNow(now)
     if (reason)
       this.leave(reason)
+  }
+
+  /** Her energy ran out while she walks. When she gets out of your way, she goes on all the same. */
+  private tiredOnTheWay(trip: Trip): boolean {
+    return trip.onFoot && trip.fresh && !trip.sitting && trip.reason !== 'yield' && this.host.energy() < TIRED_ENERGY
+  }
+
+  private sitDown(trip: Trip): void {
+    trip.sitting = true
+    this.host.send({ v: 1, type: 'body.go-stop', id: trip.id, sit: true })
   }
 
   /** Nothing keeps her from going. */
@@ -423,8 +509,7 @@ export class Roaming {
         this.settled()
       return false
     }
-    const trip: Trip = { id: ++this.trips, reason, places, index: 0, left: false, deadline: Number.POSITIVE_INFINITY }
-    this.trip = trip
+    const trip = this.newTrip(reason, places)
     this.host.depart()
     const action = PRELUDES[Math.min(PRELUDES.length - 1, Math.floor(this.host.random() * PRELUDES.length))]!
     this.host.perform({ action })
@@ -433,6 +518,32 @@ export class Roaming {
       this.sendTrip(trip)
     }), ACTION_MS[action])
     return true
+  }
+
+  private newTrip(reason: RoamReason, places: Destination[]): Trip {
+    this.trip = {
+      id: ++this.trips,
+      reason,
+      places,
+      index: 0,
+      left: false,
+      deadline: Number.POSITIVE_INFINITY,
+      onFoot: false,
+      fresh: this.host.energy() >= TIRED_ENERGY,
+      sitting: false,
+      here: false,
+    }
+    return this.trip
+  }
+
+  /** How she walks, what she does on the way, and what at the end of a window. A jump takes none of it. */
+  private manner(trip: Trip): Pick<Extract<BodyInbound, { type: 'body.go' }>, 'pace' | 'pause' | 'edge'> {
+    const sleepy = this.host.energy() < TIRED_ENERGY || trip.reason === 'tired' || trip.reason === 'away'
+    const pace = sleepy ? 'sleepy' : trip.reason === 'yield' || trip.reason === 'time' ? 'hurry' : undefined
+    // With somewhere to be, she does not stop to look round.
+    const pause = !trip.here && !pace && this.host.random() >= 1 - 1 / PAUSE_ONE_IN
+    const edge = trip.here || pace ? undefined : AT_EDGE[Math.min(AT_EDGE.length - 1, Math.floor(this.host.random() * AT_EDGE.length))]
+    return { ...(pace ? { pace } : {}), ...(pause ? { pause } : {}), ...(edge ? { edge } : {}) }
   }
 
   private sendTrip(trip: Trip): void {
@@ -453,16 +564,20 @@ export class Roaming {
       id: trip.id,
       area: { x: area.x, y: area.y, width: area.width, height: area.height },
       x: area.x + place.x,
-      on: place.on,
+      on: trip.here ? 'here' : place.on,
       pose: place.sit ? 'sit' : 'stand',
       ...(pointer ? { pointer: { x: pointer.x, y: pointer.y } } : {}),
+      ...this.manner(trip),
     })
     if (!sent)
       this.end(trip, 'no-world')
   }
 
-  /** She is about to jump: the pointer is looked at once more, and she looks where she goes. */
-  private crouching(trip: Trip, message: Extract<BodyOutbound, { type: 'body.trip' }>): void {
+  /**
+   * She is about to jump or to walk: the pointer is looked at once more, and she looks where she goes. Returns
+   * whether she goes.
+   */
+  private leaving(trip: Trip, message: Extract<BodyOutbound, { type: 'body.trip' }>): boolean {
     const pointer = this.host.pointer()
     const landing = message.landing
     const near = pointer && landing
@@ -470,7 +585,7 @@ export class Roaming {
     if (near || this.host.calm()) {
       this.host.send({ v: 1, type: 'body.go-stop', id: trip.id })
       this.end(trip, near ? 'near-pointer' : 'stopped')
-      return
+      return false
     }
     if (!trip.left) {
       trip.left = true
@@ -478,13 +593,14 @@ export class Roaming {
     }
     if (message.look)
       this.host.look(message.look)
-    this.host.perform({ action: 'crouch' })
+    return true
   }
 
-  private arrived(trip: Trip): void {
+  /** `sat`: a walk ended in a seat that was not asked for. */
+  private arrived(trip: Trip, sat: boolean): void {
     this.settled()
     this.wentThere = true
-    this.sitting = trip.places[trip.index]!.sit
+    this.sitting = sat || trip.places[trip.index]!.sit
     this.resting = trip.reason === 'tired' && this.sitting
     this.finish(trip, 'arrived')
     const arrival = ARRIVALS[Math.min(ARRIVALS.length - 1, Math.floor(this.host.random() * ARRIVALS.length))]!

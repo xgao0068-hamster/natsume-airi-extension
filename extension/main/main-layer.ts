@@ -248,6 +248,10 @@ export class MainLayer {
   /** The drawn body in the window, as the stage measured it. */
   private figure: { x: number, y: number, width: number, height: number } | undefined
   private chin: number | undefined
+  /** How far one cycle of her step goes at the size that the stage shows, in points. */
+  private stride: number | undefined
+  /** The stage shows a walk now. */
+  private walking = false
   private lastWorldKey: string | undefined
   /** The seat line of the sit pose and the grip point of the carried pose in the window, as the stage measured them. */
   private poses: { sit?: { seatY: number, bottom: number }, grip?: { x: number, y: number } } = {}
@@ -697,6 +701,8 @@ export class MainLayer {
     this.roaming?.cancel()
     this.director.reset()
     this.figure = undefined
+    this.stride = undefined
+    this.walking = false
     this.chin = undefined
     this.lastWorldKey = undefined
     this.gate?.setDragging(false)
@@ -797,13 +803,16 @@ export class MainLayer {
       case 'stage.figure':
         this.figure = message.rect
         this.chin = message.chin
+        this.stride = message.stride
         this.poses = { sit: message.sit, grip: message.grip }
         this.sendWorld()
         return
       case 'menu.open':
+        this.roaming?.halt()
         this.openMenu(window, message)
         return
       case 'body.tap':
+        this.roaming?.halt()
         if (this.canInteract() && !this.quiet)
           this.reactToTap(message.part)
         return
@@ -1400,6 +1409,10 @@ export class MainLayer {
     // It tells whether she left: there may be nowhere to go.
     if (command.type === 'roam')
       return this.roaming?.moveNow() ?? false
+    if (command.type === 'walk') {
+      const way = { ...(command.by === undefined ? {} : { by: command.by }), ...(command.x === undefined ? {} : { x: command.x }) }
+      return this.roaming?.walk(way) ?? false
+    }
     this.runCommand(window, command)
     return this.stageReady
   }
@@ -1451,6 +1464,7 @@ export class MainLayer {
         return
       }
       case 'hide':
+        this.roaming?.cancel()
         this.wantVisible = false
         this.applyVisibility(window)
         return
@@ -1532,6 +1546,9 @@ export class MainLayer {
         this.director.stop()
     }
     this.applyVisibility(window)
+    // She goes nowhere while she is quiet: a walk ends now, not at the next look of the clock.
+    if (this.quiet || !this.effectiveVisible())
+      this.roaming?.cancel()
     // No motion changes when quiet turns while she sits or stands, so the stage is told again: her seat stops or
     // moves on, and what the stage adds of its own stops or comes back. In the air and held, the next frame says it.
     if (this.motion === 'sitting')
@@ -1611,8 +1628,12 @@ export class MainLayer {
       onFrame: frame => this.handleFrame(frame),
       onHint: hint => this.handleHint(hint),
       onPointer: ({ windowId, type: _type, v, ...pointer }) => {
-        if (this.stageReady && this.effectiveVisible() && this.window?.nativeId?.() === windowId)
-          this.postToStage({ v, type: 'pointer.native', ...pointer })
+        if (!this.stageReady || !this.effectiveVisible() || this.window?.nativeId?.() !== windowId)
+          return
+        // A press on her ends a walk at once, before it is known what kind of click it is.
+        if (pointer.phase === 'down')
+          this.roaming?.halt()
+        this.postToStage({ v, type: 'pointer.native', ...pointer })
       },
       onMenuResult: message => this.handleMenuResult(message),
       onTrip: message => this.roaming?.report(message),
@@ -1675,6 +1696,8 @@ export class MainLayer {
     if (frame.events.includes('landed'))
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     this.showMotion(frame)
+    // The window is at its new place: the stage gets the frame of the step that goes with it.
+    this.showWalk(frame.walk)
     this.roaming?.frame(frame)
     if (frame.events.includes('ledge-gone'))
       this.director.ledgeGone()
@@ -1686,6 +1709,15 @@ export class MainLayer {
       this.savedDockX = left
       this.queuePlacementSave()
     }
+  }
+
+  /** Tells the stage how she walks now, and once that she no longer does. */
+  private showWalk(walk: Extract<BodyOutbound, { type: 'body.frame' }>['walk']): void {
+    if (walk)
+      this.postToStage({ v: 1, type: 'walk.set', dir: walk.dir, phase: walk.phase, speed: walk.speed })
+    else if (this.walking)
+      this.postToStage({ v: 1, type: 'walk.set', dir: 0 })
+    this.walking = walk !== undefined
   }
 
   /** The line of the seat goes on to the stage. The body process sends it only while she is held. */
@@ -1707,6 +1739,7 @@ export class MainLayer {
     if (!window || window.isDestroyed())
       return
     this.cancelDrag()
+    this.showWalk(undefined)
     this.roaming?.bodyRestarted()
     this.fullscreen = false
     // The body does not know where it was. The window goes home on its display, and the body ticks slowly again.
@@ -1754,6 +1787,7 @@ export class MainLayer {
       windowX: bounds.x,
       windowY: bounds.y,
       figure: { x: figure.x, y: figure.y, width: figure.width, height: figure.height },
+      ...(this.stride === undefined ? {} : { stride: this.stride }),
       ...(this.poses.sit ? { sit: { seatY: this.poses.sit.seatY, bottom: this.poses.sit.bottom } } : {}),
       ...(ownWindowId === undefined ? {} : { ownWindowId }),
     }
@@ -1786,6 +1820,9 @@ export class MainLayer {
     own = false,
   ): void {
     this.motion = state === 'landing' ? 'standing' : state
+    // The stage ends a walk by itself when she does anything but stand.
+    if (this.motion !== 'standing')
+      this.walking = false
     this.board = state === 'sitting' && board
     this.director.motion(state satisfies BodyState, vx, vy, impact, own)
     this.postToStage({

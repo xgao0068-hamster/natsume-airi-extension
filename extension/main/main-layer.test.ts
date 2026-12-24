@@ -844,6 +844,20 @@ describe('main layer: the world of the body', () => {
     expect(worlds()).toBe(2)
   })
 
+  it('gives the body the way of her step, and the stage the frame of the step with each move of the window', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, stride: 44.5 })
+    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.world', stride: 44.5 })
+    const walks = () => t.win().toStage.filter(message => message.type === 'walk.set')
+    t.children[0]?.events.onMessage({ ...dockFrame(1, 500), own: true, walk: { dir: -1, phase: 0.25, speed: -44 } })
+    expect(t.win().bounds).toMatchObject({ x: 500, y: 380 })
+    expect(walks()).toEqual([{ v: 1, type: 'walk.set', dir: -1, phase: 0.25, speed: -44 }])
+    // The end of the walk is told once.
+    t.children[0]?.events.onMessage(dockFrame(2, 489))
+    t.children[0]?.events.onMessage(dockFrame(3, 489))
+    expect(walks().slice(1)).toEqual([{ v: 1, type: 'walk.set', dir: 0 }])
+  })
+
   it('sends the world to the new body after a restart', async () => {
     const t = await startReady({ body: true })
     t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
