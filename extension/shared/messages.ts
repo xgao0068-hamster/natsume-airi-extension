@@ -130,7 +130,7 @@ export const stageInboundSchema = variant('type', [
    * `vx` and `vy` are the speed of the pointer while she is held and the speed of the body in the air, in points
    * per second. `board` is true while she sits on the board below the top edge of a window. `impact` comes with
    * the message of the moment she hits something. `calm` is true while she is quiet, in a game, in
-   * do-not-disturb, or hidden: the stage then adds nothing of its own to the throw.
+   * do-not-disturb, or hidden: the stage then adds nothing of its own to the throw, and nothing on her seat moves.
    */
   strictObject({
     v: version,

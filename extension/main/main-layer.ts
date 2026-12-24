@@ -1218,6 +1218,9 @@ export class MainLayer {
             this.director.stop()
         }
         this.applyVisibility(window)
+        // No motion changes when quiet turns while she sits, so the stage is told again: her seat stops or moves on.
+        if (this.motion === 'sitting')
+          this.postToStage({ v: 1, type: 'motion.set', state: 'sitting', board: this.board, ...this.calmFlag() })
         if (menuSwitch && !command.on)
           this.director.trigger('unhushed')
         // She comes back on the Dock edge, after a meeting or a do-not-disturb time.
@@ -1473,9 +1476,13 @@ export class MainLayer {
       ...(vy === undefined ? {} : { vy }),
       ...(state === 'sitting' ? { board } : {}),
       ...(impact === undefined ? {} : { impact }),
-      // Quiet, a game, do-not-disturb, and hidden: the stage adds nothing of its own to the throw.
-      ...(this.quiet || !this.effectiveVisible() ? { calm: true } : {}),
+      ...this.calmFlag(),
     })
+  }
+
+  /** Quiet, a game, do-not-disturb, and hidden: the stage adds nothing of its own to a throw or to a seat. */
+  private calmFlag(): { calm?: true } {
+    return this.quiet || !this.effectiveVisible() ? { calm: true } : {}
   }
 
   private showMotion(frame: Extract<BodyOutbound, { type: 'body.frame' }>): void {

@@ -61,6 +61,14 @@ interface Frame {
   y: (value: number) => number
 }
 
+/** The outline of the moon, from the upper horn around the outside to the right horn and back along the inside. */
+function crescentPath({ k, x, y }: Frame): string {
+  const outer = round(OUTER.r * k)
+  const inner = round(INNER.r * k)
+  const upper = `${x(UPPER_HORN.x)} ${y(UPPER_HORN.y)}`
+  return `M ${upper} A ${outer} ${outer} 0 1 0 ${x(RIGHT_HORN.x)} ${y(RIGHT_HORN.y)} A ${inner} ${inner} 0 1 1 ${upper} Z`
+}
+
 /** Maps the units to the drawing, whose origin is the left end of the board at the top of the window. */
 function frame(box: BoardBox, window: Size): Frame {
   const middle = box.left + box.width / 2
@@ -93,13 +101,11 @@ function gradients(id: string): Shape {
 
 /** The shapes of the moon, its glow, its thread, and the stars, back to front. */
 export function moonShapes(box: BoardBox, window: Size, id: string): Shape[] {
-  const { k, x, y } = frame(box, window)
-  const outer = round(OUTER.r * k)
-  const inner = round(INNER.r * k)
+  const place = frame(box, window)
+  const { k, x, y } = place
   const horn = { x: x(UPPER_HORN.x), y: y(UPPER_HORN.y) }
-  const tip = { x: x(RIGHT_HORN.x), y: y(RIGHT_HORN.y) }
 
-  const crescent = `M ${horn.x} ${horn.y} A ${outer} ${outer} 0 1 0 ${tip.x} ${tip.y} A ${inner} ${inner} 0 1 1 ${horn.x} ${horn.y} Z`
+  const crescent = crescentPath(place)
 
   const stars = STARS.map((star): Shape => {
     const size = star.size * k
@@ -146,15 +152,10 @@ export function moonShapes(box: BoardBox, window: Size, id: string): Shape[] {
 }
 
 /**
- * The lower half of the moon, for the see-through hint. The origin is the top left corner of the board box, so
- * the moon is where `moonShapes` will draw it.
+ * The whole crescent alone, for the see-through hint: no rim, light, stars, or thread. The origin is the top left
+ * corner of the board box, so the moon is where `moonShapes` will draw it.
  */
 export function moonHintShapes(box: BoardBox, window: Size, id: string): Shape[] {
-  const { k, x, y } = frame({ ...box, top: 0 }, { width: window.width, height: Number.POSITIVE_INFINITY })
-  const cut = RIGHT_HORN.y
-  const leftEnd = (circle: { x: number, y: number, r: number }): number => circle.x - Math.sqrt(circle.r ** 2 - (cut - circle.y) ** 2)
-  const outer = round(OUTER.r * k)
-  const inner = round(INNER.r * k)
-  const d = `M ${x(leftEnd(OUTER))} ${y(cut)} A ${outer} ${outer} 0 0 0 ${x(RIGHT_HORN.x)} ${y(cut)} A ${inner} ${inner} 0 0 1 ${x(leftEnd(INNER))} ${y(cut)} Z`
-  return [gradients(id), { tag: 'path', attrs: { d, fill: `url(#${id}-moon)` } }]
+  const place = frame({ ...box, top: 0 }, { width: window.width, height: Number.POSITIVE_INFINITY })
+  return [gradients(id), { tag: 'path', attrs: { d: crescentPath(place), fill: `url(#${id}-moon)` } }]
 }

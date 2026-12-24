@@ -123,8 +123,8 @@ body {
 }
 
 /*
- * A sure seat shows its seat, see-through, behind her: the board of the swing by day, and the lower half of the
- * moon at night. When the seat takes its place it goes at once, and the seat comes up from the same strength, so
+ * A sure seat shows its seat, see-through, behind her: the board of the swing by day, and the whole
+ * crescent at night. When the seat takes its place it goes at once, and the seat comes up from the same strength, so
  * nothing flashes.
  */
 #seat-ghost {
@@ -150,6 +150,10 @@ body {
   transition:
     opacity 120ms var(--ease),
     visibility 0s;
+}
+
+#seat-ghost.night.shown {
+  opacity: 0.4;
 }
 
 #seat-ghost.taken {
@@ -203,9 +207,16 @@ body {
   animation: moon-light 1600ms ease-in;
 }
 
+/* The moon comes up from the strength of its hint. */
 #seat-board.night.shown.taken {
   transition: none;
-  animation: swing-take 120ms var(--ease);
+  animation: moon-take 120ms var(--ease);
+}
+
+@keyframes moon-take {
+  from {
+    opacity: 0.4;
+  }
 }
 
 @keyframes moon-come {
@@ -236,6 +247,12 @@ body {
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
   animation-direction: alternate;
+}
+
+/* She is quiet: the leaves, the stars, and the glow stop. */
+#seat-board.calm .seat-sway,
+#seat-board.calm .seat-glow {
+  animation: none;
 }
 
 /* The hint does not move. */

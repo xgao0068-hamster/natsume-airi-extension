@@ -105,9 +105,28 @@ describe('the seat drawings', () => {
     const day = flat(seatHintShapes('day', box, window, 'a'))
     expect(day.filter(shape => shape.tag === 'rect').map(shape => shape.attrs.fill)).toEqual([SWING.woodFront, SWING.woodTop])
     expect(moonOf(day)).toBe('undefined')
-    const night = flat(seatHintShapes('night', box, window, 'a'))
-    expect(night.some(shape => shape.tag === 'rect')).toBe(false)
-    expect(moonOf(seatHintShapes('night', box, window, 'a'))).toMatch(/^M /)
+  })
+
+  it('show the whole moon alone as the night hint, where the moon will be', () => {
+    for (const { window, figure, seatY } of places) {
+      const box = boardBox(window, figure, seatY)
+      const hint = flat(seatHintShapes('night', box, window, 'a'))
+      expect(hint.filter(shape => shape.tag === 'path')).toHaveLength(1)
+      expect(hint.some(shape => shape.tag === 'rect' || shape.tag === 'circle')).toBe(false)
+      expect(hint.find(shape => shape.tag === 'path')!.attrs).not.toHaveProperty('stroke')
+      // The same outline: the hint counts from the seat line, and the seat from the top of the window.
+      const seated = moonOf(seatShapes('night', box, window, 'a')).split(' ')
+      const shown = moonOf(hint).split(' ')
+      expect(shown).toHaveLength(seated.length)
+      // The places of the values that are heights: of the start, and of the ends of the two arcs.
+      const heights = [2, 10, 18]
+      seated.forEach((value, i) => {
+        if (Number.isNaN(Number(value)))
+          expect(shown[i]).toBe(value)
+        else
+          expect(Number(shown[i])).toBeCloseTo(Number(value) - (heights.includes(i) ? box.top : 0), 1)
+      })
+    }
   })
 
   it('sway the leaves and the stars by 1 to 2 degrees, and keep the seat still', () => {
