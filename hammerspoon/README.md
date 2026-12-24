@@ -257,5 +257,8 @@ over, and goes by that answer. While the extension is not there, the last answer
 spoken. If the voice process of the extension fails three times in a row, the extension takes nothing, and
 Hammerspoon speaks again.
 
-To switch: write the file, restart AIRI, and reload Hammerspoon. To go back: remove the line, and do the same.
+To switch: update Hammerspoon to a version that has this section and reload it first. Then write the file,
+restart AIRI, and reload Hammerspoon again. The order matters: an older Hammerspoon does not ask what was
+taken over and goes on speaking, so each line of an opened application is then heard two times.
+To go back: remove the line, restart AIRI, and reload Hammerspoon.
 The sound cache in `~/Library/Caches/zhimo-natsume/tts` is used by both.
