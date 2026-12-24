@@ -136,10 +136,10 @@ that her moves land on the beat. It is new: Hammerspoon never had it.
   each 21 ms leave the program. The sound of AIRI itself is left out of the capture, and nothing is counted
   while she speaks.
 - **The permission** is "Screen & System Audio Recording". macOS gives it to the application that is
-  responsible for the process, which for a helper that AIRI starts is `NatsumeAIRI`; the color picker of AIRI
-  uses the same grant for its helper (`docs/zhimo/mac-build.md` of the AIRI repository). The extension never
-  asks for it and never changes it: you switch it on in System Settings, and you may have to add `NatsumeAIRI`
-  with the "+" there and start it again. **(Mac)** the name that the list shows.
+  responsible for the process, which for a helper that AIRI starts is `AIRI` (`/Applications/AIRI.app`, the
+  official application that is in daily use). The extension never asks for it and never changes it: you switch
+  it on in System Settings, and you may have to add `AIRI` with the "+" there and start it again. **(Mac)** the
+  name that the list shows.
 - **Without it** she moves as in the first batch, and the control socket says so:
   `{"v":1,"type":"beats"}` answers `{"v":1,"ok":true,"listening":false,"permission":"missing","failed":false}`.
 - **Only while it is needed:** while a song plays or osu! is in front, and she may move. It ends when that ends,
