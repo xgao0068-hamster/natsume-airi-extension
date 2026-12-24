@@ -1,9 +1,11 @@
 import type { Renderer } from '@pixi/core'
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
-import type { Deform, FigureTransform, Point, Support } from './figure-motion'
+import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
 import type { FlightFrame } from './flight'
 import type { Rect, Size } from './geometry'
+import type { HairCore, HairModel } from './hair-layer'
+import type { HairPreviewName, HairPreviewPose } from './hair-preview'
 import type { Mask } from './hit-mask'
 import type { MultiAngle, MultiAngleManifest, MultiAngleSelector } from './multi-angle'
 import type { PerformanceCore, PerformanceFrame } from './performer'
@@ -24,7 +26,7 @@ import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 import type { MotionImpact } from '../../shared/messages'
 import type { ActionName, SymbolName } from '../../shared/performances'
 import type { Inertia, InertiaCore, LiftCore } from './inertia'
-import type { MeshCore } from './mesh-deform'
+import type { MeshCore, MeshLayer } from './mesh-deform'
 import type { ChannelValues } from './performance-data'
 
 import { FACE_HOLD_DEFAULT_MS, resolveFaceName } from '../../shared/performances'
@@ -32,6 +34,10 @@ import { createBodyTurn } from './body-turn'
 import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from './crossfade'
 import { BODY_KEYS, createDeform, deformSpecOf, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, transformPoint } from './figure-motion'
 import { createFlight } from './flight'
+import { bendTurnAt } from './hair-field'
+import { measureHair, shapeHair } from './hair-layer'
+import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-preview'
+import { createHairSwing, turnKick } from './hair-swing'
 import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
 import { compose, createMeshBender } from './mesh-deform'
 import { clearMask, createMask, fillMesh, maskContains, maskToRects } from './hit-mask'
@@ -65,7 +71,8 @@ import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from '.
  * without them is in its own file, with a test: `multi-angle.ts` (the turn), `placement.ts` (where she
  * stands), `pose-anchors.ts` (where the poses are), `hit-mask.ts` (the mask), `performer.ts` (faces and actions),
  * `figure-motion.ts` (the whole character and its bend), `flight.ts` (the throw), `mesh-deform.ts` (the bend on
- * the meshes), `inertia.ts` (what the physics feels of it), `symbols.ts` (the comic marks), and `mouth.ts`.
+ * the meshes), `inertia.ts` (what the physics feels of it), `hair-layer.ts`, `hair-field.ts`, and `hair-swing.ts`
+ * (how the loose hair hangs), `symbols.ts` (the comic marks), and `mouth.ts`.
  *
  * The scene holds three suites: the standing pose (six directions), the carried pose, and the sit pose
  * (the front only for each). The standing front loads first, and the page is ready after it. The carried
@@ -80,6 +87,10 @@ interface Loaded {
   model: Model
   angle: MultiAngle
   pose: PoseId
+  /** The hair of the model, or `undefined` when none is known. */
+  hair?: HairModel
+  /** The tilt of the head that the meshes of the last frame were worked out with. */
+  tilt: number
 }
 
 interface Suite {
@@ -130,6 +141,8 @@ const shapeIntervalMs = 100
 const stillShapeIntervalMs = 200
 /** The side of one cell of the hit mask, in CSS pixels. */
 const maskCellPx = 6
+/** The outputs of the physics for the locks of hair. The hair that hangs takes their float over. */
+const HAIR_OUTPUT = /^Param(?:Front|Back)_/
 /** A drawn mesh with less opacity than this is not part of the body. */
 const minDrawableOpacity = 0.05
 /** The frame rate of the stage. The display may be faster, and the stage does not need it. */
@@ -198,6 +211,24 @@ export class StageScene {
   private push: Readonly<Inertia> = { side: 0, up: 0 }
   /** The speed of the body in the air, for what the physics feels. */
   private airSpeed = { x: 0, y: 0 }
+  private readonly hairSwing = createHairSwing({ reducedMotion: prefersReducedMotion() })
+  /** The speed of the window while she flies or is carried, for the hair. */
+  private windowSpeed = { x: 0, y: 0 }
+  /** The move of the hair of each model, as its last draw used it. The hit mask follows it. */
+  private readonly hairLayers = new WeakMap<Model, MeshLayer | undefined>()
+  /** The head of the shown model at the last draw, in the window: now and at rest. */
+  private hairHead: { now: Point, rest: Point } | undefined
+  /** What the bend of this frame was made of. */
+  private bendOf: { spec: DeformSpec, bend: number } | undefined
+  /** The pose of the offline preview that shows the hair. */
+  private preview: { name: HairPreviewName, at: number } | undefined
+  private previewPose: HairPreviewPose | undefined
+  private readonly onPreview = (event: Event): void => {
+    const name = (event as CustomEvent<unknown>).detail
+    if (isHairPreviewName(name))
+      this.preview = { name, at: performance.now() }
+  }
+
   /** The bend of the figure now. */
   private deform: Deform | undefined
   private readonly bend = createMeshBender()
@@ -225,6 +256,7 @@ export class StageScene {
     this.mask = createMask(options.size.width, options.size.height, maskCellPx)
     this.symbolView = new SymbolView(options.marks)
     app.stage.addChild(this.figure)
+    window.addEventListener(HAIR_PREVIEW_EVENT, this.onPreview)
   }
 
   /**
@@ -345,7 +377,7 @@ export class StageScene {
           return undefined
         }
 
-        const loaded: Loaded = { model, angle, pose: suite.pose }
+        const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0 }
         this.prepare(loaded, suite.manifest.switchParameter)
         model.anchor.set(0.5, 0.5)
         model.visible = false
@@ -368,7 +400,9 @@ export class StageScene {
     const core = internalModel.coreModel
     // The ids of the model, for the loose ends of the hair and the skirt. Each direction has its own.
     const ids = (core as unknown as { getModel: () => { parameters: { ids: string[] } } }).getModel().parameters.ids
-    const looseEnds = ids.filter(id => LOOSE_END.test(id))
+    // No frame ran yet, so every parameter is at its default: the hair is measured as it rests.
+    loaded.hair = measureHair(core as unknown as HairCore, loaded.pose)
+    const looseEnds = ids.filter(id => LOOSE_END.test(id) && !(loaded.hair && HAIR_OUTPUT.test(id)))
     let pullBack: (() => void) | undefined
     // The idle motion carries the breath, so the SDK breath is replaced, or she would breathe twice. The
     // library calls this slot after it saved the parameters and before the physics, so the hair and the
@@ -388,6 +422,10 @@ export class StageScene {
       core.setParameterValueById(switchParameter, loaded.angle.switchId)
       writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'late')
       writePose(core, this.poseValues)
+      this.writePreview(core as unknown as HairCore)
+      // The library puts the parameters back after the update, so the tilt is read here.
+      if (loaded.hair?.perUnit)
+        loaded.tilt = core.getParameterValueById('ParamAngleZ')
       writeLift(core as unknown as LiftCore, looseEnds, this.thrown.lift)
       const speech = this.speech
       if (speech)
@@ -396,11 +434,57 @@ export class StageScene {
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     const draw = internalModel.draw.bind(internalModel)
     internalModel.draw = (gl: WebGLRenderingContext) => {
+      const hair = this.shapeHairOf(loaded)
       const deform = this.deform
-      if (!deform)
+      if (!deform && !hair)
         return draw(gl)
-      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, () => draw(gl))
+      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, () => draw(gl), hair)
     }
+  }
+
+  /** The move of the hair of a model for the meshes of this frame. It runs after the update of the model. */
+  private shapeHairOf(loaded: Loaded): MeshLayer | undefined {
+    const head = loaded.hair && this.restHead()
+    if (!loaded.hair || !head)
+      return undefined
+    const tilted = this.figureNow.angle
+    const bent = this.bendOf
+    const shaped = shapeHair(loaded.model.internalModel.coreModel as unknown as HairCore, loaded.hair, {
+      toWindow: this.toFigure(loaded.model),
+      head,
+      tilt: loaded.tilt,
+      swing: this.hairSwing.value,
+      outer: y => tilted + (bent ? bendTurnAt(bent.spec, bent.bend, y) : 0),
+    })
+    this.hairLayers.set(loaded.model, shaped.layer)
+    if (loaded === this.shown)
+      this.hairHead = { now: shaped.now, rest: shaped.rest }
+    return shaped.layer
+  }
+
+  private writePreview(core: HairCore): void {
+    const pose = this.previewPose
+    if (!pose)
+      return
+    core.setParameterValueById('ParamAngleX', pose.angleX)
+    core.setParameterValueById('ParamAngleY', pose.angleY)
+    core.setParameterValueById('ParamAngleZ', pose.angleZ)
+  }
+
+  /** Moves the pendulum of the hair by what the head did. It is for the next frame. */
+  private updateHair(): void {
+    const head = this.restHead()
+    const seen = this.hairHead
+    if (!head || !seen)
+      return
+    const now = transformPoint(this.figureNow, this.figurePivot, this.deform ? this.deform(seen.now) : seen.now)
+    this.hairSwing.step({
+      nowMs: this.frameTime,
+      moved: { x: now.x - seen.rest.x, y: now.y - seen.rest.y },
+      speed: this.windowSpeed,
+      headHeight: head.chin - head.top,
+      lift: this.thrown.lift,
+    })
   }
 
   /** From the points of a model to where they are in the window, before the figure moves. */
@@ -673,6 +757,8 @@ export class StageScene {
       this.figurePivot = pivotOf(support, rect, geometry)
       const spec = deformSpecOf(support, rect, geometry)
       const offsets = { ...this.frame.body }
+      if (this.previewPose?.bend)
+        offsets.bend = (offsets.bend ?? 0) + this.previewPose.bend
       for (const key of BODY_KEYS) {
         const added = this.thrown.body[key]
         if (added !== undefined)
@@ -682,6 +768,7 @@ export class StageScene {
       // At rest nothing is corrected: she stays where she stands.
       next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air' })
       deform = createDeform(spec, next.bend, next.bow)
+      this.bendOf = { spec, bend: next.bend }
     }
     this.figureNow = next
     this.deform = deform
@@ -779,7 +866,9 @@ export class StageScene {
     const rest = this.toFigure(model)
     const world = this.figure.transform.worldTransform
     const deform = this.deform
-    const { a: scaleX, b: skewY, c: skewX, d: scaleY, tx, ty } = deform ? rest : compose(rest, world)
+    const whole = compose(rest, world)
+    // The hair hangs as the last draw had it.
+    const hair = this.hairLayers.get(model)
 
     for (let drawable = 0; drawable < core.getDrawableCount(); drawable++) {
       if (!core.getDrawableDynamicFlagIsVisible(drawable) || core.getDrawableOpacity(drawable) < minDrawableOpacity)
@@ -787,13 +876,20 @@ export class StageScene {
       const vertices = core.getDrawableVertices(drawable)
       if (this.positions.length < vertices.length)
         this.positions = new Float32Array(vertices.length)
+      const own = hair?.(drawable)
+      const moves = own !== undefined || deform !== undefined
+      const { a: scaleX, b: skewY, c: skewX, d: scaleY, tx, ty } = moves ? rest : whole
       for (let i = 0; i + 1 < vertices.length; i += 2) {
         const x = vertices[i]!
         const y = vertices[i + 1]!
         let windowX = scaleX * x + skewX * y + tx
         let windowY = skewY * x + scaleY * y + ty
-        if (deform) {
-          const bent = deform({ x: windowX, y: windowY })
+        if (moves) {
+          let bent = { x: windowX, y: windowY }
+          if (own)
+            bent = own(bent)
+          if (deform)
+            bent = deform(bent)
           windowX = world.a * bent.x + world.c * bent.y + world.tx
           windowY = world.b * bent.x + world.d * bent.y + world.ty
         }
@@ -808,7 +904,7 @@ export class StageScene {
   private updateShape(force = false): void {
     const now = performance.now()
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const interval = still && !this.crossfader.fading && !this.thrown.active && isStill(this.figureNow) ? stillShapeIntervalMs : shapeIntervalMs
+    const interval = still && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && isStill(this.figureNow) ? stillShapeIntervalMs : shapeIntervalMs
     if (!force && now - this.lastShapeAt < interval)
       return
     this.lastShapeAt = now
@@ -828,6 +924,7 @@ export class StageScene {
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
     this.thrown = this.flight.step(this.frameTime)
+    this.previewPose = this.preview && hairPreviewPose(this.preview.name, this.frameTime - this.preview.at)
     this.values = { ...this.frame.values }
     for (const [channel, value] of Object.entries(this.thrown.values) as Array<[keyof ChannelValues, number]>)
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
@@ -842,6 +939,7 @@ export class StageScene {
     this.applyFigure()
     this.updateInertia()
     this.app.render()
+    this.updateHair()
     this.updateShape()
     this.drawSymbols()
     if (this.speech && this.frameTime - this.speech.startedAt >= this.speech.durationMs)
@@ -852,6 +950,7 @@ export class StageScene {
   private updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
     const idle = still && !this.speech && !this.crossfader.fading && !this.thrown.active && this.frame.busy !== 'full'
+      && !this.hairSwing.awake && !this.previewPose
     this.app.ticker.maxFPS = idle ? idleFps : maxFps
   }
 
@@ -921,6 +1020,8 @@ export class StageScene {
   private switchTo(loaded: Loaded, crossfadeMs: number): void {
     if (this.shown?.model === loaded.model)
       return
+    if (this.shown?.pose === 'standing' && loaded.pose === 'standing')
+      this.hairSwing.kick(turnKick(this.shown.angle.yawDeg, loaded.angle.yawDeg))
     this.shown = loaded
     this.startCrossfade(loaded.model, crossfadeMs)
   }
@@ -1020,6 +1121,7 @@ export class StageScene {
     this.motion.set(state, now, vx, vy)
     this.flight.set(state, now, { vx, vy, impact, calm })
     this.airSpeed = state === 'air' ? { x: vx, y: vy } : { x: 0, y: 0 }
+    this.windowSpeed = state === 'air' || state === 'held' ? { x: vx, y: vy } : { x: 0, y: 0 }
     this.updateFrameRate()
     const pose = poseOfMotion(state)
     // When she is picked up, the offsets of the action that runs go at once.
@@ -1063,6 +1165,7 @@ export class StageScene {
       return
     this.destroyed = true
     this.generation += 1
+    window.removeEventListener(HAIR_PREVIEW_EVENT, this.onPreview)
     this.app.ticker.remove(this.drawFrame)
     this.crossfader.dispose()
     this.suite = undefined

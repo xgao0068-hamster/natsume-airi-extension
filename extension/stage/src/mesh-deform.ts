@@ -57,12 +57,16 @@ export interface MeshCore {
   getDrawableVertices: (drawable: number) => Float32Array
 }
 
+/** A move of its own for the points of some meshes, before the move of the whole figure. The hair uses it. */
+export type MeshLayer = (drawable: number) => Deform | undefined
+
 /**
- * Returns a function that runs a draw with the meshes bent. It keeps its buffer from frame to frame.
+ * Returns a function that runs a draw with the meshes moved: by the layer of each mesh, and then by the bend of
+ * the figure. A mesh that neither one moves is not touched. It keeps its buffer from frame to frame.
  */
-export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: Deform, draw: () => void) => void {
+export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: Deform | undefined, draw: () => void, layer?: MeshLayer) => void {
   let saved = new Float32Array(0)
-  return (core, toWindow, deform, draw) => {
+  return (core, toWindow, deform, draw, layer) => {
     const back = invert(toWindow)
     if (!back) {
       draw()
@@ -75,13 +79,22 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
     if (saved.length < total)
       saved = new Float32Array(total)
 
+    const touched: Array<[drawable: number, at: number]> = []
     let at = 0
     for (let drawable = 0; drawable < count; drawable += 1) {
+      const own = layer?.(drawable)
+      if (!own && !deform)
+        continue
       const vertices = core.getDrawableVertices(drawable)
       saved.set(vertices, at)
+      touched.push([drawable, at])
       at += vertices.length
       for (let i = 0; i + 1 < vertices.length; i += 2) {
-        const moved = deform(apply(toWindow, vertices[i]!, vertices[i + 1]!))
+        let moved = apply(toWindow, vertices[i]!, vertices[i + 1]!)
+        if (own)
+          moved = own(moved)
+        if (deform)
+          moved = deform(moved)
         vertices[i] = back.a * moved.x + back.c * moved.y + back.tx
         vertices[i + 1] = back.b * moved.x + back.d * moved.y + back.ty
       }
@@ -90,11 +103,9 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
       draw()
     }
     finally {
-      let from = 0
-      for (let drawable = 0; drawable < count; drawable += 1) {
+      for (const [drawable, from] of touched) {
         const vertices = core.getDrawableVertices(drawable)
         vertices.set(saved.subarray(from, from + vertices.length))
-        from += vertices.length
       }
     }
   }
