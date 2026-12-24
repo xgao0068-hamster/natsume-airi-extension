@@ -7,6 +7,7 @@ import type { StageInbound } from '../../shared/messages'
 
 import { ACTION_MS, ACTION_NAMES, FACE_NAMES } from '../../shared/performances'
 import { ACTIONS, FACES } from '../src/performance-data'
+import { SEAT_TIME_EVENT } from '../src/seat-hint-events'
 
 /** The time between two of a row, in milliseconds. It is longer than a mark stays. */
 const STEP_MS = 4200
@@ -102,9 +103,18 @@ function seatHint(state: 'hint' | 'sure'): void {
   send({ v: 1, type: 'seat.hint', state, x1: inner.screenX + box.width * 0.2, x2: inner.screenX + box.width * 0.8, y: inner.screenY + box.height * 0.785 })
 }
 
+/** Sits her again on the seat of a time of day. A hint after it shows that seat too. */
+function seatTime(kind: 'day' | 'night'): void {
+  stage.contentWindow?.dispatchEvent(new CustomEvent(SEAT_TIME_EVENT, { detail: kind }))
+  send({ v: 1, type: 'motion.set', state: 'standing' })
+  send({ v: 1, type: 'motion.set', state: 'sitting', board: true })
+}
+
 section('秋千', [
   ['坐秋千', () => send({ v: 1, type: 'motion.set', state: 'sitting', board: true })],
   ['下秋千', () => send({ v: 1, type: 'motion.set', state: 'standing' })],
+  ['白天', () => seatTime('day')],
+  ['晚上', () => seatTime('night')],
   ['浅底', () => { screen.className = 'light' }],
   ['深底', () => { screen.className = 'dark' }],
   ['找座位（虚线）', () => {

@@ -123,8 +123,9 @@ body {
 }
 
 /*
- * A sure seat shows the board of the swing, see-through, behind her. When the swing takes its place it goes at
- * once, and the swing comes up from the same strength, so nothing flashes.
+ * A sure seat shows its seat, see-through, behind her: the board of the swing by day, and the lower half of the
+ * moon at night. When the seat takes its place it goes at once, and the seat comes up from the same strength, so
+ * nothing flashes.
  */
 #seat-ghost {
   position: absolute;
@@ -190,6 +191,75 @@ body {
   animation: swing-take 120ms var(--ease);
 }
 
+/* The moon comes down slowly, and its light comes up. */
+#seat-board.night.shown {
+  transition:
+    opacity 700ms var(--ease),
+    visibility 0s;
+  animation: moon-come 900ms var(--ease);
+}
+
+#seat-board.night.shown .seat-halo {
+  animation: moon-light 1600ms ease-in;
+}
+
+#seat-board.night.shown.taken {
+  transition: none;
+  animation: swing-take 120ms var(--ease);
+}
+
+@keyframes moon-come {
+  from {
+    transform: translateY(-36px);
+  }
+}
+
+@keyframes moon-light {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
+ * The leaves and the stars sway a little, and the glow of the moon breathes. The seat itself does not move. The
+ * script gives each part its point, angle, and time.
+ */
+#seat-board .seat-sway {
+  animation-name: seat-sway;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+}
+
+#seat-board .seat-glow {
+  animation-name: seat-glow;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+}
+
+/* The hint does not move. */
+#seat-ghost .seat-sway,
+#seat-ghost .seat-glow {
+  animation: none;
+}
+
+@keyframes seat-sway {
+  from {
+    transform: rotate(calc(var(--sway) * -1));
+  }
+
+  to {
+    transform: rotate(var(--sway));
+  }
+}
+
+@keyframes seat-glow {
+  from {
+    opacity: 0.6;
+  }
+}
+
 @keyframes swing-take {
   from {
     opacity: 0.45;
@@ -222,8 +292,12 @@ body {
     transition: none;
   }
 
-  /* The swing only fades. */
-  #seat-board.shown {
+  /* The seat only fades, and nothing on it moves. */
+  #seat-board.shown,
+  #seat-board.night.shown,
+  #seat-board.night.shown .seat-halo,
+  #seat-board .seat-sway,
+  #seat-board .seat-glow {
     animation: none;
   }
 

@@ -103,14 +103,49 @@ export const SWING = Object.freeze({
   shadow: '#24160e',
 })
 
+/**
+ * A slow motion of one part of a drawing: a `sway` turns it a little both ways about the point (`x`, `y`) of the
+ * drawing, and a `glow` makes it brighter and fainter.
+ */
+export interface Motion {
+  kind: 'sway' | 'glow'
+  x: number
+  y: number
+  /** The angle to each side, for a sway. */
+  degrees: number
+  /** The time of one way, and where in it the motion begins. */
+  seconds: number
+  delay: number
+}
+
 export interface Shape {
-  tag: 'rect' | 'path' | 'ellipse'
+  tag: 'rect' | 'path' | 'ellipse' | 'circle' | 'g' | 'defs' | 'linearGradient' | 'radialGradient' | 'stop'
   /** Presentation attributes of SVG. The policy of the page does not allow a style attribute. */
   attrs: Readonly<Record<string, string | number>>
+  children?: readonly Shape[]
+  motion?: Motion
+}
+
+/**
+ * The class and the style properties of a motion, or `undefined` when nothing may move. The page sets the
+ * properties with script, which its policy allows.
+ */
+export function motionStyle(motion: Motion, reducedMotion: boolean): { className: string, properties: Record<string, string> } | undefined {
+  if (reducedMotion)
+    return undefined
+  return {
+    className: `seat-${motion.kind}`,
+    properties: {
+      'transform-origin': `${motion.x}px ${motion.y}px`,
+      '--sway': `${motion.degrees}deg`,
+      'animation-duration': `${motion.seconds}s`,
+      'animation-delay': `${motion.delay}s`,
+    },
+  }
 }
 
 /** A number with at most two decimals. */
-function round(value: number): number {
+export function round(value: number): number {
   return Math.round(value * 100) / 100
 }
 
@@ -120,7 +155,7 @@ export function ropePlaces(width: number): [left: number, right: number] {
   return [inset, round(width - inset)]
 }
 
-function strokePath(d: string, stroke: string, strokeWidth: number, opacity = 1): Shape {
+export function strokePath(d: string, stroke: string, strokeWidth: number, opacity = 1): Shape {
   return { tag: 'path', attrs: { d, 'fill': 'none', stroke, 'stroke-width': strokeWidth, 'stroke-linecap': 'round', 'opacity': opacity } }
 }
 

@@ -1,7 +1,11 @@
 import type { Rect, Size } from './geometry'
 import type { BoardBox, ScreenHint, Shape } from './seat-hint'
+import type { SeatKind } from './seat-hint-time'
 
-import { boardBox, ghostBox, hintLineInWindow, plankShapes, swingShapes } from './seat-hint'
+import { boardBox, ghostBox, hintLineInWindow, motionStyle } from './seat-hint'
+import { seatHintShapes, seatShapes } from './seat-hint-drawing'
+import { SEAT_TIME_EVENT } from './seat-hint-events'
+import { SeatChoice, seatKindAt } from './seat-hint-time'
 
 const SVG = 'http://www.w3.org/2000/svg'
 
@@ -11,34 +15,50 @@ const SVG = 'http://www.w3.org/2000/svg'
  */
 const GHOST_LINGER_MS = 150
 
+/** The drawing is taken away after the fade, so nothing moves and nothing is painted while she does not sit. */
+const CLEAR_AFTER_MS = 250
+
+
+function element(shape: Shape, reducedMotion: boolean): SVGElement {
+  const node = document.createElementNS(SVG, shape.tag)
+  for (const [name, value] of Object.entries(shape.attrs))
+    node.setAttribute(name, String(value))
+  const motion = shape.motion && motionStyle(shape.motion, reducedMotion)
+  if (motion) {
+    node.classList.add(motion.className)
+    for (const [name, value] of Object.entries(motion.properties))
+      node.style.setProperty(name, value)
+  }
+  for (const child of shape.children ?? [])
+    node.append(element(child, reducedMotion))
+  return node
+}
+
 function drawing(width: number, height: number, shapes: readonly Shape[]): SVGElement {
   const svg = document.createElementNS(SVG, 'svg')
   svg.setAttribute('width', String(width))
   svg.setAttribute('height', String(height))
-  for (const shape of shapes) {
-    const element = document.createElementNS(SVG, shape.tag)
-    for (const [name, value] of Object.entries(shape.attrs))
-      element.setAttribute(name, String(value))
-    svg.append(element)
-  }
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  for (const shape of shapes)
+    svg.append(element(shape, reducedMotion))
   return svg
 }
 
 export interface SeatHintViewOptions {
   /** The dashed line of a seat that is not sure yet. */
   line: HTMLElement
-  /** The see-through board of a sure seat. It gets an SVG drawing. */
+  /** The see-through hint of a sure seat. It gets an SVG drawing. */
   ghost: HTMLElement
   /** The drawn body in the window, for the size of the board. */
   figure: () => Rect | undefined
-  /** The swing under her. It gets an SVG drawing. */
+  /** The seat under her. It gets an SVG drawing. */
   board: HTMLElement
   /** The size of the stage window. */
   windowSize: () => Size
 }
 
 /**
- * The line of the seat, its see-through board, and the swing, on the page.
+ * The line of the seat, its see-through hint, and the seat under her, on the page.
  *
  * The places come from `seat-hint.ts`. This class only sets them on two elements, and follows the window while a line
  * is shown: the line is kept in screen points, and the window moves with the pointer, so the line is placed again
@@ -51,8 +71,21 @@ export class SeatHintView {
   private drawn = ''
   private ghostDrawn = ''
   private linger: ReturnType<typeof setTimeout> | undefined
+  private clearing: ReturnType<typeof setTimeout> | undefined
+  private readonly choice = new SeatChoice()
+  private ghostKind: SeatKind = 'day'
+  private forced: SeatKind | undefined
 
-  constructor(private readonly options: SeatHintViewOptions) {}
+  constructor(private readonly options: SeatHintViewOptions) {
+    window.addEventListener(SEAT_TIME_EVENT, (event) => {
+      const { detail } = event as CustomEvent<unknown>
+      this.forced = detail === 'day' || detail === 'night' ? detail : undefined
+    })
+  }
+
+  private now(): SeatKind {
+    return this.forced ?? seatKindAt(new Date())
+  }
 
   /**
    * Shows the line or the board, or hides both when `hint` is `undefined`. A sure board stays for a moment, so
@@ -85,16 +118,23 @@ export class SeatHintView {
     this.options.ghost.classList.remove('shown')
   }
 
-  /** Lets the swing down to the seat line under her, or takes it away. */
+  /** Brings the seat to the seat line under her, or takes it away. */
   setBoard(on: boolean, figure: Rect | undefined, seatY: number | undefined): void {
     const { board } = this.options
     if (!on || !figure || seatY === undefined) {
+      if (this.boardOn)
+        this.clearing = setTimeout(() => this.clearBoard(), CLEAR_AFTER_MS)
       this.boardOn = false
+      this.choice.leave()
       board.classList.remove('shown', 'taken')
       return
     }
+    clearTimeout(this.clearing)
     const box = boardBox(this.options.windowSize(), figure, seatY)
-    this.draw(box)
+    // The seat that takes the place of the hint is the one that the hint showed.
+    const kind = this.choice.sit(new Date(), this.hint?.state === 'sure' ? this.ghostKind : this.forced)
+    board.classList.toggle('night', kind === 'night')
+    this.draw(box, kind)
     if (!this.boardOn) {
       this.boardOn = true
       // The see-through board is at the place of the swing already: the swing takes over and does not drop.
@@ -109,8 +149,9 @@ export class SeatHintView {
     }
   }
 
-  private draw(box: BoardBox): void {
-    const key = JSON.stringify(box)
+  private draw(box: BoardBox, kind: SeatKind): void {
+    const size = this.options.windowSize()
+    const key = JSON.stringify([box, size, kind])
     if (key === this.drawn)
       return
     this.drawn = key
@@ -118,7 +159,12 @@ export class SeatHintView {
     board.style.left = `${box.left}px`
     board.style.width = `${box.width}px`
     board.style.height = `${box.top + box.height}px`
-    board.replaceChildren(drawing(box.width, box.top + box.height, swingShapes(box)))
+    board.replaceChildren(drawing(box.width, box.top + box.height, seatShapes(kind, box, size, 'seat-board')))
+  }
+
+  private clearBoard(): void {
+    this.drawn = ''
+    this.options.board.replaceChildren()
   }
 
   private place(): void {
@@ -155,10 +201,14 @@ export class SeatHintView {
     ghost.style.visibility = ''
     ghost.style.left = `${box.left}px`
     ghost.style.top = `${box.top}px`
-    const size = `${box.width}x${box.height}`
-    if (size !== this.ghostDrawn) {
-      this.ghostDrawn = size
-      ghost.replaceChildren(drawing(box.width, box.height, plankShapes(box.width, 0, box.height, false)))
+    this.ghostKind = this.now()
+    const window = this.options.windowSize()
+    const key = JSON.stringify([box.width, box.height, window, this.ghostKind])
+    if (key !== this.ghostDrawn) {
+      this.ghostDrawn = key
+      // The moon is placed by the board box in the middle of the window, where she will be.
+      const centered = { ...box, left: (window.width - box.width) / 2 }
+      ghost.replaceChildren(drawing(box.width, box.height, seatHintShapes(this.ghostKind, centered, window, 'seat-ghost')))
     }
   }
 
