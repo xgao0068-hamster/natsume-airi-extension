@@ -11,12 +11,15 @@
  */
 
 import type { ActionName, FaceName, GestureName } from '../../shared/performances'
+import type { FaceWeights } from './face-life'
 import type { BodyKey, BodyValues } from './figure-motion'
 import type { ActionCue, ActionTracks, Channel, ChannelValues, MotionGroup, Track } from './performance-data'
 import type { PoseId } from './pose'
 import type { Spring } from './spring'
+import type { Tempo } from './tempo'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, isGesture } from '../../shared/performances'
+import { BRIDGE_LEAD_MS, BRIDGE_MS, bridgeLook, bridgeWeight, createFaceWeights, createGazeJump, facePartOf, shimmerAt } from './face-life'
 import { BODY_EPSILON, BODY_KEYS, limitSquash, REDUCED_FIGURE_SCALE } from './figure-motion'
 import {
   ACTIONS,
@@ -32,6 +35,7 @@ import {
   SPEECH_CHANNELS,
 } from './performance-data'
 import { hasSettled, restingSpring, stepSpring } from './spring'
+import { ACTION_TEMPO, liftProgress, stepProgress, TEMPOS } from './tempo'
 
 /** The time constant of the fade of a face. It is 95 % in three times this. */
 const FACE_TAU_MS = 130
@@ -46,6 +50,8 @@ const MIN_OFFSET = 0.002
 export const FACE_BLINK_HOLD_MS = 800
 /** One play of an action is up to this much larger or smaller, and faster or slower, than the table. */
 export const VARIATION = 0.1
+/** A blink that is asked for comes twice this often. */
+export const DOUBLE_BLINK_SHARE = 0.15
 /** The eyes of a held action move to another place after this long. */
 const SACCADE_MS = 650
 /** The limit of a squash goes down to the one of a gentler action by this much in a millisecond, so nothing jumps. */
@@ -73,8 +79,11 @@ function clamp(value: number, low = -1, high = 1): number {
   return Math.max(low, Math.min(high, Number.isFinite(value) ? value : 0))
 }
 
-/** The value of a track at `t` from 0 to 1, with a smooth start and end of each step. */
-export function sampleTrack(track: Track, t: number): number {
+/**
+ * The value of a track at `t` from 0 to 1. `progress` says how far a step has come (see `tempo.ts`). Without
+ * it each step starts and ends smoothly.
+ */
+export function sampleTrack(track: Track, t: number, progress: typeof stepProgress = stepProgress, tempo: Tempo = TEMPOS.even): number {
   const first = track[0]
   if (!first || t <= first[0])
     return first?.[1] ?? 0
@@ -83,7 +92,7 @@ export function sampleTrack(track: Track, t: number): number {
     if (t <= to) {
       const [from, before] = track[index - 1]!
       const u = to > from ? (t - from) / (to - from) : 1
-      return before + (value - before) * u * u * (3 - 2 * u)
+      return before + (value - before) * progress(tempo, track, index, u)
     }
   }
   return track.at(-1)![1]
@@ -114,22 +123,27 @@ function tracksOf(name: ActionName, front: boolean): ActionTracks {
   return (front && definition.front) || definition
 }
 
-function sampleTracks<K extends string>(name: ActionName, elapsedMs: number, tracks: Partial<Record<K, Track>>): Partial<Record<K, number>> {
+/** `even` reads the tracks without the rhythm of the action, for the preview to compare. */
+function sampleTracks<K extends string>(name: ActionName, elapsedMs: number, tracks: Partial<Record<K, Track>>, even: boolean): Partial<Record<K, number>> {
   const t = clamp(elapsedMs / ACTIONS[name].durationMs, 0, 1)
+  const tempo = TEMPOS[even ? 'even' : ACTION_TEMPO[name]]
   const values: Partial<Record<K, number>> = {}
-  for (const [key, track] of Object.entries(tracks) as Array<[K, Track]>)
-    values[key] = sampleTrack(track, t)
+  for (const [key, track] of Object.entries(tracks) as Array<[K, Track]>) {
+    // The eyes and the mouth keep the curve of their own: their tracks are the changes of the face.
+    const paced = key in BODY_EPSILON || CHANNEL_GROUPS[key as string as Channel] !== undefined
+    values[key] = sampleTrack(track, t, key === 'lift' ? liftProgress : stepProgress, paced ? tempo : TEMPOS.even)
+  }
   return values
 }
 
 /** The values of an action at `elapsedMs` after its start. */
-export function sampleAction(name: ActionName, elapsedMs: number, front = false): ChannelValues {
-  return sampleTracks<Channel>(name, elapsedMs, tracksOf(name, front).tracks)
+export function sampleAction(name: ActionName, elapsedMs: number, front = false, even = false): ChannelValues {
+  return sampleTracks<Channel>(name, elapsedMs, tracksOf(name, front).tracks, even)
 }
 
 /** The offsets of the whole character at `elapsedMs` after the start of an action. */
-export function sampleBody(name: ActionName, elapsedMs: number, front = false): BodyValues {
-  return sampleTracks<BodyKey>(name, elapsedMs, tracksOf(name, front).body ?? {})
+export function sampleBody(name: ActionName, elapsedMs: number, front = false, even = false): BodyValues {
+  return sampleTracks<BodyKey>(name, elapsedMs, tracksOf(name, front).body ?? {}, even)
 }
 
 function yawOf(name: ActionName, elapsedMs: number): number | undefined {
@@ -173,6 +187,9 @@ interface FaceLayer {
   /** When the face starts to go, in the clock of the frames. */
   until: number
   idle: boolean
+  /** How much of each part of the face is on, and when it appeared. */
+  parts: FaceWeights
+  shownAt: number
 }
 
 interface Playing {
@@ -216,12 +233,14 @@ function partTime(current: Playing, part: Part, elapsed: number): number {
   if (!current.idle || part === 'face' || BLINK_ACTIONS.includes(current.name))
     return laggedTime(elapsed, duration, part === 'eyes' || part === 'face' ? 0 : MOTION_GROUPS[part].lagMs)
   const lead = Math.min(BODY_LEAD_MS, duration * LEAD_SHARE)
-  const lag = part === 'eyes' ? 0 : part === 'head' ? lead * HEAD_LEAD_MS / BODY_LEAD_MS : lead
-  return Math.max(0, elapsed - lag) * duration / (duration - lead)
+  // The chest leads the body. The hips and the arms arrive after it, in the same order as in a reaction.
+  const after = part === 'eyes' || part === 'head' ? 0 : MOTION_GROUPS[part].lagMs - MOTION_GROUPS.body.lagMs
+  const lag = part === 'eyes' ? 0 : part === 'head' ? lead * HEAD_LEAD_MS / BODY_LEAD_MS : lead + after
+  return Math.max(0, elapsed - lag) * duration / (duration - Math.max(lead, lag))
 }
 
 /** The values of a play, with the parts of her each at their own time, its size, and its side. */
-function playValues(current: Playing, nowMs: number): ChannelValues {
+function playValues(current: Playing, nowMs: number, even: boolean): ChannelValues {
   const elapsed = timeOf(current, nowMs)
   const atPart = new Map<Part, ChannelValues>()
   const values: ChannelValues = {}
@@ -229,7 +248,7 @@ function playValues(current: Playing, nowMs: number): ChannelValues {
   const sampleAt = (part: Part): ChannelValues => {
     let sample = atPart.get(part)
     if (!sample) {
-      sample = sampleAction(current.name, partTime(current, part, elapsed), current.front)
+      sample = sampleAction(current.name, partTime(current, part, elapsed), current.front, even)
       atPart.set(part, sample)
     }
     return sample
@@ -239,7 +258,7 @@ function playValues(current: Playing, nowMs: number): ChannelValues {
       if (!channels.includes(head) || channels.includes(gaze))
         continue
       // The head track, read at the time of the eyes.
-      const value = sampleAction(current.name, partTime(current, 'eyes', elapsed), current.front)[head]!
+      const value = sampleAction(current.name, partTime(current, 'eyes', elapsed), current.front, even)[head]!
       values[gaze] = value * GAZE_FROM_HEAD * (current.mirrored && MIRRORED.has(gaze) ? -1 : 1)
     }
   }
@@ -259,10 +278,10 @@ function playValues(current: Playing, nowMs: number): ChannelValues {
   return values
 }
 
-function playBody(current: Playing, nowMs: number): BodyValues {
+function playBody(current: Playing, nowMs: number, even: boolean): BodyValues {
   if (current.noBody)
     return {}
-  const sample = sampleBody(current.name, partTime(current, 'body', timeOf(current, nowMs)), current.front)
+  const sample = sampleBody(current.name, partTime(current, 'hips', timeOf(current, nowMs)), current.front, even)
   const body: BodyValues = {}
   for (const [key, value] of Object.entries(sample) as Array<[BodyKey, number]>)
     body[key] = value * current.amplitude * (current.mirrored && MIRRORED_BODY.has(key) ? -1 : 1)
@@ -312,6 +331,13 @@ export function createPerformer(options: PerformerOptions = {}) {
   let looks: Array<{ x: number, y: number, from: number, until: number, eyesOnly: boolean }> = []
   let gazeNow = { x: 0, y: 0 }
   let headGazeNow = { x: 0, y: 0 }
+  const gazeJump = createGazeJump()
+  /** The faces in between that run now. */
+  let bridges: Array<{ channels: ChannelValues, startedAt: number, strength: number }> = []
+  /** The preview turns these off to compare. Reduced motion has neither. */
+  const style = { rhythm: true, face: true }
+  const lively = (): boolean => style.face && !options.reducedMotion
+  const even = (): boolean => !style.rhythm || options.reducedMotion === true
   const lookAt = (atMs: number) => looks.findLast(look => look.from <= atMs && atMs < look.until)
   let speaking = false
   let speechWeight = 0
@@ -331,7 +357,7 @@ export function createPerformer(options: PerformerOptions = {}) {
   function release(current: Playing | undefined, nowMs: number): void {
     if (!current)
       return
-    for (const [channel, value] of Object.entries(playValues(current, nowMs)) as Array<[Channel, number]>) {
+    for (const [channel, value] of Object.entries(playValues(current, nowMs, even())) as Array<[Channel, number]>) {
       if (!CHANNEL_GROUPS[channel])
         residual[channel] = (residual[channel] ?? 0) + value
     }
@@ -340,7 +366,13 @@ export function createPerformer(options: PerformerOptions = {}) {
   return {
     /** The faces that are on or going, the strongest last. */
     get faces(): ReadonlyArray<{ name: FaceName, weight: number }> {
-      return faces.map(layer => ({ name: layer.name, weight: layer.weight }))
+      return faces.map(layer => ({ name: layer.name, weight: lively() ? layer.parts.weight('eye') : layer.weight }))
+    },
+
+    /** Turns the rhythm of the actions, or the order of the parts of a face, off and on. */
+    setStyle(next: { rhythm?: boolean, face?: boolean }): void {
+      style.rhythm = next.rhythm ?? style.rhythm
+      style.face = next.face ?? style.face
     },
 
     /**
@@ -350,6 +382,10 @@ export function createPerformer(options: PerformerOptions = {}) {
     setFace(name: FaceName | undefined, nowMs: number, show: { intensity?: number, holdMs?: number, idle?: boolean } = {}): boolean {
       const { intensity = 1, holdMs = FACE_HOLD_DEFAULT_MS, idle = false } = show
       const fresh = name !== undefined && !faces.some(item => item.name === name && item.target > 0 && nowMs < item.until)
+      // The face that shows now, if the new one is another.
+      const before = fresh && lively() ? faces.findLast(item => item.name !== name && item.target > 0 && item.parts.weight('eye') > 0.2) : undefined
+      if (before && name !== undefined)
+        bridges.push({ channels: bridgeLook(before.name, name), startedAt: nowMs, strength: clamp(intensity, 0, 1) })
       for (const layer of faces) {
         layer.target = 0
         layer.until = Number.POSITIVE_INFINITY
@@ -359,9 +395,11 @@ export function createPerformer(options: PerformerOptions = {}) {
         return false
       let layer = faces.find(item => item.name === name)
       if (!layer) {
-        layer = { name, weight: 0, target: 0, until: 0, idle }
+        layer = { name, weight: 0, target: 0, until: 0, idle, parts: createFaceWeights(before ? BRIDGE_LEAD_MS : 0), shownAt: nowMs }
         faces.push(layer)
       }
+      if (fresh)
+        layer.shownAt = nowMs
       layer.target = clamp(intensity, 0, 1)
       layer.until = nowMs + holdMs
       layer.idle = idle
@@ -376,8 +414,9 @@ export function createPerformer(options: PerformerOptions = {}) {
 
     play(name: ActionName, nowMs: number, idle = false): void {
       if (BLINK_ACTIONS.includes(name)) {
+        const blink = name === 'blink' && random() < DOUBLE_BLINK_SHARE ? 'blinkDouble' : name
         if (nowMs - faceAt >= FACE_BLINK_HOLD_MS)
-          blinking = start(name, nowMs, idle, false, false)
+          blinking = start(blink, nowMs, idle, false, false)
         return
       }
       release(playing, nowMs)
@@ -451,16 +490,28 @@ export function createPerformer(options: PerformerOptions = {}) {
         if (nowMs >= layer.until)
           layer.target = 0
         layer.weight += (layer.target - layer.weight) * faceStep
+        layer.parts.step(layer.target, nowMs, dt)
         const definition = FACES[layer.name]
-        addInto(values, definition.channels, layer.weight)
+        const weightOf = (channel: Channel): number => lively() ? layer.parts.weight(facePartOf(channel)) : layer.weight
+        for (const [channel, value] of Object.entries(definition.channels) as Array<[Channel, number]>)
+          values[channel] = (values[channel] ?? 0) + value * weightOf(channel)
         for (const wobble of definition.wobble ?? []) {
           const offset = wobble.amp * Math.sin(2 * Math.PI * (nowMs / wobble.periodMs + wobble.phase))
-          values[wobble.channel] = (values[wobble.channel] ?? 0) + offset * layer.weight
+          values[wobble.channel] = (values[wobble.channel] ?? 0) + offset * weightOf(wobble.channel)
         }
-        if (Math.abs(layer.target - layer.weight) > 0.01 || definition.wobble)
+        const shimmer = lively() ? shimmerAt(layer.name, nowMs - layer.shownAt) * weightOf('ballForm') : 0
+        if (shimmer !== 0)
+          values.ballForm = (values.ballForm ?? 0) + shimmer
+        const moving = lively() ? !layer.parts.settled() : Math.abs(layer.target - layer.weight) > 0.01
+        if (moving || shimmer !== 0 || definition.wobble)
           busy = busy === 'full' || !layer.idle ? 'full' : 'idle'
       }
-      faces = faces.filter(layer => layer.target > 0 || layer.weight > MIN_OFFSET)
+      faces = faces.filter(layer => layer.target > 0 || (lively() ? !layer.parts.settled() : layer.weight > MIN_OFFSET))
+      bridges = bridges.filter(bridge => nowMs - bridge.startedAt < BRIDGE_MS)
+      for (const bridge of bridges) {
+        addInto(values, bridge.channels, bridgeWeight(nowMs - bridge.startedAt) * bridge.strength)
+        busy = busy === 'none' ? 'idle' : busy
+      }
 
       if (playing && isOver(playing, nowMs))
         playing = undefined
@@ -477,12 +528,12 @@ export function createPerformer(options: PerformerOptions = {}) {
         }
       }
 
-      const targets: ChannelValues = playing ? playValues(playing, nowMs) : {}
-      const bodyTargets: BodyValues = playing ? playBody(playing, nowMs) : {}
+      const targets: ChannelValues = playing ? playValues(playing, nowMs, even()) : {}
+      const bodyTargets: BodyValues = playing ? playBody(playing, nowMs, even()) : {}
       if (playing && !options.reducedMotion)
         addDrift(playing, nowMs, targets, bodyTargets)
       if (blinking)
-        addInto(values, playValues(blinking, nowMs))
+        addInto(values, playValues(blinking, nowMs, even()))
       const yaw = playing && !playing.front && !options.reducedMotion ? yawOf(playing.name, timeOf(playing, nowMs)) : undefined
       if (playing)
         springsIdle = playing.idle
@@ -513,7 +564,7 @@ export function createPerformer(options: PerformerOptions = {}) {
         if (!spring && target === 0)
           continue
         spring ??= restingSpring()
-        stepSpring(spring, target, dt, MOTION_GROUPS.body.omega * stiffness)
+        stepSpring(spring, target, dt, MOTION_GROUPS.hips.omega * stiffness)
         if (!playing && hasSettled(spring, 0, BODY_EPSILON[key])) {
           bodySprings.delete(key)
           continue
@@ -550,7 +601,7 @@ export function createPerformer(options: PerformerOptions = {}) {
         x: from.x + ((to?.x ?? 0) - from.x) * gazeStep,
         y: from.y + ((to?.y ?? 0) - from.y) * gazeStep,
       })
-      gazeNow = toward(gazeNow, eyes)
+      gazeNow = lively() ? gazeJump.step({ x: eyes?.x ?? 0, y: eyes?.y ?? 0 }, dt) : toward(gazeNow, eyes)
       headGazeNow = toward(headGazeNow, head?.eyesOnly ? undefined : head)
       const gazing = [gazeNow, headGazeNow].some(at => Math.abs(at.x) > MIN_OFFSET || Math.abs(at.y) > MIN_OFFSET)
       if (gazing)

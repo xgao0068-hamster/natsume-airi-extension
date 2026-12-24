@@ -11,10 +11,12 @@
 <link rel="stylesheet" href="stage.css">
 </head>
 <body>
-<!-- The line of the seat, its board, and the swing are behind her, so they come before the canvas. -->
+<!-- The line of the seat, its board, the swing, and her shadow are behind her, so they come before the canvas. -->
 <div id="seat-hint" aria-hidden="true"></div>
 <div id="seat-ghost" aria-hidden="true"></div>
 <div id="seat-board" aria-hidden="true"></div>
+<!-- The contact shadow lies on the board and takes no mouse. -->
+<div id="shadow" aria-hidden="true"></div>
 <div id="stage"></div>
 <!-- The comic marks beside her head. They take no mouse. -->
 <canvas id="marks" aria-hidden="true"></canvas>

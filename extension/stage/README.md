@@ -35,11 +35,17 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/symbols.ts`, `src/symbol-art.ts`, `src/symbol-view.ts` | The comic marks beside her head: the rules, the drawings, and their canvas. |
 | `preview/` | The offline preview, for development. The build does not copy it. |
 | `src/mouth.ts` | The mouth while she speaks. |
+| `src/frame-rate.ts` | How often the stage draws: the pace, and the refreshes of the display that it draws in. |
+| `src/tempo.ts` | The speed curves of the actions, as data. |
+| `src/face-life.ts` | The order of the parts of a face, the face in between, the blush, and the eyes. |
+| `src/breath.ts` | How she breathes in each state, and how her weight moves. |
+| `src/shadow.ts`, `src/shadow-view.ts` | The contact shadow: the rules (tested) and the page (on the black-box list). |
+| `src/texture-events.ts` | The switches of the offline preview for these. |
 | `src/resolution.ts` | How sharp the canvas is: it follows the ratio of the screen, and is twice as fine as it, up to 4. |
 | `src/pointer.ts` | The drag message for a pointer event, with the time of the event. |
 | `src/bridge.ts`, `src/geometry.ts` | The checked bridge and rectangle helpers. |
 
-Every file with logic has a test next to it. `stage-scene.ts`, `stage-app.ts`, `bubble.ts`, and `symbol-view.ts` have none,
+Every file with logic has a test next to it. `stage-scene.ts`, `stage-app.ts`, `bubble.ts`, `symbol-view.ts`, and `shadow-view.ts` have none,
 because they need a browser, WebGL, and the Cubism Core. They are on the black-box list.
 
 ## Poses

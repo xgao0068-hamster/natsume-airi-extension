@@ -12,6 +12,8 @@ import { HAIR_PREVIEW_EVENT } from '../src/hair-preview'
 import type { HairPreviewName } from '../src/hair-preview'
 import { ACTIONS, FACES } from '../src/performance-data'
 import { SEAT_TIME_EVENT } from '../src/seat-hint-events'
+import { TEXTURE_EVENT, TEXTURE_PARTS } from '../src/texture-events'
+import type { TexturePart } from '../src/texture-events'
 import { createDesk } from './desk'
 
 /** The time between two of a row, in milliseconds. It is longer than a mark stays. */
@@ -141,6 +143,28 @@ section('秋千', [
 function hair(name: HairPreviewName): void {
   stage.contentWindow?.dispatchEvent(new CustomEvent(HAIR_PREVIEW_EVENT, { detail: name }))
 }
+
+/** Turns one part of the look off or on, to record the two next to each other. */
+function texture(part: TexturePart, on: boolean): void {
+  stage.contentWindow?.dispatchEvent(new CustomEvent(TEXTURE_EVENT, { detail: { part, on } }))
+  status.textContent = `${on ? '开' : '关'}：${TEXTURE_LABELS[part]}`
+}
+
+const TEXTURE_LABELS: Readonly<Record<TexturePart, string>> = {
+  shadow: '影子',
+  face: '脸部过渡',
+  rhythm: '快慢节奏',
+  breath: '呼吸和换重心',
+}
+
+section('质感', [
+  ...TEXTURE_PARTS.flatMap((part): Array<[string, () => void]> => [
+    [`${TEXTURE_LABELS[part]} 开`, () => texture(part, true)],
+    [`${TEXTURE_LABELS[part]} 关`, () => texture(part, false)],
+  ]),
+  ['浅底', () => { screen.className = 'light' }],
+  ['深底', () => { screen.className = 'dark' }],
+])
 
 section('头发', [
   ['歪头左', () => hair('left')],
