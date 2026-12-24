@@ -2,7 +2,8 @@
  * How often the stage draws. While something moves it draws at 60 frames a second or a little more, and
  * while she only breathes at 30. A rate is always the rate of the display divided by a whole number, so that
  * the frames are evenly apart: 72 on a display of 144 hertz, not 60. It does not touch Pixi, so a test can
- * run it. The scene is asked in every refresh of the display, and draws when a frame is due.
+ * run it. It is asked in a refresh of the display, and says whether a frame is due. While she only breathes,
+ * it also says for how long the refreshes may go by unseen (see `frame-loop.ts`).
  */
 
 export type Pace = 'rest' | 'moving' | 'fast'
@@ -46,12 +47,21 @@ const LONGEST_MS = 40
 const USUAL_MS = 1000 / 60
 /** The most time that one frame stands for, as after a pause. */
 const MAX_DELTA_MS = 100
+/** After this long the rate of the display is read again, for she may be on another one by now. */
+const READ_AGAIN_MS = 5000
+/** How many refreshes in a row are read then: more than half of the samples, so that a new rate wins. */
+const READ_AGAIN_SAMPLES = 17
+/** A sleep ends this long after the last refresh that is left out, so that the next one seen is the due one. */
+const WAKE_AFTER_MS = 1
 
 export function createFramePacer() {
   const intervals: number[] = []
   let refreshMs = USUAL_MS
   let seenAt: number | undefined
   let drawnAt: number | undefined
+  /** The samples since the last full reading, and when that was. */
+  let fresh = 0
+  let readAt = Number.NEGATIVE_INFINITY
 
   return {
     /** The rate of the display that she is on, in hertz. */
@@ -59,11 +69,12 @@ export function createFramePacer() {
       return 1000 / refreshMs
     },
     /**
-     * Call it in every refresh. It returns the time since the last drawn frame when a frame is due, and
-     * `undefined` when this refresh is left out.
+     * Call it in a refresh. It returns the time since the last drawn frame when a frame is due, and
+     * `undefined` when this refresh is left out. `follows` says that the refresh before this one was seen too.
+     * Only then is the time between the two one refresh, which the rate of the display is read from.
      */
-    tick(nowMs: number, pace: Pace, rates?: PaceRates): number | undefined {
-      const interval = seenAt === undefined ? 0 : nowMs - seenAt
+    tick(nowMs: number, pace: Pace, rates?: PaceRates, follows = true): number | undefined {
+      const interval = seenAt === undefined || !follows ? 0 : nowMs - seenAt
       seenAt = nowMs
       if (interval >= SHORTEST_MS && interval <= LONGEST_MS) {
         intervals.push(interval)
@@ -71,6 +82,11 @@ export function createFramePacer() {
           intervals.shift()
         // The middle one: a few late frames do not change it.
         refreshMs = [...intervals].sort((a, b) => a - b)[intervals.length >> 1]!
+        fresh += 1
+        if (fresh >= READ_AGAIN_SAMPLES) {
+          fresh = 0
+          readAt = nowMs
+        }
       }
       if (drawnAt === undefined) {
         drawnAt = nowMs
@@ -82,6 +98,21 @@ export function createFramePacer() {
         return undefined
       drawnAt = nowMs
       return Math.min(MAX_DELTA_MS, delta)
+    },
+    /**
+     * For how long no refresh needs to be seen, counted from now. It is 0 when the next one does: something
+     * moves, or the rate of the display has to be read.
+     */
+    sleepMs(nowMs: number, pace: Pace, rates?: PaceRates): number {
+      if (pace !== 'rest' || drawnAt === undefined || intervals.length < SAMPLES || nowMs - readAt >= READ_AGAIN_MS)
+        return 0
+      // The end of the sleep is counted from the last drawn frame, so that a late timer does not add up.
+      const wait = drawnAt + (strideOf(pace, 1000 / refreshMs, rates) - 1) * refreshMs + WAKE_AFTER_MS - nowMs
+      if (wait <= SHORTEST_MS)
+        return 0
+      // A reading is made of refreshes in a row.
+      fresh = 0
+      return wait
     },
   }
 }

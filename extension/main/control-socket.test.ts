@@ -183,6 +183,28 @@ describe('control socket', () => {
   })
 })
 
+describe('the question for the process that draws her (PRO-1275)', () => {
+  it('answers with its id, and says so when she has no page', async () => {
+    const f = await setup()
+    let pid: number | undefined = 4321
+    const result = await openControlSocket({
+      path: f.path,
+      logger: f.logger,
+      guard: createGuard({ clock: new FakeClock(), logger: f.logger }),
+      onCommand: command => f.commands.push(command),
+      readStageProcess: () => pid,
+    })
+    if (result.ok)
+      cleanups.push(() => result.socket.close())
+    const ask = async () => JSON.parse((await talk(f.path, `${JSON.stringify({ v: 1, type: 'stage-process' })}\n`, 1))[0] ?? '{}')
+
+    expect(await ask()).toEqual({ v: 1, ok: true, pid: 4321 })
+    pid = undefined
+    expect(await ask()).toEqual({ v: 1, ok: false, reason: 'not-ready' })
+    expect(f.commands).toEqual([])
+  })
+})
+
 describe('control socket: a subscriber', () => {
   async function opened(idleMs?: number) {
     const dir = await mkdtemp(join(tmpdir(), 'natsume-sub-'))

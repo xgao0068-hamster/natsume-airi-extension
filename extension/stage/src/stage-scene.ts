@@ -34,8 +34,6 @@ import type { TapZone } from './tap-zones'
 import { Application } from '@pixi/app'
 import { ShaderSystem } from '@pixi/core'
 import { Container } from '@pixi/display'
-import { extensions } from '@pixi/extensions'
-import { TickerPlugin } from '@pixi/ticker'
 import { install as installUnsafeEval } from '@pixi/unsafe-eval'
 import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 
@@ -56,7 +54,9 @@ import { createDrawnFace } from './drawn-face'
 import { createFaceLayer, measureFace, spritesOf, writeFaceParameters } from './drawn-face-layer'
 import { DrawnFaceView } from './drawn-face-view'
 import { createEyelid } from './face-life'
-import { createFramePacer, paceOf } from './frame-rate'
+import { createFrameLoop } from './frame-loop'
+import { paceOf } from './frame-rate'
+import { createMeter, STATS_EVENT, STATS_REPORT_EVENT } from './frame-stats'
 import { createGovernor, RATES } from './governor'
 import { createGroove } from './groove'
 import { DAY_TINT, hourOf, tintAt } from './light'
@@ -363,6 +363,7 @@ export class StageScene {
     const name = (event as CustomEvent<unknown>).detail
     if (isHairPreviewName(name))
       this.preview = { name, at: performance.now() }
+    this.loop.wake()
   }
 
   /** The bend of the figure now. */
@@ -392,9 +393,50 @@ export class StageScene {
   /** Her side and the frame of her step while the body moves her window along an edge. See `walk-view.ts`. */
   private readonly walkView = createWalkView({ reducedMotion: prefersReducedMotion() })
   private walkLook = this.walkView.step(0)
-  /** How often the stage draws, and the pace that the last frame asked for. See `frame-rate.ts`. */
-  private readonly pacer = createFramePacer()
-  private pace: Pace = 'moving'
+  /** What a frame is made of, for the preview. It is off in the extension. See `frame-stats.ts`. */
+  private readonly meter = createMeter({
+    now: () => performance.now(),
+    mark: (name, start, end) => {
+      performance.measure(`natsume:${name}`, { start, end })
+      // A recording of the profiler has it by now. The page does not keep a list that only grows.
+      performance.clearMeasures(`natsume:${name}`)
+    },
+  })
+
+  private readonly onStats = (event: Event): void => {
+    this.meter.on = (event as CustomEvent<unknown>).detail === true
+    this.loop.wake()
+  }
+
+  /** When the stage draws. See `frame-loop.ts`. */
+  private readonly loop = createFrameLoop({
+    host: {
+      requestFrame: callback => window.requestAnimationFrame(callback),
+      cancelFrame: frame => window.cancelAnimationFrame(frame),
+      setTimer: (callback, delayMs) => window.setTimeout(callback, delayMs),
+      clearTimer: timer => window.clearTimeout(timer as number),
+      now: () => performance.now(),
+    },
+    rates: () => this.rates,
+    count: what => this.meter.count(what),
+    draw: (deltaMs) => {
+      const done = this.meter.start('frame')
+      this.drawFrame(deltaMs)
+      done()
+      const report = this.meter.report()
+      if (report)
+        window.dispatchEvent(new CustomEvent(STATS_REPORT_EVENT, { detail: report }))
+    },
+  })
+
+  /** The pace that the last frame asked for. A faster one ends a sleep of the loop. */
+  private get pace(): Pace {
+    return this.loop.pace
+  }
+
+  private set pace(next: Pace) {
+    this.loop.pace = next
+  }
   private readonly breath = createBreath({ reducedMotion: prefersReducedMotion() })
   private breathFrame: Readonly<BreathFrame> | undefined
   /** How she moves to a song or during a play. See `groove.ts`. */
@@ -410,6 +452,7 @@ export class StageScene {
     const change = (event as CustomEvent<unknown>).detail
     if (!isTextureSwitch(change))
       return
+    this.loop.wake()
     switch (change.part) {
       case 'shadow':
         this.shadowOn = change.on
@@ -494,6 +537,8 @@ export class StageScene {
     app.stage.addChild(this.figure)
     window.addEventListener(HAIR_PREVIEW_EVENT, this.onPreview)
     window.addEventListener(TEXTURE_EVENT, this.onTexture)
+    window.addEventListener(STATS_EVENT, this.onStats)
+    this.meter.timeCalls(app, 'render', 'render')
     this.watchBattery()
   }
 
@@ -530,8 +575,6 @@ export class StageScene {
     // pointing at the previous buffer. Reserve before constructing the first model.
     core.Memory.initializeAmountOfMemory(cubismHeapBytes)
 
-    extensions.add(TickerPlugin)
-
     const app = new Application({
       width: options.size.width,
       height: options.size.height,
@@ -539,19 +582,15 @@ export class StageScene {
       autoDensity: true,
       backgroundAlpha: 0,
       antialias: false,
-      autoStart: false,
     })
     const scene = new StageScene(options, app)
-    // The same callback advances the models, draws them, and reads their geometry.
-    app.ticker.remove(app.render, app)
-    // The ticker runs in every refresh of the display, and `drawFrame` leaves out the ones that are not due.
-    app.ticker.maxFPS = 0
     options.host.appendChild(app.view)
     app.view.addEventListener('webglcontextlost', (event) => {
       event.preventDefault()
       options.onFault('webgl-context-lost')
     })
-    // The scene draws once after its models are placed. The ticker draws every frame after that.
+    // The scene draws once after its models are placed. The loop draws every frame after that: one call
+    // advances the models, draws them, and reads their geometry.
     try {
       await scene.open()
     }
@@ -631,6 +670,7 @@ export class StageScene {
 
         const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0, lids: EYE_OPEN.map(() => createEyelid()), eyeOpen: { eyeR: 1, eyeL: 1 } }
         this.prepare(loaded, suite.manifest.switchParameter)
+        this.meterModel(loaded)
         model.anchor.set(0.5, 0.5)
         model.visible = false
         suite.loaded.set(angle.switchId, loaded)
@@ -644,6 +684,17 @@ export class StageScene {
     })()
     suite.loading.set(angle.switchId, load)
     return load
+  }
+
+  /** Times the parts of a model for the preview: its update, the new points of its meshes, and its draw. */
+  private meterModel(loaded: Loaded): void {
+    const internalModel = loaded.model.internalModel
+    const renderer = internalModel.renderer as unknown as { doDrawModel?: unknown, _clippingManager?: object }
+    this.meter.timeCalls(internalModel, 'update', 'model')
+    this.meter.timeCalls(internalModel.coreModel, 'update', 'mesh')
+    this.meter.timeCalls(internalModel, 'draw', 'draw')
+    this.meter.timeCalls(renderer, 'doDrawModel', 'gl')
+    this.meter.timeCalls(renderer._clippingManager, 'setupClippingContext', 'masks')
   }
 
   /** Hooks one model into the frame: the faces and actions, the switch parameter, the mouth, and the bend. */
@@ -906,6 +957,7 @@ export class StageScene {
   pressHead(x: number, y: number): void {
     this.soft.pressHead(x - this.figureNow.x, y - this.figureNow.y, this.size.height / DESIGN_SIZE.height, performance.now())
     this.updateFrameRate()
+    this.loop.wake()
   }
 
   /** The move of the hair of a model for the meshes of this frame. It runs after the update of the model. */
@@ -1503,6 +1555,7 @@ export class StageScene {
     if (!force && now - this.lastShapeAt < interval)
       return
     this.lastShapeAt = now
+    const done = this.meter.start('hit')
 
     clearMask(this.mask)
     for (const model of this.visibleModels())
@@ -1510,13 +1563,11 @@ export class StageScene {
     // A finished mask is kept apart from the one that the next update fills.
     this.lastMask = { ...this.mask, data: this.mask.data.slice() }
     this.options.onShape({ mask: this.lastMask, rects: maskToRects(this.mask, this.options.maxRects) })
+    done()
   }
 
-  private readonly drawFrame = (): void => {
+  private drawFrame(deltaMS: number): void {
     const now = performance.now()
-    const deltaMS = this.pacer.tick(now, this.pace, this.rates)
-    if (deltaMS === undefined)
-      return
     this.frameTime = now
     if (now - this.lightAt >= lightEveryMs) {
       this.lightAt = now
@@ -1639,6 +1690,7 @@ export class StageScene {
 
   setGroove(input: GrooveInput): void {
     this.groove.set(input)
+    this.loop.wake()
   }
 
   syncGroove(beat: GrooveBeat | undefined): void {
@@ -1654,8 +1706,7 @@ export class StageScene {
   }
 
   start(): void {
-    this.app.ticker.add(this.drawFrame)
-    this.app.start()
+    this.loop.start()
   }
 
   // ---------------------------------------------------------------------------
@@ -1671,6 +1722,7 @@ export class StageScene {
       return
     this.bodyTurn.set(yawDeg)
     this.turnToYaw()
+    this.loop.wake()
   }
 
   /** The yaw that she shows: her side while she walks, else what an action asks for, else that of the body. */
@@ -1895,6 +1947,7 @@ export class StageScene {
     const now = performance.now()
     const fresh = this.performer.setFace(face === 'neutral' ? undefined : face, now, { intensity, holdMs, idle })
     this.symbols.face(face, now, { fresh, idle, holdMs, symbols })
+    this.loop.wake()
   }
 
   /** Runs an action one time. An idle one is drawn at the idle frame rate. */
@@ -1922,12 +1975,15 @@ export class StageScene {
     const now = performance.now()
     this.performer.play(name, now, idle)
     this.symbols.action(name, now, idle)
+    this.loop.wake()
   }
 
   /** One comic mark that comes with no face. */
   showMark(name: SymbolName): void {
-    if (!this.destroyed)
-      this.symbols.mark(name, performance.now())
+    if (this.destroyed)
+      return
+    this.symbols.mark(name, performance.now())
+    this.loop.wake()
   }
 
   /** The face and the action end, smoothly. */
@@ -1937,11 +1993,14 @@ export class StageScene {
     this.actionTicket += 1
     this.performer.stop(performance.now())
     this.symbols.clear()
+    this.loop.wake()
   }
 
   lookAt(x: number, y: number, durationMs: number, eyesOnly = false): void {
-    if (!this.destroyed)
-      this.performer.look(x, y, performance.now(), durationMs, eyesOnly)
+    if (this.destroyed)
+      return
+    this.performer.look(x, y, performance.now(), durationMs, eyesOnly)
+    this.loop.wake()
   }
 
   /**
@@ -1985,6 +2044,7 @@ export class StageScene {
     // Off her feet, or landed: a walk that ran is over.
     if (state !== 'standing')
       this.cutWalk()
+    this.loop.wake()
   }
 
   /**
@@ -2006,6 +2066,7 @@ export class StageScene {
     if (before !== this.walkLook.yawDeg)
       this.turnToYaw()
     this.updateFrameRate()
+    this.loop.wake()
   }
 
   /** A walk ends with no wobble. */
@@ -2021,35 +2082,42 @@ export class StageScene {
   /** A place of the pointer that drags her, in screen points, with the time of its event. */
   dragPointer(x: number, timeMs: number): void {
     this.pendulum.pointer(x, timeMs, performance.now())
+    this.loop.wake()
   }
 
   /** The pointer lets her go. It returns the speed of her swing, in points per second, which goes with the throw. */
   releaseDrag(): { vx: number, vy: number } {
     const sway = this.pendulum.release()
+    this.loop.wake()
     const share = this.reducedMotion ? REDUCED_FIGURE_SCALE : 1
     return { vx: sway.vx * share, vy: sway.vy * share }
   }
 
   /** The window that she is on changed its speed by this much, in points per second. */
   jolt(vx: number, vy: number): void {
-    if (!this.destroyed)
-      this.balance.jolt(vx, vy)
+    if (this.destroyed)
+      return
+    this.balance.jolt(vx, vy)
+    this.loop.wake()
   }
 
   /** She sits on the board below the top edge of a window, or she does not any more. */
   setSwing(onBoard: boolean, calm: boolean): void {
     this.onBoard = onBoard
     this.seatSwing.set(onBoard, calm, performance.now())
+    this.loop.wake()
   }
 
   startSpeech(durationMs: number): void {
     this.speech = { startedAt: performance.now(), durationMs }
     this.symbols.speech(this.speech.startedAt)
     this.updateFrameRate()
+    this.loop.wake()
   }
 
   stopSpeech(): void {
     this.speech = undefined
+    this.loop.wake()
   }
 
   // ---------------------------------------------------------------------------
@@ -2062,7 +2130,7 @@ export class StageScene {
       return
     if (paused) {
       this.cutWalk()
-      this.app.stop()
+      this.loop.stop()
       // A mark does not wait for her to be shown again.
       this.symbols.clear()
       this.speedLines.clear()
@@ -2071,7 +2139,7 @@ export class StageScene {
       this.symbolView.clear(this.size, this.resolution)
     }
     else
-      this.app.start()
+      this.loop.start()
   }
 
   destroy(): void {
@@ -2081,7 +2149,8 @@ export class StageScene {
     this.generation += 1
     window.removeEventListener(HAIR_PREVIEW_EVENT, this.onPreview)
     window.removeEventListener(TEXTURE_EVENT, this.onTexture)
-    this.app.ticker.remove(this.drawFrame)
+    window.removeEventListener(STATS_EVENT, this.onStats)
+    this.loop.stop()
     this.crossfader.dispose()
     this.suite = undefined
     this.otherSuites.clear()

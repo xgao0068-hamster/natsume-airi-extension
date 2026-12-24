@@ -29,6 +29,8 @@ export interface ControlSocketOptions {
   readFalls?: () => readonly FallEntry[]
   /** Answers `moved`. Without it the list is empty. */
   readMoved?: () => readonly string[]
+  /** Answers `stage-process`: the process id of her page, when she has one. */
+  readStageProcess?: () => number | undefined
   /** The places that you put her at, for the question `places`. */
   readPlaces?: () => RoamingStatus
   /** Answers `beats`: whether the beat of the sound is listened to, and whether it may be. */
@@ -209,6 +211,11 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
         }
         if (parsed.value.type === 'beats') {
           reply(socket, { ok: true, ...(options.readBeats?.() ?? { listening: false, permission: 'unknown', failed: false }) })
+          continue
+        }
+        if (parsed.value.type === 'stage-process') {
+          const pid = options.readStageProcess?.()
+          reply(socket, pid === undefined ? { ok: false, reason: 'not-ready' } : { ok: true, pid })
           continue
         }
         if (parsed.value.type === 'moved') {

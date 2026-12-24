@@ -1450,6 +1450,7 @@ export class MainLayer {
       onCommand: command => this.handleCommand(command),
       readAiriState: async () => this.deps.readOfficialChatState?.() ?? 'unknown',
       readFalls: () => [...this.falls],
+      readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
       readMoved: () => {
         const moved = [...this.speech?.taken() ?? [], ...this.desk?.taken() ?? []]
         this.desk?.told(moved)

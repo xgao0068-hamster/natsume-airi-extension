@@ -104,6 +104,7 @@ function wrapStageWindow(electron: Electron, window: ElectronModule.BrowserWindo
   return {
     id,
     nativeId: () => inputWindowId ?? nativeWindowId(window),
+    processId: () => window.isDestroyed() ? undefined : contents.getOSProcessId(),
     isDestroyed: () => window.isDestroyed(),
     isVisible: () => window.isVisible(),
     getBounds: () => window.getBounds(),
