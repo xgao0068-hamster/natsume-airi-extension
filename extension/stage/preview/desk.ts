@@ -1,0 +1,321 @@
+/**
+ * The small desktop of the offline preview: three displays of 1920 by 1080 side by side, a few windows, and
+ * where she is on them, with her trail. She is the character of the body process, so a throw here flies, slides,
+ * and lands as on the desktop. The stage in the frame above gets the messages that the main layer would send.
+ */
+
+import type { Character, FrameOut } from '../../body/character'
+import type { Director } from '../../main/director'
+import type { StageInbound, StageOutbound } from '../../shared/messages'
+
+import { createCharacter } from '../../body/character'
+import { DragTracker, withSway } from '../../main/drag-tracker'
+import { THROW_SPEED } from '../../shared/performances'
+
+const SCREENS = [
+  { label: '左屏 60Hz', rate: 60, x: -1920, top: 25, bottom: 1080 },
+  { label: '主屏 144Hz', rate: 144, x: 0, top: 25, bottom: 1010 },
+  { label: '右屏 60Hz', rate: 60, x: 1920, top: 25, bottom: 1080 },
+]
+const BOUNDS = SCREENS.map(screen => ({ x: screen.x, y: 0, width: 1920, height: 1080 }))
+const AREAS = SCREENS.map(screen => ({ x: screen.x, y: screen.top, width: 1920, height: screen.bottom - screen.top }))
+const WINDOW = { width: 216, height: 312 }
+/** One point of the desktop on the canvas. */
+const SCALE = 1 / 6
+const TRAIL_SECONDS = 4
+const SNAPSHOT_MS = 50
+const AIR_SEND_MS = 33
+
+interface Win { id: number, x: number, y: number, w: number, h: number }
+
+const WINDOWS: readonly Win[] = [
+  { id: 11, x: -1500, y: 560, w: 800, h: 360 },
+  { id: 12, x: 420, y: 620, w: 800, h: 320 },
+  { id: 13, x: 2500, y: 480, w: 760, h: 420 },
+  // At the top of its display: she sits on the swing below its top edge.
+  { id: 14, x: 1360, y: 40, w: 460, h: 330 },
+]
+
+interface Figure {
+  rect: { x: number, y: number, width: number, height: number }
+  sit?: { seatY: number, bottom: number }
+  grip?: { x: number, y: number }
+}
+
+export interface DeskOptions {
+  canvas: HTMLCanvasElement
+  send: (message: StageInbound) => void
+  director: Director
+  say: (text: string) => void
+}
+
+export function createDesk({ canvas, send, director, say }: DeskOptions) {
+  let windows = WINDOWS.map(window => ({ ...window }))
+  let figure: Figure | undefined
+  let character: Character | undefined
+  let place = { x: 852, y: SCREENS[1]!.bottom - WINDOW.height }
+  let trail: Array<{ x: number, y: number, at: number }> = []
+  let hint: { x1: number, x2: number, y: number } | undefined
+  let motion: string = 'standing'
+  let airSentAt = 0
+  const timers = new Set<number>()
+  const drag = new DragTracker()
+  /** From the screen of the browser to the desktop, for a drag with the mouse in the frame. */
+  let hand = { x: 0, y: 0 }
+  let dragged = false
+
+  function later(ms: number, run: () => void): void {
+    const id = window.setTimeout(() => {
+      timers.delete(id)
+      run()
+    }, ms)
+    timers.add(id)
+  }
+
+  function setMotion(message: Omit<Extract<StageInbound, { type: 'motion.set' }>, 'v' | 'type'>): void {
+    motion = message.state
+    director.motion(message.state, message.vx, message.vy, message.impact)
+    send({ v: 1, type: 'motion.set', ...message })
+  }
+
+  function onFrame(frame: FrameOut): void {
+    if (dragged)
+      return
+    place = { x: frame.x, y: frame.y }
+    trail.push({ ...place, at: performance.now() })
+    if (frame.jolt)
+      send({ v: 1, type: 'motion.jolt', vx: frame.jolt.vx, vy: frame.jolt.vy })
+    if (frame.standingOn.kind === 'air') {
+      const now = performance.now()
+      if (frame.impact || motion !== 'air' || now - airSentAt >= AIR_SEND_MS) {
+        airSentAt = now
+        setMotion({ state: 'air', vx: frame.vx, vy: frame.vy, impact: frame.impact, eta: frame.eta })
+        say(`${frame.impact ? (frame.impact.kind === 'wall' ? '撞墙' : '撞顶') : (frame.vy ?? 0) < 0 ? '上升' : '下落'}　横 ${Math.round(frame.vx ?? 0)}　竖 ${Math.round(frame.vy ?? 0)}`)
+      }
+    }
+    else if (frame.sitting) {
+      if (motion !== 'sitting')
+        setMotion({ state: 'sitting', board: frame.sitting.below })
+    }
+    else if (frame.impact?.kind === 'land') {
+      setMotion({ state: 'landing', impact: frame.impact })
+      say(`落地，下落速度 ${Math.round(frame.impact.vy)}`)
+    }
+    else if (motion !== 'standing' && motion !== 'landing') {
+      setMotion({ state: frame.events.includes('landed') ? 'landing' : 'standing' })
+    }
+    if (frame.events.includes('ledge-gone'))
+      director.ledgeGone()
+    if (frame.events.includes('left-window') && frame.standingOn.kind !== 'dock')
+      director.trigger(frame.events.includes('pushed') ? 'shakenOff' : 'windowClosed')
+  }
+
+  function snapshot(): void {
+    character?.onSnapshot(windows.map(win => ({ ...win, pid: win.id, layer: 0 })))
+  }
+
+  function start(): void {
+    if (!figure)
+      return
+    const world = {
+      workArea: AREAS[1]!,
+      workAreas: AREAS,
+      displayBounds: BOUNDS,
+      displayRates: SCREENS.map(screen => screen.rate),
+      windowWidth: WINDOW.width,
+      windowHeight: WINDOW.height,
+      windowX: place.x,
+      windowY: place.y,
+      figure: figure.rect,
+      sit: figure.sit,
+    }
+    if (!character) {
+      character = createCharacter({
+        now: () => performance.now() / 1000,
+        after: (seconds, run) => { window.setTimeout(run, seconds * 1000) },
+        every: (seconds, run) => {
+          const id = window.setInterval(run, seconds * 1000)
+          return { stop: () => window.clearInterval(id) }
+        },
+        log: () => {},
+        emit: onFrame,
+        scanRate: () => {},
+        hint: (next) => { hint = next.state === 'off' ? undefined : next },
+      })
+      window.setInterval(snapshot, SNAPSHOT_MS)
+    }
+    character.setWorld(world)
+    snapshot()
+  }
+
+  /** The hand takes her at this place of her window, as a press on her would. */
+  function grab(x: number, y: number): { x: number, y: number } {
+    const grip = figure?.grip ?? { x: WINDOW.width / 2, y: 90 }
+    const pointer = { x: x + grip.x, y: y + grip.y }
+    place = { x, y }
+    character?.grab(pointer.x, pointer.y, x, y)
+    setMotion({ state: 'held', vx: 0, vy: 0 })
+    return pointer
+  }
+
+  function stop(): void {
+    for (const id of timers)
+      window.clearTimeout(id)
+    timers.clear()
+  }
+
+  /** Puts her on a floor, lets go with a speed, and can catch her again. */
+  function throwHer(x: number, vx: number, vy: number, catchAfterMs?: number): void {
+    stop()
+    if (!character)
+      return
+    const screen = SCREENS.find(s => x + WINDOW.width / 2 < s.x + 1920) ?? SCREENS[2]!
+    const y = screen.bottom - WINDOW.height
+    trail = []
+    const pointer = grab(x, y)
+    say('拎起')
+    later(500, () => {
+      // The main layer sends the speed of the hand, and the body does the rest.
+      character?.release(vx, vy, x, y, pointer.x, pointer.y)
+      if (catchAfterMs !== undefined) {
+        later(catchAfterMs, () => {
+          grab(place.x, place.y)
+          say('空中接住')
+          later(900, () => character?.release(0, 0, place.x, place.y))
+        })
+      }
+    })
+  }
+
+  /** Takes her to a top edge, stays there until the line is solid, and lets go. */
+  function putOn(id: number): void {
+    stop()
+    const win = windows.find(w => w.id === id)
+    if (!character || !win || !figure)
+      return
+    const x = win.x + win.w / 2 - WINDOW.width / 2
+    const onBoard = win.y - AREAS[2]!.y < 100
+    const y = win.y - (onBoard ? figure.rect.y : figure.sit?.seatY ?? figure.rect.y + figure.rect.height)
+    const pointer = grab(x, y)
+    for (let ms = 50; ms <= 500; ms += 50)
+      later(ms, () => character?.drag(pointer.x, pointer.y, x, y))
+    later(550, () => character?.release(0, 0, x, y, pointer.x, pointer.y))
+  }
+
+  function moveWindow(id: number, by: number): void {
+    stop()
+    for (let step = 1; step <= 40; step += 1) {
+      later(step * 16, () => {
+        const win = windows.find(w => w.id === id)
+        if (win)
+          win.x += by / 40
+        snapshot()
+      })
+    }
+  }
+
+  function closeWindow(id: number): void {
+    windows = windows.filter(win => win.id !== id)
+    snapshot()
+  }
+
+  function reset(): void {
+    stop()
+    windows = WINDOWS.map(win => ({ ...win }))
+    trail = []
+    snapshot()
+    character?.home(852, SCREENS[1]!.bottom - WINDOW.height)
+    send({ v: 1, type: 'perform.stop' })
+    director.reset()
+  }
+
+  /** What the frame sends: the body that it drew, and a drag with the mouse. */
+  function fromStage(message: StageOutbound): void {
+    if (message.type === 'stage.figure') {
+      figure = { rect: message.rect, sit: message.sit, grip: message.grip }
+      start()
+      return
+    }
+    if (message.type !== 'drag' || !character)
+      return
+    const now = performance.now()
+    if (message.phase === 'start') {
+      stop()
+      trail = []
+      const grip = figure?.grip ?? { x: WINDOW.width / 2, y: 90 }
+      hand = { x: place.x + grip.x - message.x, y: place.y + grip.y - message.y }
+      drag.start({ x: message.x + hand.x, y: message.y + hand.y }, place, now, figure?.grip, message.t)
+      dragged = true
+      grab(place.x, place.y)
+      return
+    }
+    const pointer = { x: message.x + hand.x, y: message.y + hand.y }
+    if (message.phase === 'move') {
+      const origin = drag.move(pointer, now, message.t)
+      if (!origin)
+        return
+      place = origin
+      trail.push({ ...place, at: now })
+      character.drag(pointer.x, pointer.y, place.x, place.y)
+      const speed = drag.speed(now)
+      setMotion({ state: 'held', vx: speed.x, vy: speed.y })
+      return
+    }
+    const release = drag.end(pointer, now, message.t)
+    dragged = false
+    if (!release)
+      return
+    const velocity = withSway(release.velocity, message.sway, THROW_SPEED)
+    character.release(velocity.x, velocity.y, release.position.x, release.position.y, pointer.x, pointer.y)
+  }
+
+  function draw(): void {
+    const context = canvas.getContext('2d')!
+    const now = performance.now()
+    trail = trail.filter(point => now - point.at < TRAIL_SECONDS * 1000)
+    const x = (value: number): number => (value - SCREENS[0]!.x) * SCALE
+    const y = (value: number): number => value * SCALE
+    context.clearRect(0, 0, canvas.width, canvas.height)
+    for (const screen of SCREENS) {
+      context.fillStyle = '#2b2f36'
+      context.fillRect(x(screen.x) + 1, 0, 1920 * SCALE - 2, y(1080))
+      context.fillStyle = '#4a505a'
+      context.fillRect(x(screen.x) + 1, y(screen.bottom), 1920 * SCALE - 2, y(1080 - screen.bottom))
+      context.fillStyle = '#aab0bb'
+      context.font = '11px sans-serif'
+      context.fillText(screen.label, x(screen.x) + 8, 16)
+    }
+    for (const win of windows) {
+      context.fillStyle = 'rgba(214, 219, 228, 0.85)'
+      context.fillRect(x(win.x), y(win.y), win.w * SCALE, win.h * SCALE)
+      context.fillStyle = '#8b93a3'
+      context.fillRect(x(win.x), y(win.y), win.w * SCALE, 4)
+    }
+    if (hint) {
+      context.strokeStyle = '#ffd479'
+      context.beginPath()
+      context.moveTo(x(hint.x1), y(hint.y))
+      context.lineTo(x(hint.x2), y(hint.y))
+      context.stroke()
+    }
+    if (figure) {
+      const { rect } = figure
+      const foot = { x: rect.x + rect.width / 2, y: rect.y + rect.height }
+      context.strokeStyle = 'rgba(255, 138, 168, 0.55)'
+      context.beginPath()
+      for (const [index, point] of trail.entries())
+        context[index === 0 ? 'moveTo' : 'lineTo'](x(point.x + foot.x), y(point.y + foot.y))
+      context.stroke()
+      context.fillStyle = 'rgba(255, 138, 168, 0.7)'
+      context.fillRect(x(place.x + rect.x), y(place.y + rect.y), rect.width * SCALE, rect.height * SCALE)
+      context.fillStyle = '#ffffff'
+      context.beginPath()
+      context.arc(x(place.x + foot.x), y(place.y + foot.y), 3, 0, Math.PI * 2)
+      context.fill()
+    }
+    window.requestAnimationFrame(draw)
+  }
+
+  window.requestAnimationFrame(draw)
+  return { fromStage, throwHer, putOn, moveWindow, closeWindow, reset }
+}
