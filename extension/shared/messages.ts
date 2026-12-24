@@ -21,6 +21,7 @@ import {
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
 import { ACT_NAMES, ACTION_NAMES, SYMBOL_NAMES } from './performances'
+import { voiceConfigEntries } from '../voice/messages'
 
 /**
  * The messages between the three layers and the control socket.
@@ -49,6 +50,8 @@ const velocity = bounded(-100_000, 100_000)
 const sequence = pipe(number(), integer(), minValue(0), maxValue(Number.MAX_SAFE_INTEGER))
 const name = pipe(string(), minLength(1), maxLength(LIMITS.nameChars))
 const text = pipe(string(), maxLength(LIMITS.textChars))
+/** The name of an application. It is longer than the name of an expression can be. */
+const appName = pipe(string(), minLength(1), maxLength(400))
 const faultText = pipe(string(), maxLength(LIMITS.faultChars))
 /** A hit on the ground, a side, or the top of the screen. The velocity is the one just before the hit. */
 const impact = strictObject({ kind: picklist(['land', 'wall', 'ceiling']), vx: velocity, vy: velocity })
@@ -112,6 +115,8 @@ export const stageInboundSchema = variant('type', [
     x: bounded(-1, 1),
     y: bounded(-1, 1),
     durationMs: pipe(number(), integer(), minValue(100), maxValue(10_000)),
+    /** Only the eyes move. The head stays. */
+    eyesOnly: optional(boolean()),
   }),
   strictObject({ v: version, type: literal('facing.set'), degrees: bounded(-360, 360) }),
   strictObject({
@@ -181,7 +186,7 @@ export const stageOutboundSchema = variant('type', [
   }),
   strictObject({ v: version, type: literal('chat.open') }),
   strictObject({ v: version, type: literal('menu.open'), x: coordinate, y: coordinate }),
-  strictObject({ v: version, type: literal('body.tap'), part: picklist(['head', 'body']) }),
+  strictObject({ v: version, type: literal('body.tap'), part: picklist(['head', 'face', 'body', 'skirt', 'feet']) }),
   /**
    * The drawn body in the window, in window coordinates. The body process stands her on a window edge
    * by it: its bottom is the sole, and its sides are the sides of the figure.
@@ -305,6 +310,8 @@ export const bodyInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('body.home'), windowX: optional(coordinate), windowY: optional(coordinate) }),
   /** A game is in front, or it is not. In a game she goes to the Dock edge and stays there. */
   strictObject({ v: version, type: literal('body.game'), on: boolean() }),
+  /** Watch which application Raycast opens, or stop. */
+  strictObject({ v: version, type: literal('body.app-watch'), on: boolean() }),
 ])
 export type BodyInbound = InferOutput<typeof bodyInboundSchema>
 
@@ -381,12 +388,15 @@ export const bodyOutboundSchema = variant('type', [
     impact: optional(impact),
     /** She left a window in this frame, and why. */
     fell: optional(picklist(FALL_REASONS)),
+    /** She is on a display that shows a full-screen window now. Absent means no. */
+    fullscreen: optional(boolean()),
     /**
      * `say-close` and `say-shake` ask for the line of a window that closed and of a window that shook her
      * off. The body process decides when to say them, one time in three. The text is in the main layer.
+     * `ledge-gone` comes when the window under her is gone, and she has not fallen yet.
      */
     events: boundedArray(
-      picklist(['landed', 'left-window', 'window-closed', 'covered', 'pushed', 'say-close', 'say-shake']),
+      picklist(['landed', 'left-window', 'window-closed', 'covered', 'pushed', 'say-close', 'say-shake', 'ledge-gone']),
       LIMITS.frameEvents,
     ),
   }),
@@ -403,6 +413,10 @@ export const bodyOutboundSchema = variant('type', [
     y: optional(coordinate),
   }),
   strictObject({ v: version, type: literal('body.fault'), message: faultText }),
+  /** Whether the watch of `body.app-watch` runs now. */
+  strictObject({ v: version, type: literal('body.app-watch'), running: boolean() }),
+  /** Raycast opened this application. The name is only for the one line that she says. It is never logged. */
+  strictObject({ v: version, type: literal('body.app-opened'), name: appName }),
 ])
 export type BodyOutbound = InferOutput<typeof bodyOutboundSchema>
 
@@ -439,6 +453,23 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('falls') }),
   /** Brings the official chat window to the front, as a double click on her does. */
   strictObject({ v: version, type: literal('open-chat') }),
+  /**
+   * A line in Chinese that she shows and says: the extension finds the Japanese and makes the sound. The
+   * sender has checked its own quiet rules. `japanese` is for a sentence that was put together and is in no
+   * table. `id` comes back in the voice events of the subscriber.
+   */
+  strictObject({ v: version, type: literal('line'), id: pipe(sequence, minValue(1)), text, japanese: optional(text) }),
+  /** Stops the sound that is heard or on its way. */
+  strictObject({ v: version, type: literal('voice-stop') }),
+  /** Starts no sound for this long, while the sender sets up the speaker again. */
+  strictObject({ v: version, type: literal('voice-hold'), durationMs: pipe(number(), integer(), minValue(0), maxValue(60_000)) }),
+  strictObject({ v: version, type: literal('voice-config'), ...voiceConfigEntries }),
+  /** The reasons not to speak that only the sender knows, for the lines that the extension makes itself. */
+  strictObject({ v: version, type: literal('voice-gate'), muted: boolean(), listening: boolean(), meeting: boolean() }),
+  /** A voice command of the sender started: say nothing about an opened application for a moment. */
+  strictObject({ v: version, type: literal('app-open-hold') }),
+  /** A question: the answer is `{"v":1,"ok":true,"moved":[...]}` with what the extension took over. */
+  strictObject({ v: version, type: literal('moved') }),
   strictObject({
     v: version,
     type: literal('quiet'),
@@ -451,6 +482,15 @@ export type ControlCommand = InferOutput<typeof controlCommandSchema>
 /** The events that a subscriber is told: a tap on the head, a window that closed, a window that shook her off. */
 export const CONTROL_EVENTS = ['touch', 'fell', 'shake'] as const
 export type ControlEvent = typeof CONTROL_EVENTS[number]
+
+/**
+ * What the subscriber is told of the voice. Each `line` ends in `silent`, or in `speaking` and then `spoke`.
+ * A line of the extension itself has the id 0.
+ */
+export type VoiceEvent
+  = | { event: 'speaking', id: number, ms: number }
+    | { event: 'spoke', id: number }
+    | { event: 'silent', id: number }
 
 /** Whether the official chat can answer now. See `main/airi-chat-state.ts`. */
 export const AIRI_CHAT_STATES = ['idle', 'answering', 'no-model', 'no-session', 'unknown'] as const

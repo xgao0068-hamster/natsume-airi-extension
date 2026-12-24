@@ -5,10 +5,11 @@ import type { Performance } from './triggers'
 import { describe, expect, it } from 'vitest'
 
 import { ACTION_NAMES, FACE_NAMES, TRIGGER_NAMES } from '../shared'
-import { AFTER_HEAVY_MS, BORED_AFTER_MS, Director, THROW_WINDOW_MS } from './director'
+import { AFTER_HEAVY_MS, Director, THROW_WINDOW_MS } from './director'
 import { RubDetector, ShakeDetector } from './gestures'
+import { FADE_WINDOW_MS } from './life/fading'
 import { FakeClock } from './test-support'
-import { IDLE_BORED, IDLE_NIGHT, IDLE_SITTING, IDLE_STANDING, PRIORITY, TRIGGERS } from './triggers'
+import { PRIORITY, TRIGGERS } from './triggers'
 
 function setup(options: { random?: () => number, hour?: number } = {}) {
   const clock = new FakeClock()
@@ -18,6 +19,7 @@ function setup(options: { random?: () => number, hour?: number } = {}) {
     face: (name, extra) => sent.push({ face: name, ...extra }),
     action: (name, idle) => sent.push({ action: name, ...(idle ? { idle } : {}) }),
     gaze: (x, y) => sent.push({ gaze: [x, y] }),
+    facing: degrees => sent.push({ facing: degrees }),
     mark: name => sent.push({ mark: name }),
     stop: () => sent.push({ stop: true }),
   }
@@ -41,7 +43,7 @@ const actions = (sent: Array<Record<string, unknown>>) => sent.flatMap(item => (
 const ROWS: Array<[TriggerName, string[]]> = [
   ['tapHead', ['shy', 'bliss', 'tiltLeft', 'tiltRight']],
   ['tapStreak3', ['speechless', 'lookUp']],
-  ['tapStreak5', ['disgust', 'recoil', 'shake']],
+  ['tapStreak5', ['disgust', 'recoil', 'shake', 'puffed', 'hips']],
   ['tapBody', ['puzzled', 'smile', 'tiltLeft', 'leanIn']],
   ['rub', ['bliss', 'shy', 'sway']],
   ['lifted', ['startled', 'surprised']],
@@ -54,23 +56,23 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['landLight', ['surprised', 'blank']],
   ['landHeavy', ['blank', 'dizzy']],
   ['thrownLight', ['smug', 'relieved']],
-  ['thrownHeavy', ['puffed', 'angry']],
+  ['thrownHeavy', ['puffed', 'angry', 'hips']],
   ['thrownAgain', ['dizzy', 'puffed', 'dizzySway', 'shake']],
   ['sitDown', ['relieved', 'deepBreath']],
   ['windowClosed', ['surprised', 'startled', 'flinch', 'recoil']],
-  ['shakenOff', ['angry', 'puffed', 'shake']],
+  ['shakenOff', ['angry', 'puffed', 'shake', 'hips']],
   ['success', ['smile', 'smug', 'nod']],
-  ['failure', ['aggrieved', 'sad', 'lookDown']],
+  ['failure', ['aggrieved', 'sad', 'lookDown', 'hips']],
   ['unclear', ['puzzled', 'tiltLeft', 'tiltRight']],
   ['praise', ['shy', 'smug', 'smile', 'tiltRight', 'tiptoe']],
   ['listen', ['serious', 'expectant', 'leanIn']],
-  ['think', ['thinking', 'lookUp', 'tiltRight']],
-  ['waiting', ['thinking', 'tiltLeft']],
+  ['think', ['thinking', 'lookUp', 'tiltRight', 'chin']],
+  ['waiting', ['thinking', 'tiltLeft', 'chin']],
   ['copied', ['glanceLeft', 'glanceRight', 'nod']],
   ['pasted', ['glanceLeft', 'glanceRight', 'nod']],
   ['saved', ['relieved', 'nod']],
   ['undo', ['awkward', 'mischief', 'peek']],
-  ['greet', ['expectant', 'smile', 'wink', 'leanIn', 'tiptoe', 'tiltRight']],
+  ['greet', ['expectant', 'smile', 'wink', 'leanIn', 'tiptoe', 'tiltRight', 'wave']],
   ['schedule', ['serious', 'lookUp', 'nod']],
   ['meeting', ['serious', 'smile', 'bow']],
   ['meal', ['expectant', 'smile', 'sway', 'leanIn']],
@@ -86,13 +88,13 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['screenshot', ['wink', 'surprised', 'tiltRight', 'flinch']],
   ['readPaper', ['serious', 'thinking', 'lookDown']],
   ['commandSucceeded', ['smug', 'smile', 'nodTwice']],
-  ['commandFailed', ['disgust', 'speechless', 'puffed', 'shake']],
+  ['commandFailed', ['disgust', 'speechless', 'puffed', 'shake', 'hips']],
   ['volume', ['nod', 'tiltRight']],
   ['unmute', ['smile', 'expectant', 'leanIn']],
   ['music', ['bliss', 'smile', 'sway', 'nodTwice']],
   ['screenDim', ['puzzled', 'sleepy', 'leanIn']],
   ['screenBright', ['squeeze', 'surprised', 'flinch', 'recoil']],
-  ['appeared', ['smile', 'expectant', 'tiptoe', 'peek']],
+  ['appeared', ['smile', 'expectant', 'tiptoe', 'peek', 'wave']],
   ['resized', ['surprised', 'puzzled', 'tiptoe', 'lookDown']],
   ['moved', ['smile', 'nod', 'sway']],
   ['hushed', ['pout', 'awkward', 'nod', 'tiltLeft']],
@@ -125,7 +127,8 @@ describe('the trigger table', () => {
       const t = setup({ random: () => value })
       const seen: string[] = []
       for (let i = 0; i < 5; i += 1) {
-        t.clock.advance(70_000)
+        // Past the fade of a desktop event, or the same one would get smaller.
+        t.clock.advance(FADE_WINDOW_MS + 1000)
         expect(t.director.trigger(name), name).toBe(true)
         seen.push(JSON.stringify(t.take()))
       }
@@ -209,7 +212,7 @@ describe('quiet, a game, do-not-disturb, and hidden', () => {
 })
 
 describe('your hand', () => {
-  it('counts taps on the head in a row: three are speechless, five are disgust and a step back', () => {
+  it('counts taps on the head in a row: shy, then she enjoys it, then it embarrasses her', () => {
     const t = setup()
     const seen: unknown[][] = []
     for (let i = 0; i < 5; i += 1) {
@@ -217,10 +220,10 @@ describe('your hand', () => {
       t.director.tapHead()
       seen.push(faces(t.take()))
     }
-    expect(seen.map(item => item[0])).toEqual(['shy', 'bliss', 'speechless', 'speechless', 'disgust'])
-    t.clock.advance(5000)
+    expect(seen.map(item => item[0])).toEqual(['shy', 'shy', 'bliss', 'bliss', 'awkward'])
+    t.clock.advance(7000)
     t.director.tapHead()
-    expect(['shy', 'bliss']).toContain(faces(t.take())[0])
+    expect(faces(t.take())).toEqual(['shy'])
   })
 
   it('takes a rub over her head, keeps the face while it goes on, and lets it fade after', () => {
@@ -396,64 +399,24 @@ describe('the idle time', () => {
     return seen
   }
 
-  function seeded() {
-    let seed = 7
-    return () => {
-      seed = (seed * 48_271) % 2_147_483_647
-      return seed / 2_147_483_647
-    }
-  }
-
-  it('shows several small actions in five minutes, never the same twice in a row, with blinks and looks', () => {
-    const t = setup({ random: seeded() })
+  it('blinks and looks between her scenes, and everything small runs at the idle rate', () => {
+    const t = setup()
     t.director.start()
-    const seen: Array<Record<string, unknown>> = []
-    const moves: string[] = []
-    // Two small actions are at least 9 seconds apart, so one second holds one of them at most.
-    for (let at = 0; at < 300_000; at += 1000) {
-      const now = watch(t, 1000)
-      seen.push(...now)
-      const move = now.filter(item => item.gaze === undefined && !String(item.action).startsWith('blink'))
-      if (move.length > 0)
-        moves.push(`${faces(move).join()}/${actions(move).join()}`)
-    }
-    expect(new Set(moves).size).toBeGreaterThanOrEqual(5)
-    for (let i = 1; i < moves.length; i += 1)
-      expect(moves[i]).not.toBe(moves[i - 1])
-    expect(new Set(actions(seen).filter(name => String(name).startsWith('blink'))).size).toBeGreaterThan(1)
+    const seen = watch(t, 60_000)
+    expect(actions(seen).every(name => String(name).startsWith('blink'))).toBe(true)
+    expect(actions(seen).length).toBeGreaterThan(5)
     expect(seen.some(item => item.gaze !== undefined)).toBe(true)
     for (const item of seen.filter(item => item.action !== undefined))
       expect(item.idle).toBe(true)
-  })
-
-  it('is lost in thought after a long time alone, and sleepy late at night', () => {
-    const only = (list: readonly Performance[], sent: Array<Record<string, unknown>>) =>
-      faces(sent).filter(face => list.some(item => item.face === face && !IDLE_STANDING.some(other => other.face === face)))
-    const early = setup({ random: seeded() })
-    early.director.start()
-    expect(only(IDLE_BORED, watch(early, BORED_AFTER_MS - 1000))).toEqual([])
-    expect(only(IDLE_BORED, watch(early, 600_000)).length).toBeGreaterThan(0)
-    const day = setup({ random: seeded(), hour: 14 })
-    day.director.start()
-    expect(only(IDLE_NIGHT.slice(0, 1), watch(day, 140_000))).toEqual([])
-    const night = setup({ random: seeded(), hour: 1 })
-    night.director.start()
-    expect(only(IDLE_NIGHT, watch(night, 140_000)).length).toBeGreaterThan(0)
-  })
-
-  it('does not turn while she sits', () => {
-    expect(IDLE_SITTING.map(item => item.action)).not.toContain('turnLeft')
-    expect(IDLE_SITTING.map(item => item.action)).not.toContain('turnRight')
   })
 
   it('waits while she speaks and stops with dispose', () => {
     const t = setup()
     t.director.start()
     t.director.setSpeaking(true)
-    expect(watch(t, 60_000).filter(item => !String(item.action).startsWith('blink'))).toEqual([])
+    expect(watch(t, 600_000).filter(item => !String(item.action).startsWith('blink'))).toEqual([])
     t.director.setSpeaking(false)
     t.director.dispose()
-    expect(watch(t, 60_000)).toEqual([])
+    expect(watch(t, 600_000)).toEqual([])
   })
-
 })

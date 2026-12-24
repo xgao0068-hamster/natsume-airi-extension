@@ -21,7 +21,7 @@ access. The main layer owns the window, its place, and its size.
 | `facing.set` | Wraps the yaw into one turn and picks the direction. The direction changes with 4 degrees of hysteresis, and the new one fades in over 90 ms above the old one. |
 | `expression.set` | Shows a face of the table in `performance-data.ts`, and `neutral` clears it. It can have a strength (`intensity`), a time (`holdMs`, 8 seconds without one), and `idle`. |
 | `action.play` | Plays one action of the table, once. See "The whole character" below. |
-| `gaze.set` | Looks to a side for a moment. |
+| `gaze.set` | Looks to a side for a moment: the eyes first, and the head 120 ms later. With `eyesOnly` the head stays. |
 | `perform.stop` | The face and the action ease back to the plain one, and the comic marks go at once. |
 | `symbol.show` | One comic mark, with no face. |
 | `speech.start`, `speech.stop` | Opens and closes the mouth for the announced time. The mouth does not follow the real voice. The channel has no sound level. |
@@ -36,7 +36,7 @@ access. The main layer owns the window, its place, and its size.
 | `hit.region` | When the rectangles of the body, or the bubble, change. At most about ten times a second. |
 | `drag` | A press on her body, its moves, and its end, in screen points. |
 | `menu.open` | A native right click, including Control-click, inside the visible body mask. |
-| `body.tap` | A single tap on the head or body. |
+| `body.tap` | A single tap, with its part: head, face, body, skirt, or feet. |
 | `chat.open` | A double click on her body. |
 | `stage.figure` | The drawn body in window coordinates: after the first fit, and after each resize, when it changed. The body process puts her feet on a window edge by it. With the anchors read, it also has `sit` (the seat line and the soles of the sit pose) and `grip` (the point of the carried pose that she is held by). |
 | `stage.fault` | A short code. Never a path, a title, or a text. |
@@ -57,7 +57,8 @@ the window.
 - `limitSquash` is the one place that holds the limits: a side changes by 6 percent at most, 10 for a flinch,
   tiptoe, a stretch, and a yawn, 12 for a small crouch, and 22 for a deep one and a hard landing. The other
   side goes the other way.
-- The head starts first, the body 60 ms later, and the arms 110 ms later. They follow on springs
+- In an idle time the eyes go first and come back first, the head starts 120 ms later, and the body 280 ms.
+  Else the head starts first, the body 60 ms later, and the arms 110 ms later. They follow on springs
   (`spring.ts`), so they go a little past the place where they stop. A held action drifts a little, and each
   play differs by up to a tenth in size and speed. An action marked `mirror` also changes left and right.
 - The movement of the head and the body is fed to the inputs of the physics of the model (`inertia.ts`), so
@@ -71,11 +72,37 @@ the window.
 - In a pose with the front only she cannot turn, so the two turns have `front` tracks: the head and the
   body go all the way to the side, and she slides.
 
+## The hair
+
+The models turn their long hair with the head as one piece, and their physics only moves the tips a little. So
+the points of the hair meshes are moved too, before the bend of the figure. A lock follows the head at its root,
+and gives the turn back on the way down, so that from the ears on it goes straight down.
+
+- `hair-field.ts` is the move. It depends only on how deep a point is under the line of the roots along the
+  turned head, so meshes that lie on each other move as one, no seam opens, and no triangle turns over. Each
+  lock hangs from its own root. The hair behind gives back all of the turn, and the fringe and the locks beside
+  the face only a little, so that they do not cross the face.
+- `hair-swing.ts` says which way is down now: a pendulum for the short locks and a slower one for the long ones.
+  The hair is left behind when the head moves or the body turns to another direction, swings past once, and is
+  still again after about 0.6 seconds. In the air it trails behind, and floats up in a fall. With reduced motion
+  it only hangs.
+- `hair-layer.ts` finds the hair of a model by the names of its meshes (`ArtMeshBackHair…` and
+  `ArtMeshFrontHair…`; `HAIR_RULES` has a line for each pose) and measures it when it loads. A mesh with another
+  name is left alone, so the headband, the ears, and the ribbons stay with the head.
+- How far the head is turned is read from the face mesh of each frame, not from the parameters. In the models of
+  this version, one unit of `ParamAngleZ` turns the head by 1 degree (the front, carried, and sit poses) and by
+  0.03 degree (the side views), and one of `ParamBodyAngleZ` by 0.3 degree (0.1 in the back view). In the
+  front, carried, and sit poses the lower half of the hair behind turns less than the head: its tips follow only
+  12 of 30 degrees. The measure at load finds that.
+- A head at rest moves no point. The hit mask follows the hair, and the comic marks follow the head.
+- The skirt and the apron do not use this.
+
 ## Thrown
 
 `flight.ts` moves her body from the motion state and the speed: the launch, the way up, the top, the way
 down, a hit on a side or on the top, and a light or a hard landing. It does not change the physics of the
-body process. When she falls, the arms wave, faster with the speed, and the hair and the skirt float up.
+body process. When she falls, the arms wave, faster with the speed, and the hair and the skirt float up (the
+hair by `hair-swing.ts`, see "The hair").
 Over 1500 points per second she swings and shows one direction after another; `SPIN_SHOWS_DIRECTIONS`
 turns the change of direction off, and then she only swings. A catch in the air takes every offset away
 within 100 ms. With `calm` it does nothing. `art` in its frame names the pose that a later picture stands
@@ -111,7 +138,7 @@ For the first 0.8 seconds of a face she does not blink, and an eye that the idle
 `npm run preview:stage` serves the stage page on the loopback address without AIRI, with buttons for
 every face, action, pose, and direction, a light and a dark ground, and three sizes. 「丢起来」 runs a throw
 with the physics of the body process and the choices of the director; the window of the preview stays where it
-is. It reads the Cubism
+is. 「日常」 plays each scene of her own, one by one. It reads the Cubism
 Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
 
 ## A pose, its directions, and the hit region
@@ -140,7 +167,7 @@ shown, a tap on it or the body just dismisses it.
 For a body tap, the stage checks the point against the body mask and compares its height
 with the chin anchor transformed by the currently drawn pose's fit and head offset. This
 uses the art coordinates for both standing and sitting. Without a chin anchor there is
-no tap reaction.
+no tap reaction. The parts below and above the chin are split by shares of the height (`tap-zones.ts`).
 
 ## The carried pose and the sit pose
 
@@ -178,13 +205,30 @@ a wooden board with a lit top and a dark front on the seat line, knots, and a so
 takes no mouse. It drops from above in 250 ms with a small bounce, does not move while she sits, and fades when she
 leaves. With reduced motion it only fades.
 
+### The gestures
+
+`models/natsume/wave/`, `chin/`, and `hips/` are suites with the front only, on the canvas of the standing pose, with
+the head and the feet at the same places. So they need no anchors, and a change to one does not move her. The wave
+and the chin on the hand are the art with the repaired arms and the older face for now.
+
+- A gesture is an action with the name of its pose (`GESTURES` in `shared/performances.ts`): the main layer picks it
+  like any other action, from the trigger table, her scenes (`main/life/scenes.ts`), and petting. A new one is its suite and one row there.
+- The pose shows while the action runs, and only while she stands and faces the front (`gesture.ts`). Elsewhere she
+  does the tilt of the head only. A change of the body, another action, a turn, or a stop ends it, so she can be
+  picked up at any time. The change into it and back out of it takes 150 ms, or less in a throw.
+- The wave moves `ParamWave` along the curve of the motion file of the art. With the chin on the hand the head turns
+  no farther than 15 degrees to a side, 12 up or down, and 10 of tilt: beyond it the collar opens.
+- A suite loads when the gesture is wanted. The pose and the time of the action start together when the model is
+  there; after 1.5 seconds it is given up. The last gesture is released when it was off the screen for 60 seconds,
+  and an older one as soon as it is off the screen or another one loads.
+
 ### What the poses cost
 
-The art of each of the two poses is one 4096 by 4096 texture of 10 MB (PNG) and a 10 MB `moc3`. The
-poses are loaded at the start and stay, so a change of pose does not wait. A texture of 4096 by 4096 is about 64 MB
-(RGBA, no mipmaps) on the graphics card, so the two poses add about 128 MB there, and the two moc files add about 20 MB
-in the renderer. These numbers are estimates from the sizes. The real figures, from the activity monitor of the
-renderer before and after, are on the black-box list.
+A texture of 4096 by 4096 is about 64 MB (RGBA, no mipmaps) on the graphics card. The carried pose and the sit pose
+have one texture each and stay, so they add about 128 MB there, and about 20 MB of `moc3` in the renderer. A gesture
+has two textures and a `moc3` of 11 MB: about 128 MB on the graphics card, once in use and for 60 seconds after. Two
+are loaded only while one fades into the next. The Cubism heap is reserved at 128 MB. These numbers are estimates from
+the sizes. The real figures, from the activity monitor of the renderer before and after, are on the black-box list.
 
 ## Faces and actions
 

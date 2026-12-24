@@ -1719,3 +1719,64 @@ describe('the reason why she left a window', () => {
     expect(t.frames.filter(frame => frame.fell).map(frame => frame.fell)).toEqual(['windows-lost'])
   })
 })
+
+describe('the notice that the window under her is gone', () => {
+  const OTHER: Row = { id: 9, pid: 90, x: 0, y: 700, w: 300, h: 190 }
+  const noticed = (t: Fixture) => t.frames.filter(frame => frame.events.includes('ledge-gone'))
+
+  it('comes in the wait before the fall', () => {
+    const t = setup()
+    standOnWindow4(t, [WINDOW_4, OTHER])
+    t.character.onSnapshot(snapshot([OTHER]))
+    t.env.advance(0.1)
+    expect(noticed(t)).toEqual([])
+    t.env.advance(0.1)
+    expect(noticed(t)).toHaveLength(1)
+    // She still stands: the fall comes later.
+    expect(noticed(t)[0]?.standingOn).toEqual({ kind: 'window', windowId: 4 })
+    t.env.advance(1)
+    expect(t.frames.some(frame => frame.events.includes('left-window'))).toBe(true)
+    expect(noticed(t)).toHaveLength(1)
+  })
+
+  it('does not come when the window is back at once', () => {
+    const t = setup()
+    standOnWindow4(t, [WINDOW_4, OTHER])
+    t.character.onSnapshot(snapshot([OTHER]))
+    t.env.advance(0.05)
+    t.character.onSnapshot(snapshot([WINDOW_4, OTHER]))
+    t.env.advance(1)
+    expect(noticed(t)).toEqual([])
+  })
+
+  it('does not come for a change of desktop, reported or not', () => {
+    const reported = setup()
+    standOnWindow4(reported, [WINDOW_4, OTHER])
+    reported.character.onSnapshot(snapshot([OTHER]))
+    reported.env.advance(0.05)
+    reported.character.onSpaceChange()
+    reported.env.advance(1)
+    expect(noticed(reported)).toEqual([])
+
+    const silent = setup()
+    standOnWindow4(silent, [WINDOW_4, OTHER])
+    // All the windows of the desktop are gone at once.
+    silent.character.onSnapshot(snapshot([{ id: 11, pid: 110, x: 0, y: 700, w: 300, h: 190 }]))
+    silent.env.advance(0.3)
+    expect(noticed(silent)).toEqual([])
+  })
+})
+
+describe('the full-screen mark of a frame', () => {
+  const DISPLAY = { x: 0, y: 0, width: 1440, height: 900 }
+
+  it('is on while a window covers her display, and off again', () => {
+    const t = setup({ displayBounds: [DISPLAY] })
+    t.start()
+    expect(t.last().fullscreen).toBeUndefined()
+    t.character.onSnapshot(snapshot([{ id: 7, x: 0, y: 0, w: 1440, h: 900 }]))
+    expect(t.last().fullscreen).toBe(true)
+    t.character.onSnapshot(snapshot([WINDOW_4]))
+    expect(t.last().fullscreen).toBeUndefined()
+  })
+})

@@ -3,18 +3,24 @@
  *
  * One pose is one suite of models, and the suite holds the directions (front, left 3/4, and so on).
  * A suite lives in its own folder under `models/natsume/` and lists its directions in a
- * `multi-angle-switch.json` manifest. To add a pose, put its suite in a new folder and add one
- * entry here. The stage code does not change.
+ * `multi-angle-switch.json` manifest. A new gesture is that folder and one row of `GESTURES` in
+ * `shared/performances.ts`. The stage code does not change.
  *
  * The standing pose has six directions. The carried pose (she is held by the collar) and the sit pose (she
  * sits on the edge of a window) have the front only. They share the canvas of the standing pose, and
  * `pose-anchors.json` says where their anchors are in it.
+ *
+ * The gestures (a wave, the chin on the hand, the hands on the hips) have the front only too. Their heads and
+ * their feet are where those of the standing pose are.
  */
+import type { GestureName } from '../../shared/performances'
 import type { MotionState } from './pose-motion'
 
-export const POSE_IDS = ['standing', 'carry', 'sit'] as const
+import { GESTURE_NAMES } from '../../shared/performances'
 
-export type PoseId = (typeof POSE_IDS)[number]
+export type PoseId = 'standing' | 'carry' | 'sit' | GestureName
+
+export const POSE_IDS: readonly PoseId[] = Object.freeze(['standing', 'carry', 'sit', ...GESTURE_NAMES])
 
 export interface PoseDefinition {
   id: PoseId
@@ -22,13 +28,15 @@ export interface PoseDefinition {
   manifestPath: string
 }
 
-export const POSES: Readonly<Record<PoseId, PoseDefinition>> = Object.freeze({
-  standing: { id: 'standing', manifestPath: 'models/natsume/standing/multi-angle-switch.json' },
-  carry: { id: 'carry', manifestPath: 'models/natsume/carry/multi-angle-switch.json' },
-  sit: { id: 'sit', manifestPath: 'models/natsume/sit/multi-angle-switch.json' },
-})
+export const POSES = Object.freeze(Object.fromEntries(POSE_IDS.map(id => [
+  id,
+  { id, manifestPath: `models/natsume/${id}/multi-angle-switch.json` },
+]))) as Readonly<Record<PoseId, PoseDefinition>>
 
-/** The poses that load after the first frame, in the order of their load. Standing loads first, because it is the first thing she shows. */
+/**
+ * The poses that load after the first frame and stay, in the order of their load. Standing loads first, because
+ * it is the first thing she shows. The gestures load when they are wanted (see `gesture.ts`).
+ */
 export const PRELOAD_POSE_IDS: readonly PoseId[] = Object.freeze(['carry', 'sit'])
 
 /** The anchors of the poses (the seat line, the grip point, and how far the head sits from the standing head), relative to the stage page. */

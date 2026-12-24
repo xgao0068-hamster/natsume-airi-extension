@@ -290,3 +290,37 @@ describe('the question for the state of the official chat', () => {
     expect(JSON.stringify(failed.logger)).not.toContain('private text')
   })
 })
+
+describe('control socket: what was moved and the voice events', () => {
+  it('answers `moved`, sends a voice event to the subscriber, and tells when the subscriber is gone', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'natsume-moved-'))
+    cleanups.push(() => rm(dir, { recursive: true, force: true }))
+    const path = join(dir, 'natsume.sock')
+    const logger = new MemoryLogger()
+    let gone = 0
+    const result = await openControlSocket({
+      path,
+      logger,
+      guard: createGuard({ clock: new FakeClock(), logger }),
+      onCommand: () => true,
+      readMoved: () => ['voice'],
+      onSubscriberGone: () => (gone += 1),
+    })
+    if (!result.ok)
+      throw new Error('no socket')
+    cleanups.push(() => result.socket.close())
+    const [answer] = await talk(path, '{"v":1,"type":"moved"}\n', 1)
+    expect(JSON.parse(answer!)).toEqual({ v: 1, ok: true, moved: ['voice'] })
+
+    const subscriber = connect(path)
+    let received = ''
+    subscriber.on('data', chunk => (received += chunk.toString('utf8')))
+    subscriber.write('{"v":1,"type":"subscribe"}\n')
+    await vi.waitFor(() => expect(received).toContain('"ok":true'))
+    result.socket.publishVoice({ event: 'speaking', id: 3, ms: 1200 })
+    await vi.waitFor(() => expect(received).toContain('{"v":1,"event":"speaking","id":3,"ms":1200}'))
+    expect(gone).toBe(0)
+    subscriber.destroy()
+    await vi.waitFor(() => expect(gone).toBe(1))
+  })
+})

@@ -12,6 +12,8 @@ The body process: window scanning and physics. It runs in an Electron utility pr
 | `window-tracker.ts` | The follower of the window she stands on. It works through a host interface, so a test can replace the system. |
 | `windows.swift` | Reads visible WindowServer geometry on the current desktop. |
 | `window-scanner.ts` | Polls and supervises the native helper and publishes changed snapshots inside the body process. |
+| `app-open.ts` | The rule that tells which application Raycast opened. |
+| `app-watch.ts` | Runs `natsume-windows --apps` and feeds that rule with its events and the window list. |
 | `character.ts` | The body: held, in the air, or standing on the Dock or a window. It joins the rules above, and turns the changes between two snapshots into the calls of the follower. |
 | `process.ts` | Starts the scan loop and the character, and handles the main process port. The build bundles it as `body.mjs`. |
 

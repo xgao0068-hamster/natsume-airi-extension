@@ -3,11 +3,14 @@ import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
 import type { BodyState } from './director'
+import type { PetPart } from './life/petting'
 import type { OfficialWindow } from './official-windows'
+import type { MovedItem } from './moved'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
 import type { ReactionState, ReactionStep } from './reactions'
 import type { DisplayPort, StageWindowPort } from './stage-window'
 import type { SpawnChild } from './supervisor'
+import type { SpawnVoice } from './voice-child'
 
 import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, TRIGGER_NAMES } from '../shared'
 import { resolveBodyOwner } from './body-owner'
@@ -18,10 +21,12 @@ import { DragTracker } from './drag-tracker'
 import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, workAreaFor, workAreaForDockX } from './geometry'
 import { createGuard, guardClock } from './guard'
 import { MouseGate } from './mouse-gate'
+import { readMoved } from './moved'
 import { OfficialWindowHider } from './official-windows'
 import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
 import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall } from './reactions'
+import { Speech } from './speech'
 import { BodySupervisor } from './supervisor'
 import { PRIORITY } from './triggers'
 
@@ -37,6 +42,8 @@ export interface MainLayerDeps {
   performance?: {
     random?: () => number
     hour?: () => number
+    /** The time of day in milliseconds. */
+    wall?: () => number
     /** Small actions in the idle time. On unless it is `false`. */
     idle?: boolean
   }
@@ -74,6 +81,14 @@ export interface MainLayerDeps {
   openControl?: typeof openControlSocket
   /** Starts the body process. Without it, or without the body script, no body process runs. */
   spawnBody?: SpawnChild
+  /** Her voice and what goes with it. Without it, all of that stays with Hammerspoon. */
+  voice?: {
+    movedPath: string
+    /** Tells whether the voice script and the player are there. */
+    checkAssets: () => Promise<boolean>
+    spawn: SpawnVoice
+    settings?: { read: () => Promise<string>, write: (text: string) => Promise<void> }
+  }
   /** The official channel. Without it, no client runs. */
   channel?: {
     readConfigText: () => Promise<string>
@@ -93,6 +108,8 @@ export interface MainLayerDeps {
    * to the Dock edge then. It returns the function that stops the watch.
    */
   onSystemEvent?: (callback: (kind: 'wake' | 'unlock' | 'screens') => void) => () => void
+  /** How long the system has been idle, and whether the screen is locked. It reads nothing else. */
+  readIdle?: () => { seconds: number, locked: boolean }
 }
 
 export type StartResult
@@ -210,6 +227,8 @@ export class MainLayer {
   private motion: 'standing' | 'held' | 'sitting' | 'air' = 'standing'
   /** She sits on the board below the top edge of a window. */
   private board = false
+  /** Her display shows a full-screen window. The body process tells. */
+  private fullscreen = false
   private lastAirMotionAt = Number.NEGATIVE_INFINITY
   private lastDragReportAt = Number.NEGATIVE_INFINITY
   private lastHeldMotionAt = Number.NEGATIVE_INFINITY
@@ -228,6 +247,7 @@ export class MainLayer {
   /** The echo of an event that is on the way from Hammerspoon. */
   private echoes: Array<{ name: string, until: number }> = []
   private disposed = false
+  private speech: Speech | undefined
   /** The latest reasons why she left a window. They are only read with the `falls` command. */
   private falls: FallEntry[] = []
   private started = false
@@ -242,10 +262,15 @@ export class MainLayer {
       guard: (name, callback) => this.guard(name, callback),
       calm: () => this.disposed || this.quiet || !this.effectiveVisible(),
       cursor: () => this.cursorFromHead(),
+      pointer: () => this.pointerFromHead(),
+      idle: deps.readIdle,
+      fullscreen: () => this.fullscreen,
+      wall: deps.performance?.wall,
       stage: {
         face: (name, options) => this.postToStage({ v: 1, type: 'expression.set', name, ...options }),
         action: (name, idle) => this.postToStage({ v: 1, type: 'action.play', name, ...(idle ? { idle } : {}) }),
-        gaze: (x, y, durationMs) => this.postToStage({ v: 1, type: 'gaze.set', x, y, durationMs }),
+        gaze: (x, y, durationMs, eyesOnly) => this.postToStage({ v: 1, type: 'gaze.set', x, y, durationMs, ...(eyesOnly ? { eyesOnly } : {}) }),
+        facing: degrees => this.postToStage({ v: 1, type: 'facing.set', degrees }),
         mark: name => this.postToStage({ v: 1, type: 'symbol.show', name }),
         stop: () => this.postToStage({ v: 1, type: 'perform.stop' }),
       },
@@ -281,6 +306,7 @@ export class MainLayer {
       })
       this.stopOfficialWatch = this.deps.watchOfficialWindows?.(this.guard('official-shown', () => this.enforceOfficial()))
       this.startSessionGuard()
+      await this.startSpeech()
       if (assets.body)
         this.startBody()
       this.startChannel()
@@ -294,6 +320,62 @@ export class MainLayer {
       await this.dispose()
       return { started: false, reason: 'window-failed' }
     }
+  }
+
+  /** What the file `moved` names is taken over here. A failure leaves it all with Hammerspoon. */
+  private async startSpeech(): Promise<void> {
+    const voice = this.deps.voice
+    if (!voice)
+      return
+    try {
+      const moved: ReadonlySet<MovedItem> = await readMoved(voice.movedPath, this.deps.readText)
+      if (!moved.has('voice') || this.disposed)
+        return
+      if (!await voice.checkAssets()) {
+        this.deps.logger.warn(logLine('voice-assets-missing'))
+        return
+      }
+      this.speech = new Speech({
+        clock: guardClock(this.deps.clock, this.guard, 'voice-timer'),
+        logger: this.deps.logger,
+        moved,
+        spawn: events => voice.spawn({
+          onMessage: this.guard('voice-message', events.onMessage),
+          onExit: this.guard('voice-exit', events.onExit),
+        }),
+        settings: voice.settings,
+        bubble: (text, ttlMs) => this.postToStage({ v: 1, type: 'bubble.show', text, ...(ttlMs === undefined ? {} : { ttlMs }) }),
+        mouth: (durationMs) => {
+          if (this.stageReady && !this.quiet && this.effectiveVisible())
+            this.runReaction([{ kind: 'speech', durationMs }], 'control')
+        },
+        stopMouth: () => this.stopControlSpeech(),
+        publish: event => this.control?.publishVoice(event),
+      })
+      await this.speech.start()
+      if (this.disposed)
+        this.speech.stop()
+    }
+    catch (error) {
+      this.deps.logger.warn(logLine('voice-start-failed', { error: errorName(error) }))
+    }
+  }
+
+  /** Raycast opened an application: the line and the small joy that the launcher of Hammerspoon had. */
+  private handleAppOpened(name: string): void {
+    const window = this.window
+    if (this.disposed || !window || window.isDestroyed() || this.quiet || !this.wantVisible || !this.speech?.taken().includes('app-open'))
+      return
+    if (this.speech.opened(name))
+      this.act('success')
+  }
+
+  /** A stop from outside leaves the mouth of an answer alone. */
+  private stopControlSpeech(): void {
+    if (this.speechSource !== 'control')
+      return
+    this.clearSpeechTimer()
+    this.postToStage({ v: 1, type: 'speech.stop' })
   }
 
   /** A guard that cannot start or install leaves everything else as it is. */
@@ -345,6 +427,7 @@ export class MainLayer {
     this.flushPlacement()
     this.gate?.stop()
     this.stopDrag()
+    this.speech?.stop()
     this.supervisor?.stop()
     this.channel?.stop()
     const window = this.window
@@ -585,12 +668,10 @@ export class MainLayer {
       this.runCommand(window, { v: 1, ...action })
   }
 
-  private reactToTap(part: 'head' | 'body'): void {
-    if (part === 'body') {
-      this.director.tapBody()
+  private reactToTap(part: PetPart): void {
+    this.director.pet(part)
+    if (part !== 'head' && part !== 'face')
       return
-    }
-    this.director.tapHead()
     // A subscriber picks the line, shows it, and speaks it.
     if (this.publish('touch'))
       return
@@ -618,6 +699,13 @@ export class MainLayer {
 
   /** Where the pointer is from her head, from -1 to 1 with `y` up. */
   private cursorFromHead(): Point | undefined {
+    const from = this.pointerFromHead()
+    const clamp = (value: number) => Math.max(-1, Math.min(1, value))
+    return from && { x: clamp(from.x / 500), y: clamp(from.y / 400) }
+  }
+
+  /** Where the pointer is from her head, in points, with `y` up. */
+  private pointerFromHead(): Point | undefined {
     const window = this.window
     if (!window || window.isDestroyed() || !this.figure || this.chin === undefined)
       return undefined
@@ -625,8 +713,7 @@ export class MainLayer {
     const cursor = this.deps.display.getCursor()
     const headX = bounds.x + this.figure.x + this.figure.width / 2
     const headY = bounds.y + (this.figure.y + this.chin) / 2
-    const clamp = (value: number) => Math.max(-1, Math.min(1, value))
-    return { x: clamp((cursor.x - headX) / 500), y: clamp((headY - cursor.y) / 400) }
+    return { x: cursor.x - headX, y: headY - cursor.y }
   }
 
   /** The text comes from the renderer. Only a name from the list is logged, or else the size of the text. */
@@ -889,6 +976,8 @@ export class MainLayer {
   // ---------------------------------------------------------------------------
 
   private postToStage(message: StageInbound): void {
+    if (message.type === 'bubble.show' || message.type === 'bubble.hide')
+      this.speech?.bubbleChanged()
     const window = this.window
     if (!window || window.isDestroyed())
       return
@@ -1057,6 +1146,8 @@ export class MainLayer {
       onCommand: command => this.handleCommand(command),
       readAiriState: async () => this.deps.readOfficialChatState?.() ?? 'unknown',
       readFalls: () => [...this.falls],
+      readMoved: () => this.speech?.taken() ?? [],
+      onSubscriberGone: () => this.speech?.forgetSender(),
     })
     if (result.ok) {
       if (this.disposed)
@@ -1074,9 +1165,12 @@ export class MainLayer {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return false
+    // A voice that is not taken over takes no command of it: the sender goes by `moved`.
+    if ((command.type === 'voice-stop' || command.type === 'voice-hold' || command.type === 'voice-config' || command.type === 'voice-gate' || command.type === 'app-open-hold') && !this.speech)
+      return false
     this.deps.logger.info(logLine('control-command', { type: command.type }))
     // The sender speaks a line only when its bubble is shown, so the answer says why it is not.
-    if (command.type === 'say' || (command.type === 'speak' && command.durationMs > 0)) {
+    if (command.type === 'say' || command.type === 'line' || (command.type === 'speak' && command.durationMs > 0)) {
       const silent: SilentReason | undefined = this.quiet ? 'quiet' : this.wantVisible ? undefined : 'hidden'
       if (silent)
         return silent
@@ -1091,6 +1185,21 @@ export class MainLayer {
     if (menuSwitch && command.on)
       this.director.trigger('hushed')
     switch (command.type) {
+      case 'line':
+        if (this.speech) {
+          this.speech.line(command.text, command.japanese, command.id)
+          return
+        }
+        this.postToStage({ v: 1, type: 'bubble.show', text: command.text })
+        this.control?.publishVoice({ event: 'silent', id: command.id })
+        return
+      case 'voice-stop':
+      case 'voice-hold':
+      case 'voice-config':
+      case 'voice-gate':
+      case 'app-open-hold':
+        this.speech?.command(command)
+        return
       case 'open-chat':
         this.openChat()
         return
@@ -1156,10 +1265,8 @@ export class MainLayer {
           if (this.stageReady)
             this.runReaction([{ kind: 'speech', durationMs: command.durationMs }], 'control')
         }
-        // A stop from outside leaves the mouth of an answer alone.
-        else if (this.speechSource === 'control') {
-          this.clearSpeechTimer()
-          this.postToStage({ v: 1, type: 'speech.stop' })
+        else {
+          this.stopControlSpeech()
         }
         return
       case 'say':
@@ -1230,7 +1337,11 @@ export class MainLayer {
           this.postToStage({ v, type: 'pointer.native', ...pointer })
       },
       onMenuResult: message => this.handleMenuResult(message),
+      onAppWatch: running => this.speech?.setAppWatch(running),
+      onAppOpened: name => this.handleAppOpened(name),
       onRestarted: () => {
+        this.speech?.setAppWatch(false)
+        this.startAppWatch()
         this.activeMenu = undefined
         this.handleBodyRestarted()
       },
@@ -1243,6 +1354,12 @@ export class MainLayer {
     if (this.window)
       this.useInputPanel(this.window)
     this.sendWorld()
+    this.startAppWatch()
+  }
+
+  private startAppWatch(): void {
+    if (this.speech?.wantsAppWatch)
+      this.supervisor?.send({ v: 1, type: 'body.app-watch', on: true })
   }
 
   private useInputPanel(window: StageWindowPort): void {
@@ -1258,6 +1375,7 @@ export class MainLayer {
     // The reason is kept even when the frame does not move the window.
     if (frame.fell)
       this.falls = [...this.falls, { at: new Date().toISOString(), reason: frame.fell }].slice(-FALL_LOG_SIZE)
+    this.fullscreen = frame.fullscreen === true
     const window = this.window
     if (!window || window.isDestroyed() || this.drag.active)
       return
@@ -1266,6 +1384,8 @@ export class MainLayer {
     if (frame.events.includes('landed'))
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     this.showMotion(frame)
+    if (frame.events.includes('ledge-gone'))
+      this.director.ledgeGone()
     this.reactToFall(frame)
     this.showLines(frame.events)
     if (frame.standingOn.kind === 'dock' && frame.x !== this.savedDockX) {
@@ -1293,6 +1413,7 @@ export class MainLayer {
     if (!window || window.isDestroyed())
       return
     this.cancelDrag()
+    this.fullscreen = false
     // The body does not know where it was. The window goes home on its display, and the body ticks slowly again.
     const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
     window.setBounds(homeBounds(area, this.scale))
@@ -1501,6 +1622,9 @@ export class MainLayer {
       this.lastWorldKey = undefined
       this.sendWorld()
       this.supervisor?.send({ v: 1, type: 'body.home' })
+      // She is home first, and starts awake there.
+      if (kind === 'unlock')
+        this.director.unlocked()
     }))
   }
 

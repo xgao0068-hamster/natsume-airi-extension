@@ -18,10 +18,10 @@
  * from the expression files of the art. The black-box test judges the look, and a wrong sign is changed here.
  */
 
-import type { ActionName, FaceName } from '../../shared/performances'
+import type { ActionName, FaceName, GestureName } from '../../shared/performances'
 import type { BodyKey } from './figure-motion'
 
-import { ACTION_MS } from '../../shared/performances'
+import { ACTION_MS, GESTURE_NAMES, GESTURES } from '../../shared/performances'
 
 export const CHANNEL_PARAMETERS = Object.freeze({
   eyeOpenL: ['ParamEyeLOpen'],
@@ -177,7 +177,7 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   smile: { label: '笑', channels: { ...eyes(-0.25), mouthForm: 1, browY: 0.3, eyeSmile: 1, browAngle: 0.2, cheek: 0.4, headZ: 0.15 } },
   sad: { label: '难过', channels: { ...eyes(-0.15), mouthForm: -0.8, browY: -0.5, eyeForm: -0.8, browAngle: 0.9, browForm: 0.4, headY: -0.35 } },
   angry: { label: '生气', channels: { ...eyes(-0.1), mouthForm: -0.5, browY: -0.8, eyeForm: 0.6, browAngle: -0.8, eyeSquint: 0.1, headY: -0.15, lean: 0.2 } },
-  surprised: { label: '惊讶', channels: { ...eyes(0.15), mouthOpen: 0.6, mouthO: 0.5, browY: 0.8, browAngle: 0.3, headY: 0.2, lean: -0.2 } },
+  surprised: { label: '惊讶', channels: { ...eyes(0.1), mouthOpen: 0.45, mouthO: 0.4, browY: 0.8, browAngle: 0.3, headY: 0.2, lean: -0.2 } },
   shy: { label: '害羞', channels: { cheek: 1, mouthForm: 0.4, gazeY: -0.4, eyeSquint: 0.35, browAngle: 0.5, headY: -0.25, headZ: -0.2, bodyX: -0.15 } },
   sleepy: { label: '困', channels: { ...eyes(-0.7), browY: -0.3, eyeSquint: 0.2, browAngle: 0.3, headY: -0.3, headZ: 0.2 } },
   smug: {
@@ -214,11 +214,11 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   },
   expectant: {
     label: '期待',
-    channels: { ...eyes(0.3), ballForm: 0.9, browY: 0.6, mouthForm: 0.7, mouthOpen: 0.3, cheek: 0.4, lean: 0.45, headY: 0.15 },
+    channels: { ...eyes(0.2), ballForm: 0.7, browY: 0.6, mouthForm: 0.7, mouthOpen: 0.3, cheek: 0.4, lean: 0.45, headY: 0.15 },
   },
   startled: {
     label: '惊吓',
-    channels: { ...eyes(0.5), ballForm: -0.8, browY: 1, browAngle: 0.4, mouthOpen: 0.9, mouthForm: -0.4, mouthO: 0.3, lean: -0.5, headY: 0.2, armL: 0.4, armR: 0.4 },
+    channels: { ...eyes(0.35), ballForm: -0.6, browY: 1, browAngle: 0.4, mouthOpen: 0.65, mouthForm: -0.4, mouthO: 0.3, lean: -0.5, headY: 0.2, armL: 0.4, armR: 0.4 },
   },
   awkward: {
     label: '尴尬',
@@ -230,7 +230,7 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   },
   puffed: {
     label: '鼓腮生气',
-    channels: { puff: 1, ...eyes(-0.1), eyeForm: 0.8, browY: -0.6, browAngle: -0.9, mouthForm: -0.4, press: -1, headX: 0.35, gazeX: -0.5, cheek: 0.4 },
+    channels: { puff: 0.7, ...eyes(-0.1), eyeForm: 0.8, browY: -0.6, browAngle: -0.9, mouthForm: -0.4, press: -1, headX: 0.35, gazeX: -0.5, cheek: 0.4 },
   },
   pout: {
     label: '撅嘴',
@@ -254,11 +254,11 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   },
   yawn: {
     label: '打哈欠',
-    channels: { ...eyes(-0.9), eyeSquint: 0.5, browY: 0.4, browAngle: 0.3, mouthOpen: 1, jaw: 0.8, mouthO: 0.8, headY: 0.3, lean: -0.2 },
+    channels: { ...eyes(-0.9), eyeSquint: 0.5, browY: 0.4, browAngle: 0.3, mouthOpen: 0.8, jaw: 0.6, mouthO: 0.8, headY: 0.3, lean: -0.2 },
   },
   dizzy: {
     label: '晕',
-    channels: { ...eyes(-0.45), ballForm: -1, mouthForm: -0.3, mouthOpen: 0.35, browY: 0.2, browAngle: 0.6, headY: -0.15 },
+    channels: { ...eyes(-0.45), ballForm: -0.75, mouthForm: -0.3, mouthOpen: 0.35, browY: 0.2, browAngle: 0.6, headY: -0.15 },
     wobble: [
       { channel: 'gazeX', amp: 0.9, periodMs: 700, phase: 0 },
       { channel: 'gazeY', amp: 0.9, periodMs: 700, phase: 0.25 },
@@ -365,7 +365,13 @@ function turn(name: 'turnLeft' | 'turnRight', label: string, side: -1 | 1): Acti
   )
 }
 
+/** A gesture moves the head only: the arms are in the art of its pose. */
+function gestureAction(name: GestureName): ActionDefinition {
+  return action(name, GESTURES[name].label, { headZ: hold(GESTURES[name].tilt, 0.15, 0.85) })
+}
+
 export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.freeze({
+  ...Object.fromEntries(GESTURE_NAMES.map(name => [name, gestureAction(name)])) as Record<GestureName, ActionDefinition>,
   nod: action('nod', '点头', { headY: keys([0.22, -0.9], [0.42, 0.2], [0.66, -0.55]), bodyY: peak(-0.25, 0.25) }, {
     bow: keys([0.26, 0.025], [0.45, 0], [0.68, 0.012]),
   }),
@@ -434,8 +440,8 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     sy: keys([0.6, -0.02], [0.69, 0.045], [0.78, -0.015]),
   }, { mirror: true }),
   yawning: action('yawning', '伸懒腰打哈欠', {
-    mouthOpen: hold(1, 0.32, 0.68),
-    jaw: hold(1, 0.32, 0.68),
+    mouthOpen: hold(0.85, 0.32, 0.68),
+    jaw: hold(0.75, 0.32, 0.68),
     mouthO: hold(0.8, 0.32, 0.68),
     headY: keys([0.12, -0.15], [0.34, 0.75], [0.66, 0.65], [0.82, -0.2]),
     lean: hold(-0.35, 0.3, 0.65),

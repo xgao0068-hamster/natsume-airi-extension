@@ -10,13 +10,13 @@
  * `LATE_CHANNELS` are the exception, because the physics writes them too.
  */
 
-import type { ActionName, FaceName } from '../../shared/performances'
+import type { ActionName, FaceName, GestureName } from '../../shared/performances'
 import type { BodyKey, BodyValues } from './figure-motion'
 import type { ActionTracks, Channel, ChannelValues, MotionGroup, Track } from './performance-data'
 import type { PoseId } from './pose'
 import type { Spring } from './spring'
 
-import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS } from '../../shared/performances'
+import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, isGesture } from '../../shared/performances'
 import { BODY_EPSILON, BODY_KEYS, limitSquash, REDUCED_FIGURE_SCALE } from './figure-motion'
 import {
   ACTIONS,
@@ -52,6 +52,18 @@ const SACCADE_MS = 650
 const SQUASH_RELEASE_PER_MS = 0.0006
 /** The share of an action at each end in which the drift of a held one comes and goes. */
 const DRIFT_EDGE = 0.2
+/**
+ * A spontaneous action (an idle one) looks first: the eyes at once, the head `HEAD_LEAD_MS` later, the body
+ * `BODY_LEAD_MS` later. Each part plays its tracks in the same time, so the eyes also come back first.
+ */
+export const HEAD_LEAD_MS = 120
+export const BODY_LEAD_MS = 280
+/** A short action leads by no more than this share of its length. */
+const LEAD_SHARE = 0.3
+/** An action with no gaze of its own still looks where its head will go: this much of the head track. */
+const GAZE_FROM_HEAD = 0.8
+/** Where she was told to look, for the head, comes this much after the eyes. */
+const GAZE_HEAD_LAG_MS = HEAD_LEAD_MS
 
 /** The channels that change sides in a mirrored play. */
 const MIRRORED: ReadonlySet<Channel> = new Set<Channel>(['headX', 'headZ', 'bodyX', 'bodyZ', 'gazeX', 'mouthX'])
@@ -132,6 +144,8 @@ function yawOf(name: ActionName, elapsedMs: number): number | undefined {
 }
 
 export interface PerformanceFrame {
+  /** The gesture that plays now, and how far into it she is. */
+  gesture?: { name: GestureName, elapsedMs: number }
   values: ChannelValues
   /** The direction that an action asks for, or `undefined` for the direction she has. */
   yaw: number | undefined
@@ -182,20 +196,51 @@ function isOver(current: Playing, nowMs: number): boolean {
   return timeOf(current, nowMs) >= ACTIONS[current.name].durationMs
 }
 
+const GAZE_CHANNELS: ReadonlySet<Channel> = new Set<Channel>(['gazeX', 'gazeY'])
+
+/** The part of her that a channel moves with. */
+type Part = MotionGroup | 'eyes' | 'face'
+
+function partOf(channel: Channel): Part {
+  return GAZE_CHANNELS.has(channel) ? 'eyes' : CHANNEL_GROUPS[channel] ?? 'face'
+}
+
+/** The time that the tracks of a part of a play are read at. */
+function partTime(current: Playing, part: Part, elapsed: number): number {
+  const duration = ACTIONS[current.name].durationMs
+  // The mouth and the lids are not part of the look: they keep their own time.
+  if (!current.idle || part === 'face' || BLINK_ACTIONS.includes(current.name))
+    return laggedTime(elapsed, duration, part === 'eyes' || part === 'face' ? 0 : MOTION_GROUPS[part].lagMs)
+  const lead = Math.min(BODY_LEAD_MS, duration * LEAD_SHARE)
+  const lag = part === 'eyes' ? 0 : part === 'head' ? lead * HEAD_LEAD_MS / BODY_LEAD_MS : lead
+  return Math.max(0, elapsed - lag) * duration / (duration - lead)
+}
+
 /** The values of a play, with the parts of her each at their own time, its size, and its side. */
 function playValues(current: Playing, nowMs: number): ChannelValues {
   const elapsed = timeOf(current, nowMs)
-  const duration = ACTIONS[current.name].durationMs
-  const atGroup = new Map<MotionGroup | undefined, ChannelValues>()
+  const atPart = new Map<Part, ChannelValues>()
   const values: ChannelValues = {}
-  for (const channel of Object.keys(tracksOf(current.name, current.front).tracks) as Channel[]) {
-    const group = CHANNEL_GROUPS[channel]
-    let sample = atGroup.get(group)
+  const channels = Object.keys(tracksOf(current.name, current.front).tracks) as Channel[]
+  const sampleAt = (part: Part): ChannelValues => {
+    let sample = atPart.get(part)
     if (!sample) {
-      const lag = group ? MOTION_GROUPS[group].lagMs : 0
-      sample = sampleAction(current.name, laggedTime(elapsed, duration, lag), current.front)
-      atGroup.set(group, sample)
+      sample = sampleAction(current.name, partTime(current, part, elapsed), current.front)
+      atPart.set(part, sample)
     }
+    return sample
+  }
+  if (current.idle && !BLINK_ACTIONS.includes(current.name)) {
+    for (const [head, gaze] of [['headX', 'gazeX'], ['headY', 'gazeY']] as const) {
+      if (!channels.includes(head) || channels.includes(gaze))
+        continue
+      // The head track, read at the time of the eyes.
+      const value = sampleAction(current.name, partTime(current, 'eyes', elapsed), current.front)[head]!
+      values[gaze] = value * GAZE_FROM_HEAD * (current.mirrored && MIRRORED.has(gaze) ? -1 : 1)
+    }
+  }
+  for (const channel of channels) {
+    const sample = sampleAt(partOf(channel))
     let to = channel
     let value = sample[channel]!
     if (MOTION_CHANNELS.has(channel))
@@ -213,8 +258,7 @@ function playValues(current: Playing, nowMs: number): ChannelValues {
 function playBody(current: Playing, nowMs: number): BodyValues {
   if (current.noBody)
     return {}
-  const duration = ACTIONS[current.name].durationMs
-  const sample = sampleBody(current.name, laggedTime(timeOf(current, nowMs), duration, MOTION_GROUPS.body.lagMs), current.front)
+  const sample = sampleBody(current.name, partTime(current, 'body', timeOf(current, nowMs)), current.front)
   const body: BodyValues = {}
   for (const [key, value] of Object.entries(sample) as Array<[BodyKey, number]>)
     body[key] = value * current.amplitude * (current.mirrored && MIRRORED_BODY.has(key) ? -1 : 1)
@@ -260,8 +304,11 @@ export function createPerformer(options: PerformerOptions = {}) {
   let stiffness = 1
   let stance: PoseId = 'standing'
   let faceAt = Number.NEGATIVE_INFINITY
-  let gaze = { x: 0, y: 0, until: 0 }
+  /** Where she was told to look, the newest last. The head reads it `GAZE_HEAD_LAG_MS` later than the eyes. */
+  let looks: Array<{ x: number, y: number, from: number, until: number, eyesOnly: boolean }> = []
   let gazeNow = { x: 0, y: 0 }
+  let headGazeNow = { x: 0, y: 0 }
+  const lookAt = (atMs: number) => looks.findLast(look => look.from <= atMs && atMs < look.until)
   let speaking = false
   let speechWeight = 0
   let lastAt: number | undefined
@@ -349,9 +396,22 @@ export function createPerformer(options: PerformerOptions = {}) {
         playing.noBody = true
     },
 
-    /** She looks to a side for a while. `x` is to the right and `y` up, from -1 to 1. */
-    look(x: number, y: number, nowMs: number, durationMs: number): void {
-      gaze = { x: clamp(x), y: clamp(y), until: nowMs + durationMs }
+    /** The gesture that runs ends, smoothly. Another action goes on. */
+    dropGesture(nowMs: number): void {
+      if (!playing || !isGesture(playing.name))
+        return
+      release(playing, nowMs)
+      playing = undefined
+    },
+
+    /**
+     * She looks to a side for a while. `x` is to the right and `y` up, from -1 to 1. The eyes go first and the
+     * head follows. With `eyesOnly` the head stays.
+     */
+    look(x: number, y: number, nowMs: number, durationMs: number, eyesOnly = false): void {
+      // Only the newest one that began before the lag of the head is still read.
+      const old = looks.findLastIndex(look => look.from <= nowMs - GAZE_HEAD_LAG_MS)
+      looks = [...looks.slice(Math.max(0, old)), { x: clamp(x), y: clamp(y), from: nowMs, until: nowMs + durationMs, eyesOnly }]
     },
 
     setSpeaking(value: boolean): void {
@@ -366,7 +426,7 @@ export function createPerformer(options: PerformerOptions = {}) {
       release(blinking, nowMs)
       playing = undefined
       blinking = undefined
-      gaze.until = 0
+      looks = []
     },
 
     step(nowMs: number): PerformanceFrame {
@@ -462,15 +522,18 @@ export function createPerformer(options: PerformerOptions = {}) {
         body[key] = Math.abs(value) < BODY_EPSILON[key] ? 0 : value
       }
 
-      const looking = nowMs < gaze.until
       const gazeStep = 1 - Math.exp(-dt / GAZE_TAU_MS)
-      gazeNow = {
-        x: gazeNow.x + ((looking ? gaze.x : 0) - gazeNow.x) * gazeStep,
-        y: gazeNow.y + ((looking ? gaze.y : 0) - gazeNow.y) * gazeStep,
-      }
-      const gazing = Math.abs(gazeNow.x) > MIN_OFFSET || Math.abs(gazeNow.y) > MIN_OFFSET
+      const eyes = lookAt(nowMs)
+      const head = lookAt(nowMs - GAZE_HEAD_LAG_MS)
+      const toward = (from: { x: number, y: number }, to: { x: number, y: number } | undefined) => ({
+        x: from.x + ((to?.x ?? 0) - from.x) * gazeStep,
+        y: from.y + ((to?.y ?? 0) - from.y) * gazeStep,
+      })
+      gazeNow = toward(gazeNow, eyes)
+      headGazeNow = toward(headGazeNow, head?.eyesOnly ? undefined : head)
+      const gazing = [gazeNow, headGazeNow].some(at => Math.abs(at.x) > MIN_OFFSET || Math.abs(at.y) > MIN_OFFSET)
       if (gazing)
-        addInto(values, { gazeX: gazeNow.x * 0.9, gazeY: gazeNow.y * 0.7, headX: gazeNow.x * 0.2, headY: gazeNow.y * 0.15 })
+        addInto(values, { gazeX: gazeNow.x * 0.9, gazeY: gazeNow.y * 0.7, headX: headGazeNow.x * 0.2, headY: headGazeNow.y * 0.15 })
 
       speechWeight += ((speaking ? 1 : 0) - speechWeight) * faceStep
       if (speechWeight > MIN_OFFSET) {
@@ -491,7 +554,8 @@ export function createPerformer(options: PerformerOptions = {}) {
         const scale = options.reducedMotion && MOTION_CHANNELS.has(channel) ? REDUCED_MOTION_SCALE : 1
         values[channel] = clamp(values[channel]! * scale)
       }
-      return { values, yaw, busy, body, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS }
+      const gesture = playing && isGesture(playing.name) ? { name: playing.name, elapsedMs: timeOf(playing, nowMs) } : undefined
+      return { values, yaw, busy, body, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS, ...(gesture ? { gesture } : {}) }
     },
   }
 }

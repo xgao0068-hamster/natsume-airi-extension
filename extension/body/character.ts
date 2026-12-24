@@ -60,6 +60,11 @@ const MOVE_EPSILON = 0.5
 const DRAG_CONFIRM_SECONDS = 0.25
 /** Let the Space notification arrive before interpreting a missing window as closed. */
 const MISSING_WINDOW_SECONDS = 0.6
+/**
+ * This long after her window is gone she is told to look down. It is a part of the wait before the fall, and it
+ * gives a change of desktop the time to be reported.
+ */
+export const LEDGE_NOTICE_SECONDS = 0.15
 /** A drag that does not change in this many seconds is over. */
 const DRAG_END_SECONDS = 0.2
 const DRAG_WATCH_SECONDS = 0.05
@@ -112,7 +117,7 @@ export interface WorldInfo {
   displayRates?: number[]
 }
 
-export type FrameEvent = 'landed' | 'left-window' | 'window-closed' | 'covered' | 'pushed' | 'say-close' | 'say-shake'
+export type FrameEvent = 'landed' | 'left-window' | 'window-closed' | 'covered' | 'pushed' | 'say-close' | 'say-shake' | 'ledge-gone'
 
 export type StandingOn
   = | { kind: 'air' }
@@ -127,6 +132,8 @@ export interface FrameOut {
   vx?: number
   vy?: number
   events: FrameEvent[]
+  /** She is on a display that shows a full-screen window now. Absent means no. */
+  fullscreen?: boolean
   /** She sits on a window that she was put on by hand. `below` is true when she sits on the board below the top edge. */
   sitting?: { below: boolean }
   /** She hit the ground, a side, or the top since the last frame. The velocity is the one just before the hit. */
@@ -357,7 +364,7 @@ export function createCharacter(deps: CharacterDeps) {
   /** The speed that her window had when it was gone. She takes it with her. */
   let goneSpeed: { x: number, y: number } | undefined
   let pending: FrameEvent[] = []
-  let seq: { x: number, y: number, kind: string, id: number | undefined, sit: string } | undefined
+  let seq: { x: number, y: number, kind: string, id: number | undefined, sit: string, full: boolean } | undefined
   let drag: DragWatch | undefined
   let dragTimer: Timer | undefined
   const frameHooks = new Set<() => void>()
@@ -467,13 +474,15 @@ export function createCharacter(deps: CharacterDeps) {
     b.hit = undefined
     const sit = mode === 'stand' ? sitting : undefined
     const sitKey = sit ? (sit.below ? 'board' : 'edge') : ''
-    const unchanged = seq !== undefined && seq.x === x && seq.y === y && seq.kind === on.kind && seq.id === id && seq.sit === sitKey
+    const unchanged = seq !== undefined && seq.x === x && seq.y === y && seq.kind === on.kind && seq.id === id && seq.sit === sitKey && seq.full === layout.fullscreen
     const jolted = jolt
     jolt = undefined
     if (!force && unchanged && all.length === 0 && !impact && !jolted && mode !== 'air')
       return
-    seq = { x, y, kind: on.kind, id, sit: sitKey }
+    seq = { x, y, kind: on.kind, id, sit: sitKey, full: layout.fullscreen }
     const frame: FrameOut = { x, y, standingOn: on, events: [...new Set(all)].slice(0, 8) }
+    if (layout.fullscreen)
+      frame.fullscreen = true
     if (fellWhy) {
       frame.fell = fellWhy
       fellWhy = undefined
@@ -930,6 +939,9 @@ export function createCharacter(deps: CharacterDeps) {
       return
     const wait = { prevWins }
     boardWait = wait
+    const id = ground.id
+    if (boardTrouble() === 'window-gone')
+      noticeGone(id, prevWins, () => boardWait === wait && boardTrouble() === 'window-gone')
     // A list that changes and is still wrong does not start the wait again, and a list that is right ends it.
     deps.after(SETTLE_SECONDS, () => {
       if (boardWait !== wait)
@@ -1305,6 +1317,24 @@ export function createCharacter(deps: CharacterDeps) {
       tracker.onWindowEvent('destroyed')
   }
 
+  /**
+   * Tells that the window under her is gone, at the start of the wait before the fall. A change of desktop goes
+   * through the same wait, and is left out: it is reported, or every window of the other applications is gone.
+   */
+  function noticeGone(id: number | undefined, before: readonly WindowRect[], stillGone: () => boolean) {
+    deps.after(LEDGE_NOTICE_SECONDS, () => {
+      if (stopped || away || mode !== 'stand' || !stillGone())
+        return
+      if (spaceChange || deps.now() - spaceChangedAt < SPACE_GONE_SECONDS)
+        return
+      const pid = before.find(w => w.id === id)?.pid
+      const others = before.filter(w => w.id !== id && w.pid !== pid)
+      if (others.length > 0 && others.every(w => !frames.has(w.id)))
+        return
+      emitFrame(['ledge-gone'], true)
+    })
+  }
+
   function observe(prev: ReadonlyMap<number, Rect>, prevWins: readonly WindowRect[]) {
     if (mode !== 'stand' || spaceChange)
       return
@@ -1321,6 +1351,7 @@ export function createCharacter(deps: CharacterDeps) {
       goneSpeed = deps.now() - movedAt <= WINDOW_STILL_SECONDS * 2 ? { ...windowSpeed } : undefined
       const pending = { id }
       missingWindow = pending
+      noticeGone(id, prevWins, () => missingWindow === pending && !frames.has(id))
       deps.after(MISSING_WINDOW_SECONDS, () => {
         if (missingWindow !== pending)
           return
@@ -1595,6 +1626,9 @@ export function createCharacter(deps: CharacterDeps) {
         easeFrom = seq && { x: seq.x, y: seq.y }
         standOnDock()
       }
+      // A full-screen window came or went, and nothing else may move.
+      if (seq && seq.full !== layout.fullscreen)
+        emitFrame([], true)
     }
     observe(prev, prevWins)
     for (const hook of [...frameHooks])

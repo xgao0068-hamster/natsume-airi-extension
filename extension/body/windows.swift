@@ -113,6 +113,49 @@ private struct PanelUpdate: Decodable {
     let quiet: Bool?
 }
 
+// Tells when an application starts or comes to the front, for "Raycast opened it". The bundle and the
+// name go only to the body process, which says the name in one line. Nothing is written anywhere else.
+private func watchApps(parent: pid_t) {
+    guard parent > 1, getppid() == parent else { exit(1) }
+    let watcher = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())
+    watcher.setEventHandler { _exit(0) }
+    watcher.activate()
+    defer { watcher.cancel() }
+    guard getppid() == parent else { exit(1) }
+
+    let app = NSApplication.shared
+    app.setActivationPolicy(.prohibited)
+
+    func report(_ kind: String, _ running: NSRunningApplication?) {
+        let raycast = NSRunningApplication.runningApplications(withBundleIdentifier: "com.raycast.macos")
+        var packet: [String: Any] = ["kind": kind, "raycast": raycast.first?.processIdentifier ?? 0]
+        if let bundle = running?.bundleIdentifier { packet["bundle"] = String(bundle.prefix(200)) }
+        if let name = running?.localizedName { packet["name"] = String(name.prefix(200)) }
+        emitPacket(packet)
+    }
+
+    let center = NSWorkspace.shared.notificationCenter
+    let kinds: [(NSNotification.Name, String)] = [
+        (NSWorkspace.willLaunchApplicationNotification, "launching"),
+        (NSWorkspace.didLaunchApplicationNotification, "launched"),
+        (NSWorkspace.didActivateApplicationNotification, "activated"),
+    ]
+    var observers: [NSObjectProtocol] = []
+    for (name, kind) in kinds {
+        observers.append(center.addObserver(forName: name, object: nil, queue: .main) { note in
+            report(kind, note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+        })
+    }
+    defer { observers.forEach { center.removeObserver($0) } }
+    report("ready", NSWorkspace.shared.frontmostApplication)
+
+    DispatchQueue.global().async {
+        while readLine() != nil {}
+        _exit(0)
+    }
+    app.run()
+}
+
 private final class InputPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -369,6 +412,9 @@ do {
     case "--input-panel" where arguments.count == 3:
         guard let parent = pid_t(arguments[1]), let host = pid_t(arguments[2]), host > 1 else { exit(2) }
         inputPanel(parent: parent, host: host)
+    case "--apps" where arguments.count == 2:
+        guard let parent = pid_t(arguments[1]) else { exit(2) }
+        watchApps(parent: parent)
     default:
         exit(2)
     }

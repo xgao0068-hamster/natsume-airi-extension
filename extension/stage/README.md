@@ -17,6 +17,7 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/bubble.ts` | The bubble on the page. |
 | `src/multi-angle.ts`, `src/body-turn.ts` | The directions of a suite: which one owns a yaw, the 4 degree hysteresis, and the crossfade. |
 | `src/pose.ts`, `src/pose-anchors.ts` | The registry of the poses (standing, carried, sit), and the anchors of the art: the seat line, the grip point, and where each pose is placed. |
+| `src/gesture.ts` | The gestures: when their pose shows, the swing of the wave, the limits of the head, and when a model is released. |
 | `src/pose-motion.ts` | What the body adds to a pose: the sway of a held body, and the make-do air and landing. |
 | `src/seat-hint.ts`, `src/seat-hint-view.ts` | The line of the seat and the board under her: the places (tested) and the page (on the black-box list). |
 | `src/placement.ts`, `src/model-fit.ts` | Where her feet stand in the window, and the generic fit that is the fallback. |
@@ -25,6 +26,8 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/performance-data.ts`, `src/performer.ts` | The faces and actions as a table of parameter values, and how they are played over the model. |
 | `src/figure-motion.ts` | The motion of the whole character: the bend, the slide, the tilt, the squash and stretch, their limits, and the edges of the window. |
 | `src/mesh-deform.ts` | Bends the meshes while they are drawn. |
+| `src/hair-field.ts`, `src/hair-swing.ts`, `src/hair-layer.ts` | How the loose hair hangs: the move of the points of the hair, the pendulum that says which way is down now, and the meshes and turns of each model. |
+| `src/hair-preview.ts` | The poses of the offline preview that show the hair. |
 | `src/spring.ts`, `src/inertia.ts` | The springs that the head, the body, and the arms follow on, and what of their movement the physics of the hair and the skirt gets. |
 | `src/crossfade.ts`, `src/opacity-filter.ts` | The change from one direction or pose to another, and the filter that fades the new one. |
 | `src/flight.ts` | What her body does when she is thrown. |
@@ -40,11 +43,12 @@ because they need a browser, WebGL, and the Cubism Core. They are on the black-b
 
 ## Poses
 
-One pose is one suite of models, and the suite holds the directions. To add a pose, put its suite in
-`models/natsume/<pose>/` and add one entry to `src/pose.ts`. The stage code does not change, except for the
-rule that says which state of the body shows it (`poseOfMotion`).
+One pose is one suite of models, and the suite holds the directions. A gesture is a pose that an action shows: to add
+one, put its suite in `models/natsume/<name>/` and add one row to `GESTURES` in `shared/performances.ts`. A pose that
+a state of the body shows also needs a line in `poseOfMotion` (`src/pose.ts`) and its anchors.
 
-The standing pose has six directions. The carried pose (`carry`) and the sit pose (`sit`) have the front only. Their
+The standing pose has six directions. The carried pose (`carry`), the sit pose (`sit`), and the gestures (`wave`,
+`chin`, `hips`) have the front only. Their
 files are the runtime files of the art (the model, the moc, the texture, the physics, the display info, the
 expressions, and the motions). The layered source files and the check scripts are not in this repository.
 `models/natsume/pose-anchors.json` has the seat surface of the sit pose and the grip point of the carried pose, in

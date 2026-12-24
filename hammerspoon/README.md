@@ -239,3 +239,26 @@ runs the specs of the adapter and of the launcher switch only (the CI job runs t
 The specs that need a Mac session, an installed asset pack, or the built renderer are not copied.
 The other specs of the old plugins come with their code. They have not been run in this repository yet,
 and the CI job runs only the specs of the adapter. Wiring in the rest is a later change.
+
+## Parts that moved to the extension
+
+The extension can take parts of the work over from Hammerspoon, one at a time. The file
+`~/Library/Application Support/natsume/moved` lists them, one item on each line. It counts only when the
+extension is the body.
+
+| Item | What the extension does then |
+| --- | --- |
+| `voice` | It makes and plays the sound of her lines, and moves the mouth. |
+| `app-open` | It says which application Raycast opened. It works only together with `voice`. |
+
+Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file
+when it starts. Hammerspoon does not read it: it asks the extension over the control socket what it took
+over, and goes by that answer. While the extension is not there, the last answer holds, and no line is
+spoken. If the voice process of the extension fails three times in a row, the extension takes nothing, and
+Hammerspoon speaks again.
+
+To switch: update Hammerspoon to a version that has this section and reload it first. Then write the file,
+restart AIRI, and reload Hammerspoon again. The order matters: an older Hammerspoon does not ask what was
+taken over and goes on speaking, so each line of an opened application is then heard two times.
+To go back: remove the line, restart AIRI, and reload Hammerspoon.
+The sound cache in `~/Library/Caches/zhimo-natsume/tts` is used by both.

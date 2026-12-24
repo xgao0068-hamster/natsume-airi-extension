@@ -3,6 +3,7 @@ import type * as ElectronModule from 'electron'
 import type { AiriChatMode } from './airi-chat'
 import type { SessionGuardState } from './airi-session-guard'
 import type { AiriChatState, BodyInbound } from '../shared'
+import type { VoiceInbound } from '../voice/messages'
 import type { SocketLike } from './channel-client'
 import type { MainLayerDeps } from './main-layer'
 import type { OfficialWindow } from './official-windows'
@@ -161,6 +162,9 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   const stageHtml = join(paths.extensionDir, 'stage', 'index.html')
   const stagePreload = join(paths.extensionDir, 'stage', 'preload.cjs')
   const bodyScript = join(paths.extensionDir, 'body.mjs')
+  const voiceScript = join(paths.extensionDir, 'voice.mjs')
+  const playerHelper = join(paths.extensionDir, 'natsume-play')
+  const voiceSettings = join(support, 'voice.json')
   const ownIds = new Set<number>()
 
   function createStageWindow(bounds: { x: number, y: number, width: number, height: number }): StageWindowPort {
@@ -406,6 +410,18 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       }
     },
     spawnBody,
+    voice: {
+      movedPath: join(support, 'moved'),
+      checkAssets: async () => await exists(voiceScript) && await exists(playerHelper),
+      spawn: events => utilityChildHandle<VoiceInbound>(utilityProcess.fork(voiceScript, [], { serviceName: 'natsume-voice', stdio: 'ignore' }), events),
+      settings: {
+        read: () => readFile(voiceSettings, 'utf8'),
+        write: async (text) => {
+          await mkdir(dirname(voiceSettings), { recursive: true, mode: 0o700 })
+          await writeFile(voiceSettings, text, { mode: 0o600 })
+        },
+      },
+    },
     placement: {
       path: join(support, 'placement.json'),
       writeText: async (path, text) => {
@@ -413,6 +429,8 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
         await writeFile(path, text, { mode: 0o600 })
       },
     },
+    // Only the number of idle seconds, and whether the screen is locked.
+    readIdle: () => ({ seconds: powerMonitor.getSystemIdleTime(), locked: powerMonitor.getSystemIdleState(1) === 'locked' }),
     onSystemEvent: (callback) => {
       const wake = (): void => callback('wake')
       const unlock = (): void => callback('unlock')

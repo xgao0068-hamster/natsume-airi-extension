@@ -45,14 +45,14 @@ function isProvidedByHost(specifier: string): boolean {
 
 export async function compileWindowHelper(sourceFile: string, outputFile: string): Promise<void> {
   if (process.platform !== 'darwin')
-    throw new Error('构建 natsume-windows 需要 macOS、Swift 编译器（swiftc）和 macOS SDK。')
+    throw new Error('构建 natsume-windows 和 natsume-play 需要 macOS、Swift 编译器（swiftc）和 macOS SDK。')
   const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64'
   try {
     await run('swiftc', ['-O', '-target', `${arch}-apple-macosx12.0`, sourceFile, '-o', outputFile])
   }
   catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
-    throw new Error(`无法编译 natsume-windows。请安装 Xcode 或 Xcode Command Line Tools，并确认 swiftc 和 macOS SDK 可用。\n${detail}`)
+    throw new Error(`无法编译 Swift 小程序。请安装 Xcode 或 Xcode Command Line Tools，并确认 swiftc 和 macOS SDK 可用。\n${detail}`)
   }
 }
 
@@ -133,6 +133,7 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
     entryPoints: {
       [fromOutDir.slice(0, -'.mjs'.length)]: options.entry ?? join(options.repoRoot, 'extension', 'main', 'index.ts'),
       [relative(outDir, join(dirname(entryFile), 'body'))]: join(bodySourceDir, 'process.ts'),
+      [relative(outDir, join(dirname(entryFile), 'voice'))]: join(options.repoRoot, 'extension', 'voice', 'process.ts'),
     },
     outdir: outDir,
     outExtension: { '.js': '.mjs' },
@@ -153,6 +154,8 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   const windowHelper = join(dirname(entryFile), 'natsume-windows')
   await compile(join(bodySourceDir, 'windows.swift'), windowHelper)
   await copyFile(windowHelper, join(dirname(entryFile), 'natsume-input'))
+  // The player of her voice. It is the same source that Hammerspoon compiles on its own.
+  await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume', 'play.swift'), join(dirname(entryFile), 'natsume-play'))
   // The stage page and its preload script are loaded by the window as files. The preload
   // script is CommonJS and cannot be bundled into the entry module.
   await mkdir(join(outDir, 'stage'), { recursive: true })

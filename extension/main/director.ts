@@ -1,21 +1,28 @@
 /**
- * Decides what she does and when: it picks a candidate of the trigger table, holds the priority, reads
- * what her body does from the motion states, and fills the idle time with small actions. It sends
- * nothing by itself. The main layer gives it the way to the stage.
+ * Decides what she does and when: it picks a candidate of the trigger table, holds the priority, and reads
+ * what her body does from the motion states. What she does with herself is in `life/`. It sends nothing
+ * by itself. The main layer gives it the way to the stage.
  */
 
 import type { ActionName, FaceName, SymbolName, TriggerName } from '../shared'
+import type { IdleState } from './life/away'
+import type { PetPart } from './life/petting'
 import type { Clock, Point, TimerHandle } from './ports'
 import type { Performance, Priority } from './triggers'
 
 import { ACTION_MS, FACE_HOLD_DEFAULT_MS, HEAVY_FALL_SPEED, THROW_SPEED } from '../shared'
 import { RubDetector, ShakeDetector } from './gestures'
-import { IDLE_BLINKS, IDLE_BORED, IDLE_NIGHT, IDLE_SITTING, IDLE_STANDING, PRIORITY, RUB_HOLD_MS, TRIGGERS } from './triggers'
+import { Fading, FADING } from './life/fading'
+import { Life } from './life/life'
+import { Petting } from './life/petting'
+import { IDLE_BLINKS, PRIORITY, RUB_HOLD_MS, TRIGGERS } from './triggers'
 
 export interface DirectorStage {
   face: (name: FaceName | 'neutral', options?: { intensity?: number, holdMs?: number, idle?: boolean, symbols?: boolean }) => void
   action: (name: ActionName, idle: boolean) => void
-  gaze: (x: number, y: number, durationMs: number) => void
+  gaze: (x: number, y: number, durationMs: number, eyesOnly?: boolean) => void
+  /** The direction of her body, in degrees. 0 is the front. */
+  facing: (degrees: number) => void
   /** One comic mark, with no face. */
   mark: (name: SymbolName) => void
   /** The face and the action end. */
@@ -32,6 +39,14 @@ export interface DirectorOptions {
   hour: () => number
   /** Where the pointer is from her head, from -1 to 1 with `y` up, or `undefined` when it cannot be read. */
   cursor?: () => Point | undefined
+  /** The same in points, for the distances of the watch. */
+  pointer?: () => Point | undefined
+  /** How long the system has been idle. Without it she never takes you to be away. */
+  idle?: () => IdleState | undefined
+  /** She is on a display with a full-screen window: she only breathes, blinks, and looks. */
+  fullscreen?: () => boolean
+  /** The time of day in milliseconds. */
+  wall?: () => number
   /** Runs a timer callback in the guard of the main layer. */
   guard?: (name: string, callback: () => void) => () => void
 }
@@ -45,8 +60,6 @@ export interface Impact {
   vy: number
 }
 
-/** Taps on the head within this time of each other count as one row. */
-export const TAP_STREAK_GAP_MS = 4000
 /** The lifts within this time count for the third one. */
 export const LIFT_WINDOW_MS = 60_000
 /** A speed up in the air above this is a rise, and a speed down above the next one a long fall, in points per second. */
@@ -62,8 +75,6 @@ export const THROW_WINDOW_MS = 20_000
 export const REPEAT_WINDOW_MS = 1000
 /** The body reports the fall from a window, and one time in three also a line for it. They are one event. */
 const ONE_FALL: readonly TriggerName[] = ['windowClosed', 'shakenOff']
-/** After this time without your hand on her, she is also lost in thought. */
-export const BORED_AFTER_MS = 150_000
 /** The longest time that a face alone keeps a lower one away. */
 const FACE_BLOCK_MS = 3000
 /** After a hit in the air, the rise and the fall do not take over for this long. */
@@ -71,8 +82,8 @@ const BUMP_HOLD_MS = 700
 /** While a rub goes on, the face is renewed at most this often. */
 const RUB_RENEW_MS = 800
 
-const FIDGET_MIN_MS = 9000
-const FIDGET_SPREAD_MS = 11_000
+/** After a window went from under her feet, she looks up at where it was, when she lands within this time. */
+const LEDGE_MEMORY_MS = 8000
 const BLINK_MIN_MS = 3000
 const BLINK_SPREAD_MS = 4000
 const GAZE_MIN_MS = 20_000
@@ -93,18 +104,37 @@ export class Director {
   private readonly shake = new ShakeDetector()
   private readonly rubs = new RubDetector()
   private rubbing: { performance: Performance, at: number, sentAt: number } | undefined
-  private headTaps = 0
-  private lastHeadTap = Number.NEGATIVE_INFINITY
+  private readonly petting = new Petting()
+  private readonly fading = new Fading()
+  private readonly life: Life
+  /** She was thrown, and has not landed yet. */
+  private inThrow = false
+  private ledgeAt = Number.NEGATIVE_INFINITY
   private lastActivity: number
-  private lastFidget: Performance | undefined
   private speaking = false
-  private readonly timers = new Map<'fidget' | 'blink' | 'gaze', TimerHandle>()
+  private readonly timers = new Map<'blink' | 'gaze', TimerHandle>()
   /** The reaction that waits for her to stand after a landing. */
   private after: TimerHandle | undefined
   private running = false
 
   constructor(private readonly options: DirectorOptions) {
     this.lastActivity = options.clock.now()
+    this.life = new Life({
+      clock: options.clock,
+      guard: (name, callback) => options.guard?.(name, callback) ?? callback,
+      stage: options.stage,
+      random: options.random,
+      hour: options.hour,
+      wall: options.wall ?? (() => Date.now()),
+      posture: () => this.body === 'landing' ? 'standing' : this.body,
+      calm: options.calm,
+      speaking: () => this.speaking,
+      reacting: () => this.reacting,
+      touchedAt: () => this.lastActivity,
+      pointer: () => options.pointer?.(),
+      idle: () => options.idle?.(),
+      fullscreen: () => options.fullscreen?.() ?? false,
+    })
   }
 
   /** Starts the small actions of the idle time. */
@@ -113,13 +143,14 @@ export class Director {
       return
     this.running = true
     this.lastActivity = this.options.clock.now()
-    this.schedule('fidget', FIDGET_MIN_MS, FIDGET_SPREAD_MS, () => this.fidget())
+    this.life.start()
     this.schedule('blink', BLINK_MIN_MS, BLINK_SPREAD_MS, () => this.blink())
     this.schedule('gaze', GAZE_MIN_MS, GAZE_SPREAD_MS, () => this.glance())
   }
 
   dispose(): void {
     this.running = false
+    this.life.dispose()
     this.forgetAfter()
     for (const timer of this.timers.values())
       this.options.clock.clearTimeout(timer)
@@ -130,7 +161,9 @@ export class Director {
   stop(): void {
     this.current = undefined
     this.rubbing = undefined
+    this.inThrow = false
     this.forgetAfter()
+    this.life.cancel()
     this.options.stage.stop()
   }
 
@@ -141,12 +174,44 @@ export class Director {
     this.forgetAfter()
     this.body = 'standing'
     this.shaken = false
+    this.inThrow = false
     this.dizzyUntil = Number.NEGATIVE_INFINITY
     this.bumpUntil = Number.NEGATIVE_INFINITY
+    this.life.reset()
   }
 
   setSpeaking(speaking: boolean): void {
+    const began = speaking && !this.speaking
     this.speaking = speaking
+    if (began)
+      this.life.spoke()
+  }
+
+  /** The screen is unlocked, and she is back on the Dock edge. */
+  unlocked(): void {
+    this.life.unlocked()
+  }
+
+  /** The scene of her own that runs, by name. */
+  get scene(): string | undefined {
+    return this.life.running
+  }
+
+  /** Plays one scene of her own by its name, for the preview. */
+  playScene(name: string): boolean {
+    return this.life.play(name)
+  }
+
+  /** The window under her feet is gone, and she has not fallen yet. */
+  ledgeGone(): void {
+    if (this.aloft || !this.play({ face: 'surprised', action: 'lookDown' }, PRIORITY.body))
+      return
+    this.options.stage.gaze(0, -1, 900)
+    this.ledgeAt = this.options.clock.now()
+  }
+
+  private get reacting(): boolean {
+    return this.after !== undefined || (this.current !== undefined && this.options.clock.now() < this.current.until)
   }
 
   private get aloft(): boolean {
@@ -176,6 +241,8 @@ export class Director {
     const faceMs = performance.face === undefined ? 0 : Math.min(performance.holdMs ?? FACE_HOLD_DEFAULT_MS, FACE_BLOCK_MS)
     const actionMs = performance.action === undefined ? 0 : ACTION_MS[performance.action]
     this.current = { priority, until: now + Math.max(faceMs, actionMs) }
+    if (!idle)
+      this.life.interrupt(this.current.until)
     return true
   }
 
@@ -193,11 +260,35 @@ export class Director {
     const once = priority === PRIORITY.desktop || ONE_FALL.includes(name)
     if (once && before !== undefined && now - before < REPEAT_WINDOW_MS)
       return false
+    if (name === 'greet' && this.life.absorbsGreeting())
+      return false
+    const strength = FADING.has(name) ? this.fading.strength(name, now) : 'full'
+    if (strength !== 'full') {
+      if (!this.faded(strength))
+        return false
+      this.fading.count(name, now)
+      this.lastRun.set(name, now)
+      return true
+    }
     const index = this.pick(name)
     if (!this.play(candidates[index]!, priority))
       return false
     this.lastPick.set(name, index)
     this.lastRun.set(name, now)
+    if (FADING.has(name))
+      this.fading.count(name, now)
+    return true
+  }
+
+  /** The smaller reaction to a desktop event that came already: a nod or a glance, and later the eyes only. */
+  private faded(strength: 'small' | 'eyes'): boolean {
+    if (strength === 'small') {
+      const moves = ['nod', 'glanceLeft', 'glanceRight'] as const
+      return this.play({ action: moves[Math.min(moves.length - 1, Math.floor(this.options.random() * moves.length))]! }, PRIORITY.desktop)
+    }
+    if (this.options.calm() || this.aloft || this.reacting)
+      return false
+    this.options.stage.gaze(this.options.random() < 0.5 ? -0.7 : 0.7, -0.2, 900, true)
     return true
   }
 
@@ -206,17 +297,32 @@ export class Director {
   // ---------------------------------------------------------------------------
 
   tapHead(): void {
-    const now = this.options.clock.now()
-    this.lastActivity = now
-    this.headTaps = now - this.lastHeadTap <= TAP_STREAK_GAP_MS ? this.headTaps + 1 : 1
-    this.lastHeadTap = now
-    this.trigger(this.headTaps >= 5 ? 'tapStreak5' : this.headTaps >= 3 ? 'tapStreak3' : 'tapHead')
+    this.pet('head')
   }
 
   tapBody(): void {
-    this.lastActivity = this.options.clock.now()
-    this.headTaps = 0
-    this.trigger('tapBody')
+    this.pet('body')
+  }
+
+  /** A tap on one part of her. */
+  pet(part: PetPart): void {
+    const now = this.options.clock.now()
+    this.lastActivity = now
+    if (this.options.calm() || this.aloft)
+      return
+    // With her back turned, or about to turn it: a hand on her head turns her round at once, and she is shy.
+    const sulking = this.life.stopSulk()
+    // What was to come after the landing does not cover this.
+    if (sulking)
+      this.forgetAfter()
+    if (sulking && (part === 'head' || part === 'face')) {
+      this.play({ face: 'shy' }, PRIORITY.body)
+      return
+    }
+    // A hand on her wakes her from a nap, and that is the whole reaction.
+    if (this.life.touch())
+      return
+    this.play(this.petting.next(part, now, this.options.random), sulking ? PRIORITY.body : PRIORITY.user)
   }
 
   /** One place of the pointer over the window, with no button down. */
@@ -225,6 +331,14 @@ export class Director {
     if (!this.rubs.push(point, onHead, now) || this.aloft)
       return
     this.lastActivity = now
+    if (this.life.stopSulk()) {
+      this.forgetAfter()
+      this.play({ face: 'shy' }, PRIORITY.body)
+      return
+    }
+    if (this.life.touch())
+      return
+    this.petting.touch(now)
     const rubbing = this.rubbing
     if (rubbing && now - rubbing.at < RUB_HOLD_MS) {
       rubbing.at = now
@@ -258,6 +372,16 @@ export class Director {
 
   /** The motion state of the body. `vx` and `vy` are the speed of the pointer while held, and of the body in the air. */
   motion(state: BodyState, vx = 0, vy = 0, impact?: Impact): void {
+    const landedFromThrow = this.inThrow && state === 'landing'
+    this.moveBody(state, vx, vy, impact)
+    this.life.moved(this.body === 'landing' ? 'standing' : this.body)
+    if (state !== 'air')
+      this.inThrow = false
+    if (landedFromThrow && !this.options.calm())
+      this.life.thrown()
+  }
+
+  private moveBody(state: BodyState, vx: number, vy: number, impact: Impact | undefined): void {
     const now = this.options.clock.now()
     const before = this.body
     switch (state) {
@@ -286,8 +410,10 @@ export class Director {
           if (before === 'held') {
             this.landed()
             thrown = Math.hypot(vx, vy) >= THROW_SPEED
-            if (thrown)
+            if (thrown) {
+              this.inThrow = true
               this.throws = [...this.throws.filter(at => now - at < THROW_WINDOW_MS), now]
+            }
           }
         }
         this.maxFall = Math.max(this.maxFall, vy)
@@ -319,6 +445,7 @@ export class Director {
           this.play({ mark: 'dust' }, PRIORITY.body)
         else if (this.trigger(heavy ? 'landHeavy' : 'landLight') && before === 'air')
           this.reactAfter(heavy)
+        this.ledgeAt = Number.NEGATIVE_INFINITY
         return
       }
       case 'sitting': {
@@ -346,9 +473,16 @@ export class Director {
   /** How she takes a throw, once she stands again: by how hard she landed, and how often she was thrown. */
   private reactAfter(heavy: boolean): void {
     this.forgetAfter()
+    const ledge = this.options.clock.now() - this.ledgeAt < LEDGE_MEMORY_MS
     const callback = (): void => {
       this.after = undefined
       const now = this.options.clock.now()
+      // The window went from under her: she looks up at where it was.
+      if (ledge) {
+        if (this.play({ face: 'puzzled', action: 'lookUp' }, PRIORITY.body))
+          this.options.stage.gaze(0, 1, 1500)
+        return
+      }
       const tooMany = this.throws.filter(at => now - at < THROW_WINDOW_MS).length >= THROWS_TOO_MANY
       this.trigger(tooMany ? 'thrownAgain' : heavy ? 'thrownHeavy' : 'thrownLight')
     }
@@ -362,7 +496,7 @@ export class Director {
   // The idle time
   // ---------------------------------------------------------------------------
 
-  private schedule(name: 'fidget' | 'blink' | 'gaze', min: number, spread: number, run: () => void): void {
+  private schedule(name: 'blink' | 'gaze', min: number, spread: number, run: () => void): void {
     if (!this.running)
       return
     const callback = (): void => {
@@ -383,24 +517,6 @@ export class Director {
       && !(this.current && this.options.clock.now() < this.current.until)
   }
 
-  private fidget(): void {
-    if (!this.resting)
-      return
-    const base = this.body === 'sitting' ? IDLE_SITTING : IDLE_STANDING
-    const hour = this.options.hour()
-    const night = hour >= 23 || hour < 6
-    const bored = this.options.clock.now() - this.lastActivity >= BORED_AFTER_MS
-    // The sleepy and the bored ones are listed more than once, so they come often.
-    const pool = [
-      ...base,
-      ...(night ? [...IDLE_NIGHT, ...IDLE_NIGHT, ...IDLE_NIGHT] : []),
-      ...(bored ? [...IDLE_BORED, ...IDLE_BORED] : []),
-    ].filter(item => item.face !== this.lastFidget?.face || item.action !== this.lastFidget?.action)
-    const next = pool[Math.min(pool.length - 1, Math.floor(this.options.random() * pool.length))]!
-    if (this.play(next, PRIORITY.idle))
-      this.lastFidget = next
-  }
-
   /** A blink runs beside the other actions, so it takes no priority. */
   private blink(): void {
     if (this.options.calm() || this.aloft)
@@ -411,7 +527,7 @@ export class Director {
 
   /** Now and then she looks toward the pointer for a moment. */
   private glance(): void {
-    if (!this.resting)
+    if (!this.resting || this.life.occupied)
       return
     const place = this.options.cursor?.()
     if (place)

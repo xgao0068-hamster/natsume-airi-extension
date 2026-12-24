@@ -26,7 +26,7 @@ describe('the build', { timeout: 30_000 }, () => {
   it('packages the body bundle and executable next to the main entry', async () => {
     const outDir = join(await tempDir(), 'natsume')
     const report = await buildExtension({ ...buildOptions, outDir })
-    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'extension.airi.json', 'main.mjs', 'natsume-input', 'natsume-windows', 'stage'])
+    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'extension.airi.json', 'main.mjs', 'natsume-input', 'natsume-play', 'natsume-windows', 'stage', 'voice.mjs'])
     expect((await readdir(join(outDir, 'stage'))).sort()).toEqual(['index.html', 'models', 'preload.cjs', 'stage.css', 'stage.js'])
     expect(report.entryFile).toBe(join(outDir, 'main.mjs'))
     const manifest = parseManifestText(await readFile(join(outDir, 'extension.airi.json'), 'utf8'))
@@ -45,7 +45,7 @@ describe('the build', { timeout: 30_000 }, () => {
     const outDir = join(await tempDir(), 'natsume')
     await buildExtension({ ...buildOptions, outDir })
     const models = join(outDir, 'stage', 'models', 'natsume')
-    expect((await readdir(models)).sort()).toEqual(['carry', 'pose-anchors.json', 'sit', 'standing'])
+    expect((await readdir(models)).sort()).toEqual(['carry', 'chin', 'hips', 'pose-anchors.json', 'sit', 'standing', 'wave'])
     for (const [pose, prefix] of [['carry', 'natsume_carry'], ['sit', 'natsume_sit']] as const) {
       expect((await readdir(join(models, pose))).sort()).toEqual(['00_front', 'multi-angle-switch.json'])
       const front = await readdir(join(models, pose, '00_front'))

@@ -5,6 +5,10 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { parseMultiAngleManifest } from './multi-angle'
+import type { PoseId } from './pose'
+
+import { GESTURE_NAMES, GESTURES, isGesture } from '../../shared/performances'
+import { swingValue } from './gesture'
 import { anchorsUrl, DEFAULT_POSE_ID, POSE_IDS, PRELOAD_POSE_IDS, poseOfMotion, POSES, poseManifestUrl } from './pose'
 import { parsePoseAnchors } from './pose-anchors'
 
@@ -20,7 +24,7 @@ function readJson(path: string): any {
  */
 const ALL_FACES = ['angry', 'sad', 'shy', 'sleepy', 'smile', 'surprised']
 const SIDE_FACES = ['angry', 'sad', 'shy', 'smile', 'surprised']
-const FACES: Record<(typeof POSE_IDS)[number], Record<string, string[]>> = {
+const FACES: Record<PoseId, Record<string, string[]>> = {
   standing: {
     front: ALL_FACES,
     l34: SIDE_FACES,
@@ -31,6 +35,9 @@ const FACES: Record<(typeof POSE_IDS)[number], Record<string, string[]>> = {
   },
   carry: { front: ALL_FACES },
   sit: { front: ALL_FACES },
+  wave: { front: ALL_FACES },
+  chin: { front: ALL_FACES },
+  hips: { front: ALL_FACES },
 }
 
 describe('poses', () => {
@@ -86,9 +93,9 @@ describe.each(POSE_IDS)('the suite of the %s pose', (id) => {
     expect(manifest.angles.map(angle => angle.key)).toEqual(directions)
   })
 
-  it('uses the switch rules of the design: 4 degrees of hysteresis and a 90 ms crossfade', () => {
+  it('uses the switch rules of the design: 4 degrees of hysteresis, and a 90 ms crossfade or 150 ms for a gesture', () => {
     expect(manifest.hysteresisDeg).toBe(4)
-    expect(manifest.crossfadeMs).toBe(90)
+    expect(manifest.crossfadeMs).toBe(isGesture(id) ? 150 : 90)
   })
 
   it('has every file that each direction refers to', () => {
@@ -149,5 +156,35 @@ describe.each(POSE_IDS)('the suite of the %s pose', (id) => {
       for (const key of ['ParamBodyAngleX', 'ParamBodyAngleY', 'ParamBodyAngleZ', 'ParamBodyLean', 'ParamArmLSwing', 'ParamArmRSwing', 'ParamBustY'])
         expect(ids.has(key), `${id} ${angle.key}: ${key}`).toBe(true)
     }
+  })
+})
+
+describe('the models of the gestures (PRO-1237)', () => {
+  const front = (name: string): string => join(stageDir, 'models/natsume', name, '00_front')
+
+  it('has the parameters that a gesture moves and limits, in the model of its pose', () => {
+    for (const name of GESTURE_NAMES) {
+      const display = readJson(join(front(name), `natsume_${name}.cdi3.json`))
+      const ids = new Set(display.Parameters.map((parameter: any) => parameter.Id))
+      const gesture = GESTURES[name]
+      const used = [...Object.keys('limits' in gesture ? gesture.limits : {}), ...('swing' in gesture ? [gesture.swing.parameter] : [])]
+      for (const parameter of used)
+        expect(ids.has(parameter), `${name}: ${parameter}`).toBe(true)
+    }
+  })
+
+  it('waves the way the motion file of the art does', () => {
+    const motion = readJson(join(front('wave'), 'wave.motion3.json'))
+    const segments: number[] = motion.Curves.find((curve: any) => curve.Id === 'ParamWave').Segments
+    // The first point, and then `[0, t, value]` for each straight segment.
+    const points: Array<[number, number]> = [[segments[0]!, segments[1]!]]
+    for (let i = 2; i < segments.length; i += 3) {
+      expect(segments[i]).toBe(0)
+      points.push([segments[i + 1]!, segments[i + 2]!])
+    }
+    const period = GESTURES.wave.swing.periodMs
+    expect(period).toBe(motion.Meta.Duration * 1000)
+    for (const [seconds, value] of points.slice(0, -1))
+      expect(swingValue('wave', seconds * 1000)!.value, `at ${seconds}`).toBeCloseTo(value, 1)
   })
 })
