@@ -19,6 +19,7 @@ import type { Spring } from './spring'
 import type { Tempo } from './tempo'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, isGesture } from '../../shared/performances'
+import { DRAWN_FROM, OWN_FACE_ACTIONS } from './drawn-face'
 import { BRIDGE_LEAD_MS, BRIDGE_MS, bridgeLook, bridgeWeight, createFaceWeights, createGazeJump, facePartOf, shimmerAt, startleShake } from './face-life'
 import { BODY_EPSILON, BODY_KEYS, limitSquash, REDUCED_FIGURE_SCALE } from './figure-motion'
 import {
@@ -36,7 +37,6 @@ import {
 } from './performance-data'
 import { hasSettled, restingSpring, stepSpring } from './spring'
 import { ACTION_TEMPO, liftProgress, stepProgress, TEMPOS } from './tempo'
-import { DRAWN_FROM } from './drawn-face'
 
 /** The time constant of the fade of a face. It is 95 % in three times this. */
 const FACE_TAU_MS = 130
@@ -193,6 +193,8 @@ interface FaceLayer {
   /** How much of each part of the face is on, and when it appeared. */
   parts: FaceWeights
   shownAt: number
+  /** The last time that it was asked for. */
+  askedAt: number
 }
 
 interface Playing {
@@ -372,9 +374,15 @@ export function createPerformer(options: PerformerOptions = {}) {
       return faces.map(layer => ({ name: layer.name, weight: lively() ? layer.parts.weight('eye') : layer.weight }))
     },
 
-    /** The face that was asked for and is still on, unless it is a weak one. The drawn features go by it. */
+    /**
+     * The face that was asked for and is still on, unless it is a weak one, or an action with a face of its own
+     * came after it and runs now. The drawn features go by it.
+     */
     wantedFace(nowMs: number): FaceName | undefined {
-      return faces.findLast(layer => layer.target >= DRAWN_FROM && nowMs < layer.until)?.name
+      const layer = faces.findLast(item => item.target >= DRAWN_FROM && nowMs < item.until)
+      if (!layer || (playing && OWN_FACE_ACTIONS.has(playing.name) && playing.startedAt >= layer.askedAt))
+        return undefined
+      return layer.name
     },
 
     /** Turns the rhythm of the actions, or the order of the parts of a face, off and on. */
@@ -403,13 +411,14 @@ export function createPerformer(options: PerformerOptions = {}) {
         return false
       let layer = faces.find(item => item.name === name)
       if (!layer) {
-        layer = { name, weight: 0, target: 0, until: 0, idle, parts: createFaceWeights(before ? BRIDGE_LEAD_MS : 0), shownAt: nowMs }
+        layer = { name, weight: 0, target: 0, until: 0, idle, parts: createFaceWeights(before ? BRIDGE_LEAD_MS : 0), shownAt: nowMs, askedAt: nowMs }
         faces.push(layer)
       }
       if (fresh)
         layer.shownAt = nowMs
       layer.target = clamp(intensity, 0, 1)
       layer.until = nowMs + holdMs
+      layer.askedAt = nowMs
       layer.idle = idle
       if (fresh) {
         faceAt = nowMs

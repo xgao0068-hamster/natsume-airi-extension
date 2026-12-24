@@ -9,7 +9,7 @@
  * It does not touch the page or Live2D, so a test can run it. `drawn-face-layer.ts` puts the result on a model.
  */
 
-import type { FaceName } from '../../shared/performances'
+import type { ActionName, FaceName } from '../../shared/performances'
 import type { ExtraPart, EyePart, MouthPart } from './drawn-face-art'
 
 import { POP_MS } from './drawn-face-art'
@@ -77,6 +77,11 @@ export const SWAP_OUT_MS = 70
 export const SWAP_IN_MS = 100
 /** A face that is weaker than this has no drawn features. */
 export const DRAWN_FROM = 0.5
+/**
+ * The actions that bring a face of their own: the curtsy and the five with her hands. While one plays that
+ * began after a face was asked for, the drawn features of that face are taken back, so hers shows.
+ */
+export const OWN_FACE_ACTIONS: ReadonlySet<ActionName> = new Set<ActionName>(['curtsy', 'curtsyLight', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch'])
 /** The time that the moving pictures are drawn at when nothing may move. */
 const STILL_MS = 2000
 /** The faces that a sleeping one goes to without waking: the bubble only shrinks. */

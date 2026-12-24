@@ -3,7 +3,7 @@ import type { DrawnFaceInput, DrawnFrame } from './drawn-face'
 
 import { describe, expect, it } from 'vitest'
 
-import { ACT_NAMES, FACE_NAMES, FACE_SYMBOLS, resolveFaceName } from '../../shared/performances'
+import { ACT_NAMES, ACTION_MS, FACE_NAMES, FACE_SYMBOLS, resolveFaceName } from '../../shared/performances'
 import { createDrawnFace, DRAWN_FACES, SWAP_IN_MS, SWAP_OUT_MS } from './drawn-face'
 import { BUBBLE_PERIOD_MS, bubbleRadius, piecesOf, POP_MS } from './drawn-face-art'
 import { FACES } from './performance-data'
@@ -183,5 +183,41 @@ describe('the face that the performer was asked for', () => {
     expect(performer.wantedFace(3100)).toBeUndefined()
     performer.setFace('starEyes', 4000, { intensity: 0.2 })
     expect(performer.wantedFace(4000)).toBeUndefined()
+  })
+})
+
+describe('an action that brings a face of its own', () => {
+  const OWN = ['curtsy', 'curtsyLight', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch'] as const
+
+  function asked() {
+    const performer = createPerformer({ random: () => 0.5 })
+    performer.step(0)
+    performer.setFace('starEyes', 0, { holdMs: 60_000 })
+    return performer
+  }
+
+  it('takes the drawn features back while it plays, and they come again after it', () => {
+    for (const name of OWN) {
+      const performer = asked()
+      performer.play(name, 1000)
+      performer.step(1016)
+      expect(performer.wantedFace(1016), name).toBeUndefined()
+      const after = 1000 + ACTION_MS[name] * 1.5
+      performer.step(after)
+      expect(performer.wantedFace(after), name).toBe('starEyes')
+    }
+  })
+
+  it('gives way to a face that is asked for after it began, and other actions take nothing back', () => {
+    const performer = asked()
+    performer.play('giggle', 1000)
+    performer.setFace('catSmile', 1500)
+    performer.step(1516)
+    expect(performer.wantedFace(1516)).toBe('catSmile')
+
+    const nodding = asked()
+    nodding.play('nod', 1000)
+    nodding.step(1016)
+    expect(nodding.wantedFace(1016)).toBe('starEyes')
   })
 })

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { CLOSE_AT, createDrawnFace, MOUTH_FLOOR } from './drawn-face'
 import { EYE_PARTS } from './drawn-face-art'
 import { createFaceLayer, FACE_TEXTURE_SLOT, fitAffine, measureFace, packSprites, quadsOf, spritesOf, writeFaceParameters } from './drawn-face-layer'
+import { REFINE } from './softness'
 
 /** The meshes of a small face, in the order that the model draws them. The eyes, the mouth, a hand, then hair. */
 const IDS = [
@@ -164,6 +165,13 @@ describe('the meshes that the drawn features go by', () => {
 })
 
 describe('the drawn frame on the model', () => {
+  // The draw order and the places go by the meshes of the face. The hair gets more points at load
+  // (`mesh-refine.ts`), and none of the face may, or the places measured on them would change.
+  it('goes by meshes that get no more points at load', () => {
+    for (const id of IDS.filter(id => /Eye|Iris|Irides|Nose|Mouth/.test(id)))
+      expect(REFINE.names.test(id), id).toBe(false)
+  })
+
   it('draws the pictures once, after the mouth and under a hand before it and the hair', () => {
     const { core } = fakeCore()
     const { renderer, drawn, drawAll } = fakeRenderer()
