@@ -77,9 +77,10 @@ describe('how she hangs while she is held (PRO-1246)', () => {
 
   it('gives the speed of her swing when she is let go, and stands upright soon after', () => {
     const t = hold()
-    t.run(1000, 1000)
+    // Long enough to hang straight again, so that the stop is the only thing that swings her.
+    t.run(3000, 1000)
     let frames = t.run(16, 0)
-    // To the moment that she passes upright on her way to the right, which is where she is fastest.
+    // To just past upright after the stop, on the fast way.
     for (let i = 0; i < 60 && !(frames.at(-1)!.angle < 0); i += 1)
       frames = t.run(16, 0)
     const sway = t.pendulum.release()
