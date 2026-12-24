@@ -1,0 +1,265 @@
+/**
+ * Her lines and the judgements that go with them. The port of `natsume-desktop/lines.lua`, for the watchers
+ * that moved. Every time is given in seconds since 1970, and read in the local time zone.
+ *
+ * A line can be changed or switched off (`overrides`, the setting `desktop.lineOverrides`): a new text takes
+ * the place of the old one, and `-` means that the line is not said.
+ */
+
+/** The keys and texts of `L.LINES` of `lines.lua`. `lines.test.ts` compares the two. */
+export const LINE_TABLE: ReadonlyArray<readonly [string, string]> = Object.freeze([
+  ['greet.hello', '……早。'],
+  ['greet.noEvent', '今天没排日程，别睡回去。'],
+  ['back', '回来了。'],
+  ['back.long', '去了一个多小时。'],
+  ['event', '还有 {分钟} 分钟：{日程}。'],
+  ['event.link', '⌘空格 回车就能进会议。'],
+  ['bedtime', '……都 {时间} 了。'],
+  ['bedtime.chat', '……都 {时间} 了。还在聊？'],
+  ['sit', '坐了 {分钟} 分钟了。站起来走两步。'],
+  ['tea.sit', '……泡了红茶。站起来，过来喝。'],
+  ['tea.menu', '……泡好了。喝吧，不苦。'],
+  ['battery.20', '电量 20%。去插电。'],
+  ['battery.10', '10% 了，再不插就关机了。'],
+  ['battery.ac', '……接上了。'],
+  ['net.down', '网断了。'],
+  ['net.up', '网好了。'],
+  ['meeting.in', '……我先躲开。'],
+  ['meeting.out', '开完了？'],
+  ['download', '下好了：{文件}。点我一下在访达里打开。'],
+  ['download.many', '下好了 {个数} 个。点我一下在访达里打开。'],
+  ['shot', '截到了。点我一下，把上面的字认出来。'],
+  ['claude.wait', 'Claude 在等你点头：{项目}。'],
+  ['claude.done', 'Claude 做完了：{项目}，{时长}。'],
+  ['study.start', '……开始了。我在旁边看书。'],
+  ['study.more', '嗯。再陪你 {分钟} 分钟。'],
+  ['study.done', '{分钟} 分钟到了。推进了多少？'],
+  ['study.stop', '嗯。'],
+  ['study.rested', '休息好了。'],
+  ['translate', '要翻译吗？'],
+  ['meal.back', '回来了。吃的什么？'],
+  ['meal.lunch', '……午饭呢？'],
+  ['meal.dinner', '……晚饭呢？'],
+  ['out.back', '回来了。{日程}顺利吗？'],
+  ['overdue', '『{提醒}』拖了 {天} 天了。'],
+  ['days', '……第 {天} 天了。还挺能坚持。'],
+  ['notice.late', '……{时间} 了，你连着弄了 {时长}。存一下，剩下的明天再说。'],
+  ['notice.lateStuck', '……{时间} 了，又卡着。这会儿转不动很正常，先睡，明天再看。'],
+  ['notice.stuck', '……一直报错？点我一下，帮你问问。'],
+  ['notice.rough', '……还卡着？歇五分钟，喝口茶。'],
+  ['notice.care.tired', '……{哪天}说累。今天好点没？'],
+  ['notice.care.upset', '……{哪天}那件烦心事，过去了吗？'],
+  ['notice.care.unwell', '……{哪天}说不舒服。现在呢？'],
+  ['notice.care.stress', '……{哪天}压力挺大的样子。今天别一口气全扛。'],
+  ['notice.care.sleep', '……{哪天}说睡不着。后来睡着了没？'],
+])
+
+const DEFAULTS = new Map(LINE_TABLE)
+/** The key of a fixed line by its default text. */
+const BY_TEXT = new Map(LINE_TABLE.filter(([, text]) => !text.includes('{')).map(([key, text]) => [text, key]))
+
+/** The names of the variables in the lines, as Lua has them. */
+const VARIABLES: Readonly<Record<string, string>> = Object.freeze({
+  '分钟': 'minutes', '日程': 'schedule', '个数': 'count', '时长': 'duration', '哪天': 'whichDay', '提醒': 'reminder', '天': 'days', '文件': 'file',
+})
+
+export interface CalendarEvent {
+  start: number
+  end?: number
+  title?: string
+  allDay?: boolean
+  declined?: boolean
+  link?: boolean
+  loc?: string
+}
+
+export interface Weather {
+  text?: string
+  min?: number
+  max?: number
+  rain?: number
+}
+
+const pad = (value: number): string => String(value).padStart(2, '0')
+
+/** The date of a day, with the day turning at `cut` o'clock. */
+export function dayKey(time: number, cut = 0): string {
+  const date = new Date((time - cut * 3600) * 1000)
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+export function hm(time: number): string {
+  const date = new Date(time * 1000)
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+export function minuteOfDay(time: number): number {
+  const date = new Date(time * 1000)
+  return date.getHours() * 60 + date.getMinutes()
+}
+
+/** `10 点` or `10:30`. */
+export function clockWord(time: number): string {
+  const date = new Date(time * 1000)
+  return date.getMinutes() === 0 ? `${date.getHours()} 点` : `${date.getHours()}:${pad(date.getMinutes())}`
+}
+
+/** `00:30` as the minute of the day. Empty or wrong: `undefined`, which means off. */
+export function parseHM(text: string): number | undefined {
+  const match = /^\s*(\d\d?):(\d\d)\s*$/.exec(text)
+  if (!match)
+    return undefined
+  const hour = Number(match[1])
+  const minute = Number(match[2])
+  return hour > 23 || minute > 59 ? undefined : hour * 60 + minute
+}
+
+/** Whether the minute is in the time from `bed` to 05:00. */
+export function inBedWindow(now: number, bed: number | undefined, end = 5 * 60): boolean {
+  if (bed === undefined)
+    return false
+  const mod = (value: number): number => ((value % 1440) + 1440) % 1440
+  return mod(now - bed) < mod(end - bed)
+}
+
+/** The first event with a time that has not started yet, before `until`. */
+export function firstEvent(events: readonly CalendarEvent[] | undefined, now: number, until?: number): CalendarEvent | undefined {
+  let best: CalendarEvent | undefined
+  for (const event of events ?? []) {
+    if (!event.allDay && !event.declined && event.start > now && (until === undefined || event.start < until) && (!best || event.start < best.start))
+      best = event
+  }
+  return best
+}
+
+export function rainy(weather: Weather | undefined): boolean {
+  return weather !== undefined && ((weather.text ?? '').includes('雨') || (weather.rain ?? 0) >= 60)
+}
+
+export const TEA_FROM = 14 * 60 + 30
+export const TEA_TO = 16 * 60 + 30
+export const teaTime = (minute: number): boolean => minute >= TEA_FROM && minute < TEA_TO
+
+/** `11:30-13:30` as the two minutes of the day. Empty or wrong: off. */
+export function mealRange(text: string): [number, number] | undefined {
+  const match = /^\s*(\d\d?:\d\d)\s*(?:-|\u2013|~)\s*(\d\d?:\d\d)\s*$/.exec(text)
+  if (!match)
+    return undefined
+  const from = parseHM(match[1]!)
+  const to = parseHM(match[2]!)
+  return from === undefined || to === undefined || to <= from ? undefined : [from, to]
+}
+
+/** The event that ended while you were away, outside, and not online: the one that ended last. */
+export function outEvent(events: readonly CalendarEvent[] | undefined, from: number, to: number): CalendarEvent | undefined {
+  let best: CalendarEvent | undefined
+  for (const event of events ?? []) {
+    const end = event.end
+    const place = (event.loc ?? '').toLowerCase()
+    if (end === undefined || event.allDay || event.link || end <= from || end > to || place.trim() === '')
+      continue
+    if (/^\s*https?:\/\//.test(place) || place.includes('zoom.us'))
+      continue
+    if (!best || end > best.end!)
+      best = event
+  }
+  return best
+}
+
+export const SOLAR_TERMS: Readonly<Record<string, string>> = Object.freeze({
+  '2026-02-04': '立春', '2026-05-05': '立夏', '2026-08-07': '立秋', '2026-11-07': '立冬', '2026-12-22': '冬至',
+  '2027-02-04': '立春', '2027-05-06': '立夏', '2027-08-08': '立秋', '2027-11-07': '立冬', '2027-12-22': '冬至',
+  '2028-02-04': '立春', '2028-05-05': '立夏', '2028-08-07': '立秋', '2028-11-07': '立冬', '2028-12-21': '冬至',
+  '2029-02-03': '立春', '2029-05-05': '立夏', '2029-08-07': '立秋', '2029-11-07': '立冬', '2029-12-21': '冬至',
+  '2030-02-04': '立春', '2030-05-05': '立夏', '2030-08-07': '立秋', '2030-11-07': '立冬', '2030-12-22': '冬至',
+})
+
+/**
+ * The words for the end of the greeting: the solar term of today. The first cold and the first heat of the
+ * year need the weather, which the extension does not read.
+ */
+export function season(day: string): string | undefined {
+  const term = SOLAR_TERMS[day]
+  return term === undefined ? undefined : `今天${term}。`
+}
+
+export class Lines {
+  overrides: Readonly<Record<string, string>> = {}
+
+  /** The line with its variables filled. `undefined` when it is switched off. */
+  t(key: string, variables: Readonly<Record<string, string | number>> = {}): string | undefined {
+    const override = Object.hasOwn(this.overrides, key) ? this.overrides[key] : undefined
+    if (override === '-')
+      return undefined
+    const text = override !== undefined && override.trim() !== '' ? override : DEFAULTS.get(key) ?? ''
+    return text.replace(/\{(.*?)\}/g, (found, name: string) => {
+      const value = variables[VARIABLES[name] ?? name] ?? variables[name]
+      return value === undefined ? found : String(value)
+    })
+  }
+
+  /** A fixed line by its default text: the changed one, or `undefined` when it is off. Other text stays. */
+  fix(text: string | undefined): string | undefined {
+    const key = text === undefined ? undefined : BY_TEXT.get(text)
+    return key === undefined ? text : this.t(key)
+  }
+
+  greet(weather: Weather | undefined, event: CalendarEvent | undefined, tail?: string): string {
+    const degree = (value: number | undefined): number => Math.floor((value ?? 0) + 0.5)
+    let out = this.t('greet.hello') ?? ''
+    if (weather?.text)
+      out += `今天${weather.text}，${degree(weather.min)}–${degree(weather.max)} 度${rainy(weather) ? '，带伞' : ''}。`
+    if (event)
+      return `${out}第一件事是 ${hm(event.start)} 的${event.title ?? '日程'}。${tail ?? ''}`
+    return out + (this.t('greet.noEvent') ?? '') + (tail ?? '')
+  }
+
+  back(awaySeconds: number): string | undefined {
+    return this.t(awaySeconds >= 3600 ? 'back.long' : 'back')
+  }
+
+  outBack(event: CalendarEvent): string | undefined {
+    return this.t('out.back', { schedule: event.title ?? '' })
+  }
+
+  /** `event`: the first one after the night, or `undefined`. `tally`: the words about today, or `undefined`. */
+  bedtime(now: number, event: CalendarEvent | undefined, tally?: string): string | undefined {
+    const start = this.t('bedtime', { '时间': hm(now) })
+    if (start === undefined)
+      return undefined
+    const out = start + (tally ?? '')
+    if (!event)
+      return `${out}去睡。`
+    let clock = clockWord(event.start)
+    if (!clock.endsWith('点'))
+      clock += ' '
+    return `${out}明天 ${clock}有${event.title ?? '事'}，去睡。`
+  }
+
+  bedtimeChat(now: number): string | undefined {
+    return this.t('bedtime.chat', { '时间': hm(now) })
+  }
+
+  sit(minutes: number): string | undefined {
+    return this.t('sit', { minutes })
+  }
+
+  battery(which: 10 | 20 | 'ac'): string | undefined {
+    return this.t(which === 'ac' ? 'battery.ac' : which === 10 ? 'battery.10' : 'battery.20')
+  }
+
+  net(up: boolean): string | undefined {
+    return this.t(up ? 'net.up' : 'net.down')
+  }
+}
+
+/** The step that the battery went down over, from `before` to `now` in percent. */
+export function batteryCross(before: number | undefined, now: number | undefined): 10 | 20 | undefined {
+  if (before === undefined || now === undefined)
+    return undefined
+  if (before > 10 && now <= 10)
+    return 10
+  if (before > 20 && now <= 20)
+    return 20
+  return undefined
+}

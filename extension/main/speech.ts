@@ -157,6 +157,14 @@ export class Speech {
     return true
   }
 
+  /** A line that she says by herself. It is aloud only when nothing that the sender knows forbids it. */
+  own(text: string, japanese: string | undefined, voiced: boolean): void {
+    if (voiced && !this.settings.muted && !this.listening && !this.meeting)
+      this.line(text, japanese, 0)
+    else
+      this.options.bubble(text)
+  }
+
   command(command: Extract<ControlCommand, { type: 'voice-stop' | 'voice-hold' | 'voice-config' | 'voice-gate' | 'app-open-hold' }>): void {
     switch (command.type) {
       case 'voice-stop':

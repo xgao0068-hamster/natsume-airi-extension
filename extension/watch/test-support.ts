@@ -1,0 +1,138 @@
+/** A time and a host that the tests of the watchers move by hand. */
+import type { DeskFlags, DeskItem } from '../shared/desk'
+import type { Facts } from './context'
+import type { WatchInbound, WatchOutbound } from './messages'
+import type { Scheduler } from './say'
+import type { DeskConfigPatch } from './settings'
+import type { Stored } from './state'
+
+import { Japanese } from '../voice/ja'
+import { Host } from './host'
+
+/** A local time on a day of November 2026, in seconds. The lines read the local time, so no zone is fixed. */
+export function at(hour: number, minute = 0, day = 2, second = 0): number {
+  return new Date(2026, 10, day, hour, minute, second).getTime() / 1000
+}
+
+interface Timer {
+  at: number
+  order: number
+  callback: () => void
+}
+
+export class FakeTime implements Scheduler {
+  private timers: Timer[] = []
+  private order = 0
+
+  constructor(public time = at(10)) {}
+
+  now = (): number => this.time
+
+  after = (seconds: number, callback: () => void): (() => void) => {
+    const timer = { at: this.time + Math.max(0, seconds), order: this.order++, callback }
+    this.timers.push(timer)
+    return () => {
+      this.timers = this.timers.filter(item => item !== timer)
+    }
+  }
+
+  get pending(): number {
+    return this.timers.length
+  }
+
+  /** Moves forward, and runs what falls due in order. */
+  advance(seconds: number): void {
+    const target = this.time + seconds
+    for (;;) {
+      const due = this.timers
+        .filter(timer => timer.at <= target)
+        .sort((a, b) => a.at - b.at || a.order - b.order)[0]
+      if (!due)
+        break
+      this.timers = this.timers.filter(timer => timer !== due)
+      this.time = Math.max(this.time, due.at)
+      due.callback()
+    }
+    this.time = target
+  }
+}
+
+export const HS_FLAGS: DeskFlags = { meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false }
+
+export interface RigOptions {
+  now?: number
+  items?: DeskItem[]
+  state?: Stored['state']
+  config?: DeskConfigPatch
+}
+
+export function rig(options: RigOptions = {}) {
+  const time = new FakeTime(options.now ?? at(10))
+  const stored: Stored = { state: { ...options.state }, config: { ...options.config } }
+  const sent: Array<WatchOutbound & { time: number }> = []
+  const net = { online: true, up: true, probes: 0 }
+  let saves = 0
+  const host = new Host({
+    time,
+    stored,
+    save: () => saves += 1,
+    japanese: new Japanese(),
+    send: message => sent.push({ ...message, time: time.now() }),
+    online: () => net.online,
+    probe: async () => {
+      net.probes += 1
+      return net.up
+    },
+  })
+  const handle = (message: WatchInbound): void => host.handle(message)
+  const of = <T extends WatchOutbound['type']>(type: T) => sent.filter((message): message is Extract<WatchOutbound, { type: T }> & { time: number } => message.type === type)
+  let idle = 0
+  let locked = false
+  const self = {
+    time,
+    host,
+    stored,
+    sent,
+    net,
+    get saves() {
+      return saves
+    },
+    of,
+    said: () => of('desk.say'),
+    texts: () => of('desk.say').map(line => line.text),
+    /** What Hammerspoon sees. It is then connected. */
+    hs: (flags: Partial<DeskFlags> = {}) => handle({ v: 1, type: 'desk.hs', connected: true, ...HS_FLAGS, ...flags }),
+    gone: () => handle({ v: 1, type: 'desk.hs', connected: false, ...HS_FLAGS }),
+    main: (flags: Partial<Record<'hidden' | 'meeting' | 'dnd' | 'game' | 'fullscreen' | 'held', boolean>> = {}) =>
+      handle({ v: 1, type: 'desk.main', hidden: false, meeting: false, dnd: false, game: false, fullscreen: false, held: false, ...flags }),
+    system: (event: 'lock' | 'unlock' | 'suspend' | 'resume' | 'power') => handle({ v: 1, type: 'desk.system', event }),
+    handle,
+    idle(seconds: number, screenLocked = locked) {
+      idle = seconds
+      locked = screenLocked
+      handle({ v: 1, type: 'desk.tick', idle, locked })
+    },
+    /** Time passes with the idle time growing when you are away, and staying when you work. */
+    pass(seconds: number, keep = idle) {
+      for (let left = seconds; left > 0; left -= 1) {
+        handle({ v: 1, type: 'desk.tick', idle: keep, locked })
+        time.advance(Math.min(1, left))
+      }
+      idle = keep
+    },
+    /** Answers the newest question to Hammerspoon. */
+    facts(facts: Facts) {
+      const ask = of('desk.ask').at(-1)!
+      handle({ v: 1, type: 'desk.facts', id: ask.id, ...facts })
+    },
+    /** Locks, is away, and opens the screen again. */
+    away(seconds: number) {
+      self.system('lock')
+      time.advance(seconds)
+      self.system('unlock')
+    },
+  }
+  host.handle({ v: 1, type: 'desk.start', items: options.items ?? ['unlock', 'sitting', 'meal', 'battery', 'net'] })
+  self.idle(5)
+  return self
+}

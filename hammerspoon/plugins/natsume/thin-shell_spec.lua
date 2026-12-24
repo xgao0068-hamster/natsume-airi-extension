@@ -856,7 +856,15 @@ local function handed(moved, opts)
   function control.identity() return "a" end
   function control.listen(onEvent) w.event = onEvent end
   function control.listening() return opts.listening ~= false end
-  function control.moved(done) done(moved) end
+  function control.moved(done) if not opts.noAnswer then done(opts.moved and opts.moved() or moved) end end
+  -- 状态观察的那几句（PRO-1251）
+  function control.encodeDesk(flags) return tostring(flags.meeting) end
+  function control.desk(flags) record("desk", tostring(flags.meeting)); return true end
+  function control.encodeConfig(config) return tostring(config.greet) end
+  function control.deskConfig(config) record("deskConfig", config.greet); return true end
+  function control.deskSpent(kind) record("spent", kind); return true end
+  function control.deskEvent(name) record("deskEvent", name); return true end
+  function control.deskFacts(id, facts) record("facts", { id = id, facts = facts }); return true end
   function control.say(text, delivered) record("say", text); if delivered then delivered(true) end; return true end
   function control.line(id, text, japanese, delivered)
     record("line", { id = id, text = text, japanese = japanese })
@@ -887,6 +895,7 @@ local function handed(moved, opts)
     switches = function() return w.switches end,
     listening = function() return w.listening == true end,
     meeting = function() return false end,
+    desk = opts.desk and function() return opts.desk end,
     now = function() return w.clock end,
     after = function(seconds, fn) local t = { seconds = seconds, fn = fn, stop = function(self) self.stopped = true end }; w.timers[#w.timers + 1] = t; return t end,
     log = function() end,
@@ -999,6 +1008,76 @@ it("接管了 app-open：语音命令开始时请扩展先别说打开的应用"
   eq(w.svc.takes("app-open"), true)
   w.svc.turn("task_started")
   eq(#w.kinds("appHold"), 1)
+end)
+
+T.section("状态观察归扩展（PRO-1251）：按扩展的回报走")
+
+-- natsume-desktop 的 remote 服务（假的）：记扩展叫它做了什么
+local function fakeRemote()
+  local r = { calls = {}, meeting = false, greet = true }
+  function r.flags() return { meeting = r.meeting } end
+  function r.config() return { greet = r.greet } end
+  function r.said(kind, text) r.calls[#r.calls + 1] = { "said", kind, text } end
+  function r.mark(key, value) r.calls[#r.calls + 1] = { "mark", key, value } end
+  function r.nag(sit, meal) r.calls[#r.calls + 1] = { "nag", sit, meal } end
+  function r.facts(what, cb) r.calls[#r.calls + 1] = { "facts", what }; cb({ tally = "今天。" }) end
+  return r
+end
+
+it("还不知道扩展接管了什么时，这几项先按着不起；声音不算在内", function()
+  local w = handed({}, { noAnswer = true })
+  for item in pairs(S.DESK_ITEMS) do eq(w.svc.takes(item), true, item) end
+  eq(w.svc.takes("voice"), false)
+end)
+
+it("回报里没有的不算接管；接管了的才算", function()
+  local w = handed({ voice = true, sitting = true }, { desk = fakeRemote() })
+  eq(w.svc.takes("sitting"), true); eq(w.svc.takes("net"), false); eq(w.svc.takes("unlock"), false)
+end)
+
+it("接管了哪一项：不出声的理由和设置告诉扩展，变了才发；一项都没接管就不发", function()
+  local none = handed({ voice = true }, { desk = fakeRemote() })
+  none.svc.deskSpent("download"); none.svc.deskEvent("tea")
+  eq(#none.kinds("desk"), 0); eq(#none.kinds("spent"), 0); eq(#none.kinds("deskEvent"), 0)
+  local r = fakeRemote()
+  local w = handed({ voice = true, net = true }, { desk = r })
+  w.svc.tick(); w.svc.tellDesk()
+  same(w.kinds("desk"), { "false" }); same(w.kinds("deskConfig"), { true })
+  r.meeting = true
+  w.svc.tellDesk()
+  eq(#w.kinds("desk"), 2); eq(#w.kinds("deskConfig"), 1)
+  w.svc.deskSpent("download"); w.svc.deskEvent("tea")
+  same(w.kinds("spent"), { "download" }); same(w.kinds("deskEvent"), { "tea" })
+end)
+
+it("扩展的 said / mark / nag / ask 交给 remote；ask 的答复带着同一个编号回去", function()
+  local r = fakeRemote()
+  local w = handed({ voice = true, meal = true }, { desk = r })
+  w.event("said", { kind = "meal", text = "……午饭呢？" })
+  w.event("mark", { key = "greetDay", value = "2026-11-02" })
+  w.event("nag", { sit = false, meal = true })
+  w.event("ask", { id = 7, what = "bed" })
+  same(r.calls, { { "said", "meal", "……午饭呢？" }, { "mark", "greetDay", "2026-11-02" }, { "nag", false, true }, { "facts", "bed" } })
+  same(w.kinds("facts"), { { id = 7, facts = { tally = "今天。" } } })
+end)
+
+it("扩展断开：这几项马上回到这边，不等下一次回报", function()
+  local up = true
+  local w = handed({ voice = true, net = true, sitting = true }, { up = function() return up end, desk = fakeRemote() })
+  eq(w.svc.takes("net"), true)
+  up = false
+  w.svc.tick()
+  eq(w.svc.takes("net"), false); eq(w.svc.takes("sitting"), false)
+  eq(w.svc.takes("voice"), true)
+end)
+
+it("扩展的观察进程停了（回报里没了）：下一跳就回到这边", function()
+  local set = { voice = true, net = true }
+  local w = handed({}, { moved = function() return set end, desk = fakeRemote() })
+  eq(w.svc.takes("net"), true)
+  set = { voice = true }
+  w.svc.tick()
+  eq(w.svc.takes("net"), false)
 end)
 
 T.done()

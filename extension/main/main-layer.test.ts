@@ -6,7 +6,9 @@ import type { Rect } from './ports'
 import type { StageWindowPort } from './stage-window'
 import type { ChildEvents } from './supervisor'
 import type { SpawnVoice } from './voice-child'
+import type { PowerEvent, SpawnWatch } from './desk'
 import type { VoiceInbound } from '../voice/messages'
+import type { WatchInbound } from '../watch/messages'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -151,6 +153,8 @@ async function setup(options: SetupOptions = {}) {
   const sockets: FakeSocket[] = []
   const children: Array<{ events: ChildEvents, sent: BodyInbound[], killed: boolean }> = []
   const voices: Array<{ events: Parameters<SpawnVoice>[0], sent: VoiceInbound[], killed: boolean }> = []
+  const desks: Array<{ events: Parameters<SpawnWatch>[0], sent: WatchInbound[], killed: boolean }> = []
+  const powerCallbacks: Array<(event: PowerEvent) => void> = []
   const cursor = { x: 0, y: 0 }
   const writes: Array<{ path: string, text: string }> = []
   const systemCallbacks: Array<(kind: 'wake' | 'unlock' | 'screens') => void> = []
@@ -241,6 +245,18 @@ async function setup(options: SetupOptions = {}) {
         return { send: message => child.sent.push(message), kill: () => (child.killed = true) }
       },
     },
+    desk: {
+      checkAssets: async () => true,
+      spawn: (handlers) => {
+        const child = { sent: [] as WatchInbound[], killed: false, events: handlers }
+        desks.push(child)
+        return { send: message => child.sent.push(message), kill: () => (child.killed = true) }
+      },
+      watchPower: (callback) => {
+        powerCallbacks.push(callback)
+        return () => {}
+      },
+    },
     checkAssets: async () => ({ stage: options.stage ?? true, body: options.body ?? false }),
     createStageWindow: (bounds) => {
       if (options.failWindow)
@@ -315,7 +331,7 @@ async function setup(options: SetupOptions = {}) {
     for (const watcher of [...shownWatchers])
       watcher()
   }
-  return { layer, deps, clock, logger, events, windows, sockets, chats, children, voices, official, officialShowsItself, shownWatchers, quitListeners, screens, cursor, socketPath, writes, systemCallbacks, systemWatch, win: () => windows[windows.length - 1] as FakeStageWindow }
+  return { layer, deps, clock, logger, events, windows, sockets, chats, children, voices, desks, powerCallbacks, official, officialShowsItself, shownWatchers, quitListeners, screens, cursor, socketPath, writes, systemCallbacks, systemWatch, win: () => windows[windows.length - 1] as FakeStageWindow }
 }
 
 type Fixture = Awaited<ReturnType<typeof setup>>
@@ -2332,5 +2348,116 @@ describe('main layer: physics that has weight (PRO-1246)', () => {
     await sendCommand(t.socketPath, { v: 1, type: 'home' })
     expect(t.win().bounds).toEqual(away)
     expect(t.children[0]?.sent.at(-2)).toEqual({ v: 1, type: 'body.home', windowX: HOME.x, windowY: HOME.y })
+  })
+})
+
+describe('the desktop watchers (PRO-1251)', () => {
+  const FLAGS = { meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false }
+
+  async function watched(moved: string) {
+    const t = await setup({ moved })
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    t.voices[0]?.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    const send = async (command: object) => JSON.parse((await talk(t.socketPath, `${JSON.stringify({ v: 1, ...command })}\n`, 1))[0] ?? '{}') as Record<string, unknown>
+    const toWatch = <T extends WatchInbound['type']>(type: T) => t.desks.at(-1)!.sent.filter(message => message.type === type)
+    const fromWatch = (message: object) => t.desks.at(-1)!.events.onMessage({ v: 1, ...message })
+    const bubbles = () => t.win().toStage.filter(message => message.type === 'bubble.show').map(message => message.text)
+    const voiceSays = () => t.voices.at(-1)?.sent.filter(message => message.type === 'voice.say') ?? []
+    const subscribe = async () => {
+      const socket = connect(t.socketPath)
+      cleanups.push(async () => void socket.destroy())
+      const received = { text: '' }
+      socket.on('data', chunk => (received.text += chunk.toString('utf8')))
+      socket.write('{"v":1,"type":"subscribe"}\n')
+      await vi.waitFor(() => expect(received.text).toContain('"ok":true'))
+      return { socket, received }
+    }
+    return { ...t, send, toWatch, fromWatch, bubbles, voiceSays, subscribe }
+  }
+
+  const BATTERY = { type: 'desk.say', kind: 'battery', pose: 'akimbo', text: '电量 20%。去插电。', voiced: false }
+
+  it('starts no watch process without a watcher in `moved`, or without her voice', async () => {
+    for (const moved of ['voice\n', 'battery\nsitting\n'])
+      expect((await watched(moved)).desks, moved).toHaveLength(0)
+  })
+
+  it('takes over only what the watch process runs, and holds her until that was asked', async () => {
+    const t = await watched('voice\nbattery\nunlock\n')
+    // The return and the meal share one path, so `unlock` alone does not move.
+    expect(t.toWatch('desk.start')).toEqual([{ v: 1, type: 'desk.start', items: ['battery'] }])
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    t.fromWatch({ type: 'desk.running', items: ['battery'] })
+    t.clock.advance(1000)
+    expect(t.toWatch('desk.main').at(-1)).toMatchObject({ held: true })
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice', 'battery'] })
+    t.clock.advance(1000)
+    expect(t.toWatch('desk.main').at(-1)).toMatchObject({ held: false, hidden: false })
+  })
+
+  it('shows a line of a watcher, says it when it is voiced, and tells the subscriber the kind', async () => {
+    const t = await watched('voice\nbattery\n')
+    const { received } = await t.subscribe()
+    t.fromWatch(BATTERY)
+    expect(t.bubbles()).toContain('电量 20%。去插电。')
+    expect(t.voiceSays()).toEqual([])
+    t.fromWatch({ type: 'desk.say', kind: 'meal', pose: 'tray', text: '……午饭呢？', voiced: true })
+    expect(t.voiceSays()).toMatchObject([{ text: '……午饭呢？' }])
+    await vi.waitFor(() => expect(received.text).toContain('{"v":1,"event":"said","kind":"meal","text":"……午饭呢？"}'))
+    // Only the lines that go into the record of the chat carry their words.
+    expect(received.text).toContain('{"v":1,"event":"said","kind":"battery"}')
+    expect(t.logger.text).not.toContain('午饭')
+  })
+
+  it('drops the line while she is hidden, and tells nobody that it was said', async () => {
+    const t = await watched('voice\nbattery\n')
+    const { received } = await t.subscribe()
+    await t.send({ type: 'hide' })
+    t.fromWatch(BATTERY)
+    t.clock.advance(1000)
+    expect(t.toWatch('desk.main').at(-1)).toMatchObject({ hidden: true })
+    t.fromWatch({ type: 'desk.nag', sit: true, meal: false })
+    await vi.waitFor(() => expect(received.text).toContain('"event":"nag"'))
+    expect(received.text).not.toContain('"event":"said"')
+    expect(t.bubbles()).not.toContain('电量 20%。去插电。')
+  })
+
+  it('passes on what Hammerspoon saw, and forgets it when Hammerspoon goes', async () => {
+    const t = await watched('voice\nbattery\n')
+    t.fromWatch({ type: 'desk.running', items: ['battery'] })
+    const { socket } = await t.subscribe()
+    expect(t.toWatch('desk.sync')).toHaveLength(1)
+    expect(await t.send({ type: 'desk', ...FLAGS, meeting: true })).toEqual({ v: 1, ok: true })
+    expect(t.toWatch('desk.hs').at(-1)).toEqual({ v: 1, type: 'desk.hs', connected: true, ...FLAGS, meeting: true })
+    socket.destroy()
+    await vi.waitFor(() => expect(t.toWatch('desk.hs').at(-1)).toMatchObject({ connected: false, meeting: false }))
+  })
+
+  it('gives the watch process the lock, the power, and a pat on the head', async () => {
+    const t = await watched('voice\nsitting\n')
+    t.powerCallbacks[0]!('lock')
+    expect(t.toWatch('desk.system')).toEqual([{ v: 1, type: 'desk.system', event: 'lock' }])
+    t.win().fromStage({ v: 1, type: 'body.tap', part: 'head' })
+    expect(t.toWatch('desk.event')).toEqual([{ v: 1, type: 'desk.event', name: 'head-tap' }])
+  })
+
+  it('leaves the watchers with Hammerspoon when the watch process fails for good', async () => {
+    const t = await watched('voice\nbattery\n')
+    t.fromWatch({ type: 'desk.running', items: ['battery'] })
+    for (let i = 0; i < 3; i += 1) {
+      t.desks.at(-1)!.events.onExit('1')
+      t.clock.advance(500)
+    }
+    expect(t.desks).toHaveLength(3)
+    expect(t.layer.isStarted).toBe(true)
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect(t.logger.text).toContain('desk-disabled')
+  })
+
+  it('stops the watch process with the layer', async () => {
+    const t = await watched('voice\nbattery\n')
+    await t.layer.dispose()
+    expect(t.desks[0]!.killed).toBe(true)
   })
 })

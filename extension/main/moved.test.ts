@@ -23,6 +23,10 @@ describe('the file of what was moved', () => {
     expect(await read('  app-open \r\n')).toEqual(['app-open'])
   })
 
+  it('moves the desktop watchers, one line each', async () => {
+    expect(await read('net\nunlock\nsitting\nmeal\nbattery\n')).toEqual(['unlock', 'sitting', 'meal', 'battery', 'net'])
+  })
+
   it('moves each item of its lines, and ignores a line that it does not know', async () => {
     expect(await read('voice\nfuture\napp-open\n')).toEqual(['voice', 'app-open'])
   })

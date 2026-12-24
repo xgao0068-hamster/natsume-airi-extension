@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { AiriChatState, ControlCommand, ControlEvent, FallEntry, VoiceEvent } from '../shared'
+import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, VoiceEvent } from '../shared'
 import type { Guard } from './guard'
 import type { LineEvent } from './line-buffer'
 import type { Logger } from './ports'
@@ -30,6 +30,8 @@ export interface ControlSocketOptions {
   readMoved?: () => readonly string[]
   /** The subscriber is gone and no other one took its place. */
   onSubscriberGone?: () => void
+  /** A connection subscribed. */
+  onSubscribed?: () => void
   /** Connections at the same time. More are closed at once. The default is 8. */
   maxConnections?: number
   /** A connection that sends nothing for this time is closed. The default is 60 seconds. */
@@ -41,6 +43,8 @@ export interface ControlSocket {
   publish: (event: ControlEvent) => boolean
   /** Writes a voice event to the subscriber, if there is one. */
   publishVoice: (event: VoiceEvent) => void
+  /** Writes an event of the watchers to the subscriber, if there is one. */
+  publishDesk: (event: DeskEvent) => void
   close: () => Promise<void>
 }
 
@@ -143,6 +147,10 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
     if (subscriber && usable(subscriber))
       reply(subscriber, { ...event })
   }
+  function publishDesk(event: DeskEvent): void {
+    if (subscriber && usable(subscriber))
+      reply(subscriber, { ...event })
+  }
 
   const server = createServer(guard('control-connection', (socket: Socket) => {
     if (connections.size >= maxConnections) {
@@ -176,6 +184,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
           socket.setTimeout(0)
           logger.info(logLine('control-subscribed'))
           reply(socket, { ok: true })
+          options.onSubscribed?.()
           continue
         }
         if (parsed.value.type === 'airi-state') {
@@ -232,7 +241,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
 
   logger.info(logLine('control-socket-listening'))
-  return { ok: true, socket: { publish, publishVoice, close: () => closeServer(server, connections, path) } }
+  return { ok: true, socket: { publish, publishVoice, publishDesk, close: () => closeServer(server, connections, path) } }
 }
 
 async function closeServer(server: Server, connections: Set<Socket>, path: string): Promise<void> {

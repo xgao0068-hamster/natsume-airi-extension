@@ -134,6 +134,7 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
       [fromOutDir.slice(0, -'.mjs'.length)]: options.entry ?? join(options.repoRoot, 'extension', 'main', 'index.ts'),
       [relative(outDir, join(dirname(entryFile), 'body'))]: join(bodySourceDir, 'process.ts'),
       [relative(outDir, join(dirname(entryFile), 'voice'))]: join(options.repoRoot, 'extension', 'voice', 'process.ts'),
+      [relative(outDir, join(dirname(entryFile), 'watch'))]: join(options.repoRoot, 'extension', 'watch', 'process.ts'),
     },
     outdir: outDir,
     outExtension: { '.js': '.mjs' },

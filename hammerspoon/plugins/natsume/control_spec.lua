@@ -11,6 +11,7 @@ local function world(opts)
   opts = opts or {}
   local w = { sockets = {}, timers = {}, logs = {}, present = opts.present ~= false }
   w.client = C.new({
+    decode = opts.decode,
     path = function() return opts.path == nil and "/tmp/natsume.sock" or opts.path end,
     exists = function() return w.present end,
     socket = function(callback)
@@ -398,6 +399,57 @@ it("订阅到的声音事件带着句子的编号和时长", function()
   s.callback('{"v":1,"event":"speaking","id":3,"ms":1200}\n')
   s.callback('{"v":1,"event":"silent","id":4}\n')
   same(got, { { "speaking", 3, 1200 }, { "silent", 4 } })
+end)
+
+T.section("状态观察的那几句（PRO-1251）")
+
+it("订阅到的 said / mark / ask / nag 带着字段交过去；解不开的不理", function()
+  local w = world({ decode = hs.json.decode })
+  local got = {}
+  w.client.listen(function(word, event) got[#got + 1] = { word, event } end)
+  local s = w.sockets[1]
+  s.connectDone()
+  s.callback('{"v":1,"ok":true}\n')
+  s.callback('{"v":1,"event":"said","kind":"meal","text":"……午饭呢？"}\n')
+  s.callback('{"v":1,"event":"mark","key":"greetDay","value":"2026-11-02"}\n')
+  s.callback('{"v":1,"event":"ask","id":7,"what":"bed"}\n')
+  s.callback('{"v":1,"event":"nag","sit":true,"meal":false}\n')
+  s.callback('{"v":1,"event":"said",\n')
+  eq(#got, 4)
+  eq(got[1][1], "said"); eq(got[1][2].kind, "meal"); eq(got[1][2].text, "……午饭呢？")
+  eq(got[2][1], "mark"); eq(got[2][2].value, "2026-11-02")
+  eq(got[3][1], "ask"); eq(got[3][2].id, 7); eq(got[3][2].what, "bed")
+  eq(got[4][1], "nag"); eq(got[4][2].sit, true); eq(got[4][2].meal, false)
+end)
+
+it("没有 JSON 解码器：这几个事件不理，别的照常", function()
+  local w = world()
+  local got = {}
+  w.client.listen(function(word) got[#got + 1] = word end)
+  local s = w.sockets[1]
+  s.connectDone()
+  s.callback('{"v":1,"ok":true}\n')
+  s.callback('{"v":1,"event":"said","kind":"meal"}\n')
+  s.callback('{"v":1,"event":"touch"}\n')
+  same(got, { "touch" })
+end)
+
+it("发出去的行：desk、desk-config、desk-spent、desk-event、desk-facts", function()
+  local w = world()
+  local flags = {}
+  for _, key in ipairs(C.DESK_FLAGS) do flags[key] = false end
+  w.client.desk(flags)
+  w.client.deskConfig({ greet = false })
+  w.client.deskSpent("download")
+  w.client.deskEvent("tea")
+  w.client.deskFacts(3, { tally = "今天。" })
+  local lines = {}
+  for i, s in ipairs(w.sockets) do s.connectDone(); lines[i] = s.written[1] end
+  eq(lines[1], w.client.encodeDesk(flags) .. "\n")
+  eq(lines[2], '{"v":1,"type":"desk-config","config":{"greet":false}}\n')
+  eq(lines[3], '{"v":1,"type":"desk-spent","kind":"download"}\n')
+  eq(lines[4], '{"v":1,"type":"desk-event","name":"tea"}\n')
+  eq(lines[5], '{"v":1,"type":"desk-facts","id":3,"tally":"今天。"}\n')
 end)
 
 T.done()

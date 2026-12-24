@@ -23,6 +23,8 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `airi-session-guard.ts` | The function that runs in the official main page and fills an empty chat selection. |
 | `reactions.ts` | The rules for the reaction to an answer: the face table, the mouth time, the bubble text. Pure functions. |
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
+| `process-child.ts` | The same for the voice and the watch processes (`voice-child.ts`, `desk.ts`). |
+| `speech.ts`, `desk.ts`, `moved.ts` | What moved from Hammerspoon: her lines, the watchers, and the file that names them. |
 | `director.ts`, `triggers.ts`, `gestures.ts` | What she does and when: the table of triggers, the priority, and the rub and the shake of the pointer. |
 | `life/` | What she does with herself: the daily scenes, the watch of the pointer, the nap, the evening sky, the back turn after a throw, petting, and fading. |
 | `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
@@ -361,6 +363,17 @@ and the left side of the window while she stands on the Dock. Nothing else is ke
 number, not a place on a window. The layer reads it when it starts, writes it one second after the last
 change, and writes what is left when it stops. A file that is missing, longer than 1 KB, or wrong is
 no place. The file is written with the mode `0600` and without a synchronous call.
+
+## The watchers
+
+The status observers of Hammerspoon (`unlock`, `sitting`, `meal`, `battery`, `net`) run in a utility process
+of their own (`extension/watch/`, built as `watch.mjs`), only when the file `moved` has one of them and
+`voice`. It is supervised apart from the body and the voice: after three failures in a row the watchers go
+back to Hammerspoon. `desk.ts` gives it what only the main process can read (idle time, lock, sleep, power,
+the state of her window), shows the lines that it picks, and passes what goes to and from Hammerspoon over
+the control socket (`desk`, `desk-config`, `desk-spent`, `desk-event`, `desk-facts`, and the events `said`,
+`mark`, `ask`, `nag`). The log has the kind of a line and the reason, never its text. The behaviour is
+listed in `hammerspoon-move-batch2.md`.
 
 ## Her voice
 

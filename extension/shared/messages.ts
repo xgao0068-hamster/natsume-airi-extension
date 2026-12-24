@@ -20,6 +20,7 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
+import { deskConfigSchema, deskFactsEntries, deskFlagEntries } from './desk'
 import { ACT_NAMES, ACTION_NAMES, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
 
@@ -483,6 +484,16 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('voice-gate'), muted: boolean(), listening: boolean(), meeting: boolean() }),
   /** A voice command of the sender started: say nothing about an opened application for a moment. */
   strictObject({ v: version, type: literal('app-open-hold') }),
+  /** The reasons to be quiet that only the sender knows, for the watchers that moved to the extension. */
+  strictObject({ v: version, type: literal('desk'), ...deskFlagEntries }),
+  /** The `desktop.*` settings of the sender. What it leaves out is the default. */
+  strictObject({ v: version, type: literal('desk-config'), config: deskConfigSchema }),
+  /** The sender said a line of this kind: it counts for the hour. */
+  strictObject({ v: version, type: literal('desk-spent'), kind: pipe(string(), maxLength(32)) }),
+  /** The tea of the menu, or "move your wrist": the time at the desk starts anew. */
+  strictObject({ v: version, type: literal('desk-event'), name: picklist(['tea', 'sit-reset']) }),
+  /** The answer to the event `ask` with the same `id`. */
+  strictObject({ v: version, type: literal('desk-facts'), id: pipe(sequence, minValue(1)), ...deskFactsEntries }),
   /** A question: the answer is `{"v":1,"ok":true,"moved":[...]}` with what the extension took over. */
   strictObject({ v: version, type: literal('moved') }),
   strictObject({
@@ -506,6 +517,17 @@ export type VoiceEvent
   = | { event: 'speaking', id: number, ms: number }
     | { event: 'spoke', id: number }
     | { event: 'silent', id: number }
+
+/**
+ * What the subscriber is told of the watchers that moved. `said`: a line of this kind was shown. `mark`: keep
+ * this day, so that Hammerspoon can take over again. `ask`: answer with `desk-facts`. `nag`: she just told
+ * you to stand up or to eat.
+ */
+export type DeskEvent
+  = | { event: 'said', kind: string, text?: string }
+    | { event: 'mark', key: string, value: string }
+    | { event: 'ask', id: number, what: 'greet' | 'bed' | 'back' }
+    | { event: 'nag', sit: boolean, meal: boolean }
 
 /** Whether the official chat can answer now. See `main/airi-chat-state.ts`. */
 export const AIRI_CHAT_STATES = ['idle', 'answering', 'no-model', 'no-session', 'unknown'] as const

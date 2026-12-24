@@ -22,7 +22,11 @@ function Me.start(D)
     return function() local c = C.use("chat"); if c then c.open() end end
   end
   local askedAt = nil      -- 刚问过「……午饭呢？」的时间；之后离开过就清掉（摸她时「……吃了没？」，watch/touch.lua）
-  function Me.nagged() return askedAt ~= nil and D.now() - askedAt < 30 * 60 end
+  local function theirs() return D.owned ~= nil and D.owned("meal") end
+  function Me.nagged()
+    if theirs() then return D.remoteNag ~= nil and D.remoteNag.meal end
+    return askedAt ~= nil and D.now() - askedAt < 30 * 60
+  end
   local function say(k, text)
     -- 端着咖啡托盘问（咖啡待机，用户已确认的 P05；状态自带那句就是「午饭呢？咖啡不算。」，11-12 美术资源盘点接上）
     D.say("meal", "tray", text, { claim = 8, onClick = onClick(text), done = function(ok)
@@ -35,7 +39,7 @@ function Me.start(D)
 
   -- 你回来了（unlock.lua 调）：在饭点回来、离开 ≥ 30 分钟 → 返回要说的那句（并记下这顿问过了）；不是就 nil
   function D.mealBack(away)
-    if D.cfg.meal == false then return nil end
+    if D.cfg.meal == false or theirs() then return nil end
     local m = nowMin()
     for _, ml in ipairs(meals) do
       local x, y = L.mealRange(D.cfg[ml.key])
@@ -64,6 +68,7 @@ function Me.start(D)
   end
 
   local function tryAsk(why)
+    if theirs() then return end
     if D.cfg.meal == false or D.now() < nextTry then return end
     local m = nowMin()
     for _, ml in ipairs(meals) do

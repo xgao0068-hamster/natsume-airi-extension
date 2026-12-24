@@ -106,6 +106,8 @@ function S.new(D)
     if not list then return end
     for i = #list, 1, -1 do if list[i].kind == kind and list[i].key == key then table.remove(list, i) end end
   end
+  -- A line said by a watcher in the extension: the next one here keeps its distance too.
+  D.holdNext = function() nextAt = D.now() + S.GAP end
   local function say(kind, pose, text, opts)
     opts = opts or {}
     text = D.L.fix(text)                                    -- 第七批 10：改过的台词、关掉的那句（L.fix 认默认原文）
@@ -220,6 +222,7 @@ function S.new(D)
       if opts.onClick and N.claimClick then N.claimClick(opts.claim or 8, opts.onClick) end
       D.log("say", { kind = kind, pose = pose, text = logText })
       if D.emit then D.emit("said", kind) end               -- 11-07：说了哪条（watch/notice.lua 看催睡、久坐刚说过没有）
+      if D.ctx.emit then D.ctx.emit("desktop.said", kind) end   -- the extension counts it too (thin-shell.lua)
       if opts.done then opts.done(true) end
     end
     try()
