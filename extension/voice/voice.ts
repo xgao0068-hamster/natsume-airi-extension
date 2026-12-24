@@ -83,9 +83,9 @@ export class Voice {
   }
 
   /** Makes the sounds of the lines that are said often, without playing them. */
-  async warm(lines: readonly string[] = WARM_LINES): Promise<void> {
-    const all = lines.flatMap(line => this.options.japanese.all(line)).filter(speakable)
-    await Promise.all(all.map(line => this.options.synth.get(line, false).catch(() => undefined)))
+  async warm(lines: readonly string[] = [...WARM_LINES, ...this.options.japanese.sentences()]): Promise<void> {
+    const all = new Set(lines.flatMap(line => this.options.japanese.all(line)).filter(speakable))
+    await Promise.all([...all].map(line => this.options.synth.get(line, false).catch(() => undefined)))
   }
 
   private silent(line: Line): void {

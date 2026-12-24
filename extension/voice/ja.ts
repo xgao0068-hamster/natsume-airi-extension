@@ -173,6 +173,11 @@ export class Japanese {
     return out
   }
 
+  /** The sentences that have ways of their own in the data. */
+  sentences(): string[] {
+    return Object.keys(this.data.sentences)
+  }
+
   /** A name in the Japanese reading, or `undefined` for a Chinese name that has none. */
   name(text: string): string | undefined {
     const reading = this.data.names[text]

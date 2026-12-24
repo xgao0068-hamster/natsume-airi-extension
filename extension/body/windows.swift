@@ -140,10 +140,11 @@ private func watchApps(parent: pid_t) {
         (NSWorkspace.didLaunchApplicationNotification, "launched"),
         (NSWorkspace.didActivateApplicationNotification, "activated"),
     ]
-    let observers = kinds.map { name, kind in
-        center.addObserver(forName: name, object: nil, queue: .main) { note in
+    var observers: [NSObjectProtocol] = []
+    for (name, kind) in kinds {
+        observers.append(center.addObserver(forName: name, object: nil, queue: .main) { note in
             report(kind, note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
-        }
+        })
     }
     defer { observers.forEach { center.removeObserver($0) } }
     report("ready", NSWorkspace.shared.frontmostApplication)

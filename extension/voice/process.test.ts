@@ -53,6 +53,7 @@ async function setup() {
   return {
     dir,
     clock,
+    voice: running.voice,
     spawned,
     asked,
     tell: (message: VoiceInbound) => receive({ data: message }),
@@ -105,6 +106,14 @@ describe('the voice process', () => {
     expect(p.spawned.join()).not.toContain(KEY)
     for (const name of await readdir(p.dir))
       expect(name + await readFile(join(p.dir, name), 'latin1')).not.toContain(KEY)
+  })
+
+  it('makes the sounds of the lines said often ahead of time, the sentences of the data too, and plays none', async () => {
+    const p = await setup()
+    await p.voice.warm()
+    // One from the fixed list, one that is only in `japanese-lines.json`.
+    expect(p.asked).toEqual(expect.arrayContaining(['ちょっと待って。', '休憩はおしまい。']))
+    expect(p.spawned).toEqual([])
   })
 
   it('beats while it runs', async () => {
