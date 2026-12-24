@@ -27,6 +27,7 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/symbols.ts`, `src/symbol-art.ts`, `src/symbol-view.ts` | The comic marks beside her head: the rules, the drawings, and their canvas. |
 | `preview/` | The offline preview, for development. The build does not copy it. |
 | `src/mouth.ts` | The mouth while she speaks. |
+| `src/resolution.ts` | How sharp the canvas is: it follows the ratio of the screen, up to 2. |
 | `src/pointer.ts` | The drag message for a pointer event, with the time of the event. |
 | `src/bridge.ts`, `src/geometry.ts`, `src/opacity-filter.ts` | The checked bridge, rectangle helpers, and the fade filter. |
 
