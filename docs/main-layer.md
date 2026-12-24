@@ -445,9 +445,32 @@ keychain with `/usr/bin/security`; the key stays in memory and goes only into th
 follows the proxy settings of the system.
 
 With `app-open`, the body process runs `natsume-windows --apps` and applies the rule of `app-open.ts` to
-its events and to the window list.
+its events and to the window list. It runs for the greeting below too, also without `app-open`.
 
 One exception to the rule that the extension sends no app name to a model: the line that she says for an
 application that Raycast opened has the name in it. When the cache has no sound for that line, its Japanese
 goes to the voice service (Fish Audio), as with Hammerspoon. Only the sentence that is spoken goes there,
 with nothing else. The name is not logged and goes nowhere else.
+
+## When you call Raycast
+
+The body process tells that the panel of Raycast came (`body.panel`, with its middle), by the same rule that
+says whether it is on the screen. `raycast-greet.ts` decides what she does: a curtsy and a greeting, only a
+nod within 20 seconds of the call before, a light curtsy with no words while she is quiet or muted or in a
+meeting, and nothing while she is hidden, in a game, held, or in the air. A panel that is there already when
+the watch begins is not a call. The lines and the times are in `shared/greetings.ts`. The switch is in her
+menu, is on at first, and is kept in `raycast-greet.json` beside her other files.
+
+Her voice says a greeting only when the file `moved` has `voice`; without it there is the curtsy only. The
+sounds of all greetings are made when the voice process starts. A sound that is not there within 400 ms is
+left out that time.
+
+The panel is seen at the next look at the window list, which is up to 200 ms after it came. When AIRI has the
+accessibility permission already, the helper also listens for the notifications of Raycast's windows, and
+the body looks at the list at once. The permission is never asked for. The log line `raycast-watch`
+says which of the two is in use (`observing`).
+
+The curtsy is made of the motion of her body (`curtsy` and `curtsyLight` in `performance-data.ts`) until she
+has the art of one. When that art comes, it is a row of `GESTURES` with a `ms` of 1350 and its model folder;
+the motion stays as the explicit entry in `ACTIONS`.
+

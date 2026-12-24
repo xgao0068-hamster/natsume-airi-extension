@@ -35,32 +35,42 @@ function peaks(values: readonly number[]): number[] {
 }
 
 /** A swing that starts at an angle and is let go. */
-function released(angle: number) {
+function released(angle: number, soft = true) {
   const swing = createHairSwing()
+  swing.setSoft(soft)
   run(swing, 0, 100)
   swing.kick(angle)
   return run(swing, 100, 2000)
 }
 
 describe('the pendulum of the hair (PRO-1245)', () => {
-  it('swings past once and a half before it is still', () => {
+  it('swings past once, softly, and hardly back again (PRO-1261)', () => {
     const start = 20 * DEGREE
     const found = peaks(released(start).map(frame => frame.short))
+    const clear = found.slice(1).filter(peak => peak > start * 0.1)
+    expect(clear).toHaveLength(1)
+    expect(clear[0]!).toBeGreaterThan(start * 0.15)
+    expect(clear[0]!).toBeLessThan(start * 0.3)
+  })
+
+  it('swings past once and a half in the quick way that the preview can still show', () => {
+    const start = 20 * DEGREE
+    const found = peaks(released(start, false).map(frame => frame.short))
     const clear = found.slice(1).filter(peak => peak > start * 0.1)
     expect(clear).toHaveLength(2)
     expect(clear[0]!).toBeGreaterThan(start * 0.25)
     expect(clear[0]!).toBeLessThan(start * 0.45)
   })
 
-  it('is still after about 0.6 seconds, and a long lock a little later', () => {
+  it('is still within a second, and a long lock later (PRO-1261)', () => {
     const start = 20 * DEGREE
     const frames = released(start)
     const settled = (key: 'short' | 'long'): number =>
       frames.findLast(frame => Math.abs(frame[key]) > start * 0.05)!.atMs
     expect(settled('short')).toBeGreaterThan(350)
-    expect(settled('short')).toBeLessThan(700)
+    expect(settled('short')).toBeLessThan(900)
     expect(settled('long')).toBeGreaterThan(settled('short'))
-    expect(settled('long')).toBeLessThan(950)
+    expect(settled('long')).toBeLessThan(1200)
     expect(frames.at(-1)).toMatchObject({ short: 0, long: 0 })
   })
 

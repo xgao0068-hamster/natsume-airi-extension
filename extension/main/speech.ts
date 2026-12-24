@@ -10,6 +10,7 @@ import type { Clock, Logger } from './ports'
 import type { SpawnVoice, VoiceEventMessage } from './voice-child'
 
 import { LIMITS } from '../shared'
+import { GREETING_TIMES } from '../shared/greetings'
 import { logLine } from './ports'
 import { VoiceSupervisor } from './voice-child'
 
@@ -129,18 +130,46 @@ export class Speech {
     return this.options.moved.has('app-open') && this.appWatch ? ['voice', 'app-open'] : ['voice']
   }
 
+  /** She may not be heard now: muted, listening to you, or a meeting. */
+  get silenced(): boolean {
+    return this.settings.muted || this.listening || this.meeting || this.seenMeeting
+  }
+
+  /** A line of hers is on its way or is heard. */
+  get speaking(): boolean {
+    return this.lines.size > 0
+  }
+
   /** A bubble of somebody else: a sound that starts later does not bring the old text back. */
   bubbleChanged(): void {
     this.bubbleOf = undefined
   }
 
-  /** Shows the line and says it. The caller has checked that she may be heard. */
-  line(text: string, japanese: string | undefined, sender: number): void {
+  /**
+   * Her greeting when you call Raycast. A sound that is not there in a moment is not waited for: there is only
+   * the bubble this time. The caller has checked that she may be heard.
+   */
+  greet(text: string, japanese: string): void {
+    this.line(text, japanese, 0, GREETING_TIMES.soundWaitMs)
+  }
+
+  /**
+   * Shows the line and says it. The caller has checked that she may be heard. With `waitMs`, the sound is
+   * dropped when it is not there in that time.
+   */
+  line(text: string, japanese: string | undefined, sender: number, waitMs?: number): void {
     const id = ++this.count
     this.options.bubble(text)
     this.lines.set(id, { sender, text })
     this.bubbleOf = id
-    const sent = this.supervisor?.send({ v: 1, type: 'voice.say', id, text, ...(japanese === undefined ? {} : { japanese }) })
+    const sent = this.supervisor?.send({
+      v: 1,
+      type: 'voice.say',
+      id,
+      text,
+      ...(japanese === undefined ? {} : { japanese }),
+      ...(waitMs === undefined ? {} : { waitMs }),
+    })
     if (!sent) {
       this.lines.delete(id)
       this.options.publish({ event: 'silent', id: sender })
@@ -152,7 +181,7 @@ export class Speech {
     if (this.options.clock.now() < this.appHoldUntil)
       return false
     const text = openedLine(name).slice(0, LIMITS.textChars)
-    if (this.settings.muted || this.listening || this.meeting || this.seenMeeting)
+    if (this.silenced)
       this.options.bubble(text)
     else
       this.line(text, undefined, 0)

@@ -165,6 +165,18 @@ export class Director {
     this.life.depart()
   }
 
+  /** The direction that she is turned to, in degrees. 0 is the front. */
+  get facing(): number {
+    return this.life.facing
+  }
+
+  /** You called for her: what she does of her own ends, and she faces the front. */
+  summoned(): void {
+    this.attend()
+    this.forgetAfter()
+    this.life.summoned()
+  }
+
   /** Starts the small actions of the idle time. */
   start(): void {
     if (this.running)
@@ -255,18 +267,19 @@ export class Director {
 
   /**
    * Does one thing now, when nothing of a higher priority holds her. It returns whether it did. A reaction
-   * to the desktop or to a talk that she shows counts as someone being with her.
+   * to the desktop or to a talk that she shows counts as someone being with her. With `evenQuiet` it is done
+   * while she is quiet too: the caller has seen that she may be seen.
    */
-  play(performance: Performance, priority: Priority): boolean {
-    const played = this.perform(performance, priority)
+  play(performance: Performance, priority: Priority, evenQuiet = false): boolean {
+    const played = this.perform(performance, priority, evenQuiet)
     if (played && priority === PRIORITY.desktop)
       this.attend()
     return played
   }
 
-  private perform(performance: Performance, priority: Priority): boolean {
+  private perform(performance: Performance, priority: Priority, evenQuiet = false): boolean {
     const now = this.options.clock.now()
-    if (this.options.calm() || (this.aloft && priority < PRIORITY.body))
+    if ((!evenQuiet && this.options.calm()) || (this.aloft && priority < PRIORITY.body))
       return false
     if (this.current && now < this.current.until && priority < this.current.priority)
       return false

@@ -51,6 +51,8 @@ export function startWindowScanner(
   let previousLine: string | undefined
   let stopped = false
   let failed = false
+  // A look was asked for while one was on the way.
+  let again = false
 
   function launch() {
     return spawn(executable, ['--stream', String(process.pid)], { stdio: ['pipe', 'pipe', 'ignore'] })
@@ -81,6 +83,14 @@ export function startWindowScanner(
     const now = performance.now()
     nextAt = Math.max(nextAt, now)
     timer = setTimeout(request, Math.ceil(nextAt - now))
+  }
+
+  /** Asks for the list now. The cadence goes on from here. */
+  function lookNow() {
+    again = false
+    clearTimeout(timer)
+    nextAt = performance.now()
+    request()
   }
 
   function start() {
@@ -115,7 +125,11 @@ export function startWindowScanner(
           onChange(parsed.value)
         }
         failed = false
-        if (!stopped)
+        if (stopped)
+          return
+        if (again)
+          lookNow()
+        else
           scheduleRequest()
       }
     })
@@ -127,6 +141,7 @@ export function startWindowScanner(
       clearTimeout(timeout)
       timeout = undefined
       previousLine = undefined
+      again = false
       timer = setTimeout(start, RETRY_MS)
       reportFault()
     })
@@ -137,6 +152,15 @@ export function startWindowScanner(
   start()
 
   return {
+    /** One look now, out of turn: something said that the windows may have changed. */
+    poke() {
+      if (stopped || !child)
+        return
+      if (timeout === undefined)
+        lookNow()
+      else
+        again = true
+    },
     setRate(tickHz: number) {
       const next = Math.max(IDLE_SCAN_HZ, Math.min(MAX_SCAN_HZ, tickHz))
       if (next === hz)
