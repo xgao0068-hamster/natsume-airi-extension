@@ -76,7 +76,7 @@ function load(direction: string) {
     poses: poses.map(split),
     uvs: uvsOf,
     indices: indicesOf,
-    put: (to: Float32Array[]) => {
+    put: (to: typeof now) => {
       now = to
     },
   }
