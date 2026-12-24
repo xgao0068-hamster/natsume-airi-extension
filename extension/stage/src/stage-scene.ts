@@ -41,7 +41,7 @@ import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, isGesture, resolveF
 import { frameIn } from '../../shared/stage-frame'
 import { createBodyTurn } from './body-turn'
 import { createBreath, writeBreath } from './breath'
-import { clothLines, createClothDeform, measureCloth } from './cloth-field'
+import { clothLines, clothRuleOf, createClothDeform, measureCloth } from './cloth-field'
 import { createClothSwing } from './cloth-swing'
 import { createEyelid } from './face-life'
 import { createFramePacer, paceOf } from './frame-rate'
@@ -55,7 +55,7 @@ import { BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, ID
 import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
 import { clampHead, gesturesToRelease, headLimitsOf, isLateGesture, swingValue, wantedPoseOf } from './gesture'
-import { bendTurnAt } from './hair-field'
+import { bendTurnAt, hairRuleOf } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
 import { findPins } from './hair-paint'
 import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-preview'
@@ -563,10 +563,10 @@ export class StageScene {
     // No frame ran yet, so every parameter is at its default: the hair is measured as it rests.
     loaded.hair = hairHangsAt(loaded.angle.yawDeg) ? measureHair(core as unknown as HairCore, loaded.pose) : undefined
     this.pinPaintedClothes(loaded)
-    // A sitting skirt lies on the seat.
-    if (loaded.pose !== 'sit') {
+    const clothes = clothRuleOf(loaded.pose)
+    if (clothes) {
       ;(core as unknown as { update: () => void }).update()
-      loaded.cloth = measureCloth(core as unknown as ClothCore, loaded.angle.yawDeg)
+      loaded.cloth = measureCloth(core as unknown as ClothCore, loaded.angle.yawDeg, { ...hairRuleOf(loaded.pose), ...clothes })
     }
     const looseEnds = ids.filter(id => LOOSE_END.test(id) && !(loaded.hair && HAIR_OUTPUT.test(id)))
     let pullBack: (() => void) | undefined
@@ -675,7 +675,8 @@ export class StageScene {
   /** Moves the springs of the skirt by what her waist and her window do. */
   private updateCloth(): void {
     const body = this.bodyRect
-    if (!body || this.calm || !this.skirtOn || this.shown?.pose === 'sit') {
+    // Nothing draws the springs in the low tier, so they rest and ask for no frames.
+    if (!body || this.calm || !this.skirtOn || !this.shown?.cloth || !RATES[this.governor.tier].extras) {
       this.clothSwing.stop()
       return
     }
@@ -1266,7 +1267,10 @@ export class StageScene {
     this.governor.frame(performance.now() - now, now)
   }
 
-  /** What moves now. She only breathes when none of it does: the slow motion of the art is part of that. */
+  /**
+   * What moves now. She only breathes when none of it does: the slow motion of the art is part of that, and so
+   * are a blink and the slow move of her weight, which the rest rate draws well.
+   */
   private updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
     this.pace = paceOf({
@@ -1281,8 +1285,6 @@ export class StageScene {
         this.weight.swing !== 0 || this.weight.hang !== 0 || this.weight.lean !== 0 || this.weight.knee !== 0,
         this.symbols.active.length > 0,
         this.shadowFade.moving,
-        this.breathFrame?.shifting === true,
-        this.shown?.lids.some(lid => lid.moving) === true,
         this.clothSwing.awake,
         this.streaking,
       ],

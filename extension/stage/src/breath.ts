@@ -65,11 +65,9 @@ export interface BreathFrame {
   headY: number
   bodyZ: number
   headZ: number
-  /** Her weight moves over now, so this is more than breathing. */
-  shifting: boolean
 }
 
-export const NO_BREATH: Readonly<BreathFrame> = Object.freeze({ breath: 0, bust: 0, bodyY: 0, headY: 0, bodyZ: 0, headZ: 0, shifting: false })
+export const NO_BREATH: Readonly<BreathFrame> = Object.freeze({ breath: 0, bust: 0, bodyY: 0, headY: 0, bodyZ: 0, headZ: 0 })
 
 export interface BreathInput {
   /** The face that shows the most, if any. */
@@ -141,7 +139,6 @@ export function createBreath(options: { reducedMotion?: boolean, random?: () => 
         headY: (chest - 0.5) * depth * 0.02,
         bodyZ: weight * 0.13,
         headZ: -weight * 0.05,
-        shifting: nowMs - shift.startedAt < SHIFT_MS && shift.from !== shift.to,
       }
     },
   }

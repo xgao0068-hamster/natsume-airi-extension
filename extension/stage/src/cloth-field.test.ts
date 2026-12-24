@@ -3,7 +3,8 @@ import type { Point } from './figure-motion'
 
 import { describe, expect, it } from 'vitest'
 
-import { CLOTH_LIMITS, clothLines, createClothDeform, measureCloth } from './cloth-field'
+import { CLOTH_LIMITS, clothLines, clothRuleOf, createClothDeform, measureCloth, NATSUME_CLOTH } from './cloth-field'
+import { hairRuleOf } from './hair-field'
 
 /** The places of the front model in a window of the design size. */
 const LINES: ClothLines = { x: 108, half: 70, waist: 178, hem: 254, sole: 283, legs: 16, chin: undefined, hairSide: 0, bow: undefined }
@@ -137,8 +138,17 @@ describe('the measure of a model for its skirt (PRO-1256)', () => {
     ArtMeshBackHair: [0, -0.4, 0.6, 0.6],
   }
 
+  const NAMES = { ...hairRuleOf('standing'), ...NATSUME_CLOTH }
+  const measure = (meshes: Record<string, number[]>, yawDeg: number) => measureCloth(core(meshes), yawDeg, NAMES)
+
+  it('has names for every pose but the sitting one', () => {
+    expect(clothRuleOf('standing')).toBe(NATSUME_CLOTH)
+    expect(clothRuleOf('wave')).toBe(NATSUME_CLOTH)
+    expect(clothRuleOf('sit')).toBeUndefined()
+  })
+
   it('finds the skirt and the shoes by their names', () => {
-    const model = measureCloth(core(FRONT), 0)!
+    const model = measure(FRONT, 0)!
     expect(model.half).toBeCloseTo(0.4)
     expect(model.hem).toBeCloseTo(-0.5)
     expect(model.top).toBeCloseTo(-0.09)
@@ -151,13 +161,13 @@ describe('the measure of a model for its skirt (PRO-1256)', () => {
   })
 
   it('knows the side of the long hair in a side direction, and both sides from the back', () => {
-    expect(measureCloth(core(FRONT), -90)!.hairSide).toBe(1)
-    expect(measureCloth(core(FRONT), -90)!.chin).toBeCloseTo(0.2)
-    expect(measureCloth(core(FRONT), 180)!.hairSide).toBe(0)
+    expect(measure(FRONT, -90)!.hairSide).toBe(1)
+    expect(measure(FRONT, -90)!.chin).toBeCloseTo(0.2)
+    expect(measure(FRONT, 180)!.hairSide).toBe(0)
   })
 
   it('leaves a model with no skirt or no shoes alone', () => {
-    expect(measureCloth(core({ ArtMeshFace: [0, 0, 1, 1] }), 0)).toBeUndefined()
-    expect(measureCloth(core({ ArtMeshBottomwear: [0, 0, 1, 1] }), 0)).toBeUndefined()
+    expect(measure({ ArtMeshFace: [0, 0, 1, 1] }, 0)).toBeUndefined()
+    expect(measure({ ArtMeshBottomwear: [0, 0, 1, 1] }, 0)).toBeUndefined()
   })
 })

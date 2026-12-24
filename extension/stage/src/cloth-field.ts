@@ -25,6 +25,27 @@ export interface ClothCore {
   getDrawableOpacity: (drawable: number) => number
 }
 
+/** The names of the clothes of a model. Its hair and its head are named by the rule of `hair-field.ts`. */
+export interface ClothRule {
+  skirt: RegExp
+  shoes: RegExp
+  bow: RegExp
+}
+
+export const NATSUME_CLOTH: ClothRule = Object.freeze({
+  skirt: /^ArtMeshBottomwear/,
+  shoes: /^ArtMeshFootwear/,
+  bow: /^ArtMeshNeckwear/,
+})
+
+/** The pose whose skirt does not move: it lies on the seat. A pose with other names adds a line here. */
+export const CLOTH_RULES: Readonly<Record<string, ClothRule | null>> = Object.freeze({ sit: null })
+
+export function clothRuleOf(pose: string): ClothRule | undefined {
+  const rule = CLOTH_RULES[pose]
+  return rule === null ? undefined : rule ?? NATSUME_CLOTH
+}
+
 /** The places of one model, in its own units, where `y` goes up. */
 export interface ClothModel {
   /** The middle of the skirt and half of its width. */
@@ -71,15 +92,17 @@ const WAIST_SHARE = 0.18
  * shoes by their names gives `undefined`, and is left alone.
  *
  * @param yawDeg - The direction of the model. Its long hair is measured when it does not face the front.
+ * @param names - The clothes, the hair behind, and the parts of the head. The first of these is the face.
  */
-export function measureCloth(core: ClothCore, yawDeg: number): ClothModel | undefined {
-  const skirt = boxOf(core, /^ArtMeshBottomwear/)
-  const shoes = boxOf(core, /^ArtMeshFootwear/)
+export function measureCloth(core: ClothCore, yawDeg: number, names: ClothRule & { back: RegExp, head: readonly RegExp[] }): ClothModel | undefined {
+  const skirt = boxOf(core, names.skirt)
+  const shoes = boxOf(core, names.shoes)
   if (!skirt || !shoes || !(skirt.high > skirt.low))
     return undefined
-  const face = boxOf(core, /^ArtMeshFace$/)
-  const hair = boxOf(core, /^ArtMeshBackHair/)
-  const bow = boxOf(core, /^ArtMeshNeckwear/)
+  // Only the face has its low edge at the chin, so the other parts of the head do not stand in for it.
+  const face = names.head[0] && boxOf(core, names.head[0])
+  const hair = boxOf(core, names.back)
+  const bow = boxOf(core, names.bow)
   let chin: number | undefined
   let hairSide: -1 | 0 | 1 = 0
   if (yawDeg !== 0 && hair) {

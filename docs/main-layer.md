@@ -397,7 +397,8 @@ the ground after the air makes `landing` when it has the event `landed`, and `st
 not. A frame with `impact` (she hit the ground, a side, or the top) puts the same `impact` on its
 `motion.set`: a hit in the air is not held back by the 33 ms limit, and a landing hit makes `landing`.
 While she is quiet, hidden, in a game, or in do-not-disturb, `motion.set` has `calm`, and the stage adds no
-movement of its own to the flight.
+movement of its own to the flight. When quiet turns while she sits or stands, the `motion.set` of that state is
+sent again, so the stage hears of it at once.
 The lines `……掉下来了。` (a closed window) and `……喂。` (a shaking window)
 come from the events `say-close` and `say-shake`; the body process picks the one time in three.
 

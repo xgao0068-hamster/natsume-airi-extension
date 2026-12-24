@@ -228,8 +228,6 @@ export function createGazeJump() {
 
 /** The time that an eye takes to open all the way. It shuts at once. */
 export const EYE_OPEN_MS = 140
-/** A change of the opening between two frames above this is a blink on its way. */
-const EYE_MOVES = 0.02
 
 /**
  * Lets an eye shut as fast as it is asked to, and open slowly. It takes the opening that the motions, the face,
@@ -237,21 +235,13 @@ const EYE_MOVES = 0.02
  */
 export function createEyelid() {
   let shown: number | undefined
-  let asked: number | undefined
   let lastAt = 0
-  let moving = false
   return {
     step(value: number, nowMs: number): number {
       const dt = Math.max(0, nowMs - lastAt)
       lastAt = nowMs
-      moving = asked !== undefined && Math.abs(value - asked) > EYE_MOVES
-      asked = value
       shown = shown === undefined || value <= shown ? value : Math.min(value, shown + dt / EYE_OPEN_MS)
-      moving ||= shown !== value
       return shown
-    },
-    get moving(): boolean {
-      return moving
     },
   }
 }

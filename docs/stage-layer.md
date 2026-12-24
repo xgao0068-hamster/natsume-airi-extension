@@ -217,9 +217,9 @@ are evenly apart.
 
 | State | 60 Hz | 120 Hz | 144 Hz |
 | --- | --- | --- | --- |
-| Something moves: an action or face (also a small idle one), a blink, eyes on the way, speech, hair or a skirt that still swings, a swing or a lean, a mark, a change of pose | 60 | 60 | 72 |
+| Something moves: an action or face (also a small idle one), eyes on the way, speech, hair or a skirt that still swings, a swing or a lean, a mark, a change of pose | 60 | 60 | 72 |
 | Thrown | 60 | 120 | 144 |
-| She only breathes (the slow motion of the art, and a look that is held, are part of that) | 30 | 30 | 28.8 |
+| She only breathes (the slow motion of the art, a blink, the move of her weight, and a look that is held, are part of that) | 30 | 30 | 28.8 |
 
 `governor.ts` lowers these rates:
 

@@ -1459,9 +1459,12 @@ export class MainLayer {
         this.director.stop()
     }
     this.applyVisibility(window)
-    // No motion changes when quiet turns while she sits, so the stage is told again: her seat stops or moves on.
+    // No motion changes when quiet turns while she sits or stands, so the stage is told again: her seat stops or
+    // moves on, and what the stage adds of its own stops or comes back. In the air and held, the next frame says it.
     if (this.motion === 'sitting')
       this.postToStage({ v: 1, type: 'motion.set', state: 'sitting', board: this.board, ...this.calmFlag() })
+    else if (this.motion === 'standing')
+      this.postToStage({ v: 1, type: 'motion.set', state: 'standing', ...this.calmFlag() })
     // She comes back on the Dock edge, after a meeting or a do-not-disturb time.
     if (!wasVisible && this.effectiveVisible())
       this.supervisor?.send({ v: 1, type: 'body.home' })

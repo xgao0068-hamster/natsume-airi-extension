@@ -51,8 +51,6 @@ describe('the breath (PRO-1256)', () => {
     const frames = record(50_000)
     const at = (time: number) => frames.find(frame => frame.at === time)!
     expect(at(20_000).bodyZ).toBe(0)
-    expect(at(FIRST_SHIFT_MS + 500).shifting).toBe(true)
-    expect(at(FIRST_SHIFT_MS + 2000).shifting).toBe(false)
     const first = at(FIRST_SHIFT_MS + 2000).bodyZ
     expect(Math.abs(first)).toBeCloseTo(0.13, 6)
     expect(at(2 * FIRST_SHIFT_MS + 2000).bodyZ).toBeCloseTo(-first, 6)
@@ -82,7 +80,7 @@ describe('the breath (PRO-1256)', () => {
       getParameterMaximumValue: () => 10,
       setParameterValueById: (id, value) => { values.set(id, value) },
       addParameterValueById: (id, value) => { values.set(id, values.get(id)! + value) },
-    }, { breath: 0.4, bust: 0.05, bodyY: 0.1, headY: 0.1, bodyZ: 0.1, headZ: 0.1, shifting: false })
+    }, { breath: 0.4, bust: 0.05, bodyY: 0.1, headY: 0.1, bodyZ: 0.1, headZ: 0.1 })
     expect([...values]).toEqual([['ParamBreath', 0.4], ['ParamBustY', 0.6]])
   })
 })
