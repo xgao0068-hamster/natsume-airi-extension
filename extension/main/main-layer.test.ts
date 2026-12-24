@@ -2409,11 +2409,16 @@ describe('her voice', () => {
 
     it('makes a light curtsy in silence while the switch of her menu keeps her quiet', async () => {
       const t = await greeted('voice\n')
-      await t.send({ type: 'quiet', on: true, reason: 'menu' })
+      t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
+      const menu = t.children[0]!.sent.filter(message => message.type === 'body.menu-open').at(-1) as Extract<BodyInbound, { type: 'body.menu-open' }>
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.menu-result', request: menu.request, windowId: 4242, action: { type: 'quiet' } })
+      // Her goodbye to the switch is over, and the body child is not yet given up.
+      t.clock.advance(2500)
+      const before = { said: t.said().length, bubbles: t.bubbles().length }
       call(t)
       expect(played(t)).toEqual(['curtsyLight'])
-      expect(t.said()).toEqual([])
-      expect(t.bubbles()).toEqual([])
+      expect(t.said()).toHaveLength(before.said)
+      expect(t.bubbles()).toHaveLength(before.bubbles)
     })
 
     it('makes a light curtsy in silence while she is muted or a meeting is seen', async () => {
