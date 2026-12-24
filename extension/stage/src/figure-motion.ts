@@ -3,7 +3,7 @@
  * small tilt, and a small squash or stretch.
  *
  * The bend is the main one. The point that she rests on does not move, and the higher a part is over it, the
- * more it goes to the side, as at a waist (see `createWarp`). The scene moves the points of the meshes by it.
+ * more it goes to the side, as at a waist (see `createDeform`). The scene moves the points of the meshes by it.
  *
  * The tilt and the scale turn about the point that she rests on: the feet while she stands, the seat while she
  * sits, the grip point while she is carried, and her middle while she flies. On the ground it never lifts her.
@@ -103,7 +103,7 @@ export function pivotOf(support: Support, body: Rect, poses: PoseGeometry | unde
 }
 
 /** Where a bend starts and which way it goes. */
-export interface WarpSpec {
+export interface DeformSpec {
   /** The point that stays. */
   x: number
   y: number
@@ -114,7 +114,7 @@ export interface WarpSpec {
 }
 
 /** A standing and a flying body bend from the feet, a sitting one from the seat, and a carried one hangs from the grip. */
-export function warpSpecOf(support: Support, body: Rect, poses: PoseGeometry | undefined): WarpSpec {
+export function deformSpecOf(support: Support, body: Rect, poses: PoseGeometry | undefined): DeformSpec {
   const x = body.x + body.width / 2
   if (support === 'seat' && poses)
     return { x, y: poses.sit.seatY, length: poses.sit.seatY - body.y, down: false }
@@ -124,7 +124,7 @@ export function warpSpecOf(support: Support, body: Rect, poses: PoseGeometry | u
 }
 
 /** Moves a point of the resting figure. */
-export type Warp = (point: Point) => Point
+export type Deform = (point: Point) => Point
 
 /** The steps of the middle line of a bend, and how far past the far end it is worked out. */
 const BEND_STEPS = 40
@@ -142,7 +142,7 @@ function smooth(value: number): number {
  * at the chest, and keeps its length. Each level of her turns with the line. So the shoes do not move at all,
  * the waist curves, and the head goes over without a change of its shape.
  */
-export function createWarp(spec: WarpSpec, bend: number, bow = 0): Warp | undefined {
+export function createDeform(spec: DeformSpec, bend: number, bow = 0): Deform | undefined {
   if ((bend === 0 && bow === 0) || !(spec.length > 0))
     return undefined
   const step = spec.length * BEND_REACH / BEND_STEPS
@@ -225,8 +225,8 @@ function outline(rect: Rect): Point[] {
 }
 
 /** The box around a rectangle after the bend and the transform. */
-export function transformedBounds(transform: Readonly<FigureTransform>, pivot: Point, rect: Rect, warp?: Warp): Rect {
-  const points = outline(rect).map(point => transformPoint(transform, pivot, warp ? warp(point) : point))
+export function transformedBounds(transform: Readonly<FigureTransform>, pivot: Point, rect: Rect, deform?: Deform): Rect {
+  const points = outline(rect).map(point => transformPoint(transform, pivot, deform ? deform(point) : point))
   const xs = points.map(point => point.x)
   const ys = points.map(point => point.y)
   const x = Math.min(...xs)
@@ -236,7 +236,7 @@ export function transformedBounds(transform: Readonly<FigureTransform>, pivot: P
 
 export interface KeepOptions {
   /** How she bends. It must be given when the transform bends or bows. */
-  spec?: WarpSpec
+  spec?: DeformSpec
   /** She flies: the window may hold her above her feet, so she is moved up or down to stay in it. */
   free?: boolean
 }
@@ -259,7 +259,7 @@ export function keepInWindow(transform: Readonly<FigureTransform>, pivot: Point,
     result.scaleY = Math.min(result.scaleY, Math.max(1, (window.height - pivot.y) / below))
   result.scaleX = Math.min(result.scaleX, Math.max(1, window.width / body.width))
 
-  const measure = (x: number): Rect => transformedBounds({ ...result, x }, pivot, body, spec && createWarp(spec, result.bend, result.bow))
+  const measure = (x: number): Rect => transformedBounds({ ...result, x }, pivot, body, spec && createDeform(spec, result.bend, result.bow))
   let bounds = measure(result.x)
   // A bend gives way before she slides, so that the feet stay where they are.
   for (let step = 0; step < 12 && result.bend !== 0 && (bounds.x < 0 || bounds.x + bounds.width > window.width); step += 1) {

@@ -9,7 +9,7 @@
  * It does not touch Pixi or the Cubism Core, so a test can run it with plain objects.
  */
 
-import type { Point, Warp } from './figure-motion'
+import type { Deform, Point } from './figure-motion'
 
 /** `x' = a x + c y + tx`, `y' = b x + d y + ty`, as the matrices of Pixi. */
 export interface Affine {
@@ -60,9 +60,9 @@ export interface MeshCore {
 /**
  * Returns a function that runs a draw with the meshes bent. It keeps its buffer from frame to frame.
  */
-export function createMeshBender(): (core: MeshCore, toWindow: Affine, warp: Warp, draw: () => void) => void {
+export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: Deform, draw: () => void) => void {
   let saved = new Float32Array(0)
-  return (core, toWindow, warp, draw) => {
+  return (core, toWindow, deform, draw) => {
     const back = invert(toWindow)
     if (!back) {
       draw()
@@ -81,7 +81,7 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, warp: War
       saved.set(vertices, at)
       at += vertices.length
       for (let i = 0; i + 1 < vertices.length; i += 2) {
-        const moved = warp(apply(toWindow, vertices[i]!, vertices[i + 1]!))
+        const moved = deform(apply(toWindow, vertices[i]!, vertices[i + 1]!))
         vertices[i] = back.a * moved.x + back.c * moved.y + back.tx
         vertices[i + 1] = back.b * moved.x + back.d * moved.y + back.ty
       }

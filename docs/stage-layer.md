@@ -46,12 +46,12 @@ access. The main layer owns the window, its place, and its size.
 The parameters of the model move her only a little, so an action also has `body` tracks in
 `performance-data.ts`: a bend (`bend`), a bow from the waist (`bow`), a slide to the side, a very small tilt,
 and a squash or stretch. `figure-motion.ts` turns them into a transform of the container that holds all
-models, and a warp of the meshes. The numbers are written for a window of 216 by 312 points and grow with
+models, and a deformation of the meshes. The numbers are written for a window of 216 by 312 points and grow with
 the window.
 
-- The bend keeps the resting point still and moves higher parts more, as at a waist. `mesh-warp.ts` moves the
+- The bend keeps the resting point still and moves higher parts more, as at a waist. `mesh-deform.ts` moves the
   points of the meshes just before they are drawn and puts them back after, so nothing is rendered to a
-  texture and nothing gets blurry. The hit mask and the comic marks use the same warp.
+  texture and nothing gets blurry. The hit mask and the comic marks use the same deformation.
 - It bends, turns, and scales about the feet while she stands, the seat line while she sits, the grip point
   while she is carried, and her middle while she flies.
 - `limitSquash` is the one place that holds the limits: a side changes by 6 percent at most, 10 for a flinch,

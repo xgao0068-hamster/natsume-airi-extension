@@ -10,7 +10,7 @@
  */
 
 import type { ActionName, FaceName, SymbolName } from '../../shared/performances'
-import type { FigureTransform, Point, Warp } from './figure-motion'
+import type { Deform, FigureTransform, Point } from './figure-motion'
 import type { Rect, Size } from './geometry'
 import type { ChannelValues } from './performance-data'
 
@@ -175,7 +175,7 @@ export function headViewOf(yawDeg: number): HeadView {
  * Where a point of the resting head is now: the head turns about the neck as the parameters say, and then
  * the whole character moves.
  */
-export function followHead(head: HeadBox, values: Readonly<ChannelValues>, transform: Readonly<FigureTransform>, pivot: Point, warp?: Warp): (point: Point) => Point {
+export function followHead(head: HeadBox, values: Readonly<ChannelValues>, transform: Readonly<FigureTransform>, pivot: Point, deform?: Deform): (point: Point) => Point {
   const height = head.chin - head.top
   const roll = (values.headZ ?? 0) * 10 * Math.PI / 180
   const shiftX = (values.headX ?? 0) * height * 0.075
@@ -187,7 +187,7 @@ export function followHead(head: HeadBox, values: Readonly<ChannelValues>, trans
       x: head.x + dx * Math.cos(roll) - dy * Math.sin(roll) + shiftX,
       y: head.chin + dx * Math.sin(roll) + dy * Math.cos(roll) + shiftY,
     }
-    return transformPoint(transform, pivot, warp ? warp(turned) : turned)
+    return transformPoint(transform, pivot, deform ? deform(turned) : turned)
   }
 }
 

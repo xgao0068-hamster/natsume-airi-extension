@@ -1,8 +1,8 @@
-import type { Affine, MeshCore } from './mesh-warp'
+import type { Affine, MeshCore } from './mesh-deform'
 
 import { describe, expect, it } from 'vitest'
 
-import { apply, compose, createMeshBender, invert } from './mesh-warp'
+import { apply, compose, createMeshBender, invert } from './mesh-deform'
 
 /** Model units to the window: a unit is 100 points, up is up, and the middle is at (108, 160). */
 const TO_WINDOW: Affine = { a: 100, b: 0, c: 0, d: -100, tx: 108, ty: 160 }
@@ -29,7 +29,7 @@ describe('the matrices (PRO-1235)', () => {
 })
 
 describe('bending the meshes while they are drawn (PRO-1235)', () => {
-  const warp = ({ x, y }: { x: number, y: number }) => ({ x: x + 10, y })
+  const deform = ({ x, y }: { x: number, y: number }) => ({ x: x + 10, y })
 
   it('draws the points moved in the window, and puts them back exactly', () => {
     const { core, meshes, copy } = fakeCore()
@@ -37,7 +37,7 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
     const bend = createMeshBender()
     for (let frame = 0; frame < 3; frame += 1) {
       let drawn: number[][] = []
-      bend(core, TO_WINDOW, warp, () => {
+      bend(core, TO_WINDOW, deform, () => {
         drawn = copy()
       })
       // 10 points of the window are a tenth of a unit, and it does not add up from frame to frame.
@@ -51,7 +51,7 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
   it('puts them back when the draw fails', () => {
     const { core, copy } = fakeCore()
     const before = copy()
-    expect(() => createMeshBender()(core, TO_WINDOW, warp, () => {
+    expect(() => createMeshBender()(core, TO_WINDOW, deform, () => {
       throw new Error('lost')
     })).toThrow('lost')
     expect(copy()).toEqual(before)

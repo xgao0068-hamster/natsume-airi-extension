@@ -1,7 +1,7 @@
 import type { Renderer } from '@pixi/core'
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
-import type { FigureTransform, Point, Support, Warp } from './figure-motion'
+import type { Deform, FigureTransform, Point, Support } from './figure-motion'
 import type { FlightFrame } from './flight'
 import type { Rect, Size } from './geometry'
 import type { Mask } from './hit-mask'
@@ -23,15 +23,15 @@ import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 import type { MotionImpact } from '../../shared/messages'
 import type { ActionName, SymbolName } from '../../shared/performances'
 import type { Inertia, InertiaCore, LiftCore } from './inertia'
-import type { MeshCore } from './mesh-warp'
+import type { MeshCore } from './mesh-deform'
 import type { ChannelValues } from './performance-data'
 
 import { FACE_HOLD_DEFAULT_MS, resolveFaceName } from '../../shared/performances'
 import { createBodyTurn } from './body-turn'
-import { BODY_KEYS, createWarp, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, transformPoint, warpSpecOf } from './figure-motion'
+import { BODY_KEYS, createDeform, deformSpecOf, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, transformPoint } from './figure-motion'
 import { createFlight } from './flight'
 import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
-import { compose, createMeshBender } from './mesh-warp'
+import { compose, createMeshBender } from './mesh-deform'
 import { clearMask, createMask, fillMesh, maskContains, maskToRects } from './hit-mask'
 import { computeModelFit } from './model-fit'
 import { mouthOpenAt } from './mouth'
@@ -62,7 +62,7 @@ import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from '.
  * WebGL and the Cubism Core. What it does is on the black-box list. Every rule that can be tested
  * without them is in its own file, with a test: `multi-angle.ts` (the turn), `placement.ts` (where she
  * stands), `pose-anchors.ts` (where the poses are), `hit-mask.ts` (the mask), `performer.ts` (faces and actions),
- * `figure-motion.ts` (the whole character and its bend), `flight.ts` (the throw), `mesh-warp.ts` (the bend on
+ * `figure-motion.ts` (the whole character and its bend), `flight.ts` (the throw), `mesh-deform.ts` (the bend on
  * the meshes), `inertia.ts` (what the physics feels of it), `symbols.ts` (the comic marks), and `mouth.ts`.
  *
  * The scene holds three suites: the standing pose (six directions), the carried pose, and the sit pose
@@ -205,7 +205,7 @@ export class StageScene {
   /** The speed of the body in the air, for what the physics feels. */
   private airSpeed = { x: 0, y: 0 }
   /** The bend of the figure now. */
-  private warp: Warp | undefined
+  private deform: Deform | undefined
   private readonly bend = createMeshBender()
   /** Every model is in this container, so that the whole character can move. */
   private readonly figure = new Container()
@@ -399,13 +399,13 @@ export class StageScene {
       if (speech)
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
     })
-    // The bend moves the points of the meshes while they are drawn (see `mesh-warp.ts`).
+    // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     const draw = internalModel.draw.bind(internalModel)
     internalModel.draw = (gl: WebGLRenderingContext) => {
-      const warp = this.warp
-      if (!warp)
+      const deform = this.deform
+      if (!deform)
         return draw(gl)
-      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), warp, () => draw(gl))
+      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, () => draw(gl))
     }
   }
 
@@ -671,12 +671,12 @@ export class StageScene {
     const pose = this.shown?.pose ?? 'standing'
     const support: Support = pose === 'sit' ? 'seat' : pose === 'carry' ? 'grip' : this.thrown.airborne ? 'air' : 'feet'
     let next: Readonly<FigureTransform> = IDENTITY
-    let warp: Warp | undefined
+    let deform: Deform | undefined
     if (bodyRect) {
       // A sitting body reaches down to the soles of the sit pose.
       const rect = support === 'seat' && geometry ? { ...bodyRect, height: geometry.sit.bottom - bodyRect.y } : bodyRect
       this.figurePivot = pivotOf(support, rect, geometry)
-      const spec = warpSpecOf(support, rect, geometry)
+      const spec = deformSpecOf(support, rect, geometry)
       const offsets = { ...this.frame.body }
       for (const key of BODY_KEYS) {
         const added = this.thrown.body[key]
@@ -686,10 +686,10 @@ export class StageScene {
       const wanted = figureTransform(limitSquash(offsets), size.height, support, rect.width)
       // At rest nothing is corrected: she stays where she stands.
       next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air' })
-      warp = createWarp(spec, next.bend, next.bow)
+      deform = createDeform(spec, next.bend, next.bow)
     }
     this.figureNow = next
-    this.warp = warp
+    this.deform = deform
     const origin = isStill(next) ? { x: 0, y: 0 } : this.figurePivot
     this.figure.pivot.set(origin.x, origin.y)
     this.figure.position.set(origin.x + next.x, origin.y + next.y)
@@ -703,7 +703,7 @@ export class StageScene {
     if (!head)
       return
     const rest = { x: head.x, y: (head.top + head.chin) / 2 }
-    const now = transformPoint(this.figureNow, this.figurePivot, this.warp ? this.warp(rest) : rest)
+    const now = transformPoint(this.figureNow, this.figurePivot, this.deform ? this.deform(rest) : rest)
     this.push = this.inertia.step({
       nowMs: this.frameTime,
       head: { x: now.x - rest.x, y: now.y - rest.y },
@@ -734,7 +734,7 @@ export class StageScene {
           head,
           view: headViewOf(this.shown?.angle.yawDeg ?? 0),
           window: this.size,
-          follow: followHead(head, this.values, this.figureNow, this.figurePivot, this.warp),
+          follow: followHead(head, this.values, this.figureNow, this.figurePivot, this.deform),
           feet: this.bodyRect ? { x: this.bodyRect.x + this.bodyRect.width / 2, y: this.bodyRect.y + this.bodyRect.height } : undefined,
           bubble: this.options.bubbleRect(),
           reducedMotion: this.reducedMotion,
@@ -781,8 +781,8 @@ export class StageScene {
     // move of the figure. The bend comes between the two, as in the draw.
     const rest = this.toFigure(model)
     const world = this.figure.transform.worldTransform
-    const warp = this.warp
-    const { a: scaleX, b: skewY, c: skewX, d: scaleY, tx, ty } = warp ? rest : compose(rest, world)
+    const deform = this.deform
+    const { a: scaleX, b: skewY, c: skewX, d: scaleY, tx, ty } = deform ? rest : compose(rest, world)
 
     for (let drawable = 0; drawable < core.getDrawableCount(); drawable++) {
       if (!core.getDrawableDynamicFlagIsVisible(drawable) || core.getDrawableOpacity(drawable) < minDrawableOpacity)
@@ -795,8 +795,8 @@ export class StageScene {
         const y = vertices[i + 1]!
         let windowX = scaleX * x + skewX * y + tx
         let windowY = skewY * x + scaleY * y + ty
-        if (warp) {
-          const bent = warp({ x: windowX, y: windowY })
+        if (deform) {
+          const bent = deform({ x: windowX, y: windowY })
           windowX = world.a * bent.x + world.c * bent.y + world.tx
           windowY = world.b * bent.x + world.d * bent.y + world.ty
         }

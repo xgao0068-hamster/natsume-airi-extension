@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest'
 
 import { ACTION_MS, ACTION_NAMES, BLINK_ACTIONS } from '../../shared/performances'
 import {
-  createWarp,
+  createDeform,
+  deformSpecOf,
   DESIGN_SIZE,
   FOOT_HALF_WIDTH,
   figureTransform,
@@ -18,7 +19,6 @@ import {
   transformedBounds,
   transformPoint,
   WAIST,
-  warpSpecOf,
 } from './figure-motion'
 import { ACTIONS } from './performance-data'
 import { sampleAction, sampleBody } from './performer'
@@ -47,15 +47,15 @@ function transforms(name: ActionName, support: Support, front = false): FigureTr
 
 describe('what an action shows at 216 by 312', () => {
   const pivot = pivotOf('feet', BODY, POSES)
-  const spec = warpSpecOf('feet', BODY, POSES)
+  const spec = deformSpecOf('feet', BODY, POSES)
   const head = { x: pivot.x, y: BODY.y }
 
   it.each(MOVING)('%s: the head goes over, or the height changes, or the head turns far', (name) => {
     let moved = 0
     let height = 0
     for (const transform of transforms(name, 'feet')) {
-      const warp = createWarp(spec, transform.bend, transform.bow)
-      const now = transformPoint(transform, pivot, warp ? warp(head) : head)
+      const deform = createDeform(spec, transform.bend, transform.bow)
+      const now = transformPoint(transform, pivot, deform ? deform(head) : head)
       moved = Math.max(moved, Math.hypot(now.x - head.x, now.y - head.y))
       height = Math.max(height, Math.abs(transform.scaleY - 1))
     }
@@ -81,42 +81,42 @@ describe('what an action shows at 216 by 312', () => {
 })
 
 describe('the bend (PRO-1235)', () => {
-  const spec = warpSpecOf('feet', BODY, POSES)
-  const warp = createWarp(spec, 0.2)!
+  const spec = deformSpecOf('feet', BODY, POSES)
+  const deform = createDeform(spec, 0.2)!
   const feet = BODY.y + BODY.height
 
   it('is nothing without a bend or a bow', () => {
-    expect(createWarp(spec, 0, 0)).toBeUndefined()
+    expect(createDeform(spec, 0, 0)).toBeUndefined()
   })
 
   it('does not move the shoes, curves at the waist, and takes the head over', () => {
     for (const point of [{ x: 60, y: feet }, { x: 150, y: feet - 20 }, { x: 108, y: feet + 2 }]) {
-      expect(warp(point).x).toBeCloseTo(point.x, 9)
-      expect(warp(point).y).toBeCloseTo(point.y, 9)
+      expect(deform(point).x).toBeCloseTo(point.x, 9)
+      expect(deform(point).y).toBeCloseTo(point.y, 9)
     }
-    const shift = (y: number) => warp({ x: 108, y }).x - 108
+    const shift = (y: number) => deform({ x: 108, y }).x - 108
     expect(shift(BODY.y)).toBeGreaterThan(20)
     expect(shift(BODY.y)).toBeGreaterThan(shift(BODY.y + 80))
     expect(shift(BODY.y + 80)).toBeGreaterThan(shift(BODY.y + 160))
     expect(shift(BODY.y + 160)).toBeGreaterThan(0)
-    expect(createWarp(spec, -0.2)!({ x: 108, y: BODY.y }).x - 108).toBeCloseTo(-shift(BODY.y), 6)
+    expect(createDeform(spec, -0.2)!({ x: 108, y: BODY.y }).x - 108).toBeCloseTo(-shift(BODY.y), 6)
   })
 
   it('keeps the shape of the head', () => {
     const a = { x: 70, y: BODY.y + 10 }
     const b = { x: 140, y: BODY.y + 80 }
     const before = Math.hypot(a.x - b.x, a.y - b.y)
-    expect(Math.abs(Math.hypot(warp(a).x - warp(b).x, warp(a).y - warp(b).y) - before)).toBeLessThan(0.5)
+    expect(Math.abs(Math.hypot(deform(a).x - deform(b).x, deform(a).y - deform(b).y) - before)).toBeLessThan(0.5)
   })
 
   it('holds a carried body at the grip, and swings what hangs below', () => {
-    const hang = createWarp(warpSpecOf('grip', BODY, POSES), 0.2)!
+    const hang = createDeform(deformSpecOf('grip', BODY, POSES), 0.2)!
     expect(hang({ x: 100, y: POSES.grip.y - 30 })).toEqual({ x: 100, y: POSES.grip.y - 30 })
     expect(hang({ x: 108, y: feet }).x).toBeGreaterThan(115)
   })
 
   it('folds only what is above the waist', () => {
-    const bow = createWarp(spec, 0, 0.1)!
+    const bow = createDeform(spec, 0, 0.1)!
     expect(bow({ x: 108, y: BODY.y }).y - BODY.y).toBeCloseTo(BODY.height * (1 - WAIST) * 0.1, 0)
     expect(bow({ x: 108, y: feet - 60 }).x).toBeCloseTo(108, 9)
     expect(bow({ x: 108, y: feet - 60 }).y).toBeCloseTo(feet - 60, 9)
@@ -126,7 +126,7 @@ describe('the bend (PRO-1235)', () => {
     const transform = figureTransform({ bend: 40 }, DESIGN_SIZE.height, 'feet', BODY.width)
     const kept = keepInWindow(transform, pivotOf('feet', BODY, POSES), BODY, DESIGN_SIZE, { spec })
     expect(kept.bend).toBeLessThan(transform.bend)
-    const bounds = transformedBounds(kept, pivotOf('feet', BODY, POSES), BODY, createWarp(spec, kept.bend))
+    const bounds = transformedBounds(kept, pivotOf('feet', BODY, POSES), BODY, createDeform(spec, kept.bend))
     expect(bounds.x).toBeGreaterThanOrEqual(-1e-6)
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(DESIGN_SIZE.width + 1e-6)
   })
@@ -136,7 +136,7 @@ describe('the bend (PRO-1235)', () => {
     expect(pivot).toEqual({ x: 108, y: 179.5 })
     for (const values of [{ tilt: 16, bend: 12, sy: 0.1 }, { tilt: -16, bend: -12 }]) {
       const kept = keepInWindow(figureTransform(values, DESIGN_SIZE.height, 'air', BODY.width), pivot, BODY, DESIGN_SIZE, { spec, free: true })
-      const bounds = transformedBounds(kept, pivot, BODY, createWarp(spec, kept.bend))
+      const bounds = transformedBounds(kept, pivot, BODY, createDeform(spec, kept.bend))
       expect(bounds.x).toBeGreaterThanOrEqual(-1e-6)
       expect(bounds.y).toBeGreaterThanOrEqual(-1e-6)
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(DESIGN_SIZE.width + 1e-6)
@@ -205,10 +205,10 @@ describe('the edges of the window', () => {
 
   it.each(ACTION_NAMES)('%s: a standing body needs no correction, and stays inside', (name) => {
     const pivot = pivotOf('feet', BODY, POSES)
-    const spec = warpSpecOf('feet', BODY, POSES)
+    const spec = deformSpecOf('feet', BODY, POSES)
     for (const transform of transforms(name, 'feet')) {
       expect(keepInWindow(transform, pivot, BODY, window, { spec })).toEqual(transform)
-      const bounds = transformedBounds(transform, pivot, BODY, createWarp(spec, transform.bend, transform.bow))
+      const bounds = transformedBounds(transform, pivot, BODY, createDeform(spec, transform.bend, transform.bow))
       expect(bounds.x).toBeGreaterThanOrEqual(0)
       expect(bounds.y).toBeGreaterThanOrEqual(0)
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(window.width)
@@ -219,10 +219,10 @@ describe('the edges of the window', () => {
     for (const support of ['seat', 'grip'] as const) {
       const body = rectOf(support)
       const pivot = pivotOf(support, body, POSES)
-      const spec = warpSpecOf(support, body, POSES)
+      const spec = deformSpecOf(support, body, POSES)
       for (const transform of transforms(name, support, true)) {
         const kept = keepInWindow(transform, pivot, body, window, { spec })
-        const bounds = transformedBounds(kept, pivot, body, createWarp(spec, kept.bend, kept.bow))
+        const bounds = transformedBounds(kept, pivot, body, createDeform(spec, kept.bend, kept.bow))
         expect(bounds.x, support).toBeGreaterThanOrEqual(-1e-6)
         expect(bounds.y, support).toBeGreaterThanOrEqual(-1e-6)
         expect(bounds.x + bounds.width, support).toBeLessThanOrEqual(window.width + 1e-6)
