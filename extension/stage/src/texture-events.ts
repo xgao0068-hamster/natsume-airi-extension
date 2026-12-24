@@ -4,7 +4,7 @@
  */
 export const TEXTURE_EVENT = 'natsume:texture'
 
-export const TEXTURE_PARTS = Object.freeze(['shadow', 'face', 'rhythm', 'breath', 'skirt', 'light', 'speed', 'soft', 'breeze', 'touch'] as const)
+export const TEXTURE_PARTS = Object.freeze(['shadow', 'face', 'rhythm', 'breath', 'skirt', 'light', 'speed', 'soft', 'breeze', 'touch', 'sheenHair', 'sheenBow', 'sheenSkirt', 'sheenBack'] as const)
 export type TexturePart = typeof TEXTURE_PARTS[number]
 
 export interface TextureSwitch {

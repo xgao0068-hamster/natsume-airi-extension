@@ -1512,6 +1512,15 @@ describe('main layer: a page that does not work', () => {
     await expect(stat(t.socketPath)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it.each(['sheen-failed:Error', 'textures-unread:SecurityError'])('keeps a page that reports %s before it is ready', async (message) => {
+    const t = await setup()
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.fault', message })
+    expect(t.windows).toHaveLength(1)
+    expect(t.win().closed).toBe(false)
+    expect(t.logger.text).toContain(`stage-fault name=${message.split(':')[0]}`)
+  })
+
   it('goes on after a small fault, and after a fault of a page that is ready', async () => {
     const t = await setup()
     await t.layer.start()

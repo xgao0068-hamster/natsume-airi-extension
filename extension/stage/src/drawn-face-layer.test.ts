@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest'
 
 import { CLOSE_AT, createDrawnFace, MOUTH_FLOOR } from './drawn-face'
 import { EYE_PARTS } from './drawn-face-art'
+import { fakeGl, fakeSheenParts } from './fixtures/fake-gl'
+import { attachSheen } from './material-light-view'
 import { createFaceLayer, FACE_TEXTURE_SLOT, fitAffine, measureFace, packSprites, quadsOf, spritesOf, writeFaceParameters } from './drawn-face-layer'
 import { REFINE } from './softness'
 
@@ -189,6 +191,38 @@ describe('the drawn frame on the model', () => {
     drawn.length = 0
     drawAll()
     expect(drawn).toEqual(IDS)
+  })
+
+  // The light (PRO-1261) draws her hair by its own shader. The order stays, so the hair still covers the pictures.
+  it('keeps the pictures under the hair that the light draws', () => {
+    const { core } = fakeCore()
+    const { renderer, drawn, drawAll } = fakeRenderer()
+    const { gl } = fakeGl()
+    ;(gl as unknown as Record<string, unknown>).drawElements = () => drawn.push('light')
+    // The fake draws give a mesh its name for a texture.
+    const model = fakeSheenParts().getModel()
+    const lit = Object.assign(renderer, fakeSheenParts(), {
+      canShareBuffers: () => true,
+      getModel: () => ({ ...model, getDrawableTextureIndices: (drawable: number) => IDS[drawable] as unknown as number }),
+    })
+    const hair = at('ArtMeshFrontHair')
+    attachSheen(lit, {
+      materials: IDS.map(id => id === 'ArtMeshFrontHair' ? 'hair' : undefined),
+      frame: () => ({ head: { x: 0, y: 0.2, unit: 0.2 }, tilt: [1, 0], slide: [0, 0], hair: 1, skirt: 0, back: [0, 0, 0], glint: { amount: 0, sweep: 0 }, bowBox: undefined, skirtBox: undefined }),
+      onFault: (error) => { throw error },
+    })
+    const layer = createFaceLayer(core, lit, measureFace(core)!)!
+    // The first draw of the model gives the renderer its context.
+    lit.startUp(gl)
+    const now = frame({ mouth: { part: 'cat', size: 1 } })
+    const sprites = spritesOf(now, OPEN)
+    layer.around(now, sprites, sheetFor(sprites), drawAll)
+    expect(drawn).toEqual([...IDS.slice(0, HAND), 'pictures 1 null false', ...IDS.slice(HAND, hair), 'light'])
+    // The pictures that are drawn in the name of the hair get no light of the hair.
+    drawn.length = 0
+    renderer.drawMesh(FACE_TEXTURE_SLOT, 6, 4, [], [], [], 1, 0, false, hair)
+    expect(drawn).toHaveLength(1)
+    expect(drawn[0]).toMatch(/^pictures/)
   })
 
   it('draws each star right over its iris, in the mask of that eye, and under the lashes', () => {

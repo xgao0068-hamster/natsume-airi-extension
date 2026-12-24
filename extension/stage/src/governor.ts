@@ -1,10 +1,11 @@
 /**
- * How much the stage lets itself cost. On the battery she breathes at a lower rate. On a low battery, or when
- * a frame takes too long to make, she also moves at a lower rate and the extra motion stops. It reads the
- * charge and the time of the frames only. It does not touch the page, so a test can run it.
+ * How much the stage lets itself cost. On the battery she breathes at a lower rate, and the light on her hair
+ * and cloth goes. When a frame takes too long to make, that light goes first too. When it still does, or on a
+ * low battery, she also moves at a lower rate and the extra motion stops. It reads the charge and the time of
+ * the frames only. It does not touch the page, so a test can run it.
  */
 
-export type Tier = 'full' | 'saving' | 'low'
+export type Tier = 'full' | 'plain' | 'saving' | 'low'
 
 export interface Rates {
   rest: number
@@ -16,12 +17,15 @@ export interface Rates {
   segments: boolean
   /** The air that moves her while she stands. It costs a little in every frame. */
   breeze: boolean
+  /** The light on her hair and cloth (see `material-light.ts`). */
+  sheen: boolean
 }
 
 export const RATES: Readonly<Record<Tier, Readonly<Rates>>> = Object.freeze({
-  full: Object.freeze({ rest: 30, moving: 60, fast: 144, extras: true, segments: true, breeze: true }),
-  saving: Object.freeze({ rest: 20, moving: 60, fast: 60, extras: true, segments: true, breeze: false }),
-  low: Object.freeze({ rest: 20, moving: 30, fast: 60, extras: false, segments: false, breeze: false }),
+  full: Object.freeze({ rest: 30, moving: 60, fast: 144, extras: true, segments: true, breeze: true, sheen: true }),
+  plain: Object.freeze({ rest: 30, moving: 60, fast: 144, extras: true, segments: true, breeze: true, sheen: false }),
+  saving: Object.freeze({ rest: 20, moving: 60, fast: 60, extras: true, segments: true, breeze: false, sheen: false }),
+  low: Object.freeze({ rest: 20, moving: 30, fast: 60, extras: false, segments: false, breeze: false, sheen: false }),
 })
 
 /** A battery at or under this share, and not on the charger, is low. */
@@ -46,7 +50,9 @@ export function createGovernor() {
   let average = 0
   let lastAt: number | undefined
   let since: number | undefined
-  let heavy = false
+  /** How many steps the slow frames have taken it down: none, the light, or all that is extra. */
+  let heavy = 0
+  let toward = 0
 
   return {
     /** The charge of the machine, or `undefined` when it has no battery or does not say. */
@@ -63,18 +69,24 @@ export function createGovernor() {
         return
       }
       average += (costMs - average) * (1 - Math.exp(-gap / AVERAGE_MS))
-      const over = heavy ? average < LIGHT_FRAME_MS : average > HEAVY_FRAME_MS
-      since = over ? since ?? nowMs : undefined
-      if (since !== undefined && nowMs - since >= (heavy ? LIGHT_AFTER_MS : HEAVY_AFTER_MS)) {
-        heavy = !heavy
+      const step = average > HEAVY_FRAME_MS && heavy < 2 ? 1 : average < LIGHT_FRAME_MS && heavy > 0 ? -1 : 0
+      // A change of direction starts the wait anew.
+      if (step !== toward)
+        since = undefined
+      toward = step
+      since = step ? since ?? nowMs : undefined
+      if (since !== undefined && nowMs - since >= (step > 0 ? HEAVY_AFTER_MS : LIGHT_AFTER_MS)) {
+        heavy += step
         since = undefined
       }
     },
     get tier(): Tier {
       const draining = battery !== undefined && !battery.charging
-      if (heavy || (draining && battery!.level <= LOW_BATTERY))
+      if (heavy === 2 || (draining && battery!.level <= LOW_BATTERY))
         return 'low'
-      return draining ? 'saving' : 'full'
+      if (draining)
+        return 'saving'
+      return heavy ? 'plain' : 'full'
     },
   }
 }

@@ -30,16 +30,32 @@ describe('what the stage lets itself cost (PRO-1256)', () => {
     expect(RATES.low.extras).toBe(false)
   })
 
-  it('goes down when the frames stay heavy, and comes back only after they stayed light for long', () => {
+  it('turns the light on her hair and cloth off before the pieces of the hair (PRO-1261)', () => {
     const governor = createGovernor()
     run(governor, 0, HEAVY_AFTER_MS - 500, 20)
     expect(governor.tier).toBe('full')
     run(governor, HEAVY_AFTER_MS - 467, 2000, 20)
+    expect(governor.tier).toBe('plain')
+    expect(RATES[governor.tier]).toEqual({ ...RATES.full, sheen: false })
+    run(governor, HEAVY_AFTER_MS + 1566, HEAVY_AFTER_MS, 20)
     expect(governor.tier).toBe('low')
-    const start = HEAVY_AFTER_MS + 1600
-    run(governor, start, LIGHT_AFTER_MS - 2000, 2)
+    expect(RATES.low.segments).toBe(false)
+    // On the battery the light is off too, while the pieces of the hair stay.
+    expect(RATES.saving.sheen).toBe(false)
+    expect(RATES.saving.segments).toBe(true)
+  })
+
+  it('comes back one step at a time, and only after the frames stayed light for long', () => {
+    const governor = createGovernor()
+    run(governor, 0, 2 * HEAVY_AFTER_MS + 3000, 20)
     expect(governor.tier).toBe('low')
-    run(governor, start + LIGHT_AFTER_MS - 1967, 6000, 2)
+    let at = 2 * HEAVY_AFTER_MS + 3033
+    run(governor, at, LIGHT_AFTER_MS - 2000, 2)
+    expect(governor.tier).toBe('low')
+    at += LIGHT_AFTER_MS - 1967
+    run(governor, at, 6000, 2)
+    expect(governor.tier).toBe('plain')
+    run(governor, at + 6033, LIGHT_AFTER_MS + 1000, 2)
     expect(governor.tier).toBe('full')
   })
 

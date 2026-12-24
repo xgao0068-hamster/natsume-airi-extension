@@ -124,3 +124,86 @@ export const REFINE = Object.freeze({
   /** The most points to add, as a share of all the points of a model. */
   share: 0.1,
 })
+
+/**
+ * The light on her hair and cloth (see `material-light.ts`). Every strength, width, and color of it is here.
+ *
+ * Places are in head units: one is half of the width of her face, from its middle, with `y` up. Colors are from
+ * 0 to 1. A `gain` is the share of its own brightness that a dark texel gets at the middle of the light, so dark
+ * lines stay dark next to it and nothing goes over white.
+ */
+export const SHEEN = Object.freeze({
+  /** The soft band that slides over her hair. */
+  hair: Object.freeze({
+    gain: 0.95,
+    color: Object.freeze([1, 0.86, 0.74]) as readonly [number, number, number],
+    /** The middle of the band: its height at its brightest place, and how far to a side of the middle that is. */
+    height: 1.02,
+    lightX: -0.35,
+    /** How fast the band comes down to the sides, as the ring of light on a round head does. */
+    arc: 0.3,
+    /** Half of the thickness of the band, and half of its length. */
+    width: 0.3,
+    span: 1.9,
+    /** The light that is left between two strands, and how ragged the edge of the band is. */
+    gap: 0.3,
+    ragged: 0.07,
+    /** How far the band slides when her head turns all the way, to a side and up or down. */
+    slideX: 0.75,
+    slideY: 0.3,
+    /** How much of the tilt of her head the band does not follow. */
+    level: 0.6,
+  }),
+  /** The satin of a gold bow: a soft glint that crosses it while she turns. */
+  bow: Object.freeze({
+    gain: 0.55,
+    color: Object.freeze([1, 0.97, 0.86]) as readonly [number, number, number],
+    width: 0.5,
+    /**
+     * A turn of this many degrees a second gives the whole glint, and one under the first of them none. It comes
+     * fast and goes slowly.
+     */
+    stillSpeed: 8,
+    fullSpeed: 60,
+    riseMs: 90,
+    fallMs: 450,
+  }),
+  /** The faint rim of the blue skirt, at its left and right sides. */
+  skirt: Object.freeze({
+    gain: 0.42,
+    color: Object.freeze([0.78, 0.84, 1]) as readonly [number, number, number],
+    /** The rim starts at this share of the way from the middle of the skirt to its side. */
+    from: 0.55,
+  }),
+  /**
+   * The light from behind, in the tips and the outer locks of her long hair. Its color and strength go with the
+   * light of the hour (see `light.ts`): by day, in the evening, and late at night.
+   */
+  back: Object.freeze({
+    day: 0.14,
+    evening: 0.36,
+    night: 0.08,
+    warm: Object.freeze([1, 0.66, 0.4]) as readonly [number, number, number],
+    cool: Object.freeze([0.72, 0.8, 1]) as readonly [number, number, number],
+    /** The tips start this far under the middle of the face, and the outer locks this far to a side of it. */
+    below: 1.2,
+    outside: 1.5,
+  }),
+})
+
+/**
+ * Which colors of a texel a light may fall on. A mesh is picked by its name, and then each of its texels by its
+ * color, so clothes that are painted into a hair mesh get no light of the hair. A new texture needs no mask: only
+ * a new color of her hair, her bow, or her skirt is a change here. Each pair is where a gate starts and where it
+ * is all open: `warmth` is red less blue, `hue` is green less blue as a share of the warmth, `blue` is blue less
+ * red, `luma` is the brightness. The hair and the gold have the bounds of `hair-paint.ts`.
+ */
+export const SHEEN_COLORS = Object.freeze({
+  hairWarmth: Object.freeze([10 / 255, 20 / 255]) as readonly [number, number],
+  hairHue: Object.freeze([0.52, 0.62]) as readonly [number, number],
+  goldWarmth: Object.freeze([50 / 255, 62 / 255]) as readonly [number, number],
+  goldHue: Object.freeze([0.58, 0.66]) as readonly [number, number],
+  skirtBlue: Object.freeze([8 / 255, 18 / 255]) as readonly [number, number],
+  /** The skirt is dark: over these, a bluish texel is a shadow of a fold of the white apron, and gets none. */
+  skirtLuma: Object.freeze([0.45, 0.6]) as readonly [number, number],
+})

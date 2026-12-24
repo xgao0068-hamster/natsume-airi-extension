@@ -164,6 +164,10 @@ const TEXTURE_LABELS: Readonly<Record<TexturePart, string>> = {
   touch: '碰到会软',
   light: '时间的光',
   speed: '速度线',
+  sheenHair: '头发柔光',
+  sheenBow: '蝴蝶结缎光',
+  sheenSkirt: '裙子绒光',
+  sheenBack: '发梢透光',
 }
 
 section('质感', [

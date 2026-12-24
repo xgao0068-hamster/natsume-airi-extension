@@ -47,6 +47,7 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/mesh-refine.ts` | The points that the large triangles of the hair and the skirt get when a model loads. |
 | `src/speed-lines.ts` | The short lines of a throw, a spin, and a sneeze. |
 | `src/light.ts` | The faint color of the evening and the night. |
+| `src/material-light.ts`, `src/material-light-view.ts` | The light that slides over her hair, the glint of her bow, the rim of the skirt, and the light from behind: the rules and the drawing (tested on a fake WebGL; how it looks is on the black-box list). |
 | `src/governor.ts` | The rates on the battery and on a slow machine. |
 | `src/texture-events.ts` | The switches of the offline preview for these. |
 | `src/resolution.ts` | How sharp the canvas is: it follows the ratio of the screen, and is twice as fine as it, up to 4. |

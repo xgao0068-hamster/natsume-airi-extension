@@ -183,6 +183,9 @@ const MINOR_STAGE_FAULTS: readonly string[] = [
   'anchors-failed',
   'pose-failed',
   'turn-failed',
+  // She is drawn without the light, or without what goes by her textures.
+  'sheen-failed',
+  'textures-unread',
 ]
 /** The fault names that may be written to the log. A fault with another name is logged by its size only. */
 const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'cubism-core-missing', 'stage-start-failed', 'webgl-context-lost']
