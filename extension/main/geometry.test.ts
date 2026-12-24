@@ -39,9 +39,10 @@ describe('geometry', () => {
   })
 
   it('keeps the bottom center when the size changes', () => {
-    const before = { x: 500, y: 300, width: 360, height: 520 }
+    const before = { x: 500, y: 300, width: 640, height: 520 }
     const after = resizeAroundFeet(before, 0.5)
-    expect(after.width).toBe(180)
+    // The frame of 180 points, with 70 on each side.
+    expect(after.width).toBe(320)
     expect(after.height).toBe(260)
     expect(after.x + after.width / 2).toBe(before.x + before.width / 2)
     expect(after.y + after.height).toBe(before.y + before.height)
