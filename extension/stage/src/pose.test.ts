@@ -194,7 +194,7 @@ describe('the models of the gestures (PRO-1237)', () => {
     for (let i = 2; i < segments.length; i += 3)
       values.push(segments[i + 2]!)
     for (let at = 0; at <= GESTURES.wave.ms; at += 16) {
-      const [{ value }] = gestureValues('wave', at) as [{ value: number }]
+      const value = gestureValues('wave', at)[0]!.value
       expect(value, `at ${at}`).toBeGreaterThanOrEqual(Math.min(...values))
       expect(value, `at ${at}`).toBeLessThanOrEqual(Math.max(...values))
     }
