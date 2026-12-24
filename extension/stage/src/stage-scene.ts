@@ -21,6 +21,7 @@ import type { WornPart } from './soft'
 import type { Shadow, Surface } from './shadow'
 import type { Streak } from './speed-lines'
 import type { MotionState } from './pose-motion'
+import type { WalkCore } from './walk-view'
 import type { HeadBox } from './symbols'
 import type { TapZone } from './tap-zones'
 
@@ -88,6 +89,7 @@ import { applyResolution } from './resolution'
 import { SymbolView } from './symbol-view'
 import { tapZone } from './tap-zones'
 import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from './symbols'
+import { createWalkView, WALK_VIEW, writeWalkBody, writeWalkStep } from './walk-view'
 
 /**
  * The Live2D scene of the stage: the Pixi application, the models of one pose, the turn between
@@ -103,7 +105,8 @@ import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from '.
  * (how the loose hair hangs), `symbols.ts` (the comic marks), `mouth.ts`, `frame-rate.ts` (how often it draws),
  * `shadow.ts` (the contact shadow), `breath.ts`, `face-life.ts` (the eyelids), `cloth-swing.ts` and
  * `cloth-field.ts` (the skirt that follows), `speed-lines.ts`, `light.ts`, and `governor.ts` (what it may cost),
- * `soft.ts` (the soft pieces of the hair and the clothes), and `mesh-refine.ts` (the points that they need).
+ * `soft.ts` (the soft pieces of the hair and the clothes), `mesh-refine.ts` (the points that they need), and
+ * `walk-view.ts` (her side while she walks).
  *
  * The scene keeps three suites: the standing pose (six directions), the carried pose, and the sit pose
  * (the front only for each). The suite of a gesture loads when she does it and is released after a while. The standing front loads first, and the page is ready after it. The carried
@@ -350,6 +353,9 @@ export class StageScene {
   private weight = { swing: 0, hang: 0, lean: 0, knee: 0 }
 
   private poseValues = this.motion.step(0)
+  /** Her side and the frame of her step while the body moves her window along an edge. See `walk-view.ts`. */
+  private readonly walkView = createWalkView({ reducedMotion: prefersReducedMotion() })
+  private walkLook = this.walkView.step(0)
   /** How often the stage draws, and the pace that the last frame asked for. See `frame-rate.ts`. */
   private readonly pacer = createFramePacer()
   private pace: Pace = 'moving'
@@ -611,6 +617,7 @@ export class StageScene {
         writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'early')
         if (this.breathFrame)
           writeBreath(core as unknown as BreathCore, this.breathFrame)
+        writeWalkBody(core as unknown as WalkCore, this.walkLook)
         pullBack = pushPhysics(core as unknown as InertiaCore, this.push)
       },
     }
@@ -623,6 +630,7 @@ export class StageScene {
       core.setParameterValueById(switchParameter, loaded.angle.switchId)
       writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'late')
       writePose(core, this.poseValues)
+      writeWalkStep(core as unknown as WalkCore, this.walkLook, this.crossfader.fading)
       this.writePreview(core as unknown as HairCore)
       writeLift(core as unknown as LiftCore, looseEnds, this.previewPose?.lift || this.thrown.lift)
       const speech = this.speech
@@ -1051,6 +1059,17 @@ export class StageScene {
     return anchors && currentFit && pivot ? poseChinInWindow(anchors, currentFit, pivot, 'standing') : undefined
   }
 
+  /**
+   * How far her window goes in one cycle of her step, in points, so that the planted foot stays where it is.
+   * It is `undefined` until the anchors are read.
+   */
+  get stride(): number | undefined {
+    const { anchors, currentFit, pivot } = this
+    if (!anchors || !currentFit || !pivot)
+      return undefined
+    return canvasPointInWindow(currentFit, pivot, WALK_VIEW.cycleCanvasPx, 0).x - canvasPointInWindow(currentFit, pivot, 0, 0).x
+  }
+
   /** The seat line, the soles of the sit pose, and the grip point of the carried pose, in the window. They are `undefined` until the anchors are read. */
   get poses(): PoseGeometry | undefined {
     return this.geometry
@@ -1077,6 +1096,8 @@ export class StageScene {
       this.figurePivot = pivotOf(support, rect, geometry)
       const spec = deformSpecOf(support, rect, geometry)
       const offsets = { ...this.frame.body }
+      if (support === 'feet' && this.walkLook.tilt !== 0)
+        offsets.tilt = (offsets.tilt ?? 0) + this.walkLook.tilt
       if (this.previewPose?.bend)
         offsets.bend = (offsets.bend ?? 0) + this.previewPose.bend
       for (const key of BODY_KEYS) {
@@ -1095,7 +1116,8 @@ export class StageScene {
       }
       const wanted = figureTransform(limitSquash(offsets), size.height, support, rect.width, rect.height)
       // At rest nothing is corrected: she stays where she stands.
-      next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air', pinned: support === 'grip' })
+      // While she walks, only her window moves her: a lean or a shift of the figure would slide her feet.
+      next = this.walkLook.walking || isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air', pinned: support === 'grip' })
       if (this.onBoard && support === 'seat' && geometry)
         this.hang = seatHang(bodyRect, geometry.sit.seatY)
       // The swing turns her and the seat by the same angle about the same point.
@@ -1263,7 +1285,7 @@ export class StageScene {
   private updateShape(force = false): void {
     const now = performance.now()
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const quiet = still && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && isStill(this.figureNow)
+    const quiet = still && !this.walkLook.walking && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && isStill(this.figureNow)
     const interval = !quiet ? shapeIntervalMs : this.pace === 'rest' ? restShapeIntervalMs : stillShapeIntervalMs
     if (!force && now - this.lastShapeAt < interval)
       return
@@ -1291,6 +1313,7 @@ export class StageScene {
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
     this.thrown = this.flight.step(this.frameTime)
+    this.walkLook = this.walkView.step(this.frameTime)
     for (const cue of this.frame.cues ?? []) {
       if (cue.mark)
         this.symbols.mark(cue.mark, this.frameTime)
@@ -1316,7 +1339,7 @@ export class StageScene {
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
     this.breathFrame = this.breath.step(this.frameTime, {
       face: strongestFace(this.performer.faces),
-      mayShift: this.motion.state === 'standing' && !this.calm,
+      mayShift: this.motion.state === 'standing' && !this.calm && !this.walkLook.walking,
     })
     const yaw = this.thrown.yaw ?? this.frame.yaw
     if (yaw !== this.actionYaw) {
@@ -1368,6 +1391,8 @@ export class StageScene {
         this.clothSwing.awake,
         this.soft.awake,
         this.streaking,
+        this.walkLook.walking,
+        this.walkView.wobbling,
       ],
     })
   }
@@ -1392,11 +1417,16 @@ export class StageScene {
     this.turnToYaw()
   }
 
+  /** The yaw that she shows: her side while she walks, else what an action asks for, else that of the body. */
+  private shownYaw(): number {
+    return this.walkLook.yawDeg ?? this.actionYaw ?? this.bodyTurn.yawDeg
+  }
+
   private turnToYaw(): void {
     const suite = this.suite
     if (!suite || this.destroyed)
       return
-    const angle = suite.selector.update(this.actionYaw ?? this.bodyTurn.yawDeg)
+    const angle = suite.selector.update(this.shownYaw())
     // A gesture has the front only. When she turns away, it ends.
     if (angle.switchId !== 0) {
       this.performer.dropGesture(performance.now())
@@ -1413,7 +1443,7 @@ export class StageScene {
     if (!suite || this.destroyed)
       return
     if (pose === 'standing') {
-      const angle = suite.selector.update(this.actionYaw ?? this.bodyTurn.yawDeg)
+      const angle = suite.selector.update(this.shownYaw())
       if (angle !== this.shown?.angle)
         await this.showAngle(suite, angle)
       return
@@ -1696,6 +1726,40 @@ export class StageScene {
     // When she is picked up, the offsets of the action that runs go at once.
     this.performer.setStance(poseOfMotion(state))
     this.updateWantedPose()
+    // Off her feet, or landed: a walk that ran is over.
+    if (state !== 'standing')
+      this.cutWalk()
+  }
+
+  /**
+   * The body moves her window along an edge, or no longer does. `phase` is the frame of the step that goes with
+   * the place of the window now, and `speed` is in points per second.
+   */
+  setWalk(dir: -1 | 0 | 1, phase = 0, speed = 0): void {
+    if (this.destroyed || (dir === 0 && !this.walkView.walking))
+      return
+    const now = performance.now()
+    const before = this.walkLook.yawDeg
+    if (dir === 0)
+      this.walkView.stop(now, !this.calm)
+    else
+      this.walkView.set(dir, phase, speed, now)
+    this.walkLook = this.walkView.step(now)
+    // The hair and the skirt feel the way of the window.
+    this.windowSpeed = { x: dir === 0 ? 0 : speed, y: 0 }
+    if (before !== this.walkLook.yawDeg)
+      this.turnToYaw()
+    this.updateFrameRate()
+  }
+
+  /** A walk ends with no wobble. */
+  private cutWalk(): void {
+    if (!this.walkView.walking)
+      return
+    const now = performance.now()
+    this.walkView.stop(now, false)
+    this.walkLook = this.walkView.step(now)
+    this.turnToYaw()
   }
 
   /** A place of the pointer that drags her, in screen points, with the time of its event. */
@@ -1741,6 +1805,7 @@ export class StageScene {
     if (this.destroyed)
       return
     if (paused) {
+      this.cutWalk()
       this.app.stop()
       // A mark does not wait for her to be shown again.
       this.symbols.clear()

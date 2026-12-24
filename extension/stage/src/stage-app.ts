@@ -102,9 +102,11 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     const rect = measured ?? { x: frame.x + frame.width * 0.2, y: height * 0.18, width: frame.width * 0.6, height: height * 0.82 - 2 }
     const poses = scene?.poses
     const chin = scene?.chin
+    const stride = scene?.stride
     const next = {
       rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       ...(chin === undefined ? {} : { chin }),
+      ...(stride === undefined ? {} : { stride }),
       ...(poses ? { sit: { seatY: poses.sit.seatY, bottom: poses.sit.bottom }, grip: { x: poses.grip.x, y: poses.grip.y } } : {}),
     }
     if (sentFigure && JSON.stringify(sentFigure) === JSON.stringify(next))
@@ -269,6 +271,9 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         // The line is only for a body that is held. The swing took the place of the board above.
         if (message.state !== 'held')
           seatView.clearHint()
+        return
+      case 'walk.set':
+        stage.setWalk(message.dir, message.phase, message.speed)
         return
       case 'motion.jolt':
         stage.jolt(message.vx, message.vy)
