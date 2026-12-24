@@ -23,7 +23,8 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `airi-session-guard.ts` | The function that runs in the official main page and fills an empty chat selection. |
 | `reactions.ts` | The rules for the reaction to an answer: the face table, the mouth time, the bubble text. Pure functions. |
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
-| `director.ts`, `triggers.ts`, `gestures.ts` | What she does and when: the table of triggers, the priority, the idle time, and the rub and the shake of the pointer. |
+| `director.ts`, `triggers.ts`, `gestures.ts` | What she does and when: the table of triggers, the priority, and the rub and the shake of the pointer. |
+| `life/` | What she does with herself: the daily scenes, the watch of the pointer, the nap, the evening sky, the back turn after a throw, petting, and fading. |
 | `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
 | `body-child.ts` | The handle of the body process: messages, exit, and how it is ended. |
 | `placement-store.ts` | Reads and encodes the kept size and Dock place. |
@@ -202,7 +203,9 @@ A head tap picks one of five lines in order. A body tap has no line. Quiet reaso
 at random, never the one of the time before. What her body does comes first, then your hand, then the desktop,
 then the idle time: a higher one stops a lower one, and while she is held or in the air only her body counts.
 
-- Taps on the head within 4 seconds of each other count as one row: the third and the fifth have their own rows.
+- A tap has a part: head, face, body, skirt, or feet (`life/petting.ts`). Taps within 6 seconds of each other
+  count as one row, across the parts: shy at first, from the third enjoying it, from the fifth embarrassed.
+  A part never shows the same reaction twice in a row.
 - A pointer that goes to and fro over her head, with no button down, is a rub.
 - From the motion of the body: lifted (another row for the third time within a minute), shaken, the rise and the
   long fall, a hit on a side or on the top of the screen, a light or a hard landing, sitting down, and a window
@@ -212,9 +215,36 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
   dizzy or protesting at the third throw within 20 seconds. Picking her up again drops the reaction.
 - The movement of her body in the air and on the landing is the stage's (`flight.ts`). The director picks only
   the face, the comic mark, and the reaction.
-- In the idle time she blinks, looks toward the pointer now and then, and does a small action every 9 to 20
-  seconds. After 150 seconds without your hand she is also lost in thought, and late at night sleepy.
+- In the idle time she blinks and looks toward the pointer now and then. Everything else is in `life/`.
 - While she is quiet, hidden, in a game, or in do-not-disturb, she does nothing.
+
+## Her own life
+
+- A scene (`life/scenes.ts`) is a chain of faces and actions with pauses, 5 to 10 seconds long. One comes
+  every 2 to 4 minutes. `life/selector.ts` picks it by weight: the part of the day, her energy (0 to 100; it
+  falls while she stands, faster late at night, and rises while she sits), a cooldown of its own, and none of
+  the last four. While she sits only the scenes that keep her front come.
+- A reaction interrupts a scene. It goes on when that takes at most 3 seconds, and else it is dropped.
+- A pointer within 400 points that stays for half a second gets her eyes, then her head, and after a while her
+  body turns 45 degrees. She blinks before she turns back, and does not turn to the same side again within 30
+  seconds. A pointer that moves fast gets only her eyes.
+- After 5 minutes of system idle time she naps on her feet. When you are back she starts awake, in full four
+  times a day and then only with a lift of her head. A greeting at the unlock is a part of this.
+- After a throw, once she has reacted, she turns her back for 10 seconds, glances, and turns round. A hand on
+  her head turns her round at once.
+- When the window under her closes, she looks down before she falls, and up at where it was after.
+- From 17 to 19, after 10 minutes without your hand, she looks at the sky with her back to you, once a day.
+- A desktop event of the same kind within 3 hours is full the first time, then a nod or a glance twice, then
+  only her eyes (`life/fading.ts`). Your hand and the answers of a talk do not fade.
+- With a full-screen window on her display she only breathes, blinks, and looks.
+
+The pointer and the idle seconds are used when they are read. They are not kept and not logged. The counts
+of the day are in memory only, so they start over with AIRI.
+
+To see what this costs, run AIRI on the same Mac with the build before and with this one, leave it alone for
+10 minutes, and compare the average `%CPU` of the AIRI main process and of the renderer of the stage, for
+example with `top -stats pid,command,cpu`. The main layer adds a read of the pointer five times a second and
+of the idle seconds once a second.
 
 ## The body process
 
@@ -330,5 +360,9 @@ keychain with `/usr/bin/security`; the key stays in memory and goes only into th
 follows the proxy settings of the system.
 
 With `app-open`, the body process runs `natsume-windows --apps` and applies the rule of `app-open.ts` to
-its events and to the window list. The name of the application goes into the one line that she says, which
-is also the text that the voice service gets. It is not logged and goes nowhere else.
+its events and to the window list.
+
+One exception to the rule that the extension sends no app name to a model: the line that she says for an
+application that Raycast opened has the name in it. When the cache has no sound for that line, its Japanese
+goes to the voice service (Fish Audio), as with Hammerspoon. Only the sentence that is spoken goes there,
+with nothing else. The name is not logged and goes nowhere else.

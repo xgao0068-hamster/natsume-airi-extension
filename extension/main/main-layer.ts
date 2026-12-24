@@ -3,6 +3,7 @@ import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
 import type { BodyState } from './director'
+import type { PetPart } from './life/petting'
 import type { OfficialWindow } from './official-windows'
 import type { MovedItem } from './moved'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
@@ -41,6 +42,8 @@ export interface MainLayerDeps {
   performance?: {
     random?: () => number
     hour?: () => number
+    /** The time of day in milliseconds. */
+    wall?: () => number
     /** Small actions in the idle time. On unless it is `false`. */
     idle?: boolean
   }
@@ -105,6 +108,8 @@ export interface MainLayerDeps {
    * to the Dock edge then. It returns the function that stops the watch.
    */
   onSystemEvent?: (callback: (kind: 'wake' | 'unlock' | 'screens') => void) => () => void
+  /** How long the system has been idle, and whether the screen is locked. It reads nothing else. */
+  readIdle?: () => { seconds: number, locked: boolean }
 }
 
 export type StartResult
@@ -222,6 +227,8 @@ export class MainLayer {
   private motion: 'standing' | 'held' | 'sitting' | 'air' = 'standing'
   /** She sits on the board below the top edge of a window. */
   private board = false
+  /** Her display shows a full-screen window. The body process tells. */
+  private fullscreen = false
   private lastAirMotionAt = Number.NEGATIVE_INFINITY
   private lastDragReportAt = Number.NEGATIVE_INFINITY
   private lastHeldMotionAt = Number.NEGATIVE_INFINITY
@@ -255,10 +262,15 @@ export class MainLayer {
       guard: (name, callback) => this.guard(name, callback),
       calm: () => this.disposed || this.quiet || !this.effectiveVisible(),
       cursor: () => this.cursorFromHead(),
+      pointer: () => this.pointerFromHead(),
+      idle: deps.readIdle,
+      fullscreen: () => this.fullscreen,
+      wall: deps.performance?.wall,
       stage: {
         face: (name, options) => this.postToStage({ v: 1, type: 'expression.set', name, ...options }),
         action: (name, idle) => this.postToStage({ v: 1, type: 'action.play', name, ...(idle ? { idle } : {}) }),
-        gaze: (x, y, durationMs) => this.postToStage({ v: 1, type: 'gaze.set', x, y, durationMs }),
+        gaze: (x, y, durationMs, eyesOnly) => this.postToStage({ v: 1, type: 'gaze.set', x, y, durationMs, ...(eyesOnly ? { eyesOnly } : {}) }),
+        facing: degrees => this.postToStage({ v: 1, type: 'facing.set', degrees }),
         mark: name => this.postToStage({ v: 1, type: 'symbol.show', name }),
         stop: () => this.postToStage({ v: 1, type: 'perform.stop' }),
       },
@@ -656,12 +668,10 @@ export class MainLayer {
       this.runCommand(window, { v: 1, ...action })
   }
 
-  private reactToTap(part: 'head' | 'body'): void {
-    if (part === 'body') {
-      this.director.tapBody()
+  private reactToTap(part: PetPart): void {
+    this.director.pet(part)
+    if (part !== 'head' && part !== 'face')
       return
-    }
-    this.director.tapHead()
     // A subscriber picks the line, shows it, and speaks it.
     if (this.publish('touch'))
       return
@@ -689,6 +699,13 @@ export class MainLayer {
 
   /** Where the pointer is from her head, from -1 to 1 with `y` up. */
   private cursorFromHead(): Point | undefined {
+    const from = this.pointerFromHead()
+    const clamp = (value: number) => Math.max(-1, Math.min(1, value))
+    return from && { x: clamp(from.x / 500), y: clamp(from.y / 400) }
+  }
+
+  /** Where the pointer is from her head, in points, with `y` up. */
+  private pointerFromHead(): Point | undefined {
     const window = this.window
     if (!window || window.isDestroyed() || !this.figure || this.chin === undefined)
       return undefined
@@ -696,8 +713,7 @@ export class MainLayer {
     const cursor = this.deps.display.getCursor()
     const headX = bounds.x + this.figure.x + this.figure.width / 2
     const headY = bounds.y + (this.figure.y + this.chin) / 2
-    const clamp = (value: number) => Math.max(-1, Math.min(1, value))
-    return { x: clamp((cursor.x - headX) / 500), y: clamp((headY - cursor.y) / 400) }
+    return { x: cursor.x - headX, y: headY - cursor.y }
   }
 
   /** The text comes from the renderer. Only a name from the list is logged, or else the size of the text. */
@@ -1359,6 +1375,7 @@ export class MainLayer {
     // The reason is kept even when the frame does not move the window.
     if (frame.fell)
       this.falls = [...this.falls, { at: new Date().toISOString(), reason: frame.fell }].slice(-FALL_LOG_SIZE)
+    this.fullscreen = frame.fullscreen === true
     const window = this.window
     if (!window || window.isDestroyed() || this.drag.active)
       return
@@ -1367,6 +1384,8 @@ export class MainLayer {
     if (frame.events.includes('landed'))
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     this.showMotion(frame)
+    if (frame.events.includes('ledge-gone'))
+      this.director.ledgeGone()
     this.reactToFall(frame)
     this.showLines(frame.events)
     if (frame.standingOn.kind === 'dock' && frame.x !== this.savedDockX) {
@@ -1394,6 +1413,7 @@ export class MainLayer {
     if (!window || window.isDestroyed())
       return
     this.cancelDrag()
+    this.fullscreen = false
     // The body does not know where it was. The window goes home on its display, and the body ticks slowly again.
     const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
     window.setBounds(homeBounds(area, this.scale))
@@ -1602,6 +1622,9 @@ export class MainLayer {
       this.lastWorldKey = undefined
       this.sendWorld()
       this.supervisor?.send({ v: 1, type: 'body.home' })
+      // She is home first, and starts awake there.
+      if (kind === 'unlock')
+        this.director.unlocked()
     }))
   }
 

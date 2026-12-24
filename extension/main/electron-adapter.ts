@@ -429,6 +429,8 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
         await writeFile(path, text, { mode: 0o600 })
       },
     },
+    // Only the number of idle seconds, and whether the screen is locked.
+    readIdle: () => ({ seconds: powerMonitor.getSystemIdleTime(), locked: powerMonitor.getSystemIdleState(1) === 'locked' }),
     onSystemEvent: (callback) => {
       const wake = (): void => callback('wake')
       const unlock = (): void => callback('unlock')
