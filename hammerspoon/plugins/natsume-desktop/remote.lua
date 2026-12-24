@@ -6,6 +6,10 @@ local R = {}
 -- The kept days that the extension may write here, so that Hammerspoon can take over again.
 R.MARKS = { greetDay = true, bedDay = true, sitDouble = true, teaDay = true, ["meal.lunch"] = true, ["meal.dinner"] = true }
 R.MAX_EVENTS = 20
+R.MAX_APP_MODES = 100
+-- The items of the second part. An extension that takes one of them knows the keys that came with them.
+-- An older one refuses a command with a key that it does not know, so these are not sent to it.
+R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus" }
 R.TITLE_CHARS, R.LOC_CHARS, R.LINE_CHARS = 40, 80, 100
 
 local function clip(s, n)
@@ -35,6 +39,12 @@ function R.new(D)
   local C, F, cfg = D.ctx, D.flags, D.cfg
   local self = {}
 
+  local function taken(item) return D.taken ~= nil and D.taken(item) == true end
+  local function later()
+    for _, item in ipairs(R.LATER) do if taken(item) then return true end end
+    return false
+  end
+
   local function busy(name, method)
     local s = C.use(name)
     return s ~= nil and s[method] ~= nil and s[method]() == true
@@ -42,12 +52,14 @@ function R.new(D)
 
   function self.flags()
     local chatOpen = busy("chat", "visible")
-    return {
+    local flags = {
       meeting = F.meeting == true, focus = F.focus == true, game = F.game == true, wechat = F.wechat == true,
       wechatNight = cfg.wechatNight ~= false, studying = F.studying == true, appQuiet = F.appQuiet == true, appMore = F.appMore == true,
       busy = F.launcherOpen == true or busy("listen", "busy") or busy("ask", "busy") or busy("natsume", "lifted") or chatOpen,
       chatOpen = chatOpen,
     }
+    if later() then flags.micSelf = D.micSelf ~= nil and D.micSelf() == true end
+    return flags
   end
 
   function self.config()
@@ -56,7 +68,7 @@ function R.new(D)
       if type(k) == "string" and #k <= 64 and type(v) == "string" then lines[k] = clip(v, R.LINE_CHARS) end
     end
     local function number(v, default) return math.max(0, math.min(10000, tonumber(v) or default)) end
-    return {
+    local config = {
       greet = cfg.greet ~= false, backAfter = number(cfg.backAfter, 0), bedtime = clip(cfg.bedtime or "", 16) or "",
       sitMinutes = number(cfg.sitMinutes, 0), battery = cfg.battery ~= false, net = cfg.net ~= false, meal = cfg.meal ~= false,
       lunch = clip(cfg.lunch or "", 16) or "", dinner = clip(cfg.dinner or "", 16) or "", tea = cfg.tea ~= false,
@@ -64,6 +76,35 @@ function R.new(D)
       speak = cfg.speak == true, speakGreet = cfg.speakGreet ~= false, waitTyping = cfg.waitTyping ~= false,
       lineOverrides = next(lines) and lines or nil,
     }
+    if later() then
+      config.meeting, config.focus, config.perApp = cfg.meeting ~= false, cfg.focus ~= false, cfg.perApp ~= false
+      config.volume, config.screen = cfg.volume ~= false, cfg.screen ~= false
+      local ids, modes = {}, {}
+      for id, mode in pairs(cfg.appModes or {}) do
+        if type(id) == "string" and utf8.len(id) and #id <= 200 and (mode == "quiet" or mode == "normal" or mode == "more") then
+          ids[#ids + 1] = id
+        end
+      end
+      table.sort(ids)
+      for i = 1, math.min(#ids, R.MAX_APP_MODES) do modes[ids[i]] = cfg.appModes[ids[i]] end
+      config.appModes = next(modes) and modes or nil
+    end
+    return config
+  end
+
+  -- The states that the extension owns, as it last told them. nil: it is gone.
+  local last
+  function self.apply()
+    if not last then return end
+    local w = D.w or {}
+    if taken("game") and last.game ~= nil and w.game then w.game.apply(last.game) end
+    if taken("focus") and last.focus ~= nil and w.focus then w.focus.apply(last.focus) end
+    if taken("apps") and last.appQuiet ~= nil and w.apps then w.apps.apply(last.appQuiet, last.appMore) end
+    if taken("meeting") and last.meeting ~= nil and w.meeting then w.meeting.apply(last.meeting) end
+  end
+  function self.state(state)
+    last = state
+    self.apply()
   end
 
   -- What the extension asks before a line: today's calendar, and for bedtime the day's numbers and WeChat.

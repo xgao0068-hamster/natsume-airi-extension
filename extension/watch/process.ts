@@ -3,7 +3,9 @@
  * voice: when it fails for good, Hammerspoon takes the watchers back.
  */
 import type { Scheduler } from './say'
+import type { DeskItem } from '../shared/desk'
 import type { WatchInbound, WatchOutbound } from './messages'
+import type { SenseFact, SenseMode } from './system'
 import type * as ElectronModule from 'electron'
 
 import { execFile } from 'node:child_process'
@@ -17,7 +19,7 @@ import { Japanese } from '../voice/ja'
 import { Host } from './host'
 import { watchInboundChannel } from './messages'
 import { mergeLegacy, parseStored } from './state'
-import { parseBattery, watchActivation } from './system'
+import { parseBattery, watchActivation, watchFocusFile, watchSense } from './system'
 
 export const HEARTBEAT_MS = 1000
 export const BATTERY_MS = 30_000
@@ -37,8 +39,19 @@ export interface WatchSystem {
   /** The text of `pmset -g batt`. */
   readBattery: () => Promise<string | undefined>
   watchActivation: (activated: () => void) => () => void
+  /** One source of `natsume-sense`. `gaveUp`: it cannot be kept running. */
+  watchSense: (mode: SenseMode, fact: (fact: SenseFact) => void, gaveUp: () => void) => () => void
+  watchFocus: (changed: (on: boolean) => void, gaveUp: () => void) => () => void
   online: () => boolean
   probe: () => Promise<boolean>
+}
+
+/** The watchers that read each source of `natsume-sense`. */
+const SENSE_USERS: Readonly<Record<SenseMode, readonly DeskItem[]>> = {
+  front: ['game', 'apps'],
+  meeting: ['meeting'],
+  volume: ['volume'],
+  theme: ['screen'],
 }
 
 /** Joins the parts and answers the main layer. A test gives its own system. */
@@ -48,6 +61,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
   let writing = Promise.resolve()
   let batteryTimer: ReturnType<typeof setInterval> | undefined
   let stopActivation: (() => void) | undefined
+  let stopSources: (() => void)[] | undefined
   const send = (message: WatchOutbound): void => port.postMessage(message)
 
   const battery = (): void => {
@@ -56,6 +70,20 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       if (reading)
         host?.battery(reading.percent, reading.onPower)
     }).catch(() => {})
+  }
+
+  /** Only the sources that a watcher of this run reads. */
+  const sources = (items: readonly DeskItem[]): void => {
+    if (stopSources)
+      return
+    stopSources = []
+    for (const [mode, users] of Object.entries(SENSE_USERS) as [SenseMode, readonly DeskItem[]][]) {
+      const wanted = users.filter(item => items.includes(item))
+      if (wanted.length > 0)
+        stopSources.push(system.watchSense(mode, fact => host?.sense(fact), () => wanted.forEach(item => host?.lost(item))))
+    }
+    if (items.includes('focus'))
+      stopSources.push(system.watchFocus(on => host?.sense({ kind: 'focus', on }), () => host?.lost('focus')))
   }
 
   const handle = (message: WatchInbound): void => {
@@ -71,6 +99,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       }
       if (!stopActivation && (message.items.includes('sitting') || message.items.includes('meal')))
         stopActivation = system.watchActivation(() => host?.activated())
+      sources(message.items)
     }
     if (message.type === 'desk.system' && message.event === 'power' && batteryTimer !== undefined)
       battery()
@@ -104,6 +133,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       clearInterval(heartbeat)
       clearInterval(batteryTimer)
       stopActivation?.()
+      stopSources?.forEach(stop => stop())
       host?.stop()
     },
   }
@@ -120,6 +150,9 @@ async function electronNet(): Promise<typeof ElectronModule.net> {
 if (process.parentPort) {
   const file = join(homedir(), 'Library', 'Application Support', 'natsume', 'desk.json')
   const helper = fileURLToPath(new URL('./natsume-windows', import.meta.url))
+  const sense = fileURLToPath(new URL('./natsume-sense', import.meta.url))
+  /** The two shortcuts of do-not-disturb write here, as for `watch/focus.lua`. */
+  const focusFile = join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'focus')
   let net: typeof ElectronModule.net | undefined
   void electronNet().then(value => net = value).catch(() => {})
   const running = startWatch(process.parentPort as unknown as WatchPort, {
@@ -139,6 +172,8 @@ if (process.parentPort) {
     readLegacy: (domain, key) => run('/usr/bin/defaults', ['read', domain, key]),
     readBattery: () => run('/usr/bin/pmset', ['-g', 'batt']),
     watchActivation: activated => watchActivation(helper, activated),
+    watchSense: (mode, fact, gaveUp) => watchSense(sense, mode, fact, gaveUp),
+    watchFocus: (changed, gaveUp) => watchFocusFile(focusFile, changed, gaveUp),
     online: () => net?.isOnline() ?? true,
     probe: async () => {
       try {

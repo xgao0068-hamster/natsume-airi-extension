@@ -24,7 +24,8 @@ local function fakeD(now, owned, cfg)
     on = function(ev, fn) w.on[ev] = fn end,
     emit = function(ev, ...) w.emitted[#w.emitted + 1] = { ev, ... } end,
     say = function(kind, pose, text) w.said[#w.said + 1] = { kind = kind, pose = pose, text = text } end,
-    owned = owned and function(item) return owned[item] == true end or nil }
+    owned = owned and function(item) return owned[item] == true end or nil,
+    taken = owned and function(item) return owned[item] == true end or nil }
   return w
 end
 
@@ -134,6 +135,207 @@ it("net：接管了不发确认请求；耳机、外接屏那几句还在这边"
   run({})
   eq(asked, 1)
   hs.network, hs.screen, hs.http = realNet, realScreen, realHttp
+end)
+
+T.section("第二部分：game、apps、meeting、volume、screen、focus")
+
+local TERM = "com.apple.Terminal"
+local function frontApp(bid) return function() return { bundleID = function() return bid end, name = function() return bid end } end end
+local function runTimers(w) for _, t in ipairs(w.timers) do t.fn() end end
+
+it("game：接管了不看前台；扩展说了才置上，desktop.game 照发、switches() 照旧拿得到；没接管照旧", function()
+  local Ga = require("plugins.natsume-desktop.watch.game")
+  local realFront = hs.application.frontmostApplication
+  hs.application.frontmostApplication = frontApp("sh.ppy.osu.lazer")
+  local function run(owned)
+    local w = fakeD(at(10, 0), owned)
+    w.D.G, w.D.category = G, function() return nil end
+    Ga.start(w.D)
+    return w
+  end
+  eq(run({}).D.flags.game, true)
+  local w = run({ game = true })
+  eq(w.D.flags.game, false)
+  w.D.w = { game = Ga }
+  local remote = R.new(w.D)
+  remote.state({ game = true })
+  eq(G.switches(w.D.flags).game, true)
+  remote.state({ game = false })
+  eq(G.switches(w.D.flags).game, false)
+  same(w.emitted, { { "desktop.game", true }, { "game", true }, { "desktop.game", false }, { "game", false } })
+  hs.application.frontmostApplication = realFront
+end)
+
+it("apps：接管了不按前台置标志，最近用过的应用照记；扩展说了才置上，出来时补说", function()
+  local Ap = require("plugins.natsume-desktop.watch.apps")
+  local realFront = hs.application.frontmostApplication
+  hs.application.frontmostApplication = frontApp(TERM)
+  local w = fakeD(at(10, 0), { apps = true }, { perApp = true, appModes = { [TERM] = "quiet" } })
+  local flushed = 0
+  w.D.G, w.D.flushBacklog = G, function() flushed = flushed + 1 end
+  Ap.start(w.D)
+  eq(w.D.flags.appQuiet, nil)
+  eq(Ap.recent()[1].id, TERM)
+  w.D.w = { apps = Ap }
+  local remote = R.new(w.D)
+  remote.state({ appQuiet = true, appMore = false })
+  eq(w.D.flags.appQuiet, true); eq(flushed, 0)
+  remote.state({ appQuiet = false, appMore = true })
+  eq(w.D.flags.appQuiet, false); eq(w.D.flags.appMore, true); eq(flushed, 1)
+  local v = fakeD(at(10, 0), {}, { perApp = true, appModes = { [TERM] = "quiet" } })
+  v.D.G = G
+  Ap.start(v.D)
+  eq(v.D.flags.appQuiet, true)
+  hs.application.frontmostApplication = realFront
+end)
+
+-- 一个一直在用的摄像头
+local function withCamera(fn)
+  local realCamera, realAudio = hs.camera, hs.audiodevice
+  local camera = { isInUse = function() return true end, name = function() return "测试摄像头" end,
+    setPropertyWatcherCallback = function() end, startPropertyWatcher = function() end, stopPropertyWatcher = function() end }
+  hs.camera = { allCameras = function() return { camera } end, setWatcherCallback = function() end,
+    startWatcher = function() end, stopWatcher = function() end }
+  hs.audiodevice = { defaultInputDevice = function() return nil end,
+    watcher = { setCallback = function() end, start = function() end, stop = function() end } }
+  fn(require("plugins.natsume-desktop.watch.meeting"))
+  hs.camera, hs.audiodevice = realCamera, realAudio
+end
+
+it("meeting：接管了自己不判、不说；扩展说的照旧进 desktop.meeting()、一直在听、微信未读", function()
+  withCamera(function(M)
+    local w = fakeD(at(10, 0), { meeting = true })
+    w.D.wechatTake = function() return "刚才微信来了 2 条。" end
+    M.start(w.D)
+    M.changed()
+    runTimers(w)
+    eq(#w.said, 0); eq(w.D.flags.meeting, nil)
+    w.D.w = { meeting = M }
+    local remote = R.new(w.D)
+    w.timers = {}
+    remote.state({ meeting = true })
+    eq(w.D.flags.meeting, true)                       -- desktop.meeting() 读的就是它
+    eq(remote.flags().meeting, true)
+    remote.state({ meeting = true })
+    remote.state({ meeting = false })
+    eq(w.D.flags.meeting, false)
+    same(w.emitted, { { "natsume.meeting", true }, { "meeting", true }, { "natsume.meeting", false } })
+    eq(#w.said, 0)
+    runTimers(w)                                      -- 让扩展的「开完了？」先出
+    eq(#w.said, 1); eq(w.said[1].kind, "wechatReport"); eq(w.said[1].text, "刚才微信来了 2 条。")
+  end)
+end)
+
+it("meeting：扩展丢了接管，这边接着自己看；开会自测改发给扩展", function()
+  withCamera(function(M)
+    local owned = { meeting = true }
+    local w = fakeD(at(10, 0), owned)
+    M.start(w.D)
+    M.test.camera(true); M.test.camera(false)
+    same(w.emitted, { { "desktop.deskEvent", "meeting-test-on" }, { "desktop.deskEvent", "meeting-test-off" } })
+    eq(w.D.flags.meeting, nil)
+    owned.meeting = nil
+    w.timers = {}
+    M.handover()
+    runTimers(w)
+    eq(w.D.flags.meeting, true)
+  end)
+end)
+
+it("meeting：她自己占着麦克风（录音、一直在听）时，这边说得出来给扩展", function()
+  withCamera(function(M)
+    local w = fakeD(at(10, 0), { meeting = true })
+    M.start(w.D)
+    w.now = w.now + 60
+    eq(w.D.micSelf(), false)
+    w.services.listen = { busy = function() return true end }
+    eq(w.D.micSelf(), true)
+  end)
+end)
+
+it("focus：接管了不读文件；扩展说了才置上，desktop.dnd 照发、switches() 照旧拿得到", function()
+  local Fo = require("plugins.natsume-desktop.watch.focus")
+  local realDir, realFile = Fo.dir, Fo.file
+  Fo.dir = T.tmp .. "/focus-dir"
+  Fo.file = Fo.dir .. "/focus"
+  hs.fs.mkdir(Fo.dir)
+  local f = assert(io.open(Fo.file, "w")); f:write("on\n"); f:close()
+  local v = fakeD(at(10, 0), {})
+  Fo.start(v.D)
+  eq(v.D.flags.focus, true)
+  local w = fakeD(at(10, 0), { focus = true })
+  Fo.start(w.D)
+  eq(w.D.flags.focus, nil)
+  w.D.w = { focus = Fo }
+  local remote = R.new(w.D)
+  remote.state({ focus = true })
+  eq(G.switches(w.D.flags).dnd, true)
+  remote.state({ focus = false })
+  eq(G.switches(w.D.flags).dnd, false)
+  same(w.emitted, { { "focus", true }, { "desktop.dnd", true }, { "focus", false }, { "desktop.dnd", false } })
+  Fo.dir, Fo.file = realDir, realFile
+end)
+
+it("volume：接管了这边不比划；没接管照旧", function()
+  local V = require("plugins.natsume-desktop.watch.volume")
+  local realAudio = hs.audiodevice
+  local volume, changed = 30, nil
+  hs.audiodevice = { defaultOutputDevice = function()
+    return { outputVolume = function() return volume end, outputMuted = function() return false end,
+      watcherCallback = function(_, fn) changed = fn end, watcherStart = function() end, watcherStop = function() end }
+  end }
+  local function run(owned)
+    volume = 30
+    local w = fakeD(at(10, 0), owned)
+    local acted = {}
+    w.D.act = function(_, name) acted[#acted + 1] = name end
+    w.D.outProbe = { subscribe = function(fn) fn({}) end }
+    V.start(w.D)
+    volume = 60
+    changed("uid", "vmvc")
+    runTimers(w)
+    return acted
+  end
+  same(run({ volume = true }), {})
+  same(run({}), { "volUpMid" })
+  hs.audiodevice = realAudio
+end)
+
+it("screen：接管了深浅外观不比划；解锁和屏幕都归扩展时挡光也归它，只接管一样时照旧", function()
+  local Sc = require("plugins.natsume-desktop.watch.screen")
+  local realNotify, realBright, realStyle = hs.distributednotifications, hs.brightness, hs.host.interfaceStyle
+  local themeChanged
+  hs.distributednotifications = { new = function(fn) themeChanged = fn; return { start = function(self) return self end } end }
+  hs.brightness = { get = function() return nil end }
+  hs.host.interfaceStyle = function() return "Dark" end
+  local function run(owned)
+    local w = fakeD(at(10, 0), owned)
+    local acted = {}
+    w.D.act = function(_, name) acted[#acted + 1] = name end
+    Sc.start(w.D)
+    themeChanged()
+    w.on.unlockedQuiet()
+    runTimers(w)
+    return acted
+  end
+  same(run({ screen = true, unlock = true }), {})
+  same(run({ screen = true }), { "screenBright" })
+  same(run({}), { "screenDim", "screenBright" })
+  hs.distributednotifications, hs.brightness, hs.host.interfaceStyle = realNotify, realBright, realStyle
+end)
+
+it("开会和录音的那一项、这几项的开关，只在接管了第二部分的某一项时给（旧扩展不认多出来的键）", function()
+  local cfg = { meeting = false, appModes = { [TERM] = "quiet", ["com.example.x"] = "loud" } }
+  local w = fakeD(at(10, 0), { net = true }, cfg)
+  eq(R.new(w.D).flags().micSelf, nil)
+  local c = R.new(w.D).config()
+  eq(c.meeting, nil); eq(c.perApp, nil); eq(c.appModes, nil)
+  local v = fakeD(at(10, 0), { meeting = true }, cfg)
+  v.D.micSelf = function() return true end
+  eq(R.new(v.D).flags().micSelf, true)
+  local d = R.new(v.D).config()
+  eq(d.meeting, false); eq(d.focus, true); eq(d.perApp, true); eq(d.volume, true); eq(d.screen, true)
+  same(d.appModes, { [TERM] = "quiet" })
 end)
 
 T.section("remote.lua：扩展问这边的几样")

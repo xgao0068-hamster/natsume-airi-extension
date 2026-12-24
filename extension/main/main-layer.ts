@@ -6,6 +6,7 @@ import type { PowerEvent, SpawnWatch } from './desk'
 import type { BodyState } from './director'
 import type { PetPart } from './life/petting'
 import type { OfficialWindow } from './official-windows'
+import type { DeskQuietReason } from '../shared/desk'
 import type { MovedItem } from './moved'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
 import type { ReactionState, ReactionStep } from './reactions'
@@ -233,6 +234,8 @@ export class MainLayer {
   private headLine = 0
   /** Menu quiet and games keep her visible. A game also keeps her on the Dock. */
   private readonly quietReasons = new Set<string>()
+  /** The reasons of the desktop watchers. A `quiet` command neither sets nor clears them. */
+  private readonly deskQuiet = new Set<DeskQuietReason>()
   private game = false
   private lastSentVisible: boolean | undefined
   private scale = 1
@@ -455,11 +458,18 @@ export class MainLayer {
         readIdle: () => this.deps.readIdle?.() ?? { seconds: 0, locked: false },
         window: () => ({
           hidden: !this.wantVisible || this.quietReasons.has(MENU_QUIET),
+          userHidden: !this.wantVisible,
           meeting: this.quietReasons.has('meeting'),
           dnd: this.quietReasons.has('dnd'),
           game: this.quietReasons.has('game'),
           fullscreen: this.fullscreen,
         }),
+        quiet: (reason, on) => this.setDeskQuiet(reason, on),
+        meeting: on => this.speech?.ownMeeting(on),
+        act: (trigger) => {
+          if (!this.disposed && this.window && !this.quiet && this.effectiveVisible())
+            this.director.trigger(trigger)
+        },
         publish: event => this.control?.publishDesk(event),
         show: (line) => {
           const window = this.window
@@ -467,7 +477,7 @@ export class MainLayer {
             return false
           if (line.trigger)
             this.director.trigger(line.trigger)
-          this.speech.own(line.text, line.japanese, line.voiced)
+          this.speech.own(line.text, line.japanese, line.voiced, line.aboutMeeting)
           return true
         },
         watchPower: deps.watchPower && (callback => deps.watchPower!(this.guard('desk-power', callback))),
@@ -1130,7 +1140,7 @@ export class MainLayer {
 
   /** A meeting, do-not-disturb, or unspecified control reason hides her. */
   private get hiddenByQuiet(): boolean {
-    for (const reason of this.quietReasons) {
+    for (const reason of [...this.quietReasons, ...this.deskQuiet]) {
       if (reason !== 'game' && reason !== MENU_QUIET)
         return true
     }
@@ -1139,7 +1149,7 @@ export class MainLayer {
 
   /** Any quiet reason, a game too: she says nothing and shows no face. */
   private get quiet(): boolean {
-    return this.quietReasons.size > 0
+    return this.quietReasons.size > 0 || this.deskQuiet.size > 0
   }
 
   // ---------------------------------------------------------------------------
@@ -1367,6 +1377,9 @@ export class MainLayer {
         // She comes back on the Dock edge, where she was hidden.
         const wasHidden = !this.effectiveVisible()
         this.wantVisible = true
+        // Called during a meeting, she comes out of it too.
+        this.deskQuiet.delete('meeting')
+        this.desk?.shown()
         this.applyVisibility(window)
         if (wasHidden && this.effectiveVisible())
           this.supervisor?.send({ v: 1, type: 'body.home' })
@@ -1377,31 +1390,17 @@ export class MainLayer {
         this.applyVisibility(window)
         return
       case 'quiet': {
-        const wasVisible = this.effectiveVisible()
         const reason = quietReason ?? command.reason
-        if (command.on)
-          this.quietReasons.add(reason ?? 'other')
-        else if (reason)
-          this.quietReasons.delete(reason)
-        else
-          this.quietReasons.clear()
-        this.syncGame()
-        if (this.quiet) {
-          this.resetReaction()
-          this.postToStage({ v: 1, type: 'bubble.hide' })
-          // The menu switch keeps the face that she said goodbye with. It fades by itself.
-          if (!menuSwitch)
-            this.director.stop()
-        }
-        this.applyVisibility(window)
-        // No motion changes when quiet turns while she sits, so the stage is told again: her seat stops or moves on.
-        if (this.motion === 'sitting')
-          this.postToStage({ v: 1, type: 'motion.set', state: 'sitting', board: this.board, ...this.calmFlag() })
+        this.changeQuiet(window, () => {
+          if (command.on)
+            this.quietReasons.add(reason ?? 'other')
+          else if (reason)
+            this.quietReasons.delete(reason)
+          else
+            this.quietReasons.clear()
+        }, menuSwitch)
         if (menuSwitch && !command.on)
           this.director.trigger('unhushed')
-        // She comes back on the Dock edge, after a meeting or a do-not-disturb time.
-        if (!wasVisible && this.effectiveVisible())
-          this.supervisor?.send({ v: 1, type: 'body.home' })
         return
       }
       case 'size':
@@ -1445,6 +1444,44 @@ export class MainLayer {
       case 'act':
         this.act(command.name)
     }
+  }
+
+  /** Changes the reasons to be quiet, and carries out what follows from them. */
+  private changeQuiet(window: StageWindowPort, change: () => void, keepFace = false): void {
+    const wasVisible = this.effectiveVisible()
+    change()
+    this.syncGame()
+    if (this.quiet) {
+      this.resetReaction()
+      this.postToStage({ v: 1, type: 'bubble.hide' })
+      // The menu switch keeps the face that she said goodbye with. It fades by itself.
+      if (!keepFace)
+        this.director.stop()
+    }
+    this.applyVisibility(window)
+    // No motion changes when quiet turns while she sits, so the stage is told again: her seat stops or moves on.
+    if (this.motion === 'sitting')
+      this.postToStage({ v: 1, type: 'motion.set', state: 'sitting', board: this.board, ...this.calmFlag() })
+    // She comes back on the Dock edge, after a meeting or a do-not-disturb time.
+    if (!wasVisible && this.effectiveVisible())
+      this.supervisor?.send({ v: 1, type: 'body.home' })
+  }
+
+  /** A desktop watcher asks her to be quiet, or lets her be. */
+  private setDeskQuiet(reason: DeskQuietReason, on: boolean): void {
+    const window = this.window
+    if (this.disposed || this.deskQuiet.has(reason) === on)
+      return
+    const change = (): void => {
+      if (on)
+        this.deskQuiet.add(reason)
+      else
+        this.deskQuiet.delete(reason)
+    }
+    if (!window || window.isDestroyed())
+      change()
+    else
+      this.changeQuiet(window, change)
   }
 
   /** The face of a `react` command, as the adapter of the old body sends it. A name that is no face does nothing. */
@@ -1647,7 +1684,7 @@ export class MainLayer {
 
   /** Tells the body process whether a game is in front. `force` sends it again, for a new process. */
   private syncGame(force = false): void {
-    const game = this.quietReasons.has('game')
+    const game = this.quietReasons.has('game') || this.deskQuiet.has('game')
     // A new process starts without a game, so `force` only matters when a game is on.
     if (game === this.game && !(force && game))
       return

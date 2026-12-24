@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import type { MovedItem } from './moved'
 import type { WatchInbound } from '../watch/messages'
 
+import { pickVolume } from '../watch/observers/volume'
 import { ARM_MS, Desk, POSE_TRIGGERS, wantedItems } from './desk'
 import { FakeClock, MemoryLogger } from './test-support'
 
@@ -25,8 +26,14 @@ describe('which watchers `moved` asks for', () => {
 describe('the actions of her lines', () => {
   it('has a trigger for every pose of the watchers', async () => {
     const watchers = join(dir, '..', 'watch', 'observers')
-    const sources = await Promise.all(['unlock', 'sitting', 'meal', 'battery', 'net'].map(name => readFile(join(watchers, `${name}.ts`), 'utf8')))
-    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|akimbo|plugRed|plugGreen|netDown|netUp)'/g)!.map(word => word.slice(1, -1)))
+    const names = ['unlock', 'sitting', 'meal', 'battery', 'net', 'meeting', 'volume', 'screen']
+    const sources = await Promise.all(names.map(name => readFile(join(watchers, `${name}.ts`), 'utf8')))
+    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|akimbo|plugRed|plugGreen|netDown|netUp|bow|unmute|screenDim|screenBright)'/g)!.map(word => word.slice(1, -1)))
+    // The names of a volume gesture are put together.
+    for (const to of [10, 50, 90]) {
+      poses.add(pickVolume({ volume: to - 5 }, { volume: to })!)
+      poses.add(pickVolume({ volume: to + 5 }, { volume: to })!)
+    }
     expect([...poses].sort()).toEqual(Object.keys(POSE_TRIGGERS).sort())
   })
 
@@ -55,9 +62,12 @@ describe('a sender that never asks what was taken over', () => {
       },
       voiceTaken: () => true,
       readIdle: () => ({ seconds: -1, locked: false }),
-      window: () => ({ hidden: false, meeting: false, dnd: false, game: false, fullscreen: false }),
+      window: () => ({ hidden: false, userHidden: false, meeting: false, dnd: false, game: false, fullscreen: false }),
       publish: () => {},
       show: () => true,
+      quiet: () => {},
+      meeting: () => {},
+      act: () => {},
     })
     desk.start()
     const held = () => sent.filter(message => message.type === 'desk.main').at(-1)

@@ -59,11 +59,23 @@ function M.start(D)
     return false
   end
 
-  local function enter(why)
+  -- 开会开始 / 结束这件事本身：自己查到的和扩展说的（remote.lua）都走这里
+  local function started(why)
     F.meeting = true
     D.log("meeting", { on = true, why = why })
     C.emit("natsume.meeting", true)                           -- 一直在听（natsume-listen）开会时停
     D.emit("meeting", true)                                   -- 微信记下开会前的未读数（微3）
+  end
+  -- 返回要接着说的「刚才微信来了 8 条。」（nil = 没有）
+  local function ended()
+    F.meeting = false
+    D.log("meeting", { on = false })
+    C.emit("natsume.meeting", false)                          -- 一直在听：开完 3 秒后恢复（它自己等）
+    return D.wechatTake and D.wechatTake("meeting")
+  end
+
+  local function enter(why)
+    started(why)
     local N = C.use("natsume")
     if not N or D.cfg.meeting == false then return end
     if store.get("zhimo.natsume.hidden") == true then return end   -- 你自己藏的：不动
@@ -79,10 +91,7 @@ function M.start(D)
   end
 
   local function leave()
-    F.meeting = false
-    D.log("meeting", { on = false })
-    C.emit("natsume.meeting", false)                          -- 一直在听：开完 3 秒后恢复（它自己等）
-    local extra = D.wechatTake and D.wechatTake("meeting")   -- 「刚才微信来了 8 条。」接在「开完了？」后面
+    local extra = ended()                                     -- 「刚才微信来了 8 条。」接在「开完了？」后面
     local function alone() if extra then D.say("wechatReport", nil, extra) end end
     if not C.state("meetingHid") then return alone() end
     C.state("meetingHid", nil)
@@ -98,6 +107,7 @@ function M.start(D)
     if settle then settle:stop(); C.drop(settle) end
     settle = C.after(3, function()
       settle = nil
+      if D.owned and D.owned("meeting") then return end       -- 扩展看着开会
       local on, why = looks()
       if on and not F.meeting then enter(why) elseif not on and F.meeting then leave() end
     end)
@@ -116,13 +126,15 @@ function M.start(D)
     if mic then pcall(function() mic:watcherStop() end) end
     mic = hs.audiodevice.defaultInputDevice()
     if mic then
-      mic:watcherCallback(function(_, ev) if ev == "gone" then changed(); D.emit("mic") end end)
+      mic:watcherCallback(function(_, ev) if ev == "gone" then changed(); D.emit("mic"); C.emit("desktop.mic") end end)
       mic:watcherStart()
     end
   end
 
   -- 麦克风在用、不是她自己在录（微信语音时安静 微10 用）
   D.micBusy = function() return mic ~= nil and mic:inUse() == true and not selfRecording() and not wakeHeld() end
+  -- 麦克风是她自己占着（按键说话、录音、一直在听）：扩展看开会时要知道，这只有这边知道
+  D.micSelf = function() return selfRecording() == true or wakeHeld() end
 
   watchCams()
   watchMic()
@@ -143,9 +155,36 @@ function M.start(D)
   end)
 
   -- 起来时上次是她藏的、会已经开完了（开会时重载过 / 重启过）：叫她出来
-  C.after(4, function() local on = looks(); if on then enter("起来时在开会") elseif C.state("meetingHid") then F.meeting = true; leave() end end)
+  C.after(4, function()
+    if D.owned and D.owned("meeting") then return end
+    local on = looks()
+    if on then enter("起来时在开会") elseif C.state("meetingHid") then F.meeting = true; leave() end
+  end)
 
-  M.test = { camera = function(on) if on then enter("自测") else leave() end end, looks = looks }
+  -- 扩展看到的开会：这边只记状态、告诉要听的功能；鞠躬、藏起来、那两句是它的事
+  function M.apply(on)
+    on = on == true
+    if on == (F.meeting == true) then return end
+    if on then return started("扩展") end
+    local extra = ended()
+    if extra then C.after(2, function() D.say("wechatReport", nil, extra) end) end   -- 让「开完了？」先出
+  end
+  function M.handover()
+    if D.taken and D.taken("meeting") then
+      if settle then settle:stop(); C.drop(settle); settle = nil end
+      if not C.state("meetingHid") then return end            -- 是这边藏的：交出去前先叫她出来
+      C.state("meetingHid", nil)
+      local N = C.use("natsume")
+      if N then N.show(); N.fade(1, 0) end
+    else
+      changed()
+    end
+  end
+
+  M.test = { looks = looks, camera = function(on)
+    if D.taken and D.taken("meeting") then C.emit("desktop.deskEvent", on and "meeting-test-on" or "meeting-test-off")
+    elseif on then enter("自测") else leave() end
+  end }
   return M
 end
 

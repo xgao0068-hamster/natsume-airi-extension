@@ -3,9 +3,9 @@
  * screen, the flags of the main layer and of Hammerspoon, and the kept days. A watcher that throws is
  * stopped alone, with one log line that has its name and the name of the error.
  */
-import type { DeskItem, DeskFlags } from '../shared/desk'
+import type { DeskFlags, DeskItem, DeskQuietReason, DeskState } from '../shared/desk'
 import type { Japanese } from '../voice/ja'
-import type { AskWhat, Facts, WatchContext, Watcher } from './context'
+import type { AskWhat, Fact, Facts, WatchContext, Watcher } from './context'
 import type { Flags } from './gate'
 import type { WatchInbound, WatchOutbound } from './messages'
 import type { BatteryWatcher } from './observers/battery'
@@ -18,11 +18,17 @@ import type { Stored } from './state'
 import { deskItems } from '../shared/desk'
 import { Gate } from './gate'
 import { Lines } from './lines'
+import { createApps } from './observers/apps'
 import { createBattery } from './observers/battery'
+import { createFocus } from './observers/focus'
+import { createGame } from './observers/game'
 import { createMeal } from './observers/meal'
+import { createMeeting } from './observers/meeting'
 import { createNet } from './observers/net'
+import { createScreen } from './observers/screen'
 import { createSitting } from './observers/sitting'
 import { createUnlock } from './observers/unlock'
+import { createVolume } from './observers/volume'
 import { Speaker } from './say'
 import { fullConfig } from './settings'
 
@@ -45,7 +51,15 @@ export interface HostDeps {
 type Main = Omit<Extract<WatchInbound, { type: 'desk.main' }>, 'v' | 'type'>
 
 const NO_MAIN: Main = { hidden: false, meeting: false, dnd: false, game: false, fullscreen: false, held: false }
+/** The reason to be quiet that each of these watchers puts on her. */
+const QUIET_OF: Partial<Record<DeskItem, DeskQuietReason>> = { meeting: 'meeting', focus: 'dnd', game: 'game' }
+type Own = Required<DeskState>
+const NO_OWN: Own = { meeting: false, focus: false, game: false, appQuiet: false, appMore: false }
 const NO_HS: DeskFlags = { meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false }
+
+class SensorLost extends Error {
+  override name = 'SensorLost'
+}
 
 export class Host {
   private readonly watchers = new Map<DeskItem, Watcher>()
@@ -56,6 +70,8 @@ export class Host {
   private main: Main = NO_MAIN
   private hs: DeskFlags = NO_HS
   private connected = false
+  /** What the watchers that run here saw. */
+  private own: Own = { ...NO_OWN }
   private idle: number | undefined
   private screenLocked = false
   private locked = false
@@ -101,6 +117,12 @@ export class Host {
       meal: createMeal,
       battery: createBattery,
       net: createNet,
+      game: createGame,
+      apps: createApps,
+      meeting: createMeeting,
+      volume: createVolume,
+      screen: createScreen,
+      focus: createFocus,
     }
     for (const item of deskItems) {
       if (!items.includes(item))
@@ -114,6 +136,7 @@ export class Host {
     }
     this.schedule()
     this.report()
+    this.publishState()
   }
 
   stop(): void {
@@ -147,10 +170,13 @@ export class Host {
       }
       case 'desk.hs': {
         const { v: _v, type: _type, connected, ...hs } = message
+        const micSelf = this.hs.micSelf === true
         this.changed(() => {
           this.connected = connected
           this.hs = connected ? hs : NO_HS
         })
+        if ((this.hs.micSelf === true) !== micSelf)
+          this.each(watcher => watcher.mic?.(this.hs.micSelf === true))
         if (!connected)
           this.answerAll()
         return
@@ -160,6 +186,7 @@ export class Host {
         this.config = fullConfig(message.config)
         this.applyConfig()
         this.deps.save()
+        this.each(watcher => watcher.configured?.())
         return
       case 'desk.spent':
         this.speaker.spent(message.kind)
@@ -180,7 +207,18 @@ export class Host {
           this.deps.send({ v: 1, type: 'desk.mark', key: key as keyof Stored['state'], value })
         this.deps.send({ v: 1, type: 'desk.nag', ...this.nag })
         this.report()
+        this.publishState()
     }
+  }
+
+  sense(fact: Fact): void {
+    this.each(watcher => watcher.sense?.(fact))
+  }
+
+  /** A sensor gave up: its watcher stops, so that Hammerspoon takes it back. */
+  lost(item: DeskItem): void {
+    if (this.watchers.has(item))
+      this.fail(item, new SensorLost())
   }
 
   battery(percent: number, onPower: boolean): void {
@@ -194,16 +232,18 @@ export class Host {
 
   private flags(): Flags {
     const idle = this.idle ?? 0
-    const { main, hs } = this
+    const { main, hs, own } = this
+    // A state that runs here has one source. What Hammerspoon sends back of it is only its echo.
+    const from = (item: DeskItem, key: keyof Own): boolean => this.watchers.has(item) ? own[key] : hs[key]
     return {
-      meeting: hs.meeting || main.meeting,
-      focus: hs.focus || main.dnd,
-      game: hs.game || main.game,
+      meeting: from('meeting', 'meeting') || main.meeting,
+      focus: from('focus', 'focus') || main.dnd,
+      game: from('game', 'game') || main.game,
       wechat: hs.wechat,
       wechatNight: hs.wechatNight,
       studying: hs.studying,
-      appQuiet: hs.appQuiet,
-      appMore: hs.appMore,
+      appQuiet: from('apps', 'appQuiet'),
+      appMore: from('apps', 'appMore'),
       hidden: main.hidden,
       locked: this.locked,
       away: !this.locked && idle >= 300,
@@ -325,9 +365,54 @@ export class Host {
         this.acted.set(kind, time.now())
         return true
       },
+      act: (kind, pose) => this.act(kind, pose),
+      own: (state) => {
+        const before = this.own
+        if (!alive() || Object.entries(state).every(([key, value]) => before[key as keyof Own] === value))
+          return
+        this.changed(() => this.own = { ...before, ...state })
+        this.publishState()
+      },
+      quiet: (reason, on) => {
+        if (alive())
+          this.deps.send({ v: 1, type: 'desk.quiet', reason, on })
+      },
+      userHidden: () => this.main.userHidden === true,
+      unlockedQuiet: () => this.each(watcher => watcher.unlockedQuiet?.()),
       online: this.deps.online,
       probe: () => this.deps.probe(),
     }
+  }
+
+  /** The port of `D.act`: one gesture of a kind in a minute, and only when she may. */
+  private act(kind: string, pose: string): boolean {
+    const now = this.deps.time.now()
+    const last = this.acted.get(kind)
+    if (last !== undefined && now - last < ACT_GAP_SECONDS)
+      return false
+    const verdict = this.gate.check('act', now, this.flags())
+    if (!verdict.ok) {
+      this.deps.send({ v: 1, type: 'desk.log', event: 'skip', kind, why: verdict.why })
+      return false
+    }
+    this.acted.set(kind, now)
+    this.deps.send({ v: 1, type: 'desk.act', pose })
+    this.deps.send({ v: 1, type: 'desk.log', event: 'act', kind })
+    return true
+  }
+
+  /** The states that run here, for what Hammerspoon still does with them. */
+  private publishState(): void {
+    const has = (item: DeskItem): boolean => this.watchers.has(item)
+    const { meeting, focus, game, appQuiet, appMore } = this.own
+    this.deps.send({
+      v: 1,
+      type: 'desk.state',
+      ...(has('meeting') ? { meeting } : {}),
+      ...(has('focus') ? { focus } : {}),
+      ...(has('game') ? { game } : {}),
+      ...(has('apps') ? { appQuiet, appMore } : {}),
+    })
   }
 
   private ask(what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void): void {
@@ -379,7 +464,12 @@ export class Host {
     }
     const name = error instanceof Error ? error.name : typeof error
     this.deps.send({ v: 1, type: 'desk.log', event: 'watcher-failed', watcher: item, error: name.slice(0, 64) })
+    // She is not left hidden or quiet for a state that nobody watches any more.
+    const reason = QUIET_OF[item]
+    if (reason !== undefined)
+      this.deps.send({ v: 1, type: 'desk.quiet', reason, on: false })
     this.report()
+    this.publishState()
   }
 
   private report(): void {

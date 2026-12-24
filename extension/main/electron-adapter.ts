@@ -166,6 +166,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   const voiceScript = join(paths.extensionDir, 'voice.mjs')
   const watchScript = join(paths.extensionDir, 'watch.mjs')
   const windowHelper = join(paths.extensionDir, 'natsume-windows')
+  const senseHelper = join(paths.extensionDir, 'natsume-sense')
   const playerHelper = join(paths.extensionDir, 'natsume-play')
   const voiceSettings = join(support, 'voice.json')
   /** A small file of the extension, which only you can read. */
@@ -432,7 +433,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       },
     },
     desk: {
-      checkAssets: async () => await exists(watchScript) && await exists(windowHelper),
+      checkAssets: async () => await exists(watchScript) && await exists(windowHelper) && await exists(senseHelper),
       spawn: events => utilityChildHandle<WatchInbound>(utilityProcess.fork(watchScript, [], { serviceName: 'natsume-watch', stdio: 'ignore' }), events),
       watchPower: (callback) => {
         const events = [

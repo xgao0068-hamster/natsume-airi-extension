@@ -14,6 +14,11 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
   const activation = { watching: false, activated: () => {} }
   const time = new FakeTime(at(8, 30))
   let batteryReads = 0
+  const sources = new Map<string, { fact: (fact: never) => void, gaveUp: () => void }>()
+  const source = (name: string, fact: (fact: never) => void, gaveUp: () => void) => {
+    sources.set(name, { fact, gaveUp })
+    return () => void sources.delete(name)
+  }
   const system: WatchSystem = {
     time,
     readStored: async () => {
@@ -32,11 +37,13 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
       activation.activated = activated
       return () => activation.watching = false
     },
+    watchSense: (mode, fact, gaveUp) => source(mode, fact as (fact: never) => void, gaveUp),
+    watchFocus: (changed, gaveUp) => source('focus', changed as (fact: never) => void, gaveUp),
     online: () => true,
     probe: async () => true,
   }
   const running = startWatch({ postMessage: message => sent.push(message), on: (_event, on) => listener = on }, system)
-  return { sent, written, activation, time, running, batteryReads: () => batteryReads, send: (data: unknown) => listener({ data }) }
+  return { sent, written, activation, time, running, sources, batteryReads: () => batteryReads, send: (data: unknown) => listener({ data }) }
 }
 
 describe('the watch process', () => {
@@ -73,6 +80,40 @@ describe('the watch process', () => {
     expect(all.batteryReads()).toBe(2)
     all.running.stop()
     expect(all.activation.watching).toBe(false)
+  })
+
+  it('runs only the sensors that a watcher of this run reads', async () => {
+    const without = world()
+    await without.running.ready
+    without.send({ v: 1, type: 'desk.start', items: ['net', 'sitting'] })
+    expect([...without.sources.keys()]).toEqual([])
+    without.running.stop()
+
+    const front = world()
+    await front.running.ready
+    front.send({ v: 1, type: 'desk.start', items: ['apps'] })
+    expect([...front.sources.keys()]).toEqual(['front'])
+    front.running.stop()
+
+    const all = world()
+    await all.running.ready
+    all.send({ v: 1, type: 'desk.start', items: ['game', 'apps', 'meeting', 'volume', 'screen', 'focus'] })
+    expect([...all.sources.keys()]).toEqual(['front', 'meeting', 'volume', 'theme', 'focus'])
+    all.running.stop()
+    expect([...all.sources.keys()]).toEqual([])
+  })
+
+  it('gives a watcher back to Hammerspoon when its sensor cannot be kept running', async () => {
+    const w = world()
+    await w.running.ready
+    w.send({ v: 1, type: 'desk.start', items: ['game', 'apps', 'meeting', 'focus'] })
+    w.sources.get('front')!.gaveUp()
+    expect(w.sent.filter(message => message.type === 'desk.running').at(-1)).toMatchObject({ items: ['meeting', 'focus'] })
+    expect(w.sent).toContainEqual({ v: 1, type: 'desk.log', event: 'watcher-failed', watcher: 'game', error: 'SensorLost' })
+    // A game that was on would not be left on.
+    expect(w.sent).toContainEqual({ v: 1, type: 'desk.quiet', reason: 'game', on: false })
+    expect(w.sent.filter(message => message.type === 'desk.state').at(-1)).toEqual({ v: 1, type: 'desk.state', meeting: false, focus: false })
+    w.running.stop()
   })
 
   it('drops a message that is not of the channel', async () => {
