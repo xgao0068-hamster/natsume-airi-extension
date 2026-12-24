@@ -55,7 +55,7 @@ import { BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, ID
 import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
 import { clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, wantedPoseOf } from './gesture'
-import { createHandover, headLimits, sharesPlace } from './handover'
+import { createHandover, headLimits, placesOf, sharesPlace } from './handover'
 import { bendTurnAt, hairRuleOf } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
 import { findPins } from './hair-paint'
@@ -575,6 +575,7 @@ export class StageScene {
     }
     const looseEnds = ids.filter(id => LOOSE_END.test(id) && !(loaded.hair && HAIR_OUTPUT.test(id)))
     let pullBack: (() => void) | undefined
+    const places = placesOf(ids)
     // The idle motion carries the breath, so the SDK breath is replaced, or she would breathe twice. The
     // library calls this slot after it saved the parameters and before the physics, so the hair and the
     // skirt follow the head and the body, and nothing adds up from frame to frame.
@@ -615,7 +616,7 @@ export class StageScene {
       if (sharesPlace(loaded.pose, loaded.angle.switchId)) {
         const change = this.crossfader.layers
         const role = change?.top === loaded.model ? 'over' : change?.below === loaded.model ? 'under' : 'alone'
-        this.handover.write(core, loaded.model, role, this.frameTime)
+        this.handover.write(core, loaded.model, role, this.frameTime, places)
       }
       // The library puts the parameters back after the update, so the tilt is read here: the one of the meshes.
       if (loaded.hair?.perUnit)

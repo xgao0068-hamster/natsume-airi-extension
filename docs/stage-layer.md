@@ -299,8 +299,9 @@ arms and the older face for now.
   picked up at any time. The change into it and back out of it takes 150 ms, or less in a throw.
 - While both models of that change show, they stand at the same angles (`handover.ts`): each model has an idle
   motion of its own, at its own time, and the art of a gesture limits its head. The standing head comes into the
-  limits first, which takes 200 ms at most. The model on top takes the head, the body, the breath, and the eyes of
-  the one below, and goes back to its own in 400 ms.
+  limits first, which takes 200 ms at most. The model on top takes the head, the body, the breath, the eyes, the
+  bangs, and the simulated clothes of the one below, and goes back to its own in 400 ms. Each model runs its own
+  physics, so the same angles alone do not give the same hair.
 - The wave moves `ParamWave` along the curve of the motion file of the art. With the chin on the hand the head turns
   no farther than 15 degrees to a side, 12 up or down, and 10 of tilt: beyond it the collar opens.
 - The hands of PRO-1258 move their parameter once in the time of the action (`curves`), with a rest at both ends.

@@ -4,6 +4,8 @@
  * (PRO-1235, PRO-1258). Two things pull them apart: each model has an idle motion of its own, at its own
  * time, and the art of a gesture holds its head inside limits that the standing art does not have.
  *
+ * Nor is that all of it: each model also runs its own physics, which swings her bangs.
+ *
  * So the standing head comes into the limits before the change starts, the model on top takes what the one
  * below shows while they fade, and afterwards it goes softly back to its own. It does not touch Live2D, so a
  * test can run it.
@@ -31,7 +33,40 @@ export const SHARED_PARAMETERS: readonly string[] = Object.freeze([
   'ParamEyeROpen',
   'ParamEyeBallX',
   'ParamEyeBallY',
+  'ParamEyeBallForm',
 ])
+
+/** A parameter of one model, and the `slot` that names its part of her in every model. */
+export interface Place {
+  slot: string
+  id: string
+}
+
+/** The outputs of the physics for the locks of hair. Their ids are of each model. */
+const HAIR_GROUPS = ['ParamFront_', 'ParamBack_'] as const
+/**
+ * The outputs of the preset simulations of the art. The id has the preset and its segment in the middle, and
+ * a number of the model before and after it.
+ */
+const SIMULATION = /^m\d+_simulation_(.+)_[0-9a-f]+$/
+
+const SHARED_PLACES: readonly Place[] = Object.freeze(SHARED_PARAMETERS.map(id => ({ slot: id, id })))
+
+/**
+ * What two models have to agree on, from the parameter ids of one of them in its own order. A lock of hair
+ * has its place in that order. Models with another number of them do not share their places.
+ */
+export function placesOf(ids: readonly string[]): readonly Place[] {
+  const hair = HAIR_GROUPS.flatMap((group) => {
+    const own = ids.filter(id => id.startsWith(group))
+    return own.map((id, index) => ({ slot: `${group}${index}/${own.length}`, id }))
+  })
+  const simulated = ids.flatMap((id) => {
+    const preset = SIMULATION.exec(id)?.[1]
+    return preset ? [{ slot: preset, id }] : []
+  })
+  return [...SHARED_PLACES, ...hair, ...simulated]
+}
 
 const HEAD: readonly string[] = SHARED_PARAMETERS.slice(0, 3)
 /** The end of the range of the head, in degrees. */
@@ -75,9 +110,9 @@ export function createHandover<Key extends object>() {
   const bounds = new Map<string, number>()
   /** What a model that was on top still has of the one below. */
   const rests = new WeakMap<Key, { offset: number[], sinceMs: number }>()
-  /** What the solid model of the change showed last. */
-  let under: number[] | undefined
-  /** What was written last, by any model. */
+  /** What the solid model of the change showed last, by slot. */
+  let under: Map<string, number> | undefined
+  /** The head that was written last, by any model. */
   let last: number[] | undefined
 
   const bounded = (value: number, id: string): number => {
@@ -120,31 +155,33 @@ export function createHandover<Key extends object>() {
     },
 
     /**
-     * The last word on the head and the body of one model that shares the place, in each frame that it is
-     * drawn. The model below is drawn first.
+     * The last word on the head, the body, and the hair of one model that shares the place, in each frame that
+     * it is drawn. The model below is drawn first. `places` comes from `placesOf`, and starts with the head.
      */
-    write(core: HandoverCore, key: Key, role: ChangeRole, nowMs: number): void {
-      let values = SHARED_PARAMETERS.map(id => bounded(core.getParameterValueById(id), id))
-      if (role === 'over' && under) {
-        rests.set(key, { offset: values.map((value, index) => under![index]! - value), sinceMs: nowMs })
-        values = [...under]
+    write(core: HandoverCore, key: Key, role: ChangeRole, nowMs: number, places: readonly Place[] = SHARED_PLACES): void {
+      let values = places.map(({ id }) => bounded(core.getParameterValueById(id), id))
+      const below = under
+      if (role === 'over' && below) {
+        const taken = places.map(({ slot }, index) => below.get(slot) ?? values[index]!)
+        rests.set(key, { offset: taken.map((value, index) => value - values[index]!), sinceMs: nowMs })
+        values = taken
       }
       else {
         const rest = rests.get(key)
         const share = rest ? (nowMs - rest.sinceMs) / RELEASE_MS : 1
         if (rest && share < 1) {
           const weight = 1 - share * share * (3 - 2 * share)
-          values = values.map((value, index) => bounded(value + rest.offset[index]! * weight, SHARED_PARAMETERS[index]!))
+          values = values.map((value, index) => bounded(value + rest.offset[index]! * weight, places[index]!.id))
         }
         else {
           rests.delete(key)
         }
       }
-      for (const [index, id] of SHARED_PARAMETERS.entries())
+      for (const [index, { id }] of places.entries())
         core.setParameterValueById(id, values[index]!)
       if (role === 'under')
-        under = values
-      last = values
+        under = new Map(places.map(({ slot }, index) => [slot, values[index]!]))
+      last = values.slice(0, HEAD.length)
     },
   }
 }
