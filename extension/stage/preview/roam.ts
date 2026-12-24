@@ -68,7 +68,7 @@ export function createRoamDesk(options: RoamDeskOptions) {
         if (message.type === 'body.go')
           character?.go(message)
         else if (message.type === 'body.go-stop')
-          character?.stopTrip(message.id)
+          character?.stopTrip(message.id, message.sit)
         return character !== undefined
       },
       depart: () => director.depart(),
@@ -146,8 +146,16 @@ export function createRoamDesk(options: RoamDeskOptions) {
     context.fillText(ROAM_LABELS[heading.why], x(target.x) + 7, y(target.y) - 14)
   }
 
+  function walk(way: { by?: number, x?: number }): void {
+    if (roaming.walk(way))
+      say('走过去')
+    else
+      say('她不走（坐着、正在路上，或现在走不了）')
+  }
+
   return {
     go,
+    walk,
     draw,
     travelling: () => roaming.travelling,
     remember() {
@@ -176,7 +184,7 @@ export function createRoamDesk(options: RoamDeskOptions) {
       roaming.frame({ v: 1, type: 'body.frame', seq, ...frame })
     },
     report(report: TripReport) {
-      landing = report.phase === 'crouch' ? report.landing : landing
+      landing = report.phase === 'crouch' || report.phase === 'walk' ? report.landing : landing
       roaming.report({ v: 1, type: 'body.trip', ...report })
       if (!roaming.travelling)
         landing = undefined

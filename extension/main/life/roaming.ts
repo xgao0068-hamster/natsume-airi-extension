@@ -539,7 +539,7 @@ export class Roaming {
   /** How she walks, what she does on the way, and what at the end of a window. A jump takes none of it. */
   private manner(trip: Trip): Pick<Extract<BodyInbound, { type: 'body.go' }>, 'pace' | 'pause' | 'edge'> {
     const sleepy = this.host.energy() < TIRED_ENERGY || trip.reason === 'tired' || trip.reason === 'away'
-    const pace = sleepy ? 'sleepy' : trip.reason === 'yield' || trip.reason === 'time' ? 'hurry' : undefined
+    const pace: 'hurry' | 'sleepy' | undefined = sleepy ? 'sleepy' : trip.reason === 'yield' || trip.reason === 'time' ? 'hurry' : undefined
     // With somewhere to be, she does not stop to look round.
     const pause = !trip.here && !pace && this.host.random() >= 1 - 1 / PAUSE_ONE_IN
     const edge = trip.here || pace ? undefined : AT_EDGE[Math.min(AT_EDGE.length - 1, Math.floor(this.host.random() * AT_EDGE.length))]
