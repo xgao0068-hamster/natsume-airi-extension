@@ -25,6 +25,8 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/performance-data.ts`, `src/performer.ts` | The faces and actions as a table of parameter values, and how they are played over the model. |
 | `src/figure-motion.ts` | The motion of the whole character: the bend, the slide, the tilt, the squash and stretch, their limits, and the edges of the window. |
 | `src/mesh-deform.ts` | Bends the meshes while they are drawn. |
+| `src/hair-field.ts`, `src/hair-swing.ts`, `src/hair-layer.ts` | How the loose hair hangs: the move of the points of the hair, the pendulum that says which way is down now, and the meshes and turns of each model. |
+| `src/hair-preview.ts` | The poses of the offline preview that show the hair. |
 | `src/spring.ts`, `src/inertia.ts` | The springs that the head, the body, and the arms follow on, and what of their movement the physics of the hair and the skirt gets. |
 | `src/crossfade.ts`, `src/opacity-filter.ts` | The change from one direction or pose to another, and the filter that fades the new one. |
 | `src/flight.ts` | What her body does when she is thrown. |

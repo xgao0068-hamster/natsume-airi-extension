@@ -10,6 +10,8 @@ import { advance } from '../../body/physics'
 import { Director } from '../../main/director'
 import { DAILY_SCENES } from '../../main/life/scenes'
 import { ACTION_MS, ACTION_NAMES, FACE_NAMES } from '../../shared/performances'
+import { HAIR_PREVIEW_EVENT } from '../src/hair-preview'
+import type { HairPreviewName } from '../src/hair-preview'
 import { ACTIONS, FACES } from '../src/performance-data'
 import { SEAT_TIME_EVENT } from '../src/seat-hint-events'
 
@@ -129,6 +131,20 @@ section('秋千', [
     send({ v: 1, type: 'motion.set', state: 'held' })
     seatHint('sure')
   }],
+])
+
+/** Puts her in a pose that shows the hair, and holds her there. */
+function hair(name: HairPreviewName): void {
+  stage.contentWindow?.dispatchEvent(new CustomEvent(HAIR_PREVIEW_EVENT, { detail: name }))
+}
+
+section('头发', [
+  ['歪头左', () => hair('left')],
+  ['歪头右', () => hair('right')],
+  ['低头', () => hair('down')],
+  ['快速左右摇头', () => hair('shake')],
+  ['弯腰', () => hair('bow')],
+  ['回正', () => hair('off')],
 ])
 
 window.addEventListener('message', (event) => {
