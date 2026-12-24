@@ -21,7 +21,7 @@ export type Stages = readonly [shy: readonly Performance[], enjoy: readonly Perf
 const ROWS: Record<PetPart, Stages> = {
   head: [
     [{ face: 'shy' }, { face: 'shy', action: 'tiltRight' }],
-    [{ face: 'bliss', action: 'tiltLeft' }, { face: 'bliss', action: 'sway' }],
+    [{ face: 'bliss', action: 'tiltLeft' }, { face: 'bliss', action: 'sway' }, { action: 'giggle' }],
     [{ face: 'awkward', action: 'lookDown' }, { face: 'shy', action: 'recoil' }, { face: 'pout', action: 'hips' }],
   ],
   face: [

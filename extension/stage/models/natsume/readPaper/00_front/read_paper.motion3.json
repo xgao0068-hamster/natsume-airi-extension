@@ -1,0 +1,115 @@
+{
+  "Version": 3,
+  "Meta": {
+    "Duration": 2.4,
+    "Fps": 30.0,
+    "Loop": true,
+    "AreBeziersRestricted": true,
+    "CurveCount": 6,
+    "TotalSegmentCount": 17,
+    "TotalPointCount": 23,
+    "UserDataCount": 0,
+    "TotalUserDataSize": 0
+  },
+  "Curves": [
+    {
+      "Target": "Parameter",
+      "Id": "ParamPaperFlip",
+      "Segments": [
+        0.0,
+        0.0,
+        0,
+        0.6,
+        0.85,
+        0,
+        1.2,
+        0.0,
+        0,
+        1.8,
+        -0.8,
+        0,
+        2.4,
+        0.0
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Id": "ParamAngleY",
+      "Segments": [
+        0.0,
+        -10.0,
+        0,
+        0.6,
+        -12.0,
+        0,
+        1.2,
+        -10.0,
+        0,
+        1.8,
+        -11.5,
+        0,
+        2.4,
+        -10.0
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Id": "ParamEyeBallY",
+      "Segments": [
+        0.0,
+        -0.65,
+        0,
+        1.2,
+        -0.75,
+        0,
+        2.4,
+        -0.65
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Id": "ParamEyeBallX",
+      "Segments": [
+        0.0,
+        -0.15,
+        0,
+        0.8,
+        0.2,
+        0,
+        1.6,
+        -0.1,
+        0,
+        2.4,
+        -0.15
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Id": "ParamEyeLOpen",
+      "Segments": [
+        0.0,
+        0.82,
+        0,
+        1.2,
+        0.8,
+        0,
+        2.4,
+        0.82
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Id": "ParamEyeROpen",
+      "Segments": [
+        0.0,
+        0.82,
+        0,
+        1.2,
+        0.8,
+        0,
+        2.4,
+        0.82
+      ]
+    }
+  ]
+}

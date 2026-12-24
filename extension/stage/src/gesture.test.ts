@@ -2,17 +2,20 @@ import { readFileSync } from 'node:fs'
 
 import { describe, expect, it } from 'vitest'
 
+import type { TriggerName } from '../../shared/performances'
+
 import { PETTING } from '../../main/life/petting'
 import { DAILY_SCENES, sulkScene, WAKE_SCENE } from '../../main/life/scenes'
-import { ACTION_MS, GESTURE_NAMES, GESTURES } from '../../shared/performances'
-import { clampHead, GESTURE_KEEP_MS, GESTURE_LATE_MS, gesturesToRelease, headLimitsOf, isLateGesture, swingValue, wantedPoseOf } from './gesture'
-import { createPerformer } from './performer'
+import { TRIGGERS } from '../../main/triggers'
+import { ACT_NAMES, ACTION_MS, GESTURE_NAMES, GESTURES } from '../../shared/performances'
+import { clampPose, GESTURE_KEEP_MS, GESTURE_LATE_MS, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, swingValue, wantedPoseOf } from './gesture'
+import { createPerformer, sampleAction } from './performer'
 import { POSES, PRELOAD_POSE_IDS } from './pose'
 import { headOffsetOf, parsePoseAnchors, poseChinInWindow } from './pose-anchors'
 
 describe('the pose of a gesture (PRO-1237)', () => {
   it('has an action and a suite for each gesture, and preloads none of them', () => {
-    expect(GESTURE_NAMES).toEqual(['wave', 'chin', 'hips'])
+    expect(GESTURE_NAMES).toEqual(['wave', 'chin', 'hips', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch'])
     for (const name of GESTURE_NAMES) {
       expect(ACTION_MS[name]).toBe(GESTURES[name].ms)
       expect(POSES[name].manifestPath).toBe(`models/natsume/${name}/multi-angle-switch.json`)
@@ -84,10 +87,10 @@ describe('what a gesture moves (PRO-1237)', () => {
       getParameterValueById: (id: string) => values[id]!,
       setParameterValueById: (id: string, value: number) => { values[id] = value },
     }
-    clampHead(core, headLimitsOf('standing'))
-    clampHead(core, headLimitsOf('wave'))
+    clampPose(core, limitsOf('standing'))
+    clampPose(core, limitsOf('wave'))
     expect(values).toEqual({ ParamAngleX: 28, ParamAngleY: -20, ParamAngleZ: 4 })
-    clampHead(core, headLimitsOf('chin'))
+    clampPose(core, limitsOf('chin'))
     expect(values).toEqual({ ParamAngleX: 15, ParamAngleY: -12, ParamAngleZ: 4 })
   })
 })
@@ -116,5 +119,123 @@ describe('where the gestures come in her own life (PRO-1237)', () => {
   it('has her hands on her hips as one answer to many taps in a row', () => {
     for (const part of ['head', 'body'] as const)
       expect(PETTING[part][2].map(item => item.action)).toContain('hips')
+  })
+})
+
+const HANDS = ['giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch'] as const
+
+/** Every value of one parameter of a gesture, 30 times in a second from its start to its end. */
+function walk(name: typeof HANDS[number], parameter: string, reducedMotion = false): number[] {
+  return Array.from({ length: Math.floor(GESTURES[name].ms / 33) + 1 }, (_, i) =>
+    gestureValues(name, Math.min(GESTURES[name].ms, i * 33), reducedMotion).find(item => item.parameter === parameter)!.value)
+}
+
+describe('the five gestures of the hands (PRO-1258)', () => {
+  it('can each be asked for by itself, as an action of its own', () => {
+    for (const name of HANDS)
+      expect(ACT_NAMES).toContain(`action.${name}`)
+  })
+
+  it('move their part once, from rest to rest, and not over and over', () => {
+    for (const name of HANDS) {
+      for (const { parameter } of GESTURES[name].curves) {
+        const values = walk(name, parameter)
+        expect(values[0], `${name} ${parameter}`).toBe(0)
+        expect(gestureValues(name, GESTURES[name].ms).find(item => item.parameter === parameter)!.value, `${name} ${parameter}`).toBe(0)
+        expect(Math.max(...values.map(Math.abs)), `${name} ${parameter}`).toBeGreaterThan(0.3)
+        // Past its end it stays there: it does not start again.
+        expect(gestureValues(name, GESTURES[name].ms * 1.5).find(item => item.parameter === parameter)!.value).toBe(0)
+      }
+    }
+  })
+
+  it('keeps the parts of the picture within what the art can show', () => {
+    expect(Math.max(...walk('holdTea', 'ParamTeaSip'))).toBeCloseTo(0.35, 6)
+    const values: Record<string, number> = { ParamAngleX: 28, ParamAngleY: -28, ParamAngleZ: -28, ParamTeaSip: 1, ParamEyeBallX: 1 }
+    const core = {
+      getParameterValueById: (id: string) => values[id] ?? 0,
+      setParameterValueById: (id: string, value: number) => { values[id] = value },
+    }
+    const after = (name: typeof HANDS[number]) => {
+      Object.assign(values, { ParamAngleX: 28, ParamAngleY: -28, ParamAngleZ: -28, ParamTeaSip: 1, ParamEyeBallX: 1 })
+      clampPose(core, limitsOf(name))
+      return [values.ParamAngleX, values.ParamAngleY, values.ParamAngleZ, values.ParamTeaSip, values.ParamEyeBallX]
+    }
+    // The eyes go where they like.
+    expect(after('giggle')).toEqual([6, -6, -6, 1, 1])
+    expect(after('shush')).toEqual([6, -6, -6, 1, 1])
+    expect(after('readPaper')).toEqual([12, -28, -12, 1, 1])
+    expect(after('holdTea')).toEqual([28, -28, -28, 0.35, 1])
+    expect(after('bigStretch')).toEqual([10, -10, -8, 1, 1])
+  })
+
+  it('brings the steam of the cup in and out, and shows none while the cup only fades', () => {
+    const steam = walk('holdTea', 'ParamTeaSteam')
+    expect(steam[0]).toBe(0)
+    expect(steam.at(-1)).toBeLessThan(0.05)
+    expect(Math.max(...steam)).toBeGreaterThan(0.95)
+    for (let i = 1; i < steam.length; i += 1)
+      expect(Math.abs(steam[i]! - steam[i - 1]!)).toBeLessThan(0.15)
+    // The model starts with the steam on.
+    expect(gestureValues('holdTea', undefined)).toEqual([{ parameter: 'ParamTeaSteam', value: 0 }])
+    for (const name of HANDS.filter(item => item !== 'holdTea'))
+      expect(gestureValues(name, undefined)).toEqual([])
+    expect(gestureValues('wave', undefined)).toEqual([])
+  })
+
+  it('goes less of the way with reduced motion, but for the steam and the breath', () => {
+    expect(Math.max(...walk('bigStretch', 'ParamStretch', true))).toBeCloseTo(0.35, 6)
+    expect(Math.max(...walk('bigStretch', 'ParamBreath', true))).toBeCloseTo(1, 6)
+    expect(Math.max(...walk('holdTea', 'ParamTeaSteam', true))).toBeGreaterThan(0.95)
+  })
+
+  it('gives way to an older action while she sits or faces aside', () => {
+    expect(playedAction('bigStretch', 'standing', true)).toBe('bigStretch')
+    expect(playedAction('bigStretch', 'standing', false)).toBe('stretch')
+    expect(playedAction('bigStretch', 'sitting', true)).toBe('stretch')
+    expect(playedAction('bigStretch', 'held', true)).toBe('stretch')
+    // No finger, page, or cup to be seen: the older action says it.
+    expect((['shush', 'readPaper', 'holdTea'] as const).map(name => playedAction(name, 'sitting', true))).toEqual(['nod', 'lookDown', 'deepBreath'])
+    expect(playedAction('holdTea', 'standing', true)).toBe('holdTea')
+    // A laugh reads without the hand.
+    expect(playedAction('giggle', 'sitting', true)).toBe('giggle')
+    expect(playedAction('nod', 'sitting', false)).toBe('nod')
+  })
+
+  it('keeps the head of each inside its limits by its own move too', () => {
+    for (const name of HANDS) {
+      const limits: Readonly<Record<string, number>> = GESTURES[name].limits
+      for (let at = 0; at <= ACTION_MS[name]; at += 33) {
+        const sample = sampleAction(name, at)
+        for (const [channel, id] of [['headX', 'ParamAngleX'], ['headY', 'ParamAngleY'], ['headZ', 'ParamAngleZ']] as const) {
+          if (limits[id] !== undefined)
+            expect(Math.abs(sample[channel] ?? 0) * 30, `${name} ${channel}`).toBeLessThanOrEqual(limits[id] + 1e-9)
+        }
+      }
+    }
+  })
+
+  it('comes with its own face', () => {
+    const at = (name: typeof HANDS[number], share: number) => sampleAction(name, share * ACTION_MS[name])
+    expect(at('giggle', 0.5)).toMatchObject({ eyeSmile: 1, cheek: 0.9 })
+    expect(at('bigStretch', 0.3)).toMatchObject({ eyeOpenL: -1, eyeOpenR: -1 })
+    expect(at('readPaper', 0.5).headY).toBeLessThan(-0.25)
+    expect(at('holdTea', 0.45).mouthO).toBeGreaterThan(0.4)
+  })
+
+  it('takes their part in what she does', () => {
+    const actions = (name: TriggerName) => TRIGGERS[name].candidates.map(candidate => candidate.action)
+    for (const name of ['praise', 'success', 'commandSucceeded'] as const) {
+      expect(actions(name)).toContain('giggle')
+      // It takes turns with the older ones.
+      expect(actions(name).filter(action => action !== 'giggle').length).toBeGreaterThan(0)
+    }
+    expect(PETTING.head[1].map(item => item.action)).toContain('giggle')
+    for (const [trigger, gesture] of [['hushed', 'shush'], ['schedule', 'readPaper'], ['readPaper', 'readPaper'], ['tea', 'holdTea'], ['sit', 'bigStretch']] as const)
+      expect(new Set(actions(trigger)), trigger).toEqual(new Set([gesture]))
+    const scenes = [...DAILY_SCENES, WAKE_SCENE].flatMap(scene => scene.steps.map(step => step.action))
+    for (const name of ['readPaper', 'holdTea', 'bigStretch'])
+      expect(scenes).toContain(name)
+    expect(DAILY_SCENES.find(scene => scene.name === 'teaBreak')!.prefers).toEqual({ afternoon: 4 })
   })
 })

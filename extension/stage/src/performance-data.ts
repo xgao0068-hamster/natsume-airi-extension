@@ -18,7 +18,7 @@
  * from the expression files of the art. The black-box test judges the look, and a wrong sign is changed here.
  */
 
-import type { ActionName, FaceName, GestureName, SymbolName } from '../../shared/performances'
+import type { ActionName, FaceName, GestureDefinition, GestureName, SymbolName } from '../../shared/performances'
 import type { BodyKey } from './figure-motion'
 
 import { ACTION_MS, GESTURE_NAMES, GESTURES } from '../../shared/performances'
@@ -435,7 +435,7 @@ function turn(name: 'turnLeft' | 'turnRight', label: string, side: -1 | 1): Acti
 
 /** A gesture moves the head only: the arms are in the art of its pose. */
 function gestureAction(name: GestureName): ActionDefinition {
-  return action(name, GESTURES[name].label, { headZ: hold(GESTURES[name].tilt, 0.15, 0.85) })
+  return action(name, GESTURES[name].label, { headZ: hold((GESTURES[name] as GestureDefinition).tilt ?? 0, 0.15, 0.85) })
 }
 
 /** How long a face of an action takes to come in, and the last one to go. */
@@ -675,8 +675,70 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
   }, { squash: 0.1, mirror: true, stiffness: 2.2, lively: true, cues: [[0.34, { mark: 'dust' }]] }),
 }
 
+/** Laughing behind the hand: the eyes shut in a smile, and red cheeks. */
+const GIGGLING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: 1, browY: 0.3, mouthForm: 0.8, cheek: 0.9 }
+/** Hush: she means it. A wink or a serious face of the trigger comes on top. */
+const HUSHING: ChannelValues = { browY: -0.15, browAngle: -0.1, mouthForm: 0.35 }
+/** Eyes on the page, gently: the gaze goes down and not the lids, the brows are a little up, and the mouth turns up. */
+const READING: ChannelValues = { eyeOpenL: -0.06, eyeOpenR: -0.06, browY: 0.25, browAngle: 0.2, mouthForm: 0.3 }
+/** At ease with the cup, then a breath over it, and the eyes shut over the warmth. */
+const AT_EASE: ChannelValues = { eyeOpenL: -0.2, eyeOpenR: -0.2, eyeSmile: 0.3, browY: 0.1, mouthForm: 0.4, cheek: 0.25 }
+const BLOWING: ChannelValues = { eyeOpenL: -0.5, eyeOpenR: -0.5, eyeSmile: 0.7, browY: 0.3, browAngle: 0.25, mouthO: 0.6, mouthOpen: 0.15, pucker: -0.5, cheek: 0.4 }
+const SAVOURING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: 0.85, mouthForm: 0.6, cheek: 0.45 }
+/** A stretch with shut eyes, and the breath out at its top. */
+const STRETCHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: 0.7, mouthForm: 0.4 }
+const SIGHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: 0.9, mouthForm: 0.55, mouthOpen: 0.3, mouthO: 0.3 }
+
+type HandName = 'giggle' | 'shush' | 'readPaper' | 'holdTea' | 'bigStretch'
+
+/**
+ * The gestures of PRO-1249, with a face and a move of the head of their own. The hand is in the curves of
+ * `GESTURES`, and the head stays inside its `limits`, where 0.2 is 6 degrees.
+ */
+const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
+  giggle: action('giggle', GESTURES.giggle.label, {
+    ...acting('giggle', [0.06, GIGGLING], [0.84, 'smile']),
+    headZ: keys([0.2, 0.18], [0.45, -0.15], [0.7, 0.12]),
+    headY: keys([0.16, -0.18], [0.75, -0.14]),
+    bust: through(0.9, -0.7, 0.9, -0.6, 0.7),
+    bodyY: through(0.45, -0.25, 0.4, -0.2, 0.3),
+  }, {
+    // Her shoulders hop, and her body goes down and up with each breath of the laugh. It reads without the hand.
+    sy: keys([0.16, -0.055], [0.28, 0.03], [0.4, -0.05], [0.52, 0.025], [0.64, -0.042], [0.76, 0.018]),
+  }),
+  shush: action('shush', GESTURES.shush.label, {
+    ...acting('shush', [0.06, HUSHING], [0.82, 'smile']),
+    headZ: hold(-0.16, 0.18, 0.8),
+    headY: hold(-0.1, 0.18, 0.8),
+    lean: hold(0.3, 0.2, 0.75),
+  }),
+  readPaper: action('readPaper', GESTURES.readPaper.label, {
+    ...acting('readPaper', [0.04, READING]),
+    headY: keys([0.12, -0.38], [0.3, -0.42], [0.5, -0.33], [0.72, -0.4], [0.88, -0.36]),
+    headZ: hold(0.1, 0.15, 0.85),
+    gazeY: hold(-0.65, 0.1, 0.9),
+    // The eyes go along the lines.
+    gazeX: keys([0.12, -0.15], [0.3, 0.2], [0.45, -0.15], [0.6, 0.2], [0.75, -0.1], [0.88, 0.1]),
+  }),
+  holdTea: action('holdTea', GESTURES.holdTea.label, {
+    ...acting('holdTea', [0.04, AT_EASE], [0.36, BLOWING], [0.53, SAVOURING], [0.78, AT_EASE]),
+    headY: keys([0.2, 0], [0.36, -0.35], [0.56, -0.3], [0.76, 0.05]),
+    headZ: hold(0.14, 0.2, 0.82),
+  }),
+  bigStretch: action('bigStretch', GESTURES.bigStretch.label, {
+    ...acting('bigStretch', [0.06, STRETCHING], [0.52, SIGHING], [0.72, STRETCHING], [0.86, 'relieved']),
+    headY: keys([0.4, 0.28], [0.62, 0.25], [0.88, -0.1]),
+    headZ: hold(0.08, 0.3, 0.7),
+    lean: keys([0.4, -0.3], [0.62, -0.25], [0.88, 0.06]),
+  }, {
+    // She grows as the arms go up, and settles when they are down again.
+    sy: keys([0.14, -0.015], [0.42, 0.04], [0.62, 0.035], [0.86, -0.03], [0.94, 0.008]),
+  }),
+}
+
 export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.freeze({
   ...Object.fromEntries(GESTURE_NAMES.map(name => [name, gestureAction(name)])) as Record<GestureName, ActionDefinition>,
+  ...HANDS,
   nod: action('nod', '点头', { headY: keys([0.22, -0.9], [0.42, 0.2], [0.66, -0.55]), bodyY: peak(-0.25, 0.25) }, {
     bow: keys([0.26, 0.025], [0.45, 0], [0.68, 0.012]),
   }),

@@ -28,7 +28,7 @@ describe('the actions of her lines', () => {
     const watchers = join(dir, '..', 'watch', 'observers')
     const names = ['unlock', 'sitting', 'meal', 'battery', 'net', 'meeting', 'volume', 'screen']
     const sources = await Promise.all(names.map(name => readFile(join(watchers, `${name}.ts`), 'utf8')))
-    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|akimbo|plugRed|plugGreen|netDown|netUp|bow|unmute|screenDim|screenBright)'/g)!.map(word => word.slice(1, -1)))
+    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|pourTea|akimbo|plugRed|plugGreen|netDown|netUp|bow|unmute|mute|screenDim|screenBright)'/g)!.map(word => word.slice(1, -1)))
     // The names of a volume gesture are put together.
     for (const to of [10, 50, 90]) {
       poses.add(pickVolume({ volume: to - 5 }, { volume: to })!)
@@ -41,7 +41,8 @@ describe('the actions of her lines', () => {
     const shell = await readFile(join(dir, '..', '..', 'hammerspoon', 'plugins', 'natsume', 'thin-shell.lua'), 'utf8')
     const table = (name: string) => Object.fromEntries([...new RegExp(`S\\.${name} = \\{([^}]*)\\}`).exec(shell)![1]!.matchAll(/(\w+) = "(\w+)"/g)].map(match => [match[1], match[2]]))
     // `say.lua` sends her to bed with the kind "idle", which has a table of its own.
-    const played = { ...table('FEEDBACKS'), ...table('IDLE_FEEDBACKS') }
+    // Hammerspoon has no gesture for a mute of the volume.
+    const played = { mute: 'hushed', ...table('FEEDBACKS'), ...table('IDLE_FEEDBACKS') }
     for (const [pose, trigger] of Object.entries(POSE_TRIGGERS))
       expect(played[pose], pose).toBe(trigger)
   })
