@@ -51,7 +51,10 @@ body {
   left: 0;
   top: 0;
   border-radius: 50%;
-  background: radial-gradient(closest-side, rgb(24 18 36 / 55%), rgb(24 18 36 / 34%) 55%, rgb(24 18 36 / 0%));
+  /* A faint, narrow core where she touches, which also shows on a dark wallpaper, and a light soft edge. */
+  background:
+    radial-gradient(46% 38% at 50% 50%, rgb(8 4 16 / 26%), rgb(8 4 16 / 18%) 65%, rgb(8 4 16 / 0%)),
+    radial-gradient(closest-side, rgb(24 18 36 / 34%), rgb(24 18 36 / 20%) 55%, rgb(24 18 36 / 0%));
   opacity: 0;
   pointer-events: none;
 }

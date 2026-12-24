@@ -184,6 +184,24 @@ export function shimmerAt(face: FaceName, ageMs: number): number {
   return SHIMMER_AMPLITUDE * (1 - ageMs / SHIMMER_MS) * Math.sin(2 * Math.PI * ageMs / SHIMMER_PERIOD_MS)
 }
 
+/** The faces of a surprise. She shakes a little as one of them comes. */
+const STARTLING: ReadonlySet<FaceName> = new Set<FaceName>(['surprised', 'startled'])
+export const STARTLE_MS = 220
+const STARTLE_PERIOD_MS = 74
+/** In points of the design window, to each side at the start. */
+const STARTLE_REACH = 3.2
+
+/** A short, hard shake to the sides as a surprise comes: how far she is off now, in points of the design window. */
+export function startleShake(faces: ReadonlyArray<{ name: FaceName, shownAt: number, idle: boolean, target: number }>, nowMs: number): number {
+  for (const face of faces) {
+    const age = nowMs - face.shownAt
+    if (face.idle || !(face.target > 0) || !STARTLING.has(face.name) || age < 0 || age >= STARTLE_MS)
+      continue
+    return STARTLE_REACH * face.target * (1 - age / STARTLE_MS) * Math.sin(2 * Math.PI * age / STARTLE_PERIOD_MS)
+  }
+  return 0
+}
+
 /** The share of the way that the eyes jump at once. The rest is a slower adjustment. */
 const JUMP_SHARE = 0.84
 const JUMP_TAU_MS = 28

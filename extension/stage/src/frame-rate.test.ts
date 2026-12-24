@@ -56,3 +56,14 @@ describe('the frame rate (PRO-1256)', () => {
     expect(paceOf({ thrown: true, moving: [] })).toBe('fast')
   })
 })
+
+describe('the rates that may be lowered (PRO-1256)', () => {
+  it('draws at a whole part of the display at the lower rates too', () => {
+    const rates = { rest: 20, moving: 30, fast: 60 }
+    expect(strideOf('rest', 60, rates)).toBe(3)
+    expect(strideOf('moving', 60, rates)).toBe(2)
+    expect(strideOf('moving', 59.94, rates)).toBe(2)
+    expect(strideOf('fast', 144, rates)).toBe(2)
+    expect(strideOf('rest', 144, rates)).toBe(7)
+  })
+})

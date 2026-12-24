@@ -313,8 +313,8 @@ const DRAWINGS: Readonly<Record<SymbolName, (ctx: MarkContext, ms: number) => vo
     }
   },
   dust: (ctx, ms) => {
-    // Small puffs that spread and settle.
-    const spread = Math.min(12, ms / 40)
+    // Small puffs that burst out fast and settle.
+    const spread = 16 * (1 - Math.max(0, 1 - ms / 260) ** 3)
     for (const [x, y, radius] of [[-12 - spread, 6, 12], [6, -2 - spread / 3, 15], [20 + spread, 10, 9]] as const)
       shape(ctx, CLOUD, () => ctx.arc(x, y, radius, 0, Math.PI * 2))
   },

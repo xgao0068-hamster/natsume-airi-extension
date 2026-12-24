@@ -21,7 +21,7 @@ import { rectsOverlap } from './geometry'
 /** How long a mark stays, with its way in and out. */
 export const SYMBOL_MS = 2200
 /** The marks of a flight go sooner. */
-const SHORT_MS: Partial<Record<SymbolName, number>> = { stars: 1100, speedLines: 800, dust: 650 }
+const SHORT_MS: Partial<Record<SymbolName, number>> = { stars: 1100, speedLines: 800, dust: 460 }
 export const SYMBOL_IN_MS = 180
 export const SYMBOL_OUT_MS = 260
 export const MAX_SYMBOLS = 2
@@ -194,7 +194,7 @@ export function followHead(head: HeadBox, values: Readonly<ChannelValues>, trans
 /** The marks that sit on the face itself. The others go beside the head or over it. */
 type FaceMark = 'blush' | 'tear' | 'sigh' | 'gloom'
 
-const SIZE_SCALE: Partial<Record<SymbolName, number>> = { sweat: 0.8, sweatBig: 1.2, blush: 0.7, tear: 0.6, sigh: 0.85, gloom: 1.2, swirl: 1.1, speedLines: 1.2, dust: 1.1 }
+const SIZE_SCALE: Partial<Record<SymbolName, number>> = { sweat: 0.8, sweatBig: 1.2, blush: 0.7, tear: 0.6, sigh: 0.85, gloom: 1.2, swirl: 1.1, speedLines: 1.2, dust: 1.4 }
 
 /** The places that a mark beside the head likes, the best first. */
 const SLOTS: Readonly<Record<Exclude<SymbolName, FaceMark | 'dust'>, readonly Slot[]>> = Object.freeze({

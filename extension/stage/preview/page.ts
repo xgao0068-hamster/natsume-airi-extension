@@ -145,9 +145,9 @@ function hair(name: HairPreviewName): void {
 }
 
 /** Turns one part of the look off or on, to record the two next to each other. */
-function texture(part: TexturePart, on: boolean): void {
-  stage.contentWindow?.dispatchEvent(new CustomEvent(TEXTURE_EVENT, { detail: { part, on } }))
-  status.textContent = `${on ? '开' : '关'}：${TEXTURE_LABELS[part]}`
+function texture(part: TexturePart, on: boolean, hour?: number): void {
+  stage.contentWindow?.dispatchEvent(new CustomEvent(TEXTURE_EVENT, { detail: { part, on, ...(hour === undefined ? {} : { hour }) } }))
+  status.textContent = `${on ? '开' : '关'}：${TEXTURE_LABELS[part]}${hour === undefined ? '' : `（按 ${hour} 点）`}`
 }
 
 const TEXTURE_LABELS: Readonly<Record<TexturePart, string>> = {
@@ -155,6 +155,9 @@ const TEXTURE_LABELS: Readonly<Record<TexturePart, string>> = {
   face: '脸部过渡',
   rhythm: '快慢节奏',
   breath: '呼吸和换重心',
+  skirt: '裙摆和长发跟随',
+  light: '时间的光',
+  speed: '速度线',
 }
 
 section('质感', [
@@ -162,6 +165,9 @@ section('质感', [
     [`${TEXTURE_LABELS[part]} 开`, () => texture(part, true)],
     [`${TEXTURE_LABELS[part]} 关`, () => texture(part, false)],
   ]),
+  ['傍晚的光', () => texture('light', true, 20)],
+  ['深夜的光', () => texture('light', true, 1)],
+  ['白天的光', () => texture('light', true, 12)],
   ['浅底', () => { screen.className = 'light' }],
   ['深底', () => { screen.className = 'dark' }],
 ])

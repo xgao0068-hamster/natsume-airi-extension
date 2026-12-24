@@ -19,7 +19,7 @@ import type { Spring } from './spring'
 import type { Tempo } from './tempo'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, isGesture } from '../../shared/performances'
-import { BRIDGE_LEAD_MS, BRIDGE_MS, bridgeLook, bridgeWeight, createFaceWeights, createGazeJump, facePartOf, shimmerAt } from './face-life'
+import { BRIDGE_LEAD_MS, BRIDGE_MS, bridgeLook, bridgeWeight, createFaceWeights, createGazeJump, facePartOf, shimmerAt, startleShake } from './face-life'
 import { BODY_EPSILON, BODY_KEYS, limitSquash, REDUCED_FIGURE_SCALE } from './figure-motion'
 import {
   ACTIONS,
@@ -42,6 +42,8 @@ const FACE_TAU_MS = 130
 /** The time constant of what is left of an action that another one stopped. */
 const RESIDUAL_TAU_MS = 130
 const GAZE_TAU_MS = 160
+/** Eyes that move slower than this, in shares of their range per second, stand still to whoever looks. */
+const GAZE_STILL_SPEED = 0.06
 /** With reduced motion, the head, the body, and the gaze move this much of the way. */
 const REDUCED_MOTION_SCALE = 0.35
 /** Below this, a value is no offset. A model at rest gets no write at all. */
@@ -589,6 +591,11 @@ export function createPerformer(options: PerformerOptions = {}) {
 
       limit = Math.max(squash, limit - dt * SQUASH_RELEASE_PER_MS)
       const body = limitSquash(moved, limit)
+      const shake = lively() && stance === 'standing' ? startleShake(faces, nowMs) : 0
+      if (shake !== 0) {
+        body.x = (body.x ?? 0) + shake
+        busy = 'full'
+      }
       for (const key of Object.keys(body) as BodyKey[]) {
         const value = body[key]! * (options.reducedMotion ? REDUCED_FIGURE_SCALE : 1)
         body[key] = Math.abs(value) < BODY_EPSILON[key] ? 0 : value
@@ -601,11 +608,13 @@ export function createPerformer(options: PerformerOptions = {}) {
         x: from.x + ((to?.x ?? 0) - from.x) * gazeStep,
         y: from.y + ((to?.y ?? 0) - from.y) * gazeStep,
       })
+      const gazeWas = [gazeNow, headGazeNow]
       gazeNow = lively() ? gazeJump.step({ x: eyes?.x ?? 0, y: eyes?.y ?? 0 }, dt) : toward(gazeNow, eyes)
       headGazeNow = toward(headGazeNow, head?.eyesOnly ? undefined : head)
-      const gazing = [gazeNow, headGazeNow].some(at => Math.abs(at.x) > MIN_OFFSET || Math.abs(at.y) > MIN_OFFSET)
-      if (gazing)
+      if ([gazeNow, headGazeNow].some(at => Math.abs(at.x) > MIN_OFFSET || Math.abs(at.y) > MIN_OFFSET))
         addInto(values, { gazeX: gazeNow.x * 0.9, gazeY: gazeNow.y * 0.7, headX: headGazeNow.x * 0.2, headY: headGazeNow.y * 0.15 })
+      // A look that is held is not motion. A pointer that rests near her renews one for hours.
+      const gazing = [gazeNow, headGazeNow].some((at, index) => Math.hypot(at.x - gazeWas[index]!.x, at.y - gazeWas[index]!.y) * 1000 > GAZE_STILL_SPEED * dt)
 
       speechWeight += ((speaking ? 1 : 0) - speechWeight) * faceStep
       if (speechWeight > MIN_OFFSET) {

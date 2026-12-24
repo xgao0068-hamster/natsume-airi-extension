@@ -2,6 +2,7 @@ import type { Renderer } from '@pixi/core'
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
 import type { BreathFrame } from './breath'
+import type { ClothCore, ClothModel } from './cloth-field'
 import type { Eyelid } from './face-life'
 import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
 import type { Pace } from './frame-rate'
@@ -16,6 +17,7 @@ import type { PerformanceCore, PerformanceFrame } from './performer'
 import type { PoseDefinition, PoseId } from './pose'
 import type { PoseAnchors, PoseGeometry } from './pose-anchors'
 import type { Shadow, Surface } from './shadow'
+import type { Streak } from './speed-lines'
 import type { MotionState } from './pose-motion'
 import type { HeadBox } from './symbols'
 import type { TapZone } from './tap-zones'
@@ -38,12 +40,17 @@ import type { ChannelValues } from './performance-data'
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, isGesture, resolveFaceName } from '../../shared/performances'
 import { createBodyTurn } from './body-turn'
 import { createBreath, writeBreath } from './breath'
+import { clothLines, createClothDeform, measureCloth } from './cloth-field'
+import { createClothSwing } from './cloth-swing'
 import { createEyelid } from './face-life'
 import { createFramePacer, paceOf } from './frame-rate'
+import { createGovernor, RATES } from './governor'
+import { DAY_TINT, hourOf, tintAt } from './light'
+import { createSpeedLines } from './speed-lines'
 import { contactShadow, createShadowFade } from './shadow'
 import { isTextureSwitch, TEXTURE_EVENT } from './texture-events'
 import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from './crossfade'
-import { BODY_KEYS, createDeform, deformSpecOf, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
+import { BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
 import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
 import { clampHead, gesturesToRelease, headLimitsOf, isLateGesture, swingValue, wantedPoseOf } from './gesture'
@@ -87,7 +94,8 @@ import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from '.
  * `figure-motion.ts` (the whole character and its bend), `flight.ts` (the throw), `mesh-deform.ts` (the bend on
  * the meshes), `inertia.ts` (what the physics feels of it), `hair-layer.ts`, `hair-field.ts`, and `hair-swing.ts`
  * (how the loose hair hangs), `symbols.ts` (the comic marks), `mouth.ts`, `frame-rate.ts` (how often it draws),
- * `shadow.ts` (the contact shadow), `breath.ts`, and `face-life.ts` (the eyelids).
+ * `shadow.ts` (the contact shadow), `breath.ts`, `face-life.ts` (the eyelids), `cloth-swing.ts` and
+ * `cloth-field.ts` (the skirt that follows), `speed-lines.ts`, `light.ts`, and `governor.ts` (what it may cost).
  *
  * The scene keeps three suites: the standing pose (six directions), the carried pose, and the sit pose
  * (the front only for each). The suite of a gesture loads when she does it and is released after a while. The standing front loads first, and the page is ready after it. The carried
@@ -108,6 +116,8 @@ interface Loaded {
   tilt: number
   /** The eyelids of this model, which shut fast and open slowly. */
   lids: readonly Eyelid[]
+  /** Where the skirt of the model is, or `undefined` when it does not follow her. */
+  cloth?: ClothModel
 }
 
 interface Suite {
@@ -185,6 +195,18 @@ let unsafeEvalInstalled = false
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+/** Two turns this near to each other are a fast turn, as in a spin. */
+const fastTurnMs = 350
+/** The hour of the day is looked at this often for the light. */
+const lightEveryMs = 10_000
+
+/** The battery, as the browser says it. */
+interface BatteryLike {
+  charging: boolean
+  level: number
+  addEventListener: (type: 'chargingchange' | 'levelchange', listener: () => void) => void
 }
 
 /** The face that shows the most now, if one clearly shows. */
@@ -325,13 +347,47 @@ export class StageScene {
     const change = (event as CustomEvent<unknown>).detail
     if (!isTextureSwitch(change))
       return
-    if (change.part === 'shadow')
-      this.shadowOn = change.on
-    else if (change.part === 'breath')
-      this.breath.enabled = change.on
-    else
-      this.performer.setStyle({ [change.part]: change.on })
+    switch (change.part) {
+      case 'shadow':
+        this.shadowOn = change.on
+        break
+      case 'breath':
+        this.breath.enabled = change.on
+        break
+      case 'skirt':
+        this.skirtOn = change.on
+        this.clothSwing.stop()
+        break
+      case 'speed':
+        this.streaksOn = change.on
+        break
+      case 'light':
+        this.lightOn = change.on
+        this.lightHour = change.hour
+        this.lightAt = Number.NEGATIVE_INFINITY
+        break
+      default:
+        this.performer.setStyle({ [change.part]: change.on })
+    }
   }
+
+  /** The skirt follows her late. See `cloth-swing.ts`. */
+  private readonly clothSwing = createClothSwing({ reducedMotion: prefersReducedMotion() })
+  private skirtOn = true
+  /** The move of the skirt of each model, as its last draw used it, with the bend. The hit mask follows it. */
+  private readonly clothDeforms = new WeakMap<Model, Deform | undefined>()
+  private readonly speedLines = createSpeedLines()
+  private streaksOn = true
+  private streaking = false
+  /** A sneeze came out in this frame. */
+  private burst = false
+  private switchedAt = Number.NEGATIVE_INFINITY
+  private turnedFast = false
+  private tint = DAY_TINT
+  private lightOn = true
+  private lightHour: number | undefined
+  private lightAt = Number.NEGATIVE_INFINITY
+  private readonly governor = createGovernor()
 
   private frameTime = 0
   private speech: { startedAt: number, durationMs: number } | undefined
@@ -345,6 +401,20 @@ export class StageScene {
     app.stage.addChild(this.figure)
     window.addEventListener(HAIR_PREVIEW_EVENT, this.onPreview)
     window.addEventListener(TEXTURE_EVENT, this.onTexture)
+    this.watchBattery()
+  }
+
+  /** Tells the governor how the battery is. A machine that does not say counts as on the charger. */
+  private watchBattery(): void {
+    const ask = (navigator as { getBattery?: () => Promise<BatteryLike> }).getBattery
+    if (typeof ask !== 'function')
+      return
+    ask.call(navigator).then((battery) => {
+      const read = () => this.governor.setBattery({ charging: battery.charging, level: battery.level })
+      battery.addEventListener('chargingchange', read)
+      battery.addEventListener('levelchange', read)
+      read()
+    }).catch(() => {})
   }
 
   /**
@@ -492,6 +562,11 @@ export class StageScene {
     // No frame ran yet, so every parameter is at its default: the hair is measured as it rests.
     loaded.hair = hairHangsAt(loaded.angle.yawDeg) ? measureHair(core as unknown as HairCore, loaded.pose) : undefined
     this.pinPaintedClothes(loaded)
+    // A sitting skirt lies on the seat.
+    if (loaded.pose !== 'sit') {
+      ;(core as unknown as { update: () => void }).update()
+      loaded.cloth = measureCloth(core as unknown as ClothCore, loaded.angle.yawDeg)
+    }
     const looseEnds = ids.filter(id => LOOSE_END.test(id) && !(loaded.hair && HAIR_OUTPUT.test(id)))
     let pullBack: (() => void) | undefined
     // The idle motion carries the breath, so the SDK breath is replaced, or she would breathe twice. The
@@ -538,7 +613,8 @@ export class StageScene {
     const draw = internalModel.draw.bind(internalModel)
     internalModel.draw = (gl: WebGLRenderingContext) => {
       const hair = this.shapeHairOf(loaded)
-      const deform = this.deform
+      const deform = this.deformOf(loaded)
+      internalModel.renderer.setModelColor(this.tint.r, this.tint.g, this.tint.b, 1)
       if (!deform && !hair)
         return draw(gl)
       this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, () => draw(gl), hair)
@@ -580,6 +656,57 @@ export class StageScene {
     if (loaded === this.shown)
       this.hairHead = { now: shaped.now, rest: shaped.rest }
     return shaped.layer
+  }
+
+  /** The move of every point of a model: the skirt and the long hair first, and then the bend of the figure. */
+  private deformOf(loaded: Loaded): Deform | undefined {
+    const figure = this.deform
+    let cloth: Deform | undefined
+    if (loaded.cloth && this.skirtOn && !this.calm && RATES[this.governor.tier].extras) {
+      const state = { ...this.clothSwing.value, hair: this.hairSwing.value.long }
+      cloth = createClothDeform(clothLines(loaded.cloth, this.toFigure(loaded.model)), state, this.size.height / DESIGN_SIZE.height)
+    }
+    const both = cloth && figure ? (point: Point) => figure(cloth(point)) : cloth ?? figure
+    this.clothDeforms.set(loaded.model, both)
+    return both
+  }
+
+  /** Moves the springs of the skirt by what her waist and her window do. */
+  private updateCloth(): void {
+    const body = this.bodyRect
+    if (!body || this.calm || !this.skirtOn || this.shown?.pose === 'sit') {
+      this.clothSwing.stop()
+      return
+    }
+    const scale = this.size.height / DESIGN_SIZE.height
+    const waist = { x: body.x + body.width / 2, y: body.y + body.height * 0.72 }
+    const now = transformPoint(this.figureNow, this.figurePivot, waist)
+    const speed = this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed
+    this.clothSwing.step({
+      nowMs: this.frameTime,
+      moved: { x: (now.x - waist.x) / scale, y: (now.y - waist.y) / scale },
+      speed: { x: speed.x / scale, y: speed.y / scale },
+    })
+  }
+
+  /** The short lines of a throw, a spin, or a sneeze for this frame. */
+  private streaksNow(): Streak[] {
+    const body = this.bodyRect
+    const head = this.restHead()
+    if (!body || !head || !this.streaksOn || this.reducedMotion || this.calm || !RATES[this.governor.tier].extras) {
+      this.speedLines.clear()
+      return []
+    }
+    const mouth = { x: head.x, y: head.eye + (head.chin - head.eye) * 0.6 }
+    return this.speedLines.step({
+      nowMs: this.frameTime,
+      velocity: this.thrown.airborne ? this.airSpeed : { x: 0, y: 0 },
+      turned: this.turnedFast,
+      burst: this.burst,
+      body: { ...body, x: body.x + this.figureNow.x, y: body.y + this.figureNow.y },
+      mouth: followHead(head, this.values, this.figureNow, this.figurePivot, this.deform)(mouth),
+      scale: this.size.height / DESIGN_SIZE.height,
+    })
   }
 
   private writePreview(core: HairCore): void {
@@ -977,7 +1104,10 @@ export class StageScene {
           reducedMotion: this.reducedMotion,
         })
       : []
-    this.symbolView.draw(marks, this.size, this.resolution)
+    const streaks = this.streaksNow()
+    this.streaking = streaks.length > 0
+    this.burst = this.turnedFast = false
+    this.symbolView.draw(marks, this.size, this.resolution, streaks)
   }
 
   // ---------------------------------------------------------------------------
@@ -1020,7 +1150,8 @@ export class StageScene {
     // move of the figure. The bend comes between the two, as in the draw.
     const rest = this.toFigure(model)
     const world = this.figure.transform.worldTransform
-    const deform = this.deform
+    // The bend and the skirt as the last draw had them.
+    const deform = this.clothDeforms.has(model) ? this.clothDeforms.get(model) : this.deform
     const whole = compose(rest, world)
     // The hair hangs as the last draw had it.
     const hair = this.hairLayers.get(model)
@@ -1059,7 +1190,7 @@ export class StageScene {
   private updateShape(force = false): void {
     const now = performance.now()
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    const quiet = still && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && isStill(this.figureNow)
+    const quiet = still && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && isStill(this.figureNow)
     const interval = !quiet ? shapeIntervalMs : this.pace === 'rest' ? restShapeIntervalMs : stillShapeIntervalMs
     if (!force && now - this.lastShapeAt < interval)
       return
@@ -1075,10 +1206,14 @@ export class StageScene {
 
   private readonly drawFrame = (): void => {
     const now = performance.now()
-    const deltaMS = this.pacer.tick(now, this.pace)
+    const deltaMS = this.pacer.tick(now, this.pace, RATES[this.governor.tier])
     if (deltaMS === undefined)
       return
     this.frameTime = now
+    if (now - this.lightAt >= lightEveryMs) {
+      this.lightAt = now
+      this.tint = this.lightOn ? tintAt(this.lightHour ?? hourOf(new Date())) : DAY_TINT
+    }
     this.poseValues = this.motion.step(this.frameTime)
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
@@ -1088,6 +1223,7 @@ export class StageScene {
         this.symbols.mark(cue.mark, this.frameTime)
       if (cue.say)
         this.options.onSay(cue.say)
+      this.burst ||= cue.burst === true
     }
     const { lean, knee } = this.balance.step(this.frameTime)
     this.weight = {
@@ -1115,6 +1251,7 @@ export class StageScene {
       model.update(deltaMS)
     this.updateCrossfade(deltaMS)
     this.applyFigure()
+    this.updateCloth()
     this.options.onSwing?.(this.weight.swing, this.hang)
     this.updateInertia()
     this.app.render()
@@ -1124,6 +1261,7 @@ export class StageScene {
     if (this.speech && this.frameTime - this.speech.startedAt >= this.speech.durationMs)
       this.speech = undefined
     this.updateFrameRate()
+    this.governor.frame(performance.now() - now, now)
   }
 
   /** What moves now. She only breathes when none of it does: the slow motion of the art is part of that. */
@@ -1143,6 +1281,8 @@ export class StageScene {
         this.shadowFade.moving,
         this.breathFrame?.shifting === true,
         this.shown?.lids.some(lid => lid.moving) === true,
+        this.clothSwing.awake,
+        this.streaking,
       ],
     })
   }
@@ -1220,8 +1360,14 @@ export class StageScene {
       return
     // The way back from a gesture takes as long as the way into it.
     const left = this.shown && isGesture(this.shown.pose) ? this.otherSuites.get(this.shown.pose)?.manifest.crossfadeMs : undefined
-    if (this.shown?.pose === 'standing' && loaded.pose === 'standing')
-      this.hairSwing.kick(turnKick(this.shown.angle.yawDeg, loaded.angle.yawDeg))
+    if (this.shown?.pose === 'standing' && loaded.pose === 'standing') {
+      const angle = turnKick(this.shown.angle.yawDeg, loaded.angle.yawDeg)
+      this.hairSwing.kick(angle)
+      this.clothSwing.turn(angle)
+      const now = performance.now()
+      this.turnedFast = now - this.switchedAt < fastTurnMs
+      this.switchedAt = now
+    }
     this.shown = loaded
     this.startCrossfade(loaded.model, left ?? crossfadeMs)
   }
@@ -1477,6 +1623,8 @@ export class StageScene {
       this.app.stop()
       // A mark does not wait for her to be shown again.
       this.symbols.clear()
+      this.speedLines.clear()
+      this.clothSwing.stop()
       this.symbolView.clear(this.size, this.resolution)
     }
     else

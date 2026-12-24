@@ -292,6 +292,8 @@ export interface ActionTracks {
 export interface ActionCue {
   mark?: SymbolName
   say?: string
+  /** A sneeze comes out now: short lines go from her mouth. */
+  burst?: boolean
 }
 
 export interface ActionDefinition extends ActionTracks {
@@ -518,7 +520,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     sy: keys([0.18, 0.025], [0.24, 0.01], [0.36, 0.055], [0.5, 0.06], [0.55, -0.095], [0.63, -0.04], [0.7, 0.045], [0.8, -0.012]),
     bow: keys([0.5, 0], [0.55, 0.07], [0.62, 0.045], [0.7, 0]),
     lift: keys([0.62, 0], [0.69, 0.05], [0.76, 0]),
-  }, { squash: 0.1, stiffness: 2.2, lively: true, cues: [[0.54, { say: '哈啾！' }], [0.66, { mark: 'exclaimDouble' }], [0.8, { mark: 'sweat' }]] }),
+  }, { squash: 0.1, stiffness: 2.2, lively: true, cues: [[0.54, { say: '哈啾！', burst: true }], [0.66, { mark: 'exclaimDouble' }], [0.8, { mark: 'sweat' }]] }),
   hiccup: action('hiccup', '打嗝', {
     ...acting('hiccup', [0, 'blank'], [0.14, 'surprised'], [0.34, 'puzzled'], [0.64, 'aggrieved'], [0.82, 'serious']),
     headY: keys([0.1, -0.15], [0.15, 0.55], [0.24, -0.1], [0.38, -0.15], [0.43, 0.6], [0.52, -0.1], [0.66, -0.15], [0.71, 0.75], [0.8, -0.2]),
