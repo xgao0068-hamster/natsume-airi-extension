@@ -105,6 +105,11 @@ describe('what a gesture moves (PRO-1237)', () => {
     clampPose(core, limitsOf(name))
     expect(values).toEqual({ ParamAngleX: 15, ParamAngleY: -12, ParamAngleZ: 4 })
   })
+
+  it('keeps her head from a far turn on the seat, and leaves her tilt there and the carried pose alone', () => {
+    expect(limitsOf('sit')).toEqual({ ParamAngleX: 18 })
+    expect(limitsOf('carry')).toBeUndefined()
+  })
 })
 
 describe('the release of a gesture (PRO-1237)', () => {

@@ -49,7 +49,7 @@ const DESCRIPTIONS: Record<string, string> = {
 }
 
 /** The poses whose hair meshes have no clothes painted into them: their art keeps the locks by themselves. */
-const CLEAN_HAIR = ['standing', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch', 'curtsy']
+const CLEAN_HAIR = ['standing', 'carry', 'sit', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch', 'curtsy']
 
 interface Fixture {
   textures: string[]

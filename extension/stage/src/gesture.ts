@@ -117,7 +117,12 @@ export function playedAction(name: ActionName, state: MotionState, front: boolea
   return (GESTURES[name] as GestureDefinition).fallback ?? name
 }
 
+/** On the seat, a head that is turned farther has the end of its headband beside her hair (PRO-1284). */
+const SIT_LIMITS = Object.freeze({ ParamAngleX: 18 })
+
 export function limitsOf(pose: PoseId): Readonly<Record<string, number>> | undefined {
+  if (pose === 'sit')
+    return SIT_LIMITS
   return isGesture(pose) ? (GESTURES[pose] as GestureDefinition).limits : undefined
 }
 
