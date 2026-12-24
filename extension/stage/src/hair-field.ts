@@ -43,11 +43,17 @@ export const NATSUME_HAIR: HairRule = Object.freeze({
   head: Object.freeze([/^ArtMeshFace$/, /^ArtMeshHeadwear$/]),
 })
 
+/** The poses of the air have the long hair behind her cut into tiles with names of their own (PRO-1293). */
+export const TILED_HAIR: HairRule = Object.freeze({ ...NATSUME_HAIR, back: /^ArtMesh_hair_/ })
+
 /** The rule of each pose. A new pose with the same names needs no line, and one with other names adds one. */
 export const HAIR_RULES: Readonly<Record<string, HairRule>> = Object.freeze({
   standing: NATSUME_HAIR,
   carry: NATSUME_HAIR,
   sit: NATSUME_HAIR,
+  toss_up: TILED_HAIR,
+  fall_flail: TILED_HAIR,
+  land_cushion: TILED_HAIR,
 })
 
 export function hairRuleOf(pose: string): HairRule {

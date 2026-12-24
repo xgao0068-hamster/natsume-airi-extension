@@ -12,15 +12,25 @@
  *
  * The gestures (a wave, the chin on the hand, a cup of tea, and the rest) have the front only too. Their heads and
  * their feet are where those of the standing pose are.
+ *
+ * The three poses of the air (thrown up, falling, and landing) have the front only too. See `air-pose.ts`.
  */
 import type { GestureName } from '../../shared/performances'
 import type { MotionState } from './pose-motion'
 
 import { GESTURE_NAMES } from '../../shared/performances'
 
-export type PoseId = 'standing' | 'carry' | 'sit' | GestureName
+/** The way up and the top, the way down, and the landing of a throw. */
+export const AIR_POSE_IDS = Object.freeze(['toss_up', 'fall_flail', 'land_cushion'] as const)
+export type AirPoseId = typeof AIR_POSE_IDS[number]
 
-export const POSE_IDS: readonly PoseId[] = Object.freeze(['standing', 'carry', 'sit', ...GESTURE_NAMES])
+export type PoseId = 'standing' | 'carry' | 'sit' | AirPoseId | GestureName
+
+export const POSE_IDS: readonly PoseId[] = Object.freeze(['standing', 'carry', 'sit', ...AIR_POSE_IDS, ...GESTURE_NAMES])
+
+export function isAirPose(pose: PoseId | undefined): pose is AirPoseId {
+  return (AIR_POSE_IDS as readonly string[]).includes(pose ?? '')
+}
 
 export interface PoseDefinition {
   id: PoseId
@@ -35,7 +45,8 @@ export const POSES = Object.freeze(Object.fromEntries(POSE_IDS.map(id => [
 
 /**
  * The poses that load after the first frame and stay, in the order of their load. Standing loads first, because
- * it is the first thing she shows. The gestures load when they are wanted (see `gesture.ts`).
+ * it is the first thing she shows. The gestures load when they are wanted (see `gesture.ts`), and the poses of
+ * the air when she is picked up (see `air-pose.ts`).
  */
 export const PRELOAD_POSE_IDS: readonly PoseId[] = Object.freeze(['carry', 'sit'])
 

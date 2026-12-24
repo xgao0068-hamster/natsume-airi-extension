@@ -9,7 +9,7 @@ import type { PoseId } from './pose'
 
 import { GESTURE_NAMES, GESTURES, isGesture } from '../../shared/performances'
 import { gestureValues } from './gesture'
-import { anchorsUrl, DEFAULT_POSE_ID, POSE_IDS, PRELOAD_POSE_IDS, poseOfMotion, POSES, poseManifestUrl } from './pose'
+import { anchorsUrl, DEFAULT_POSE_ID, isAirPose, POSE_IDS, PRELOAD_POSE_IDS, poseOfMotion, POSES, poseManifestUrl } from './pose'
 import { parsePoseAnchors } from './pose-anchors'
 
 const stageDir = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -35,6 +35,9 @@ const FACES: Record<PoseId, Record<string, string[]>> = {
   },
   carry: { front: ALL_FACES },
   sit: { front: ALL_FACES },
+  toss_up: { front: ALL_FACES },
+  fall_flail: { front: ALL_FACES },
+  land_cushion: { front: ALL_FACES },
   wave: { front: ALL_FACES },
   chin: { front: ALL_FACES },
   hips: { front: ALL_FACES },
@@ -126,7 +129,8 @@ describe.each(POSE_IDS)('the suite of the %s pose', (id) => {
     }
   })
 
-  it('has an idle motion in every direction, which carries the breath and the blink', () => {
+  // The poses of the air have no motion of their own: the stage writes their parameters for each phase.
+  it.runIf(!isAirPose(id))('has an idle motion in every direction, which carries the breath and the blink', () => {
     for (const angle of manifest.angles) {
       const model = readJson(join(manifestDir, angle.model3))
       expect(model.FileReferences.Motions.Idle?.length, angle.key).toBeGreaterThan(0)

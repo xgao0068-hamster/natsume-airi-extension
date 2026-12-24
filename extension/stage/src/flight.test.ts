@@ -128,14 +128,12 @@ describe('what the body shows in each phase (PRO-1235)', () => {
     }
   })
 
-  it('tumbles when she is thrown hard: she swings far and shows her sides and her back in turn', () => {
+  it('tumbles when she is thrown hard: she swings far, and keeps her front to you (PRO-1293)', () => {
     const t = driver()
     t.run('held', {}, 100)
     const fast = t.run('air', { vx: 1800, vy: -900 }, 900)
-    expect(new Set(fast.map(frame => frame.yaw).filter(yaw => yaw !== undefined)).size).toBeGreaterThanOrEqual(4)
+    expect(fast.every(frame => frame.yaw === undefined)).toBe(true)
     expect(Math.max(...of(fast, frame => Math.abs(frame.body.tilt ?? 0)))).toBeGreaterThan(10)
-    const slow = t.run('air', { vx: 300, vy: 500 }, 500)
-    expect(slow.at(-1)!.yaw).toBeUndefined()
   })
 
   it('does not tumble at a gentle throw', () => {
@@ -228,6 +226,81 @@ describe('caught, calm, and reduced motion (PRO-1235)', () => {
   })
 })
 
+describe('the body around the art of the air (PRO-1293)', () => {
+  /** A hard throw to the right, a hit, and a hard landing. */
+  function thrown(drawn: boolean) {
+    const t = driver()
+    t.run('held', {}, 100)
+    const air = [
+      ...t.run('air', { vx: 1800, vy: -1100, drawn }, 300),
+      ...t.run('air', { vx: 1800, vy: 1500, drawn }, 500),
+      ...t.run('air', { vx: -600, vy: 1500, drawn, impact: { kind: 'wall', vx: 1800, vy: 1500 } }, 200),
+    ]
+    const land = t.run('landing', { impact: { kind: 'land', vx: 0, vy: 2400 } }, LAND_HEAVY_MS + 600)
+    return { t, air, land }
+  }
+  const most = (frames: FlightFrame[], read: (frame: FlightFrame) => number | undefined) => Math.max(...of(frames, frame => Math.abs(read(frame) ?? 0)))
+
+  it('writes no arm or waist, and adds no float of its own, but keeps her head and eyes', () => {
+    const { air, land } = thrown(true)
+    for (const frame of [...air, ...land]) {
+      expect(Object.keys(frame.values).filter(channel => ['armL', 'armR', 'bodyX', 'bodyY', 'lean'].includes(channel))).toEqual([])
+      expect(frame.lift).toBe(0)
+    }
+    expect(most(air, frame => frame.values.eyeOpenL)).toBeGreaterThan(0.2)
+    // The art of the landing dips her head, so the body does not dip it too.
+    expect(Math.min(...of(land, frame => frame.values.headY))).toBeGreaterThan(-0.2)
+    expect(Math.min(...of(thrown(false).land, frame => frame.values.headY))).toBeLessThan(-0.35)
+  })
+
+  it('presses and bends the whole picture much less, and keeps the two sways after a hard landing', () => {
+    const [art, plain] = [thrown(true), thrown(false)]
+    for (const read of [(frame: FlightFrame) => frame.body.sy, (frame: FlightFrame) => frame.body.sx])
+      expect(most([...art.air, ...art.land], read)).toBeLessThan(most([...plain.air, ...plain.land], read) * 0.3)
+    expect(most(art.air, frame => frame.body.bend)).toBeLessThan(most(plain.air, frame => frame.body.bend) * 0.45)
+    const bends = of(art.land, frame => frame.body.bend)
+    expect(Math.max(...bends)).toBeGreaterThan(2)
+    expect(Math.min(...bends)).toBeLessThan(-2)
+    // The shake of herself is the same.
+    expect(of(art.land, frame => frame.body.x)).toEqual(of(plain.land, frame => frame.body.x))
+    expect(most(art.land, frame => frame.body.x)).toBeGreaterThan(0.05)
+  })
+
+  it('says so from the launch to the end of the landing, with what the art is played by, and leaves nothing after', () => {
+    const { air, land, t } = thrown(true)
+    expect(air.every(frame => frame.drawn && frame.air !== undefined)).toBe(true)
+    expect(land[0]!.air!.land).toMatchObject({ ms: LAND_HEAVY_MS, speed: 2400 })
+    const last = t.run('standing', {}, 800).at(-1)!
+    expect(last.art).toBeUndefined()
+    expect(last.active).toBe(false)
+    expect(still(last)).toBe(true)
+  })
+
+  it('decides it as she leaves the hand, and drops it when she is caught, seated, or calm', () => {
+    const t = driver()
+    t.run('held', {}, 100)
+    t.run('air', { vx: 0, vy: -900 }, 100)
+    // Models that come in the middle of a flight wait for the next one.
+    expect(t.run('air', { vx: 0, vy: -500, drawn: true }, 100).every(frame => !frame.drawn)).toBe(true)
+    t.run('held', {}, 100)
+    expect(t.run('air', { vx: 0, vy: -900, drawn: true }, 100).at(-1)!.drawn).toBe(true)
+    expect(t.run('held', {}, 50)[0]!.drawn).toBe(false)
+    t.run('air', { vx: 0, vy: -900, drawn: true }, 100)
+    expect(t.run('sitting', {}, 50)[0]!.drawn).toBe(false)
+    t.run('held', {}, 100)
+    t.run('air', { vx: 0, vy: -900, drawn: true }, 100)
+    expect(t.run('air', { vx: 0, vy: -900, calm: true }, 50)[0]!.drawn).toBe(false)
+  })
+
+  it('draws the way down for a throw that goes down at once', () => {
+    const t = driver()
+    t.run('held', {}, 100)
+    const launch = t.run('air', { vx: 0, vy: 900, drawn: true }, 96)
+    expect(phases(launch)).toEqual(['launch'])
+    expect(launch.every(frame => frame.art === 'fall')).toBe(true)
+  })
+})
+
 describe('the throw follows the flight (PRO-1246)', () => {
   /** A flight of this many seconds, with the time to the landing in each message. */
   function flightOf(t: ReturnType<typeof driver>, seconds: number, vx: number): FlightFrame[] {
@@ -251,14 +324,14 @@ describe('the throw follows the flight (PRO-1246)', () => {
     }
   })
 
-  it('turns faster when she flies faster to the side', () => {
-    const turned = (vx: number) => {
+  it('swings faster when she flies faster to the side', () => {
+    const swings = (vx: number) => {
       const t = driver()
       t.run('held', {}, 100)
-      const yaws = t.run('air', { vx, vy: -1500 }, 600).map(frame => frame.yaw).filter(yaw => yaw !== undefined)
-      return yaws.filter((yaw, i) => i > 0 && yaw !== yaws[i - 1]).length
+      const tilts = of(t.run('air', { vx, vy: -1500 }, 2000), frame => frame.body.tilt)
+      return tilts.filter((tilt, i) => i > 0 && Math.sign(tilt) * Math.sign(tilts[i - 1]!) < 0).length
     }
-    expect(turned(1800)).toBeGreaterThan(turned(700))
+    expect(swings(1800)).toBeGreaterThan(swings(700))
   })
 
   const pressOf = (speed: number) => {

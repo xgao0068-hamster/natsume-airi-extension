@@ -406,6 +406,24 @@ section('丢起来', [
 ])
 
 // ---------------------------------------------------------------------------
+// 空中动作. The three poses of the air. She is held a while first, as in a real drag: their models load then.
+// A throw before they are there flies with the make-do pose.
+// ---------------------------------------------------------------------------
+
+/** How long she is held before the throw of one of these buttons, in milliseconds. */
+const HELD_MS = 1500
+
+section('空中动作', [
+  ['短抛', () => desk.throwHer(600, 200, -600, undefined, { holdMs: HELD_MS })],
+  ['高抛', () => desk.throwHer(600, 120, -1800, undefined, { holdMs: HELD_MS })],
+  ['长下落', () => desk.throwHer(600, 0, 0, undefined, { height: 700, holdMs: HELD_MS })],
+  ['轻落', () => desk.throwHer(600, 0, 0, undefined, { height: 90, holdMs: HELD_MS })],
+  ['重落', () => desk.throwHer(600, 0, 2200, undefined, { height: 500, holdMs: HELD_MS })],
+  ['撞墙', () => desk.throwHer(3000, 2800, -900, undefined, { holdMs: HELD_MS })],
+  ['空中被抓住', () => desk.throwHer(600, 300, -1400, 450, { holdMs: HELD_MS })],
+])
+
+// ---------------------------------------------------------------------------
 // 自己换地方. The same rules as on the desktop: her places, where she goes next, and why. A drag with the mouse
 // that puts her down three times at one place makes a place of hers. The diamonds on the desktop are the places.
 // ---------------------------------------------------------------------------

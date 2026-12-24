@@ -23,10 +23,11 @@ export type Material = 'hair' | 'bow' | 'skirt'
 export const SHEEN_PARTS = Object.freeze(['hair', 'bow', 'skirt', 'back'] as const)
 export type SheenPart = (typeof SHEEN_PARTS)[number]
 
-const HAIR = /^ArtMesh(?:BackHair|FrontHair)/
+const HAIR = /^ArtMesh(?:BackHair|FrontHair|_hair_)/
 /** The bow at her neck: a bow of its own on the standing front, and the bow tie of the bodice in the other poses. */
 const BOW = /^ArtMesh(?:Neckwear|Topwear)(?:[LR]2?)?$/
-const SKIRT = /^ArtMeshBottomwear/
+/** The poses of the air have their skirt in tiles: the rows below the waist, and the lining. */
+const SKIRT = /^ArtMesh(?:Bottomwear|_dress_[2-4]_|_lining_)/
 /**
  * A mesh with less of its paint in gold than the first is no gold bow (the apron, the collar), and one with less in
  * blue than the second is no part of the blue skirt (the petticoat, the tiers of the apron). Those get no light.
