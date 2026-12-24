@@ -2,7 +2,7 @@ import type { Affine, MeshCore } from './mesh-deform'
 
 import { describe, expect, it } from 'vitest'
 
-import { apply, compose, createMeshBender, invert } from './mesh-deform'
+import { apply, compose, createMeshBender, createMeshCapture, invert } from './mesh-deform'
 
 /** Model units to the window: a unit is 100 points, up is up, and the middle is at (108, 160). */
 const TO_WINDOW: Affine = { a: 100, b: 0, c: 0, d: -100, tx: 108, ty: 160 }
@@ -111,5 +111,28 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
       throw new Error('lost')
     })).toThrow('lost')
     expect(copy()).toEqual(before)
+  })
+})
+
+describe('the points as they were drawn, for the hit mask (PRO-1275)', () => {
+  const deform = ({ x, y }: { x: number, y: number }) => ({ x: x + 10, y })
+
+  it('keeps the moved points after they are put back, and none for a mesh that was not moved', () => {
+    const { core, meshes, copy } = fakeCore()
+    const before = copy()
+    const capture = createMeshCapture()
+    const bend = createMeshBender()
+    let drawn: number[] = []
+    bend(core, TO_WINDOW, undefined, () => {
+      drawn = [...meshes[0]!]
+    }, drawable => drawable === 0 ? deform : undefined, capture)
+
+    expect([...capture.get(0)!]).toEqual(drawn)
+    expect([...meshes[0]!]).toEqual(before[0])
+    expect(capture.get(1)).toBeUndefined()
+
+    // A later draw that moves nothing leaves nothing behind.
+    bend(core, TO_WINDOW, undefined, () => {}, () => undefined, capture)
+    expect(capture.get(0)).toBeUndefined()
   })
 })

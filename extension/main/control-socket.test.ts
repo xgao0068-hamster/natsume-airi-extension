@@ -1,4 +1,4 @@
-import type { ControlCommand } from '../shared'
+import type { ControlCommand, StageStats } from '../shared'
 import type { ControlSocket } from './control-socket'
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
@@ -200,6 +200,29 @@ describe('the question for the process that draws her (PRO-1275)', () => {
 
     expect(await ask()).toEqual({ v: 1, ok: true, pid: 4321 })
     pid = undefined
+    expect(await ask()).toEqual({ v: 1, ok: false, reason: 'not-ready' })
+    expect(f.commands).toEqual([])
+  })
+})
+
+describe('the question for the account of the stage (PRO-1275)', () => {
+  it('answers with the account when it comes, and says so when there is none', async () => {
+    const f = await setup()
+    const account = { seconds: 10, paces: [{ name: 'rest', ms: 10_000, frames: 300, entered: 0 }] } as unknown as StageStats
+    let stats: StageStats | undefined = account
+    const result = await openControlSocket({
+      path: f.path,
+      logger: f.logger,
+      guard: createGuard({ clock: new FakeClock(), logger: f.logger }),
+      onCommand: command => f.commands.push(command),
+      readStageStats: async () => stats,
+    })
+    if (result.ok)
+      cleanups.push(() => result.socket.close())
+    const ask = async () => JSON.parse((await talk(f.path, `${JSON.stringify({ v: 1, type: 'stage-stats' })}\n`, 1))[0] ?? '{}')
+
+    expect(await ask()).toEqual({ v: 1, ok: true, stats: account })
+    stats = undefined
     expect(await ask()).toEqual({ v: 1, ok: false, reason: 'not-ready' })
     expect(f.commands).toEqual([])
   })

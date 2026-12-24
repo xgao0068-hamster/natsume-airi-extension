@@ -60,6 +60,34 @@ export interface MeshCore {
 /** A move of its own for the points of some meshes, before the move of the whole figure. The hair uses it. */
 export type MeshLayer = (drawable: number) => ((point: Point, vertex: number) => Point) | undefined
 
+/**
+ * The points of the meshes of one model as the last bend drew them, for the hit mask: it then does not bend
+ * every point a second time. Only the meshes that were moved are here; the others are as the model has them.
+ */
+export function createMeshCapture() {
+  const kept: Float32Array[] = []
+  const moved: boolean[] = []
+  return {
+    /** A draw begins: nothing is moved in it yet. */
+    clear(): void {
+      moved.length = 0
+    },
+    keep(drawable: number, vertices: Float32Array): void {
+      let copy = kept[drawable]
+      if (!copy || copy.length !== vertices.length)
+        copy = kept[drawable] = new Float32Array(vertices.length)
+      copy.set(vertices)
+      moved[drawable] = true
+    },
+    /** The moved points of a mesh, in the units of the model, or `undefined` when it was not moved. */
+    get(drawable: number): Float32Array | undefined {
+      return moved[drawable] ? kept[drawable] : undefined
+    },
+  }
+}
+
+export type MeshCapture = ReturnType<typeof createMeshCapture>
+
 /** Whether a mesh has a point under a height of the window. */
 function reachesBelow(vertices: Float32Array, toWindow: Affine, height: number): boolean {
   for (let i = 0; i + 1 < vertices.length; i += 2) {
@@ -73,9 +101,10 @@ function reachesBelow(vertices: Float32Array, toWindow: Affine, height: number):
  * Returns a function that runs a draw with the meshes moved: by the layer of each mesh, and then by the bend of
  * the figure. A mesh that neither one moves is not touched. It keeps its buffer from frame to frame.
  */
-export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: Deform | undefined, draw: () => void, layer?: MeshLayer) => void {
+export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: Deform | undefined, draw: () => void, layer?: MeshLayer, capture?: MeshCapture) => void {
   let saved = new Float32Array(0)
-  return (core, toWindow, deform, draw, layer) => {
+  return (core, toWindow, deform, draw, layer, capture) => {
+    capture?.clear()
     const back = invert(toWindow)
     if (!back) {
       draw()
@@ -110,6 +139,7 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
         vertices[i] = back.a * moved.x + back.c * moved.y + back.tx
         vertices[i + 1] = back.b * moved.x + back.d * moved.y + back.ty
       }
+      capture?.keep(drawable, vertices)
     }
     try {
       draw()

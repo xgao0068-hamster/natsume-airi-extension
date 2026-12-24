@@ -88,7 +88,7 @@ The guard is removed when the layer stops.
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
 The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, `subscribe`, `airi-state`, `falls`,
-`places`, `roam`, `walk`, `open-chat`, and `stage-process`; the shapes
+`places`, `roam`, `walk`, `open-chat`, `stage-process`, and `stage-stats`; the shapes
 are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
 answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
@@ -111,6 +111,12 @@ answer alone. The one that started last wins.
 
 `stage-process` changes nothing and answers `{"v":1,"ok":true,"pid":...}`, the process id of the stage page, or
 `not-ready` when there is none. `npm run measure:cpu` asks it, to read the right renderer process.
+
+`stage-stats` changes nothing that she shows. The stage counts for 10 seconds, and then the answer is
+`{"v":1,"ok":true,"stats":{...}}`, or `not-ready` when her page is not ready, another count runs, or no answer
+comes. The account (`StageStats` in `extension/shared/messages.ts`) has numbers and names of the code only: the
+paces and why, the parts of a frame, and the message types from the main layer with their counts. It has no
+window title, application name, text, or place of the pointer. `npm run measure:cpu` prints it.
 
 `falls` changes nothing and answers `{"v":1,"ok":true,"falls":[{"at":...,"reason":...}]}` with the latest 20
 reasons why she left a window, the oldest first. An entry has only the time in UTC and a code of `FALL_REASONS`

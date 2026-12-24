@@ -366,6 +366,17 @@ describe('the actions', () => {
     expect(performer.step(216).busy).toBe('full')
   })
 
+  it('does not count a blink of the idle time as motion, and still draws it (PRO-1275)', () => {
+    const performer = createPerformer(FIXED)
+    performer.step(0)
+    performer.play('blink', 0, true)
+    const shut = performer.step(100)
+    expect(shut.busy).toBe('none')
+    expect(Object.keys(shut.values).length).toBeGreaterThan(0)
+    performer.play('blink', 1000)
+    expect(performer.step(1100).busy).toBe('full')
+  })
+
   it('moves less, and does not turn, with reduced motion', () => {
     const measure = (reducedMotion: boolean) => {
       const performer = createPerformer({ ...FIXED, reducedMotion })

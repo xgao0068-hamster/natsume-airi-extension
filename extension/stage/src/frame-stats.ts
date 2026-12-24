@@ -46,6 +46,9 @@ export function createMeter(options: {
   }
 
   return {
+    get on(): boolean {
+      return on
+    },
     set on(value: boolean) {
       on = value
       since = options.now()
@@ -73,10 +76,10 @@ export function createMeter(options: {
         }
       }
     },
-    /** The numbers since the last report, when one is due. */
-    report(): StatsReport | undefined {
+    /** The numbers since the last report, when one is due, or at once with `due`. */
+    report(due = false): StatsReport | undefined {
       const now = options.now()
-      if (!on || now - since < REPORT_EVERY_MS)
+      if (!on || (!due && now - since < REPORT_EVERY_MS))
         return undefined
       const report = { seconds: (now - since) / 1000, parts }
       since = now

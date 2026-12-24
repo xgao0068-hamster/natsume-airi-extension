@@ -31,14 +31,17 @@ export interface Followers {
 export function createFollowers(links: ReadonlyArray<Readonly<Link>>, options: {
   /** No piece goes farther than this to either side. */
   limit: number
-  /** Below this a piece has arrived, and a piece farther off moves enough to be seen at ten times this. */
+  /** Below this a piece has arrived. */
   still: number
+  /** A piece farther off than this moves enough to be seen. Without it, ten times `still`. */
+  seen?: number
   /** The share of the speed of every spring. */
   speed?: number
 }): Followers {
   const springs: Spring[] = links.map(() => restingSpring())
   const values = links.map(() => 0)
   const speed = options.speed ?? 1
+  const seen = options.seen ?? options.still * 10
   const clamp = (value: number): number => Math.max(-options.limit, Math.min(options.limit, Number.isFinite(value) ? value : 0))
   let awake = false
 
@@ -55,7 +58,7 @@ export function createFollowers(links: ReadonlyArray<Readonly<Link>>, options: {
       spring.velocity = 0
     }
     values[at] = clamp(spring.value) || 0
-    return off > options.still * 10 || fast > options.still * 100
+    return off > seen || fast > seen * 10
   }
 
   return {

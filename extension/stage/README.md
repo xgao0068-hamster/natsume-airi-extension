@@ -25,7 +25,8 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/bubble-layout.ts`, `src/bubble-text.ts` | The place of the bubble, and how long it stays and how a long text scrolls. |
 | `src/performance-data.ts`, `src/performer.ts` | The faces and actions as a table of parameter values, and how they are played over the model. |
 | `src/figure-motion.ts` | The motion of the whole character: the bend, the slide, the tilt, the squash and stretch, their limits, and the edges of the window. |
-| `src/mesh-deform.ts` | Bends the meshes while they are drawn. |
+| `src/mesh-deform.ts` | Bends the meshes while they are drawn, and keeps the points as drawn for the hit mask. |
+| `src/outline-gate.ts` | Whether the hit mask has to be filled again. |
 | `src/hair-field.ts`, `src/hair-swing.ts`, `src/hair-layer.ts` | How the loose hair hangs: the move of the points of the hair, the pendulum that says which way is down now, and the meshes and turns of each model. |
 | `src/hair-paint.ts` | The clothes that are painted into the hair meshes, which stay with the clothes. |
 | `src/hair-preview.ts` | The poses of the offline preview that show the hair. |
@@ -39,7 +40,8 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/mouth.ts` | The mouth while she speaks. |
 | `src/frame-rate.ts` | How often the stage draws: the pace, and the refreshes of the display that it draws in. |
 | `src/frame-loop.ts` | Which refreshes are asked for: every one while something moves, a timer from frame to frame at rest. |
-| `src/frame-stats.ts` | The counts and times of the parts of a frame, for the preview and `npm run measure:stage`. |
+| `src/frame-stats.ts` | The counts and times of the parts of a frame, for the preview and the account of the stage. |
+| `src/stage-ledger.ts` | The account of a few seconds of the stage, for the `stage-stats` question of the control socket. |
 | `src/tempo.ts` | The speed curves of the actions, as data. |
 | `src/face-life.ts` | The order of the parts of a face, the face in between, the blush, and the eyes. |
 | `src/breath.ts` | How she breathes in each state, and how her weight moves. |

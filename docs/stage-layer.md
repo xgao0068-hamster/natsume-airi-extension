@@ -264,7 +264,7 @@ first frame comes at the next refresh. Hidden, or covered so that the page is hi
 
 | State | 60 Hz | 120 Hz | 144 Hz |
 | --- | --- | --- | --- |
-| Something moves: an action or face (also a small idle one), eyes on the way, speech, hair or a skirt that still swings, a swing or a lean, a mark, a change of pose | 60 | 60 | 72 |
+| Something moves: an action or face (also a small idle one, but not a blink of the idle time), eyes on the way, speech, hair that still swings, a skirt that is off its rest by half a point or so, a swing or a lean, a mark, a change of pose | 60 | 60 | 72 |
 | Thrown | 60 | 120 | 144 |
 | She only breathes (the slow motion of the art, a blink, the move of her weight, and a look that is held, are part of that) | 30 | 30 | 28.8 |
 
@@ -283,14 +283,16 @@ What a frame costs can be read in two ways. Both give the share of one core, as 
 
 | Command | What it measures |
 | --- | --- |
-| `npm run measure:cpu` | The installed app, as it runs now: the renderer process that draws her, the graphics process, and the main process, over 30 seconds. It reads `ps` and changes nothing. An installed version that cannot say which process is hers is measured too: then the busiest renderer is taken for hers. |
-| `npm run measure:stage` | The stage page alone in Electron, standing and then moving, with the time of each part of a frame. `-- --repo <directory>` measures the stage of another checkout, to compare. It needs the installed app for the Cubism Core. |
+| `npm run measure:cpu` | The installed app, as it runs now: the renderer process that draws her, the graphics process, and the main process, over 30 seconds. It reads `ps` and changes nothing. An installed version that cannot say which process is hers is measured too: then the busiest renderer is taken for hers. In the last 10 seconds it also asks for the account of the stage (`stage-stats`): the time at each pace and why it was not the rest pace, the frames a second, the time of each part of a frame, and the messages from the main layer by type. |
+| `npm run measure:stage` | The stage page alone in Electron, in two parts of 15 seconds: she only breathes, and her usual time, with the director of the main layer, a scripted pointer near her, a small scene, blinks, and a turn (`scripts/lib/usual-time.ts`). Each part prints the share of the processor and the account of the stage over the same seconds. It ends within 45 seconds. `-- --repo <directory>` measures the stage of another checkout, to compare; one without the account gives the share only. It needs the installed app for the Cubism Core. |
 
 The offline preview shows the same parts live, under 「性能」. They are off otherwise.
 
 The hit mask is filled from the meshes of those frames, up to 10 times a second during movement,
-five times a second while only small things move, and two and a half times while she only breathes. It also refreshes when the visible pose changes. It is a little larger than the drawn pixels and never
-smaller. It is reduced to at most 63 rectangles for the main layer, and the bubble takes the last one. The
+five times a second while only small things move, and two and a half times while she only breathes. It also refreshes when the visible pose changes. It takes the points as the draw bent them, so no point is bent
+a second time. Each of these looks fills the mask only when a point has moved by more than 1.5 points since the
+last fill, a mesh came or went, or five seconds have passed (`outline-gate.ts`). It is a little larger than the
+drawn pixels and never smaller. It is reduced to at most 63 rectangles for the main layer, and the bubble takes the last one. The
 page tests a press against the finer mask, so a press next to her does not start a drag.
 
 ## Taps

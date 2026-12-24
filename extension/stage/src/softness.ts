@@ -84,6 +84,13 @@ export const BOW_LINK = link(12, 0.32)
 export const CUFF_LINK = link(13, 0.26)
 export const LACE_LINK = link(14, 0.21)
 
+/**
+ * A skirt that is off its rest by less than this moves by under half a point, which is not seen at the rate of
+ * her breathing: it no longer asks for the frames of a motion. `puff` is from -1 to 1, and `sway` is in points
+ * of the design window. A speed that counts is ten times as much in a second.
+ */
+export const CLOTH_SEEN = Object.freeze({ puff: 0.06, sway: 0.5 })
+
 /** How far the small cloth goes, at the full swing of the skirt. */
 export const SMALL_CLOTH = Object.freeze({
   /** The ripple of the frill. */

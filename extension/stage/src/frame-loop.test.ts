@@ -19,7 +19,7 @@ function setup(hertz = 144) {
   /** The pace that each drawn frame finds that she has. */
   let found: Pace = 'rest'
   const draws: Array<{ at: number, delta: number }> = []
-  const seen = { refresh: 0, sleep: 0 }
+  const seen = { refresh: 0, sleep: 0, woken: 0 }
 
   const loop = createFrameLoop({
     host: {
@@ -82,6 +82,7 @@ function setup(hertz = 144) {
 
   return {
     loop,
+    seen,
     draws,
     until,
     perSecond,
@@ -183,6 +184,20 @@ describe('the first frame of what begins (PRO-1275)', () => {
     f.loop.pace = 'moving'
     f.find('moving')
     expect(f.nextDraw().delta).toBeCloseTo(3000 / 144, 6)
+  })
+
+  it('counts the frames that come early for something that began at rest (PRO-1275)', () => {
+    const f = setup(60)
+    f.loop.start()
+    f.until(1000)
+    f.nextDraw()
+    expect(f.seen.woken).toBe(0)
+    f.loop.wake()
+    f.nextDraw()
+    expect(f.seen.woken).toBe(1)
+    f.nextDraw()
+    expect(f.seen.woken).toBe(1)
+    expect(f.loop.hertz).toBeCloseTo(60, 0)
   })
 
   it('leaves nothing behind when it stops, and draws again after a start', () => {

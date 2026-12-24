@@ -769,6 +769,55 @@ describe('main layer: the control socket', () => {
   })
 })
 
+describe('main layer: the account of the stage (PRO-1275)', () => {
+  const stats = {
+    seconds: 10,
+    hertz: 60,
+    tier: 'full',
+    restFps: 30,
+    movingFps: 60,
+    width: 600,
+    height: 1000,
+    resolution: 2,
+    models: 1,
+    breeze: true,
+    sheen: true,
+    extras: true,
+    game: false,
+    paces: [{ name: 'rest', ms: 10_000, frames: 300, entered: 0 }],
+    why: [],
+    parts: [{ name: 'frame', calls: 300, ms: 900 }],
+    messages: [{ name: 'gaze.set', count: 4, ms: 0.2 }],
+  }
+  const ask = (t: Fixture) => sendCommand(t.socketPath, { v: 1, type: 'stage-stats' })
+  const asked = (t: Fixture) => t.win().toStage.filter(message => message.type === 'stats.measure')
+
+  it('has the stage count, and answers the question with what comes back', async () => {
+    const t = await startReady()
+    const reply = ask(t)
+    await vi.waitFor(() => expect(asked(t)).toEqual([{ v: 1, type: 'stats.measure', ms: 10_000 }]))
+    // A second question does not start a second count.
+    expect(await ask(t)).toEqual([{ v: 1, ok: false, reason: 'not-ready' }])
+    expect(asked(t)).toHaveLength(1)
+    t.win().fromStage({ v: 1, type: 'stats.report', stats })
+    expect(await reply).toEqual([{ v: 1, ok: true, stats }])
+  })
+
+  it('gives up when no answer comes, and keeps no question for a page that is not ready', async () => {
+    const t = await startReady()
+    const reply = ask(t)
+    await vi.waitFor(() => expect(asked(t)).toHaveLength(1))
+    t.clock.advance(15_000)
+    expect(await reply).toEqual([{ v: 1, ok: false, reason: 'not-ready' }])
+
+    const early = await setup()
+    await early.layer.start()
+    expect(await ask(early)).toEqual([{ v: 1, ok: false, reason: 'not-ready' }])
+    early.win().fromStage({ v: 1, type: 'stage.ready' })
+    expect(asked(early)).toEqual([])
+  })
+})
+
 const FIGURE = { x: 40, y: 90, width: 280, height: 428 }
 const airFrame = (seq: number, extra: Record<string, unknown> = {}) => ({
   v: 1,

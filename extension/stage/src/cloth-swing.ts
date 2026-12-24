@@ -8,7 +8,7 @@
 
 import type { Spring } from './spring'
 
-import { POSE_KICKS } from './softness'
+import { CLOTH_SEEN, POSE_KICKS } from './softness'
 import { restingSpring, stepSpring } from './spring'
 
 const PUFF_OMEGA = 15
@@ -44,9 +44,12 @@ function clamp(value: number, low: number, high: number): number {
 }
 
 /** Puts a spring that is as good as at rest to rest, and tells whether it still moves. */
-function settle(spring: Spring, target: number, near: number, slow: number): boolean {
-  if (Math.abs(spring.value - target) > near || Math.abs(spring.velocity) > slow)
-    return true
+/** Puts a spring that has arrived exactly there, and tells whether it still moves enough to be seen. */
+function settle(spring: Spring, target: number, near: number, slow: number, seen: number): boolean {
+  const off = Math.abs(spring.value - target)
+  const fast = Math.abs(spring.velocity)
+  if (off > near || fast > slow)
+    return off > seen || fast > seen * 10
   spring.value = target
   spring.velocity = 0
   return false
@@ -109,8 +112,8 @@ export function createClothSwing(options: { reducedMotion?: boolean } = {}) {
       const wind = clamp(-input.speed.x / FULL_WIND, -1, 1) * MAX_SWAY
       stepSpring(puff, fall, gap, PUFF_OMEGA, PUFF_DAMPING)
       stepSpring(sway, wind, gap, SWAY_OMEGA, SWAY_DAMPING)
-      const puffing = settle(puff, fall, 0.02, 0.2)
-      const swaying = settle(sway, wind, 0.12, 1.2)
+      const puffing = settle(puff, fall, 0.02, 0.2, CLOTH_SEEN.puff)
+      const swaying = settle(sway, wind, 0.12, 1.2, CLOTH_SEEN.sway)
       awake = puffing || swaying
       // `|| 0`: a rest is 0, and not the -0 that a wind of nothing gives.
       now.puff = clamp(puff.value, -1, 1) || 0

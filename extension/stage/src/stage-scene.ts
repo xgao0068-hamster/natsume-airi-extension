@@ -37,11 +37,11 @@ import { Container } from '@pixi/display'
 import { install as installUnsafeEval } from '@pixi/unsafe-eval'
 import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 
-import type { MotionImpact } from '../../shared/messages'
+import type { MotionImpact, StageStats } from '../../shared/messages'
 import type { ActionName, FaceName, GestureName, SymbolName } from '../../shared/performances'
 import type { BreathCore } from './breath'
 import type { Inertia, InertiaCore, LiftCore } from './inertia'
-import type { MeshCore, MeshLayer } from './mesh-deform'
+import type { MeshCapture, MeshCore, MeshLayer } from './mesh-deform'
 import type { ChannelValues } from './performance-data'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, isGesture, resolveFaceName } from '../../shared/performances'
@@ -55,6 +55,8 @@ import { createFaceLayer, measureFace, spritesOf, writeFaceParameters } from './
 import { DrawnFaceView } from './drawn-face-view'
 import { createEyelid } from './face-life'
 import { createFrameLoop } from './frame-loop'
+import type { Ledger, StageFacts } from './stage-ledger'
+import { createLedger } from './stage-ledger'
 import { paceOf } from './frame-rate'
 import { createMeter, STATS_EVENT, STATS_REPORT_EVENT } from './frame-stats'
 import { createGovernor, RATES } from './governor'
@@ -77,7 +79,8 @@ import { findPins, paintFollowsAt, paintLayer } from './hair-paint'
 import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-preview'
 import { createHairSwing, turnKick } from './hair-swing'
 import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
-import { compose, createMeshBender } from './mesh-deform'
+import { compose, createMeshBender, createMeshCapture } from './mesh-deform'
+import { createOutlineGate } from './outline-gate'
 import { refineCore } from './mesh-refine'
 import { createSoftBody, wearLayer, wornParts } from './soft'
 import { REFINE } from './softness'
@@ -232,6 +235,11 @@ const maskCellPx = 6
 const HAIR_OUTPUT = /^Param(?:Front|Back)_/
 /** A drawn mesh with less opacity than this is not part of the body. */
 const minDrawableOpacity = 0.05
+
+/** The names of what is true of these, for the account of `stage-stats`. */
+function reasonsOf(moving: Readonly<Record<string, boolean>>): string[] {
+  return Object.keys(moving).filter(name => moving[name])
+}
 /** The parameters of the eye openings. */
 const EYE_OPEN = ['ParamEyeLOpen', 'ParamEyeROpen'] as const
 /** Room for the standing directions, carried pose, seated pose, and two gestures (one fades into the next) in one Cubism heap. */
@@ -350,8 +358,6 @@ export class StageScene {
   private readonly hairSwing = createHairSwing({ reducedMotion: prefersReducedMotion() })
   /** The speed of the window while she flies or is carried, for the hair. */
   private windowSpeed = { x: 0, y: 0 }
-  /** The move of the hair of each model, as its last draw used it. The hit mask follows it. */
-  private readonly hairLayers = new WeakMap<Model, MeshLayer | undefined>()
   /** The head of the shown model at the last draw, in the window: now and at rest. */
   private hairHead: { now: Point, rest: Point } | undefined
   /** What the bend of this frame was made of. */
@@ -369,6 +375,8 @@ export class StageScene {
   /** The bend of the figure now. */
   private deform: Deform | undefined
   private readonly bend = createMeshBender()
+  /** The points of each model as its last draw moved them. The hit mask follows them. */
+  private readonly captures = new WeakMap<Model, MeshCapture>()
   /** Every model is in this container, so that the whole character can move. */
   private readonly figure = new Container()
   private figureNow: Readonly<FigureTransform> = IDENTITY
@@ -408,6 +416,60 @@ export class StageScene {
     this.loop.wake()
   }
 
+  /** The account that is counted now for `stage-stats`, and what was true of the pace in the last frame. */
+  private ledger: Ledger | undefined
+  private moving: Readonly<Record<string, boolean>> = {}
+
+  /**
+   * Counts for `ms` what she does, and gives the account of it. It draws nothing and wakes nothing, so that
+   * what is counted is what goes on without it. `undefined` when one is counted already, or she is gone.
+   */
+  measure(ms: number): Promise<StageStats | undefined> {
+    if (this.ledger || this.destroyed)
+      return Promise.resolve(undefined)
+    const wasOn = this.meter.on
+    this.meter.on = true
+    const ledger = createLedger({ atMs: performance.now(), pace: this.pace, reasons: reasonsOf(this.moving) })
+    this.ledger = ledger
+    return new Promise((resolve) => {
+      window.setTimeout(() => {
+        this.ledger = undefined
+        if (this.destroyed)
+          return resolve(undefined)
+        ledger.parts(this.meter.report(true)?.parts ?? {})
+        this.meter.on = wasOn
+        resolve(ledger.finish(performance.now(), this.facts()))
+      }, ms)
+    })
+  }
+
+  /** Counts a message from the main layer into the account. Call what it returns when the message is handled. */
+  noteMessage(type: string): () => void {
+    const ledger = this.ledger
+    if (!ledger)
+      return () => {}
+    const from = performance.now()
+    return () => ledger.message(type, performance.now() - from)
+  }
+
+  private facts(): StageFacts {
+    const rates = this.rates
+    return {
+      hertz: Math.round(this.loop.hertz * 10) / 10,
+      tier: this.governor.tier,
+      restFps: rates.rest,
+      movingFps: rates.moving,
+      width: this.app.renderer.view.width,
+      height: this.app.renderer.view.height,
+      resolution: this.app.renderer.resolution,
+      models: this.visibleModels().length,
+      breeze: rates.breeze,
+      sheen: rates.sheen,
+      extras: rates.extras,
+      game: this.gameMode,
+    }
+  }
+
   /** When the stage draws. See `frame-loop.ts`. */
   private readonly loop = createFrameLoop({
     host: {
@@ -424,8 +486,10 @@ export class StageScene {
       this.drawFrame(deltaMs)
       done()
       const report = this.meter.report()
-      if (report)
+      if (report) {
+        this.ledger?.parts(report.parts)
         window.dispatchEvent(new CustomEvent(STATS_REPORT_EVENT, { detail: report }))
+      }
     },
   })
 
@@ -504,8 +568,6 @@ export class StageScene {
   private skirtOn = true
   /** The soft pieces of the hair and the clothes. See `soft.ts`. */
   private readonly soft = createSoftBody({ reducedMotion: prefersReducedMotion() })
-  /** The move of the skirt of each model, as its last draw used it, with the bend. The hit mask follows it. */
-  private readonly clothDeforms = new WeakMap<Model, Deform | undefined>()
   private readonly speedLines = createSpeedLines()
   private streaksOn = true
   private streaking = false
@@ -787,9 +849,14 @@ export class StageScene {
         features()
         this.sheenNow = undefined
       }
-      if (!deform && !hair)
+      let capture = this.captures.get(loaded.model)
+      if (!capture)
+        this.captures.set(loaded.model, capture = createMeshCapture())
+      if (!deform && !hair) {
+        capture.clear()
         return paint()
-      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, paint, hair)
+      }
+      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, paint, hair, capture)
     }
     this.hookDrawnFace(loaded)
   }
@@ -872,9 +939,7 @@ export class StageScene {
   private paintedOf(loaded: Loaded): MeshLayer | undefined {
     if (!loaded.painted)
       return undefined
-    const layer = paintLayer(loaded.model.internalModel.coreModel as unknown as PaintCore, loaded.painted, this.toFigure(loaded.model))
-    this.hairLayers.set(loaded.model, layer)
-    return layer
+    return paintLayer(loaded.model.internalModel.coreModel as unknown as PaintCore, loaded.painted, this.toFigure(loaded.model))
   }
 
   /** Gives the hair, the bow, and the skirt of a model their light. Without its textures it has no bow light. */
@@ -976,11 +1041,12 @@ export class StageScene {
       strands: this.soft.strands,
       breeze: this.soft.breeze,
       press: this.soft.press,
+      // A quarter of a pixel of the display is not seen.
+      still: 0.25 / this.app.renderer.resolution,
     })
     const layer = loaded.worn
       ? wearLayer(loaded.worn, shaped.layer, this.soft.worn, this.soft.press, this.size.height / DESIGN_SIZE.height)
       : shaped.layer
-    this.hairLayers.set(loaded.model, layer)
     if (loaded === this.shown)
       this.hairHead = { now: shaped.now, rest: shaped.rest }
     return layer
@@ -997,9 +1063,7 @@ export class StageScene {
     else if (loaded.seatCloth && this.skirtOn && this.soft.seat !== 0) {
       cloth = createClothDeform(clothLines(loaded.seatCloth, this.toFigure(loaded.model)), { puff: this.soft.seat, sway: 0, hair: 0 }, this.size.height / DESIGN_SIZE.height)
     }
-    const both = cloth && figure ? (point: Point) => figure(cloth(point)) : cloth ?? figure
-    this.clothDeforms.set(loaded.model, both)
-    return both
+    return cloth && figure ? (point: Point) => figure(cloth(point)) : cloth ?? figure
   }
 
   /** Moves the springs of the skirt by what her waist and her window do. */
@@ -1498,49 +1562,46 @@ export class StageScene {
     return models
   }
 
+  /** The places in the window of the points of the meshes that the mask is filled from, in a row. */
   private positions = new Float32Array(0)
+  /** Where the points of each mesh are in `positions`. */
+  private readonly spans: Array<{ core: Model['internalModel']['coreModel'], drawable: number, from: number, to: number }> = []
+  private readonly outline = createOutlineGate()
 
-  private fillModelMask(model: Model): void {
-    const internalModel = model.internalModel
-    const core = internalModel.coreModel
-    // Compose the Cubism-to-window transforms once for the whole mesh: where the figure rests, and then the
-    // move of the figure. The bend comes between the two, as in the draw.
-    const rest = this.toFigure(model)
-    const world = this.figure.transform.worldTransform
-    // The bend and the skirt as the last draw had them.
-    const deform = this.clothDeforms.has(model) ? this.clothDeforms.get(model) : this.deform
-    const whole = compose(rest, world)
-    // The hair hangs as the last draw had it.
-    const hair = this.hairLayers.get(model)
+  /**
+   * Puts the points of the shown meshes of a model into `positions` from `at`, as the last draw had them, and
+   * returns where the next one goes. The bend, the skirt, and the hair are not worked out again here.
+   */
+  private placePoints(model: Model, at: number): number {
+    const core = model.internalModel.coreModel
+    // Where the figure rests, and then the move of the figure, as in the draw.
+    const { a, b, c, d, tx, ty } = compose(this.toFigure(model), this.figure.transform.worldTransform)
+    const capture = this.captures.get(model)
+    let next = at
 
     for (let drawable = 0; drawable < core.getDrawableCount(); drawable++) {
       if (!core.getDrawableDynamicFlagIsVisible(drawable) || core.getDrawableOpacity(drawable) < minDrawableOpacity)
         continue
-      const vertices = core.getDrawableVertices(drawable)
-      if (this.positions.length < vertices.length)
-        this.positions = new Float32Array(vertices.length)
-      const own = hair?.(drawable)
-      const moves = own !== undefined || deform !== undefined
-      const { a: scaleX, b: skewY, c: skewX, d: scaleY, tx, ty } = moves ? rest : whole
+      const vertices = capture?.get(drawable) ?? core.getDrawableVertices(drawable)
+      if (this.positions.length < next + vertices.length + 2) {
+        const grown = new Float32Array((next + vertices.length + 2) * 2)
+        grown.set(this.positions)
+        this.positions = grown
+      }
+      // Which mesh this is, in steps that are not mistaken for a move: a mesh that comes or goes is seen.
+      this.positions[next] = this.positions[next + 1] = -100_000 - drawable * 8
+      next += 2
+      const from = next
       for (let i = 0; i + 1 < vertices.length; i += 2) {
         const x = vertices[i]!
         const y = vertices[i + 1]!
-        let windowX = scaleX * x + skewX * y + tx
-        let windowY = skewY * x + scaleY * y + ty
-        if (moves) {
-          let bent = { x: windowX, y: windowY }
-          if (own)
-            bent = own(bent, i / 2)
-          if (deform)
-            bent = deform(bent)
-          windowX = world.a * bent.x + world.c * bent.y + world.tx
-          windowY = world.b * bent.x + world.d * bent.y + world.ty
-        }
-        this.positions[i] = windowX
-        this.positions[i + 1] = windowY
+        this.positions[next] = a * x + c * y + tx
+        this.positions[next + 1] = b * x + d * y + ty
+        next += 2
       }
-      fillMesh(this.mask, this.positions.subarray(0, vertices.length), core.getDrawableVertexIndices(drawable), core.getDrawableVertexIndexCount(drawable))
+      this.spans.push({ core, drawable, from, to: next })
     }
+    return next
   }
 
   /** Fills the mask from the meshes that are drawn now and tells the page. It runs after the frame is drawn. */
@@ -1557,12 +1618,20 @@ export class StageScene {
     this.lastShapeAt = now
     const done = this.meter.start('hit')
 
-    clearMask(this.mask)
+    this.spans.length = 0
+    let count = 0
     for (const model of this.visibleModels())
-      this.fillModelMask(model)
-    // A finished mask is kept apart from the one that the next update fills.
-    this.lastMask = { ...this.mask, data: this.mask.data.slice() }
-    this.options.onShape({ mask: this.lastMask, rects: maskToRects(this.mask, this.options.maxRects) })
+      count = this.placePoints(model, count)
+    // Most looks of a quiet time find her where the last fill had her.
+    if (this.outline.due(this.positions, count, now, force)) {
+      this.meter.count('fill')
+      clearMask(this.mask)
+      for (const { core, drawable, from, to } of this.spans)
+        fillMesh(this.mask, this.positions.subarray(from, to), core.getDrawableVertexIndices(drawable), core.getDrawableVertexIndexCount(drawable))
+      // A finished mask is kept apart from the one that the next update fills.
+      this.lastMask = { ...this.mask, data: this.mask.data.slice() }
+      this.options.onShape({ mask: this.lastMask, rects: maskToRects(this.mask, this.options.maxRects) })
+    }
     done()
   }
 
@@ -1627,7 +1696,10 @@ export class StageScene {
       model.update(deltaMS)
     this.updateCrossfade(deltaMS)
     this.applyFigure()
+    let done = this.meter.start('cloth')
     this.updateCloth()
+    done()
+    done = this.meter.start('soft')
     this.soft.step({
       nowMs: this.frameTime,
       swing: this.hairSwing.value,
@@ -1636,16 +1708,24 @@ export class StageScene {
       calm: this.calm || this.gameMode,
       allow: RATES[this.governor.tier],
     })
+    done()
     this.options.onSwing?.(this.weight.swing, this.hang)
     this.updateInertia()
+    done = this.meter.start('glint')
     this.updateGlint(deltaMS)
+    done()
     this.app.render()
+    done = this.meter.start('hair')
     this.updateHair()
+    done()
     this.updateShape()
+    done = this.meter.start('symbols')
     this.drawSymbols()
+    done()
     if (this.speech && this.frameTime - this.speech.startedAt >= this.speech.durationMs)
       this.speech = undefined
     this.updateFrameRate()
+    this.ledger?.frame(performance.now(), this.pace, reasonsOf(this.moving))
     this.governor.frame(performance.now() - now, now)
   }
 
@@ -1657,26 +1737,28 @@ export class StageScene {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
     // A move to a song is slow and goes on for long, so the rest rate draws it, with what it stirs up.
     const grooving = this.groove.awake
-    this.pace = this.gameMode && !this.thrown.active && still ? 'rest' : paceOf({
-      thrown: this.thrown.active,
-      moving: [
-        !still,
-        this.speech !== undefined,
-        this.crossfader.fading,
-        this.frame.busy !== 'none',
-        this.drawnFace.moving,
-        !grooving && this.hairSwing.awake,
-        this.previewPose !== undefined,
-        this.weight.swing !== 0 || this.weight.hang !== 0 || this.weight.lean !== 0 || this.weight.knee !== 0,
-        this.symbols.active.length > 0,
-        !grooving && this.shadowFade.moving,
-        !grooving && this.clothSwing.awake,
-        !grooving && this.soft.awake,
-        this.streaking,
-        this.walkLook.walking,
-        this.walkView.wobbling,
-      ],
-    })
+    // The names go into the account of `stage-stats`, which says why she is not at rest.
+    const moving = {
+      airborne: !still,
+      speech: this.speech !== undefined,
+      crossfade: this.crossfader.fading,
+      performance: this.frame.busy !== 'none',
+      drawnFace: this.drawnFace.moving,
+      hairSwing: !grooving && this.hairSwing.awake,
+      preview: this.previewPose !== undefined,
+      weight: this.weight.swing !== 0 || this.weight.hang !== 0 || this.weight.lean !== 0 || this.weight.knee !== 0,
+      symbols: this.symbols.active.length > 0,
+      shadow: !grooving && this.shadowFade.moving,
+      skirt: !grooving && this.clothSwing.awake,
+      soft: !grooving && this.soft.awake,
+      streaks: this.streaking,
+      walk: this.walkLook.walking,
+      wobble: this.walkView.wobbling,
+    }
+    this.moving = moving
+    this.pace = this.gameMode && !this.thrown.active && still
+      ? 'rest'
+      : paceOf({ thrown: this.thrown.active, moving: Object.values(moving) })
   }
 
   /** How often she may draw now, and whether the extras are on. */

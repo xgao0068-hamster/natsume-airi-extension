@@ -3,8 +3,7 @@
  * unit test, because it needs a display and the Cubism Core.
  */
 
-import type { StageInbound } from '../../extension/shared/messages'
-import type { StatsReport } from '../../extension/stage/src/frame-stats'
+import type { StageInbound, StageStats } from '../../extension/shared/messages'
 
 import { execFile } from 'node:child_process'
 import process from 'node:process'
@@ -13,30 +12,45 @@ import { promisify } from 'node:util'
 
 import { app, BrowserWindow, screen } from 'electron'
 
+import { systemClock } from '../../extension/main/ports'
 import { STAGE_WINDOW_OPTIONS } from '../../extension/main/stage-window'
 import { windowSizeFor } from '../../extension/shared/stage-frame'
-import { STATS_EVENT, STATS_REPORT_EVENT } from '../../extension/stage/src/frame-stats'
 import { cpuShares, parsePs, PS_ARGS } from './cpu-sample'
+import { stageStatsLines } from './stage-stats-text'
+import { startUsualTime } from './usual-time'
 
 const run = promisify(execFile)
 
-/** The models of every pose and direction load in this time. */
-const LOAD_MS = 15_000
-const SETTLE_MS = 5000
-/** While she moves, something new begins this often. */
-const ACT_EVERY_MS = 2000
+/**
+ * The models of every pose and direction load after the page is there. They are taken to be loaded when no
+ * file was asked for in `LOAD_QUIET_MS`, but not before `LOAD_MIN_MS`, and not waited for after `LOAD_MAX_MS`.
+ */
+const LOAD_QUIET_MS = 1500
+const LOAD_MIN_MS = 2000
+const LOAD_MAX_MS = 8000
+const SETTLE_MS = 500
+/** The account comes this long after its time at the latest. */
+const ACCOUNT_GRACE_MS = 2000
+/** A call into the page that does not come back in this time is a fault, and not waited for. */
+const PAGE_MS = 5000
 
-const ACTS: readonly StageInbound[] = [
-  { v: 1, type: 'speech.start', durationMs: 1800 },
-  { v: 1, type: 'expression.set', name: 'smile', holdMs: 1500 },
-  { v: 1, type: 'action.play', name: 'wave' },
-  { v: 1, type: 'facing.set', degrees: -45 },
-  { v: 1, type: 'facing.set', degrees: 0 },
-]
+/** Resolves with the account of the page, when it sends one. */
+const ACCOUNT_CODE = `new Promise((resolve) => {
+  addEventListener('message', function take(event) {
+    if (event.data?.type !== 'stats.report')
+      return
+    removeEventListener('message', take)
+    resolve(event.data.stats)
+  })
+})`
 
 async function main(): Promise<void> {
-  const { url, seconds, scale } = JSON.parse(process.argv.at(-1)!) as { url: string, seconds: number, scale: number }
+  const { url, seconds, scale, budgetMs } = JSON.parse(process.argv.at(-1)!) as { url: string, seconds: number, scale: number, budgetMs: number }
   await app.whenReady()
+  setTimeout(() => {
+    console.error('\n时间到了还没量完，停在这里。上面印出来的结果有效。')
+    app.exit(1)
+  }, budgetMs)
 
   const window = new BrowserWindow({
     ...STAGE_WINDOW_OPTIONS,
@@ -47,71 +61,77 @@ async function main(): Promise<void> {
     alwaysOnTop: true,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   })
+  let askedAt = performance.now()
+  window.webContents.session.webRequest.onCompleted(() => {
+    askedAt = performance.now()
+  })
+  window.webContents.on('render-process-gone', (_, details) => {
+    console.error(`舞台页面的进程没了：${details.reason}。`)
+    app.exit(1)
+  })
+  const loadFrom = performance.now()
   await window.loadURL(url)
-  const page = <T>(code: string): Promise<T> => window.webContents.executeJavaScript(code) as Promise<T>
+
+  const page = <T>(code: string, timeoutMs = PAGE_MS): Promise<T> => {
+    const answered = new AbortController()
+    return Promise.race([
+      window.webContents.executeJavaScript(code) as Promise<T>,
+      sleep(timeoutMs, undefined, { signal: answered.signal }).then((): never => {
+        throw new Error(`舞台页面 ${timeoutMs / 1000} 秒没有回应。`)
+      }),
+    ]).finally(() => answered.abort())
+  }
   const send = (message: StageInbound): Promise<unknown> => page(`window.postMessage(${JSON.stringify(message)}, location.origin)`)
-  await sleep(LOAD_MS)
-  await page(`window.__reports = []; window.addEventListener(${JSON.stringify(STATS_REPORT_EVENT)}, event => window.__reports.push(event.detail))`)
+
+  const loading = (): boolean => performance.now() - askedAt < LOAD_QUIET_MS || performance.now() - loadFrom < LOAD_MIN_MS
+  while (loading() && performance.now() - loadFrom < LOAD_MAX_MS)
+    await sleep(100)
+  if (loading())
+    console.info(`等了 ${LOAD_MAX_MS / 1000} 秒模型还在装，先量；第一段可能偏高。`)
 
   const look = async () => parsePs((await run('ps', PS_ARGS, { maxBuffer: 16 * 1024 * 1024 })).stdout)
   const renderer = window.webContents.getOSProcessId()
   const gpu = app.getAppMetrics().find(metric => metric.type === 'GPU')?.pid
+  /** False once a part got no account: an older stage, which is not asked again. */
+  let accounts = true
 
-  async function measure(title: string, during?: () => Promise<void>): Promise<void> {
+  /** Takes the share of the processor and the account of the stage over the same seconds. */
+  async function measure(title: string, usual: boolean): Promise<void> {
+    console.info(`\n开始量「${title}」，${seconds} 秒……`)
     await send({ v: 1, type: 'motion.set', state: 'standing' })
     await sleep(SETTLE_MS)
+    let account: Promise<StageStats | undefined> = Promise.resolve(undefined)
+    if (accounts) {
+      // It listens before the page is asked: the calls into the page run in their order.
+      account = page<StageStats>(ACCOUNT_CODE, seconds * 1000 + ACCOUNT_GRACE_MS).catch(() => undefined)
+      await send({ v: 1, type: 'stats.measure', ms: seconds * 1000 })
+    }
+    const end = usual
+      ? startUsualTime({ clock: systemClock, send: message => void send(message).catch((error: unknown) => console.error(String(error))) })
+      : undefined
     const before = await look()
     const from = performance.now()
-    let acting = true
-    const acts = (async () => {
-      while (acting && during)
-        await during()
-    })()
     await sleep(seconds * 1000)
     const after = await look()
-    const wall = performance.now() - from
-    acting = false
-    await acts
-    const shares = cpuShares(before, after, wall)
+    const shares = cpuShares(before, after, performance.now() - from)
+    end?.()
     const share = (pid: number | undefined): string => shares.find(sample => sample.pid === pid)?.share.toFixed(1) ?? '?'
-    console.info(`\n【${title}】渲染进程 ${share(renderer)}%　GPU 进程 ${share(gpu)}%`)
+    console.info(`【${title}】渲染进程 ${share(renderer)}%　GPU 进程 ${share(gpu)}%`)
 
-    // The numbers of the page are measured apart, for taking them costs a little too.
-    await page(`window.__reports.length = 0; window.dispatchEvent(new CustomEvent(${JSON.stringify(STATS_EVENT)}, { detail: true }))`)
-    let more = true
-    const again = (async () => {
-      while (more && during)
-        await during()
-    })()
-    await sleep(5500)
-    more = false
-    await again
-    const reports = await page<StatsReport[]>(`window.dispatchEvent(new CustomEvent(${JSON.stringify(STATS_EVENT)}, { detail: false })), window.__reports`)
-    print(reports)
-  }
-
-  function print(reports: readonly StatsReport[]): void {
-    const total = reports.reduce((sum, report) => sum + report.seconds, 0)
-    if (total === 0) {
-      console.info('  页面没有给出分项（这一版没有性能标记）。')
+    const stats = await account
+    if (stats) {
+      console.info(stageStatsLines(stats).join('\n'))
       return
     }
-    const names = [...new Set(reports.flatMap(report => Object.keys(report.parts)))]
-    for (const name of names) {
-      const calls = reports.reduce((sum, report) => sum + (report.parts[name]?.calls ?? 0), 0)
-      const ms = reports.reduce((sum, report) => sum + (report.parts[name]?.ms ?? 0), 0)
-      console.info(`  ${name.padEnd(8)} 每秒 ${(calls / total).toFixed(1)} 次　每次 ${(ms / Math.max(1, calls)).toFixed(2)} ms　每秒 ${(ms / total).toFixed(1)} ms`)
-    }
+    accounts = false
+    console.info('  页面没有给账单：这一版的舞台还不会列账。')
   }
 
   console.info(`主屏 ${screen.getPrimaryDisplay().displayFrequency} Hz，缩放 ${scale}，每段量 ${seconds} 秒。百分比按单核算。`)
-  await measure('站着只呼吸')
-  let next = 0
-  await measure('有动作', async () => {
-    await send(ACTS[next++ % ACTS.length]!)
-    await sleep(ACT_EVERY_MS)
-  })
-  app.quit()
+  await measure('站着只呼吸', false)
+  await measure('平常待着', true)
+  console.info('\n量完了。')
+  app.exit(0)
 }
 
 main().catch((error: unknown) => {

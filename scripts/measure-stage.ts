@@ -1,7 +1,8 @@
 /**
  * What the stage costs, off line: it opens the stage page alone in Electron, in a window like hers, and
- * measures its renderer while she stands and while she moves. It needs the installed official app for the
- * Cubism Core. It is a tool for development and no part of the extension.
+ * measures its renderer while she only breathes and while she passes her usual time (`lib/usual-time.ts`),
+ * with the account of the stage for each. It is done within 45 seconds. It needs the installed official app
+ * for the Cubism Core. It is a tool for development and no part of the extension.
  *
  *   npm run measure:stage
  *   npm run measure:stage -- --seconds 30 --scale 0.6 --app <AIRI.app>
@@ -26,8 +27,14 @@ import { locateCubismCore } from './lib/cubism-core'
 import { createPreviewServer } from './lib/preview-stage'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
+/** The time of one part when none is given, and the most: the stage counts no longer in one go. */
+const SECONDS = 15
+const MOST_SECONDS = 30
+/** All that is not measuring: the build, the start of Electron, the load of the models, and the settling. */
+const OTHER_SECONDS = 15
 
 async function main(): Promise<void> {
+  const startedAt = performance.now()
   const { values } = parseArgs({ options: { app: { type: 'string' }, repo: { type: 'string' }, seconds: { type: 'string' }, scale: { type: 'string' } } })
   const expand = (path: string): string => resolve(path.replace(/^~(?=\/)/, homedir()))
   const app = expand(values.app ?? '/Applications/AIRI.app')
@@ -59,9 +66,14 @@ async function main(): Promise<void> {
     try {
       // The package of Electron gives the path of its program.
       const electron = createRequire(import.meta.url)('electron') as string
-      const options = JSON.stringify({ url: `http://127.0.0.1:${port}/stage/index.html`, seconds: Number(values.seconds ?? 20), scale: Number(values.scale ?? 0.6) })
+      const seconds = Math.max(1, Math.min(MOST_SECONDS, Number(values.seconds ?? SECONDS) || SECONDS))
+      // The end comes at this time, whatever hangs: Electron stops itself first, and is killed if it does not.
+      const leftMs = (2 * seconds + OTHER_SECONDS) * 1000 - (performance.now() - startedAt)
+      const options = JSON.stringify({ url: `http://127.0.0.1:${port}/stage/index.html`, seconds, scale: Number(values.scale ?? 0.6), budgetMs: leftMs - 1000 })
       const child = spawn(electron, [mainScript, options], { stdio: 'inherit' })
+      const kill = setTimeout(() => child.kill('SIGKILL'), leftMs)
       process.exitCode = await new Promise<number>(done => child.on('exit', code => done(code ?? 1)))
+      clearTimeout(kill)
     }
     finally {
       server.closeAllConnections()
