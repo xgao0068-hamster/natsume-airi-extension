@@ -45,7 +45,9 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
     apps = watchApps({
       executable,
       opened: name => send({ v: PROTOCOL_VERSION, type: 'body.app-opened', name }),
-      running: running => send({ v: PROTOCOL_VERSION, type: 'body.app-watch', running }),
+      running: (running, observing) => send({ v: PROTOCOL_VERSION, type: 'body.app-watch', running, ...(observing === undefined ? {} : { observing }) }),
+      appeared: panel => send({ v: PROTOCOL_VERSION, type: 'body.panel', x: panel.x + panel.w / 2, y: panel.y + panel.h / 2 }),
+      lookNow: () => scanner?.poke(),
     })
     apps.onSnapshot(windows)
   }

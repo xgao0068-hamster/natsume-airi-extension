@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Darwin
 import Dispatch
@@ -112,6 +113,49 @@ private struct PanelUpdate: Decodable {
     let scale: Double?
     let quiet: Bool?
     let stay: Bool?
+    let greet: Bool?
+}
+
+// Asks the system to say when a window of Raycast may have come, so that the body looks at the window list at
+// once. It needs the accessibility permission of AIRI, which is never asked for here: without it the panel is
+// seen at the next look of the body. Nothing of the window or of its content is read.
+private final class RaycastWindows {
+    private var observer: AXObserver?
+    private var pid: pid_t = 0
+
+    var observing: Bool { observer != nil }
+
+    func attach(_ next: pid_t) {
+        if next == pid && observer != nil { return }
+        detach()
+        pid = next
+        guard next > 0, AXIsProcessTrusted() else { return }
+        let callback: AXObserverCallback = { _, _, _, refcon in
+            emitPacket(["kind": "window", "raycast": Int(bitPattern: refcon)])
+        }
+        var created: AXObserver?
+        guard AXObserverCreate(next, callback, &created) == .success, let added = created else { return }
+        let application = AXUIElementCreateApplication(next)
+        AXUIElementSetMessagingTimeout(application, 1)
+        let context = UnsafeMutableRawPointer(bitPattern: Int(next))
+        // A panel that was hidden and is shown again is no new window, so the focus is watched too.
+        let names = [
+            kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification,
+            kAXMainWindowChangedNotification, kAXFocusedUIElementChangedNotification,
+        ]
+        let accepted = names.filter { AXObserverAddNotification(added, application, $0 as CFString, context) == .success }
+        // Raycast may not answer yet while it starts. The next event of an application tries again.
+        guard !accepted.isEmpty else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(added), .defaultMode)
+        observer = added
+    }
+
+    func detach() {
+        if let current = observer {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(current), .defaultMode)
+        }
+        observer = nil
+    }
 }
 
 // Tells when an application starts or comes to the front, for "Raycast opened it". The bundle and the
@@ -127,9 +171,14 @@ private func watchApps(parent: pid_t) {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
 
+    let windows = RaycastWindows()
+    defer { windows.detach() }
+
     func report(_ kind: String, _ running: NSRunningApplication?) {
         let raycast = NSRunningApplication.runningApplications(withBundleIdentifier: "com.raycast.macos")
-        var packet: [String: Any] = ["kind": kind, "raycast": raycast.first?.processIdentifier ?? 0]
+        let process = raycast.first?.processIdentifier ?? 0
+        windows.attach(process)
+        var packet: [String: Any] = ["kind": kind, "raycast": process, "observing": windows.observing]
         if let bundle = running?.bundleIdentifier { packet["bundle"] = String(bundle.prefix(200)) }
         if let name = running?.localizedName { packet["name"] = String(name.prefix(200)) }
         emitPacket(packet)
@@ -262,6 +311,11 @@ private final class InputView: NSView {
             choice.state = stay ? .on : .off
             popup.addItem(choice)
             popup.addItem(item("忘掉记住的位子", "forget"))
+        }
+        if let greet = update.greet {
+            let choice = item("呼出 Raycast 时行礼问好", "greet")
+            choice.state = greet ? .on : .off
+            popup.addItem(choice)
         }
         popup.addItem(item("藏起来（用 Raycast「显示夏目」再叫出来）", "hide"))
 

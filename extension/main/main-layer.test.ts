@@ -21,6 +21,7 @@ import { Director } from './director'
 import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MainLayer } from './main-layer'
+import { GREETING_JAPANESE, GREETING_TIMES } from '../shared/greetings'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
 
 const WORK_AREA: Rect = { x: 0, y: 0, width: 1440, height: 900 }
@@ -143,6 +144,8 @@ interface SetupOptions {
   openControl?: typeof openControlSocket
   /** What the file `moved` holds. A missing value is a missing file. */
   moved?: string
+  /** Gives the layer a place to keep the switch of the greeting for Raycast, so it greets. */
+  summon?: boolean
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -241,6 +244,16 @@ async function setup(options: SetupOptions = {}) {
       return options.owner ?? 'extension\n'
     },
     socketPath,
+    summon: options.summon
+      ? {
+          read: async () => {
+            throw new Error('missing')
+          },
+          write: async (text) => {
+            writes.push({ path: 'raycast-greet.json', text })
+          },
+        }
+      : undefined,
     voice: {
       movedPath: '/home/user/natsume/moved',
       checkAssets: async () => true,
@@ -2359,6 +2372,85 @@ describe('her voice', () => {
     await t.send({ type: 'hide' })
     t.children[0]!.events.onMessage({ v: 1, type: 'body.app-opened', name: 'Safari' })
     expect(t.said()).toEqual([])
+  })
+
+  describe('when you call Raycast (PRO-1262)', () => {
+    const call = (t: Fixture) => t.children[0]!.events.onMessage({ v: 1, type: 'body.panel', x: 720, y: 300 })
+    const played = (t: Fixture) => t.win().toStage.filter(message => message.type === 'action.play' && String(message.name).startsWith('curtsy')).map(message => message.name)
+    const greeted = (moved: string | undefined) => voiced(moved, { body: true, summon: true })
+
+    it('watches the panel also when the opened applications stay with Hammerspoon, curtsies, and greets', async () => {
+      const t = await greeted('voice\n')
+      expect(t.children[0]!.sent).toContainEqual({ v: 1, type: 'body.app-watch', on: true })
+      call(t)
+      expect(played(t)).toEqual(['curtsy'])
+      const line = t.said()[0] as Extract<VoiceInbound, { type: 'voice.say' }>
+      expect(GREETING_JAPANESE).toContain(line.japanese)
+      expect(line.waitMs).toBe(GREETING_TIMES.soundWaitMs)
+      expect(t.bubbles()).toEqual([line.text])
+    })
+
+    it('curtsies with no words when her voice stays with Hammerspoon', async () => {
+      const t = await greeted(undefined)
+      expect(t.children[0]!.sent).toContainEqual({ v: 1, type: 'body.app-watch', on: true })
+      call(t)
+      expect(played(t)).toEqual(['curtsy'])
+      expect(t.bubbles()).toEqual([])
+    })
+
+    it('says the line of an opened application after the greeting, which the new line stops', async () => {
+      const t = await greeted('voice\napp-open\n')
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.app-watch', running: true })
+      call(t)
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.app-opened', name: 'Safari' })
+      expect(t.said().map(message => (message as { text: string }).text).at(-1)).toBe('打开 Safari 了。')
+      expect(t.bubbles().at(-1)).toBe('打开 Safari 了。')
+    })
+
+    it('makes a light curtsy in silence while the switch of her menu keeps her quiet', async () => {
+      const t = await greeted('voice\n')
+      await t.send({ type: 'quiet', on: true, reason: 'menu' })
+      call(t)
+      expect(played(t)).toEqual(['curtsyLight'])
+      expect(t.said()).toEqual([])
+      expect(t.bubbles()).toEqual([])
+    })
+
+    it('makes a light curtsy in silence while she is muted or a meeting is seen', async () => {
+      for (const gate of [{ muted: true, meeting: false }, { muted: false, meeting: true }]) {
+        const t = await greeted('voice\n')
+        await t.send({ type: 'voice-gate', listening: false, ...gate })
+        call(t)
+        expect(played(t)).toEqual(['curtsyLight'])
+        expect(t.said()).toEqual([])
+      }
+    })
+
+    it('does nothing while she is hidden or in a game', async () => {
+      for (const command of [{ type: 'hide' }, { type: 'quiet', on: true, reason: 'game' }, { type: 'quiet', on: true, reason: 'dnd' }]) {
+        const t = await greeted('voice\n')
+        await t.send(command)
+        call(t)
+        expect(played(t), JSON.stringify(command)).toEqual([])
+        expect(t.said()).toEqual([])
+      }
+    })
+
+    it('has a switch in the menu, which stops the watch when nothing else needs it', async () => {
+      const t = await greeted('voice\n')
+      const open = () => {
+        t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
+        return t.children[0]!.sent.filter(message => message.type === 'body.menu-open').at(-1) as Extract<BodyInbound, { type: 'body.menu-open' }>
+      }
+      const menu = open()
+      expect(menu.greet).toBe(true)
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.menu-result', request: menu.request, windowId: 4242, action: { type: 'greet' } })
+      expect(t.children[0]!.sent.at(-1)).toEqual({ v: 1, type: 'body.app-watch', on: false })
+      expect(t.writes.at(-1)).toEqual({ path: 'raycast-greet.json', text: '{"v":1,"on":false}' })
+      call(t)
+      expect(played(t)).toEqual([])
+      expect(open().greet).toBe(false)
+    })
   })
 
   it('stops the voice process with the layer', async () => {

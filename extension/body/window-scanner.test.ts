@@ -75,6 +75,25 @@ describe('window snapshots', () => {
     expect(fault).not.toHaveBeenCalled()
   }, 10_000)
 
+  it('looks at once when it is poked, out of its turn (PRO-1262)', async () => {
+    const executable = await fixture(`
+      let count = 0
+      readline.createInterface({ input: process.stdin }).on('line', () => {
+        count += 1
+        write([{ ...front, x: count }])
+      })
+    `)
+    const publish = vi.fn<(windows: WindowSnapshot) => void>()
+    const scanner = startWindowScanner(executable, publish, vi.fn())
+    cleanup.push(scanner.stop)
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1), { timeout: 5000 })
+    // Right after a look, the next one of the cadence is 200 ms away.
+    const from = performance.now()
+    scanner.poke()
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2), { timeout: 5000, interval: 2 })
+    expect(performance.now() - from).toBeLessThan(150)
+  }, 10_000)
+
   it.each([
     ['exited', 'process.exit(1)'],
     ['stalled', 'return'],
@@ -131,7 +150,7 @@ describe('window snapshots', () => {
     const scan: typeof startWindowScanner = (_executable, onChange, onFault) => {
       publish = onChange
       fail = onFault
-      return { setRate: () => {}, stop: () => {} }
+      return { setRate: () => {}, poke: () => {}, stop: () => {} }
     }
     const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() })
     const body = startBody(port, executable, scan)
@@ -182,7 +201,7 @@ describe('window snapshots', () => {
     const scan: typeof startWindowScanner = (_executable, onChange, onFault) => {
       publish = onChange
       fail = onFault
-      return { setRate: () => {}, stop: () => {} }
+      return { setRate: () => {}, poke: () => {}, stop: () => {} }
     }
     const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() })
     const body = startBody(port, 'window-helper', scan)

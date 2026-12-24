@@ -1238,6 +1238,8 @@ export class StageScene {
         this.symbols.mark(cue.mark, this.frameTime)
       if (cue.say)
         this.options.onSay(cue.say)
+      if (cue.swell)
+        this.clothSwing.swell(cue.swell)
       this.burst ||= cue.burst === true
     }
     const { lean, knee } = this.balance.step(this.frameTime)

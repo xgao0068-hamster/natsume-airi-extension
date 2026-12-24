@@ -21,7 +21,8 @@ export const voiceConfigEntries = {
 }
 
 export const voiceInboundSchema = variant('type', [
-  strictObject({ v: version, type: literal('voice.say'), id, text, japanese: optional(text) }),
+  /** With `waitMs`, a sound that is not there in that time is not played. It is made all the same, for the next time. */
+  strictObject({ v: version, type: literal('voice.say'), id, text, japanese: optional(text), waitMs: optional(duration) }),
   strictObject({ v: version, type: literal('voice.stop') }),
   strictObject({ v: version, type: literal('voice.hold'), durationMs: duration }),
   strictObject({ v: version, type: literal('voice.configure'), ...voiceConfigEntries }),

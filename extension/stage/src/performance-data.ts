@@ -294,6 +294,8 @@ export interface ActionCue {
   say?: string
   /** A sneeze comes out now: short lines go from her mouth. */
   burst?: boolean
+  /** The skirt is blown out and falls back, from 0 to 1. */
+  swell?: number
 }
 
 export interface ActionDefinition extends ActionTracks {
@@ -682,9 +684,42 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
   }),
 }
 
+/**
+ * A curtsy (PRO-1262), made of the motion of her body until she has the art of one (PRO-1263): her knees
+ * give, she leans in, her head goes down with her eyes almost closed, her hands go out to the hem, the skirt
+ * is blown out, and she comes up with a smile. Down in 0.45 s, held 0.25 s, up in 0.5 s. `depth` is 1 for
+ * the whole one, and less for the quiet one. On the seat (`front`) her height stays as it is.
+ */
+function curtsy(name: 'curtsy' | 'curtsyLight', label: string, depth: number, extra: ActionExtra = {}): ActionDefinition {
+  const dip = (value: number): Track => keys([0.333, value * depth], [0.52, value * depth], [0.89, 0])
+  const face = acting(name, [0.08, { eyeOpenL: -0.55, eyeOpenR: -0.55, mouthForm: 0.5 }], [0.6, 'smile'])
+  return action(name, label, {
+    ...face,
+    headY: dip(-0.75),
+    headZ: dip(0.3),
+    lean: dip(0.35),
+    bodyY: dip(-0.5),
+    gazeY: dip(-0.4),
+    armL: dip(0.55),
+    armR: dip(0.55),
+  }, {
+    sy: keys([0.333, -0.1 * depth], [0.52, -0.1 * depth], [0.89, 0.012 * depth]),
+    bow: dip(0.035),
+  }, {
+    stiffness: 1.4,
+    front: {
+      tracks: { ...face, headY: dip(-0.65), headZ: dip(0.25), gazeY: dip(-0.4), armL: dip(0.45), armR: dip(0.45) },
+      body: { bow: dip(0.02) },
+    },
+    ...extra,
+  })
+}
+
 export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.freeze({
   ...Object.fromEntries(GESTURE_NAMES.map(name => [name, gestureAction(name)])) as Record<GestureName, ActionDefinition>,
   ...HANDS,
+  curtsy: curtsy('curtsy', '提裙礼', 1, { squash: 0.11, cues: [[0.3, { swell: 0.5 }]] }),
+  curtsyLight: curtsy('curtsyLight', '轻提裙礼', 0.55),
   nod: action('nod', '点头', { headY: keys([0.22, -0.9], [0.42, 0.2], [0.66, -0.55]), bodyY: peak(-0.25, 0.25) }, {
     bow: keys([0.26, 0.025], [0.45, 0], [0.68, 0.012]),
   }),
