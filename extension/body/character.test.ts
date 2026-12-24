@@ -1398,41 +1398,83 @@ describe('the window list is lost', () => {
   })
 })
 
-describe('the recovery step after a landing', () => {
+describe('the slide after a landing', () => {
   /** Falls onto the Dock or a window with a sideways speed, and returns the frame of the landing and the last one. */
   function land(t: Fixture, windowX: number, windowY: number, vx: number) {
     throwFrom(t, windowX, windowY, vx, 0)
     settle(t)
     const landed = t.frames.find(frame => frame.events.includes('landed') && frame.impact?.kind === 'land')!
-    t.env.advance(0.5)
+    t.env.advance(1)
     return { landed, last: t.last() }
   }
 
-  it('moves a little on in the direction of the flight, stops there, and sends nothing more', () => {
+  it('goes on in the direction of the flight, brakes to a stop, and sends nothing more', () => {
     const t = setup()
     t.start()
     const { landed, last } = land(t, 300, 400, 600)
-    expect(last.x - landed.x).toBeGreaterThan(10)
-    expect(last.x - landed.x).toBeLessThanOrEqual(K.recoverMax)
+    expect(last.x - landed.x).toBeGreaterThan(20)
+    expect(last.x - landed.x).toBeLessThan(60)
     expect(last.y).toBe(landed.y)
     expect(last.standingOn).toEqual({ kind: 'dock' })
+    const after = t.frames.slice(t.frames.indexOf(landed))
+    const moves = after.slice(1).map((frame, index) => frame.x - after[index]!.x)
+    expect(moves.length).toBeGreaterThan(5)
+    for (let index = 1; index < moves.length; index += 1)
+      expect(moves[index]!).toBeLessThanOrEqual(moves[index - 1]! + 1e-6)
     const count = t.frames.length
     t.env.advance(1)
     expect(t.frames).toHaveLength(count)
   })
 
-  it('stays on the window at its right end', () => {
+  it('a slow one stops at the end of the window', () => {
     const t = setup()
     t.start()
     t.character.onSnapshot(snapshot([WINDOW_4]))
     // How far the same throw flies before it lands. It depends on the feel in use.
     const drift = land(t, 500, 100, 300).landed.x - 500
     t.frames.length = 0
-    // The range of the left edge of the box is 450 to 820. She lands at 813, and the step would take her past 820.
+    // The range of the left edge of the box is 450 to 820. She lands at 813, and the slide would take her past 820.
     const { landed, last } = land(t, 813 - drift, 100, 300)
     expect(landed.x).toBeGreaterThan(805)
     expect(last.standingOn).toEqual({ kind: 'window', windowId: 4 })
     expect(last.x).toBeCloseTo(820)
+  })
+
+  it('a fast one goes off the end of the window, and she falls', () => {
+    const t = setup()
+    t.start()
+    t.character.onSnapshot(snapshot([WINDOW_4]))
+    throwFrom(t, 490, 100, 900, 0)
+    settle(t)
+    expect(t.character.status().ground).toMatchObject({ kind: 'window', id: 4 })
+    t.env.advance(2)
+    expect(t.frames.map(frame => frame.fell).filter(Boolean)).toContain('slid-off')
+    expect(t.character.status()).toMatchObject({ mode: 'stand', ground: { kind: 'dock' } })
+  })
+
+  it('stops at the outer edge of the screen', () => {
+    const t = setup()
+    t.start()
+    throwFrom(t, 950, 500, 900, 0)
+    settle(t)
+    t.env.advance(1)
+    expect(Math.max(...t.frames.map(frame => frame.x))).toBeLessThanOrEqual(1280)
+    expect(t.last()).toMatchObject({ x: 1280, standingOn: { kind: 'dock' } })
+  })
+
+  it('a very fast one hops first, under 40 points, and hops no more than twice', () => {
+    const t = setup()
+    t.start()
+    throwFrom(t, -40, 560, 2000, 0)
+    settle(t)
+    const landedAt = t.frames.length - 1
+    t.env.advance(2)
+    const heights = t.frames.slice(landedAt).map(frame => FLOOR - WINDOW_HEIGHT - frame.y)
+    expect(Math.max(...heights)).toBeGreaterThan(8)
+    expect(Math.max(...heights)).toBeLessThanOrEqual(40)
+    const hops = heights.filter((height, index) => height > 0 && !(heights[index - 1]! > 0)).length
+    expect(hops).toBeLessThanOrEqual(2)
+    expect(t.last().y).toBe(FLOOR - WINDOW_HEIGHT)
   })
 
   it('keeps her place on the window, so a drag of the window takes her from there', () => {

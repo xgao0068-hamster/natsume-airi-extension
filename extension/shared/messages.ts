@@ -336,6 +336,7 @@ export const FALL_REASONS = [
   'windows-lost',
   'unreadable',
   'game',
+  'slid-off',
   'unknown',
 ] as const
 export type FallReason = typeof FALL_REASONS[number]

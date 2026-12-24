@@ -19,16 +19,27 @@
  * and she follows the window, falls, and is covered by the same rules as a body that stands. The sizes of
  * `window-seat.ts` are for a figure of 105 points to the seat. The figure here is as high as the stage says, so
  * the sizes are multiplied by the share of the two.
+ *
+ * The displays are one desktop (`screens.ts`), and a landing slides on (`slide.ts`). What only changes how
+ * it is drawn is on when the world names the refresh rates of the displays: the flight is read between two
+ * steps at the rate of the display, the window goes to a new place in a moment (`ease.ts`), and a frame
+ * tells the stage how the window under her changed its speed.
  */
 import type { Rect, WindowRect } from './geometry'
 import type { FallReason } from '../shared/messages'
+import type { Ease } from './ease'
 import type { BodyState, Impact, Landing, Segment, World } from './physics'
+import type { Screen } from './screens'
+import type { Slide } from './slide'
 import type { WindowSnapshot } from './window-scanner'
 import type { Pending, SeatTarget, SeatWindow } from './window-seat'
 import type { CharacterPort, GroundState, MoveResult, Timer, WindowLine, WindowTracker } from './window-tracker'
 
+import { offsetAt, settleSeconds } from './ease'
 import { follow, LEFT, MINW, RIGHT } from './ground'
-import { advance, body as figureOf, K, recover, segments, snap } from './physics'
+import { body as figureOf, K, segments, snap, step } from './physics'
+import { across } from './screens'
+import { createSlide, SLIDE, stateAt } from './slide'
 import { FALL_REASONS } from '../shared/messages'
 import { covers, coversMost, ownToolbar, same } from './window-rules'
 import { confirm, SEAT, target as seatTarget, viewport } from './window-seat'
@@ -56,6 +67,23 @@ const DRAG_WATCH_SECONDS = 0.05
 const SPACE_GONE_SECONDS = 2
 /** The tick of the follower in the tracker. It is driven by the snapshots, not by a timer. */
 const FRAME_HOOK_SECONDS = 1 / 30
+/** The rate of the loop is the one of the display, between these two, in Hz. */
+const MIN_RATE = 60
+const MAX_RATE = 240
+/** A change of the speed of the window under her below this, in points per second, moves nothing. */
+export const JOLT_MIN = 200
+/** A change of the sideways speed of her window above this makes her take half a step back. */
+export const STEP_BACK_SPEED = 1800
+const STEP_BACK_POINTS = 14
+const STEP_BACK_EVERY_SECONDS = 0.6
+/** A window that does not move for this long has stopped. */
+const WINDOW_STILL_SECONDS = 0.08
+/** Samples of a window that are farther apart than this are two moves. */
+const WINDOW_GAP_SECONDS = 0.1
+/** How long ahead the landing is looked for, in steps. */
+const ETA_STEPS = 300
+/** A floor that is higher than the last place by more than this is a step up to another display. */
+const EDGE_STEP = 24
 
 export interface WorldInfo {
   /** The work area of the main display. */
@@ -77,6 +105,11 @@ export interface WorldInfo {
   sit?: { seatY: number, bottom: number }
   /** The number of the stage window. It is in the snapshot when the window is on the desktop in front of the user. */
   ownWindowId?: number
+  /**
+   * The refresh rate of each display of `displayBounds`, in Hz. With it the body draws at that rate and moves
+   * smoothly (see the top of this file). Without it each change of her place is sent as it is.
+   */
+  displayRates?: number[]
 }
 
 export type FrameEvent = 'landed' | 'left-window' | 'window-closed' | 'covered' | 'pushed' | 'say-close' | 'say-shake'
@@ -100,6 +133,10 @@ export interface FrameOut {
   impact?: Impact
   /** She left a window in this frame, and why. */
   fell?: FallReason
+  /** The window under her changed its speed by this, or a slide stopped at an edge. In points per second. */
+  jolt?: { vx: number, vy: number }
+  /** In the air: the seconds until she lands. */
+  eta?: number
 }
 
 export interface CharacterDeps {
@@ -144,6 +181,11 @@ interface Layout {
   sit: SitLayout | undefined
   world: World
   ownWindowId: number | undefined
+  /** Draw smoothly: the world named the refresh rates. */
+  smooth: boolean
+  rates: number[]
+  /** The rate of the display that she is on, in Hz. */
+  rate: number
 }
 
 /** The numbers of the sit pose in the box. */
@@ -220,6 +262,9 @@ function layoutOf(info: WorldInfo): Layout {
     sit,
     world: worldOf(primary, { fig, boxHeight, foot, figureTop: figure.y }),
     ownWindowId: info.ownWindowId,
+    smooth: info.displayRates !== undefined,
+    rates: info.displayRates ?? [],
+    rate: MIN_RATE,
   }
 }
 
@@ -290,8 +335,27 @@ export function createCharacter(deps: CharacterDeps) {
   let frames = new Map<number, Rect>()
 
   let loop: Timer | undefined
+  let loopSeconds = K.dt
   let acc = 0
   let lastTick = 0
+  /** The slide after a landing that runs. `ground` is the bottom of the box without a hop. */
+  let slide: { spec: Slide, start: number, x0: number, ground: number, range?: { lo: number, hi: number } } | undefined
+  /**
+   * In the air, when she is drawn smoothly: the place before the last step, and how far to the place after it
+   * she is drawn. `touch` is a landing that the steps reached and that is not drawn yet.
+   */
+  let flight: { fromX: number, fromY: number, share: number, eta?: number, touch?: { landing: Landing, hit: Impact, share: number } } | undefined
+  /** The way of the window to her place. */
+  let ease: Ease | undefined
+  /** The next frame takes the window from here. With `seconds` it is the time between two samples of a window. */
+  let easeFrom: { x: number, y: number, seconds?: number } | undefined
+  let jolt: { vx: number, vy: number } | undefined
+  /** The speed of the window under her, and when it moved last. */
+  let windowSpeed = { x: 0, y: 0 }
+  let movedAt = Number.NEGATIVE_INFINITY
+  let steppedAt = Number.NEGATIVE_INFINITY
+  /** The speed that her window had when it was gone. She takes it with her. */
+  let goneSpeed: { x: number, y: number } | undefined
   let pending: FrameEvent[] = []
   let seq: { x: number, y: number, kind: string, id: number | undefined, sit: string } | undefined
   let drag: DragWatch | undefined
@@ -308,16 +372,40 @@ export function createCharacter(deps: CharacterDeps) {
     return lay.areas.reduce((best, area) => distanceTo(area, x, y) < distanceTo(best, x, y) ? area : best)
   }
 
-  /** From now on the walls, the Dock edge, and the room above are the ones of this display. */
+  /** The frame of a display, and what of it is in use now: a full-screen window takes all of it. */
+  function screenOf(lay: Layout, area: Rect) {
+    const fullFrame = lay.displayBounds.find(bounds => hasPoint(bounds, area.x + area.w / 2, area.y + area.h / 2))
+    return { fullFrame, view: viewport({ frame: area, fullFrame }, fullFrame ? wins : undefined) }
+  }
+
+  /** From now on the Dock edge and the room above are the ones of this display. The walls are the ones of the desktop. */
   function useArea(area: Rect) {
     if (!layout)
       return
-    const fullFrame = layout.displayBounds.find(bounds => hasPoint(bounds, area.x + area.w / 2, area.y + area.h / 2))
-    const screen = viewport({ frame: area, fullFrame }, fullFrame ? wins : undefined)
-    layout.displayArea = area
-    layout.fullscreen = screen.fullscreen
-    layout.workArea = screen
-    layout.world = worldOf(screen, layout)
+    const lay = layout
+    const { fullFrame, view } = screenOf(lay, area)
+    lay.displayArea = area
+    lay.fullscreen = view.fullscreen
+    lay.workArea = view
+    const screens: Screen[] = lay.areas.map((other) => {
+      const each = screenOf(lay, other)
+      return { bounds: each.fullFrame ?? each.view, world: worldOf(each.view, lay) }
+    })
+    const figure = { bh: lay.boxHeight, foot: lay.foot, middle: middle() }
+    lay.world = { ...worldOf(view, lay), at: (x, base) => across(screens, x, base, figure) }
+    const rate = fullFrame ? lay.rates[lay.displayBounds.indexOf(fullFrame)] : undefined
+    lay.rate = rate !== undefined && Number.isFinite(rate) ? Math.max(MIN_RATE, Math.min(MAX_RATE, rate)) : MIN_RATE
+  }
+
+  /** Takes the display that she is over now. */
+  function followDisplay() {
+    if (layout)
+      useArea(areaAt(b.x + middle(), b.y - layout.boxHeight / 2))
+  }
+
+  /** The world where the box is at `x` with its bottom at `base`. */
+  function worldAt(x: number, base: number): World {
+    return layout!.world.at?.(x, base) ?? layout!.world
   }
 
   /** The middle of the drawn body, from the left edge of the box. */
@@ -352,8 +440,27 @@ export function createCharacter(deps: CharacterDeps) {
       return
     const all = [...pending, ...events]
     pending = []
-    const x = b.x
-    const y = b.y - layout.windowHeight
+    const now = deps.now()
+    const air = mode === 'air' ? flight : undefined
+    let x = air ? air.fromX + (b.x - air.fromX) * air.share : b.x
+    let y = (air ? air.fromY + (b.y - air.fromY) * air.share : b.y) - layout.windowHeight
+    if (easeFrom) {
+      const dx = easeFrom.x - x
+      const dy = easeFrom.y - y
+      ease = layout.smooth && Math.hypot(dx, dy) > 1.5
+        ? { dx, dy, start: now, seconds: easeFrom.seconds ?? settleSeconds(dx, dy), shape: easeFrom.seconds === undefined ? 'settle' : 'linear' }
+        : undefined
+      easeFrom = undefined
+    }
+    if (ease) {
+      const offset = offsetAt(ease, now)
+      x += offset.x
+      y += offset.y
+      if (offset.done)
+        ease = undefined
+      else
+        startLoop()
+    }
     const on = standingOn()
     const id = on.kind === 'window' ? on.windowId : undefined
     const impact = b.hit
@@ -361,7 +468,9 @@ export function createCharacter(deps: CharacterDeps) {
     const sit = mode === 'stand' ? sitting : undefined
     const sitKey = sit ? (sit.below ? 'board' : 'edge') : ''
     const unchanged = seq !== undefined && seq.x === x && seq.y === y && seq.kind === on.kind && seq.id === id && seq.sit === sitKey
-    if (!force && unchanged && all.length === 0 && !impact && mode !== 'air')
+    const jolted = jolt
+    jolt = undefined
+    if (!force && unchanged && all.length === 0 && !impact && !jolted && mode !== 'air')
       return
     seq = { x, y, kind: on.kind, id, sit: sitKey }
     const frame: FrameOut = { x, y, standingOn: on, events: [...new Set(all)].slice(0, 8) }
@@ -374,9 +483,13 @@ export function createCharacter(deps: CharacterDeps) {
     if (impact)
       frame.impact = impact
     if (mode === 'air') {
-      frame.vx = b.vx
-      frame.vy = b.vy
+      frame.vx = air?.touch ? air.touch.hit.vx : b.vx
+      frame.vy = air?.touch ? air.touch.hit.vy : b.vy
+      if (air?.eta !== undefined)
+        frame.eta = air.eta
     }
+    if (jolted)
+      frame.jolt = jolted
     deps.emit(frame)
   }
 
@@ -416,11 +529,15 @@ export function createCharacter(deps: CharacterDeps) {
       fig: layout.fig,
       left: LEFT,
       right: RIGHT,
-    }).filter(s => s.y <= layout!.world.floor)
+    }).filter(s => s.y <= worldAt((s.lo + s.hi) / 2, s.y).floor)
   }
 
+  /** The place inside the outer edges of the desktop at the height that she is at. */
   function clampX(x: number): number {
-    return layout ? Math.max(layout.world.left, Math.min(layout.world.right, x)) : x
+    if (!layout)
+      return x
+    const world = worldAt(x, layout.world.floor)
+    return Math.max(world.left, Math.min(world.right, x))
   }
 
   /** The gap between the lowest point of the drawn body and the bottom of the window: the soles of the pose that she has. */
@@ -434,26 +551,43 @@ export function createCharacter(deps: CharacterDeps) {
     return figureOf(b.x, b.y, { k: 1, bh: layout.boxHeight, foot: bodyFoot(), fig: layout.fig })
   }
 
-  /** Stops the flight or the recovery step after a landing. */
+  /** Ends a slide where it is, on the ground. */
+  function stopSlide() {
+    if (slide)
+      b.y = slide.ground
+    slide = undefined
+  }
+
+  /** Stops the loop of the flight, of the slide after a landing, and of the way of the window. */
   function stopLoop() {
     loop?.stop()
     loop = undefined
     acc = 0
-    b.recover = undefined
+    flight = undefined
+    stopSlide()
   }
 
-  /** Something else moves her now, so the recovery step ends where it is. */
-  function stopRecovery() {
-    if (b.recover !== undefined)
+  /** Something else moves her now, so the slide ends where it is. */
+  function interruptSlide() {
+    if (slide)
       stopLoop()
   }
 
+  /** Runs `tick` at the rate of the display, or at the step of the physics when she is not drawn smoothly. */
   function startLoop() {
-    if (loop || stopped)
+    if (stopped)
       return
-    acc = 0
-    lastTick = deps.now()
-    loop = deps.every(K.dt, tick)
+    const seconds = layout?.smooth ? 1 / layout.rate : K.dt
+    if (loop && seconds === loopSeconds)
+      return
+    if (loop)
+      loop.stop()
+    else {
+      acc = 0
+      lastTick = deps.now()
+    }
+    loopSeconds = seconds
+    loop = deps.every(seconds, tick)
   }
 
   function standOnDock(events: FrameEvent[] = []) {
@@ -466,6 +600,8 @@ export function createCharacter(deps: CharacterDeps) {
     b.vx = 0
     b.vy = 0
     b.x = clampX(b.x)
+    b.y = layout.world.floor
+    followDisplay()
     b.y = layout.world.floor
     ground = { kind: 'dock' }
     tracker.onGround('dock')
@@ -494,31 +630,144 @@ export function createCharacter(deps: CharacterDeps) {
     emitFrame(events, true)
   }
 
-  function land(landing: Landing) {
-    // Standing ends the flight loop and with it the recovery step, so the step is kept over it.
-    const rest = b.recover
+  /** She lands. `lead` is the time since the landing, in seconds, and the slide is that far already. */
+  function land(landing: Landing, lead: number) {
+    const hit = b.hit
+    const before = seq
+    flight = undefined
+    followDisplay()
+    // A display whose floor is higher than the one that she came from takes her up in a moment, not at once.
+    if (layout?.smooth && before && before.y - (landing.y - layout.windowHeight) > EDGE_STEP)
+      easeFrom = { x: b.x, y: before.y }
     if (landing.floor === true || landing.id === undefined)
       standOnDock(['landed'])
     else
       standOnSegment(landing, ['landed'])
-    if (rest !== undefined && mode === 'stand') {
-      b.recover = rest
-      startLoop()
-    }
+    if (mode === 'stand' && hit?.kind === 'land')
+      startSlide(hit.vx, hit.vy, lead, landing.floor === true ? undefined : landing)
   }
 
-  /** The short step after a landing. She stands already, and the window follows her. */
-  function recoveryTick(elapsed: number) {
-    acc += Math.min(elapsed, 0.25)
-    while (acc >= K.dt && b.recover !== undefined) {
-      acc -= K.dt
-      recover(b, K.dt)
+  function startSlide(vx: number, vy: number, lead: number, segment: Segment | undefined) {
+    const spec = createSlide(vx, vy, K.g)
+    if (!spec)
+      return
+    const range = ground.kind === 'window' && segment ? { lo: segment.lo, hi: segment.hi } : undefined
+    slide = { spec, start: deps.now() - lead, x0: b.x, ground: b.y, range }
+    startLoop()
+  }
+
+  /** The slide after a landing. She stands already, and the window follows her. */
+  function slideTick() {
+    const current = slide!
+    const state = stateAt(current.spec, deps.now() - current.start)
+    const { dir } = current.spec
+    let x = current.x0 + dir * state.distance
+    let stopHere = false
+    if (ground.kind === 'window') {
+      const range = current.range
+      if (range && (x < range.lo || x > range.hi)) {
+        if (state.speed > SLIDE.leaveSpeed) {
+          // Fast: she slides off the edge and falls.
+          b.x = x
+          b.y = current.ground - state.height
+          return startFall(dir * state.speed, 0, ['left-window'], false, 'slid-off')
+        }
+        x = Math.max(range.lo, Math.min(range.hi, x))
+        stopHere = true
+      }
+    }
+    else {
+      // The sides are the ones from where she is now, so a slide does not get past a step between two displays.
+      const world = worldAt(b.x, current.ground)
+      if (x < world.left || x > world.right) {
+        x = Math.max(world.left, Math.min(world.right, x))
+        stopHere = true
+      }
+      const floor = worldAt(x, current.ground).floor
+      // The floor of the next display is lower: she goes off the step. Higher: she is taken up to it.
+      if (floor > current.ground + 1) {
+        b.x = x
+        b.y = current.ground - state.height
+        return startFall(dir * state.speed, 0, [])
+      }
+      if (floor < current.ground - 1) {
+        if (seq)
+          easeFrom = { x, y: seq.y }
+        current.ground = floor
+      }
+    }
+    if (stopHere && current.spec.speed > 0) {
+      // She stops at the edge: a wobble, and the hops that are left go on in place.
+      if (layout?.smooth && state.speed >= K.wallMin / 2)
+        jolt = { vx: -dir * state.speed, vy: 0 }
+      current.spec = { ...current.spec, speed: 0 }
+      current.x0 = x
+    }
+    b.x = x
+    b.y = current.ground - state.height
+    if (state.done) {
+      b.y = current.ground
+      slide = undefined
     }
     // Her place on the window goes with her. It is measured from the frame that she was last placed on.
     if (ground.kind === 'window' && ground.f)
       seat = b.x - ground.f.x
-    if (b.recover === undefined)
-      stopLoop()
+    else
+      followDisplay()
+    emitFrame()
+  }
+
+  /** The seconds until she lands, from the steps ahead. */
+  function timeToLand(segs: Segment[] | undefined): number | undefined {
+    const ahead: BodyState = { x: b.x, y: b.y, vx: b.vx, vy: b.vy }
+    for (let count = 1; count <= ETA_STEPS; count++) {
+      if (step(ahead, K.dt, layout!.world, segs))
+        return Math.max(0, count * K.dt - acc)
+    }
+    return undefined
+  }
+
+  /** The steps of the flight that are due, and the frame for now. */
+  function flyTick(elapsed: number) {
+    const lay = layout!
+    const touch = flight?.touch
+    if (flight && touch) {
+      acc += elapsed
+      if (acc < touch.share * K.dt) {
+        flight.share = acc / K.dt / touch.share
+        return emitFrame()
+      }
+      b.hit = touch.hit
+      return land(touch.landing, acc - touch.share * K.dt)
+    }
+    acc += Math.min(elapsed, 0.25)
+    const segs = fallingToFloor ? undefined : platformSegments()
+    let from: { x: number, y: number } | undefined
+    while (acc >= K.dt) {
+      acc -= K.dt
+      from = { x: b.x, y: b.y }
+      const landing = step(b, K.dt, lay.world, segs)
+      if (!landing)
+        continue
+      const hit = b.hit
+      if (!lay.smooth || !hit || hit.kind !== 'land' || !(hit.vy > 0))
+        return land(landing, 0)
+      // How much of the step she needed to reach the edge.
+      const share = Math.max(0, Math.min(1, (b.y - from.y) / (hit.vy * K.dt)))
+      if (acc >= share * K.dt)
+        return land(landing, acc - share * K.dt)
+      b.hit = undefined
+      flight = { fromX: from.x, fromY: from.y, share: acc / K.dt / share, touch: { landing, hit, share } }
+      return emitFrame()
+    }
+    followDisplay()
+    startLoop()
+    if (lay.smooth) {
+      if (from)
+        flight = { fromX: from.x, fromY: from.y, share: 0, eta: timeToLand(segs) }
+      if (flight)
+        flight.share = acc / K.dt
+    }
     emitFrame()
   }
 
@@ -526,17 +775,14 @@ export function createCharacter(deps: CharacterDeps) {
     const t = deps.now()
     const elapsed = Math.max(0, t - lastTick)
     lastTick = t
-    if (layout && mode === 'stand' && b.recover !== undefined)
-      return recoveryTick(elapsed)
-    if (!layout || mode !== 'air')
-      return stopLoop()
-    const result = advance(b, acc, elapsed, layout.world, fallingToFloor ? undefined : platformSegments())
-    acc = result.acc
-    if (result.landed) {
-      land(result.landed)
-      return
-    }
-    emitFrame()
+    if (layout && mode === 'air')
+      return flyTick(elapsed)
+    if (layout && mode === 'stand' && slide)
+      slideTick()
+    else if (layout && mode === 'stand' && ease)
+      emitFrame()
+    if (mode !== 'air' && !(mode === 'stand' && (slide || ease)))
+      stopLoop()
   }
 
   function startFall(vx: number, vy: number, events: FrameEvent[], toFloor = false, why?: string) {
@@ -547,10 +793,13 @@ export function createCharacter(deps: CharacterDeps) {
     if (game)
       return standOnDock(events)
     const [cx, cy] = capSpeed(vx, vy)
+    // In a hop she falls from where she is.
+    const hopping = slide !== undefined && b.y < slide.ground - 1
+    slide = undefined
     stopLoop()
     // She leaves a top edge. The landing sweep takes an edge that she is on or above, so she starts one point
     // below it, or she would land on the same edge in the first step.
-    if (mode === 'stand' && ground.kind === 'window')
+    if (mode === 'stand' && ground.kind === 'window' && !hopping)
       b.y += 1
     mode = 'air'
     recentWindowMotion = undefined
@@ -562,6 +811,9 @@ export function createCharacter(deps: CharacterDeps) {
     tracker.onGround('air')
     syncRate()
     startLoop()
+    // Drawn smoothly, she is between the place of the last step and the next one from the first frame on.
+    if (layout.smooth)
+      acc = K.dt
     emitFrame(events, true)
   }
 
@@ -812,6 +1064,51 @@ export function createCharacter(deps: CharacterDeps) {
   }
 
   // ---------------------------------------------------------------------------
+  // The window under her: her balance
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The window under her is at a new place. Its speed is kept for a fall. Drawn smoothly: the change of the speed
+   * goes to the stage, a hard one makes her step back, and a fast display gets the places between two samples.
+   */
+  function feelWindow(before: Rect | undefined, now: Rect) {
+    if (!before)
+      return
+    const time = deps.now()
+    const gap = time - movedAt
+    movedAt = time
+    const seconds = Math.max(1 / 120, Math.min(0.05, gap))
+    const speed = { x: (now.x - before.x) / seconds, y: (now.y - before.y) / seconds }
+    const last = gap <= WINDOW_GAP_SECONDS ? windowSpeed : { x: 0, y: 0 }
+    windowSpeed = speed
+    if (!layout?.smooth)
+      return
+    const change = { vx: speed.x - last.x, vy: speed.y - last.y }
+    if (Math.hypot(change.vx, change.vy) >= JOLT_MIN)
+      jolt = change
+    if (!sitting && Math.abs(change.vx) >= STEP_BACK_SPEED && time - steppedAt >= STEP_BACK_EVERY_SECONDS) {
+      // Her feet are left behind for half a step.
+      steppedAt = time
+      seat -= Math.sign(change.vx) * STEP_BACK_POINTS
+      if (seq)
+        easeFrom = { x: seq.x, y: seq.y }
+    }
+    else if (layout.rate > MIN_RATE && gap <= WINDOW_GAP_SECONDS && seq) {
+      easeFrom = { x: seq.x, y: seq.y, seconds: Math.min(gap, 1 / 30) }
+    }
+    deps.after(WINDOW_STILL_SECONDS, () => {
+      if (stopped || movedAt !== time || mode !== 'stand' || ground.kind !== 'window')
+        return
+      // It stopped: she goes on for a moment.
+      if (Math.hypot(windowSpeed.x, windowSpeed.y) >= JOLT_MIN) {
+        jolt = { vx: -windowSpeed.x, vy: -windowSpeed.y }
+        windowSpeed = { x: 0, y: 0 }
+        emitFrame()
+      }
+    })
+  }
+
+  // ---------------------------------------------------------------------------
   // What the tracker needs from her
   // ---------------------------------------------------------------------------
 
@@ -824,7 +1121,8 @@ export function createCharacter(deps: CharacterDeps) {
       if (!layout || mode !== 'stand' || ground.kind !== 'window')
         return { ok: false, reason: 'not-standing' }
       if (ground.id !== undefined && !sameRect(ground.f, f)) {
-        stopRecovery()
+        interruptSlide()
+        feelWindow(ground.f, f)
         const now = deps.now()
         if (recentWindowMotion?.id === ground.id && now - recentWindowMotion.at < MISSING_WINDOW_SECONDS)
           recentWindowMotion.at = now
@@ -851,14 +1149,18 @@ export function createCharacter(deps: CharacterDeps) {
       return { ok: true }
     },
     fall(vx = 0, vy = 0, toFloor = false) {
+      // Only a window that is gone gives its speed. One that was left on another desktop does not.
+      const gone = trackerWhy === 'closed' || trackerWhy === 'minimized' || trackerWhy === 'app-hidden' || trackerWhy === 'window-gone'
+      const taken = vx === 0 && vy === 0 && gone ? goneSpeed : undefined
+      goneSpeed = undefined
       if (mode === 'stand')
-        startFall(vx, vy, ['left-window'], toFloor, trackerWhy)
+        startFall(taken?.x ?? vx, taken?.y ?? vy, ['left-window'], toFloor, trackerWhy)
     },
     push(dx: number, vx: number) {
       // A window that someone drags does not push her off the board.
       if (!layout || mode !== 'stand' || onBoard())
         return
-      stopRecovery()
+      interruptSlide()
       const wanted = b.x + dx
       const next = clampX(wanted)
       if (ground.kind === 'window' && ground.id !== undefined && ground.f) {
@@ -878,6 +1180,7 @@ export function createCharacter(deps: CharacterDeps) {
     pushed() {},
     toDock() {
       if (mode === 'stand') {
+        easeFrom = seq && { x: seq.x, y: seq.y }
         noteFall('game')
         standOnDock(['left-window'])
       }
@@ -1015,6 +1318,7 @@ export function createCharacter(deps: CharacterDeps) {
       if (missingWindow?.id === id)
         return
       clearDrag()
+      goneSpeed = deps.now() - movedAt <= WINDOW_STILL_SECONDS * 2 ? { ...windowSpeed } : undefined
       const pending = { id }
       missingWindow = pending
       deps.after(MISSING_WINDOW_SECONDS, () => {
@@ -1027,6 +1331,7 @@ export function createCharacter(deps: CharacterDeps) {
       return
     }
     missingWindow = undefined
+    goneSpeed = undefined
     const changed = wins.filter((w) => {
       const before = prev.get(w.id)
       return before !== undefined && !sameRect(before, w)
@@ -1069,7 +1374,7 @@ export function createCharacter(deps: CharacterDeps) {
   // ---------------------------------------------------------------------------
 
   function setWorld(info: WorldInfo) {
-    stopRecovery()
+    interruptSlide()
     const previous = layout
     layout = layoutOf(info)
     away = false
@@ -1096,6 +1401,9 @@ export function createCharacter(deps: CharacterDeps) {
     }
     // The window may have another size. The feet and the middle of the window stay where they are.
     b.x = clampX(b.x + (previous.windowWidth - layout.windowWidth) / 2)
+    // A change of the displays takes her there in a moment. A change of the size is drawn at once.
+    if (previous.windowWidth === layout.windowWidth && previous.windowHeight === layout.windowHeight)
+      easeFrom = seq && { x: seq.x, y: seq.y }
     if (mode === 'stand' && ground.kind === 'dock') {
       b.y = layout.world.floor
       emitFrame([], true)
@@ -1127,6 +1435,8 @@ export function createCharacter(deps: CharacterDeps) {
     sitting = undefined
     ground = { kind: 'air' }
     stopLoop()
+    ease = undefined
+    easeFrom = undefined
     b.vx = 0
     b.vy = 0
     b.hit = undefined
@@ -1179,6 +1489,8 @@ export function createCharacter(deps: CharacterDeps) {
         seatTgt = final.target
     }
     clearSeat()
+    // Where the window is now. From here it goes to her place, when that is not where she was let go.
+    easeFrom = windowX !== undefined && windowY !== undefined ? { x: windowX, y: windowY } : undefined
     mode = 'air'
     tracker.onLift(false)
     if (game)
@@ -1196,11 +1508,16 @@ export function createCharacter(deps: CharacterDeps) {
       return
     clearDrag()
     clearSeat()
+    // Held, the window is where the caller says. Else it is where the last frame put it.
+    const from = mode === 'held' && windowX !== undefined && windowY !== undefined
+      ? { x: windowX, y: windowY }
+      : seq && { x: seq.x, y: seq.y }
     if (windowX !== undefined && windowY !== undefined)
       useAreaOfWindow(windowX, windowY)
     if (windowX !== undefined)
       b.x = windowX
     tracker.onLift(false)
+    easeFrom = from
     standOnDock(['landed'])
   }
 
@@ -1209,6 +1526,7 @@ export function createCharacter(deps: CharacterDeps) {
     tracker.setGame(on)
     if (on && layout && mode !== 'held' && !(mode === 'stand' && ground.kind === 'dock')) {
       noteFall('game')
+      easeFrom = seq && { x: seq.x, y: seq.y }
       standOnDock(['left-window'])
     }
   }
@@ -1222,6 +1540,7 @@ export function createCharacter(deps: CharacterDeps) {
     const origin = recentWindowMotion
     recentWindowMotion = undefined
     missingWindow = undefined
+    goneSpeed = undefined
     spaceChangedAt = deps.now()
     clearDrag()
     const outsideDisplay = layout && (b.x < layout.world.left || b.x > layout.world.right)
@@ -1272,8 +1591,10 @@ export function createCharacter(deps: CharacterDeps) {
     if (layout) {
       const floor = layout.world.floor
       useArea(layout.displayArea)
-      if (mode === 'stand' && ground.kind === 'dock' && layout.world.floor !== floor)
+      if (mode === 'stand' && ground.kind === 'dock' && layout.world.floor !== floor) {
+        easeFrom = seq && { x: seq.x, y: seq.y }
         standOnDock()
+      }
     }
     observe(prev, prevWins)
     for (const hook of [...frameHooks])
@@ -1305,6 +1626,7 @@ export function createCharacter(deps: CharacterDeps) {
     }
     else if (mode === 'stand') {
       noteFall('windows-lost')
+      easeFrom = seq && { x: seq.x, y: seq.y }
       standOnDock(['left-window'])
     }
   }
@@ -1312,6 +1634,7 @@ export function createCharacter(deps: CharacterDeps) {
   function stop() {
     stopped = true
     stopLoop()
+    ease = undefined
     clearDrag()
     clearSeat()
     tracker.onGround('air')
