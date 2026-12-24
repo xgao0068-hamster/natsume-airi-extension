@@ -48,6 +48,38 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
     }
   })
 
+  it('moves the meshes of a layer before the bend, and leaves the others (PRO-1245)', () => {
+    const { core, meshes, copy } = fakeCore()
+    const before = copy()
+    const layer = (drawable: number) => drawable === 1 ? ({ x, y }: { x: number, y: number }) => ({ x: x * 2, y }) : undefined
+    const bend = createMeshBender()
+    let drawn: number[][] = []
+    const draw = () => {
+      drawn = copy()
+    }
+    // Without a bend only the mesh of the layer moves: 158 points of the window go to 316.
+    bend(core, TO_WINDOW, undefined, draw, layer)
+    expect(drawn[0]).toEqual(before[0])
+    expect(drawn[1]![0]).toBeCloseTo(2.08)
+    expect(meshes.map(mesh => [...mesh])).toEqual(before)
+    // With one, the bend comes after the layer.
+    bend(core, TO_WINDOW, deform, draw, layer)
+    expect(drawn[0]![0]).toBeCloseTo(0.1)
+    expect(drawn[1]![0]).toBeCloseTo(2.18)
+    expect(meshes.map(mesh => [...mesh])).toEqual(before)
+  })
+
+  it('leaves every point as it is when nothing moves (PRO-1245)', () => {
+    const { core, copy } = fakeCore()
+    const before = copy()
+    let drawn: number[][] = []
+    createMeshBender()(core, TO_WINDOW, undefined, () => {
+      drawn = copy()
+    }, () => undefined)
+    expect(drawn).toEqual(before)
+    expect(copy()).toEqual(before)
+  })
+
   it('puts them back when the draw fails', () => {
     const { core, copy } = fakeCore()
     const before = copy()

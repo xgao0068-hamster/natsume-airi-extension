@@ -72,11 +72,37 @@ the window.
 - In a pose with the front only she cannot turn, so the two turns have `front` tracks: the head and the
   body go all the way to the side, and she slides.
 
+## The hair
+
+The models turn their long hair with the head as one piece, and their physics only moves the tips a little. So
+the points of the hair meshes are moved too, before the bend of the figure. A lock follows the head at its root,
+and gives the turn back on the way down, so that from the ears on it goes straight down.
+
+- `hair-field.ts` is the move. It depends only on how deep a point is under the line of the roots along the
+  turned head, so meshes that lie on each other move as one, no seam opens, and no triangle turns over. Each
+  lock hangs from its own root. The hair behind gives back all of the turn, and the fringe and the locks beside
+  the face only a little, so that they do not cross the face.
+- `hair-swing.ts` says which way is down now: a pendulum for the short locks and a slower one for the long ones.
+  The hair is left behind when the head moves or the body turns to another direction, swings past once, and is
+  still again after about 0.6 seconds. In the air it trails behind, and floats up in a fall. With reduced motion
+  it only hangs.
+- `hair-layer.ts` finds the hair of a model by the names of its meshes (`ArtMeshBackHair…` and
+  `ArtMeshFrontHair…`; `HAIR_RULES` has a line for each pose) and measures it when it loads. A mesh with another
+  name is left alone, so the headband, the ears, and the ribbons stay with the head.
+- How far the head is turned is read from the face mesh of each frame, not from the parameters. In the models of
+  this version, one unit of `ParamAngleZ` turns the head by 1 degree (the front, carried, and sit poses) and by
+  0.03 degree (the side views), and one of `ParamBodyAngleZ` by 0.3 degree (0.1 in the back view). In the
+  front, carried, and sit poses the lower half of the hair behind turns less than the head: its tips follow only
+  12 of 30 degrees. The measure at load finds that.
+- A head at rest moves no point. The hit mask follows the hair, and the comic marks follow the head.
+- The skirt and the apron do not use this.
+
 ## Thrown
 
 `flight.ts` moves her body from the motion state and the speed: the launch, the way up, the top, the way
 down, a hit on a side or on the top, and a light or a hard landing. It does not change the physics of the
-body process. When she falls, the arms wave, faster with the speed, and the hair and the skirt float up.
+body process. When she falls, the arms wave, faster with the speed, and the hair and the skirt float up (the
+hair by `hair-swing.ts`, see "The hair").
 Over 1500 points per second she swings and shows one direction after another; `SPIN_SHOWS_DIRECTIONS`
 turns the change of direction off, and then she only swings. A catch in the air takes every offset away
 within 100 ms. With `calm` it does nothing. `art` in its frame names the pose that a later picture stands

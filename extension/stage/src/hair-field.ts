@@ -1,0 +1,199 @@
+/**
+ * Lets the hair hang: a move of the points of the hair meshes, on top of the pose that the model is in.
+ *
+ * The models turn their hair with the head as one piece. Here a lock follows the head at its root, and on the way
+ * down it gives the turn back, until from the ears on it goes straight down (or the way the pendulum of
+ * `hair-swing.ts` says). The fringe and the locks in front of the face give back only a little, so they do not
+ * cross the face.
+ *
+ * The move depends on one number only: how deep a point is under the line of the roots, along the turned head.
+ * So meshes that lie on each other move as one and no seam opens between them. Each lock hangs from its own
+ * root, because the move keeps the distance between two points of the same depth. And no triangle can turn over:
+ * the map keeps a positive area as long as a turn is given back by less than a right angle.
+ *
+ * All places are in the window, where `y` goes down, and an angle above 0 is clockwise. It does not touch Pixi or
+ * Live2D, so a test can run it.
+ */
+
+import { BEND_FROM, BEND_TO } from './figure-motion'
+import type { Deform, DeformSpec, Point } from './figure-motion'
+import type { HairSwing } from './hair-swing'
+
+export type HairKind = 'back' | 'front'
+
+/** How the meshes of one model are told apart, by the drawable ids of the model. */
+export interface HairRule {
+  /** The hair behind the head and the body. It hangs free. */
+  back: RegExp
+  /** The fringe and the locks beside the face. */
+  front: RegExp
+  /** The rigid part of the head that says how far the head is turned. The first one that the model has counts. */
+  head: readonly RegExp[]
+}
+
+/** The names of the art. The headband, the ears, and the ribbons match none, so they stay with the head. */
+export const NATSUME_HAIR: HairRule = Object.freeze({
+  back: /^ArtMeshBackHair/,
+  front: /^ArtMeshFrontHair/,
+  head: Object.freeze([/^ArtMeshFace$/, /^ArtMeshHeadwear$/]),
+})
+
+/** The rule of each pose. A new pose with the same names needs no line, and one with other names adds one. */
+export const HAIR_RULES: Readonly<Record<string, HairRule>> = Object.freeze({
+  standing: NATSUME_HAIR,
+  carry: NATSUME_HAIR,
+  sit: NATSUME_HAIR,
+})
+
+export function hairRuleOf(pose: string): HairRule {
+  return HAIR_RULES[pose] ?? NATSUME_HAIR
+}
+
+export function hairKindOf(rule: HairRule, id: string): HairKind | undefined {
+  if (rule.back.test(id))
+    return 'back'
+  return rule.front.test(id) ? 'front' : undefined
+}
+
+/** The turn and the two middles that lay one set of points best on another, as a rigid body. */
+export function turnOf(from: readonly Point[], to: readonly Point[]): { angle: number, from: Point, to: Point } {
+  const count = Math.min(from.length, to.length)
+  const a = { x: 0, y: 0 }
+  const b = { x: 0, y: 0 }
+  for (let i = 0; i < count; i += 1) {
+    a.x += from[i]!.x / count
+    a.y += from[i]!.y / count
+    b.x += to[i]!.x / count
+    b.y += to[i]!.y / count
+  }
+  let along = 0
+  let across = 0
+  for (let i = 0; i < count; i += 1) {
+    const x = from[i]!.x - a.x
+    const y = from[i]!.y - a.y
+    const u = to[i]!.x - b.x
+    const v = to[i]!.y - b.y
+    along += x * u + y * v
+    across += x * v - y * u
+  }
+  return { angle: Math.atan2(across, along), from: a, to: b }
+}
+
+/** Where the roots and the ears are in the window, on a head at rest. */
+export interface HairLines {
+  /** The height of the line of the roots. */
+  root: number
+  /** The depth under it at which a lock hangs free. It is at the ears. */
+  free: number
+}
+
+export function hairLines(head: { top: number, eye: number, chin: number }): HairLines {
+  const height = head.chin - head.top
+  return { root: head.eye - height * 0.45, free: height * 0.52 }
+}
+
+/** The share of the turn that a front lock gives back at the ears, and again as much on its way below them. */
+const FRONT_SHARE = 0.2
+
+function smooth(value: number): number {
+  const u = Math.max(0, Math.min(1, value))
+  return u * u * (3 - 2 * u)
+}
+
+/** How much of the turn a point gives back, from 0 at its root to 1, by its depth in `free` depths. */
+export function hairWeight(kind: HairKind, depth: number, free: number): number {
+  if (kind === 'back')
+    return smooth(depth / free)
+  return FRONT_SHARE * (smooth(depth / free) + smooth(depth / free - 1))
+}
+
+/** A turn under this is none, so that a head at rest moves no point. */
+export const DEAD_TURN = 0.5 * Math.PI / 180
+/** No lock gives back more than this, so that no triangle turns over even while she spins. */
+export const MAX_GIVE = 65 * Math.PI / 180
+/** In a fall the tips rise by this share of their depth, and spread to the sides by this share of their distance. */
+const LIFT_RAISE = 0.18
+const LIFT_SPREAD = 0.12
+/** The steps of a lock down to the free line, and how many such depths the steps reach. */
+const STEPS_PER_FREE = 16
+const REACH = 5
+
+export interface HairHead {
+  /** The middle of the rigid part of the head now, and at rest. */
+  now: Point
+  rest: Point
+  /** How far the model turned it. */
+  turn: number
+}
+
+export interface HairPose {
+  head: HairHead
+  lines: HairLines
+  swing: Readonly<HairSwing>
+  /** How far the model itself turned its hair at a depth. */
+  own: (depth: number) => number
+  /** The turn that the figure and the bend add at a height of the window. */
+  outer: (y: number) => number
+}
+
+/**
+ * The move of the points of one kind of hair, or `undefined` when no point moves: then the meshes are drawn as
+ * the model has them.
+ */
+export function createHairDeform(kind: HairKind, { head, lines, swing, own, outer }: HairPose): Deform | undefined {
+  const step = lines.free / STEPS_PER_FREE
+  if (!(step > 0))
+    return undefined
+  const count = STEPS_PER_FREE * REACH
+  const x = new Float64Array(count + 1)
+  const y = new Float64Array(count + 1)
+  let moves = swing.lift !== 0
+  for (let i = 0; i < count; i += 1) {
+    const depth = (i + 0.5) * step
+    const model = own(depth)
+    // Short locks swing as the short pendulum, and what is three free depths long as the long one.
+    const hang = kind === 'front' ? swing.short : swing.short + (swing.long - swing.short) * smooth((depth / lines.free - 1) / 2)
+    const off = model + outer(lines.root + depth) - hang
+    const beyond = Math.sign(off) * Math.min(MAX_GIVE, Math.max(0, Math.abs(off) - DEAD_TURN))
+    const give = hairWeight(kind, depth, lines.free) * beyond
+    moves ||= give !== 0
+    // A step of the lock went down at the turn of the model, and now goes down at that turn less what it gives back.
+    x[i + 1] = x[i]! + (Math.sin(model) - Math.sin(model - give)) * step
+    y[i + 1] = y[i]! + (Math.cos(model - give) - Math.cos(model)) * step
+  }
+  if (!moves)
+    return undefined
+  const sin = Math.sin(head.turn)
+  const cos = Math.cos(head.turn)
+
+  return (point) => {
+    const dx = point.x - head.now.x
+    const dy = point.y - head.now.y
+    const depth = cos * dy - sin * dx + head.rest.y - lines.root
+    if (depth <= 0)
+      return point
+    const at = Math.min(count - 1, Math.floor(depth / step))
+    // Past the last step the lock goes on as the last step went.
+    const part = depth / step - at
+    let movedX = point.x + x[at]! + (x[at + 1]! - x[at]!) * part
+    let movedY = point.y + y[at]! + (y[at + 1]! - y[at]!) * part
+    if (swing.lift !== 0) {
+      const weight = hairWeight(kind, depth, lines.free)
+      movedX += (cos * dx + sin * dy) * swing.lift * LIFT_SPREAD * weight
+      movedY -= swing.lift * LIFT_RAISE * weight * depth
+    }
+    return { x: movedX, y: movedY }
+  }
+}
+
+/**
+ * The turn that the bend of the figure gives to what is at a height of the window. It is the angle of
+ * `createDeform`: a body that hangs from the grip turns the other way than one that stands on the pivot.
+ */
+export function bendTurnAt(spec: DeformSpec, bend: number, y: number): number {
+  const along = (y - spec.y) * (spec.down ? 1 : -1)
+  if (bend === 0 || along <= 0 || !(spec.length > 0))
+    return 0
+  const angle = bend * smooth((along / spec.length - BEND_FROM) / (BEND_TO - BEND_FROM))
+  return spec.down ? -angle : angle
+}
