@@ -47,6 +47,10 @@ main {
   height: 520px;
 }
 
+#desk {
+  display: block;
+}
+
 nav section {
   margin-bottom: 12px;
 }

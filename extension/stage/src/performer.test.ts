@@ -340,6 +340,49 @@ describe('the actions', () => {
     expect(size(run(performer, 816, 3000).values)).toBe(0)
   })
 
+  it('starts a look of her own with the eyes, then the head, then the body, and brings the eyes back first', () => {
+    // Reduced motion has no drift, so only the tracks move.
+    const performer = createPerformer({ ...FIXED, reducedMotion: true })
+    performer.step(0)
+    performer.play('deepBreath', 0, true)
+    const frames: Array<{ at: number, values: ChannelValues }> = []
+    for (let at = 4; at <= 2724; at += 4)
+      frames.push({ at, values: performer.step(at).values })
+    const startOf = (channel: Channel) => frames.find(frame => Math.abs(frame.values[channel] ?? 0) > 0)!.at
+    expect(startOf('gazeY')).toBeLessThanOrEqual(40)
+    expect(startOf('headY')).toBeGreaterThanOrEqual(120)
+    expect(startOf('headY')).toBeLessThanOrEqual(150)
+    expect(startOf('lean')).toBeGreaterThanOrEqual(280)
+    expect(startOf('lean')).toBeLessThanOrEqual(310)
+    const last = frames.at(-1)!.values
+    expect(Math.abs(last.gazeY ?? 0)).toBeLessThan(1e-9)
+    expect(Math.abs(last.headY ?? 0)).toBeGreaterThan(0.005)
+  })
+
+  it('turns the head after the eyes to where she looks, and back after them', () => {
+    const performer = createPerformer(FIXED)
+    performer.step(0)
+    performer.look(1, 0, 0, 1000)
+    const early = run(performer, 4, 100).values
+    expect(early.gazeX).toBeGreaterThan(0.2)
+    expect(early.headX ?? 0).toBe(0)
+    const held = run(performer, 104, 996).values
+    expect(held.headX).toBeGreaterThan(0.15)
+    const leaving = run(performer, 1000, 1100).values
+    expect(leaving.gazeX!).toBeLessThan(held.gazeX! * 0.7)
+    expect(leaving.headX!).toBeGreaterThanOrEqual(held.headX!)
+  })
+
+  it('keeps the head still for a look with the eyes only', () => {
+    const performer = createPerformer(FIXED)
+    performer.step(0)
+    performer.look(1, 0, 0, 1000, true)
+    for (let at = 16; at <= 1600; at += 16)
+      expect(performer.step(at).values.headX ?? 0).toBe(0)
+    performer.look(1, 0, 1600, 1000, true)
+    expect(run(performer, 1616, 2400).values.gazeX).toBeGreaterThan(0.8)
+  })
+
   it('moves the head and the body a little while she speaks, and stops with stop()', () => {
     const performer = createPerformer(FIXED)
     performer.step(0)

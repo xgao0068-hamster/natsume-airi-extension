@@ -26,15 +26,13 @@ export interface Feel {
   drag: number
   /** The part of the horizontal air drag that grows with the speed, per point. */
   dragSpeed: number
-  /** The longest recovery step after a landing, in points. */
-  recoverMax: number
 }
 
 /** The feels that can be chosen. Change `FEEL` to use another one. */
 export const FEELS = {
-  realistic: { g: 2600, ceilingKeepY: 0.35, ceilingKeepX: 0.65, wallKeep: 0.42, drag: 0.1, dragSpeed: 0.00012, recoverMax: 46 },
-  light: { g: 1500, ceilingKeepY: 0.55, ceilingKeepX: 0.8, wallKeep: 0.62, drag: 0.3, dragSpeed: 0.00022, recoverMax: 60 },
-  steady: { g: 3900, ceilingKeepY: 0.15, ceilingKeepX: 0.5, wallKeep: 0.2, drag: 0.1, dragSpeed: 0.0001, recoverMax: 24 },
+  realistic: { g: 2600, ceilingKeepY: 0.35, ceilingKeepX: 0.65, wallKeep: 0.42, drag: 0.1, dragSpeed: 0.00012 },
+  light: { g: 1500, ceilingKeepY: 0.55, ceilingKeepX: 0.8, wallKeep: 0.62, drag: 0.3, dragSpeed: 0.00022 },
+  steady: { g: 3900, ceilingKeepY: 0.15, ceilingKeepX: 0.5, wallKeep: 0.2, drag: 0.1, dragSpeed: 0.0001 },
 } satisfies Record<string, Feel>
 
 /** The feel in use. This is the only line to change for another feel. */
@@ -65,10 +63,10 @@ export interface PhysicsConstants extends Feel {
   snapDown: number
   /** A release that is faster than this, in points per second, is a throw: it does not snap. */
   snapSpeed: number
-  /** The length of the recovery step for each point per second of horizontal speed at the landing, in seconds. */
-  recoverPerSpeed: number
-  /** The time constant of the recovery step, in seconds. */
-  recoverTau: number
+  /** While she slides down a side of the desktop, the wall takes this much of the gravity, in points per second squared. */
+  wallFriction: number
+  /** She leaves the top of the screen at this speed at least, so she does not stick to it. */
+  ceilingMin: number
 }
 
 /** The tuning numbers. The object is mutable on purpose, so a caller can tune it. */
@@ -86,8 +84,8 @@ export const K: PhysicsConstants = {
   snapUp: 24,
   snapDown: 60,
   snapSpeed: 250,
-  recoverPerSpeed: 0.04,
-  recoverTau: 0.04,
+  wallFriction: 450,
+  ceilingMin: 120,
 }
 
 /** A mouse position at a time in seconds. */
@@ -269,8 +267,6 @@ export interface BodyState {
   vy: number
   /** The hit that nobody has read yet. The caller clears it. */
   hit?: Impact
-  /** The part of the recovery step after a landing that is still to do, in points. Positive is right. */
-  recover?: number
 }
 
 export interface World {
@@ -283,6 +279,11 @@ export interface World {
   bh: number
   /** The bottom of the box when she stands on the Dock. */
   floor: number
+  /**
+   * With several displays: the world for a box at this place (see `screens.ts`). The sides are the
+   * outer edges of the desktop at this height, and the top and the floor are of the display there.
+   */
+  at?: (x: number, base: number) => World
 }
 
 /** Keeps one hit until it is read: a landing wins, and else the faster hit. */
@@ -292,38 +293,18 @@ function record(b: BodyState, hit: Impact): void {
 }
 
 /**
- * The recovery step for a landing at `x` with the horizontal speed `vx`: a short distance in the
- * direction of the speed, at most `recoverMax`, that does not leave `[lo, hi]`.
- */
-export function recovery(x: number, vx: number, lo: number, hi: number): number {
-  const d = Math.sign(vx) * Math.min(K.recoverMax, Math.abs(vx) * K.recoverPerSpeed)
-  const move = Math.max(lo, Math.min(hi, x + d)) - x
-  return Math.abs(move) < 0.5 ? 0 : move
-}
-
-/** One fixed step of the recovery step. It is fast at first and slow at the end. It returns `true` when done. */
-export function recover(b: BodyState, dt: number): boolean {
-  const left = b.recover ?? 0
-  let move = left * (1 - Math.exp(-dt / K.recoverTau))
-  if (Math.abs(left - move) < 0.5)
-    move = left
-  b.x = b.x + move
-  b.recover = move === left ? undefined : left - move
-  return b.recover === undefined
-}
-
-/**
  * One fixed step in the air. It returns the segment she has landed on, or `undefined` while she still flies.
  *
  * The gravity is the same while rising and while falling, and the fall speed is limited. The horizontal
- * speed has air drag that grows with the speed. A screen side bounces her back (`wall` = `bounce`) by the
- * speed of the hit, and holds her when the hit is slow or `wall` is `slide`. The top of the screen
- * throws her back down and takes a part of the horizontal speed. The landing is a sweep: of the top
+ * speed has air drag that grows with the speed. An outer side of the desktop bounces her back
+ * (`wall` = `bounce`) by the speed of the hit, holds her when the hit is slow or `wall` is `slide`, and
+ * slows her fall while she is against it. The top of the screen throws her back down and takes a part of
+ * the horizontal speed. The landing is a sweep: of the top
  * edges that the feet crossed in this step, the first one that is hit wins, so a fast throw does not
  * tunnel. She does not land on a top edge while she moves up.
  *
- * The landing does not bounce, and it clears the speed. It sets `recover`, the short step that the
- * caller does with `recover()`. Each hit is left in `b.hit`.
+ * The landing does not bounce here, and it clears the speed. The hit in `b.hit` has the speed that
+ * she landed with, for the slide that the caller does (see `slide.ts`).
  */
 export function step(b: BodyState, dt: number, w: World, segs?: readonly Segment[]): Landing | undefined {
   const px = b.x
@@ -333,8 +314,10 @@ export function step(b: BodyState, dt: number, w: World, segs?: readonly Segment
   b.vx = b.vx * Math.max(0, 1 - (K.drag + K.dragSpeed * speed) * dt)
   b.x = b.x + b.vx * dt
   b.y = b.y + b.vy * dt
-  if (b.x < w.left || b.x > w.right) {
-    b.x = Math.max(w.left, Math.min(w.right, b.x))
+  // The sides are the ones at the height where the step began, and the top and the floor the ones where it ends.
+  const sides = w.at?.(px, py) ?? w
+  if (b.x < sides.left || b.x > sides.right) {
+    b.x = Math.max(sides.left, Math.min(sides.right, b.x))
     if (K.wall === 'bounce' && Math.abs(b.vx) >= K.wallMin) {
       record(b, { kind: 'wall', vx: b.vx, vy: b.vy })
       b.vx = -b.vx * K.wallKeep
@@ -343,11 +326,16 @@ export function step(b: BodyState, dt: number, w: World, segs?: readonly Segment
       b.vx = 0
     }
   }
+  if (b.vy > 0 && (b.x <= sides.left || b.x >= sides.right))
+    b.vy = Math.max(0, b.vy - K.wallFriction * dt)
+  const under = w.at?.(b.x, py) ?? w
   // Only a body that moves up hits the top. One that starts above it and falls is left to fall.
-  if (b.vy < 0 && b.y - w.bh < w.top) {
-    record(b, { kind: 'ceiling', vx: b.vx, vy: b.vy })
-    b.y = w.top + w.bh
-    b.vy = -b.vy * K.ceilingKeepY
+  if (b.vy < 0 && b.y - under.bh < under.top) {
+    // A touch that is as slow as a lean on a wall is no hit, so a corner does not rattle.
+    if (Math.hypot(b.vx, b.vy) >= K.wallMin)
+      record(b, { kind: 'ceiling', vx: b.vx, vy: b.vy })
+    b.y = under.top + under.bh
+    b.vy = Math.max(K.ceilingMin, -b.vy * K.ceilingKeepY)
     b.vx = b.vx * K.ceilingKeepX
   }
   if (b.vy <= 0)
@@ -368,16 +356,14 @@ export function step(b: BodyState, dt: number, w: World, segs?: readonly Segment
     b.x = px + (b.x - px) * bt
     b.y = best.y
   }
-  else if (b.y >= w.floor) {
-    best = { floor: true, y: w.floor }
-    b.y = w.floor
+  else if (b.y >= under.floor) {
+    best = { floor: true, y: under.floor }
+    b.y = under.floor
   }
   else {
     return undefined
   }
   record(b, { kind: 'land', vx: b.vx, vy: b.vy })
-  const move = recovery(b.x, b.vx, best.floor ? w.left : best.lo, best.floor ? w.right : best.hi)
-  b.recover = move === 0 ? undefined : move
   b.vy = 0
   b.vx = 0
   return best

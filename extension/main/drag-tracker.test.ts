@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { DragTracker, GRIP_GLIDE_MS } from './drag-tracker'
+import { DragTracker, GRIP_GLIDE_MS, STILL_POINTER_SPEED, withSway } from './drag-tracker'
 
 describe('drag tracker', () => {
   it('keeps the distance between the pointer and the window corner', () => {
@@ -93,5 +93,22 @@ describe('drag tracker', () => {
     expect(drag.speed(100)).toEqual({ x: 400, y: 0 })
     expect(drag.speed(1000)).toEqual({ x: 0, y: 0 })
     expect(new DragTracker().speed(0)).toEqual({ x: 0, y: 0 })
+  })
+})
+
+describe('the swing of her body in a release (PRO-1246)', () => {
+  it('adds the swing to the pointer, and takes no speed away from a throw', () => {
+    expect(withSway({ x: 900, y: -200 }, { vx: 300, vy: -50 }, 400)).toEqual({ x: 1200, y: -250 })
+    expect(withSway({ x: 900, y: 0 }, { vx: -300, vy: 0 }, 400)).toEqual({ x: 900, y: 0 })
+  })
+
+  it('moves her a little under a still pointer, and does not throw her', () => {
+    expect(withSway({ x: 0, y: 0 }, { vx: 250, vy: 0 }, 400)).toEqual({ x: 250, y: 0 })
+    const most = withSway({ x: STILL_POINTER_SPEED / 2, y: 0 }, { vx: 900, vy: 300 }, 400)
+    expect(Math.hypot(most.x, most.y)).toBeLessThan(400)
+  })
+
+  it('is the pointer alone without a swing', () => {
+    expect(withSway({ x: 10, y: 20 }, undefined, 400)).toEqual({ x: 10, y: 20 })
   })
 })

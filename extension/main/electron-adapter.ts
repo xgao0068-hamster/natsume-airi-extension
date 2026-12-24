@@ -397,6 +397,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       getWorkArea: () => screen.getPrimaryDisplay().workArea,
       getWorkAreas: () => screen.getAllDisplays().map(display => display.workArea),
       getDisplayBounds: () => screen.getAllDisplays().map(display => display.bounds),
+      getDisplayRates: () => screen.getAllDisplays().map(display => display.displayFrequency),
     },
     listOfficialWindows,
     openOfficialChat,

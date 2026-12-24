@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { openControlSocket } from './control-socket'
+import { Director } from './director'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MainLayer } from './main-layer'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
@@ -133,6 +134,7 @@ interface SetupOptions {
   screens?: Rect[]
   /** The full frames of the displays. Without it the display port does not tell them. */
   displayBounds?: Rect[]
+  displayRates?: number[]
   openControl?: typeof openControlSocket
   /** What the file `moved` holds. A missing value is a missing file. */
   moved?: string
@@ -252,6 +254,7 @@ async function setup(options: SetupOptions = {}) {
       getWorkArea: () => screens[0] as Rect,
       getWorkAreas: () => screens.map(area => ({ ...area })),
       ...(options.displayBounds ? { getDisplayBounds: () => options.displayBounds!.map(area => ({ ...area })) } : {}),
+      ...(options.displayRates ? { getDisplayRates: () => [...options.displayRates!] } : {}),
     },
     watchOfficialWindows: (callback) => {
       shownWatchers.add(callback)
@@ -2132,6 +2135,23 @@ describe('main layer: the sounds of Hammerspoon', () => {
 describe('main layer: her own life (PRO-1241)', () => {
   const sent = (t: Fixture, type: string) => t.win().toStage.filter(message => message.type === type)
 
+  it('takes a talk and her words as someone being with her', async () => {
+    const attend = vi.spyOn(Director.prototype, 'attend')
+    cleanups.push(async () => attend.mockRestore())
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    for (const act of [
+      () => sendCommand(t.socketPath, { v: 1, type: 'say', text: 'x' }),
+      // No word of a face and nothing to say aloud is needed: the message itself counts.
+      async () => answer(socket, '......'),
+      async () => socket.receive({ type: 'output:gen-ai:chat:tool-call', data: {} }),
+    ]) {
+      attend.mockClear()
+      await act()
+      expect(attend).toHaveBeenCalled()
+    }
+  })
+
   it('takes a tap on the face as one on the head, and one on the skirt as not', async () => {
     const t = await startReady({ body: true })
     t.win().fromStage({ v: 1, type: 'body.tap', part: 'face' })
@@ -2277,5 +2297,40 @@ describe('her voice', () => {
     const t = await voiced('voice\n')
     await t.layer.dispose()
     expect(t.voices[0]!.killed).toBe(true)
+  })
+})
+
+describe('main layer: physics that has weight (PRO-1246)', () => {
+  const air = (seq: number, extra: Record<string, unknown> = {}) => ({ v: 1, type: 'body.frame', seq, x: 300, y: 200, standingOn: { kind: 'air' }, events: [], vx: 1500, vy: -300, ...extra })
+
+  it('tells the body how often each display draws', async () => {
+    const t = await startReady({ body: true, displayBounds: [WORK_AREA], displayRates: [144] })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    expect(t.children[0]?.sent.find(message => message.type === 'body.world')).toMatchObject({ displayRates: [144] })
+  })
+
+  it('passes the time to the landing and the change of speed of her window to the stage', async () => {
+    const t = await startReady({ body: true })
+    t.children[0]?.events.onMessage(air(1, { eta: 0.8 }))
+    expect(motions(t).at(-1)).toMatchObject({ state: 'air', eta: 0.8 })
+    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 2, x: 320, y: 200, standingOn: { kind: 'window', windowId: 8 }, events: [], jolt: { vx: 900, vy: 0 } })
+    expect(t.win().toStage).toContainEqual({ v: 1, type: 'motion.jolt', vx: 900, vy: 0 })
+  })
+
+  it('adds the swing of her body to the speed that she is let go with', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: 300, y: 200 })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: 300, y: 200, sway: { vx: 250, vy: 0 } })
+    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.release', vx: 250, vy: 0 })
+  })
+
+  it('goes home by the frames of a body that knows its world, and not at once', async () => {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    const away = { ...HOME, x: 5, y: 5 }
+    t.win().setBounds(away)
+    await sendCommand(t.socketPath, { v: 1, type: 'home' })
+    expect(t.win().bounds).toEqual(away)
+    expect(t.children[0]?.sent.at(-2)).toEqual({ v: 1, type: 'body.home', windowX: HOME.x, windowY: HOME.y })
   })
 })

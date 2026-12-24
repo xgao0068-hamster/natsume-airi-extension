@@ -13,11 +13,12 @@ import type { SpawnChild } from './supervisor'
 import type { SpawnVoice } from './voice-child'
 
 import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, TRIGGER_NAMES } from '../shared'
+import { THROW_SPEED } from '../shared/performances'
 import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
 import { openControlSocket } from './control-socket'
 import { Director } from './director'
-import { DragTracker } from './drag-tracker'
+import { DragTracker, withSway } from './drag-tracker'
 import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, workAreaFor, workAreaForDockX } from './geometry'
 import { createGuard, guardClock } from './guard'
 import { MouseGate } from './mouse-gate'
@@ -612,7 +613,7 @@ export class MainLayer {
         this.gate?.setRects(message.rects)
         return
       case 'drag':
-        this.handleDrag(window, message.phase, { x: message.x, y: message.y }, message.t)
+        this.handleDrag(window, message.phase, { x: message.x, y: message.y }, message.t, message.sway)
         return
       case 'stage.figure':
         this.figure = message.rect
@@ -810,7 +811,7 @@ export class MainLayer {
     this.deps.logger.warn(logLine('official-window-not-found'))
   }
 
-  private handleDrag(window: StageWindowPort, phase: 'start' | 'move' | 'end', pointer: Point, time?: number): void {
+  private handleDrag(window: StageWindowPort, phase: 'start' | 'move' | 'end', pointer: Point, time?: number, sway?: { vx: number, vy: number }): void {
     const now = this.deps.clock.now()
     if (phase === 'start') {
       const bounds = window.getBounds()
@@ -850,11 +851,12 @@ export class MainLayer {
     this.moveDragged(window, release.position, pointer)
     this.dragFrame = undefined
     const placed = window.getBounds()
+    const velocity = withSway(release.velocity, sway, THROW_SPEED)
     this.callBody({
       v: 1,
       type: 'body.release',
-      vx: release.velocity.x,
-      vy: release.velocity.y,
+      vx: velocity.x,
+      vy: velocity.y,
       windowX: placed.x,
       windowY: placed.y,
       x: pointer.x,
@@ -1083,6 +1085,7 @@ export class MainLayer {
   private handleAssistantMessage(text: string): void {
     if (this.disposed || this.quiet || !this.window)
       return
+    this.director.attend()
     // The later faces of the answer before this one are not shown over this one.
     this.clearFaceTimers()
     // Only counts and names go to the log. The text does not.
@@ -1098,6 +1101,7 @@ export class MainLayer {
   private handleToolCall(): void {
     if (this.disposed || this.quiet || !this.window)
       return
+    this.director.attend()
     const steps = planToolCall(this.reaction, this.deps.clock.now())
     this.deps.logger.info(logLine('chat-tool-call', { shown: steps.length > 0 }))
     this.runReaction(steps)
@@ -1255,7 +1259,9 @@ export class MainLayer {
         return
       case 'home': {
         const bounds = homeBounds(this.deps.display.getWorkArea(), this.scale)
-        window.setBounds(bounds)
+        // A body that knows its world moves her there without a jump. Without it the window goes at once.
+        if (!this.supervisor || this.lastWorldKey === undefined)
+          window.setBounds(bounds)
         this.supervisor?.send({ v: 1, type: 'body.home', windowX: bounds.x, windowY: bounds.y })
         this.supervisor?.send({ v: 1, type: 'body.stop' })
         return
@@ -1271,8 +1277,10 @@ export class MainLayer {
         return
       case 'say':
         // The text is only shown. It goes to the stage and nowhere else.
-        if (!this.quiet)
+        if (!this.quiet) {
+          this.director.attend()
           this.postToStage({ v: 1, type: 'bubble.show', text: command.text })
+        }
         return
       case 'react':
         this.react(command.name)
@@ -1381,6 +1389,9 @@ export class MainLayer {
       return
     // The frame position is the top left corner of the window. The scale is the one of the last `size`.
     this.moveWindow(window, { x: frame.x, y: frame.y })
+    // She keeps her balance on a window that moves. A quiet character adds nothing.
+    if (frame.jolt && !this.calmFlag().calm)
+      this.postToStage({ v: 1, type: 'motion.jolt', vx: frame.jolt.vx, vy: frame.jolt.vy })
     if (frame.events.includes('landed'))
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     this.showMotion(frame)
@@ -1443,6 +1454,8 @@ export class MainLayer {
     const workArea = this.deps.display.getWorkArea()
     const workAreas = this.deps.display.getWorkAreas().slice(0, LIMITS.displays)
     const displayBounds = this.deps.display.getDisplayBounds?.().slice(0, LIMITS.displays)
+    const displayRates = this.deps.display.getDisplayRates?.().slice(0, LIMITS.displays)
+      .map(rate => Number.isFinite(rate) ? Math.max(0, Math.min(1000, rate)) : 0)
     const ownWindowId = window.nativeId?.()
     const message: BodyInbound = {
       v: 1,
@@ -1451,6 +1464,7 @@ export class MainLayer {
       // With one display `workArea` says it all.
       ...(workAreas.length > 1 ? { workAreas: workAreas.map(area => ({ x: area.x, y: area.y, width: area.width, height: area.height })) } : {}),
       ...(displayBounds?.length ? { displayBounds } : {}),
+      ...(displayRates?.length ? { displayRates } : {}),
       windowWidth: bounds.width,
       windowHeight: bounds.height,
       windowX: bounds.x,
@@ -1484,6 +1498,7 @@ export class MainLayer {
     vy?: number,
     board = false,
     impact?: Extract<BodyOutbound, { type: 'body.frame' }>['impact'],
+    eta?: number,
   ): void {
     this.motion = state === 'landing' ? 'standing' : state
     this.board = state === 'sitting' && board
@@ -1496,6 +1511,7 @@ export class MainLayer {
       ...(vy === undefined ? {} : { vy }),
       ...(state === 'sitting' ? { board } : {}),
       ...(impact === undefined ? {} : { impact }),
+      ...(eta === undefined ? {} : { eta }),
       ...this.calmFlag(),
     })
   }
@@ -1511,7 +1527,7 @@ export class MainLayer {
       // A hit is not held back: it comes in one frame only.
       if (frame.impact || this.motion !== 'air' || now - this.lastAirMotionAt >= AIR_MOTION_INTERVAL_MS) {
         this.lastAirMotionAt = now
-        this.setMotion('air', frame.vx, frame.vy, false, frame.impact)
+        this.setMotion('air', frame.vx, frame.vy, false, frame.impact, frame.eta)
       }
       return
     }

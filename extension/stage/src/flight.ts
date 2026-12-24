@@ -36,9 +36,13 @@ export const LAND_LIGHT_MS = 450
 export const LAND_HEAVY_MS = 1300
 /** When she is caught, every offset is gone after this long. */
 export const CATCH_MS = 100
-/** Faster than this she tumbles, and she stops tumbling under the second speed. */
+/**
+ * Faster than this she tumbles. Under the second speed she brings the turn that runs to its end, when the time
+ * of the landing is not known.
+ */
 export const SPIN_SPEED = 1500
 export const SPIN_STOP_SPEED = 900
+/** At the full side speed, each direction of a turn shows for this long. A slower flight turns slower. */
 export const SPIN_STEP_MS = 150
 /** The most that she swings while she tumbles, in degrees. The window cuts her beyond that. */
 export const SPIN_TILT = 16
@@ -48,14 +52,30 @@ export const SPIN_TILT = 16
  */
 export const SPIN_YAWS: readonly number[] = Object.freeze([0, 45, 90, 180, -90, -45])
 export const SPIN_SHOWS_DIRECTIONS = true
+/** One turn at the full side speed. */
+export const SPIN_TURN_MS = SPIN_STEP_MS * SPIN_YAWS.length
+/** A flight with little side speed still turns at this share of the fastest turn. */
+const SPIN_SLOWEST = 0.4
+/** To end a turn in time she turns at most this much faster than at the full side speed. */
+const SPIN_HURRY = 2
+/** The turn is whole this long before the landing, which is about how far the spring of the tilt is behind. */
+const SPIN_LEAD_MS = 90
+/** A turn that is this little past a whole one goes back to it, and does not go once more around. */
+const SPIN_BACK = 0.25
 
 const FULL_SIDE_SPEED = 1800
 const FULL_FALL_SPEED = 2000
 /** The arms wave this many times a second when she starts to fall, and this many when she falls fast. */
 const WAVE_SLOW_HZ = 3
 const WAVE_FAST_HZ = 6.5
-/** How far a hit presses her flat. */
+/** How far the hardest hit presses her flat. */
 const BUMP_PRESS = 0.12
+/** A hit at this speed into what she hits, in points per second, presses all the way, and a slower one less. */
+export const BUMP_FULL_SPEED = 1000
+/** The press of the slowest hit, as a share of the hardest one. */
+const BUMP_LEAST = 0.3
+/** In a corner the hits come close together: a weaker one within this long adds nothing. */
+export const BUMP_AGAIN_MS = 200
 /**
  * How much a side may change in the air and on the landing: a stretch and a swing as much as an action that
  * stretches, the curl at the top, a hit, and a soft landing as much as a small crouch, and a hard landing as
@@ -74,6 +94,8 @@ export interface FlightInput {
   impact?: MotionImpact
   /** She is quiet, in a game, in do-not-disturb, or hidden. */
   calm?: boolean
+  /** In the air: the seconds until she lands, when it is known. */
+  eta?: number
 }
 
 export interface FlightFrame {
@@ -120,13 +142,15 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
   let vx = 0
   let vy = 0
   let launchUntil = Number.NEGATIVE_INFINITY
-  let bump: { at: number, kind: 'wall' | 'ceiling', side: number } | undefined
+  let bump: { at: number, kind: 'wall' | 'ceiling', side: number, strength: number } | undefined
   let land: { at: number, heavy: boolean, speed: number } | undefined
   let catching: { at: number, frame: Target } | undefined
   let rising = false
   let apexAt: number | undefined
   let peakFall = 0
-  let spin: { at: number, side: number } | undefined
+  /** The turns of the tumble, to the right above 0, and the whole turn that it ends at when she lands. */
+  let spin: { turn: number, side: number, target?: number } | undefined
+  let landingAt: number | undefined
   /** The angle of the waving of her arms. It is added up, so a change of speed does not jump. */
   let wave = 0
   let art: ArtPhase | undefined
@@ -150,6 +174,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
     rising = false
     apexAt = undefined
     spin = undefined
+    landingAt = undefined
     wave = 0
   }
 
@@ -180,6 +205,43 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
     if (land && nowMs - land.at < (land.heavy ? LAND_HEAVY_MS : LAND_LIGHT_MS))
       return 'land'
     return undefined
+  }
+
+  /** The whole turn that ends a turn that runs: the one just passed, or else the next one. */
+  function wholeAhead(turn: number, side: number): number {
+    return side > 0 ? Math.ceil(turn - SPIN_BACK) : Math.floor(turn + SPIN_BACK)
+  }
+
+  /**
+   * Moves the tumble on by `dt`. A faster side speed turns faster, and a hit on a side turns it the other
+   * way. With the time of the landing she comes to a whole turn just then, so she never snaps upright.
+   * It returns `false` when the tumble is over.
+   */
+  function turnOn(now: { turn: number, side: number, target?: number }, nowMs: number, dt: number): boolean {
+    if (Math.abs(vx) > 100)
+      now.side = vx < 0 ? -1 : 1
+    const rate = clamp(Math.abs(vx) / FULL_SIDE_SPEED, SPIN_SLOWEST, 1) / SPIN_TURN_MS
+    const most = SPIN_HURRY / SPIN_TURN_MS * dt
+    if (landingAt !== undefined) {
+      const left = Math.max(dt, landingAt - SPIN_LEAD_MS - nowMs)
+      const natural = now.turn + now.side * rate * left
+      // The end is chosen once, and again only when the flight changed a lot.
+      if (now.target === undefined || Math.abs(natural - now.target) > 0.75) {
+        const ahead = wholeAhead(now.turn, now.side)
+        now.target = now.side > 0 ? Math.max(ahead, Math.round(natural)) : Math.min(ahead, Math.round(natural))
+      }
+      now.turn += clamp((now.target - now.turn) * dt / left, -most, most)
+      return true
+    }
+    now.target = undefined
+    if (Math.hypot(vx, vy) >= SPIN_STOP_SPEED) {
+      now.turn += now.side * rate * dt
+      return true
+    }
+    const end = wholeAhead(now.turn, now.side)
+    const step = dt / SPIN_TURN_MS * 1.5
+    now.turn += clamp(end - now.turn, -step, step)
+    return Math.abs(end - now.turn) > 1e-3
   }
 
   /** What the flight asks of her in this phase, before the springs. */
@@ -229,7 +291,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
       }
       case 'bump': {
         const t = (nowMs - bump!.at) / BUMP_MS
-        const press = curve(t, [[0, 0], [0.25, 1], [0.6, -0.3], [1, 0]])
+        const press = curve(t, [[0, 0], [0.25, 1], [0.6, -0.3], [1, 0]]) * bump!.strength
         const wall = bump!.kind === 'wall'
         return {
           values: { eyeOpenL: -1, eyeOpenR: -1, headZ: -bump!.side * 0.6 * press, headY: wall ? 0 : -0.7 * press, armL: 0.7 * press, armR: 0.7 * press },
@@ -313,11 +375,14 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
           }
         }
         peakFall = Math.max(peakFall, vy)
+        landingAt = input.eta === undefined || !Number.isFinite(input.eta) ? undefined : nowMs + input.eta * 1000
         const impact = input.impact
         if (impact && impact.kind !== 'land') {
+          const into = Math.abs(impact.kind === 'wall' ? impact.vx : impact.vy)
+          const strength = clamp(into / BUMP_FULL_SPEED, BUMP_LEAST, 1)
           // The side that she hit is the one that she flew toward.
-          bump = { at: nowMs, kind: impact.kind, side: Math.sign(impact.vx) }
-          spin = undefined
+          if (!bump || nowMs - bump.at >= BUMP_AGAIN_MS || strength > bump.strength)
+            bump = { at: nowMs, kind: impact.kind, side: Math.sign(impact.vx), strength }
         }
         return
       }
@@ -373,19 +438,18 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
 
       const speed = Math.hypot(vx, vy)
       const flying = phase === 'launch' || phase === 'rise' || phase === 'apex' || phase === 'fall'
-      if (!flying || options.reducedMotion)
+      if (state !== 'air' || options.reducedMotion)
         spin = undefined
-      else if (!spin && speed >= SPIN_SPEED)
-        spin = { at: nowMs, side: vx < 0 ? -1 : 1 }
-      else if (spin && speed < SPIN_STOP_SPEED)
-        spin = undefined
+      else if (!spin && flying && speed >= SPIN_SPEED && (landingAt === undefined || landingAt - nowMs >= SPIN_TURN_MS / 2))
+        spin = { turn: 0, side: vx < 0 ? -1 : 1 }
       let yaw: number | undefined
+      if (spin && !turnOn(spin, nowMs, dt))
+        spin = undefined
       if (spin) {
-        const turns = (nowMs - spin.at) / (SPIN_STEP_MS * SPIN_YAWS.length)
-        target.body.tilt = spin.side * SPIN_TILT * Math.sin(2 * Math.PI * turns)
+        target.body.tilt = SPIN_TILT * Math.sin(2 * Math.PI * spin.turn)
         if (SPIN_SHOWS_DIRECTIONS) {
-          const step = Math.floor((nowMs - spin.at) / SPIN_STEP_MS) % SPIN_YAWS.length
-          yaw = SPIN_YAWS[spin.side > 0 ? step : (SPIN_YAWS.length - step) % SPIN_YAWS.length]
+          const share = spin.turn - Math.floor(spin.turn)
+          yaw = SPIN_YAWS[Math.round(share * SPIN_YAWS.length) % SPIN_YAWS.length]
         }
       }
 

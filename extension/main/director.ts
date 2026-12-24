@@ -110,7 +110,8 @@ export class Director {
   /** She was thrown, and has not landed yet. */
   private inThrow = false
   private ledgeAt = Number.NEGATIVE_INFINITY
-  private lastActivity: number
+  /** When someone was with her last. The scenes and the evening sky go by it. */
+  private attendedAt: number
   private speaking = false
   private readonly timers = new Map<'blink' | 'gaze', TimerHandle>()
   /** The reaction that waits for her to stand after a landing. */
@@ -118,7 +119,7 @@ export class Director {
   private running = false
 
   constructor(private readonly options: DirectorOptions) {
-    this.lastActivity = options.clock.now()
+    this.attendedAt = options.clock.now()
     this.life = new Life({
       clock: options.clock,
       guard: (name, callback) => options.guard?.(name, callback) ?? callback,
@@ -130,7 +131,8 @@ export class Director {
       calm: options.calm,
       speaking: () => this.speaking,
       reacting: () => this.reacting,
-      touchedAt: () => this.lastActivity,
+      attendedAt: () => this.attendedAt,
+      greet: () => void this.trigger('greet'),
       pointer: () => options.pointer?.(),
       idle: () => options.idle?.(),
       fullscreen: () => options.fullscreen?.() ?? false,
@@ -142,7 +144,7 @@ export class Director {
     if (this.running)
       return
     this.running = true
-    this.lastActivity = this.options.clock.now()
+    this.attend()
     this.life.start()
     this.schedule('blink', BLINK_MIN_MS, BLINK_SPREAD_MS, () => this.blink())
     this.schedule('gaze', GAZE_MIN_MS, GAZE_SPREAD_MS, () => this.glance())
@@ -180,7 +182,14 @@ export class Director {
     this.life.reset()
   }
 
+  /** Someone is with her now: a talk goes on, or her words are shown. */
+  attend(): void {
+    this.attendedAt = this.options.clock.now()
+  }
+
   setSpeaking(speaking: boolean): void {
+    if (speaking || this.speaking)
+      this.attend()
     const began = speaking && !this.speaking
     this.speaking = speaking
     if (began)
@@ -218,8 +227,18 @@ export class Director {
     return this.body === 'held' || this.body === 'air'
   }
 
-  /** Does one thing now, when nothing of a higher priority holds her. It returns whether it did. */
+  /**
+   * Does one thing now, when nothing of a higher priority holds her. It returns whether it did. A reaction
+   * to the desktop or to a talk that she shows counts as someone being with her.
+   */
   play(performance: Performance, priority: Priority): boolean {
+    const played = this.perform(performance, priority)
+    if (played && priority === PRIORITY.desktop)
+      this.attend()
+    return played
+  }
+
+  private perform(performance: Performance, priority: Priority): boolean {
     const now = this.options.clock.now()
     if (this.options.calm() || (this.aloft && priority < PRIORITY.body))
       return false
@@ -284,7 +303,7 @@ export class Director {
   private faded(strength: 'small' | 'eyes'): boolean {
     if (strength === 'small') {
       const moves = ['nod', 'glanceLeft', 'glanceRight'] as const
-      return this.play({ action: moves[Math.min(moves.length - 1, Math.floor(this.options.random() * moves.length))]! }, PRIORITY.desktop)
+      return this.perform({ action: moves[Math.min(moves.length - 1, Math.floor(this.options.random() * moves.length))]! }, PRIORITY.desktop)
     }
     if (this.options.calm() || this.aloft || this.reacting)
       return false
@@ -307,7 +326,7 @@ export class Director {
   /** A tap on one part of her. */
   pet(part: PetPart): void {
     const now = this.options.clock.now()
-    this.lastActivity = now
+    this.attendedAt = now
     if (this.options.calm() || this.aloft)
       return
     // With her back turned, or about to turn it: a hand on her head turns her round at once, and she is shy.
@@ -330,7 +349,7 @@ export class Director {
     const now = this.options.clock.now()
     if (!this.rubs.push(point, onHead, now) || this.aloft)
       return
-    this.lastActivity = now
+    this.attendedAt = now
     if (this.life.stopSulk()) {
       this.forgetAfter()
       this.play({ face: 'shy' }, PRIORITY.body)
@@ -386,7 +405,7 @@ export class Director {
     const before = this.body
     switch (state) {
       case 'held': {
-        this.lastActivity = now
+        this.attendedAt = now
         this.body = 'held'
         if (before !== 'held') {
           this.forgetAfter()

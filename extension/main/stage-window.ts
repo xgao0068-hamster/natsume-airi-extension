@@ -79,4 +79,6 @@ export interface DisplayPort {
   getWorkAreas: () => Rect[]
   /** Full display rectangles in screen points. */
   getDisplayBounds?: () => Rect[]
+  /** How often each display draws, in the order of `getDisplayBounds`. */
+  getDisplayRates?: () => number[]
 }

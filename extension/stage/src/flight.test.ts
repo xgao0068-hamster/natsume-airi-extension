@@ -121,8 +121,8 @@ describe('what the body shows in each phase (PRO-1235)', () => {
   it('is pressed flat toward what she hits, and springs back', () => {
     for (const [kind, key] of [['wall', 'sx'], ['ceiling', 'sy']] as const) {
       const t = driver()
-      t.run('air', { vx: 900, vy: -600 }, 300)
-      const bump = t.run('air', { vx: -300, vy: 100, impact: { kind, vx: 900, vy: -600 } }, 250)
+      t.run('air', { vx: 1200, vy: -1200 }, 300)
+      const bump = t.run('air', { vx: -300, vy: 100, impact: { kind, vx: 1200, vy: -1200 } }, 250)
       expect(Math.min(...of(bump, frame => frame.body[key])), kind).toBeLessThan(-0.07)
       expect(Math.min(...of(bump, frame => frame.values.eyeOpenL)), kind).toBeLessThan(-0.6)
     }
@@ -225,5 +225,60 @@ describe('caught, calm, and reduced motion (PRO-1235)', () => {
     expect(most(launch)).toBeLessThanOrEqual(0.1 + 1e-9)
     expect(most([...apex, ...hit])).toBeLessThanOrEqual(0.12 + 1e-9)
     expect(most(land)).toBeLessThanOrEqual(0.22 + 1e-9)
+  })
+})
+
+describe('the throw follows the flight (PRO-1246)', () => {
+  /** A flight of this many seconds, with the time to the landing in each message. */
+  function flightOf(t: ReturnType<typeof driver>, seconds: number, vx: number): FlightFrame[] {
+    const frames: FlightFrame[] = []
+    for (let ms = 0; ms < seconds * 1000; ms += 16)
+      frames.push(...t.run('air', { vx, vy: -200, eta: seconds - ms / 1000 }, 16))
+    return frames
+  }
+
+  it('brings the tumble to a whole turn just as she lands, with no jump', () => {
+    for (const [seconds, vx] of [[0.8, 1700], [1.3, 2400], [1.7, -1900]] as const) {
+      const t = driver()
+      t.run('held', {}, 100)
+      const frames = flightOf(t, seconds, vx)
+      const tilts = of(frames, frame => frame.body.tilt)
+      expect(Math.max(...tilts.map(Math.abs)), `${seconds}`).toBeGreaterThan(6)
+      expect(Math.abs(tilts.at(-1)!), `${seconds}`).toBeLessThan(3)
+      expect([0, undefined], `${seconds}`).toContain(frames.at(-1)!.yaw)
+      const steps = tilts.slice(1).map((tilt, i) => Math.abs(tilt - tilts[i]!))
+      expect(Math.max(...steps), `${seconds}`).toBeLessThan(4)
+    }
+  })
+
+  it('turns faster when she flies faster to the side', () => {
+    const turned = (vx: number) => {
+      const t = driver()
+      t.run('held', {}, 100)
+      const yaws = t.run('air', { vx, vy: -1500 }, 600).map(frame => frame.yaw).filter(yaw => yaw !== undefined)
+      return yaws.filter((yaw, i) => i > 0 && yaw !== yaws[i - 1]).length
+    }
+    expect(turned(1800)).toBeGreaterThan(turned(700))
+  })
+
+  const pressOf = (speed: number) => {
+    const t = driver()
+    t.run('air', { vx: speed, vy: 0 }, 300)
+    const bump = t.run('air', { vx: -speed / 2, vy: 0, impact: { kind: 'wall', vx: speed, vy: 0 } }, 250)
+    return -Math.min(...of(bump, frame => frame.body.sx))
+  }
+
+  it('is pressed flatter by a faster hit', () => {
+    expect(pressOf(1200)).toBeGreaterThan(pressOf(350) * 1.8)
+  })
+
+  it('is not pressed again by the weaker hit that follows at once in a corner', () => {
+    const trace = (second: boolean) => {
+      const t = driver()
+      t.run('air', { vx: 1200, vy: 0 }, 300)
+      t.run('air', { vx: -600, vy: 0, impact: { kind: 'wall', vx: 1200, vy: 0 } }, 48)
+      return t.run('air', { vx: -600, vy: 0, ...(second ? { impact: { kind: 'ceiling' as const, vx: -600, vy: -300 } } : {}) }, 300)
+    }
+    expect(trace(true)).toEqual(trace(false))
   })
 })

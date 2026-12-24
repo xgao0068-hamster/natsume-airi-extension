@@ -143,7 +143,11 @@ export const stageInboundSchema = variant('type', [
     board: optional(boolean()),
     impact: optional(impact),
     calm: optional(boolean()),
+    /** In the air: the seconds until she lands, when it is known. */
+    eta: optional(bounded(0, 60)),
   }),
+  /** The window that she is on changed its speed by this much, in points per second, with `vy` downward. */
+  strictObject({ v: version, type: literal('motion.jolt'), vx: velocity, vy: velocity }),
   /**
    * The line that shows where she will sit while she is held. It is drawn at the top edge of a window, or at the
    * board below it, from `x1` to `x2`. The coordinates are screen points, so the stage can follow its own window
@@ -183,6 +187,8 @@ export const stageOutboundSchema = variant('type', [
      * from it, because messages that waited arrive together.
      */
     t: optional(eventTime),
+    /** With `end`: the speed of the swing of her body about the pointer, in points per second. */
+    sway: optional(strictObject({ vx: velocity, vy: velocity })),
   }),
   strictObject({ v: version, type: literal('chat.open') }),
   strictObject({ v: version, type: literal('menu.open'), x: coordinate, y: coordinate }),
@@ -298,6 +304,11 @@ export const bodyInboundSchema = variant('type', [
     windowX: coordinate,
     windowY: coordinate,
     figure: rectangle,
+    /**
+     * How often each display draws, in the order of `displayBounds`, 0 when the system does not say. With it she
+     * is drawn between the steps of the physics, at the rate of the display that she is on.
+     */
+    displayRates: optional(boundedArray(bounded(0, 1000), LIMITS.displays)),
     /** Where the seat line and the soles are when she sits, in window coordinates. Without it she does not sit. */
     sit: optional(strictObject({ seatY: coordinate, bottom: coordinate })),
     ownWindowId: optional(pipe(number(), integer(), minValue(1), maxValue(0xFFFFFFFF))),
@@ -343,6 +354,7 @@ export const FALL_REASONS = [
   'windows-lost',
   'unreadable',
   'game',
+  'slid-off',
   'unknown',
 ] as const
 export type FallReason = typeof FALL_REASONS[number]
@@ -383,6 +395,10 @@ export const bodyOutboundSchema = variant('type', [
     vy: optional(velocity),
     /** She sits on a window she was put on by hand. `below` is true when she sits on the board below the top edge. */
     sitting: optional(strictObject({ below: boolean() })),
+    /** The window that she is on changed its speed by this much since the last frame, in points per second. */
+    jolt: optional(strictObject({ vx: velocity, vy: velocity })),
+    /** In the air: the seconds until she lands, when it is known. */
+    eta: optional(bounded(0, 60)),
     /** She hit something since the last frame. */
     impact: optional(impact),
     /** She left a window in this frame, and why. */

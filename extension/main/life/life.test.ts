@@ -1,17 +1,23 @@
 import type { DirectorStage } from '../director'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { AFTER_LIGHT_MS, Director } from '../director'
 import { FakeClock } from '../test-support'
-import { FADE_WINDOW_MS } from './fading'
 import { Petting, PETTING } from './petting'
+import { SceneRunner } from './runner'
 import { DAILY_SCENES } from './scenes'
-import { Energy, pickScene, RECENT_SCENES, sceneWeight } from './selector'
+import { Energy, pickScene, sceneWeight } from './selector'
+
+// The real pick, watched: what the director hands to it is checked.
+vi.mock('./selector', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./selector')>()
+  return { ...actual, pickScene: vi.fn(actual.pickScene) }
+})
 
 type Sent = Record<string, unknown>
 
-function setup(options: { hour?: number, random?: () => number } = {}) {
+function setup(options: { hour?: number, random?: () => number, guard?: (name: string, callback: () => void) => () => void } = {}) {
   const clock = new FakeClock()
   const sent: Sent[] = []
   const state = {
@@ -43,13 +49,14 @@ function setup(options: { hour?: number, random?: () => number } = {}) {
     pointer: () => state.pointer,
     idle: () => state.idle,
     fullscreen: () => state.fullscreen,
+    ...(options.guard ? { guard: options.guard } : {}),
   })
   const take = () => sent.splice(0)
   const run = (ms: number) => {
     clock.advance(ms)
     return take()
   }
-  return { clock, director, state, take, run }
+  return { clock, director, stage, state, take, run }
 }
 
 type Fixture = ReturnType<typeof setup>
@@ -99,7 +106,14 @@ describe('the daily scenes', () => {
     }
   })
 
-  const context = { now: 0, hour: 10, energy: 80, sitting: false, recent: [], lastRun: new Map<string, number>(), random: () => 0 }
+  it('have each of the kinds that must be there', () => {
+    const names = DAILY_SCENES.map(scene => scene.name)
+    // Looking round, a thought and its bulb, fighting sleep, on her toes, tidying and peering, humming.
+    for (const name of ['noise', 'idea', 'stayAwake', 'tiptoe', 'tidy', 'hum'])
+      expect(names).toContain(name)
+  })
+
+  const context = { ignoredMs: 10 * 60_000, now: 0, hour: 10, energy: 80, sitting: false, recent: [], lastRun: new Map<string, number>(), random: () => 0 }
 
   it('wait out their cooldown, and none of the last four comes again', () => {
     const [first] = DAILY_SCENES
@@ -107,18 +121,20 @@ describe('the daily scenes', () => {
     const lastRun = new Map([[first!.name, 0]])
     expect(pickScene(DAILY_SCENES, { ...context, now: first!.cooldownMs - 1, lastRun })?.name).not.toBe(first!.name)
     expect(pickScene(DAILY_SCENES, { ...context, now: first!.cooldownMs, lastRun })?.name).toBe(first!.name)
-    const recent = DAILY_SCENES.slice(0, RECENT_SCENES).map(scene => scene.name)
-    expect(pickScene(DAILY_SCENES, { ...context, recent })?.name).toBe(DAILY_SCENES[RECENT_SCENES]!.name)
-    expect(pickScene(DAILY_SCENES.slice(0, RECENT_SCENES), { ...context, recent })).toBeUndefined()
+    const recent = DAILY_SCENES.slice(0, 4).map(scene => scene.name)
+    expect(pickScene(DAILY_SCENES, { ...context, recent })?.name).toBe(DAILY_SCENES[4]!.name)
+    expect(pickScene(DAILY_SCENES.slice(0, 4), { ...context, recent })).toBeUndefined()
+    // The one before the last four may come again.
+    expect(pickScene(DAILY_SCENES.slice(0, 5), { ...context, recent: DAILY_SCENES.slice(0, 5).map(scene => scene.name) })?.name).toBe(first!.name)
   })
 
   it('come more in their part of the day, and by her energy', () => {
     const of = (name: string) => DAILY_SCENES.find(scene => scene.name === name)!
-    expect(sceneWeight(of('stayAwake'), 1, 80)).toBeGreaterThan(sceneWeight(of('stayAwake'), 14, 80) * 3)
-    expect(sceneWeight(of('stretch'), 8, 80)).toBeGreaterThan(sceneWeight(of('stretch'), 14, 80))
-    expect(sceneWeight(of('daydream'), 14, 80)).toBeGreaterThan(sceneWeight(of('daydream'), 8, 80))
-    expect(sceneWeight(of('tiptoe'), 14, 90)).toBeGreaterThan(sceneWeight(of('tiptoe'), 14, 10))
-    expect(sceneWeight(of('stayAwake'), 14, 10)).toBeGreaterThan(sceneWeight(of('stayAwake'), 14, 90))
+    expect(sceneWeight(of('stayAwake'), 1, 80, 600_000)).toBeGreaterThan(sceneWeight(of('stayAwake'), 14, 80, 600_000) * 3)
+    expect(sceneWeight(of('stretch'), 8, 80, 600_000)).toBeGreaterThan(sceneWeight(of('stretch'), 14, 80, 600_000))
+    expect(sceneWeight(of('daydream'), 14, 80, 600_000)).toBeGreaterThan(sceneWeight(of('daydream'), 8, 80, 600_000))
+    expect(sceneWeight(of('tiptoe'), 14, 90, 600_000)).toBeGreaterThan(sceneWeight(of('tiptoe'), 14, 10, 600_000))
+    expect(sceneWeight(of('stayAwake'), 14, 10, 600_000)).toBeGreaterThan(sceneWeight(of('stayAwake'), 14, 90, 600_000))
   })
 
   it('tire her on her feet, faster late at night, and rest her while she sits', () => {
@@ -139,8 +155,115 @@ describe('the daily scenes', () => {
     expect(seen[0]!.at).toBeGreaterThanOrEqual(120_000)
     for (let i = 1; i < seen.length; i += 1) {
       expect(seen[i]!.at - seen[i - 1]!.at).toBeGreaterThanOrEqual(120_000)
-      expect(seen.slice(Math.max(0, i - RECENT_SCENES), i).map(item => item.name)).not.toContain(seen[i]!.name)
+      expect(seen.slice(Math.max(0, i - 4), i).map(item => item.name)).not.toContain(seen[i]!.name)
     }
+  })
+
+  it('lean to the quiet ones of her own the longer she is left alone', () => {
+    const of = (name: string) => DAILY_SCENES.find(scene => scene.name === name)!
+    const weight = (name: string, minutes: number) => sceneWeight(of(name), 14, 80, minutes * 60_000)
+    expect(weight('daydream', 20)).toBeGreaterThan(weight('daydream', 1) * 3)
+    expect(weight('noise', 20)).toBeLessThan(weight('noise', 1) / 2)
+    expect(weight('daydream', 10)).toBeGreaterThan(weight('daydream', 4))
+    expect(weight('daydream', 60)).toBe(weight('daydream', 20))
+  })
+
+  /** What the director handed to the last pick, after `ms` more. */
+  function pickAfter(t: Fixture, ms: number) {
+    vi.mocked(pickScene).mockClear()
+    t.run(ms)
+    return vi.mocked(pickScene).mock.calls.at(-1)![1]
+  }
+  const weightOf = (name: string, { hour, energy, ignoredMs }: Parameters<typeof pickScene>[1]) =>
+    sceneWeight(DAILY_SCENES.find(scene => scene.name === name)!, hour, energy, ignoredMs)
+
+  it('are picked with her energy and the hour: sleepy ones come more when she is tired', () => {
+    const t = setup({ hour: 8 })
+    t.director.start()
+    const fresh = pickAfter(t, 4 * 60_000)
+    const tired = pickAfter(t, 60 * 60_000)
+    expect(fresh.energy).toBeGreaterThan(70)
+    expect(tired.energy).toBeLessThan(30)
+    // The same hour and the same time alone, so only the energy differs.
+    expect(weightOf('stayAwake', { ...tired, ignoredMs: fresh.ignoredMs })).toBeGreaterThan(weightOf('stayAwake', fresh) * 2)
+
+    t.state.hour = 1
+    const night = pickAfter(t, 10 * 60_000)
+    expect(night.hour).toBe(1)
+    expect(weightOf('stayAwake', night)).toBeGreaterThan(weightOf('stayAwake', { ...night, hour: 8 }) * 3)
+    expect(weightOf('stretch', night)).toBeLessThan(weightOf('stretch', { ...night, hour: 8 }))
+  })
+
+  it('are picked with the time that nobody has been with her: a talk, her words, or a full reaction', () => {
+    const t = setup()
+    t.director.start()
+    expect(pickAfter(t, 30 * 60_000).ignoredMs).toBeGreaterThan(20 * 60_000)
+
+    const withHer: Array<() => void> = [
+      () => t.director.pet('body'),
+      () => t.director.attend(),
+      // The end of what she says counts too: a long talk does not leave her alone.
+      () => {
+        t.director.setSpeaking(true)
+        t.run(10 * 60_000)
+        t.director.setSpeaking(false)
+      },
+      () => void t.director.trigger('success'),
+      () => void t.director.play({ face: 'smile' }, 1),
+    ]
+    for (const [index, act] of withHer.entries()) {
+      t.run(10 * 60_000)
+      act()
+      expect(pickAfter(t, 4 * 60_000).ignoredMs, `${index}`).toBeLessThanOrEqual(4 * 60_000)
+    }
+
+    // The second of a kind only gets a nod: that is not being with her.
+    t.director.trigger('screenshot')
+    t.run(10 * 60_000)
+    expect(t.director.trigger('screenshot')).toBe(true)
+    expect(pickAfter(t, 4 * 60_000).ignoredMs).toBeGreaterThan(10 * 60_000)
+  })
+
+  it('go on to the next one after a step that throws', () => {
+    const t = setup({
+      random: seeded(),
+      guard: (_name, callback) => () => {
+        try {
+          callback()
+        }
+        catch {}
+      },
+    })
+    const { face } = t.stage
+    let failed = false
+    t.stage.face = (...args) => {
+      if (!failed) {
+        failed = true
+        throw new Error('the stage is gone')
+      }
+      face(...args)
+    }
+    t.director.start()
+    const seen = scenes(t, 20 * 60_000)
+    expect(failed).toBe(true)
+    expect(seen.length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('end also when a step throws', () => {
+    const clock = new FakeClock()
+    let done = false
+    const runner = new SceneRunner({
+      clock,
+      guard: (_name, callback) => callback,
+      perform: () => {
+        throw new Error('no stage')
+      },
+      front: () => {},
+    })
+    expect(() => runner.start({ name: 'one', label: 'one', steps: [{ ms: 100 }] }, { onDone: () => (done = true) })).toThrow('no stage')
+    clock.advance(100)
+    expect(done).toBe(true)
+    expect(runner.running).toBeUndefined()
   })
 
   it('go on after a short interruption, and are dropped after a long one', () => {
@@ -250,6 +373,19 @@ describe('the watch of the pointer', () => {
     t.state.pointer = { x: -300, y: 0 }
     expect(facings(t.run(4000))).toEqual([-45])
   })
+
+  it('comes to the front and blinks on the way to the other side', () => {
+    const t = watching()
+    t.state.pointer = { x: -300, y: 0 }
+    expect(facings(t.run(4000))).toEqual([-45])
+    t.state.pointer = { x: 300, y: 0 }
+    const seen = t.run(4000)
+    expect(facings(seen)).toEqual([0, 45])
+    const front = seen.findIndex(item => item.facing === 0)
+    const blink = seen.findIndex((item, index) => index > front && item.action === 'blink')
+    expect(blink).toBeGreaterThan(front)
+    expect(blink).toBeLessThan(seen.findIndex(item => item.facing === 45))
+  })
 })
 
 describe('away and back', () => {
@@ -299,6 +435,40 @@ describe('away and back', () => {
       t.run(20_000)
     }
     expect(wakes).toEqual(['wake', 'wake', 'wake', 'wake', 'wakeShort'])
+
+    // The next day the full one is back.
+    t.state.slept += 24 * 60 * 60_000
+    t.run(30_000)
+    t.state.idle = { seconds: 300, locked: false }
+    t.run(1500)
+    t.state.idle = { seconds: 0, locked: false }
+    t.run(2000)
+    expect(t.director.scene).toBe('wake')
+  })
+
+  it('keeps the greeting, and does not count the wake, when she does not get to stand', () => {
+    const t = setup()
+    t.director.start()
+    for (let i = 0; i < 5; i += 1) {
+      t.director.motion('sitting')
+      t.state.idle = { seconds: 400, locked: true }
+      t.run(2000)
+      t.state.idle = { seconds: 0, locked: false }
+      t.director.unlocked()
+      expect(t.director.trigger('greet')).toBe(false)
+      t.take()
+      // The greetings fade, so a later one is a nod or a glance.
+      const seen = t.run(5000)
+      expect(t.director.scene).toBeUndefined()
+      expect(faces(seen).length + actions(seen).length + seen.filter(item => item.gaze !== undefined).length, `${i}`).toBeGreaterThan(0)
+      t.director.motion('standing')
+      t.run(20_000)
+    }
+    t.state.idle = { seconds: 300, locked: false }
+    t.run(1500)
+    t.state.idle = { seconds: 0, locked: false }
+    t.run(2000)
+    expect(t.director.scene).toBe('wake')
   })
 
   it('takes a greeting that comes before the unlock, or after it, into the wake', () => {
@@ -460,6 +630,29 @@ describe('the evening sky', () => {
     expect(facings(t.run(60 * 60_000))).not.toContain(180)
   })
 
+  it('comes again the next day', () => {
+    const t = evening()
+    expect(facings(t.run(15 * 60_000))).toContain(180)
+    expect(facings(t.run(20 * 60_000))).not.toContain(180)
+    t.state.slept += 24 * 60 * 60_000
+    expect(facings(t.run(15 * 60_000))).toContain(180)
+  })
+
+  it('waits for ten minutes after a talk, her words, or a full reaction', () => {
+    for (const act of [
+      (t: Fixture) => t.director.attend(),
+      (t: Fixture) => t.director.setSpeaking(true),
+      (t: Fixture) => void t.director.trigger('success'),
+    ]) {
+      const t = evening()
+      t.run(9 * 60_000)
+      act(t)
+      t.director.setSpeaking(false)
+      expect(facings(t.run(9 * 60_000))).not.toContain(180)
+      expect(facings(t.run(2 * 60_000))).toContain(180)
+    }
+  })
+
   it.each([16, 19])('does not come at %d', (hour) => {
     expect(facings(evening(hour).run(30 * 60_000))).not.toContain(180)
   })
@@ -489,7 +682,10 @@ describe('a desktop event that comes again', () => {
       expect(react()).toEqual([{ action: 'nod' }])
     for (let i = 0; i < 3; i += 1)
       expect(react()).toEqual([{ gaze: [-0.7, -0.2], eyesOnly: true }])
-    t.clock.advance(FADE_WINDOW_MS)
+    // Three hours after the last of them.
+    t.clock.advance(3 * 60 * 60_000 - 60_000)
+    expect(react()).toEqual([{ gaze: [-0.7, -0.2], eyesOnly: true }])
+    t.clock.advance(3 * 60 * 60_000)
     expect(faces(react())).toHaveLength(1)
   })
 

@@ -103,8 +103,9 @@ and gives the turn back on the way down, so that from the ears on it goes straig
 down, a hit on a side or on the top, and a light or a hard landing. It does not change the physics of the
 body process. When she falls, the arms wave, faster with the speed, and the hair and the skirt float up (the
 hair by `hair-swing.ts`, see "The hair").
-Over 1500 points per second she swings and shows one direction after another; `SPIN_SHOWS_DIRECTIONS`
-turns the change of direction off, and then she only swings. A catch in the air takes every offset away
+Over 1500 points per second she tumbles and shows one direction after another; `SPIN_SHOWS_DIRECTIONS`
+turns the change of direction off, and then she only swings. The tumble is faster for a faster side speed, and
+with `eta` it comes to a whole turn just as she lands. A hit presses her by the speed into what she hits. A catch in the air takes every offset away
 within 100 ms. With `calm` it does nothing. `art` in its frame names the pose that a later picture stands
 for: `rise`, `apex`, `fall`, or `land`.
 
@@ -133,12 +134,27 @@ has none. The canvas is no part of the hit region, so a press on a mark goes thr
 
 For the first 0.8 seconds of a face she does not blink, and an eye that the idle motion closes is opened.
 
+## Weight
+
+`pendulum.ts` has three small motions, and the scene adds them to the figure.
+
+- **Held.** The grip stays under the pointer and her body hangs from it as a pendulum: it lags when the pointer
+  sets off and swings two or three times after it stops. The scene takes the speed of the pointer from the drag,
+  and a catch in the air starts it with the speed that she had. The window edge limits the angle.
+- **On a window.** `motion.jolt` bends her against the change of speed of the window, and gives her knees.
+- **On the swing.** When she sits down on the board, and when she leaves it, the seat and she turn by the same
+  angle about the point over her on the window edge, at most 5 degrees, and die away in about 1.5 seconds. While she
+  sits it moves a little once in a while. It does not move while she is calm, or with reduced motion.
+
+With `calm` she does not hang or lean, and with reduced motion she does so less. None of the three raises the
+frame rate while she stands or sits.
+
 ## The offline preview
 
 `npm run preview:stage` serves the stage page on the loopback address without AIRI, with buttons for
-every face, action, pose, and direction, a light and a dark ground, and three sizes. 「丢起来」 runs a throw
-with the physics of the body process and the choices of the director; the window of the preview stays where it
-is. 「日常」 plays each scene of her own, one by one. It reads the Cubism
+every face, action, pose, and direction, a light and a dark ground, and three sizes. Under the stage is a small
+desktop of three displays with a few windows: 「丢起来」 runs the body process on it, with her place and her trail,
+and a drag with the mouse in the stage picks her up there. 「日常」 plays each scene of her own, one by one. It reads the Cubism
 Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
 
 ## A pose, its directions, and the hit region
@@ -202,7 +218,7 @@ not drop, and it comes up to full strength in 120 ms.
 
 The swing is drawn with SVG (`swingShapes` in `seat-hint.ts`): two twisted ropes from the top of the stage window,
 a wooden board with a lit top and a dark front on the seat line, knots, and a soft shadow. It is all behind her and
-takes no mouse. It drops from above in 250 ms with a small bounce, does not move while she sits, and fades when she
+takes no mouse. It drops from above in 250 ms with a small bounce, swings with her (see "Weight"), and fades when she
 leaves. With reduced motion it only fades.
 
 ### The gestures

@@ -12,7 +12,7 @@ import type { Scene, Side, Step } from './scenes'
 import type { DirectorStage } from '../director'
 
 import { Attention } from './attention'
-import { Away } from './away'
+import { Away, GREET_MERGE_MS } from './away'
 import { SceneRunner } from './runner'
 import { DAILY_SCENES, NAP_SCENE, skyScene, sulkScene, WAKE_SCENE, WAKE_SHORT_SCENE } from './scenes'
 import { Energy, pickScene, RECENT_SCENES, SCENE_GAP_SPREAD_MS, SCENE_MIN_GAP_MS, SCENE_RETRY_MS } from './selector'
@@ -50,8 +50,10 @@ export interface LifeHost {
   speaking: () => boolean
   /** A reaction runs or is about to. */
   reacting: () => boolean
-  /** When your hand was on her last. */
-  touchedAt: () => number
+  /** When someone was with her last: your hand, a talk, her own words, or a full reaction to the desktop. */
+  attendedAt: () => number
+  /** Plays a greeting that was taken into a wake which did not come. */
+  greet: () => void
   /** Where the pointer is from her head, in points, with `y` up. */
   pointer: () => Point | undefined
   idle: () => IdleState | undefined
@@ -67,6 +69,8 @@ export class Life {
   private readonly lastRun = new Map<string, number>()
   private timer: TimerHandle | undefined
   private wakeTimer: TimerHandle | undefined
+  /** When a greeting was taken in for a wake that has not begun. */
+  private heldGreetingAt: number | undefined
   private nextSceneAt = 0
   private idleReadAt = Number.NEGATIVE_INFINITY
   private skyDay = ''
@@ -204,7 +208,11 @@ export class Life {
 
   /** A greeting now is a part of the wake. */
   absorbsGreeting(): boolean {
-    return this.away.absorbsGreeting(this.host.wall())
+    const wall = this.host.wall()
+    const absorbed = this.away.absorbsGreeting(wall)
+    if (absorbed && this.runner.running !== 'wake')
+      this.heldGreetingAt = wall
+    return absorbed
   }
 
   /** Plays one scene by its name, for the preview. */
@@ -309,10 +317,25 @@ export class Life {
     this.wakeTimer = undefined
     if (this.host.calm())
       return
-    if (this.host.posture() === 'standing')
+    if (this.host.posture() === 'standing') {
+      this.heldGreetingAt = undefined
       this.runner.start(scene)
-    else if (tries > 1)
+    }
+    else if (tries > 1) {
       this.armWake(scene, WAKE_DELAY_MS, tries - 1)
+    }
+    else {
+      this.giveUpWake()
+    }
+  }
+
+  /** She did not get to stand: the wake does not count, and a greeting that it took in is played after all. */
+  private giveUpWake(): void {
+    this.away.unwake()
+    const at = this.heldGreetingAt
+    this.heldGreetingAt = undefined
+    if (at !== undefined && this.host.wall() - at < GREET_MERGE_MS)
+      this.host.greet()
   }
 
   private clearWake(): void {
@@ -339,7 +362,7 @@ export class Life {
     const hour = this.host.hour()
     const day = new Date(this.host.wall()).toDateString()
     if (hour < SKY_FROM_HOUR || hour >= SKY_TO_HOUR || this.skyDay === day || posture !== 'standing'
-      || now - this.host.touchedAt() < SKY_IGNORED_MS
+      || now - this.host.attendedAt() < SKY_IGNORED_MS
       || (pointer && Math.hypot(pointer.x, pointer.y) <= SKY_STARTLE))
       return false
     this.skyDay = day
@@ -368,6 +391,7 @@ export class Life {
       now,
       hour: this.host.hour(),
       energy: this.energy.value,
+      ignoredMs: now - this.host.attendedAt(),
       sitting: posture === 'sitting',
       recent: this.recent,
       lastRun: this.lastRun,

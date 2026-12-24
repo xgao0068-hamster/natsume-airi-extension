@@ -222,18 +222,24 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
 
 - A scene (`life/scenes.ts`) is a chain of faces and actions with pauses, 5 to 10 seconds long. One comes
   every 2 to 4 minutes. `life/selector.ts` picks it by weight: the part of the day, her energy (0 to 100; it
-  falls while she stands, faster late at night, and rises while she sits), a cooldown of its own, and none of
-  the last four. While she sits only the scenes that keep her front come.
+  falls while she stands, faster late at night, and rises while she sits), how long nobody has been with her,
+  a cooldown of its own, and none of the last four. While she sits only the scenes that keep her front come.
+- Someone is with her when your hand is on her, a talk goes on, she speaks or her words are shown, or a
+  reaction to the desktop plays in full. A faded reaction does not count. For 3 minutes after that the quiet
+  scenes of her own (`solo`: a thought, fighting sleep, tidying, a stretch, a daydream, her feet) weigh half
+  and the others one and a half. From then to 20 minutes her own ones grow to twice and the others fall to half.
 - A reaction interrupts a scene. It goes on when that takes at most 3 seconds, and else it is dropped.
 - A pointer within 400 points that stays for half a second gets her eyes, then her head, and after a while her
   body turns 45 degrees. She blinks before she turns back, and does not turn to the same side again within 30
-  seconds. A pointer that moves fast gets only her eyes.
+  seconds. When it goes to the other side, she comes to the front and blinks first. A pointer that moves fast
+  gets only her eyes.
 - After 5 minutes of system idle time she naps on her feet. When you are back she starts awake, in full four
-  times a day and then only with a lift of her head. A greeting at the unlock is a part of this.
+  times a day and then only with a lift of her head. A greeting at the unlock is a part of this. When she does
+  not get to stand in time, the wake does not count and the greeting plays by itself.
 - After a throw, once she has reacted, she turns her back for 10 seconds, glances, and turns round. A hand on
   her head turns her round at once.
 - When the window under her closes, she looks down before she falls, and up at where it was after.
-- From 17 to 19, after 10 minutes without your hand, she looks at the sky with her back to you, once a day.
+- From 17 to 19, after 10 minutes with nobody with her, she looks at the sky with her back to you, once a day.
 - A desktop event of the same kind within 3 hours is full the first time, then a nod or a glance twice, then
   only her eyes (`life/fading.ts`). Your hand and the answers of a talk do not fade.
 - With a full-screen window on her display she only breathes, blinks, and looks.
@@ -271,7 +277,8 @@ The nonactivating input panel joins the same Spaces. Its context menu opens at t
 on the current display.
 
 The main layer sends the body process `body.world` with the main work area (`workArea`), all work
-areas on multiple displays (`workAreas`), and the full display rectangles (`displayBounds`).
+areas on multiple displays (`workAreas`), the full display rectangles (`displayBounds`), and how often each
+display draws (`displayRates`).
 It also sends the size and position of the stage (`windowWidth`, `windowHeight`, `windowX`, `windowY`),
 the WindowServer ID (`ownWindowId`), the drawn figure (`figure`), and the seat line and soles
 (`sit`). The stage measures the figure and sit pose and sends them as `stage.figure`; the first
@@ -321,7 +328,15 @@ While she is held, each move of the pointer goes to the body process as `body.dr
 corner of the window, at most every 16 ms), and the speed of the pointer goes to the stage as `held` (at most every
 33 ms), which makes the body sway. The body process looks for a window to sit on and answers with `body.hint`: the
 main layer passes it to the stage as `seat.hint`, the line of the seat. A line that arrives after the drag ended is
-dropped, and `off` is always passed. `body.world` carries the seat line and the soles of the sit pose (`sit`) from
+dropped, and `off` is always passed.
+
+The `end` of a drag has `sway`, the speed of the swing of her body about the pointer. It is added to the speed of
+the pointer in `body.release` (`withSway` in `drag-tracker.ts`): a swing against a moving pointer takes no speed
+away, and a swing under a still pointer does not get to the speed of a throw.
+
+A frame with `jolt` (the window under her changed its speed) is passed on as `motion.jolt`, and an `air` frame
+passes `eta` (the seconds to the landing) in its `motion.set`. The command `home` does not move the window itself
+when the body process has its world: the frames of the body move her there in a short time. `body.world` carries the seat line and the soles of the sit pose (`sit`) from
 the stage. The grip point is not part of it.
 
 A frame with `sitting` makes `motion.set` with `sitting` (and `board` when she sits below the top edge of the
