@@ -57,6 +57,8 @@ export function texelKind(r: number, g: number, b: number, a: number): TexelKind
 const SAMPLES = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0.5, 0], [0, 0.5, 0.5], [0.5, 0, 0.5], [1 / 3, 1 / 3, 1 / 3]] as const
 /** A thin light rim of a strand has the colors of cloth. So a patch of cloth is this wide, in texels of a 1024 texture. */
 const PATCH = 2
+/** A patch of fewer points than this is a fleck of light on a strand, not a piece of the clothes. */
+const LEAST_PATCH = 12
 /** With less of the paint of the hair meshes in the colors of hair, the texture was not read right. */
 const LEAST_HAIR = 0.5
 /** With more of the points of the hair held than this, the rule does not fit the art. */
@@ -173,7 +175,7 @@ function clothOf(core: PaintCore, drawable: number, image: Pixels, count: { hair
     }
   }
 
-  const patches = patchesOf(triangles, found)
+  const patches = patchesOf(triangles, found).filter(patch => patch.length >= LEAST_PATCH)
   const patchAt = new Map(patches.flatMap((patch, at) => patch.map(vertex => [vertex, at] as const)))
   for (let size = -1; size < patchAt.size;) {
     size = patchAt.size
@@ -193,7 +195,7 @@ function clothOf(core: PaintCore, drawable: number, image: Pixels, count: { hair
     const inside = triangle.filter(vertex => patchAt.has(vertex)).length
     return inside > 0 && inside < 3 && !locks.has(at) ? [at * 3] : []
   })
-  return { patches, solid: found.size, seams }
+  return { patches, solid: patches.length > 0 ? found.size : 0, seams }
 }
 
 interface Candidate { drawable: number, vertex: number, point: Point }

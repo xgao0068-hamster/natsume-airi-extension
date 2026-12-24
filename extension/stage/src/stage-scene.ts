@@ -38,7 +38,7 @@ import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
 import { clampHead, gesturesToRelease, headLimitsOf, isLateGesture, swingValue, wantedPoseOf } from './gesture'
 import { bendTurnAt } from './hair-field'
-import { measureHair, shapeHair } from './hair-layer'
+import { hairHangsAt, measureHair, shapeHair } from './hair-layer'
 import { findPins } from './hair-paint'
 import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-preview'
 import { createHairSwing, turnKick } from './hair-swing'
@@ -438,7 +438,7 @@ export class StageScene {
     // The ids of the model, for the loose ends of the hair and the skirt. Each direction has its own.
     const ids = (core as unknown as { getModel: () => { parameters: { ids: string[] } } }).getModel().parameters.ids
     // No frame ran yet, so every parameter is at its default: the hair is measured as it rests.
-    loaded.hair = measureHair(core as unknown as HairCore, loaded.pose)
+    loaded.hair = hairHangsAt(loaded.angle.yawDeg) ? measureHair(core as unknown as HairCore, loaded.pose) : undefined
     this.pinPaintedClothes(loaded)
     const looseEnds = ids.filter(id => LOOSE_END.test(id) && !(loaded.hair && HAIR_OUTPUT.test(id)))
     let pullBack: (() => void) | undefined
@@ -464,7 +464,7 @@ export class StageScene {
       // The library puts the parameters back after the update, so the tilt is read here.
       if (loaded.hair?.perUnit)
         loaded.tilt = core.getParameterValueById('ParamAngleZ')
-      writeLift(core as unknown as LiftCore, looseEnds, this.thrown.lift)
+      writeLift(core as unknown as LiftCore, looseEnds, this.previewPose?.lift || this.thrown.lift)
       const speech = this.speech
       if (speech)
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
@@ -544,9 +544,9 @@ export class StageScene {
     this.hairSwing.step({
       nowMs: this.frameTime,
       moved: { x: now.x - seen.rest.x, y: now.y - seen.rest.y },
-      speed: this.windowSpeed,
+      speed: this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed,
       headHeight: head.chin - head.top,
-      lift: this.thrown.lift,
+      lift: this.previewPose?.lift || this.thrown.lift,
     })
   }
 

@@ -56,6 +56,16 @@ export interface HairModel {
   pins?: HairPins
 }
 
+/**
+ * Whether the hair of a direction of the body hangs: only the front does. In the art of the side directions the
+ * hair behind is cut out where the body covers it, and pieces of the clothes are painted into the same meshes.
+ * The art of the back has no body under the hair at all. Hair that moved there would show the holes and carry
+ * the pieces away, so it stays as the model has it.
+ */
+export function hairHangsAt(yawDeg: number): boolean {
+  return yawDeg === 0
+}
+
 /** The points in model units, with `y` turned down as on the screen. */
 function read(core: HairCore, vertices: readonly Vertex[]): Point[] {
   return vertices.map(([drawable, offset]) => {

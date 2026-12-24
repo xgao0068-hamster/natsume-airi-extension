@@ -110,10 +110,15 @@ export function hairWeight(kind: HairKind, depth: number, free: number): number 
 /** A turn under this is none, so that a head at rest moves no point. */
 export const DEAD_TURN = 0.5 * Math.PI / 180
 /** No lock gives back more than this, so that no triangle turns over even while she spins. */
-export const MAX_GIVE = 65 * Math.PI / 180
+export const MAX_GIVE = 45 * Math.PI / 180
+/**
+ * Giving back never takes a lock farther than this from straight down her body. A turn of the model and a
+ * wind that add up to more would squeeze the triangles of a mesh flat, or turn them over, and the hair would tear.
+ */
+export const MAX_LEAN = 45 * Math.PI / 180
 /** In a fall the tips rise by this share of their depth, and spread to the sides by this share of their distance. */
-const LIFT_RAISE = 0.18
-const LIFT_SPREAD = 0.12
+const LIFT_RAISE = 0.1
+const LIFT_SPREAD = 0.08
 /** The steps of a lock down to the free line, and how many such depths the steps reach. */
 const STEPS_PER_FREE = 16
 const REACH = 5
@@ -154,7 +159,11 @@ export function createHairDeform(kind: HairKind, { head, lines, swing, own, oute
     // Short locks swing as the short pendulum, and what is three free depths long as the long one.
     const hang = kind === 'front' ? swing.short : swing.short + (swing.long - swing.short) * smooth((depth / lines.free - 1) / 2)
     const off = model + outer(lines.root + depth) - hang
-    const beyond = Math.sign(off) * Math.min(MAX_GIVE, Math.max(0, Math.abs(off) - DEAD_TURN))
+    const wanted = Math.sign(off) * Math.min(MAX_GIVE, Math.max(0, Math.abs(off) - DEAD_TURN))
+    // The lock goes down at `model - give`.
+    const beyond = wanted < 0
+      ? Math.max(wanted, Math.min(0, model - MAX_LEAN))
+      : Math.min(wanted, Math.max(0, model + MAX_LEAN))
     const give = hairWeight(kind, depth, lines.free) * beyond
     moves ||= give !== 0
     // A step of the lock went down at the turn of the model, and now goes down at that turn less what it gives back.
