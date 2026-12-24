@@ -228,6 +228,8 @@ export interface StageSceneOptions {
 const shapeIntervalMs = 250
 /** While nothing swings and she only breathes, her outline as good as stands, so it is resampled less often. */
 const restShapeIntervalMs = 1000
+/** The moves of a bend are used again only while the model was drawn this recently. */
+const BEND_HELD_MS = 150
 /** The most frames a second while osu! is played. */
 const GAME_FPS = 30
 /** The side of one cell of the hit mask, in CSS pixels. */
@@ -859,12 +861,15 @@ export class StageScene {
     /** Whether the core worked out the meshes anew for this frame, and whether the last bend was left out. */
     let updated = true
     let bentAgain = false
+    /** When this model was drawn last: the moves of a model that was away are old. */
+    let drawnAt = Number.NEGATIVE_INFINITY
     internalModel.draw = (gl: WebGLRenderingContext) => {
       const toWindow = this.toFigure(loaded.model)
       // While nothing swings, the moves of the last bend are added to the new places of the meshes, and nothing
       // is worked out. Not twice in a row: a frame has new meshes from the core, or a new bend.
-      const again: boolean = this.quiet && updated && !bentAgain && memory.holds(toWindow)
+      const again: boolean = this.quiet && updated && !bentAgain && this.frameTime - drawnAt < BEND_HELD_MS && memory.holds(toWindow)
       bentAgain = again
+      drawnAt = this.frameTime
       if (again)
         this.meter.count('bendAgain')
       let hair: MeshLayer | undefined
