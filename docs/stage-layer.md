@@ -177,7 +177,9 @@ the stage draws at its moving rate.
 
 - **Rhythm.** `tempo.ts` has the speed curves of the actions as data, and which of them each action uses. A move
   starts slowly, goes fast, holds a beat, and comes back softly. The curves move no point of a track, so the cues
-  and the turns stay in time. The head arrives first, then the chest, the hips, and the arms.
+  and the turns stay in time. The head arrives first, then the chest, the hips, and the arms. The curtsy is the
+  exception (the `lead` curves and `bodyFirst`): her head, chest, and knees leave at once and together, so that it
+  shows in the first tenth of a second, while its art still fades in.
 - **Face.** `face-life.ts`: the brows go first, the eyes next, the mouth last, each a little past its place. A blush
   takes about a second. Between two faces there is a short face in between. The eyes jump and then adjust, shut at
   once and open slowly, and a blink comes twice now and then. Reduced motion has none of this order.

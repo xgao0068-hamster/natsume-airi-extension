@@ -235,10 +235,10 @@ function partOf(channel: Channel): Part {
 
 /** The time that the tracks of a part of a play are read at. */
 function partTime(current: Playing, part: Part, elapsed: number): number {
-  const duration = ACTIONS[current.name].durationMs
+  const { durationMs: duration, bodyFirst } = ACTIONS[current.name]
   // The mouth and the lids are not part of the look: they keep their own time.
   if (!current.idle || part === 'face' || BLINK_ACTIONS.includes(current.name))
-    return laggedTime(elapsed, duration, part === 'eyes' || part === 'face' ? 0 : MOTION_GROUPS[part].lagMs)
+    return laggedTime(elapsed, duration, part === 'eyes' || part === 'face' || (bodyFirst && part !== 'arm') ? 0 : MOTION_GROUPS[part].lagMs)
   const lead = Math.min(BODY_LEAD_MS, duration * LEAD_SHARE)
   // The chest leads the body. The hips and the arms arrive after it, in the same order as in a reaction.
   const after = part === 'eyes' || part === 'head' ? 0 : MOTION_GROUPS[part].lagMs - MOTION_GROUPS.body.lagMs

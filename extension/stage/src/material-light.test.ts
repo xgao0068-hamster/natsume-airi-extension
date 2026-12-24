@@ -26,6 +26,14 @@ const DRAWABLES = (readdirSync(MODELS, { recursive: true }) as string[])
     drawables: (JSON.parse(readFileSync(fileURLToPath(new URL(path, MODELS)), 'utf8')) as { Drawables: Array<{ Id: string, Name: string }> }).Drawables,
   }))
 
+/** The description of every model that the manifest of a pose names: one for each of its directions. */
+const NAMED = readdirSync(MODELS, { withFileTypes: true })
+  .filter(entry => entry.isDirectory())
+  .flatMap(({ name }) => {
+    const manifest = JSON.parse(readFileSync(fileURLToPath(new URL(`${name}/multi-angle-switch.json`, MODELS)), 'utf8')) as { angles: Array<{ model3: string }> }
+    return manifest.angles.map(angle => `${name}/${angle.model3.replace(/model3\.json$/, 'cdi3.json')}`)
+  })
+
 /** One texel of a color. */
 function paint([r, g, b]: readonly [number, number, number], a = 255): Pixels {
   return { width: 1, height: 1, data: [r, g, b, a] }
@@ -93,7 +101,7 @@ describe('the fault report of the light', () => {
 
 describe('which meshes get light', () => {
   it('gives the light of hair to the locks of every model, and nothing to her face, eyes, ears, or hands', () => {
-    expect(DRAWABLES.length).toBe(16)
+    expect(DRAWABLES.map(model => model.path).sort()).toEqual([...NAMED].sort())
     for (const { path, drawables } of DRAWABLES) {
       const ids = drawables.map(drawable => drawable.Id)
       // Each mesh as the gold of a bow, and then as the blue of a skirt.

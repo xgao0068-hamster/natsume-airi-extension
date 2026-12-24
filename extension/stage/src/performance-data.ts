@@ -364,6 +364,8 @@ export interface ActionDefinition extends ActionTracks {
   squash: number
   /** It may be played with left and right changed. */
   mirror?: boolean
+  /** The chest and the knees start with the head, not after it, so she moves at once after a click. */
+  bodyFirst?: boolean
   /** A quick action has stiffer springs, or they would swallow it. */
   stiffness?: number
   /** The turn of the body during the action, as steps `[t, degrees]`. 0 is the front. */
@@ -402,7 +404,7 @@ function both(channel: 'eyeOpen', track: Track): Partial<Record<Channel, Track>>
   return { [`${channel}L`]: track, [`${channel}R`]: track }
 }
 
-type ActionExtra = Partial<Pick<ActionDefinition, 'yaw' | 'front' | 'squash' | 'mirror' | 'stiffness' | 'cues' | 'lively'>>
+type ActionExtra = Partial<Pick<ActionDefinition, 'yaw' | 'front' | 'squash' | 'mirror' | 'stiffness' | 'cues' | 'lively' | 'bodyFirst'>>
 
 function action(
   name: ActionName,
@@ -744,6 +746,7 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
  * give, she leans in, her head goes down with her eyes shut in a smile, her hands go out to the hem, the skirt
  * is blown out, and she comes up with a smile. Down in 0.45 s, held 0.25 s, up in 0.5 s. `depth` is 1 for
  * the whole one, and less for the quiet one. On the seat (`front`) her height stays as it is.
+ * Her knees and her head start at once, so it shows while the model with the art is still fading in.
  */
 function curtsy(name: 'curtsy' | 'curtsyLight', label: string, depth: number, extra: ActionExtra = {}): ActionDefinition {
   const dip = (value: number): Track => keys([0.333, value * depth], [0.52, value * depth], [0.89, 0])
@@ -764,6 +767,7 @@ function curtsy(name: 'curtsy' | 'curtsyLight', label: string, depth: number, ex
     bow: dip(0.035),
   }, {
     stiffness: 1.4,
+    bodyFirst: true,
     front: {
       tracks: { ...face, headY: dip(-0.65), headZ: dip(0.25), gazeY: dip(-0.4), armL: dip(0.45), armR: dip(0.45) },
       body: { bow: dip(0.02) },

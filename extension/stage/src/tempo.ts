@@ -9,6 +9,9 @@
  * - `strike`: a move away from where it is. It starts slowly, goes fast, arrives, and holds a beat.
  * - `settle`: the way back to the rest. It leaves at once and ends softly.
  *
+ * The `lead` tempo is for an action that must show at once after a click: its strike leaves at once too,
+ * and holds no beat.
+ *
  * No step runs at a constant speed, and no track uses one curve for all of its steps, apart from the
  * actions of the `even` tempo: a breath, a sway, and a tremor are even by nature.
  */
@@ -43,12 +46,13 @@ export interface Tempo {
   beat: number
 }
 
-export type TempoName = 'even' | 'soft' | 'snap'
+export type TempoName = 'even' | 'soft' | 'snap' | 'lead'
 
 export const TEMPOS: Readonly<Record<TempoName, Tempo>> = Object.freeze({
   even: { windUp: smooth, strike: smooth, settle: smooth, beat: 0 },
   soft: { windUp: smoother, strike: skewed(1.25), settle: skewed(0.75), beat: 0.14 },
   snap: { windUp: smooth, strike: skewed(1.6), settle: skewed(0.7), beat: 0.22 },
+  lead: { windUp: smoother, strike: skewed(0.65), settle: skewed(0.75), beat: 0 },
 })
 
 /** The tempo of each action. */
@@ -104,8 +108,8 @@ export const ACTION_TEMPO: Readonly<Record<ActionName, TempoName>> = Object.free
   puffChest: 'soft',
   squirm: 'soft',
   jumpBack: 'snap',
-  curtsy: 'soft',
-  curtsyLight: 'soft',
+  curtsy: 'lead',
+  curtsyLight: 'lead',
   blink: 'even',
   blinkSlow: 'even',
   blinkDouble: 'even',
