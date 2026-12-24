@@ -64,6 +64,12 @@ export interface GestureCurve {
   rest?: number
 }
 
+/**
+ * How far each curtsy takes the hands of the art up with the corners of her skirt: `ParamCurtsy`, from 0 to 1,
+ * at the bottom. Above about 0.55 the hands leave the corners. When the art is mended, change it here.
+ */
+export const CURTSY_REACH = Object.freeze({ curtsy: 0.55, curtsyLight: 0.3 })
+
 /** What a hand gesture of the art needs. */
 export interface GestureDefinition {
   /** The name that the preview shows. */
@@ -83,6 +89,13 @@ export interface GestureDefinition {
   curves?: readonly GestureCurve[]
   /** The older action that plays in its place where the pose cannot show: while she sits or faces aside. */
   fallback?: 'stretch' | 'nod' | 'lookDown' | 'deepBreath'
+  /**
+   * For a pose that goes on an action with a body of its own. The action starts at once, and the pose shows
+   * only if its model is ready at that moment: she does not wait for it. The model loads with the stage and
+   * stays. `parameter` goes with how far her knees give, and `reach` has the actions that show the pose,
+   * each with the value of the parameter at the bottom.
+   */
+  knees?: { parameter: string, reach: Readonly<Record<string, number>> }
 }
 
 /**
@@ -139,12 +152,29 @@ export const GESTURES = Object.freeze({
     ],
     fallback: 'stretch',
   },
+  // The curtsy of PRO-1263, for the actions `curtsy` and `curtsyLight`. Her knees, her lean, and her bow are
+  // theirs (`stage/src/performance-data.ts`). The art has her two hands at the corners of her skirt.
+  curtsy: {
+    label: '提裙礼',
+    ms: 1350,
+    limits: { ParamAngleX: 8, ParamAngleY: 8, ParamAngleZ: 8 },
+    knees: { parameter: 'ParamCurtsy', reach: CURTSY_REACH },
+  },
 } satisfies Record<string, GestureDefinition>)
 export type GestureName = keyof typeof GESTURES
 export const GESTURE_NAMES = Object.keys(GESTURES) as GestureName[]
 
 export function isGesture(name: string): name is GestureName {
   return Object.hasOwn(GESTURES, name)
+}
+
+export function kneesOf(name: GestureName): GestureDefinition['knees'] {
+  return (GESTURES[name] as GestureDefinition).knees
+}
+
+/** The pose that an action shows, if it has one: a gesture shows its own, and a light form that of the whole one. */
+export function gestureOf(action: string): GestureName | undefined {
+  return isGesture(action) ? action : GESTURE_NAMES.find(name => Object.hasOwn(kneesOf(name)?.reach ?? {}, action))
 }
 
 /** Each action and how long it runs, in milliseconds. */
@@ -194,8 +224,7 @@ export const ACTION_MS = Object.freeze({
   puffChest: 2800,
   squirm: 3400,
   jumpBack: 2400,
-  // Her answer when you call Raycast (PRO-1262): down, a moment, and up.
-  curtsy: 1350,
+  // The light form of `curtsy`, her answer when you call Raycast (PRO-1262): down, a moment, and up.
   curtsyLight: 1350,
   blink: 220,
   blinkSlow: 700,

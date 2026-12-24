@@ -18,7 +18,7 @@ import type { PoseId } from './pose'
 import type { Spring } from './spring'
 import type { Tempo } from './tempo'
 
-import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, isGesture } from '../../shared/performances'
+import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, gestureOf, kneesOf } from '../../shared/performances'
 import { DRAWN_FROM, OWN_FACE_ACTIONS } from './drawn-face'
 import { BRIDGE_LEAD_MS, BRIDGE_MS, bridgeLook, bridgeWeight, createFaceWeights, createGazeJump, facePartOf, shimmerAt, startleShake } from './face-life'
 import { BODY_EPSILON, BODY_KEYS, limitSquash, REDUCED_FIGURE_SCALE } from './figure-motion'
@@ -161,8 +161,8 @@ function yawOf(name: ActionName, elapsedMs: number): number | undefined {
 }
 
 export interface PerformanceFrame {
-  /** The gesture that plays now, and how far into it she is. */
-  gesture?: { name: GestureName, elapsedMs: number }
+  /** The gesture that plays now, and how far into it she is. `knees` is what goes with her knees. */
+  gesture?: { name: GestureName, elapsedMs: number, knees?: number }
   values: ChannelValues
   /** The direction that an action asks for, or `undefined` for the direction she has. */
   yaw: number | undefined
@@ -207,6 +207,8 @@ interface Playing {
   cued: number
   /** She was picked up while it ran: its offsets of the whole character are gone. */
   noBody?: boolean
+  /** The art of its pose goes with it, for a pose that goes on a body of its own. */
+  art: boolean
   /** How large and how fast this play is, and whether left and right are changed. */
   amplitude: number
   rate: number
@@ -355,7 +357,7 @@ export function createPerformer(options: PerformerOptions = {}) {
     const amplitude = size()
     const rate = size()
     // A lively one plays in full also in a scene of her own: at the idle frame rate a hop stutters.
-    return { name, startedAt: nowMs, idle: idle && !ACTIONS[name].lively, cued: 0, front, amplitude, rate, mirrored: vary && ACTIONS[name].mirror === true && random() < 0.5 }
+    return { name, startedAt: nowMs, idle: idle && !ACTIONS[name].lively, cued: 0, front, art: true, amplitude, rate, mirrored: vary && ACTIONS[name].mirror === true && random() < 0.5 }
   }
 
   /** The blink or the action that is stopped goes on as a residual on the eyes, so that they do not jump. */
@@ -366,6 +368,24 @@ export function createPerformer(options: PerformerOptions = {}) {
       if (!CHANNEL_GROUPS[channel])
         residual[channel] = (residual[channel] ?? 0) + value
     }
+  }
+
+  /** How far her knees are down now, of the most that the action asks for, from 0 to 1. */
+  function kneeShare(name: ActionName): number {
+    const deepest = Math.min(0, ...(ACTIONS[name].body?.sy ?? []).map(([, value]) => value))
+    return deepest < 0 ? clamp((bodySprings.get('sy')?.value ?? 0) / deepest, 0, 1) : 0
+  }
+
+  /** The gesture of the action that plays. A pose that goes on a body of its own follows her knees. */
+  function gestureNow(current: Playing, nowMs: number): PerformanceFrame['gesture'] {
+    const name = gestureOf(current.name)
+    if (!name)
+      return undefined
+    const elapsedMs = timeOf(current, nowMs)
+    const follows = kneesOf(name)
+    if (!follows)
+      return { name, elapsedMs }
+    return current.art && !current.front ? { name, elapsedMs, knees: follows.reach[current.name]! * kneeShare(current.name) } : undefined
   }
 
   return {
@@ -429,7 +449,8 @@ export function createPerformer(options: PerformerOptions = {}) {
       return fresh
     },
 
-    play(name: ActionName, nowMs: number, idle = false): void {
+    /** `art` is `false` when an action plays without the pose that would go on it. */
+    play(name: ActionName, nowMs: number, idle = false, art = true): void {
       if (BLINK_ACTIONS.includes(name)) {
         const blink = name === 'blink' && random() < DOUBLE_BLINK_SHARE ? 'blinkDouble' : name
         if (nowMs - faceAt >= FACE_BLINK_HOLD_MS)
@@ -438,6 +459,7 @@ export function createPerformer(options: PerformerOptions = {}) {
       }
       release(playing, nowMs)
       playing = start(name, nowMs, idle, stance !== 'standing' && ACTIONS[name].front !== undefined, true)
+      playing.art = art
       squash = ACTIONS[name].squash
       limit = Math.max(limit, squash)
       stiffness = ACTIONS[name].stiffness ?? 1
@@ -465,8 +487,14 @@ export function createPerformer(options: PerformerOptions = {}) {
 
     /** The gesture that runs ends, smoothly. Another action goes on. */
     dropGesture(nowMs: number): void {
-      if (!playing || !isGesture(playing.name))
+      const name = playing && gestureOf(playing.name)
+      if (!playing || !name)
         return
+      // Such an action has a body of its own, which goes on without the art.
+      if (kneesOf(name)) {
+        playing.art = false
+        return
+      }
       release(playing, nowMs)
       playing = undefined
     },
@@ -650,7 +678,7 @@ export function createPerformer(options: PerformerOptions = {}) {
         const scale = options.reducedMotion && MOTION_CHANNELS.has(channel) ? REDUCED_MOTION_SCALE : 1
         values[channel] = clamp(values[channel]! * scale)
       }
-      const gesture = playing && isGesture(playing.name) ? { name: playing.name, elapsedMs: timeOf(playing, nowMs) } : undefined
+      const gesture = playing && gestureNow(playing, nowMs)
       return { values, yaw, busy, body, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS, ...(gesture ? { gesture } : {}), ...(cues.length > 0 ? { cues } : {}) }
     },
   }

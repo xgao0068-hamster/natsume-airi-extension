@@ -66,7 +66,7 @@ one, put its suite in `models/natsume/<name>/` and add one row to `GESTURES` in 
 a state of the body shows also needs a line in `poseOfMotion` (`src/pose.ts`) and its anchors.
 
 The standing pose has six directions. The carried pose (`carry`), the sit pose (`sit`), and the gestures (`wave`,
-`chin`, `hips`, `giggle`, `shush`, `readPaper`, `holdTea`, `bigStretch`) have the front only. Their
+`chin`, `hips`, `giggle`, `shush`, `readPaper`, `holdTea`, `bigStretch`, `curtsy`) have the front only. Their
 files are the runtime files of the art (the model, the moc, the texture, the physics, the display info, the
 expressions, and the motions). The layered source files and the check scripts are not in this repository.
 `models/natsume/pose-anchors.json` has the seat surface of the sit pose and the grip point of the carried pose, in
