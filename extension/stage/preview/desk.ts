@@ -198,17 +198,20 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
     timers.clear()
   }
 
-  /** Puts her on a floor, lets go with a speed, and can catch her again. */
-  function throwHer(x: number, vx: number, vy: number, catchAfterMs?: number): void {
+  /**
+   * Puts her on a floor, or `height` points above it, lets go with a speed after `holdMs` in the hand, and can
+   * catch her again.
+   */
+  function throwHer(x: number, vx: number, vy: number, catchAfterMs?: number, { height = 0, holdMs = 500 }: { height?: number, holdMs?: number } = {}): void {
     stop()
     if (!character)
       return
     const screen = SCREENS.find(s => x + WINDOW.width / 2 < s.x + 1920) ?? SCREENS[2]!
-    const y = screen.bottom - WINDOW.height
+    const y = screen.bottom - WINDOW.height - height
     trail = []
     const pointer = grab(x, y)
     say('拎起')
-    later(500, () => {
+    later(holdMs, () => {
       // The main layer sends the speed of the hand, and the body does the rest.
       character?.release(vx, vy, x, y, pointer.x, pointer.y)
       if (catchAfterMs !== undefined) {

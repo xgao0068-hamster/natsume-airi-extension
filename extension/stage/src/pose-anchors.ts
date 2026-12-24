@@ -1,7 +1,9 @@
 import type { StandFit } from './placement'
-import type { PoseId } from './pose'
+import type { AirPoseId, PoseId } from './pose'
 
 import { array, literal, number, object, optional, parse, pipe, tuple } from 'valibot'
+
+import { AIR_POSE_IDS, isAirPose } from './pose'
 
 /**
  * The anchors of the sit pose and the carried pose.
@@ -21,11 +23,13 @@ export const poseAnchorsFormat = 'natsume-live2d-pose-anchors-v1'
 
 const pair = tuple([number(), number()])
 
+const airSchema = object({ head_offset_px: pair, body_center_xy: pair })
+
 const anchorsSchema = object({
   format: literal(poseAnchorsFormat),
   canvas: object({ width: pipe(number()), height: pipe(number()) }),
   poses: object({
-    standing: object({ foot_ground_y: number(), chin_y: optional(number()), headband_top_y: optional(number()), eye_y: optional(number()) }),
+    standing: object({ foot_ground_y: number(), chin_y: optional(number()), headband_top_y: optional(number()), eye_y: optional(number()), body_center_xy: optional(pair) }),
     sit: object({
       head_offset_px: pair,
       seat_surface_y: number(),
@@ -35,7 +39,11 @@ const anchorsSchema = object({
       head_offset_px: pair,
       grip_point_xy: pair,
       shoe_tips_y: array(number()),
+      body_center_xy: optional(pair),
     }),
+    toss_up: optional(airSchema),
+    fall_flail: optional(airSchema),
+    land_cushion: optional(airSchema),
   }),
 })
 
@@ -58,6 +66,13 @@ export interface PoseAnchors {
     headOffset: readonly [number, number]
     gripPoint: readonly [number, number]
   }
+  /** The head offsets of the poses of the air. A pose that is not there has its head at the standing head. */
+  air: Partial<Record<AirPoseId, { headOffset: readonly [number, number] }>>
+  /**
+   * The middle of her body in the canvas of the poses that a change goes between in a throw, so that the change
+   * does not move her. A pose that is not there is not moved.
+   */
+  bodyCenters: Partial<Record<PoseId, readonly [number, number]>>
 }
 
 /** Parses the anchors. It throws when the JSON is not a `natsume-live2d-pose-anchors-v1` file. */
@@ -65,7 +80,22 @@ export function parsePoseAnchors(json: unknown): PoseAnchors {
   const anchors = parse(anchorsSchema, json)
   if (!(anchors.canvas.width > 0 && anchors.canvas.height > 0))
     throw new Error('Pose anchors have a canvas without a size')
+  const air: PoseAnchors['air'] = {}
+  const bodyCenters: PoseAnchors['bodyCenters'] = {}
+  if (anchors.poses.standing.body_center_xy)
+    bodyCenters.standing = anchors.poses.standing.body_center_xy
+  if (anchors.poses.carry.body_center_xy)
+    bodyCenters.carry = anchors.poses.carry.body_center_xy
+  for (const id of AIR_POSE_IDS) {
+    const pose = anchors.poses[id]
+    if (!pose)
+      continue
+    air[id] = { headOffset: pose.head_offset_px }
+    bodyCenters[id] = pose.body_center_xy
+  }
   return {
+    air,
+    bodyCenters,
     canvas: { width: anchors.canvas.width, height: anchors.canvas.height },
     standingFootY: anchors.poses.standing.foot_ground_y,
     standingChinY: anchors.poses.standing.chin_y,
@@ -110,6 +140,8 @@ export function canvasPointInWindow(fit: StandFit, pivot: Point, canvasX: number
 
 /** How far the head of a pose is from the standing head. A pose with no anchors, such as a gesture, has it at the standing head. */
 export function headOffsetOf(anchors: PoseAnchors, pose: PoseId): readonly [number, number] {
+  if (isAirPose(pose))
+    return anchors.air[pose]?.headOffset ?? [0, 0]
   return pose === 'sit' || pose === 'carry' ? anchors[pose].headOffset : [0, 0]
 }
 

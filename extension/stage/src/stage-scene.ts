@@ -43,10 +43,12 @@ import type { BreathCore } from './breath'
 import type { Inertia, InertiaCore, LiftCore } from './inertia'
 import type { MeshCapture, MeshCore, MeshLayer } from './mesh-deform'
 import type { MotionPart } from './motion-speed'
+import type { Picture } from './model-texture'
 import type { ChannelValues } from './performance-data'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, gestureOf, GESTURES, isGesture, kneesOf, resolveFaceName } from '../../shared/performances'
 import { frameIn } from '../../shared/stage-frame'
+import { AIR_BLINK_MS, AIR_KEEP_MS, AIR_LIMITS, airChannels, airFadeMs, airInUse, airPoseValues, createAirMotion, createAlignment, loadsAir, wantedBodyPose } from './air-pose'
 import { createBodyTurn, speakingYaw } from './body-turn'
 import { createBreath, writeBreath } from './breath'
 import { clothLines, clothRuleOf, createClothDeform, measureCloth, NATSUME_CLOTH } from './cloth-field'
@@ -97,9 +99,10 @@ import {
   resolveMultiAngleModelUrl,
   runAngleTurn,
 } from './multi-angle'
+import { installModelTextures, ModelTextureResource } from './model-texture-resource'
 import { OpacityFilter } from './opacity-filter'
 import { artInWindow, computeStandFit, faceRegion } from './placement'
-import { anchorsUrl, POSES, PRELOAD_POSE_IDS, poseManifestUrl, poseOfMotion } from './pose'
+import { AIR_POSE_IDS, anchorsUrl, isAirPose, POSES, PRELOAD_POSE_IDS, poseManifestUrl, poseOfMotion } from './pose'
 import { canvasPointInWindow, headOffsetOf, parsePoseAnchors, poseChinInWindow, poseFit, poseGeometry } from './pose-anchors'
 import { createPoseMotion, writePose } from './pose-motion'
 import { applyResolution } from './resolution'
@@ -127,7 +130,8 @@ import { createWalkView, WALK_VIEW, writeWalkBody, writeWalkStep } from './walk-
  * `walk-view.ts` (her side while she walks).
  *
  * The scene keeps three suites: the standing pose (six directions), the carried pose, and the sit pose
- * (the front only for each). The suite of a gesture loads when she does it and is released after a while. The standing front loads first, and the page is ready after it. The carried
+ * (the front only for each). The suite of a gesture loads when she does it and is released after a while, and so
+ * do the three of the air, which load as she is picked up. The standing front loads first, and the page is ready after it. The carried
  * and the sit pose load next in the background, then the other standing directions, and each model gets its
  * texture on the graphics card at once. So a change of pose is a crossfade between models that are ready.
  */
@@ -253,8 +257,11 @@ function reasonsOf(moving: Readonly<Record<string, boolean>>): string[] {
 }
 /** The parameters of the eye openings. */
 const EYE_OPEN = ['ParamEyeLOpen', 'ParamEyeROpen'] as const
-/** Room for the standing directions, carried pose, seated pose, curtsy, and two gestures (one fades into the next) in one Cubism heap. */
-const cubismHeapBytes = 128 * 1024 * 1024
+/**
+ * Room for the standing directions, carried pose, seated pose, curtsy, two gestures (one fades into the next), and
+ * the three poses of the air in one Cubism heap.
+ */
+const cubismHeapBytes = 160 * 1024 * 1024
 
 let unsafeEvalInstalled = false
 
@@ -292,12 +299,35 @@ function errorCode(prefix: string, error: unknown): string {
   return `${prefix}:${name}`.slice(0, 60)
 }
 
+/** Lets a frame be drawn. A window that is hidden gets no frames, so it goes on after a while. */
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    const late = window.setTimeout(resolve, 100)
+    requestAnimationFrame(() => window.setTimeout(() => {
+      window.clearTimeout(late)
+      resolve()
+    }, 0))
+  })
+}
+
 /** The widest picture of a texture that is read for the clothes in the hair. The rule was set at this size. */
 const readWidth = 1024
 
 /** The plain pixels of a texture of a model. */
-function readPixels(texture: { baseTexture: { resource?: unknown } }): Pixels {
-  const source = (texture.baseTexture.resource as { source: CanvasImageSource & { width: number, height: number } }).source
+async function readPixels(texture: { baseTexture: { resource?: unknown } }): Promise<Pixels> {
+  const { resource } = texture.baseTexture
+  if (!(resource instanceof ModelTextureResource))
+    return pixelsOf((resource as { source: CanvasImageSource & Picture }).source)
+  const { picture, done } = await resource.store.measure()
+  try {
+    return pixelsOf(picture as CanvasImageSource & Picture)
+  }
+  finally {
+    done()
+  }
+}
+
+function pixelsOf(source: CanvasImageSource & Picture): Pixels {
   const canvas = document.createElement('canvas')
   canvas.width = Math.min(readWidth, source.width)
   canvas.height = Math.round(source.height * canvas.width / source.width)
@@ -365,11 +395,21 @@ export class StageScene {
   private drawn: DrawnFrame | undefined
   /** The throw: what her body does from the launch to the landing. */
   private readonly flight = createFlight({ reducedMotion: prefersReducedMotion() })
-  private thrown: FlightFrame = { phase: undefined, art: undefined, values: {}, body: {}, yaw: undefined, lift: 0, airborne: false, active: false }
+  private thrown: FlightFrame = { phase: undefined, art: undefined, drawn: false, values: {}, body: {}, yaw: undefined, lift: 0, airborne: false, active: false }
   /** The face, the action, and the throw together: what the models are written with. */
   private values: ChannelValues = {}
   private readonly inertia = createInertia()
   private push: Readonly<Inertia> = { side: 0, up: 0 }
+  /** What the models of the air get in this frame, and the move that keeps her in place as one comes in. */
+  private readonly airMotion = createAirMotion()
+  private airWrites: ReturnType<ReturnType<typeof createAirMotion>['step']> = {}
+  private readonly alignment = createAlignment()
+  /** How far each model is moved from the place of its pose, in canvas pixels. */
+  private readonly shifts = new WeakMap<Model, { x: number, y: number }>()
+  /** Until then her eyes are shut, over a change to or from a model of the air. */
+  private airBlinkUntil = Number.NEGATIVE_INFINITY
+  private airLoading = false
+  private airUsedAt = Number.NEGATIVE_INFINITY
   /** The speed of the body in the air, for what the physics feels. */
   private airSpeed = { x: 0, y: 0 }
   private readonly hairSwing = createHairSwing({ reducedMotion: prefersReducedMotion() })
@@ -666,6 +706,7 @@ export class StageScene {
     if (!core || !runtime)
       throw new Error('cubism-runtime-missing')
     await runtime.ready()
+    installModelTextures(error => options.onFault(errorCode('texture-decode-failed', error)))
     // Growing the Core 5-r.3 heap can leave existing models' parameter and mesh views
     // pointing at the previous buffer. Reserve before constructing the first model.
     core.Memory.initializeAmountOfMemory(cubismHeapBytes)
@@ -732,7 +773,8 @@ export class StageScene {
 
     const generation = this.generation
     const first = suite.selector.update(this.bodyTurn.yawDeg)
-    const loaded = await this.loadAngle(suite, first, generation)
+    // Nothing is on the screen yet, so the first model waits for no frame.
+    const loaded = await this.loadAngle(suite, first, generation, true)
     if (!loaded || this.destroyed)
       throw new Error('stage-destroyed')
 
@@ -745,11 +787,16 @@ export class StageScene {
     void this.preloadAll(suite, generation)
   }
 
-  /** Loads one direction, hidden, and gives it the placement and the hooks of the scene. */
-  private loadAngle(suite: Suite, angle: MultiAngle, generation: number): Promise<Loaded | undefined> {
+  /**
+   * Loads one direction, hidden, and gives it the placement and the hooks of the scene. The work on the page is
+   * done in steps with a frame between them, so that she does not stop while she is held; `atOnce` does it in one.
+   * Its textures are on the graphics card when it is there.
+   */
+  private loadAngle(suite: Suite, angle: MultiAngle, generation: number, atOnce = false): Promise<Loaded | undefined> {
     const already = suite.loaded.get(angle.switchId)
+    // Pixi takes a texture off the card that was not drawn for long: it is decoded again before the model shows.
     if (already)
-      return Promise.resolve(already)
+      return this.onCard(already) ? Promise.resolve(already) : this.upload(already, nextFrame).then(() => already)
     const pending = suite.loading.get(angle.switchId)
     if (pending)
       return pending
@@ -764,10 +811,17 @@ export class StageScene {
         }
 
         const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0, lids: EYE_OPEN.map(() => createEyelid()), eyeOpen: { eyeR: 1, eyeL: 1 } }
-        this.prepare(loaded, suite.manifest.switchParameter)
+        const pause = atOnce ? () => Promise.resolve() : nextFrame
+        await pause()
+        await this.prepare(loaded, suite.manifest.switchParameter, pause)
         this.meterModel(loaded)
         model.anchor.set(0.5, 0.5)
         model.visible = false
+        await this.upload(loaded, pause)
+        if (this.destroyed || generation !== this.generation) {
+          model.destroy({ children: true })
+          return undefined
+        }
         suite.loaded.set(angle.switchId, loaded)
         this.figure.addChild(model)
         this.placeModel(loaded)
@@ -793,16 +847,19 @@ export class StageScene {
   }
 
   /** Hooks one model into the frame: the faces and actions, the switch parameter, the mouth, and the bend. */
-  private prepare(loaded: Loaded, switchParameter: string): void {
+  private async prepare(loaded: Loaded, switchParameter: string, pause: () => Promise<void>): Promise<void> {
     const internalModel = loaded.model.internalModel
     const core = internalModel.coreModel
     // The ids of the model, for the loose ends of the hair and the skirt. Each direction has its own.
     const ids = (core as unknown as { getModel: () => { parameters: { ids: string[] } } }).getModel().parameters.ids
     // No frame ran yet, so every parameter is at its default: the hair is measured as it rests.
     loaded.hair = hairHangsAt(loaded.angle.yawDeg) ? measureHair(core as unknown as HairCore, loaded.pose) : undefined
-    const images = this.readTextures(loaded.model)
+    const images = await this.readTextures(loaded.model, pause)
+    await pause()
     this.pinPaintedClothes(loaded, images)
+    await pause()
     this.prepareSheen(loaded, images)
+    await pause()
     const clothes = clothRuleOf(loaded.pose)
     if (clothes) {
       ;(core as unknown as { update: () => void }).update()
@@ -812,8 +869,14 @@ export class StageScene {
       ;(core as unknown as { update: () => void }).update()
       loaded.seatCloth = measureCloth(core as unknown as ClothCore, loaded.angle.yawDeg, { ...hairRuleOf(loaded.pose), ...NATSUME_CLOTH })
     }
+    await pause()
     this.refine(loaded)
-    const looseEnds = ids.filter(id => LOOSE_END.test(id) && !(loaded.hair && HAIR_OUTPUT.test(id)))
+    await pause()
+    // A model of the air draws its own arms, waist, and float: see `air-pose.ts`.
+    const air = isAirPose(loaded.pose) ? loaded.pose : undefined
+    // What the art of the air floats with is written by its physics, so nothing is added to it.
+    const looseEnds = air ? [] : ids.filter(id => LOOSE_END.test(id) && !(loaded.hair && HAIR_OUTPUT.test(id)))
+    const valuesNow = (): ChannelValues => air ? airChannels(this.values) : this.values
     let pullBack: (() => void) | undefined
     const places = placesOf(ids)
     // The idle motion carries the breath, so the SDK breath is replaced, or she would breathe twice. The
@@ -821,7 +884,7 @@ export class StageScene {
     // skirt follow the head and the body, and nothing adds up from frame to frame.
     ;(internalModel as unknown as { breath: { updateParameters: () => void } }).breath = {
       updateParameters: () => {
-        writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'early')
+        writePerformance(core as unknown as PerformanceCore, valuesNow(), this.speech !== undefined, this.frame.eyesHeld, 'early')
         if (this.breathFrame)
           writeBreath(core as unknown as BreathCore, this.breathFrame)
         writeWalkBody(core as unknown as WalkCore, this.walkLook)
@@ -835,8 +898,8 @@ export class StageScene {
       pullBack?.()
       pullBack = undefined
       core.setParameterValueById(switchParameter, loaded.angle.switchId)
-      writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'late')
-      writePose(core, this.poseValues)
+      writePerformance(core as unknown as PerformanceCore, valuesNow(), this.speech !== undefined, this.frame.eyesHeld, 'late')
+      writePose(core, air ? airPoseValues(this.poseValues) : this.poseValues)
       writeWalkStep(core as unknown as WalkCore, this.walkLook, this.crossfader.fading)
       this.writePreview(core as unknown as HairCore)
       writeLift(core as unknown as LiftCore, looseEnds, this.previewPose?.lift || this.thrown.lift)
@@ -850,11 +913,22 @@ export class StageScene {
         for (const { parameter, value } of gestureValues(loaded.pose, elapsedMs, this.reducedMotion, gesture?.knees, gesture?.size))
           core.setParameterValueById(parameter, value)
       }
+      const write = air && this.airWrites[air]
+      if (write) {
+        for (const [parameter, value] of Object.entries(write.set))
+          core.setParameterValueById(parameter, value)
+        if (write.headY !== 0)
+          core.addParameterValueById('ParamAngleY', write.headY)
+      }
+      if (this.frameTime < this.airBlinkUntil) {
+        for (const id of EYE_OPEN)
+          core.setParameterValueById(id, 0)
+      }
       // What the motions, the face, and the action gave the eyes: they shut at once and open slowly.
       for (const [index, id] of EYE_OPEN.entries())
         core.setParameterValueById(id, loaded.lids[index]!.step(core.getParameterValueById(id), this.frameTime))
       // Last, so that nothing goes past what the art of the pose can show.
-      clampPose(core, limitsOf(loaded.pose))
+      clampPose(core, air ? AIR_LIMITS : limitsOf(loaded.pose))
       // Then the two models of a change into or out of a gesture stand at the same angles.
       if (sharesPlace(loaded.pose, loaded.angle.switchId)) {
         const change = this.crossfader.layers
@@ -924,9 +998,14 @@ export class StageScene {
   }
 
   /** The pictures of the textures of a model, or none when they cannot be read. */
-  private readTextures(model: Model): Pixels[] {
+  private async readTextures(model: Model, pause: () => Promise<void>): Promise<Pixels[]> {
     try {
-      return model.textures.map(readPixels)
+      const images: Pixels[] = []
+      for (const texture of model.textures) {
+        await pause()
+        images.push(await readPixels(texture))
+      }
+      return images
     }
     catch (error) {
       this.options.onFault(errorCode('textures-unread', error))
@@ -1251,9 +1330,7 @@ export class StageScene {
       if (this.destroyed || generation !== this.generation)
         return
       try {
-        const loaded = await this.loadAngle(suite, angle, generation)
-        if (loaded)
-          this.warmUp(loaded)
+        await this.loadAngle(suite, angle, generation)
       }
       catch (error) {
         // A direction that did not load loads again on its first turn.
@@ -1265,20 +1342,45 @@ export class StageScene {
       void this.showWantedPose()
   }
 
+  /** Whether every texture of a model is on the graphics card. */
+  private onCard(loaded: Loaded): boolean {
+    const { CONTEXT_UID } = this.app.renderer as Renderer
+    return loaded.model.textures.every(texture => texture.baseTexture._glTextures[CONTEXT_UID] !== undefined)
+  }
+
   /**
-   * Gives the textures of a model to the graphics card now. A model that is hidden is not drawn, so its
+   * Gives the textures of a model to the graphics card, one in a step. A model that is hidden is not drawn, so its
    * texture would go up at its first frame, and the change of pose would stop for that upload.
    */
-  private warmUp(loaded: Loaded): void {
-    if (loaded.model.visible)
-      return
+  private async upload(loaded: Loaded, pause: () => Promise<void>): Promise<void> {
     try {
-      for (const texture of loaded.model.textures)
-        (this.app.renderer as Renderer).texture.bind(texture.baseTexture, 0)
+      for (const texture of loaded.model.textures) {
+        await pause()
+        if (this.destroyed)
+          return
+        const renderer = this.app.renderer as Renderer
+        const base = texture.baseTexture
+        if (base._glTextures[renderer.CONTEXT_UID])
+          continue
+        if (base.resource instanceof ModelTextureResource)
+          await base.resource.store.load()
+        renderer.texture.bind(base, 0)
+      }
     }
     catch (error) {
       this.options.onFault(errorCode('warm-up-failed', error))
     }
+  }
+
+  /** While she is away from standing, the standing front stays on the card: she comes back to it in a move. */
+  private keepStanding(): void {
+    const { state } = this.motion
+    const front = this.suite?.loaded.get(0)
+    if (!front || state === 'standing' || state === 'sitting')
+      return
+    const { count } = (this.app.renderer as Renderer).textureGC
+    for (const texture of front.model.textures)
+      texture.baseTexture.touched = count
   }
 
   /** Reads the anchors of the poses and works out where they are in the window. Without them the poses show at the standing place. */
@@ -1384,7 +1486,8 @@ export class StageScene {
     if (!fit)
       return
     loaded.model.scale.set(fit.scale, fit.scale)
-    loaded.model.position.set(fit.x, fit.y)
+    const shift = this.shifts.get(loaded.model)
+    loaded.model.position.set(fit.x + fit.scale * (shift?.x ?? 0), fit.y + fit.scale * (shift?.y ?? 0))
   }
 
   private placeAll(): void {
@@ -1758,6 +1861,12 @@ export class StageScene {
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
     this.thrown = this.flight.step(this.frameTime)
+    this.airWrites = this.airMotion.step(this.frameTime, this.thrown)
+    const move = this.alignment.step(this.frameTime)
+    if (move && this.shown?.pose === move.pose) {
+      this.shifts.set(this.shown.model, move)
+      this.placeModel(this.shown)
+    }
     this.walkLook = this.walkView.step(this.frameTime)
     for (const cue of this.frame.cues ?? []) {
       if (cue.mark)
@@ -1778,6 +1887,8 @@ export class StageScene {
     this.updateWantedPose()
     this.easeHandover(deltaMS)
     this.releaseGestures()
+    this.releaseAir()
+    this.keepStanding()
     this.previewPose = this.preview && hairPreviewPose(this.preview.name, this.frameTime - this.preview.at)
     this.values = { ...this.frame.values }
     for (const [channel, value] of Object.entries(this.thrown.values) as Array<[keyof ChannelValues, number]>)
@@ -1878,6 +1989,7 @@ export class StageScene {
       streaks: this.streaking,
       walk: this.walkLook.walking,
       wobble: this.walkView.wobbling,
+      align: this.alignment.running,
     }
     // Not even anything slow: then only her breath and the air move her.
     this.quiet = !grooving && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && !Object.values(moving).some(Boolean)
@@ -2042,12 +2154,21 @@ export class StageScene {
     }
     if (loaded.pose === 'sit' && this.shown && this.shown.pose !== 'sit')
       this.soft.sit()
+    const from = this.shown?.pose
+    if (from) {
+      const now = performance.now()
+      this.shifts.set(loaded.model, this.alignment.begin(this.anchors, from, loaded.pose, now))
+      this.placeModel(loaded)
+      // The two models do not have their eyes at quite the same place: she blinks over the change.
+      if (isAirPose(from) || isAirPose(loaded.pose))
+        this.airBlinkUntil = now + AIR_BLINK_MS
+    }
     this.shown = loaded
     this.handover.begin()
     // A change that she hides is over while she is down with her eyes shut.
     const usual = left ?? crossfadeMs
     const hidden = this.frame.swapping && (isGesture(loaded.pose) || left !== undefined)
-    this.startCrossfade(loaded.model, hidden ? Math.min(usual, SWAP_FADE_MS) : usual)
+    this.startCrossfade(loaded.model, airFadeMs(from, loaded.pose, hidden ? Math.min(usual, SWAP_FADE_MS) : usual))
   }
 
   private async showAngle(suite: Suite, angle: MultiAngle): Promise<void> {
@@ -2106,10 +2227,8 @@ export class StageScene {
           return
         this.otherSuites.set(name, suite)
         const loaded = await this.loadAngle(suite, suite.manifest.angles[0]!, generation)
-        if (loaded) {
+        if (loaded)
           this.gestureUsedAt.set(name, performance.now())
-          this.warmUp(loaded)
-        }
       }
       catch (error) {
         this.options.onFault(errorCode('gesture-failed', error))
@@ -2120,6 +2239,67 @@ export class StageScene {
     })()
     this.gestureLoads.set(name, load)
     return load
+  }
+
+  // ---------------------------------------------------------------------------
+  // The poses of the air
+  // ---------------------------------------------------------------------------
+
+  private airReady(): boolean {
+    return AIR_POSE_IDS.every(id => (this.otherSuites.get(id)?.loaded.size ?? 0) > 0)
+  }
+
+  /**
+   * Loads the three models of the air, hidden, one after another, as she is picked up. A flight that starts before
+   * they are all there, or after one failed, goes with the make-do pose. The next time she is picked up tries again.
+   */
+  private async loadAir(): Promise<void> {
+    if (this.airLoading || this.airReady())
+      return
+    this.airLoading = true
+    const generation = this.generation
+    try {
+      for (const id of AIR_POSE_IDS) {
+        const suite = this.otherSuites.get(id) ?? await this.openSuite(POSES[id])
+        if (this.destroyed || generation !== this.generation)
+          return
+        this.otherSuites.set(id, suite)
+        await this.loadAngle(suite, suite.manifest.angles[0]!, generation)
+      }
+    }
+    catch (error) {
+      this.options.onFault(errorCode('air-failed', error))
+    }
+    finally {
+      this.airLoading = false
+      this.airUsedAt = performance.now()
+    }
+  }
+
+  /** Releases the models of the air a while after she is back on her feet, so that they cost nothing at rest. */
+  private releaseAir(): void {
+    if (this.airLoading)
+      return
+    const suites = AIR_POSE_IDS.flatMap(id => this.otherSuites.get(id) ?? [])
+    if (suites.length === 0)
+      return
+    const now = performance.now()
+    for (const suite of suites)
+      this.keepTextures(suite)
+    const visible = suites.some(suite => [...suite.loaded.values()].some(loaded => loaded.model.visible))
+    if (airInUse(this.motion.state, this.thrown, this.wantedPose, visible)) {
+      this.airUsedAt = now
+      return
+    }
+    if (now - this.airUsedAt < AIR_KEEP_MS)
+      return
+    for (const suite of suites) {
+      for (const { model } of suite.loaded.values()) {
+        this.figure.removeChild(model)
+        model.destroy({ children: true, texture: true, baseTexture: true })
+      }
+      this.otherSuites.delete(suite.pose)
+    }
   }
 
   /** Releases the gestures that were not on the screen for a while, and all but the last one that is off it. */
@@ -2164,7 +2344,7 @@ export class StageScene {
   /** The pose for the body and the gesture of this moment. */
   private updateWantedPose(): void {
     const front = (this.suite?.selector.current.switchId ?? 0) === 0
-    const pose = wantedPoseOf(this.motion.state, this.frame.gesture?.name, front)
+    const pose = wantedBodyPose(this.motion.state, this.frame.gesture?.name, front, this.thrown)
     if (pose === this.wantedPose)
       return
     this.wantedPose = pose
@@ -2198,15 +2378,17 @@ export class StageScene {
     if (!BLINK_ACTIONS.includes(name))
       this.actionTicket += 1
     const front = (this.suite?.selector.current.switchId ?? 0) === 0
-    const played = playedAction(name, this.motion.state, front)
+    // While a model of the air shows her landing, no gesture can show.
+    const state = this.thrown.drawn && this.thrown.art ? 'landing' : this.motion.state
+    const played = playedAction(name, state, front)
     const pose = gestureOf(played)
     // A curtsy does not wait for its model: her body starts now, and the art goes with it only if it is there.
     if (pose && kneesOf(pose)) {
       const ready = (this.otherSuites.get(pose)?.loaded.size ?? 0) > 0
-      this.startAction(played, idle, artGoesWith(pose, { state: this.motion.state, front, walking: this.walkLook.walking, ready }))
+      this.startAction(played, idle, artGoesWith(pose, { state, front, walking: this.walkLook.walking, ready }))
       return
     }
-    if (!isGesture(played) || wantedPoseOf(this.motion.state, played, front) !== played) {
+    if (!isGesture(played) || wantedPoseOf(state, played, front) !== played) {
       // A gesture whose pose cannot show here moves her head and body only.
       this.startAction(played, idle, !isGesture(played))
       return
@@ -2283,7 +2465,19 @@ export class StageScene {
     this.motion.set(state, now, vx, vy)
     if (state === 'landing')
       this.soft.land()
-    this.flight.set(state, now, { vx, vy, impact, calm, eta })
+    const makeDo = calm || this.reducedMotion || this.gameMode
+    const drawn = state === 'air' && !makeDo && this.airReady()
+    this.flight.set(state, now, { vx, vy, impact, calm, eta, drawn })
+    // The pose of the air comes from the flight, so the flight moves on before the pose is chosen.
+    if (drawn || this.thrown.drawn)
+      this.thrown = this.flight.step(now)
+    if (loadsAir(state, makeDo)) {
+      void this.loadAir()
+      // The standing front, to which she comes back, is decoded again now if the card let it go.
+      const front = this.suite?.manifest.angles[0]
+      if (this.suite && front && this.suite.loaded.has(front.switchId))
+        void this.loadAngle(this.suite, front, this.generation)
+    }
     this.airSpeed = state === 'air' ? { x: vx, y: vy } : { x: 0, y: 0 }
     this.windowSpeed = state === 'air' || state === 'held' ? { x: vx, y: vy } : { x: 0, y: 0 }
     this.updateFrameRate()

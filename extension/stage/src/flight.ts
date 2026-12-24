@@ -7,8 +7,10 @@
  * `main/director.ts`. While she is calm (quiet, in a game, in do-not-disturb, or hidden) it does nothing,
  * and she shows the same make-do air pose as before (`pose-motion.ts`).
  *
- * The art has no pose for the air yet. `art` names the pose that a later picture stands for, and it changes
- * at the points where that picture changes.
+ * `art` names the pose of the art that goes with the phase, and it changes at the points where the picture
+ * changes. When the stage has those poses, it says so as she leaves the ground (`drawn`): then they bend, crouch,
+ * and reach by themselves, and the body here only leans and sways the whole picture a little. Without them she
+ * flies with the make-do pose, and the numbers here do all of it. See `air-pose.ts`.
  */
 
 import type { MotionImpact } from '../../shared/messages'
@@ -47,11 +49,11 @@ export const SPIN_STEP_MS = 150
 /** The most that she swings while she tumbles, in degrees. The window cuts her beyond that. */
 export const SPIN_TILT = 16
 /**
- * The directions that she shows one after another while she tumbles, so that she seems to turn. Set
- * `SPIN_SHOWS_DIRECTIONS` to `false` if the change of direction does not look smooth: then she only swings.
+ * The directions that she can show one after another while she tumbles, so that she seems to turn. It is off:
+ * the poses of the air have the front only, so she only swings (PRO-1293).
  */
 export const SPIN_YAWS: readonly number[] = Object.freeze([0, 45, 90, 180, -90, -45])
-export const SPIN_SHOWS_DIRECTIONS = true
+export const SPIN_SHOWS_DIRECTIONS = false
 /** One turn at the full side speed. */
 export const SPIN_TURN_MS = SPIN_STEP_MS * SPIN_YAWS.length
 /** A flight with little side speed still turns at this share of the fastest turn. */
@@ -68,6 +70,23 @@ const FULL_FALL_SPEED = 2000
 /** The arms wave this many times a second when she starts to fall, and this many when she falls fast. */
 const WAVE_SLOW_HZ = 3
 const WAVE_FAST_HZ = 6.5
+/** With the art of the air, the whole picture is pressed and drawn out, and bent in the air, only this much. */
+export const DRAWN_SQUASH = 0.2
+export const DRAWN_BEND = 0.3
+/**
+ * With the art of the air she springs up a little as she stands, so that the change to the standing picture is
+ * inside a move and is not seen. It stretches her from her soles, which stay on the ground. The picture changes
+ * when the landing ends, as she rises fastest, and the standing one settles.
+ */
+export const REBOUND_STRETCH = 0.025
+export const REBOUND_RISE_MS = 160
+export const REBOUND_SETTLE_MS = 240
+/** The stretch of the rebound, this long after the change of picture. Before it the time is under 0. */
+export function reboundAt(sinceMs: number): number {
+  return REBOUND_STRETCH * curve(sinceMs, [[-REBOUND_RISE_MS / 2, 0], [REBOUND_RISE_MS / 2, 1], [REBOUND_RISE_MS / 2 + REBOUND_SETTLE_MS, 0]])
+}
+/** What the art of the air does by itself: the arms and the waist. The head, the eyes, and the side lean stay. */
+export const DRAWN_CHANNELS: readonly Channel[] = Object.freeze(['armL', 'armR', 'bodyX', 'bodyY', 'lean'])
 /** How far the hardest hit presses her flat. */
 const BUMP_PRESS = 0.12
 /** A hit at this speed into what she hits, in points per second, presses all the way, and a slower one less. */
@@ -96,11 +115,27 @@ export interface FlightInput {
   calm?: boolean
   /** In the air: the seconds until she lands, when it is known. */
   eta?: number
+  /** The stage has the art of the air for this flight. It is read as she leaves the ground, and holds to the end. */
+  drawn?: boolean
+}
+
+/** What the art of the air is played by. */
+export interface AirSense {
+  /** The speed up or down now, and as she left the ground, in points per second. Down is above 0. */
+  vy: number
+  launchVy: number
+  /** The time until she lands, when it is known. */
+  leftMs?: number
+  /** A landing that runs: the time since she touched the ground, how long it lasts, and how fast she came. */
+  land?: { sinceMs: number, ms: number, speed: number }
 }
 
 export interface FlightFrame {
   phase: FlightPhase | undefined
   art: ArtPhase | undefined
+  /** This flight and its landing show the art of the air. */
+  drawn: boolean
+  air?: AirSense
   values: ChannelValues
   body: BodyValues
   /** The direction that the tumble asks for, or `undefined` for the direction she has. */
@@ -124,7 +159,7 @@ function clamp(value: number, low = -1, high = 1): number {
 }
 
 /** The value of points `[t, value]` at `t`, with a smooth start and end of each step. */
-function curve(t: number, points: ReadonlyArray<readonly [number, number]>): number {
+export function curve(t: number, points: ReadonlyArray<readonly [number, number]>): number {
   let [from, before] = points[0]!
   for (const [to, value] of points) {
     if (t <= to) {
@@ -137,10 +172,31 @@ function curve(t: number, points: ReadonlyArray<readonly [number, number]>): num
   return before
 }
 
+/** Leaves to the art of the air what it draws by itself. */
+function leaveToArt(target: Target, phase: FlightPhase | undefined): void {
+  for (const channel of DRAWN_CHANNELS)
+    delete target.values[channel]
+  const { body } = target
+  for (const key of ['sx', 'sy'] as const) {
+    if (body[key] !== undefined)
+      body[key] = body[key]! * DRAWN_SQUASH
+  }
+  // The two sways after a hard landing stay as they are. The art of the landing dips her head by itself.
+  if (phase === 'land')
+    delete target.values.headY
+  else if (body.bend !== undefined)
+    body.bend *= DRAWN_BEND
+  target.lift = 0
+}
+
 export function createFlight(options: { reducedMotion?: boolean } = {}) {
   let state: MotionState = 'standing'
   let vx = 0
   let vy = 0
+  let drawn = false
+  let launchVy = 0
+  /** When the landing of the art of the air changes to the standing picture, while the rebound around it runs. */
+  let rebound: number | undefined
   let launchUntil = Number.NEGATIVE_INFINITY
   let bump: { at: number, kind: 'wall' | 'ceiling', side: number, strength: number } | undefined
   let land: { at: number, heavy: boolean, speed: number } | undefined
@@ -352,15 +408,19 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
         land = undefined
         catching = undefined
         state = 'standing'
+        drawn = false
+        rebound = undefined
         rest()
         return
       }
       if (next === 'held') {
         // Caught, in the air or after a landing: all of it goes back to the carried pose at once.
-        if (moving())
+        if (moving() || rebound !== undefined)
           catching = { at: nowMs, frame: last }
         clearAir()
         land = undefined
+        drawn = false
+        rebound = undefined
         return
       }
       if (next === 'air') {
@@ -368,7 +428,10 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
           clearAir()
           land = undefined
           catching = undefined
+          rebound = undefined
           peakFall = 0
+          drawn = input.drawn === true
+          launchVy = vy
           if (before === 'held' && Math.hypot(vx, vy) >= THROW_SPEED) {
             launchUntil = nowMs + LAUNCH_MS
             rising = vy < 0
@@ -389,6 +452,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
       if (next === 'landing') {
         const speed = Math.max(peakFall, input.impact?.kind === 'land' ? input.impact.vy : 0)
         land = { at: nowMs, heavy: speed >= HEAVY_FALL_SPEED, speed }
+        rebound = drawn ? nowMs + (land.heavy ? LAND_HEAVY_MS : LAND_LIGHT_MS) : undefined
         catching = undefined
         clearAir()
         peakFall = 0
@@ -399,9 +463,13 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
         if (moving())
           catching = { at: nowMs, frame: last }
         clearAir()
+        drawn = false
       }
-      if (next === 'sitting')
+      if (next === 'sitting') {
         land = undefined
+        drawn = false
+        rebound = undefined
+      }
     },
 
     step(nowMs: number): FlightFrame {
@@ -416,6 +484,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
           return {
             phase: undefined,
             art: undefined,
+            drawn: false,
             values: fade(catching.frame.values),
             body: fade(catching.frame.body),
             yaw: undefined,
@@ -432,9 +501,11 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
       if (phase === undefined && land)
         land = undefined
       if (phase !== 'bump')
-        art = phase === undefined ? undefined : phase === 'launch' ? 'rise' : phase
+        art = phase === undefined ? undefined : phase === 'launch' ? (vy < 0 ? 'rise' : 'fall') : phase
 
       const target = targetOf(phase, nowMs, dt)
+      if (drawn)
+        leaveToArt(target, phase)
 
       const speed = Math.hypot(vx, vy)
       const flying = phase === 'launch' || phase === 'rise' || phase === 'apex' || phase === 'fall'
@@ -491,6 +562,17 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
         liftSpring.velocity = 0
       }
 
+      if (rebound !== undefined) {
+        if (nowMs - rebound >= REBOUND_RISE_MS / 2 + REBOUND_SETTLE_MS) {
+          rebound = undefined
+        }
+        else {
+          const up = reboundAt(nowMs - rebound)
+          if (up !== 0)
+            moved.sy = (moved.sy ?? 0) + up
+        }
+      }
+
       const gentle = land || phase === 'apex' || phase === 'bump' ? PRESS_SQUASH : STRETCH_SQUASH
       const body = limitSquash(moved, land?.heavy ? MAX_SQUASH : gentle)
       if (options.reducedMotion) {
@@ -507,12 +589,23 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
       return {
         phase,
         art,
+        drawn,
+        ...(drawn
+          ? {
+              air: {
+                vy,
+                launchVy,
+                ...(landingAt === undefined ? {} : { leftMs: Math.max(0, landingAt - nowMs) }),
+                ...(land ? { land: { sinceMs: nowMs - land.at, ms: land.heavy ? LAND_HEAVY_MS : LAND_LIGHT_MS, speed: land.speed } } : {}),
+              },
+            }
+          : {}),
         values,
         body,
         yaw,
         lift,
         airborne: state === 'air',
-        active: phase !== undefined || moving(),
+        active: phase !== undefined || moving() || rebound !== undefined,
       }
     },
   }

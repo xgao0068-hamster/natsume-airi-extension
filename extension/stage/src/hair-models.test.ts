@@ -46,10 +46,13 @@ const DESCRIPTIONS: Record<string, string> = {
   holdTea: 'holdTea/00_front/natsume_hold_tea',
   bigStretch: 'bigStretch/00_front/natsume_stretch',
   curtsy: 'curtsy/00_front/natsume_curtsy',
+  toss_up: 'toss_up/00_front/natsume_toss_up',
+  fall_flail: 'fall_flail/00_front/natsume_fall_flail',
+  land_cushion: 'land_cushion/00_front/natsume_land_cushion',
 }
 
 /** The poses whose hair meshes have no clothes painted into them: their art keeps the locks by themselves. */
-const CLEAN_HAIR = ['standing', 'carry', 'sit', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch', 'curtsy']
+const CLEAN_HAIR = ['standing', 'carry', 'sit', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch', 'curtsy', 'toss_up', 'fall_flail', 'land_cushion']
 
 interface Fixture {
   textures: string[]
@@ -191,6 +194,17 @@ describe('the meshes that are taken for hair (PRO-1245)', () => {
       expect(clothes.length, pose).toBeGreaterThan(0)
       for (const { Id, Name } of clothes)
         expect(hairKindOf(hairRuleOf(pose), Id), `${pose} ${Name}`).toBeUndefined()
+    }
+  })
+
+  it('are the tiles of the long hair on the meshes of the poses of the air, and none of their skirt (PRO-1293)', () => {
+    for (const pose of ['toss_up', 'fall_flail', 'land_cushion']) {
+      const { ids, core } = load(pose)
+      const kinds = measureHair(core, pose)!.kinds
+      const of = (name: RegExp) => ids.flatMap((id, drawable) => name.test(id) ? [kinds[drawable]] : [])
+      expect(of(/^ArtMesh_hair_/), pose).toEqual(Array.from({ length: 9 }, () => 'back'))
+      expect(of(/^ArtMesh_(?:dress|lining)_/).length, pose).toBeGreaterThan(0)
+      expect(of(/^ArtMesh_(?:dress|lining)_/).filter(Boolean), pose).toEqual([])
     }
   })
 
