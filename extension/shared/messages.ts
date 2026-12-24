@@ -22,7 +22,7 @@ import {
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
 import { deskConfigSchema, deskFactsEntries, deskFlagEntries, senderEventNames } from './desk'
-import { ACT_NAMES, ACTION_NAMES, SYMBOL_NAMES } from './performances'
+import { ACT_NAMES, ACTION_NAMES, GROOVE_MOVES, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
 
 /**
@@ -121,6 +121,20 @@ export const stageInboundSchema = variant('type', [
     eyesOnly: optional(boolean()),
   }),
   strictObject({ v: version, type: literal('facing.set'), degrees: bounded(-360, 360) }),
+  /**
+   * How she moves to what she hears, until the next one. `none` ends it. `level` is how large, and `relax`
+   * how much she has let herself go after some time with one song.
+   */
+  strictObject({
+    v: version,
+    type: literal('groove.set'),
+    move: picklist(['none', ...GROOVE_MOVES]),
+    bpm: bounded(40, 220),
+    level: bounded(0, 1),
+    relax: bounded(0, 1),
+  }),
+  /** A play of osu! goes on: the stage draws less, and no more often than it must. */
+  strictObject({ v: version, type: literal('stage.mode'), game: boolean() }),
   strictObject({
     v: version,
     type: literal('speech.start'),

@@ -5,7 +5,7 @@
 import { array, boolean, check, maxLength, maxValue, minValue, number, optional, pipe, record, strictObject, string } from 'valibot'
 
 /** One watcher each. The file `moved` names them, one on each line. */
-export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus'] as const
+export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu'] as const
 export type DeskItem = typeof deskItems[number]
 
 /**
@@ -81,6 +81,8 @@ export const deskConfigEntries = {
   appModes: optional(pipe(record(bundle, short), check(map => Object.keys(map).length <= MAX_APP_MODES))),
   volume: optional(boolean()),
   screen: optional(boolean()),
+  /** `desktop.osuMove`: whether she moves a little while you play. */
+  osuMove: optional(boolean()),
   /** `desktop.lineOverrides`: key to new text, `-` for off. */
   lineOverrides: optional(record(short, pipe(string(), maxLength(300)))),
 }
@@ -103,6 +105,18 @@ export const deskFactsEntries = {
   tally: optional(pipe(string(), maxLength(200))),
   wechatChat: optional(boolean()),
 }
+
+/** What the song of a player does. `resume`: the same song goes on after a pause. */
+export const musicEvents = ['start', 'resume', 'change', 'pause', 'stop'] as const
+export type MusicEvent = typeof musicEvents[number]
+
+/** The screen of osu! that is in front, or `none` when osu! is not. */
+export const osuScreens = ['none', 'select', 'play', 'results'] as const
+export type OsuScreen = typeof osuScreens[number]
+
+/** What happened in osu! that she answers. */
+export const osuCues = ['pass', 'comeback', 'fail', 'failQuiet', 'failCare', 'peek', 'wait'] as const
+export type OsuCue = typeof osuCues[number]
 
 /** She just told you to stand up or to eat: a tap on her head then gets another line. */
 export const deskNags = {

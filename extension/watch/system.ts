@@ -28,7 +28,7 @@ export function isActivation(line: string): boolean {
 }
 
 /** The sources of `natsume-sense`. Each runs in a process of its own. */
-export type SenseMode = 'front' | 'meeting' | 'volume' | 'theme'
+export type SenseMode = 'front' | 'meeting' | 'volume' | 'theme' | 'music'
 
 /** One line of `natsume-sense`. */
 export type SenseFact
@@ -36,6 +36,10 @@ export type SenseFact
     | { kind: 'meeting', camera: boolean, mic: boolean, app: boolean }
     | { kind: 'volume', volume?: number, muted?: boolean, reset: boolean }
     | { kind: 'theme', dark: boolean }
+    /** The music applications that run. */
+    | { kind: 'music', apps: string[] }
+    /** The message of Apple Music after each change. */
+    | { kind: 'musicNote', playing: boolean }
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.length <= 200
 
@@ -66,6 +70,10 @@ export function parseFact(line: string): SenseFact | undefined {
       }
     case 'theme':
       return { kind: 'theme', dark: value.dark === true }
+    case 'music':
+      return { kind: 'music', apps: Array.isArray(value.apps) ? value.apps.filter(text).slice(0, 20) : [] }
+    case 'musicNote':
+      return { kind: 'musicNote', playing: value.playing === true }
     default:
       return undefined
   }
@@ -122,10 +130,43 @@ export function watchActivation(executable: string, activated: () => void): () =
 export function watchSense(executable: string, mode: SenseMode, fact: (fact: SenseFact) => void, gaveUp: () => void): () => void {
   return runLines(executable, [`--${mode}`, String(process.pid)], (line) => {
     const parsed = parseFact(line)
-    if (parsed?.kind === mode)
+    if (parsed && (parsed.kind === mode || (mode === 'music' && parsed.kind === 'musicNote')))
       fact(parsed)
   }, gaveUp)
 }
+
+/** What `nowplaying.js` answers, and whether NetEase holds the sound output. */
+export interface NowPlaying {
+  playing: boolean
+  client?: string
+  /** The system says that the item is music. */
+  music?: boolean
+  /** A number for the song. */
+  track?: number
+  netease?: boolean
+}
+
+/** `undefined` for an answer that says nothing. */
+export function parseNowPlaying(output: string | undefined): NowPlaying | undefined {
+  let value: Record<string, unknown>
+  try {
+    value = JSON.parse(output ?? '') as Record<string, unknown>
+  }
+  catch {
+    return undefined
+  }
+  if (typeof value?.playing !== 'boolean')
+    return undefined
+  return {
+    playing: value.playing,
+    ...(text(value.client) ? { client: value.client } : {}),
+    ...(value.music === true ? { music: true } : {}),
+    ...(typeof value.track === 'number' && Number.isFinite(value.track) ? { track: value.track } : {}),
+  }
+}
+
+/** The answer of `pmset -g assertions`: NetEase has its own line while it plays. */
+export const neteasePlays = (output: string | undefined): boolean => output?.includes('NetEase CloudMusic is playing music') === true
 
 /** Whether the text of the file of do-not-disturb says that it is on. No file: off. */
 export const focusOn = (content: string | undefined): boolean => content !== undefined && /^\s*on/.test(content)

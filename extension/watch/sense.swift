@@ -1,9 +1,9 @@
 // What the watch process cannot read from Node: the application in front, whether a camera or a microphone
-// is in use, the output volume, and the light or dark appearance. It reports facts only; every rule is in
+// is in use, the output volume, the light or dark appearance, and which music application runs. It reports facts only; every rule is in
 // TypeScript. No camera and no microphone is opened: only the "is running somewhere" property is read.
 //
 // One process for each source, so that a call that hangs (CoreAudio can) stops only its own source.
-// Usage: natsume-sense --front|--meeting|--volume|--theme <pid of the parent>
+// Usage: natsume-sense --front|--meeting|--volume|--theme|--music <pid of the parent>
 // Each prints one JSON object on a line, and ends when its input closes or its parent goes.
 import AppKit
 import CoreAudio
@@ -36,6 +36,7 @@ private var micWatch: DeviceWatch?
 private var watchedCameras = Set<CMIOObjectID>()
 private var meetingTimer: DispatchSourceTimer?
 private var themeWatch: ThemeWatch?
+private var musicWatch: MusicWatch?
 
 // MARK: - The application in front
 
@@ -248,6 +249,53 @@ private final class ThemeWatch: NSObject {
     }
 }
 
+// MARK: - Music
+
+// The players that are known by their identifier. Another one counts when its `Info.plist` says music.
+private let musicBundles: Set<String> = [
+    "com.apple.Music", "com.netease.163music", "com.tencent.QQMusicMac", "com.spotify.client",
+]
+
+// Which music applications run, and the message of Apple Music after each change. Only the state of that
+// message is passed on: it also has the title and the artist, which are not read.
+private final class MusicWatch: NSObject {
+    private var last: [String]?
+
+    override init() {
+        super.init()
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(changed(_:)),
+            name: Notification.Name("com.apple.Music.playerInfo"), object: nil,
+            suspensionBehavior: .deliverImmediately)
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            _ = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.report() }
+            }
+        }
+        report()
+    }
+
+    private func report() {
+        let running = NSWorkspace.shared.runningApplications.compactMap { application -> String? in
+            guard let bundle = application.bundleIdentifier else { return nil }
+            if musicBundles.contains(bundle) { return bundle }
+            guard application.activationPolicy == .regular, let url = application.bundleURL,
+                  Bundle(url: url)?.infoDictionary?["LSApplicationCategoryType"] as? String == "public.app-category.music"
+            else { return nil }
+            return String(bundle.prefix(200))
+        }
+        let apps = Array(Set(running)).sorted()
+        if apps == last { return }
+        last = apps
+        emit(["kind": "music", "apps": apps])
+    }
+
+    @objc private func changed(_ note: Notification) {
+        emit(["kind": "musicNote", "playing": note.userInfo?["Player State"] as? String == "Playing"])
+    }
+}
+
 // MARK: - Entry
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -270,6 +318,8 @@ case "--volume":
     watchVolume()
 case "--theme":
     themeWatch = ThemeWatch()
+case "--music":
+    musicWatch = MusicWatch()
 default:
     exit(2)
 }
