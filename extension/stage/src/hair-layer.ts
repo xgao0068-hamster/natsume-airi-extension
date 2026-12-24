@@ -133,6 +133,11 @@ export function measureHair(core: HairCore, pose: string): HairModel | undefined
   return { kinds, head, headRest, perUnit, profile }
 }
 
+/** The height of the lowest point of the head at rest, in model units. */
+export function chinOf(model: HairModel): number {
+  return -model.headRest.reduce((low, point) => Math.max(low, point.y), Number.NEGATIVE_INFINITY)
+}
+
 /** The value between the points of a line that goes down the hair, held at its ends. */
 function along(line: ReadonlyArray<{ depth: number, share: number }>, depth: number): number {
   const next = line.findIndex(point => point.depth >= depth)
@@ -181,12 +186,13 @@ export function shapeHair(core: HairCore, model: HairModel, frame: HairFrame): S
     front: createHairDeform('front', { ...pose, own: () => fit.angle }),
   }
   const held = model.pins?.move(core)
-  const layer: MeshLayer | undefined = moves.back || moves.front || held?.size
+  const layer: MeshLayer | undefined = moves.back || moves.front || held?.off.size
     ? (drawable) => {
         const kind = model.kinds[drawable]
         const hang = kind && moves[kind]
-        const pinned = held?.get(drawable)
-        if (!pinned)
+        const pinned = held?.points.get(drawable)
+        // A held point is held against the hang too, also when it is in its place.
+        if (!pinned || (!hang && !held!.off.has(drawable)))
           return hang
         return (point, vertex) => {
           const to = pinned.get(vertex)

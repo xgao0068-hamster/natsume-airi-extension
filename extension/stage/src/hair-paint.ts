@@ -6,8 +6,10 @@
  * hangs would carry the piece away: a white scrap beside the skirt, or a second headband.
  *
  * So each pose is read once when it loads. A point of a hair mesh whose triangles show a solid patch of cloth is
- * held: it goes with the nearest mesh that is not hair, and the hair does not move it. The rule knows the
- * colors of her: the hair is warm brown, and her clothes are pale, blue, or yellow.
+ * held: the hair does not move it. A patch on the head stays where the model puts it, for the model turns it
+ * with the head. A patch below the chin goes with the nearest mesh that is not hair, for the model would turn it
+ * with the head too, away from the skirt. The rule knows the colors of her: the hair is warm brown, and her
+ * clothes are pale, blue, or yellow.
  *
  * It does not touch the DOM, Pixi, or the Cubism Core, so a test can run it with plain objects.
  */
@@ -80,10 +82,10 @@ export interface HairPins {
   /** The held points of each hair drawable, by the number of the point. */
   held: ReadonlyMap<number, ReadonlySet<number>>
   /**
-   * Where the held points are now, in model units. A mesh whose held points are all in place already is not in
-   * the result.
+   * Where each held point belongs now, in model units, and the meshes where one of them is not there as the
+   * model has it.
    */
-  move: (core: Pick<PaintCore, 'getDrawableVertices'>) => Map<number, Map<number, Point>>
+  move: (core: Pick<PaintCore, 'getDrawableVertices'>) => { points: Map<number, Map<number, Point>>, off: Set<number> }
 }
 
 function pointAt(vertices: Float32Array, vertex: number): Point {
@@ -219,12 +221,14 @@ function nearest(candidates: readonly Candidate[], to: Point): Candidate {
  *
  * @param kinds - The kind of hair of each drawable, or `undefined` for a mesh that is not hair.
  * @param images - The textures of the model, in the order of the model.
+ * @param chin - The height of the chin, in model units. A patch above it is on the head.
  * @returns A fault when the textures do not look like what the rule knows. Then nothing is held.
  */
 export function findPins(
   core: PaintCore,
   kinds: ReadonlyArray<HairKind | undefined>,
   images: ReadonlyArray<Pixels>,
+  chin: number,
 ): { pins: HairPins } | { fault: 'hair-paint-unread' | 'hair-paint-unfit' } {
   const count = { hair: 0, cloth: 0 }
   const cloths = new Map<number, Cloth>()
@@ -255,36 +259,46 @@ export function findPins(
     return { fault: 'hair-paint-unfit' }
 
   const patches: Patch[] = []
+  /** The points of the patches on the head. */
+  const staying: Array<{ drawable: number, vertex: number }> = []
   const held = new Map<number, Set<number>>()
-  if (others.length > 0) {
-    for (const [drawable, cloth] of cloths) {
-      const vertices = core.getDrawableVertices(drawable)
-      held.set(drawable, new Set(cloth.patches.flat()))
-      for (const patch of cloth.patches) {
-        const rest = patch.map(vertex => ({ drawable, vertex, rest: pointAt(vertices, vertex) }))
-        // The whole patch goes with one mesh, or its points would pull apart.
-        const votes = new Map<number, number>()
-        for (const point of rest) {
-          const { drawable: mesh } = nearest(others, point.rest)
-          votes.set(mesh, (votes.get(mesh) ?? 0) + 1)
-        }
-        const anchor = [...votes].reduce((best, vote) => vote[1] > best[1] ? vote : best)[0]
-        const mesh = others.filter(candidate => candidate.drawable === anchor)
-        const middle = {
-          x: rest.reduce((sum, point) => sum + point.rest.x, 0) / rest.length,
-          y: rest.reduce((sum, point) => sum + point.rest.y, 0) / rest.length,
-        }
-        const byDistance = (candidate: Candidate): number => (candidate.point.x - middle.x) ** 2 + (candidate.point.y - middle.y) ** 2
-        const offsets = new Set([...mesh].sort((a, b) => byDistance(a) - byDistance(b)).slice(0, ANCHORS).map(candidate => candidate.vertex))
-        for (const point of rest)
-          offsets.add(nearest(mesh, point.rest).vertex)
-        patches.push({
-          anchor,
-          offsets: [...offsets],
-          rest: [...offsets].map(vertex => pointAt(core.getDrawableVertices(anchor), vertex)),
-          held: rest,
-        })
+  for (const [drawable, cloth] of cloths) {
+    const vertices = core.getDrawableVertices(drawable)
+    for (const patch of cloth.patches) {
+      const rest = patch.map(vertex => ({ drawable, vertex, rest: pointAt(vertices, vertex) }))
+      const middle = {
+        x: rest.reduce((sum, point) => sum + point.rest.x, 0) / rest.length,
+        y: rest.reduce((sum, point) => sum + point.rest.y, 0) / rest.length,
       }
+      const onHead = middle.y > chin
+      if (!onHead && others.length === 0)
+        continue
+      const points = held.get(drawable) ?? new Set<number>()
+      for (const vertex of patch)
+        points.add(vertex)
+      held.set(drawable, points)
+      if (onHead) {
+        staying.push(...rest)
+        continue
+      }
+      // The whole patch goes with one mesh, or its points would pull apart.
+      const votes = new Map<number, number>()
+      for (const point of rest) {
+        const { drawable: mesh } = nearest(others, point.rest)
+        votes.set(mesh, (votes.get(mesh) ?? 0) + 1)
+      }
+      const anchor = [...votes].reduce((best, vote) => vote[1] > best[1] ? vote : best)[0]
+      const mesh = others.filter(candidate => candidate.drawable === anchor)
+      const byDistance = (candidate: Candidate): number => (candidate.point.x - middle.x) ** 2 + (candidate.point.y - middle.y) ** 2
+      const offsets = new Set([...mesh].sort((a, b) => byDistance(a) - byDistance(b)).slice(0, ANCHORS).map(candidate => candidate.vertex))
+      for (const point of rest)
+        offsets.add(nearest(mesh, point.rest).vertex)
+      patches.push({
+        anchor,
+        offsets: [...offsets],
+        rest: [...offsets].map(vertex => pointAt(core.getDrawableVertices(anchor), vertex)),
+        held: rest,
+      })
     }
   }
 
@@ -297,8 +311,17 @@ export function findPins(
   }
 
   const move: HairPins['move'] = (now) => {
-    const moved = new Map<number, Map<number, Point>>()
+    const points = new Map<number, Map<number, Point>>()
     const off = new Set<number>()
+    const place = (drawable: number, vertex: number, to: Point): void => {
+      const mesh = points.get(drawable)
+      if (mesh)
+        mesh.set(vertex, to)
+      else
+        points.set(drawable, new Map([[vertex, to]]))
+    }
+    for (const { drawable, vertex } of staying)
+      place(drawable, vertex, pointAt(now.getDrawableVertices(drawable), vertex))
     for (const patch of patches) {
       const anchor = now.getDrawableVertices(patch.anchor)
       const fit = turnOf(patch.rest, patch.offsets.map(vertex => pointAt(anchor, vertex)))
@@ -311,18 +334,10 @@ export function findPins(
         const vertices = now.getDrawableVertices(drawable)
         if (Math.abs(to.x - vertices[vertex * 2]!) > STILL || Math.abs(to.y - vertices[vertex * 2 + 1]!) > STILL)
           off.add(drawable)
-        const mesh = moved.get(drawable)
-        if (mesh)
-          mesh.set(vertex, to)
-        else
-          moved.set(drawable, new Map([[vertex, to]]))
+        place(drawable, vertex, to)
       }
     }
-    for (const drawable of moved.keys()) {
-      if (!off.has(drawable))
-        moved.delete(drawable)
-    }
-    return moved
+    return { points, off }
   }
   return { pins: { held, move } }
 }

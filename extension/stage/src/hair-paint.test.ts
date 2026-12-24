@@ -49,6 +49,9 @@ function fake(clothSide = 6) {
   return { core, meshes, kinds: ['back', 'back', undefined] as const }
 }
 
+/** The grids are a unit high, so a chin above them leaves every patch on the body. */
+const CHIN = 2
+
 describe('the colors of the paint (PRO-1245)', () => {
   it('are hair when warm and brown, and cloth when pale, blue, or yellow', () => {
     expect(texelKind(...HAIR, 255)).toBe('hair')
@@ -64,28 +67,42 @@ describe('the colors of the paint (PRO-1245)', () => {
 })
 
 describe('the clothes that are painted into the hair (PRO-1245)', () => {
-  it('holds the cloth of a hair mesh, and moves it with the mesh beside it', () => {
+  it('holds the cloth of a hair mesh below the chin, and moves it with the mesh beside it', () => {
     const { core, meshes, kinds } = fake()
-    const found = findPins(core, kinds, [texture()])
+    const found = findPins(core, kinds, [texture()], CHIN)
     if (!('pins' in found))
       throw new Error(found.fault)
     expect([...found.pins.held.keys()]).toEqual([1])
     expect(found.pins.held.get(1)!.size).toBe(36)
-    // Nothing has moved, so nothing is written.
-    expect(found.pins.move(core).size).toBe(0)
+    // Nothing has moved, so no mesh needs writing for it.
+    expect(found.pins.move(core).off.size).toBe(0)
 
     // The skirt goes to the right, and the model moves the painted piece by itself.
     for (let i = 0; i < meshes[2]!.points.length; i += 2)
       meshes[2]!.points[i]! += 0.5
     meshes[1]!.points[1] = -3
-    const moved = found.pins.move(core).get(1)!
-    expect(moved.get(0)!.x).toBeCloseTo(3.5)
-    expect(moved.get(0)!.y).toBeCloseTo(0)
+    const { points, off } = found.pins.move(core)
+    expect([...off]).toEqual([1])
+    expect(points.get(1)!.get(0)!.x).toBeCloseTo(3.5)
+    expect(points.get(1)!.get(0)!.y).toBeCloseTo(0)
+  })
+
+  it('leaves a patch on the head where the model puts it', () => {
+    const { core, meshes, kinds } = fake()
+    const found = findPins(core, kinds, [texture()], -1)
+    if (!('pins' in found))
+      throw new Error(found.fault)
+    meshes[1]!.points[1] = -3
+    for (let i = 0; i < meshes[2]!.points.length; i += 2)
+      meshes[2]!.points[i]! += 0.5
+    const { points, off } = found.pins.move(core)
+    expect(off.size).toBe(0)
+    expect(points.get(1)!.get(0)).toEqual({ x: 3, y: -3 })
   })
 
   it('takes a fleck of light on a strand for hair', () => {
     const { core, kinds } = fake(3)
-    const found = findPins(core, kinds, [texture()])
+    const found = findPins(core, kinds, [texture()], CHIN)
     if (!('pins' in found))
       throw new Error(found.fault)
     expect(found.pins.held.size).toBe(0)
@@ -93,7 +110,7 @@ describe('the clothes that are painted into the hair (PRO-1245)', () => {
 
   it('holds nothing when the texture does not look like hair', () => {
     const { core, kinds } = fake()
-    expect(findPins(core, kinds, [texture(WHITE)])).toEqual({ fault: 'hair-paint-unread' })
-    expect(findPins(core, kinds, [])).toEqual({ fault: 'hair-paint-unread' })
+    expect(findPins(core, kinds, [texture(WHITE)], CHIN)).toEqual({ fault: 'hair-paint-unread' })
+    expect(findPins(core, kinds, [], CHIN)).toEqual({ fault: 'hair-paint-unread' })
   })
 })

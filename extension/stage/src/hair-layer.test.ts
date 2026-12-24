@@ -61,6 +61,24 @@ function fakeModel(ids = ['ArtMeshFace', 'ArtMeshBackHair', 'ArtMeshFrontHair', 
 const frame = (tilt: number, more: Partial<HairFrame> = {}): HairFrame =>
   ({ toWindow: TO_WINDOW, head: HEAD, tilt, swing: STILL_HAIR, outer: () => 0, ...more })
 
+describe('the held points of the hair (PRO-1245)', () => {
+  it('go to their place, and do not hang, also in the wind', () => {
+    const { core, meshes } = fakeModel()
+    const model = measureHair(core, 'standing')!
+    const at = { x: meshes[1]![0]!, y: meshes[1]![1]! }
+    model.pins = {
+      held: new Map([[1, new Set([0])]]),
+      move: () => ({ points: new Map([[1, new Map([[0, at]])]]), off: new Set<number>() }),
+    }
+    const wind = { short: 20 * DEGREE, long: 20 * DEGREE, lift: 0 }
+    const move = shapeHair(core, model, frame(0, { swing: wind })).layer!(1)!
+    const inWindow = { x: TO_WINDOW.a * at.x + TO_WINDOW.tx, y: TO_WINDOW.d * at.y + TO_WINDOW.ty }
+    // The held point stays, and the one above it on the same mesh goes with the wind.
+    expect(move(inWindow, 0)).toEqual(inWindow)
+    expect(move(inWindow, 1)).not.toEqual(inWindow)
+  })
+})
+
 describe('the measure of the hair of a model (PRO-1245)', () => {
   it('finds the hair by name, the degrees of the head, and what the hair follows of them', () => {
     const { core, meshes, set } = fakeModel()

@@ -38,7 +38,7 @@ import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
 import { clampHead, gesturesToRelease, headLimitsOf, isLateGesture, swingValue, wantedPoseOf } from './gesture'
 import { bendTurnAt } from './hair-field'
-import { hairHangsAt, measureHair, shapeHair } from './hair-layer'
+import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
 import { findPins } from './hair-paint'
 import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-preview'
 import { createHairSwing, turnKick } from './hair-swing'
@@ -496,7 +496,7 @@ export class StageScene {
     if (!hair)
       return
     try {
-      const found = findPins(model.internalModel.coreModel as unknown as PaintCore, hair.kinds, model.textures.map(readPixels))
+      const found = findPins(model.internalModel.coreModel as unknown as PaintCore, hair.kinds, model.textures.map(readPixels), chinOf(hair))
       if ('pins' in found)
         hair.pins = found.pins
       else

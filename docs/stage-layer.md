@@ -95,8 +95,10 @@ and gives the turn back on the way down, so that from the ears on it goes straig
   has no body under the hair. So the hair of these directions stays as the model has it.
 - `hair-paint.ts` finds the clothes that are painted into the hair meshes of the front: the corners of the skirt, the
   ends of the headband. It reads the textures when the model loads and knows the colors of her: the hair is warm
-  brown, and the clothes are pale, blue, or yellow. A point of a patch of cloth goes with the nearest mesh that
-  is not hair. A triangle with no hair in it that joins such a patch to a lock is no longer drawn. A pose with
+  brown, and the clothes are pale, blue, or yellow. The hair does not move a point of a patch of cloth. A patch on
+  the head stays where the model puts it; a patch below the chin goes with the nearest mesh that is not hair, so
+  that the corner of the skirt stays with the skirt. A triangle with no hair in it that joins such a patch to a
+  lock is no longer drawn. A pose with
   new art of other colors needs the rule to be looked at again, or art with no clothes in the hair meshes.
 - How far the head is turned is read from the face mesh of each frame, not from the parameters. In the models of
   this version, one unit of `ParamAngleZ` turns the head by 1 degree (the front, carried, and sit poses) and by

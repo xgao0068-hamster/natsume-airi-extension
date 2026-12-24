@@ -3,14 +3,14 @@
  * points of the meshes that painted clothes go with, taken from the model of each pose whose hair hangs. The
  * pictures are the textures of the models themselves.
  */
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync, inflateSync } from 'node:zlib'
 
 import { describe, expect, it } from 'vitest'
 
 import { hairKindOf, hairRuleOf } from './hair-field'
-import { hairHangsAt, measureHair, shapeHair } from './hair-layer'
+import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
 import type { HairCore } from './hair-layer'
 import { findPins, texelKind } from './hair-paint'
 import type { PaintCore, Pixels } from './hair-paint'
@@ -18,8 +18,10 @@ import type { PaintCore, Pixels } from './hair-paint'
 const DEGREE = Math.PI / 180
 const MODELS = new URL('../models/natsume/', import.meta.url)
 
-/** The poses whose hair hangs. */
-const HANGING = ['standing', 'sit', 'carry', 'wave', 'chin', 'hips'] as const
+/** The poses whose hair hangs: the front of the standing one, and every pose with a manifest of its own. */
+const HANGING = ['standing', ...readdirSync(MODELS, { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && entry.name !== 'standing')
+  .map(entry => entry.name)]
 
 /** The description of the meshes of every model, by the name of its direction or pose. */
 const DESCRIPTIONS: Record<string, string> = {
@@ -252,7 +254,7 @@ describe('the hair of each model in the strongest wind (PRO-1245)', () => {
     it(`stays in one piece: ${pose}`, { timeout: 60_000 }, () => {
       const model = load(pose)
       const hair = measureHair(model.core, pose)!
-      const found = findPins(model.core, hair.kinds, model.images)
+      const found = findPins(model.core, hair.kinds, model.images, chinOf(hair))
       if (!('pins' in found))
         throw new Error(found.fault)
       hair.pins = found.pins
