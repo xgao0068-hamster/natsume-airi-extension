@@ -138,6 +138,17 @@ describe('a walk on the Dock edge', () => {
     expect(t.phases()).toEqual(['crouch'])
   })
 
+  it('takes no walk while it is told so: it hops there, and a way asked for by itself fails', () => {
+    const t = setup()
+    t.go({ x: 700, noWalk: true })
+    expect(t.phases()).toEqual(['crouch'])
+    t.finish()
+    expect(t.frames.some(frame => frame.walk !== undefined)).toBe(false)
+    t.forget()
+    t.go({ x: 300, on: 'here', noWalk: true })
+    expect(t.reports).toMatchObject([{ phase: 'failed', reason: 'no-place' }])
+  })
+
   it('walks a way that was asked for by itself, and stops on the screen', () => {
     const t = setup()
     t.go({ x: 3000, on: 'here' })

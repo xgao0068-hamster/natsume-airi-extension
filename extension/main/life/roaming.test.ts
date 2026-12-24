@@ -31,6 +31,7 @@ async function setup(places: Place[] = [spot(300)], stored: Partial<SpotFile> = 
     calm: false,
     fullscreen: false,
     engaged: false,
+    noWalk: false,
     attendedAt: Number.NEGATIVE_INFINITY,
     energy: 100,
     figure: { x: 1040, y: 662, width: 120, height: 238 },
@@ -54,6 +55,7 @@ async function setup(places: Place[] = [spot(300)], stored: Partial<SpotFile> = 
     calm: () => state.calm,
     fullscreen: () => state.fullscreen,
     engaged: () => state.engaged,
+    noWalk: () => state.noWalk,
     attendedAt: () => state.attendedAt,
     energy: () => state.energy,
     send: (message) => {
@@ -389,6 +391,15 @@ describe('a walk', () => {
     expect(t.roaming.travelling).toBe(true)
     t.arrive()
     expect(t.roaming.status().last).toEqual({ why: 'bored', result: 'arrived' })
+  })
+
+  it('is not taken while a song plays or osu! is in front: her trips go by jumps then', async () => {
+    const t = await setup()
+    t.state.noWalk = true
+    expect(t.roaming.walk({ by: 200 })).toBe(false)
+    expect(t.goes()).toEqual([])
+    t.clock.advance(BORED_MIN_MS + ACTION_MS.lookAround)
+    expect(t.goes()).toMatchObject([{ noWalk: true }])
   })
 
   it('is held to the count of the hour like a jump', async () => {

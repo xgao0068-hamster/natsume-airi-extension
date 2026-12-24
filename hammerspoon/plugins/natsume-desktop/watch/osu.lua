@@ -363,7 +363,8 @@ function O.start(D)
     D.log("osuDone", { n = d.n, pass = d.pass, secs = d.secs, front = s.front, plays = s.plays })
     if D.cfg.osuSummary == false or (s.front < 60 and s.plays == 0) then return end
     local text = O.summary(d, { missed = s.missed, wrist = x.wrist, bed = x.bed and O.bed(D.now(), L) }, L)
-    D.say("osuDone", nil, text, { wait = 30, done = function(ok)
+    -- With the summary she stretches after a long time in the game, and bows else.
+    D.say("osuDone", x.wrist and "stretch" or "bow", text, { wait = 30, done = function(ok)
       local b = x.bed
       if b and b.opts and b.opts.done then b.opts.done(ok) end          -- 催睡并进来说了 = 今晚说过了
     end })

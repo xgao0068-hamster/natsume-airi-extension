@@ -21,8 +21,8 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
-import { deskConfigSchema, deskFactsEntries, deskFlagEntries, senderEventNames } from './desk'
-import { ACT_NAMES, ACTION_NAMES, SYMBOL_NAMES } from './performances'
+import { beatEntries, deskConfigSchema, deskFactsEntries, deskFlagEntries, senderEventNames } from './desk'
+import { ACT_NAMES, ACTION_NAMES, GROOVE_MOVES, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
 
 /**
@@ -133,6 +133,22 @@ export const stageInboundSchema = variant('type', [
     phase: optional(bounded(0, 1)),
     speed: optional(velocity),
   }),
+  /**
+   * How she moves to what she hears, until the next one. `none` ends it. `level` is how large, and `relax`
+   * how much she has let herself go after some time with one song.
+   */
+  strictObject({
+    v: version,
+    type: literal('groove.set'),
+    move: picklist(['none', ...GROOVE_MOVES]),
+    bpm: bounded(40, 220),
+    level: bounded(0, 1),
+    relax: bounded(0, 1),
+  }),
+  /** The beat of the song, which her moves then keep. Without `beat` she moves at the speed of `groove.set`. */
+  strictObject({ v: version, type: literal('groove.beat'), beat: optional(strictObject(beatEntries)) }),
+  /** A play of osu! goes on: the stage draws less, and no more often than it must. */
+  strictObject({ v: version, type: literal('stage.mode'), game: boolean() }),
   strictObject({
     v: version,
     type: literal('speech.start'),
@@ -355,6 +371,7 @@ export const bodyInboundSchema = variant('type', [
    *
    * For a walk: `pace` is how she goes, `pause` stops her once on the way to look round, and `edge` is what she
    * does after she looked down at the end of a window: sit there, go back, or jump down. Without it she stays.
+   * With `noWalk` the whole trip goes by jumps, as while a song plays.
    */
   strictObject({
     v: version,
@@ -368,6 +385,7 @@ export const bodyInboundSchema = variant('type', [
     pace: optional(picklist(['hurry', 'sleepy'])),
     pause: optional(boolean()),
     edge: optional(picklist(['sit', 'back', 'down'])),
+    noWalk: optional(boolean()),
   }),
   /**
    * The trip with this `id` goes no further. A jump that is under way ends where it was aimed, and a walk stops
@@ -580,6 +598,8 @@ export const controlCommandSchema = variant('type', [
    * It changes nothing. A place has numbers only: a screen, a distance from its left side, and counts.
    */
   strictObject({ v: version, type: literal('places') }),
+  /** A question: whether she listens to the beat now, and whether the permission for it is there. */
+  strictObject({ v: version, type: literal('beats') }),
   /** She goes to another place now, as if it were time to. The count of the hour does not hold her back. */
   strictObject({ v: version, type: literal('roam') }),
   /**

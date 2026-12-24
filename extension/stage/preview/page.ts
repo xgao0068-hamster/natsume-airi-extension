@@ -4,8 +4,10 @@
  */
 
 import type { StageInbound, StageOutbound } from '../../shared/messages'
+import type { AccompanyAct } from '../../shared/performances'
 
 import { Director } from '../../main/director'
+import { Accompany } from '../../main/life/accompany'
 import { DAILY_SCENES } from '../../main/life/scenes'
 import { ACTION_MS, ACTION_NAMES, FACE_NAMES, GESTURE_NAMES, GESTURES } from '../../shared/performances'
 import { HAIR_PREVIEW_EVENT } from '../src/hair-preview'
@@ -267,6 +269,112 @@ section('日常', [
   ['摸裙子', () => director.pet('skirt')],
   ['摸脚', () => director.pet('feet')],
   ['停止日常', () => director.stop()],
+])
+
+// ---------------------------------------------------------------------------
+// 听歌 and osu!. The same rules as on the desktop (`main/life/accompany.ts`). Nothing forbids them here.
+// There is no sound to hear, so the beat is made up at a fixed speed, and a mark shows when it falls: her
+// lowest points can be checked against it.
+// ---------------------------------------------------------------------------
+
+/** How far apart she moves to the made-up beat, in milliseconds. 0: no beat is found. */
+let beatMs = 600
+let listening = false
+let beatTimer: number | undefined
+/** A strong beat fell here, and every second one after it is strong. */
+const beatFrom = performance.now()
+const beatMark = document.createElement('p')
+
+function tellBeat(): void {
+  const round = beatMs * 2
+  accompany.beat(beatMs
+    ? { in: Math.round(round - (performance.now() - beatFrom) % round), period: beatMs, accent: 0.2, size: 1 }
+    : undefined)
+}
+
+function drawBeat(): void {
+  const since = beatMs ? (performance.now() - beatFrom) % (beatMs * 2) : 0
+  beatMark.textContent = !listening || !beatMs
+    ? '拍点：无'
+    : since % beatMs >= 120 ? '拍点：·' : since < beatMs ? '拍点：⬤ 强拍' : '拍点：● 拍'
+  window.requestAnimationFrame(drawBeat)
+}
+
+const accompany = new Accompany({
+  clock: {
+    now: () => performance.now(),
+    setTimeout: (callback, delayMs) => window.setTimeout(callback, delayMs),
+    clearTimeout: handle => window.clearTimeout(handle as number),
+  },
+  guard: (_name, callback) => callback,
+  random: Math.random,
+  still: () => false,
+  osuStill: () => false,
+  sitting: () => false,
+  inward: () => -1,
+  groove: state => send({ v: 1, type: 'groove.set', ...state }),
+  listenBeats: (on) => {
+    listening = on
+    window.clearInterval(beatTimer)
+    if (!on)
+      return
+    // Said again each second, as the watch process does.
+    tellBeat()
+    beatTimer = window.setInterval(tellBeat, 1000)
+  },
+  keepBeat: beat => send({ v: 1, type: 'groove.beat', ...(beat ? { beat } : {}) }),
+  playing: on => send({ v: 1, type: 'stage.mode', game: on }),
+  facing: degrees => send({ v: 1, type: 'facing.set', degrees }),
+  perform: (performed, inGame) => void director.accompany(performed, inGame),
+  glance: () => send({ v: 1, type: 'gaze.set', x: -0.7, y: 0.1, durationMs: 2200 }),
+  bubble: text => send({ v: 1, type: 'bubble.show', text }),
+  hideBubble: () => send({ v: 1, type: 'bubble.hide' }),
+  goHome: () => {},
+})
+
+const accompanyButton = (act: AccompanyAct, label: string): [string, () => void] => [label, () => {
+  accompany.demo(act)
+  status.textContent = label
+}]
+
+section('听歌', [
+  accompanyButton('music.start', '开始放歌'),
+  accompanyButton('music.change', '切歌'),
+  accompanyButton('music.pause', '暂停'),
+  accompanyButton('music.big', '来一个大的'),
+  accompanyButton('music.stop', '停'),
+])
+
+const beatButton = (ms: number, label: string): [string, () => void] => [label, () => {
+  beatMs = ms
+  if (listening)
+    tellBeat()
+  status.textContent = label
+}]
+
+section('假拍点（先开始放歌或打歌）', [
+  beatButton(667, '90 拍/分'),
+  beatButton(600, '100 拍/分'),
+  beatButton(500, '120 拍/分'),
+  // Faster than she moves to: every second beat, as the tracker gives it.
+  beatButton(750, '160 拍/分（隔拍动）'),
+  beatButton(0, '认不出节拍'),
+])
+controls.lastElementChild!.append(beatMark)
+drawBeat()
+
+section('osu', [
+  accompanyButton('osu.select', '选歌'),
+  accompanyButton('osu.peek', '换图探头'),
+  accompanyButton('osu.wait', '停很久'),
+  accompanyButton('osu.play', '打歌'),
+  accompanyButton('osu.pass', '过了'),
+  accompanyButton('osu.passLong', '过了长图'),
+  accompanyButton('osu.fail', '掉了'),
+  accompanyButton('osu.failQuiet', '连掉'),
+  accompanyButton('osu.failCare', '第五次'),
+  accompanyButton('osu.comeback', '终于过了'),
+  accompanyButton('osu.stop', '退出 osu!'),
 ])
 
 // ---------------------------------------------------------------------------

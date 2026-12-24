@@ -193,6 +193,8 @@ export interface TripCommand {
   pause?: boolean
   /** What she does after she looked down at the end of a window. Without it she stays there. */
   edge?: 'sit' | 'back' | 'down'
+  /** The whole trip goes by jumps, as while a song plays. */
+  noWalk?: boolean
 }
 
 export type TripReport
@@ -1764,7 +1766,7 @@ export function createCharacter(deps: CharacterDeps) {
     }
     endTrip('interrupted', 'stopped')
     const goal = aim(command)
-    const stroll = typeof goal === 'string' ? undefined : strollOf(command, goal)
+    const stroll = typeof goal === 'string' || command.noWalk ? undefined : strollOf(command, goal)
     if (stroll) {
       trip = { command, jumps: 0, stopping: false }
       return beginStroll(trip, stroll)

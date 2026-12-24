@@ -2,6 +2,7 @@
  * What the watch process reads from the system: the battery, which application came to the front, the facts of
  * `natsume-sense`, and the file of do-not-disturb.
  */
+import type { Scheduler } from './say'
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, watch } from 'node:fs'
 import { dirname } from 'node:path'
@@ -28,7 +29,7 @@ export function isActivation(line: string): boolean {
 }
 
 /** The sources of `natsume-sense`. Each runs in a process of its own. */
-export type SenseMode = 'front' | 'meeting' | 'volume' | 'theme'
+export type SenseMode = 'front' | 'meeting' | 'volume' | 'theme' | 'music'
 
 /** One line of `natsume-sense`. */
 export type SenseFact
@@ -36,6 +37,10 @@ export type SenseFact
     | { kind: 'meeting', camera: boolean, mic: boolean, app: boolean }
     | { kind: 'volume', volume?: number, muted?: boolean, reset: boolean }
     | { kind: 'theme', dark: boolean }
+    /** The music applications that run. */
+    | { kind: 'music', apps: string[] }
+    /** The message of Apple Music after each change. */
+    | { kind: 'musicNote', playing: boolean }
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.length <= 200
 
@@ -66,6 +71,10 @@ export function parseFact(line: string): SenseFact | undefined {
       }
     case 'theme':
       return { kind: 'theme', dark: value.dark === true }
+    case 'music':
+      return { kind: 'music', apps: Array.isArray(value.apps) ? value.apps.filter(text).slice(0, 20) : [] }
+    case 'musicNote':
+      return { kind: 'musicNote', playing: value.playing === true }
     default:
       return undefined
   }
@@ -122,10 +131,158 @@ export function watchActivation(executable: string, activated: () => void): () =
 export function watchSense(executable: string, mode: SenseMode, fact: (fact: SenseFact) => void, gaveUp: () => void): () => void {
   return runLines(executable, [`--${mode}`, String(process.pid)], (line) => {
     const parsed = parseFact(line)
-    if (parsed?.kind === mode)
+    if (parsed && (parsed.kind === mode || (mode === 'music' && parsed.kind === 'musicNote')))
       fact(parsed)
   }, gaveUp)
 }
+
+/** What `nowplaying.js` answers, and whether NetEase holds the sound output. */
+export interface NowPlaying {
+  playing: boolean
+  client?: string
+  /** The system says that the item is music. */
+  music?: boolean
+  /** A number for the song. */
+  track?: number
+  netease?: boolean
+}
+
+/** `undefined` for an answer that says nothing. */
+export function parseNowPlaying(output: string | undefined): NowPlaying | undefined {
+  let value: Record<string, unknown>
+  try {
+    value = JSON.parse(output ?? '') as Record<string, unknown>
+  }
+  catch {
+    return undefined
+  }
+  if (typeof value?.playing !== 'boolean')
+    return undefined
+  return {
+    playing: value.playing,
+    ...(text(value.client) ? { client: value.client } : {}),
+    ...(value.music === true ? { music: true } : {}),
+    ...(typeof value.track === 'number' && Number.isFinite(value.track) ? { track: value.track } : {}),
+  }
+}
+
+/** Runs a program once and reads its lines. It calls `ended` when it ends, unless it was ended here. */
+export function streamLines(executable: string, args: string[], onLine: (line: string) => void, ended: () => void): () => void {
+  const child = spawn(executable, args, { stdio: ['pipe', 'pipe', 'ignore'] })
+  const lines = new LineBuffer(4096)
+  let done = false
+  const over = (): void => {
+    if (!done) {
+      done = true
+      ended()
+    }
+  }
+  child.on('error', over)
+  child.stdin.on('error', () => child.kill('SIGKILL'))
+  child.stdout.on('data', (chunk: Buffer) => {
+    for (const line of lines.push(chunk)) {
+      if (!done && line.kind === 'line')
+        onLine(line.text)
+    }
+  })
+  child.once('close', over)
+  return () => {
+    done = true
+    child.kill('SIGKILL')
+  }
+}
+
+/** Nobody asked for this long: the script that stays is ended. */
+export const SONG_IDLE_SECONDS = 30
+/** Its first line comes within this time, or the answer is that nothing is known. */
+export const SONG_FIRST_SECONDS = 10
+/** It prints at least every 30 seconds. After this long without a line it hangs. */
+export const SONG_SILENT_SECONDS = 90
+
+/**
+ * Keeps the script of "now playing" while somebody asks, and answers with what it said last. Starting
+ * `osascript` for each question costs much more than the question.
+ */
+export function createNowPlayingSource(
+  time: Scheduler,
+  start: (onLine: (line: string) => void, ended: () => void) => () => void,
+) {
+  let kill: (() => void) | undefined
+  let last: NowPlaying | undefined
+  let waiting: Array<(now: NowPlaying | undefined) => void> = []
+  let cancelIdle: (() => void) | undefined
+  let cancelSilent: (() => void) | undefined
+
+  const answer = (): void => {
+    for (const resolve of waiting.splice(0))
+      resolve(last)
+  }
+  const forget = (): void => {
+    cancelSilent?.()
+    cancelSilent = undefined
+    kill = undefined
+    last = undefined
+    answer()
+  }
+  const stop = (): void => {
+    cancelIdle?.()
+    cancelIdle = undefined
+    const running = kill
+    forget()
+    running?.()
+  }
+  const listenForSilence = (): void => {
+    cancelSilent?.()
+    cancelSilent = time.after(SONG_SILENT_SECONDS, stop)
+  }
+
+  return {
+    read(): Promise<NowPlaying | undefined> {
+      cancelIdle?.()
+      cancelIdle = time.after(SONG_IDLE_SECONDS, stop)
+      if (!kill) {
+        let current = true
+        const end = start(
+          (line) => {
+            if (!current)
+              return
+            last = parseNowPlaying(line)
+            listenForSilence()
+            answer()
+          },
+          () => {
+            if (current) {
+              current = false
+              forget()
+            }
+          },
+        )
+        kill = () => {
+          current = false
+          end()
+        }
+        listenForSilence()
+      }
+      if (last !== undefined)
+        return Promise.resolve(last)
+      return new Promise((resolve) => {
+        const cancel = time.after(SONG_FIRST_SECONDS, () => {
+          waiting = waiting.filter(item => item !== done)
+          resolve(undefined)
+        })
+        const done = (now: NowPlaying | undefined): void => {
+          cancel()
+          resolve(now)
+        }
+        waiting.push(done)
+      })
+    },
+    stop,
+  }
+}
+
+/** The answer of `pmset -g assertions`: NetEase has its own line while it plays. */
+export const neteasePlays = (output: string | undefined): boolean => output?.includes('NetEase CloudMusic is playing music') === true
 
 /** Whether the text of the file of do-not-disturb says that it is on. No file: off. */
 export const focusOn = (content: string | undefined): boolean => content !== undefined && /^\s*on/.test(content)

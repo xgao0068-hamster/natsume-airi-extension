@@ -177,7 +177,7 @@ S.WAIT_TICKS = 5
 S.SWITCHES = { "dnd", "game" }
 -- The watchers of natsume-desktop that the extension can take (the file `moved`).
 S.DESK_ITEMS = { unlock = true, sitting = true, meal = true, battery = true, net = true,
-  game = true, apps = true, meeting = true, volume = true, screen = true, focus = true }
+  game = true, apps = true, meeting = true, volume = true, screen = true, focus = true, music = true, osu = true }
 -- The reasons of `quiet` and the watcher that sees each of them.
 S.QUIET_ITEM = { game = "game", dnd = "focus" }
 S.HIDING = { "meeting", "dnd" }

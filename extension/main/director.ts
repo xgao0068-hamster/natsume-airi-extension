@@ -11,6 +11,7 @@ import type { Clock, Point, TimerHandle } from './ports'
 import type { Performance, Priority } from './triggers'
 
 import { ACTION_MS, FACE_HOLD_DEFAULT_MS, HEAVY_FALL_SPEED, THROW_SPEED } from '../shared'
+import { withoutRepeat } from './drawn-face-triggers'
 import { RubDetector, ShakeDetector } from './gestures'
 import { Fading, FADING } from './life/fading'
 import { Life } from './life/life'
@@ -34,6 +35,12 @@ export interface DirectorOptions {
   stage: DirectorStage
   /** True while she is quiet, hidden, in a game, or in do-not-disturb: she does nothing then. */
   calm: () => boolean
+  /** The same for what she does with osu!: the game itself does not count. */
+  calmInGame?: () => boolean
+  /** osu! is in front and she keeps you company: she blinks, although a game keeps her calm. */
+  company?: () => boolean
+  /** A song plays: no scene of her own and no nap. */
+  listening?: () => boolean
   random: () => number
   /** The hour of the local time, from 0 to 23. */
   hour: () => number
@@ -94,6 +101,8 @@ const GAZE_SPREAD_MS = 25_000
 export class Director {
   private current: { priority: Priority, until: number } | undefined
   private readonly lastPick = new Map<TriggerName, number>()
+  /** The last face that a performance showed. */
+  private lastFace: FaceName | undefined
   private readonly lastRun = new Map<TriggerName, number>()
   private body: BodyState = 'standing'
   private airPhase: 'rise' | 'fall' | undefined
@@ -139,6 +148,7 @@ export class Director {
       idle: () => options.idle?.(),
       fullscreen: () => options.fullscreen?.() ?? false,
       travelling: () => options.travelling?.() ?? false,
+      listening: () => options.listening?.() ?? false,
     })
   }
 
@@ -274,14 +284,25 @@ export class Director {
     return played
   }
 
-  private perform(performance: Performance, priority: Priority, evenQuiet = false): boolean {
+  /**
+   * One thing that she does with a song or with osu!. It never covers what was done to her. `inGame`: it is
+   * for osu!, which keeps her calm for everything else.
+   */
+  accompany(performance: Performance, inGame: boolean): boolean {
+    return this.perform(performance, inGame ? PRIORITY.desktop : PRIORITY.idle, false, inGame)
+  }
+
+  /** `evenQuiet` and `inGame` are two openings of their own. Neither one widens the other. */
+  private perform(performance: Performance, priority: Priority, evenQuiet = false, inGame = false): boolean {
     const now = this.options.clock.now()
-    if ((!evenQuiet && this.options.calm()) || (this.aloft && priority < PRIORITY.body))
+    const calm = inGame ? this.options.calmInGame?.() ?? this.options.calm() : this.options.calm()
+    if ((!evenQuiet && calm) || (this.aloft && priority < PRIORITY.body))
       return false
     if (this.current && now < this.current.until && priority < this.current.priority)
       return false
     const idle = priority === PRIORITY.idle
     if (performance.face !== undefined) {
+      this.lastFace = performance.face
       this.options.stage.face(performance.face, {
         ...(performance.intensity === undefined ? {} : { intensity: performance.intensity }),
         ...(performance.holdMs === undefined ? {} : { holdMs: performance.holdMs }),
@@ -304,7 +325,9 @@ export class Director {
   /** A candidate of a trigger, never the one of the time before. */
   private pick(name: TriggerName): number {
     const last = this.lastPick.get(name)
-    const pool = TRIGGERS[name].candidates.map((_, index) => index).filter(index => index !== last)
+    const { candidates } = TRIGGERS[name]
+    const others = candidates.map((_, index) => index).filter(index => index !== last)
+    const pool = withoutRepeat(others, index => candidates[index]!.face, this.lastFace)
     return pool[Math.min(pool.length - 1, Math.floor(this.options.random() * pool.length))]!
   }
 
@@ -377,7 +400,7 @@ export class Director {
     // A hand on her wakes her from a nap, and that is the whole reaction.
     if (this.life.touch())
       return
-    this.play(this.petting.next(part, now, this.options.random), sulking ? PRIORITY.body : PRIORITY.user)
+    this.play(this.petting.next(part, now, this.options.random, this.lastFace), sulking ? PRIORITY.body : PRIORITY.user)
   }
 
   /** One place of the pointer over the window, with no button down. */
@@ -590,7 +613,7 @@ export class Director {
 
   /** A blink runs beside the other actions, so it takes no priority. */
   private blink(): void {
-    if (this.options.calm() || this.aloft)
+    if ((this.options.calm() && this.options.company?.() !== true) || this.aloft)
       return
     const index = Math.min(IDLE_BLINKS.length - 1, Math.floor(this.options.random() * IDLE_BLINKS.length))
     this.options.stage.action(IDLE_BLINKS[index]!, true)

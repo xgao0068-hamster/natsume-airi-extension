@@ -2,7 +2,11 @@ import type { Renderer } from '@pixi/core'
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 
 import type { BreathFrame } from './breath'
+import type { Rates } from './governor'
+import type { GrooveBeat, GrooveFrame, GrooveInput } from './groove'
 import type { ClothCore, ClothModel } from './cloth-field'
+import type { DrawnFrame } from './drawn-face'
+import type { FaceCore, FaceLayer, FaceRenderer } from './drawn-face-layer'
 import type { Eyelid } from './face-life'
 import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
 import type { Pace } from './frame-rate'
@@ -46,9 +50,13 @@ import { createBodyTurn } from './body-turn'
 import { createBreath, writeBreath } from './breath'
 import { clothLines, clothRuleOf, createClothDeform, measureCloth, NATSUME_CLOTH } from './cloth-field'
 import { createClothSwing } from './cloth-swing'
+import { createDrawnFace } from './drawn-face'
+import { createFaceLayer, measureFace, spritesOf, writeFaceParameters } from './drawn-face-layer'
+import { DrawnFaceView } from './drawn-face-view'
 import { createEyelid } from './face-life'
 import { createFramePacer, paceOf } from './frame-rate'
 import { createGovernor, RATES } from './governor'
+import { createGroove } from './groove'
 import { DAY_TINT, hourOf, tintAt } from './light'
 import { createSpeedLines } from './speed-lines'
 import { contactShadow, createShadowFade } from './shadow'
@@ -103,8 +111,9 @@ import { createWalkView, WALK_VIEW, writeWalkBody, writeWalkStep } from './walk-
  * `figure-motion.ts` (the whole character and its bend), `flight.ts` (the throw), `mesh-deform.ts` (the bend on
  * the meshes), `inertia.ts` (what the physics feels of it), `hair-layer.ts`, `hair-field.ts`, and `hair-swing.ts`
  * (how the loose hair hangs), `symbols.ts` (the comic marks), `mouth.ts`, `frame-rate.ts` (how often it draws),
- * `shadow.ts` (the contact shadow), `breath.ts`, `face-life.ts` (the eyelids), `cloth-swing.ts` and
- * `cloth-field.ts` (the skirt that follows), `speed-lines.ts`, `light.ts`, and `governor.ts` (what it may cost),
+ * `shadow.ts` (the contact shadow), `breath.ts`, `face-life.ts` (the eyelids), `drawn-face.ts` and
+ * `drawn-face-layer.ts` (the drawn mouths and eyes), `cloth-swing.ts` and
+ * `cloth-field.ts` (the skirt that follows), `speed-lines.ts`, `light.ts`, `governor.ts` (what it may cost),
  * `soft.ts` (the soft pieces of the hair and the clothes), `mesh-refine.ts` (the points that they need), and
  * `walk-view.ts` (her side while she walks).
  *
@@ -129,6 +138,10 @@ interface Loaded {
   lids: readonly Eyelid[]
   /** Where the skirt of the model is, or `undefined` when it does not follow her. */
   cloth?: ClothModel
+  /** Puts the drawn features on the model, or `undefined` for one that cannot have them. */
+  face?: FaceLayer
+  /** How far her eyes were open at the last update, which drawn eyes follow. */
+  eyeOpen: { eyeR: number, eyeL: number }
   /** The skirt of a sitting body, which only falls in and spreads as she sits down. */
   seatCloth?: ClothModel
   /** The small cloth of each drawable, for a model whose hair hangs. */
@@ -194,6 +207,8 @@ const shapeIntervalMs = 100
 const stillShapeIntervalMs = 200
 /** While she only breathes, its outline as good as stands, so it is resampled less often still. */
 const restShapeIntervalMs = 400
+/** The most frames a second while osu! is played. */
+const GAME_FPS = 30
 /** The side of one cell of the hit mask, in CSS pixels. */
 const maskCellPx = 6
 /** The outputs of the physics for the locks of hair. The hair that hangs takes their float over. */
@@ -302,6 +317,10 @@ export class StageScene {
   /** The faces and the actions. See `performer.ts`. */
   private readonly performer = createPerformer({ reducedMotion: prefersReducedMotion() })
   private frame: PerformanceFrame = { values: {}, yaw: undefined, busy: 'none', body: {}, eyesHeld: false }
+  /** The features that are drawn over her face: which of them show, and their pictures. See `drawn-face.ts`. */
+  private readonly drawnFace = createDrawnFace({ reducedMotion: prefersReducedMotion() })
+  private readonly drawnView = new DrawnFaceView()
+  private drawn: DrawnFrame | undefined
   /** The throw: what her body does from the launch to the landing. */
   private readonly flight = createFlight({ reducedMotion: prefersReducedMotion() })
   private thrown: FlightFrame = { phase: undefined, art: undefined, values: {}, body: {}, yaw: undefined, lift: 0, airborne: false, active: false }
@@ -361,6 +380,11 @@ export class StageScene {
   private pace: Pace = 'moving'
   private readonly breath = createBreath({ reducedMotion: prefersReducedMotion() })
   private breathFrame: Readonly<BreathFrame> | undefined
+  /** How she moves to a song or during a play. See `groove.ts`. */
+  private readonly groove = createGroove({ reducedMotion: prefersReducedMotion() })
+  private grooveFrame: GrooveFrame = { values: {}, body: {} }
+  /** A play of osu! goes on: she draws less, and no more often than the rest rate. */
+  private gameMode = false
   /** She is quiet, in a game, in do-not-disturb, or hidden, as the last message about her body said. */
   private calm = false
   private readonly shadowFade = createShadowFade()
@@ -570,7 +594,7 @@ export class StageScene {
           return undefined
         }
 
-        const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0, lids: EYE_OPEN.map(() => createEyelid()) }
+        const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0, lids: EYE_OPEN.map(() => createEyelid()), eyeOpen: { eyeR: 1, eyeL: 1 } }
         this.prepare(loaded, suite.manifest.switchParameter)
         model.anchor.set(0.5, 0.5)
         model.visible = false
@@ -663,10 +687,51 @@ export class StageScene {
       const hair = this.shapeHairOf(loaded)
       const deform = this.deformOf(loaded)
       internalModel.renderer.setModelColor(this.tint.r, this.tint.g, this.tint.b, 1)
+      // Inside the bend, so that the drawn features go by the meshes where they are drawn.
+      const paint = this.withDrawnFace(loaded, gl, () => draw(gl))
       if (!deform && !hair)
-        return draw(gl)
-      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, () => draw(gl), hair)
+        return paint()
+      this.bend(core as unknown as MeshCore, this.toFigure(loaded.model), deform, paint, hair)
     }
+    this.hookDrawnFace(loaded)
+  }
+
+  /** Gets the drawn features ready for a model. It runs last, so that its update hook comes after the others. */
+  private hookDrawnFace(loaded: Loaded): void {
+    const internalModel = loaded.model.internalModel
+    const core = internalModel.coreModel as unknown as FaceCore & { update: () => void }
+    core.update()
+    const meshes = measureFace(core)
+    if (!meshes)
+      return
+    loaded.face = createFaceLayer(core, internalModel.renderer as unknown as FaceRenderer, meshes)
+    internalModel.on('beforeModelUpdate', () => {
+      // After the eyelids, so that a change of eyes shuts and opens them.
+      if (this.drawn && loaded.face)
+        loaded.eyeOpen = writeFaceParameters(core, this.drawn)
+    })
+  }
+
+  /** A draw of a model with the drawn features of this frame, if it has any. */
+  private withDrawnFace(loaded: Loaded, gl: WebGLRenderingContext, draw: () => void): () => void {
+    const { face } = loaded
+    const frame = this.drawn
+    if (!face || !frame)
+      return draw
+    const sprites = spritesOf(frame, loaded.eyeOpen)
+    const { PixelsPerUnit } = (loaded.model.internalModel.coreModel as unknown as FaceCore).getModel().canvasinfo
+    const { a, b } = this.toFigure(loaded.model)
+    let sheet
+    try {
+      sheet = this.drawnView.sheet(gl, sprites, Math.hypot(a, b) / PixelsPerUnit * this.resolution)
+    }
+    catch (error) {
+      // Her own face stays.
+      this.options.onFault(errorCode('drawn-face-failed', error))
+      return draw
+    }
+    // Without its pictures nothing of her own face is hidden.
+    return !sheet && sprites.length > 0 ? draw : () => face.around(frame, sprites, sheet, draw)
   }
 
   /** Holds the clothes that are painted into the hair meshes of a model. Without its textures the hair moves whole. */
@@ -738,7 +803,7 @@ export class StageScene {
   private deformOf(loaded: Loaded): Deform | undefined {
     const figure = this.deform
     let cloth: Deform | undefined
-    if (loaded.cloth && this.skirtOn && !this.calm && RATES[this.governor.tier].extras) {
+    if (loaded.cloth && this.skirtOn && !this.calm && this.rates.extras) {
       const state = { ...this.clothSwing.value, hair: this.soft.tail(this.hairSwing.value.long), soft: this.soft.cloth }
       cloth = createClothDeform(clothLines(loaded.cloth, this.toFigure(loaded.model)), state, this.size.height / DESIGN_SIZE.height)
     }
@@ -754,7 +819,7 @@ export class StageScene {
   private updateCloth(): void {
     const body = this.bodyRect
     // Nothing draws the springs in the low tier, so they rest and ask for no frames.
-    if (!body || this.calm || !this.skirtOn || !this.shown?.cloth || !RATES[this.governor.tier].extras) {
+    if (!body || this.calm || !this.skirtOn || !this.shown?.cloth || !this.rates.extras) {
       this.clothSwing.stop()
       return
     }
@@ -773,7 +838,7 @@ export class StageScene {
   private streaksNow(): Streak[] {
     const body = this.bodyRect
     const head = this.restHead()
-    if (!body || !head || !this.streaksOn || this.reducedMotion || this.calm || !RATES[this.governor.tier].extras) {
+    if (!body || !head || !this.streaksOn || this.reducedMotion || this.calm || !this.rates.extras) {
       this.speedLines.clear()
       return []
     }
@@ -805,12 +870,15 @@ export class StageScene {
     if (!head || !seen)
       return
     const now = transformPoint(this.figureNow, this.figurePivot, this.deform ? this.deform(seen.now) : seen.now)
+    // During a play the hair moves with her head and does not swing on its own: the springs are told that
+    // she stands, so a swing that was there comes to rest.
+    const stands = this.gameMode
     this.hairSwing.step({
       nowMs: this.frameTime,
-      moved: { x: now.x - seen.rest.x, y: now.y - seen.rest.y },
-      speed: this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed,
+      moved: stands ? { x: 0, y: 0 } : { x: now.x - seen.rest.x, y: now.y - seen.rest.y },
+      speed: stands ? { x: 0, y: 0 } : this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed,
       headHeight: head.chin - head.top,
-      lift: this.previewPose?.lift || this.thrown.lift,
+      lift: stands ? 0 : this.previewPose?.lift || this.thrown.lift,
     })
   }
 
@@ -1098,6 +1166,11 @@ export class StageScene {
       const offsets = { ...this.frame.body }
       if (support === 'feet' && this.walkLook.tilt !== 0)
         offsets.tilt = (offsets.tilt ?? 0) + this.walkLook.tilt
+      for (const key of BODY_KEYS) {
+        const added = this.grooveFrame.body[key]
+        if (added !== undefined)
+          offsets[key] = (offsets[key] ?? 0) + added
+      }
       if (this.previewPose?.bend)
         offsets.bend = (offsets.bend ?? 0) + this.previewPose.bend
       for (const key of BODY_KEYS) {
@@ -1286,7 +1359,10 @@ export class StageScene {
     const now = performance.now()
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
     const quiet = still && !this.walkLook.walking && !this.crossfader.fading && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && isStill(this.figureNow)
-    const interval = !quiet ? shapeIntervalMs : this.pace === 'rest' ? restShapeIntervalMs : stillShapeIntervalMs
+    // A move to a song is small: the outline follows it well enough at the slower rate.
+    const interval = this.groove.awake && still && !this.walkLook.walking && !this.crossfader.fading && !this.thrown.active
+      ? stillShapeIntervalMs
+      : !quiet ? shapeIntervalMs : this.pace === 'rest' ? restShapeIntervalMs : stillShapeIntervalMs
     if (!force && now - this.lastShapeAt < interval)
       return
     this.lastShapeAt = now
@@ -1301,13 +1377,13 @@ export class StageScene {
 
   private readonly drawFrame = (): void => {
     const now = performance.now()
-    const deltaMS = this.pacer.tick(now, this.pace, RATES[this.governor.tier])
+    const deltaMS = this.pacer.tick(now, this.pace, this.rates)
     if (deltaMS === undefined)
       return
     this.frameTime = now
     if (now - this.lightAt >= lightEveryMs) {
       this.lightAt = now
-      this.tint = this.lightOn ? tintAt(this.lightHour ?? hourOf(new Date())) : DAY_TINT
+      this.tint = this.lightOn && !this.gameMode ? tintAt(this.lightHour ?? hourOf(new Date())) : DAY_TINT
     }
     this.poseValues = this.motion.step(this.frameTime)
     this.performer.setSpeaking(this.speech !== undefined)
@@ -1337,9 +1413,22 @@ export class StageScene {
     this.values = { ...this.frame.values }
     for (const [channel, value] of Object.entries(this.thrown.values) as Array<[keyof ChannelValues, number]>)
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
+    // A gesture has limits for its head that a move would pass, and off the ground there is nothing to move to.
+    // While she walks, and until she stands firm again, a song does not move her: the two do not add up.
+    const offGround = this.motion.state !== 'standing' && this.motion.state !== 'sitting'
+    const onHerWay = this.walkLook.walking || this.walkView.wobbling
+    this.grooveFrame = this.groove.step(this.frameTime, offGround || onHerWay || this.frame.gesture !== undefined)
+    for (const [channel, value] of Object.entries(this.grooveFrame.values) as Array<[keyof ChannelValues, number]>)
+      this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
     this.breathFrame = this.breath.step(this.frameTime, {
       face: strongestFace(this.performer.faces),
       mayShift: this.motion.state === 'standing' && !this.calm && !this.walkLook.walking,
+    })
+    this.drawn = this.drawnFace.step({
+      nowMs: this.frameTime,
+      face: this.performer.wantedFace(this.frameTime),
+      canShow: this.shown?.face !== undefined,
+      speaking: this.speech !== undefined,
     })
     const yaw = this.thrown.yaw ?? this.frame.yaw
     if (yaw !== this.actionYaw) {
@@ -1355,7 +1444,8 @@ export class StageScene {
       nowMs: this.frameTime,
       swing: this.hairSwing.value,
       skirt: this.clothSwing.value,
-      calm: this.calm,
+      // During a play the soft pieces rest as well: no lag, no air, no dent.
+      calm: this.calm || this.gameMode,
       allow: RATES[this.governor.tier],
     })
     this.options.onSwing?.(this.weight.swing, this.hang)
@@ -1376,25 +1466,53 @@ export class StageScene {
    */
   private updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
-    this.pace = paceOf({
+    // A move to a song is slow and goes on for long, so the rest rate draws it, with what it stirs up.
+    const grooving = this.groove.awake
+    this.pace = this.gameMode && !this.thrown.active && still ? 'rest' : paceOf({
       thrown: this.thrown.active,
       moving: [
         !still,
         this.speech !== undefined,
         this.crossfader.fading,
         this.frame.busy !== 'none',
-        this.hairSwing.awake,
+        this.drawnFace.moving,
+        !grooving && this.hairSwing.awake,
         this.previewPose !== undefined,
         this.weight.swing !== 0 || this.weight.hang !== 0 || this.weight.lean !== 0 || this.weight.knee !== 0,
         this.symbols.active.length > 0,
-        this.shadowFade.moving,
-        this.clothSwing.awake,
-        this.soft.awake,
+        !grooving && this.shadowFade.moving,
+        !grooving && this.clothSwing.awake,
+        !grooving && this.soft.awake,
         this.streaking,
         this.walkLook.walking,
         this.walkView.wobbling,
       ],
     })
+  }
+
+  /** How often she may draw now, and whether the extras are on. */
+  private get rates(): Readonly<Rates> {
+    const rates = RATES[this.governor.tier]
+    // During a play: no more frames than the game needs, and nothing that is only for the eye.
+    return this.gameMode
+      ? { rest: Math.min(rates.rest, GAME_FPS), moving: GAME_FPS, fast: rates.fast, extras: false, segments: false, breeze: false }
+      : rates
+  }
+
+  setGroove(input: GrooveInput): void {
+    this.groove.set(input)
+  }
+
+  syncGroove(beat: GrooveBeat | undefined): void {
+    this.groove.sync(beat, performance.now())
+  }
+
+  setGameMode(on: boolean): void {
+    this.gameMode = on
+    if (on) {
+      this.clothSwing.stop()
+      this.speedLines.clear()
+    }
   }
 
   start(): void {

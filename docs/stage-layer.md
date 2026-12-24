@@ -210,7 +210,9 @@ for. Her weight moves first, then the step begins. The frame of the step (`Param
 with each move of the window, and the stage does not go on with it by itself: the planted foot goes back in the art
 by 400 canvas pixels in a cycle, and the window goes forward by as much. So nothing else moves the figure while she
 walks. The hair and the skirt feel a small bounce and the way of the window. After a walk that she ended she turns
-to the front and wobbles a little.
+to the front and wobbles a little. A move to a song (`groove.ts`) waits until the walk and the wobble are over, so
+the two never add up. The side models have no drawn features (`drawn-face-layer.ts` needs the meshes of the front
+face), so none of them shows while she walks.
 
 ## The offline preview
 

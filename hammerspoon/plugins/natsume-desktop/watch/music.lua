@@ -102,6 +102,8 @@ function Mu.start(D)
 
   -- 开始 / 恢复 / 切歌：门关着就丢；MERGE 秒内再来只换成最新那首，到点做一次
   local function playing(src, key)
+    -- The extension moves to the song. The title on hover and in the chat stays here.
+    if D.owned and D.owned("music") then cancel("扩展接手", true); return end
     local why = shut()
     if why then cancel(why, true); seen(key); return note({ src = src, skip = why }) end
     if pending then pending.key, pending.src = key, src; return end

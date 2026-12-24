@@ -80,6 +80,8 @@ export interface RoamingHost {
   /** When someone was with her last, on the clock. */
   attendedAt: () => number
   energy: () => number
+  /** A song plays or osu! is in front: she takes no walk, and a trip goes by jumps. */
+  noWalk?: () => boolean
   /** Sends a message to the body process. `false` when there is none. */
   send: (message: BodyInbound) => boolean
   /** What she does of her own ends now: she is about to go. */
@@ -233,7 +235,7 @@ export class Roaming {
    * `moveNow` the count of the hour does not hold it back.
    */
   walk(way: { by?: number, x?: number } = {}): boolean {
-    if (this.trip || !this.free())
+    if (this.trip || !this.free() || this.host.noWalk?.() === true)
       return false
     const here = this.where()
     const figure = this.host.figure()
@@ -568,6 +570,7 @@ export class Roaming {
       pose: place.sit ? 'sit' : 'stand',
       ...(pointer ? { pointer: { x: pointer.x, y: pointer.y } } : {}),
       ...this.manner(trip),
+      ...(this.host.noWalk?.() === true ? { noWalk: true } : {}),
     })
     if (!sent)
       this.end(trip, 'no-world')

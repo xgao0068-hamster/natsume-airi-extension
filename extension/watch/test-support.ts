@@ -5,6 +5,7 @@ import type { WatchInbound, WatchOutbound } from './messages'
 import type { Scheduler } from './say'
 import type { DeskConfigPatch } from './settings'
 import type { Stored } from './state'
+import type { NowPlaying } from './system'
 
 import { Japanese } from '../voice/ja'
 import { Host } from './host'
@@ -72,6 +73,8 @@ export function rig(options: RigOptions = {}) {
   const sent: Array<WatchOutbound & { time: number }> = []
   const net = { online: true, up: true, probes: 0 }
   let saves = 0
+  /** What the system "now playing" answers, and what was asked. */
+  const player = { now: undefined as NowPlaying | undefined, asks: [] as boolean[] }
   const host = new Host({
     time,
     stored,
@@ -82,6 +85,10 @@ export function rig(options: RigOptions = {}) {
     probe: async () => {
       net.probes += 1
       return net.up
+    },
+    nowPlaying: async (netease) => {
+      player.asks.push(netease)
+      return player.now
     },
   })
   const handle = (message: WatchInbound): void => host.handle(message)
@@ -94,6 +101,7 @@ export function rig(options: RigOptions = {}) {
     stored,
     sent,
     net,
+    player,
     get saves() {
       return saves
     },

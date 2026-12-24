@@ -247,6 +247,17 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       case 'facing.set':
         stage.setYaw(message.degrees)
         return
+      case 'groove.set': {
+        const { v: _v, type: _type, ...input } = message
+        stage.setGroove(input)
+        return
+      }
+      case 'groove.beat':
+        stage.syncGroove(message.beat)
+        return
+      case 'stage.mode':
+        stage.setGameMode(message.game)
+        return
       case 'speech.start':
         stage.startSpeech(message.durationMs)
         return

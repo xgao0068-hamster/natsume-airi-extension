@@ -3,7 +3,10 @@
  * she enjoys it, and then it gets embarrassing.
  */
 
+import type { FaceName } from '../../shared'
 import type { Performance } from '../triggers'
+
+import { withDrawnPetting, withoutRepeat } from '../drawn-face-triggers'
 
 export type PetPart = 'head' | 'face' | 'body' | 'skirt' | 'feet'
 
@@ -13,9 +16,9 @@ export const PET_GAP_MS = 6000
 export const ENJOY_FROM = 3
 export const EMBARRASSED_FROM = 5
 
-type Stages = readonly [shy: readonly Performance[], enjoy: readonly Performance[], embarrassed: readonly Performance[]]
+export type Stages = readonly [shy: readonly Performance[], enjoy: readonly Performance[], embarrassed: readonly Performance[]]
 
-export const PETTING: Readonly<Record<PetPart, Stages>> = Object.freeze({
+const ROWS: Record<PetPart, Stages> = {
   head: [
     [{ face: 'shy' }, { face: 'shy', action: 'tiltRight' }],
     [{ face: 'bliss', action: 'tiltLeft' }, { face: 'bliss', action: 'sway' }, { action: 'giggle' }],
@@ -41,19 +44,25 @@ export const PETTING: Readonly<Record<PetPart, Stages>> = Object.freeze({
     [{ face: 'smile', action: 'tiptoe' }, { face: 'mischief', action: 'sway' }],
     [{ face: 'awkward', action: 'recoil' }, { face: 'shy', action: 'tiptoe' }],
   ],
-})
+}
+
+export const PETTING = withDrawnPetting(ROWS)
 
 export class Petting {
   private row = 0
   private at = Number.NEGATIVE_INFINITY
   private readonly last = new Map<PetPart, Performance>()
 
-  /** The next reaction of a part. It is never the one of the time before on the same part. */
-  next(part: PetPart, now: number, random: () => number): Performance {
+  /**
+   * The next reaction of a part. It is never the one of the time before on the same part, and not the drawn
+   * face that she showed last.
+   */
+  next(part: PetPart, now: number, random: () => number, lastFace?: FaceName): Performance {
     this.row = now - this.at <= PET_GAP_MS ? this.row + 1 : 1
     this.at = now
     const stage = this.row >= EMBARRASSED_FROM ? 2 : this.row >= ENJOY_FROM ? 1 : 0
-    const pool = PETTING[part][stage].filter(item => item !== this.last.get(part))
+    const others = PETTING[part][stage].filter(item => item !== this.last.get(part))
+    const pool = withoutRepeat(others, item => item.face, lastFace)
     const pick = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))]!
     this.last.set(part, pick)
     return pick
