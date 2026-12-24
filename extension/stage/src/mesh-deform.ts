@@ -60,6 +60,15 @@ export interface MeshCore {
 /** A move of its own for the points of some meshes, before the move of the whole figure. The hair uses it. */
 export type MeshLayer = (drawable: number) => ((point: Point, vertex: number) => Point) | undefined
 
+/** Whether a mesh has a point under a height of the window. */
+function reachesBelow(vertices: Float32Array, toWindow: Affine, height: number): boolean {
+  for (let i = 0; i + 1 < vertices.length; i += 2) {
+    if (toWindow.b * vertices[i]! + toWindow.d * vertices[i + 1]! + toWindow.ty > height)
+      return true
+  }
+  return false
+}
+
 /**
  * Returns a function that runs a draw with the meshes moved: by the layer of each mesh, and then by the bend of
  * the figure. A mesh that neither one moves is not touched. It keeps its buffer from frame to frame.
@@ -86,6 +95,9 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
       if (!own && !deform)
         continue
       const vertices = core.getDrawableVertices(drawable)
+      // Nothing moves a mesh that lies above the move of the figure, and it is left as it is.
+      if (!own && deform!.top !== undefined && !reachesBelow(vertices, toWindow, deform!.top))
+        continue
       saved.set(vertices, at)
       touched.push([drawable, at])
       at += vertices.length

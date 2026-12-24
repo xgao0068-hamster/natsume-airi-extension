@@ -131,8 +131,11 @@ export function deformSpecOf(support: Support, body: Rect, poses: PoseGeometry |
   return { x, y: body.y + body.height, length: body.height, down: false }
 }
 
-/** Moves a point of the resting figure. */
-export type Deform = (point: Point) => Point
+/**
+ * Moves a point of the resting figure. A move with a `top` moves no point above that height of the window, so a
+ * mesh that is all above it needs no work.
+ */
+export type Deform = ((point: Point) => Point) & { top?: number }
 
 /** The steps of the middle line of a bend, and how far past the far end it is worked out. */
 const BEND_STEPS = 40

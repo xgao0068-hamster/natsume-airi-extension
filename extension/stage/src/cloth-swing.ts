@@ -8,6 +8,7 @@
 
 import type { Spring } from './spring'
 
+import { POSE_KICKS } from './softness'
 import { restingSpring, stepSpring } from './spring'
 
 const PUFF_OMEGA = 15
@@ -77,6 +78,13 @@ export function createClothSwing(options: { reducedMotion?: boolean } = {}) {
       return now
     },
     stop: rest,
+    /** She is picked up: the cloth is drawn down, and comes back. */
+    drop(): void {
+      if (options.reducedMotion)
+        return
+      puff.velocity = clamp(puff.velocity - PUFF_OMEGA * POSE_KICKS.liftSkirt, -PUFF_OMEGA, PUFF_OMEGA)
+      awake = true
+    },
     step(input: ClothSwingInput): void {
       if (options.reducedMotion)
         return

@@ -157,6 +157,9 @@ const TEXTURE_LABELS: Readonly<Record<TexturePart, string>> = {
   rhythm: '快慢节奏',
   breath: '呼吸和换重心',
   skirt: '裙摆和长发跟随',
+  soft: '分段变软',
+  breeze: '站着时的气流',
+  touch: '碰到会软',
   light: '时间的光',
   speed: '速度线',
 }
