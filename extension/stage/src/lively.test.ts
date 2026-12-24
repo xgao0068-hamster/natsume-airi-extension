@@ -4,9 +4,10 @@ import type { Channel, ChannelValues, Track } from './performance-data'
 import { describe, expect, it } from 'vitest'
 
 import { GESTURES } from '../../shared/performances'
+import { BREATHS, CALM_SPREAD, createBreath, SHIFT_CLEAR_MS, WAIST_SWAY } from './breath'
 import { GESTURE_SETTLE_MS, gestureValues, handIsOut } from './gesture'
 import { ACTIONS } from './performance-data'
-import { createPerformer, EYE_LEAD_MS, heldLife, HOLD_LIFE_MS, sampleAction } from './performer'
+import { BLINK_WAIT_MS, createPerformer, EYE_LEAD_MS, heldLife, HOLD_LIFE_MS, sampleAction } from './performer'
 
 /** The frames of one play, one every 4 ms. Reduced motion leaves only the tracks, with no drift. */
 function record(name: ActionName, options: { random?: number, reducedMotion?: boolean, until?: number } = {}) {
@@ -228,5 +229,86 @@ describe('the three gestures that had a tilt of the head only (PRO-1285)', () =>
   it('keeps the head of the chin on the hand inside its limit in a large play', () => {
     const [low, high] = extreme('chin', 'headZ')
     expect(Math.max(-low, high) * 30 * 1.1).toBeLessThanOrEqual(GESTURES.chin.limits.ParamAngleZ)
+  })
+})
+
+describe('the idle time is livelier (PRO-1285)', () => {
+  /** How long each breath took, in milliseconds, over five minutes of the breath of one `random`. */
+  function breaths(random: () => number): { periods: number[], depths: number[] } {
+    const breath = createBreath({ random })
+    const periods: number[] = []
+    const depths: number[] = []
+    let last: number | undefined
+    let deepest = 0
+    let before = 0
+    for (let at = 0; at <= 300_000; at += 20) {
+      const now = breath.step(at, { face: undefined, mayShift: false })!.breath
+      deepest = Math.max(deepest, now)
+      if (before <= 0.1 && now > 0.1) {
+        if (last !== undefined) {
+          periods.push(at - last)
+          depths.push(deepest)
+        }
+        last = at
+        deepest = 0
+      }
+      before = now
+    }
+    return { periods, depths }
+  }
+
+  it('breathes a little differently every few breaths, around the calm one', () => {
+    let seed = 7
+    const { periods, depths } = breaths(() => (seed = seed * 48_271 % 2_147_483_647) / 2_147_483_647)
+    const half = CALM_SPREAD.periodMs / 2
+    expect(Math.max(...periods) - Math.min(...periods)).toBeGreaterThan(100)
+    expect(Math.min(...periods)).toBeGreaterThan(BREATHS.calm.periodMs - half - 60)
+    expect(Math.max(...periods)).toBeLessThan(BREATHS.calm.periodMs + half + 60)
+    expect(Math.max(...depths) - Math.min(...depths)).toBeGreaterThan(0.02)
+    // The same number gives the calm breath of before.
+    for (const period of breaths(() => 0.5).periods)
+      expect(Math.abs(period - BREATHS.calm.periodMs)).toBeLessThanOrEqual(40)
+  })
+
+  it('takes her waist along when her weight goes over, and not just after her eyes moved', () => {
+    const breath = createBreath({ random: () => 0.5 })
+    const eyesAt = 22_000 - 100
+    let started: number | undefined
+    let most = 0
+    let last = 0
+    for (let at = 0; at <= 26_000; at += 20) {
+      const frame = breath.step(at, { face: undefined, mayShift: true, eyesAt: at >= eyesAt ? eyesAt : undefined })!
+      if (frame.bodyZ !== 0)
+        started ??= at
+      most = Math.max(most, Math.abs(frame.waist ?? 0))
+      last = frame.waist ?? 0
+    }
+    expect(started!).toBeGreaterThanOrEqual(eyesAt + SHIFT_CLEAR_MS)
+    expect(most).toBeCloseTo(WAIST_SWAY, 3)
+    expect(last).toBe(0)
+  })
+
+  const shut = (values: ChannelValues) => (values.eyeOpenL ?? 0) < -0.5
+
+  it('holds a blink of her own back a moment after a new look', () => {
+    const performer = createPerformer({ random: () => 0.5 })
+    performer.step(0)
+    performer.look(0.2, 0, 1000, 600)
+    performer.step(1000)
+    performer.play('blink', 1000, true)
+    // Without the wait it would be shut now.
+    expect(shut(performer.step(1110).values)).toBe(false)
+    expect(shut(performer.step(1000 + BLINK_WAIT_MS.least + BLINK_WAIT_MS.spread / 2 + 110).values)).toBe(true)
+    expect(performer.eyesAt).toBeGreaterThanOrEqual(1000 + BLINK_WAIT_MS.least)
+  })
+
+  it('blinks none of her own while the face has her eyes shut', () => {
+    const performer = createPerformer({ random: () => 0.5 })
+    performer.step(0)
+    performer.setFace('bliss', 0)
+    performer.step(1000)
+    const before = performer.eyesAt
+    performer.play('blink', 1000, true)
+    expect(performer.eyesAt).toBe(before)
   })
 })

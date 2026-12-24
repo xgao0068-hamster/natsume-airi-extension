@@ -1788,6 +1788,7 @@ export class StageScene {
     this.breathFrame = this.breath.step(this.frameTime, {
       face: strongestFace(this.performer.faces),
       mayShift: this.motion.state === 'standing' && !this.calm && !this.walkLook.walking,
+      eyesAt: this.performer.eyesAt,
     })
     this.drawn = this.drawnFace.step({
       nowMs: this.frameTime,

@@ -54,8 +54,16 @@ const MIN_OFFSET = 0.002
 export const FACE_BLINK_HOLD_MS = 800
 /** One play of an action is up to this much larger or smaller, and faster or slower, than the table. */
 export const VARIATION = 0.1
-/** A blink that is asked for comes twice this often. */
+/** A blink that is asked for comes twice this often. One of the idle time is picked so already. */
 export const DOUBLE_BLINK_SHARE = 0.15
+/**
+ * A blink of the idle time that comes this soon after a new look or the start of her speech waits this long,
+ * so that the small things do not all start at once (PRO-1285).
+ */
+export const BLINK_CLEAR_MS = 200
+export const BLINK_WAIT_MS = { least: 180, spread: 120 }
+/** A look that is this far from the one before it is a new one, and no renewal. */
+const NEW_LOOK = 0.1
 /** The eyes of a held action move to another place after this long. */
 const SACCADE_MS = 650
 /** The limit of a squash goes down to the one of a gentler action by this much in a millisecond, so nothing jumps. */
@@ -431,6 +439,11 @@ export function createPerformer(options: PerformerOptions = {}) {
   const lookAt = (atMs: number) => looks.findLast(look => look.from <= atMs && atMs < look.until)
   let speaking = false
   let speechWeight = 0
+  /** When her eyes last went somewhere new, when she last began to speak, and when her last blink starts. */
+  let lookedAt = Number.NEGATIVE_INFINITY
+  let spokeAt = Number.NEGATIVE_INFINITY
+  let blinkedAt = Number.NEGATIVE_INFINITY
+  let spoke = false
   let lastAt: number | undefined
   /** The springs rest after an idle action, so they stay at the idle frame rate. */
   let springsIdle = false
@@ -500,7 +513,18 @@ export function createPerformer(options: PerformerOptions = {}) {
     return current.art && !current.front ? { name, elapsedMs, knees: follows.reach[current.name]! * kneeShare(current.name) } : undefined
   }
 
+  /** Whether a face or the action that runs has her eyes shut already. */
+  function eyesShut(nowMs: number): boolean {
+    return (playing !== undefined && (playValues(playing, nowMs, even()).eyeOpenL ?? 0) <= -0.5)
+      || faces.some(layer => nowMs < layer.until && (FACES[layer.name].channels.eyeOpenL ?? 0) * layer.target <= -0.5)
+  }
+
   return {
+    /** When her eyes last did something of their own: a blink or a look. */
+    get eyesAt(): number {
+      return Math.max(lookedAt, blinkedAt)
+    },
+
     /** The faces that are on or going, the strongest last. */
     get faces(): ReadonlyArray<{ name: FaceName, weight: number }> {
       return faces.map(layer => ({ name: layer.name, weight: lively() ? layer.parts.weight('eye') : layer.weight }))
@@ -568,9 +592,12 @@ export function createPerformer(options: PerformerOptions = {}) {
      */
     play(name: ActionName, nowMs: number, idle = false, art = true, urgent = false): void {
       if (BLINK_ACTIONS.includes(name)) {
-        const blink = name === 'blink' && random() < DOUBLE_BLINK_SHARE ? 'blinkDouble' : name
-        if (nowMs - faceAt >= FACE_BLINK_HOLD_MS)
-          blinking = start(blink, nowMs, idle, false, false)
+        const blink = name === 'blink' && !idle && random() < DOUBLE_BLINK_SHARE ? 'blinkDouble' : name
+        if (nowMs - faceAt < FACE_BLINK_HOLD_MS || (idle && eyesShut(nowMs)))
+          return
+        const busy = idle && nowMs - Math.max(lookedAt, spokeAt) < BLINK_CLEAR_MS
+        blinkedAt = nowMs + (busy ? BLINK_WAIT_MS.least + random() * BLINK_WAIT_MS.spread : 0)
+        blinking = start(blink, blinkedAt, idle, false, false)
         return
       }
       if (!urgent && waitsFor(name, nowMs)) {
@@ -624,6 +651,9 @@ export function createPerformer(options: PerformerOptions = {}) {
     look(x: number, y: number, nowMs: number, durationMs: number, eyesOnly = false): void {
       // Only the newest one that began before the lag of the head is still read.
       const old = looks.findLastIndex(look => look.from <= nowMs - GAZE_HEAD_LAG_MS)
+      const before = lookAt(nowMs)
+      if (Math.hypot(clamp(x) - (before?.x ?? 0), clamp(y) - (before?.y ?? 0)) > NEW_LOOK)
+        lookedAt = nowMs
       looks = [...looks.slice(Math.max(0, old)), { x: clamp(x), y: clamp(y), from: nowMs, until: nowMs + durationMs, eyesOnly }]
     },
 
@@ -646,6 +676,9 @@ export function createPerformer(options: PerformerOptions = {}) {
     step(nowMs: number): PerformanceFrame {
       const dt = lastAt === undefined ? 16 : Math.max(0, Math.min(100, nowMs - lastAt))
       lastAt = nowMs
+      if (speaking && !spoke)
+        spokeAt = nowMs
+      spoke = speaking
       const values: ChannelValues = {}
       let busy: PerformanceFrame['busy'] = 'none'
 

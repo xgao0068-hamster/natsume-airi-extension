@@ -122,4 +122,8 @@ const ROWS: Record<TriggerName, Trigger> = {
 /** The rows above, and the faces of `drawn-face-triggers.ts`. */
 export const TRIGGERS = withDrawnTriggers(ROWS)
 
-export const IDLE_BLINKS: readonly ActionName[] = Object.freeze(['blink', 'blink', 'blink', 'blinkSlow', 'blinkDouble'])
+export const IDLE_BLINKS: readonly ActionName[] = Object.freeze([
+  ...Array.from({ length: 20 }, () => 'blink' as const),
+  ...Array.from({ length: 3 }, () => 'blinkSlow' as const),
+  ...Array.from({ length: 2 }, () => 'blinkDouble' as const),
+])
