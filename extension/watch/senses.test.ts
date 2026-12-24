@@ -358,6 +358,7 @@ describe('a gesture without a line', () => {
     ['do-not-disturb', { dnd: true }],
     ['full screen', { fullscreen: true }],
     ['she is hidden', { hidden: true }],
+    ['the middle of holding her', { held: true }],
   ])('is not made in %s, and does not use up the minute', (_name, flags) => {
     const t = run(['screen'])
     t.main(flags)
@@ -382,6 +383,17 @@ describe('a gesture without a line', () => {
     t.host.battery(19, false)
     t.pass(5)
     expect(t.texts()).toHaveLength(1)
+    // The one line of this hour is said, and a gesture is still made.
+    t.pass(61)
+    t.sense(theme(false))
+    expect(t.acts()).toEqual(['screenDim', 'screenBright'])
+  })
+
+  it('is not made while the screen is locked', () => {
+    const t = run(['screen'])
+    t.system('lock')
+    t.sense(theme(true))
+    expect(t.acts()).toEqual([])
   })
 })
 

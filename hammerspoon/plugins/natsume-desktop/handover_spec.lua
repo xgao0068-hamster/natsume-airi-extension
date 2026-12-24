@@ -219,7 +219,7 @@ it("meeting：接管了自己不判、不说；扩展说的照旧进 desktop.mee
     remote.state({ meeting = true })
     remote.state({ meeting = false })
     eq(w.D.flags.meeting, false)
-    same(w.emitted, { { "natsume.meeting", true }, { "meeting", true }, { "natsume.meeting", false }, { "meeting", false } })
+    same(w.emitted, { { "natsume.meeting", true }, { "meeting", true }, { "natsume.meeting", false } })
     eq(#w.said, 0)
     runTimers(w)                                      -- 让扩展的「开完了？」先出
     eq(#w.said, 1); eq(w.said[1].kind, "wechatReport"); eq(w.said[1].text, "刚才微信来了 2 条。")

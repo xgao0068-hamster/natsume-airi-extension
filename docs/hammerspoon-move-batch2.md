@@ -168,6 +168,8 @@ source: Hammerspoon does not also read it, and the extension does not take its o
   The voice gate and the WeChat count of the meeting work as before.
 - [x] Other lines during a meeting are dropped, not said later.
 - [x] You hid her: she is left as she is. You call her out during the meeting: no line at the end.
+- Changed: while the extension has the meeting, the thin shell answers "not visible" for the whole
+  meeting, also when hiding is switched off or you called her out.
 - Stays in Hammerspoon: that it holds the microphone itself (talk key, always listening) is sent to the
   extension as `micSelf`. The word about WeChat after a meeting is a bubble of its own after `开完了？`.
 - Changed: the self test `test.camera(on)` asks the extension (`desk-event` `meeting-test-on` / `-off`).
@@ -196,15 +198,25 @@ What no taken observer sees comes from Hammerspoon. Without Hammerspoon, the ext
 
 ## Cases of the Lua specs
 
-| Lua | TypeScript |
+The cases of the Lua specs that are about part 2, one row each. `T` is `extension/watch/senses.test.ts`,
+`G` is `extension/watch/gate.test.ts` (part 1).
+
+| Lua case | TypeScript case |
 | --- | --- |
-| `apps_spec.lua`: quiet in front, out, and back (guard) | `senses.test.ts`: holds her lines in a quiet application, lets them go outside it, and holds them again |
-| `apps_spec.lua`: the callback still sees the old application | `sense.swift` takes the application of the notification and looks again after 0.5 seconds; black-box step **(Mac)** |
-| `apps_spec.lua`: the quiet application quits | the same, and the case above |
-| `apps_spec.lua`: all events lost, the next question looks again | no such path: the helper is a process of its own, and it is started again when it ends |
-| `sysact_spec.lua`: volume up, down, levels, unmute | `senses.test.ts`: picks a gesture by the direction and by the volume you stopped at |
-| `sysact_spec.lua`: blockers, once a minute, typing allowed | `senses.test.ts`: "a gesture without a line", and "each once a minute" of the screen |
-| `natsume-desktop_spec.lua`: which application is a game, the mode of an application | `senses.test.ts`: "a game in front", "the application in front" |
+| `apps_spec`: quiet in front, out, and back | T: holds her lines in a quiet application, lets them go outside it, and holds them again |
+| `apps_spec`: the activate callback still sees the old application | None: `sense.swift` takes the application of the notification and looks again after 0.5 seconds. **(Mac)** |
+| `apps_spec`: the quiet application quits | T: the first row of this table (the sensor reports what is in front after it). The notification itself is in `sense.swift`. **(Mac)** |
+| `apps_spec`: all events are lost, the next question looks again | None: Hammerspoon does not ask anymore. A helper that ends is started again, and one that cannot be kept running gives the observer back (`process.test.ts`). |
+| `sysact_spec`: one kind once a minute, two kinds apart | T: dims with the dark appearance and blinks with the light one, each once a minute |
+| `sysact_spec`: not in a meeting, full screen, quiet application, game, busy, locked; typing and a full cap are fine | T: "a gesture without a line" (all its cases) |
+| `sysact_spec`: the volume gesture by direction and level, unmute | T: picks a gesture by the direction and by the volume you stopped at |
+| `sysact_spec`: the steps of the brightness | None: the brightness stays in Hammerspoon, and so does this case. |
+| `sysact_spec`: after an unlock without a line, dark and light appearance, switched off | T: shades her eyes after an unlock at which she says nothing; dims with the dark appearance… |
+| `sysact_spec`: which unlock is one without a line | T: shades her eyes after an unlock…; does not shade her eyes at the greeting of the morning |
+| `natsume-desktop_spec`: which application is a game | T: is osu!, or an application that says that it is a game |
+| `natsume-desktop_spec`: a game in full screen is a "game" | G: gives "game" and not "full screen" for a game, so that the line is kept |
+| `natsume-desktop_spec`: the three modes of an application, a wrong one is normal | T: takes the settings of Hammerspoon at once; does not take a name that every object has for a mode. A wrong mode is not sent: `handover_spec`, last case. |
+| `natsume-desktop_spec`: only some kinds in a quiet application, "more" adds 2 | G: in a quiet app says only the calendar, Claude, and the end of study; a "more" app raises the cap by 2 |
 
 The Lua specs themselves stay: Hammerspoon keeps that code for the case that nothing is taken.
 `handover_spec.lua`, `thin-shell_spec.lua`, and `control_spec.lua` have the new cases for the switch.
