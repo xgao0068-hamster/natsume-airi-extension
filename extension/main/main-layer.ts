@@ -1426,6 +1426,8 @@ export class MainLayer {
       onSubscriberGone: () => {
         this.speech?.forgetSender()
         this.desk?.forgetSender()
+        // Nobody records you any more.
+        this.accompany.refresh()
       },
       onSubscribed: () => this.desk?.subscribed(),
     })
@@ -1485,14 +1487,14 @@ export class MainLayer {
       case 'voice-gate':
         this.answerMute(command.muted)
         this.speech?.command(command)
+        // A recording began or ended.
+        this.accompany.refresh()
         return
       case 'voice-stop':
       case 'voice-hold':
       case 'voice-config':
       case 'app-open-hold':
         this.speech?.command(command)
-        // A recording began or ended.
-        this.accompany.refresh()
         return
       // These are handled before this switch, also without a window that is ready.
       case 'desk':

@@ -2826,6 +2826,15 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     expect(t.stage('bubble.show')).toEqual([])
   })
 
+  it('stops as soon as you record, also during a play, and goes on after it', async () => {
+    const t = await watched()
+    t.fromWatch({ type: 'desk.osu', screen: 'play', move: true })
+    await t.send({ type: 'voice-gate', muted: false, listening: true, meeting: false })
+    expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'none' })
+    await t.send({ type: 'voice-gate', muted: false, listening: false, meeting: false })
+    expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'nod' })
+  })
+
   it('stays as quiet as before in another game', async () => {
     const t = await watched()
     t.fromWatch({ type: 'desk.quiet', reason: 'game', on: true })
