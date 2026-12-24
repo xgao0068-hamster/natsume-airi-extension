@@ -15,7 +15,7 @@ import { headOffsetOf, parsePoseAnchors, poseChinInWindow } from './pose-anchors
 
 describe('the pose of a gesture (PRO-1237)', () => {
   it('has an action and a suite for each gesture, and preloads none of them', () => {
-    expect(GESTURE_NAMES).toEqual(['wave', 'chin', 'hips', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch'])
+    expect(GESTURE_NAMES).toEqual(['wave', 'chin', 'hips', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch', 'curtsy'])
     for (const name of GESTURE_NAMES) {
       expect(ACTION_MS[name]).toBe(GESTURES[name].ms)
       expect(POSES[name].manifestPath).toBe(`models/natsume/${name}/multi-angle-switch.json`)

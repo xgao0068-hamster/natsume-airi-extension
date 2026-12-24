@@ -507,7 +507,7 @@ accessibility permission already, the helper also listens for the notifications 
 the body looks at the list at once. The permission is never asked for. The log line `raycast-watch`
 says which of the two is in use (`observing`).
 
-The curtsy is made of the motion of her body (`curtsy` and `curtsyLight` in `performance-data.ts`) until she
-has the art of one. When that art comes, it is a row of `GESTURES` with a `ms` of 1350 and its model folder;
-the motion stays as the explicit entry in `ACTIONS`.
+The knees, the lean, and the bow of the curtsy are the motion of her body (`curtsy` and `curtsyLight` in
+`performance-data.ts`). Her hands with the corners of her skirt are art, the pose `curtsy` of the stage (see
+[stage-layer.md](stage-layer.md)). Without it she curtsies with her body only.
 

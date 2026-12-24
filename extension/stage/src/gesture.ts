@@ -7,7 +7,7 @@ import type { ActionName, GestureDefinition, GestureName } from '../../shared/pe
 import type { PoseId } from './pose'
 import type { MotionState } from './pose-motion'
 
-import { GESTURES, isGesture } from '../../shared/performances'
+import { GESTURES, isGesture, kneesOf } from '../../shared/performances'
 import { poseOfMotion } from './pose'
 
 /** A gesture that is off the screen this long is released. */
@@ -20,6 +20,15 @@ const REDUCED_SWING_SCALE = 0.35
 /** The body comes first. A gesture shows only while she stands and faces the front. */
 export function wantedPoseOf(state: MotionState, gesture: GestureName | undefined, front: boolean): PoseId {
   return state === 'standing' && gesture !== undefined && front ? gesture : poseOfMotion(state)
+}
+
+/**
+ * Whether the art goes with an action that starts now, for a pose that goes on a body of its own (see
+ * `knees` of a gesture). It is decided once, at the start: she does not wait for a model, and none comes in
+ * the middle. Where it is `false`, the action plays with her body only.
+ */
+export function artGoesWith(pose: GestureName, now: { state: MotionState, front: boolean, walking: boolean, ready: boolean }): boolean {
+  return now.ready && !now.walking && wantedPoseOf(now.state, pose, now.front) === pose
 }
 
 export function isLateGesture(askedAtMs: number, nowMs: number): boolean {
@@ -50,17 +59,22 @@ function curveAt(keys: ReadonlyArray<readonly [number, number]>, t: number): num
 
 /**
  * The parameters that the pose of a gesture writes now. Without `elapsedMs` the gesture does not play: the
- * pose is fading in or out, and only what must not show at the start of its model is written.
+ * pose is fading in or out, and only what must not show at the start of its model is written. `knees` is the
+ * value of the parameter that goes with her knees, for a gesture that has one.
  */
-export function gestureValues(name: GestureName, elapsedMs: number | undefined, reducedMotion = false): Array<{ parameter: string, value: number }> {
+export function gestureValues(name: GestureName, elapsedMs: number | undefined, reducedMotion = false, knees = 0): Array<{ parameter: string, value: number }> {
   const { curves = [], ms } = GESTURES[name] as GestureDefinition
+  const follows = kneesOf(name)
+  const scale = reducedMotion ? REDUCED_SWING_SCALE : 1
+  const followed = follows ? [{ parameter: follows.parameter, value: elapsedMs === undefined ? 0 : knees * scale }] : []
   if (elapsedMs === undefined)
-    return curves.flatMap(({ parameter, rest }) => rest === undefined ? [] : [{ parameter, value: rest }])
+    return [...curves.flatMap(({ parameter, rest }) => rest === undefined ? [] : [{ parameter, value: rest }]), ...followed]
   const swing = swingValue(name, elapsedMs, reducedMotion)
   const t = Math.max(0, Math.min(1, elapsedMs / ms))
   return [
     ...(swing ? [swing] : []),
-    ...curves.map(({ parameter, keys, still }) => ({ parameter, value: curveAt(keys, t) * (reducedMotion && !still ? REDUCED_SWING_SCALE : 1) })),
+    ...curves.map(({ parameter, keys, still }) => ({ parameter, value: curveAt(keys, t) * (still ? 1 : scale) })),
+    ...followed,
   ]
 }
 
@@ -89,9 +103,10 @@ export function clampPose(
 /**
  * The gestures to release, of those that are loaded and off the screen. The one that was used last is kept for
  * a while, so that the same one comes again without a load. The others go at once, so that they do not add up.
- * While another one loads, none is kept: one gesture at most is there beside the poses that stay.
+ * While another one loads, none is kept: one gesture at most is there beside the poses that stay. A gesture
+ * that goes on a body of its own stays, as those poses do.
  */
 export function gesturesToRelease(idle: ReadonlyArray<{ name: GestureName, usedAt: number }>, nowMs: number, loading = false): GestureName[] {
-  const newestFirst = [...idle].sort((a, b) => b.usedAt - a.usedAt)
+  const newestFirst = idle.filter(item => !kneesOf(item.name)).sort((a, b) => b.usedAt - a.usedAt)
   return newestFirst.filter((item, index) => loading || index > 0 || nowMs - item.usedAt >= GESTURE_KEEP_MS).map(item => item.name)
 }

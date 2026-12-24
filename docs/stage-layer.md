@@ -177,7 +177,9 @@ the stage draws at its moving rate.
 
 - **Rhythm.** `tempo.ts` has the speed curves of the actions as data, and which of them each action uses. A move
   starts slowly, goes fast, holds a beat, and comes back softly. The curves move no point of a track, so the cues
-  and the turns stay in time. The head arrives first, then the chest, the hips, and the arms.
+  and the turns stay in time. The head arrives first, then the chest, the hips, and the arms. The curtsy is the
+  exception (the `lead` curves and `bodyFirst`): her head, chest, and knees leave at once and together, so that it
+  shows in the first tenth of a second, while its art still fades in.
 - **Face.** `face-life.ts`: the brows go first, the eyes next, the mouth last, each a little past its place. A blush
   takes about a second. Between two faces there is a short face in between. The eyes jump and then adjust, shut at
   once and open slowly, and a blink comes twice now and then. Reduced motion has none of this order.
@@ -370,7 +372,15 @@ arms and the older face for now.
   the quiet of her menu and for a mute; the paper for the calendar, the list, and a scene beside your work; tea for
   the tea reminder and a scene of the afternoon; the stretch for a long sitting, a long time alone, and a wake.
   Do-not-disturb and a meeting hide her at once, so they have none.
-- A suite loads when the gesture is wanted. The pose and the time of the action start together when the model is
+- The curtsy (`models/natsume/curtsy/`, PRO-1263) is the pose of the actions `curtsy` and `curtsyLight`, which have
+  a body of their own (`knees` of its row in `GESTURES`). The action starts at once. The art goes with it only when
+  its model is there at that moment and she stands at the front and does not walk; else she curtsies with her body,
+  and the art does not come later in that run. `ParamCurtsy` goes with how far her knees give, so her hands and her
+  body are on one time line: down in 0.45 s, held 0.25 s, up in 0.5 s. At the bottom it is 0.55, or 0.3 in the light
+  form (`CURTSY_REACH`): above about 0.55 the hands of this art leave the corners of the skirt. The head turns no
+  farther than 8 degrees either way.
+- A suite loads when the gesture is wanted, but the curtsy: that one loads after the standing directions and stays,
+  so that no call waits for it. The pose and the time of the action start together when the model is
   there; after 1.5 seconds it is given up. The last gesture is released when it was off the screen for 60 seconds,
   and an older one as soon as it is off the screen or another one loads.
 
@@ -379,7 +389,9 @@ arms and the older face for now.
 A texture of 4096 by 4096 is about 64 MB (RGBA, no mipmaps) on the graphics card. The carried pose and the sit pose
 have one texture each and stay, so they add about 128 MB there, and about 20 MB of `moc3` in the renderer. A gesture
 has two textures and a `moc3` of 11 MB: about 128 MB on the graphics card, once in use and for 60 seconds after. Two
-are loaded only while one fades into the next. The Cubism heap is reserved at 128 MB. These numbers are estimates from
+are loaded only while one fades into the next. The curtsy stays, so it adds that much all the time: about 128 MB, or
+about 170 MB with the mipmaps that Pixi makes for such a texture by default. Its textures are marked as used in each
+frame, or Pixi would take them off the graphics card after a while. The Cubism heap is reserved at 128 MB. These numbers are estimates from
 the sizes. The real figures, from the activity monitor of the renderer before and after, are on the black-box list.
 
 ## Faces and actions

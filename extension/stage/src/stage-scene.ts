@@ -44,7 +44,7 @@ import type { Inertia, InertiaCore, LiftCore } from './inertia'
 import type { MeshCapture, MeshCore, MeshLayer } from './mesh-deform'
 import type { ChannelValues } from './performance-data'
 
-import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, isGesture, resolveFaceName } from '../../shared/performances'
+import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, gestureOf, isGesture, kneesOf, resolveFaceName } from '../../shared/performances'
 import { frameIn } from '../../shared/stage-frame'
 import { createBodyTurn } from './body-turn'
 import { createBreath, writeBreath } from './breath'
@@ -71,7 +71,7 @@ import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from '.
 import { BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
 import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
-import { clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, wantedPoseOf } from './gesture'
+import { artGoesWith, clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, wantedPoseOf } from './gesture'
 import { createHandover, headLimits, placesOf, sharesPlace } from './handover'
 import { bendTurnAt, hairRuleOf } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
@@ -242,7 +242,7 @@ function reasonsOf(moving: Readonly<Record<string, boolean>>): string[] {
 }
 /** The parameters of the eye openings. */
 const EYE_OPEN = ['ParamEyeLOpen', 'ParamEyeROpen'] as const
-/** Room for the standing directions, carried pose, seated pose, and two gestures (one fades into the next) in one Cubism heap. */
+/** Room for the standing directions, carried pose, seated pose, curtsy, and two gestures (one fades into the next) in one Cubism heap. */
 const cubismHeapBytes = 128 * 1024 * 1024
 
 let unsafeEvalInstalled = false
@@ -811,9 +811,8 @@ export class StageScene {
       if (speech)
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
       if (isGesture(loaded.pose)) {
-        const gesture = this.frame.gesture
-        const elapsedMs = gesture?.name === loaded.pose ? gesture.elapsedMs : undefined
-        for (const { parameter, value } of gestureValues(loaded.pose, elapsedMs, this.reducedMotion))
+        const gesture = this.frame.gesture?.name === loaded.pose ? this.frame.gesture : undefined
+        for (const { parameter, value } of gestureValues(loaded.pose, gesture?.elapsedMs, this.reducedMotion, gesture?.knees))
           core.setParameterValueById(parameter, value)
       }
       // What the motions, the face, and the action gave the eyes: they shut at once and open slowly.
@@ -1175,6 +1174,13 @@ export class StageScene {
       }
     }
     await this.preloadAngles(suite, generation)
+    // Last, so that they take nothing from the start or from a turn. Until one is there, its action plays without it.
+    for (const name of GESTURE_NAMES) {
+      if (this.destroyed || generation !== this.generation)
+        return
+      if (kneesOf(name))
+        await this.loadGesture(name)
+    }
   }
 
   private async preloadAngles(suite: Suite, generation: number): Promise<void> {
@@ -1992,6 +1998,8 @@ export class StageScene {
         continue
       const inUse = this.wantedPose === name || this.shown?.pose === name
         || [...suite.loaded.values()].some(loaded => loaded.model.visible)
+      if (kneesOf(name))
+        this.keepTextures(suite)
       if (inUse)
         this.gestureUsedAt.set(name, now)
       else
@@ -2004,6 +2012,18 @@ export class StageScene {
       }
       this.otherSuites.delete(name)
       this.gestureUsedAt.delete(name)
+    }
+  }
+
+  /**
+   * Holds the textures of a model that stays on the graphics card. Pixi takes off those that were not drawn
+   * for a while, and the upload at the next draw would make her late.
+   */
+  private keepTextures(suite: Suite): void {
+    const { count } = (this.app.renderer as Renderer).textureGC
+    for (const { model } of suite.loaded.values()) {
+      for (const texture of model.textures)
+        texture.baseTexture.touched = count
     }
   }
 
@@ -2040,6 +2060,13 @@ export class StageScene {
       this.actionTicket += 1
     const front = (this.suite?.selector.current.switchId ?? 0) === 0
     const played = playedAction(name, this.motion.state, front)
+    const pose = gestureOf(played)
+    // A curtsy does not wait for its model: her body starts now, and the art goes with it only if it is there.
+    if (pose && kneesOf(pose)) {
+      const ready = (this.otherSuites.get(pose)?.loaded.size ?? 0) > 0
+      this.startAction(played, idle, artGoesWith(pose, { state: this.motion.state, front, walking: this.walkLook.walking, ready }))
+      return
+    }
     if (!isGesture(played) || wantedPoseOf(this.motion.state, played, front) !== played) {
       this.startAction(played, idle)
       return
@@ -2053,9 +2080,9 @@ export class StageScene {
     })
   }
 
-  private startAction(name: ActionName, idle: boolean): void {
+  private startAction(name: ActionName, idle: boolean, art = true): void {
     const now = performance.now()
-    this.performer.play(name, now, idle)
+    this.performer.play(name, now, idle, art)
     this.symbols.action(name, now, idle)
     this.loop.wake()
   }

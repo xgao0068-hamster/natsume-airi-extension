@@ -45,10 +45,11 @@ const DESCRIPTIONS: Record<string, string> = {
   readPaper: 'readPaper/00_front/natsume_read_paper',
   holdTea: 'holdTea/00_front/natsume_hold_tea',
   bigStretch: 'bigStretch/00_front/natsume_stretch',
+  curtsy: 'curtsy/00_front/natsume_curtsy',
 }
 
 /** The poses whose hair meshes have no clothes painted into them: their art keeps the locks by themselves. */
-const CLEAN_HAIR = ['standing', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch']
+const CLEAN_HAIR = ['standing', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch', 'curtsy']
 
 interface Fixture {
   textures: string[]

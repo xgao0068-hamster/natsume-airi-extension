@@ -43,6 +43,7 @@ const FACES: Record<PoseId, Record<string, string[]>> = {
   readPaper: { front: ALL_FACES },
   holdTea: { front: ALL_FACES },
   bigStretch: { front: ALL_FACES },
+  curtsy: { front: ALL_FACES },
 }
 
 describe('poses', () => {
@@ -179,6 +180,7 @@ describe('the models of the gestures (PRO-1237)', () => {
         ...Object.keys('limits' in gesture ? gesture.limits : {}),
         ...('swing' in gesture ? [gesture.swing.parameter] : []),
         ...('curves' in gesture ? gesture.curves.map(curve => curve.parameter) : []),
+        ...('knees' in gesture ? [gesture.knees.parameter] : []),
       ]
       for (const parameter of used)
         expect(ids.has(parameter), `${name}: ${parameter}`).toBe(true)
