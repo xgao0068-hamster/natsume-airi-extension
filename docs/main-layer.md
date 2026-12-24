@@ -277,7 +277,8 @@ The nonactivating input panel joins the same Spaces. Its context menu opens at t
 on the current display.
 
 The main layer sends the body process `body.world` with the main work area (`workArea`), all work
-areas on multiple displays (`workAreas`), and the full display rectangles (`displayBounds`).
+areas on multiple displays (`workAreas`), the full display rectangles (`displayBounds`), and how often each
+display draws (`displayRates`).
 It also sends the size and position of the stage (`windowWidth`, `windowHeight`, `windowX`, `windowY`),
 the WindowServer ID (`ownWindowId`), the drawn figure (`figure`), and the seat line and soles
 (`sit`). The stage measures the figure and sit pose and sends them as `stage.figure`; the first
@@ -327,7 +328,15 @@ While she is held, each move of the pointer goes to the body process as `body.dr
 corner of the window, at most every 16 ms), and the speed of the pointer goes to the stage as `held` (at most every
 33 ms), which makes the body sway. The body process looks for a window to sit on and answers with `body.hint`: the
 main layer passes it to the stage as `seat.hint`, the line of the seat. A line that arrives after the drag ended is
-dropped, and `off` is always passed. `body.world` carries the seat line and the soles of the sit pose (`sit`) from
+dropped, and `off` is always passed.
+
+The `end` of a drag has `sway`, the speed of the swing of her body about the pointer. It is added to the speed of
+the pointer in `body.release` (`withSway` in `drag-tracker.ts`): a swing against a moving pointer takes no speed
+away, and a swing under a still pointer does not get to the speed of a throw.
+
+A frame with `jolt` (the window under her changed its speed) is passed on as `motion.jolt`, and an `air` frame
+passes `eta` (the seconds to the landing) in its `motion.set`. The command `home` does not move the window itself
+when the body process has its world: the frames of the body move her there in a short time. `body.world` carries the seat line and the soles of the sit pose (`sit`) from
 the stage. The grip point is not part of it.
 
 A frame with `sitting` makes `motion.set` with `sitting` (and `board` when she sits below the top edge of the

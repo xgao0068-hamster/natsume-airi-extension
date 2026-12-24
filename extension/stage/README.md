@@ -31,6 +31,7 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/spring.ts`, `src/inertia.ts` | The springs that the head, the body, and the arms follow on, and what of their movement the physics of the hair and the skirt gets. |
 | `src/crossfade.ts`, `src/opacity-filter.ts` | The change from one direction or pose to another, and the filter that fades the new one. |
 | `src/flight.ts` | What her body does when she is thrown. |
+| `src/pendulum.ts` | How she hangs while held, keeps her balance on a moving window, and swings on the seat under a window. |
 | `src/symbols.ts`, `src/symbol-art.ts`, `src/symbol-view.ts` | The comic marks beside her head: the rules, the drawings, and their canvas. |
 | `preview/` | The offline preview, for development. The build does not copy it. |
 | `src/mouth.ts` | The mouth while she speaks. |
