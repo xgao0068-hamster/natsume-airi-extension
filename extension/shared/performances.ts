@@ -40,18 +40,35 @@ export const FACE_NAMES = [
 ] as const
 export type FaceName = typeof FACE_NAMES[number]
 
+/** A parameter of the art that moves once in the time of its gesture, as points `[share of that time, value]`. */
+export interface GestureCurve {
+  parameter: string
+  keys: ReadonlyArray<readonly [number, number]>
+  /** A part of the picture and no move, such as the steam of a cup: reduced motion leaves it as it is. */
+  still?: boolean
+  /** The value while the pose is on the screen and the gesture does not play, when the model starts with another. */
+  rest?: number
+}
+
 /** What a hand gesture of the art needs. */
 export interface GestureDefinition {
   /** The name that the preview shows. */
   label: string
   /** How long it stays, in milliseconds. */
   ms: number
-  /** The tilt of the head that goes with it, from -1 to 1. It is also all she does where the pose cannot show. */
-  tilt: number
-  /** The most that the head turns in this pose, in degrees either way. Beyond it the art opens at the collar. */
+  /**
+   * The tilt of the head that goes with it, from -1 to 1. It is also all she does where the pose cannot show.
+   * A gesture with a move of its own in `stage/src/performance-data.ts` has none.
+   */
+  tilt?: number
+  /** The most of a parameter that the art of the pose can show, either way: degrees of the head, or a share. */
   limits?: Readonly<Record<string, number>>
-  /** A parameter of the art that the gesture moves, as points `[t, value]` of one period. */
+  /** A parameter of the art that the gesture moves over and over, as points `[t, value]` of one period. */
   swing?: { parameter: string, periodMs: number, keys: ReadonlyArray<readonly [number, number]> }
+  /** The parameters of the art that the gesture moves once, with a start, a stop, and a way back. */
+  curves?: readonly GestureCurve[]
+  /** The older action that plays in its place where the pose cannot show: while she sits or faces aside. */
+  fallback?: 'stretch' | 'nod' | 'lookDown' | 'deepBreath'
 }
 
 /**
@@ -63,6 +80,51 @@ export const GESTURES = Object.freeze({
   wave: { label: '挥手', ms: 3000, tilt: 0.65, swing: { parameter: 'ParamWave', periodMs: 1500, keys: [[0, 0], [0.147, 1], [0.347, -1], [0.547, 1], [0.747, -0.9], [0.9, 0.45], [1, 0]] } },
   chin: { label: '托腮', ms: 8000, tilt: -0.65, limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 } },
   hips: { label: '叉腰', ms: 4000, tilt: 0.65 },
+  // The hands of PRO-1249. Their curves follow the motion files of the art, but once and with a rest at the
+  // ends, and the limits keep out of the picture what breaks in the art beyond them.
+  giggle: {
+    label: '捂嘴笑',
+    ms: 3200,
+    limits: { ParamAngleX: 6, ParamAngleY: 6, ParamAngleZ: 6 },
+    curves: [{ parameter: 'ParamGiggleHand', keys: [[0, 0], [0.1, 0], [0.22, 0.85], [0.36, -0.55], [0.5, 0.8], [0.64, -0.45], [0.76, 0.35], [0.88, 0], [1, 0]] }],
+  },
+  shush: {
+    label: '手指放唇前',
+    ms: 3400,
+    limits: { ParamAngleX: 6, ParamAngleY: 6, ParamAngleZ: 6 },
+    curves: [{ parameter: 'ParamShushFinger', keys: [[0, 0], [0.14, 0.9], [0.24, -0.35], [0.36, 0.85], [0.68, 0.85], [0.8, -0.25], [0.9, 0], [1, 0]] }],
+    fallback: 'nod',
+  },
+  readPaper: {
+    label: '看纸',
+    ms: 6400,
+    limits: { ParamAngleX: 12, ParamAngleZ: 12 },
+    // A page now and then, and not one after another.
+    curves: [{ parameter: 'ParamPaperFlip', keys: [[0, 0], [0.22, 0], [0.31, 0.85], [0.42, 0], [0.66, 0], [0.75, -0.8], [0.86, 0], [1, 0]] }],
+    fallback: 'lookDown',
+  },
+  holdTea: {
+    label: '捧茶',
+    ms: 5200,
+    // Higher than this, skin shows beside the cuffs.
+    limits: { ParamTeaSip: 0.35 },
+    curves: [
+      { parameter: 'ParamTeaSip', keys: [[0, 0], [0.18, 0], [0.34, 0.35], [0.58, 0.35], [0.76, 0], [1, 0]] },
+      { parameter: 'ParamTeaSteam', keys: [[0, 0], [0.16, 1], [0.34, 0.35], [0.58, 0.25], [0.76, 1], [0.86, 1], [1, 0]], still: true, rest: 0 },
+    ],
+    fallback: 'deepBreath',
+  },
+  bigStretch: {
+    label: '伸懒腰',
+    ms: 3800,
+    limits: { ParamAngleX: 10, ParamAngleY: 10, ParamAngleZ: 8 },
+    curves: [
+      { parameter: 'ParamStretch', keys: [[0, 0], [0.4, 1], [0.62, 1], [0.92, 0], [1, 0]] },
+      // A breath in as the arms go up, and out before they come down.
+      { parameter: 'ParamBreath', keys: [[0, 0], [0.42, 1], [0.56, 1], [0.8, 0], [1, 0]], still: true },
+    ],
+    fallback: 'stretch',
+  },
 } satisfies Record<string, GestureDefinition>)
 export type GestureName = keyof typeof GESTURES
 export const GESTURE_NAMES = Object.keys(GESTURES) as GestureName[]

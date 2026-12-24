@@ -61,10 +61,10 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['sitDown', ['relieved', 'deepBreath']],
   ['windowClosed', ['surprised', 'startled', 'flinch', 'recoil', 'jumpBack']],
   ['shakenOff', ['angry', 'puffed', 'shake', 'hips']],
-  ['success', ['smile', 'smug', 'nod', 'hop']],
+  ['success', ['smile', 'smug', 'nod', 'hop', 'giggle']],
   ['failure', ['aggrieved', 'sad', 'lookDown', 'hips', 'huffStomp']],
   ['unclear', ['puzzled', 'tiltLeft', 'tiltRight']],
-  ['praise', ['shy', 'smug', 'smile', 'tiltRight', 'tiptoe', 'squirm', 'puffChest']],
+  ['praise', ['shy', 'smug', 'smile', 'tiltRight', 'tiptoe', 'squirm', 'puffChest', 'giggle']],
   ['listen', ['serious', 'expectant', 'leanIn']],
   ['think', ['thinking', 'lookUp', 'tiltRight', 'chin']],
   ['waiting', ['thinking', 'tiltLeft', 'chin', 'fidget']],
@@ -73,12 +73,12 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['saved', ['relieved', 'nod']],
   ['undo', ['awkward', 'mischief', 'peek']],
   ['greet', ['expectant', 'smile', 'wink', 'leanIn', 'tiptoe', 'tiltRight', 'wave', 'hopTwice']],
-  ['schedule', ['serious', 'lookUp', 'nod']],
+  ['schedule', ['smile', 'readPaper']],
   ['meeting', ['serious', 'smile', 'bow']],
   ['meal', ['expectant', 'smile', 'sway', 'leanIn', 'starryEyes']],
   ['bedtime', ['sleepy', 'yawn', 'yawning', 'doze', 'nodOff']],
-  ['sit', ['worried', 'serious', 'stretch', 'deepBreath']],
-  ['tea', ['relieved', 'smile', 'deepBreath', 'tiltLeft']],
+  ['sit', ['relieved', 'bigStretch']],
+  ['tea', ['relieved', 'holdTea']],
   ['focus', ['serious', 'nod', 'leanIn']],
   ['chargingLow', ['relieved', 'worried', 'deepBreath', 'nod']],
   ['charging', ['smile', 'relieved', 'nod']],
@@ -86,8 +86,8 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['netUp', ['relieved', 'smile', 'nod']],
   ['download', ['expectant', 'smile', 'peek', 'nod', 'starryEyes']],
   ['screenshot', ['wink', 'surprised', 'tiltRight', 'flinch']],
-  ['readPaper', ['serious', 'thinking', 'lookDown']],
-  ['commandSucceeded', ['smug', 'smile', 'nodTwice', 'hop']],
+  ['readPaper', ['smile', 'readPaper']],
+  ['commandSucceeded', ['smug', 'smile', 'nodTwice', 'hop', 'giggle']],
   ['commandFailed', ['disgust', 'speechless', 'puffed', 'shake', 'hips', 'huffStomp']],
   ['volume', ['nod', 'tiltRight']],
   ['unmute', ['smile', 'expectant', 'leanIn']],
@@ -97,7 +97,7 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['appeared', ['smile', 'expectant', 'tiptoe', 'peek', 'wave', 'hop']],
   ['resized', ['surprised', 'puzzled', 'tiptoe', 'lookDown']],
   ['moved', ['smile', 'nod', 'sway']],
-  ['hushed', ['pout', 'awkward', 'nod', 'tiltLeft']],
+  ['hushed', ['wink', 'serious', 'shush']],
   ['unhushed', ['smile', 'expectant', 'tiptoe', 'leanIn']],
 ]
 
@@ -185,7 +185,7 @@ describe('the goodbye before a quiet time', () => {
   it('asks for a face without a comic mark', () => {
     const t = setup()
     t.director.trigger('hushed')
-    expect(t.take()[0]).toMatchObject({ face: 'pout', symbols: false })
+    expect(t.take()[0]).toMatchObject({ face: 'wink', symbols: false })
   })
 })
 

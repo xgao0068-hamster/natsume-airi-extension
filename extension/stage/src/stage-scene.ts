@@ -57,7 +57,8 @@ import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from '.
 import { BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
 import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
-import { clampHead, gesturesToRelease, headLimitsOf, isLateGesture, swingValue, wantedPoseOf } from './gesture'
+import { clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, wantedPoseOf } from './gesture'
+import { createHandover, headLimits, placesOf, sharesPlace } from './handover'
 import { bendTurnAt, hairRuleOf } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
 import { findPins } from './hair-paint'
@@ -264,6 +265,10 @@ export class StageScene {
   private anchors: PoseAnchors | undefined
   private geometry: PoseGeometry | undefined
   private readonly crossfader = new Crossfader<Model>(new OpacityFilter())
+  /** Keeps the two models of a change into or out of a gesture at the same angles. See `handover.ts`. */
+  private readonly handover = createHandover<Model>()
+  /** The model of a gesture that waits for her head to come into its limits. */
+  private awaiting: { loaded: Loaded, crossfadeMs: number } | undefined
   /** Until then, a change of model belongs to a throw, and is quick. */
   private quickFadeUntil = Number.NEGATIVE_INFINITY
   /** Counts the loads and the teardowns, so that a load that ends after a teardown knows it is stale. */
@@ -580,6 +585,7 @@ export class StageScene {
     }
     const looseEnds = ids.filter(id => LOOSE_END.test(id) && !(loaded.hair && HAIR_OUTPUT.test(id)))
     let pullBack: (() => void) | undefined
+    const places = placesOf(ids)
     // The idle motion carries the breath, so the SDK breath is replaced, or she would breathe twice. The
     // library calls this slot after it saved the parameters and before the physics, so the hair and the
     // skirt follow the head and the body, and nothing adds up from frame to frame.
@@ -601,24 +607,30 @@ export class StageScene {
       writePerformance(core as unknown as PerformanceCore, this.values, this.speech !== undefined, this.frame.eyesHeld, 'late')
       writePose(core, this.poseValues)
       this.writePreview(core as unknown as HairCore)
-      // The library puts the parameters back after the update, so the tilt is read here.
-      if (loaded.hair?.perUnit)
-        loaded.tilt = core.getParameterValueById('ParamAngleZ')
       writeLift(core as unknown as LiftCore, looseEnds, this.previewPose?.lift || this.thrown.lift)
       const speech = this.speech
       if (speech)
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
-      const gesture = this.frame.gesture
-      if (gesture && gesture.name === loaded.pose) {
-        const swing = swingValue(gesture.name, gesture.elapsedMs, this.reducedMotion)
-        if (swing)
-          core.setParameterValueById(swing.parameter, swing.value)
+      if (isGesture(loaded.pose)) {
+        const gesture = this.frame.gesture
+        const elapsedMs = gesture?.name === loaded.pose ? gesture.elapsedMs : undefined
+        for (const { parameter, value } of gestureValues(loaded.pose, elapsedMs, this.reducedMotion))
+          core.setParameterValueById(parameter, value)
       }
       // What the motions, the face, and the action gave the eyes: they shut at once and open slowly.
       for (const [index, id] of EYE_OPEN.entries())
         core.setParameterValueById(id, loaded.lids[index]!.step(core.getParameterValueById(id), this.frameTime))
-      // Last, so that nothing turns the head past what the art of the pose can show.
-      clampHead(core, headLimitsOf(loaded.pose))
+      // Last, so that nothing goes past what the art of the pose can show.
+      clampPose(core, limitsOf(loaded.pose))
+      // Then the two models of a change into or out of a gesture stand at the same angles.
+      if (sharesPlace(loaded.pose, loaded.angle.switchId)) {
+        const change = this.crossfader.layers
+        const role = change?.top === loaded.model ? 'over' : change?.below === loaded.model ? 'under' : 'alone'
+        this.handover.write(core, loaded.model, role, this.frameTime, places)
+      }
+      // The library puts the parameters back after the update, so the tilt is read here: the one of the meshes.
+      if (loaded.hair?.perUnit)
+        loaded.tilt = core.getParameterValueById('ParamAngleZ')
     })
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     const draw = internalModel.draw.bind(internalModel)
@@ -1257,6 +1269,7 @@ export class StageScene {
       knee,
     }
     this.updateWantedPose()
+    this.easeHandover(deltaMS)
     this.releaseGestures()
     this.previewPose = this.preview && hairPreviewPose(this.preview.name, this.frameTime - this.preview.at)
     this.values = { ...this.frame.values }
@@ -1396,12 +1409,36 @@ export class StageScene {
       // The scene is gone, or the body asked for another pose while the model loaded.
       if (!loaded || this.destroyed || generation !== this.generation || this.wantedPose !== suite.pose)
         return
-      this.switchTo(loaded, suite.manifest.crossfadeMs)
+      this.switchWhenPlaced(loaded, suite.manifest.crossfadeMs)
     }
     catch (error) {
       // The pose stays as it is: she keeps the pose that she has, and the next change tries again.
       this.options.onFault(errorCode('pose-failed', error))
     }
+  }
+
+  /** A gesture that limits the head starts to show only when the standing head is inside those limits. */
+  private switchWhenPlaced(loaded: Loaded, crossfadeMs: number): void {
+    const shown = this.shown
+    if (shown && sharesPlace(shown.pose, shown.angle.switchId) && !this.handover.fits(headLimits(loaded.pose))) {
+      this.awaiting = { loaded, crossfadeMs }
+      return
+    }
+    this.awaiting = undefined
+    this.switchTo(loaded, crossfadeMs)
+  }
+
+  /** Moves the head toward the limits of the gesture that shows or comes, and lets a gesture that waited show. */
+  private easeHandover(deltaMs: number): void {
+    const awaiting = this.awaiting
+    if (awaiting) {
+      // She may want another pose by now.
+      if (this.wantedPose !== awaiting.loaded.pose)
+        this.awaiting = undefined
+      else
+        this.switchWhenPlaced(awaiting.loaded, awaiting.crossfadeMs)
+    }
+    this.handover.ease(headLimits(this.wantedPose, this.shown?.pose), deltaMs)
   }
 
   /** Cuts to a loaded model with a crossfade. The face and the action go on: every direction is written by the same frame. */
@@ -1419,6 +1456,7 @@ export class StageScene {
       this.switchedAt = now
     }
     this.shown = loaded
+    this.handover.begin()
     this.startCrossfade(loaded.model, left ?? crossfadeMs)
   }
 
@@ -1550,16 +1588,17 @@ export class StageScene {
     if (!BLINK_ACTIONS.includes(name))
       this.actionTicket += 1
     const front = (this.suite?.selector.current.switchId ?? 0) === 0
-    if (!isGesture(name) || wantedPoseOf(this.motion.state, name, front) !== name) {
-      this.startAction(name, idle)
+    const played = playedAction(name, this.motion.state, front)
+    if (!isGesture(played) || wantedPoseOf(this.motion.state, played, front) !== played) {
+      this.startAction(played, idle)
       return
     }
     // Its pose and its time start together, once the model is there.
     const ticket = this.actionTicket
     const askedAt = performance.now()
-    void this.loadGesture(name).then(() => {
+    void this.loadGesture(played).then(() => {
       if (!this.destroyed && ticket === this.actionTicket && !isLateGesture(askedAt, performance.now()))
-        this.startAction(name, idle)
+        this.startAction(played, idle)
     })
   }
 

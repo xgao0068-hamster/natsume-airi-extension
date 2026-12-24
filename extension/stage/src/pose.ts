@@ -10,7 +10,7 @@
  * sits on the edge of a window) have the front only. They share the canvas of the standing pose, and
  * `pose-anchors.json` says where their anchors are in it.
  *
- * The gestures (a wave, the chin on the hand, the hands on the hips) have the front only too. Their heads and
+ * The gestures (a wave, the chin on the hand, a cup of tea, and the rest) have the front only too. Their heads and
  * their feet are where those of the standing pose are.
  */
 import type { GestureName } from '../../shared/performances'

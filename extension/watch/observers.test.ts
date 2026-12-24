@@ -156,7 +156,7 @@ describe('sitting and bedtime', () => {
     const t = rig({ now: at(14), items: ['sitting'] })
     t.pass(51 * 60, WORK)
     t.pass(10, REST)
-    expect(t.said()).toMatchObject([{ pose: 'tray', text: '……泡了红茶。站起来，过来喝。' }])
+    expect(t.said()).toMatchObject([{ pose: 'pourTea', text: '……泡了红茶。站起来，过来喝。' }])
     expect(t.stored.state.teaDay).toBe('2026-11-02')
     t.pass(51 * 60, WORK)
     t.pass(10, REST)

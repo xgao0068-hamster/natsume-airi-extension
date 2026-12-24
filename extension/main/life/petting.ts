@@ -18,7 +18,7 @@ type Stages = readonly [shy: readonly Performance[], enjoy: readonly Performance
 export const PETTING: Readonly<Record<PetPart, Stages>> = Object.freeze({
   head: [
     [{ face: 'shy' }, { face: 'shy', action: 'tiltRight' }],
-    [{ face: 'bliss', action: 'tiltLeft' }, { face: 'bliss', action: 'sway' }],
+    [{ face: 'bliss', action: 'tiltLeft' }, { face: 'bliss', action: 'sway' }, { action: 'giggle' }],
     [{ face: 'awkward', action: 'lookDown' }, { face: 'shy', action: 'recoil' }, { face: 'pout', action: 'hips' }],
   ],
   face: [

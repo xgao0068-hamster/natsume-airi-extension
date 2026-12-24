@@ -2303,6 +2303,23 @@ describe('her voice', () => {
     expect(t.said()).toMatchObject([{ text: '到点了' }])
   })
 
+  it('puts a finger to her lips when you mute her voice, and not for what was so already (PRO-1258)', async () => {
+    const t = await voiced('voice\n')
+    const shushes = () => t.win().toStage.filter(message => message.type === 'action.play' && message.name === 'shush').length
+    const gate = (muted: boolean) => t.send({ type: 'voice-gate', muted, listening: false, meeting: false })
+    await gate(true)
+    expect(shushes()).toBe(0)
+    await gate(false)
+    await gate(true)
+    expect(shushes()).toBe(1)
+    await gate(true)
+    expect(shushes()).toBe(1)
+    await gate(false)
+    await t.send({ type: 'quiet', on: true, reason: 'game' })
+    await gate(true)
+    expect(shushes()).toBe(1)
+  })
+
   it('refuses a `line` while she is hidden or quiet', async () => {
     const t = await voiced('voice\n')
     await t.send({ type: 'hide' })

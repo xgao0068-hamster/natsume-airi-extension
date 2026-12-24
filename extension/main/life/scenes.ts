@@ -174,7 +174,7 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
     prefers: { morning: 3, night: 1.5 },
     sitting: true,
     steps: [
-      { ms: 3200, action: 'stretch', face: 'bliss' },
+      { ms: ACTION_MS.bigStretch + 600, action: 'bigStretch' },
       { ms: 3000, action: 'yawning', face: 'yawn' },
       { ms: 1200, face: 'relieved' },
     ],
@@ -347,6 +347,30 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
       { ms: 2500 },
     ],
   },
+  {
+    name: 'readAlong',
+    label: '陪着看几页纸',
+    weight: 0.8,
+    cooldownMs: 20 * MINUTE,
+    prefers: { morning: 1.5, afternoon: 1.5 },
+    solo: true,
+    steps: [
+      { ms: ACTION_MS.readPaper + 600, action: 'readPaper' },
+      { ms: 1500, look: 'pointer', eyesOnly: true },
+    ],
+  },
+  {
+    name: 'teaBreak',
+    label: '自己捧杯茶',
+    weight: 0.3,
+    cooldownMs: 45 * MINUTE,
+    prefers: { afternoon: 4 },
+    perDay: 3,
+    steps: [
+      { ms: ACTION_MS.holdTea + 600, action: 'holdTea' },
+      { ms: 1500, face: 'relieved' },
+    ],
+  },
 ])
 
 /** Which way a turn goes: -1 to the left of the screen, and 1 to the right. */
@@ -408,7 +432,8 @@ export const WAKE_SCENE: Scene = {
   steps: [
     { ms: 900, face: 'startled', action: 'flinch', mark: 'exclaim' },
     { ms: 2900, face: 'surprised', intensity: 0.6, action: 'lookAround' },
-    { ms: 2000, face: 'serious', action: 'deepBreath' },
+    // She has slept: a good stretch.
+    { ms: ACTION_MS.bigStretch + 200, action: 'bigStretch' },
     { ms: 1800, face: 'smile', intensity: 0.6, look: 'pointer', action: 'wave' },
     // You are back: it shows before she can stop it.
     { ms: ACTION_MS.hopTwice, action: 'hopTwice' },
