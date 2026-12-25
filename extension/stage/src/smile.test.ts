@@ -87,8 +87,8 @@ describe('how far she smiles (PRO-1347)', () => {
       expect(side(resolveChannels(direction.core, FACES[name].channels, false)), direction.name).toBeLessThanOrEqual(cap + 1e-9)
   })
 
-  it('has a shut mouth in the looks that hope and that sigh with relief, so that the smile shows', () => {
-    for (const name of ['relieved', 'expectant'] as const) {
+  it('has a shut mouth where a parted one would hide the smile: hope, relief, star eyes, and heart eyes', () => {
+    for (const name of ['relieved', 'expectant', 'starEyes', 'heartEyes'] as const) {
       expect(FACES[name].channels.mouthOpen ?? 0, name).toBe(0)
       expect(FACES[name].channels.mouthForm, name).toBeGreaterThanOrEqual(0.35)
     }

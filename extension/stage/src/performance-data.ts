@@ -312,11 +312,11 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   },
   starEyes: {
     label: '星星眼',
-    channels: { ...eyes(0.1), ballForm: 0.7, browY: 0.8, ...smiling(DELIGHTED.mouthForm), mouthOpen: DELIGHTED.mouthOpen, cheek: DELIGHTED.cheek * 0.6, headY: 0.25, headZ: DELIGHTED.headZ, bodyZ: -0.15, lean: 0.2 },
+    channels: { ...eyes(0.1), ballForm: 0.7, browY: 0.8, ...smiling(DELIGHTED.mouthForm), cheek: DELIGHTED.cheek * 0.6, headY: 0.25, headZ: DELIGHTED.headZ, bodyZ: -0.15, lean: 0.2 },
   },
   heartEyes: {
     label: '爱心眼',
-    channels: { cheek: DELIGHTED.cheek, browY: 0.35, browAngle: 0.4, ...smiling(DELIGHTED.mouthForm), mouthOpen: DELIGHTED.mouthOpen, headY: 0.1, headZ: -DELIGHTED.headZ, lean: 0.3 },
+    channels: { cheek: DELIGHTED.cheek, browY: 0.35, browAngle: 0.4, ...smiling(DELIGHTED.mouthForm), headY: 0.1, headZ: -DELIGHTED.headZ, lean: 0.3 },
   },
   scrunch: {
     label: '用力闭眼',
