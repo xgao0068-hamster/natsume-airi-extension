@@ -12,7 +12,7 @@ local function at(h, m, d) return os.time({ year = 2026, month = 11, day = d or 
 local function fakeD(now, owned, cfg)
   local w = { said = {}, state = {}, on = {}, cmd = {}, emitted = {}, timers = {}, services = {}, now = now }
   local C = {
-    state = function(k, v) if v == nil then return w.state[k] end; w.state[k] = v end,
+    state = function(k, ...) if select("#", ...) == 0 then return w.state[k] end; w.state[k] = ... end,
     keep = function(o) return o end, drop = function() end,
     after = function(seconds, fn) local t = { seconds = seconds, fn = fn, stop = function() end }; w.timers[#w.timers + 1] = t; return t end,
     use = function(name) return w.services[name] end,
@@ -505,6 +505,179 @@ it("问到时给：打招呼和回来给日程；催睡还给今天的账、微�
   remote.facts("back", function(f) got = f end)
   same(got, {})
 end)
+
+T.section("PRO-1328 第二部分：osu! 小结、专注、今日账、连着报错")
+
+it("study：接管了的时候口令只往扩展发事件、这边不计时；正在走的那一轮交过去，收回来接着走", function()
+  local St = require("plugins.natsume-desktop.watch.study")
+  local owned = {}
+  local w = fakeD(at(10, 0), owned, {})
+  St.start(w.D)
+  St.file = T.tmp .. "/handover-focus.json"                  -- 到点记的那一条不写进本机的缓存
+  w.cmd["natsume.command"]("study:25")
+  local due = at(10, 25)
+  eq(w.state.study.at, due); eq(#w.said, 1)
+  owned.study = true
+  w.emitted = {}
+  St.handover()
+  same(w.emitted[#w.emitted], { "desktop.deskKeep", { study = { at = due, min = 25 } } })
+  runTimers(w)
+  eq(#w.said, 1, "到点由扩展说")
+  w.emitted = {}
+  w.cmd["natsume.command"]("study:50")
+  w.cmd["natsume.command"]("studyStop")
+  same(w.emitted, { { "desktop.deskEvent", "study-begin", 50 }, { "desktop.deskEvent", "study-stop" } })
+  eq(#w.said, 1)
+  St.keep({ at = at(10, 50), min = 50 })
+  eq(w.state.study.at, at(10, 50))
+  owned.study = nil
+  St.handover()
+  eq(w.D.flags.studying, true)
+  w.now = at(10, 50)
+  w.timers[#w.timers].fn()
+  eq(#w.said, 2); eq(w.said[2].kind, "studyDone")
+end)
+
+it("study：重载以后不把这边的旧副本再交一次；收回来时过了点的照以前只说那句", function()
+  local St = require("plugins.natsume-desktop.watch.study")
+  local owned = { study = true }
+  local w = fakeD(at(10, 0), owned, {})
+  w.state.studyWithExtension = true
+  w.state.study = { at = at(9, 50), min = 25 }
+  St.start(w.D)
+  St.handover()
+  eq(#w.emitted, 0, "扩展手里的不被旧副本换掉")
+  St.apply(true)
+  owned.study = nil
+  St.handover()
+  eq(w.D.flags.studying, false)
+end)
+
+it("study：扩展要弹卡时这边弹，点了哪个告诉扩展；弹不出来算收起", function()
+  local St = require("plugins.natsume-desktop.watch.study")
+  local w = fakeD(at(10, 25), { study = true }, {})
+  local card
+  w.D.choice = { open = function(_, o) card = o; return {} end, shown = function() return true end, close = function() end }
+  St.start(w.D)
+  St.card()
+  card.onPick("more10"); card.onGone()
+  same(w.emitted, { { "desktop.deskEvent", "study-more" } })
+  w.D.choice.open = function() return nil end
+  St.card()
+  same(w.emitted[#w.emitted], { "desktop.deskEvent", "study-gone" })
+end)
+
+it("osuday：接管了不记时间、不说小结，读到哪了交过去；攒着的日程名和催睡按扩展问的整理", function()
+  local O = require("plugins.natsume-desktop.watch.osu")
+  local realDir, realFile = O.dir, O.histFile
+  O.dir, O.histFile = T.tmp .. "/osu-logs", T.tmp .. "/osu-history.json"
+  local w = fakeD(at(22, 0), { osuday = true }, {})
+  w.state.osuLog = { path = O.dir .. "/1.runtime.log", offset = 40 }
+  w.D.w = {}
+  O.start(w.D)
+  O.handover()
+  same(w.emitted[1], { "desktop.deskKeep", { cursor = { file = "1.runtime.log", offset = 40 } } })
+  w.on.game(true); w.now = at(23, 0); w.on.game(false)
+  eq(w.state.osuDay, nil)
+  local flushed = 0
+  O.leaving(function() flushed = flushed + 1 end)
+  runTimers(w)
+  eq(flushed, 1); eq(#w.said, 0)
+  O.keep({ file = "2.runtime.log", offset = 9 })
+  eq(w.state.osuLog.path, O.dir .. "/2.runtime.log"); eq(w.state.osuLog.offset, 9)
+  O.keep({ file = "../x", offset = 1 })
+  eq(w.state.osuLog.offset, 9, "只认 osu! 的日志名")
+  local bedded
+  w.D.backlog = {
+    { kind = "event", expire = at(22, 30), opts = { title = "组会" } },
+    { kind = "bedtime", expire = at(23, 59), opts = { done = function(ok) bedded = ok end } },
+  }
+  same(O.sortFor(true, false), { missed = { "组会" }, bed = true })
+  eq(#w.D.backlog, 0)
+  O.summed()
+  eq(bedded, true)
+  O.dir, O.histFile = realDir, realFile
+end)
+
+it("osu 收回来时：这一天的数从记录里接着数", function()
+  local O = require("plugins.natsume-desktop.watch.osu")
+  local d = O.dayFrom({ days = { ["2026-11-02"] = { secs = 600, plays = { { passed = true, map = "a" }, { passed = false, map = "b" } } } } }, "2026-11-02")
+  eq(d.n, 2); eq(d.pass, 1); eq(d.secs, 600); eq(d.fails.b, 1)
+end)
+
+it("tally：接管了不记时间，记下的数交过去、收回扩展记的；没接管照旧记", function()
+  local Ta = require("plugins.natsume-desktop.watch.tally")
+  local w = fakeD(at(10, 0), { tally = true }, {})
+  w.state.useDay = { day = "2026-11-02", secs = 120 }
+  Ta.start(w.D)
+  w.on.tick(0)
+  eq(w.state.useDay.secs, 120)
+  Ta.handover()
+  same(w.emitted[1], { "desktop.deskKeep", { use = { day = "2026-11-02", secs = 120 } } })
+  Ta.keep({ day = "2026-11-02", secs = 300 })
+  eq(w.state.useDay.secs, 300)
+  local v = fakeD(at(10, 0), {}, {})
+  Ta.start(v.D)
+  v.on.tick(0)
+  eq(v.state.useDay.secs, 10)
+end)
+
+it("AIRI 从头没在跑：问到之前压着的专注和时间，问到不在就在这边接着走、接着记", function()
+  local St = require("plugins.natsume-desktop.watch.study")
+  local Ta = require("plugins.natsume-desktop.watch.tally")
+  local owned = { study = true, tally = true }             -- 还没问到：先压着
+  local w = fakeD(at(10, 0), owned, {})
+  w.D.taken = function() return false end
+  w.state.study = { at = at(10, 25), min = 25 }
+  St.start(w.D); Ta.start(w.D)
+  w.on.tick(0)
+  eq(#w.timers, 0); eq(w.state.useDay, nil)
+  owned.study, owned.tally = nil, nil                      -- 看过了，扩展不在
+  St.handover(); Ta.handover()
+  w.on.tick(0)
+  eq(#w.timers, 1); eq(w.timers[1].seconds, 25 * 60); eq(w.state.useDay.secs, 10)
+  for _, e in ipairs(w.emitted) do eq(e[1] ~= "desktop.deskKeep", true, "没接管过，不交任何东西") end
+end)
+
+it("notice 归扩展时：这边不说那句；扩展要问大模型时照这边看到的问，只问一次", function()
+  local No = require("plugins.natsume-desktop.watch.notice")
+  local realFail = No.FAIL
+  No.FAIL = T.tmp .. "/handover-fail.log"
+  local w = fakeD(at(15, 0), { notice = true }, { notice = true, noticeErrors = 3 })
+  local asked = {}
+  w.services.ask = { ask = function(q) asked[#asked + 1] = q end }
+  w.D.ctx.on = function() end
+  No.start(w.D)
+  No.test.fail(3, "cargo", 101)
+  eq(#w.said, 0)
+  No.askFail(); No.askFail()
+  eq(#asked, 1); T.has(asked[1], "「cargo」")
+  No.FAIL = realFail
+end)
+
+it("这几项的设置只在接管了时给；扩展发来的本机状态和请求转给对应的那个", function()
+  local cfg = { osuSummary = false, osuWrist = 30 }
+  local none = R.new(fakeD(at(10, 0), { net = true }, cfg).D).config()
+  eq(none.osuSummary, nil); eq(none.focusMode, nil); eq(none.dayTally, nil)
+  local c = R.new(fakeD(at(10, 0), { osuday = true, study = true, tally = true }, cfg).D).config()
+  eq(c.osuSummary, false); eq(c.osuWrist, 30); eq(c.focusMode, true); eq(c.dayTally, true)
+  local w = fakeD(at(10, 0), { study = true, notice = true }, {})
+  local got = {}
+  w.D.w = {
+    study = { keep = function(s) got[#got + 1] = "keep:" .. s.at end, card = function() got[#got + 1] = "card" end,
+      cardClose = function() got[#got + 1] = "close" end, chat = function() got[#got + 1] = "chat" end },
+    notice = { askFail = function() got[#got + 1] = "ask" end },
+    tally = { keep = function() got[#got + 1] = "tally" end },
+  }
+  w.D.stuck = function() return true end
+  local remote = R.new(w.D)
+  remote.keep("study", { at = 5 })
+  remote.keep("use", {})                                  -- tally 没接管
+  for _, what in ipairs({ "studyCard", "studyCardClose", "chat", "failAsk" }) do remote.request(what) end
+  same(got, { "keep:5", "card", "close", "chat", "ask" })
+  eq(remote.flags().stuck, true)
+end)
+
 
 T.section("第五批（PRO-1330）：菜单栏、按键、微信、窗口、耳机和外接屏")
 

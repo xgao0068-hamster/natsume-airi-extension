@@ -1082,6 +1082,11 @@ it("扩展的 said / mark / nag / ask 交给 remote；ask 的答复带着同一�
   same(w.kinds("facts"), { { id = 7, facts = { tally = "今天。" } } })
 end)
 
+it("AIRI 从头没在跑：第一次看过就归这边，不一直压着等回答", function()
+  local w = handed({}, { up = function() return false end, desk = fakeRemote() })
+  for _, item in ipairs({ "shell", "claude", "files", "osuday", "study", "tally" }) do eq(w.svc.takes(item), false, item) end
+end)
+
 it("扩展断开：这几项马上回到这边，不等下一次回报", function()
   local up = true
   local w = handed({ voice = true, net = true, sitting = true }, { up = function() return up end, desk = fakeRemote() })

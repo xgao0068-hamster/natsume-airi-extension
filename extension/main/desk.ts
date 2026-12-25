@@ -22,8 +22,8 @@ import { ProcessSupervisor } from './process-child'
 export type SpawnWatch = SpawnProcess<WatchInbound>
 export type WatchEvent = Exclude<WatchOutbound, { type: 'desk.heartbeat' }>
 
-export type DeskCommand = Extract<ControlCommand, { type: 'desk' | 'desk-config' | 'desk-menu' | 'desk-spent' | 'desk-event' | 'desk-facts' | 'desk-reminded' | 'events-auth' }>
-const DESK_COMMANDS: ReadonlySet<string> = new Set(['desk', 'desk-config', 'desk-menu', 'desk-spent', 'desk-event', 'desk-facts', 'desk-reminded', 'events-auth'])
+export type DeskCommand = Extract<ControlCommand, { type: 'desk' | 'desk-config' | 'desk-menu' | 'desk-spent' | 'desk-event' | 'desk-keep' | 'desk-facts' | 'desk-reminded' | 'events-auth' }>
+const DESK_COMMANDS: ReadonlySet<string> = new Set(['desk', 'desk-config', 'desk-menu', 'desk-spent', 'desk-event', 'desk-keep', 'desk-facts', 'desk-reminded', 'events-auth'])
 export const isDeskCommand = (command: ControlCommand): command is DeskCommand => DESK_COMMANDS.has(command.type)
 
 /** What the main layer knows of her window and of the reasons to be quiet. */
@@ -60,6 +60,8 @@ export const POSE_TRIGGERS: Readonly<Record<string, TriggerName>> = Object.freez
   volDownMid: 'volume',
   volDownHigh: 'volume',
   unmute: 'unmute',
+  // The start of a focus round, as the thin shell has it.
+  hourglass: 'focus',
   // A finger to her lips. Hammerspoon has no such gesture of its own.
   mute: 'hushed',
   agenda: 'schedule',
@@ -260,8 +262,13 @@ export class Desk {
         this.send({ v: 1, type: 'desk.spent', kind: command.kind })
         return
       case 'desk-event':
-        this.send({ v: 1, type: 'desk.event', name: command.name })
+        this.send({ v: 1, type: 'desk.event', name: command.name, ...(command.minutes === undefined ? {} : { minutes: command.minutes }) })
         return
+      case 'desk-keep': {
+        const { v: _v, type: _type, ...kept } = command
+        this.send({ v: 1, type: 'desk.keep', ...kept })
+        return
+      }
       case 'desk-facts': {
         const { v: _v, type: _type, ...facts } = command
         this.send({ v: 1, type: 'desk.facts', ...facts })
@@ -396,7 +403,8 @@ export class Desk {
           this.armTimer = this.options.clock.setTimeout(() => this.arm(), ARM_MS)
         return
       case 'desk.say': {
-        const trigger = message.pose === undefined ? undefined : POSE_TRIGGERS[message.pose]
+        // `watch` sends her to bed. With a round that is due it is a look at the time, as the thin shell has it.
+        const trigger = message.pose === undefined ? undefined : message.kind === 'studyDone' && message.pose === 'watch' ? 'schedule' : POSE_TRIGGERS[message.pose]
         const shown = this.options.show({
           text: message.text,
           ...(message.japanese === undefined ? {} : { japanese: message.japanese }),
@@ -412,22 +420,36 @@ export class Desk {
           return
         }
         if (message.claim !== undefined)
-          this.claim = { id: message.claim, until: this.options.clock.now() + CLAIM_MS + TAP_DELAY_MS }
+          this.claim = { id: message.claim, until: this.options.clock.now() + (message.claimSeconds === undefined ? CLAIM_MS : message.claimSeconds * 1000) + TAP_DELAY_MS }
         if (message.card)
           this.options.card?.(message.card.ticket, { items: message.card.items, ttlMs: message.card.ttlMs })
         // An answer to your click is no line of her own: it does not count for the hour.
         if (message.kind === 'ocr')
           return
-        // These two go into the record of the chat, so Hammerspoon needs the words.
-        const words = message.kind === 'meal' || message.kind === 'outBack'
+        // These go into the record of the chat, so Hammerspoon needs the words.
+        // The line that was held for later has no pose, so the pose does not tell which of the two lines of study it is.
+        const words = message.kind === 'meal' || message.kind === 'outBack' || message.chatRecord === true
         this.options.publish({ event: 'said', kind: message.kind, ...(words ? { text: message.text } : {}) })
         return
       }
       case 'desk.mark':
         this.options.publish({ event: 'mark', key: message.key, value: message.value })
         return
-      case 'desk.ask':
-        this.options.publish({ event: 'ask', id: message.id, what: message.what })
+      case 'desk.ask': {
+        const { v: _v, type: _type, ...ask } = message
+        this.options.publish({ event: 'ask', ...ask })
+        return
+      }
+      case 'desk.keep':
+        if (message.cursor)
+          this.options.publish({ event: 'cursor', ...message.cursor })
+        if (message.study)
+          this.options.publish({ event: 'study', ...message.study })
+        if (message.use)
+          this.options.publish({ event: 'use', ...message.use })
+        return
+      case 'desk.request':
+        this.options.publish({ event: 'request', what: message.what })
         return
       case 'desk.nag':
         this.options.publish({ event: 'nag', sit: message.sit, meal: message.meal })

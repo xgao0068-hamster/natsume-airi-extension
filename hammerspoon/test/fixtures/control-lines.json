@@ -527,6 +527,104 @@
    }
   },
   {
+   "label": "desk-event: a focus round with its minutes",
+   "command": {
+    "type": "desk-event",
+    "name": "study-begin",
+    "minutes": 50
+   },
+   "line": "{\"v\":1,\"type\":\"desk-event\",\"name\":\"study-begin\",\"minutes\":50}",
+   "message": {
+    "v": 1,
+    "type": "desk-event",
+    "name": "study-begin",
+    "minutes": 50
+   }
+  },
+  {
+   "label": "desk-keep: the stores of the other side",
+   "command": {
+    "type": "desk-keep",
+    "cursor": {
+     "file": "1.runtime.log",
+     "offset": 12
+    },
+    "study": {
+     "at": 1793600000,
+     "min": 25
+    },
+    "use": {
+     "day": "2026-11-02",
+     "secs": 30
+    }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-keep\",\"cursor\":{\"file\":\"1.runtime.log\",\"offset\":12},\"study\":{\"at\":1793600000,\"min\":25},\"use\":{\"day\":\"2026-11-02\",\"secs\":30}}",
+   "message": {
+    "v": 1,
+    "type": "desk-keep",
+    "cursor": {
+     "file": "1.runtime.log",
+     "offset": 12
+    },
+    "study": {
+     "at": 1793600000,
+     "min": 25
+    },
+    "use": {
+     "day": "2026-11-02",
+     "secs": 30
+    }
+   }
+  },
+  {
+   "label": "desk-keep: no round runs",
+   "command": {
+    "type": "desk-keep",
+    "study": {}
+   },
+   "line": "{\"v\":1,\"type\":\"desk-keep\",\"study\":{}}",
+   "message": {
+    "v": 1,
+    "type": "desk-keep",
+    "study": {}
+   }
+  },
+  {
+   "label": "desk: with the sign that you are stuck",
+   "command": {
+    "type": "desk",
+    "meeting": false,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": true,
+    "chatOpen": false,
+    "micSelf": true,
+    "stuck": true
+   },
+   "line": "{\"v\":1,\"type\":\"desk\",\"meeting\":false,\"focus\":false,\"game\":false,\"wechat\":false,\"wechatNight\":true,\"studying\":false,\"appQuiet\":false,\"appMore\":false,\"busy\":true,\"chatOpen\":false,\"micSelf\":true,\"stuck\":true}",
+   "message": {
+    "v": 1,
+    "type": "desk",
+    "meeting": false,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": true,
+    "chatOpen": false,
+    "micSelf": true,
+    "stuck": true
+   }
+  },
+  {
    "label": "desk-config: the settings of the second part",
    "command": {
     "type": "desk-config",
