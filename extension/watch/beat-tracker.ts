@@ -75,7 +75,7 @@ interface Found extends Grid {
 const mean = (list: readonly number[]): number => list.length === 0 ? 0 : list.reduce((sum, value) => sum + value, 0) / list.length
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value))
 /** `value` moved by whole `period`s to within half of one around 0. */
-const wrap = (value: number, period: number): number => value - Math.round(value / period) * period
+const offsetOf = (value: number, period: number): number => value - Math.round(value / period) * period
 
 /** The rise of the loudness of the last while, and what can be asked of it. */
 interface Heard {
@@ -244,7 +244,7 @@ function between(heard: Heard, grid: Grid, strength: number, ms: number): number
       continue
     const at = heard.newest - (n - 1 - i) * heard.hop
     // Half a beat is where the small drum of many songs is, so it does not speak against the beat.
-    if (Math.abs(wrap(at - grid.at, grid.beat / 2)) > 75)
+    if (Math.abs(offsetOf(at - grid.at, grid.beat / 2)) > 75)
       count++
   }
   return count
@@ -263,7 +263,7 @@ function same(a: Grid, b: Grid): boolean {
   // Close to the border of the two, one finding may take every beat of a pair that the other one takes.
   if (Math.abs(moveA - moveB) / moveA >= SAME_PERIOD)
     return false
-  return Math.abs(wrap(a.at - b.at, Math.min(a.beat, b.beat))) < SAME_PHASE_MS
+  return Math.abs(offsetOf(a.at - b.at, Math.min(a.beat, b.beat))) < SAME_PHASE_MS
 }
 
 export class BeatTracker {
@@ -412,7 +412,7 @@ export class BeatTracker {
     const at = count === 2 && weight(found.at + found.beat, 2) > weight(found.at, 2) ? found.at + found.beat : found.at
     const move = found.beat * count
     const strong = weight(at + move, count * 2) > weight(at, count * 2) ? at + move : at
-    this.locked = { at, beat: found.beat, every: count, strong: wrap(strong - at, move * 2) === 0 ? 0 : 1, goodAt: heard.newest, wrong: 0, since: 0, strength: onBeats(heard, heard.rise, { at, beat: found.beat }, 4000) }
+    this.locked = { at, beat: found.beat, every: count, strong: offsetOf(strong - at, move * 2) === 0 ? 0 : 1, goodAt: heard.newest, wrong: 0, since: 0, strength: onBeats(heard, heard.rise, { at, beat: found.beat }, 4000) }
   }
 
   /** Moves the predicted beat by what is heard. `false`: the beat is over. */
@@ -429,7 +429,7 @@ export class BeatTracker {
     if (holds) {
       const near = fit(heard, grid, 0.012, 2, 60, 2500)
       // She moves on the whole beat of her move, and a finding is one of its beats.
-      grid.at += wrap(near.at - grid.at, grid.beat) * 0.35
+      grid.at += offsetOf(near.at - grid.at, grid.beat) * 0.35
       grid.beat += (near.beat - grid.beat) * 0.3
       grid.goodAt = heard.newest
       grid.strength += (near.score - grid.strength) * 0.2
@@ -470,7 +470,7 @@ export class BeatTracker {
     const theirs = found.beat * every(found.beat)
     // Also a finding of every second of her moves, or of twice as many, puts them at the same times.
     const near = [0.5, 1, 2].some(ratio => Math.abs(theirs - move * ratio) / (move * ratio) < SAME_PERIOD)
-    return near && Math.abs(wrap(found.at - grid.at, grid.beat)) < SAME_PHASE_MS * 1.3
+    return near && Math.abs(offsetOf(found.at - grid.at, grid.beat)) < SAME_PHASE_MS * 1.3
   }
 
   private tell(heard: Heard): Tracked {
