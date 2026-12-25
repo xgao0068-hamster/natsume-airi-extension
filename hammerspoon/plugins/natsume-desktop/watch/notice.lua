@@ -16,6 +16,13 @@ function No.start(D)
   local fails, typing = N.newFails(), N.newTyping()
   local runStart, said, greetAt = nil, {}, nil
   local stuckNow, lateTry, careTry = false, 0, 0
+  -- 打字节奏归扩展时（moved 的 typing）：这边不数按键，结论用它告诉的（聊天里说过累那句还在这边）
+  local stuckThere = false
+  local function countedThere() return D.owned ~= nil and D.owned("typing") == true end
+  local function stuck()
+    if countedThere() then return stuckThere end
+    return stuckNow
+  end
 
   local function on(sub)
     if cfg.notice == false then return false end
@@ -47,7 +54,7 @@ function No.start(D)
     if C.state("lateNight") == night then return end
     local t = os.date("*t", D.now())
     local run = runStart and (D.now() - runStart) or 0
-    local which = N.late({ min = force and 0 or (t.hour * 60 + t.min), run = run, hours = cfg.noticeLate, stuck = stuckNow and on("noticeTyping") })
+    local which = N.late({ min = force and 0 or (t.hour * 60 + t.min), run = run, hours = cfg.noticeLate, stuck = stuck() and on("noticeTyping") })
     if not which then return end
     lateTry = D.now() + 5 * 60
     if crowded(which) then return end
@@ -96,7 +103,7 @@ function No.start(D)
   local function checkRough()
     if not (on("noticeChat") and on("noticeTyping")) then return end
     local rec = C.state("chatMood")
-    if not N.roughDue(rec, L.dayKey(D.now(), 4), D.now(), stuckNow) or careRecently() then return end
+    if not N.roughDue(rec, L.dayKey(D.now(), 4), D.now(), stuck()) or careRecently() then return end
     if D.now() < careTry then return end
     careTry = D.now() + 10 * 60
     if crowded("rough") then return end
@@ -117,7 +124,8 @@ function No.start(D)
     return false
   end))
   local function apply()
-    local want = on("noticeTyping")
+    if not countedThere() then stuckThere = false end
+    local want = on("noticeTyping") and not countedThere()
     if want and not tap:isEnabled() then tap:start()
     elseif not want and tap:isEnabled() then tap:stop(); typing = N.newTyping(); stuckNow = false end
   end
@@ -125,7 +133,7 @@ function No.start(D)
   C.on("settings.changed", function(k) if k == nil or tostring(k):find("^desktop%.notice") then apply() end end)
 
   local function evalTyping()
-    if not on("noticeTyping") then stuckNow = false; return end
+    if not on("noticeTyping") or countedThere() then stuckNow = false; return end
     local s = N.typingEval(typing, os.time())
     if s ~= stuckNow then
       note("typing", s)                                            -- 只记变了：像卡住了 / 不像了（不记数字以外的东西，数字也不记）
@@ -135,7 +143,9 @@ function No.start(D)
     end
     stuckNow = s
   end
-  D.stuck = function() return stuckNow and on("noticeTyping") end
+  D.stuck = function() return stuck() and on("noticeTyping") end
+  No.handover = apply
+  function No.stuckThere(value) stuckThere = value == true end
 
   -- ---------------------------------------------------------------- 连着报错
   -- 归扩展时那句由扩展说，问大模型还在这边：点了她，扩展叫这边照最后看到的那次问
@@ -150,7 +160,7 @@ function No.start(D)
   end
   local function onFail(e)
     if type(e) ~= "table" or not on("noticeErrors") then return end
-    local info, why = N.failStep(fails, e, D.now(), { need = cfg.noticeErrors, stuck = stuckNow and on("noticeTyping") })
+    local info, why = N.failStep(fails, e, D.now(), { need = cfg.noticeErrors, stuck = stuck() and on("noticeTyping") })
     if theirs() then
       if info then pending = info end
       return
@@ -212,7 +222,7 @@ function No.start(D)
     status = function()
       local _, s = N.typingEval(typing, os.time())
       local rec = C.state("chatMood")
-      return { run = runStart and math.floor(D.now() - runStart) or nil, stuck = stuckNow, typing = s, base = typing.base,
+      return { run = runStart and math.floor(D.now() - runStart) or nil, stuck = stuck(), typing = s, base = typing.base,
         tap = tap:isEnabled(), mood = type(rec) == "table" and { day = rec.day, kind = rec.kind, done = rec.done } or nil }
     end,
   }

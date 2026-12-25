@@ -3,7 +3,7 @@ import type { RigOptions } from '../test-support'
 import { describe, expect, it } from 'vitest'
 
 import { at, rig } from '../test-support'
-import { crowded, failAsked, failStep, late, newFails, runStep } from './notice'
+import { crowded, failAsked, failPrompt, failStep, late, newFails, runStep } from './notice'
 
 describe('a run of work', () => {
   it('goes on over a pause of less than 10 minutes, and ends at a lock', () => {
@@ -43,7 +43,7 @@ describe('a command that fails again and again', () => {
     const { state, last } = feed(2)
     expect(last).toEqual({ why: 'not-yet' })
     expect(failStep(state, fail('t2'), 102, { need: 3 })).toEqual({ why: 'not-yet' })
-    expect(failStep(state, fail('t1'), 103, { need: 3 })).toEqual({ tty: 't1' })
+    expect(failStep(state, fail('t1'), 103, { need: 3 })).toEqual({ tty: 't1', count: 3, code: 2 })
   })
 
   it('counts anew after a success, and drops what is older than 10 minutes', () => {
@@ -73,9 +73,17 @@ describe('a command that fails again and again', () => {
   })
 
   it('needs one less when the typing looks stuck, but at least 2, and 0 switches it off', () => {
-    expect(feed(2, fail('t1'), 3, true).last).toEqual({ tty: 't1' })
+    expect(feed(2, fail('t1'), 3, true).last).toEqual({ tty: 't1', count: 2, code: 2 })
     expect(feed(1, fail('t1'), 2, true).last).toEqual({ why: 'not-yet' })
     expect(feed(5, fail('t1'), 0).last).toEqual({ why: 'off' })
+  })
+
+  it('asks the model with the number of fails and the exit code, and with no name of a command', () => {
+    const question = failPrompt({ count: 3, code: 2 })
+    expect(question).toContain('3 次')
+    expect(question).toContain('退出码 2')
+    expect(question).toContain('一条命令')
+    expect(question).not.toContain('「')
   })
 })
 
@@ -116,23 +124,26 @@ describe('the lines of what she notices', () => {
     expect(r.said().map(line => line.kind)).toEqual(['stuck'])
   })
 
-  it('asks Hammerspoon to ask the model at a click, and the command goes nowhere', () => {
+  it('puts the question into the chat at a click, and the command goes nowhere', () => {
     const r = setup({ now: at(14) })
     r.hs()
     for (let i = 0; i < 3; i += 1)
       r.sense({ kind: 'fail', entry: { ev: 'fail', tty: 't1', cmd: 'cargo', code: 101 } })
     expect(r.said()).toMatchObject([{ kind: 'stuck', claimSeconds: 10 }])
+    expect(r.of('desk.question')).toEqual([])
     r.click()
-    expect(r.of('desk.request').map(message => message.what)).toEqual(['failAsk'])
-    expect(JSON.stringify([...r.said(), ...r.of('desk.log')])).not.toContain('cargo')
+    expect(r.of('desk.question').map(message => message.text)).toEqual([failPrompt({ count: 3, code: 101 })])
+    expect(r.of('desk.request')).toEqual([])
+    expect(JSON.stringify(r.sent)).not.toContain('cargo')
   })
 
-  it('takes no click while Hammerspoon is not there', () => {
+  it('takes the click also without Hammerspoon', () => {
     const r = setup({ now: at(14) })
     for (let i = 0; i < 3; i += 1)
       r.sense({ kind: 'fail', entry: { ev: 'fail', tty: 't1', cmd: 'make', code: 2 } })
-    expect(r.said().map(line => line.kind)).toEqual(['stuck'])
-    expect(r.said()[0]!.claim).toBeUndefined()
+    expect(r.said()).toMatchObject([{ kind: 'stuck', claimSeconds: 10 }])
+    r.click()
+    expect(r.of('desk.question')).toHaveLength(1)
   })
 
   it('says nothing when it is switched off', () => {

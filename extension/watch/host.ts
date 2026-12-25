@@ -51,6 +51,7 @@ import { createSitting } from './observers/sitting'
 import { createStudy } from './observers/study'
 import { createTally } from './observers/tally'
 import { createTouch } from './observers/touch'
+import { createTyping } from './observers/typing'
 import { createUnlock } from './observers/unlock'
 import { createVolume } from './observers/volume'
 import { createWechat } from './observers/wechat'
@@ -95,7 +96,7 @@ const QUIET_OF: Partial<Record<DeskItem, DeskQuietReason>> = { meeting: 'meeting
 type Own = Required<DeskState>
 /** These are taken only while the helper has access. */
 const NEEDS_ACCESS: ReadonlySet<DeskItem> = new Set(['reminders', 'calendar'])
-const NO_OWN: Own = { meeting: false, focus: false, game: false, appQuiet: false, appMore: false, studying: false, wechat: false }
+const NO_OWN: Own = { meeting: false, focus: false, game: false, appQuiet: false, appMore: false, studying: false, wechat: false, stuck: false }
 const NO_HS: DeskFlags = { meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false }
 
 class SensorLost extends Error {
@@ -197,6 +198,7 @@ export class Host {
       touch: createTouch,
       reminders: createReminders,
       calendar: createCalendar,
+      typing: createTyping,
       notice: createNotice,
     }
     for (const item of deskItems) {
@@ -397,7 +399,7 @@ export class Host {
     const idle = this.idle ?? 0
     const { main, hs, own } = this
     // A state that runs here has one source. What Hammerspoon sends back of it is only its echo.
-    const from = (item: DeskItem, key: keyof Own): boolean => this.watchers.has(item) ? own[key] : hs[key]
+    const from = (item: DeskItem, key: Exclude<keyof Own, 'stuck'>): boolean => this.watchers.has(item) ? own[key] : hs[key]
     return {
       meeting: from('meeting', 'meeting') || main.meeting,
       focus: from('focus', 'focus') || main.dnd,
@@ -416,6 +418,12 @@ export class Host {
       chatOpen: hs.chatOpen,
       typing: this.config.waitTyping && idle < 2,
     }
+  }
+
+  /** One side counts the keys: the watcher here while it may, else Hammerspoon. */
+  private stuck(): boolean {
+    const typing = this.watchers.get('typing')
+    return typing && typing.ready?.() !== false ? this.own.stuck : this.hs.stuck === true
   }
 
   private applyConfig(): void {
@@ -526,7 +534,7 @@ export class Host {
       },
       idle: () => this.idle ?? 0,
       saidAt: kind => this.saidAt.get(kind),
-      stuck: () => this.hs.stuck === true,
+      stuck: () => this.stuck(),
       time: { now: time.now, after: (seconds, callback) => time.after(seconds, () => void guarded(callback)) },
       config: () => this.config,
       lines: this.lines,
@@ -571,6 +579,7 @@ export class Host {
       },
       connected: () => this.connected,
       request: what => this.deps.send({ v: 1, type: 'desk.request', what }),
+      question: text => this.deps.send({ v: 1, type: 'desk.question', text }),
       emit: name => this.each(watcher => watcher.event?.(name)),
       tally: (answered) => {
         const watcher = this.watchers.get('tally') as TallyWatcher | undefined
@@ -664,7 +673,7 @@ export class Host {
   /** The states that run here, for what Hammerspoon still does with them. */
   private publishState(): void {
     const has = (item: DeskItem): boolean => this.watchers.has(item)
-    const { meeting, focus, game, appQuiet, appMore, wechat, studying } = this.own
+    const { meeting, focus, game, appQuiet, appMore, wechat, studying, stuck } = this.own
     this.deps.send({
       v: 1,
       type: 'desk.state',
@@ -674,6 +683,7 @@ export class Host {
       ...(has('apps') ? { appQuiet, appMore } : {}),
       ...(has('study') ? { studying } : {}),
       ...(has('wechat') ? { wechat } : {}),
+      ...(has('typing') ? { stuck } : {}),
     })
   }
 

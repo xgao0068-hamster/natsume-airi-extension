@@ -114,6 +114,8 @@ export interface DeskOptions {
   notify?: (notice: Notice) => void
   /** A gesture without a line. */
   act: (trigger: TriggerName) => void
+  /** You clicked after a line that offers to ask: this goes into the chat box, and is not sent. */
+  question?: (text: string) => void
   /** What the song does, and what happens in osu!. */
   music: (event: MusicEvent) => void
   osu: (state: OsuState) => void
@@ -130,7 +132,9 @@ export interface DeskOptions {
 export function wantedItems(moved: ReadonlySet<MovedItem>): DeskItem[] {
   // Reminders and events need the card with their buttons.
   const out = deskItems.filter(item => moved.has(item) && (moved.has('choice') || (item !== 'reminders' && item !== 'calendar')))
-  return moved.has('unlock') && moved.has('meal') ? out : out.filter(item => item !== 'unlock' && item !== 'meal')
+  const paired = moved.has('unlock') && moved.has('meal') ? out : out.filter(item => item !== 'unlock' && item !== 'meal')
+  // What the keys tell goes into the lines of `notice`.
+  return moved.has('notice') ? paired : paired.filter(item => item !== 'typing')
 }
 
 export class Desk {
@@ -450,6 +454,9 @@ export class Desk {
         return
       case 'desk.request':
         this.options.publish({ event: 'request', what: message.what })
+        return
+      case 'desk.question':
+        this.options.question?.(message.text)
         return
       case 'desk.nag':
         this.options.publish({ event: 'nag', sit: message.sit, meal: message.meal })

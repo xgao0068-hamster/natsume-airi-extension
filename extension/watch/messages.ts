@@ -84,6 +84,8 @@ export const watchOutboundSchema = variant('type', [
   /** A store of Hammerspoon that changed here. */
   strictObject({ v: version, type: literal('desk.keep'), ...deskKeepEntries }),
   strictObject({ v: version, type: literal('desk.request'), what: picklist(deskRequests) }),
+  /** A question for the chat of AIRI: fixed words with numbers. It goes to the chat box only, and is not logged. */
+  strictObject({ v: version, type: literal('desk.question'), text: pipe(string(), maxLength(300)) }),
   strictObject({ v: version, type: literal('desk.nag'), ...deskNags }),
   /** The meeting, do-not-disturb, or a game asks her to be quiet, or lets her be again. */
   strictObject({ v: version, type: literal('desk.quiet'), reason: picklist(deskQuietReasons), on: boolean() }),

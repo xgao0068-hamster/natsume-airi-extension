@@ -96,6 +96,7 @@ describe('the check before Hammerspoon is retired', () => {
   it('asks for the listening too, even before it is a moved item', () => {
     expect(REQUIRED_ITEMS).toContain('listen')
     expect(REQUIRED_ITEMS).toContain('settings')
+    expect(REQUIRED_ITEMS).toContain('typing')
     expect(new Set(REQUIRED_ITEMS).size).toBe(REQUIRED_ITEMS.length)
   })
 

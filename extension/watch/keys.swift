@@ -1,6 +1,6 @@
-// Tells that ⌘S, ⌘Z, ⌘C, or ⌘V was pressed, and, when it is asked, what the right ⌥ key does. Only that leaves
-// this program: every other key is dropped where it is read, and no key is kept or written anywhere. It listens
-// only, so no key is changed or held back.
+// Tells that ⌘S, ⌘Z, ⌘C, or ⌘V was pressed, and, when it is asked, what the right ⌥ key does, or how many keys
+// went down. Only that leaves this program: which key it was is not told for any other one, and no key is kept or
+// written anywhere. It listens only, so no key is changed or held back.
 //
 // Usage: natsume-keys <pid of the parent>
 //   {"permission":false}  "Input Monitoring" is not given. It is never asked for here.
@@ -12,6 +12,9 @@
 //   {"talk":"up"}         it went up.
 //   {"talk":"other"}      another key or ⌘, ⌃, ⇧ was pressed while it was held, or a key within 5 seconds after
 //                         it went up. It never says which key, and typing at other times is not reported.
+// The line `count on` asks for the rhythm of your typing, and `count off` ends that:
+//   {"typed":{"n":7,"del":2}}  in the last second 7 keys went down, 2 of them delete (⌫ or ⌦). Only a second
+//                              with keys is told. A held key counts once, and a key with ⌘ or ⌃ does not count.
 // It ends when its input closes or its parent goes.
 import AppKit
 import CoreGraphics
@@ -40,6 +43,34 @@ private let armSeconds: Double = 5
 private var talking: Bool = false
 private var held: Bool = false
 private var armedUntil: Double = 0
+
+// The count of the keys: two numbers for the second that runs. They are read and cleared on the main thread.
+private let deleteKeys: Set<Int64> = [51, 117]
+private let countSeconds: Double = 1
+private var counting: Bool = false
+private var typedKeys: Int = 0
+private var typedDeletes: Int = 0
+
+private func tellCount() {
+    let keys: Int = typedKeys
+    let deletes: Int = typedDeletes
+    typedKeys = 0
+    typedDeletes = 0
+    if counting && keys > 0 { emit(["typed": ["n": keys, "del": deletes]]) }
+}
+
+// The key code is read to tell a delete from another key, and is dropped right here.
+private func countKey(_ event: CGEvent) {
+    let flags: CGEventFlags = event.flags
+    if flags.contains(.maskCommand) || flags.contains(.maskControl) { return }
+    // The first key of a second starts its timer, so nothing runs while you do not type.
+    if typedKeys == 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + countSeconds) { tellCount() }
+    }
+    typedKeys += 1
+    let code: Int64 = event.getIntegerValueField(.keyboardEventKeycode)
+    if deleteKeys.contains(code) { typedDeletes += 1 }
+}
 
 private func uptime() -> Double {
     return ProcessInfo.processInfo.systemUptime
@@ -84,6 +115,12 @@ private func command(_ line: String) {
         talking = false
         held = false
         armedUntil = 0
+    case "count on":
+        counting = true
+    case "count off":
+        counting = false
+        typedKeys = 0
+        typedDeletes = 0
     default:
         break
     }
@@ -105,6 +142,7 @@ private let callback: CGEventTapCallBack = { _, type, event, _ in
         return Unmanaged.passUnretained(event)
     }
     if talking && type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { otherKey() }
+    if counting && type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { count(event) }
     let flags: CGEventFlags = event.flags
     guard type == .keyDown,
           flags.contains(.maskCommand), !flags.contains(.maskShift), !flags.contains(.maskAlternate), !flags.contains(.maskControl),

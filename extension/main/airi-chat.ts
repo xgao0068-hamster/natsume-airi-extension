@@ -71,3 +71,39 @@ export const focusAiriChatComposer = `(() => {
   if (editor?.getClientRects().length)
     editor.focus({ preventScroll: true })
 })()`
+
+/** What became of a question for the chat box. `draft`: words of yours are in it, and they are left alone. */
+export type ChatFill = 'filled' | 'draft' | 'missing'
+
+/**
+ * Puts a question into the chat box of the official chat page, and does not send it. The text goes in as if you
+ * typed it, so the page knows of it. Words that are in the box stay: then nothing is put in.
+ *
+ * The function is sent to the page as its source text, so it uses nothing from outside its own body.
+ */
+export function fillAiriChatComposer(text: string): ChatFill {
+  type Editor = {
+    value: string
+    focus: (options?: { preventScroll?: boolean }) => void
+    getClientRects: () => { length: number }
+    dispatchEvent: (event: unknown) => boolean
+  }
+  const scope = globalThis as unknown as {
+    document: { querySelector: (selector: string) => Editor | null }
+    HTMLTextAreaElement: { prototype: object }
+    Event: new (type: string, options: { bubbles: boolean }) => unknown
+  }
+  const editor = scope.document.querySelector('.chat-composer textarea:not(:disabled)')
+  if (!editor || !editor.getClientRects().length)
+    return 'missing'
+  if (editor.value.trim() !== '')
+    return 'draft'
+  // The setter of the element itself: a setter that the framework of the page put on the element is passed by.
+  const setter = Object.getOwnPropertyDescriptor(scope.HTMLTextAreaElement.prototype, 'value')?.set
+  if (!setter)
+    return 'missing'
+  setter.call(editor, text)
+  editor.dispatchEvent(new scope.Event('input', { bubbles: true }))
+  editor.focus({ preventScroll: true })
+  return editor.value === text ? 'filled' : 'missing'
+}

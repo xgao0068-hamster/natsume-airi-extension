@@ -7,7 +7,7 @@ import type { InferOutput } from 'valibot'
 import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, pipe, record, regex, strictObject, string } from 'valibot'
 
 /** One watcher each. The file `moved` names them, one on each line. */
-export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch', 'reminders', 'calendar', 'notice'] as const
+export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch', 'reminders', 'calendar', 'typing', 'notice'] as const
 export type DeskItem = typeof deskItems[number]
 
 /**
@@ -35,7 +35,7 @@ export const deskFlagEntries = {
    * It is sent only when the meeting watcher is taken over.
    */
   micSelf: optional(boolean()),
-  /** The sender counts the keys, and the typing looks stuck. Sent only when `notice` is taken over. */
+  /** The sender counts the keys, and the typing looks stuck. Sent only when it counts them: `typing` is not taken. */
   stuck: optional(boolean()),
 }
 export type DeskFlags = { [K in Exclude<keyof typeof deskFlagEntries, 'micSelf' | 'stuck'>]: boolean } & { micSelf?: boolean, stuck?: boolean }
@@ -50,6 +50,8 @@ export const deskStateEntries = {
   /** A focus round runs. */
   studying: optional(boolean()),
   wechat: optional(boolean()),
+  /** The typing looks stuck: the sender may still have a line about it (the mood of a chat). */
+  stuck: optional(boolean()),
 }
 export type DeskState = { [K in keyof typeof deskStateEntries]?: boolean }
 
@@ -124,6 +126,8 @@ export const deskConfigEntries = {
   notice: optional(boolean()),
   noticeLate: optional(count),
   noticeErrors: optional(count),
+  /** `desktop.noticeTyping`: whether the keys are counted. */
+  noticeTyping: optional(boolean()),
   /** `desktop.lineOverrides`: key to new text, `-` for off. */
   lineOverrides: optional(record(short, pipe(string(), maxLength(300)))),
 }
@@ -182,7 +186,7 @@ export const deskKeepEntries = {
 export interface DeskKeep { cursor?: OsuCursor, study?: StudyKept, use?: UseDay }
 
 /** What the extension asks the sender to do: only the sender has the cards and the model. */
-export const deskRequests = ['studyCard', 'studyCardClose', 'chat', 'failAsk'] as const
+export const deskRequests = ['studyCard', 'studyCardClose', 'chat'] as const
 export type DeskRequest = typeof deskRequests[number]
 
 /** What the song of a player does. `resume`: the same song goes on after a pause. */
