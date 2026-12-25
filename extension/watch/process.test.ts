@@ -49,6 +49,11 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     files: fakeFiles().reader,
     open: () => {},
     ocr: async () => undefined,
+    helper: (kind, line, gaveUp) => {
+      const stop = source(kind, line as (fact: never) => void, gaveUp)
+      return { send: () => {}, stop }
+    },
+    probeOutput: async () => undefined,
     watchOsuLog: (line) => {
       const stop = source('osu-log', line as (fact: never) => void, () => {})
       return { poke: () => {}, close: stop }

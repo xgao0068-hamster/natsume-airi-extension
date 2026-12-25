@@ -35,16 +35,22 @@ function W.start(D)
   function W.readable() return W.READ end
   function W.front() return front end
 
-  local function quietNow()
-    local mic = F.testMic
-    if mic == nil then mic = D.micBusy ~= nil and D.micBusy() end
-    local q = (on("wechatQuiet") and front) or (on("wechatCall") and front and mic) or false
+  local function set(q)
     if q ~= F.wechat then
       F.wechat = q
       D.log("wechat", { line = q and "微信到前台，安静" or "微信不在前台" })
       if not q and D.flushBacklog then D.flushBacklog() end   -- 切走了：补说攒的
     end
   end
+  local function quietNow()
+    if D.taken and D.taken("wechat") then return end      -- the extension tells the state (W.apply)
+    local mic = F.testMic
+    if mic == nil then mic = D.micBusy ~= nil and D.micBusy() end
+    local q = (on("wechatQuiet") and front) or (on("wechatCall") and front and mic) or false
+    set(q)
+  end
+  function W.apply(q) set(q == true) end
+  function W.handover() quietNow() end
 
   -- 微2：朝 Dock 上微信图标那边迈一小步（她空着时才动）
   local function glance()

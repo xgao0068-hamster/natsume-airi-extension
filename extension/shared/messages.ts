@@ -22,6 +22,7 @@ import {
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
 import { beatEntries, deskConfigSchema, deskFactsEntries, deskFlagEntries, senderEventNames } from './desk'
+import { deskMenuEntries } from './desk-menu'
 import { ACT_NAMES, ACTION_NAMES, GROOVE_MOVES, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
 
@@ -708,6 +709,8 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('desk'), ...deskFlagEntries }),
   /** The `desktop.*` settings of the sender. What it leaves out is the default. */
   strictObject({ v: version, type: literal('desk-config'), config: deskConfigSchema }),
+  /** The menu of her head in the menu bar, when it moved. */
+  strictObject({ v: version, type: literal('desk-menu'), ...deskMenuEntries }),
   /** The sender said a line of this kind: it counts for the hour. */
   strictObject({ v: version, type: literal('desk-spent'), kind: pipe(string(), maxLength(32)) }),
   /** The tea of the menu, or "move your wrist": the time at the desk starts anew. */
@@ -750,6 +753,8 @@ export type DeskEvent
     | { event: 'ask', id: number, what: 'greet' | 'bed' | 'back' }
     | { event: 'nag', sit: boolean, meal: boolean }
     | ({ event: 'state' } & DeskState)
+    /** You picked this item of the menu bar menu. */
+    | { event: 'pick', id: string }
 
 /** Whether the official chat can answer now. See `main/airi-chat-state.ts`. */
 export const AIRI_CHAT_STATES = ['idle', 'answering', 'no-model', 'no-session', 'unknown'] as const

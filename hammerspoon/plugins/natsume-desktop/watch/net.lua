@@ -54,7 +54,8 @@ function N.start(D)
   D.outProbe.subscribe(function(info)
     if not info then return end
     local head = info.headphones
-    if wasHead == false and head and D.cfg.devices == true then D.say("devices", nil, "耳机连上了。") end
+    local owned = D.owned and D.owned("output")          -- the extension says these two
+    if wasHead == false and head and D.cfg.devices == true and not owned then D.say("devices", nil, "耳机连上了。") end
     wasHead = head
   end)
 
@@ -71,7 +72,7 @@ function N.start(D)
     for k in pairs(now) do if not last[k] then added = added + 1 end end
     for k in pairs(last) do if not now[k] then gone = gone + 1 end end
     last = now
-    if D.cfg.devices ~= true then return end
+    if D.cfg.devices ~= true or (D.owned and D.owned("output")) then return end
     if added > 0 then D.say("devices", nil, "接上外接屏了。")
     elseif gone > 0 then D.say("devices", nil, "外接屏拔了。") end
   end):start())
