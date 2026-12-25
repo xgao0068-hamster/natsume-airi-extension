@@ -3241,15 +3241,15 @@ describe('main layer: the settings', () => {
   })
 
   it('takes over the "out loud" of Hammerspoon the first time, and keeps its own after that', async () => {
-    for (const [voiceText, said] of [['{}', 0], ['{"muted":false}', 1]] as const) {
+    for (const [voiceText, taken] of [['{}', true], ['{"muted":false}', false]] as const) {
       const t = await withSettings('voice\nsettings\n', { voiceText })
-      t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
       const send = (command: object) => sendCommand(t.socketPath, { v: 1, ...command })
       await send({ type: 'settings-file', path: t.path })
       // Hammerspoon has her muted.
       await send({ type: 'voice-gate', muted: true, listening: false, meeting: false })
-      await send({ type: 'line', id: 1, text: '到点了' })
-      expect(t.voices[0]!.sent.filter(message => message.type === 'voice.say'), voiceText).toHaveLength(said)
+      const stored = t.writes.filter(write => write.path === 'voice.json').map(write => (JSON.parse(write.text) as { muted?: boolean }).muted)
+      expect(stored.at(-1) === true, voiceText).toBe(taken)
+      expect(stored.includes(true), voiceText).toBe(taken)
     }
   })
 
