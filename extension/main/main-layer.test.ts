@@ -3151,6 +3151,22 @@ describe('main layer: the card of choices (PRO-1329)', () => {
     expect(await t.send({ ...offer, id: 3 })).toMatchObject({ ok: false, reason: 'hidden' })
   })
 
+  it('says nothing and keeps the card when the official chat opened, and says how to open it when it did not', async () => {
+    const t = await carded('voice\nchoice\n')
+    const open = vi.fn(async () => true)
+    t.deps.openOfficialChat = open
+    const bubbles = () => t.win().toStage.filter(message => message.type === 'bubble.show')
+    await t.send(offer)
+    t.win().fromStage({ v: 1, type: 'chat.open' })
+    await vi.waitFor(() => expect(t.logger.text).toContain('chat-open'))
+    expect(bubbles()).toEqual([])
+    expect(t.hides()).toEqual([])
+    open.mockResolvedValue(false)
+    t.win().fromStage({ v: 1, type: 'chat.open' })
+    await vi.waitFor(() => expect(bubbles()).toHaveLength(1))
+    expect(t.hides()).toHaveLength(1)
+  })
+
   it('takes the card away when the screens change', async () => {
     const t = await carded('voice\nchoice\n')
     await t.send(offer)

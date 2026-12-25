@@ -771,8 +771,8 @@ export type DeskEvent
     | { event: 'pick', id: string }
     | ({ event: 'reminded' } & DoneEntry)
     | ({ event: 'notify' } & Notice)
-    /** What became of a card of the sender: the picked id, or why it went. */
-    | { event: 'choice', id: number, pick?: string, gone?: string }
+    /** What became of a card of the sender: the picked id, or that it went without a pick. */
+    | { event: 'choice', id: number, pick?: string, gone?: boolean }
 
 /** Whether the official chat can answer now. See `main/airi-chat-state.ts`. */
 export const AIRI_CHAT_STATES = ['idle', 'answering', 'no-model', 'no-session', 'unknown'] as const

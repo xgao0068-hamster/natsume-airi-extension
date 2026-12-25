@@ -1098,9 +1098,10 @@ export class MainLayer {
 
   private reportChatOpen(opened: boolean): void {
     this.deps.logger.info(logLine('chat-open', { opened }))
-    if (!opened)
+    if (!opened) {
       this.choices?.close(true)
       this.postToStage({ v: 1, type: 'bubble.show', text: CHAT_NOT_FOUND_TEXT })
+    }
   }
 
   private handleStageReady(window: StageWindowPort): void {

@@ -852,10 +852,10 @@ function comeBack(reuseRecentRead)
     -- 补说前现读一次（#262，和攒着补说的 recheck 同一条规矩）：锁屏、离开这阵里在 App 里标完成、删了、改到以后的不说、不弹卡。
     -- 读的这阵 replayTimer 还占着，不会再起一轮；读完再拿补说单（读的时候点完成拿掉的、新放进来的都算上）。
     -- 现读等 R.REPLAY_WAIT 秒还没回来（小程序卡住、在编译、第一次等授权）：按原来的补说单说，不一直占着；晚回来的不再说一次
-    local settled, waitTimer = false, nil
+    local answered, waitTimer = false, nil
     local function go(items)
-      if settled then return end
-      settled = true
+      if answered then return end
+      answered = true
       if waitTimer then waitTimer:stop(); drop(waitTimer); waitTimer = nil end
       if replayTimer ~= pending then return end           -- 关掉到点提醒、插件停下（cancelAlerts 清掉了）
       replayTimer = nil
@@ -870,11 +870,11 @@ function comeBack(reuseRecentRead)
       else say(groupBody(list), nil, list, nil) end      -- 几条：一句说，不给卡（一张卡只对一条待办，「完成」点了不知道是哪件）
     end
     R.today(function(items) go(items) end, not reuseRecentRead)
-    if not settled then
+    if not answered then
       waitTimer = keep(hs.timer.doAfter(R.REPLAY_WAIT, function()
         local tm = waitTimer; waitTimer = nil
         if tm then drop(tm) end
-        if settled then return end
+        if answered then return end
         log("回来补说：现读超时，按原来的说")
         go(nil)
       end))

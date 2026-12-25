@@ -50,6 +50,7 @@ local N = {
 -- 计时器：按假时钟到点才跑（C.after 用这个；choice.lua 每跳的 doEvery 不跑，到期靠它自己的 C.after）
 local t, timers, logs, said, status
 local D, K
+local calendarService      -- 要现读日历的场景自己放一个
 local function after(sec, fn)
   local tm = { at = t + sec, fn = fn }
   function tm:stop() self.stopped = true end
@@ -75,12 +76,16 @@ local function rig()
   hs.settings.clear("zhimo.natsume.ledger"); require("plugins.natsume.ledger").reset()
   views, timers, logs, said, opened = {}, {}, {}, {}, {}
   status = {}
+  calendarService = nil
   t = 100000
   package.loaded["plugins.natsume-desktop.watch.calendar"] = nil
   local bus, dbus = {}, {}
   local C = {
     here = T.root .. "/plugins/natsume-desktop/",
-    use = function(n) if n == "natsume" then return N end end,
+    use = function(n)
+      if n == "natsume" then return N end
+      if n == "calendar" then return calendarService end
+    end,
     on = function(ev, fn) bus[ev] = bus[ev] or {}; table.insert(bus[ev], fn) end,
     emit = function(ev, ...) for _, fn in ipairs(bus[ev] or {}) do fn(...) end end,
     keep = function(x) return x end, drop = function() end, after = after,
@@ -390,6 +395,40 @@ it("日程前提醒归扩展时：这边不说、不弹卡", function()
   rig()
   D.owned = function(item) return item == "calendar" end
   K.test.event(meeting())
+  eq(eventSays(), 0)
+  ok(not (D.choice and D.choice.shown()))
+end)
+
+-- 归属换边：还回来时 1 秒后现读日历，按「说过了的」单子补上
+local function extensionHasIt(items)
+  rig()
+  local own = true
+  D.owned = function(item) return own and item == "calendar" end
+  calendarService = { events = function(cb) cb(items) end }
+  D.ctx.emit("desktop.owned")
+  return function(toExtension) own = toExtension; D.ctx.emit("desktop.owned") end
+end
+
+it("日程前提醒从扩展还回来：扩展没说过的说一次，再换边也不重说", function()
+  local handOver = extensionHasIt({ meeting({ start = t + 500 }) })
+  advance(t + 30)
+  eq(eventSays(), 0, "归扩展时不说")
+  handOver(false)
+  advance(t + 5)
+  eq(eventSays(), 1)
+  handOver(true)
+  handOver(false)
+  advance(t + 5)
+  eq(eventSays(), 1, "说过的不再说")
+end)
+
+it("日程前提醒从扩展还回来：扩展说过的不再说", function()
+  local m = meeting({ start = t + 500 })
+  local handOver = extensionHasIt({ m })
+  local Ledger = require("plugins.natsume.ledger")
+  Ledger.merge({ { h = Ledger.hash("e", m.id, m.start), t = t } })
+  handOver(false)
+  advance(t + 30)
   eq(eventSays(), 0)
   ok(not (D.choice and D.choice.shown()))
 end)
