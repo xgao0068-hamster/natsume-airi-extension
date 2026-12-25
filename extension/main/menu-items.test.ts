@@ -41,7 +41,7 @@ describe('the list of the menu', () => {
   })
 
   it('reads an item of your own with each of its keys, and drops what is no item', () => {
-    const text = JSON.stringify({ 菜单: [{ 名字: ' 长一点 ', 命令: ' study:50 ' }, { name: 'a', cmd: 'tea' }, { name: 'b', command: 'chat' }, 3, null, 'hide'] })
+    const text = JSON.stringify({ '菜单': [{ '名字': ' 长一点 ', '命令': ' study:50 ' }, { name: 'a', cmd: 'tea' }, { name: 'b', command: 'chat' }, 3, null, 'hide'] })
     expect(decodeEntries(text)).toEqual([{ name: '长一点', command: 'study:50' }, { name: 'a', command: 'tea' }, { name: 'b', command: 'chat' }, 'hide'])
   })
 
