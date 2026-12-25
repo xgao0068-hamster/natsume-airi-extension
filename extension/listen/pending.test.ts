@@ -129,7 +129,7 @@ describe('the layout of the panel', () => {
     const text = 'alpha beta gamma delta '.repeat(10)
     const { rows } = await setup().show(text)
     expect(rows).toHaveLength(3)
-    const seen = [rows[0], rows[1], rows[2]!.replace(/…$/, '')].join(' ')
+    const seen = [rows[0], rows[1], rows[2]!.replace('…', '')].join(' ')
     expect(text.startsWith(seen)).toBe(true)
     expect(rows[2]).not.toContain('  ')
   })
