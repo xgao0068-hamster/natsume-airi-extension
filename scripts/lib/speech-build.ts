@@ -125,7 +125,7 @@ export async function buildSpeechHelpers(repoRoot: string, output: string): Prom
       const framework = join(work, 'build-apple', 'whisper.xcframework', 'macos-arm64_x86_64')
       await run('swiftc', ['-O', '-target', `${architecture}-apple-macosx13.3`, '-F', framework, '-import-objc-header',
         join(framework, 'whisper.framework', 'Headers', 'whisper.h'), common, join(native, 'Whisper.swift'),
-        '-framework', 'whisper', '-Xlinker', '-rpath', '-Xlinker', '@executable_path',
+        '-framework', 'whisper', '-lz', '-Xlinker', '-rpath', '-Xlinker', '@executable_path',
         '-o', join(output, 'natsume-whisper')])
       await cp(join(framework, 'whisper.framework'), join(output, 'whisper.framework'), {
         recursive: true,
