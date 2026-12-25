@@ -43,7 +43,7 @@ Each has the choice that this plan takes. Only Q1 and Q2 change the size of the 
 | A hint with 12 application names (`asr.lua:755-771`) | Whisper on this machine | No names. The hint keeps her name. |
 
 Logs today keep the recognized words: `听到「…」` (`hear.lua:107`), `识别 …：…` (`keys.lua:102`), `heard=` and
-`said=` (`wakecmd.lua:278,290`), and more in `wakecmd.lua` and `confirm.lua`.
+`said=` (`wakecmd.lua:113,133,231,280,290`, `confirm.lua:108`).
 
 - [ ] **Changed** The extension logs the route, the engine, the time, and the number of characters. Never
   the words, a title, or the arguments that DeepSeek returns (`hear.lua:130,138` log them today).
@@ -56,7 +56,7 @@ the machine, except the audio to Soniox when you chose Soniox.
 
 | Item | The extension does | Hammerspoon keeps |
 | --- | --- | --- |
-| `listen` | The right ⌥ key, the microphone, the name call, recognition, the rules, DeepSeek, dictation, the voiceprint, the voice bank, the tip and the preview. | `vocab.lua`, so that the settings window can show the vocabulary until batch 7 takes it. What the weather and the study focus do when the extension asks. |
+| `listen` | The right ⌥ key, the microphone, the name call, recognition, the rules, DeepSeek, dictation, the voiceprint, the voice bank, the tip and the preview. | `vocab.lua`, for what in Hammerspoon still reads the vocabulary. What the weather and the study focus do when the extension asks. |
 
 Only one program may open the microphone: the echo cancellation of `micrec` stops other recorders. So the
 item is not split.
@@ -69,6 +69,12 @@ item is not split.
   events on the control socket, answers these: `busy` (the voice gate, `natsume/thin-shell.lua:755-759`;
   `natsume-desktop/init.lua:183`, `remote.lua:58`), `micHeld` and `busy` for the meeting watcher
   (`natsume-desktop/watch/meeting.lua:33-46`), and `turnNow`, `cmdNow`, `cfNow`.
+- [ ] While `listen` is taken, that service offers no way to record: no `mic`, no `chatDown`, and
+  `voiceprintEnroll` refuses. The old voice page calls it today (`natsume-settings/panel.lua:1006-1011`,
+  `vpenroll.lua:158`).
+- [ ] AIRI's own hearing, wake words, and push to talk must be off: each would be a second user of the
+  microphone, and a second wake. No way for a plugin to read these settings is known, so the voice page says
+  so. **(Mac)** whether they are off at the start, and what the echo cancellation does when they are on.
 - [ ] In the extension, its own "is listening" joins the voice gate in `extension/main/speech.ts`, and its
   own microphone use counts as `micSelf`.
 - [ ] Commands that another part runs go over the control socket to Hammerspoon until that part moves:
@@ -77,8 +83,9 @@ item is not split.
 - [ ] `natsume.command` `wake:on` and `wake:off` from the menu (`listen.lua:309`) become one message.
 
 Reminders and calendar entries by voice (`hear.lua:78-96`, the skill `add_event`) use the extension part of
-batch 4. The voice page of the settings window is in batch 7. This batch adds the handlers that it calls:
-permissions, model downloads, voiceprint, and status.
+batch 4. Batch 7 merges before this batch, so at the switch its settings window in AIRI serves the voice
+page. This batch adds the handlers that the page calls: permissions, model downloads, voiceprint, and
+status.
 
 ## Checklist
 
@@ -95,7 +102,7 @@ permissions, model downloads, voiceprint, and status.
   `keys.lua:76,156-169`
 - [ ] A tap, then a hold within 0.4 s, is dictation. A release while the microphone starts is not a tap.
   `keys.lua:184-185,210-213`
-- [ ] Another modifier or any key while you hold throws the recording away. `keys.lua:214-216,222`
+- [ ] Another modifier or any key while you hold throws the recording away. `keys.lua:215-216,222`
 - [ ] A hold of 60 s ends it. `keys.lua:200-205`
 - [ ] A new press cancels a waiting preview, "say yes", and the name call. `keys.lua:178-181`
 - [ ] A recording that stops while you hold: `录音断了，再按一次`. `keys.lua:131-137`
@@ -146,9 +153,14 @@ The order of `rules.lua:319-429` is kept: a leading wake word is removed, then t
   `keys.lua:230-235`
 - [ ] A "now" result runs without a preview. `hear.lua:109`
 - [ ] A sentence that no rule knows shows in the tip for 2.5 s and goes to DeepSeek (4 s, model and key as
-  today). Tools: `add_reminder`, `list_reminders`, `add_event`. `hear.lua:118-147`, `deepseek.lua:26-48`
-- [ ] All else that DeepSeek picks (`open_app`, `web_search`, `quit_app`, `chat`, `cannot_do`), no answer in
-  time, or DeepSeek turned off: `启动器关着，这句我没法照做。` with the tip
+  today). `hear.lua:118-147`
+- [ ] The request has the same tools as today, and `tool_choice` stays `required`: `open_app`,
+  `media_control`, `web_search`, `quit_app`, `chat`, `add_reminder`, `list_reminders`, `cannot_do`
+  (`deepseek.lua:26-48`), and one tool for each skill (`deepseek.lua:59-72`). Without the launcher the only
+  skill is `add_event` of the reminders plugin (`natsume-reminders/reminders.lua:347-350`).
+- [ ] `media_control`: the preview, then the "needs the launcher" answer. `hear.lua:142`, `rules.lua:270-285`
+- [ ] `open_app`, `web_search`, `quit_app`, `chat`, `cannot_do`, no answer in time, or DeepSeek turned
+  off: `启动器关着，这句我没法照做。` with the tip
   `启动器关着：这句要在 Raycast 里做`. `hear.lua:17-23`
 - [ ] A new reminder: preview, then `记下了。`; a tip when the named list is missing. `hear.lua:78-96`
 - [ ] A turn goes idle → listen → think → process, speak, or confirm → idle, and drives her poses. A turn
@@ -177,16 +189,56 @@ The order of `rules.lua:319-429` is kept: a leading wake word is removed, then t
   `wakecmd.lua:263-274`
 - [ ] The state text (在听, 暂停：…, 停了：…, 出错了：…, and so on) goes to the voice page.
   `wake.lua:86-103`
-- **Not ported** The command screen, its words (执行, 第几个), the short answer `嗯？`, and `listen.wakeHide`
-  (`wakecmd.lua:81-206`, `wakeroute.lua:128-173`, `listen.lua:203-217`). The screen is a screen of the
-  launcher, and the answer comes only after it opened.
+#### The command screen: **Not ported** (Q1)
+
+The screen is a screen of the launcher, and the short answer comes only after it opened. So is
+`listen.wakeHide`. With the launcher, this is what happens today:
+
+- Start: only the name, and nothing for 1.5 s. The screen lists her commands and your shortcuts.
+  `wakecmd.lua:226-237`, `wakeroute.lua:142-150`, `listen.lua:203-217`
+- She says `嗯？` (`listen.wakeReply`) and listens when it ends, after 4 s at most. Her own words that the
+  microphone hears in the next 1.5 s are dropped. `wakecmd.lua:97-102,191-206`
+- 执行, 取消, or 第 N 个 (1 to 9) act on the list. A command of hers or a matching application runs at once.
+  Other words filter the list. A filter with no row is handled as a sentence of the key.
+  `wakeroute.lua:128-138,167-173`, `wakecmd.lua:89-141`
+- It stops after 8 s of quiet (4 s more while words are still arriving), or after 120 s.
+  `wakecmd.lua:124,149,235`
 
 ### Voice "yes" and the chat card
 
-- **Not ported** `confirm.lua`: it starts only after the launcher was filled and shown (`hear.lua:24-28`).
-  Its settings `listen.confirm*` stay in the file, unused.
-- **Not ported** `chatvoice.lua` (hold to talk in the chat card: 0.4 s, a 20 s limit for transcription, the
-  error texts at `chatvoice.lua:39-55`), `chatfix.lua`, `chatterms.lua`, and `hear.lua:98-117` (Q2).
+#### "Say yes" (`confirm.lua`): **Not ported** (Q1)
+
+Its settings `listen.confirm*` stay in the file, unused. Today:
+
+- Start: the launcher was closed, and an uncertain command filled and showed it. `listen.confirmVoice` is on,
+  and neither right ⌥ nor the name call is in use. `hear.lua:24-28`, `confirm.lua:179-188`
+- It waits for her line to end (1 s for it to start, 8 s at most), then opens the microphone.
+  `confirm.lua:150-177`
+- The words of the vocabulary for yes, no, and "sure" (for what cannot be undone), with fillers and
+  repeats. Yes presses Return, no closes. A refused yes keeps listening. What she says does not count.
+  `confirm.lua:33-61,97-121,190-197`
+- It stops after 8 s of quiet, after 30 s, when the microphone is not ready in 10 s, and at a key other than
+  up or down, at right ⌥, at the name call, or when the launcher closes. `confirm.lua:90-95,146-147,162`,
+  `keys.lua:225-228`
+- The recording goes to the voice bank with its words. `confirm.lua:78`
+
+#### The chat card (`chatvoice.lua`, `chatfix.lua`, `chatterms.lua`): **Not ported** (Q2)
+
+Today, with a `chat` plugin:
+
+- Start: the button of the card, or right ⌥ while the card has the focus. Hold 0.4 s; a shorter press shows
+  `按住说话`. The microphone has 5 s to start. `chatvoice.lua:24,142-190,236-265`
+- At most 60 s. Release records 0.25 s more. Transcription has 20 s. A press during it shows that the last
+  piece is still in work. `chatvoice.lua:111,146,180-206`
+- The errors are named one by one, each with what to do. `chatvoice.lua:39-55`
+- Esc, 取消, 重录, closing the card, or a shortcut throws it away. `chatvoice.lua:208-220`
+- The words go into the input field and are not sent. The recording goes to the voice bank; the log has the
+  number of characters only. `chatvoice.lua:114-134`
+- With `listen.chatFix` on, the words and the last turns go to DeepSeek, which marks words that may be
+  wrong. `chatfix.lua:96-111`
+- Soniox gets names, words of the vocabulary, and words of the chat. `asr.lua:660-690`,
+  `chatterms.lua:251-284`
+- A sentence of the key that no rule knows goes to the open card. `hear.lua:98-104,111-117`
 
 ### The vocabulary (`vocab.lua`)
 
@@ -271,7 +323,15 @@ The order of `rules.lua:319-429` is kept: a leading wake word is removed, then t
 
 No model goes into this public repository. Each is downloaded when you ask, with a fixed SHA-256.
 
-Memory of these programs is **not measured**: the build server has no Mac. Whisper is by far the largest.
+Memory is **not measured**: the build server has no Mac. Part 1 measures it. The weights on disk show the
+order of size. A loaded model is expected to take about that much or more.
+
+| Choice | Weights that are loaded |
+| --- | --- |
+| Keyword model and voiceprint | about 5 MB and 28 MB |
+| SenseVoice int8 | 239 MB |
+| Whisper on whisper.cpp | 0.57 GB (`q5_0`), 0.87 GB (`q8_0`), or 1.62 GB |
+| Whisper on MLX (keep Python) | 1.61 GB, plus Python and its libraries |
 
 ### The choice for each
 
@@ -341,16 +401,18 @@ macOS should count the helpers as AIRI, because AIRI starts them. **(Mac)**, not
 
 ## Cases of the specs
 
-The specs have 432 Lua cases (`it(` blocks) and 69 Python checks and tests. A ported case gets a test beside
+The specs have 432 Lua cases (`it(` blocks) and 69 Python checks and tests. The table comes from file and
+case names; the bodies were not all read. Q3 is about 137 cases in six whole files, and some cases of
+`listen_rules_spec.lua` and `listen_wake_spec.lua`, which parts 2 and 6 count. A ported case gets a test beside
 the new code, and the pull request lists old name and new name. "Part" is the part of the split below.
 
 | Spec | Cases | Part | Note |
 | --- | --- | --- | --- |
 | `listen_rules_spec.lua` | 58 | 2 | Cases of the launcher and the app list are listed as not ported. |
-| `listen_no_launcher_spec.lua` | 8 | 2 | All. |
-| `vocab_spec.lua` | 20 | 2 | All. |
+| `listen_no_launcher_spec.lua` | 8 | 2 | |
+| `vocab_spec.lua` | 20 | 2 | |
 | `listen_skills_spec.lua` | 4 | 2 | |
-| `turn_spec.lua` | 7 | 2 | All. |
+| `turn_spec.lua` | 7 | 2 | |
 | `mic_spec.lua` | 21 | 3 | |
 | `kws_spec.py` | 28 | 3 | Against the helper, with a recording in place of the microphone. |
 | `asr_privacy_spec.lua` | 10 | 4 | |
@@ -360,12 +422,12 @@ the new code, and the pull request lists old name and new name. "Part" is the pa
 | `local_live_spec.py` | 7 | 4 | |
 | `soniox_ws_spec.py` | 4 | 4 | |
 | `repair_model_spec.py` | 2 | 4 | |
-| `voice_env_spec.lua` | 45 | 4 | Most cases are about Python packages. Listed one by one. |
-| `voicebank_spec.lua` | 14 | 4 | All. |
-| `listen_dictate_spec.lua` | 39 | 5 | All. |
+| `voice_env_spec.lua` | 45 | 4 | Many case names are about the Python environment. Listed one by one. |
+| `voicebank_spec.lua` | 14 | 4 | |
+| `listen_dictate_spec.lua` | 39 | 5 | |
 | `wake_spec.lua` | 16 | 6 | |
 | `listen_wake_spec.lua` | 27 | 6 | Command screen cases are not ported. |
-| `listen_vp_spec.lua` | 15 | 6 | All. |
+| `listen_vp_spec.lua` | 15 | 6 | |
 | `asr_chat_terms_spec.lua` | 57 | none | Q2. |
 | `listen_chat_spec.lua` | 33 | none | Q2. |
 | `listen_chat_handoff_spec.lua` | 4 | none | Q2. |
