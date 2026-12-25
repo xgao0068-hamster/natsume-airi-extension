@@ -151,6 +151,8 @@ interface SetupOptions {
   summon?: boolean
   /** Gives the layer the settings and their window. */
   settings?: MainLayerDeps['settings']
+  /** Gives the layer what the menu of her head needs. It collects what was given to `open`. */
+  opened?: string[][]
   /** What `voice.json` holds. Without it the voice has no place to keep its settings. */
   voiceText?: string
 }
@@ -230,6 +232,7 @@ async function setup(options: SetupOptions = {}) {
     clock,
     logger,
     settings: options.settings,
+    ...(options.opened ? { menu: { home: '/home/user', open: args => void options.opened!.push(args) } } : {}),
     // No small actions by themselves, and always the first candidate: what a test sees stays fixed.
     performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12, ...(options.idleState ? { wall: () => clock.now() } : {}) },
     ...(options.idleState ? { readIdle: () => ({ ...options.idleState! }) } : {}),
@@ -3268,6 +3271,83 @@ describe('main layer: the settings', () => {
     })
     return { ...t, path, opened: windows }
   }
+
+  /** The settings, her voice, and the watchers of the menu, all of them up. */
+  async function withMenu(moved = 'voice\nsettings\nmenu\nmenu-own\nsitting\nstudy\n') {
+    const opened: string[][] = []
+    const t = await withSettings(moved, { opened })
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    const send = async (command: object) => (await sendCommand(t.socketPath, { v: 1, ...command }))[0] as Record<string, unknown>
+    const fromWatch = (message: object) => t.desks.at(-1)!.events.onMessage({ v: 1, ...message })
+    const toWatch = <T extends WatchInbound['type']>(type: T) => t.desks.at(-1)!.sent.filter((message): message is Extract<WatchInbound, { type: T }> => message.type === type)
+    /** The menu that the watch process has now. */
+    const menu = () => toWatch('desk.menu').at(-1)?.menu
+    const ids = () => menu()?.items.flatMap(item => 'id' in item ? [item.id] : []) ?? []
+    fromWatch({ type: 'desk.running', items: ['menu', 'sitting', 'study'] })
+    return { ...t, send, fromWatch, toWatch, menu, ids, links: opened }
+  }
+
+  it('owns the menu only with the item, and only once it read the settings', async () => {
+    const t = await withMenu()
+    expect((await t.send({ type: 'moved' })).moved).not.toContain('menu-own')
+    await t.send({ type: 'settings-file', path: t.path })
+    await vi.waitFor(async () => expect((await t.send({ type: 'moved' })).moved).toContain('menu-own'))
+    // Without Hammerspoon sending anything.
+    t.clock.advance(1000)
+    await vi.waitFor(() => expect(t.menu()).toMatchObject({ own: true, shown: true, tip: '夏目', icon: true }))
+    expect(t.ids()).toEqual(expect.arrayContaining(['bigger', 'tea', 'study:25', 'settings', 'mode:quiet']))
+    expect(t.ids()).not.toContain('quit')
+
+    const without = await withMenu('voice\nsettings\nmenu\nsitting\nstudy\n')
+    await without.send({ type: 'settings-file', path: without.path })
+    await vi.waitFor(async () => expect((await without.send({ type: 'moved' })).moved).toContain('settings'))
+    without.clock.advance(1000)
+    expect((await without.send({ type: 'moved' })).moved).not.toContain('menu-own')
+    expect(without.menu()).toBeUndefined()
+  })
+
+  it('carries out a pick itself, and tells Hammerspoon of the one that is only its', async () => {
+    const t = await withMenu()
+    await t.send({ type: 'settings-file', path: t.path })
+    await vi.waitFor(async () => expect((await t.send({ type: 'moved' })).moved).toContain('menu-own'))
+    const socket = connect(t.socketPath)
+    cleanups.push(async () => void socket.destroy())
+    let received = ''
+    socket.on('data', chunk => (received += chunk.toString('utf8')))
+    socket.write('{"v":1,"type":"subscribe"}\n')
+    await vi.waitFor(() => expect(received).not.toBe(''))
+    expect(await t.send({ type: 'desk-menu', shown: true, items: [{ id: 'quit', name: '退出', checked: false }], tip: '夏目', icon: true })).toMatchObject({ ok: true })
+    await vi.waitFor(() => expect(t.ids()).toContain('quit'))
+
+    t.fromWatch({ type: 'desk.pick', id: 'tea' })
+    t.fromWatch({ type: 'desk.pick', id: 'study:25' })
+    t.fromWatch({ type: 'desk.pick', id: 'studyStop' })
+    expect(t.toWatch('desk.event')).toEqual(expect.arrayContaining([
+      { v: 1, type: 'desk.event', name: 'tea-menu' },
+      { v: 1, type: 'desk.event', name: 'study-begin', minutes: 25 },
+      { v: 1, type: 'desk.event', name: 'study-stop' },
+    ]))
+    t.fromWatch({ type: 'desk.pick', id: 'settings' })
+    await vi.waitFor(() => expect(t.opened.opened).toBe(1))
+    t.fromWatch({ type: 'desk.pick', id: 'mode:quiet' })
+    await vi.waitFor(async () => expect(await readFile(t.path, 'utf8')).toContain('"desktop.mode": "quiet"'))
+    t.fromWatch({ type: 'desk.pick', id: 'quit' })
+    await vi.waitFor(() => expect(received).toContain('{"v":1,"event":"pick","id":"quit"}'))
+    expect(received).not.toContain('"id":"tea"')
+    // Her names and the targets are not logged.
+    expect(t.logger.text).not.toContain('喝茶')
+  })
+
+  it('takes a focus command from the voice as from the menu', async () => {
+    const t = await withMenu()
+    await t.send({ type: 'settings-file', path: t.path })
+    await vi.waitFor(async () => expect((await t.send({ type: 'moved' })).moved).toContain('menu-own'))
+    expect(t.layer.runNatsumeCommand('study:40')).toBe(true)
+    expect(t.toWatch('desk.event').at(-1)).toEqual({ v: 1, type: 'desk.event', name: 'study-begin', minutes: 40 })
+    expect(t.layer.runNatsumeCommand('quit')).toBe(false)
+    expect(t.layer.runNatsumeCommand('open:https://example.com')).toBe(true)
+    expect(t.links).toEqual([['https://example.com']])
+  })
 
   it('takes the settings only with the item, and only after it knows where the file is', async () => {
     const t = await withSettings('settings\n')

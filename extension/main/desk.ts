@@ -7,6 +7,7 @@
  */
 import type { CardOffer } from '../shared/choices'
 import type { BeatEstimate, DeskItem, DeskQuietReason, MusicEvent, Notice } from '../shared/desk'
+import type { DeskMenu, DrawnMenu } from '../shared/desk-menu'
 import type { ControlCommand, DeskEvent, FaceName, TriggerName } from '../shared'
 import type { WatchInbound, WatchOutbound } from '../watch/messages'
 import type { OsuState } from './life/accompany'
@@ -102,6 +103,10 @@ export interface DeskOptions {
   readIdle: () => { seconds: number, locked: boolean }
   window: () => WindowState
   publish: (event: DeskEvent) => void
+  /** The menu that the extension builds, or `undefined` while the one of the sender is drawn. */
+  composeMenu?: (sender: DeskMenu | undefined, running: readonly DeskItem[]) => DrawnMenu | undefined
+  /** A pick of the menu. `true`: it was carried out here, and the sender is not told. */
+  pickMenu?: (id: string, running: readonly DeskItem[]) => boolean
   /** Shows a line, and says it when it is `voiced`. `false`: she is hidden or quiet now. */
   show: (line: { text: string, japanese?: string, voiced: boolean, trigger?: TriggerName, face?: FaceName, aboutMeeting?: boolean }) => boolean
   /** A watcher asks her to be quiet, or lets her be. */
@@ -132,7 +137,8 @@ export interface DeskOptions {
 export function wantedItems(moved: ReadonlySet<MovedItem>): DeskItem[] {
   // Reminders and events need the card with their buttons.
   const out = deskItems.filter(item => moved.has(item) && (moved.has('choice') || (item !== 'reminders' && item !== 'calendar')))
-  const paired = moved.has('unlock') && moved.has('meal') ? out : out.filter(item => item !== 'unlock' && item !== 'meal')
+  // The second line of the morning follows the greeting.
+  const paired = moved.has('unlock') && moved.has('meal') ? out : out.filter(item => item !== 'unlock' && item !== 'meal' && item !== 'morning')
   // What the keys tell goes into the lines of `notice`.
   return moved.has('notice') ? paired : paired.filter(item => item !== 'typing')
 }
@@ -152,6 +158,10 @@ export class Desk {
   private stopScreens: (() => void) | undefined
   private screens: number[] | undefined
   private menu: Extract<DeskCommand, { type: 'desk-menu' }> | undefined
+  /** The menu that the watch process has, as text. */
+  private drawn = 'null'
+  /** What the watchers saw, as last told. */
+  private seen = { studying: false, meeting: false, appQuiet: false }
   /** The items that the watch process heard are no longer said by the sender. */
   private readonly toldItems = new Set<DeskItem>()
   private tellTimer: TimerHandle | undefined
@@ -176,6 +186,7 @@ export class Desk {
         // A new process counts its lines anew.
         this.claim = undefined
         this.running = []
+        this.seen = { studying: false, meeting: false, appQuiet: false }
         this.toldItems.clear()
         this.release()
       },
@@ -212,6 +223,21 @@ export class Desk {
     for (const reason of deskQuietReasons)
       this.options.quiet(reason, false)
     this.options.meeting(false)
+  }
+
+  /** What the watchers saw, for the menu. */
+  states(): Readonly<{ studying: boolean, meeting: boolean, appQuiet: boolean }> {
+    return this.seen
+  }
+
+  /** The tea of the menu of the extension. */
+  tea(): void {
+    this.send({ v: 1, type: 'desk.event', name: 'tea-menu' })
+  }
+
+  /** A focus round starts, or stops without `minutes`. */
+  study(minutes: number | undefined): void {
+    this.send({ v: 1, type: 'desk.event', ...(minutes === undefined ? { name: 'study-stop' } : { name: 'study-begin', minutes }) })
   }
 
   /** A command showed her. */
@@ -340,13 +366,19 @@ export class Desk {
     }
   }
 
-  private sendMenu(): void {
-    if (!this.menu) {
-      this.send({ v: 1, type: 'desk.menu' })
-      return
+  /** `changed`: only when it is not the one that the watch process has. */
+  private sendMenu(changed = false): void {
+    let sender: DeskMenu | undefined
+    if (this.menu) {
+      const { v: _v, type: _type, ...menu } = this.menu
+      sender = menu
     }
-    const { v: _v, type: _type, ...menu } = this.menu
-    this.send({ v: 1, type: 'desk.menu', menu })
+    const menu = this.options.composeMenu?.(sender, this.running) ?? sender
+    const text = JSON.stringify(menu ?? null)
+    if (changed && text === this.drawn)
+      return
+    this.drawn = text
+    this.send({ v: 1, type: 'desk.menu', ...(menu ? { menu } : {}) })
   }
 
   private sendScreens(): void {
@@ -372,8 +404,8 @@ export class Desk {
       this.send({ v: 1, type: 'desk.config', config: this.config.config })
     if (this.flags)
       this.sendFlags()
-    if (this.menu)
-      this.sendMenu()
+    this.drawn = 'null'
+    this.sendMenu(true)
     this.sendScreens()
   }
 
@@ -391,6 +423,8 @@ export class Desk {
     }
     const { seconds, locked } = this.options.readIdle()
     this.send({ v: 1, type: 'desk.tick', idle: Math.max(0, seconds), locked })
+    // What the menu shows changes with her states and the settings.
+    this.sendMenu(true)
   }
 
   private arm(): void {
@@ -482,7 +516,10 @@ export class Desk {
           this.options.publish({ event: 'reminded', ...entry })
         return
       case 'desk.pick':
-        this.options.publish({ event: 'pick', id: message.id })
+        if (this.options.pickMenu?.(message.id, this.running))
+          this.sendMenu(true)
+        else
+          this.options.publish({ event: 'pick', id: message.id })
         return
       case 'desk.quiet':
         this.options.quiet(message.reason, message.on)
@@ -511,6 +548,7 @@ export class Desk {
       }
       case 'desk.state': {
         const { v: _v, type: _type, ...state } = message
+        this.seen = { studying: state.studying === true, meeting: state.meeting === true, appQuiet: state.appQuiet === true }
         this.options.meeting(state.meeting === true)
         this.options.publish({ event: 'state', ...state })
         return

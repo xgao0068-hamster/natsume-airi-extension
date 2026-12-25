@@ -599,6 +599,10 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       logsDir: join(homedir(), 'Library', 'Logs', 'zhimo-natsume'),
       pickApp,
     },
+    menu: {
+      home: homedir(),
+      open: args => void runProgram('/usr/bin/open', args),
+    },
     placement: {
       path: join(support, 'placement.json'),
       writeText: writePrivate,

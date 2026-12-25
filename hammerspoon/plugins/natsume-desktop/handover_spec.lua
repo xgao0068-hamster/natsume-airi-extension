@@ -901,4 +901,49 @@ it("这一批的设置只在接管了对应项时给（旧扩展不认多出来�
   eq(w.state.touchBed, "2026-11-02")
 end)
 
+it("早上第二句：接管了（morning）这边不接着说，设置给两个开关；没接管照旧", function()
+  local cfg = { overdue = false }
+  eq(R.new(fakeD(at(10, 0), { unlock = true }, cfg).D).config().overdue, nil)
+  local c = R.new(fakeD(at(10, 0), { morning = true }, cfg).D).config()
+  eq(c.overdue, false); eq(c.days, true)
+  for _, case in ipairs({ { owned = { unlock = true }, calls = 1 }, { owned = { unlock = true, morning = true }, calls = 0 } }) do
+    local w = fakeD(at(8, 30), case.owned)
+    local follow = 0
+    w.D.holdNext = function() end
+    w.D.followUpNow = function() follow = follow + 1 end
+    R.new(w.D).said("greet")
+    eq(follow, case.calls)
+  end
+end)
+
+it("menu-own：扩展自己画角标，这边给它的头像不带点；没接管时带点照旧", function()
+  local Tr = require("plugins.natsume-desktop.watch.tray")
+  local store = require("core.store")
+  local realBar, realImage, realCanvas, realFile = hs.menubar, hs.image, hs.canvas, Tr.FILE
+  local before = store.get("zhimo.natsume.hidden")
+  Tr.FILE = T.tmp .. "/menu-icon-own.png"
+  local saved = {}
+  local function picture(name)
+    return { saveToFile = function() saved[#saved + 1] = name; return true end }
+  end
+  hs.menubar = { new = function() return nil end }
+  hs.image = { imageFromPath = function()
+    return { croppedCopy = function() return { setSize = function() return picture("plain") end } end }
+  end }
+  hs.canvas = { new = function()
+    return setmetatable({ imageFromCanvas = function() return picture("dot") end, delete = function() end }, {})
+  end }
+  store.set("zhimo.natsume.hidden", true)
+  for _, case in ipairs({ { owned = { menu = true }, drawn = "dot" }, { owned = { menu = true, ["menu-own"] = true }, drawn = "plain" } }) do
+    saved = {}
+    local w = fakeD(at(10, 0), case.owned, {})
+    Tr.start(w.D)
+    local menu = Tr.menu()
+    eq(menu.icon, true); eq(menu.tip, "夏目 · 藏着")
+    same(saved, { case.drawn })
+  end
+  store.set("zhimo.natsume.hidden", before)
+  hs.menubar, hs.image, hs.canvas, Tr.FILE = realBar, realImage, realCanvas, realFile
+end)
+
 T.done()

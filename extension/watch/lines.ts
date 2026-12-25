@@ -166,6 +166,38 @@ export function outEvent(events: readonly CalendarEvent[] | undefined, from: num
   return best
 }
 
+/** A reminder that is overdue since before today, in the words of `L.overduePick`. */
+export interface OverduePick { text: string, id: string }
+
+/**
+ * The reminder that is late the longest and was brought up less than twice in the last week. `count`: how many
+ * are late from before today.
+ */
+export function overduePick(
+  lines: Lines,
+  items: readonly { id: string, title: string, due?: number }[],
+  now: number,
+  said: Readonly<Record<string, readonly number[]>>,
+): { count: number, pick?: OverduePick } {
+  const midnight = new Date(now * 1000)
+  midnight.setHours(0, 0, 0, 0)
+  const today = midnight.getTime() / 1000
+  const late = items.filter(item => item.due !== undefined && item.due < today).sort((a, b) => a.due! - b.due!)
+  const next = late.find(item => (Object.hasOwn(said, item.id) ? said[item.id]! : []).filter(time => now - time < 7 * 86400).length < 2)
+  if (!next)
+    return { count: late.length }
+  const days = Math.max(1, Math.floor((today - next.due!) / 86400) + 1)
+  let text = lines.t('overdue', { reminder: next.title, days })
+  if (text === undefined)
+    return { count: late.length }
+  if (late.length > 1)
+    text += `还有 ${late.length - 1} 件。`
+  return { count: late.length, pick: { text, id: next.id } }
+}
+
+/** The days on which the days together get a line. */
+export const MILESTONES: ReadonlySet<number> = new Set([7, 30, 100, 365])
+
 export const SOLAR_TERMS: Readonly<Record<string, string>> = Object.freeze({
   '2026-02-04': '立春', '2026-05-05': '立夏', '2026-08-07': '立秋', '2026-11-07': '立冬', '2026-12-22': '冬至',
   '2027-02-04': '立春', '2027-05-06': '立夏', '2027-08-08': '立秋', '2027-11-07': '立冬', '2027-12-22': '冬至',

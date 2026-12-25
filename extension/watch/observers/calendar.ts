@@ -115,6 +115,8 @@ export function createCalendar(ctx: WatchContext): Watcher {
     ctx.say('event', 'agenda', line, {
       key: h,
       expire: expiration(event),
+      // Held during a game and over before you left it: the summary of osu! names it.
+      title: event.title ?? '日程',
       retext: text,
       // The list of five minutes ago does not know of an event that was deleted or moved since.
       recheck: done => feed.read(() => done(text())),

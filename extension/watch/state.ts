@@ -30,6 +30,45 @@ export interface Stored {
   keep?: DeskKeep
   /** The reminders and events that are done with. */
   ledger?: LedgerData
+  morning?: Morning
+}
+
+/** What the second line of the morning keeps. No title is in it. */
+export interface Morning {
+  /** `overdueSaid`: the times at which each reminder was brought up, by its id. */
+  overdueSaid?: Record<string, number[]>
+  /** `daysSaid`: the day of the last line about the days together. */
+  daysSaid?: number
+}
+
+/** Each reminder keeps this many times, as `unlock.lua`. */
+export const OVERDUE_KEPT = 4
+const MAX_OVERDUE_IDS = 200
+
+function parseMorning(value: unknown): Morning {
+  const { overdueSaid, daysSaid } = (value ?? {}) as { overdueSaid?: unknown, daysSaid?: unknown }
+  const said: Record<string, number[]> = {}
+  if (typeof overdueSaid === 'object' && overdueSaid !== null) {
+    for (const [id, times] of Object.entries(overdueSaid).slice(0, MAX_OVERDUE_IDS)) {
+      if (Array.isArray(times))
+        said[id] = times.filter((time): time is number => typeof time === 'number' && Number.isFinite(time)).slice(-OVERDUE_KEPT)
+    }
+  }
+  return {
+    ...(Object.keys(said).length > 0 ? { overdueSaid: said } : {}),
+    ...(typeof daysSaid === 'number' && Number.isInteger(daysSaid) ? { daysSaid } : {}),
+  }
+}
+
+/** `defaults read` of the table `overdueSaid`: `"id" = ( 1764000000, "1764000001" );` for each reminder. */
+export function parseLegacyOverdue(text: string): Record<string, number[]> {
+  const out: Record<string, number[]> = {}
+  for (const found of text.matchAll(/"?([^"\s=;{}()]+)"?\s*=\s*\(([^()]*)\)/g)) {
+    const times = [...found[2]!.matchAll(/\d+(?:\.\d+)?(?:e\+?\d+)?/g)].map(match => Number(match[0]))
+    if (times.length > 0)
+      out[found[1]!] = times.slice(-OVERDUE_KEPT)
+  }
+  return out
 }
 
 export function parseStored(text: string | undefined): Stored {
@@ -55,6 +94,9 @@ export function parseStored(text: string | undefined): Stored {
     const config = safeParse(deskConfigSchema, value.config)
     if (config.success)
       out.config = config.output
+    const morning = parseMorning((value as { morning?: unknown }).morning)
+    if (Object.keys(morning).length > 0)
+      out.morning = morning
     const keep = safeParse(strictObject(deskKeepEntries), value.keep)
     if (keep.success)
       out.keep = keep.output
@@ -65,13 +107,27 @@ export function parseStored(text: string | undefined): Stored {
   return out
 }
 
+/** What Hammerspoon brought up in the morning is taken in, so that the limit of a week holds over the move. */
+async function mergeMorning(stored: Stored, read: ReadLegacy): Promise<void> {
+  const value = async (key: string): Promise<string> => (await read(LEGACY_DOMAIN, LEGACY_PREFIX + key).catch(() => undefined))?.trim() ?? ''
+  const [overdue, days] = await Promise.all([value('overdueSaid'), value('daysSaid')])
+  const theirs = parseLegacyOverdue(overdue)
+  const mine = stored.morning?.overdueSaid ?? {}
+  for (const [id, times] of Object.entries(theirs))
+    mine[id] = [...new Set([...mine[id] ?? [], ...times])].sort((a, b) => a - b).slice(-OVERDUE_KEPT)
+  const daysSaid = Math.max(stored.morning?.daysSaid ?? 0, /^\d{1,6}$/.test(days) ? Number(days) : 0)
+  const morning: Morning = { ...(Object.keys(mine).length > 0 ? { overdueSaid: mine } : {}), ...(daysSaid > 0 ? { daysSaid } : {}) }
+  if (Object.keys(morning).length > 0)
+    stored.morning = morning
+}
+
 /** Reads one value of the settings store of Hammerspoon. `undefined` when it has none. */
 export type ReadLegacy = (domain: string, key: string) => Promise<string | undefined>
 
 export async function mergeLegacy(stored: Stored, read: ReadLegacy): Promise<void> {
-  await Promise.all(STATE_KEYS.map(async (key) => {
+  await Promise.all([mergeMorning(stored, read), ...STATE_KEYS.map(async (key) => {
     const day = (await read(LEGACY_DOMAIN, LEGACY_PREFIX + key).catch(() => undefined))?.trim()
     if (day !== undefined && DATE.test(day) && day > (stored.state[key] ?? ''))
       stored.state[key] = day
-  }))
+  })])
 }

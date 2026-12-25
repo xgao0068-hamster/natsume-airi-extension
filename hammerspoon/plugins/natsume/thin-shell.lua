@@ -182,7 +182,7 @@ S.DESK_ITEMS = { unlock = true, sitting = true, meal = true, battery = true, net
   game = true, apps = true, meeting = true, volume = true, screen = true, focus = true, music = true, osu = true,
   shell = true, claude = true, files = true, osuday = true, study = true, tally = true,
   clock = true, menu = true, keys = true, wechat = true, window = true, output = true, touch = true,
-  reminders = true, calendar = true, typing = true, notice = true }
+  reminders = true, calendar = true, typing = true, notice = true, morning = true }
 -- The reasons of `quiet` and the watcher that sees each of them.
 S.QUIET_ITEM = { game = "game", dnd = "focus" }
 S.HIDING = { "meeting", "dnd" }
@@ -805,7 +805,7 @@ function S.new(deps)
   local function takeBack()
     silent, asked = true, true
     for item in pairs(S.DESK_ITEMS) do taken[item] = nil end
-    taken.choice = nil
+    taken.choice, taken["menu-own"] = nil, nil
     for id in pairs(cards) do endCard(id) end
     local d = desk()
     if d and d.state then d.state(nil) end
@@ -822,7 +822,7 @@ function S.new(deps)
         synced, waited, asked, silent, looks = nil, 0, true, false, 0
         -- The watchers come back to Hammerspoon at once.
         for item in pairs(S.DESK_ITEMS) do taken[item] = nil end
-        taken.choice = nil
+        taken.choice, taken["menu-own"] = nil, nil
         taken.settings, toldFile = nil, nil
         control.unlisten(); dropWaiting()
         for id in pairs(cards) do endCard(id) end

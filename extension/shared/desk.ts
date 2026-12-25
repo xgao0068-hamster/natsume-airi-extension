@@ -7,7 +7,7 @@ import type { InferOutput } from 'valibot'
 import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, pipe, record, regex, strictObject, string } from 'valibot'
 
 /** One watcher each. The file `moved` names them, one on each line. */
-export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch', 'reminders', 'calendar', 'typing', 'notice'] as const
+export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch', 'reminders', 'calendar', 'typing', 'notice', 'morning'] as const
 export type DeskItem = typeof deskItems[number]
 
 /**
@@ -15,8 +15,11 @@ export type DeskItem = typeof deskItems[number]
  * The two `meeting-test` names are for a check on a Mac: they stand for a camera that goes on and off.
  */
 export const senderEventNames = ['tea', 'sit-reset', 'meeting-test-on', 'meeting-test-off', 'study-begin', 'study-stop', 'study-more', 'study-rest', 'study-done', 'study-gone'] as const
-/** `shown`: a command showed her, also out of a meeting. */
-export const deskEventNames = [...senderEventNames, 'head-tap', 'shown'] as const
+/**
+ * `shown`: a command showed her, also out of a meeting. `tea-menu`: you picked tea in the menu of the
+ * extension. `greeted`: the greeting of the morning was said.
+ */
+export const deskEventNames = [...senderEventNames, 'head-tap', 'shown', 'tea-menu', 'greeted'] as const
 
 /** The reasons to be quiet that only Hammerspoon sees. */
 export const deskFlagEntries = {
@@ -78,6 +81,9 @@ export const deskConfigEntries = {
   dinner: optional(short),
   tea: optional(boolean()),
   season: optional(boolean()),
+  /** `desktop.overdue` and `desktop.days`: the second line of the morning. */
+  overdue: optional(boolean()),
+  days: optional(boolean()),
   backFromOut: optional(boolean()),
   perHour: optional(count),
   speak: optional(boolean()),

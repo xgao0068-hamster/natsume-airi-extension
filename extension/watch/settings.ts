@@ -21,6 +21,8 @@ export const DEFAULT_CONFIG: Readonly<DeskConfig> = Object.freeze({
   dinner: '',
   tea: true,
   season: true,
+  overdue: true,
+  days: true,
   backFromOut: true,
   perHour: 3,
   speak: false,

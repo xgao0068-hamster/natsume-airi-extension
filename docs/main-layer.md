@@ -526,6 +526,12 @@ and the default output device is asked through `natsume-out-probe`. The item `ty
 Hammerspoon as `desk-menu`, and a pick goes back as the event `pick`. They are listed in
 `hammerspoon-move-menu.md`.
 
+With the items `menu-own` and `settings`, the main layer builds the menu itself (`main/own-menu.ts`,
+`menu-items.ts`) from `context-menu.json` and the settings, and carries out a pick there. So the menu works
+without Hammerspoon. What only Hammerspoon can do is taken from its `desk-menu` while it runs. `morning` is a
+watcher of its own (`observers/morning.ts`): the second line after the greeting. See
+`hammerspoon-move-own-menu.md`.
+
 ## Her voice
 
 The voice runs in a utility process of its own (`extension/voice/`, built as `voice.mjs`), only when the

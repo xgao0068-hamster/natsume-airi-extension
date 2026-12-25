@@ -8,6 +8,9 @@ import type { WatchContext, Watcher } from '../context'
 
 import { dayKey, firstEvent, inBedWindow, minuteOfDay, parseHM, teaTime } from '../lines'
 
+/** How long the card of the cup of tea stays, as `W.TEA_TTL` of `sitting.lua`. */
+export const TEA_TTL = 30
+
 export function createSitting(ctx: WatchContext): Watcher {
   let useStart: number | undefined
   let saidAt: number | undefined
@@ -71,6 +74,22 @@ export function createSitting(ctx: WatchContext): Watcher {
     })
   }
 
+  /**
+   * The tea of the menu: her word, with a card to clink cups. No pose: the menu tea never poured one, since a
+   * pour beside a served cup shows two cups (PRO-635).
+   */
+  const serveTea = (): void => {
+    ctx.say('tea', undefined, ctx.lines.t('tea.menu'), {
+      force: true,
+      voiced: true,
+      card: () => ({
+        items: [{ id: 'clink', label: '碰杯' }],
+        ttlMs: TEA_TTL * 1000,
+        pick: () => void ctx.act('tea', 'giggle'),
+      }),
+    })
+  }
+
   return {
     tick(idle) {
       idleNow = idle
@@ -89,12 +108,15 @@ export function createSitting(ctx: WatchContext): Watcher {
         ctx.state.set('sitDouble', dayKey(ctx.time.now(), 4))
       }
       // A cup of tea is a rest, and after "move your wrist" of osu! the time starts anew.
-      if (name === 'tea' || name === 'sit-reset') {
+      if (name === 'tea' || name === 'tea-menu' || name === 'sit-reset') {
         useStart = ctx.time.now()
         nextTry = 0
-        if (name === 'tea')
+        if (name !== 'sit-reset')
           saidAt = undefined
       }
+      // Hammerspoon says its own line for `tea`. For the tea of this menu nobody else does.
+      if (name === 'tea-menu')
+        serveTea()
     },
     nagged: () => saidAt !== undefined && ctx.time.now() - saidAt < 10 * 60 && useStart !== undefined && useStart >= saidAt,
   }

@@ -38,6 +38,7 @@ import { createKeys } from './observers/keys'
 import { createMeal } from './observers/meal'
 import { createMeeting } from './observers/meeting'
 import { createMenu } from './observers/menu'
+import { createMorning } from './observers/morning'
 import { createMusic } from './observers/music'
 import { createNet } from './observers/net'
 import { createNotice } from './observers/notice'
@@ -158,7 +159,9 @@ export class Host {
   }
 
   get running(): DeskItem[] {
-    return deskItems.filter(item => this.watchers.has(item) && this.watchers.get(item)!.ready?.() !== false && (!NEEDS_ACCESS.has(item) || this.ready.has(item)))
+    const runs = (item: DeskItem): boolean => this.watchers.has(item) && this.watchers.get(item)!.ready?.() !== false && (!NEEDS_ACCESS.has(item) || this.ready.has(item))
+    // The second line of the morning needs the greeting and the reminders here: else Hammerspoon says it.
+    return deskItems.filter(item => runs(item) && (item !== 'morning' || (runs('unlock') && runs('reminders'))))
   }
 
   start(items: readonly DeskItem[]): void {
@@ -202,6 +205,7 @@ export class Host {
       calendar: createCalendar,
       typing: createTyping,
       notice: createNotice,
+      morning: createMorning,
     }
     for (const item of deskItems) {
       if (!items.includes(item))
@@ -652,6 +656,13 @@ export class Host {
           this.report()
       },
       pick: id => this.deps.send({ v: 1, type: 'desk.pick', id }),
+      morning: {
+        get: () => this.deps.stored.morning ?? {},
+        set: (patch) => {
+          this.deps.stored.morning = { ...this.deps.stored.morning, ...patch }
+          this.deps.save()
+        },
+      },
       answer: (kind, text) => {
         const japanese = this.deps.japanese.say(text)
         this.deps.send({ v: 1, type: 'desk.say', kind, text, ...(japanese === undefined ? {} : { japanese }), voiced: true })
