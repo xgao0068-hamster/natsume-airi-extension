@@ -10,6 +10,9 @@ hs.fs.symlinkAttributes = function(p)
   return hs.fs.attributes(p)
 end
 local P = require("core.paths")
+-- env.sh 没搬进这个仓库：放一个假的，修复入口只看它在不在、用假 hs.task 起它
+P.envScript = T.tmp .. "/env.sh"
+T.write(P.envScript, "")
 local install = require("plugins.natsume-listen.asr")
 local recordedPeak = 2000 / 32768
 local file = T.tmp .. "/合成.wav"

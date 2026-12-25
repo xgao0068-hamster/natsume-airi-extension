@@ -203,7 +203,8 @@ it('起来先说 ready；load 以后每一页都画得出来、不报错', () =>
 });
 
 // PRO-662：页、组、块的位置都照 settings-catalog.json。夹具（test-state.json）的 pages 是照目录排的样子，这里对账，免得夹具和目录各走各的；
-// 页面认的块（blockHtml 里的 case）和目录里的块要一样多：目录里写了页面不认的块，那一块就画不出来；页面认的块目录里没有，就哪页都不放
+// 页面认的块（blockHtml 里的 case）和目录里的块要一样多：目录里写了页面不认的块，那一块就画不出来；页面认的块目录里没有，就哪页都不放。
+// 同一张页面还给 AIRI 里的设置窗口用（PRO-1332），只有那个窗口才放的块写在 extension/settings/pages.json 里，也算数
 it('设置目录（PRO-662）：夹具的页、组、entries 和 settings-catalog.json 一致；页面认的块和目录里的块不多不少', () => {
   same(STATE.pages.map((p) => p.id), DIR.page.map((p) => p.id), '页的顺序');
   for (const p of DIR.page) {
@@ -219,7 +220,9 @@ it('设置目录（PRO-662）：夹具的页、组、entries 和 settings-catalo
   }
   ok(!('nav' in STATE), '分类表（设置分类.json）不用了');
   const body = src.slice(src.indexOf('function blockHtml(id)'), src.indexOf('function groupHtml('));
-  same([...body.matchAll(/case '([^']+)':/g)].map((m) => m[1]).sort(), Object.keys(DIR.blocks).filter((b) => !DIR.blocks[b].jump).sort(), '页面画的块和目录里的块（跳转行不用页面单独画）');
+  const airi = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../extension/settings/pages.json'), 'utf8'))
+    .flatMap((p) => p.groups.flatMap((g) => g.entries)).filter((e) => e.block && !(e.block in DIR.blocks)).map((e) => e.block);
+  same([...body.matchAll(/case '([^']+)':/g)].map((m) => m[1]).sort(), Object.keys(DIR.blocks).filter((b) => !DIR.blocks[b].jump).concat(airi).sort(), '页面画的块和两份目录里的块（跳转行不用页面单独画）');
   const raw = /const RAW_BLOCK = new Set\(\[([^\]]*)\]\)/.exec(src)[1].match(/'[^']+'/g).map((x) => x.slice(1, -1));
   for (const b of raw) ok(b in DIR.blocks, 'RAW_BLOCK 里的 ' + b + ' 不在目录');
 });

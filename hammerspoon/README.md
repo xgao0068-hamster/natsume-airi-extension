@@ -224,8 +224,10 @@ The update script of the settings panel is not copied. It assumes the layout of 
 - The option cards that the desktop watchers show next to her need her window frame. The shell has none, so those cards do not show.
   The lines and the bubbles are not affected.
 - The watchers that make her climb a window or sit on one do nothing in the `extension` mode: the extension does the physics.
-- The settings catalog and a few copied specs still mention the plugins that are gone and `update.sh`.
-  `plugins/natsume-settings/panel_spec.lua`, `plugins/natsume/voice_spec.lua`, and `test/paths_spec.lua` are the ones known to need an update.
+- The settings catalog and `settings-manifest.json` still name the keys of the plugins that are gone (`natsume-ask`,
+  `natsume-chat`, `natsume-roam`). `settings_inventory_spec.lua` leaves these keys out of the comparison.
+- `env.sh`, `update.sh`, and `download-model.sh` are not copied. So the repair button of the local voice environment
+  says that it cannot find the script, and the update button of the settings panel does not update anything.
 - With the launcher handed to Raycast, the screens of the launcher (osu! record, today's summary, timers, alarms,
   the player, clipboard, files, and the rest) are gone, and Raycast has only some of them. See the section above.
 - The shell sends the size to the extension once, when it starts. A `size`, `say`, `act`, or `show` that
@@ -238,12 +240,13 @@ The update script of the settings panel is not copied. It assumes the layout of 
 
 ## Tests
 
-`test/run.sh` runs every `*_spec.lua`, `*_spec.js`, and `*_spec.py` under this directory. It needs Lua 5.4 and Node.js.
-`test/run.sh body-owner_spec natsume/control_spec thin-shell_spec launcher_owner_spec listen_no_launcher_spec launcher_attach_spec offline_notify_spec raycast-open_spec voice_proxy_spec settings_owner_spec retired_spec`
-runs the specs of the adapter and of the launcher switch only (the CI job runs this list).
-The specs that need a Mac session, an installed asset pack, or the built renderer are not copied.
-The other specs of the old plugins come with their code. They have not been run in this repository yet,
-and the CI job runs only the specs of the adapter. Wiring in the rest is a later change.
+`test/run.sh` runs every `*_spec.lua`, `*_spec.js`, and `*_spec.py` under this directory. It needs Lua 5.4, Node.js,
+Python 3, and zsh. `test/run.sh listen settings` runs only the files with one of these words in the path.
+The CI job `specs` runs all of them, and the tests of `tools/migration/`. CI is started by hand.
+
+`test/known-failures.txt` names the spec files that are allowed to fail, one line for each file with the reason.
+Use it only for a file that needs a Mac session or a private file outside the repository. A failure of any other
+file fails the run. When a listed file passes, the run says to delete its line.
 
 ## Parts that moved to the extension
 
