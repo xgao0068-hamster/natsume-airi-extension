@@ -682,6 +682,11 @@ export const controlCommandSchema = variant('type', [
    * the screen place `x`. A positive `by` goes to the right. One of the two is given.
    */
   strictObject({ v: version, type: literal('walk'), by: optional(bounded(-700, 700)), x: optional(coordinate) }),
+  /**
+   * Turns her to a direction by hand, for a test or a picture: the same range as `facing.set`. She goes back to
+   * her own directions after a while. It is refused with one of `FACING_REFUSALS` while she cannot be turned.
+   */
+  strictObject({ v: version, type: literal('facing'), degrees: bounded(-360, 360) }),
   /** Brings the official chat window to the front, as a double click on her does. */
   strictObject({ v: version, type: literal('open-chat') }),
   /**
@@ -753,6 +758,10 @@ export type AiriChatState = typeof AIRI_CHAT_STATES[number]
 /** Why a `say` or `speak` did nothing: the `reason` of its answer. */
 export const SILENT_REASONS = ['hidden', 'quiet'] as const
 export type SilentReason = typeof SILENT_REASONS[number]
+
+/** Why `facing` does not turn her now, besides `hidden` and `quiet`. `moving` is a walk or a trip of her own. */
+export const FACING_REFUSALS = ['held', 'air', 'sitting', 'moving'] as const
+export type FacingRefusal = typeof FACING_REFUSALS[number]
 
 // ---------------------------------------------------------------------------
 // Channels: a schema with a size limit

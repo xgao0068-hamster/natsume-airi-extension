@@ -185,6 +185,11 @@ export class Director {
     return this.life.facing
   }
 
+  /** Turns her by hand, for a while. */
+  holdFacing(degrees: number): void {
+    this.life.holdFacing(degrees)
+  }
+
   /** You called for her: what she does of her own ends, and she faces the front. */
   summoned(): void {
     this.attend()

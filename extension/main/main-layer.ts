@@ -1,4 +1,4 @@
-import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FallEntry, SilentReason, StageInbound, StageStats, TriggerName } from '../shared'
+import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FacingRefusal, FallEntry, SilentReason, StageInbound, StageStats, TriggerName } from '../shared'
 import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
@@ -1516,7 +1516,7 @@ export class MainLayer {
    * Runs one command. It returns `false` when there is no window that can carry it out now. A command for a
    * window that still loads is kept: the page gets it, or its effect, when it is ready.
    */
-  private handleCommand(command: ControlCommand): boolean | SilentReason {
+  private handleCommand(command: ControlCommand): boolean | SilentReason | FacingRefusal {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return false
@@ -1536,6 +1536,8 @@ export class MainLayer {
       if (silent)
         return silent
     }
+    if (command.type === 'facing')
+      return this.faceByHand(command.degrees)
     // It tells whether she left: there may be nowhere to go.
     if (command.type === 'roam')
       return this.roaming?.moveNow() ?? false
@@ -1545,6 +1547,27 @@ export class MainLayer {
     }
     this.runCommand(window, command)
     return this.stageReady
+  }
+
+  /** The `facing` command. It turns her only while she stands still, and may be seen to do what she likes. */
+  private faceByHand(degrees: number): boolean | SilentReason | FacingRefusal {
+    if (this.quiet)
+      return 'quiet'
+    if (!this.effectiveVisible())
+      return 'hidden'
+    if (!this.stageReady)
+      return false
+    const refused: FacingRefusal | undefined = this.drag.active || this.motion === 'held'
+      ? 'held'
+      : this.motion === 'air' || this.motion === 'sitting'
+        ? this.motion
+        : this.walking || this.roaming?.travelling ? 'moving' : undefined
+    if (refused) {
+      this.deps.logger.info(logLine('facing-refused', { reason: refused }))
+      return refused
+    }
+    this.director.holdFacing(degrees)
+    return true
   }
 
   private runCommand(window: StageWindowPort, command: ControlCommand, quietReason?: string): void {

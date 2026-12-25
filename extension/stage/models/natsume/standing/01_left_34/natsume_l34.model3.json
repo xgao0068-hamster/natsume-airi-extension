@@ -27,6 +27,10 @@
       {
         "Name": "害羞",
         "File": "natsume_l34.shy.exp3.json"
+      },
+      {
+        "Name": "困倦",
+        "File": "natsume_l34.sleepy.exp3.json"
       }
     ],
     "Motions": {

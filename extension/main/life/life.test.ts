@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { AFTER_LIGHT_MS, Director } from '../director'
 import { FakeClock } from '../test-support'
+import { FACING_HOLD_MS } from './life'
 import { Petting, PETTING } from './petting'
 import { SceneRunner } from './runner'
 import { DAILY_SCENES } from './scenes'
@@ -725,5 +726,72 @@ describe('petting', () => {
     }
     expect([0, 1000, 2000, 3000, 4000].map(stageOf)).toEqual([0, 0, 1, 1, 2])
     expect(stageOf(20_000)).toBe(0)
+  })
+})
+
+describe('a direction set by hand', () => {
+  function held(degrees = 90) {
+    const t = setup()
+    t.director.start()
+    t.director.holdFacing(degrees)
+    expect(facings(t.take())).toEqual([degrees])
+    return t
+  }
+
+  it('stays for its time with no scene and no watch of the pointer, and then she faces the front', () => {
+    const t = held()
+    t.state.pointer = { x: -300, y: 0 }
+    const during = t.run(FACING_HOLD_MS - 400)
+    expect(facings(during)).toEqual([])
+    expect(during.filter(item => item.gaze !== undefined && item.eyesOnly !== true).length).toBeLessThanOrEqual(1)
+    expect(t.director.scene).toBeUndefined()
+    t.state.pointer = { x: 2000, y: 0 }
+    expect(facings(t.run(800))).toEqual([0])
+    expect(t.director.facing).toBe(0)
+  })
+
+  it('starts its time again with a new direction', () => {
+    const t = held()
+    t.run(FACING_HOLD_MS - 1000)
+    t.director.holdFacing(180)
+    expect(facings(t.take())).toEqual([180])
+    expect(facings(t.run(FACING_HOLD_MS - 1000))).toEqual([])
+    expect(facings(t.run(1400))).toEqual([0])
+  })
+
+  it('ends with its time also while she speaks, under a full screen, and while you are away', () => {
+    for (const keep of [
+      (t: Fixture) => t.director.setSpeaking(true),
+      (t: Fixture) => { t.state.fullscreen = true },
+      (t: Fixture) => { t.state.idle = { seconds: 600, locked: false } },
+    ]) {
+      const t = held()
+      keep(t)
+      expect(facings(t.run(FACING_HOLD_MS + 400))[0]).toBe(0)
+    }
+  })
+
+  it('ends at once when she is quiet, leaves on a trip, is called, is lifted, or sits', () => {
+    for (const end of [
+      (t: Fixture) => { t.state.calm = true },
+      (t: Fixture) => t.director.depart(),
+      (t: Fixture) => t.director.summoned(),
+      (t: Fixture) => t.director.motion('held'),
+      (t: Fixture) => t.director.motion('sitting'),
+    ]) {
+      const t = held()
+      end(t)
+      expect(facings(t.run(400))).toEqual([0])
+      expect(t.director.facing).toBe(0)
+    }
+  })
+
+  it('ends a scene that runs', () => {
+    const t = setup()
+    t.director.start()
+    t.director.playScene('noise')
+    t.director.holdFacing(-45)
+    expect(t.director.scene).toBeUndefined()
+    expect(t.director.facing).toBe(-45)
   })
 })
