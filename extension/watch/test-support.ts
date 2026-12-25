@@ -1,6 +1,7 @@
 /** A time and a host that the tests of the watchers move by hand. */
 import type { DeskFlags, DeskItem } from '../shared/desk'
 import type { Fact, Facts } from './context'
+import type { FileFacts, FileReader } from './folders'
 import type { WatchInbound, WatchOutbound } from './messages'
 import type { Scheduler } from './say'
 import type { DeskConfigPatch } from './settings'
@@ -60,6 +61,31 @@ export class FakeTime implements Scheduler {
 
 export const HS_FLAGS: DeskFlags = { meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false }
 
+/** The files of the followed folders, kept in memory. `body` stands for the content. */
+export function fakeFiles() {
+  const map = new Map<string, FileFacts & { body: string }>()
+  let ids = 100
+  const reader: FileReader = {
+    stat: (path) => {
+      const found = map.get(path)
+      if (!found)
+        return undefined
+      const { body: _body, ...facts } = found
+      return facts
+    },
+    digest: path => map.get(path)?.body,
+  }
+  return {
+    map,
+    reader,
+    /** Writes a file. `fresh`: another file takes its place. Without it the same file is written over. */
+    put(path: string, size: number, time: number, fresh = false, fill = 'a') {
+      const old = fresh ? undefined : map.get(path)
+      map.set(path, { file: true, id: old?.id ?? `1:${++ids}`, born: old?.born ?? time, size, mtime: time, body: `${size}${fill}` })
+    },
+  }
+}
+
 export interface RigOptions {
   now?: number
   items?: DeskItem[]
@@ -75,6 +101,9 @@ export function rig(options: RigOptions = {}) {
   let saves = 0
   /** What the system "now playing" answers, and what was asked. */
   const player = { now: undefined as NowPlaying | undefined, asks: [] as boolean[] }
+  const files = fakeFiles()
+  /** What was given to `open`, and what reading a screenshot answers. */
+  const mac = { opened: [] as string[][], read: [] as string[], characters: 12 as number | undefined }
   const host = new Host({
     time,
     stored,
@@ -90,6 +119,12 @@ export function rig(options: RigOptions = {}) {
       player.asks.push(netease)
       return player.now
     },
+    files: files.reader,
+    open: args => void mac.opened.push(args),
+    ocr: async (path) => {
+      mac.read.push(path)
+      return mac.characters
+    },
   })
   const handle = (message: WatchInbound): void => host.handle(message)
   const of = <T extends WatchOutbound['type']>(type: T) => sent.filter((message): message is Extract<WatchOutbound, { type: T }> & { time: number } => message.type === type)
@@ -102,6 +137,10 @@ export function rig(options: RigOptions = {}) {
     sent,
     net,
     player,
+    files,
+    mac,
+    /** You click on her after the newest line that asks for it. */
+    click: () => handle({ v: 1, type: 'desk.click', claim: of('desk.say').findLast(line => line.claim !== undefined)!.claim! }),
     get saves() {
       return saves
     },

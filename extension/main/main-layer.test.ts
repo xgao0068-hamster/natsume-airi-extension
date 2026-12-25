@@ -2945,6 +2945,19 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice', 'game', 'music', 'osu'] })
   })
 
+  it('gives a tap on her to the line that waits for a click, and pets her at the next one', async () => {
+    const t = await watched()
+    const tap = () => t.win().fromStage({ v: 1, type: 'body.tap', part: 'head' })
+    const clicks = () => t.desks.at(-1)!.sent.filter(message => (message as { type: string }).type === 'desk.click')
+    t.fromWatch({ type: 'desk.say', kind: 'download', text: '下好了 2 个。点我一下在访达里打开。', voiced: false, claim: 4 })
+    tap()
+    expect(clicks()).toEqual([{ v: 1, type: 'desk.click', claim: 4 }])
+    expect(t.stage('bubble.show')).toHaveLength(1)
+    tap()
+    expect(clicks()).toHaveLength(1)
+    expect(t.stage('bubble.show')).toHaveLength(2)
+  })
+
   it('goes on in osu! although the game keeps her quiet, with no voice and no bubble during a play', async () => {
     const t = await watched()
     t.fromWatch({ type: 'desk.quiet', reason: 'game', on: true })
