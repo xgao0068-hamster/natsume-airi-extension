@@ -11,6 +11,7 @@ import type { BuildOptions as EsbuildOptions } from 'esbuild'
 
 import { MANIFEST_FILE_NAME } from '../../extension/shared/identity'
 import { formatDiagnostics, parseManifestText, resolveEntrypoint } from './manifest'
+import { buildSpeechHelpers } from './speech-build'
 import type { ExtensionManifest } from './manifest'
 
 /** The files of the stage folder that the build copies as they are. */
@@ -166,6 +167,8 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   if (unresolved.length > 0)
     throw new Error(`The output has imports that the host cannot resolve: ${unresolved.join(', ')}`)
 
+  if (!options.compileWindowHelper)
+    await buildSpeechHelpers(options.repoRoot, dirname(entryFile))
   const compile = options.compileWindowHelper ?? compileWindowHelper
   const windowHelper = join(dirname(entryFile), 'natsume-windows')
   await compile(join(bodySourceDir, 'windows.swift'), windowHelper)

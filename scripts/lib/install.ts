@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { cp, lstat, mkdir, opendir, readFile, realpath, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, opendir, readFile, readlink, realpath, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { EXTENSION_ID, MANIFEST_FILE_NAME } from '../../extension/shared/identity'
@@ -108,15 +108,15 @@ function isContained(root: string, candidate: string): boolean {
 }
 
 /**
- * Checks a built extension folder the way the official folder import does:
- * a valid manifest, no links, entrypoints that are plain files inside the
- * folder, and bounded size. It returns the manifest.
+ * Checks the manifest, entrypoints and size. The local installer also accepts
+ * relative links contained in the bundled macOS Whisper framework.
  */
 export async function inspectExtensionFolder(sourceDir: string) {
   const sourceStats = await lstatOrUndefined(sourceDir)
   if (!sourceStats?.isDirectory())
     throw new InstallError(`找不到构建产物：${sourceDir}。请先运行 npm run build。`)
   const base = await realpath(sourceDir)
+  const whisperFramework = join(base, 'whisper.framework')
 
   const manifestPath = join(base, MANIFEST_FILE_NAME)
   const manifestStats = await lstatOrUndefined(manifestPath)
@@ -138,8 +138,17 @@ export async function inspectExtensionFolder(sourceDir: string) {
         throw new InstallError('构建产物的文件数超过 10000。')
       const path = join(dir, entry.name)
       const stats = await lstat(path)
-      if (stats.isSymbolicLink())
-        throw new InstallError(`构建产物里有符号链接，官方不接受：${relative(base, path)}`)
+      if (stats.isSymbolicLink()) {
+        if (path !== whisperFramework && isContained(whisperFramework, path)) {
+          const target = await readlink(path)
+          if (!isAbsolute(target) && isContained(whisperFramework, resolve(dir, target))) {
+            const realTarget = await realpath(path).catch(() => undefined)
+            if (realTarget && isContained(whisperFramework, realTarget))
+              continue
+          }
+        }
+        throw new InstallError(`构建产物里有不受支持的符号链接：${relative(base, path)}`)
+      }
       if (stats.isDirectory()) {
         pending.push(path)
         continue
@@ -168,7 +177,7 @@ export async function inspectExtensionFolder(sourceDir: string) {
     if (!isContained(base, resolved))
       throw new InstallError(`入口跑出了包目录：${entrypoint}`)
     const stats = await lstatOrUndefined(resolved)
-    if (!stats?.isFile())
+    if (!stats?.isFile() || await realpath(resolved) !== resolved)
       throw new InstallError(`入口文件不存在：${entrypoint}`)
   }
   if (!resolveEntrypoint(manifest, 'electron'))
@@ -259,7 +268,7 @@ export async function installExtension(options: InstallOptions): Promise<Install
   let movedPrevious = false
   let placed = false
   try {
-    await cp(base, staging, { recursive: true, errorOnExist: true, force: false })
+    await cp(base, staging, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true })
     if (coreBytes) {
       const vendor = join(staging, 'vendor')
       await mkdir(vendor)
