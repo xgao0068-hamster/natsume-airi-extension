@@ -53,7 +53,8 @@ export interface ControlSocket {
   /** Writes a voice event to the subscriber, if there is one. */
   publishVoice: (event: VoiceEvent) => void
   /** Writes an event of the watchers to the subscriber, if there is one. */
-  publishDesk: (event: DeskEvent) => void
+  /** `false` when nobody listens. */
+  publishDesk: (event: DeskEvent) => boolean
   close: () => Promise<void>
 }
 
@@ -156,9 +157,11 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
     if (subscriber && usable(subscriber))
       reply(subscriber, { ...event })
   }
-  function publishDesk(event: DeskEvent): void {
-    if (subscriber && usable(subscriber))
-      reply(subscriber, { ...event })
+  function publishDesk(event: DeskEvent): boolean {
+    if (!subscriber || !usable(subscriber))
+      return false
+    reply(subscriber, { ...event })
+    return true
   }
 
   const server = createServer(guard('control-connection', (socket: Socket) => {

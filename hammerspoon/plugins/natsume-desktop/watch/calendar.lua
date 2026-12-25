@@ -38,14 +38,22 @@ function K.joinLink(link)
   return nil
 end
 
+local Ledger = require("plugins.natsume.ledger")   -- 说过了的日程：和扩展各记一份、接管换边时交接
+-- 这些原因是攒着回头补说的，不算说完
+local HELD = { ["游戏"] = true, ["微信"] = true, ["focus"] = true, ["apps"] = true, ["typing"] = true, ["chat"] = true }
+
 function K.start(D)
   local L, C = D.L, D.ctx
+  -- 日程前提醒归不归扩展（moved 的 calendar）
+  local function theirs() return D.owned ~= nil and D.owned("calendar") == true end
   local timers = {}     -- 键 → 计时器
   local latest = {}     -- 最近一次成功刷新中的日程
   local said = {}       -- 键 → true（说过了）
   local injected = {}   -- 键 → 假事件（控制台 test.event 塞的）：现读日历后 plan 不抹掉它们，过了结束时间才放掉
 
   local function key(it) return tostring(it.id) .. "@" .. tostring(it.start) end
+  local function mark(it) return Ledger.hash("e", it.id, it.start) end
+  local function entry(it) return Ledger.get(mark(it)) end
 
   local function expiration(it) return tonumber(it["end"]) or (tonumber(it.start) - 60) end
   local plan            -- 下面定义；fire 现读日历后要用
@@ -66,7 +74,7 @@ function K.start(D)
     if t >= stop then return nil end
     local list = {}
     if K.joinLink(it.link) then list[#list + 1] = { id = "join", label = "入会" } end
-    if not second and not snoozed[key(it)] and canSnooze(it, t) then list[#list + 1] = { id = "later", label = "稍后" } end
+    if not second and not snoozed[key(it)] and not (entry(it) or {}).snoozed and canSnooze(it, t) then list[#list + 1] = { id = "later", label = "稍后" } end
     if #list == 0 then return nil end                        -- 只剩略过：不用卡
     list[#list + 1] = { id = "skip", label = "略过" }
     return list, math.min(K.CARD, stop - t)
@@ -84,6 +92,7 @@ function K.start(D)
       -- 卡开到会议开始以后才点：当略过（不排再提醒；本来就只说一次，卡点完就收），日志记一笔
       if not canSnooze(latest[k], D.now()) then D.log("eventChoice", { later = "开始了" }); return end
       snoozed[k] = true
+      Ledger.later(mark(latest[k]), D.now(), D.now() + K.SNOOZE)
       local owner
       owner = C.after(K.SNOOZE, function()
         if snoozes[k] ~= owner then return end
@@ -92,6 +101,7 @@ function K.start(D)
       end)
       snoozes[k] = owner
     elseif id == "skip" then
+      if latest[k] then Ledger.done(mark(latest[k]), D.now()) end
       local s = snoozes[k]
       if s then s:stop(); C.drop(s); snoozes[k] = nil end
     end
@@ -104,7 +114,7 @@ function K.start(D)
     local opts
     local function text()
       local it = latest[k]
-      if not it then return nil end
+      if not it or theirs() or Ledger.isDone(mark(it)) then return nil end
       local s
       local left = math.ceil((tonumber(it.start) - D.now()) / 60)
       if left >= 1 then s = L.event(left, it)
@@ -117,6 +127,8 @@ function K.start(D)
     end
     if not text() then return end                            -- 拼不出（这句台词关掉了、已经过期）：不算说过，和以前一样
     said[k] = true
+    local h = mark(it)
+    Ledger.wait(h, D.now())
     -- 真开口前现读一次日历（#161）：5 分钟一刷的缓存赶不上「聊天卡开着时删了、改了」；读回来按这场（id@开始时间）的最新状态拼，
     -- 删了、改期了、过期了就是 nil。读失败按缓存（say.lua 等 S.RECHECK 秒没回来也按缓存）
     local function recheck(cb)
@@ -132,10 +144,15 @@ function K.start(D)
       onChoice = function(id) onChoice(k, id) end,
       -- 扩展不在时（闸门按藏着处理）改发系统通知。你自己藏起她、开会、勿扰照旧不发
       done = function(spoken, why)
+        if spoken or not HELD[why] then Ledger.done(h, D.now()) end
         if spoken or why ~= "藏着" then return end
         local st = D.status()
         if not st.bodyGone or st.hidden then return end
-        local line = text()
+        local current = latest[k]
+        if not current then return end
+        local left = math.ceil((tonumber(current.start) - D.now()) / 60)
+        local line
+        if left >= 1 then line = L.event(left, current) elseif D.now() < expiration(current) then line = L.eventOn(current) end
         if not line then return end
         D.log("eventNotice", {})                             -- 不记标题
         hs.notify.new(nil, { title = "日程提醒", informativeText = line }):send()
@@ -145,12 +162,14 @@ function K.start(D)
 
   local function fire(k)
     timers[k] = nil
-    if said[k] then return end
-    speak(k, false)
+    if said[k] or theirs() then return end
+    local e = latest[k] and entry(latest[k])
+    speak(k, e ~= nil and e.snoozed == true)
   end
 
   function plan(items)
-    local lead = (tonumber(D.cfg.eventLead) or 0) * 60
+    -- 归扩展时一个都不挂（下面照「都没了」收掉计时器、稍后、攒着的）
+    local lead = theirs() and 0 or (tonumber(D.cfg.eventLead) or 0) * 60
     local keep = {}
     if lead > 0 then
       for _, it in ipairs(items or {}) do
@@ -158,7 +177,11 @@ function K.start(D)
           local k = key(it)
           local at = tonumber(it.start) - lead
           keep[k] = it
-          if not timers[k] and not said[k] and tonumber(it.start) - D.now() >= 60 then
+          local e = entry(it)
+          local waiting = e ~= nil and e.again ~= nil          -- 等着说的、点了「稍后」的（可能是扩展那边记的）
+          if waiting then at = math.max(at, e.again) end
+          local due = (waiting and D.now() < expiration(it)) or (e == nil and tonumber(it.start) - D.now() >= 60)
+          if not timers[k] and not snoozes[k] and not said[k] and due then
             -- 已经进了提前量（刚睡醒、刚开机）：马上说剩下的分钟
             local owner
             owner = C.after(math.max(1, at - D.now()), function() if timers[k] == owner then fire(k) end end)
@@ -196,6 +219,16 @@ function K.start(D)
     local cal = C.use("calendar")
     if cal and cal.events then cal.events(function(items) if items then plan(items) end end, true) end
   end
+
+  -- 接管换边：归扩展了就收掉这边挂着的；还回来了就重读、按「说过了的」单子补上
+  local wasTheirs
+  C.on("desktop.owned", function()
+    local is = theirs()
+    if is == wasTheirs then return end
+    wasTheirs = is
+    said = {}                                             -- 说没说过看单子；这边「挂上过」的不算
+    if is then plan({}) else C.after(1, function() K.refreshNow() end) end
+  end)
 
   -- 周期、恢复和主动刷新由 reminders 服务统一发布；本页仍在启动时首读。
   C.on("calendar.updated", plan)

@@ -9,6 +9,7 @@ import { frameIn } from '../../shared/stage-frame'
 import { reportFault } from './bridge'
 import { BubbleView } from './bubble'
 import { sideTowardCenter, visibleAreaInWindow } from './bubble-layout'
+import { ChoicesView } from './choices-view'
 import { rectsEqual } from './geometry'
 import { StagePointer } from './pointer'
 import { DEFAULT_POSE_ID, POSES } from './pose'
@@ -71,6 +72,25 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         towardCenter: sideTowardCenter(over, area),
       }
     },
+    onRectChange: () => {
+      publishRegion()
+      choices.relayout()
+    },
+  })
+
+  const choices: ChoicesView = new ChoicesView({
+    element: required('choices'),
+    context: () => {
+      const area = workArea()
+      const win = windowRect()
+      // Beside her is the room at the sides of the window, so the card may use all of it.
+      return {
+        visible: visibleAreaInWindow(win, area),
+        body: scene?.body.body,
+        bubble: bubble.currentRect,
+        towardCenter: sideTowardCenter(win, area),
+      }
+    },
     onRectChange: () => publishRegion(),
   })
 
@@ -116,12 +136,15 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       sentFigure = next
   }
 
-  /** Sends the rectangles that take the mouse: her body, and the bubble while it is shown. */
+  /** Sends the rectangles that take the mouse: her body, and the bubble and the card while they are shown. */
   function publishRegion(): void {
     const rects = [...(shape?.rects ?? [])]
     const bubbleRect = bubble.currentRect
     if (bubbleRect)
       rects.push(bubbleRect)
+    const cardRect = choices.currentRect
+    if (cardRect)
+      rects.push(cardRect)
     if (sentRects && rectsEqual(sentRects, rects))
       return
     if (bridge.send({ v: 1, type: 'hit.region', rects }))
@@ -134,8 +157,8 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     pose: POSES[DEFAULT_POSE_ID],
     size: { width: window.innerWidth, height: window.innerHeight },
     resolution: canvasResolution(window.devicePixelRatio),
-    // One rectangle is kept for the bubble.
-    maxRects: LIMITS.hitRects - 1,
+    // One rectangle is kept for the bubble, and one for the card of choices.
+    maxRects: LIMITS.hitRects - 2,
     onShape: (next) => {
       shape = next
       publishRegion()
@@ -160,6 +183,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       publishFigure()
       placeSwing()
       bubble.relayout()
+      choices.relayout()
     },
   })
   const stage = scene
@@ -189,6 +213,13 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     return bridge.send(sway.vx === 0 && sway.vy === 0 ? message : { ...message, sway })
   })
   function pointerDown(point: PointerPlace, x: number, y: number, double?: boolean): boolean {
+    // The card is above her and the bubble. A click on it goes to it alone.
+    if (choices.contains(x, y)) {
+      const pick = choices.press(x, y)
+      if (pick)
+        bridge.send({ v: 1, type: 'choice.pick', ...pick })
+      return false
+    }
     const onBubble = bubble.contains(x, y)
     const onBody = !onBubble && stage.contains(x, y)
     const hadBubble = bubble.currentRect !== undefined
@@ -243,6 +274,14 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         return
       case 'bubble.hide':
         bubble.hide()
+        return
+      case 'choices.show':
+        bubble.hold(message.ttlMs)
+        choices.show(message.ticket, message.items)
+        return
+      case 'choices.hide':
+        choices.hide()
+        bubble.release(message.keepBubble ? 1000 : 0)
         return
       case 'expression.set':
         stage.setExpression(message.name, message.intensity, message.holdMs, message.idle, message.symbols)
@@ -322,6 +361,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     stage.resize({ width: window.innerWidth, height: window.innerHeight })
     placeSwing()
     bubble.relayout()
+    choices.relayout()
     publishFigure()
   })
 

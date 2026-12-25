@@ -1,13 +1,16 @@
 /** What a watcher gets, and what it is asked. Each watcher has its own context, so that one failure stops only it. */
-import type { DeskQuietReason, DeskState, MusicEvent, OsuCue, OsuScreen, deskEventNames } from '../shared/desk'
+import type { AgendaEntity, DeskQuietReason, DeskState, MusicEvent, Notice, OsuCue, OsuScreen, deskEventNames } from '../shared/desk'
+import type { HelperResult } from './agenda'
 import type { FileReader, Folders } from './folders'
 import type { DeskMenu } from '../shared/desk-menu'
 import type { Helper, HelperKind } from './helpers'
 import type { Flags } from './gate'
+import type { Ledger } from './ledger'
 import type { CalendarEvent, ClaudeEntry, CommandEntry, Lines } from './lines'
 import type { SayOptions, Scheduler } from './say'
 import type { DeskConfig } from './settings'
 import type { OsuLine } from './osu-log'
+import type { FailEntry } from './observers/notice'
 import type { StateKey } from './state'
 import type { NowPlaying, SenseFact } from './system'
 
@@ -22,7 +25,29 @@ export interface Facts {
   wechatChat?: boolean
 }
 
+/** What the watchers of reminders and events get. */
+export interface Agenda {
+  /** Runs the helper. The callback is not called after the watcher stopped. */
+  run: (args: string[], timeoutMs: number, done: (result: HelperResult) => void) => void
+  /** The reminders and events that are done with. */
+  ledger: Ledger
+  /** The sender heard that this watcher is taken over. Until then nothing is said. */
+  owned: () => boolean
+  /** The permission is there, or is gone. The item is reported as taken only while it is there. */
+  ready: (on: boolean) => void
+  notify: (notice: Notice) => void
+  openLink: (link: string) => void
+  log: (event: string, fields: { kind?: string, why?: string }) => void
+}
+
 export interface WatchContext {
+  agenda: Agenda
+  /** Seconds without input. */
+  idle: () => number
+  /** When a line of this kind was said, here or by the sender. */
+  saidAt: (kind: string) => number | undefined
+  /** The sender counts the keys, and the typing looks stuck. */
+  stuck: () => boolean
   time: Scheduler
   config: () => Readonly<DeskConfig>
   lines: Lines
@@ -96,10 +121,19 @@ export type Fact
     | { kind: 'folders', folders: Folders }
     /** A file of a followed folder was made, changed, or removed. */
     | { kind: 'file', dir: string, name: string }
+    | { kind: 'fail', entry: FailEntry }
 
 export interface Watcher {
   /** `false` while it cannot see yet. It is then not said to run, so Hammerspoon keeps its observer. */
   ready?: () => boolean
+  /** Called at each tick of the main layer, which comes each second. */
+  pulse?: () => void
+  /** The screen was unlocked, or the Mac woke. */
+  woke?: () => void
+  /** You asked for access to this data. */
+  auth?: (entity: AgendaEntity) => void
+  /** The sender told what it is done with. */
+  ledgerChanged?: () => void
   /** Every 10 seconds, not during a game. `idle` is how long the keyboard and the pointer rest, in seconds. */
   tick?: (idle: number) => void
   /** Another application came to the front. */

@@ -71,6 +71,8 @@ local function advance(to)
 end
 
 local function rig()
+  -- 「说过了」的记录每个场景从空的开始
+  hs.settings.clear("zhimo.natsume.ledger"); require("plugins.natsume.ledger").reset()
   views, timers, logs, said, opened = {}, {}, {}, {}, {}
   status = {}
   t = 100000
@@ -382,6 +384,14 @@ it("走一遍 弹卡、稍后、再提醒、入会：日志里没有标题、链
   for _, secret in ipairs({ TITLE, "zoom", "us02web", "8812345678", "Secret42", "https" }) do
     ok(not s:find(secret, 1, true), "日志里出现了「" .. secret .. "」：\n" .. s)
   end
+end)
+
+it("日程前提醒归扩展时：这边不说、不弹卡", function()
+  rig()
+  D.owned = function(item) return item == "calendar" end
+  K.test.event(meeting())
+  eq(eventSays(), 0)
+  ok(not (D.choice and D.choice.shown()))
 end)
 
 T.done()

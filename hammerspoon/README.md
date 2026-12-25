@@ -270,6 +270,9 @@ extension is the body.
 | `window` | The windows are the body of the extension, so `watch/window.lua` stops its tap and timers. It works only together with `voice`. |
 | `output` | The words for headphones and external screens (`desktop.devices`). It works only together with `voice`. |
 | `touch` | It picks and says the line for a pat on her head. It works only together with `voice`. |
+| `choice` | It draws the card of buttons under her bubble, for its own lines and for the cards of Hammerspoon. It works only together with `voice`. |
+| `reminders`, `calendar` | The line and the card when a reminder is due and before an event. Each works only together with `voice` and `choice`, and is taken only with the permission. Reading for the launcher and the chat, and adding, stay here. |
+| `notice` | Late at night and still at it, and a command that fails again and again. Hammerspoon still counts the keys. It works only together with `voice`. |
 
 Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file
 when it starts. Hammerspoon does not read it: it asks the extension over the control socket what it took

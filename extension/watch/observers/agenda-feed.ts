@@ -1,0 +1,122 @@
+/** What the two watchers of the helper share: the permission, and the list that is read now and then. */
+import type { AgendaEntity } from '../../shared/desk'
+import type { HelperResult } from '../agenda'
+import type { WatchContext } from '../context'
+
+import { accessOf } from '../agenda'
+
+/** The list is read this often, in seconds, as `R.config.refresh`. The permission too, while it is missing. */
+export const REFRESH_SECONDS = 5 * 60
+export const READ_TIMEOUT_MS = 15_000
+/** The first prompt of macOS waits for you. */
+export const AUTH_TIMEOUT_MS = 95_000
+
+export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: string, parse: (data: Record<string, unknown>) => T[], lost: () => void) {
+  let ready = false
+  let items: T[] | undefined
+  let waiting: Array<(items: T[] | undefined) => void> | undefined
+  let readAt: number | undefined
+  let checkedAt: number | undefined
+  let generation = 0
+
+  const answer = (now: T[] | undefined): void => {
+    const all = waiting ?? []
+    waiting = undefined
+    for (const done of all)
+      done(now)
+  }
+
+  const setReady = (on: boolean): void => {
+    if (on === ready)
+      return
+    ready = on
+    if (!on) {
+      generation += 1
+      items = undefined
+      readAt = undefined
+      lost()
+      answer(undefined)
+    }
+    ctx.agenda.ready(on)
+  }
+
+  const start = (): void => {
+    const mine = ++generation
+    readAt = ctx.time.now()
+    ctx.agenda.run([command], READ_TIMEOUT_MS, (result) => {
+      if (mine !== generation)
+        return
+      if (result.ok) {
+        items = parse(result.data)
+        return answer(items)
+      }
+      ctx.agenda.log('events-read', { kind: entity, why: result.error })
+      if (result.error === 'denied')
+        return setReady(false)
+      answer(undefined)
+    })
+  }
+
+  /** Reads now. `done` gets `undefined` when the read failed, and the old list stays. */
+  const read = (done?: (items: T[] | undefined) => void): void => {
+    if (!ready)
+      return done?.(undefined)
+    const busy = waiting !== undefined
+    waiting ??= []
+    if (done)
+      waiting.push(done)
+    if (!busy)
+      start()
+  }
+
+  const heard = (result: HelperResult): void => {
+    const access = result.ok ? accessOf(result.data, entity) : result.error
+    ctx.agenda.log('events-access', { kind: entity, why: access })
+    const before = ready
+    setReady(access === 'full')
+    if (ready && !before)
+      read()
+  }
+
+  /** Reads the state of the permission. It never asks for it. */
+  const check = (): void => {
+    checkedAt = ctx.time.now()
+    ctx.agenda.run(['auth', '--entity', entity], READ_TIMEOUT_MS, heard)
+  }
+
+  check()
+
+  return {
+    get ready() {
+      return ready
+    },
+    get items() {
+      return items
+    },
+    read,
+    /** Something was changed: a read that is on its way is too old. */
+    reload(): void {
+      if (ready && waiting !== undefined)
+        start()
+      else
+        read()
+    },
+    /** You asked for access. */
+    request(): void {
+      checkedAt = ctx.time.now()
+      ctx.agenda.run(['auth', '--request', '--entity', entity], AUTH_TIMEOUT_MS, heard)
+    },
+    denied: () => setReady(false),
+    /** Called each second. `quiet`: the list is not read now. */
+    pulse(quiet = false): void {
+      const now = ctx.time.now()
+      if (!ready) {
+        if (checkedAt === undefined || now - checkedAt >= REFRESH_SECONDS)
+          check()
+      }
+      else if (!quiet && (readAt === undefined || now - readAt >= REFRESH_SECONDS)) {
+        read()
+      }
+    },
+  }
+}

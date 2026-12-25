@@ -35,9 +35,10 @@ C.VOICE_EVENTS = { speaking = true, spoke = true, silent = true }
 C.MAX_HOLD_MS = 60000
 C.MIN_TIMEOUT_S, C.MAX_TIMEOUT_S = 1, 60
 -- The words of DeskEvent. They come with their fields, which need a JSON decoder (deps.decode).
-C.DESK_EVENTS = { said = true, mark = true, ask = true, nag = true, state = true, pick = true }
+C.DESK_EVENTS = { said = true, mark = true, ask = true, nag = true, state = true, pick = true, reminded = true, notify = true, choice = true }
 -- The flags of `desk`, all booleans.
 C.DESK_FLAGS = { "meeting", "focus", "game", "wechat", "wechatNight", "studying", "appQuiet", "appMore", "busy", "chatOpen" }
+C.MAX_CARD_MS = 3600000
 C.DESK_EVENT_NAMES = { tea = true, ["sit-reset"] = true, ["meeting-test-on"] = true, ["meeting-test-off"] = true }
 
 local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
@@ -105,6 +106,8 @@ end
 --          | { type = "line", id, text, japanese } | { type = "voice-hold", durationMs }
 --          | { type = "voice-config", engine, vary, timeoutS, sovitsRoot }
 --          | { type = "voice-gate", muted, listening, meeting }
+--          | { type = "choices", id, items, ttlMs } | { type = "choices-close", id }
+--          | { type = "desk-reminded", entries } | { type = "events-auth", entity }
 function C.encode(command)
   if type(command) ~= "table" then return nil, "invalid" end
   local kind = command.type
@@ -153,6 +156,7 @@ function C.encode(command)
     end
     -- Only an extension that has the second part knows this one, so it is left out unless it is given.
     if type(command.micSelf) == "boolean" then line = line .. ',"micSelf":' .. tostring(command.micSelf) end
+    if type(command.stuck) == "boolean" then line = line .. ',"stuck":' .. tostring(command.stuck) end
     line = line .. "}"
   elseif kind == "desk-config" then
     local config = json(command.config)
@@ -189,6 +193,23 @@ function C.encode(command)
       end
     end
     line = line .. "}"
+  elseif kind == "choices" then
+    local id, ms = math.tointeger(command.id), command.ttlMs
+    local items = type(command.items) == "table" and #command.items > 0 and json(command.items)
+    if not id or id < 1 or not items or not finite(ms) then return nil, "invalid" end
+    ms = math.max(500, math.min(C.MAX_CARD_MS, math.floor(ms + 0.5)))
+    line = head .. ',"id":' .. string.format("%d", id) .. ',"items":' .. items .. ',"ttlMs":' .. string.format("%d", ms) .. "}"
+  elseif kind == "choices-close" then
+    local id = math.tointeger(command.id)
+    if not id or id < 1 then return nil, "invalid" end
+    line = head .. ',"id":' .. string.format("%d", id) .. "}"
+  elseif kind == "desk-reminded" then
+    local entries = type(command.entries) == "table" and #command.entries > 0 and json(command.entries)
+    if not entries then return nil, "invalid" end
+    line = head .. ',"entries":' .. entries .. "}"
+  elseif kind == "events-auth" then
+    if command.entity ~= "reminders" and command.entity ~= "events" then return nil, "invalid" end
+    line = head .. ',"entity":' .. quote(command.entity) .. "}"
   elseif kind == "size" then
     local scale = command.scale
     if math.type(scale) == nil or scale ~= scale or scale == math.huge or scale == -math.huge then return nil, "invalid" end
@@ -453,6 +474,7 @@ function C.new(deps)
     local command = { type = "desk" }
     for _, key in ipairs(C.DESK_FLAGS) do command[key] = flags[key] end
     command.micSelf = flags.micSelf
+    command.stuck = flags.stuck
     return command
   end
   -- The line that `desk` would send, to tell whether something changed.
@@ -466,6 +488,11 @@ function C.new(deps)
   function client.deskSpent(kind) return client.send({ type = "desk-spent", kind = kind }) end
   function client.deskEvent(name) return client.send({ type = "desk-event", name = name }) end
   function client.deskFacts(id, facts) return client.send({ type = "desk-facts", id = id, facts = facts }) end
+  -- done(ok, reason) is called when the extension answered, such as when she may not be clicked now.
+  function client.choices(id, items, ttlMs, done) return client.send({ type = "choices", id = id, items = items, ttlMs = ttlMs }, done) end
+  function client.choicesClose(id) return client.send({ type = "choices-close", id = id }) end
+  function client.deskReminded(entries) return client.send({ type = "desk-reminded", entries = entries }) end
+  function client.eventsAuth(entity) return client.send({ type = "events-auth", entity = entity }) end
   -- The socket of an extension that does not know `moved`: it is not asked again.
   local noMoved
   -- done(set) with what the extension says it took over, such as { voice = true }. An extension that does not

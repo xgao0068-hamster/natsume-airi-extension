@@ -184,6 +184,8 @@ function Ch.new(D)
     local c = cur
     if not c then return end
     cur = nil
+    -- The extension shows this one (the item `choice`): it takes it down there.
+    if c.remote then local n = her(); if n and n.choicesClose then n.choicesClose(c.remote) end end
     if c.timer then c.timer:stop(); if C.drop then C.drop(c.timer) end; c.timer = nil end
     stopTick()
     stopTap()                                  -- 还等着吃配对的松开就先开着，吃完再停
@@ -259,7 +261,7 @@ function Ch.new(D)
     if not item then log({ unknown = true, ticket = ticket }); return false, "没有这项" end
     close("选了")
     log({ pick = item.id, index = index, ticket = ticket })
-    touched(ticket)                                        -- 先查前台再跑回调：回调自己开了别的应用，稍后查到前台不是 Hammerspoon 就不动
+    if not c.remote then touched(ticket) end              -- 先查前台再跑回调：回调自己开了别的应用，稍后查到前台不是 Hammerspoon 就不动
     if c.onPick then
       local ok, err = pcall(c.onPick, item.id, item)
       if not ok then log({ error = "onPick 出错", errType = type(err) }) end
@@ -347,6 +349,30 @@ function Ch.new(D)
     return slot
   end
 
+  -- 扩展接过了选项小卡（moved 的 choice）：卡在扩展里画、在那边点，这边照旧管票、ttl 和这边才知道的几种挡着
+  local function openThere(N, list, o)
+    local why = blocked()
+    if why then log({ skip = why, kind = o.kind }); return nil, why end
+    if cur then close("被新的顶掉") end
+    local ttl = tonumber(o.ttl) or Ch.TTL
+    seq = seq + 1
+    local c = { ticket = seq, items = list, deadline = now() + ttl, onPick = o.onPick, onGone = o.onGone }
+    cur = c
+    local my = c.ticket
+    c.timer = C.after and C.after(ttl, function()
+      c.timer = nil
+      if cur and cur.ticket == my then close("过期") end
+    end) or nil
+    stopTick()
+    tickTimer = hs.timer.doEvery(Ch.TICK, tick)
+    if C.keep then C.keep(tickTimer) end
+    log({ open = #list, ticket = my, kind = o.kind, there = true })
+    c.remote = N.choices(list, math.floor(ttl * 1000),
+      function(id) K.pick(my, id) end,
+      function() if cur and cur.ticket == my then close("扩展收掉了") end end)
+    return my
+  end
+
   -- 弹一张卡
   function K.open(items, o)
     o = o or {}
@@ -354,6 +380,7 @@ function Ch.new(D)
     if not list then log({ error = "选项不合格", why = bad, index = at, kind = o.kind }); return nil, bad end
     local N = her()
     if not N then return nil, "夏目没起来" end
+    if N.takesCard and N.takesCard() then return openThere(N, list, o) end
     local why = blocked()
     if why then log({ skip = why, kind = o.kind }); return nil, why end
     if cur then close("被新的顶掉") end

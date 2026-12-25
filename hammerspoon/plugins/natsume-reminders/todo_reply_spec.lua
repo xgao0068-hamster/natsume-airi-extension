@@ -97,6 +97,8 @@ local rbus = {}                -- R.start 里 ctx.on 登记的（desktop.game：
 
 -- withDesktop = false：桌面互动没起来；"old"：有 desktop 服务但没有 say（旧的桌面互动）
 local function rig(withDesktop)
+  -- 「说过了」的记录每个场景从空的开始
+  hs.settings.clear("zhimo.natsume.ledger"); require("plugins.natsume.ledger").reset()
   -- 每个场景独立启动，前一条用例即使断言失败，权限退避和补说单也不会串过来。
   package.loaded["plugins.natsume-reminders.reminders"] = nil
   R = require("plugins.natsume-reminders.reminders")
@@ -1114,6 +1116,28 @@ it("到点、完成（成功 / 失败）、稍后、收起、藏着发通知、�
     ok(not text:find(bad, 1, true), "日志里有「" .. bad .. "」")
   end
   ok(text:find("todoChoice", 1, true) or text:find("done", 1, true), "记了按钮 id")
+end)
+
+T.section("归扩展以后这边不起（PRO-1329）")
+
+it("到点提醒归扩展时：这边不说、不发通知", function()
+  rig()
+  N.takes = function(item) return item == "reminders" end
+  R.fire(todo())
+  N.takes = nil
+  eq(todoSays(), 0)
+  same(notes, {})
+  done()
+end)
+
+it("扩展已经说过的那条：接回来也不再说", function()
+  rig()
+  local Ledger = require("plugins.natsume.ledger")
+  Ledger.merge({ { h = Ledger.hash("r", ID, t), t = t } })
+  R.fire(todo())
+  eq(todoSays(), 0)
+  same(notes, {})
+  done()
 end)
 
 os.time = realTime

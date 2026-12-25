@@ -60,6 +60,7 @@ local APP = HERE .. "/夏目提醒.app"
 local BIN = APP .. "/Contents/MacOS/NatsumeReminders"
 local C                        -- core 给的 ctx（R.start 的参数）
 local U = require("core.util")
+local Ledger = require("plugins.natsume.ledger")   -- 说过了的待办：和扩展各记一份、接管换边时交接
 local keep, drop = U.keep, U.drop   -- 计时器、任务留引用（core/util.lua）
 local function now() return os.time() end
 
@@ -293,6 +294,11 @@ end
 
 -- 安装权限步骤可处理两项；设置里的按钮只申请选中的一项。
 function R.requestPermissions(cb, selected)
+  -- 扩展的小程序是另一个应用（夏目提醒（AIRI）），要自己申请：点这个按钮时一起叫它
+  local N = C and C.use("natsume")
+  if N and N.eventsAuth then
+    for _, entity in ipairs(selected and { selected } or { "events", "reminders" }) do N.eventsAuth(entity) end
+  end
   local argv = { "auth", "--request" }
   if selected then
     if selected ~= "events" and selected ~= "reminders" then return cb(nil, "bad") end
@@ -412,6 +418,26 @@ end
 
 local function natsume() return C and C.use("natsume") end
 
+-- 到点提醒归不归扩展（moved 的 reminders；薄壳还没问到时也先不说，问到不是它的再补）
+local function theirs()
+  local N = natsume()
+  return N ~= nil and N.takes ~= nil and N.takes("reminders") == true
+end
+
+local function mark(it) return it and it.id and it.due and Ledger.hash("r", it.id, it.due) or nil end
+-- 这几条说过了、发过通知了、或收掉了
+local function settle(list)
+  for _, it in ipairs(list) do
+    local h = mark(it)
+    if h then Ledger.done(h, now()) end
+  end
+end
+local function settled(it) local h = mark(it); return h ~= nil and Ledger.isDone(h) end
+local function allSettled(list)
+  for _, it in ipairs(list) do if not settled(it) then return false end end
+  return true
+end
+
 -- 你在打游戏（桌面互动 desktop.gaming()：osu! 这类在前台）：不说、不发通知，攒着，切出去后照「回来补说」那条路说
 -- （用户定的底线「不要影响我打游戏」）
 -- 桌面互动在（有 say）时不用这个：交给它的闸门攒（见 fire）；这里只给旧的 / 不在的那一路用
@@ -468,7 +494,8 @@ local function choicesFor(it, t)
   local stop = it.due + R.LATE
   if t >= stop then return nil end
   local list = { { id = "done", label = "完成" } }
-  if not snoozed[snoozeKey(it)] then list[#list + 1] = { id = "later", label = "稍后" } end
+  local e = mark(it) and Ledger.get(mark(it))
+  if not snoozed[snoozeKey(it)] and not (e and e.snoozed) then list[#list + 1] = { id = "later", label = "稍后" } end
   list[#list + 1] = { id = "dismiss", label = "收起" }
   return list, math.min(R.CARD, stop - t)
 end
@@ -486,6 +513,31 @@ end
 
 local speak
 local comeBack                 -- 回来补说（定义在下面）：攒着到期的兜底也要叫它
+local fire
+
+-- sec 秒以后再说这一条（点了「稍后」，或扩展那边点的稍后交回来了）
+local function armSnooze(it, sec)
+  local generation = alertGeneration
+  local tm
+  tm = keep(hs.timer.doAfter(sec, function()
+    drop(tm)
+    if snoozes[it.id] ~= tm then return end
+    snoozes[it.id] = nil
+    if theirs() then return end
+    -- 现读一次：这 10 分钟里在提醒事项 App 里标完成了、删了就不说；读失败按原来那条说
+    R.today(function(items)
+      if generation ~= alertGeneration or not R.config.alert then return end
+      local cur = items == nil and it or nil
+      for _, x in ipairs(items or {}) do if x.id == it.id then cur = x end end
+      if not cur then settle({ it }); log("待办卡：稍后的那条已经不在了"); return end
+      if cur.due and cur.due > now() then settle({ it }); log("待办卡：稍后的那条改到以后了"); return end   -- 改了时间：到时候自己的提醒会响
+      if mark(cur) then Ledger.wait(mark(cur), now()) end
+      if away() or (gaming() and not desk()) then missed[#missed + 1] = cur; return end   -- 同 fire
+      speak(cur, POSE)                                 -- 再提醒一次算当场到点：带动作
+    end, true)
+  end))
+  snoozes[it.id] = tm
+end
 local function onChoice(it, id)
   log("待办卡：点了 %s", id)                             -- 只记固定的按钮 id
   if id == "done" then
@@ -498,25 +550,10 @@ local function onChoice(it, id)
   elseif id == "later" then
     if snoozed[snoozeKey(it)] or snoozes[it.id] then return end
     snoozed[snoozeKey(it)] = true
-    local generation = alertGeneration
-    local tm
-    tm = keep(hs.timer.doAfter(R.SNOOZE, function()
-      drop(tm)
-      if snoozes[it.id] ~= tm then return end
-      snoozes[it.id] = nil
-      -- 现读一次：这 10 分钟里在提醒事项 App 里标完成了、删了就不说；读失败按原来那条说
-      R.today(function(items)
-        if generation ~= alertGeneration or not R.config.alert then return end
-        local cur = items == nil and it or nil
-        for _, x in ipairs(items or {}) do if x.id == it.id then cur = x end end
-        if not cur then log("待办卡：稍后的那条已经不在了"); return end
-        if cur.due and cur.due > now() then log("待办卡：稍后的那条改到以后了"); return end   -- 改了时间：到时候自己的提醒会响
-        if away() or (gaming() and not desk()) then missed[#missed + 1] = cur; return end   -- 同 fire
-        speak(cur, POSE)                                 -- 再提醒一次算当场到点：带动作
-      end, true)
-    end))
-    snoozes[it.id] = tm
+    if mark(it) then Ledger.later(mark(it), now(), now() + R.SNOOZE) end
+    armSnooze(it, R.SNOOZE)
   elseif id == "dismiss" then
+    settle({ it })
     unsnooze(it.id)
   end
 end
@@ -555,7 +592,7 @@ end
 -- pose = 要的动作：当场到点给 POSE（看时间，say.lua 换成 success 反应）；回来补说给 nil，只出话（N.say），不补动作（和 #239 一样）
 local function say(body, it, group, pose)
   local d = desk()
-  if not d then return legacy(body) end
+  if not d then settle(group or { it }); return legacy(body) end
   local text = "到点了：" .. body
   local opts
   local generation = alertGeneration
@@ -573,6 +610,7 @@ local function say(body, it, group, pose)
     -- 按钮在真开口那一刻现算（say.lua 开口前调 retext）：等你停手、攒着补说的这阵里过了 R.LATE 就不给卡
     retext = function()
       if generation ~= alertGeneration or notified or gone then gone = true; return nil end   -- 已经发过通知（专注时、攒着到期）或不在了：补说时不再说
+      if not spoken and allSettled(group or { it }) then gone = true; return nil end           -- 扩展那边说过了
       local N = natsume()
       if N and N.skipWhileEdge and N.skipWhileEdge("到点提醒") then edged = true; return nil end
       edged = false
@@ -615,8 +653,8 @@ local function say(body, it, group, pose)
     --   被新的同一条顶掉、这句关掉了 → 不管
     --   其余（开会、勿扰、藏着、全屏、躲边、别的在用等太久、夏目没起来）→ 照以前改发系统通知（勿扰时系统自己收起）
     done = function(said, why)
+      if said then spoken = true; settle(group or { it }); return end
       if generation ~= alertGeneration then return end
-      if said then spoken = true; return end
       if gone then return end                            -- 补说前现读：已经不用说了（上面记过日志）
       if HELD[why] then
         queued = true
@@ -628,6 +666,7 @@ local function say(body, it, group, pose)
             drop(tm); holds[tm] = nil
             if generation ~= alertGeneration or spoken or gone or notified then return end
             notified = true                                -- 之后补报队列里这份就算轮到也不说（retext 认出来）
+            if theirs() then return end
             -- 还在打游戏（打过 R.HOLD 了）：不发通知（用户定的底线「不要影响我打游戏」），放进补说单，出游戏后 comeBack 补说（只出话）。
             -- 游戏时到点改走闸门以后（见 fire），打得久的都会到这里，以前只有碰巧的才会。
             -- 刚出游戏（出游戏在到期前 R.HOLD_GRACE 秒以内，或在到期和这一刻之间）也一样（#316 新机独立审查）：出游戏那一刻补报队列
@@ -649,6 +688,7 @@ local function say(body, it, group, pose)
                 local left = latest(items, group)
                 if #left == 0 then log("到点：攒着到期，那几条都已经不在了"); return end
                 log("到点：攒着到期，发通知")
+                settle(group)
                 notify(groupBody(left))
               end, true)
             end
@@ -658,6 +698,7 @@ local function say(body, it, group, pose)
               for _, x in ipairs(items or {}) do if x.id == it.id then cur = x end end
               if not cur or (cur.due and cur.due > now()) then log("到点：攒着到期，那条已经不在了"); return end
               log("到点：攒着到期，发通知")
+              settle({ it })
               notify(body)
             end, true)
           end))
@@ -670,12 +711,15 @@ local function say(body, it, group, pose)
       elseif why == "focus" then
         notified = true                                  -- say.lua 也攒了一份：补说时 retext 认出来不说
         log("到点（专注，发通知）")
+        settle(group or { it })
         notify(body)
       elseif why == "被新的顶掉" or why == "这句关掉了" then
+        settle(group or { it })
         log("到点：不说（%s）", tostring(why))
       else
         notified = true                                  -- 攒过又走到这里（补说时扩展不在了）：到期兜底不再发第二条
         log("到点（%s，发通知）", edged and "躲边" or tostring(why))
+        settle(group or { it })
         notify(body)
       end
     end,
@@ -691,9 +735,10 @@ function speak(it, pose) say(it.title or "", it, nil, pose) end
 -- 和聊天卡挡住同一路（#180 新机实测：以前先放进这边的补说单，回来补说带了「看时间」的反应和动作，声音也没出来）。
 -- 游戏打过 R.HOLD 还没出来（或到期前后刚出来、补报队列来不及说）：攒着到期不发通知，放进补说单，出游戏后补说一次（见 say 里的兜底）。
 -- 桌面互动不在（或旧的没有 say）：没有补报队列，照旧放进补说单，出游戏后补说
-local function fire(it)
-  alarms[it.id] = nil
-  if not R.config.alert then return end
+function fire(it)
+  alarms[it.id or ""] = nil
+  if not R.config.alert or theirs() or settled(it) then return end
+  if mark(it) then Ledger.wait(mark(it), now()) end
   if away() or (gaming() and not desk()) then missed[#missed + 1] = it; return end
   speak(it, POSE)
 end
@@ -727,6 +772,39 @@ function R.complete(id, cb, due)
   end)
 end
 
+local function sweep(items)
+  if not R.config.alert or theirs() then return end
+  local t = now()
+  local after = math.max(Ledger.since(), t - Ledger.SWEEP)
+  for _, it in ipairs(items or {}) do
+    local h = mark(it)
+    if h and not it.allDay and not snoozes[it.id] then
+      local e = Ledger.get(h)
+      if e and e.again then
+        if e.again > t then armSnooze(it, e.again - t) elseif it.due <= t then fire(it) end
+      elseif not e and it.due <= t and it.due > after then
+        fire(it)
+      end
+    end
+  end
+end
+
+local wasTheirs
+-- 薄壳问到扩展接了什么、或扩展不在了（desktop.owned）
+function R.ownedChanged()
+  local is = theirs()
+  if is == wasTheirs then return end
+  wasTheirs = is
+  if is then
+    cancelAlerts()
+  else
+    R.today(function(items)
+      planReminders(items)
+      sweep(items)
+    end, true)
+  end
+end
+
 function R.alertChanged()
   if R.config.alert then R.schedule() else cancelAlerts() end
 end
@@ -734,7 +812,8 @@ end
 function planReminders(items)
   if not items or not R.config.alert then return end
   local current = {}
-  for _, it in ipairs(items) do
+  -- 归扩展时不挂到点的计时器（名单照样读：启动器、聊天还用）
+  for _, it in ipairs(theirs() and {} or items) do
     if it.id and it.due and not it.allDay then current[it.id] = it end
   end
   for id, alarm in pairs(alarms) do
@@ -764,6 +843,7 @@ function R.schedule()
 end
 
 function comeBack(reuseRecentRead)
+  if theirs() then return end
   if replayTimer or not R.config.alert or #missed == 0 or away() or gaming() then return end
   local pending
   pending = hs.timer.doAfter(2, function()
@@ -780,7 +860,8 @@ function comeBack(reuseRecentRead)
       if replayTimer ~= pending then return end           -- 关掉到点提醒、插件停下（cancelAlerts 清掉了）
       replayTimer = nil
       if not R.config.alert or away() or gaming() then return end   -- 又走开了：补说单原样留着，下次回来再说
-      local list = latest(items, missed)
+      local list = {}
+      for _, x in ipairs(latest(items, missed)) do if not settled(x) then list[#list + 1] = x end end
       if #list < #missed then log("回来补说：%d 条已经不用说了", #missed - #list) end
       missed = {}
       if #list == 0 then return end
@@ -832,6 +913,7 @@ function R.start(ctx)
   -- 离开超过 5 分钟后回来（没锁屏的情况）：每 30 秒看一眼
   R.idleTimer = hs.timer.doEvery(30, function() if #missed > 0 and hs.host.idleTime() < 30 and not R.locked then comeBack() end end)
   ctx.on("desktop.game", function(on) if not on then gameEndAt = now(); comeBack() end end)
+  ctx.on("desktop.owned", R.ownedChanged)
   return R
 end
 
@@ -839,6 +921,7 @@ end
 function R.stop()
   lifecycle = lifecycle + 1
   cancelAlerts()
+  wasTheirs = nil
   if wakeTimer then wakeTimer:stop(); wakeTimer = nil end
   for _, t in pairs({ refreshTimer, R.firstRead, R.idleTimer }) do if t then t:stop() end end
   if wakeWatcher then wakeWatcher:stop() end
