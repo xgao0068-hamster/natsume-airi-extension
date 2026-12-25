@@ -18,8 +18,11 @@ export interface Song {
 export interface Part {
   seconds: number
   bpm: number
-  /** `drums`: kick and snare in turn. `floor`: a kick on each beat. `free`: a held chord and a free melody. */
-  style: 'drums' | 'floor' | 'free' | 'vocals' | 'noise'
+  /**
+   * `drums`: kick and snare in turn. `floor`: a kick on each beat. `free`: a held chord and a free melody.
+   * `broken`: the low drum comes late in each beat, and the others at its start and middle.
+   */
+  style: 'drums' | 'floor' | 'broken' | 'free' | 'vocals' | 'noise'
 }
 
 export interface SongOptions {
@@ -30,6 +33,8 @@ export interface SongOptions {
   fadeSeconds?: number
   /** How loud the drums are against the rest, 1 by default. */
   drums?: number
+  /** A chord is strummed between the beats, this loud. 1 is louder than the drums. */
+  strum?: number
 }
 
 function random(seed: number): () => number {
@@ -78,6 +83,9 @@ export function makeSong(parts: readonly Part[], options: SongOptions = {}): Son
   const note = (at: number, seconds: number, hz: number, level = 0.1): void => add(at, seconds, t => level * (sine(hz, t) + 0.4 * sine(hz * 2, t) + 0.2 * sine(hz * 3, t)) * soft(t, 0.025) * Math.exp(-t / 0.9) * soft(seconds - t, 0.04))
   const chord = (at: number, seconds: number, root: number): void => add(at, seconds, t => 0.022 * (sine(root, t) + sine(root * 1.2599, t) + sine(root * 1.4983, t)) * (1 + 0.15 * sine(0.23, t)) * soft(t, 0.4) * soft(seconds - t, 0.4))
 
+  /** A short, bright chord, as a small guitar gives it on the way up. */
+  const stab = (at: number, level: number): void => add(at, 0.14, t => level * (0.11 * (sine(523, t) + sine(659, t) + sine(784, t) + 0.6 * sine(1047, t)) + 0.05 * (next() * 2 - 1)) * Math.exp(-t / 0.045) * soft(t, 0.002))
+
   const SCALE = [392, 440, 494, 587, 659, 784]
   const ROOTS = [55, 73.4, 82.4, 61.7]
   const pitch = (): number => SCALE[Math.floor(next() * SCALE.length)]!
@@ -110,6 +118,8 @@ export function makeSong(parts: readonly Part[], options: SongOptions = {}): Son
           snare(hit(at))
         hat(hit(at), 0.05)
         hat(hit(at + beat / 2), part.style === 'floor' ? 0.08 : 0.04)
+        if (options.strum)
+          stab(hit(at + beat / 2), options.strum)
         bass(hit(at), beat * 0.45, root)
         if (next() < 0.35)
           bass(hit(at + beat / 2), beat * 0.35, root * 1.5)
@@ -123,6 +133,18 @@ export function makeSong(parts: readonly Part[], options: SongOptions = {}): Son
         }
         else if (roll < 0.9) {
           note(hit(at + beat / 2), beat, pitch(), 0.08)
+        }
+      }
+    }
+    else if (part.style === 'broken') {
+      const beat = 60 / part.bpm
+      for (let n = 0; start + n * beat < end - 0.01; n++) {
+        const at = start + n * beat
+        kick(at + beat * 0.79)
+        bass(at + beat * 0.79, beat * 0.2, ROOTS[0]!)
+        for (const share of [0, 0.5]) {
+          snare(at + beat * share)
+          stab(at + beat * share, 0.8)
         }
       }
     }
@@ -194,6 +216,9 @@ export const BEAT_CASES: readonly Case[] = [
   steady(160),
   steady(180),
   { name: 'quiet drums', make: () => makeSong([{ seconds: 40, bpm: 98, style: 'drums' }], { seed: 16, drums: 0.25 }) },
+  // The loudest hits are between the beats: what says where the beat is has to be more than loudness.
+  { name: 'strums louder than the drums', make: () => makeSong([{ seconds: 40, bpm: 96, style: 'drums' }], { seed: 31, drums: 0.15, strum: 2.5 }) },
+  { name: 'strums, barely any drums', make: () => makeSong([{ seconds: 40, bpm: 112, style: 'drums' }], { seed: 34, drums: 0.1, strum: 1.5 }) },
   { name: 'pickup', make: () => makeSong([{ seconds: 40, bpm: 100, style: 'drums' }], { seed: 11, pickup: 1.5 }) },
   { name: 'tempo change', make: () => makeSong([{ seconds: 40, bpm: 96, style: 'drums' }, { seconds: 40, bpm: 118, style: 'drums' }], { seed: 12 }) },
   { name: 'interlude', make: () => makeSong([{ seconds: 30, bpm: 110, style: 'drums' }, { seconds: 10, bpm: 0, style: 'free' }, { seconds: 30, bpm: 110, style: 'drums' }], { seed: 13 }) },
@@ -209,5 +234,7 @@ export const NO_BEAT_CASES: readonly Case[] = [
   { name: 'vocals only 3', make: () => makeSong([{ seconds: 45, bpm: 0, style: 'vocals' }], { seed: 601 }) },
   { name: 'vocals only 4', make: () => makeSong([{ seconds: 45, bpm: 0, style: 'vocals' }], { seed: 606 }) },
   { name: 'noise', make: () => makeSong([{ seconds: 40, bpm: 0, style: 'noise' }], { seed: 23 }) },
+  // No place of the beat is it for all instruments, so it is better not to move.
+  { name: 'broken rhythm', make: () => makeSong([{ seconds: 40, bpm: 81, style: 'broken' }], { seed: 25 }) },
   { name: 'free music', make: () => makeSong([{ seconds: 40, bpm: 0, style: 'free' }], { seed: 24 }) },
 ]

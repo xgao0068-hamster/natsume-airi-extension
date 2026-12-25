@@ -1,11 +1,15 @@
 /**
- * Follows the beat in the loudness of the sound. It does not guess anew each time: how well the sound repeats
+ * Follows the beat in the sound, by where `beats.swift` says that something begins in it. It does not guess
+ * anew each time: how well the sound repeats
  * only proposes tempos, and a tempo is taken when the same beat was found several times in a row. From then on
  * the next beat is predicted, and the prediction is moved a little by what is heard. When the beat cannot be
  * heard it goes on for a few seconds at the last tempo, and then it stops. When the sound has a beat that is
- * not the predicted one (another song, another tempo), it stops at once. It runs no program, so a test can
- * run it.
+ * not the predicted one (another song, another tempo), it stops at once. Where the hits are does not say
+ * which of them are the beat, so that is asked apart (`beat-side.ts`), and nothing is told while it is not
+ * clear. It runs no program, so a test can run it.
  */
+import { Choice, compare, MARKS, straightness } from './beat-side'
+
 
 /** What the tracker follows. `at` is the time of a strong beat, in milliseconds since 1970. */
 export interface Tracked {
@@ -19,7 +23,7 @@ export interface Tracked {
 /** The tempo is looked for in this much of the past. */
 export const WINDOW_MS = 8000
 /** Nothing is told of less than this. */
-export const MIN_MS = 3000
+export const MIN_MS = 2500
 export const ESTIMATE_EVERY_MS = 500
 /** The same beat has to be found this often in a row before it is taken. */
 export const AGREE = 3
@@ -50,12 +54,26 @@ const MIN_STRENGTH = 0.18
 /** Two findings of the beat that are this close are the same one. */
 const SAME_PERIOD = 0.045
 const SAME_PHASE_MS = 55
-/** This much more halfway between the beats than on them, and the beats are not those. */
-const OFF_BEAT_MORE = 1.35
+/** When she moves over to the other place, she rests for this many of her moves first. */
+const REST_MOVES = 1.5
+/**
+ * A shorter finding is the beat rather than a longer one when its places are this much as strong, and the sound
+ * repeats this much as clearly after it. Half as long: what is between the places of the longer one are beats
+ * too. Two thirds as long: the longer one is a dotted rhythm, a beat and a half, and every other one of its
+ * places is off the beat.
+ */
+const SHORTER = [1 / 2, 2 / 3]
+const SHORTER_SCORE = 0.8
+const SHORTER_REPEAT = 0.85
+/** The other one of two beats has to be this clearly the better one to be taken. */
+const PAIR_OVER = 0.15
 /** A break in the pieces that is longer than this is time that was not heard. */
 const GAP_MS = 120
-/** The rise is in the piece in which a hit begins, and the hit is on the average this far into it. */
-const ONSET_LATE = 0.3
+/**
+ * A hit shows most in the piece after the one in which it begins, so it is placed this many pieces from the
+ * start of the piece where it shows.
+ */
+const ONSET_LATE = -0.65
 
 interface Grid {
   /** The time of one beat, in milliseconds since 1970. */
@@ -79,9 +97,14 @@ const offsetOf = (value: number, period: number): number => value - Math.round(v
 
 /** The rise of the loudness of the last while, and what can be asked of it. */
 interface Heard {
-  /** The rise of each piece, with each hit sharpened and then spread over its neighbors. */
+  /** The numbers of `beats.swift` that say where something begins, sharpened the same way. */
+  marks: number[][]
+  /**
+   * How much begins in each piece, in all bands together, with each hit sharpened and then spread over its
+   * neighbors. It repeats much more clearly than the rise of the loudness, under chords that are held.
+   */
   rise: number[]
-  /** The same of the low end alone: the drum and the bass, which keep the beat. */
+  /** The same of the lowest band alone: the low drum, which keeps the beat. */
   low: number[]
   /** Whether the piece was heard. */
   there: boolean[]
@@ -263,16 +286,21 @@ function same(a: Grid, b: Grid): boolean {
   // Close to the border of the two, one finding may take every beat of a pair that the other one takes.
   if (Math.abs(moveA - moveB) / moveA >= SAME_PERIOD)
     return false
-  return Math.abs(offsetOf(a.at - b.at, Math.min(a.beat, b.beat))) < SAME_PHASE_MS
+  return Math.abs(offsetOf(a.at - b.at, Math.min(a.beat, b.beat) / 2)) < SAME_PHASE_MS
 }
 
 export class BeatTracker {
   private rise: number[] = []
-  private lowRise: number[] = []
+  private marks: number[][] = Array.from({ length: MARKS }, () => [])
+  /** Whether the beat is where the hits are (0), or half a beat after them (1). */
+  private side = new Choice()
+  /** The place that was told last, and until when she rests after a change of it. */
+  private told: 0 | 1 | undefined
+  private restUntil = 0
+  /** How much speaks for the other one of two beats, when she moves on every second one. */
+  private pairLean = 0
   private there: boolean[] = []
   private recent: number[] = []
-  private lastLow: number | undefined
-  private lastFull: number | undefined
   /** The loudness of the last half minute or so. */
   private usual: number | undefined
   private hop = 0
@@ -285,37 +313,32 @@ export class BeatTracker {
 
   reset(): void {
     this.rise = []
-    this.lowRise = []
+    this.marks = Array.from({ length: MARKS }, () => [])
+    this.restart()
     this.there = []
     this.recent = []
-    this.lastLow = this.lastFull = this.usual = this.newest = undefined
+    this.usual = this.newest = undefined
     this.sinceEstimate = this.heardMs = 0
     this.pending = this.locked = undefined
   }
 
   /** `'none'`: enough was heard and it has no clear beat. `undefined`: there is nothing new to say. */
-  push(t: number, hop: number, low: readonly number[], full: readonly number[]): Tracked | 'none' | undefined {
+  push(t: number, hop: number, full: readonly number[], marks: readonly (readonly number[])[]): Tracked | 'none' | undefined {
     this.hop = hop
     this.clock(t)
-    for (let i = 0; i < low.length; i++) {
+    for (let i = 0; i < full.length; i++) {
       this.usual = this.usual === undefined ? full[i]! : this.usual + (full[i]! - this.usual) * (hop / 30_000)
-      // The rise counts against the loudness of the song, so that a quiet song has a beat too.
-      const floor = Math.max(0.004, 0.2 * this.usual)
-      const a = Math.log(low[i]! + floor)
-      const b = Math.log(full[i]! + floor)
-      const lowRise = Math.max(0, a - (this.lastLow ?? a))
-      this.lowRise.push(lowRise)
-      this.rise.push(lowRise + 0.8 * Math.max(0, b - (this.lastFull ?? b)))
+      this.marks.forEach((list, k) => list.push(marks[i]?.[k] ?? 0))
+      // Where something begins in the four bands: kick, body, middle, top.
+      this.rise.push(this.marks.slice(0, 4).reduce((sum, list) => sum + list.at(-1)!, 0))
       this.there.push(true)
-      this.lastLow = a
-      this.lastFull = b
       this.recent.push(full[i]!)
     }
-    this.newest = this.newest! + low.length * hop
+    this.newest = this.newest! + full.length * hop
     this.trim()
     this.recent.splice(0, Math.max(0, this.recent.length - Math.round(2000 / hop)))
-    this.sinceEstimate += low.length * hop
-    this.heardMs += low.length * hop
+    this.sinceEstimate += full.length * hop
+    this.heardMs += full.length * hop
     if (this.sinceEstimate < ESTIMATE_EVERY_MS || this.heardMs < MIN_MS)
       return undefined
     this.sinceEstimate = 0
@@ -340,11 +363,10 @@ export class BeatTracker {
     const missed = Math.min(Math.round(off / this.hop), Math.round(WINDOW_MS / this.hop))
     for (let i = 0; i < missed; i++) {
       this.rise.push(0)
-      this.lowRise.push(0)
+      this.marks.forEach(list => list.push(0))
       this.there.push(false)
     }
     this.newest = t - this.hop
-    this.lastLow = this.lastFull = undefined
     if (this.locked)
       this.locked.goodAt += off
   }
@@ -354,7 +376,7 @@ export class BeatTracker {
     if (extra <= 0)
       return
     this.rise.splice(0, extra)
-    this.lowRise.splice(0, extra)
+    this.marks.forEach(list => list.splice(0, extra))
     this.there.splice(0, extra)
   }
 
@@ -372,9 +394,12 @@ export class BeatTracker {
       return out.map((item, i) => 0.25 * (out[i - 1] ?? 0) + 0.5 * item + 0.25 * (out[i + 1] ?? 0))
     }
     const rise = sharpen(this.rise)
+    // The change of the notes, the last one, is a measure of its own already.
+    const marks = this.marks.map((list, k) => k < MARKS - 1 ? sharpen(list) : list)
     return {
+      marks,
       rise,
-      low: sharpen(this.lowRise),
+      low: marks[0]!,
       there: this.there,
       mean: mean(rise.filter((_, i) => this.there[i])),
       newest: this.newest! + ONSET_LATE * this.hop,
@@ -389,20 +414,39 @@ export class BeatTracker {
     if (this.locked && !this.follow(heard, searched))
       return 'none'
     if (!this.locked) {
-      const best = searched().find(good)
+      const first = searched().find(good)
+      const best = first && this.shorter(first, searched())
       if (!best) {
         this.pending = undefined
         return 'none'
       }
       // The same beat, also when this time another one came out a little above it.
-      const agrees = this.pending && searched().find(item => good(item) && same(item, this.pending!))
-      this.pending = agrees ? { ...agrees, count: this.pending!.count + 1 } : { ...best, count: 1 }
+      const agrees = this.pending && [best, ...searched()].find(item => good(item) && same(item, this.pending!))
+      // A longer piece of the beat that was found first does not stay when the beat itself shows.
+      const longer = agrees && best.beat < agrees.beat * 0.9 && this.shorter(agrees, [best]) === best
+      this.pending = longer ? { ...best, count: this.pending!.count } : agrees ? { ...agrees, count: this.pending!.count + 1 } : { ...best, count: 1 }
       if (this.pending.count < (this.pending.repeat >= CLEAR_REPEAT ? AGREE : AGREE_UNCLEAR))
         return 'none'
       this.lock(heard, this.pending)
       this.pending = undefined
     }
     return this.tell(heard)
+  }
+
+  /** The shorter beat of the sound, when `found` is a longer piece of it. */
+  private shorter(found: Found, all: readonly Found[]): Found {
+    return all.find(item => good(item)
+      && SHORTER.some(share => Math.abs(item.beat / (found.beat * share) - 1) < SAME_PERIOD)
+      && item.score >= SHORTER_SCORE * found.score
+      && item.repeat >= SHORTER_REPEAT * found.repeat) ?? found
+  }
+
+  /** Nothing is known about the sides of a new beat. */
+  private restart(): void {
+    this.side = new Choice()
+    this.told = undefined
+    this.restUntil = 0
+    this.pairLean = 0
   }
 
   private lock(heard: Heard, found: Grid): void {
@@ -412,6 +456,7 @@ export class BeatTracker {
     const at = count === 2 && weight(found.at + found.beat, 2) > weight(found.at, 2) ? found.at + found.beat : found.at
     const move = found.beat * count
     const strong = weight(at + move, count * 2) > weight(at, count * 2) ? at + move : at
+    this.restart()
     this.locked = { at, beat: found.beat, every: count, strong: offsetOf(strong - at, move * 2) === 0 ? 0 : 1, goodAt: heard.newest, wrong: 0, since: 0, strength: onBeats(heard, heard.rise, { at, beat: found.beat }, 4000) }
   }
 
@@ -447,9 +492,7 @@ export class BeatTracker {
     const other = best && !found.some(item => good(item) && this.fits(item))
     // Or the drum is heard still, but not where it was predicted: it is faster or slower now.
     const elsewhere = (recent ?? 1) < 0.6 && between(heard, grid, grid.strength, 2500) >= 2
-    // Or halfway between the predicted beats there is clearly more of the drum: it was taken off the beat.
-    const offBeat = look && weigh(heard, { at: grid.at + grid.beat / 2, beat: grid.beat }) > OFF_BEAT_MORE * weigh(heard, grid)
-    if (elsewhere || offBeat || (other && (!holds || (recent ?? 1) < 0.6)))
+    if (elsewhere || (other && (!holds || (recent ?? 1) < 0.6)))
       grid.wrong += 1
     else if (look)
       grid.wrong = Math.max(0, grid.wrong - 1)
@@ -470,13 +513,35 @@ export class BeatTracker {
     const theirs = found.beat * every(found.beat)
     // Also a finding of every second of her moves, or of twice as many, puts them at the same times.
     const near = [0.5, 1, 2].some(ratio => Math.abs(theirs - move * ratio) / (move * ratio) < SAME_PERIOD)
-    return near && Math.abs(offsetOf(found.at - grid.at, grid.beat)) < SAME_PHASE_MS * 1.3
+    // Also one half a beat off: which of the two is the beat is not asked here.
+    return near && Math.abs(offsetOf(found.at - grid.at, grid.beat / 2)) < SAME_PHASE_MS * 1.3
   }
 
-  private tell(heard: Heard): Tracked {
+  /** `'none'`: it is not clear which hits are the beat, or she rests before she moves over. */
+  private tell(heard: Heard): Tracked | 'none' {
     const grid = this.locked!
+    const half = grid.beat / 2
+    const side = this.side.take(compare(heard, grid.at, grid.beat, half), heard.newest)
+    const uneven = this.side.uneven(straightness(heard, grid.at + this.side.leaning * half, grid.beat))
+    if (side === undefined || uneven)
+      return 'none'
     const move = grid.beat * grid.every
-    const strong = grid.at + grid.strong * move
+    if (this.told !== undefined && side !== this.told)
+      this.restUntil = heard.newest + move * REST_MOVES
+    this.told = side
+    // Of two beats, the one that she moves on is checked as well.
+    if (grid.every === 2) {
+      const pair = compare(heard, grid.at + side * half, move, grid.beat)
+      this.pairLean += ((pair ?? 0) - this.pairLean) * 0.15
+      if (this.pairLean < -PAIR_OVER) {
+        grid.at += grid.beat
+        this.pairLean = -this.pairLean
+        this.restUntil = heard.newest + move * REST_MOVES
+      }
+    }
+    if (heard.newest < this.restUntil)
+      return 'none'
+    const strong = grid.at + side * half + grid.strong * move
     const at = strong + Math.floor((heard.newest - strong) / (move * 2)) * move * 2
     const one = onBeats(heard, heard.rise, { at, beat: grid.beat }, 4000, grid.every * 2)
     const two = onBeats(heard, heard.rise, { at: at + move, beat: grid.beat }, 4000, grid.every * 2)

@@ -11,6 +11,7 @@ import type { BeatEstimate, BeatPermission } from '../shared/desk'
 import type { Tracked } from './beat-tracker'
 import type { Scheduler } from './say'
 
+import { MARKS } from './beat-side'
 import { BeatTracker } from './beat-tracker'
 
 /** The loudness below which a piece is silence. */
@@ -33,11 +34,13 @@ const MAX_LATENCY_MS = 3000
 
 export type BeatLine
   = | { kind: 'permission', granted: boolean }
-    | { kind: 'sound', t: number, hop: number, low: number[], full: number[], latency?: number }
+    | { kind: 'sound', t: number, hop: number, full: number[], marks: number[][], latency?: number }
     | { kind: 'failed' }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const loudness = (value: unknown): value is number[] => Array.isArray(value) && value.length <= 64 && value.every(finite)
+/** The numbers of each piece that say where something begins (see `beats.swift`). */
+const marked = (value: unknown, pieces: number): value is number[][] => Array.isArray(value) && value.length === pieces && value.every(item => loudness(item) && item.length === MARKS)
 
 /** `undefined` for a line that is not one of these. */
 export function parseBeatLine(line: string): BeatLine | undefined {
@@ -54,9 +57,9 @@ export function parseBeatLine(line: string): BeatLine | undefined {
     return { kind: 'failed' }
   if (value?.kind !== 'sound')
     return undefined
-  const { t, hop, low, full, latency } = value
-  if (finite(t) && finite(hop) && hop > 5 && hop < 100 && loudness(low) && loudness(full) && low.length === full.length)
-    return { kind: 'sound', t, hop, low, full, ...(finite(latency) && latency > 0 && latency <= MAX_LATENCY_MS ? { latency } : {}) }
+  const { t, hop, full, marks, latency } = value
+  if (finite(t) && finite(hop) && hop > 5 && hop < 100 && loudness(full) && marked(marks, full.length))
+    return { kind: 'sound', t, hop, full, marks, ...(finite(latency) && latency > 0 && latency <= MAX_LATENCY_MS ? { latency } : {}) }
   return undefined
 }
 
@@ -197,7 +200,7 @@ export function createBeats(deps: BeatsDeps) {
       retrySeconds = RETRY_SECONDS
       failures = 0
     }
-    const found = tracker.push(line.t, line.hop, line.low, line.full)
+    const found = tracker.push(line.t, line.hop, line.full, line.marks)
     if (found === 'none')
       untell()
     else if (found !== undefined)

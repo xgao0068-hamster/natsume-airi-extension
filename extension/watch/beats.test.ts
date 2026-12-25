@@ -1,6 +1,6 @@
 /**
- * The beat of the sound: how a tempo and a beat are found in the loudness, and when `natsume-beats` runs at
- * all. The sound is made up: a short thump at each beat.
+ * The beat of the sound: how a tempo and a beat are found in what begins in it, and when `natsume-beats` runs
+ * at all. The sound is made up: a short thump of a low drum at each beat.
  */
 import type { Tracked } from './beat-tracker'
 import type { BeatState } from './beats'
@@ -15,18 +15,19 @@ import { FakeTime } from './test-support'
 const HOP = 1024 / 48
 
 /** Four pieces from `from` on: a thump of the low end at each beat, a stronger one on every second beat. */
-function piece(from: number, period: number, origin: number, accent = 0): { t: number, low: number[], full: number[] } {
-  const low: number[] = []
+function piece(from: number, period: number, origin: number, accent = 0): { t: number, full: number[], marks: number[][] } {
   const full: number[] = []
+  const marks: number[][] = []
   for (let i = 0; i < 4; i++) {
     const at = from + i * HOP - origin
     const beat = Math.floor(at / period)
     const into = at - beat * period
     const thump = into >= 0 && into < HOP ? 0.3 * (1 + (beat % 2 === 0 ? accent : -accent)) : 0
-    low.push(0.01 + thump)
     full.push(0.05 + thump)
+    // Kick, body, middle, top, new note, change of the notes.
+    marks.push([3 * thump, thump, 0, 0, thump, 0])
   }
-  return { t: from, low, full }
+  return { t: from, full, marks }
 }
 
 /** What the tracker says of `seconds` of thumps. */
@@ -34,8 +35,8 @@ function track(period: number, seconds: number, accent = 0): Array<Tracked | 'no
   const tracker = new BeatTracker()
   const out: Array<Tracked | 'none'> = []
   for (let t = 100_000; t < 100_000 + seconds * 1000; t += 4 * HOP) {
-    const { low, full } = piece(t, period, 100_000, accent)
-    const found = tracker.push(t, HOP, low, full)
+    const { full, marks } = piece(t, period, 100_000, accent)
+    const found = tracker.push(t, HOP, full, marks)
     if (found !== undefined)
       out.push(found)
   }
@@ -72,7 +73,8 @@ describe('the tracker of the beat', () => {
     const out: Array<Tracked | 'none'> = []
     for (let t = 0; t < 12_000; t += 4 * HOP) {
       const level = [0.1, 0.1, 0.1, 0.1].map(value => value + 0.002 * next())
-      const found = tracker.push(t, HOP, level, level)
+      const marks = level.map(() => [0.002 * next(), 0.002 * next(), 0.002 * next(), 0.002 * next(), 0.002 * next(), 0])
+      const found = tracker.push(t, HOP, level, marks)
       if (found !== undefined)
         out.push(found)
     }
@@ -101,9 +103,9 @@ function world() {
   const play = (seconds: number, level = 1, latency?: number): void => {
     const start = time.now() * 1000
     for (let t = start; t < start + seconds * 1000; t += 4 * HOP) {
-      const { low, full } = piece(t, 500, 0)
+      const { full, marks } = piece(t, 500, 0)
       time.advance(4 * HOP / 1000)
-      runs.at(-1)!.line({ kind: 'sound', t, hop: HOP, low: low.map(value => value * level), full: full.map(value => value * level), ...(latency ? { latency } : {}) })
+      runs.at(-1)!.line({ kind: 'sound', t, hop: HOP, full: full.map(value => value * level), marks: marks.map(piece => piece.map(value => value * level)), ...(latency ? { latency } : {}) })
     }
   }
   const granted = (): void => runs.at(-1)!.line({ kind: 'permission', granted: true })
@@ -232,11 +234,15 @@ describe('when the sound is listened to', () => {
 describe('the lines of natsume-beats', () => {
   it('reads only what it knows', () => {
     expect(parseBeatLine('{"kind":"permission","granted":true}')).toEqual({ kind: 'permission', granted: true })
-    expect(parseBeatLine('{"kind":"sound","t":1,"hop":21.3,"low":[0.1],"full":[0.2]}')).toBeDefined()
-    expect(parseBeatLine('{"kind":"sound","t":1,"hop":21.3,"low":[0.1],"full":[]}')).toBeUndefined()
-    expect(parseBeatLine('{"kind":"sound","t":1,"hop":0,"low":[],"full":[]}')).toBeUndefined()
+    const marks = '"marks":[[0.1,0,0,0,0,0]]'
+    expect(parseBeatLine(`{"kind":"sound","t":1,"hop":21.3,"full":[0.2],${marks}}`)).toBeDefined()
+    expect(parseBeatLine(`{"kind":"sound","t":1,"hop":21.3,"full":[],${marks}}`)).toBeUndefined()
+    expect(parseBeatLine('{"kind":"sound","t":1,"hop":0,"full":[],"marks":[]}')).toBeUndefined()
+    // Six numbers for each piece, or the line is not one of these.
+    expect(parseBeatLine('{"kind":"sound","t":1,"hop":21.3,"full":[0.2]}')).toBeUndefined()
+    expect(parseBeatLine('{"kind":"sound","t":1,"hop":21.3,"full":[0.2],"marks":[[0.1]]}')).toBeUndefined()
     expect(parseBeatLine('not json')).toBeUndefined()
-    const sound = '"kind":"sound","t":1,"hop":21.3,"low":[0.1],"full":[0.2]'
+    const sound = `"kind":"sound","t":1,"hop":21.3,"full":[0.2],${marks}`
     expect(parseBeatLine(`{${sound},"latency":180}`)).toMatchObject({ latency: 180 })
     // A latency that no output device has is left out.
     expect(parseBeatLine(`{${sound},"latency":5000}`)).not.toHaveProperty('latency')

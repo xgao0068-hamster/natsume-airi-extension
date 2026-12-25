@@ -1,7 +1,7 @@
-// The sound that the Mac plays, as two numbers for each short piece of time: the loudness of all of it and of
-// its low end. The watch process finds the beat in them (`beats.ts`). No audio leaves this program, nothing is
-// written to disk, and no picture is read. Each line also says how long the output device takes until the
-// sound is heard, when CoreAudio can tell.
+// The sound that the Mac plays, as seven numbers for each short piece of time: its loudness, and six that say
+// where something begins in it (see `Marks`). The watch process finds the beat in
+// them (`beats.ts`). No audio leaves this program, nothing is written to disk, and no picture is read. Each line
+// also says how long the output device takes until the sound is heard, when CoreAudio can tell.
 //
 // It uses ScreenCaptureKit, which needs "Screen & System Audio Recording". The program never asks for it and
 // never changes it: without it, it says so and ends. A stream of ScreenCaptureKit always has a picture. Here
@@ -10,6 +10,7 @@
 // Usage: natsume-beats --check
 //        natsume-beats --listen <pid of the parent> <pid of the application>
 // Each prints one JSON object on a line. `--listen` ends when its input closes or its parent goes.
+import Accelerate
 import AVFoundation
 import CoreAudio
 import CoreGraphics
@@ -22,8 +23,6 @@ import ScreenCaptureKit
 private let sampleRate = 48_000.0
 private let hopSamples = 1024
 private let hopsPerLine = 4
-/// The corner of the one-pole filter that keeps the low end: the kick and the bass.
-private let lowShare = 1.0 - exp(-2.0 * Double.pi * 150.0 / sampleRate)
 
 private func emit(_ packet: [String: Any]) {
     do {
@@ -80,16 +79,116 @@ private func outputLatency() -> Double {
     return frames / rate * 1000
 }
 
+/// Six numbers for each piece: where something begins in the low end (the kick), above it (the body of a drum,
+/// a bass), in the middle, and at the top (hats, claps), and in the notes of the bass, with how far these notes
+/// changed. They are the same as `scripts/lib/beat-marks.ts` computes for the gauge and the specs: change both
+/// together.
+private final class Marks {
+    private static let order = 12
+    private static let size = 1 << order
+    /// Kick, body, middle, top, in hertz.
+    private static let bands: [(Double, Double)] = [(30, 150), (150, 400), (400, 1500), (5000, 16000)]
+    /// Each sound is read as if its usual loudness were this one, so that a quiet song marks as much as a loud one.
+    private static let level = 0.15
+    /// A sound that is quieter than this is not raised further.
+    private static let quietest = 0.008
+    /// The usual loudness is that of about the last this many pieces, half a minute.
+    private static let usualPieces = 1400
+    private static let noteLag = 3
+    private static let turnSpan = 12
+
+    private let setup = vDSP_create_fftsetupD(vDSP_Length(Marks.order), FFTRadix(kFFTRadix2))!
+    private let window: [Double] = (0..<Marks.size).map { 0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(Marks.size)) }
+    private var recent = [Double](repeating: 0, count: Marks.size)
+    private var before: [Double] = []
+    private var usual = 0.0
+    private var pieces = 0
+    private var notes: [[Double]] = []
+    private var logs: [[Double]] = []
+
+    private static func bin(_ hz: Double) -> Int { Int((hz * Double(size) / sampleRate).rounded(.up)) }
+
+    private static func noteOf(_ hz: Double) -> Int {
+        ((Int((12 * log2(hz / 440)).rounded()) % 12) + 12) % 12
+    }
+
+    func read(_ piece: [Double]) -> [Double] {
+        recent.removeFirst(piece.count)
+        recent.append(contentsOf: piece)
+        let power = piece.reduce(0.0) { $0 + $1 * $1 }
+        pieces = min(pieces + 1, Marks.usualPieces)
+        usual += ((power / Double(piece.count)).squareRoot() - usual) / Double(pieces)
+        let gain = Marks.level / max(Marks.quietest, usual)
+
+        var real = [Double](repeating: 0, count: Marks.size)
+        var imaginary = real
+        for index in 0..<Marks.size { real[index] = recent[index] * window[index] }
+        real.withUnsafeMutableBufferPointer { realPointer in
+            imaginary.withUnsafeMutableBufferPointer { imaginaryPointer in
+                var split = DSPDoubleSplitComplex(realp: realPointer.baseAddress!, imagp: imaginaryPointer.baseAddress!)
+                vDSP_fft_zipD(setup, &split, 1, vDSP_Length(Marks.order), FFTDirection(kFFTDirection_Forward))
+            }
+        }
+        // A sine of full scale comes out near 1.
+        let size = (0..<(Marks.size / 2)).map { hypot(real[$0], imaginary[$0]) * 4 / Double(Marks.size) * gain }
+        let compressedSize = size.map { log1p(100 * $0) }
+
+        var marks = Marks.bands.map { band -> Double in
+            let first = Marks.bin(band.0)
+            let end = Marks.bin(band.1)
+            var rise = 0.0
+            if !before.isEmpty {
+                for index in first..<end { rise += max(0, compressedSize[index] - before[index]) }
+            }
+            return rise / Double(end - first)
+        }
+        before = compressedSize
+
+        var note = [Double](repeating: 0, count: 12)
+        for index in Marks.bin(40)..<Marks.bin(250) {
+            note[Marks.noteOf(Double(index) * sampleRate / Double(Marks.size))] += size[index]
+        }
+        let compressed = note.map { log1p(30 * $0) }
+        if logs.count >= Marks.noteLag {
+            let earlier = logs[logs.count - Marks.noteLag]
+            marks.append(zip(compressed, earlier).reduce(0.0) { $0 + max(0, $1.0 - $1.1) })
+        } else {
+            marks.append(0)
+        }
+        notes.append(note)
+        logs.append(compressed)
+
+        var turn = 0.0
+        if notes.count >= 2 * Marks.turnSpan {
+            func sum(_ from: Int) -> [Double] {
+                var total = [Double](repeating: 0, count: 12)
+                for item in notes[from..<(from + Marks.turnSpan)] {
+                    for key in 0..<12 { total[key] += item[key] }
+                }
+                var norm = total.reduce(0.0) { $0 + $1 * $1 }.squareRoot()
+                if norm == 0 { norm = 1 }
+                return total.map { $0 / norm }
+            }
+            let alike = zip(sum(0), sum(Marks.turnSpan)).reduce(0.0) { $0 + $1.0 * $1.1 }
+            turn = alike > 0 ? max(0, 1 - alike) : 0
+            notes.removeFirst()
+            logs.removeFirst()
+        }
+        marks.append(turn)
+        return marks
+    }
+}
+
 private final class Listener: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "natsume.beats")
     private var running: SCStream?
 
-    private var filtered = 0.0
-    private var sumLow = 0.0
     private var sumFull = 0.0
     private var count = 0
-    private var low: [Double] = []
     private var full: [Double] = []
+    private var marks: [[Double]] = []
+    private let reader = Marks()
+    private var piece: [Double] = []
     /// The time of the first piece that waits, in milliseconds since 1970.
     private var start = 0.0
     private var latency = 0.0
@@ -109,14 +208,13 @@ private final class Listener: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private func add(_ sample: Double) {
-        filtered += lowShare * (sample - filtered)
-        sumLow += filtered * filtered
         sumFull += sample * sample
+        piece.append(sample)
         count += 1
         if count < hopSamples { return }
-        low.append(rounded((sumLow / Double(hopSamples)).squareRoot()))
         full.append(rounded((sumFull / Double(hopSamples)).squareRoot()))
-        sumLow = 0
+        marks.append(reader.read(piece).map(rounded))
+        piece.removeAll(keepingCapacity: true)
         sumFull = 0
         count = 0
     }
@@ -132,17 +230,17 @@ private final class Listener: NSObject, SCStreamOutput, SCStreamDelegate {
         // A time that makes no sense: the buffer is taken as captured just before it arrived.
         let usual = Double(sampleBuffer.numSamples) / sampleRate
         let ago = age.isFinite && age > -0.5 && age < 2 ? age : usual
-        let waiting = Double(low.count * hopSamples + count) / sampleRate
+        let waiting = Double(full.count * hopSamples + count) / sampleRate
         start = (Date().timeIntervalSince1970 - ago - waiting) * 1000
     }
 
     private func flush() {
-        if low.count < hopsPerLine { return }
+        if full.count < hopsPerLine { return }
         let hop = Double(hopSamples) / sampleRate * 1000
-        emit(["kind": "sound", "t": start.rounded(), "hop": hop, "low": low, "full": full, "latency": latency.rounded()])
-        start += Double(low.count) * hop
-        low.removeAll(keepingCapacity: true)
+        emit(["kind": "sound", "t": start.rounded(), "hop": hop, "full": full, "marks": marks, "latency": latency.rounded()])
+        start += Double(full.count) * hop
         full.removeAll(keepingCapacity: true)
+        marks.removeAll(keepingCapacity: true)
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {

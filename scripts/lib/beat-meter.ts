@@ -11,12 +11,12 @@ import type { Scheduler } from '../../extension/watch/say'
 import { Accompany } from '../../extension/main/life/accompany'
 import { createGroove } from '../../extension/stage/src/groove'
 import { createBeats } from '../../extension/watch/beats'
+import { createMarks } from './beat-marks'
 
 const SAMPLE_RATE = 48_000
-/** As in `beats.swift`: the pieces, the pieces in a line, and the corner of the filter for the low end. */
+/** As in `beats.swift`: the pieces, and the pieces in a line. */
 const HOP_SAMPLES = 1024
 const HOPS_PER_LINE = 4
-const LOW_SHARE = 1 - Math.exp(-2 * Math.PI * 150 / SAMPLE_RATE)
 const HOP_MS = HOP_SAMPLES / SAMPLE_RATE * 1000
 const FRAME_MS = 1000 / 60
 /** From the step of a frame to the eye: about one refresh of a display and a little. */
@@ -34,33 +34,30 @@ const FADE_MS = 1500
 /** After a part with a beat ends, she may keep it for this long, and lands on the beats that would follow. */
 const COAST_S = 4
 
-export interface Line { t: number, hop: number, low: number[], full: number[] }
+export interface Line { t: number, hop: number, full: number[], marks: number[][] }
 
 /** The lines of `natsume-beats` for these samples. `t` counts from the first sample, in milliseconds. */
 export function sliceSound(samples: Float32Array): Line[] {
   const lines: Line[] = []
   const rounded = (value: number): number => Math.round(value * 100_000) / 100_000
-  let filtered = 0
-  let sumLow = 0
   let sumFull = 0
   let count = 0
-  let low: number[] = []
   let full: number[] = []
+  let marks: number[][] = []
+  const mark = createMarks(SAMPLE_RATE)
   let pieces = 0
   for (const sample of samples) {
-    filtered += LOW_SHARE * (sample - filtered)
-    sumLow += filtered * filtered
     sumFull += sample * sample
     if (++count < HOP_SAMPLES)
       continue
-    low.push(rounded(Math.sqrt(sumLow / HOP_SAMPLES)))
     full.push(rounded(Math.sqrt(sumFull / HOP_SAMPLES)))
-    sumLow = sumFull = count = 0
+    sumFull = count = 0
+    marks.push(mark(samples.subarray(pieces * HOP_SAMPLES, (pieces + 1) * HOP_SAMPLES)))
     pieces++
-    if (low.length === HOPS_PER_LINE) {
-      lines.push({ t: (pieces - HOPS_PER_LINE) * HOP_MS, hop: HOP_MS, low, full })
-      low = []
+    if (full.length === HOPS_PER_LINE) {
+      lines.push({ t: (pieces - HOPS_PER_LINE) * HOP_MS, hop: HOP_MS, full, marks })
       full = []
+      marks = []
     }
   }
   return lines
@@ -221,7 +218,7 @@ export function runSound(samples: Float32Array, options: RunOptions = {}): Run {
   })
 
   for (const line of sliceSound(samples)) {
-    const end = line.t + line.low.length * line.hop
+    const end = line.t + line.full.length * line.hop
     const t = START_MS + line.t + chance() * (options.jitterMs ?? 0)
     after(end + DELIVERY_MS, () => listener?.(JSON.stringify({ kind: 'sound', ...line, t, ...(options.latencyMs ? { latency: options.latencyMs } : {}) })))
   }
@@ -285,6 +282,10 @@ export interface Score {
   p90: number
   /** The share of the landings within `ON_BEAT_MS` of a beat. */
   onBeat: number
+  /** The share of the landings nearer to the middle between two beats than to either of them. */
+  halfBeat: number
+  /** How late the landings are in the middle, in milliseconds: below 0 when they come early. */
+  median: number
   /** The share of the time with a beat in which she kept one. */
   locked: number
   /** From the first beat to the first beat that was told, in seconds. */
@@ -319,8 +320,21 @@ export function scoreRun(run: Run, beats: readonly number[], sections: ReadonlyA
     for (let at = last + step; at < Math.min(next - step / 2, last + COAST_S); at += step)
       heard.push(at + late)
   }
-  const distance = (at: number): number => heard.reduce((best, beat) => Math.min(best, Math.abs(at - beat)), Infinity) * 1000
-  const errors = run.landings.map(landing => distance(landing.at))
+  heard.sort((a, b) => a - b)
+  const usual = percentile(heard.slice(1).map((beat, i) => beat - heard[i]!), 0.5)
+  /** From the nearest beat to the landing, in milliseconds, and whether it is nearer the middle to the next. */
+  const miss = (at: number): { by: number, half: boolean } => {
+    let near = 0
+    while (near + 1 < heard.length && Math.abs(heard[near + 1]! - at) <= Math.abs(heard[near]! - at))
+      near++
+    const by = at - (heard[near] ?? Infinity)
+    const other = heard[by < 0 ? near - 1 : near + 1]
+    // Across a part with no beat, the next one says nothing of how far apart they are.
+    const gap = other === undefined || Math.abs(other - heard[near]!) > 2.5 * usual ? usual : Math.abs(other - heard[near]!)
+    return { by: by * 1000, half: Math.abs(by) > 0.3 * gap && Math.abs(by) < 0.7 * gap }
+  }
+  const misses = run.landings.map(landing => miss(landing.at))
+  const errors = misses.map(item => Math.abs(item.by))
   const inSection = (at: number): boolean => sections.some(([from, to]) => at >= from && at < to)
   const beatFrames = run.frames.filter(frame => inSection(frame.at))
   const first = run.told.find(item => item.beat !== undefined)
@@ -348,6 +362,8 @@ export function scoreRun(run: Run, beats: readonly number[], sections: ReadonlyA
     landings: errors.length,
     p90: percentile(errors, 0.9),
     onBeat: errors.length === 0 ? Number.NaN : errors.filter(error => error <= ON_BEAT_MS).length / errors.length,
+    halfBeat: errors.length === 0 ? Number.NaN : misses.filter(item => item.half).length / errors.length,
+    median: percentile(misses.map(item => item.by), 0.5),
     locked: beatFrames.length === 0 ? Number.NaN : beatFrames.filter(frame => frame.kept).length / beatFrames.length,
     lockAfter: first && heard.length > 0 ? first.at - heard[0]! : Number.NaN,
     blind,

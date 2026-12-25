@@ -131,12 +131,18 @@ that her moves land on the beat. It is new: Hammerspoon never had it.
   pages of the same origin and session receive. Her stage has a session of its own, and the main layer cannot
   receive that channel. Reaching it would mean code injected into that window, which depends on an internal
   message format, and would switch the beat sync of the official app on and off under your hand. So
-  `natsume-beats` (`extension/watch/beats.swift`) listens itself, and `extension/watch/beats.ts` finds the beat
-  and `extension/watch/beat-tracker.ts` finds the beat with a small recognition of its own. How well the rise
-  of the loudness repeats only proposes tempos. A tempo is taken when the same beat was found several times in
-  a row, and from then on the next beat is predicted and the prediction is moved a little by what is heard. A
-  beat that cannot be heard is carried on for a few seconds. A beat that is heard elsewhere than predicted
-  (another song, another tempo) is given up at once.
+  `natsume-beats` (`extension/watch/beats.swift`) listens itself, and `extension/watch/beats.ts` with
+  `extension/watch/beat-tracker.ts` finds the beat with a small recognition of its own. `natsume-beats` says for
+  each short piece where something begins, in four bands and in the notes of the bass. How well these onsets
+  repeat only proposes tempos. A tempo is taken when the same beat was found several times in a row, and from
+  then on the next beat is predicted and the prediction is moved a little by what is heard. A beat that cannot
+  be heard is carried on for a few seconds. A beat that is heard elsewhere than predicted (another song,
+  another tempo) is given up at once.
+- **The beat or the middle between two beats.** The loudest hits of many songs are between the beats.
+  `extension/watch/beat-side.ts` asks the low drum, the notes of the bass and their changes, the top, and how
+  one beat differs from the next, and checks it all the time. While that is not clear, or the other
+  instruments are at another place of the beat (a broken rhythm), nothing is told and she listens quietly.
+  Before she moves over to the other place she rests for a moment.
 - **On the beat (PRO-1346).** The stage begins a move so that it is whole on a strong beat, changes moves on
   beats, draws one frame ahead, and has no speed of its own. With no clear beat she listens quietly: a slow
   tilt of her head or a smile at uneven times, and her breath.
@@ -146,8 +152,8 @@ that her moves land on the beat. It is new: Hammerspoon never had it.
   same parts and tells how far her moves land from the beats; `--synthetic` runs the made-up songs of
   `scripts/lib/beat-meter.test.ts`.
 - **Sound only.** It uses ScreenCaptureKit (macOS 13 or later). A stream of ScreenCaptureKit always has a
-  picture: here it is 2 by 2 points, at most one in a minute, and no output takes it. Only two numbers for
-  each 21 ms leave the program. The sound of AIRI itself is left out of the capture, and nothing is counted
+  picture: here it is 2 by 2 points, at most one in a minute, and no output takes it. Only seven numbers for
+  each 21 ms leave the program: the loudness, and six that say where something begins. The sound of AIRI itself is left out of the capture, and nothing is counted
   while she speaks.
 - **The permission** is "Screen & System Audio Recording". macOS gives it to the application that is
   responsible for the process, which for a helper that AIRI starts is `AIRI` (`/Applications/AIRI.app`, the

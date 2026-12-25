@@ -28,6 +28,8 @@ function row(name: string, score: Score): Record<string, string | number> {
     'landings': score.landings,
     'p90 ms': number(score.p90),
     'on beat': percent(score.onBeat),
+    'half beat off': percent(score.halfBeat),
+    'median ms': number(score.median),
     'locked': percent(score.locked),
     'lock after s': number(score.lockAfter, 1),
     'moving s': number(score.moved, 1),

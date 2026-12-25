@@ -2,6 +2,8 @@
  * How well she keeps the beat of a song, end to end: the sound, the tracker, the main layer, and the stage
  * (PRO-1346). The songs are made up (`beat-synth.ts`). On the code before PRO-1346 every one of these fails:
  * the 90th percentile of the landings was 80 to 750 ms from a beat, and she moved to sounds with no beat.
+ * The strummed songs and the broken rhythm also fail on its first version, which went by loudness alone: there
+ * she landed between the beats, or moved although no place of the beat was it.
  */
 import { describe, expect, it } from 'vitest'
 
