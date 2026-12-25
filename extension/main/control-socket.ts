@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, StageStats, VoiceEvent } from '../shared'
+import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, SettingsEvent, StageStats, VoiceEvent } from '../shared'
 import type { Guard } from './guard'
 import type { RoamingStatus } from './life/roaming'
 import type { LineEvent } from './line-buffer'
@@ -52,9 +52,12 @@ export interface ControlSocket {
   publish: (event: ControlEvent) => boolean
   /** Writes a voice event to the subscriber, if there is one. */
   publishVoice: (event: VoiceEvent) => void
-  /** Writes an event of the watchers to the subscriber, if there is one. */
-  /** `false` when nobody listens. */
+  /** Writes an event of the watchers to the subscriber, if there is one. `false` when nobody listens. */
   publishDesk: (event: DeskEvent) => boolean
+  /** Writes an event of the settings to the subscriber. It returns `false` when there is none. */
+  publishSettings: (event: SettingsEvent) => boolean
+  /** Whether there is a subscriber. */
+  subscribed: () => boolean
   close: () => Promise<void>
 }
 
@@ -158,6 +161,13 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
       reply(subscriber, { ...event })
   }
   function publishDesk(event: DeskEvent): boolean {
+    if (!subscriber || !usable(subscriber))
+      return false
+    reply(subscriber, { ...event })
+    return true
+  }
+  const subscribed = (): boolean => subscriber !== undefined && usable(subscriber)
+  function publishSettings(event: SettingsEvent): boolean {
     if (!subscriber || !usable(subscriber))
       return false
     reply(subscriber, { ...event })
@@ -272,7 +282,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
 
   logger.info(logLine('control-socket-listening'))
-  return { ok: true, socket: { publish, publishVoice, publishDesk, close: () => closeServer(server, connections, path) } }
+  return { ok: true, socket: { publish, publishVoice, publishDesk, publishSettings, subscribed, close: () => closeServer(server, connections, path) } }
 }
 
 async function closeServer(server: Server, connections: Set<Socket>, path: string): Promise<void> {

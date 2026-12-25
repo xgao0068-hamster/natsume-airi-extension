@@ -174,6 +174,19 @@ describe('the session guard of the official main window', () => {
   })
 })
 
+describe('the test of a key of the settings', () => {
+  it('asks with the network of Electron, which goes through the proxy of the system', async () => {
+    const fetch = vi.fn(async (_url: string, _init: unknown) => ({ status: 401 }))
+    const global = vi.spyOn(globalThis, 'fetch')
+    const electron = { net: { fetch } } as unknown as Electron
+    const get = createElectronDeps(electron, { extensionDir: '/home/user/extension' }).settings!.get
+    expect(await get('https://example.com/check', { authorization: 'Bearer example' })).toBe(401)
+    expect(fetch.mock.calls[0]![0]).toBe('https://example.com/check')
+    expect(global).not.toHaveBeenCalled()
+    global.mockRestore()
+  })
+})
+
 describe('the state of the official chat, as the adapter reads it', () => {
   const page = 'file:///home/user/airi/out/bundle/renderer/index.html'
 
@@ -200,5 +213,47 @@ describe('the state of the official chat, as the adapter reads it', () => {
 
   it('is unknown without the main page', async () => {
     expect(await read(async () => 'idle', `${page}#/chat`)).toBe('unknown')
+  })
+})
+
+describe('the size and the frames of an official window', () => {
+  function official(run: (code: string) => Promise<unknown>) {
+    const window = {
+      id: 1,
+      isDestroyed: () => false,
+      getBounds: () => ({ x: 1, y: 2, width: 450, height: 600 }),
+      setBounds: vi.fn(),
+      webContents: { executeJavaScript: vi.fn(run) },
+    }
+    const electron = { BrowserWindow: { getAllWindows: () => [window] } } as unknown as Electron
+    const [wrapped] = createElectronDeps(electron, { extensionDir: '/home/user/extension' }).listOfficialWindows()
+    return { window, wrapped: wrapped! }
+  }
+
+  it('passes the bounds through', () => {
+    const { window, wrapped } = official(async () => 0)
+    expect(wrapped.getBounds!()).toEqual({ x: 1, y: 2, width: 450, height: 600 })
+    wrapped.setBounds!({ x: 1, y: 2, width: 451, height: 600 })
+    expect(window.setBounds.mock.calls).toEqual([[{ x: 1, y: 2, width: 451, height: 600 }]])
+  })
+
+  it('lets only a number out of the page', async () => {
+    expect(await official(async () => 30).wrapped.countFrames!()).toBe(30)
+    expect(await official(async () => 'private text').wrapped.countFrames!()).toBeUndefined()
+    expect(await official(async () => {
+      throw new Error('private text')
+    }).wrapped.countFrames!()).toBeUndefined()
+  })
+
+  it('gives up on a page that does not answer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const result = official(() => new Promise(() => {})).wrapped.countFrames!()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await result).toBeUndefined()
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 })

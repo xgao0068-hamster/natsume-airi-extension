@@ -11,6 +11,7 @@ import type { BuildOptions as EsbuildOptions } from 'esbuild'
 
 import { MANIFEST_FILE_NAME } from '../../extension/shared/identity'
 import { formatDiagnostics, parseManifestText, resolveEntrypoint } from './manifest'
+import { buildSpeechHelpers } from './speech-build'
 import type { ExtensionManifest } from './manifest'
 
 /** The files of the stage folder that the build copies as they are. */
@@ -112,6 +113,21 @@ export async function buildStageScript(repoRoot: string, outFile: string, nodeMo
 }
 
 /**
+ * The page of the settings window. It is the page of the Hammerspoon plugin, with the style sheet put into
+ * it, because the install folder has no `design` folder.
+ */
+export async function buildSettingsPage(repoRoot: string, outDir: string): Promise<void> {
+  const page = await readFile(join(repoRoot, 'hammerspoon', 'plugins', 'natsume-settings', 'settings.html'), 'utf8')
+  const style = await readFile(join(repoRoot, 'design', 'zhimo.css'), 'utf8')
+  const link = '<link rel="stylesheet" href="../../../design/zhimo.css">'
+  if (!page.includes(link))
+    throw new Error('The settings page does not link the style sheet as expected.')
+  await mkdir(outDir, { recursive: true })
+  await writeFile(join(outDir, 'settings.html'), page.replace(link, () => `<style>\n${style}</style>`))
+  await copyFile(join(repoRoot, 'extension', 'settings', 'preload.cjs'), join(outDir, 'preload.cjs'))
+}
+
+/**
  * Builds the extension into one self-contained folder.
  *
  * The AIRI host loads the entrypoint with a dynamic `import()` from the install
@@ -181,6 +197,8 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   if (unresolved.length > 0)
     throw new Error(`The output has imports that the host cannot resolve: ${unresolved.join(', ')}`)
 
+  if (!options.compileWindowHelper)
+    await buildSpeechHelpers(options.repoRoot, dirname(entryFile))
   const compile = options.compileWindowHelper ?? compileWindowHelper
   const windowHelper = join(dirname(entryFile), 'natsume-windows')
   await compile(join(bodySourceDir, 'windows.swift'), windowHelper)
@@ -215,6 +233,7 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
     mode: constants.COPYFILE_FICLONE,
   })
   await buildStageScript(options.repoRoot, join(outDir, 'stage', 'stage.js'))
+  await buildSettingsPage(options.repoRoot, join(outDir, 'settings'))
   await copyFile(manifestPath, join(outDir, MANIFEST_FILE_NAME))
   return { outDir, manifest, entryFile, externalImports: [...externalImports].sort() }
 }

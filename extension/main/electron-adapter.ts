@@ -7,6 +7,7 @@ import type { VoiceInbound } from '../voice/messages'
 import type { WatchInbound } from '../watch/messages'
 import type { SocketLike } from './channel-client'
 import type { MainLayerDeps } from './main-layer'
+import type { SettingsWindow } from './settings'
 import type { OfficialWindow } from './official-windows'
 import type { StageWindowPort } from './stage-window'
 import type { ChildEvents, ChildHandle } from './supervisor'
@@ -18,10 +19,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 import { AIRI_CHAT_STATES } from '../shared'
+import { runProgram } from '../settings/run'
 import { focusAiriChatComposer, prepareAiriChat } from './airi-chat'
 import { readAiriChatState } from './airi-chat-state'
 import { installSessionGuard, removeSessionGuard } from './airi-session-guard'
 import { utilityChildHandle } from './body-child'
+import { countAnimationFrames, FRAMES_COUNT_MS, FRAMES_SETTLE_MS } from './official-frames'
 import { chatRoute, isChatUrl, pickChatWindow } from './official-windows'
 import { STAGE_WINDOW_OPTIONS } from './stage-window'
 
@@ -39,6 +42,8 @@ type Electron = typeof ElectronModule
 /** The IPC channel names. The prefix keeps them apart from the official channels. */
 export const STAGE_TO_MAIN = 'natsume:stage:to-main'
 export const MAIN_TO_STAGE = 'natsume:stage:to-stage'
+/** The same name is in `extension/settings/preload.cjs`. */
+export const SETTINGS_TO_MAIN = 'natsume:settings:to-main'
 
 const STAGE_PARTITION = STAGE_WINDOW_OPTIONS.webPreferences.partition
 
@@ -200,6 +205,79 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     return wrapStageWindow(electron, window, id => ownIds.add(id))
   }
 
+  const settingsPage = join(paths.extensionDir, 'settings', 'settings.html')
+  const settingsPreload = join(paths.extensionDir, 'settings', 'preload.cjs')
+
+  /** The window of the settings. It is made when you ask for it, and nothing of it is left when you close it. */
+  function createSettingsWindow(handlers: { message: (message: unknown) => void, closed: () => void }): SettingsWindow {
+    const settingsSession = session.fromPartition('natsume-settings')
+    settingsSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    settingsSession.setPermissionCheckHandler(() => false)
+    const window = new BrowserWindow({
+      width: 920,
+      height: 680,
+      minWidth: 760,
+      minHeight: 480,
+      // Not "AIRI": that is the title by which the character window of the official app is found.
+      title: '夏目设置',
+      show: false,
+      webPreferences: {
+        preload: settingsPreload,
+        partition: 'natsume-settings',
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+      },
+    })
+    const id = window.id
+    const contents = window.webContents
+    ownIds.add(id)
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    contents.on('will-navigate', event => event.preventDefault())
+    window.on('page-title-updated', event => event.preventDefault())
+    const listener = (event: ElectronModule.IpcMainEvent, message: unknown): void => {
+      if (event.sender === contents)
+        handlers.message(message)
+    }
+    electron.ipcMain.on(SETTINGS_TO_MAIN, listener)
+    window.once('closed', () => {
+      electron.ipcMain.removeListener(SETTINGS_TO_MAIN, listener)
+      ownIds.delete(id)
+      handlers.closed()
+    })
+    window.once('ready-to-show', () => window.show())
+    void window.loadFile(settingsPage).catch(() => window.destroy())
+    return {
+      push: (state) => {
+        if (!window.isDestroyed())
+          void contents.executeJavaScript(`window.settings && window.settings.load(${JSON.stringify(state)})`).catch(() => undefined)
+      },
+      focus: () => {
+        if (window.isDestroyed())
+          return
+        app.focus({ steal: true })
+        if (window.isMinimized())
+          window.restore()
+        window.show()
+        window.focus()
+      },
+      close: () => {
+        if (!window.isDestroyed())
+          window.close()
+      },
+    }
+  }
+
+  /** Asks for an application and gives its bundle id. */
+  async function pickApp(): Promise<string | undefined> {
+    const picked = await electron.dialog.showOpenDialog({ defaultPath: '/Applications', properties: ['openFile'], filters: [{ name: '应用', extensions: ['app'] }] })
+    const chosen = picked.filePaths[0]
+    if (picked.canceled || !chosen)
+      return undefined
+    const read = await runProgram('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(chosen, 'Contents', 'Info.plist')])
+    return read.code === 0 ? read.stdout.trim() || undefined : undefined
+  }
+
   /** When each window of the official app had the focus last, as a count. */
   const focusOrder = new Map<number, number>()
   let focusCount = 0
@@ -217,6 +295,26 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     app.focus({ steal: true })
     window.focus()
     window.moveTop()
+  }
+
+  /** Counts the frames of the page of an official window. Only a number comes back, within the time limit. */
+  async function countWindowFrames(window: ElectronModule.BrowserWindow): Promise<number | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      // A hidden page runs its timers late, up to a second each.
+      const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), FRAMES_SETTLE_MS + FRAMES_COUNT_MS + 3000)
+      })
+      const script = `(${countAnimationFrames.toString()})(${FRAMES_SETTLE_MS}, ${FRAMES_COUNT_MS})`
+      const frames: unknown = await Promise.race([window.webContents.executeJavaScript(script), late])
+      return typeof frames === 'number' && Number.isFinite(frames) ? frames : undefined
+    }
+    catch {
+      return undefined
+    }
+    finally {
+      clearTimeout(timer)
+    }
   }
 
   function listOfficialWindows(route?: string): readonly OfficialWindow[] {
@@ -237,6 +335,9 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
         showInactive: () => window.showInactive(),
         getOpacity: () => window.getOpacity(),
         setOpacity: opacity => window.setOpacity(opacity),
+        getBounds: () => window.getBounds(),
+        setBounds: bounds => window.setBounds(bounds),
+        countFrames: () => countWindowFrames(window),
         isDestroyed: () => window.isDestroyed(),
       }))
   }
@@ -465,6 +566,18 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
           screen.removeListener('display-removed', report)
         }
       },
+    },
+    settings: {
+      movedPath: join(support, 'moved'),
+      statePath: join(support, 'settings-state.json'),
+      checkAssets: async () => await exists(settingsPage) && await exists(settingsPreload),
+      createWindow: createSettingsWindow,
+      run: runProgram,
+      // `net.fetch` goes through the proxy of the system, as her voice does. The global `fetch` does not.
+      get: async (url, headers) => (await electron.net.fetch(url, { headers, signal: AbortSignal.timeout(20_000) })).status,
+      cacheDir: join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'tts'),
+      logsDir: join(homedir(), 'Library', 'Logs', 'zhimo-natsume'),
+      pickApp,
     },
     placement: {
       path: join(support, 'placement.json'),

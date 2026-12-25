@@ -20,6 +20,7 @@ import {
   homeCommand,
   nextScale,
   openChatCommand,
+  openSettingsCommand,
   queryAiriState,
   quietCommand,
   sayCommand,
@@ -54,6 +55,7 @@ describe('the commands match the schema of the extension', () => {
     ...SIZE_STEPS.map(step => sizeCommand(step)),
     airiStateCommand(),
     openChatCommand(),
+    openSettingsCommand(),
   ]
 
   it.each(commands.map(command => [command.type, command] as const))('the %s line is accepted by the channel of the extension', (_type, command) => {

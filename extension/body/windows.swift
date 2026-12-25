@@ -114,6 +114,7 @@ private struct PanelUpdate: Decodable {
     let quiet: Bool?
     let stay: Bool?
     let greet: Bool?
+    let settings: Bool?
 }
 
 // Asks the system to say when a window of Raycast may have come, so that the body looks at the window list at
@@ -316,6 +317,9 @@ private final class InputView: NSView {
             let choice = item("呼出 Raycast 时行礼问好", "greet")
             choice.state = greet ? .on : .off
             popup.addItem(choice)
+        }
+        if update.settings == true {
+            popup.addItem(item("设置…", "settings"))
         }
         popup.addItem(item("藏起来（用 Raycast「显示夏目」再叫出来）", "hide"))
 

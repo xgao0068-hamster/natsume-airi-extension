@@ -200,6 +200,22 @@ export class Speech {
       this.options.bubble(text)
   }
 
+  /** The voice of the settings window. The folder of the local engine stays as Hammerspoon said it. */
+  choose(choice: Pick<VoiceSettings, 'engine' | 'vary' | 'timeoutS'>): void {
+    if (choice.engine === this.settings.engine && choice.vary === this.settings.vary && choice.timeoutS === this.settings.timeoutS)
+      return
+    this.command({ v: 1, type: 'voice-config', ...choice, ...(this.settings.sovitsRoot === undefined ? {} : { sovitsRoot: this.settings.sovitsRoot }) })
+  }
+
+  /** The "out loud" switch of the settings window. */
+  setMuted(muted: boolean): void {
+    this.command({ v: 1, type: 'voice-gate', muted, listening: this.listening, meeting: this.meeting })
+  }
+
+  get muted(): boolean {
+    return this.settings.muted
+  }
+
   command(command: Extract<ControlCommand, { type: 'voice-stop' | 'voice-hold' | 'voice-config' | 'voice-gate' | 'app-open-hold' }>): void {
     switch (command.type) {
       case 'voice-stop':

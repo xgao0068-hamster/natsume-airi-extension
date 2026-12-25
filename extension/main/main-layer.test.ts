@@ -10,7 +10,7 @@ import type { SpawnVoice } from './voice-child'
 import type { PowerEvent, SpawnWatch } from './desk'
 import type { VoiceInbound } from '../voice/messages'
 import type { WatchInbound } from '../watch/messages'
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -148,6 +148,8 @@ interface SetupOptions {
   moved?: string
   /** Gives the layer a place to keep the switch of the greeting for Raycast, so it greets. */
   summon?: boolean
+  /** Gives the layer the settings and their window. */
+  settings?: MainLayerDeps['settings']
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -224,6 +226,7 @@ async function setup(options: SetupOptions = {}) {
   const deps: MainLayerDeps = {
     clock,
     logger,
+    settings: options.settings,
     // No small actions by themselves, and always the first candidate: what a test sees stays fixed.
     performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12, ...(options.idleState ? { wall: () => clock.now() } : {}) },
     ...(options.idleState ? { readIdle: () => ({ ...options.idleState! }) } : {}),
@@ -3189,5 +3192,51 @@ describe('main layer: the card of choices (PRO-1329)', () => {
     expect(t.hides().at(-1)).toMatchObject({ keepBubble: true })
     t.click('done')
     expect(picks()).toHaveLength(1)
+  })
+})
+
+describe('main layer: the settings', () => {
+  async function withSettings(moved: string) {
+    const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-settings-'))
+    cleanups.push(() => rm(folder, { recursive: true, force: true }))
+    const path = join(folder, 'settings.json')
+    const windows = { opened: 0 }
+    const t = await startReady({
+      moved,
+      settings: {
+        movedPath: '/home/user/natsume/moved',
+        statePath: join(folder, 'state.json'),
+        checkAssets: async () => true,
+        createWindow: () => {
+          windows.opened++
+          return { push: () => {}, focus: () => {}, close: () => {} }
+        },
+        run: async () => ({ code: 44, stdout: '' }),
+        get: async () => 200,
+        cacheDir: join(folder, 'tts'),
+        logsDir: join(folder, 'logs'),
+        pickApp: async () => undefined,
+      },
+    })
+    return { ...t, path, opened: windows }
+  }
+
+  it('takes the settings only with the item, and only after it knows where the file is', async () => {
+    const t = await withSettings('settings\n')
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'moved' }))[0]).toEqual({ v: 1, ok: true, moved: [] })
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'open-settings' }))[0]).toMatchObject({ ok: false })
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'settings-file', path: t.path }))[0]).toEqual({ v: 1, ok: true })
+    // Without her voice: the settings do not need it.
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'moved' }))[0]).toEqual({ v: 1, ok: true, moved: ['settings'] })
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'desktop.tea': false } }))[0]).toEqual({ v: 1, ok: true })
+    await vi.waitFor(async () => expect(await readFile(t.path, 'utf8')).toContain('"desktop.tea": false'))
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'open-settings' }))[0]).toEqual({ v: 1, ok: true })
+    expect(t.opened.opened).toBe(1)
+  })
+
+  it('refuses all of it without the item, so Hammerspoon writes and opens its own panel', async () => {
+    const t = await withSettings('voice\n')
+    for (const command of [{ type: 'settings-file', path: t.path }, { type: 'setting-set', values: {} }, { type: 'open-settings' }])
+      expect((await sendCommand(t.socketPath, { v: 1, ...command }))[0]).toMatchObject({ ok: false })
   })
 })

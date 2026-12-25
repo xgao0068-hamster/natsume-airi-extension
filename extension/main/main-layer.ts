@@ -12,6 +12,7 @@ import type { MovedItem } from './moved'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
 import type { SummonState } from './raycast-greet'
 import type { ReactionState, ReactionStep } from './reactions'
+import type { SettingsActions, SettingsDeps } from './settings'
 import type { DisplayPort, StageWindowPort } from './stage-window'
 import type { SpawnChild } from './supervisor'
 import type { SpawnVoice } from './voice-child'
@@ -38,6 +39,7 @@ import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
 import { RaycastGreeting } from './raycast-greet'
 import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall } from './reactions'
+import { Settings } from './settings'
 import { Speech } from './speech'
 import { BodySupervisor } from './supervisor'
 import { PRIORITY } from './triggers'
@@ -109,6 +111,8 @@ export interface MainLayerDeps {
     watchPower?: (callback: (event: PowerEvent) => void) => () => void
     watchScreens?: (callback: (ids: number[]) => void) => () => void
   }
+  /** The settings and their window. Without it they stay with Hammerspoon. */
+  settings?: SettingsDeps
   /** The official channel. Without it, no client runs. */
   channel?: {
     readConfigText: () => Promise<string>
@@ -296,6 +300,10 @@ export class MainLayer {
   /** The echo of an event that is on the way from Hammerspoon. */
   private echoes: Array<{ name: string, until: number }> = []
   private disposed = false
+  /** The settings, when they are moved here. */
+  private settings: Settings | undefined
+  /** The voice switch that the sender of the control socket told last. */
+  private senderMuted: boolean | undefined
   private speech: Speech | undefined
   private desk: Desk | undefined
   private choices: Choices | undefined
@@ -497,6 +505,7 @@ export class MainLayer {
       this.stopOfficialWatch = this.deps.watchOfficialWindows?.(this.guard('official-shown', () => this.enforceOfficial()))
       this.startSessionGuard()
       await this.startSpeech()
+      await this.startSettings()
       await this.greeting?.load()
       if (assets.body)
         this.startBody()
@@ -579,6 +588,56 @@ export class MainLayer {
 
   private get choiceTaken(): boolean {
     return this.cardMoved && this.speech?.taken().includes('voice') === true
+  }
+
+  /** The settings, when the file `moved` names them. They do not need her voice. */
+  private async startSettings(): Promise<void> {
+    const deps = this.deps.settings
+    if (!deps)
+      return
+    try {
+      const moved = await readMoved(deps.movedPath, this.deps.readText)
+      if (!moved.has('settings') || !await deps.checkAssets() || this.disposed)
+        return
+      this.settings = new Settings(deps, this.settingsActions(), this.deps.logger)
+      await this.settings.start()
+    }
+    catch (error) {
+      this.deps.logger.warn(logLine('settings-start-failed', { error: errorName(error) }))
+    }
+  }
+
+  private settingsActions(): SettingsActions {
+    const run = (command: ControlCommand): void => {
+      const window = this.window
+      if (!this.disposed && window && !window.isDestroyed())
+        this.runCommand(window, command)
+    }
+    return {
+      desk: config => this.desk?.command({ v: 1, type: 'desk-config', config }),
+      voice: choice => this.speech?.choose(choice),
+      size: scale => run({ v: 1, type: 'size', scale }),
+      hidden: hidden => run({ v: 1, type: hidden ? 'hide' : 'show' }),
+      muted: (muted) => {
+        this.answerMute(muted)
+        this.speech?.setMuted(muted)
+      },
+      local: () => ({ scale: this.scale, muted: this.speech?.muted ?? this.ownMuted, hidden: !this.wantVisible }),
+      publish: event => this.control?.publishSettings(event) ?? false,
+      listening: () => this.control?.subscribed() ?? false,
+    }
+  }
+
+  /**
+   * The voice switch of a `voice-gate`. With the settings here the sender only mirrors the switch, so only a
+   * change on its side counts: what it repeats after a restart must not undo a choice made on the window.
+   */
+  private gateMuted(told: boolean): boolean {
+    const before = this.senderMuted
+    this.senderMuted = told
+    if (!this.settings?.available || (before !== undefined && before !== told))
+      return told
+    return this.speech?.muted ?? told
   }
 
   /** The desktop watchers that the file `moved` names. A failure leaves them with Hammerspoon. */
@@ -735,6 +794,7 @@ export class MainLayer {
     this.stopDrag()
     this.desk?.stop()
     this.choices?.stop()
+    this.settings?.stop()
     this.speech?.stop()
     this.supervisor?.stop()
     this.channel?.stop()
@@ -973,6 +1033,7 @@ export class MainLayer {
       x: point.x, y: point.y, scale: this.scale, quiet: this.quietReasons.has(MENU_QUIET),
       ...(this.roaming ? { stay: this.roaming.staying } : {}),
       ...(this.greeting ? { greet: this.greeting.enabled } : {}),
+      ...(this.settings?.available ? { settings: true } : {}),
     }))
       this.activeMenu = request
   }
@@ -994,10 +1055,20 @@ export class MainLayer {
       this.roaming?.forget()
     else if (action.type === 'greet')
       this.toggleGreeting()
+    else if (action.type === 'settings')
+      this.settings?.open()
     else if (action.type === 'quiet')
       this.runCommand(window, { v: 1, type: 'quiet', on: !this.quietReasons.has(MENU_QUIET) }, MENU_QUIET)
-    else
+    else {
       this.runCommand(window, { v: 1, ...action })
+      this.localChanged(action.type)
+    }
+  }
+
+  /** Her size or whether she is shown changed by a command: the settings keep and tell it. */
+  private localChanged(type: string): void {
+    if (type === 'size' || type === 'show' || type === 'hide')
+      this.settings?.localChanged()
   }
 
   private toggleGreeting(): void {
@@ -1545,7 +1616,7 @@ export class MainLayer {
       readMoved: () => {
         const moved: MovedItem[] = [...this.speech?.taken() ?? [], ...(this.choiceTaken ? ['choice' as const] : []), ...this.desk?.taken() ?? []]
         this.desk?.told(moved)
-        return moved
+        return [...moved, ...this.settings?.taken() ?? []]
       },
       readPlaces: () => this.roaming?.status() ?? { places: [], stay: false },
       readBeats: () => ({
@@ -1557,10 +1628,14 @@ export class MainLayer {
       onSubscriberGone: () => {
         this.speech?.forgetSender()
         this.desk?.forgetSender()
+        this.senderMuted = undefined
         // Nobody records you any more.
         this.accompany.refresh()
       },
-      onSubscribed: () => this.desk?.subscribed(),
+      onSubscribed: () => {
+        this.desk?.subscribed()
+        this.settings?.tellLocal()
+      },
     })
     if (result.ok) {
       if (this.disposed)
@@ -1578,6 +1653,13 @@ export class MainLayer {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return false
+    // The settings need no stage. A line that is not taken is refused, so the sender writes by itself.
+    if (command.type === 'settings-file')
+      return this.settings?.setFile(command.path, command.read) ?? false
+    if (command.type === 'setting-set')
+      return this.settings?.change(command.values, command.remove) ?? false
+    if (command.type === 'open-settings')
+      return this.settings?.open() ?? false
     // A voice that is not taken over takes no command of it: the sender goes by `moved`.
     if ((command.type === 'voice-stop' || command.type === 'voice-hold' || command.type === 'voice-config' || command.type === 'voice-gate' || command.type === 'app-open-hold') && !this.speech)
       return false
@@ -1615,6 +1697,7 @@ export class MainLayer {
       return this.roaming?.walk(way) ?? false
     }
     this.runCommand(window, command)
+    this.localChanged(command.type)
     return this.stageReady
   }
 
@@ -1656,12 +1739,14 @@ export class MainLayer {
         this.postToStage({ v: 1, type: 'bubble.show', text: command.text })
         this.control?.publishVoice({ event: 'silent', id: command.id })
         return
-      case 'voice-gate':
-        this.answerMute(command.muted)
-        this.speech?.command(command)
+      case 'voice-gate': {
+        const muted = this.gateMuted(command.muted)
+        this.answerMute(muted)
+        this.speech?.command({ ...command, muted })
         // A recording began or ended.
         this.accompany.refresh()
         return
+      }
       case 'voice-stop':
       case 'voice-hold':
       case 'voice-config':
@@ -1679,6 +1764,9 @@ export class MainLayer {
       case 'desk-spent':
       case 'desk-event':
       case 'desk-facts':
+      case 'settings-file':
+      case 'setting-set':
+      case 'open-settings':
         return
       case 'open-chat':
         this.openChat()
