@@ -5,13 +5,13 @@
 import type { Git } from './git'
 
 import { execFile } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 
 import { PrefsCheckout } from './checkout'
 import { createGit, gitEnvironment } from './git'
@@ -32,22 +32,60 @@ const SEED: Record<string, string> = {
   'persona.md': 'persona one\n',
 }
 
+/** Each case starts many processes of git, which takes long while the whole suite runs. */
+const SLOW = { timeout: 60_000 }
+
+const environment = (home: string): Record<string, string> => ({
+  PATH: process.env.PATH ?? '',
+  HOME: home,
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_AUTHOR_NAME: 'Example',
+  GIT_AUTHOR_EMAIL: 'user@example.com',
+  GIT_COMMITTER_NAME: 'Example',
+  GIT_COMMITTER_EMAIL: 'user@example.com',
+})
+
+const gitIn = (env: Record<string, string>) => async (folder: string, ...args: string[]): Promise<string> => (await run('git', args, { cwd: folder, env })).stdout
+
+/** A bare repository with a seed and one checkout of it. Each seed is made once, and a case works on copies. */
+const templates = new Map<string, Promise<string>>()
+afterAll(async () => {
+  for (const made of templates.values())
+    await rm(await made, { recursive: true, force: true })
+})
+
+function template(seed: Record<string, string>): Promise<string> {
+  const key = JSON.stringify(seed)
+  let made = templates.get(key)
+  if (!made) {
+    made = (async () => {
+      const root = await mkdtemp(join(tmpdir(), 'natsume-sync-template-'))
+      const git = gitIn(environment(root))
+      const [remote, start] = [join(root, 'remote.git'), join(root, 'seed')]
+      await git(root, 'init', '-q', '--bare', '-b', 'prefs', remote)
+      await git(root, 'init', '-q', '-b', 'prefs', start)
+      for (const [name, text] of Object.entries(seed))
+        await writeFile(join(start, name), text)
+      await git(start, 'add', '--', ...Object.keys(seed))
+      await git(start, 'commit', '-q', '-m', 'example')
+      await git(start, 'push', '-q', remote, 'prefs')
+      await git(root, 'clone', '-q', '-b', 'prefs', remote, join(root, 'clone'))
+      return root
+    })()
+    templates.set(key, made)
+  }
+  return made
+}
+
 async function world(seed: Record<string, string> = SEED) {
+  const made = await template(seed)
   const root = await mkdtemp(join(tmpdir(), 'natsume-sync-spec-'))
   cleanups.push(root)
-  const env = {
-    PATH: process.env.PATH ?? '',
-    HOME: root,
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_AUTHOR_NAME: 'Example',
-    GIT_AUTHOR_EMAIL: 'user@example.com',
-    GIT_COMMITTER_NAME: 'Example',
-    GIT_COMMITTER_EMAIL: 'user@example.com',
-  }
-  const git = async (folder: string, ...args: string[]): Promise<string> => (await run('git', args, { cwd: folder, env })).stdout
+  const env = environment(root)
+  const git = gitIn(env)
   const remote = join(root, 'remote.git')
-  await git(root, 'init', '-q', '--bare', '-b', 'prefs', remote)
+  await cp(join(made, 'remote.git'), remote, { recursive: true })
 
   const write = async (folder: string, name: string, text: string): Promise<void> => writeFile(join(folder, name), text)
   const commit = async (folder: string, files: Record<string, string>): Promise<void> => {
@@ -57,14 +95,16 @@ async function world(seed: Record<string, string> = SEED) {
     await git(folder, 'commit', '-q', '-m', 'example')
   }
 
-  const start = join(root, 'seed')
-  await git(root, 'init', '-q', '-b', 'prefs', start)
-  await commit(start, seed)
-  await git(start, 'push', '-q', remote, 'prefs')
-
+  /** A checkout as the seed was, not as the remote is now. */
   const mac = async (name: string, intercept: (git: Git) => Git = inner => inner) => {
     const folder = join(root, name)
-    await git(root, 'clone', '-q', '-b', 'prefs', remote, folder)
+    await cp(join(made, 'clone'), folder, { recursive: true })
+    // The copy still names the remote of the template.
+    const config = join(folder, '.git', 'config')
+    const pointed = (await readFile(config, 'utf8')).replace(/^(\s*url = ).*$/m, `$1${remote}`)
+    if (!pointed.includes(`url = ${remote}`))
+      throw new Error('the copied checkout does not name the remote of this case')
+    await writeFile(config, pointed)
     const checkout = new PrefsCheckout(folder, intercept(createGit(folder, env)), job => job(), () => 1000)
     return {
       folder,
@@ -86,7 +126,7 @@ async function world(seed: Record<string, string> = SEED) {
 
 const OK = { state: 'ok' }
 
-describe('the sync of two Macs', () => {
+describe('the sync of two Macs', SLOW, () => {
   it('takes the changes of different items from both', async () => {
     const w = await world()
     const [a, b] = [await w.mac('a'), await w.mac('b')]
@@ -332,7 +372,7 @@ describe('the sync of two Macs', () => {
   })
 })
 
-describe('a checkout that is not synced or not in order', () => {
+describe('a checkout that is not synced or not in order', SLOW, () => {
   it('is off without a checkout, on another branch, and without an upstream', async () => {
     const w = await world()
     const plain = join(w.root, 'plain')

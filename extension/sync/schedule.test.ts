@@ -1,9 +1,9 @@
 import type { PrefsCheckout, ShownConflict, SyncResult } from './checkout'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { FakeClock, flush, MemoryLogger } from '../main/test-support'
-import { conflictRows, EVERY_MS, FIRST_MS, noteOf, QUIET_MS, SyncSchedule, timeText } from './schedule'
+import { conflictRows, EVERY_MS, FIRST_MS, noteOf, QUIET_MS, switchedOff, SyncSchedule, timeText } from './schedule'
 
 function setup() {
   const clock = new FakeClock()
@@ -99,6 +99,34 @@ describe('when the settings are synced', () => {
     t.schedule.stop()
     t.clock.advance(EVERY_MS * 2)
     expect(t.runs).toHaveLength(0)
+  })
+})
+
+describe('the switch that turns the sync off', () => {
+  it('is on with any value of the variable', () => {
+    expect(switchedOff({})).toBe(false)
+    expect(switchedOff({ NATSUME_NO_SETTINGS_SYNC: '' })).toBe(false)
+    for (const value of ['1', '0', 'true'])
+      expect(switchedOff({ NATSUME_NO_SETTINGS_SYNC: value }), value).toBe(true)
+  })
+
+  it('does not look at the checkout or run, whatever asks for it, and says so', async () => {
+    const clock = new FakeClock()
+    const logger = new MemoryLogger()
+    const checkout = { sync: vi.fn(), view: vi.fn(), choose: vi.fn() }
+    const schedule = new SyncSchedule({ checkout: checkout as unknown as PrefsCheckout, clock, logger, redraw: () => {}, applied: () => {}, off: true })
+    schedule.start()
+    schedule.touched()
+    clock.advance(EVERY_MS * 2)
+    await schedule.run()
+    await schedule.choose('x', 'mine')
+    await schedule.refresh()
+    for (const call of Object.values(checkout))
+      expect(call).not.toHaveBeenCalled()
+    expect(clock.pending).toBe(0)
+    expect(schedule.panel()).toMatchObject({ on: false, busy: false, conflicts: [] })
+    expect(schedule.panel().note).toContain('NATSUME_NO_SETTINGS_SYNC')
+    expect(logger.lines).toEqual(['[natsume] settings-sync state=off why=switch'])
   })
 })
 

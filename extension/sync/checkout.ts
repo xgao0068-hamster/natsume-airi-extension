@@ -30,7 +30,8 @@ export const BRANCH = 'prefs'
 const FETCHED = 'refs/natsume-sync/prefs'
 const STATE_FILE = 'natsume-sync.json'
 
-export type OffWhy = 'no-checkout' | 'branch' | 'upstream'
+/** `switch`: switched off on this Mac, so the checkout was not looked at (`schedule.ts`). */
+export type OffWhy = 'no-checkout' | 'branch' | 'upstream' | 'switch'
 export type StopWhy = 'merging' | 'rebasing' | 'busy' | 'unknown-state' | 'broken-file' | 'broken-remote' | 'not-a-file' | 'manual' | 'local-changes' | 'unrelated' | 'state-file' | 'identity' | 'git'
 export type OfflineWhy = 'network' | 'login' | 'timeout' | 'rejected' | 'no-remote-branch'
 

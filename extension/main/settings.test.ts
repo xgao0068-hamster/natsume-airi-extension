@@ -2,7 +2,7 @@ import type { Run } from '../settings/keys'
 import type { PanelState } from '../settings/panel'
 import type { SettingsActions, SettingsDeps, SettingsWindow } from './settings'
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -297,5 +297,23 @@ describe('the settings in the main layer', () => {
     await vi.waitFor(() => expect(t.last().sync?.note).toContain('没开'))
     expect(t.last().sync?.on).toBe(false)
     expect(git).not.toHaveBeenCalled()
+  })
+
+  it('does not run git for a checkout while the sync is switched off', async () => {
+    const t = await setup()
+    await mkdir(join(t.folder, '.git'))
+    const git = vi.fn()
+    const clock = new FakeClock()
+    t.deps.sync = { git: () => git, clock, off: true }
+    const settings = await t.make()
+    settings.setFile(t.path)
+    settings.open()
+    await t.handlers()!.message({ type: 'ready' })
+    await settings.onPage({ type: 'syncNow' })
+    await settings.onPage({ type: 'syncChoose', id: 'x', choice: 'mine' })
+    await settings.idle()
+    clock.advance(24 * 3_600_000)
+    expect(git).not.toHaveBeenCalled()
+    expect(t.last().sync).toMatchObject({ on: false, note: expect.stringContaining('NATSUME_NO_SETTINGS_SYNC') })
   })
 })

@@ -59,8 +59,8 @@ export interface SettingsDeps {
   pickApp: () => Promise<string | undefined>
   /** The folder of the shared preferences. Its `settings.json` is taken while nobody said another place. */
   prefsDir?: string
-  /** The sync of the shared preferences. Without it nothing is synced. */
-  sync?: { git: (folder: string) => Git, clock: Clock }
+  /** The sync of the shared preferences. Without it nothing is synced. `off`: it is switched off on this Mac. */
+  sync?: { git: (folder: string) => Git, clock: Clock, off?: boolean }
 }
 
 /** What the main layer does with a change. */
@@ -497,7 +497,7 @@ export class Settings {
   }
 
   /** The sync of the folder of the file. It says by itself when that folder is not a checkout to sync. */
-  private followSync(folder: string): void {
+  private syncWith(folder: string): void {
     const deps = this.deps.sync
     if (!deps || folder === this.syncFolder)
       return
@@ -507,6 +507,7 @@ export class Settings {
       checkout: new PrefsCheckout(folder, deps.git(folder), job => this.exclusive(job)),
       clock: deps.clock,
       logger: this.logger,
+      off: deps.off,
       redraw: () => this.redraw(),
       // As a change on the window: the files are read again and given to the parts.
       applied: () => this.reread(),
@@ -521,7 +522,7 @@ export class Settings {
       return
     this.stopWatch?.()
     this.stopWatch = undefined
-    this.followSync(dirname(file.path))
+    this.syncWith(dirname(file.path))
     // In the queue: whoever waits for it finds the watch in place.
     this.enqueue(async () => {
       await mkdir(dirname(file.path), { recursive: true })

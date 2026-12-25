@@ -21,6 +21,24 @@ said another place for `settings.json`, the one of this folder is used.
 The place of the word lists for listening still comes from Hammerspoon (`listen-files.json`). A Mac that never had
 it does not get them from this folder yet.
 
+## Switching it off
+
+With the environment variable `NATSUME_NO_SETTINGS_SYNC` set to any value in the environment of AIRI, nothing is
+synced and the extension does not run git. Use it on a Mac where you try a build, so that what you change there does
+not reach your other Macs.
+
+```sh
+launchctl setenv NATSUME_NO_SETTINGS_SYNC 1    # then quit AIRI and open it again
+launchctl unsetenv NATSUME_NO_SETTINGS_SYNC    # to switch it on again, after the next start of AIRI
+```
+
+A restart of the Mac forgets the variable. Check that it took effect before you change anything: the group "同步" of
+the settings window names the variable, and the log has `settings-sync state=off why=switch`.
+
+The switch stops git only. The settings are still written to `settings.json`, so a change that you make in a real
+checkout while it is set is synced by the next start without it. To try things that must never leave this Mac, point
+the extension at a checkout of a test repository, or put the files back before you switch it on again.
+
 ## What is synced
 
 `settings.json`, `voice-vocabulary.json`, `context-menu.json`, and `private-vocab.json`, and the copies of the first

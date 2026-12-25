@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createElectronDeps, parseMediaSourceId } from './electron-adapter'
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
 
 type Electron = Parameters<typeof createElectronDeps>[0]
 
@@ -17,6 +20,16 @@ describe('the number of a window from its media source', () => {
   it('takes anything else for no number', () => {
     for (const text of ['', 'screen:1:0', 'window:0:0', 'window:abc:0', 'window:12', 'window:12:0:1', 'window:99999999999:0', 'xwindow:5:0'])
       expect(parseMediaSourceId(text), text).toBeUndefined()
+  })
+})
+
+describe('the switch of the settings sync', () => {
+  it('reaches the settings from the environment of the app', () => {
+    const off = () => createElectronDeps({} as unknown as Electron, { extensionDir: '/home/user/extension' }).settings?.sync?.off
+    vi.stubEnv('NATSUME_NO_SETTINGS_SYNC', '')
+    expect(off()).toBe(false)
+    vi.stubEnv('NATSUME_NO_SETTINGS_SYNC', '1')
+    expect(off()).toBe(true)
   })
 })
 

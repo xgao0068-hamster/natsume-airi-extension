@@ -84,7 +84,8 @@ async function python(input: Example): Promise<{ text: string, conflicts: unknow
 
 const asReport = (conflicts: Conflict[]): unknown[][] => conflicts.map(item => [item.path.join(' › ') || '（整个文件）', item.mine ?? null, item.theirs ?? null])
 
-describe('the merge of one file', () => {
+// Each example starts python and git, which takes long while the whole suite runs.
+describe('the merge of one file', { timeout: 30_000 }, () => {
   it.each(EXAMPLES)('as merge_settings.py: $title', async (input) => {
     const expected = await python(input)
     const merged = await mergeText(input.name, input.base, input.mine, input.theirs, textMerge(createGit(folder, environment())))

@@ -3,6 +3,8 @@
  * a minute after the last change of a synced file, every half hour, and when you ask. One run at a time; what
  * comes while it runs is done by one more run after it.
  *
+ * With the environment variable `NATSUME_NO_SETTINGS_SYNC` set, nothing is synced and git is not run.
+ *
  * A log line has the kind of the result and file names only.
  */
 import type { Clock, Logger, TimerHandle } from '../main/ports'
@@ -15,6 +17,11 @@ import { LEGACY_NAMES } from './merge'
 export const FIRST_MS = 60_000
 export const QUIET_MS = 60_000
 export const EVERY_MS = 30 * 60_000
+
+const OFF_VARIABLE = 'NATSUME_NO_SETTINGS_SYNC'
+
+/** Any value switches the sync off, so that a wrong value errs on the side of sending nothing. */
+export const switchedOff = (env: Readonly<Record<string, string | undefined>>): boolean => (env[OFF_VARIABLE] ?? '') !== ''
 
 export interface SyncPanel {
   /** The folder is a checkout that is synced. */
@@ -31,6 +38,7 @@ const OFF: Readonly<Record<OffWhy, string>> = {
   'no-checkout': '没开：设置文件所在的文件夹不是设置检出（怎么建见扩展仓库 docs/settings-sync.md）。',
   'branch': '没开：设置检出不在 prefs 分支上。',
   'upstream': '没开：设置检出的 prefs 分支没有上游。',
+  'switch': `没开：环境变量 ${OFF_VARIABLE} 把同步关掉了。`,
 }
 
 const STOPPED: Readonly<Record<StopWhy, string>> = {
@@ -100,6 +108,8 @@ export interface SyncOptions {
   redraw: () => void
   /** A run wrote these files here. */
   applied: (files: readonly string[]) => void
+  /** Switched off on this Mac: no timer, no run, and no look at the checkout. */
+  off?: boolean
 }
 
 export class SyncSchedule {
@@ -114,9 +124,17 @@ export class SyncSchedule {
   private conflicts: ShownConflict[] = []
   private told = ''
 
-  constructor(private readonly options: SyncOptions) {}
+  constructor(private readonly options: SyncOptions) {
+    if (options.off)
+      this.result = { state: 'off', why: 'switch' }
+  }
 
   start(): void {
+    if (this.options.off) {
+      this.log(this.result!)
+      this.options.redraw()
+      return
+    }
     this.first = this.options.clock.setTimeout(() => void this.run(), FIRST_MS)
     this.tick()
     void this.refresh()
@@ -130,14 +148,14 @@ export class SyncSchedule {
 
   /** A synced file changed. The run waits until the changes have stopped for a while. */
   touched(): void {
-    if (this.stopped)
+    if (this.stopped || this.options.off)
       return
     this.options.clock.clearTimeout(this.quiet)
     this.quiet = this.options.clock.setTimeout(() => void this.run(), QUIET_MS)
   }
 
   run(): Promise<void> {
-    if (this.stopped)
+    if (this.stopped || this.options.off)
       return Promise.resolve()
     if (this.running) {
       this.again = true
@@ -152,6 +170,8 @@ export class SyncSchedule {
   }
 
   async choose(id: string, choice: Choice): Promise<void> {
+    if (this.options.off)
+      return
     try {
       const done = await this.options.checkout.choose(id, choice)
       await this.refresh()
@@ -168,6 +188,8 @@ export class SyncSchedule {
 
   /** Reads what is held and whether the folder is synced, without a run. */
   async refresh(): Promise<void> {
+    if (this.options.off)
+      return
     try {
       const view = await this.options.checkout.view()
       this.conflicts = view.conflicts
