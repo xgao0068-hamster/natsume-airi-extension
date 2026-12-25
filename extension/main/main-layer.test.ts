@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openControlSocket } from './control-socket'
 import { Director } from './director'
 import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
+import { Japanese } from '../voice/ja'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { MainLayer } from './main-layer'
@@ -3501,6 +3502,9 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     expect(events().at(-1)).toEqual({ v: 1, type: 'desk.event', name: 'study-begin', minutes: 25 })
     expect(said()).toEqual([])
     t.hear({ type: 'listen.command', command: 'quit' })
-    expect(said()).toMatchObject([{ text: '这个我做不了。', japanese: 'それは無理。' }])
+    expect(said()).toMatchObject([{ text: '这个我做不了。' }])
+    // Her ways to say it take turns, and one is picked by chance.
+    const line = said()[0] as Extract<VoiceInbound, { type: 'voice.say' }>
+    expect(new Japanese().all(line.text)).toContain(line.japanese)
   })
 })
