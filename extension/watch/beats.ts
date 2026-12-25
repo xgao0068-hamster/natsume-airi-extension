@@ -29,7 +29,7 @@ export const HOLD_COAST_MS = 12_000
 /** The beat that has not changed is told again this often. */
 export const RETELL_MS = 1000
 /** A device that says it is later than this is not believed. */
-const MAX_LATENCY_MS = 600
+const MAX_LATENCY_MS = 3000
 
 export type BeatLine
   = | { kind: 'permission', granted: boolean }

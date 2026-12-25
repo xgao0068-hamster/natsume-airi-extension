@@ -50,6 +50,8 @@ const MIN_STRENGTH = 0.18
 /** Two findings of the beat that are this close are the same one. */
 const SAME_PERIOD = 0.045
 const SAME_PHASE_MS = 55
+/** This much more halfway between the beats than on them, and the beats are not those. */
+const OFF_BEAT_MORE = 1.35
 /** A break in the pieces that is longer than this is time that was not heard. */
 const GAP_MS = 120
 /** The rise is in the piece in which a hit begins, and the hit is on the average this far into it. */
@@ -248,6 +250,9 @@ function between(heard: Heard, grid: Grid, strength: number, ms: number): number
   return count
 }
 
+/** How much of the drum and the bass, and of all, is on the beats of a grid. */
+const weigh = (heard: Heard, grid: Grid, step = 1): number => onBeats(heard, heard.low, grid, 4000, step) + onBeats(heard, heard.rise, grid, 4000, step)
+
 /** How far apart she moves to beats this far apart. */
 const every = (beat: number): number => beat < DOUBLE_BELOW_MS ? 2 : 1
 
@@ -402,11 +407,8 @@ export class BeatTracker {
 
   private lock(heard: Heard, found: Grid): void {
     const count = every(found.beat)
-    // Of two beats that she may move on, the one with more of the drum and the bass, and more of all.
-    const weight = (at: number, step: number): number => {
-      const grid = { at, beat: found.beat }
-      return onBeats(heard, heard.low, grid, 4000, step) + onBeats(heard, heard.rise, grid, 4000, step)
-    }
+    const weight = (at: number, step: number): number => weigh(heard, { at, beat: found.beat }, step)
+    // Of two beats that she may move on, the stronger one.
     const at = count === 2 && weight(found.at + found.beat, 2) > weight(found.at, 2) ? found.at + found.beat : found.at
     const move = found.beat * count
     const strong = weight(at + move, count * 2) > weight(at, count * 2) ? at + move : at
@@ -445,7 +447,9 @@ export class BeatTracker {
     const other = best && !found.some(item => good(item) && this.fits(item))
     // Or the drum is heard still, but not where it was predicted: it is faster or slower now.
     const elsewhere = (recent ?? 1) < 0.6 && between(heard, grid, grid.strength, 2500) >= 2
-    if (elsewhere || (other && (!holds || (recent ?? 1) < 0.6)))
+    // Or halfway between the predicted beats there is clearly more of the drum: it was taken off the beat.
+    const offBeat = look && weigh(heard, { at: grid.at + grid.beat / 2, beat: grid.beat }) > OFF_BEAT_MORE * weigh(heard, grid)
+    if (elsewhere || offBeat || (other && (!holds || (recent ?? 1) < 0.6)))
       grid.wrong += 1
     else if (look)
       grid.wrong = Math.max(0, grid.wrong - 1)
