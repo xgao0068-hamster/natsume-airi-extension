@@ -55,7 +55,10 @@ function Ta.start(D)
   -- The extension counts the time (moved has tally): what it counted is kept here, so that the numbers stay.
   local function theirs() return D.owned ~= nil and D.owned("tally") end
   local handed = C.state("useWithExtension") == true      -- kept over a reload
-  local function hand(on) handed = on; C.state("useWithExtension", on or nil) end
+  local function hand(on)                                -- written only on a change
+    if on == handed then return end
+    handed = on; C.state("useWithExtension", on or nil)
+  end
   function Ta.keep(u)
     if type(u.day) ~= "string" or not handed then return end
     C.state("useDay", { day = u.day, secs = tonumber(u.secs) or 0 })

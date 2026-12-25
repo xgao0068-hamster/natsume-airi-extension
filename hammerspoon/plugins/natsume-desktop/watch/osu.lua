@@ -468,7 +468,10 @@ function O.start(D)
 
   -- How far the log was read goes over with the item, and comes back with it.
   local handed = C.state("osuWithExtension") == true      -- kept over a reload
-  local function hand(on) handed = on; C.state("osuWithExtension", on or nil) end
+  local function hand(on)                                -- written only on a change
+    if on == handed then return end
+    handed = on; C.state("osuWithExtension", on or nil)
+  end
   function O.keep(c)
     if not handed or type(c.file) ~= "string" or not c.file:match("^%d+%.runtime%.log$") then return end
     logPath, offset = O.dir .. "/" .. c.file, tonumber(c.offset) or 0

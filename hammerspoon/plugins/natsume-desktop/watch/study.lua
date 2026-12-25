@@ -357,7 +357,10 @@ function St.start(D)
 
   -- Kept over a reload: what the extension has is not replaced with the copy of this side again.
   local handed = C.state("studyWithExtension") == true
-  local function hand(on) handed = on; C.state("studyWithExtension", on or nil) end
+  local function hand(on)                                -- written only on a change
+    if on == handed then return end
+    handed = on; C.state("studyWithExtension", on or nil)
+  end
   -- The round as the extension has it now: kept here, so that it goes on here when the item comes back.
   function St.keep(s)
     if not handed then return end
