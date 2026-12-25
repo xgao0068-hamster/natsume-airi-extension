@@ -60,7 +60,6 @@ These are not moved. "In use" is by the default of the setting; the owner knows 
 | In the menu of the menu bar: "stay at the edge", "in front / on the desktop", "quit", and `gesture:` items of your own | Not in the menu. The rest of the menu stays (`hammerspoon-move-own-menu.md`). | If you use them |
 | The line for a rough day and the caring line of the next day (`desktop.noticeChat`) | Not said. Nothing has sent what you type in a chat since the chat card left this repository, so Hammerspoon does not say them now either. | No |
 | Brightness gesture | Gone. Not moved: reading the brightness needs a private interface of macOS (`hammerspoon-move-typing.md`). | With a built-in screen as the main one, and `desktop.screen` |
-| The sync of the settings between your Macs | Nothing sends `settings.json`, the word lists, or the menu to another Mac. | Ask the owner |
 | Plugin manager, focus grid, motion preview, radial-menu editor of the old panel | Gone. The records of the focus rounds stay in `focus.json`. | If you use them |
 | Editing the voice shortcuts and application aliases in tables | Edit `voice-vocabulary.json`: the button "语音词表" of the settings window opens it. | If you use it |
 | The buttons that ask for Calendar and Reminders permission (old panel) | Grant it in System Settings. `off` refuses until both are granted. After a refused event by voice the extension says where, opens that page, and asks macOS itself when it never asked. Her line after a refused reminder still names the button. | Only after a permission is taken away |

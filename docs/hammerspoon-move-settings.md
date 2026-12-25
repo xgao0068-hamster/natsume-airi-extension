@@ -190,8 +190,8 @@ file as they are.
 | `alarm.*` (4 keys) | a plugin of the old launcher |
 | `listen.wakeHide`, `listen.confirmVoice`, `listen.confirmListen`, `listen.chatFix`, `desktop.followUp`, `osu.chat`, `osu.launcher`, `desktop.drag`, `desktop.faceMouse`, `desktop.rain`, `desktop.nowPlaying`, `desktop.translateCopy`, `desktop.glance`, `desktop.climb`, `wechat.chat`, `desktop.noticeChat`, `desktop.stand`, `reminders.chat` | they act on the old body, the chat card, or the old launcher |
 
-Also removed: the button "检查更新并更新" and the sync note (`update.sh` is not here), the reading aloud of the chat
-(void, see "Missed"), and the old launcher.
+Also removed: the button "检查更新并更新" and the sync note (`update.sh` is not here; the group "同步" of the window
+is in their place, `settings-sync.md`), the reading aloud of the chat (void, see "Missed"), and the old launcher.
 
 Not moved on purpose: the question that the old panel asks when two sides changed the same item
 ("同一项设置有两个值"). The extension reads the file before each write and changes only that key, so no other key is
@@ -229,8 +229,7 @@ What this means after Hammerspoon stops is in `hammerspoon-retire.md`.
   has no effect with the body of the extension.
 - [ ] The tea of the menu and its card (`watch/sitting.lua:90-119`). The card is of batch 4 and the menu of batch 5.
 - [ ] The motion preview of the settings (`plugins/natsume/preview.lua`). It plays on the old body only.
-- [ ] The sync of the shared settings between two Macs. `update.sh` is not in this repository, so nothing here
-  sends `settings.json` to another machine. `merge_settings.py` is the merge driver for it.
+- [x] The sync of the shared settings between two Macs: the extension does it (PRO-1348, `settings-sync.md`).
 - Void: reading the chat aloud (PRO-687). The chat card (`natsume-chat`) is not in this repository, and AIRI has
   its own chat.
 

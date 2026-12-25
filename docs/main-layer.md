@@ -26,6 +26,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `process-child.ts` | The same for the voice and the watch processes (`voice-child.ts`, `desk.ts`). |
 | `speech.ts`, `desk.ts`, `moved.ts` | What moved from Hammerspoon: her lines, the watchers, and the file that names them. |
 | `settings.ts` and `../settings/` | The settings: the file `settings.json`, the settings window, and the keys ([Batch 7](hammerspoon-move-settings.md)). |
+| `../sync/` | The sync of the shared settings between your Macs: git runs in child processes ([settings sync](settings-sync.md)). |
 | `director.ts`, `triggers.ts`, `gestures.ts` | What she does and when: the table of triggers, the priority, and the rub and the shake of the pointer. |
 | `life/` | What she does with herself: the daily scenes, the watch of the pointer, the nap, the evening sky, the back turn after a throw, petting, fading, and her trips to other places. |
 | `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
