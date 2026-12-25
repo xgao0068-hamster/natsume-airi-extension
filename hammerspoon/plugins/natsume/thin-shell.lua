@@ -42,6 +42,11 @@
 --     extension and come back as events, so the callers of the voice module stay as they are.
 --   * With `app-open`, init.lua drops the line of raycast-open.lua: the extension says it.
 --   * While the extension is not there, the last answer holds: no sound and no error here.
+--   * With `listen`, the extension hears the talk key and her name. The shell says so on the bus
+--     (`listen.owner`) at each answer, and natsume-listen then leaves the keyboard and the microphone to it.
+--     What the extension heard comes back as events of the control socket (LISTEN_EVENTS), and goes the way
+--     of the same calls from natsume-listen. Here the last answer does not hold: without an answer,
+--     natsume-listen listens again.
 --
 -- What goes through the socket is only a command of the fixed list, a line of text for `say`, and the
 -- length of a sound for `speak`.
@@ -202,6 +207,9 @@ S.KEYS = {
   scale = "zhimo.natsume.extensionScale",
   -- The extension had the settings when it was last asked: then it keeps the size, and this side does not tell it one.
   settingsTaken = "zhimo.natsume.settingsTaken",
+  -- The extension was listening when it was last asked: natsume-listen reads it when it starts, and waits
+  -- to hear who listens before it takes the talk key.
+  listenTaken = "zhimo.natsume.listenTaken",
 }
 
 local function noop() end
@@ -222,6 +230,8 @@ local function noop() end
 --   desk()     the `remote` of the desktop plugin, for the watchers that moved, or nil
 --   ledger     the reminders and events that are done with (ledger.lua)
 --   notify(title, body, reminders)  a system notification; `reminders`: a click opens the Reminders app
+--   listenFiles()  { vocabulary, private } of natsume-listen, two paths that only this side knows, or nil
+--   reload()  reloads Hammerspoon (the user said so to the extension)
 --   log(text) one line
 function S.new(deps)
   local control = deps.control
@@ -251,6 +261,7 @@ function S.new(deps)
   local toldFile                     -- the socket that was told where settings.json is
   local pendingSet, pendingRemove, flushing = {}, {}, false
   local toldMenu                     -- and about the menu of the menu bar
+  local toldVocabulary               -- the socket that was told where the voice vocabulary is
   local ownershipChanged             -- defined with the look for the extension
 
   local self = {
@@ -593,8 +604,30 @@ function S.new(deps)
     end
   end
 
+  -- What the extension heard. It goes the way of the same calls from natsume-listen.
+  local function onListen(word, event)
+    if word == "listen" then emit("listen.state", event)
+    elseif word == "turn" then self.turn(event.name, event.ear == true and { ear = true } or nil)
+    elseif word == "react" then self.react(event.kind, event.text, { feedback = event.feedback })
+    elseif word == "command" and type(event.command) == "string" then emit("natsume.command", event.command)
+    elseif word == "reload" and deps.reload then deps.reload()
+    end
+  end
+
+  -- Who listens. "The extension" is said at each answer: natsume-listen takes that as a lease, and listens
+  -- again when it is not renewed. "This side" is said once, when it was the extension before.
+  local function listenOwner(owns)
+    local had = store.get(S.KEYS.listenTaken) == true
+    if not owns and not had then return end
+    if owns ~= had then store.set(S.KEYS.listenTaken, owns) end
+    emit("listen.owner", owns)
+  end
+
   local function onEvent(word, id, ms)
     if type(id) == "table" then
+      if word == "listen" or word == "turn" or word == "react" or word == "command" or word == "reload" then
+        return onListen(word, id)
+      end
       if word == "local" or word == "panel" or word == "keys" then return onSettings(word, id) end
       return onDesk(word, id)
     end
@@ -805,7 +838,8 @@ function S.new(deps)
   local function takeBack()
     silent, asked = true, true
     for item in pairs(S.DESK_ITEMS) do taken[item] = nil end
-    taken.choice = nil
+    taken.choice, taken.listen = nil, nil
+    listenOwner(false)
     for id in pairs(cards) do endCard(id) end
     local d = desk()
     if d and d.state then d.state(nil) end
@@ -822,8 +856,10 @@ function S.new(deps)
         synced, waited, asked, silent, looks = nil, 0, true, false, 0
         -- The watchers come back to Hammerspoon at once.
         for item in pairs(S.DESK_ITEMS) do taken[item] = nil end
-        taken.choice = nil
+        taken.choice, taken.listen = nil, nil
         taken.settings, toldFile = nil, nil
+        toldVocabulary = nil
+        listenOwner(false)
         control.unlisten(); dropWaiting()
         for id in pairs(cards) do endCard(id) end
         local d = desk()
@@ -837,6 +873,9 @@ function S.new(deps)
       -- Where settings.json is, before the question: the extension takes the settings only when it knows.
       local s = identity ~= toldFile and settings()
       if s and s.path and control.settingsFile(s.path, s.read) then toldFile = identity end
+      -- And where the voice vocabulary is: it listens only when it has read it.
+      local files = identity ~= toldVocabulary and control.listenFiles and deps.listenFiles and deps.listenFiles()
+      if files and control.listenFiles(files.vocabulary, files.private) then toldVocabulary = identity end
       if control.moved then
         control.moved(function(set)
           looks, silent = 0, false
@@ -849,6 +888,7 @@ function S.new(deps)
           local had = keptThere()
           taken, asked = set, true
           store.set(S.KEYS.settingsTaken, set.settings == true)
+          listenOwner(set.listen == true)
           -- It had the settings and does not have them now: whether she is shown is told from here again.
           if had and not set.settings and not shown then control.hide() end
           settingsOwner()
@@ -863,6 +903,7 @@ function S.new(deps)
         end)
       else
         asked, silent, looks = true, false, 0
+        listenOwner(false)
         ownershipChanged()
       end
       if identity == synced then return end
@@ -913,6 +954,14 @@ function S.start(ctx, deps)
       if not (S_ and S_.setDelegate and S_.path) then return nil end
       return { path = S_.path, read = require("core.paths").prefRead(S_.path), delegate = S_.setDelegate, writeBack = S_.writeBack }
     end,
+    listenFiles = function()
+      local listen = ctx.use("listen")
+      local V = listen and listen.vocab
+      if not (V and V.path) then return nil end
+      local paths = require("core.paths")
+      return { vocabulary = paths.prefRead(V.path), private = V.path ~= V.seedPath and paths.privateFile("private-vocab.json") or nil }
+    end,
+    reload = function() ctx.after(0.2, hs.reload) end,
     openPanel = function()
       local panel = ctx.use("panel")
       if panel and panel.open then panel.open() end
