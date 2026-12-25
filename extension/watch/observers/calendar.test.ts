@@ -1,0 +1,194 @@
+import type { RigOptions } from '../test-support'
+
+import { describe, expect, it } from 'vitest'
+
+import { agendaRig } from '../agenda-test-support'
+import { at } from '../test-support'
+
+const LINK = 'https://zoom.us/j/123?pwd=abc'
+const meeting = (extra: Record<string, unknown> = {}) => ({ id: 'ev1', title: '组会', start: at(10, 20), end: at(11, 20), link: LINK, ...extra })
+/** The line comes ten minutes before, at 10:10. */
+const setup = (extra: Record<string, unknown> = {}, options: RigOptions = {}) =>
+  agendaRig({ items: ['calendar'], ...options, agenda: { events: [meeting(extra)] } })
+
+describe('the line before an event', () => {
+  it('comes ten minutes before, one time, with join, later, and skip', async () => {
+    const r = await setup()
+    await r.step(9 * 60)
+    expect(r.texts()).toEqual([])
+    await r.step(60)
+    expect(r.texts()).toHaveLength(1)
+    expect(r.texts()[0]).toContain('组会')
+    expect(r.said()[0]).toMatchObject({ kind: 'event', pose: 'agenda' })
+    expect(r.ids()).toBe('join,later,skip')
+    expect(r.card()!.ttlMs).toBe(60_000)
+    await r.step(900)
+    expect(r.texts()).toHaveLength(1)
+    expect(r.agenda.links).toEqual([])
+  })
+
+  it('is not said for a whole day event, or when the lead is 0', async () => {
+    for (const r of [await setup({ allDay: true }), await setup({}, { config: { eventLead: 0 } })]) {
+      await r.step(25 * 60)
+      expect(r.texts()).toEqual([])
+    }
+  })
+
+  it('has no "join" without a link of a meeting service', async () => {
+    for (const link of [undefined, 'https://example.com/?u=zoom.us', 'https://zoom.us@example.com/', 'file:///zoom.us']) {
+      const r = await setup({ link })
+      await r.step(10 * 60)
+      expect(r.ids(), String(link)).toBe('later,skip')
+    }
+  })
+
+  it('opens the link at a click on "join" only, one time', async () => {
+    const r = await setup()
+    await r.step(10 * 60)
+    await r.pick('join')
+    await r.pick('join')
+    await r.pick('skip')
+    expect(r.agenda.links).toEqual([LINK])
+  })
+
+  it('checks the newest link at the click', async () => {
+    const r = await setup()
+    await r.step(10 * 60)
+    r.agenda.events = [meeting({ link: 'https://example.com/x' })]
+    await r.step(320)
+    await r.pick('join')
+    expect(r.agenda.links).toEqual([])
+  })
+
+  it('"later" says it once more after five minutes, without a second "later"', async () => {
+    const r = await setup()
+    await r.step(10 * 60)
+    await r.pick('later')
+    await r.step(4 * 60)
+    expect(r.texts()).toHaveLength(1)
+    await r.step(90)
+    expect(r.texts()).toHaveLength(2)
+    expect(r.ids()).toBe('join,skip')
+    await r.step(900)
+    expect(r.texts()).toHaveLength(2)
+  })
+
+  it('says that it started when "later" comes after the start', async () => {
+    const r = await setup({ start: at(10, 14) })
+    // Said at 10:04, "later" at about 10:10: the second time is after the start.
+    await r.step(4 * 60)
+    await r.step(5 * 60)
+    await r.pick('later')
+    await r.step(6 * 60)
+    expect(r.texts().at(-1)).toContain('已经开始了')
+    expect(r.ids()).toBe('join,skip')
+  })
+
+  it('forgets a "later" one that was deleted', async () => {
+    const r = await setup()
+    await r.step(10 * 60)
+    await r.pick('later')
+    r.agenda.events = []
+    await r.step(900)
+    expect(r.texts()).toHaveLength(1)
+  })
+
+  it('does not come back after "skip", also after a new read', async () => {
+    const r = await setup()
+    await r.step(10 * 60)
+    await r.pick('skip')
+    await r.step(900)
+    expect(r.texts()).toHaveLength(1)
+    expect(r.agenda.links).toEqual([])
+  })
+
+  it('has no "later" once the event started, and no card ten minutes after it', async () => {
+    const late = await setup({ start: at(10, 1), end: at(11) }, { now: at(10, 2), ledger: { since: at(9), entries: [] } })
+    expect(late.texts()).toEqual([])
+    const r = await setup()
+    r.main({ game: true })
+    await r.step(21 * 60)
+    r.main({ game: false })
+    await r.step(20)
+    expect(r.texts()[0]).toContain('已经开始了')
+    expect(r.ids()).toBe('join,skip')
+
+    const over = await setup()
+    over.main({ game: true })
+    await over.step(31 * 60)
+    over.main({ game: false })
+    await over.step(20)
+    expect(over.texts()).toHaveLength(1)
+    expect(over.card()).toBeUndefined()
+  })
+
+  it('takes a "later" after the start as "skip"', async () => {
+    const r = await setup({ start: at(10, 10) })
+    expect(r.ids()).toContain('later')
+    await r.step(11 * 60)
+    await r.pick('later')
+    await r.step(900)
+    expect(r.texts()).toHaveLength(1)
+  })
+
+  it('is said with the newest state after the chat card was open', async () => {
+    const r = await setup()
+    r.hs({ chatOpen: true })
+    await r.step(11 * 60)
+    r.agenda.events = [meeting({ link: undefined, title: '周会' })]
+    r.hs({ chatOpen: false })
+    await r.step(10)
+    expect(r.texts()).toHaveLength(1)
+    expect(r.texts()[0]).toContain('周会')
+    expect(r.ids()).toBe('later,skip')
+  })
+
+  it('is not said when the event was deleted while it waited', async () => {
+    const r = await setup()
+    r.hs({ chatOpen: true })
+    await r.step(11 * 60)
+    r.agenda.events = []
+    r.hs({ chatOpen: false })
+    await r.step(30)
+    expect(r.texts()).toEqual([])
+  })
+
+  it('is not said, and not counted as said, while the line is switched off', async () => {
+    const r = await setup({}, { config: { lineOverrides: { event: '-' } } })
+    await r.step(10 * 60)
+    expect(r.texts()).toEqual([])
+    expect(r.stored.ledger!.entries).toEqual([])
+  })
+
+  it('is said after a sleep, when a minute or more is left', async () => {
+    const r = await setup()
+    await r.sleep(15 * 60)
+    await r.step(5)
+    expect(r.texts()).toHaveLength(1)
+  })
+
+  it('is not said again after AIRI starts again', async () => {
+    const first = await setup()
+    await first.step(10 * 60)
+    const second = await setup({}, { now: at(10, 12), ledger: structuredClone(first.stored.ledger) })
+    await second.step(60)
+    expect(second.texts()).toEqual([])
+  })
+
+  it('does not read the calendar during a game', async () => {
+    const r = await setup()
+    r.main({ game: true })
+    const reads = () => r.agenda.calls.filter(([command]) => command === 'events').length
+    const before = reads()
+    await r.step(400)
+    expect(reads()).toBe(before)
+  })
+
+  it('writes no title, link, or host into the log', async () => {
+    const r = await setup()
+    await r.step(10 * 60)
+    await r.pick('join')
+    for (const secret of ['组会', 'zoom', 'pwd'])
+      expect(r.logs()).not.toContain(secret)
+  })
+})

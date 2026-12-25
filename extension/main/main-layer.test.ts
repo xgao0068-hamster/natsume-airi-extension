@@ -3093,6 +3093,108 @@ describe('main layer: music and osu! (PRO-1264)', () => {
   })
 })
 
+describe('main layer: the card of choices (PRO-1329)', () => {
+  const items = [{ id: 'done', label: '完成' }, { id: 'later', label: '稍后' }]
+
+  async function carded(moved: string) {
+    const t = await setup({ moved })
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    t.voices[0]?.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    const send = async (command: object) => JSON.parse((await talk(t.socketPath, `${JSON.stringify({ v: 1, ...command })}\n`, 1))[0] ?? '{}') as Record<string, unknown>
+    const fromWatch = (message: object) => t.desks.at(-1)!.events.onMessage({ v: 1, ...message })
+    const shown = () => t.win().toStage.flatMap(message => message.type === 'choices.show' ? [message] : [])
+    const hides = () => t.win().toStage.filter(message => message.type === 'choices.hide')
+    const click = (id: string) => t.win().fromStage({ v: 1, type: 'choice.pick', ticket: shown().at(-1)!.ticket, id })
+    const subscribe = async () => {
+      const socket = connect(t.socketPath)
+      cleanups.push(async () => void socket.destroy())
+      const received = { text: '' }
+      socket.on('data', chunk => (received.text += chunk.toString('utf8')))
+      socket.write('{"v":1,"type":"subscribe"}\n')
+      await vi.waitFor(() => expect(received.text).toContain('"ok":true'))
+      return received
+    }
+    return { ...t, send, fromWatch, shown, hides, click, subscribe }
+  }
+
+  const offer = { type: 'choices', id: 1, items, ttlMs: 60_000 }
+
+  it('leaves the card with Hammerspoon without `choice` in `moved`', async () => {
+    const t = await carded('voice\n')
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect(await t.send(offer)).toMatchObject({ ok: false })
+    expect(t.shown()).toEqual([])
+  })
+
+  it('shows the card of the sender, and tells it the pick one time', async () => {
+    const t = await carded('voice\nchoice\n')
+    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice', 'choice'] })
+    const received = await t.subscribe()
+    expect(await t.send(offer)).toEqual({ v: 1, ok: true })
+    expect(t.shown()).toMatchObject([{ items, ttlMs: 60_000 }])
+    t.click('done')
+    t.click('done')
+    await vi.waitFor(() => expect(received.text).toContain('"event":"choice","id":1,"pick":"done"'))
+    expect(received.text.match(/"event":"choice"/g)).toHaveLength(1)
+    expect(t.logger.text).not.toContain('完成')
+  })
+
+  it('refuses a card while she is quiet or hidden, and takes away the one that is up', async () => {
+    const t = await carded('voice\nchoice\n')
+    const received = await t.subscribe()
+    await t.send(offer)
+    await t.send({ type: 'quiet', on: true, reason: 'game' })
+    t.clock.advance(600)
+    expect(t.hides()).toHaveLength(1)
+    await vi.waitFor(() => expect(received.text).toContain('"event":"choice","id":1,"gone":true'))
+    expect(await t.send({ ...offer, id: 2 })).toMatchObject({ ok: false, reason: 'quiet' })
+    await t.send({ type: 'quiet', on: false })
+    await t.send({ type: 'hide' })
+    expect(await t.send({ ...offer, id: 3 })).toMatchObject({ ok: false, reason: 'hidden' })
+  })
+
+  it('says nothing and keeps the card when the official chat opened, and says how to open it when it did not', async () => {
+    const t = await carded('voice\nchoice\n')
+    const open = vi.fn(async () => true)
+    t.deps.openOfficialChat = open
+    const bubbles = () => t.win().toStage.filter(message => message.type === 'bubble.show')
+    await t.send(offer)
+    t.win().fromStage({ v: 1, type: 'chat.open' })
+    await vi.waitFor(() => expect(t.logger.text).toContain('chat-open'))
+    expect(bubbles()).toEqual([])
+    expect(t.hides()).toEqual([])
+    open.mockResolvedValue(false)
+    t.win().fromStage({ v: 1, type: 'chat.open' })
+    await vi.waitFor(() => expect(bubbles()).toHaveLength(1))
+    expect(t.hides()).toHaveLength(1)
+  })
+
+  it('takes the card away when the screens change', async () => {
+    const t = await carded('voice\nchoice\n')
+    await t.send(offer)
+    for (const callback of t.systemCallbacks)
+      callback('screens')
+    expect(t.hides()).toHaveLength(1)
+    t.click('done')
+    expect(t.hides()).toHaveLength(1)
+  })
+
+  it('passes a pick on a card of a watcher to the watch process, and a new line takes the card away', async () => {
+    const t = await carded('voice\nchoice\nreminders\n')
+    const line = { type: 'desk.say', kind: 'todo', pose: 'agenda', text: '到点了：交报告', voiced: false, card: { ticket: 7, items, ttlMs: 60_000 } }
+    const picks = () => t.desks.at(-1)!.sent.filter(message => message.type === 'desk.choose')
+    t.fromWatch(line)
+    t.click('later')
+    expect(picks()).toEqual([{ v: 1, type: 'desk.choose', ticket: 7, id: 'later' }])
+    t.fromWatch(line)
+    await t.send({ type: 'say', text: '另一句' })
+    expect(t.hides().at(-1)).toMatchObject({ keepBubble: true })
+    t.click('done')
+    expect(picks()).toHaveLength(1)
+  })
+})
+
 describe('main layer: the settings', () => {
   async function withSettings(moved: string) {
     const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-settings-'))

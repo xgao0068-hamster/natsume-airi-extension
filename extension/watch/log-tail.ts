@@ -1,6 +1,6 @@
 /**
- * Reads the lines that are added to a log that is only appended to: `cmd.log` of `zsh-hook.zsh` and
- * `claude.log` of `claude-hook.sh`. The port of `natsume-desktop/tail.lua`: what is in the file at the start
+ * Reads the lines that are added to a log that is only appended to: `cmd.log` and `fail.log` of
+ * `zsh-hook.zsh`, and `claude.log` of `claude-hook.sh`. The port of `natsume-desktop/tail.lua`: what is in the file at the start
  * is old, half a line waits for its end, a shorter file is read from its beginning, and a file over the limit
  * is emptied after it is read.
  *

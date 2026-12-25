@@ -27,6 +27,8 @@ export interface BuildOptions {
   entry?: string
   /** Tests can replace the native compiler on hosts without the macOS SDK. */
   compileWindowHelper?: typeof compileWindowHelper
+  /** Tests can replace `codesign`, which only macOS has. */
+  signApp?: typeof signApp
 }
 
 export interface BuildReport {
@@ -55,6 +57,34 @@ export async function compileWindowHelper(sourceFile: string, outputFile: string
     const detail = error instanceof Error ? error.message : String(error)
     throw new Error(`无法编译 Swift 小程序。请安装 Xcode 或 Xcode Command Line Tools，并确认 swiftc 和 macOS SDK 可用。\n${detail}`)
   }
+}
+
+/** The identifier under which macOS keeps the permission of the helper. */
+export const EVENTS_APP_ID = 'local.zhimo.natsume-events'
+
+/**
+ * The helper of reminders and calendar is an application of its own, so that macOS asks for it by this name.
+ * The official application has no usage text for this data, so a plain program under it would be refused.
+ */
+const EVENTS_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>${EVENTS_APP_ID}</string>
+<key>CFBundleName</key><string>夏目提醒（AIRI）</string>
+<key>CFBundleDisplayName</key><string>夏目提醒（AIRI）</string>
+<key>CFBundleExecutable</key><string>natsume-events</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>LSUIElement</key><true/>
+<key>NSRemindersFullAccessUsageDescription</key><string>夏目要读你今天的待办，到点提醒你、点完成时帮你标上。</string>
+<key>NSRemindersUsageDescription</key><string>夏目要读你今天的待办，到点提醒你、点完成时帮你标上。</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>夏目要读今天和明天的课表、会议，开始前提醒你。</string>
+<key>NSCalendarsUsageDescription</key><string>夏目要读今天和明天的课表、会议，开始前提醒你。</string>
+</dict></plist>
+`
+
+export async function signApp(app: string): Promise<void> {
+  await run('codesign', ['-s', '-', '--force', '--identifier', EVENTS_APP_ID, app])
 }
 
 /**
@@ -184,6 +214,12 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   await compile(join(options.repoRoot, 'extension', 'watch', 'beats.swift'), join(dirname(entryFile), 'natsume-beats'), '13.0')
   // The words of a screenshot, read on this Mac. It is the same source that Hammerspoon compiles on its own.
   await compile(join(options.repoRoot, 'hammerspoon', 'core', 'ocr.swift'), join(dirname(entryFile), 'natsume-ocr'))
+  // Reminders and calendar. It is the same source that Hammerspoon compiles on its own.
+  const eventsApp = join(dirname(entryFile), 'natsume-events.app')
+  await mkdir(join(eventsApp, 'Contents', 'MacOS'), { recursive: true })
+  await writeFile(join(eventsApp, 'Contents', 'Info.plist'), EVENTS_PLIST)
+  await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume-reminders', 'reminders.swift'), join(eventsApp, 'Contents', 'MacOS', 'natsume-events'))
+  await (options.signApp ?? signApp)(eventsApp)
   // The watch process runs this with `osascript`: the system "now playing".
   await copyFile(join(options.repoRoot, 'extension', 'watch', 'nowplaying.js'), join(dirname(entryFile), 'nowplaying.js'))
   // The stage page and its preload script are loaded by the window as files. The preload

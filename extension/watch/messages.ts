@@ -5,8 +5,9 @@ import { array, boolean, integer, literal, maxLength, maxValue, minValue, number
 
 import { defineChannel } from '../shared/codec'
 import { LIMITS } from '../shared/limits'
+import { cardTicket, cardTtl, choiceId, choiceListSchema } from '../shared/choices'
+import { agendaEntities, beatEntries, beatPermissions, deskConfigSchema, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskNags, deskQuietReasons, deskStateEntries, doneListSchema, musicEvents, noticeEntries, osuCues, osuScreens } from '../shared/desk'
 import { deskMenuSchema, menuIdSchema } from '../shared/desk-menu'
-import { beatEntries, beatPermissions, deskConfigSchema, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskNags, deskQuietReasons, deskStateEntries, musicEvents, osuCues, osuScreens } from '../shared/desk'
 import { STATE_KEYS } from './state'
 
 const version = literal(1)
@@ -40,6 +41,14 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.screens'), ids: pipe(array(pipe(number(), integer())), maxLength(32)) }),
   /** A new subscriber: tell it everything that it keeps. */
   strictObject({ v: version, type: literal('desk.sync') }),
+  /** The sender heard that these are taken over. */
+  strictObject({ v: version, type: literal('desk.told'), items }),
+  /** What the sender is done with. */
+  strictObject({ v: version, type: literal('desk.reminded'), entries: doneListSchema }),
+  /** You asked for access. */
+  strictObject({ v: version, type: literal('desk.auth'), entity: picklist(agendaEntities) }),
+  /** A choice of a card of a watcher was picked. */
+  strictObject({ v: version, type: literal('desk.choose'), ticket: cardTicket, id: choiceId }),
 ])
 export type WatchInbound = InferOutput<typeof watchInboundSchema>
 
@@ -47,7 +56,24 @@ export const watchOutboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.heartbeat') }),
   /** The watchers that run now. */
   strictObject({ v: version, type: literal('desk.running'), items }),
-  strictObject({ v: version, type: literal('desk.say'), kind: word, pose: optional(word), text, japanese: optional(text), voiced: boolean(), claim: optional(id) }),
+  strictObject({
+    v: version,
+    type: literal('desk.say'),
+    kind: word,
+    pose: optional(word),
+    text,
+    japanese: optional(text),
+    voiced: boolean(),
+    claim: optional(id),
+    /** The card under the bubble of this line. */
+    card: optional(strictObject({ ticket: cardTicket, items: choiceListSchema, ttlMs: cardTtl })),
+    /** The notification that takes the place of the line when her window cannot show it. */
+    fallback: optional(strictObject(noticeEntries)),
+  }),
+  /** A notification in place of a line. */
+  strictObject({ v: version, type: literal('desk.notify'), ...noticeEntries }),
+  /** What is done with here, for the sender. */
+  strictObject({ v: version, type: literal('desk.reminded'), entries: doneListSchema }),
   strictObject({ v: version, type: literal('desk.mark'), key: picklist(STATE_KEYS), value: word }),
   strictObject({ v: version, type: literal('desk.ask'), id, what: picklist(['greet', 'bed', 'back']) }),
   strictObject({ v: version, type: literal('desk.nag'), ...deskNags }),

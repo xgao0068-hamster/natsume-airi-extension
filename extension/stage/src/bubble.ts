@@ -30,6 +30,8 @@ export class BubbleView {
   private shownAt = 0
   private holdMs = 0
   private scrolls = false
+  /** The card of choices keeps the bubble up to this time. */
+  private keptUntil = 0
 
   constructor(private readonly options: BubbleViewOptions) {}
 
@@ -55,14 +57,35 @@ export class BubbleView {
     view.style.transform = ''
     this.holdMs = ttlMs ?? bubbleHoldMs(text)
     this.shownAt = performance.now()
-    this.holdTimer = setTimeout(() => this.hide(), this.holdMs)
+    this.arm()
     this.layout()
+  }
+
+  /** The bubble stays at least this long, also when its text is shown anew. */
+  hold(ms: number): void {
+    this.keptUntil = performance.now() + ms
+    if (this.holdTimer !== undefined)
+      this.arm()
+  }
+
+  /** The bubble goes at its own time again, and not before `graceMs`: a newer line may be on its way. */
+  release(graceMs = 0): void {
+    this.keptUntil = performance.now() + graceMs
+    if (this.holdTimer !== undefined)
+      this.arm()
   }
 
   hide(): void {
     this.clearTimers()
     this.options.element.classList.remove('shown')
     this.setRect(undefined)
+  }
+
+  private arm(): void {
+    if (this.holdTimer !== undefined)
+      clearTimeout(this.holdTimer)
+    const left = Math.max(this.shownAt + this.holdMs, this.keptUntil) - performance.now()
+    this.holdTimer = setTimeout(() => this.hide(), Math.max(0, left))
   }
 
   /** Lays the bubble out again, for example after the window changed its size. */

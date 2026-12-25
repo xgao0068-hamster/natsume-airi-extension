@@ -97,13 +97,15 @@ local rbus = {}                -- R.start 里 ctx.on 登记的（desktop.game：
 
 -- withDesktop = false：桌面互动没起来；"old"：有 desktop 服务但没有 say（旧的桌面互动）
 local function rig(withDesktop)
+  -- 「说过了」的记录每个场景从空的开始
+  hs.settings.clear("zhimo.natsume.ledger"); require("plugins.natsume.ledger").reset()
   -- 每个场景独立启动，前一条用例即使断言失败，权限退避和补说单也不会串过来。
   package.loaded["plugins.natsume-reminders.reminders"] = nil
   R = require("plugins.natsume-reminders.reminders")
   views, dtimers, dlogs, rlog = {}, {}, {}, {}
   reacts, says, notes, hushed, lines, fbs = {}, {}, {}, {}, {}, {}
   status = {}
-  N.skipWhileEdge = nil
+  N.skipWhileEdge, N.takes = nil, nil
   local dbus = {}
   local DC = {
     here = T.root .. "/plugins/natsume-desktop/",
@@ -1114,6 +1116,113 @@ it("到点、完成（成功 / 失败）、稍后、收起、藏着发通知、�
     ok(not text:find(bad, 1, true), "日志里有「" .. bad .. "」")
   end
   ok(text:find("todoChoice", 1, true) or text:find("done", 1, true), "记了按钮 id")
+end)
+
+T.section("归扩展以后这边不起（PRO-1329）")
+
+it("到点提醒归扩展时：这边不说、不发通知", function()
+  rig()
+  N.takes = function(item) return item == "reminders" end
+  R.fire(todo())
+  N.takes = nil
+  eq(todoSays(), 0)
+  same(notes, {})
+  done()
+end)
+
+it("扩展已经说过的那条：接回来也不再说", function()
+  rig()
+  local Ledger = require("plugins.natsume.ledger")
+  Ledger.merge({ { h = Ledger.hash("r", ID, t), t = t } })
+  R.fire(todo())
+  eq(todoSays(), 0)
+  same(notes, {})
+  done()
+end)
+
+-- 归属换边：扩展接着的时候这边什么都不挂；还回来时现读一次，按「说过了的」单子补上
+T.section("到点提醒从扩展还回来（PRO-1329）")
+
+local Ledger = require("plugins.natsume.ledger")
+local function handOver(toExtension)
+  N.takes = toExtension and function(item) return item == "reminders" end or nil
+  rbus["desktop.owned"]()
+end
+local function takeBack(items)
+  handOver(false)
+  local tk = pending("today")
+  ok(tk, "接回来时现读了一次")
+  if tk then answer(tk, { ok = true, items = items }) end
+end
+-- 单子从这一刻开始记，扩展接着，过了两小时
+local function extensionHasIt()
+  rig()
+  Ledger.since()
+  handOver(true)
+  t = t + 7200
+end
+
+it("扩展断开前到点没说的：接回来说一次，再换边也不重说", function()
+  extensionHasIt()
+  local due = t - 60
+  takeBack({ cur(todo(), { due = due }) })
+  eq(todoSays(), 1)
+  eq(heard(), 1)
+  handOver(true)
+  takeBack({ cur(todo(), { due = due }) })
+  eq(todoSays(), 1, "说过的不再说")
+  same(notes, {})
+  done()
+end)
+
+it("扩展记成还等着说的：过了 30 分钟接回来也说一次", function()
+  extensionHasIt()
+  local due = t - 3600
+  Ledger.merge({ { h = Ledger.hash("r", ID, due), t = due, again = due } })
+  takeBack({ cur(todo(), { due = due }) })
+  eq(todoSays(), 1)
+  eq(card(), nil, "过了 R.LATE 只说话")
+  done()
+end)
+
+it("扩展说过的：接回来不再说、不发通知", function()
+  extensionHasIt()
+  local due = t - 60
+  Ledger.merge({ { h = Ledger.hash("r", ID, due), t = due } })
+  takeBack({ cur(todo(), { due = due }) })
+  eq(todoSays(), 0)
+  same(notes, {})
+  done()
+end)
+
+it("扩展那边点了「稍后」的：到时间再说一次，卡上不再给「稍后」", function()
+  extensionHasIt()
+  local due = t - 260
+  Ledger.merge({ { h = Ledger.hash("r", ID, due), t = t - 200, again = t + 400, snoozed = true } })
+  takeBack({ cur(todo(), { due = due }) })
+  eq(todoSays(), 0, "没到时间")
+  local tm = rtimer(400)
+  ok(tm, "按扩展记的时刻排上")
+  if tm then
+    t = t + 400
+    ring(tm)
+    local tk = pending("today")
+    if tk then answer(tk, { ok = true, items = { cur(todo(), { due = due }) } }) end
+  end
+  eq(todoSays(), 1)
+  local c = card()
+  eq(c and c.ids, "done,dismiss")
+  done()
+end)
+
+it("早于 30 分钟、两边都没记过的不说；30 分钟以内的照说", function()
+  extensionHasIt()
+  takeBack({ cur(todo(), { due = t - Ledger.SWEEP - 1 }), cur(B, { due = t - Ledger.SWEEP + 60 }) })
+  eq(todoSays(), 0)
+  eq(heard(), 1)
+  eq(lastSaid(), "到点了：第二件")
+  same(notes, {})
+  done()
 end)
 
 os.time = realTime

@@ -12,7 +12,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'hammersp
 describe('what the watchers keep', () => {
   it('reads the days where Hammerspoon keeps them', async () => {
     expect((await readFile(join(root, 'core', 'bundle-id.txt'), 'utf8')).trim()).toBe(LEGACY_DOMAIN)
-    const sources = await Promise.all(['unlock', 'sitting', 'meal', 'touch'].map(name => readFile(join(root, 'plugins', 'natsume-desktop', 'watch', `${name}.lua`), 'utf8')))
+    const sources = await Promise.all(['unlock', 'sitting', 'meal', 'touch', 'notice'].map(name => readFile(join(root, 'plugins', 'natsume-desktop', 'watch', `${name}.lua`), 'utf8')))
     for (const key of STATE_KEYS) {
       const [first, rest] = key.split('.')
       // `meal.lunch` is built as `"meal." .. key`.
