@@ -137,9 +137,12 @@ function follow(body: (atMs: number) => BodyValues, ms: number): Array<{ at: num
 describe('the skirt and a turn of her upper body (PRO-1345)', () => {
   it('moves with a sway to music, and swings back once at the most when she stops', () => {
     const groove = createGroove()
-    groove.set({ move: 'sway', bpm: 90, level: 1, relax: 0 })
+    groove.set({ move: 'sway', level: 1, relax: 0 })
     let held: BodyValues | undefined
     const frames = follow((at) => {
+      // A steady beat at 90 a minute, every second one strong: with no beat she does not move.
+      const period = 60_000 / 90
+      groove.sync({ in: 2 * period - at % (2 * period), period, accent: 0, size: 1 }, at)
       const { body } = groove.step(at)
       // She stops dead in the middle of a move, which is the hardest stop there is.
       if (at >= 6000)
