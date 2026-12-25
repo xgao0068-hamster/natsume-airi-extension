@@ -105,12 +105,13 @@ def guard_gpu(args):
         raise RuntimeError("GPU busy")
 
 
-def run_engine(command, samples, args, engine):
+def run_engine(command, samples, args, engine, *, environment_overrides=None):
     if engine == "whisper":
         guard_gpu(args)
     start = time.monotonic()
     results, times = [], []
     environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", HF_HUB_OFFLINE="1")
+    environment.update(environment_overrides or {})
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True, env=environment) as process:
         try:
@@ -177,7 +178,9 @@ def measure(engine, args, samples):
     else:
         old, old_metrics = run_engine([sys.executable, "-B", __file__, *sys.argv[1:],
                                        "--legacy-engine", engine], samples, args, engine)
-    new, new_metrics = run_engine(native, samples, args, engine)
+    # This setting must be inherited at launch, before libmalloc initializes.
+    native_environment = {"MallocSpaceEfficient": "1"} if engine == "sensevoice" else None
+    new, new_metrics = run_engine(native, samples, args, engine, environment_overrides=native_environment)
     metrics = {"samples": len(samples), "old": old_metrics, "new": new_metrics}
     if engine in ("sensevoice", "whisper"):
         for prefix, results in (("old", old), ("new", new)):

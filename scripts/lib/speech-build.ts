@@ -1,13 +1,13 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { access, cp, mkdir, mkdtemp, rename, rm, statfs } from 'node:fs/promises'
+import { access, copyFile, cp, mkdir, mkdtemp, rename, rm, statfs } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
-const sherpaVersion = '1.13.4'
+const sherpaVersion = '2.0.3'
 const whisperVersion = '1.8.3'
 const whisperRevision = '5359861c739e955e79d9a303bcbc70fb988958b1'
 
@@ -18,20 +18,20 @@ interface Artifact {
 }
 
 function sherpaArchive(arch: 'arm64' | 'x64'): Artifact {
-  const name = `sherpa-onnx-v${sherpaVersion}-osx-${arch}-static-lib.tar.bz2`
+  const name = `sherpa-onnx-v${sherpaVersion}-osx-${arch}-shared-lib.tar.bz2`
   return {
     name,
     url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/v${sherpaVersion}/${name}`,
     sha256: arch === 'arm64'
-      ? '57801db2bbb786a5d343f515a38ff210b401842338bdc804fa075312d1cd2404'
-      : '2bda2c10b31a1cfc45d9f9e14bd4983743ec3779d309e42d99a6c8fa1689043f',
+      ? '632ea83f617d9995f01a889cc61f19579e64b0964f67e84a3526a94a049d0c70'
+      : 'eb9aaf3fcad6d81d38425356dacaaddc507516c8f8b222128d0f473c5199ca2a',
   }
 }
 
 const sherpaHeader: Artifact = {
   name: `sherpa-onnx-v${sherpaVersion}-c-api.h`,
   url: `https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v${sherpaVersion}/sherpa-onnx/c-api/c-api.h`,
-  sha256: '587e1039cc4ee242169494f3c0ba5baecc22482341168d88d57db965e1e77fa9',
+  sha256: '1f738de63a206328253ff471edda96b011fa1bd6f2a028f82967a7761abc2edd',
 }
 
 const whisperArchive: Artifact = {
@@ -109,16 +109,16 @@ export async function buildSpeechHelpers(repoRoot: string, output: string): Prom
     if (sherpa && header) {
       await run('tar', ['-xjf', sherpa, '-C', work])
       const lib = join(work, archive.name.replace('.tar.bz2', ''), 'lib')
-      const libraries = [
-        'sherpa-onnx-c-api', 'sherpa-onnx-core', 'sherpa-onnx-kaldifst-core', 'sherpa-onnx-fst',
-        'sherpa-onnx-fstfar', 'kaldi-native-fbank-core', 'kissfft-float', 'onnxruntime',
-        'kaldi-decoder-core', 'ssentencepiece_core', 'piper_phonemize', 'espeak-ng', 'ucd',
-      ]
+      const libraries = ['libsherpa-onnx-c-api.dylib', 'libonnxruntime.dylib']
       await run('swiftc', ['-O', '-target', `${architecture}-apple-macosx13.0`, '-import-objc-header', header, common,
         join(native, 'Sherpa.swift'), join(native, 'Speech.swift'),
-        ...libraries.map(name => join(lib, `lib${name}.a`)),
-        '-lc++', '-framework', 'Accelerate', '-framework', 'CoreML', '-framework', 'Metal',
+        ...libraries.map(name => join(lib, name)),
+        '-Xlinker', '-rpath', '-Xlinker', '@executable_path/speech-libs',
         '-o', join(output, 'natsume-speech')])
+      const speechLibs = join(output, 'speech-libs')
+      await mkdir(speechLibs, { recursive: true })
+      for (const library of libraries)
+        await copyFile(join(lib, library), join(speechLibs, library))
     }
     if (whisper) {
       await run('unzip', ['-q', whisper, '*/macos-arm64_x86_64/whisper.framework/*', '-d', work])

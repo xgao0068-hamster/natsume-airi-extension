@@ -53,8 +53,9 @@ need dependencies and can still build the rest of the extension.
 NATSUME_SPEECH_CACHE="$HOME/.cache/natsume-speech" NATSUME_SPEECH_DOWNLOAD=1 npm run build
 ```
 
-The build puts `natsume-speech` and `natsume-whisper` in `dist/natsume`. Keep
-`whisper.framework` beside `natsume-whisper`. It needs macOS 13.3 or later.
+The build puts `natsume-speech` and `natsume-whisper` in `dist/natsume`. The speech
+helper needs macOS 13 or later and expects `speech-libs` beside it. The Whisper
+helper needs macOS 13.3 or later and expects `whisper.framework` beside it.
 Use existing model files by passing their paths to the helpers. The optional
 `NATSUME_WHISPER_MODEL_DOWNLOAD=1` downloads the pinned 574 MB Whisper model to
 the same cache. See [the speech helper notes](docs/speech-helpers.md) for commands
@@ -67,7 +68,7 @@ This project is not part of AIRI. It works with the official app and does not ch
 The code has the [MIT license](LICENSE). The license does not cover the character art and the Live2D models.
 The Live2D Cubism Core is not in this repository. The extension uses the copy in the AIRI app.
 
-The speech helpers use [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.4/LICENSE)
+The speech helpers use [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.3/LICENSE)
 (Apache-2.0), [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE)
 (MIT), and [whisper.cpp](https://github.com/ggml-org/whisper.cpp/blob/v1.8.3/LICENSE) (MIT).
 Whisper weights are from [OpenAI Whisper](https://github.com/openai/whisper/blob/main/LICENSE)
