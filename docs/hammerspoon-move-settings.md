@@ -136,10 +136,10 @@ The item is `settings` in the file `moved`. It does not need `voice`.
 | --- | --- | --- |
 | Where `settings.json` is | Hammerspoon (`core/paths.lua`) | Hammerspoon says it (`settings-file`). The extension keeps it in `settings-state.json` of its support folder, so it works later without Hammerspoon. |
 | Who writes the file | `core/settings.lua` | Only the extension. `core/settings.lua` sends the keys that changed (`setting-set`). While the extension is not there, the line does not arrive, or a value does not fit the schema of the extension, it writes itself. A key that the schema does not have (a plugin of your own) is written as it is. |
-| Who reads it | Hammerspoon | Both. Hammerspoon sees a change with its file watch, as with a change by hand. The extension watches the folder, and gives `desktop.*` to the watch process and `voice.*` to the voice. |
+| Who reads it | Hammerspoon | Both. Hammerspoon sees a change with its file watch, as with a change by hand. The extension watches the folder, and gives `desktop.*`, `wechat.quiet`, and `wechat.call` to the watch process and `voice.*` to the voice. `wechat.night` still comes from Hammerspoon with its states (batch 5), so without Hammerspoon its default counts. |
 | Her size, "out loud", shown or hidden | `hs.settings` of Hammerspoon | The extension. It tells Hammerspoon each change, and all of them when Hammerspoon connects; Hammerspoon keeps a copy for the way back. It no longer sends the size or "hidden" when it connects, so what was chosen on the side of the extension while it was away stays. |
 | The three keys | Keychain, `core/keychain.lua` | Keychain, the same entries. The window can set and test them. |
-| "夏目设置" | The panel of Hammerspoon | The window in AIRI: her menu ("设置…"), Raycast ("夏目设置"), and the old command. The window has a button that opens the old panel for what is not moved. |
+| "夏目设置" | The panel of Hammerspoon | The window in AIRI: her menu ("设置…"), the item "设置" of the menu bar, Raycast ("夏目设置"), and the old command. The window has a button that opens the old panel for what is not moved. |
 
 Nothing is said twice and nothing is left out: the extension reports `settings` only when it has the item and knows
 the file, and Hammerspoon goes by that answer. Without an answer it writes and opens its own panel.
@@ -157,8 +157,8 @@ the light and dark colours, the search, and the keyboard are the same. `extensio
 Hammerspoon. From now on they are kept by hand: a new setting gets its own entry, and `settings.test.ts` compares
 the keys with `settings-manifest.json`.
 
-Not done here: an entry in the menu of the AIRI tray. The extension makes no tray; the menu of the menu bar is of
-batch 5 (PRO-1330).
+There is no entry in the menu of the AIRI tray. The entries are her right-click menu ("设置…"), the item "设置" of
+the menu in the menu bar (batch 5, PRO-1330), and Raycast ("夏目设置").
 
 Still set in the old panel (the button "打开旧面板"): the voiceprint, the local voice environment and the Whisper
 model, the word lists and voice shortcuts, the context menu, the permissions, the plugins, and the focus grid. They
@@ -231,6 +231,7 @@ The extension still reads these files of `hammerspoon/`. The second part has to 
 | `plugins/natsume/japanese-lines.json` | `extension/voice/ja.ts`, `extension/watch/greet-ja.ts` (bundled into the build) |
 | `plugins/natsume/play.swift` | `scripts/lib/build.ts` compiles the player from it |
 | `core/ocr.swift` | `scripts/lib/build.ts` compiles `natsume-ocr` from it |
+| `plugins/natsume-desktop/out-probe.swift` | `scripts/lib/build.ts` compiles `natsume-out-probe` from it |
 | `plugins/natsume-settings/settings.html` | `scripts/lib/build.ts` copies it as the settings page |
 | `plugins/natsume-desktop/lines.lua` | `extension/watch/lines.test.ts` compares the lines |
 | `test/fixtures/` | tests of `extension/` and `raycast/` |

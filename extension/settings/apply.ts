@@ -5,8 +5,13 @@ import type { Values } from './store'
 import { deskConfigSchema, MAX_APP_MODES } from '../shared/desk'
 import { effective } from './store'
 
-/** The `desktop.*` keys that the watch process takes: the entry of its schema that has the same name. */
+/** The keys of the config of the watch process. */
 export const DESK_CONFIG_KEYS: readonly string[] = Object.keys(deskConfigSchema.entries)
+
+/** A key of the watch process whose setting is not `desktop.` and the same name. */
+const OTHER_NAMES: Readonly<Record<string, string>> = { wechatQuiet: 'wechat.quiet', wechatCall: 'wechat.call' }
+
+export const settingOf = (key: string): string => OTHER_NAMES[key] ?? `desktop.${key}`
 
 const clip = (text: unknown, chars: number): string => Array.from(String(text)).slice(0, chars).join('')
 
@@ -34,7 +39,7 @@ function fit(key: string, value: unknown): unknown {
 export function deskConfig(all: Values): DeskConfigPatch {
   const out: Record<string, unknown> = {}
   for (const key of DESK_CONFIG_KEYS) {
-    const setting = `desktop.${key}`
+    const setting = settingOf(key)
     if (Object.hasOwn(all, setting))
       out[key] = fit(key, effective(all, setting))
   }

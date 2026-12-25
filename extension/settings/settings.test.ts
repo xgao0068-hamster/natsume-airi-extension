@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { deskConfigSchema } from '../shared/desk'
 import { DEFAULT_CONFIG } from '../watch/settings'
-import { DESK_CONFIG_KEYS, deskConfig, TIERS, tierChange, tierOf, voiceChoice } from './apply'
+import { DESK_CONFIG_KEYS, TIERS, deskConfig, settingOf, tierChange, tierOf, voiceChoice } from './apply'
 import lineLabels from './line-labels.json'
 import pages from './pages.json'
 import { panelState } from './panel'
@@ -66,9 +66,10 @@ describe('each row of the window', () => {
     const written = await readSettings(settings)
     expect(written?.[key]).toEqual(value)
     const short = key.replace(/^desktop\./, '')
-    if (key.startsWith('desktop.') && DESK_CONFIG_KEYS.includes(short)) {
+    const desk = DESK_CONFIG_KEYS.find(name => settingOf(name) === key)
+    if (desk !== undefined) {
       const config = deskConfig(written!)
-      expect((config as Record<string, unknown>)[short]).toEqual(value)
+      expect((config as Record<string, unknown>)[desk]).toEqual(value)
       expect(safeParse(deskConfigSchema, config).success, 'the watch process takes it').toBe(true)
     }
     if (key.startsWith('voice.'))
@@ -95,7 +96,9 @@ describe('the schema', () => {
 
   it('has the defaults of the watch process for what the watch process reads', () => {
     for (const key of DESK_CONFIG_KEYS) {
-      const item = settingItem(`desktop.${key}`)
+      const item = settingItem(settingOf(key))
+      // A key without a setting of its name would never get a change from the window.
+      expect(item, key).toBeDefined()
       if (item?.default !== undefined)
         expect([key, item.default]).toEqual([key, (DEFAULT_CONFIG as unknown as Record<string, unknown>)[key]])
     }
