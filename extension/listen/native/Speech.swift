@@ -1,10 +1,31 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 
 private let null = NSNull()
 private let chunkSize = sampleRate / 10
 
 private func roundedScore(_ score: Float) -> Double { (Double(score) * 1000).rounded() / 1000 }
+
+private func systemAddress(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                               mElement: kAudioObjectPropertyElementMain)
+}
+
+// The name that Hammerspoon keeps with a voiceprint (`hs.audiodevice.defaultInputDevice():name()`).
+private func defaultInputName() -> String {
+    var address: AudioObjectPropertyAddress = systemAddress(kAudioHardwarePropertyDefaultInputDevice)
+    var device: AudioDeviceID = AudioDeviceID(kAudioObjectUnknown)
+    var size: UInt32 = UInt32(MemoryLayout<AudioDeviceID>.size)
+    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
+          device != AudioDeviceID(kAudioObjectUnknown) else { return "default" }
+    var nameAddress: AudioObjectPropertyAddress = systemAddress(kAudioObjectPropertyName)
+    var name: Unmanaged<CFString>? = nil
+    size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    guard AudioObjectGetPropertyData(device, &nameAddress, 0, nil, &size, &name) == noErr,
+          let value: Unmanaged<CFString> = name else { return "default" }
+    return value.takeRetainedValue() as String
+}
 
 private final class Recording {
     let id: String
@@ -106,6 +127,7 @@ private final class Recorder {
     private var chunks = 0
     private var heardAudio = false
     private var silent = false
+    private var device: String?
 
     init(_ args: Arguments) throws {
         self.args = args
@@ -127,11 +149,13 @@ private final class Recorder {
         let engine = AVAudioEngine()
         self.engine = engine
         let input = engine.inputNode
-        do { try input.setVoiceProcessingEnabled(true) }
-        catch { throw SpeechError.mic }
-        if #available(macOS 14.0, *) {
-            input.voiceProcessingOtherAudioDuckingConfiguration =
-                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+        if args["aec"] != "off" {
+            do { try input.setVoiceProcessingEnabled(true) }
+            catch { throw SpeechError.mic }
+            if #available(macOS 14.0, *) {
+                input.voiceProcessingOtherAudioDuckingConfiguration =
+                    AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+            }
         }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0,
@@ -160,6 +184,13 @@ private final class Recorder {
         do { try engine.start() }
         catch { throw SpeechError.mic }
 
+        // The engine does not follow a new default microphone: the caller starts the helper again.
+        reportDevice()
+        var inputAddress: AudioObjectPropertyAddress = systemAddress(kAudioHardwarePropertyDefaultInputDevice)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &inputAddress, DispatchQueue.main) { [weak self] _, _ in
+            self?.reportDevice()
+        }
+
         // Keep these alive while dispatchMain is running.
         let signals = [SIGTERM, SIGINT].map { code in
             signal(code, SIG_IGN)
@@ -177,6 +208,13 @@ private final class Recorder {
             }
             dispatchMain()
         }
+    }
+
+    private func reportDevice() {
+        let name: String = defaultInputName()
+        if name == device { return }
+        device = name
+        emit(["device": name])
     }
 
     private func quit() -> Never {
@@ -327,6 +365,16 @@ struct Speech {
             case "--permission":
                 let status = AVCaptureDevice.authorizationStatus(for: .audio)
                 emit(["permission": status == .authorized, "status": status.rawValue])
+            case "--device":
+                emit(["device": defaultInputName()])
+            case "--voice-embed":
+                let args = try Arguments(cli.dropFirst())
+                let voice = try Voiceprint(model: args.require("model"), profile: nil)
+                serve { path, _ in
+                    guard let vector: [Float] = voice.embed(try readSamples(path)) else { return ["embedding": null] }
+                    let values: [Double] = vector.map { Double($0) }
+                    return ["embedding": values]
+                }
             case "--sensevoice":
                 let engine = try SenseVoice(Arguments(cli.dropFirst()))
                 serve { path, _ in
