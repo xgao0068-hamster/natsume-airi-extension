@@ -22,6 +22,7 @@ import { focusAiriChatComposer, prepareAiriChat } from './airi-chat'
 import { readAiriChatState } from './airi-chat-state'
 import { installSessionGuard, removeSessionGuard } from './airi-session-guard'
 import { utilityChildHandle } from './body-child'
+import { countAnimationFrames, FRAMES_COUNT_MS, FRAMES_SETTLE_MS } from './official-frames'
 import { chatRoute, isChatUrl, pickChatWindow } from './official-windows'
 import { STAGE_WINDOW_OPTIONS } from './stage-window'
 
@@ -219,6 +220,26 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     window.moveTop()
   }
 
+  /** Counts the frames of the page of an official window. Only a number comes back, within the time limit. */
+  async function countWindowFrames(window: ElectronModule.BrowserWindow): Promise<number | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      // A hidden page runs its timers late, up to a second each.
+      const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), FRAMES_SETTLE_MS + FRAMES_COUNT_MS + 3000)
+      })
+      const script = `(${countAnimationFrames.toString()})(${FRAMES_SETTLE_MS}, ${FRAMES_COUNT_MS})`
+      const frames: unknown = await Promise.race([window.webContents.executeJavaScript(script), late])
+      return typeof frames === 'number' && Number.isFinite(frames) ? frames : undefined
+    }
+    catch {
+      return undefined
+    }
+    finally {
+      clearTimeout(timer)
+    }
+  }
+
   function listOfficialWindows(route?: string): readonly OfficialWindow[] {
     return BrowserWindow.getAllWindows()
       .filter(window => !ownIds.has(window.id) && !window.isDestroyed()
@@ -237,6 +258,9 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
         showInactive: () => window.showInactive(),
         getOpacity: () => window.getOpacity(),
         setOpacity: opacity => window.setOpacity(opacity),
+        getBounds: () => window.getBounds(),
+        setBounds: bounds => window.setBounds(bounds),
+        countFrames: () => countWindowFrames(window),
         isDestroyed: () => window.isDestroyed(),
       }))
   }

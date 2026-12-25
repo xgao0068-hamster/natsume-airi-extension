@@ -202,3 +202,45 @@ describe('the state of the official chat, as the adapter reads it', () => {
     expect(await read(async () => 'idle', `${page}#/chat`)).toBe('unknown')
   })
 })
+
+describe('the size and the frames of an official window', () => {
+  function official(run: (code: string) => Promise<unknown>) {
+    const window = {
+      id: 1,
+      isDestroyed: () => false,
+      getBounds: () => ({ x: 1, y: 2, width: 450, height: 600 }),
+      setBounds: vi.fn(),
+      webContents: { executeJavaScript: vi.fn(run) },
+    }
+    const electron = { BrowserWindow: { getAllWindows: () => [window] } } as unknown as Electron
+    const [wrapped] = createElectronDeps(electron, { extensionDir: '/home/user/extension' }).listOfficialWindows()
+    return { window, wrapped: wrapped! }
+  }
+
+  it('passes the bounds through', () => {
+    const { window, wrapped } = official(async () => 0)
+    expect(wrapped.getBounds!()).toEqual({ x: 1, y: 2, width: 450, height: 600 })
+    wrapped.setBounds!({ x: 1, y: 2, width: 451, height: 600 })
+    expect(window.setBounds.mock.calls).toEqual([[{ x: 1, y: 2, width: 451, height: 600 }]])
+  })
+
+  it('lets only a number out of the page', async () => {
+    expect(await official(async () => 30).wrapped.countFrames!()).toBe(30)
+    expect(await official(async () => 'private text').wrapped.countFrames!()).toBeUndefined()
+    expect(await official(async () => {
+      throw new Error('private text')
+    }).wrapped.countFrames!()).toBeUndefined()
+  })
+
+  it('gives up on a page that does not answer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const result = official(() => new Promise(() => {})).wrapped.countFrames!()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await result).toBeUndefined()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+})

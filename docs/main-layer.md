@@ -31,6 +31,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `body-child.ts` | The handle of the body process: messages, exit, and how it is ended. |
 | `placement-store.ts` | Reads and encodes the kept size and Dock place. |
 | `official-windows.ts` | Hides and restores the official character window. |
+| `official-frames.ts` | The function that counts the frames in the page of the hidden official window. |
 | `guard.ts` | Times every callback and logs the ones over 5 ms. The line of a stage message also has its type (`drag.move`, `stage.figure`), never its content. |
 
 ## Start order
@@ -56,6 +57,16 @@ While she is seen, the layer looks every 500 ms, and at each `show` event of a w
 whether the official character window is visible, and hides it again. This goes on as long as the
 extension runs, because the host may show its main window late or a second time. While she is hidden
 by a command, a window that was hidden before stays hidden.
+
+With AIRI 0.16.2 on macOS, the page of a hidden character window can still take itself for visible and go on
+drawing at the rate of the screen. So after each hide the layer makes the window one point wider and sets the
+old bounds again at once. About 1.5 seconds later it counts the animation frames of that page for half a
+second. While the page still draws, or does not answer, the size is changed again, three times at most; then
+one log line `official-window-still-drawing` says so. A window that stays hidden is not checked again. The
+page is not paused, so its chat, voice, and sync go on.
+
+The other official windows that are not on the screen (onboarding, inlay, controls menu, beat sync) also get
+frames. They draw nothing and take little time, so they are left as they are.
 
 The character window is the visible one that floats above the others, or the one of them with the
 title `AIRI`. After 9 seconds only a window with that title is taken, so a floating window that shows
