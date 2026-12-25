@@ -1,6 +1,11 @@
+import { readFileSync } from 'node:fs'
+
 import { describe, expect, it } from 'vitest'
 
 import { WALK } from '../../body/walk'
+import { Crossfader } from './crossfade'
+import { createDeform, deformSpecOf, figureTransform, keepInWindow, transformPoint } from './figure-motion'
+import { createMultiAngleSelector, parseMultiAngleManifest, runAngleTurn } from './multi-angle'
 import { createWalkView, WALK_VIEW, walkFadeMs, writeWalkBody, writeWalkStep } from './walk-view'
 
 function core(ids: string[]) {
@@ -15,6 +20,15 @@ function core(ids: string[]) {
 }
 
 type View = ReturnType<typeof createWalkView>
+
+/** The look in the loop at a frame of the step, when she has leaned into her walk toward `dir`. */
+function leaningAt(phase: number, dir: -1 | 1 = 1, pace: 'usual' | 'hurry' | 'sleepy' = 'usual') {
+  const view = createWalkView()
+  view.set(dir, phase, 45, 0, { loop: true, pace, fromYawDeg: dir * 90 })
+  for (let now = 0; now < WALK_VIEW.leanMs + 100; now += 10)
+    view.step(now)
+  return view.step(WALK_VIEW.leanMs + 100)
+}
 
 /** Runs the view from `from` to `to`, and gives each direction that it asks for in turn, with its time. */
 function run(view: View, from: number, to: number, rest = 0) {
@@ -32,6 +46,57 @@ function lookAtStep(phase: number, loop: boolean, pace: 'usual' | 'hurry' | 'sle
   const view = createWalkView()
   view.set(1, phase, 45, 0, { loop, pace, fromYawDeg: 90 })
   return view.step(0)
+}
+
+/**
+ * A walk to the right as the scene runs its turn, with a stand-in for the load of the three-quarter model: what
+ * the walk asks for goes to the selector of the art, a direction shows when its model is there, and the
+ * crossfader changes to it. It gives the changes, and for how long two models were on the screen.
+ */
+async function turnToRight(load34: () => Promise<void>, lateAt?: { at: number, arrive: () => void }) {
+  const file = new URL('../models/natsume/standing/multi-angle-switch.json', import.meta.url)
+  const manifest = parseMultiAngleManifest(JSON.parse(readFileSync(file, 'utf8')))
+  const suite = { selector: createMultiAngleSelector(manifest) }
+  const layers = new Map(manifest.angles.map(angle => [angle.yawDeg, { yawDeg: angle.yawDeg, visible: angle.yawDeg === 0, filters: undefined as unknown, deltaTime: 0 }]))
+  const fader = new Crossfader({ opacity: 0, resolution: 1, destroy: () => {} })
+  const view = createWalkView()
+  const changes: Array<{ from: number, to: number, fadeMs: number }> = []
+  let shown = layers.get(0)!
+  let asked: number | undefined
+  let twoMs = 0
+  view.set(1, 0, 0, 0)
+  for (let now = 0; now <= 1000; now += 10) {
+    if (lateAt?.at === now)
+      lateAt.arrive()
+    const yaw = view.step(now, shown.yawDeg).yawDeg
+    if (yaw !== asked) {
+      asked = yaw
+      const angle = suite.selector.update(yaw ?? 0)
+      void runAngleTurn({
+        suite,
+        angle,
+        scene: () => ({ generation: 0, suite }),
+        shownAngle: () => manifest.angles.find(item => item.yawDeg === shown.yawDeg),
+        onError: () => {},
+        turn: async () => {
+          if (Math.abs(angle.yawDeg) === 45)
+            await load34()
+          if (suite.selector.current !== angle || angle.yawDeg === shown.yawDeg)
+            return
+          const next = layers.get(angle.yawDeg)!
+          const fadeMs = walkFadeMs(true, manifest.crossfadeMs, Math.abs(angle.yawDeg - shown.yawDeg))
+          changes.push({ from: shown.yawDeg, to: angle.yawDeg, fadeMs })
+          fader.start(next, [...layers.values()].filter(layer => layer.visible), fadeMs, 1)
+          shown = next
+        },
+      })
+    }
+    await new Promise(resolve => setTimeout(resolve, 0))
+    if ([...layers.values()].filter(layer => layer.visible).length > 1)
+      twoMs += 10
+    fader.step(10)
+  }
+  return { changes, twoMs }
 }
 
 describe('the turn of a walk', () => {
@@ -144,6 +209,25 @@ describe('the turn of a walk', () => {
     expect(view.turning).toBe(false)
   })
 
+  it('goes through the three-quarter model when it is there', async () => {
+    const turn = await turnToRight(() => Promise.resolve())
+    expect(turn.changes).toEqual([{ from: 0, to: 45, fadeMs: 50 }, { from: 45, to: 90, fadeMs: 50 }])
+  })
+
+  it('cuts from the front to the side when the three-quarter model is late', async () => {
+    let arrive = () => {}
+    const loading = new Promise<void>((resolve) => { arrive = resolve })
+    const turn = await turnToRight(() => loading, { at: 700, arrive: () => arrive() })
+    expect(turn.changes).toEqual([{ from: 0, to: 90, fadeMs: 0 }])
+    expect(turn.twoMs).toBe(0)
+  })
+
+  it('cuts from the front to the side when the three-quarter model does not load', async () => {
+    const turn = await turnToRight(() => Promise.reject(new Error('no model')))
+    expect(turn.changes).toEqual([{ from: 0, to: 90, fadeMs: 0 }])
+    expect(turn.twoMs).toBe(0)
+  })
+
   it('takes at most 50 ms for each of its changes', () => {
     expect(walkFadeMs(true, 90)).toBe(50)
     expect(walkFadeMs(true, 40)).toBe(40)
@@ -173,15 +257,56 @@ describe('the upper body in a walk', () => {
     expect(after.headY).toBeCloseTo(before.headY, 6)
   })
 
-  it('has the head a little behind, and rocks once to each side in a cycle with the head against it', () => {
+  it('has the head a little behind, and rocks forward and back once on each step with the head against it', () => {
     const lowest = (key: 'bodyY' | 'headY') => {
       const phases = Array.from({ length: 50 }, (_, i) => i / 100)
       return phases.reduce((best, phase) => (lookAtStep(phase, true)[key] < lookAtStep(best, true)[key] ? phase : best), 0)
     }
     expect(lowest('headY')).toBeCloseTo(lowest('bodyY') + WALK_VIEW.headLag, 2)
-    expect(lookAtStep(0.25, true).bodyZ).toBeCloseTo(WALK_VIEW.sway, 6)
-    expect(lookAtStep(0.75, true).bodyZ).toBeCloseTo(-WALK_VIEW.sway, 6)
-    expect(lookAtStep(0.25, true).headZ).toBeCloseTo(-WALK_VIEW.headCounter * WALK_VIEW.sway, 6)
+    expect(lookAtStep(0.125, true).bodyZ).toBeCloseTo(WALK_VIEW.sway, 6)
+    expect(lookAtStep(0.375, true).bodyZ).toBeCloseTo(-WALK_VIEW.sway, 6)
+    expect(lookAtStep(0.125, true).headZ).toBeCloseTo(-WALK_VIEW.headCounter * WALK_VIEW.sway, 6)
+  })
+
+  it('moves the same on both steps of a cycle', () => {
+    for (let phase = 0; phase < 0.5; phase += 0.01) {
+      const near = leaningAt(phase)
+      const far = leaningAt(phase + 0.5)
+      for (const key of ['bodyY', 'bodyZ', 'headY', 'headZ', 'lean', 'bend'] as const)
+        expect(far[key]).toBeCloseTo(near[key], 6)
+    }
+  })
+
+  it('bends her over her feet so that her head is about 34 canvas pixels forward, and 4 to each side of that', () => {
+    // A figure as tall as the art, in canvas pixels, with its feet at the bottom.
+    const spec = deformSpecOf('feet', { x: 0, y: 0, width: 1000, height: 2526 }, undefined)
+    const head = (phase: number, dir: -1 | 1, pace: 'usual' | 'hurry' | 'sleepy' = 'usual') =>
+      createDeform(spec, leaningAt(phase, dir, pace).bend * Math.PI / 180)!({ x: 500, y: 0 }).x - 500
+    for (const dir of [1, -1] as const) {
+      expect(Math.abs(head(0, dir) - dir * WALK_VIEW.leanHeadPx)).toBeLessThan(1)
+      expect(Math.abs(head(0.125, dir) - dir * (WALK_VIEW.leanHeadPx + WALK_VIEW.stepHeadPx))).toBeLessThan(1)
+      expect(Math.abs(head(0.375, dir) - dir * (WALK_VIEW.leanHeadPx - WALK_VIEW.stepHeadPx))).toBeLessThan(1)
+    }
+    expect(head(0, 1, 'hurry')).toBeGreaterThan(head(0, 1))
+    expect(head(0, 1, 'sleepy')).toBeLessThan(head(0, 1))
+  })
+
+  it('does not move her feet with the bend, and her window does not slide her for it', () => {
+    const window = { width: 216, height: 312 }
+    const body = { x: 38, y: 54, width: 140, height: 256 }
+    const spec = deformSpecOf('feet', body, undefined)
+    const pivot = { x: 108, y: 310 }
+    const bend = leaningAt(0.125, 1, 'hurry').bend
+    const transform = keepInWindow(figureTransform({ bend }, window.height, 'feet', body.width, body.height), pivot, body, window, { spec })
+    const deform = createDeform(spec, transform.bend)!
+    for (const x of [70, 108, 150]) {
+      // The soles, and up to a tenth of her height over them.
+      for (const y of [310, 300, 285]) {
+        const moved = transformPoint(transform, pivot, deform({ x, y }))
+        expect(moved.x).toBeCloseTo(x, 6)
+        expect(moved.y).toBeCloseTo(y, 6)
+      }
+    }
   })
 
   it('moves more in a hurry and less when sleepy', () => {
@@ -220,12 +345,12 @@ describe('the upper body in a walk', () => {
     expect(yaws).toEqual([45, 90])
     const look = view.step(600)
     expect(look).toMatchObject({ phase: 0.25, loop: true })
-    for (const value of [look.weight, look.bodyY, look.bodyZ, look.headY, look.headZ, look.lean])
+    for (const value of [look.weight, look.bodyY, look.bodyZ, look.headY, look.headZ, look.lean, look.bend, look.bendBase])
       expect(value).toBeCloseTo(0, 6)
   })
 
   it('moves only a side with its steps, and every direction with what is left of the lean', () => {
-    const look = { ...at(0.25, true), lean: 2 }
+    const look = { ...lookAtStep(0.125, true), lean: 2 }
     const side = core(['ParamBodyAngleY', 'ParamBodyAngleZ', 'ParamAngleY', 'ParamAngleZ'])
     writeWalkBody(side, look, true)
     expect(side.values.get('ParamBodyAngleY')).toBe(look.bodyY)

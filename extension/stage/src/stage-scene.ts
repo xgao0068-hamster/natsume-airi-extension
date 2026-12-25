@@ -463,6 +463,10 @@ export class StageScene {
   /** Her side and the frame of her step while the body moves her window along an edge. See `walk-view.ts`. */
   private readonly walkView = createWalkView({ reducedMotion: prefersReducedMotion() })
   private walkLook = this.walkView.step(0)
+  /** The directions of a walk were loaded, or could not be: her step is told from then on. */
+  private walkReady = false
+  /** How far her lean has taken her face to the side, in whole points. */
+  private faceShift = 0
   /** What a frame is made of, for the preview. It is off in the extension. See `frame-stats.ts`. */
   private readonly meter = createMeter({
     now: () => performance.now(),
@@ -1305,6 +1309,8 @@ export class StageScene {
    */
   private async preloadAll(suite: Suite, generation: number): Promise<void> {
     await this.preloadAnchors(generation)
+    // First, so that the first walk turns through her three-quarter directions.
+    await this.preloadWalkAngles(suite, generation)
     for (const id of PRELOAD_POSE_IDS) {
       if (this.destroyed || generation !== this.generation)
         return
@@ -1328,6 +1334,30 @@ export class StageScene {
       if (kneesOf(name))
         await this.loadGesture(name)
     }
+  }
+
+  /**
+   * The directions of a walk, the three-quarter ones first. Her step is told to the body only after them, so that
+   * her window does not set off while the front still shows. A direction that did not load does not hold it back.
+   */
+  private async preloadWalkAngles(suite: Suite, generation: number): Promise<void> {
+    const angles = suite.manifest.angles
+      .filter(angle => angle.yawDeg !== 0 && Math.abs(angle.yawDeg) <= WALK_VIEW.yawDeg)
+      .sort((a, b) => Math.abs(a.yawDeg) - Math.abs(b.yawDeg))
+    for (const angle of angles) {
+      if (this.destroyed || generation !== this.generation)
+        return
+      try {
+        await this.loadAngle(suite, angle, generation)
+      }
+      catch (error) {
+        this.options.onFault(errorCode('preload-failed', error))
+      }
+    }
+    if (this.destroyed || generation !== this.generation)
+      return
+    this.walkReady = true
+    this.options.onGeometry()
   }
 
   private async preloadAngles(suite: Suite, generation: number): Promise<void> {
@@ -1374,6 +1404,20 @@ export class StageScene {
     }
     catch (error) {
       this.options.onFault(errorCode('warm-up-failed', error))
+    }
+  }
+
+  /**
+   * Her three-quarter directions stay on the card, so that a walk after a long rest turns through them at once.
+   * Her sides go up again while a three-quarter one shows.
+   */
+  private keepTurnModels(): void {
+    const { count } = (this.app.renderer as Renderer).textureGC
+    for (const { angle, model } of this.suite?.loaded.values() ?? []) {
+      if (Math.abs(angle.yawDeg) !== WALK_VIEW.turnStepDeg)
+        continue
+      for (const texture of model.textures)
+        texture.baseTexture.touched = count
     }
   }
 
@@ -1548,7 +1592,8 @@ export class StageScene {
 
   /** The area of the body in the window and the face in it. They are `undefined` until the body is measured. */
   get body(): { body: Rect | undefined, face: Rect | undefined } {
-    return { body: this.bodyRect, face: this.faceRect }
+    const face = this.faceRect
+    return { body: this.bodyRect, face: face && this.faceShift ? { ...face, x: face.x + this.faceShift } : face }
   }
 
   /** The height of the chin in the window, or `undefined` until the anchors are read. */
@@ -1563,7 +1608,7 @@ export class StageScene {
    */
   get stride(): number | undefined {
     const { anchors, currentFit, pivot } = this
-    if (!anchors || !currentFit || !pivot)
+    if (!this.walkReady || !anchors || !currentFit || !pivot)
       return undefined
     return canvasPointInWindow(currentFit, pivot, WALK_VIEW.cycleCanvasPx, 0).x - canvasPointInWindow(currentFit, pivot, 0, 0).x
   }
@@ -1617,10 +1662,15 @@ export class StageScene {
         if (this.weight.knee !== 0)
           offsets.sy = (offsets.sy ?? 0) + this.weight.knee * share
       }
-      const wanted = figureTransform(limitSquash(offsets), size.height, support, rect.width, rect.height)
+      // The lean of a walk bends her over her feet. It goes on while she turns back, as it comes out.
+      const walkBend = support === 'feet' ? this.walkLook.bend : 0
+      if (walkBend !== 0)
+        offsets.bend = (offsets.bend ?? 0) + walkBend
+      // While she walks, only her window moves her: a shift of the figure would slide her feet. The bend of her
+      // lean moves nothing near them.
+      const wanted = figureTransform(this.walkLook.walking ? { bend: walkBend } : limitSquash(offsets), size.height, support, rect.width, rect.height)
       // At rest nothing is corrected: she stays where she stands.
-      // While she walks, only her window moves her: a lean or a shift of the figure would slide her feet.
-      next = this.walkLook.walking || isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air', pinned: support === 'grip' })
+      next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air', pinned: support === 'grip' })
       if (this.onBoard && support === 'seat' && geometry)
         this.hang = seatHang(bodyRect, geometry.sit.seatY)
       // The swing turns her and the seat by the same angle about the same point.
@@ -1631,12 +1681,31 @@ export class StageScene {
     }
     this.figureNow = next
     this.deform = deform
+    this.followLean(support === 'feet' ? this.walkLook.bendBase : 0)
     this.applyShadow(support)
     const origin = isStill(next) ? { x: 0, y: 0 } : this.figurePivot
     this.figure.pivot.set(origin.x, origin.y)
     this.figure.position.set(origin.x + next.x, origin.y + next.y)
     this.figure.scale.set(next.scaleX, next.scaleY)
     this.figure.rotation = next.angle
+  }
+
+  /**
+   * The bubble keeps off her face where the lean of a walk has taken it. It is placed again when the face has
+   * moved by a whole point, which the rock of the steps is left out of.
+   */
+  private followLean(bendDeg: number): void {
+    const { bodyRect, faceRect } = this
+    let shift = 0
+    if (bendDeg !== 0 && bodyRect && faceRect) {
+      const center = { x: faceRect.x + faceRect.width / 2, y: faceRect.y + faceRect.height / 2 }
+      const bent = createDeform(deformSpecOf('feet', bodyRect, undefined), bendDeg * Math.PI / 180)
+      shift = bent ? Math.round(bent(center).x - center.x) : 0
+    }
+    if (shift === this.faceShift)
+      return
+    this.faceShift = shift
+    this.options.onGeometry()
   }
 
   private applyShadow(support: Support): void {
@@ -1894,6 +1963,7 @@ export class StageScene {
     this.releaseGestures()
     this.releaseAir()
     this.keepStanding()
+    this.keepTurnModels()
     this.previewPose = this.preview && hairPreviewPose(this.preview.name, this.frameTime - this.preview.at)
     this.values = { ...this.frame.values }
     for (const [channel, value] of Object.entries(this.thrown.values) as Array<[keyof ChannelValues, number]>)
@@ -2146,7 +2216,9 @@ export class StageScene {
     // The way back from a gesture takes as long as the way into it.
     const left = this.shown && isGesture(this.shown.pose) ? this.otherSuites.get(this.shown.pose)?.manifest.crossfadeMs : undefined
     // A change of the turn of a walk, and one away from a side of hers: two bodies must not show long.
-    const walkTurn = (this.walkView.walking || this.walkView.turning) && this.shown?.pose === 'standing' && loaded.pose === 'standing'
+    const walkTurn = (this.walkView.walking || this.walkView.turning) && this.shown !== undefined && loaded.pose === 'standing'
+      && (this.shown.pose === 'standing' || loaded.angle.switchId !== 0)
+    const turnedDeg = walkTurn ? Math.abs(loaded.angle.yawDeg - this.shown!.angle.yawDeg) : 0
     const leavesSide = this.shown !== undefined && isSide(this.shown) && loaded.pose !== 'standing'
     if (this.shown?.pose === 'standing' && loaded.pose === 'standing') {
       const angle = turnKick(this.shown.angle.yawDeg, loaded.angle.yawDeg)
@@ -2180,7 +2252,7 @@ export class StageScene {
     const usual = left ?? crossfadeMs
     const hidden = this.frame.swapping && (isGesture(loaded.pose) || left !== undefined)
     const fadeMs = airFadeMs(from, loaded.pose, hidden ? Math.min(usual, SWAP_FADE_MS) : usual)
-    this.startCrossfade(loaded.model, walkFadeMs(walkTurn || leavesSide, fadeMs))
+    this.startCrossfade(loaded.model, walkFadeMs(walkTurn || leavesSide, fadeMs, turnedDeg))
   }
 
   private async showAngle(suite: Suite, angle: MultiAngle): Promise<void> {

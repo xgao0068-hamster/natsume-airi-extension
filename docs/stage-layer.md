@@ -234,18 +234,27 @@ for.
   two bodies never show for long. The turn is over before the first step. A walk that she ends herself stands on
   its side a moment before she turns back; one that is cut short turns back at once. A turn to the other side goes
   through the front. A lift, a throw, or a seat ends the turn at once, and so does an action that answers you.
+  When the three-quarter model is late or did not load, the front changes to the side in one cut with her eyes
+  shut, and the two never show together.
+- **The models of the turn.** After the first frame the two three-quarter directions and the two sides load before
+  the other poses, and only then does the stage tell the body her step, so her window does not set off while the
+  front still shows. The three-quarter ones stay on the graphics card: two textures of 4096 by 4096, about 128 MiB,
+  or about 170 MiB with mipmaps. The sides are released after a rest, as before, and go up again while the
+  three-quarter one shows.
 - **The step.** The frame (`ParamWalkPhase`) comes from the body with each move of the window, and the stage does
   not go on with it by itself: the planted foot goes back in the art by 400 canvas pixels in a cycle, and the window
   goes forward by as much. `loop` in the same message sets `ParamWalkLoop`: the way with two equal steps, from the
   middle of the first cycle to the middle of the last. Art without this parameter walks as before. A cut walk keeps
   its frame and its way until the side is off the screen.
-- **The upper body.** After the turn her weight moves to the side that she walks to. She leans that way a little,
-  and on the sides her body is low where a foot comes down and high where she stands on one, her head follows a
-  little later, and she rocks once to each side in a cycle, with the head taking some of it back. A hurry makes all
-  of it larger, sleep smaller (`pace` in the message). With reduced motion only the steps move. The side models have
-  no parameters for the arms, so her folded hands go with her body.
+- **The upper body.** After the turn her weight moves to the side that she walks to. She leans that way in 300 ms:
+  a bend of the whole figure over her feet (`figure-motion.ts`), and a little of `ParamBodyAngleZ`. The head comes
+  about 52 canvas pixels forward, and rocks about 13 to each side of that once on each step, so the two steps of a
+  cycle are the same. On the sides her body is low where a foot comes down and high where she stands on one, and
+  her head follows a little later. A hurry makes all of it larger, sleep smaller (`pace` in the message). With
+  reduced motion only the steps move. The side models have no parameters for the arms, so her folded hands go with
+  her body. The hit mask, the shadow, and the comic marks follow the bend, and so does the bubble.
 
-So nothing else moves the figure while she walks. The hair and the skirt feel the move of the body and the way of the
+So only her window moves her feet: the bend leaves what is near them. The hair and the skirt feel the move of the body and the way of the
 window. After a walk that she ended she wobbles a little. A move to a song (`groove.ts`) waits until the turn and the
 wobble are over, so the two never add up. The side models have no drawn features (`drawn-face-layer.ts` needs the
 meshes of the front face), so none of them shows while she walks.

@@ -25,16 +25,25 @@ export const WALK_VIEW = Object.freeze({
   /** Her weight goes to the side that she walks to, and back, from this long after she has turned. */
   shiftAfterMs: 50,
   /** The bob of her body and of her head on each step, in units of the parameters. */
-  bounce: 4,
-  headBounce: 2.5,
+  bounce: 8,
+  headBounce: 5,
   /** The head is this much behind the body, in cycles. */
   headLag: 0.06,
-  /** The rock of the body to one side and the other on each step, and what the head takes back of it. */
+  /** The rock of the body forward and back once on each step, and what the head takes back of it. */
   sway: 1.5,
   headCounter: 1,
-  /** She leans this far the way that she goes, and takes this long to get there or back. */
+  /** She leans this far the way that she goes, in units of the parameter, and takes this long there or back. */
   lean: 3,
   leanMs: 300,
+  /**
+   * The bend of the whole figure, over her feet, that goes with the lean: how far it takes the top of her head
+   * forward, and how much further and less far on each step, in canvas pixels. The parameters take the head of a
+   * side further by about 18 and 9 pixels, so that it comes to about 52, and 13 to each side.
+   */
+  leanHeadPx: 34,
+  stepHeadPx: 4,
+  /** A bend of one degree takes the top of a figure of 2526 canvas pixels this far (see `createDeform`). */
+  headPxPerBendDeg: 27.8,
   /** How large all of this is in each gait. The pace of the steps is that of the body. */
   gaitSize: Object.freeze({ usual: 1, hurry: 1.3, sleepy: 0.6 }),
   /** The wobble after a walk: it turns her this far at most, in degrees, and dies away. */
@@ -63,6 +72,9 @@ export interface WalkLook {
   headZ: number
   /** To add to `ParamBodyAngleZ` of every direction. */
   lean: number
+  /** The bend of the whole figure in degrees, above 0 to the right, and the same without the rock of the steps. */
+  bend: number
+  bendBase: number
   /** The wobble, in degrees of the whole figure. */
   tilt: number
   /** The speed of her window, in points per second. */
@@ -70,9 +82,15 @@ export interface WalkLook {
   walking: boolean
 }
 
-/** How long a change of model takes: at most `fadeMs` for one of the turn of a walk. */
-export function walkFadeMs(ofWalk: boolean, usualMs: number): number {
-  return ofWalk ? Math.min(usualMs, WALK_VIEW.fadeMs) : usualMs
+/**
+ * How long a change of model takes. One of the turn of a walk takes at most `fadeMs`. One that leaves a
+ * direction out, as when the three-quarter model is not there, is a cut, with her eyes shut over it: a front and
+ * a side are never on the screen together.
+ */
+export function walkFadeMs(ofWalk: boolean, usualMs: number, turnedDeg = 0): number {
+  if (!ofWalk)
+    return usualMs
+  return turnedDeg > WALK_VIEW.turnStepDeg ? 0 : Math.min(usualMs, WALK_VIEW.fadeMs)
 }
 
 function smooth(value: number): number {
@@ -112,7 +130,8 @@ export function createWalkView(options: { reducedMotion?: boolean } = {}) {
   let settleUntil = Number.NEGATIVE_INFINITY
   /** When she reached her side in this walk. */
   let sideAt: number | undefined
-  let lean = 0
+  /** How far she is into her lean, from -1 to the left to 1 to the right. */
+  let leaning = 0
   let lastAt: number | undefined
 
   const target = (): number => walk ? walk.dir * notchOf(WALK_VIEW.yawDeg) : restNotch
@@ -235,9 +254,9 @@ export function createWalkView(options: { reducedMotion?: boolean } = {}) {
       const share = options.reducedMotion ? 0 : 1
       const size = WALK_VIEW.gaitSize[pace] * share
       const onSide = walk !== undefined && notch === target()
-      const leanTo = onSide ? walk!.dir * WALK_VIEW.lean * size : 0
-      const most = WALK_VIEW.lean * elapsed / WALK_VIEW.leanMs
-      lean += Math.max(-most, Math.min(most, leanTo - lean))
+      const leanTo = onSide ? walk!.dir : 0
+      const most = elapsed / WALK_VIEW.leanMs
+      leaning += Math.max(-most, Math.min(most, leanTo - leaning))
 
       let weight = 0
       if (walk && sideAt !== undefined) {
@@ -249,7 +268,10 @@ export function createWalkView(options: { reducedMotion?: boolean } = {}) {
 
       // Low where a foot comes down and high where she stands on one, as the art has it.
       const bob = bobShare(phase, loop) * size
-      const rock = WALK_VIEW.sway * Math.sin(2 * Math.PI * phase) * size * dir
+      // Once on each step, so that the two steps of a cycle are the same.
+      const swing = Math.sin(4 * Math.PI * phase)
+      const rock = WALK_VIEW.sway * swing * size * dir
+      const bendOfPx = leaning * size / WALK_VIEW.headPxPerBendDeg
       const shownNotch = walk || (active && notch !== restNotch)
       return {
         yawDeg: shownNotch ? notch * WALK_VIEW.turnStepDeg : undefined,
@@ -260,7 +282,9 @@ export function createWalkView(options: { reducedMotion?: boolean } = {}) {
         bodyZ: rock,
         headY: WALK_VIEW.headBounce * Math.cos(4 * Math.PI * (phase - WALK_VIEW.headLag)) * bob,
         headZ: -WALK_VIEW.headCounter * rock,
-        lean,
+        lean: leaning * WALK_VIEW.lean * size,
+        bend: (WALK_VIEW.leanHeadPx + WALK_VIEW.stepHeadPx * swing) * bendOfPx,
+        bendBase: WALK_VIEW.leanHeadPx * bendOfPx,
         tilt,
         speed,
         walking: walk !== undefined,
