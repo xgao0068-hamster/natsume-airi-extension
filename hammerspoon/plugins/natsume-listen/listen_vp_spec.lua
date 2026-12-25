@@ -176,6 +176,9 @@ end)
 
 -- #154：声纹只要声纹模型 + 本机 Python，不看 Whisper；缺环境时一打开就写着卡在哪
 local P = require("core.paths")
+-- env.sh 没搬进这个仓库：放一个假的，修复入口只看它在不在、用假 hs.task 起它
+P.envScript = T.tmp .. "/env.sh"
+T.write(P.envScript, "")
 local function withoutPython(fn)
   local py, home = L.config.python, P.home
   P.home = T.tmp .. "/没装夏目的家"
