@@ -271,7 +271,8 @@ export class Listen {
           this.options.alone.command(message.command)
         return
       case 'listen.reload':
-        this.options.publish({ event: 'reload' })
+        if (!this.options.publish({ event: 'reload' }))
+          this.options.alone.command('reload')
         return
       case 'listen.quiet':
         this.options.quiet(message.holdMs)

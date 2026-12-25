@@ -83,15 +83,24 @@ describe('window snapshots', () => {
         write([{ ...front, x: count }])
       })
     `)
-    const publish = vi.fn<(windows: WindowSnapshot) => void>()
-    const scanner = startWindowScanner(executable, publish, vi.fn())
+    // Every answer differs, so every look is told.
+    const told: number[] = []
+    let poked: number | undefined
+    const scanner = startWindowScanner(executable, () => {
+      const now = performance.now()
+      const gap = now - (told.at(-1) ?? -Infinity)
+      told.push(now)
+      // A helper that was slow to start is followed up at once. A look that came in its turn, 200 ms after
+      // the one before, is waited for: the next one of the cadence is then 200 ms away.
+      if (poked === undefined && gap > 150 && gap < 250) {
+        poked = told.length
+        // Once the scanner has planned the next look.
+        setImmediate(() => scanner.poke())
+      }
+    }, vi.fn())
     cleanup.push(scanner.stop)
-    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(1), { timeout: 5000 })
-    // Right after a look, the next one of the cadence is 200 ms away.
-    const from = performance.now()
-    scanner.poke()
-    await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2), { timeout: 5000, interval: 2 })
-    expect(performance.now() - from).toBeLessThan(150)
+    await vi.waitFor(() => expect(poked !== undefined && told.length > poked).toBe(true), { timeout: 5000, interval: 2 })
+    expect(told[poked!]! - told[poked! - 1]!).toBeLessThan(150)
   }, 10_000)
 
   it.each([

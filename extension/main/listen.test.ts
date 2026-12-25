@@ -170,6 +170,9 @@ describe('what the process says', () => {
     r.state.subscribed = false
     r.child().say({ v: 1, type: 'listen.react', kind: 'success', text: '好了。' })
     expect(r.alone.react).toHaveBeenCalledWith('success', '好了。', undefined)
+    r.child().say({ v: 1, type: 'listen.command', command: 'bigger' })
+    r.child().say({ v: 1, type: 'listen.reload' })
+    expect(r.alone.command.mock.calls).toEqual([['bigger'], ['reload']])
   })
 
   it('keeps the places of the vocabulary, and takes no other file', async () => {

@@ -10,6 +10,8 @@ import type { SpawnVoice } from './voice-child'
 import type { PowerEvent, SpawnWatch } from './desk'
 import type { VoiceInbound } from '../voice/messages'
 import type { WatchInbound } from '../watch/messages'
+import type { ListenInbound } from '../listen/messages'
+import type { SpawnListen } from './listen'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -24,6 +26,8 @@ import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MainLayer } from './main-layer'
 import { GREETING_JAPANESE, GREETING_TIMES } from '../shared/greetings'
 import { ACTION_MS } from '../shared/performances'
+import { rig } from '../watch/test-support'
+import { watchInboundChannel } from '../watch/messages'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
 
 const WORK_AREA: Rect = { x: 0, y: 0, width: 1440, height: 900 }
@@ -152,6 +156,8 @@ interface SetupOptions {
   settings?: MainLayerDeps['settings']
   /** What `voice.json` holds. Without it the voice has no place to keep its settings. */
   voiceText?: string
+  /** Gives the layer the listen process. */
+  listen?: boolean
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -166,6 +172,7 @@ async function setup(options: SetupOptions = {}) {
   const children: Array<{ events: ChildEvents, sent: BodyInbound[], killed: boolean }> = []
   const voices: Array<{ events: Parameters<SpawnVoice>[0], sent: VoiceInbound[], killed: boolean }> = []
   const desks: Array<{ events: Parameters<SpawnWatch>[0], sent: WatchInbound[], killed: boolean }> = []
+  const listens: Array<{ events: Parameters<SpawnListen>[0], sent: ListenInbound[], killed: boolean }> = []
   const powerCallbacks: Array<(event: PowerEvent) => void> = []
   const cursor = { x: 0, y: 0 }
   const writes: Array<{ path: string, text: string }> = []
@@ -285,6 +292,25 @@ async function setup(options: SetupOptions = {}) {
         return () => {}
       },
     },
+    ...(options.listen
+      ? {
+          listen: {
+            movedPath: '/home/user/natsume/moved',
+            checkAssets: async () => true,
+            files: {
+              read: async () => {
+                throw new Error('missing')
+              },
+              write: async () => {},
+            },
+            spawn: (handlers: Parameters<SpawnListen>[0]) => {
+              const child = { sent: [] as ListenInbound[], killed: false, events: handlers }
+              listens.push(child)
+              return { send: (message: ListenInbound) => void child.sent.push(message), kill: () => void (child.killed = true) }
+            },
+          },
+        }
+      : {}),
     checkAssets: async () => ({ stage: options.stage ?? true, body: options.body ?? false }),
     createStageWindow: (bounds) => {
       if (options.failWindow)
@@ -367,7 +393,7 @@ async function setup(options: SetupOptions = {}) {
     for (const watcher of [...shownWatchers])
       watcher()
   }
-  return { layer, deps, clock, logger, events, windows, sockets, chats, children, voices, desks, powerCallbacks, official, officialShowsItself, shownWatchers, quitListeners, screens, cursor, socketPath, writes, systemCallbacks, systemWatch, win: () => windows[windows.length - 1] as FakeStageWindow }
+  return { layer, deps, clock, logger, events, windows, sockets, chats, children, voices, desks, listens, powerCallbacks, official, officialShowsItself, shownWatchers, quitListeners, screens, cursor, socketPath, writes, systemCallbacks, systemWatch, win: () => windows[windows.length - 1] as FakeStageWindow }
 }
 
 type Fixture = Awaited<ReturnType<typeof setup>>
@@ -3257,5 +3283,87 @@ describe('main layer: the settings', () => {
     const t = await withSettings('voice\n')
     for (const command of [{ type: 'settings-file', path: t.path }, { type: 'setting-set', values: {} }, { type: 'open-settings' }])
       expect((await sendCommand(t.socketPath, { v: 1, ...command }))[0]).toMatchObject({ ok: false })
+  })
+})
+
+describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
+  async function listening(watchers: string) {
+    const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-listen-'))
+    cleanups.push(() => rm(folder, { recursive: true, force: true }))
+    const t = await startReady({
+      listen: true,
+      moved: `voice\nsettings\nlisten\n${watchers}`,
+      settings: {
+        movedPath: '/home/user/natsume/moved',
+        statePath: join(folder, 'state.json'),
+        checkAssets: async () => true,
+        createWindow: () => ({ push: () => {}, focus: () => {}, close: () => {} }),
+        run: async () => ({ code: 44, stdout: '' }),
+        get: async () => 200,
+        cacheDir: join(folder, 'tts'),
+        logsDir: join(folder, 'logs'),
+        pickApp: async () => undefined,
+      },
+    })
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    const hear = (message: object) => t.listens[0]!.events.onMessage({ v: 1, ...message })
+    return { ...t, hear }
+  }
+
+  /** The watch process, which gets what the main layer says about the sender and about itself. */
+  async function watched() {
+    const t = await listening('meeting\nbattery\n')
+    const watch = rig({ items: ['meeting', 'battery'] })
+    let next = 0
+    const forward = () => {
+      for (const message of t.desks[0]!.sent.slice(next)) {
+        next += 1
+        if (message.type !== 'desk.hs')
+          continue
+        const read = watchInboundChannel.parse(message)
+        expect(read.ok).toBe(true)
+        if (read.ok)
+          watch.handle(read.value)
+      }
+    }
+    /** The listen process says whether you are recorded. */
+    const record = (on: boolean) => {
+      t.hear({ type: 'listen.busy', busy: on, mic: on, phase: on ? 'listening' : 'idle' })
+      forward()
+    }
+    return { watch, record }
+  }
+
+  it('does not take her own recording for a meeting', async () => {
+    const t = await watched()
+    t.record(true)
+    // A meeting application is open, and the microphone is in use: by her.
+    t.watch.sense({ kind: 'meeting', camera: false, mic: true, app: true })
+    t.watch.pass(10)
+    expect(t.watch.texts()).toEqual([])
+    expect(t.watch.quiets()).toEqual([])
+    // The same microphone still in use after the recording is a meeting.
+    t.record(false)
+    t.watch.pass(10)
+    expect(t.watch.texts()).toEqual(['……我先躲开。'])
+  })
+
+  it('keeps her own lines until you are recorded no more', async () => {
+    const t = await watched()
+    t.watch.host.battery(30, false)
+    t.record(true)
+    t.watch.host.battery(19, false)
+    t.watch.pass(10)
+    expect(t.watch.texts()).toEqual([])
+    t.record(false)
+    t.watch.pass(5)
+    expect(t.watch.texts()).toHaveLength(1)
+  })
+
+  it('says that she cannot do a spoken command that cannot be done here', async () => {
+    const t = await listening('')
+    const said = () => t.voices[0]!.sent.filter(message => message.type === 'voice.say')
+    t.hear({ type: 'listen.command', command: 'bigger' })
+    expect(said()).toMatchObject([{ text: '这个我做不了。', japanese: 'それは無理。' }])
   })
 })

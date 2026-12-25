@@ -92,10 +92,18 @@ item is not split.
 - [x] In the extension, its own "is listening" joins the voice gate in `extension/main/speech.ts`, and its
   own microphone use counts as `micSelf`. **(Mac)**
 - [x] Commands that another part runs go over the control socket to Hammerspoon until that part moves:
-  `weather`, `study:N`, `studyStop`, and the reload of Hammerspoon (`rules.lua:346-354`). Commands of her
-  body stay in the main layer.
+  `weather`, `study:N`, `studyStop`, and the reload of Hammerspoon (`rules.lua:346-354`).
+  **Changed** Without Hammerspoon, the main layer does hide, show, mute, unmute, and open the settings. For
+  each other command she says 这个我做不了。 in Japanese: bigger and smaller, 少说点 and 正常点, 一直在听,
+  and 专注 wait for the shared entry of PRO-1339, which must be connected to `commandAlone`. To the front,
+  to the desktop, 退出夏目, the weather, and the reload are not done there.
   Test: `main/listen.test.ts` "goes to the sender, and is done here when there is none";
+  `main/main-layer.test.ts` "says that she cannot do a spoken command that cannot be done here";
   `natsume/listen_owner_spec.lua` "listen、turn、command、reload 各走各的".
+- [x] Without Hammerspoon, what the extension records itself still reaches the watch process: her lines wait
+  while you are recorded, and her own microphone is no meeting.
+  Test: `main/main-layer.test.ts` "does not take her own recording for a meeting", "keeps her own lines until
+  you are recorded no more".
 - [x] `natsume.command` `wake:on` and `wake:off` from the menu (`listen.lua:309`) become one message.
   **Changed** Hammerspoon writes the setting `listen.wake`, as before, and the extension takes the setting.
 

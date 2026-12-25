@@ -155,6 +155,7 @@ export class Desk {
   private flags: Extract<DeskCommand, { type: 'desk' }> | undefined
   private config: Extract<DeskCommand, { type: 'desk-config' }> | undefined
   /** The microphone is held by the listening of this extension. */
+  private selfBusy = false
   private selfMic = false
 
   constructor(private readonly options: DeskOptions) {
@@ -327,11 +328,12 @@ export class Desk {
     }
   }
 
-  /** Our own microphone is no meeting. */
-  ownMic(on: boolean): void {
-    if (on === this.selfMic)
+  /** What we record ourselves: her lines wait while you are recorded, and our own microphone is no meeting. */
+  ownRecording(busy: boolean, mic: boolean): void {
+    if (busy === this.selfBusy && mic === this.selfMic)
       return
-    this.selfMic = on
+    this.selfBusy = busy
+    this.selfMic = mic
     this.sendFlags()
   }
 
@@ -352,7 +354,7 @@ export class Desk {
   private sendFlags(): void {
     const own = this.selfMic ? { micSelf: true } : {}
     if (!this.flags) {
-      this.send({ v: 1, type: 'desk.hs', connected: false, meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false, ...own })
+      this.send({ v: 1, type: 'desk.hs', connected: false, meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: this.selfBusy, chatOpen: false, ...own })
       return
     }
     const { v: _v, type: _type, ...flags } = this.flags
@@ -366,7 +368,7 @@ export class Desk {
       this.send({ v: 1, type: 'desk.beats', on: true })
     if (this.config)
       this.send({ v: 1, type: 'desk.config', config: this.config.config })
-    if (this.flags || this.selfMic)
+    if (this.flags || this.selfBusy || this.selfMic)
       this.sendFlags()
     if (this.menu)
       this.sendMenu()

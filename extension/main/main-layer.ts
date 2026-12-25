@@ -658,8 +658,7 @@ export class MainLayer {
         publish: event => this.control?.publishListen(event) ?? false,
         recording: (busy, mic) => {
           this.speech?.ownListening(busy)
-          // Her own microphone is no meeting.
-          this.desk?.ownMic(mic)
+          this.desk?.ownRecording(busy, mic)
           this.accompany.refresh()
         },
         quiet: holdMs => this.speech?.command(holdMs === undefined ? { v: 1, type: 'voice-stop' } : { v: 1, type: 'voice-hold', durationMs: holdMs }),
@@ -698,7 +697,7 @@ export class MainLayer {
       this.speech.own(text, new Japanese().say(text), true)
   }
 
-  /** A command of hers by voice, when there is no sender. The others belong to parts that only it has. */
+  /** A command of hers by voice, when there is no sender. What cannot be done here, she says so. */
   private commandAlone(command: string): void {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
@@ -714,6 +713,9 @@ export class MainLayer {
     }
     else if (command === 'settings') {
       this.settings?.open()
+    }
+    else {
+      this.reactAlone('failure', '这个我做不了。', undefined)
     }
   }
 
