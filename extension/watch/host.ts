@@ -258,6 +258,9 @@ export class Host {
       case 'desk.auth':
         this.each(watcher => watcher.auth?.(message.entity))
         return
+      case 'desk.calendar':
+        this.each(watcher => watcher.calendarChanged?.())
+        return
       case 'desk.choose': {
         const pick = this.cards.get(message.ticket)
         this.cards.delete(message.ticket)

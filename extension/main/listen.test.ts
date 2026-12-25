@@ -14,6 +14,7 @@ async function rig(options: { subscribed?: boolean } = {}) {
   const published: ListenEvent[] = []
   const state = { others: true, subscribed: options.subscribed ?? true, meeting: false, locked: false }
   const recording = vi.fn()
+  const calendarChanged = vi.fn()
   const written: string[] = []
   const alone = { turn: vi.fn(), react: vi.fn(), command: vi.fn() }
   const listen = new Listen({
@@ -43,6 +44,7 @@ async function rig(options: { subscribed?: boolean } = {}) {
     others: () => state.others,
     subscribed: () => state.subscribed,
     locked: () => state.locked,
+    calendarChanged,
     meeting: () => state.meeting,
     reduceMotion: () => false,
     publish: (event) => {
@@ -66,7 +68,7 @@ async function rig(options: { subscribed?: boolean } = {}) {
     }
   }
   const active = () => child().sent.filter(message => message.type === 'listen.active').at(-1)?.on ?? false
-  return { listen, clock, logger, children, child, published, state, recording, written, alone, ready, pass, active }
+  return { listen, clock, logger, children, child, published, state, recording, calendarChanged, written, alone, ready, pass, active }
 }
 
 describe('when the extension has `listen`', () => {
@@ -173,6 +175,13 @@ describe('what the process says', () => {
     r.child().say({ v: 1, type: 'listen.command', command: 'bigger' })
     r.child().say({ v: 1, type: 'listen.reload' })
     expect(r.alone.command.mock.calls).toEqual([['bigger'], ['reload']])
+  })
+
+  it('has the calendar looked at again here, also while there is a sender (PRO-1340)', async () => {
+    const r = await rig()
+    r.child().say({ v: 1, type: 'listen.calendar' })
+    expect(r.calendarChanged).toHaveBeenCalledTimes(1)
+    expect(r.published).toEqual([])
   })
 
   it('keeps the places of the vocabulary, and takes no other file', async () => {

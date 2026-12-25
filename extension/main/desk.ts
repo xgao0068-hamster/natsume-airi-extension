@@ -350,6 +350,11 @@ export class Desk {
     return true
   }
 
+  /** Somebody else added to the calendar, or was refused. */
+  calendarChanged(): void {
+    this.send({ v: 1, type: 'desk.calendar' })
+  }
+
   headTap(): void {
     this.send({ v: 1, type: 'desk.event', name: 'head-tap' })
   }

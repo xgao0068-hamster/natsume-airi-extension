@@ -45,6 +45,8 @@ export const listenOutboundSchema = variant('type', [
   /** A command of hers. */
   strictObject({ v: version, type: literal('listen.command'), command: short }),
   strictObject({ v: version, type: literal('listen.reload') }),
+  /** An event was added, or the calendar refused: the watch process looks at the calendar again. */
+  strictObject({ v: version, type: literal('listen.calendar') }),
   /** Stop what she says, or keep her quiet for this long. */
   strictObject({ v: version, type: literal('listen.quiet'), holdMs: optional(duration) }),
   /** For the log. No words, no names of devices or applications. */

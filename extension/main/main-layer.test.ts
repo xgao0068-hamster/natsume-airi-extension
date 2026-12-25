@@ -3458,6 +3458,14 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     return { watch, record }
   }
 
+  it('has the watch process look at the calendar after a command of yours added to it (PRO-1340)', async () => {
+    const t = await listening('battery\n')
+    t.hear({ type: 'listen.calendar' })
+    const told = t.desks[0]!.sent.filter(message => message.type === 'desk.calendar')
+    expect(told).toEqual([{ v: 1, type: 'desk.calendar' }])
+    expect(watchInboundChannel.parse(told[0]).ok).toBe(true)
+  })
+
   it('does not take her own recording for a meeting', async () => {
     const t = await watched()
     t.record(true)

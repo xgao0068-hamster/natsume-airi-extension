@@ -63,7 +63,8 @@ These are not moved. "In use" is by the default of the setting; the owner knows 
 | The sync of the settings between your Macs | Nothing sends `settings.json`, the word lists, or the menu to another Mac. | Ask the owner |
 | Plugin manager, focus grid, motion preview, radial-menu editor of the old panel | Gone. The records of the focus rounds stay in `focus.json`. | If you use them |
 | Editing the voice shortcuts and application aliases in tables | Edit `voice-vocabulary.json`: the button "语音词表" of the settings window opens it. | If you use it |
-| The buttons that ask for Calendar and Reminders permission (old panel) | Grant it in System Settings. `off` refuses until both are granted. | Only after a permission is taken away |
+| The buttons that ask for Calendar and Reminders permission (old panel) | Grant it in System Settings. `off` refuses until both are granted. Her line after a refused event or reminder still names the button. | Only after a permission is taken away |
+| The rows "语音建日程" of the settings: how long an event is, and how early it alerts | The settings window shows them only with Hammerspoon. The values in the file stay in force. | If you change them |
 | The small `listen` service that tells the other plugins that you talk | Gone with what asked it. The extension says this itself: see "What part 7 of batch 6 does". | With Hammerspoon only |
 | An event from the chat | Gone already: the chat card is not in this repository. | No |
 | `studyQuick`, the test entry that makes the rest and "ten more" short | Gone. | Tests only |
@@ -78,7 +79,7 @@ The weather, rain, translation, timers, and alarms are not in this table: they s
 | `wechat.night`, so that the late line does not come into WeChat when you turned that off | `extension/watch/host.ts` |
 | The events of the calendar for the greeting, the way back, and the bedtime line; "still chatting?" | `extension/watch/host.ts`, `observers/calendar.ts`, `observers/wechat.ts` |
 | The rhythm of your typing (`typing`, with "Input Monitoring"), and the click on "errors again and again" that puts a question into the chat | `extension/watch/observers/typing.ts`, `observers/notice.ts`, `main/main-layer.ts` ([checklist](hammerspoon-move-typing.md)) |
-| An event by voice | With `listen`, which `off` requires: `extension/listen/reminders-service.ts` (part 7 of batch 6) |
+| An event by voice, and reading the calendar again after it | With `listen`, which `off` requires: `extension/listen/reminders-service.ts` (part 7 of batch 6), `watch/observers/calendar.ts` |
 | The items of the menu in the menu bar, the tea of the menu, the second line of the morning, and the events missed during osu! | `extension/main/own-menu.ts`, `watch/observers/morning.ts`, `sitting.ts`, `say.ts` ([checklist](hammerspoon-move-own-menu.md)) |
 | By voice: a focus round (`study:N`, `studyStop`), the size, how much she says, and "always listening" | With `listen`: `extension/main/main-layer.ts` (`commandAlone`, `runNatsumeCommand`) |
 | "Out loud" at the first time that the extension has the voice and the settings | `extension/main/main-layer.ts`, `speech.ts` |
