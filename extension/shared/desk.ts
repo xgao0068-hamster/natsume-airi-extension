@@ -5,7 +5,7 @@
 import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, pipe, record, strictObject, string } from 'valibot'
 
 /** One watcher each. The file `moved` names them, one on each line. */
-export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu'] as const
+export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch'] as const
 export type DeskItem = typeof deskItems[number]
 
 /**
@@ -43,6 +43,7 @@ export const deskStateEntries = {
   game: optional(boolean()),
   appQuiet: optional(boolean()),
   appMore: optional(boolean()),
+  wechat: optional(boolean()),
 }
 export type DeskState = { [K in keyof typeof deskStateEntries]?: boolean }
 
@@ -83,6 +84,14 @@ export const deskConfigEntries = {
   screen: optional(boolean()),
   /** `desktop.osuMove`: whether she moves a little while you play. */
   osuMove: optional(boolean()),
+  /** `desktop.keys`: a small gesture at ⌘S, ⌘Z, ⌘C, and ⌘V. */
+  keys: optional(boolean()),
+  /** `desktop.devices`: a line for headphones and for an external screen. */
+  devices: optional(boolean()),
+  /** `desktop.wechat`, `wechat.quiet`, and `wechat.call`. */
+  wechat: optional(boolean()),
+  wechatQuiet: optional(boolean()),
+  wechatCall: optional(boolean()),
   /** `desktop.lineOverrides`: key to new text, `-` for off. */
   lineOverrides: optional(record(short, pipe(string(), maxLength(300)))),
 }

@@ -159,6 +159,9 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume', 'play.swift'), join(dirname(entryFile), 'natsume-play'))
   // The sensors of the desktop watchers: the application in front, camera and microphone in use, volume, theme.
   await compile(join(options.repoRoot, 'extension', 'watch', 'sense.swift'), join(dirname(entryFile), 'natsume-sense'))
+  await compile(join(options.repoRoot, 'extension', 'watch', 'bar.swift'), join(dirname(entryFile), 'natsume-bar'))
+  await compile(join(options.repoRoot, 'extension', 'watch', 'keys.swift'), join(dirname(entryFile), 'natsume-keys'))
+  await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume-desktop', 'out-probe.swift'), join(dirname(entryFile), 'natsume-out-probe'))
   // The beat of the sound of the Mac. ScreenCaptureKit gives sound from macOS 13 on.
   await compile(join(options.repoRoot, 'extension', 'watch', 'beats.swift'), join(dirname(entryFile), 'natsume-beats'), '13.0')
   // The watch process runs this with `osascript`: the system "now playing".

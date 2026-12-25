@@ -21,8 +21,8 @@ import { ProcessSupervisor } from './process-child'
 export type SpawnWatch = SpawnProcess<WatchInbound>
 export type WatchEvent = Exclude<WatchOutbound, { type: 'desk.heartbeat' }>
 
-export type DeskCommand = Extract<ControlCommand, { type: 'desk' | 'desk-config' | 'desk-spent' | 'desk-event' | 'desk-facts' }>
-const DESK_COMMANDS: ReadonlySet<string> = new Set(['desk', 'desk-config', 'desk-spent', 'desk-event', 'desk-facts'])
+export type DeskCommand = Extract<ControlCommand, { type: 'desk' | 'desk-config' | 'desk-menu' | 'desk-spent' | 'desk-event' | 'desk-facts' }>
+const DESK_COMMANDS: ReadonlySet<string> = new Set(['desk', 'desk-config', 'desk-menu', 'desk-spent', 'desk-event', 'desk-facts'])
 export const isDeskCommand = (command: ControlCommand): command is DeskCommand => DESK_COMMANDS.has(command.type)
 
 /** What the main layer knows of her window and of the reasons to be quiet. */
@@ -49,6 +49,10 @@ export const POSE_TRIGGERS: Readonly<Record<string, TriggerName>> = Object.freez
   netDown: 'netDown',
   netUp: 'netUp',
   bow: 'meeting',
+  saved: 'saved',
+  copied: 'copied',
+  pasted: 'pasted',
+  undoLeft: 'undo',
   volUpLow: 'volume',
   volUpMid: 'volume',
   volUpHigh: 'volume',
@@ -95,6 +99,8 @@ export interface DeskOptions {
   /** Whether the sound is listened to. `undefined`: the watch process is gone. */
   beatState: (state: Omit<Extract<WatchEvent, { type: 'desk.beat-state' }>, 'v' | 'type'> | undefined) => void
   watchPower?: (callback: (event: PowerEvent) => void) => () => void
+  /** The ids of the displays, at once and after each plug. */
+  watchScreens?: (callback: (ids: number[]) => void) => () => void
 }
 
 /** Which watchers the file `moved` asks for. The meal and the return share one path, so they move together. */
@@ -113,6 +119,9 @@ export class Desk {
   private tickTimer: TimerHandle | undefined
   private lastMain = ''
   private stopPower: (() => void) | undefined
+  private stopScreens: (() => void) | undefined
+  private screens: number[] | undefined
+  private menu: Extract<DeskCommand, { type: 'desk-menu' }> | undefined
   /** The last of what the sender told, for a new process. */
   private flags: Extract<DeskCommand, { type: 'desk' }> | undefined
   private config: Extract<DeskCommand, { type: 'desk-config' }> | undefined
@@ -137,12 +146,18 @@ export class Desk {
     })
     this.supervisor.start()
     this.stopPower = this.options.watchPower?.(event => this.send({ v: 1, type: 'desk.system', event }))
+    this.stopScreens = this.options.watchScreens?.((ids) => {
+      this.screens = ids
+      this.sendScreens()
+    })
     this.tick()
   }
 
   stop(): void {
     this.stopPower?.()
     this.stopPower = undefined
+    this.stopScreens?.()
+    this.stopScreens = undefined
     this.clear(this.tickTimer)
     this.clear(this.armTimer)
     this.supervisor?.stop()
@@ -190,6 +205,10 @@ export class Desk {
         this.config = command
         this.send({ v: 1, type: 'desk.config', config: command.config })
         return
+      case 'desk-menu':
+        this.menu = command
+        this.sendMenu()
+        return
       case 'desk-spent':
         this.send({ v: 1, type: 'desk.spent', kind: command.kind })
         return
@@ -230,6 +249,24 @@ export class Desk {
   forgetSender(): void {
     this.flags = undefined
     this.sendFlags()
+    if (this.menu) {
+      this.menu = undefined
+      this.sendMenu()
+    }
+  }
+
+  private sendMenu(): void {
+    if (!this.menu) {
+      this.send({ v: 1, type: 'desk.menu' })
+      return
+    }
+    const { v: _v, type: _type, ...menu } = this.menu
+    this.send({ v: 1, type: 'desk.menu', menu })
+  }
+
+  private sendScreens(): void {
+    if (this.screens)
+      this.send({ v: 1, type: 'desk.screens', ids: this.screens })
   }
 
   private sendFlags(): void {
@@ -250,6 +287,9 @@ export class Desk {
       this.send({ v: 1, type: 'desk.config', config: this.config.config })
     if (this.flags)
       this.sendFlags()
+    if (this.menu)
+      this.sendMenu()
+    this.sendScreens()
   }
 
   private send(message: WatchInbound): void {
@@ -290,7 +330,8 @@ export class Desk {
           ...(trigger === undefined ? {} : { trigger }),
           ...(message.kind === 'meeting' ? { aboutMeeting: true } : {}),
         })
-        if (!shown)
+        // Her answer to your hand is not one of the lines of the hour, which Hammerspoon counts.
+        if (!shown || message.kind === 'touch')
           return
         // These two go into the record of the chat, so Hammerspoon needs the words.
         const words = message.kind === 'meal' || message.kind === 'outBack'
@@ -305,6 +346,9 @@ export class Desk {
         return
       case 'desk.nag':
         this.options.publish({ event: 'nag', sit: message.sit, meal: message.meal })
+        return
+      case 'desk.pick':
+        this.options.publish({ event: 'pick', id: message.id })
         return
       case 'desk.quiet':
         this.options.quiet(message.reason, message.on)

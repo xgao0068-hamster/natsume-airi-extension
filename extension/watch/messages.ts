@@ -5,6 +5,7 @@ import { array, boolean, integer, literal, maxLength, maxValue, minValue, number
 
 import { defineChannel } from '../shared/codec'
 import { LIMITS } from '../shared/limits'
+import { deskMenuSchema, menuIdSchema } from '../shared/desk-menu'
 import { beatEntries, beatPermissions, deskConfigSchema, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskNags, deskQuietReasons, deskStateEntries, musicEvents, osuCues, osuScreens } from '../shared/desk'
 import { STATE_KEYS } from './state'
 
@@ -31,6 +32,10 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.beats'), on: boolean() }),
   /** She speaks for this long, and what is heard then is not the song. 0: she stopped. */
   strictObject({ v: version, type: literal('desk.beats-hold'), ms: pipe(number(), integer(), minValue(0), maxValue(600_000)) }),
+  /** The menu of the menu bar, or none: nobody can carry out a pick. */
+  strictObject({ v: version, type: literal('desk.menu'), menu: optional(deskMenuSchema) }),
+  /** The displays that there are now. */
+  strictObject({ v: version, type: literal('desk.screens'), ids: pipe(array(pipe(number(), integer())), maxLength(32)) }),
   /** A new subscriber: tell it everything that it keeps. */
   strictObject({ v: version, type: literal('desk.sync') }),
 ])
@@ -54,6 +59,8 @@ export const watchOutboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.beat'), beat: optional(strictObject(beatEntries)) }),
   /** Whether the sound is listened to, and whether it may be. */
   strictObject({ v: version, type: literal('desk.beat-state'), listening: boolean(), permission: picklist(beatPermissions), failed: boolean() }),
+  /** You picked an item of the menu bar menu. */
+  strictObject({ v: version, type: literal('desk.pick'), id: menuIdSchema }),
   /** A small action without a line, by the name of a feedback of Hammerspoon. */
   strictObject({ v: version, type: literal('desk.act'), pose: word }),
   /** The states that the watchers own, after each change. */
