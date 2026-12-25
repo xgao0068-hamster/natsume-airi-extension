@@ -52,16 +52,27 @@ and for the brightness gesture. All `file:line` numbers are those of commit `25a
 - [x] It works without Hammerspoon. Also while Hammerspoon runs, the extension does it: `natsume-ask`, which
   did it before, is not in this repository.
 
-## An event by voice (`R:338-390`)
+## An event by voice (`R:337-390`)
 
-Part 7 of batch 6 (PRO-1331, PR #99, open) does this with the rest of the voice commands: the skill `add_event` through
-`natsume-events.app` (**夏目提醒（AIRI）**), with the preview, the default length (`reminders.eventMinutes`), the
-early alert (`reminders.eventAlert`), and the line that names where to grant Calendars. It is not on the base of
-this change, and nothing here adds a second one. Two points to check there (read at its head `fa38747`):
+Part 7 of batch 6 (PRO-1331, PR #99, open) does this with the rest of the voice commands: the skill `add_event` in
+`extension/listen/reminders-service.ts`, through `natsume-events.app` (**夏目提醒（AIRI）**). It is not on the base of
+this change, and nothing here adds a second one.
 
-- No case is about `add_event` itself.
-- Hammerspoon reads the calendar again right after it added an event (`R:345`). The watchers of the extension
-  read it every 5 minutes.
+Compared with `R` (read at the head `fa38747` of that PR). The same: the name, the description and the
+parameters of the skill, the preview line, the default length (`reminders.eventMinutes`), the early alert
+(`reminders.eventAlert`), a whole day without a time, the question back when the title or the time is missing,
+and the lines for an error, also the one that names where to grant Calendars. Different:
+
+| Hammerspoon | Part 7 |
+| --- | --- |
+| Reads the calendar again right after it added an event, so the line before it is planned at once. | The watchers of the extension read it every 5 minutes. |
+| When macOS lets it write but not read, or refuses, it keeps that state of the calendar, and the settings show it. | Says the line only. The watchers find the state at their next reading. |
+| Logs the title, the start, and the calendar. | Logs no title (wanted: no title of an event goes to a log). |
+| A length of 0 is used as it is. | A length of 0 takes the default. |
+
+No case is about `add_event` itself. Without the permission for Calendars, a taken `listen` answers with the line;
+the microphone cannot be split, so this one command does not stay with Hammerspoon. `off` still refuses
+without `calendar`.
 
 ## The brightness gesture (`S:17-35`): **Not ported**
 
