@@ -38,6 +38,8 @@ export interface SayOptions {
   claimSeconds?: number
   /** Its words go into the record of the chat, so Hammerspoon is told them. */
   chatRecord?: boolean
+  /** The name of the event of a line of the calendar. It is never logged. */
+  title?: string
   /** Two lines of one kind with two keys wait apart, and neither takes the place of the other. */
   key?: string
   /** Looks at the newest state right before the line is said. `undefined`: it is over. */
@@ -244,14 +246,20 @@ export class Speaker {
 
   /**
    * The port of `O.sort` of `watch/osu.lua` for the lines that are held here: "wrist" takes the place of
-   * "stand up", and goes first when she does not sum up; a bedtime line goes into the summary.
+   * "stand up", and goes first when she does not sum up; a bedtime line goes into the summary; an event that
+   * is over by now is missed, and only its name goes on.
    */
-  sortAfterOsu(options: { wrist: boolean, summary: boolean }): { bed?: (said: boolean) => void } {
+  sortAfterOsu(options: { wrist: boolean, summary: boolean }): { bed?: (said: boolean) => void, missed?: string[] } {
     const now = this.deps.time.now()
     let bed: ((said: boolean) => void) | undefined
+    const missed: string[] = []
     for (let i = this.backlog.length - 1; i >= 0; i--) {
       const item = this.backlog[i]!
-      if (item.kind === 'sit' && options.wrist) {
+      if (item.kind === 'event' && (item.expire ?? 0) <= now) {
+        missed.unshift(item.options.title ?? '日程')
+        this.backlog.splice(i, 1)
+      }
+      else if (item.kind === 'sit' && options.wrist) {
         this.backlog.splice(i, 1)
       }
       else if (item.kind === 'bedtime' && options.summary && item.expire! > now) {
@@ -262,7 +270,7 @@ export class Speaker {
     // At 0: before the others.
     if (options.wrist && !options.summary)
       this.backlog.push({ kind: 'wrist', text: WRIST, options: {}, at: 0, expire: now + 600, why: 'game' })
-    return bed ? { bed } : {}
+    return { ...(bed ? { bed } : {}), ...(missed.length > 0 ? { missed } : {}) }
   }
 
   private drop(kind: string, key: string | undefined): void {

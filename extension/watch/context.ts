@@ -2,10 +2,11 @@
 import type { AgendaEntity, DeskKeep, DeskQuietReason, DeskRequest, DeskState, MusicEvent, Notice, OsuCue, OsuCursor, OsuScreen, deskEventNames } from '../shared/desk'
 import type { HelperResult } from './agenda'
 import type { FileReader, Folders } from './folders'
-import type { DeskMenu } from '../shared/desk-menu'
+import type { DrawnMenu } from '../shared/desk-menu'
 import type { Helper, HelperKind } from './helpers'
 import type { Flags } from './gate'
 import type { Ledger } from './ledger'
+import type { Morning } from './state'
 import type { CalendarEvent, ClaudeEntry, CommandEntry, Lines } from './lines'
 import type { SayOptions, Scheduler } from './say'
 import type { DeskConfig } from './settings'
@@ -106,7 +107,7 @@ export interface WatchContext {
   catchUp: {
     pause: (seconds: number) => void
     release: () => void
-    sortAfterOsu: (options: { wrist: boolean, summary: boolean }) => { bed?: (said: boolean) => void }
+    sortAfterOsu: (options: { wrist: boolean, summary: boolean }) => { bed?: (said: boolean) => void, missed?: string[] }
   }
   /** The lines of the log of osu! since a place. */
   readOsu: (cursor: OsuCursor | undefined) => OsuRead
@@ -127,6 +128,8 @@ export interface WatchContext {
   readyChanged: () => void
   /** You picked this item of the menu bar menu. */
   pick: (id: string) => void
+  /** What the line of the morning keeps between two runs. */
+  morning: { get: () => Readonly<Morning>, set: (patch: Morning) => void }
   /** Her answer to your hand: no gate, not counted for the hour, and spoken in Japanese. */
   answer: (kind: string, text: string) => void
   /** What she just told you to do, as last known. */
@@ -182,7 +185,7 @@ export interface Watcher {
   main?: () => void
   /** Hammerspoon came or went. */
   sender?: () => void
-  menu?: (menu: DeskMenu | undefined) => void
+  menu?: (menu: DrawnMenu | undefined) => void
   /** The events of the calendar, for what Hammerspoon is asked while it runs. */
   events?: (done: (events: CalendarEvent[] | undefined) => void) => void
   /** WeChat is in front, and the line at bedtime may say so. */

@@ -7,7 +7,7 @@ import type { BodyState } from './director'
 import type { PetPart } from './life/petting'
 import type { AccompanyAct } from '../shared/performances'
 import type { OfficialWindow } from './official-windows'
-import type { BeatPermission, DeskQuietReason, Notice } from '../shared/desk'
+import type { BeatPermission, DeskQuietReason, Notice, DeskItem } from '../shared/desk'
 import type { MovedItem } from './moved'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
 import type { SummonState } from './raycast-greet'
@@ -41,6 +41,7 @@ import { readMoved } from './moved'
 import { OfficialWindowHider } from './official-windows'
 import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
+import { OwnMenu } from './own-menu'
 import { RaycastGreeting } from './raycast-greet'
 import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall, QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { Settings } from './settings'
@@ -133,6 +134,8 @@ export interface MainLayerDeps {
     watchPower?: (callback: (event: PowerEvent) => void) => () => void
     reduceMotion?: () => boolean
   }
+  /** What the menu of her head needs beside the settings (`menu-own`). Without it Hammerspoon builds it. */
+  menu?: { home: string, open: (args: string[]) => void }
   /** The official channel. Without it, no client runs. */
   channel?: {
     readConfigText: () => Promise<string>
@@ -330,6 +333,11 @@ export class MainLayer {
   /** The `listen.*` settings as last read: the listen process starts after the settings. */
   private listenValues: Record<string, boolean | number | string> | undefined
   private choices: Choices | undefined
+  /** The items of the menu of her head, when the extension builds it. */
+  private readonly ownMenu: OwnMenu | undefined
+  private menuMoved = false
+  /** The file `moved` names `listen`, so the extension hears you. */
+  private earsMoved = false
   /** The file `moved` asks for the card, and her voice is taken over. */
   private cardMoved = false
   /** The latest reasons why she left a window. They are only read with the `falls` command. */
@@ -338,6 +346,7 @@ export class MainLayer {
 
   constructor(private readonly deps: MainLayerDeps) {
     this.guard = createGuard({ clock: deps.clock, logger: deps.logger })
+    this.ownMenu = deps.menu && this.createOwnMenu(deps.menu)
     this.hider = new OfficialWindowHider(deps.listOfficialWindows, deps.logger)
     this.director = new Director({
       clock: deps.clock,
@@ -580,6 +589,8 @@ export class MainLayer {
         },
         publish: event => this.control?.publishVoice(event),
       })
+      this.menuMoved = moved.has('menu-own')
+      this.earsMoved = moved.has('listen')
       await this.speech.start()
       if (this.disposed) {
         this.speech.stop()
@@ -717,7 +728,7 @@ export class MainLayer {
     else if (command === 'settings') {
       this.settings?.open()
     }
-    else {
+    else if (!this.runNatsumeCommand(command)) {
       this.reactAlone('failure', '这个我做不了。', undefined)
     }
   }
@@ -730,6 +741,8 @@ export class MainLayer {
     }
     return {
       desk: config => this.desk?.command({ v: 1, type: 'desk-config', config }),
+      values: all => this.ownMenu?.settingsRead(all),
+      menuFile: text => this.ownMenu?.fileRead(text),
       voice: choice => this.speech?.choose(choice),
       size: scale => run({ v: 1, type: 'size', scale }),
       hidden: hidden => run({ v: 1, type: hidden ? 'hide' : 'show' }),
@@ -761,6 +774,51 @@ export class MainLayer {
     if (!this.settings?.available || !this.speech?.mutedKnown || (before !== undefined && before !== told))
       return told
     return this.speech.muted
+  }
+
+  /** Whether the menu of her head is built here now, with these watchers. */
+  private menuOwned(running: readonly DeskItem[]): boolean {
+    return this.menuMoved && this.settings?.available === true && this.ownMenu?.ready === true && running.includes('menu')
+  }
+
+  /**
+   * Carries out a command of hers (`natsume.command`): for the menu, and for the voice commands of the
+   * extension, such as `study:25` and `studyStop`. `false`: the extension cannot do it now.
+   */
+  runNatsumeCommand(command: string): boolean {
+    return !this.disposed && this.ownMenu?.run(command, this.desk?.taken() ?? []) === true
+  }
+
+  private createOwnMenu(deps: NonNullable<MainLayerDeps['menu']>): OwnMenu {
+    const actions = (): SettingsActions => this.settingsActions()
+    const told = (change: () => void): void => {
+      change()
+      this.settings?.localChanged()
+    }
+    return new OwnMenu({
+      home: deps.home,
+      world: () => {
+        const seen = this.desk?.states()
+        return {
+          hidden: !this.wantVisible,
+          muted: actions().local().muted ?? false,
+          studying: seen?.studying === true,
+          meeting: seen?.meeting === true || this.quietReasons.has('meeting'),
+          appQuiet: seen?.appQuiet === true,
+        }
+      },
+      listens: () => this.earsMoved,
+      scale: () => this.scale,
+      size: scale => told(() => actions().size(scale)),
+      mute: on => told(() => actions().muted(on)),
+      hide: on => told(() => actions().hidden(on)),
+      chat: () => this.openChat(),
+      settings: () => void this.settings?.open(),
+      choose: (key, value) => this.settings?.choose(key, value),
+      tea: () => this.desk?.tea(),
+      study: minutes => this.desk?.study(minutes),
+      open: deps.open,
+    })
   }
 
   /** The desktop watchers that the file `moved` names. A failure leaves them with Hammerspoon. */
@@ -813,6 +871,8 @@ export class MainLayer {
             this.director.trigger(trigger)
         },
         publish: event => this.control?.publishDesk(event),
+        composeMenu: (sender, running) => this.menuOwned(running) ? this.ownMenu!.compose(sender, running) : undefined,
+        pickMenu: (id, running) => this.menuOwned(running) && this.ownMenu!.run(id, running),
         show: (line) => {
           const window = this.window
           if (this.disposed || !window || window.isDestroyed() || this.quiet || !this.wantVisible || !this.speech)
@@ -1760,7 +1820,8 @@ export class MainLayer {
         this.desk?.told(moved)
         const listening = this.listen?.taken() ?? []
         this.listen?.told(listening)
-        return [...moved, ...this.settings?.taken() ?? [], ...listening]
+        const menu = this.menuOwned(this.desk?.taken() ?? []) ? ['menu-own' as const] : []
+        return [...moved, ...this.settings?.taken() ?? [], ...listening, ...menu]
       },
       readPlaces: () => this.roaming?.status() ?? { places: [], stay: false },
       readBeats: () => ({

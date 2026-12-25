@@ -26,6 +26,7 @@ import { keyStored, promptKey, testKey } from '../settings/keys'
 import { KEY_SERVICES, panelState } from '../settings/panel'
 import { settingItem, SETTINGS } from '../settings/schema'
 import { changeSettings, effective, readSettings } from '../settings/store'
+import { MENU_FILES } from './menu-items'
 import { errorName, logLine } from './ports'
 
 /** The window of the settings, as `electron-adapter.ts` makes it. */
@@ -55,6 +56,9 @@ export interface SettingsDeps {
 /** What the main layer does with a change. */
 export interface SettingsActions {
   desk: (config: DeskConfigPatch) => void
+  /** All settings, and the words of `context-menu.json` beside them, for the menu of her head. */
+  values?: (all: Values) => void
+  menuFile?: (text: string | undefined) => void
   voice: (choice: VoiceChoice) => void
   size: (scale: number) => void
   hidden: (hidden: boolean) => void
@@ -120,6 +124,15 @@ function parseKept(text: string): Kept {
 
 /** The names of the words of the voice commands: the one of now, and the one before the rename. */
 const VOCABULARY = ['voice-vocabulary.json', '语音词表.json'] // rename:keep-legacy
+
+async function menuTextOf(settings: string): Promise<string | undefined> {
+  for (const name of MENU_FILES) {
+    const text = await readFile(join(dirname(settings), name), 'utf8').catch(() => undefined)
+    if (text !== undefined)
+      return text
+  }
+  return undefined
+}
 
 /** They are beside the settings, as `core/paths.lua` keeps them. `undefined`: there is no file. */
 async function vocabularyOf(settings: string): Promise<string | undefined> {
@@ -377,6 +390,11 @@ export class Settings {
     }
   }
 
+  /** A choice of the menu of her head, written as a change on the window. */
+  choose(key: string, value: unknown): void {
+    this.set(key, value)
+  }
+
   /** A change on the window. The step of "how much she says" changes its switches with it. */
   private set(key: string, value: unknown): void {
     const file = this.kept.file
@@ -417,6 +435,7 @@ export class Settings {
 
   private apply(all: Values): void {
     this.actions.listen?.(listenValues(all))
+    this.actions.values?.(all)
     this.actions.desk(deskConfig(all))
     this.actions.voice(voiceChoice(all))
   }
@@ -434,7 +453,7 @@ export class Settings {
       if (this.disposed || file !== this.kept.file || this.stopWatch)
         return
       const watcher = watchFolder(dirname(file.path), (_event, name) => {
-        if (name !== null && name !== basename(file.path))
+        if (name !== null && name !== basename(file.path) && !MENU_FILES.includes(name))
           return
         clearTimeout(this.waiting)
         this.waiting = setTimeout(() => this.reread(), WATCH_WAIT_MS)
@@ -457,6 +476,7 @@ export class Settings {
       const all = file && !this.disposed ? await readSettings(file) : undefined
       if (!all || this.disposed)
         return
+      this.actions.menuFile?.(await menuTextOf(file!.path))
       this.apply(all)
       await this.draw()
     })

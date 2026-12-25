@@ -1,8 +1,8 @@
 /**
  * The greeting of the morning and the word when you come back. The port of `watch/unlock.lua`.
  *
- * The second bubble of the morning (what was left open yesterday, a late reminder, the days together) stays
- * with Hammerspoon, which holds what it is made of: it hears that the greeting was said.
+ * The second bubble of the morning (a late reminder, the days together) is the watcher `morning`, which hears
+ * here that the greeting was said.
  */
 import type { Japanese } from '../../voice/ja'
 import type { WatchContext, Watcher } from '../context'
@@ -33,7 +33,14 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
         const spoken = voiced ? greetJapanese(japanese, event, now) : undefined
         if (spoken === undefined)
           voiced = false
-        ctx.say('greet', 'wave', text, { voiced, ...(spoken === undefined ? {} : { japanese: spoken }) })
+        ctx.say('greet', 'wave', text, {
+          voiced,
+          ...(spoken === undefined ? {} : { japanese: spoken }),
+          done: (said) => {
+            if (said)
+              ctx.emit('greeted')
+          },
+        })
       })
     })
   }

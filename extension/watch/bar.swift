@@ -4,7 +4,8 @@
 // Usage: natsume-bar --clock|--menu <pid of the parent> <file of her head>
 //   --clock  "MM-dd HH:mm", and a click opens the Calendar. Nothing is read or written.
 //   --menu   draws the menu of the last line of its input: {"items":[{"id","name","checked"}|{"sep":true}],
-//            "tip":"…","icon":true}. It writes {"pick":"<id>"} for the item that you choose.
+//            "tip":"…","icon":true,"dot":"#rrggbb"}. It writes {"pick":"<id>"} for the item that you choose.
+//            `dot` is a small mark in the corner of her head, for the state she is in.
 // It ends when its input closes or its parent goes.
 import AppKit
 import Darwin
@@ -22,6 +23,7 @@ private struct Menu: Decodable {
     let items: [Item]
     let tip: String
     let icon: Bool
+    let dot: String?
 }
 
 private func emit(_ packet: [String: Any]) {
@@ -74,6 +76,29 @@ private final class Clock: NSObject {
     }
 }
 
+private func colour(_ hex: String) -> NSColor? {
+    guard hex.count == 7, hex.hasPrefix("#"), let value: UInt32 = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+    let red: CGFloat = CGFloat((value >> 16) & 0xFF) / 255
+    let green: CGFloat = CGFloat((value >> 8) & 0xFF) / 255
+    let blue: CGFloat = CGFloat(value & 0xFF) / 255
+    return NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+}
+
+// Her head with a dot in the lower right corner, where `tray.lua` puts it.
+private func dotted(_ head: NSImage, _ fill: NSColor) -> NSImage {
+    let size: NSSize = NSSize(width: 18, height: 18)
+    return NSImage(size: size, flipped: false) { (frame: NSRect) -> Bool in
+        head.draw(in: frame)
+        let circle: NSBezierPath = NSBezierPath(ovalIn: NSRect(x: 11, y: 0, width: 7, height: 7))
+        fill.setFill()
+        circle.fill()
+        NSColor(white: 0, alpha: 0.6).setStroke()
+        circle.lineWidth = 1
+        circle.stroke()
+        return true
+    }
+}
+
 private final class Head: NSObject {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let file: String
@@ -87,8 +112,11 @@ private final class Head: NSObject {
 
     func draw(_ menu: Menu) {
         // Read again each time: Hammerspoon writes another picture for another state.
-        let image: NSImage? = menu.icon ? NSImage(contentsOfFile: file) : nil
+        var image: NSImage? = menu.icon ? NSImage(contentsOfFile: file) : nil
         image?.size = NSSize(width: 18, height: 18)
+        if let head: NSImage = image, let hex: String = menu.dot, let fill: NSColor = colour(hex) {
+            image = dotted(head, fill)
+        }
         item.button?.image = image
         item.button?.title = image == nil ? "夏目" : ""
         item.button?.toolTip = menu.tip

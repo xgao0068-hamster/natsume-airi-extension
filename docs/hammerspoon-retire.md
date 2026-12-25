@@ -47,6 +47,7 @@ The extension goes on as `moved` says, so after `on` Hammerspoon is the thin she
 
 - Hammerspoon does not run, also after a new login.
 - Her right-click menu opens "设置…", and Raycast opens "夏目设置".
+- Her head is in the menu bar, and each item of its menu does something.
 - A greeting, a bedtime line, and the line before an event come. A focus round ends with a card of three buttons.
 - "Out loud" is as it was.
 
@@ -56,13 +57,9 @@ These are not moved. "In use" is by the default of the setting; the owner knows 
 
 | What | Without Hammerspoon | In use today |
 | --- | --- | --- |
-| The head in the menu bar and its menu (`desktop.menubar`) | Gone. Her right-click menu and Raycast have size, hide, quiet, home, and settings. Not there: tea, the focus round, "always listening", how much she says (the last two are in the settings window). | Yes, on by default |
-| Start or stop a focus round from a menu or by voice | No way to start one, until PRO-1339 connects the voice commands `study:N` and `studyStop`; she says 这个我做不了。 until then. A round that runs ends as before. | Yes |
-| The second line of the morning (`desktop.overdue`, `desktop.days`) | Not said. | Yes, on by default |
+| In the menu of the menu bar: "stay at the edge", "in front / on the desktop", "quit", and `gesture:` items of your own | Not in the menu. The rest of the menu stays (`hammerspoon-move-own-menu.md`). | If you use them |
 | The line for a rough day and the caring line of the next day (`desktop.noticeChat`) | Not said. Nothing has sent what you type in a chat since the chat card left this repository, so Hammerspoon does not say them now either. | No |
-| Events that you missed during osu! | The summary after osu! does not name them. | Yes, with `desktop.osuSummary` |
 | Brightness gesture | Gone. Not moved: reading the brightness needs a private interface of macOS (`hammerspoon-move-typing.md`). | With a built-in screen as the main one, and `desktop.screen` |
-| Tea menu and its card | Gone. | If you use it |
 | The sync of the settings between your Macs | Nothing sends `settings.json`, the word lists, or the menu to another Mac. | Ask the owner |
 | Plugin manager, focus grid, motion preview, radial-menu editor of the old panel | Gone. The records of the focus rounds stay in `focus.json`. | If you use them |
 | Editing the voice shortcuts and application aliases in tables | Edit `voice-vocabulary.json`: the button "语音词表" of the settings window opens it. | If you use it |
@@ -82,6 +79,8 @@ The weather, rain, translation, timers, and alarms are not in this table: they s
 | The events of the calendar for the greeting, the way back, and the bedtime line; "still chatting?" | `extension/watch/host.ts`, `observers/calendar.ts`, `observers/wechat.ts` |
 | The rhythm of your typing (`typing`, with "Input Monitoring"), and the click on "errors again and again" that puts a question into the chat | `extension/watch/observers/typing.ts`, `observers/notice.ts`, `main/main-layer.ts` ([checklist](hammerspoon-move-typing.md)) |
 | An event by voice | With `listen`, which `off` requires: `extension/listen/reminders-service.ts` (part 7 of batch 6) |
+| The items of the menu in the menu bar, the tea of the menu, the second line of the morning, and the events missed during osu! | `extension/main/own-menu.ts`, `watch/observers/morning.ts`, `sitting.ts`, `say.ts` ([checklist](hammerspoon-move-own-menu.md)) |
+| By voice: a focus round (`study:N`, `studyStop`), the size, how much she says, and "always listening" | With `listen`: `extension/main/main-layer.ts` (`commandAlone`, `runNatsumeCommand`) |
 | "Out loud" at the first time that the extension has the voice and the settings | `extension/main/main-layer.ts`, `speech.ts` |
 | The button that opens the word lists | `extension/main/settings.ts` |
 
@@ -97,8 +96,11 @@ voice page of AIRI (part 7 of batch 6).
 - While you talk to her, her own lines wait (`busy`), also without Hammerspoon.
   Test of these two: `main/main-layer.test.ts` "does not take her own recording for a meeting", "keeps her own
   lines until you are recorded no more".
-- Not done: `study:N` and `studyStop` do not reach the watch process (`study-begin`, `study-stop`) when no
-  Hammerspoon listens. She says 这个我做不了。 PRO-1339 connects them.
+- Without Hammerspoon, `study:N`, `studyStop`, and the commands for the size, how much she says, and "always
+  listening" go to `MainLayer.runNatsumeCommand`, the entry that the menu uses. For a command that nothing here
+  can do, she says 这个我做不了。
+  Test: `main/main-layer.test.ts` "does a spoken command as a pick of her menu does, and says so when it cannot".
+- The item is named `listen`.
 
 ## Permissions
 

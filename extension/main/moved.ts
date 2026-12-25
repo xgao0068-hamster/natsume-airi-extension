@@ -8,7 +8,8 @@
 
 import { deskItems } from '../shared/desk'
 
-export const MOVED_ITEMS = ['voice', 'app-open', 'choice', ...deskItems, 'settings', 'listen'] as const
+/** `menu-own`: the extension builds the menu of her head and carries out a pick (`own-menu.ts`). */
+export const MOVED_ITEMS = ['voice', 'app-open', 'choice', ...deskItems, 'settings', 'listen', 'menu-own'] as const
 export type MovedItem = typeof MOVED_ITEMS[number]
 
 const MAX_CHARS = 4096
