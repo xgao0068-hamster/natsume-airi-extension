@@ -46,8 +46,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install Lua
-        run: sudo apt-get update && sudo apt-get install -y lua5.4
+      # zsh runs the shell scripts of the project. Without it some cases skip themselves or fail.
+      - name: Install Lua and zsh
+        run: sudo apt-get update && sudo apt-get install -y lua5.4 zsh
       # Every *_spec.lua, *_spec.js, and *_spec.py under hammerspoon/. test/known-failures.txt names the files
       # that are allowed to fail, with the reason for each one.
       - name: Lua, JavaScript, and Python specs of hammerspoon/

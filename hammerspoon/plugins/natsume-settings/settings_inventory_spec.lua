@@ -282,19 +282,26 @@ local function plain(item, dyn)                           -- 给 S.declare 的�
   return d
 end
 
+-- 薄壳（身体在扩展时起的 thin-shell.lua）把旧身体的几项设置原样再声明一遍；两个只起一个。
+-- 清单只收旧身体那份，下面单独核对两份一字不差
+local MIRRORS = { ["plugins/natsume/thin-shell.lua"] = true }
+
 local function generate()
-  local G = { calls = {}, raw = 0, byOwner = {}, keys = {}, items = {}, perFile = {} }
+  local G = { calls = {}, mirror = {}, raw = 0, byOwner = {}, keys = {}, items = {}, perFile = {} }
   for _, rel in ipairs(luaFiles()) do
     local src = assert(readFile(ROOT .. "/" .. rel))
     local calls, raw = scanSource(src, rel)
-    G.raw = G.raw + raw
     G.perFile[rel] = { raw = raw, parsed = #calls }
     local owner = rel:match("^plugins/([^/]+)/")
+    local mirrored = MIRRORS[rel]
+    if not mirrored then G.raw = G.raw + raw end
     for _, c in ipairs(calls) do
       c.owner, c.file = owner, rel
+      if mirrored then G.mirror[#G.mirror + 1] = c; goto continue end
       G.calls[#G.calls + 1] = c
       G.byOwner[owner] = G.byOwner[owner] or {}
       table.insert(G.byOwner[owner], c)
+      ::continue::
     end
   end
   -- 不变
@@ -454,6 +461,19 @@ it("b. settings( 调用点都抠到了，每处 key = 的个数等于抠出的�
   eq(#G.keys, G.count, "键数（有重复就少）")
   ok(#G.calls > 0 and G.count > 0, "一个都没抠到")
   print(string.format("      %d 处调用，%d 个键", #G.calls, G.count))
+end)
+
+it("b. 薄壳重复声明的设置和旧身体的一字不差", function()
+  need()
+  ok(#G.mirror > 0, "一处都没抠到")
+  for _, c in ipairs(G.mirror) do
+    for _, x in ipairs(c.items) do
+      local own = G.items[x.item.key]
+      ok(own, x.item.key .. "：薄壳里有、别处没声明")
+      eq(enc(x.item), enc(own.item), x.item.key)
+      eq(c.rank, own.call.rank, x.item.key .. " 的 rank")
+    end
+  end
 end)
 
 -- ---------------------------------------------------------------- c
@@ -788,9 +808,13 @@ it("h. 「仅本机」和插件占位对账（PRO-663）：块「管」的每项
   end
   local names = {}
   for _, n in ipairs(manifest()) do names[n] = true end
+  -- 这两个插件没搬进这个仓库（聊天和走动归官方 AIRI 和扩展，见 hammerspoon/README.md），目录里还留着它们的块
+  local gone = { ["natsume-chat"] = true, ["natsume-roam"] = true }
+  for n in pairs(gone) do ok(not names[n], n .. " 又在 plugins.json 里了：从上面的 gone 里拿掉") end
   local tagged = {}
   for b, d in pairs(dir["blocks"] or {}) do
-    if d["plugin"] ~= nil then ok(names[d["plugin"]], b .. "：「插件」" .. tostring(d["plugin"]) .. " 不在 plugins.json 里") end
+    local p = d["plugin"]
+    if p ~= nil then ok(names[p] or gone[p], b .. "：「插件」" .. tostring(p) .. " 不在 plugins.json 里") end
     local n, all = 0, true
     for _, x in ipairs(d["controls"] or {}) do
       ok(direct[x] or fixed[x], b .. "：「管」的 " .. x .. " 不在 settings-manifest.json 里")

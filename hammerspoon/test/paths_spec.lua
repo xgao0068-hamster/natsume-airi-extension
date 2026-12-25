@@ -100,13 +100,6 @@ it("一个进程里只判断一次：启动时是旧位置，中途偏好目录�
   ZHIMO_TEST_NO_PREFS = true; P.resetPref()
 end)
 
-it("偏好目录的默认位置和 update.sh 的一样", function()
-  eq(P.prefsDir, realHome .. "/.local/state/纸墨/偏好")
-  local f = assert(io.open(P.root .. "/plugins/natsume-settings/update.sh", "r"))
-  local sh = f:read("a"); f:close()
-  ok(sh:find('PD=$HOME/.local/state/纸墨/偏好;', 1, true), "update.sh 的默认是 $HOME/.local/state/纸墨/偏好")
-end)
-
 it("#154 natsumeInfo：说清楚路径从哪来（本机设置 / 默认位置 / 找到的），P.natsume() 照旧只回目录", function()
   local h = home("来源")
   local i = P.natsumeInfo()
@@ -123,9 +116,8 @@ it("#154 natsumeInfo：说清楚路径从哪来（本机设置 / 默认位置 / 
   hs.settings.set("zhimo.natsumeRoot", nil)
 end)
 
-it("#154 修复脚本：P.envScript 指向仓库里的 env.sh", function()
-  eq(P.envScript, P.app .. "/env.sh")
-  ok(io.open(P.envScript, "r"), "env.sh 在")
+it("#154 修复脚本：P.envScript 指向资源根下的 env.sh", function()
+  eq(P.envScript, P.app .. "/env.sh")                     -- 脚本本身没搬进这个仓库
 end)
 
 -- ---------------------------------------------------------------- PRO-713：只读资源和可写数据分开、没有检出也能用

@@ -589,104 +589,6 @@ it("日志不带台词文本", function()
   package.loaded["core.log"] = nil
 end)
 
--- ---------------------------------------------------------------- 接上真 chat.lua 的连念（验收预核对 7202406299 复现的回归）
--- 聊天连念时某句进程已起、还没 started，别处 voice.stop()（静音、启动器台词顶掉）：以前不调 onStart，
--- chat 的念句队列一直等着，后面几句不念、不动嘴。桩照 natsume-chat/chat_voice_spec.lua。
-local chatW                                              -- chat.lua 只 require 一次：第二次直接用同一套桩（#265 的用例也要用）
-local function loadChat()
-  if chatW then return chatW end
-  local stream
-  package.loaded["core.ds"] = { stream = function(_, onPiece, onDone)
-    stream = { piece = onPiece, done = onDone }
-    return { stop = function() end, got = true }
-  end }
-  package.loaded["core.web"] = { load = function() end }
-  package.loaded["plugins.natsume-chat.weather"] = { get = function() end }
-  local function stub() return setmetatable({}, { __index = function(t) return function() return t end end }) end
-  hs.webview = { usercontent = { new = function()
-    local u = stub()
-    function u:setCallback() return self end
-    return u
-  end }, new = function()
-    local w = stub()
-    function w:frame() return { x = 0, y = 0, w = 340, h = 200 } end
-    function w:evaluateJavaScript() end
-    return w
-  end }
-  hs.canvas = { windowLevels = { floating = 3 } }
-  local SCREEN = { frame = function() return { x = 0, y = 0, w = 1440, h = 900 } end, fullFrame = function() return { x = 0, y = 0, w = 1440, h = 900 } end }
-  hs.screen = { mainScreen = function() return SCREEN end, find = function() return SCREEN end }
-  hs.application = hs.application or {}
-  hs.application.frontmostApplication = function() return { name = function() return "测试" end, bundleID = function() return "x" end,
-    focusedWindow = function() return nil end } end
-  hs.mouse = { absolutePosition = function() return { x = 1, y = 1 } end, getCurrentScreen = function() return SCREEN end }
-  local w = { mouths = 0, events = {} }
-  local N = setmetatable({
-    muted = function() return false end, mouth = function() w.mouths = w.mouths + 1 end, face = function() end, hold = function() end,
-    voice = V,
-    webview = function() return { frame = function() return { x = 1200, y = 700, w = 100, h = 140 } end } end,
-    config = { box = { w = 118, h = 141 }, gap = 8 }, scale = function() return 1 end, canSit = function() return false end,
-    where = function() return { x = 1200, y = 700, w = 100, h = 140, frame = { x = 0, y = 0, w = 1440, h = 900 } } end,
-  }, { __index = function() return function() return { x = 1200, y = 700, w = 100, h = 140 } end end })
-  local C = require("plugins.natsume-chat.chat")
-  C.dir = T.tmp .. "/聊天"
-  os.execute("mkdir -p '" .. C.dir .. "'")
-  C.config.logDir = T.tmp .. "/logs"
-  C.config.memory = false
-  C.system = function() return "测试用的系统提示" end
-  C.start({ use = function(name) if name == "natsume" then return N end end,
-    emit = function(ev, ...) w.events[#w.events + 1] = { ev, ... } end, on = function() end })
-  w.C = C
-  function w.reply(...)
-    for _, l in ipairs({ ... }) do stream.piece('{"msg": "' .. l .. '", "translation": "' .. l .. '"}\n') end
-    stream.done(nil)
-  end
-  function w.raw(line) stream.piece(line .. "\n") end    -- 原样一行（测不能念的行）
-  function w.finish() stream.done(nil) end
-  function w.replied() local n = 0; for _, e in ipairs(w.events) do if e[1] == "chat.replied" then n = n + 1 end end; return n end
-  chatW = w
-  return w
-end
-
-it("聊天连念：第一句起了进程还没出声就被别处停掉，后面几句照念，念句队列走完", function()
-  reset()
-  local w = loadChat()
-  w.C.open()
-  -- 开卡时她可能先念一句开场白；#190 起正在念的那句念完才接回复，所以先让开场白念完、计时器跑空，再发
-  for _, p in ipairs(players()) do
-    p.stream(p, "started 0.5 builtin\n", "")
-    p.cb(0, "", "")
-  end
-  for _ = 1, 30 do
-    local any = false
-    for _, t in ipairs(T.fake.timers) do if t.running then any = true end end
-    if not any then break end
-    T.fake.fire()
-  end
-  w.events, w.mouths = {}, 0
-  w.C.say("今天好累", "voice")
-  w.reply("お疲れさま。", "少し休んだら？")
-  local first = players()[#players()]
-  ok(first and not first.terminated, "第一句起了播放进程")
-  eq(w.mouths, 0, "还没出声不动嘴")
-  V.stop()                                               -- 静音（natsume.lua 的 setMuted）、启动器台词顶掉……都会这样停
-  -- 之后的进程一起来就报 started（不让启动等待计时器先到点），计时器一轮一轮跑完
-  local answered, idle = {}, false
-  for _ = 1, 30 do
-    for _, p in ipairs(players()) do
-      if p.running and not p.terminated and not answered[p] then answered[p] = true; p.stream(p, "started 0.5 builtin\n", "") end
-    end
-    local any = false
-    for _, t in ipairs(T.fake.timers) do if t.running then any = true end end
-    if not any then idle = true; break end
-    T.fake.fire()
-  end
-  eq(w.mouths, 2, "两句都动嘴（第一句按文字估时长）")
-  ok(idle, "念句队列走完，没有计时器一直挂着")
-  -- #156（#189）起没有「连续对话」：念完不再发 chat.replied 让口令插件开麦
-  eq(w.replied(), 0, "念完不发 chat.replied")
-end)
-
 it("保存、替换和删除密钥后，新合成读取钥匙串的当前值", function()
   reset()
   V.config.cache = T.tmp .. "/voice"
@@ -704,16 +606,16 @@ it("保存、替换和删除密钥后，新合成读取钥匙串的当前值", f
       if task.path == V.config.curl then return task end
     end
   end
-  eq(synth("缺少密钥"), nil)
+  eq(synth("かぎがない。"), nil)
   key = "first-fake-key"
-  local first = assert(synth("新密钥已保存"))
+  local first = assert(synth("あたらしいかぎをいれた。"))
   ok(first.input:find(key, 1, true))
   first.cb(22, "401")
   key = "replaced-fake-key"
-  local nextTask = assert(synth("密钥已换"))
+  local nextTask = assert(synth("かぎをかえた。"))
   ok(nextTask.input:find(key, 1, true))
   key = nil
-  eq(synth("这次已删除"), nil)
+  eq(synth("こんどはけした。"), nil)
   eq(calls, 4)
   eq(V.status().key, "missing")
 end)
@@ -878,27 +780,6 @@ for _, source in ipairs({ "缓存", "刚合成" }) do
   end)
 end
 
-it("聊天第一句启动超时：后两句按文字走完，同一端点只起一个进程", function()
-  reset()
-  local w = loadChat()
-  w.C.open()
-  w.C.say("一起说三句")
-  local before = #players()
-  w.mouths = 0
-  w.reply("いち。", "に。", "さん。")
-  eq(w.mouths, 0)
-  eq(#players(), before + 1)
-  local first = players()[before + 1]
-  T.fake.advance(3500)
-  T.fake.fire()
-  ok(first.terminated)
-  for _ = 1, 5 do T.fake.fire() end
-  eq(w.mouths, 3, "三句都按文字动嘴，队列走完")
-  eq(#players(), before + 1)
-  first.stream(first, "started 1.0 builtin\n", "")
-  eq(w.mouths, 3)
-end)
-
 it("#265 同一句预合成和播句同时要：只请求一次，两边都拿到声音，不判没声音", function()
   reset()
   synthEnv()
@@ -978,52 +859,6 @@ it("#265 不同的句子同时合成：各请求各的、各拿各的文件（�
     ok(a.path and b.path and a.path ~= b.path, "各拿各的缓存文件")
     eq(V.wavDuration(a.path), 1, "第一句是它自己的声音")
     eq(V.wavDuration(b.path), 2, "第二句是它自己的声音")
-    noSilence(logged)
-  end)
-end)
-
-it("#265 聊天回三行（真 chat.lua + 真 V.synth）：每行只请求一次、预合成同时最多 2 个在飞，三行都起播放进程出声", function()
-  reset()
-  synthEnv()
-  withLog(function(logged)
-    local w = loadChat()
-    w.C.open()
-    T.fake.fire()
-    w.mouths = 0
-    local base = #curls()                              -- 开卡若算新的一段会先念开场白：那句的请求不算
-    w.C.say("连着说三句")
-    w.reply("いちぎょうめ。", "にぎょうめ。", "さんぎょうめ。")
-    local function fresh()
-      local cs = {}
-      for i, t in ipairs(curls()) do if i > base then cs[#cs + 1] = t end end
-      return cs
-    end
-    eq(#fresh(), 2, "第一行（预合成 + 播句挂上去）、第二行在飞，第三行的预合成排队（#265 复验：3 个同时请求第三个超时）")
-    -- 一个个回来：每回来一个，排着的就发出去；直到没有新的请求
-    local finished = {}
-    for _ = 1, 10 do
-      local any = false
-      for _, t in ipairs(fresh()) do
-        if not finished[t] then finished[t] = true; any = true; download(t); finishCurl(t) end
-      end
-      if not any then break end
-    end
-    eq(#fresh(), 3, "三行各请求一次（排最前那行的预合成和播句不该各请求一次）")
-    -- 播放进程一起来就报 started，计时器一轮一轮跑完（同上面「聊天连念」那条）
-    local answered, started = {}, 0
-    for _ = 1, 30 do
-      for _, p in ipairs(players()) do
-        if p.running and not p.terminated and not answered[p] then
-          answered[p] = true; started = started + 1; p.stream(p, "started 0.5 builtin\n", "")
-        end
-      end
-      local any = false
-      for _, t in ipairs(T.fake.timers) do if t.running then any = true end end
-      if not any then break end
-      T.fake.fire()
-    end
-    eq(started, 3, "三行都出声（#265 现场：三行只有两次 started）")
-    eq(w.mouths, 3)
     noSilence(logged)
   end)
 end)
@@ -1128,87 +963,6 @@ it("#265 预合成同时最多 2 个在飞，其余排队、前面的回来再�
   end)
 end)
 
--- ---------------------------------------------------------------- #265 复验（2925e356）：连发 20 条后三行只两次 started
--- 三句 Fish 都合成成功，第三句却没播；当时的日志看不出第三句是没轮到、被停了，还是不念。
--- 代码里没找到连发会让它丢的路径（这里的假环境里三句都播），所以先把每句的去向记下来：
--- 聊天每句「轮到播 / 不念（原因）/ 丢掉（原因）」、停念（谁、丢了几句）、还没出声就被停（哪个文件哪一行停的）都记一行，带轮次、第几句、句 id，不记台词。
-local function drive(fresh)                                -- 合成一个个回来、播放进程一起来就报 started，计时器跑完；返回 started 次数
-  local finished = {}
-  for _ = 1, 10 do
-    local any = false
-    for _, t in ipairs(fresh()) do if not finished[t] then finished[t] = true; any = true; download(t); finishCurl(t) end end
-    if not any then break end
-  end
-  local answered, started = {}, 0
-  for _ = 1, 40 do
-    for _, p in ipairs(players()) do
-      if p.running and not p.terminated and not answered[p] then answered[p] = true; started = started + 1; p.stream(p, "started 0.5 builtin\n", "") end
-    end
-    local any = false
-    for _, t in ipairs(T.fake.timers) do if t.running then any = true end end
-    if not any then break end
-    T.fake.fire()
-    for _, t in ipairs(fresh()) do if not finished[t] then finished[t] = true; download(t); finishCurl(t) end end
-  end
-  return started
-end
-local function chatRound(w)
-  local base = #curls()
-  return function()
-    local cs = {}
-    for i, t in ipairs(curls()) do if i > base then cs[#cs + 1] = t end end
-    return cs
-  end
-end
-
-it("#265 聊天每句记一行：轮到播 / 不念（没日语），带轮次、第几句、句 id；出声那行带时长和句 id；不带台词", function()
-  reset()
-  synthEnv()
-  withLog(function(logged)
-    local w = loadChat()
-    w.C.open()
-    T.fake.fire()
-    local fresh = chatRound(w)
-    w.C.say("记日志的一轮")
-    w.raw('{"msg": "ろぐいち。", "translation": "日志一。"}')
-    w.raw('{"msg": "没有假名", "translation": "这句不能念。"}')
-    w.raw('{"msg": "ろぐさん。", "translation": "日志三。"}')
-    w.finish()
-    eq(drive(fresh), 2, "两句能念的都出声")
-    local turn = lines(logged, "轮到播：")
-    eq(#turn, 2, "能念的两句各记一行「轮到播」")
-    T.has(turn[1], "第 1 句")
-    T.has(turn[2], "第 3 句")
-    T.has(turn[1], "句 h", "带句 id")
-    local quiet = lines(logged, "不念（没日语）")
-    eq(#quiet, 1, "不能念的那句记「不念（没日语）」")
-    T.has(quiet[1], "第 2 句")
-    local out = lines(logged, "出声：")
-    eq(#out, 2)
-    T.has(out[1], "（句 h", "出声那行带句 id")
-    for _, l in ipairs(logged) do
-      for _, x in ipairs({ "ろぐ", "日志一", "日志三", "这句不能念" }) do ok(not l:find(x, 1, true), "日志带了台词：" .. l) end
-    end
-  end)
-end)
-
-it("#265 连发 20 条（前 19 条被取消）后最后一轮三行：三行都轮到播、都出声（守护：2925e356 上只因没有日志而失败）", function()
-  reset()
-  synthEnv()
-  withLog(function(logged)
-    local w = loadChat()
-    w.C.open()
-    T.fake.fire()
-    local fresh = chatRound(w)
-    for i = 1, 20 do w.C.say("连发第 " .. i .. " 条") end
-    w.reply("れんぱついち。", "れんぱつに。", "れんぱつさん。")
-    eq(drive(fresh), 3, "三行都出声")
-    eq(#fresh(), 3, "每行只请求一次")
-    eq(#lines(logged, "轮到播："), 3, "三行都记「轮到播」")
-    noSilence(logged)
-  end)
-end)
-
 it("#265 排队的预合成被播句催发、这一发超时：播句照样重试一次（#275 审查建议，定为重试）", function()
   reset()
   synthEnv()
@@ -1230,29 +984,6 @@ it("#265 排队的预合成被播句催发、这一发超时：播句照样重�
     download(cs[1]); finishCurl(cs[1])
     download(cs[2]); finishCurl(cs[2])
     noSilence(logged)
-  end)
-end)
-
-it("#265 关卡：停念记一行（原因、丢掉几句）；还没出声的那句被停也记一行（哪个文件停的）；不带台词", function()
-  reset()
-  synthEnv()
-  withLog(function(logged)
-    local w = loadChat()
-    w.C.open()
-    T.fake.fire()
-    local fresh = chatRound(w)
-    w.C.say("关卡这一轮")
-    w.reply("とじるいち。", "とじるに。", "とじるさん。")
-    for _, t in ipairs(fresh()) do download(t); finishCurl(t) end
-    eq(#players(), 1, "第一句起了播放进程，还没 started")
-    w.C.close()
-    local stop = lines(logged, "停念（关卡）")
-    eq(#stop, 1, "关卡停念记一行")
-    T.has(stop[1], "还有 3 句")
-    local cut = lines(logged, "还没出声的那句被停了")
-    eq(#cut, 1, "还没出声就被停记一行")
-    T.has(cut[1], "chat.lua:", "写明是聊天卡停的")
-    for _, l in ipairs(logged) do ok(not l:find("とじる", 1, true), "日志带了台词：" .. l) end
   end)
 end)
 
