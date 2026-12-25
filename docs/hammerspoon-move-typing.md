@@ -60,25 +60,27 @@ and for the brightness gesture. All `file:line` numbers are those of commit `25a
 
 ## An event by voice (`R:337-390`)
 
-Part 7 of batch 6 (PRO-1331, PR #99) does this with the rest of the voice commands: the skill `add_event` in
-`extension/listen/reminders-service.ts`, through `natsume-events.app` (**夏目提醒（AIRI）**). There is no second
-one.
+Part 7 of batch 6 (PRO-1331) does this with the rest of the voice commands: the skill `add_event` in
+`extension/listen/reminders-service.ts`, through `natsume-events.app` (**夏目提醒（AIRI）**). The same as `R`: the
+name, the description and the parameters of the skill, the preview line, the default length
+(`reminders.eventMinutes`), the early alert (`reminders.eventAlert`), a whole day without a time, the question
+back when the title or the time is missing, and the lines for an error, also the one that names where to grant
+Calendars.
 
-Compared with `R` (read at the head `fa38747` of that PR). The same: the name, the description and the
-parameters of the skill, the preview line, the default length (`reminders.eventMinutes`), the early alert
-(`reminders.eventAlert`), a whole day without a time, the question back when the title or the time is missing,
-and the lines for an error, also the one that names where to grant Calendars. Different:
-
-| Hammerspoon | Part 7 |
-| --- | --- |
-| Reads the calendar again right after it added an event, so the line before it is planned at once. | The watchers of the extension read it every 5 minutes. |
-| When macOS lets it write but not read, or refuses, it keeps that state of the calendar, and the settings show it. | Says the line only. The watchers find the state at their next reading. |
-| Logs the title, the start, and the calendar. | Logs no title (wanted: no title of an event goes to a log). |
-| A length of 0 is used as it is. | A length of 0 takes the default. |
-
-No case is about `add_event` itself. Without the permission for Calendars, a taken `listen` answers with the line;
-the microphone cannot be split, so this one command does not stay with Hammerspoon. `off` still refuses
-without `calendar`.
+- [x] After it added an event, the calendar is read at once, so the line before it is planned at once. The listen
+  process says `listen.calendar`, the main layer says `desk.calendar` to the watch process. **(Mac)**
+- [x] When macOS lets it write but not read, she says that the event is in the calendar; when it refuses, she
+  says where to grant it. Both times the watch process reads the state of the permission (it asks for nothing),
+  logs it, and gives `calendar` back to Hammerspoon. **(Mac)**
+- [x] A length of 0 is used as it is. The default is only for a length that is no number.
+- [x] Cases: the three about `add_event` in `reminders_spec.lua` (the skill, a question back, the lines) are in
+  `listen/reminders-service.test.ts`, with the calendar that may only be written, the refusal, and the length 0.
+  The read after it: `watch/observers/calendar.test.ts`, and `main/main-layer.test.ts` "has the watch process
+  look at the calendar after a command of yours added to it".
+- **Changed** The log has no title, no start, and no calendar: no title of an event goes to a log.
+- While `calendar` is with Hammerspoon, it finds the new event at its own next reading, within 5 minutes.
+- A taken `listen` answers a refusal with the line: the microphone cannot be split, so this one command does not
+  stay with Hammerspoon. `off` still refuses without `calendar`.
 
 ## The brightness gesture (`S:17-35`): **Not ported**
 

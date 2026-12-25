@@ -18,7 +18,7 @@ The file `moved` has four new items. Hammerspoon goes by the answer of the exten
 | --- | --- | --- | --- |
 | `choice` | Draws the card under her bubble, for its own lines and for the cards that Hammerspoon asks for. | `voice` | What a picked choice does (study, tea). |
 | `reminders` | The due alert: when, the line, the card, later, catch-up, the notification. | `voice`, `choice`, the permission for Reminders | Reading and adding for the chat, voice commands, the launcher, the settings panel, and the overdue word of the morning. |
-| `calendar` | The line before an event and its card. | `voice`, `choice`, the permission for Calendars | Reading for the launcher and for the lines that ask it for events; adding events. |
+| `calendar` | The line before an event and its card. | `voice`, `choice`, the permission for Calendars | Reading for the launcher and for the lines that ask it for events; adding events while `listen` is not taken. |
 | `notice` | Late at night and still at it; a command that fails again and again. | `voice` | The count of the keys, and everything about the mood of a chat. |
 
 - [x] `reminders` and `calendar` are reported as taken only while the helper of the extension has full access.
@@ -92,7 +92,8 @@ entry besides the 夏目提醒 of Hammerspoon, with a bundle identifier of its o
 - [x] The notification goes through Hammerspoon (`hs.notify`, a click opens the Reminders app) while it
   listens, else through AIRI.
 - [x] 「到点提醒」 off (`reminders.alert`): nothing is armed, nothing waits.
-- Stays in Hammerspoon: `add`, `addEvent`, the voice skills, the list for the chat, the launcher, the panel.
+- Stays in Hammerspoon: `add`, `addEvent`, the voice skills (while `listen` is not taken: the extension adds by
+  voice itself then, `hammerspoon-move-typing.md`), the list for the chat, the launcher, the panel.
 
 ## Calendar (`C`)
 

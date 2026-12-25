@@ -55,6 +55,8 @@ export interface ListenOptions {
   }
   /** The voice page has new rows. */
   pageChanged: () => void
+  /** A command of yours added to the calendar, or was refused. */
+  calendarChanged: () => void
 }
 
 function parseFiles(text: string): ListenFiles | undefined {
@@ -276,6 +278,9 @@ export class Listen {
         return
       case 'listen.quiet':
         this.options.quiet(message.holdMs)
+        return
+      case 'listen.calendar':
+        this.options.calendarChanged()
         return
       case 'listen.log':
         this.options.logger.info(logLine(`listen-${message.event}`, message.fields ?? {}))

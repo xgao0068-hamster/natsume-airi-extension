@@ -51,6 +51,8 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.reminded'), entries: doneListSchema }),
   /** You asked for access. */
   strictObject({ v: version, type: literal('desk.auth'), entity: picklist(agendaEntities) }),
+  /** A command by voice added to the calendar, or was refused. */
+  strictObject({ v: version, type: literal('desk.calendar') }),
   /** A choice of a card of a watcher was picked. */
   strictObject({ v: version, type: literal('desk.choose'), ticket: cardTicket, id: choiceId }),
 ])

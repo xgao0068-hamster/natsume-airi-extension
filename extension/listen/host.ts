@@ -292,7 +292,12 @@ export function startHost(system: ListenSystem) {
   })
   const dictation = new Dictation({ desk, time, tip, pending, log })
 
-  const reminders = createReminderService({ run: system.eventsHelper, now: system.date, config: () => config.reminders })
+  const reminders = createReminderService({
+    run: system.eventsHelper,
+    now: system.date,
+    config: () => config.reminders,
+    calendarChanged: () => send({ v: 1, type: 'listen.calendar' }),
+  })
   const picker = createPicker({
     client: createDeepSeekClient({ fetch: system.fetch, readKey: () => system.readKey('deepseek-api'), time }),
     time,

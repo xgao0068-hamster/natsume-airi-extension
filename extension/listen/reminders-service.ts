@@ -47,9 +47,11 @@ export interface ReminderServiceOptions {
   run: RunHelper
   now: () => Date
   config: () => { voiceAdd: boolean, eventMinutes: number, eventAlert: number }
+  /** An event was added, or the calendar refused: the watcher of the calendar looks at it again. */
+  calendarChanged: () => void
 }
 
-export function createReminderService({ run, now, config }: ReminderServiceOptions) {
+export function createReminderService({ run, now, config, calendarChanged }: ReminderServiceOptions) {
   let lists: string[] = []
   let defaultList = ''
 
@@ -121,11 +123,16 @@ export function createReminderService({ run, now, config }: ReminderServiceOptio
         return
       }
       const { eventMinutes, eventAlert } = config()
-      const minutes = Math.floor(Number(args.minutes) || eventMinutes)
+      // As `R.addEvent`: any number is taken, also 0. The default is only for what is no number.
+      const asked = typeof args.minutes === 'string' && trimSpace(args.minutes) === '' ? Number.NaN : Number(args.minutes ?? Number.NaN)
+      const minutes = Math.floor(Number.isFinite(asked) ? asked : eventMinutes)
       const argv = ['addEvent', '--title', title, '--start', start, '--minutes', String(minutes), '--alert', String(Math.floor(eventAlert))]
       if (typeof args.location === 'string' && args.location !== '')
         argv.push('--location', args.location)
       void run(argv, TIMEOUT_MS).then((result) => {
+        // Also after an event that could only be written: what may be read is for the watcher to find out.
+        if (result.ok || result.error === 'denied')
+          calendarChanged()
         if (!result.ok) {
           done(false, errorText(result.error === 'denied' ? 'denied-events' : result.error))
           return

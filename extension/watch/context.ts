@@ -164,6 +164,8 @@ export interface Watcher {
   woke?: () => void
   /** You asked for access to this data. */
   auth?: (entity: AgendaEntity) => void
+  /** A command by voice added to the calendar, or was refused. */
+  calendarChanged?: () => void
   /** The sender told what it is done with. */
   ledgerChanged?: () => void
   /** Every 10 seconds, not during a game. `idle` is how long the keyboard and the pointer rest, in seconds. */

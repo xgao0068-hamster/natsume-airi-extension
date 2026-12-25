@@ -682,6 +682,7 @@ export class MainLayer {
           command: command => this.commandAlone(command),
         },
         pageChanged: () => this.settings?.redraw(),
+        calendarChanged: () => this.desk?.calendarChanged(),
       })
       await this.listen.start()
       if (this.disposed)

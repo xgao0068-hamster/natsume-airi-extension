@@ -101,6 +101,22 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
       else
         read()
     },
+    /**
+     * Something was added, or refused, by another part: the permission is looked at again, without asking for
+     * it, and a list that may still be read is read now.
+     */
+    changed(): void {
+      checkedAt = ctx.time.now()
+      ctx.agenda.run(['auth', '--entity', entity], READ_TIMEOUT_MS, (result) => {
+        const before = ready
+        // A helper that did not answer tells nothing about the permission.
+        if (result.ok)
+          heard(result)
+        // `heard` reads by itself when the permission is new.
+        if (before && ready)
+          this.reload()
+      })
+    },
     /** You asked for access. */
     request(): void {
       checkedAt = ctx.time.now()

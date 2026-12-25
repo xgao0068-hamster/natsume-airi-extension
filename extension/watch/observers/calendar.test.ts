@@ -192,3 +192,64 @@ describe('the line before an event', () => {
       expect(r.logs()).not.toContain(secret)
   })
 })
+
+describe('after a command by voice added to the calendar, or was refused', () => {
+  const soon = { id: 'ev2', title: '面谈', start: at(10, 8), end: at(11) }
+  const told = async (r: Awaited<ReturnType<typeof setup>>) => {
+    r.handle({ v: 1, type: 'desk.calendar' })
+    await r.step(2)
+  }
+
+  it('reads it at once, and says the line of an event that starts soon', async () => {
+    const r = await setup()
+    r.agenda.events.push(soon)
+    // By itself it is read only after five minutes.
+    await r.step(30)
+    expect(r.texts()).toEqual([])
+    await told(r)
+    expect(r.texts()).toHaveLength(1)
+    expect(r.texts()[0]).toContain('面谈')
+    expect(r.agenda.calls.some(args => args.includes('--request'))).toBe(false)
+  })
+
+  it('keeps the state of a calendar that may only be written or is refused, and gives the item back', async () => {
+    for (const access of ['write', 'denied']) {
+      const r = await setup()
+      expect(r.host.running).toEqual(['calendar'])
+      r.agenda.access = access
+      const reads = r.agenda.calls.filter(([command]) => command === 'events').length
+      await told(r)
+      expect(r.host.running, access).toEqual([])
+      expect(r.of('desk.running').at(-1)!.items, access).toEqual([])
+      expect(r.of('desk.log'), access).toContainEqual(expect.objectContaining({ event: 'events-access', why: access }))
+      expect(r.agenda.calls.filter(([command]) => command === 'events'), access).toHaveLength(reads)
+      expect(r.agenda.calls.some(args => args.includes('--request')), access).toBe(false)
+      // The meeting of 10:20 is not said any more: its list is gone.
+      await r.step(15 * 60)
+      expect(r.texts(), access).toEqual([])
+    }
+  })
+
+  it('takes the item and reads at once when the access came meanwhile', async () => {
+    // Not `setup`: it gives the helper its own answers.
+    const r = await agendaRig({ items: ['calendar'], agenda: { access: 'denied', events: [soon] } })
+    expect(r.host.running).toEqual([])
+    r.agenda.access = 'full'
+    await told(r)
+    expect(r.host.running).toEqual(['calendar'])
+    expect(r.agenda.calls.filter(([command]) => command === 'events')).toHaveLength(1)
+    // As the sender does after it heard that the item is taken: then the line may be said.
+    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
+    await r.step(5)
+    expect(r.texts()).toHaveLength(1)
+  })
+
+  it('takes no access away when the helper does not answer about the permission', async () => {
+    const r = await setup()
+    r.agenda.fails.auth = 'timeout'
+    r.agenda.events.push(soon)
+    await told(r)
+    expect(r.host.running).toEqual(['calendar'])
+    expect(r.texts()).toHaveLength(1)
+  })
+})

@@ -197,6 +197,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
       if (entity === 'events')
         feed.request()
     },
+    calendarChanged: () => feed.changed(),
     stop: cancel,
   }
 }
