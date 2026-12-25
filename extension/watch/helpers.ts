@@ -18,11 +18,18 @@ const RETRY_MS = 1000
 const MAX_FAILURES = 5
 const PROBE_TIMEOUT_MS = 4000
 
+export interface HelperLimit {
+  /** This many ends give it up. */
+  failures: number
+  /** A helper that ran this long counts anew. */
+  stableMs: number
+}
+
 /**
  * Starts a helper again when it ends, and calls `gaveUp` when it ends too often. `replay`: a new one gets the
  * newest line again.
  */
-export function runHelper(executable: string, args: string[], onLine: (line: string) => void, gaveUp: () => void, replay = true): Helper {
+export function runHelper(executable: string, args: string[], onLine: (line: string) => void, gaveUp: () => void, replay = true, limit?: HelperLimit): Helper {
   let stopped = false
   let failures = 0
   let last: string | undefined
@@ -30,6 +37,7 @@ export function runHelper(executable: string, args: string[], onLine: (line: str
   let kill = (): void => {}
   let retry: ReturnType<typeof setTimeout> | undefined
   const run = (): void => {
+    const started = Date.now()
     const child = spawn(executable, args, { stdio: ['pipe', 'pipe', 'ignore'] })
     const lines = new LineBuffer(4096)
     child.on('error', () => {})
@@ -43,10 +51,12 @@ export function runHelper(executable: string, args: string[], onLine: (line: str
       }
     })
     child.once('close', () => {
+      if (limit && Date.now() - started >= limit.stableMs)
+        failures = 0
       failures += 1
       if (stopped)
         return
-      if (failures < MAX_FAILURES)
+      if (failures < (limit?.failures ?? MAX_FAILURES))
         retry = setTimeout(run, RETRY_MS)
       else
         gaveUp()

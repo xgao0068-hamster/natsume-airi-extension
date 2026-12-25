@@ -3,7 +3,7 @@
 // TypeScript. No camera and no microphone is opened: only the "is running somewhere" property is read.
 //
 // One process for each source, so that a call that hangs (CoreAudio can) stops only its own source.
-// Usage: natsume-sense --front|--meeting|--volume|--theme|--music <pid of the parent>
+// Usage: natsume-sense --front|--meeting|--meeting-app|--volume|--theme|--music <pid of the parent>
 // Each prints one JSON object on a line, and ends when its input closes or its parent goes.
 import AppKit
 import CoreAudio
@@ -181,17 +181,36 @@ private func cameraInUse(_ camera: CMIOObjectID) -> Bool {
     return CMIOObjectGetPropertyData(camera, &address, 0, nil, size, &used, &value) == 0 && value != 0
 }
 
+private func meetingApplication() -> Bool {
+    NSWorkspace.shared.runningApplications.contains { application in
+        if let bundle = application.bundleIdentifier, meetingBundles.contains(bundle) { return true }
+        if let name = application.localizedName, meetingNames.contains(name) { return true }
+        return false
+    }
+}
+
+// Whether a meeting application runs, whatever the microphone does: listening stops while one does. It is
+// read at each start and end of an application, and nothing runs in between.
+private func watchMeetingApp() {
+    var last: Bool?
+    func report() {
+        let open = meetingApplication()
+        if open == last { return }
+        last = open
+        emit(["kind": "meetingApp", "open": open])
+    }
+    let center = NSWorkspace.shared.notificationCenter
+    for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+        _ = center.addObserver(forName: name, object: nil, queue: .main) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { report() }
+        }
+    }
+    report()
+}
+
 private func watchMeeting() {
     let running = audioAddress(kAudioDevicePropertyDeviceIsRunningSomewhere)
     var last: [Bool]?
-
-    func meetingApplication() -> Bool {
-        NSWorkspace.shared.runningApplications.contains { application in
-            if let bundle = application.bundleIdentifier, meetingBundles.contains(bundle) { return true }
-            if let name = application.localizedName, meetingNames.contains(name) { return true }
-            return false
-        }
-    }
 
     func report() {
         let camera = cameras().contains(where: cameraInUse)
@@ -320,6 +339,8 @@ case "--front":
     watchFront()
 case "--meeting":
     watchMeeting()
+case "--meeting-app":
+    watchMeetingApp()
 case "--volume":
     watchVolume()
 case "--theme":

@@ -154,6 +154,8 @@ export class Desk {
   /** The last of what the sender told, for a new process. */
   private flags: Extract<DeskCommand, { type: 'desk' }> | undefined
   private config: Extract<DeskCommand, { type: 'desk-config' }> | undefined
+  /** The microphone is held by the listening of this extension. */
+  private selfMic = false
 
   constructor(private readonly options: DeskOptions) {
     this.items = wantedItems(options.moved)
@@ -325,6 +327,14 @@ export class Desk {
     }
   }
 
+  /** Our own microphone is no meeting. */
+  ownMic(on: boolean): void {
+    if (on === this.selfMic)
+      return
+    this.selfMic = on
+    this.sendFlags()
+  }
+
   private sendMenu(): void {
     if (!this.menu) {
       this.send({ v: 1, type: 'desk.menu' })
@@ -340,12 +350,13 @@ export class Desk {
   }
 
   private sendFlags(): void {
+    const own = this.selfMic ? { micSelf: true } : {}
     if (!this.flags) {
-      this.send({ v: 1, type: 'desk.hs', connected: false, meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false })
+      this.send({ v: 1, type: 'desk.hs', connected: false, meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false, ...own })
       return
     }
     const { v: _v, type: _type, ...flags } = this.flags
-    this.send({ v: 1, type: 'desk.hs', connected: true, ...flags })
+    this.send({ v: 1, type: 'desk.hs', connected: true, ...flags, ...own })
   }
 
   private configureChild(): void {
@@ -355,7 +366,7 @@ export class Desk {
       this.send({ v: 1, type: 'desk.beats', on: true })
     if (this.config)
       this.send({ v: 1, type: 'desk.config', config: this.config.config })
-    if (this.flags)
+    if (this.flags || this.selfMic)
       this.sendFlags()
     if (this.menu)
       this.sendMenu()

@@ -819,8 +819,10 @@ export type DeskEvent
  */
 export type ListenEvent
   = | { event: 'listen', busy: boolean, mic: boolean, phase: string }
-    | { event: 'turn', name: string }
-    | { event: 'react', kind: string }
+    /** `ear`: the step is one where she listens to you. */
+    | { event: 'turn', name: string, ear?: boolean }
+    /** `text`: the line that goes with it, if any. `feedback`: the name of a feedback of the watchers. */
+    | { event: 'react', kind: string, text?: string, feedback?: string }
     | { event: 'command', command: string }
     | { event: 'reload' }
 

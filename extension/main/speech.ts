@@ -77,6 +77,8 @@ export class Speech {
   private bubbleOf: number | undefined
   private mouthOf: number | undefined
   private listening = false
+  /** The listening of this extension records you now. */
+  private ownRecording = false
   private meeting = false
   /** The meeting that the desktop watchers of this extension see. */
   private seenMeeting = false
@@ -132,7 +134,11 @@ export class Speech {
 
   /** She may not be heard now: muted, listening to you, or a meeting. */
   get silenced(): boolean {
-    return this.settings.muted || this.listening || this.meeting || this.seenMeeting
+    return this.settings.muted || this.recording || this.meeting || this.seenMeeting
+  }
+
+  get inMeeting(): boolean {
+    return this.meeting || this.seenMeeting
   }
 
   /** A line of hers is on its way or is heard. */
@@ -193,8 +199,7 @@ export class Speech {
    * `aboutMeeting`: one of her two lines about a meeting, which may be spoken in it.
    */
   own(text: string, japanese: string | undefined, voiced: boolean, aboutMeeting = false): void {
-    const inMeeting = !aboutMeeting && (this.meeting || this.seenMeeting)
-    if (voiced && !this.settings.muted && !this.listening && !inMeeting)
+    if (voiced && !this.settings.muted && !this.recording && (aboutMeeting || !this.inMeeting))
       this.line(text, japanese, 0)
     else
       this.options.bubble(text)
@@ -247,9 +252,13 @@ export class Speech {
     }
   }
 
-  /** Hammerspoon records you now: a talk key, a recording, or the wake word. */
+  /** You are recorded now: a talk key, a recording, or the wake word, here or in Hammerspoon. */
   get recording(): boolean {
-    return this.listening
+    return this.listening || this.ownRecording
+  }
+
+  ownListening(on: boolean): void {
+    this.ownRecording = on
   }
 
   ownMeeting(on: boolean): void {

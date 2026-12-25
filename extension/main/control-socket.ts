@@ -56,8 +56,8 @@ export interface ControlSocket {
   publishDesk: (event: DeskEvent) => boolean
   /** Writes an event of the settings to the subscriber. It returns `false` when there is none. */
   publishSettings: (event: SettingsEvent) => boolean
-  /** Writes an event of listening to the subscriber, if there is one. */
-  publishListen: (event: ListenEvent) => void
+  /** Writes an event of listening to the subscriber. It returns `false` when there is none. */
+  publishListen: (event: ListenEvent) => boolean
   /** Whether there is a subscriber. */
   subscribed: () => boolean
   close: () => Promise<void>
@@ -176,9 +176,11 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
     return true
   }
 
-  function publishListen(event: ListenEvent): void {
-    if (subscriber && usable(subscriber))
-      reply(subscriber, { ...event })
+  function publishListen(event: ListenEvent): boolean {
+    if (!subscriber || !usable(subscriber))
+      return false
+    reply(subscriber, { ...event })
+    return true
   }
 
   const server = createServer(guard('control-connection', (socket: Socket) => {

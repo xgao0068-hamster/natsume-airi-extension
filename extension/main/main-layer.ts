@@ -15,16 +15,18 @@ import type { ReactionState, ReactionStep } from './reactions'
 import type { SettingsActions, SettingsDeps } from './settings'
 import type { DisplayPort, StageWindowPort } from './stage-window'
 import type { SpawnChild } from './supervisor'
+import type { SpawnListen } from './listen'
 import type { SpawnVoice } from './voice-child'
 
 import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, STATS_MEASURE_MS, TRIGGER_NAMES } from '../shared'
 import { ACCOMPANY_ACTS, THROW_SPEED } from '../shared/performances'
 import { frameIn } from '../shared/stage-frame'
+import { Japanese } from '../voice/ja'
 import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
 import { Choices } from './choice'
 import { openControlSocket } from './control-socket'
-import { Desk, isDeskCommand } from './desk'
+import { Desk, isDeskCommand, POSE_TRIGGERS } from './desk'
 import { Director } from './director'
 import { DragTracker, withSway } from './drag-tracker'
 import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, sizeForScale, workAreaFor, workAreaForDockX } from './geometry'
@@ -32,6 +34,7 @@ import { createGuard, guardClock } from './guard'
 import { Accompany } from './life/accompany'
 import { loadSpots, encodeSpots } from './life/spot-store'
 import { Roaming } from './life/roaming'
+import { Listen } from './listen'
 import { MouseGate } from './mouse-gate'
 import { readMoved } from './moved'
 import { OfficialWindowHider } from './official-windows'
@@ -45,6 +48,9 @@ import { BodySupervisor } from './supervisor'
 import { PRIORITY } from './triggers'
 
 const MENU_QUIET = 'menu'
+/** What she does at a step of a turn of speech and at its end (`S.TURNS`, `S.ACTS` of `thin-shell.lua`). */
+const TURN_ACTS: Readonly<Record<string, TriggerName>> = Object.freeze({ listen_start: 'listen', listen_end: 'think', task_started: 'think', confirm_needed: 'waiting' })
+const REACT_ACTS: Readonly<Record<string, TriggerName>> = Object.freeze({ success: 'success', failure: 'failure', unclear: 'unclear' })
 /** The face that Hammerspoon sends back for an event, when its adapter is older than the extension. */
 const ECHO_FACES: Readonly<Record<ControlEvent, string>> = Object.freeze({ touch: 'shy', fell: 'surprised', shake: 'angry' })
 /** For this long after an event, that face is not taken: the extension picked its own already. */
@@ -113,6 +119,17 @@ export interface MainLayerDeps {
   }
   /** The settings and their window. Without it they stay with Hammerspoon. */
   settings?: SettingsDeps
+  /** Listening (the item `listen`). It needs her voice and the settings. */
+  listen?: {
+    movedPath: string
+    /** Tells whether the listen script and its programs are there. */
+    checkAssets: () => Promise<boolean>
+    spawn: SpawnListen
+    /** Where the places of the vocabulary files are kept. */
+    files: { read: () => Promise<string>, write: (text: string) => Promise<void> }
+    watchPower?: (callback: (event: PowerEvent) => void) => () => void
+    reduceMotion?: () => boolean
+  }
   /** The official channel. Without it, no client runs. */
   channel?: {
     readConfigText: () => Promise<string>
@@ -306,6 +323,9 @@ export class MainLayer {
   private senderMuted: boolean | undefined
   private speech: Speech | undefined
   private desk: Desk | undefined
+  private listen: Listen | undefined
+  /** The `listen.*` settings as last read: the listen process starts after the settings. */
+  private listenValues: Record<string, boolean | number | string> | undefined
   private choices: Choices | undefined
   /** The file `moved` asks for the card, and her voice is taken over. */
   private cardMoved = false
@@ -506,6 +526,7 @@ export class MainLayer {
       this.startSessionGuard()
       await this.startSpeech()
       await this.startSettings()
+      await this.startListen()
       await this.greeting?.load()
       if (assets.body)
         this.startBody()
@@ -546,10 +567,14 @@ export class MainLayer {
         settings: voice.settings,
         bubble: (text, ttlMs) => this.postToStage({ v: 1, type: 'bubble.show', text, ...(ttlMs === undefined ? {} : { ttlMs }) }),
         mouth: (durationMs) => {
+          this.listen?.speaking(durationMs)
           if (this.stageReady && !this.quiet && this.effectiveVisible())
             this.runReaction([{ kind: 'speech', durationMs }], 'control')
         },
-        stopMouth: () => this.stopControlSpeech(),
+        stopMouth: () => {
+          this.listen?.speaking(0)
+          this.stopControlSpeech()
+        },
         publish: event => this.control?.publishVoice(event),
       })
       await this.speech.start()
@@ -607,6 +632,91 @@ export class MainLayer {
     }
   }
 
+  /** Listening, when the file `moved` names it. A failure leaves it with Hammerspoon. */
+  private async startListen(): Promise<void> {
+    const deps = this.deps.listen
+    if (!deps || !this.speech)
+      return
+    try {
+      const moved = await readMoved(deps.movedPath, this.deps.readText)
+      if (!moved.has('listen') || !moved.has('settings') || !await deps.checkAssets() || this.disposed)
+        return
+      this.listen = new Listen({
+        clock: guardClock(this.deps.clock, this.guard, 'listen-timer'),
+        logger: this.deps.logger,
+        spawn: events => deps.spawn({
+          onMessage: this.guard('listen-message', events.onMessage),
+          onExit: this.guard('listen-exit', events.onExit),
+        }),
+        files: deps.files,
+        others: () => this.speech?.taken().includes('voice') === true && this.settings?.available === true,
+        subscribed: () => this.control?.subscribed() ?? false,
+        locked: () => this.deps.readIdle?.().locked === true,
+        meeting: () => this.speech?.inMeeting === true,
+        reduceMotion: () => deps.reduceMotion?.() === true,
+        ...(deps.watchPower ? { watchPower: deps.watchPower } : {}),
+        publish: event => this.control?.publishListen(event) ?? false,
+        recording: (busy, mic) => {
+          this.speech?.ownListening(busy)
+          // Her own microphone is no meeting.
+          this.desk?.ownMic(mic)
+          this.accompany.refresh()
+        },
+        quiet: holdMs => this.speech?.command(holdMs === undefined ? { v: 1, type: 'voice-stop' } : { v: 1, type: 'voice-hold', durationMs: holdMs }),
+        alone: {
+          turn: name => this.turnAlone(name),
+          react: (kind, text, feedback) => this.reactAlone(kind, text, feedback),
+          command: command => this.commandAlone(command),
+        },
+        pageChanged: () => this.settings?.redraw(),
+      })
+      await this.listen.start()
+      if (this.disposed)
+        this.listen.stop()
+      else if (this.listenValues)
+        this.listen.settings(this.listenValues)
+    }
+    catch (error) {
+      this.deps.logger.warn(logLine('listen-start-failed', { error: errorName(error) }))
+    }
+  }
+
+  /** A step of a turn of speech, when there is no sender. */
+  private turnAlone(name: string): void {
+    const trigger = TURN_ACTS[name]
+    if (trigger && !this.disposed && this.window && !this.quiet && this.effectiveVisible())
+      this.director.trigger(trigger)
+  }
+
+  private reactAlone(kind: string, text: string | undefined, feedback: string | undefined): void {
+    if (this.disposed || !this.window || this.quiet || !this.wantVisible || !this.speech)
+      return
+    const trigger = (feedback === undefined ? undefined : POSE_TRIGGERS[feedback]) ?? REACT_ACTS[kind]
+    if (trigger)
+      this.director.trigger(trigger)
+    if (text)
+      this.speech.own(text, new Japanese().say(text), true)
+  }
+
+  /** A command of hers by voice, when there is no sender. The others belong to parts that only it has. */
+  private commandAlone(command: string): void {
+    const window = this.window
+    if (this.disposed || !window || window.isDestroyed())
+      return
+    if (command === 'hide' || command === 'show') {
+      this.runCommand(window, { v: 1, type: command })
+      this.localChanged(command)
+    }
+    else if (command === 'mute' || command === 'unmute') {
+      this.answerMute(command === 'mute')
+      this.speech?.setMuted(command === 'mute')
+      this.settings?.localChanged()
+    }
+    else if (command === 'settings') {
+      this.settings?.open()
+    }
+  }
+
   private settingsActions(): SettingsActions {
     const run = (command: ControlCommand): void => {
       const window = this.window
@@ -625,6 +735,12 @@ export class MainLayer {
       local: () => ({ scale: this.scale, muted: this.speech?.muted ?? this.ownMuted, hidden: !this.wantVisible }),
       publish: event => this.control?.publishSettings(event) ?? false,
       listening: () => this.control?.subscribed() ?? false,
+      listen: (values) => {
+        this.listenValues = values
+        this.listen?.settings(values)
+      },
+      listenRows: () => this.listen?.rows(),
+      listenPage: message => this.listen?.onPage(message),
     }
   }
 
@@ -792,6 +908,7 @@ export class MainLayer {
     this.flushPlacement()
     this.gate?.stop()
     this.stopDrag()
+    this.listen?.stop()
     this.desk?.stop()
     this.choices?.stop()
     this.settings?.stop()
@@ -1616,7 +1733,9 @@ export class MainLayer {
       readMoved: () => {
         const moved: MovedItem[] = [...this.speech?.taken() ?? [], ...(this.choiceTaken ? ['choice' as const] : []), ...this.desk?.taken() ?? []]
         this.desk?.told(moved)
-        return [...moved, ...this.settings?.taken() ?? []]
+        const listening = this.listen?.taken() ?? []
+        this.listen?.told(listening)
+        return [...moved, ...this.settings?.taken() ?? [], ...listening]
       },
       readPlaces: () => this.roaming?.status() ?? { places: [], stay: false },
       readBeats: () => ({
@@ -1635,6 +1754,7 @@ export class MainLayer {
       onSubscribed: () => {
         this.desk?.subscribed()
         this.settings?.tellLocal()
+        this.listen?.subscribed()
       },
     })
     if (result.ok) {
@@ -1660,6 +1780,8 @@ export class MainLayer {
       return this.settings?.change(command.values, command.remove) ?? false
     if (command.type === 'open-settings')
       return this.settings?.open() ?? false
+    if (command.type === 'listen-files')
+      return this.listen?.setFiles(command.vocabulary, command.private) ?? false
     // A voice that is not taken over takes no command of it: the sender goes by `moved`.
     if ((command.type === 'voice-stop' || command.type === 'voice-hold' || command.type === 'voice-config' || command.type === 'voice-gate' || command.type === 'app-open-hold') && !this.speech)
       return false
@@ -1758,6 +1880,7 @@ export class MainLayer {
       case 'choices-close':
       case 'desk-reminded':
       case 'events-auth':
+      case 'listen-files':
       case 'desk':
       case 'desk-config':
       case 'desk-menu':

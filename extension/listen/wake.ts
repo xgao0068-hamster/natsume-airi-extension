@@ -116,6 +116,17 @@ export class WakeRules {
     this.sync()
   }
 
+  /** Stops listening until `arm()` again. A meeting or a locked screen stays noted. */
+  disarm(): void {
+    this.armed = false
+    this.deps.mic.dispose()
+    this.stopped()
+    this.ignored = undefined
+    this.soft.clear()
+    this.failure = undefined
+    this.note()
+  }
+
   statusText(): string {
     const config = this.deps.config()
     if (!config.wake)

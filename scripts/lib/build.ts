@@ -181,6 +181,7 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
       [relative(outDir, join(dirname(entryFile), 'body'))]: join(bodySourceDir, 'process.ts'),
       [relative(outDir, join(dirname(entryFile), 'voice'))]: join(options.repoRoot, 'extension', 'voice', 'process.ts'),
       [relative(outDir, join(dirname(entryFile), 'watch'))]: join(options.repoRoot, 'extension', 'watch', 'process.ts'),
+      [relative(outDir, join(dirname(entryFile), 'listen'))]: join(options.repoRoot, 'extension', 'listen', 'process.ts'),
     },
     outdir: outDir,
     outExtension: { '.js': '.mjs' },
@@ -209,7 +210,7 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   await compile(join(options.repoRoot, 'extension', 'watch', 'sense.swift'), join(dirname(entryFile), 'natsume-sense'))
   await compile(join(options.repoRoot, 'extension', 'watch', 'bar.swift'), join(dirname(entryFile), 'natsume-bar'))
   await compile(join(options.repoRoot, 'extension', 'watch', 'keys.swift'), join(dirname(entryFile), 'natsume-keys'))
-  // Listening: the tip and dictation, and the three permissions. Nothing starts them yet.
+  // Listening: the tip and dictation, and the three permissions. The listen process starts them.
   await compile(join(options.repoRoot, 'extension', 'listen', 'native', 'Tip.swift'), join(dirname(entryFile), 'natsume-tip'))
   await compile(join(options.repoRoot, 'extension', 'listen', 'native', 'Permission.swift'), join(dirname(entryFile), 'natsume-permission'))
   await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume-desktop', 'out-probe.swift'), join(dirname(entryFile), 'natsume-out-probe'))
