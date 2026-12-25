@@ -47,6 +47,8 @@ export interface PanelFacts {
   page?: string
   /** Whether Hammerspoon is there to open its old panel. */
   oldPanel: boolean
+  /** The rows of the voice page that the listen process gives. */
+  listen?: Readonly<Record<string, unknown>>
 }
 
 /** The names of the applications that the default table of `desktop.appModes` has. */
@@ -122,6 +124,8 @@ export function panelState(all: Values, facts: PanelFacts) {
       lines: lineList(effective(all, 'desktop.lineOverrides') as Record<string, string> ?? {}),
     },
     keys,
+    /** Only with the item `listen`: the rows of the voice page. */
+    listen: facts.listen,
     files: facts.files,
     errors: facts.errors,
     settingConflicts: {},

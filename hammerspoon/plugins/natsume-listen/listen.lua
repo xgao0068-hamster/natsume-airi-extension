@@ -19,6 +19,7 @@
 -- DeepSeek 密钥只在登录钥匙串（服务 deepseek-api，账户 hammerspoon），读进内存，只放请求头，不进日志。
 -- 插件化重构 R10 起是插件 natsume-listen（init.lua 起它、提供 listen 服务），从 natsume/ 原样搬来，词表、两个 Python 脚本跟着搬。
 -- 夏目本体、启动器都是用到时才经 ctx.use 现查（夏目单独重载过也拿到新的）；夏目命令在总线上发 natsume.command。
+-- 身体是扩展、扩展也接了「听你说话」时（PRO-1331）：右 ⌥ 和唤醒词让给扩展，见下面「扩展在听」。
 --
 -- 11-07 架构检查后拆成几个文件（以前 2000 多行一个文件，顶层局部变量快到 Lua 的 200 个上限，几个会话同时改也常撞）：
 --   listen.lua    这个：可调项、共用的小工具、start / stop、对外的 busy / status
@@ -121,6 +122,13 @@ local after = U.after
 
 local st = { down = false, listening = false, task = nil, file = nil, t0 = 0, seq = 0, holdTimer = nil, maxTimer = nil }
 
+-- 扩展在听：薄壳每次问到扩展都发 listen.owner(true)，这边把右 ⌥ 和唤醒词让给它。
+-- LEASE 秒没再发（AIRI 没开、不回话、薄壳停了）就自己拿回来。ext = nil 时是这边在听。
+L.LEASE = 12
+L.OWNER_KEY = "zhimo.natsume.listenTaken"   -- 薄壳记的：上次问到时是扩展在听
+local BLOCK = "扩展在听"
+local ext, leaseTimer                       -- ext = { busy, mic }：扩展那边正在录、占着麦克风
+
 -- listen.log：一行一句话（core/log.lua 的 line，带轮转、密钥打码）；文件名和目录照旧
 local function log(fmt, ...) require("core.log").open(L.config.logDir, "listen.log").line(string.format(fmt, ...)) end
 
@@ -154,6 +162,7 @@ end
 function L.start(ctx)
   C = ctx
   tap = hs.eventtap.new({ hs.eventtap.event.types.flagsChanged, hs.eventtap.event.types.keyDown }, function(e)
+    if ext then return false end            -- 扩展自己收这些键
     if e:getType() == hs.eventtap.event.types.keyDown then return L.onKey(e) end
     -- 聊天卡有焦点时按住右 ⌥ = 卡里的「按住说话」（chatvoice.lua，#156），不走口令；那边出错也不能弄坏右 ⌥
     local okc, mine = pcall(L.chatFlags, e)
@@ -162,7 +171,7 @@ function L.start(ctx)
   end):start()
   L.tap = tap
   L.refreshMotion()
-  after(3, function() L.ensureASR(function() end) end)
+  after(3, function() if not ext then L.ensureASR(function() end) end end)
   -- 汉字读音字表（按读音比唤醒词、应用名、快捷指令用；core/pinyin.lua）：有就读，没有就后台建一次（约 1 秒）
   require("core.pinyin").prepare(function(ok) if not ok then log("拼音字表没建成：按读音比先不可用，只比字") end end)   -- 先把识别服务开起来，第一句不用等
   local aec = L.config.aec
@@ -198,6 +207,13 @@ function L.start(ctx)
   -- 「叫夏目」是那一轮自己另要的一段（叫夏目那段收了以后命令屏接着听，wakecmd.lua cmdOpenRec，#273）：不停自己
   mic.beforeOpen = function(who) if L.cmdActive() and who ~= "叫夏目" then L.cmdStop("让给" .. tostring(who)) end end
   wk.start(C, L)
+  -- 上次问到是扩展在听：先等着，不抢右 ⌥ 和麦克风；薄壳说不是、或者一直没消息，再自己听
+  local ok, store = pcall(require, "core.store")
+  if ok and store.get(L.OWNER_KEY) == true then L.listenOwner(true) end
+  if C.on then
+    C.on("listen.owner", L.listenOwner)
+    C.on("listen.state", L.listenState)
+  end
   after(8, function() wk.armed = true; wk.sync() end)       -- 等夏目、启动器、语音词表都起来
   local registeredLauncher
   local function reg()
@@ -258,9 +274,43 @@ function L.start(ctx)
   return L
 end
 
+function L.extOwns() return ext ~= nil end
+
+-- 聊天卡里的「按住说话」的话筒按钮不搬，照旧能用；问大模型借麦克风也照旧（mic.lua 按需开、录完就关）
+function L.listenOwner(owns)
+  if leaseTimer then leaseTimer:stop(); leaseTimer = nil end
+  if owns then
+    leaseTimer = after(L.LEASE, function() leaseTimer = nil; L.listenOwner(false) end)
+    if ext then return end
+    ext = {}
+    L.keyStop()
+    L.cancelPending("扩展接手")
+    if L.cmdNow() then L.cmdStop("扩展接手", true) end
+    L.duck(false)
+    if L.cfNow() then L.confirmStop("扩展接手") end
+    L.chatCancel("扩展接手", true)
+    L.voiceprintCancel("扩展接手")
+    L.tipHide()
+    W().block(BLOCK, true)                  -- 唤醒停掉、麦克风放掉（和开会一样）
+    log("听你说话：扩展接手")
+  elseif ext then
+    ext = nil
+    W().block(BLOCK, false)
+    L.ensureASR(function() end)
+    log("听你说话：拿回来了")
+  end
+end
+
+-- 扩展那边的 listen 事件：她照这个不出声，会议检测照这个认「麦克风是我们自己在用」
+function L.listenState(s)
+  if ext and type(s) == "table" then ext.busy, ext.mic = s.busy == true, s.mic == true end
+end
+
 -- 停下（core.reload("natsume-listen") 单独重载时，由插件的 stop 调）：常驻的计时器、监听、窗口都收掉
 -- 识别服务（asr_server.py）是单独的进程，不停：重新起来时 ensureASR 会接着用它
 function L.stop()
+  if leaseTimer then leaseTimer:stop(); leaseTimer = nil end
+  ext = nil
   if L.cmdNow() then L.cmdStop("停插件", true) end
   L.duck(false)
   if L.cfNow() then L.confirmStop("停插件") end
@@ -286,8 +336,9 @@ function L.busy()   -- 按着右 ⌥ 或右 ⌘ 时她不出声（右 ⌘ 那边
   return st.down or st.rec == true or mic.busy() or (cmd ~= nil and cmd.recording == true) or (cf ~= nil and cf.recording == true)
     or L.chatRecording()
     or (a ~= nil and a.busy ~= nil and a.busy())
+    or (ext ~= nil and ext.busy == true)
 end
-function L.micHeld() return W().micHeld() end
+function L.micHeld() return W().micHeld() or (ext ~= nil and ext.mic == true) end
 -- 应用名没对上、启动器预填了那句，60 秒内你从启动器打开了一个应用：那句就是它的说法，记进 voice-vocabulary.json「应用」（11-12 用户：应用词表要自动生成）
 function L.learnFromLaunch(info)
   local p = L.learnApp
@@ -311,7 +362,12 @@ function L.wakeCommand(c, now)
   if c == "wake:on" then return true elseif c == "wake:off" then return false elseif c == "wake" then return not now end
   return nil
 end
-function L.wakeStatus() local s = W().status(); local c = L.cmdNow(); s.phase = c and c.phase or nil; s.text = W().statusText(); return s end
+function L.wakeStatus()
+  local s = W().status(); local c = L.cmdNow()
+  s.phase = c and c.phase or nil
+  s.text = ext and "AIRI 的扩展在听" or W().statusText()
+  return s
+end
 
 function L.status()
   local asr, sx = L.asrStatus()

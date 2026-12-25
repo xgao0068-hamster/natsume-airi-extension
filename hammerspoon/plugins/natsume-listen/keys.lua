@@ -237,5 +237,11 @@ end
 
 L.onKey = onKey   -- 测试用
 
+-- 扩展接手时：按着的这一下当没按
+function L.keyStop()
+  if st.down or st.h then st.down = false; discard() end
+  st.lastTap = nil
+end
+
 L.onFlags, L.onKey = onFlags, onKey
 end

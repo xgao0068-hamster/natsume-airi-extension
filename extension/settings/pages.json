@@ -26,8 +26,14 @@
       {
         "id": "listen.main",
         "entries": [
+          {
+            "block": "listen.status"
+          },
           "listen.hold",
           "listen.aec",
+          {
+            "block": "listen.aecStatus"
+          },
           "listen.live",
           "listen.liveTip"
         ],
@@ -37,6 +43,9 @@
         "id": "listen.asr",
         "entries": [
           "listen.asr",
+          {
+            "block": "listen.whisper"
+          },
           "listen.deepseek"
         ],
         "name": "识别引擎和本机模型"
@@ -48,7 +57,10 @@
           "listen.wakeIdle",
           "listen.wakeSense",
           "listen.wakeReply",
-          "listen.voiceprint"
+          "listen.voiceprint",
+          {
+            "block": "listen.vp"
+          }
         ],
         "name": "唤醒与声纹"
       },

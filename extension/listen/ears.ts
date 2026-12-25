@@ -1,10 +1,10 @@
 /**
  * The microphone, the rules of the name call, the call itself, and the voiceprint, put together as the
- * listen process will use them. Nothing starts until `wake.arm()`; nobody calls this yet (part 7).
+ * listen process uses them (`host.ts`). Nothing starts until `wake.arm()`.
  *
  * For the right ⌥ key (`talk-key.ts`): its `microphone` is `talkMicrophone(ears.mic)`, its `stopOthers` is
- * `ears.call.stop(…)`, and `keyDown` here is its `holding()`, so that a hit does not count while the key is
- * down.
+ * `ears.call.stop(…)`, and `keyDown` here is its `busy()`, so that a hit does not count and no voiceprint is
+ * recorded while the key or a dictation records.
  */
 import type { SpawnRecorder } from './mic'
 import type { NameCallDeps, NameCallTip } from './wake-call'

@@ -5,10 +5,18 @@
  *
  * The content of the clipboard and the name of the application stay in the helper. The log has the number of
  * characters only.
+ *
+ * When the helper does not answer, or was started again, the words go to the panel. The clipboard is put back
+ * while it is the same helper: the copy of one that ended is gone with it.
  */
 import type { Scheduler } from '../watch/say'
 
 export const RESTORE_SECONDS = 0.8
+export const HELPER_FAILED = '听写小程序没回话，没有自动贴'
+/** What `tip-helper.ts` says when a request had no answer in time, so the same helper may still be there. */
+const TIMED_OUT = 'helper-timeout'
+
+const timedOut = (error: unknown): boolean => error instanceof Error && error.message === TIMED_OUT
 
 /** A copy of the clipboard that the helper keeps. */
 export interface Snapshot {
@@ -67,6 +75,11 @@ export class Dictation {
     this.deps = deps
   }
 
+  /** The helper was started again: the copy of the clipboard that it kept is gone. */
+  lost(): void {
+    this.borrowed = undefined
+  }
+
   remember(): Promise<number | undefined> {
     return this.deps.desk.target().catch(() => undefined)
   }
@@ -84,41 +97,67 @@ export class Dictation {
     return done
   }
 
-  private async offer(text: string, target: number | undefined): Promise<void> {
+  private async offer(text: string, target: number | undefined, reason?: string): Promise<void> {
     this.deps.tip.hide()
-    await this.deps.pending.show(text, { target, reason: target === undefined ? '没认出输入框，没有自动贴' : '输入框变了，没有自动贴' })
+    await this.deps.pending.show(text, { target, reason: reason ?? (target === undefined ? '没认出输入框，没有自动贴' : '输入框变了，没有自动贴') })
   }
 
   private async type(text: string, remembered: Promise<number | undefined> | undefined): Promise<void> {
-    const { desk, time, tip, log } = this.deps
     if (text === '') {
-      tip.hide()
+      this.deps.tip.hide()
       return
     }
-    const target = await remembered
+    try {
+      await this.paste(text, await remembered)
+    }
+    catch (error) {
+      this.deps.log('dictation.failed', { error: error instanceof Error ? error.name : 'unknown' })
+      // A paste that was asked for may still happen: the old content comes back a moment later, as usual.
+      this.restoreLater(this.borrowed)
+      await this.offer(text, undefined, HELPER_FAILED)
+    }
+  }
+
+  private async paste(text: string, target: number | undefined): Promise<void> {
+    const { desk, tip, log } = this.deps
     if (target === undefined || !await desk.same(target))
       return this.offer(text, target)
-    const restore = await this.borrow(text)
-    if (!restore) {
+    const mine = await this.borrow(text)
+    if (!mine) {
       tip.show('note', '暂时写不了剪贴板', 2)
       return
     }
     // Keeping a copy can take a while: the helper looks at the focus once more before the keys.
     if (!await desk.paste(target)) {
-      await restore()
+      await this.giveBack(mine)
       return this.offer(text, target)
     }
     // A slow application has not pasted after 0.5 s.
-    time.after(RESTORE_SECONDS, () => void this.enqueue(restore))
+    this.restoreLater(mine)
     log('dictated', { chars: [...text].length })
     tip.show('done', '打进去了', 1.2)
   }
 
+  private restoreLater(mine: Borrowed | undefined): void {
+    if (!mine)
+      return
+    this.deps.time.after(RESTORE_SECONDS, () => void this.enqueue(() => this.giveBack(mine)))
+  }
+
+  /** Puts the old content back, only while our text is still the newest one. */
+  private async giveBack(mine: Borrowed): Promise<void> {
+    if (this.borrowed !== mine)
+      return
+    this.borrowed = undefined
+    await this.deps.desk.restore(mine.saved.id, mine.count)
+    await this.deps.desk.drop(mine.saved.id)
+  }
+
   /**
-   * Puts the text on the clipboard for a moment and returns what puts the old content back. A second paste
-   * before that takes over the first copy. When you copy something yourself, nothing is put back.
+   * Puts the text on the clipboard for a moment and returns what was borrowed. A second paste before the old
+   * content is back takes over the first copy. When you copy something yourself, nothing is put back.
    */
-  private async borrow(text: string): Promise<(() => Promise<void>) | undefined> {
+  private async borrow(text: string): Promise<Borrowed | undefined> {
     const { desk } = this.deps
     const previous = this.borrowed
     const before = await desk.count()
@@ -135,7 +174,16 @@ export class Dictation {
     }
     if (!saved)
       return undefined
-    const count = await desk.write(text, before)
+    let count: number | undefined
+    try {
+      count = await desk.write(text, before)
+    }
+    catch (error) {
+      // No answer: it may have been written all the same, and then the counter is one higher.
+      if (timedOut(error))
+        this.borrowed = { saved, count: before + 1 }
+      throw error
+    }
     if (count === undefined) {
       if (previous?.saved !== saved)
         await desk.drop(saved.id)
@@ -143,12 +191,6 @@ export class Dictation {
     }
     const mine: Borrowed = { saved, count }
     this.borrowed = mine
-    return async () => {
-      if (this.borrowed !== mine)
-        return
-      this.borrowed = undefined
-      await desk.restore(mine.saved.id, mine.count)
-      await desk.drop(mine.saved.id)
-    }
+    return mine
   }
 }

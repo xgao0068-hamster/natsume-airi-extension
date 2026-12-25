@@ -151,7 +151,7 @@ A line is spoken only after the extension answered `ok` for its bubble. No sound
 | Hidden by you (a command of Hammerspoon) | the shell's own `hide` |
 | Do-not-disturb, a game | the switches of `natsume-desktop` |
 | A meeting | the flag of `natsume-desktop`. Her own two lines about a meeting are still spoken, as before. |
-| A talk key is held or a recording runs | `natsume-listen`. The answer to her name (`speakOnly`) is not checked, as before. |
+| A talk key is held or a recording runs | `natsume-listen`, which also says what the extension hears. The answer to her name (`speakOnly`) is not checked, as before. |
 | A line that a watcher says by itself | bubble only, unless "主动的话也念出来" is on, as before |
 | Hidden or quiet in the extension (Raycast, the body menu) | the extension shows no bubble and answers `ok:false` with `hidden` or `quiet` |
 | The extension is not running or refuses the line | no `ok` answer |
@@ -288,6 +288,7 @@ extension is the body.
 | `typing` | It counts how many keys went down and how many delete, never which, so that "late" comes sooner when you look stuck. It needs "Input Monitoring" for AIRI; without it the count stays here. The line for a rough day stays here. It works only together with `voice` and `notice`. |
 | `notice` | Late at night and still at it, and a command that fails again and again. A click on her after the line about errors puts a question into the chat of AIRI, and does not send it. It works only together with `voice`. |
 | `settings` | It reads and writes `settings.json`, and has a window for the settings. Hammerspoon sends its own changes to it. It does not need `voice`. See `docs/hammerspoon-move-settings.md`. |
+| `listen` | It hears the right ⌥ key and her name: voice commands, dictation, and the voiceprint. `natsume-listen` then leaves the key and the wake word to it, and takes them back when AIRI is closed or does not answer, or when a helper ended three times. The voice of the chat card stays here. It needs `voice` and `settings`, and the permissions "Microphone" and "Input Monitoring" for AIRI. See `docs/hammerspoon-move-listen.md`. |
 
 Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file
 when it starts. Hammerspoon does not read it: it asks the extension over the control socket what it took

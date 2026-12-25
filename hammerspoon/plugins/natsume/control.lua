@@ -48,6 +48,8 @@ C.MAX_HOLD_MS = 60000
 C.MIN_TIMEOUT_S, C.MAX_TIMEOUT_S = 1, 60
 -- The words of DeskEvent. They come with their fields, which need a JSON decoder (deps.decode).
 C.DESK_EVENTS = { said = true, mark = true, ask = true, nag = true, state = true, pick = true, reminded = true, notify = true, choice = true, cursor = true, study = true, use = true, request = true }
+-- The words of ListenEvent. They come with their fields too.
+C.LISTEN_EVENTS = { listen = true, turn = true, react = true, command = true, reload = true }
 -- The words of SettingsEvent. They come with their fields too.
 C.SETTINGS_EVENTS = { ["local"] = true, panel = true, keys = true }
 -- The flags of `desk`, all booleans.
@@ -123,6 +125,7 @@ end
 --          | { type = "choices", id, items, ttlMs } | { type = "choices-close", id }
 --          | { type = "desk-reminded", entries } | { type = "events-auth", entity }
 --          | { type = "settings-file", path, read } | { type = "setting-set", values, remove } | { type = "open-settings" }
+--          | { type = "listen-files", vocabulary, private }
 function C.encode(command)
   if type(command) ~= "table" then return nil, "invalid" end
   local kind = command.type
@@ -136,6 +139,12 @@ function C.encode(command)
     if type(path) ~= "string" or not utf8.len(path) then return nil, "invalid" end
     line = head .. ',"path":' .. quote(path)
     if type(read) == "string" and read ~= path and utf8.len(read) then line = line .. ',"read":' .. quote(read) end
+    line = line .. "}"
+  elseif kind == "listen-files" then
+    local vocabulary, private = command.vocabulary, command.private
+    if type(vocabulary) ~= "string" or not utf8.len(vocabulary) then return nil, "invalid" end
+    line = head .. ',"vocabulary":' .. quote(vocabulary)
+    if type(private) == "string" and utf8.len(private) then line = line .. ',"private":' .. quote(private) end
     line = line .. "}"
   elseif kind == "setting-set" then
     local values = type(command.values) == "table" and json(command.values)
@@ -287,7 +296,8 @@ end
 
 -- The commands that say the whole of one thing -> the name of that thing. `quiet` has one for each reason.
 local SLOTS = { show = "shown", hide = "shown", size = "size", speak = "speak", desk = "desk", ["desk-config"] = "desk-config",
-  ["desk-menu"] = "desk-menu", ["voice-config"] = "voice-config", ["voice-gate"] = "voice-gate", ["settings-file"] = "settings-file" }
+  ["desk-menu"] = "desk-menu", ["voice-config"] = "voice-config", ["voice-gate"] = "voice-gate", ["settings-file"] = "settings-file",
+  ["listen-files"] = "listen-files" }
 
 local function slotOf(command)
   if command.type == "quiet" then return "quiet:" .. tostring(command.reason) end
@@ -609,7 +619,7 @@ function C.new(deps)
       read()
       local word = data:match('"event":"(%a+)"')
       if word and C.EVENTS[word] then pcall(onEvent, word)
-      elseif word and (C.DESK_EVENTS[word] or C.SETTINGS_EVENTS[word]) then
+      elseif word and (C.DESK_EVENTS[word] or C.SETTINGS_EVENTS[word] or C.LISTEN_EVENTS[word]) then
         local read_, event = pcall(deps.decode or function() end, data)
         if read_ and type(event) == "table" then pcall(onEvent, word, event) end
       elseif word and C.VOICE_EVENTS[word] then
@@ -682,6 +692,9 @@ function C.new(deps)
     return client.send({ type = "setting-set", values = values, remove = remove }, delivered)
   end
   function client.openSettings() return client.send({ type = "open-settings" }) end
+  function client.listenFiles(vocabulary, private)
+    return client.send({ type = "listen-files", vocabulary = vocabulary, private = private })
+  end
   local function deskCommand(flags)
     local command = { type = "desk" }
     for _, key in ipairs(C.DESK_FLAGS) do command[key] = flags[key] end

@@ -292,6 +292,22 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     return item('声纹', note, `<div>${list}<div class="ctl">${last}<button class="btn" data-act="vpEnroll">` +
       `${vp.profile ? '重新录这个麦克风' : '给现在这个麦克风录'}（念 5 句）</button></div></div>`, 'listen.vp', 'listen.vp', null, x);
   };
+  // AIRI 的窗口里「听你说话」（PRO-1331）：现在谁在听、三样系统权限、两个本机模型。权限只在点按钮时向系统要
+  const PERM_STATE = { granted: '<span class="ok">已给</span>', denied: '<span class="no">没给</span>', undetermined: '<span class="warn">还没问过</span>' };
+  const listenStatus = l => {
+    const now = l.active ? 'AIRI 的扩展' + (l.status ? ' · ' + l.status : '') : 'Hammerspoon' + (l.why ? ' · 扩展还差：' + l.why : '');
+    const head = item('现在谁在听', 'AIRI 自带的语音输入、唤醒和按键说话要关着，不然两边一起录', `<span class="unit">${esc(now)}</span>`, null, 'listen.status', null,
+      l.error ? { hint: hintHtml(esc(l.error), '', 'warn') } : {});
+    const perms = arr(l.permissions).map(p => {
+      const button = (what, text) => `<button class="btn" data-act="listenPermission" data-name="${esc(p.name)}" data-what="${what}">${text}</button>`;
+      const ctl = (PERM_STATE[p.state] || '<span class="unit">在查…</span>') +
+        (p.state === 'granted' ? '' : button('ask', '授权') + button('open', '打开系统设置'));
+      return item(p.label + '权限', p.where ? p.why + p.where : p.why, ctl, null, 'listen.perm.' + p.name);
+    }).join('');
+    const models = arr(l.models).map(m => item(m.name, '', m.ok ? '<span class="ok">在</span>' : m.downloading ? '<span class="unit">下载中…</span>'
+      : `<span class="no">没有</span><button class="btn" data-act="listenDownload" data-kind="${esc(m.kind)}">下载</button>`, null, 'listen.model.' + m.kind)).join('');
+    return head + perms + models;
+  };
   // 插件管理（11-07 晚）：一行一个插件，名字 + 第一行注释的介绍；起了 / 关了 / 跳过 / 报错写在小字里；核心的写「核心」不给开关
   const STATE_NOTE = { '起了': '', '关了': '关着', '停了': '停了', '跳过': '没起来', '报错': '出错了' };
   const pluginsHtml = list => {
@@ -796,9 +812,11 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       case 'perm.events': return permRow('events', '日历');
       case 'perm.reminders': return permRow('reminders', '提醒事项');
       case 'voice.cache': return item('语音缓存', '念过的句子存在本机，再念不用等', `<span class="val">${esc(v.cache)}</span><button class="btn" data-act="clearCache">清空</button>`, 'voice.cache', null, null, lo);
+      // 只有 AIRI 的窗口放这一块（extension/settings/pages.json）；「听你说话」还没挪过去时没有这几行
+      case 'listen.status': return l.permissions ? listenStatus(l) : '';
       case 'listen.env': return envRow(l.env, lo);
       case 'listen.whisper': return whisperRow(l.whisper);
-      case 'listen.vp': return vpRow(l.vp, lo);
+      case 'listen.vp': return s.airi && !l.vp ? '' : vpRow(l.vp, lo);
       // 回声消除状态（PRO-663 方案 5）：关着给「去打开」；编不出 micrec 写明缺什么
       case 'listen.aecStatus': { const a = l.aecStatus;
         if (!a) return '';
@@ -1108,6 +1126,8 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     if (t.dataset.forget != null) return post({ type: 'chatForget', id: t.dataset.id || null, i: +t.dataset.forget + 1 });   // 有 id 按 id 删；Lua 的下标从 1 起
     const act = t.dataset.act;
     if (act === 'authorizeRefresh') return post({ type: act, entity: t.dataset.entity });
+    if (act === 'listenPermission') return post({ type: act, name: t.dataset.name, what: t.dataset.what });
+    if (act === 'listenDownload') return post({ type: act, kind: t.dataset.kind });
     if (act === 'focusHelp') { focusHelp = !focusHelp; return redraw(); }
     if (act && act.startsWith('adv:')) {   // 「高级」展开 / 收起（PRO-662）；出错自己展开的，点「收起」照样收起（PRO-663）
       const id = act.slice(4), isOpen = advOpen.has(id) || (advAuto.has(id) && !advShut.has(id));

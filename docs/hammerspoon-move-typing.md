@@ -60,9 +60,9 @@ and for the brightness gesture. All `file:line` numbers are those of commit `25a
 
 ## An event by voice (`R:337-390`)
 
-Part 7 of batch 6 (PRO-1331, PR #99, open) does this with the rest of the voice commands: the skill `add_event` in
-`extension/listen/reminders-service.ts`, through `natsume-events.app` (**夏目提醒（AIRI）**). It is not on the base of
-this change, and nothing here adds a second one.
+Part 7 of batch 6 (PRO-1331, PR #99) does this with the rest of the voice commands: the skill `add_event` in
+`extension/listen/reminders-service.ts`, through `natsume-events.app` (**夏目提醒（AIRI）**). There is no second
+one.
 
 Compared with `R` (read at the head `fa38747` of that PR). The same: the name, the description and the
 parameters of the skill, the preview line, the default length (`reminders.eventMinutes`), the early alert

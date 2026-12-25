@@ -322,6 +322,9 @@ export class Microphone {
     this.state = 'failed'
     this.startFailures += 1
     this.deps.log('mic.fail', { why: '录音进程起不来', n: this.startFailures })
+    // It is tried again all the same, but the owner hears that it does not come.
+    if (this.startFailures === MAX_EXITS)
+      this.onGaveUp?.()
     this.stopStartRetry?.()
     this.stopStartRetry = undefined
     if (this.wakeWant && !this.hard) {

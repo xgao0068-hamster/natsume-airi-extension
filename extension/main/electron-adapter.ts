@@ -3,6 +3,7 @@ import type * as ElectronModule from 'electron'
 import type { AiriChatMode, ChatFill } from './airi-chat'
 import type { SessionGuardState } from './airi-session-guard'
 import type { AiriChatState, BodyInbound } from '../shared'
+import type { ListenInbound } from '../listen/messages'
 import type { VoiceInbound } from '../voice/messages'
 import type { WatchInbound } from '../watch/messages'
 import type { SocketLike } from './channel-client'
@@ -171,6 +172,8 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   const bodyScript = join(paths.extensionDir, 'body.mjs')
   const voiceScript = join(paths.extensionDir, 'voice.mjs')
   const watchScript = join(paths.extensionDir, 'watch.mjs')
+  const listenScript = join(paths.extensionDir, 'listen.mjs')
+  const listenFiles = join(support, 'listen-files.json')
   const windowHelper = join(paths.extensionDir, 'natsume-windows')
   const senseHelper = join(paths.extensionDir, 'natsume-sense')
   const playerHelper = join(paths.extensionDir, 'natsume-play')
@@ -513,6 +516,26 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   const spawnBody = (events: ChildEvents): ChildHandle =>
     utilityChildHandle(utilityProcess.fork(bodyScript, [], { serviceName: 'natsume-body', stdio: 'ignore' }), events)
 
+  const watchPower: NonNullable<NonNullable<MainLayerDeps['desk']>['watchPower']> = (callback) => {
+    const events = [
+      ['lock-screen', 'lock'],
+      ['unlock-screen', 'unlock'],
+      ['suspend', 'suspend'],
+      ['resume', 'resume'],
+      ['on-ac', 'power'],
+      ['on-battery', 'power'],
+    ] as const
+    const listeners = events.map(([name, event]) => {
+      const listener = (): void => callback(event)
+      powerMonitor.on(name as 'resume', listener)
+      return [name, listener] as const
+    })
+    return () => {
+      for (const [name, listener] of listeners)
+        powerMonitor.removeListener(name as 'resume', listener)
+    }
+  }
+
   const deps: Omit<MainLayerDeps, 'clock' | 'logger'> = {
     ownerFilePath: join(support, 'body-owner'),
     socketPath: join(support, 'natsume.sock'),
@@ -557,25 +580,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     desk: {
       checkAssets: async () => await exists(watchScript) && await exists(windowHelper) && await exists(senseHelper),
       spawn: events => utilityChildHandle<WatchInbound>(utilityProcess.fork(watchScript, [], { serviceName: 'natsume-watch', stdio: 'ignore' }), events),
-      watchPower: (callback) => {
-        const events = [
-          ['lock-screen', 'lock'],
-          ['unlock-screen', 'unlock'],
-          ['suspend', 'suspend'],
-          ['resume', 'resume'],
-          ['on-ac', 'power'],
-          ['on-battery', 'power'],
-        ] as const
-        const listeners = events.map(([name, event]) => {
-          const listener = (): void => callback(event)
-          powerMonitor.on(name as 'resume', listener)
-          return [name, listener] as const
-        })
-        return () => {
-          for (const [name, listener] of listeners)
-            powerMonitor.removeListener(name as 'resume', listener)
-        }
-      },
+      watchPower,
       watchScreens: (callback) => {
         const report = (): void => callback(screen.getAllDisplays().map(display => display.id))
         screen.on('display-added', report)
@@ -586,6 +591,20 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
           screen.removeListener('display-removed', report)
         }
       },
+    },
+    listen: {
+      movedPath: join(support, 'moved'),
+      checkAssets: async () => await exists(listenScript),
+      spawn: events => utilityChildHandle<ListenInbound>(utilityProcess.fork(listenScript, [], { serviceName: 'natsume-listen', stdio: 'ignore' }), events),
+      files: {
+        read: () => readFile(listenFiles, 'utf8'),
+        write: async (text) => {
+          await mkdir(dirname(listenFiles), { recursive: true, mode: 0o700 })
+          await writeFile(listenFiles, text, { mode: 0o600 })
+        },
+      },
+      watchPower,
+      reduceMotion: () => electron.systemPreferences.getAnimationSettings().prefersReducedMotion,
     },
     settings: {
       movedPath: join(support, 'moved'),

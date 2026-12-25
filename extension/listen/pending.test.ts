@@ -203,4 +203,23 @@ describe('the buttons of the panel', () => {
     expect(rig.panel.current()).toBeUndefined()
     expect(rig.time.pending).toBe(0)
   })
+
+  it('comes also when the helper does not say how wide the words are', async () => {
+    const drawn: PendingDrawing[] = []
+    const panel = new PendingPanel({
+      view: {
+        measure: async () => {
+          throw new Error('helper-timeout')
+        },
+        draw: drawing => drawn.push(drawing),
+        close: () => {},
+      },
+      time: new FakeTime(),
+      config: () => DEFAULT_TALK_CONFIG,
+      copy: async () => true,
+      log: () => {},
+    })
+    await panel.show('明天开会', { reason: '' })
+    expect(drawn[0]!.rows).toEqual(['明天开会'])
+  })
 })

@@ -168,6 +168,9 @@ export class Desk {
   /** The last of what the sender told, for a new process. */
   private flags: Extract<DeskCommand, { type: 'desk' }> | undefined
   private config: Extract<DeskCommand, { type: 'desk-config' }> | undefined
+  /** The microphone is held by the listening of this extension. */
+  private selfBusy = false
+  private selfMic = false
 
   constructor(private readonly options: DeskOptions) {
     this.items = wantedItems(options.moved)
@@ -366,6 +369,15 @@ export class Desk {
     }
   }
 
+  /** What we record ourselves: her lines wait while you are recorded, and our own microphone is no meeting. */
+  ownRecording(busy: boolean, mic: boolean): void {
+    if (busy === this.selfBusy && mic === this.selfMic)
+      return
+    this.selfBusy = busy
+    this.selfMic = mic
+    this.sendFlags()
+  }
+
   /** `changed`: only when it is not the one that the watch process has. */
   private sendMenu(changed = false): void {
     let sender: DeskMenu | undefined
@@ -387,12 +399,13 @@ export class Desk {
   }
 
   private sendFlags(): void {
+    const own = this.selfMic ? { micSelf: true } : {}
     if (!this.flags) {
-      this.send({ v: 1, type: 'desk.hs', connected: false, meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false })
+      this.send({ v: 1, type: 'desk.hs', connected: false, meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: this.selfBusy, chatOpen: false, ...own })
       return
     }
     const { v: _v, type: _type, ...flags } = this.flags
-    this.send({ v: 1, type: 'desk.hs', connected: true, ...flags })
+    this.send({ v: 1, type: 'desk.hs', connected: true, ...flags, ...own })
   }
 
   private configureChild(): void {
@@ -402,7 +415,7 @@ export class Desk {
       this.send({ v: 1, type: 'desk.beats', on: true })
     if (this.config)
       this.send({ v: 1, type: 'desk.config', config: this.config.config })
-    if (this.flags)
+    if (this.flags || this.selfBusy || this.selfMic)
       this.sendFlags()
     this.drawn = 'null'
     this.sendMenu(true)

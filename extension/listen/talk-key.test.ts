@@ -1,7 +1,8 @@
 /** The right ⌥ key: the key cases of `listen_dictate_spec.lua`, and the races. */
 import type { PermissionState } from './permissions'
 import type { TalkConfig } from './talk-config'
-import type { Microphone, Recognizer, Recording, RecordingEvents, Transcript } from './talk-ports'
+import type { FinishOptions, Transcript } from './recognition'
+import type { Microphone, Recording, RecordingEvents } from './talk-ports'
 
 import { describe, expect, it } from 'vitest'
 
@@ -26,7 +27,7 @@ function setup(options: { config?: Partial<TalkConfig>, permission?: PermissionS
   const calls: string[] = []
   const logs: { event: string, fields: Record<string, unknown> }[] = []
   const recordings: FakeRecording[] = []
-  const finished: { request: Parameters<Recognizer['finish']>[0], done: (result: Transcript) => void }[] = []
+  const finished: { request: FinishOptions & { path: string }, done: (result: Transcript) => void }[] = []
   const words: Array<(final: string, pending: string) => void> = []
   const state = { permission: options.permission ?? 'granted' as PermissionState, segment: 0 }
 
@@ -62,11 +63,19 @@ function setup(options: { config?: Partial<TalkConfig>, permission?: PermissionS
     microphone,
     recognizer: {
       ensure: () => calls.push('ensure'),
-      live: (_path, say) => {
-        words.push(say)
-        return { cancel: () => calls.push('cancel live') }
+      live: (_path, events) => {
+        words.push(events.text)
+        return {
+          state: 'live',
+          localWhisper: false,
+          final: '',
+          pending: '',
+          segments: 0,
+          finish: (path, done, options) => void finished.push({ request: { path, ...options }, done }),
+          cancel: () => calls.push('cancel live'),
+        }
       },
-      finish: (request, done) => finished.push({ request, done }),
+      recognize: (path, done, options) => void finished.push({ request: { path, ...options }, done }),
     },
     bank: { take: (path, record) => calls.push(`bank ${record.mode} ${path}`) },
     tip: {

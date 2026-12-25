@@ -752,6 +752,11 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('setting-set'), values: record(settingName, settingValue), remove: optional(boundedArray(settingName, 200)) }),
   /** Opens the window of the settings, like the entry of her menu. */
   strictObject({ v: version, type: literal('open-settings') }),
+  /**
+   * Where the voice vocabulary of the sender is, and its private part when there is one. Listening reads both
+   * (the item `listen` of `moved`).
+   */
+  strictObject({ v: version, type: literal('listen-files'), vocabulary: settingsPath, private: optional(settingsPath) }),
   strictObject({
     v: version,
     type: literal('quiet'),
@@ -805,6 +810,21 @@ export type DeskEvent
     | ({ event: 'notify' } & Notice)
     /** What became of a card of the sender: the picked id, or that it went without a pick. */
     | { event: 'choice', id: number, pick?: string, gone?: boolean }
+
+/**
+ * What the subscriber is told of listening, while the extension has `listen`. `listen`: whether you are
+ * recorded now (`busy`), whether the recorder holds the microphone (`mic`), and where the turn is. `turn` and
+ * `react`: a step or a reaction that she showed, for the plugins that follow them. `command`: a command of hers
+ * that another part runs. `reload`: reload Hammerspoon.
+ */
+export type ListenEvent
+  = | { event: 'listen', busy: boolean, mic: boolean, phase: string }
+    /** `ear`: the step is one where she listens to you. */
+    | { event: 'turn', name: string, ear?: boolean }
+    /** `text`: the line that goes with it, if any. `feedback`: the name of a feedback of the watchers. */
+    | { event: 'react', kind: string, text?: string, feedback?: string }
+    | { event: 'command', command: string }
+    | { event: 'reload' }
 
 /** Whether the official chat can answer now. See `main/airi-chat-state.ts`. */
 export const AIRI_CHAT_STATES = ['idle', 'answering', 'no-model', 'no-session', 'unknown'] as const

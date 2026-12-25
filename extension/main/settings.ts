@@ -24,7 +24,7 @@ import type { Tier, VoiceChoice } from '../settings/apply'
 import { checkSetting } from '../settings/check'
 import { keyStored, promptKey, testKey } from '../settings/keys'
 import { KEY_SERVICES, panelState } from '../settings/panel'
-import { settingItem } from '../settings/schema'
+import { settingItem, SETTINGS } from '../settings/schema'
 import { changeSettings, effective, readSettings } from '../settings/store'
 import { MENU_FILES } from './menu-items'
 import { errorName, logLine } from './ports'
@@ -68,6 +68,12 @@ export interface SettingsActions {
   /** To Hammerspoon. `false`: it does not listen. */
   publish: (event: SettingsEvent) => boolean
   listening: () => boolean
+  /** The settings that listening reads, at each read of the file. */
+  listen?: (values: Record<string, boolean | number | string>) => void
+  /** The rows of the voice page that the listen process gives. */
+  listenRows?: () => Record<string, unknown> | undefined
+  /** A message of the voice page for the listen process. */
+  listenPage?: (message: Record<string, unknown>) => void
 }
 
 interface Kept {
@@ -77,6 +83,20 @@ interface Kept {
 }
 
 const WATCH_WAIT_MS = 100
+/** The messages of the voice page that the listen process answers. */
+const LISTEN_MESSAGES: ReadonlySet<string> = new Set(['listenPermission', 'listenDownload', 'listenPage', 'downloadWhisper', 'vpEnroll', 'vpDownload', 'vpCancel', 'vpForget'])
+/** The settings that the listen process reads. */
+const LISTEN_KEYS: readonly string[] = [...Object.keys(SETTINGS).filter(key => key.startsWith('listen.')), 'reminders.voiceAdd', 'reminders.eventMinutes', 'reminders.eventAlert']
+
+function listenValues(all: Values): Record<string, boolean | number | string> {
+  const out: Record<string, boolean | number | string> = {}
+  for (const key of LISTEN_KEYS) {
+    const value = effective(all, key)
+    if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string')
+      out[key] = value
+  }
+  return out
+}
 const MAX_PATH = 1024
 
 /** Only a file with this name is taken as the settings, so a wrong line cannot make her write another file. */
@@ -277,6 +297,8 @@ export class Settings {
     switch (type) {
       case 'ready':
         this.push()
+        // The listen process looks at its permissions and models only while a window shows them.
+        this.actions.listenPage?.({ type: 'listenPage' })
         await this.lookAround()
         return
       case 'close':
@@ -361,6 +383,10 @@ export class Settings {
       }
       case 'hsPanel':
         this.actions.publish({ event: 'panel' })
+        return
+      default:
+        if (typeof type === 'string' && LISTEN_MESSAGES.has(type))
+          this.actions.listenPage?.(message as Record<string, unknown>)
     }
   }
 
@@ -401,7 +427,14 @@ export class Settings {
     }
   }
 
+  /** The rows of another part changed. */
+  redraw(): void {
+    if (this.window)
+      this.push()
+  }
+
   private apply(all: Values): void {
+    this.actions.listen?.(listenValues(all))
     this.actions.values?.(all)
     this.actions.desk(deskConfig(all))
     this.actions.voice(voiceChoice(all))
@@ -476,6 +509,7 @@ export class Settings {
       errors: this.errors,
       page: this.kept.page,
       oldPanel: this.actions.listening(),
+      listen: this.actions.listenRows?.(),
     }))
   }
 

@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, SettingsEvent, StageStats, VoiceEvent } from '../shared'
+import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, ListenEvent, SettingsEvent, StageStats, VoiceEvent } from '../shared'
 import type { Guard } from './guard'
 import type { RoamingStatus } from './life/roaming'
 import type { LineEvent } from './line-buffer'
@@ -59,6 +59,8 @@ export interface ControlSocket {
   publishDesk: (event: DeskEvent) => boolean
   /** Writes an event of the settings to the subscriber. It returns `false` when there is none. */
   publishSettings: (event: SettingsEvent) => boolean
+  /** Writes an event of listening to the subscriber. It returns `false` when there is none. */
+  publishListen: (event: ListenEvent) => boolean
   /** Whether there is a subscriber. */
   subscribed: () => boolean
   close: () => Promise<void>
@@ -175,6 +177,13 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
   const subscribed = (): boolean => subscriber !== undefined && usable(subscriber)
   function publishSettings(event: SettingsEvent): boolean {
+    if (!subscriber || !usable(subscriber))
+      return false
+    reply(subscriber, { ...event })
+    return true
+  }
+
+  function publishListen(event: ListenEvent): boolean {
     if (!subscriber || !usable(subscriber))
       return false
     reply(subscriber, { ...event })
@@ -302,7 +311,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
 
   logger.info(logLine('control-socket-listening'))
-  return { ok: true, socket: { publish, publishVoice, publishDesk, publishSettings, subscribed, close: () => closeServer(server, [...connections, ...turnedAway], path) } }
+  return { ok: true, socket: { publish, publishVoice, publishDesk, publishSettings, publishListen, subscribed, close: () => closeServer(server, [...connections, ...turnedAway], path) } }
 }
 
 async function closeServer(server: Server, connections: readonly Socket[], path: string): Promise<void> {

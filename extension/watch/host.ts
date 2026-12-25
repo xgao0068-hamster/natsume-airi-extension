@@ -280,7 +280,8 @@ export class Host {
         const was = this.connected
         this.changed(() => {
           this.connected = connected
-          this.hs = connected ? hs : NO_HS
+          // Without the sender, what our own main layer says about itself still holds.
+          this.hs = connected ? hs : { ...NO_HS, busy: hs.busy, ...(hs.micSelf ? { micSelf: true } : {}) }
         })
         if ((this.hs.micSelf === true) !== micSelf)
           this.each(watcher => watcher.mic?.(this.hs.micSelf === true))

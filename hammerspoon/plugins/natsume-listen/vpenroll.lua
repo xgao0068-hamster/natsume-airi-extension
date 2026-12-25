@@ -170,6 +170,7 @@ end
 -- 重新录：onUpdate() 每一步调一次（面板重画）。返回 false, 原因 = 没开始
 function L.voiceprintEnroll(onUpdate)
   if job then return false, "正在录" end
+  if L.extOwns and L.extOwns() then return false, "现在由 AIRI 的扩展听你说话，到扩展的设置页里录" end
   local model = paths()
   if not hs.fs.attributes(model) then return false, "还没有声纹模型" end
   local env = L.voiceEnv()               -- 只要本机 Python，不要 Whisper（#154）

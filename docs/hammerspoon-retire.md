@@ -58,14 +58,13 @@ These are not moved. "In use" is by the default of the setting; the owner knows 
 | What | Without Hammerspoon | In use today |
 | --- | --- | --- |
 | In the menu of the menu bar: "stay at the edge", "in front / on the desktop", "quit", and `gesture:` items of your own | Not in the menu. The rest of the menu stays (`hammerspoon-move-own-menu.md`). | If you use them |
-| Start or stop a focus round by voice | The menu in the menu bar starts and stops one. By voice not until the voice commands of part 7 of batch 6 reach the extension. | Yes |
 | The line for a rough day and the caring line of the next day (`desktop.noticeChat`) | Not said. Nothing has sent what you type in a chat since the chat card left this repository, so Hammerspoon does not say them now either. | No |
 | Brightness gesture | Gone. Not moved: reading the brightness needs a private interface of macOS (`hammerspoon-move-typing.md`). | With a built-in screen as the main one, and `desktop.screen` |
 | The sync of the settings between your Macs | Nothing sends `settings.json`, the word lists, or the menu to another Mac. | Ask the owner |
 | Plugin manager, focus grid, motion preview, radial-menu editor of the old panel | Gone. The records of the focus rounds stay in `focus.json`. | If you use them |
 | Editing the voice shortcuts and application aliases in tables | Edit `voice-vocabulary.json`: the button "语音词表" of the settings window opens it. | If you use it |
 | The buttons that ask for Calendar and Reminders permission (old panel) | Grant it in System Settings. `off` refuses until both are granted. | Only after a permission is taken away |
-| The small `listen` service that tells the other plugins that you talk | Gone with what asked it. The extension must say this itself: see "What part 7 must do". | With Hammerspoon only |
+| The small `listen` service that tells the other plugins that you talk | Gone with what asked it. The extension says this itself: see "What part 7 of batch 6 does". | With Hammerspoon only |
 | An event from the chat | Gone already: the chat card is not in this repository. | No |
 | `studyQuick`, the test entry that makes the rest and "ten more" short | Gone. | Tests only |
 
@@ -79,25 +78,28 @@ The weather, rain, translation, timers, and alarms are not in this table: they s
 | `wechat.night`, so that the late line does not come into WeChat when you turned that off | `extension/watch/host.ts` |
 | The events of the calendar for the greeting, the way back, and the bedtime line; "still chatting?" | `extension/watch/host.ts`, `observers/calendar.ts`, `observers/wechat.ts` |
 | The rhythm of your typing (`typing`, with "Input Monitoring"), and the click on "errors again and again" that puts a question into the chat | `extension/watch/observers/typing.ts`, `observers/notice.ts`, `main/main-layer.ts` ([checklist](hammerspoon-move-typing.md)) |
-| An event by voice | With `listen`, which `off` requires: once part 7 of batch 6 (PR #99) is in |
+| An event by voice | With `listen`, which `off` requires: `extension/listen/reminders-service.ts` (part 7 of batch 6) |
 | The items of the menu in the menu bar, the tea of the menu, the second line of the morning, and the events missed during osu! | `extension/main/own-menu.ts`, `watch/observers/morning.ts`, `sitting.ts`, `say.ts` ([checklist](hammerspoon-move-own-menu.md)) |
+| By voice: a focus round (`study:N`, `studyStop`), the size, how much she says, and "always listening" | With `listen`: `extension/main/main-layer.ts` (`commandAlone`, `runNatsumeCommand`) |
 | "Out loud" at the first time that the extension has the voice and the settings | `extension/main/main-layer.ts`, `speech.ts` |
 | The button that opens the word lists | `extension/main/settings.ts` |
 
-The voiceprint, the Whisper model, and the permissions of the microphone and Input Monitoring belong to the
-voice page of part 7 of batch 6.
+The voiceprint, the Whisper model, and the permissions of the microphone and Input Monitoring are on the
+voice page of AIRI (part 7 of batch 6).
 
-## What part 7 of batch 6 must do
+## What part 7 of batch 6 does
 
-`off` refuses until `moved` answers with `listen`, so these come before the switch can run. They are not
-verified against that part.
+`off` refuses until `moved` answers with `listen` (PRO-1331).
 
-- While she records, or holds the microphone for "always listening", the watch process must know it
-  (`micSelf`, today from Hammerspoon). Without it, a running meeting application plus her own microphone looks
-  like a meeting, and she steps out.
-- While you talk to her, her own lines must wait (`busy`).
-- `study:N` and `studyStop`, and the commands for the size, how much she says, and "always listening", must go
-  to `MainLayer.runNatsumeCommand` when no Hammerspoon listens. It is the entry that the menu uses.
+- While she records, or holds the microphone for "always listening", the watch process knows it (`micSelf`),
+  also without Hammerspoon: her own microphone does not look like a meeting.
+- While you talk to her, her own lines wait (`busy`), also without Hammerspoon.
+  Test of these two: `main/main-layer.test.ts` "does not take her own recording for a meeting", "keeps her own
+  lines until you are recorded no more".
+- Without Hammerspoon, `study:N`, `studyStop`, and the commands for the size, how much she says, and "always
+  listening" go to `MainLayer.runNatsumeCommand`, the entry that the menu uses. For a command that nothing here
+  can do, she says 这个我做不了。
+  Test: `main/main-layer.test.ts` "does a spoken command as a pick of her menu does, and says so when it cannot".
 - The item is named `listen`.
 
 ## Permissions

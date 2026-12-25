@@ -1,6 +1,6 @@
 /** A recorder, a recognizer, and files that only write down what was asked, around the real `createEars`. */
 import type { RecorderEvents } from './mic'
-import type { LiveEvents, LiveSession, Recognized } from './recognition'
+import type { FinishOptions, LiveEvents, LiveSession, Transcript } from './recognition'
 import type { VoiceprintFiles, VoiceprintPaths } from './voiceprint'
 import type { WakeConfig } from './wake-config'
 
@@ -58,7 +58,7 @@ export class FakeLive implements LiveSession {
   segments = 0
   lastSegmentSeconds: number | undefined
   cancelled = false
-  finished: { file: string, done: (result: Recognized) => void, peak?: number } | undefined
+  finished: { file: string, done: (result: Transcript) => void, peak?: number } | undefined
 
   constructor(readonly file: string, private readonly events: LiveEvents) {}
 
@@ -73,15 +73,15 @@ export class FakeLive implements LiveSession {
     this.say(final)
     this.segments += 1
     this.lastSegmentSeconds = seconds
-    this.events.endpoint(final)
+    this.events.endpoint?.(final)
   }
 
   fail(kind: string): void {
-    this.events.fail(kind)
+    this.events.fail?.(kind)
   }
 
-  finish(file: string, done: (result: Recognized) => void, peak?: number): void {
-    this.finished = { file, done, peak }
+  finish(file: string, done: (result: Transcript) => void, options?: FinishOptions): void {
+    this.finished = { file, done, peak: options?.peak }
   }
 
   cancel(): void {
@@ -158,13 +158,15 @@ export function createEarsRig(options: EarsOptions = {}) {
     hearer: rig.hearer,
     turn: rig.turn,
     recognizer: {
+      ensure: () => {},
+      recognize: () => {},
       live: (file, events) => {
         const live = new FakeLive(file, events)
         lives.push(live)
         return live
       },
     },
-    bank: { keep: (file, info) => void banked.push({ file, text: info.text, engine: info.engine, error: info.error }) },
+    bank: { take: (file, info) => void banked.push({ file, text: info.text, engine: info.engine, error: info.error }) },
     output: {
       read: () => ({ ...volume }),
       set: (next) => {
@@ -241,7 +243,7 @@ export function createEarsRig(options: EarsOptions = {}) {
     recorder().say({ recEnd: 'wake', path, why, cancelled: false })
   }
   /** The pause, the end of the file, and the pass over all of it. */
-  const finish = (path: string, text: string, extra: Partial<Recognized> = {}): void => {
+  const finish = (path: string, text: string, extra: Partial<Transcript> = {}): void => {
     rig.time.advance(config.wakeEnd)
     streamEnd(path)
     live().finished!.done({ text, engine: 'fake', ...extra })
