@@ -22,12 +22,15 @@ package.loaded["core.log"] = { open = function() return { line = function() end 
 package.loaded["core.web"] = { page = function() return "<html></html>" end }
 
 -- opts.present = false：扩展没在跑。opts.body = "hammerspoon"：身体归 Hammerspoon（假的旧身体，这时看不见）
+-- opts.moved：扩展说它接管了哪几项（默认一项没有）。opts.mute = true：扩展连得上，但不回 `moved`
+-- opts.look = false：薄壳还一次都没看过扩展。默认起好以后看一次（真机上是起来 S.POLL 秒后的第一下计时器）
 local function world(opts)
   -- 「说过了」的记录每个场景从空的开始
   hs.settings.clear("zhimo.natsume.ledger"); require("plugins.natsume.ledger").reset()
   opts = opts or {}
   local bus = require("core.bus").new()
-  local w = { present = opts.present ~= false, lines = {}, notes = {}, timers = {}, kept = {}, items = {} }
+  local w = { present = opts.present ~= false, lines = {}, notes = {}, timers = {}, kept = {}, items = {},
+    moved = opts.moved or {}, mute = opts.mute == true }
 
   hs.host.idleTime = function() return 10 end          -- 没在打字
   hs.window = { focusedWindow = function() return nil end }
@@ -48,9 +51,20 @@ local function world(opts)
     function s:connect(_, done) if w.present then done() end end
     function s:write(data)
       local line = data:gsub("\n$", "")
-      if line:find('"subscribe"', 1, true) then s.listens = true else w.lines[#w.lines + 1] = line end
+      if line:find('"subscribe"', 1, true) then s.listens, w.listener = true, callback
+      else
+        s.asks = line:find('"type":"moved"', 1, true) ~= nil
+        w.lines[#w.lines + 1] = line
+      end
     end
-    function s:read() if not (s.listens and s.acked) then s.acked = true; callback('{"v":1,"ok":true}\n') end end
+    function s:read()
+      if s.listens and s.acked then return end
+      if s.asks and w.mute then return end
+      s.acked = true
+      local moved = {}
+      for _, item in ipairs(w.moved) do moved[#moved + 1] = '"' .. item .. '"' end
+      callback(s.asks and ('{"v":1,"ok":true,"moved":[' .. table.concat(moved, ",") .. ']}\n') or '{"v":1,"ok":true}\n')
+    end
     function s:connected() return true end
     function s:disconnect() end
     return s
@@ -115,7 +129,28 @@ local function world(opts)
     return n
   end
   function w.done() if opts.body ~= "hammerspoon" then w.R.stop() end end
+  -- 薄壳看一次扩展（只走薄壳那一个定时器）
+  function w.look() services.natsume.tick() end
+  -- 扩展经订阅连接发来一个事件
+  function w.event(line) w.listener(line .. "\n") end
+  -- 交给扩展的单子里有几条
+  function w.handedOver()
+    local n = 0
+    for _, line in ipairs(w.lines) do
+      local command = hs.json.decode(line)
+      if command.type == "desk-reminded" then n = n + #command.entries end
+    end
+    return n
+  end
+  if opts.body ~= "hammerspoon" and opts.look ~= false then w.look() end
   return w
+end
+
+-- 刚到点的一条。「说过了的」记录当作一小时前就有了：补说只补记录开始以后到点的
+local function overdue(id, title) return { id = id, title = title, due = os.time() - 5 } end
+local function oldLedger()
+  hs.settings.set("zhimo.natsume.ledger", { since = os.time() - 3600, entries = {} })
+  require("plugins.natsume.ledger").reset()
 end
 
 local function todo() return { id = "a", title = "交报告" } end
@@ -201,6 +236,99 @@ it("你自己藏起她：日程照旧不发通知", function()
   local w = world({ present = false })
   w.desktop.test.event(meetingNow())
   eq(#w.notes, 0)
+  w.done()
+end)
+
+T.section("还没问到、问了不回")
+
+it("薄壳还没看过扩展、控制口不存在：到点和日程当场发通知", function()
+  local w = world({ present = false, look = false })
+  w.R.fire(todo())
+  w.run()
+  w.desktop.test.event(meetingNow())
+  same(w.notes, { { title = "到点了", text = "交报告" }, { title = "日程提醒", text = "周会 已经开始了。" } })
+  w.done()
+end)
+
+it("扩展连得上、一直不回答：先不说；看了两次没回就归这边，这段里到点的补一条通知，只一条", function()
+  local w = world({ mute = true, look = false })
+  oldLedger()
+  w.items = { overdue("a", "交报告") }
+  w.look()
+  w.R.fire(w.items[1])
+  w.run()
+  eq(#w.notes, 0, "第一次问了还没回")
+  w.look()
+  w.run()
+  eq(#w.notes, 0, "第二次问了还没回")
+  w.look()
+  w.run()
+  same(w.notes, { { title = "到点了", text = "交报告" } })
+  eq(w.said("交报告"), 0)
+  w.look()
+  w.run()
+  w.holdExpires()
+  eq(#w.notes, 1)
+  w.done()
+end)
+
+it("接管以后扩展不回话了：同样归这边，到点的发一条通知", function()
+  local w = world({ moved = { "reminders", "calendar" } })
+  oldLedger()
+  w.items = { overdue("a", "交报告") }
+  w.R.fire(w.items[1])
+  eq(#w.notes, 0, "归扩展时这边不出")
+  w.mute = true
+  for _ = 1, 3 do w.look(); w.run() end
+  same(w.notes, { { title = "到点了", text = "交报告" } })
+  eq(w.said("交报告"), 0)
+  w.done()
+end)
+
+T.section("扩展中途退出、又起来")
+
+it("中途退出：扩展说过的不再出，没说过的这边发一条通知，一条不漏、不重", function()
+  local w = world({ moved = { "reminders", "calendar" } })
+  local Ledger = require("plugins.natsume.ledger")
+  oldLedger()
+  w.items = { overdue("a", "交报告"), overdue("b", "取快递") }
+  local meeting = meetingNow()
+  w.R.fire(w.items[1])
+  w.desktop.test.event(meeting)
+  w.event('{"v":1,"event":"reminded","h":"' .. Ledger.hash("r", "b", w.items[2].due) .. '","t":' .. os.time() .. '}')
+  eq(#w.notes, 0, "归扩展时这边不出")
+  w.present = false
+  w.look()
+  w.run()
+  w.desktop.test.event(meeting)
+  same(w.notes, { { title = "到点了", text = "交报告" }, { title = "日程提醒", text = "周会 已经开始了。" } })
+  w.look()
+  w.run()
+  w.holdExpires()
+  eq(#w.notes, 2)
+  w.done()
+end)
+
+it("又起来：退出期间这边发过的交给它，这边不再发、不说", function()
+  local w = world({ moved = { "reminders", "calendar" } })
+  oldLedger()
+  w.present = false
+  w.look()
+  w.items = { overdue("a", "交报告") }
+  local meeting = meetingNow()
+  w.R.fire(w.items[1])
+  w.run()
+  w.desktop.test.event(meeting)
+  eq(#w.notes, 2)
+  w.present = true
+  w.look()
+  eq(w.handedOver(), 2)
+  w.R.fire(w.items[1])
+  w.desktop.test.event(meeting)
+  w.run()
+  w.holdExpires()
+  eq(#w.notes, 2)
+  eq(w.said("交报告") + w.said("周会"), 0)
   w.done()
 end)
 
