@@ -754,7 +754,7 @@ export type ControlEvent = typeof CONTROL_EVENTS[number]
  * that Hammerspoon keeps the same; that its old panel is asked for; and that a key in the keychain is new.
  */
 export type SettingsEvent
-  = | { event: 'local', scale: number, muted: boolean, hidden?: boolean }
+  = | { event: 'local', scale: number, muted?: boolean, hidden?: boolean }
     | { event: 'panel' }
     | { event: 'keys' }
 

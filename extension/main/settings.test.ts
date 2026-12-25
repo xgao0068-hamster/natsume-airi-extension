@@ -209,6 +209,15 @@ describe('the settings in the main layer', () => {
     expect(t.calls.published.at(-1)).toEqual({ event: 'local', scale: 1, muted: false, hidden: false })
   })
 
+  it('does not tell a voice switch that nothing here knows, so the sender keeps its own', async () => {
+    const t = await setup()
+    t.actions.local = () => ({ scale: 1, hidden: false })
+    t.settings.setFile(t.path)
+    await t.settings.idle()
+    t.settings.tellLocal()
+    expect(t.calls.published.at(-1)).toEqual({ event: 'local', scale: 1, hidden: false })
+  })
+
   it('stores a key from the dialog without putting it on a command line, on the page, or in the log', async () => {
     const t = await setup()
     t.settings.setFile(t.path)

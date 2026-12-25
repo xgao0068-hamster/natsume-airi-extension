@@ -59,7 +59,8 @@ export interface SettingsActions {
   size: (scale: number) => void
   hidden: (hidden: boolean) => void
   muted: (muted: boolean) => void
-  local: () => { scale: number, muted: boolean, hidden: boolean }
+  /** `muted` is absent when nothing here knows the switch: without her voice, until it is chosen here. */
+  local: () => { scale: number, muted?: boolean, hidden: boolean }
   /** To Hammerspoon. `false`: it does not listen. */
   publish: (event: SettingsEvent) => boolean
   listening: () => boolean
@@ -418,8 +419,10 @@ export class Settings {
       return
     const home = dirname(dirname(this.deps.statePath)).replace(/\/Library\/Application Support$/, '')
     const short = (path: string): string => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
+    const local = this.actions.local()
     this.window.push(panelState(all, {
-      ...this.actions.local(),
+      ...local,
+      muted: local.muted ?? false,
       cache: this.cache,
       keys: this.keys,
       files: { settings: short(file.path), logs: short(this.deps.logsDir) },

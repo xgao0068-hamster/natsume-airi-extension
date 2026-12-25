@@ -589,7 +589,7 @@ export class MainLayer {
         this.answerMute(muted)
         this.speech?.setMuted(muted)
       },
-      local: () => ({ scale: this.scale, muted: this.speech?.muted ?? this.ownMuted ?? false, hidden: !this.wantVisible }),
+      local: () => ({ scale: this.scale, muted: this.speech?.muted ?? this.ownMuted, hidden: !this.wantVisible }),
       publish: event => this.control?.publishSettings(event) ?? false,
       listening: () => this.control?.subscribed() ?? false,
     }
