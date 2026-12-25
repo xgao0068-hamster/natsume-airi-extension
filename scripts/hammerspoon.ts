@@ -9,14 +9,13 @@
  */
 import type { SwitchDeps } from './lib/hammerspoon'
 
-import { execFile } from 'node:child_process'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { createConnection } from 'node:net'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 
-import { check, off, on } from './lib/hammerspoon'
+import { check, off, on, runProgram } from './lib/hammerspoon'
 
 const dir = join(homedir(), 'Library', 'Application Support', 'natsume')
 const ASK_MS = 5000
@@ -59,13 +58,7 @@ const deps: SwitchDeps = {
   readText: path => readFile(path, 'utf8'),
   writeText: (path, text) => writeFile(path, text, 'utf8'),
   remove: path => rm(path, { force: true }),
-  run: (program, args) => new Promise((resolve) => {
-    execFile(program, [...args], { timeout: 15_000 }, (error, stdout) => {
-      // A program that could not be started has a text as its code, such as `ENOENT`.
-      const code = !error ? 0 : typeof error.code === 'number' ? error.code : typeof error.code === 'string' ? undefined : 1
-      resolve({ code, stdout: String(stdout) })
-    })
-  }),
+  run: runProgram,
   sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
   say: text => console.info(text),
 }
