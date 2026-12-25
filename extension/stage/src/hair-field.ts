@@ -19,7 +19,7 @@
  * Live2D, so a test can run it.
  */
 
-import { BEND_FROM, BEND_TO } from './figure-motion'
+import { bandWeight } from './figure-motion'
 import type { Deform, DeformSpec, Point } from './figure-motion'
 import type { HairSwing } from './hair-swing'
 import { LANES, SEGMENT_DEPTHS } from './softness'
@@ -267,13 +267,13 @@ export function createHairDeform(kind: HairKind, { head, lines, swing, own, oute
 }
 
 /**
- * The turn that the bend of the figure gives to what is at a height of the window. It is the angle of
+ * The turn that the figure gives, at its belt, to what is at a height of the window. It is the angle of
  * `createDeform`: a body that hangs from the grip turns the other way than one that stands on the pivot.
  */
 export function bendTurnAt(spec: DeformSpec, bend: number, y: number): number {
   const along = (y - spec.y) * (spec.down ? 1 : -1)
   if (bend === 0 || along <= 0 || !(spec.length > 0))
     return 0
-  const angle = bend * smooth((along / spec.length - BEND_FROM) / (BEND_TO - BEND_FROM))
+  const angle = bend * bandWeight(spec.turn, along / spec.length)
   return spec.down ? -angle : angle
 }

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { ACTION_MS, ACTION_NAMES, BLINK_ACTIONS, FACE_NAMES } from '../../shared/performances'
+import { MAX_BEND, MAX_DIP, MAX_RISE } from './figure-motion'
 import { ACTIONS, CHANNEL_PARAMETERS, FACES, SPEECH_CHANNELS } from './performance-data'
 import { createPerformer, resolveChannels, sampleAction, writePerformance } from './performer'
 
@@ -499,7 +500,7 @@ describe('the offsets of the whole character', () => {
     expect(run(performer, 16, 300).body).toEqual({})
     performer.play('deepCrouch', 316)
     // The lowest point is only a moment, so it is looked at there.
-    expect(run(performer, 332, 660).body.sy).toBeLessThan(-0.15)
+    expect(run(performer, 332, 660).body.dip).toBeGreaterThan(0.07)
     expect(run(performer, 616, 3000).body).toEqual({})
   })
 
@@ -507,12 +508,12 @@ describe('the offsets of the whole character', () => {
     const performer = createPerformer(FIXED)
     performer.step(0)
     performer.play('deepCrouch', 0)
-    let previous = run(performer, 16, 400).body.sy!
-    expect(previous).toBeLessThan(-0.08)
+    let previous = run(performer, 16, 400).body.dip!
+    expect(previous).toBeGreaterThan(0.05)
     performer.stop(416)
     for (let at = 416; at <= 1600; at += 16) {
-      const now = performer.step(at).body.sy ?? 0
-      expect(Math.abs(now - previous)).toBeLessThan(0.06)
+      const now = performer.step(at).body.dip ?? 0
+      expect(Math.abs(now - previous)).toBeLessThan(0.03)
       previous = now
     }
     expect(previous).toBe(0)
@@ -539,7 +540,7 @@ describe('the offsets of the whole character', () => {
     performer.setStance('carry')
     performer.play('crouch', 0)
     performer.setStance('standing')
-    expect(run(performer, 16, 240).body.sy).toBeLessThan(-0.07)
+    expect(run(performer, 16, 240).body.dip).toBeGreaterThan(0.045)
   })
 
   it('go three tenths of the way with reduced motion', () => {
@@ -547,7 +548,7 @@ describe('the offsets of the whole character', () => {
       const performer = createPerformer({ ...FIXED, reducedMotion })
       performer.step(0)
       performer.play('crouch', 0)
-      return run(performer, 16, 176).body.sy!
+      return run(performer, 16, 176).body.dip!
     }
     expect(depth(true)).toBeCloseTo(depth(false) * 0.3)
   })
@@ -634,22 +635,14 @@ function record(name: ActionName, random: () => number, from = createPerformer({
   return frames
 }
 
-describe('the limits of a squash (PRO-1235)', () => {
-  const limits: Partial<Record<ActionName, number>> = { tiptoe: 0.1, stretch: 0.1, yawning: 0.1, flinch: 0.1, crouch: 0.12, deepCrouch: 0.22, hop: 0.1, hopTwice: 0.1, spin: 0.08, huffStomp: 0.1, sneeze: 0.1, hiccup: 0.09, popUp: 0.1, starryEyes: 0.08, jumpBack: 0.1, curtsy: 0.11, deepBreath: 0.1 }
-
-  it.each(ACTION_NAMES)('%s: changes neither side by more than it may, at the smallest and the largest play', (name) => {
+describe('the limits of the upper body (PRO-1345)', () => {
+  it.each(ACTION_NAMES)('%s: turns and dips within them, at the smallest and the largest play', (name) => {
     for (const random of [() => 0, () => 0.999]) {
       for (const { body } of record(name, random)) {
-        expect(Math.abs(body.sx ?? 0)).toBeLessThanOrEqual((limits[name] ?? 0.06) + 1e-9)
-        expect(Math.abs(body.sy ?? 0)).toBeLessThanOrEqual((limits[name] ?? 0.06) + 1e-9)
+        expect(Math.abs(body.bend ?? 0)).toBeLessThanOrEqual(MAX_BEND)
+        expect(body.dip ?? 0).toBeLessThanOrEqual(MAX_DIP)
+        expect(body.dip ?? 0).toBeGreaterThanOrEqual(-MAX_RISE)
       }
-    }
-  })
-
-  it.each(ACTION_NAMES)('%s: gets wider when it gets lower, and narrower when it gets taller', (name) => {
-    for (const { body } of record(name, () => 0.5)) {
-      if (Math.abs(body.sy ?? 0) > 0.01)
-        expect(Math.sign(body.sx!)).toBe(-Math.sign(body.sy!))
     }
   })
 
@@ -657,12 +650,12 @@ describe('the limits of a squash (PRO-1235)', () => {
     const performer = createPerformer(FIXED)
     performer.step(0)
     performer.play('deepCrouch', 0)
-    let previous = run(performer, 16, 320).body.sy!
-    expect(previous).toBeLessThan(-0.15)
+    let previous = run(performer, 16, 320).body.dip!
+    expect(previous).toBeGreaterThan(0.06)
     performer.play('nod', 336)
     for (let at = 336; at <= 900; at += 16) {
-      const now = performer.step(at).body.sy ?? 0
-      expect(Math.abs(now - previous)).toBeLessThan(0.05)
+      const now = performer.step(at).body.dip ?? 0
+      expect(Math.abs(now - previous)).toBeLessThan(0.03)
       previous = now
     }
   })

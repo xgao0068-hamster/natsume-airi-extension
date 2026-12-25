@@ -17,7 +17,7 @@ import type { Spring } from './spring'
 
 import { createFollowers } from './follow'
 import { MAX_SWING } from './hair-swing'
-import { APRON_LINK, BOW_LINK, BREEZE, CLOTH_SEEN, CUFF_LINK, FRILL_CHAIN, HAIR_CHAIN, HEM_COLUMNS, HEM_LINK, LACE_LINK, LANES, POSE_KICKS, PRESS, SMALL_CLOTH } from './softness'
+import { APRON_LINK, BOW_LINK, BREEZE, CLOTH_SEEN, CUFF_LINK, FRILL_CHAIN, HAIR_CHAIN, HEM_COLUMNS, HEM_LINK, LACE_LINK, LANES, POSE_KICKS, PRESS, SKIRT, SMALL_CLOTH } from './softness'
 import { restingSpring, stepSpring } from './spring'
 
 /** A gap longer than this is a pause, and everything starts over at rest. */
@@ -126,6 +126,8 @@ export function createSoftBody(options: { reducedMotion?: boolean } = {}) {
     lace: createFollowers([LACE_LINK], { limit: 1, still: 0.002 }),
   }
   const seat: Spring = restingSpring()
+  /** The speed that sitting down still has to give to the seat, over about `SKIRT.kickMs`. */
+  let seatPush = 0
   const switches: SoftSwitches = { segments: true, breeze: true, touch: true }
 
   let lastAt: number | undefined
@@ -139,12 +141,12 @@ export function createSoftBody(options: { reducedMotion?: boolean } = {}) {
 
   const moving = (): boolean =>
     (layered && ([...locks.back, ...locks.front].some(lock => lock.awake) || Object.values(cloth).some(part => part.awake)))
-    || seat.value !== 0 || seat.velocity !== 0 || press !== undefined
+    || seat.value !== 0 || seat.velocity !== 0 || seatPush !== 0 || press !== undefined
 
   function rest(): void {
     for (const part of [...locks.back, ...locks.front, ...Object.values(cloth)])
       part.stop()
-    seat.value = seat.velocity = seated = 0
+    seat.value = seat.velocity = seated = seatPush = 0
     press = undefined
     lead = MIDDLE
     lastAt = undefined
@@ -196,8 +198,13 @@ export function createSoftBody(options: { reducedMotion?: boolean } = {}) {
       cloth.cuff.step(puff, gap)
       cloth.lace.step(puff, gap)
       const { omega, damping } = POSE_KICKS.seat
+      const share = 1 - Math.exp(-gap / SKIRT.kickMs)
+      seat.velocity += seatPush * share
+      seatPush -= seatPush * share
+      if (Math.abs(seatPush) < 0.2)
+        seatPush = 0
       stepSpring(seat, 0, gap, omega, damping)
-      if (Math.abs(seat.value) < 0.02 && Math.abs(seat.velocity) < 0.2)
+      if (seatPush === 0 && Math.abs(seat.value) < 0.02 && Math.abs(seat.velocity) < 0.2)
         seat.value = seat.velocity = 0
       seated = Math.max(-1, Math.min(1, seat.value)) || 0
     },
@@ -271,7 +278,7 @@ export function createSoftBody(options: { reducedMotion?: boolean } = {}) {
     sit(): void {
       if (still || calm || !switches.touch)
         return
-      seat.velocity = -POSE_KICKS.seat.omega * POSE_KICKS.seat.speed
+      seatPush = -POSE_KICKS.seat.omega * POSE_KICKS.seat.speed
     },
     stop: rest,
   }

@@ -45,32 +45,40 @@ access. The main layer owns the window, its place, and its size.
 ## The whole character
 
 The parameters of the model move her only a little, so an action also has `body` tracks in
-`performance-data.ts`: a bend (`bend`), a bow from the waist (`bow`), a slide to the side, a very small tilt,
-and a squash or stretch. `figure-motion.ts` turns them into a transform of the container that holds all
-models, and a deformation of the meshes. The numbers are written for a frame of 216 by 312 points and grow with
-the window.
+`performance-data.ts`: a turn at her waist (`bend`), how far her upper body goes down (`dip`), a slide to the
+side, a very small tilt, and a lift or a sink of all of her. `figure-motion.ts` turns them into a transform of
+the container that holds all models, and a move of the mesh points. The numbers are written for a frame of 216 by
+312 points and grow with the window.
 
 The window is wider than the frame by 140 points on each side at the size 1 (84 at 0.6), so that hair that flies
 and a body that tilts are not cut (`shared/stage-frame.ts`). Her size and place, the bubble, the line of the
 seat, and the seat under her are those of the frame. The room at the sides takes no click, and her body against
 the edge of a screen or on a window is measured by her figure, not by the window.
 
-- The bend keeps the resting point still and moves higher parts more, as at a waist. `mesh-deform.ts` moves the
-  points of the meshes just before they are drawn and puts them back after, so nothing is rendered to a
-  texture and nothing gets blurry. The hit mask and the comic marks use the same deformation.
-- It bends, turns, and scales about the feet while she stands, the seat line while she sits, the grip point
-  while she is carried, and her middle while she flies.
-- `limitSquash` is the one place that holds the limits: a side changes by 6 percent at most, 10 for a flinch,
-  tiptoe, a stretch, and a yawn, 12 for a small crouch, and 22 for a deep one and a hard landing. The other
-  side goes the other way.
+- Her bones do not give (PRO-1345). Nothing scales her: the head, the torso, the arms, the legs, and the shoes
+  keep their shape in every frame, to within one percent. Only the belt band, the cloth, and the hair give.
+  `rigid-body.test.ts` holds this for every action, move to music, and flight.
+- `bend` turns all that is over her belt as one piece, and `dip` takes it down as one piece. `BELT`, 47 percent of
+  her height over her soles, is where the waistband of the art is; the turn comes in over the narrow `BELT_BAND`
+  under it, and the skirt takes up a dip down to `HEM`. An arm hangs over the belt, so its whole mesh goes with the
+  upper body (`partOfMesh`, `partDeform`); her legs and shoes do not move. `mesh-deform.ts` moves the points just
+  before they are drawn and puts them back after, so nothing is rendered to a texture and nothing gets blurry. The
+  hit mask and the comic marks use the same move.
+- It tilts about the feet while she stands, the seat line while she sits, the grip point while she is carried, and
+  her middle while she flies.
+- `limitBody` is the one place that holds the limits: a turn of `MAX_BEND` degrees, a dip of `MAX_DIP` of her
+  height, and `MAX_RISE` up.
+- What an action once said by squashing her, it says by the upper body going down behind the skirt, the head going
+  down, the arms, and the knee parameters of the art; what it said by drawing her long, by rising on her toes
+  (`lift`) and drawing her upper body up.
 - In an idle time the eyes go first and come back first, the head starts 120 ms later, and the body 280 ms.
   Else the head starts first, the body 60 ms later, and the arms 110 ms later. They follow on springs
   (`spring.ts`), so they go a little past the place where they stop. A held action drifts a little, and each
   play differs by up to a tenth in size and speed. An action marked `mirror` also changes left and right.
 - The movement of the head and the body is fed to the inputs of the physics of the model (`inertia.ts`), so
-  the hair, the ribbon, and the skirt lag behind and go on after she stops.
-- Every action except the blinks and the two glances moves her head or body by 6 points or more, changes her
-  height by 4 percent or more, or turns her head or body far, at 216 by 312. A test reads this from the table.
+  the hair and the ribbon lag behind and go on after she stops.
+- Every action except the blinks and the two glances moves her head by 6 points or more, or turns her head or body
+  far, at 216 by 312. A test reads this from the table.
 - `stage.figure` does not change, so the body process keeps her place, her click area at rest, and her seat.
 - `keepInWindow` shrinks a transform that would leave the window. In the air it may also move her up or down.
 - When she is picked up, the transform of the running action goes at once.
@@ -129,7 +137,9 @@ body process. When she falls, the arms wave, faster with the speed, and the hair
 hair by `hair-swing.ts`, see "The hair").
 Over 1500 points per second she tumbles and shows one direction after another; `SPIN_SHOWS_DIRECTIONS`
 turns the change of direction off, and then she only swings. The tumble is faster for a faster side speed, and
-with `eta` it comes to a whole turn just as she lands. A hit presses her by the speed into what she hits. A catch in the air takes every offset away
+with `eta` it comes to a whole turn just as she lands. A hit on a side throws her away from it and turns her at the belt, and a hit on the
+top ducks her, both by the speed into what she hits. A landing takes her upper body down, the harder the landing
+the further. A catch in the air takes every offset away
 within 100 ms. With `calm` it does nothing. `art` in its frame names the pose that a later picture stands
 for: `rise`, `apex`, `fall`, or `land`.
 
@@ -191,10 +201,20 @@ the stage draws at its moving rate.
 - **Contact shadow.** `shadow.ts` and `shadow-view.ts`: a soft ellipse behind her, under her feet or on her seat.
   It is not part of the hit mask. She has none while she is held or in the air.
 - **Skirt.** `cloth-swing.ts` has two springs that her motion kicks: the skirt blows out in a fall, goes down on a
-  landing and bounces, stays behind when she sets off, and swings out on a turn. `cloth-field.ts` puts them on the
-  picture as one smooth move below the waist, of every mesh, so no seam can open, whatever is painted where. Her
-  legs stay. The bow lags a little. In the side and back directions the long hair swings by the same kind of move,
-  with the pendulum of the hair. A sitting skirt only falls in and spreads as she sits down.
+  landing, stays behind when she sets off or leans her upper body over, and swings out on a turn. A turn at the belt
+  leaves the belt where it is, so the change of that turn kicks the sway by itself (`SKIRT.leanKick`): the hem goes
+  the other way, a little late. A kick comes in over `SKIRT.kickMs`, the springs take steps of the same length at
+  every refresh rate, and after it passes its rest it comes back once at the most. `cloth-field.ts` puts them on the picture as one smooth move below the waist, of every mesh, so no seam
+  can open, whatever is painted where. Her legs stay. The bow lags a little. In the side and back directions the
+  long hair swings by the same kind of move, with the pendulum of the hair. A sitting skirt only falls in and
+  spreads as she sits down.
+- **One skirt, one swing.** The physics of the model swings the skirt too, by the same body angles. While the
+  springs above run, the stage leaves `MODEL_SKIRT_SHARE` (none) of what the model wrote to its skirt parameters
+  (`writeSkirtShare`), so that the two do not add up; the lift of a fall comes after that and stays. In a quiet
+  time, in a game, in the low tier, with the skirt switched off, the model takes its skirt back over
+  `SKIRT.handoverMs` while the picture of the springs goes to rest (`createSkirtBlend`), and gives it up the same
+  way, so no frame jumps. With reduced motion, and on art that the stage does not swing (the seat and the air), the
+  model keeps its own.
 - **Soft motion.** `soft.ts`, with the rows of springs of `follow.ts`. Each lock is four pieces from its root to its
   tip, each later and wider than the one above, and the left, middle, and right of the head are not in step. The
   hem has five places, so a wave runs along it, and the frill, the apron, the bow, the cuffs, and the headband each
@@ -248,7 +268,7 @@ for.
   middle of the first cycle to the middle of the last. Art without this parameter walks as before. A cut walk keeps
   its frame and its way until the side is off the screen.
 - **The upper body.** After the turn her weight moves to the side that she walks to. She leans that way in 300 ms:
-  a bend of the whole figure over her feet (`figure-motion.ts`), and a little of `ParamBodyAngleZ`. The head comes
+  a turn of her upper body at the belt (`figure-motion.ts`), and a little of `ParamBodyAngleZ`. The head comes
   about 52 canvas pixels forward, and rocks about 13 to each side of that once on each step, so the two steps of a
   cycle are the same. On the sides her body is low where a foot comes down and high where she stands on one, and
   her head follows a little later. A hurry makes all of it larger, sleep smaller (`pace` in the message). With
@@ -424,8 +444,8 @@ arms and the older face for now.
   and the art does not come later in that run. `ParamCurtsy` goes with how far her knees give, so her hands and her
   body are on one time line: down in 0.45 s, held 0.25 s, up in 0.5 s. At the bottom it is 0.85, or 0.3 in the light
   form (`CURTSY_REACH`). The art (PRO-1278) also dips her body, by 56 px of its canvas at 1, with her front foot on
-  the ground. So her knees give 0.085 of her height, or 0.05 in the light form. Without the art she goes that much
-  less low. The head turns no
+  the ground. So her upper body goes down 0.085 of her height, or 0.05 in the light form. Without the art she goes
+  that much less low. The head turns no
   farther than 8 degrees either way.
 - A suite loads when the gesture is wanted, but the curtsy: that one loads after the standing directions and stays,
   so that no call waits for it. The pose and the time of the action start together when the model is

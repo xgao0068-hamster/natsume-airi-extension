@@ -26,8 +26,8 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/hit-mask.ts` | The mask of her body and its reduction to a short list of rectangles. |
 | `src/bubble-layout.ts`, `src/bubble-text.ts` | The place of the bubble, and how long it stays and how a long text scrolls. |
 | `src/performance-data.ts`, `src/performer.ts` | The faces and actions as a table of parameter values, and how they are played over the model. |
-| `src/figure-motion.ts` | The motion of the whole character: the bend, the slide, the tilt, the squash and stretch, their limits, and the edges of the window. |
-| `src/mesh-deform.ts` | Bends the meshes while they are drawn, and keeps the points as drawn for the hit mask. |
+| `src/figure-motion.ts` | The motion of the whole character: the turn at the waist, the dip of the upper body, the slide, the tilt, their limits, and the edges of the window. Her bones do not give. |
+| `src/mesh-deform.ts` | Moves the mesh points while they are drawn, an arm and a leg each their own way, and keeps the points as drawn for the hit mask. |
 | `src/outline-gate.ts` | Whether the hit mask has to be filled again. |
 | `src/motion-speed.ts` | How fast her points move on the screen, so that what is slow is drawn at the rest rate. |
 | `src/hair-field.ts`, `src/hair-swing.ts`, `src/hair-layer.ts` | How the loose hair hangs: the move of the points of the hair, the pendulum that says which way is down now, and the meshes and turns of each model. |

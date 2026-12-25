@@ -95,7 +95,7 @@ describe('how she hangs while she is held (PRO-1246)', () => {
     const window = { width: 216, height: 312 }
     const body = { x: 68, y: 60, width: 80, height: 250 }
     const pivot = { x: 108, y: 90 }
-    const wanted = { x: 0, y: 0, angle: 35 * Math.PI / 180, scaleX: 1, scaleY: 1, bend: 0, bow: 0 }
+    const wanted = { x: 0, y: 0, angle: 35 * Math.PI / 180, bend: 0, dip: 0 }
     const kept = keepInWindow(wanted, pivot, body, window, { pinned: true })
     expect(kept.x).toBeCloseTo(0, 6)
     expect(kept.angle).toBeGreaterThan(0.1)
@@ -173,7 +173,7 @@ describe('the swing under a window (PRO-1246)', () => {
     const k = (seatY - body.y) / SEAT.headroom
     expect(hang).toEqual({ x: 108, y: seatY - SEAT.boardDepth * k })
     const pivot = pivotOf('seat', body, { sit: { seatY, bottom: 260 }, grip: { x: 108, y: 90 } })
-    const rest = { x: 0, y: 0, angle: 0, scaleX: 1, scaleY: 1, bend: 0, bow: 0 }
+    const rest = { x: 0, y: 0, angle: 0, bend: 0, dip: 0 }
     const turned = turnAbout(rest, pivot, hang, 0.08)
     for (const point of [{ x: 90, y: seatY }, { x: 130, y: 250 }, hang]) {
       const dx = point.x - hang.x

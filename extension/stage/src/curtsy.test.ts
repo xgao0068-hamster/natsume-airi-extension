@@ -30,8 +30,7 @@ describe('the curtsy of her body (PRO-1262)', () => {
 
   it('has knees that give, a lean, a head that goes down, hands to the hem, and a skirt that is blown out', () => {
     const half = 600 / curtsy.durationMs
-    expect(at(curtsy.body!.sy!, half)).toBeLessThanOrEqual(-0.08)
-    expect(at(curtsy.body!.bow!, half)).toBeGreaterThan(0)
+    expect(at(curtsy.body!.dip!, half)).toBeGreaterThanOrEqual(0.08)
     for (const channel of ['lean', 'armL', 'armR'] as const)
       expect(at(curtsy.tracks[channel]!, half), channel).toBeGreaterThan(0)
     expect(curtsy.cues?.some(([, cue]) => (cue.swell ?? 0) > 0)).toBe(true)
@@ -55,15 +54,15 @@ describe('the curtsy of her body (PRO-1262)', () => {
     expect(at(curtsy.tracks.mouthForm!, 0.75)).toBeGreaterThan(0.4)
   })
 
-  it('keeps her height on the seat', () => {
-    expect(curtsy.front?.body?.sy).toBeUndefined()
+  it('goes down only a little on the seat', () => {
+    expect(Math.max(...curtsy.front!.body!.dip!.map(point => point[1]))).toBeLessThan(0.02)
     expect(curtsy.front?.tracks.headY).toBeDefined()
   })
 
   it('has a light form for a quiet time, which goes less deep and leaves the skirt', () => {
     const half = 600 / curtsyLight.durationMs
-    expect(at(curtsyLight.body!.sy!, half)).toBeGreaterThan(at(curtsy.body!.sy!, half))
-    expect(at(curtsyLight.body!.sy!, half)).toBeLessThan(0)
+    expect(at(curtsyLight.body!.dip!, half)).toBeLessThan(at(curtsy.body!.dip!, half))
+    expect(at(curtsyLight.body!.dip!, half)).toBeGreaterThan(0)
     expect(curtsyLight.cues).toBeUndefined()
   })
 })
@@ -92,7 +91,7 @@ describe('the art of the curtsy on her body (PRO-1262, art of PRO-1263)', () => 
   it.each([['curtsy', 0.1], ['curtsyLight', 0.055]] as const)('%s: goes as low as before the mended art, or a little lower', (name, before) => {
     // In pixels of the canvas of the art. She stands 2526 high on it, and `ParamCurtsy` at 1 dips her body 56.
     const height = 2526
-    const knees = -Math.min(...ACTIONS[name].body!.sy!.map(point => point[1]))
+    const knees = Math.max(...ACTIONS[name].body!.dip!.map(point => point[1]))
     const total = knees * height + (1 - knees) * 56 * CURTSY_REACH[name]
     expect(total).toBeGreaterThanOrEqual(before * height)
     expect(total).toBeLessThanOrEqual(before * height * 1.05)
@@ -100,13 +99,13 @@ describe('the art of the curtsy on her body (PRO-1262, art of PRO-1263)', () => 
 
   it.each(FORMS)('%s: moves her hands with her knees, from rest to its reach and back', (name) => {
     const reach = CURTSY_REACH[name]
-    const deepest = Math.min(...ACTIONS[name].body!.sy!.map(point => point[1]))
+    const deepest = Math.max(...ACTIONS[name].body!.dip!.map(point => point[1]))
     for (const { at, frame } of frames(name)) {
       expect(frame.gesture?.name, `${at}`).toBe('curtsy')
       const share = frame.gesture!.knees! / reach
       expect(share, `${at}`).toBeGreaterThanOrEqual(0)
       expect(share, `${at}`).toBeLessThanOrEqual(1)
-      const knees = Math.max(0, Math.min(1, (frame.body.sy ?? 0) / deepest))
+      const knees = Math.max(0, Math.min(1, (frame.body.dip ?? 0) / deepest))
       expect(Math.abs(share - knees), `${at}`).toBeLessThan(0.05)
       if (at <= 32 || at >= 1328)
         expect(share, `${at}`).toBeLessThan(0.15)
@@ -120,14 +119,14 @@ describe('the art of the curtsy on her body (PRO-1262, art of PRO-1263)', () => 
     const { frame } = frames(name).find(({ at }) => at >= 128)!
     // 2 degrees of the head, and about 2 pt of her height.
     expect(frame.values.headY).toBeLessThan(-2 / 30)
-    expect(frame.body.sy).toBeLessThan(-0.008)
+    expect(frame.body.dip).toBeGreaterThan(0.008)
   })
 
   it('plays with her body alone when the art does not go with it', () => {
     const without = frames('curtsy', false)
     expect(without.every(({ frame }) => frame.gesture === undefined)).toBe(true)
     const low = without.find(({ at }) => at >= 640)!.frame
-    expect(low.body.sy).toBeLessThan(-0.08)
+    expect(low.body.dip).toBeGreaterThan(0.08)
     expect(low.values.headY).toBeLessThan(-0.5)
   })
 
@@ -139,7 +138,7 @@ describe('the art of the curtsy on her body (PRO-1262, art of PRO-1263)', () => 
     performer.play('curtsy', 0)
     const frame = performer.step(640)
     expect(frame.gesture).toBeUndefined()
-    expect(frame.body.sy ?? 0).toBe(0)
+    expect(frame.body.dip ?? 0).toBeLessThan(0.02)
   })
 
   it('goes on with her body when the art has to go in the middle', () => {
@@ -154,7 +153,7 @@ describe('the art of the curtsy on her body (PRO-1262, art of PRO-1263)', () => 
     for (let at = 512; at <= 640; at += 16)
       frame = performer.step(at)
     expect(frame.gesture).toBeUndefined()
-    expect(frame.body.sy).toBeLessThan(-0.08)
+    expect(frame.body.dip).toBeGreaterThan(0.08)
   })
 
   it('goes with an action only while she stands at the front, does not walk, and the model is there', () => {

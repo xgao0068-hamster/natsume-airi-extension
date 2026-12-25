@@ -79,7 +79,7 @@ const wave = (beat: number, beats: number): number => Math.cos(2 * Math.PI * bea
 const SHAPES: Readonly<Record<GrooveMove, Shape>> = Object.freeze({
   nod: (beat: number) => {
     const down = pulse(beat)
-    return { values: { headY: -0.35 * down, bodyY: -0.08 * down }, body: { bow: 0.009 * down } }
+    return { values: { headY: -0.35 * down, bodyY: -0.08 * down }, body: { dip: 0.007 * down } }
   },
   sway: (beat: number, lag: number) => {
     const side = wave(beat, 4)
@@ -92,7 +92,7 @@ const SHAPES: Readonly<Record<GrooveMove, Shape>> = Object.freeze({
     const up = pulse(beat)
     return {
       values: { headY: 0.14 * up, headZ: 0.12 * wave(beat + 1, 4) },
-      body: { sy: 0.014 * up, lift: 0.006 * up, x: 1.5 * wave(beat + 1, 4) },
+      body: { dip: -0.004 * up, lift: 0.006 * up, x: 1.5 * wave(beat + 1, 4) },
     }
   },
   shoulder: (beat: number) => {

@@ -43,7 +43,7 @@ export const WALK_VIEW = Object.freeze({
   leanHeadPx: 34,
   stepHeadPx: 4,
   /** A bend of one degree takes the top of a figure of 2526 canvas pixels this far (see `createDeform`). */
-  headPxPerBendDeg: 27.8,
+  headPxPerBendDeg: 23.4,
   /** How large all of this is in each gait. The pace of the steps is that of the body. */
   gaitSize: Object.freeze({ usual: 1, hurry: 1.3, sleepy: 0.6 }),
   /** The wobble after a walk: it turns her this far at most, in degrees, and dies away. */
