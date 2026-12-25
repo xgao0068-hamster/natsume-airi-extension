@@ -66,6 +66,10 @@ These are not moved. "In use" is by the default of the setting; the owner knows 
 | The sync of the settings between your Macs | Nothing sends `settings.json`, the word lists, or the menu to another Mac. | Ask the owner |
 | Plugin manager, focus grid, motion preview, radial-menu editor of the old panel | Gone. The records of the focus rounds stay in `focus.json`. | If you use them |
 | Editing the voice shortcuts and application aliases in tables | Edit `voice-vocabulary.json`: the button "语音词表" of the settings window opens it. | If you use it |
+| The buttons that ask for Calendar and Reminders permission (old panel) | Grant it in System Settings. `off` refuses until both are granted. | Only after a permission is taken away |
+| The small `listen` service that tells the other plugins that you talk | Gone with what asked it. The extension must say this itself: see "What part 7 must do". | With Hammerspoon only |
+| An event from the chat | Gone already: the chat card is not in this repository. | No |
+| `studyQuick`, the test entry that makes the rest and "ten more" short | Gone. | Tests only |
 
 The weather, rain, translation, timers, and alarms are not in this table: they stopped when Raycast took ⌘Space.
 
@@ -81,6 +85,19 @@ The weather, rain, translation, timers, and alarms are not in this table: they s
 
 The voiceprint, the Whisper model, and the permissions of the microphone and Input Monitoring belong to the
 voice page of part 7 of batch 6.
+
+## What part 7 of batch 6 must do
+
+`off` refuses until `moved` answers with `listen`, so these come before the switch can run. They are not
+verified against that part.
+
+- While she records, or holds the microphone for "always listening", the watch process must know it
+  (`micSelf`, today from Hammerspoon). Without it, a running meeting application plus her own microphone looks
+  like a meeting, and she steps out.
+- While you talk to her, her own lines must wait (`busy`).
+- `study:N` and `studyStop` must go to the watch process (`study-begin`, `study-stop`) when no Hammerspoon
+  listens.
+- The item is named `listen`.
 
 ## Permissions
 

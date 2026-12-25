@@ -1631,6 +1631,7 @@ export class MainLayer {
         this.speech?.forgetSender()
         this.desk?.forgetSender()
         this.senderMuted = undefined
+        this.settings?.senderGone()
         // Nobody records you any more.
         this.accompany.refresh()
       },
