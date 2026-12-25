@@ -76,7 +76,7 @@ export const GESTURE_SETTLE_MS = 100
 export const SWAP_DOWN_MS = GESTURE_SETTLE_MS
 /** The fade of such a change, which starts when she is down. */
 export const SWAP_FADE_MS = 90
-/** How far down she presses, as a share of her height. */
+/** How far down her upper body goes, as a share of her height. */
 export const SWAP_SINK = 0.03
 /** She stays down this long: the fade, and a slow frame or two before it starts. */
 const SWAP_HOLD_MS = 120

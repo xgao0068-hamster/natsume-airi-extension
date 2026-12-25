@@ -3,7 +3,8 @@ import type { MotionState } from './pose-motion'
 
 import { describe, expect, it } from 'vitest'
 
-import { APEX_HOLD_MS, CATCH_MS, createFlight, LAND_HEAVY_MS, LAND_LIGHT_MS, REBOUND_RISE_MS, REBOUND_SETTLE_MS, REBOUND_STRETCH, reboundAt } from './flight'
+import { MAX_BEND, MAX_DIP } from './figure-motion'
+import { APEX_HOLD_MS, CATCH_MS, createFlight, LAND_HEAVY_MS, LAND_LIGHT_MS, REBOUND_DRAW_UP, REBOUND_RISE_MS, REBOUND_SETTLE_MS, reboundAt } from './flight'
 
 /** Sends one motion message and steps a flight at 60 frames a second for a while, as the scene does. */
 function driver(options: { reducedMotion?: boolean } = {}) {
@@ -88,12 +89,12 @@ describe('the phases of a throw (PRO-1235)', () => {
 })
 
 describe('what the body shows in each phase (PRO-1235)', () => {
-  it('leans into the flight and is drawn out, with the loose ends dragged down and the arms back', () => {
+  it('leans into the flight and draws up, with the loose ends dragged down and the arms back', () => {
     for (const side of [1, -1]) {
       const { rise } = throwUp(driver(), 600 * side)
       const last = rise.at(-1)!
       expect(Math.sign(last.body.bend!)).toBe(side)
-      expect(last.body.sy).toBeGreaterThan(0.02)
+      expect(last.body.dip).toBeLessThan(-0.005)
       expect(last.lift).toBeLessThan(-0.5)
       expect(last.values.armL).toBeLessThan(-0.3)
     }
@@ -102,7 +103,7 @@ describe('what the body shows in each phase (PRO-1235)', () => {
   it('curls up with wide eyes at the top', () => {
     const { apex } = throwUp(driver())
     const last = apex.at(-1)!
-    expect(last.body.sy).toBeLessThan(-0.05)
+    expect(last.body.dip).toBeGreaterThan(0.035)
     expect(last.values.eyeOpenL).toBeGreaterThan(0.3)
   })
 
@@ -118,12 +119,15 @@ describe('what the body shows in each phase (PRO-1235)', () => {
     expect(turns(2400)).toBeGreaterThan(turns(300) + 4)
   })
 
-  it('is pressed flat toward what she hits, and springs back', () => {
-    for (const [kind, key] of [['wall', 'sx'], ['ceiling', 'sy']] as const) {
+  it('turns away from a wall that she hits, and ducks under a ceiling', () => {
+    for (const kind of ['wall', 'ceiling'] as const) {
       const t = driver()
       t.run('air', { vx: 1200, vy: -1200 }, 300)
       const bump = t.run('air', { vx: -300, vy: 100, impact: { kind, vx: 1200, vy: -1200 } }, 250)
-      expect(Math.min(...of(bump, frame => frame.body[key])), kind).toBeLessThan(-0.07)
+      if (kind === 'wall')
+        expect(Math.min(...of(bump, frame => frame.body.bend))).toBeLessThan(-3)
+      else
+        expect(Math.max(...of(bump, frame => frame.body.dip))).toBeGreaterThan(0.035)
       expect(Math.min(...of(bump, frame => frame.values.eyeOpenL)), kind).toBeLessThan(-0.6)
     }
   })
@@ -153,18 +157,18 @@ describe('the landing (PRO-1235)', () => {
   it('is a short bend of the knees after a soft one', () => {
     const frames = landing(700)
     expect(lasts(frames)).toBeLessThanOrEqual(LAND_LIGHT_MS)
-    const lowest = Math.min(...of(frames, frame => frame.body.sy))
-    expect(lowest).toBeLessThan(-0.03)
-    expect(lowest).toBeGreaterThanOrEqual(-0.12)
+    const lowest = Math.max(...of(frames, frame => frame.body.dip))
+    expect(lowest).toBeGreaterThan(0.02)
+    expect(lowest).toBeLessThanOrEqual(MAX_DIP)
   })
 
   it('is low for a moment after a hard one, sways twice, and stands up', () => {
     const frames = landing(2200)
     expect(lasts(frames)).toBeGreaterThan(LAND_LIGHT_MS * 2)
-    const heights = of(frames, frame => frame.body.sy)
-    expect(Math.min(...heights)).toBeLessThan(-0.12)
-    expect(Math.min(...heights)).toBeGreaterThanOrEqual(-0.22)
-    expect(heights.filter(value => value < -0.17).length * 16).toBeLessThan(250)
+    const dips = of(frames, frame => frame.body.dip)
+    expect(Math.max(...dips)).toBeGreaterThan(0.06)
+    expect(Math.max(...dips)).toBeLessThanOrEqual(MAX_DIP)
+    expect(dips.filter(value => value > 0.08).length * 16).toBeLessThan(250)
     const bends = of(frames, frame => frame.body.bend)
     expect(Math.max(...bends)).toBeGreaterThan(2)
     expect(Math.min(...bends)).toBeLessThan(-2)
@@ -213,16 +217,18 @@ describe('caught, calm, and reduced motion (PRO-1235)', () => {
     expect(reduced.frames.every(frame => frame.yaw === undefined && frame.lift === 0)).toBe(true)
   })
 
-  it('changes a side by a tenth in the air, a little more at the top and at a hit, and the most on a hard landing', () => {
+  it('dips and turns a little in the air, a little more at a hit, and the most on a hard landing', () => {
     const t = driver()
     const { launch, rise, apex, fall } = throwUp(t, 2000)
     const hit = t.run('air', { vx: -500, vy: 2400, impact: { kind: 'wall', vx: 2000, vy: 2400 } }, 300)
     const land = t.run('landing', { impact: { kind: 'land', vx: 0, vy: 2600 } }, 1400)
-    const most = (frames: FlightFrame[]) => Math.max(...frames.flatMap(frame => [Math.abs(frame.body.sx ?? 0), Math.abs(frame.body.sy ?? 0)]))
-    expect(most([...launch, ...rise, ...fall])).toBeLessThanOrEqual(0.12)
-    expect(most(launch)).toBeLessThanOrEqual(0.1 + 1e-9)
-    expect(most([...apex, ...hit])).toBeLessThanOrEqual(0.12 + 1e-9)
-    expect(most(land)).toBeLessThanOrEqual(0.22 + 1e-9)
+    const dip = (frames: FlightFrame[]) => Math.max(...of(frames, frame => Math.abs(frame.body.dip ?? 0)))
+    expect(dip([...launch, ...rise])).toBeLessThanOrEqual(0.02 + 1e-9)
+    expect(dip([...apex, ...fall, ...hit])).toBeLessThanOrEqual(0.07)
+    expect(dip(land)).toBeGreaterThan(0.07)
+    expect(dip(land)).toBeLessThanOrEqual(MAX_DIP)
+    for (const { body } of [...launch, ...rise, ...apex, ...fall, ...hit, ...land])
+      expect(Math.abs(body.bend ?? 0)).toBeLessThanOrEqual(MAX_BEND)
   })
 })
 
@@ -253,10 +259,9 @@ describe('the body around the art of the air (PRO-1293)', () => {
     expect(Math.min(...of(thrown(false).land, frame => frame.values.headY))).toBeLessThan(-0.35)
   })
 
-  it('presses and bends the whole picture much less, and keeps the two sways after a hard landing', () => {
+  it('dips and turns her much less, and keeps the two sways after a hard landing', () => {
     const [art, plain] = [thrown(true), thrown(false)]
-    for (const read of [(frame: FlightFrame) => frame.body.sy, (frame: FlightFrame) => frame.body.sx])
-      expect(most([...art.air, ...art.land], read)).toBeLessThan(most([...plain.air, ...plain.land], read) * 0.3)
+    expect(most([...art.air, ...art.land], frame => frame.body.dip)).toBeLessThan(most([...plain.air, ...plain.land], frame => frame.body.dip) * 0.3)
     expect(most(art.air, frame => frame.body.bend)).toBeLessThan(most(plain.air, frame => frame.body.bend) * 0.45)
     const bends = of(art.land, frame => frame.body.bend)
     expect(Math.max(...bends)).toBeGreaterThan(2)
@@ -281,16 +286,17 @@ describe('the body around the art of the air (PRO-1293)', () => {
     expect(step(0)).toBeGreaterThan(step(-48))
     expect(step(0)).toBeGreaterThan(step(48))
     expect(reboundAt(-REBOUND_RISE_MS / 2)).toBe(0)
-    expect(reboundAt(REBOUND_RISE_MS / 2)).toBeCloseTo(REBOUND_STRETCH)
+    expect(reboundAt(REBOUND_RISE_MS / 2)).toBeCloseTo(REBOUND_DRAW_UP)
     expect(reboundAt(REBOUND_RISE_MS / 2 + REBOUND_SETTLE_MS)).toBe(0)
 
     const { land } = thrown(true)
     const change = land.findIndex(frame => frame.art === undefined)
-    const heights = of(land, frame => frame.body.sy)
+    // How far up: the other way from the dip.
+    const heights = of(land, frame => -(frame.body.dip ?? 0))
     expect(heights[change]).toBeGreaterThan(heights[change - 1]!)
     expect(heights[change + 1]).toBeGreaterThan(heights[change]!)
-    expect(Math.max(...heights.slice(change))).toBeGreaterThan(REBOUND_STRETCH * 0.8)
-    expect(heights.at(-1)).toBe(0)
+    expect(Math.max(...heights.slice(change))).toBeGreaterThan(REBOUND_DRAW_UP * 0.8)
+    expect(heights.at(-1)).toBeCloseTo(0)
     expect(land[change]!.airborne).toBe(false)
   })
 
@@ -366,10 +372,10 @@ describe('the throw follows the flight (PRO-1246)', () => {
     const t = driver()
     t.run('air', { vx: speed, vy: 0 }, 300)
     const bump = t.run('air', { vx: -speed / 2, vy: 0, impact: { kind: 'wall', vx: speed, vy: 0 } }, 250)
-    return -Math.min(...of(bump, frame => frame.body.sx))
+    return -Math.min(...of(bump, frame => frame.body.bend))
   }
 
-  it('is pressed flatter by a faster hit', () => {
+  it('turns further away from a faster hit', () => {
     expect(pressOf(1200)).toBeGreaterThan(pressOf(350) * 1.8)
   })
 

@@ -8,8 +8,8 @@
  * motion stays. -1 is a closed eye, 0 is no change, and a value above 0 opens the eye wider.
  *
  * The motion is mostly in the head, body, and arm channels. An action also has `body` tracks: a bend of
- * the upper body, a fold forward, a slide, a small tilt, and a small squash or stretch of the whole
- * character (see `figure-motion.ts`). An action writes `sy` only, and the other side goes against it.
+ * the upper body at the belt, a move of the upper body down or aside, a slide, a small tilt, and a hop (see
+ * `figure-motion.ts`). None of them changes the length or the width of a part of her: her bones do not give.
  *
  * The tracks give the shape in time. The performer makes the body and the arms follow the head a little
  * later, and lets each of them swing past its place once and settle.
@@ -119,9 +119,6 @@ export const CHANNEL_GROUPS: Readonly<Partial<Record<Channel, MotionGroup>>> = O
   armL: 'arm',
   armR: 'arm',
 })
-
-/** The most that an action changes a side of her, unless the action says more. */
-export const DEFAULT_SQUASH = 0.06
 
 /** While she speaks, the mouth belongs to the speech. A face and an action leave these channels alone. */
 export const SPEECH_CHANNELS: ReadonlySet<Channel> = new Set<Channel>(['mouthOpen', 'mouthO', 'funnel', 'jaw', 'puff'])
@@ -360,8 +357,6 @@ export interface ActionDefinition extends ActionTracks {
   lively?: boolean
   label: string
   durationMs: number
-  /** The most that this action changes her height or her width, as a share. */
-  squash: number
   /** It may be played with left and right changed. */
   mirror?: boolean
   /** The chest and the knees start with the head, not after it, so she moves at once after a click. */
@@ -406,7 +401,7 @@ function both(channel: 'eyeOpen', track: Track): Partial<Record<Channel, Track>>
   return { [`${channel}L`]: track, [`${channel}R`]: track }
 }
 
-type ActionExtra = Partial<Pick<ActionDefinition, 'yaw' | 'front' | 'squash' | 'mirror' | 'stiffness' | 'cues' | 'lively' | 'bodyFirst' | 'ownFace'>>
+type ActionExtra = Partial<Pick<ActionDefinition, 'yaw' | 'front' | 'mirror' | 'stiffness' | 'cues' | 'lively' | 'bodyFirst' | 'ownFace'>>
 
 function action(
   name: ActionName,
@@ -415,7 +410,7 @@ function action(
   body?: BodyTracks,
   extra: ActionExtra = {},
 ): ActionDefinition {
-  return { label, durationMs: ACTION_MS[name], tracks, ...(body ? { body } : {}), squash: DEFAULT_SQUASH, ...extra }
+  return { label, durationMs: ACTION_MS[name], tracks, ...(body ? { body } : {}), ...extra }
 }
 
 /** A turn to one side: `side` is -1 for the left and 1 for the right. */
@@ -427,14 +422,14 @@ function turn(name: 'turnLeft' | 'turnRight', label: string, side: -1 | 1): Acti
     {
       x: keys([0.06, -2 * side], [0.16, 5 * side], [0.8, 5 * side], [0.91, -1 * side]),
       bend: keys([0.06, -2 * side], [0.18, 5 * side], [0.8, 4 * side], [0.91, -1 * side]),
-      // A squeeze around the change of direction, out and back.
-      sx: keys([0.12, -0.055], [0.22, 0.012], [0.74, 0], [0.82, -0.055], [0.9, 0.012]),
+      // A bob around the change of direction, down and up.
+      dip: keys([0.12, 0.024], [0.22, -0.004], [0.74, 0], [0.82, 0.024], [0.9, -0.004]),
     },
     {
       yaw: [[0.12, 45 * side], [0.82, 0]],
       front: {
         tracks: { headX: hold(side, 0.2, 0.75), bodyX: hold(side, 0.2, 0.75), headZ: hold(0.25 * side, 0.2, 0.75), gazeX: hold(0.9 * side, 0.15, 0.75) },
-        body: { x: keys([0.06, -2 * side], [0.2, 10 * side], [0.75, 10 * side], [0.9, -1 * side]), bend: keys([0.06, -2 * side], [0.22, 8 * side], [0.75, 7 * side], [0.9, -1.5 * side]) },
+        body: { x: keys([0.06, -2 * side], [0.2, 10 * side], [0.75, 10 * side], [0.9, -1 * side]), bend: keys([0.06, -2 * side], [0.22, 6 * side], [0.75, 5.5 * side], [0.9, -1.2 * side]) },
       },
     },
   )
@@ -495,8 +490,8 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armR: keys([0.1, -0.3], [0.3, 0.9], [0.46, -0.5], [0.6, 0.2]),
   }, {
     lift: keys([0.18, 0], [0.31, 0.11], [0.44, 0], [0.5, 0.02], [0.56, 0]),
-    sy: keys([0.14, -0.09], [0.22, 0.05], [0.31, 0.02], [0.46, -0.085], [0.56, 0.035], [0.66, -0.01]),
-  }, { squash: 0.1, stiffness: 2.2, lively: true, cues: [[0.24, { mark: 'sparkle' }]] }),
+    dip: keys([0.14, 0.058], [0.22, -0.013], [0.31, -0.005], [0.46, 0.055], [0.56, -0.009], [0.66, 0.007]),
+  }, { stiffness: 2.2, lively: true, cues: [[0.24, { mark: 'sparkle' }]] }),
   hopTwice: action('hopTwice', '开心连跳两下', {
     ...acting('hopTwice', [0, 'smile'], [0.2, 'bliss'], [0.68, STARRY], [0.8, 'awkward']),
     headY: keys([0.08, -0.45], [0.22, 0.5], [0.34, -0.4], [0.48, 0.65], [0.63, -0.5], [0.72, 0.15]),
@@ -505,9 +500,9 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armR: keys([0.22, 0.9], [0.34, -0.4], [0.48, 1], [0.63, -0.5], [0.72, 0.2]),
   }, {
     lift: keys([0.13, 0], [0.22, 0.08], [0.31, 0], [0.38, 0], [0.48, 0.12], [0.59, 0], [0.65, 0.02], [0.7, 0]),
-    sy: keys([0.09, -0.08], [0.16, 0.045], [0.33, -0.085], [0.41, 0.05], [0.48, 0.025], [0.62, -0.095], [0.71, 0.04], [0.8, -0.012]),
+    dip: keys([0.09, 0.052], [0.16, -0.011], [0.33, 0.055], [0.41, -0.013], [0.48, -0.006], [0.62, 0.062], [0.71, -0.01], [0.8, 0.008]),
     bend: keys([0.22, -3], [0.48, 3.5], [0.66, -1.5]),
-  }, { squash: 0.1, stiffness: 2.2, lively: true, cues: [[0.2, { mark: 'note' }], [0.48, { mark: 'flower' }]] }),
+  }, { stiffness: 2.2, lively: true, cues: [[0.2, { mark: 'note' }], [0.48, { mark: 'flower' }]] }),
   spin: action('spin', '转一圈', {
     ...acting('spin', [0, 'expectant'], [0.3, 'bliss'], [0.7, 'startled'], [0.82, 'serious']),
     headZ: keys([0.08, 0.45], [0.2, -0.55], [0.5, -0.4], [0.68, -0.5], [0.77, 0.55], [0.86, -0.15]),
@@ -517,9 +512,8 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
   }, {
     bend: keys([0.08, 4], [0.22, -3], [0.66, -3], [0.76, 6], [0.86, -2.5], [0.93, 1]),
     lift: keys([0.14, 0], [0.28, 0.05], [0.5, 0.02], [0.64, 0.045], [0.72, 0]),
-    sy: keys([0.1, -0.055], [0.26, 0.04], [0.66, 0.025], [0.75, -0.055], [0.85, 0.02]),
+    dip: keys([0.1, 0.036], [0.26, -0.01], [0.66, -0.006], [0.75, 0.036], [0.85, -0.005]),
   }, {
-    squash: 0.08,
     stiffness: 1.8,
     lively: true,
     cues: [[0.3, { mark: 'note' }], [0.71, { mark: 'sweat' }]],
@@ -543,7 +537,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     x: keys([0.08, 3], [0.19, -10], [0.31, 10], [0.43, -10], [0.55, 10], [0.67, -12], [0.78, 2]),
     bend: keys([0.19, 3.5], [0.31, -3.5], [0.43, 3.5], [0.55, -3.5], [0.67, 4.5], [0.79, -1]),
     lift: keys([0.1, 0], [0.13, 0.025], [0.19, 0], [0.25, 0.025], [0.31, 0], [0.37, 0.025], [0.43, 0], [0.49, 0.025], [0.55, 0], [0.61, 0.035], [0.67, 0]),
-    sy: keys([0.13, 0.025], [0.19, -0.045], [0.25, 0.025], [0.31, -0.045], [0.37, 0.025], [0.43, -0.045], [0.49, 0.025], [0.55, -0.045], [0.61, 0.03], [0.67, -0.055], [0.77, 0.012]),
+    dip: keys([0.13, -0.006], [0.19, 0.029], [0.25, -0.006], [0.31, 0.029], [0.37, -0.006], [0.43, 0.029], [0.49, -0.006], [0.55, 0.029], [0.61, -0.007], [0.67, 0.036], [0.77, -0.003]),
   }, { mirror: true, stiffness: 2, lively: true, cues: [[0.2, { mark: 'note' }]] }),
   fidget: action('fidget', '踮脚小跺步', {
     ...acting('fidget', [0, 'worried'], [0.3, 'aggrieved'], [0.62, 'puffed'], [0.78, 'awkward']),
@@ -553,7 +547,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armR: through(-0.6, 0.6, -0.7, 0.7, -0.6, 0.4, -0.2),
   }, {
     lift: keys([0.1, 0], [0.17, 0.035], [0.22, 0.008], [0.28, 0.035], [0.33, 0.008], [0.39, 0.04], [0.44, 0.008], [0.5, 0.04], [0.55, 0.008], [0.61, 0.045], [0.67, 0]),
-    sy: keys([0.08, -0.04], [0.17, 0.045], [0.22, -0.02], [0.28, 0.045], [0.33, -0.02], [0.39, 0.05], [0.44, -0.02], [0.5, 0.05], [0.55, -0.02], [0.61, 0.055], [0.69, -0.055], [0.8, 0.012]),
+    dip: keys([0.08, 0.026], [0.17, -0.011], [0.22, 0.013], [0.28, -0.011], [0.33, 0.013], [0.39, -0.013], [0.44, 0.013], [0.5, -0.013], [0.55, 0.013], [0.61, -0.014], [0.69, 0.036], [0.8, -0.003]),
     x: keys([0.17, -4], [0.28, 4], [0.39, -4], [0.5, 4], [0.61, -3]),
   }, { mirror: true, stiffness: 2.4, lively: true, cues: [[0.14, { mark: 'sweat' }]] }),
   huffStomp: action('huffStomp', '鼓腮跺一下脚', {
@@ -565,9 +559,9 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armR: keys([0.3, 0.8], [0.41, -0.8], [0.52, 0.2]),
   }, {
     lift: keys([0.18, 0], [0.31, 0.07], [0.35, 0.065], [0.4, 0]),
-    sy: keys([0.14, -0.035], [0.3, 0.05], [0.42, -0.095], [0.51, 0.03], [0.6, -0.015]),
+    dip: keys([0.14, 0.023], [0.3, -0.013], [0.42, 0.062], [0.51, -0.007], [0.6, 0.01]),
     x: keys([0.4, 0], [0.43, -3], [0.46, 3], [0.49, -2], [0.52, 0]),
-  }, { squash: 0.1, mirror: true, stiffness: 2.4, lively: true, cues: [[0.41, { mark: 'vein' }], [0.54, { mark: 'dust' }]] }),
+  }, { mirror: true, stiffness: 2.4, lively: true, cues: [[0.41, { mark: 'vein' }], [0.54, { mark: 'dust' }]] }),
   sneeze: action('sneeze', '打喷嚏', {
     // The nose itches, she draws breath twice, holds it, and it comes.
     ...acting('sneeze', [0, 'puzzled'], [0.14, 'yawn'], [0.4, 'brace'], [0.52, { ...FACES.squeeze.channels, mouthOpen: 0.95, jaw: 0.7 }], [0.66, 'startled'], [0.8, 'blank']),
@@ -578,10 +572,9 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armL: keys([0.42, 0.4], [0.55, -0.7], [0.68, 0.9], [0.8, 0.2]),
     armR: keys([0.42, 0.4], [0.55, -0.7], [0.68, 0.9], [0.8, 0.2]),
   }, {
-    sy: keys([0.18, 0.025], [0.24, 0.01], [0.36, 0.055], [0.5, 0.06], [0.55, -0.095], [0.63, -0.04], [0.7, 0.045], [0.8, -0.012]),
-    bow: keys([0.5, 0], [0.55, 0.07], [0.62, 0.045], [0.7, 0]),
+    dip: keys([0.18, -0.006], [0.24, -0.003], [0.36, -0.014], [0.5, -0.015], [0.55, 0.085], [0.63, 0.052], [0.7, -0.012], [0.8, 0.006]),
     lift: keys([0.62, 0], [0.69, 0.05], [0.76, 0]),
-  }, { squash: 0.1, stiffness: 2.2, lively: true, cues: [[0.54, { say: '哈啾！', burst: true }], [0.66, { mark: 'exclaimDouble' }], [0.8, { mark: 'sweat' }]] }),
+  }, { stiffness: 2.2, lively: true, cues: [[0.54, { say: '哈啾！', burst: true }], [0.66, { mark: 'exclaimDouble' }], [0.8, { mark: 'sweat' }]] }),
   hiccup: action('hiccup', '打嗝', {
     ...acting('hiccup', [0, 'blank'], [0.14, 'surprised'], [0.34, 'puzzled'], [0.64, 'aggrieved'], [0.82, 'serious']),
     headY: keys([0.1, -0.15], [0.15, 0.55], [0.24, -0.1], [0.38, -0.15], [0.43, 0.6], [0.52, -0.1], [0.66, -0.15], [0.71, 0.75], [0.8, -0.2]),
@@ -591,8 +584,8 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armR: keys([0.15, 0.5], [0.24, 0], [0.43, 0.6], [0.52, 0], [0.71, 0.8]),
   }, {
     lift: keys([0.11, 0], [0.15, 0.035], [0.2, 0], [0.39, 0], [0.43, 0.04], [0.48, 0], [0.67, 0], [0.71, 0.055], [0.77, 0]),
-    sy: keys([0.11, -0.025], [0.15, 0.06], [0.21, -0.045], [0.27, 0], [0.39, -0.025], [0.43, 0.065], [0.49, -0.05], [0.55, 0], [0.67, -0.03], [0.71, 0.075], [0.78, -0.06], [0.86, 0.012]),
-  }, { squash: 0.09, stiffness: 2.8, lively: true, cues: [[0.14, { say: '嗝' }], [0.42, { say: '嗝' }], [0.7, { say: '嗝！' }]] }),
+    dip: keys([0.11, 0.016], [0.15, -0.015], [0.21, 0.029], [0.27, 0], [0.39, 0.016], [0.43, -0.016], [0.49, 0.033], [0.55, 0], [0.67, 0.019], [0.71, -0.019], [0.78, 0.039], [0.86, -0.003]),
+  }, { stiffness: 2.8, lively: true, cues: [[0.14, { say: '嗝' }], [0.42, { say: '嗝' }], [0.7, { say: '嗝！' }]] }),
   popUp: action('popUp', '沉下去再冒出头', {
     ...acting('popUp', [0, 'mischief'], [0.3, 'blank'], [0.44, STARRY], [0.62, 'bliss'], [0.8, 'serious']),
     headY: keys([0.1, 0.3], [0.2, -0.5], [0.4, 0.1], [0.5, 0.45], [0.66, -0.2], [0.76, 0.2]),
@@ -604,8 +597,8 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     // Down, a wait, her eyes over the edge, a look, and up with a hop.
     sink: keys([0.11, 0], [0.24, 0.78], [0.38, 0.78], [0.46, 0.6], [0.6, 0.6], [0.64, 0.68], [0.7, 0]),
     lift: keys([0.66, 0], [0.73, 0.09], [0.81, 0]),
-    sy: keys([0.09, -0.06], [0.18, 0.045], [0.3, 0], [0.62, 0], [0.64, -0.05], [0.71, 0.05], [0.82, -0.085], [0.91, 0.025]),
-  }, { squash: 0.1, mirror: true, stiffness: 2, lively: true, cues: [[0.45, { mark: 'sparkle' }], [0.74, { mark: 'flower' }]] }),
+    dip: keys([0.09, 0.039], [0.18, -0.011], [0.3, 0], [0.62, 0], [0.64, 0.033], [0.71, -0.013], [0.82, 0.055], [0.91, -0.006]),
+  }, { mirror: true, stiffness: 2, lively: true, cues: [[0.45, { mark: 'sparkle' }], [0.74, { mark: 'flower' }]] }),
   halfHide: action('halfHide', '躲一半探头', {
     ...acting('halfHide', [0, 'shy'], [0.26, 'worried'], [0.42, 'expectant'], [0.66, 'startled'], [0.8, 'awkward']),
     headZ: keys([0.14, -0.2], [0.38, -0.1], [0.48, 0.85], [0.62, 0.75], [0.69, -0.2], [0.8, 0]),
@@ -615,9 +608,9 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armR: keys([0.2, 0.7], [0.62, 0.6], [0.72, -0.3]),
   }, {
     sink: keys([0.1, 0], [0.22, 0.56], [0.36, 0.52], [0.46, 0.4], [0.62, 0.4], [0.68, 0.66], [0.73, 0.64], [0.84, 0]),
-    bend: keys([0.34, -3], [0.48, 9], [0.62, 8], [0.7, -2], [0.84, 0]),
+    bend: keys([0.34, -2], [0.48, 6], [0.62, 5.5], [0.7, -1.5], [0.84, 0]),
     x: keys([0.38, -3], [0.48, 14], [0.62, 12], [0.7, -2]),
-    sy: keys([0.08, 0.025], [0.22, -0.055], [0.34, 0.01], [0.84, 0.045], [0.93, -0.03]),
+    dip: keys([0.08, -0.006], [0.22, 0.036], [0.34, -0.003], [0.84, -0.011], [0.93, 0.019]),
   }, { mirror: true, stiffness: 1.8, lively: true, cues: [[0.66, { mark: 'exclaim' }]] }),
   nodOff: action('nodOff', '困得打晃再站直', {
     ...acting('nodOff', [0, DROWSY], [0.3, 'sleepy'], [0.66, 'startled'], [0.78, 'serious']),
@@ -627,8 +620,8 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armL: keys([0.62, 0], [0.69, 0.9], [0.78, -0.2]),
     armR: keys([0.62, 0], [0.69, 0.9], [0.78, -0.2]),
   }, {
-    bend: keys([0.2, 6], [0.4, -6.5], [0.61, 8], [0.69, -3], [0.77, 0]),
-    sy: keys([0.4, -0.02], [0.61, -0.05], [0.68, 0.055], [0.77, -0.02], [0.85, 0.008]),
+    bend: keys([0.2, 4.5], [0.4, -5], [0.61, 6], [0.69, -2], [0.77, 0]),
+    dip: keys([0.4, 0.013], [0.61, 0.033], [0.68, -0.014], [0.77, 0.013], [0.85, -0.002]),
     lift: keys([0.63, 0], [0.69, 0.035], [0.74, 0]),
   }, { mirror: true, lively: true, cues: [[0.12, { mark: 'zzz' }], [0.66, { mark: 'exclaim' }]] }),
   starryEyes: action('starryEyes', '眼睛发亮往前探', {
@@ -639,9 +632,9 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armL: keys([0.32, 0.8], [0.48, 0.4], [0.58, 0.8], [0.76, 0]),
     armR: keys([0.32, 0.8], [0.48, 0.4], [0.58, 0.8], [0.76, 0]),
   }, {
-    sy: keys([0.14, -0.045], [0.3, 0.075], [0.4, 0.055], [0.48, 0.07], [0.66, 0.06], [0.78, -0.035], [0.88, 0.01]),
+    dip: keys([0.14, 0.03], [0.3, -0.018], [0.4, -0.012], [0.48, -0.017], [0.66, -0.014], [0.78, 0.022], [0.88, -0.003]),
     lift: keys([0.2, 0], [0.3, 0.035], [0.38, 0.015], [0.46, 0.03], [0.54, 0]),
-  }, { squash: 0.08, stiffness: 1.6, lively: true, cues: [[0.24, { mark: 'sparkle' }], [0.46, { mark: 'heart' }]] }),
+  }, { stiffness: 1.6, lively: true, cues: [[0.24, { mark: 'sparkle' }], [0.46, { mark: 'heart' }]] }),
   puffChest: action('puffChest', '得意挺胸晃两下', {
     ...acting('puffChest', [0, 'smile'], [0.18, 'smug'], [0.44, 'bliss'], [0.74, 'awkward']),
     lean: keys([0.1, 0.4], [0.24, -0.8], [0.66, -0.7], [0.78, 0.25], [0.88, 0]),
@@ -650,7 +643,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     bust: keys([0.1, -0.3], [0.24, 1], [0.66, 0.8], [0.78, -0.2]),
     bodyZ: keys([0.34, 0.4], [0.48, -0.4], [0.62, 0.35], [0.74, -0.1]),
   }, {
-    sy: keys([0.1, -0.045], [0.24, 0.06], [0.66, 0.045], [0.77, -0.035], [0.87, 0.01]),
+    dip: keys([0.1, 0.029], [0.24, -0.015], [0.66, -0.011], [0.77, 0.023], [0.87, -0.003]),
     bend: keys([0.34, 5], [0.48, -5], [0.62, 4.5], [0.74, -1.5]),
     lift: keys([0.18, 0], [0.26, 0.025], [0.32, 0]),
   }, { mirror: true, stiffness: 1.4, lively: true, cues: [[0.24, { mark: 'sparkle' }], [0.74, { mark: 'sweat' }]] }),
@@ -665,7 +658,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
   }, {
     bend: keys([0.14, 2.5], [0.26, -5], [0.4, 5], [0.54, -5], [0.68, 4], [0.8, -1]),
     x: keys([0.26, -4], [0.4, 4], [0.54, -4], [0.68, 3]),
-    sy: keys([0.14, -0.055], [0.7, -0.045], [0.82, 0.03], [0.91, -0.008]),
+    dip: keys([0.14, 0.036], [0.7, 0.029], [0.82, -0.007], [0.91, 0.005]),
   }, { mirror: true, stiffness: 1.4, lively: true, cues: [[0.3, { mark: 'blush' }], [0.5, { mark: 'flower' }]] }),
   jumpBack: action('jumpBack', '吃惊往后蹦半步', {
     ...acting('jumpBack', [0, 'startled'], [0.42, 'surprised'], [0.62, 'relieved'], [0.8, 'serious']),
@@ -677,9 +670,9 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
   }, {
     x: keys([0.06, -2], [0.24, 12], [0.6, 11], [0.76, -2], [0.86, 0]),
     lift: keys([0.07, 0], [0.19, 0.08], [0.31, 0]),
-    bend: keys([0.06, -2], [0.22, 8], [0.4, 5], [0.6, 4], [0.76, -2], [0.88, 0]),
-    sy: keys([0.06, -0.05], [0.17, 0.055], [0.34, -0.085], [0.46, 0.035], [0.56, -0.01]),
-  }, { squash: 0.1, mirror: true, stiffness: 2.2, lively: true, cues: [[0.34, { mark: 'dust' }]] }),
+    bend: keys([0.06, -1.5], [0.22, 5.5], [0.4, 3.5], [0.6, 3], [0.76, -1.5], [0.88, 0]),
+    dip: keys([0.06, 0.033], [0.17, -0.014], [0.34, 0.055], [0.46, -0.009], [0.56, 0.007]),
+  }, { mirror: true, stiffness: 2.2, lively: true, cues: [[0.34, { mark: 'dust' }]] }),
 }
 
 /** Laughing behind the hand: the eyes shut in a smile, and red cheeks. */
@@ -715,7 +708,7 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
     bodyZ: timed('wave', [420, -0.09], [1200, -0.05], [1900, -0.08], [2600, -0.02]),
   }, {
     // She presses down, springs up into the wave, and sways with its beats, each less than the one before.
-    sy: timed('wave', [60, -0.046], [100, -0.046], [300, 0.044], [430, 0.036], [720, -0.006], [1050, 0.014], [1400, -0.008], [1800, 0.006], [2600, 0], [2760, -0.014], [2890, 0.006]),
+    dip: timed('wave', [60, 0.03], [100, 0.03], [300, -0.012], [430, -0.01], [720, 0.004], [1050, -0.004], [1400, 0.005], [1800, -0.002], [2600, 0], [2760, 0.009], [2890, -0.002]),
     bend: timed('wave', [120, -1.1], [430, 5.2], [780, -4.6], [1120, 3.8], [1460, -2.9], [1800, 2], [2200, -1.2], [2600, 0.9], [2820, -0.35]),
     sway: timed('wave', [430, 2.8], [780, -2.6], [1120, 2.1], [1460, -1.6], [1800, 1.1], [2200, -0.4]),
   }, {
@@ -738,7 +731,7 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
     bodyZ: timed('chin', [700, 0.08], [1300, 0.06], [5600, 0.075], [7400, 0.02]),
   }, {
     // Her weight sinks into the arm, and rocks once while she rests on it.
-    sy: timed('chin', [200, 0.006], [700, -0.042], [1300, -0.038], [3700, -0.038], [4150, -0.022], [4650, -0.044], [5300, -0.037], [7400, -0.037], [7650, 0.012], [7850, -0.004]),
+    dip: timed('chin', [200, -0.002], [700, 0.03], [1300, 0.027], [3700, 0.027], [4150, 0.014], [4650, 0.031], [5300, 0.026], [7400, 0.026], [7650, -0.004], [7850, 0.002]),
     bend: timed('chin', [150, 0.5], [700, -5.1], [1300, -4.7], [3700, -4.7], [4150, -2.2], [4650, -5.3], [5300, -4.6], [7400, -4.6], [7650, 0.9], [7850, -0.3]),
   }, {
     // She thinks, with her eyes up to a side and her mouth pressed; then she has it; then she smiles.
@@ -765,7 +758,7 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
     bodyZ: timed('hips', [560, -0.1], [2600, -0.065], [3600, 0]),
   }, {
     // She presses down and draws up, pushes her hips to one side, and then puts her weight on the other.
-    sy: timed('hips', [100, -0.044], [160, -0.044], [420, 0.032], [900, 0.023], [1800, 0.022], [2000, -0.015], [2250, 0.026], [3300, 0.02], [3620, -0.012], [3820, 0.005]),
+    dip: timed('hips', [100, 0.031], [160, 0.031], [420, -0.012], [900, -0.008], [1800, -0.008], [2000, 0.011], [2250, -0.009], [3300, -0.007], [3620, 0.009], [3820, -0.002]),
     bend: timed('hips', [150, 0.9], [520, -4.9], [1700, -4.6], [2150, 4.7], [3200, 4.4], [3620, -1.1], [3820, 0.35]),
     sway: timed('hips', [150, -0.6], [520, 4.4], [1700, 4.1], [2150, -4.3], [3200, -4], [3620, 0.7], [3820, -0.2]),
   }, {
@@ -791,7 +784,7 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
     bodyY: through(0.45, -0.25, 0.4, -0.2, 0.3),
   }, {
     // Her shoulders hop, and her body goes down and up with each breath of the laugh. It reads without the hand.
-    sy: keys([0.16, -0.055], [0.28, 0.03], [0.4, -0.05], [0.52, 0.025], [0.64, -0.042], [0.76, 0.018]),
+    dip: keys([0.16, 0.036], [0.28, -0.007], [0.4, 0.033], [0.52, -0.006], [0.64, 0.027], [0.76, -0.004]),
   }),
   shush: action('shush', GESTURES.shush.label, {
     ...acting('shush', [0.06, HUSHING], [0.82, 'smile']),
@@ -823,8 +816,9 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
     headZ: hold(0.08, 0.3, 0.7),
     lean: keys([0.4, -0.3], [0.62, -0.25], [0.88, 0.06]),
   }, {
-    // She grows as the arms go up, and settles when they are down again.
-    sy: keys([0.14, -0.015], [0.42, 0.04], [0.62, 0.035], [0.86, -0.03], [0.94, 0.008]),
+    // She comes up on her toes as the arms go up, and settles when they are down again.
+    dip: keys([0.14, 0.01], [0.42, -0.015], [0.62, -0.013], [0.86, 0.02], [0.94, -0.002]),
+    lift: keys([0.18, 0], [0.42, 0.012], [0.62, 0.01], [0.82, 0]),
   }),
 }
 
@@ -832,8 +826,8 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
  * A curtsy (PRO-1262), made of the motion of her body until she has the art of one (PRO-1263): her knees
  * give, she leans in, her head goes down with her eyes shut in a smile, her hands go out to the hem, the skirt
  * is blown out, and she comes up with a smile. Down in 0.45 s, held 0.25 s, up in 0.5 s. `depth` is 1 for
- * the whole one, and less for the quiet one. `knee` is the share of her height that her knees give by the
- * motion of her body; the art dips her further (`CURTSY_REACH`). On the seat (`front`) her height stays as it is.
+ * the whole one, and less for the quiet one. `knee` is the share of her height that her upper body goes down
+ * by the motion of her body; the art dips her further (`CURTSY_REACH`). On the seat (`front`) it goes down only a little.
  * Her knees and her head start at once, so it shows while the model with the art is still fading in.
  */
 function curtsy(name: 'curtsy' | 'curtsyLight', label: string, depth: number, knee: number, extra: ActionExtra = {}): ActionDefinition {
@@ -851,14 +845,13 @@ function curtsy(name: 'curtsy' | 'curtsyLight', label: string, depth: number, kn
     armL: dip(0.55),
     armR: dip(0.55),
   }, {
-    sy: keys([0.333, -knee], [0.52, -knee], [0.89, 0.012 * depth]),
-    bow: dip(0.035),
+    dip: keys([0.333, knee], [0.52, knee], [0.89, -0.004 * depth]),
   }, {
     stiffness: 1.4,
     bodyFirst: true,
     front: {
       tracks: { ...face, headY: dip(-0.65), headZ: dip(0.25), gazeY: dip(-0.4), armL: dip(0.45), armR: dip(0.45) },
-      body: { bow: dip(0.02) },
+      body: { dip: dip(0.014) },
     },
     ...extra,
   })
@@ -866,13 +859,13 @@ function curtsy(name: 'curtsy' | 'curtsyLight', label: string, depth: number, kn
 
 export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.freeze({
   ...HANDS,
-  curtsy: curtsy('curtsy', '提裙礼', 1, 0.085, { squash: 0.11, cues: [[0.3, { swell: 0.5 }]] }),
+  curtsy: curtsy('curtsy', '提裙礼', 1, 0.085, { cues: [[0.3, { swell: 0.5 }]] }),
   curtsyLight: curtsy('curtsyLight', '轻提裙礼', 0.55, 0.05),
   nod: action('nod', '点头', { headY: keys([0.22, -0.9], [0.42, 0.2], [0.66, -0.55]), bodyY: peak(-0.25, 0.25) }, {
-    bow: keys([0.26, 0.025], [0.45, 0], [0.68, 0.012]),
+    dip: keys([0.26, 0.02], [0.45, 0], [0.68, 0.01]),
   }),
   nodTwice: action('nodTwice', '连点头', { headY: through(-0.9, 0.15, -0.9, 0.15, -0.5), bodyY: through(-0.2, 0, -0.2, 0) }, {
-    bow: keys([0.17, 0.025], [0.34, 0], [0.5, 0.025], [0.67, 0]),
+    dip: keys([0.17, 0.02], [0.34, 0], [0.5, 0.02], [0.67, 0]),
   }, { stiffness: 1.3 }),
   shake: action('shake', '摇头', { headX: through(-0.9, 0.8, -0.65, 0.4), headZ: through(0.15, -0.15, 0.1), bodyX: through(-0.2, 0.18, -0.12) }, {
     bend: keys([0.25, -2], [0.45, 2], [0.65, -1.4], [0.82, 0.8]),
@@ -906,7 +899,8 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     lean: hold(-0.2),
     headZ: hold(0.1),
   }, {
-    sy: timed('lookUp', [90, -0.014], [440, 0.043], [1080, 0.037], [1360, -0.012], [1490, 0.004]),
+    dip: timed('lookUp', [90, 0.01], [440, -0.016], [1080, -0.014], [1360, 0.008], [1490, -0.001]),
+    lift: timed('lookUp', [90, 0], [440, 0.016], [1080, 0.014], [1360, 0]),
   }),
   lookDown: action('lookDown', '低头', {
     gazeY: timed('lookDown', [90, -0.75], [280, -0.66], [1250, -0.56], [1510, 0]),
@@ -914,19 +908,19 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     bodyY: timed('lookDown', [550, -0.22], [1220, -0.16]),
     lean: hold(0.2),
   }, {
-    bow: hold(0.06),
+    dip: hold(0.038),
   }),
   flinch: action('flinch', '缩一下', { headY: peak(-0.55, 0.2), bodyY: peak(-0.6, 0.2), armL: peak(0.7, 0.2), armR: peak(0.7, 0.2), ...both('eyeOpen', peak(-0.7, 0.2)) }, {
-    sy: keys([0.08, 0.012], [0.25, -0.095], [0.45, -0.07], [0.7, 0.02]),
+    dip: keys([0.08, -0.004], [0.25, 0.068], [0.45, 0.05], [0.7, -0.006]),
     bend: keys([0.25, 2], [0.6, 1]),
-  }, { squash: 0.1, stiffness: 1.4 }),
+  }, { stiffness: 1.4 }),
   recoil: action('recoil', '往后躲', { lean: hold(-0.8, 0.2, 0.65), headX: hold(0.35, 0.2, 0.65), headY: hold(0.2, 0.2, 0.65), armL: hold(0.6, 0.2, 0.65), armR: hold(0.4, 0.2, 0.65) }, {
     x: keys([0.08, -1], [0.22, 5], [0.65, 4], [0.85, -1]),
-    bend: keys([0.08, -2], [0.24, 9], [0.34, 7.5], [0.65, 7.5], [0.85, -1.5]),
-    sy: keys([0.22, -0.045], [0.65, -0.035], [0.85, 0.01]),
+    bend: keys([0.08, -1.5], [0.24, 6], [0.34, 5], [0.65, 5], [0.85, -1]),
+    dip: keys([0.22, 0.029], [0.65, 0.023], [0.85, -0.003]),
   }),
   leanIn: action('leanIn', '往前凑', { lean: hold(0.9, 0.3, 0.7), headY: hold(-0.2, 0.3, 0.7), bodyY: hold(0.35, 0.3, 0.7), headZ: hold(0.2, 0.3, 0.7) }, {
-    sy: keys([0.12, -0.02], [0.32, 0.045], [0.44, 0.035], [0.7, 0.035], [0.86, -0.008]),
+    dip: keys([0.12, -0.004], [0.32, 0.03], [0.44, 0.024], [0.7, 0.024], [0.86, -0.003]),
   }),
   lookAround: action('lookAround', '左右张望', {
     headX: [[0, 0], [0.18, -0.85], [0.38, -0.8], [0.58, 0.85], [0.8, 0.8], [1, 0]],
@@ -937,7 +931,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
   }, { mirror: true }),
   peek: action('peek', '偷看', { headX: hold(0.4, 0.3, 0.75), gazeX: hold(0.95, 0.2, 0.75), headZ: hold(0.55, 0.3, 0.75), bodyZ: hold(0.2, 0.3, 0.75), ...both('eyeOpen', hold(-0.2, 0.2, 0.75)) }, {
     x: keys([0.1, -2], [0.3, 4], [0.75, 4], [0.88, -1]),
-    bend: keys([0.1, -2.5], [0.32, 9], [0.44, 8], [0.75, 8], [0.88, -1.5]),
+    bend: keys([0.1, -1.5], [0.32, 6], [0.44, 5.5], [0.75, 5.5], [0.88, -1]),
   }, { mirror: true }),
   hairFlick: action('hairFlick', '甩头', { headX: through(0.8, -0.9, 0.45), headZ: through(0.7, -0.85, 0.35), bodyX: through(0.35, -0.35) }, {
     bend: keys([0.14, 2.5], [0.36, -4.5], [0.6, 3], [0.8, -1]),
@@ -950,7 +944,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     armR: through(-0.4, 0.4, -0.4, 0.3),
   }, {
     x: keys([0.1, -6], [0.22, 6], [0.34, -6], [0.46, 6], [0.58, -5], [0.7, 4], [0.82, -3], [0.91, 1.5]),
-    sy: hold(-0.025, 0.1, 0.8),
+    dip: hold(0.016, 0.1, 0.8),
   }, { mirror: true, stiffness: 2.6 }),
   doze: action('doze', '打瞌睡，猛醒', {
     headY: [[0, 0], [0.25, -0.25], [0.6, -0.9], [0.68, 0.45], [0.8, 0], [1, 0]],
@@ -959,8 +953,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     ...both('eyeOpen', [[0, 0], [0.2, -0.5], [0.45, -1], [0.62, -1], [0.7, 0.35], [0.85, 0], [1, 0]]),
   }, {
     bend: keys([0.25, 1.5], [0.6, 5], [0.69, -2], [0.8, 0]),
-    bow: keys([0.6, 0.045], [0.68, 0]),
-    sy: keys([0.6, -0.02], [0.69, 0.045], [0.78, -0.015]),
+    dip: keys([0.25, 0.004], [0.6, 0.045], [0.69, -0.012], [0.78, 0.008]),
   }, { mirror: true }),
   yawning: action('yawning', '伸懒腰打哈欠', {
     mouthOpen: hold(0.85, 0.32, 0.68),
@@ -974,8 +967,9 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     ...both('eyeOpen', hold(-0.95, 0.3, 0.7)),
   }, {
     // She draws a breath and grows, and then she lets go and sinks a little.
-    sy: keys([0.1, -0.025], [0.36, 0.085], [0.62, 0.075], [0.8, -0.04], [0.9, 0.01]),
-  }, { squash: 0.1 }),
+    dip: keys([0.1, 0.016], [0.36, -0.02], [0.62, -0.018], [0.8, 0.026], [0.9, -0.003]),
+    lift: keys([0.18, 0], [0.36, 0.02], [0.62, 0.016], [0.76, 0]),
+  }),
   // The chest draws in first, and the shoulders come down after it.
   deepBreath: action('deepBreath', '深呼吸', {
     // Her chest and shoulders rise first, and she puffs her cheeks as she lets the breath go.
@@ -987,20 +981,21 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     puff: timed('deepBreath', [1650, 0], [1900, 0.75], [2250, 0.65], [2550, 0]),
     cheek: timed('deepBreath', [1650, 0], [1900, 0.35], [2550, 0]),
   }, {
-    sy: timed('deepBreath', [1250, 0.081], [1650, 0.077], [2300, -0.049], [2580, -0.034], [2830, 0.012]),
-  }, { squash: 0.1 }),
+    dip: timed('deepBreath', [1250, -0.02], [1650, -0.019], [2300, 0.034], [2580, 0.024], [2830, -0.004]),
+  }),
   sway: action('sway', '轻轻左右晃', { bodyZ: through(0.5, -0.5, 0.45, -0.4), headZ: through(-0.35, 0.35, -0.3, 0.3), armL: through(0.5, -0.5, 0.5), armR: through(-0.5, 0.5, -0.5) }, {
     bend: keys([0.12, 4.5], [0.36, -4.5], [0.6, 4.5], [0.82, -3.5]),
   }, { mirror: true }),
   tiptoe: action('tiptoe', '踮一下', { bodyY: [[0, 0], [0.35, 0.95], [0.55, 0.8], [0.8, -0.2], [1, 0]], headY: peak(0.35, 0.4), armL: peak(0.6, 0.4), armR: peak(0.6, 0.4) }, {
-    sy: keys([0.14, -0.045], [0.38, 0.095], [0.55, 0.08], [0.72, -0.035], [0.86, 0.012]),
-  }, { squash: 0.1 }),
+    dip: keys([0.14, 0.03], [0.38, -0.02], [0.55, -0.018], [0.72, 0.023], [0.86, -0.003]),
+    lift: keys([0.16, 0], [0.38, 0.035], [0.55, 0.03], [0.72, 0]),
+  }),
   turnLeft: turn('turnLeft', '转身看左边', -1),
   turnRight: turn('turnRight', '转身看右边', 1),
   dizzySway: action('dizzySway', '眩晕摇晃', { bodyZ: through(0.7, -0.7, 0.55, -0.4, 0.2), headZ: through(-0.65, 0.7, -0.55, 0.4, -0.2), headX: through(0.4, -0.4, 0.3, -0.25) }, {
     // The bend and the height run a quarter apart, so the head draws circles.
-    bend: keys([0.12, 8], [0.37, -8], [0.62, 7], [0.85, -4.5]),
-    sy: keys([0.25, -0.035], [0.5, 0.03], [0.75, -0.025]),
+    bend: keys([0.12, 6], [0.37, -6], [0.62, 5], [0.85, -3.5]),
+    dip: keys([0.25, 0.023], [0.5, -0.007], [0.75, 0.016]),
   }, { mirror: true }),
   stretch: action('stretch', '伸展身子', {
     armL: hold(0.9, 0.3, 0.7),
@@ -1011,12 +1006,13 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     bust: hold(0.6, 0.3, 0.7),
     ...both('eyeOpen', hold(-1, 0.3, 0.7)),
   }, {
-    sy: keys([0.14, -0.04], [0.36, 0.095], [0.45, 0.085], [0.7, 0.085], [0.84, -0.035], [0.93, 0.01]),
+    dip: keys([0.14, 0.026], [0.36, -0.02], [0.45, -0.019], [0.7, -0.019], [0.84, 0.023], [0.93, -0.003]),
+    lift: keys([0.18, 0], [0.36, 0.025], [0.45, 0.022], [0.7, 0.022], [0.82, 0]),
     bend: keys([0.45, 3], [0.62, -3], [0.8, 0.8]),
-  }, { squash: 0.1 }),
+  }),
   crouch: action('crouch', '小蹲', { bodyY: peak(-0.7, 0.4), lean: peak(0.25, 0.4), bust: through(-0.5, 0.25), headY: peak(-0.25, 0.4) }, {
-    sy: keys([0.35, -0.115], [0.7, 0.025]),
-  }, { squash: 0.12, stiffness: 1.6 }),
+    dip: keys([0.35, 0.08], [0.7, -0.008]),
+  }, { stiffness: 1.6 }),
   deepCrouch: action('deepCrouch', '深蹲再站直', {
     bodyY: [[0, 0], [0.18, -1], [0.55, -0.9], [0.82, 0.2], [1, 0]],
     lean: hold(0.7, 0.18, 0.55),
@@ -1024,12 +1020,12 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     armL: hold(0.8, 0.18, 0.55),
     armR: hold(0.8, 0.18, 0.55),
   }, {
-    // The lowest point is only a moment.
-    sy: keys([0.18, -0.215], [0.3, -0.14], [0.55, -0.13], [0.82, 0.045], [0.92, -0.012]),
-  }, { squash: 0.22, stiffness: 1.3 }),
+    // As far down as the skirt can take up. The lowest point is only a moment.
+    dip: keys([0.18, 0.09], [0.3, 0.078], [0.55, 0.073], [0.82, -0.012], [0.92, 0.004]),
+  }, { stiffness: 1.3 }),
   bow: action('bow', '鞠躬', { lean: hold(1, 0.3, 0.65), bodyY: hold(-0.7, 0.3, 0.65), headY: hold(-0.85, 0.3, 0.65), ...both('eyeOpen', hold(-0.8, 0.3, 0.65)) }, {
-    // From the waist: only what is above it folds.
-    bow: keys([0.1, 0], [0.32, 0.1], [0.65, 0.1], [0.85, 0]),
+    // The upper body goes down with her head, and her skirt takes it up.
+    dip: keys([0.1, 0], [0.32, 0.08], [0.65, 0.08], [0.85, 0]),
   }),
   glanceLeft: action('glanceLeft', '眼睛跟一下（左）', { gazeX: hold(-1, 0.25, 0.7), headX: hold(-0.3, 0.3, 0.7) }),
   glanceRight: action('glanceRight', '眼睛跟一下（右）', { gazeX: hold(1, 0.25, 0.7), headX: hold(0.3, 0.3, 0.7) }),

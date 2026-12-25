@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { FACE_NAMES, FACE_SYMBOLS, SYMBOL_NAMES } from '../../shared/performances'
-import { IDENTITY } from './figure-motion'
+import { createDeform, deformSpecOf, IDENTITY } from './figure-motion'
 import { rectsOverlap } from './geometry'
 import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from './symbols'
 
@@ -245,8 +245,9 @@ describe('the place of a mark', () => {
     expect(rest).toEqual(point)
     expect(followHead(HEAD, { headZ: 1 }, IDENTITY, pivot)(point).x).toBeGreaterThan(point.x + 8)
     expect(followHead(HEAD, { headY: -1 }, IDENTITY, pivot)(point).y).toBeGreaterThan(point.y)
-    const crouched = followHead(HEAD, {}, { ...IDENTITY, scaleY: 0.8 }, pivot)(point)
-    expect(crouched.y).toBeCloseTo(110)
+    const spec = deformSpecOf('feet', { x: 43, y: 49, width: 130, height: 261 }, undefined)
+    const crouched = followHead(HEAD, {}, IDENTITY, pivot, createDeform(spec, 0, 20))(point)
+    expect(crouched.y).toBeCloseTo(80)
   })
 
   it('pops in and fades out, and only fades with reduced motion', () => {

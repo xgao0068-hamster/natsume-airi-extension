@@ -197,7 +197,7 @@ describe('the hair that hangs (PRO-1245)', () => {
 describe('the turn of the bend (PRO-1245)', () => {
   it('is the angle of the bend of the figure, at its height', () => {
     for (const down of [false, true]) {
-      const spec = { x: 108, y: 160, length: 100, down }
+      const spec = { x: 108, y: 160, length: 100, down, turn: [0.33, 0.47], drop: [0.12, 0.47] } as const
       const bend = 20 * DEGREE
       const deform = createDeform(spec, bend)!
       const sign = down ? 1 : -1

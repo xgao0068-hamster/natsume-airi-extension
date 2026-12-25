@@ -53,6 +53,8 @@ const LEAN_SHARE = 0.35
 const HALF_HEIGHT = 0.12
 /** Behind the bottom edge by this share of her height, she has no shadow. */
 const GONE_SINK = 0.25
+/** A dip of a tenth of her height shows as much as a fifth: a knee that gives is seen in the shadow. */
+const PRESSED_PER_DIP = 2
 
 export function contactShadow(input: ShadowInput): Shadow | undefined {
   const { support, body, transform, pivot, deform, window, seatY } = input
@@ -72,11 +74,13 @@ export function contactShadow(input: ShadowInput): Shadow | undefined {
   const look = LOOKS[input.surface]
   const feet = { x: middle, y: body.y + body.height }
   const contact = transformPoint(transform, pivot, feet)
-  const weight = { x: middle, y: body.y + body.height / 2 }
+  // Where the weight of the part that turns is, over the belt.
+  const weight = { x: middle, y: body.y + body.height / 3 }
   const weightNow = transformPoint(transform, pivot, deform ? deform(weight) : weight)
   const off = Math.max(0, -transform.y) / (body.height * HALF_HEIGHT)
   const behind = Math.max(0, transform.y) / (body.height * GONE_SINK)
-  const pressed = Math.max(0, 1 - transform.scaleY)
+  // Her knees give behind the skirt: the shadow gets a little wider and darker.
+  const pressed = Math.max(0, transform.dip / body.height) * PRESSED_PER_DIP
   const width = body.width * look.width * (1 + pressed * 1.4) / (1 + off * 0.35)
   const height = body.width * look.width * look.height / (1 + off * 0.35)
   return {

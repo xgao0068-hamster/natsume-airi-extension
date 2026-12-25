@@ -11,6 +11,9 @@
  * changes. When the stage has those poses, it says so as she leaves the ground (`drawn`): then they bend, crouch,
  * and reach by themselves, and the body here only leans and sways the whole picture a little. Without them she
  * flies with the make-do pose, and the numbers here do all of it. See `air-pose.ts`.
+ *
+ * Nothing here presses her flat or draws her out: her bones do not give (see `figure-motion.ts`). A hit and a
+ * landing take her upper body down (`dip`) behind the skirt, and turn her at the belt.
  */
 
 import type { MotionImpact } from '../../shared/messages'
@@ -20,7 +23,7 @@ import type { MotionState } from './pose-motion'
 import type { Spring } from './spring'
 
 import { HEAVY_FALL_SPEED, THROW_SPEED } from '../../shared/performances'
-import { BODY_EPSILON, BODY_KEYS, limitSquash, MAX_SQUASH, REDUCED_FIGURE_SCALE, VOLUME_SHARE } from './figure-motion'
+import { BODY_EPSILON, BODY_KEYS, limitBody, MAX_DIP, REDUCED_FIGURE_SCALE } from './figure-motion'
 import { CHANNEL_GROUPS, MOTION_GROUPS } from './performance-data'
 import { hasSettled, restingSpring, stepSpring } from './spring'
 
@@ -70,38 +73,35 @@ const FULL_FALL_SPEED = 2000
 /** The arms wave this many times a second when she starts to fall, and this many when she falls fast. */
 const WAVE_SLOW_HZ = 3
 const WAVE_FAST_HZ = 6.5
-/** With the art of the air, the whole picture is pressed and drawn out, and bent in the air, only this much. */
-export const DRAWN_SQUASH = 0.2
+/** With the art of the air, the upper body goes down and up, and turns in the air, only this much. */
+export const DRAWN_DIP = 0.2
 export const DRAWN_BEND = 0.3
 /**
  * With the art of the air she springs up a little as she stands, so that the change to the standing picture is
- * inside a move and is not seen. It stretches her from her soles, which stay on the ground. The picture changes
+ * inside a move and is not seen. Her upper body draws up, and her soles stay on the ground. The picture changes
  * when the landing ends, as she rises fastest, and the standing one settles.
  */
-export const REBOUND_STRETCH = 0.025
+export const REBOUND_DRAW_UP = 0.015
 export const REBOUND_RISE_MS = 160
 export const REBOUND_SETTLE_MS = 240
-/** The stretch of the rebound, this long after the change of picture. Before it the time is under 0. */
+/** How far the rebound draws her up, this long after the change of picture. Before it the time is under 0. */
 export function reboundAt(sinceMs: number): number {
-  return REBOUND_STRETCH * curve(sinceMs, [[-REBOUND_RISE_MS / 2, 0], [REBOUND_RISE_MS / 2, 1], [REBOUND_RISE_MS / 2 + REBOUND_SETTLE_MS, 0]])
+  return REBOUND_DRAW_UP * curve(sinceMs, [[-REBOUND_RISE_MS / 2, 0], [REBOUND_RISE_MS / 2, 1], [REBOUND_RISE_MS / 2 + REBOUND_SETTLE_MS, 0]])
 }
 /** What the art of the air does by itself: the arms and the waist. The head, the eyes, and the side lean stay. */
 export const DRAWN_CHANNELS: readonly Channel[] = Object.freeze(['armL', 'armR', 'bodyX', 'bodyY', 'lean'])
-/** How far the hardest hit presses her flat. */
-const BUMP_PRESS = 0.12
+/** How far the hardest hit takes her upper body down, under a ceiling. */
+const BUMP_PRESS = 0.07
+/** A hit on a side takes her this far into it and back, in points, turns her away, and takes her down a little. */
+const BUMP_NUDGE = 4
+const BUMP_TURN = 6
+const BUMP_DUCK = 0.025
 /** A hit at this speed into what she hits, in points per second, presses all the way, and a slower one less. */
 export const BUMP_FULL_SPEED = 1000
 /** The press of the slowest hit, as a share of the hardest one. */
 const BUMP_LEAST = 0.3
 /** In a corner the hits come close together: a weaker one within this long adds nothing. */
 export const BUMP_AGAIN_MS = 200
-/**
- * How much a side may change in the air and on the landing: a stretch and a swing as much as an action that
- * stretches, the curl at the top, a hit, and a soft landing as much as a small crouch, and a hard landing as
- * much as a deep one.
- */
-const STRETCH_SQUASH = 0.1
-const PRESS_SQUASH = 0.12
 /** A hit is over fast, so its springs are stiffer. */
 const BUMP_STIFFNESS = 2.2
 /** The waving of the arms is fast. Springs of the usual stiffness would swallow most of it. */
@@ -177,10 +177,8 @@ function leaveToArt(target: Target, phase: FlightPhase | undefined): void {
   for (const channel of DRAWN_CHANNELS)
     delete target.values[channel]
   const { body } = target
-  for (const key of ['sx', 'sy'] as const) {
-    if (body[key] !== undefined)
-      body[key] = body[key]! * DRAWN_SQUASH
-  }
+  if (body.dip !== undefined)
+    body.dip *= DRAWN_DIP
   // The two sways after a hard landing stay as they are. The art of the landing dips her head by itself.
   if (phase === 'land')
     delete target.values.headY
@@ -306,24 +304,24 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
     const fast = clamp(Math.abs(vy) / FULL_FALL_SPEED, 0, 1)
     switch (phase) {
       case 'launch':
-        // Stretched toward where she is thrown, with the arms left behind.
+        // Drawn up toward where she is thrown, with the arms left behind.
         return {
           values: { armL: -0.9, armR: -0.9, headY: -0.4, headZ: -side * 0.4, bodyY: -0.3, eyeOpenL: 0.3, eyeOpenR: 0.3 },
-          body: { sy: 0.1, bend: side * 14 },
+          body: { dip: -0.02, bend: side * 6 },
           lift: -0.6,
         }
       case 'rise':
         // The body leads into the flight, and the loose ends drag behind and below.
         return {
           values: { armL: -0.6, armR: -0.6, headY: -0.25, headZ: side * 0.2, bodyY: -0.4, bodyZ: side * 0.6, lean: -0.3 },
-          body: { sy: 0.03 + 0.05 * fast, bend: side * 11 },
+          body: { dip: -0.006 - 0.012 * fast, bend: side * 5 },
           lift: -1,
         }
       case 'apex':
         // For a moment she floats, curled up, with wide eyes.
         return {
           values: { armL: 0.35, armR: 0.35, headY: 0.25, bodyY: -0.6, lean: 0.55, eyeOpenL: 0.45, eyeOpenR: 0.45 },
-          body: { sy: -0.085 },
+          body: { dip: 0.05 },
           lift: 0.2,
         }
       case 'fall': {
@@ -341,7 +339,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
             headY: 0.35,
             lean: -0.35,
           },
-          body: { sy: 0.03 + 0.04 * fast, bend: side * 7 + 4 * twist },
+          body: { dip: -0.006 - 0.01 * fast, bend: side * 4 + 2 * twist },
           lift: 0.5 + 0.5 * fast,
         }
       }
@@ -351,10 +349,10 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
         const wall = bump!.kind === 'wall'
         return {
           values: { eyeOpenL: -1, eyeOpenR: -1, headZ: -bump!.side * 0.6 * press, headY: wall ? 0 : -0.7 * press, armL: 0.7 * press, armR: 0.7 * press },
-          // Pressed flat toward what she hit, and back. The other side goes against it.
+          // Into what she hit and back off it, or ducked under it.
           body: wall
-            ? { sx: -BUMP_PRESS * press, sy: BUMP_PRESS * VOLUME_SHARE * press, bend: -bump!.side * 8 * press }
-            : { sy: -BUMP_PRESS * press, sx: BUMP_PRESS * VOLUME_SHARE * press },
+            ? { x: bump!.side * BUMP_NUDGE * press, bend: -bump!.side * BUMP_TURN * press, dip: BUMP_DUCK * press }
+            : { dip: BUMP_PRESS * press },
           lift: 0,
         }
       }
@@ -364,11 +362,11 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
           const t = (nowMs - at) / LAND_LIGHT_MS
           // The knees give a little and she stands up again. The physics lets the skirt come down.
           const depth = 0.55 + 0.45 * clamp(speed / HEAVY_FALL_SPEED, 0, 1)
-          const dip = curve(t, [[0, 0], [0.3, -0.115], [0.66, 0.02], [1, 0]]) * depth
+          const dip = curve(t, [[0, 0], [0.3, 0.075], [0.66, -0.012], [1, 0]]) * depth
           const soft = curve(t, [[0, 0], [0.3, 1], [1, 0]])
           return {
             values: { bodyY: -0.6 * soft, headY: -0.3 * soft, armL: 0.3 * soft, armR: 0.3 * soft },
-            body: { sy: dip },
+            body: { dip },
             lift: 0,
           }
         }
@@ -387,7 +385,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
             armR: 0.8 * down - 0.6 * pat,
             bodyX: 0.35 * pat,
           },
-          body: { sy: curve(t, [[0, 0], [0.09, -0.215], [0.18, -0.15], [0.36, -0.09], [0.62, -0.03], [0.75, 0.025], [0.9, 0]]), bend: sway, x: 2.5 * pat },
+          body: { dip: curve(t, [[0, 0], [0.09, MAX_DIP], [0.18, 0.07], [0.36, 0.045], [0.62, 0.015], [0.75, -0.01], [0.9, 0]]), bend: sway, x: 2.5 * pat },
           lift: 0,
         }
       }
@@ -569,12 +567,11 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
         else {
           const up = reboundAt(nowMs - rebound)
           if (up !== 0)
-            moved.sy = (moved.sy ?? 0) + up
+            moved.dip = (moved.dip ?? 0) - up
         }
       }
 
-      const gentle = land || phase === 'apex' || phase === 'bump' ? PRESS_SQUASH : STRETCH_SQUASH
-      const body = limitSquash(moved, land?.heavy ? MAX_SQUASH : gentle)
+      const body = limitBody(moved)
       if (options.reducedMotion) {
         for (const key of Object.keys(body) as BodyKey[])
           body[key] = body[key]! * REDUCED_FIGURE_SCALE

@@ -109,6 +109,29 @@ export function pushPhysics(core: InertiaCore, inertia: Readonly<Inertia>): () =
  * the skirt, the top, and the sleeves. Their ids differ from model to model, and share this form.
  */
 export const LOOSE_END = /^(?:ParamFront|ParamBack)_\w+_Y$|Simpreset(?:skirt|top|sleeves)_Y_/i
+/**
+ * The outputs of the physics of a model that swing its skirt. Where the stage swings the skirt itself, these
+ * are turned down, so that one skirt does not get two swings (PRO-1345).
+ */
+export const SKIRT_OUTPUT = /Simpresetskirt_/i
+
+export interface SkirtCore {
+  getParameterIndex: (id: string) => number
+  getParameterDefaultValue: (index: number) => number
+  getParameterValueById: (id: string) => number
+  setParameterValueById: (id: string, value: number) => void
+}
+
+/** Leaves `share` of what the physics wrote to the skirt, after the physics. With 1 nothing changes. */
+export function writeSkirtShare(core: SkirtCore, ids: readonly string[], share: number): void {
+  if (share === 1)
+    return
+  for (const id of ids) {
+    const rest = core.getParameterDefaultValue(core.getParameterIndex(id))
+    core.setParameterValueById(id, rest + (core.getParameterValueById(id) - rest) * share)
+  }
+}
+
 /** The sign that makes a positive lift raise them. The black-box test judges the look, and a wrong sign is changed here. */
 export const LIFT_SIGN = 1
 

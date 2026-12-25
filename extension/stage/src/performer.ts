@@ -21,13 +21,12 @@ import type { Tempo } from './tempo'
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, gestureOf, kneesOf } from '../../shared/performances'
 import { DRAWN_FROM, OWN_FACE_ACTIONS } from './drawn-face'
 import { BRIDGE_LEAD_MS, BRIDGE_MS, bridgeLook, bridgeWeight, createFaceWeights, createGazeJump, facePartOf, shimmerAt, startleShake } from './face-life'
-import { BODY_EPSILON, BODY_KEYS, limitSquash, REDUCED_FIGURE_SCALE } from './figure-motion'
+import { BODY_EPSILON, BODY_KEYS, limitBody, REDUCED_FIGURE_SCALE } from './figure-motion'
 import { GESTURE_SETTLE_MS, handIsOut, SWAP_DOWN_MS, SWAP_SINK, swapAt } from './gesture'
 import {
   ACTIONS,
   CHANNEL_GROUPS,
   CHANNEL_PARAMETERS,
-  DEFAULT_SQUASH,
   FACES,
   FALLBACKS,
   LATE_CHANNELS,
@@ -66,8 +65,6 @@ export const BLINK_WAIT_MS = { least: 180, spread: 120 }
 const NEW_LOOK = 0.1
 /** The eyes of a held action move to another place after this long. */
 const SACCADE_MS = 650
-/** The limit of a squash goes down to the one of a gentler action by this much in a millisecond, so nothing jumps. */
-const SQUASH_RELEASE_PER_MS = 0.0006
 /** The share of an action at each end in which the drift of a held one comes and goes. */
 const DRIFT_EDGE = 0.2
 /**
@@ -121,7 +118,7 @@ const HELD_LEAST_SHARE = 0.15
 export const LANDING = { arrive: 0.7, past: 0.18, leastMs: 200 }
 /** A part that is nearer to its rest than this when it starts back comes back as its track says. */
 const LANDING_LEAST = 0.1
-const BODY_LANDING: ReadonlyArray<readonly [BodyKey, number]> = [['sy', 0.01], ['bend', 1]]
+const BODY_LANDING: ReadonlyArray<readonly [BodyKey, number]> = [['dip', 0.007], ['bend', 1]]
 /** A gesture begins to hide the change back to her standing pose this long before it ends. */
 const SWAP_LEAD_MS = SWAP_DOWN_MS + 20
 /** Where she was told to look, for the head, comes this much after the eyes. */
@@ -495,10 +492,7 @@ export function createPerformer(options: PerformerOptions = {}) {
   /** The springs of the moving channels and of the whole character. One that rests is not in the list. */
   const channelSprings = new Map<Channel, Spring>()
   const bodySprings = new Map<BodyKey, Spring>()
-  /** The limit and the stiffness of the last action. The springs go on under them after it ends. */
-  let squash = DEFAULT_SQUASH
-  /** The limit that holds now. It goes up at once, and down little by little. */
-  let limit = DEFAULT_SQUASH
+  /** The stiffness of the last action. The springs go on under it after it ends. */
   let stiffness = 1
   let stance: PoseId = 'standing'
   let faceAt = Number.NEGATIVE_INFINITY
@@ -576,8 +570,6 @@ export function createPerformer(options: PerformerOptions = {}) {
     release(playing, nowMs)
     playing = start(name, nowMs, idle, stance !== 'standing' && ACTIONS[name].front !== undefined, true)
     playing.art = art
-    squash = ACTIONS[name].squash
-    limit = Math.max(limit, squash)
     stiffness = ACTIONS[name].stiffness ?? 1
   }
 
@@ -603,8 +595,8 @@ export function createPerformer(options: PerformerOptions = {}) {
 
   /** How far her knees are down now, of the most that the action asks for, from 0 to 1. */
   function kneeShare(name: ActionName): number {
-    const deepest = Math.min(0, ...(ACTIONS[name].body?.sy ?? []).map(([, value]) => value))
-    return deepest < 0 ? clamp((bodySprings.get('sy')?.value ?? 0) / deepest, 0, 1) : 0
+    const deepest = Math.max(0, ...(ACTIONS[name].body?.dip ?? []).map(([, value]) => value))
+    return deepest > 0 ? clamp((bodySprings.get('dip')?.value ?? 0) / deepest, 0, 1) : 0
   }
 
   /** The gesture of the action that plays. A pose that goes on a body of its own follows her knees. */
@@ -904,8 +896,8 @@ export function createPerformer(options: PerformerOptions = {}) {
       // She presses down for a change of pose, on top of what the action does, and as low as that at least.
       const swap = swapSince === undefined ? undefined : swapAt(nowMs - swapSince)
       if (swap) {
-        const sy = moved.sy ?? 0
-        moved.sy = sy + (Math.min(sy, -SWAP_SINK) - sy) * swap.down + swap.hop
+        const dip = moved.dip ?? 0
+        moved.dip = dip + (Math.max(dip, SWAP_SINK) - dip) * swap.down - swap.hop
         busy = 'full'
       }
       else if (swapSince !== undefined && nowMs > swapSince) {
@@ -925,8 +917,7 @@ export function createPerformer(options: PerformerOptions = {}) {
       }
       addInto(values, residual)
 
-      limit = Math.max(squash, limit - dt * SQUASH_RELEASE_PER_MS)
-      const body = limitSquash(moved, limit)
+      const body = limitBody(moved)
       const shake = lively() && stance === 'standing' ? startleShake(faces, nowMs) : 0
       if (shake !== 0) {
         body.x = (body.x ?? 0) + shake

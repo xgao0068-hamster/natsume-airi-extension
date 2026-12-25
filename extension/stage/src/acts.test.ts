@@ -65,7 +65,7 @@ describe('the cute actions (PRO-1247)', () => {
       for (const random of [0, 0.999]) {
         for (const frame of play(name, random)) {
           const transform = keepInWindow(figureTransform(frame.body, window.height, 'feet', body.width, body.height), pivot, body, window, { spec })
-          const bounds = transformedBounds(transform, pivot, body, createDeform(spec, transform.bend, transform.bow))
+          const bounds = transformedBounds(transform, pivot, body, createDeform(spec, transform.bend, transform.dip))
           expect(bounds.y).toBeGreaterThanOrEqual(-0.5)
         }
       }

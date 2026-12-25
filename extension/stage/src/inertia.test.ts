@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { createInertia, INERTIA_PARAMETERS, LOOSE_END, pushPhysics, writeLift } from './inertia'
+import { createInertia, INERTIA_PARAMETERS, LOOSE_END, pushPhysics, SKIRT_OUTPUT, writeLift, writeSkirtShare } from './inertia'
 
 const NONE = { x: 0, y: 0 }
 
@@ -57,5 +57,24 @@ describe('what the physics feels of the whole character (PRO-1235)', () => {
     expect(added).toEqual([])
     writeLift(core, ['a', 'b'], -0.5)
     expect(added).toEqual([['a', -0.5], ['b', -0.5]])
+  })
+
+  it('leaves only a share of what the physics of the model wrote to the skirt (PRO-1345)', () => {
+    expect(SKIRT_OUTPUT.test('m38_simulation_ParamSimpresetskirt_Y_2485c1ecda')).toBe(true)
+    expect(SKIRT_OUTPUT.test('ParamFront_ae3250_Y')).toBe(false)
+    const values = new Map([['a', 0.8], ['b', -0.4]])
+    const core = {
+      getParameterIndex: () => 0,
+      getParameterDefaultValue: () => 0.2,
+      getParameterValueById: (id: string) => values.get(id)!,
+      setParameterValueById: (id: string, value: number) => void values.set(id, value),
+    }
+    writeSkirtShare(core, ['a', 'b'], 1)
+    expect([...values.values()]).toEqual([0.8, -0.4])
+    writeSkirtShare(core, ['a', 'b'], 0.5)
+    expect(values.get('a')).toBeCloseTo(0.5)
+    expect(values.get('b')).toBeCloseTo(-0.1)
+    writeSkirtShare(core, ['a', 'b'], 0)
+    expect([...values.values()]).toEqual([0.2, 0.2])
   })
 })
