@@ -372,6 +372,22 @@ it("旧扩展拒收 speak：不报错，不记日志", function()
   eq(#w.logs, 0)
 end)
 
+it("订阅到的听你说话那几句带着字段交过去（PRO-1331）", function()
+  local w = world({ decode = hs.json.decode })
+  local got = {}
+  w.client.listen(function(word, event) got[#got + 1] = { word, event } end)
+  local s = w.sockets[1]
+  s.connectDone()
+  s.callback('{"v":1,"ok":true}\n')
+  s.callback('{"v":1,"event":"listen","busy":true,"mic":true,"phase":"listen"}\n')
+  s.callback('{"v":1,"event":"turn","name":"listen_start"}\n')
+  s.callback('{"v":1,"event":"react","kind":"success"}\n')
+  s.callback('{"v":1,"event":"command","command":"weather"}\n')
+  s.callback('{"v":1,"event":"reload"}\n')
+  eq(#got, 5)
+  eq(got[1][1], "listen"); eq(got[1][2].busy, true); eq(got[4][2].command, "weather"); eq(got[5][1], "reload")
+end)
+
 it("moved：回的清单变成集合；不认识这句的旧扩展算什么都没接管；没回话不调", function()
   local function ask(answer)
     local w = world()

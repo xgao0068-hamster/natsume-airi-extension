@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, SettingsEvent, StageStats, VoiceEvent } from '../shared'
+import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, ListenEvent, SettingsEvent, StageStats, VoiceEvent } from '../shared'
 import type { Guard } from './guard'
 import type { RoamingStatus } from './life/roaming'
 import type { LineEvent } from './line-buffer'
@@ -56,6 +56,8 @@ export interface ControlSocket {
   publishDesk: (event: DeskEvent) => boolean
   /** Writes an event of the settings to the subscriber. It returns `false` when there is none. */
   publishSettings: (event: SettingsEvent) => boolean
+  /** Writes an event of listening to the subscriber, if there is one. */
+  publishListen: (event: ListenEvent) => void
   /** Whether there is a subscriber. */
   subscribed: () => boolean
   close: () => Promise<void>
@@ -174,6 +176,11 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
     return true
   }
 
+  function publishListen(event: ListenEvent): void {
+    if (subscriber && usable(subscriber))
+      reply(subscriber, { ...event })
+  }
+
   const server = createServer(guard('control-connection', (socket: Socket) => {
     if (connections.size >= maxConnections) {
       socket.destroy()
@@ -282,7 +289,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
 
   logger.info(logLine('control-socket-listening'))
-  return { ok: true, socket: { publish, publishVoice, publishDesk, publishSettings, subscribed, close: () => closeServer(server, connections, path) } }
+  return { ok: true, socket: { publish, publishVoice, publishDesk, publishSettings, publishListen, subscribed, close: () => closeServer(server, connections, path) } }
 }
 
 async function closeServer(server: Server, connections: Set<Socket>, path: string): Promise<void> {

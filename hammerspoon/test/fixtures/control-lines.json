@@ -29,6 +29,34 @@
    }
   },
   {
+   "label": "listen-files",
+   "command": {
+    "type": "listen-files",
+    "vocabulary": "/home/user/prefs/voice-vocabulary.json"
+   },
+   "line": "{\"v\":1,\"type\":\"listen-files\",\"vocabulary\":\"/home/user/prefs/voice-vocabulary.json\"}",
+   "message": {
+    "v": 1,
+    "type": "listen-files",
+    "vocabulary": "/home/user/prefs/voice-vocabulary.json"
+   }
+  },
+  {
+   "label": "listen-files 带私人词表",
+   "command": {
+    "type": "listen-files",
+    "vocabulary": "/home/user/prefs/voice-vocabulary.json",
+    "private": "/home/user/prefs/private-vocab.json"
+   },
+   "line": "{\"v\":1,\"type\":\"listen-files\",\"vocabulary\":\"/home/user/prefs/voice-vocabulary.json\",\"private\":\"/home/user/prefs/private-vocab.json\"}",
+   "message": {
+    "v": 1,
+    "type": "listen-files",
+    "vocabulary": "/home/user/prefs/voice-vocabulary.json",
+    "private": "/home/user/prefs/private-vocab.json"
+   }
+  },
+  {
    "label": "setting-set",
    "command": {
     "type": "setting-set",
