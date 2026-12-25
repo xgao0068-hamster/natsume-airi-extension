@@ -126,20 +126,20 @@ export interface Shape {
   motion?: Motion
 }
 
-/**
- * The class and the style properties of a motion, or `undefined` when nothing may move. The page sets the
- * properties with script, which its policy allows.
- */
-export function motionStyle(motion: Motion, reducedMotion: boolean): { className: string, properties: Record<string, string> } | undefined {
-  if (reducedMotion)
-    return undefined
+/** A motion as `animate` of an element takes it. The element turns about `transformOrigin`. */
+export function motionAnimation(motion: Motion): { transformOrigin: string, keyframes: Keyframe[], timing: KeyframeAnimationOptions } {
   return {
-    className: `seat-${motion.kind}`,
-    properties: {
-      'transform-origin': `${motion.x}px ${motion.y}px`,
-      '--sway': `${motion.degrees}deg`,
-      'animation-duration': `${motion.seconds}s`,
-      'animation-delay': `${motion.delay}s`,
+    transformOrigin: `${motion.x}px ${motion.y}px`,
+    keyframes: motion.kind === 'sway'
+      ? [{ transform: `rotate(${-motion.degrees}deg)` }, { transform: `rotate(${motion.degrees}deg)` }]
+      // The one frame is the start. The way ends at the full strength of the element.
+      : [{ opacity: 0.6, offset: 0 }],
+    timing: {
+      duration: motion.seconds * 1000,
+      delay: motion.delay * 1000,
+      iterations: Number.POSITIVE_INFINITY,
+      direction: 'alternate',
+      easing: 'ease-in-out',
     },
   }
 }

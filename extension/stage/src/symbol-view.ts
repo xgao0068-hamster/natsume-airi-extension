@@ -7,13 +7,16 @@ import { drawSymbol } from './symbol-art'
 /**
  * The canvas of the comic marks, over the canvas of her body and under the bubble.
  *
- * It only draws while a mark is shown, and clears once when the last one goes. It has no unit test,
- * because it needs a canvas of a browser. The rules are in `symbols.ts` and the drawings in `symbol-art.ts`.
+ * It only draws while a mark is shown, and clears once when the last one goes. While it shows none it is not
+ * displayed, so that it is no layer of its own to composite. The rules are in `symbols.ts` and the drawings in
+ * `symbol-art.ts`.
  */
 export class SymbolView {
   private dirty = false
 
-  constructor(private readonly canvas: HTMLCanvasElement) {}
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    canvas.style.display = 'none'
+  }
 
   draw(marks: readonly PlacedSymbol[], window: Size, resolution: number, streaks: readonly Streak[] = []): void {
     if (marks.length === 0 && streaks.length === 0 && !this.dirty)
@@ -54,6 +57,7 @@ export class SymbolView {
       context.restore()
     }
     this.dirty = marks.length > 0 || streaks.length > 0
+    this.canvas.style.display = this.dirty ? '' : 'none'
   }
 
   clear(window: Size, resolution: number): void {

@@ -218,6 +218,11 @@ export interface StageSceneOptions {
    * from, so that the page turns the seat with her.
    */
   onSwing?: (radians: number, hang: { x: number, y: number } | undefined) => void
+  /**
+   * Called in each frame with the time since the last one, so that the page moves what is on the seat in the frames
+   * of the stage. `moves` is false while she is calm or in a game. A call asks for no frame of its own.
+   */
+  onSeatFrame?: (deltaMs: number, moves: boolean) => void
   /** Called when the places of the poses (the seat line, the grip point) are known or changed. */
   onGeometry: () => void
   /** A short word of an action, such as a sneeze, for the bubble. */
@@ -2016,6 +2021,7 @@ export class StageScene {
     })
     done()
     this.options.onSwing?.(this.weight.swing, this.hang)
+    this.options.onSeatFrame?.(deltaMS, !this.calm && !this.gameMode)
     this.updateInertia()
     done = this.meter.start('glint')
     this.updateGlint(deltaMS)

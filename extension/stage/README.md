@@ -21,6 +21,7 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/gesture.ts` | The gestures: when their pose shows, how their parts move, what stays within a limit, what plays instead where the pose cannot show, and when a model is released. |
 | `src/pose-motion.ts` | What the body adds to a pose: the sway of a held body, and the make-do air and landing. |
 | `src/seat-hint.ts`, `src/seat-hint-view.ts` | The line of the seat and the board under her: the places (tested) and the page (on the black-box list). |
+| `src/seat-motion.ts` | The leaves, the stars, and the glow of the seat, moved in the frames of the stage. |
 | `src/placement.ts`, `src/model-fit.ts` | Where her feet stand in the window, and the generic fit that is the fallback. |
 | `src/hit-mask.ts` | The mask of her body and its reduction to a short list of rectangles. |
 | `src/bubble-layout.ts`, `src/bubble-text.ts` | The place of the bubble, and how long it stays and how a long text scrolls. |

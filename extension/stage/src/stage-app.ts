@@ -149,6 +149,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     marks: required('marks') as HTMLCanvasElement,
     bubbleRect: () => bubble.currentRect,
     onSwing: (radians, hang) => seatView.tilt(radians, hang),
+    onSeatFrame: (deltaMs, moves) => seatView.step(deltaMs, moves),
     onShadow: shadow => shadowView.draw(shadow),
     // Her window ends at the bottom of the work area when she stands there, and higher up on a window.
     surface: () => {
@@ -291,7 +292,6 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         // The swing is under her while she sits below the top edge of a window. It fades when she leaves.
         swinging = message.state === 'sitting' && message.board === true
         stage.setSwing(swinging, message.calm === true)
-        seatView.setCalm(message.calm === true)
         placeSwing()
         // The line is only for a body that is held. The swing took the place of the board above.
         if (message.state !== 'held')

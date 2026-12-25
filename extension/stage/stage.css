@@ -249,50 +249,10 @@ body {
 }
 
 /*
- * The leaves and the stars sway a little, and the glow of the moon breathes. The seat itself does not move. The
- * script gives each part its point, angle, and time.
+ * The leaves and the stars sway a little, and the glow of the moon breathes. The script moves them in the frames of
+ * the stage (see `seat-motion.ts`). No animation here may run without end: it would make the whole window be
+ * composited at every refresh of the display.
  */
-#seat-board .seat-sway {
-  animation-name: seat-sway;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-  animation-direction: alternate;
-}
-
-#seat-board .seat-glow {
-  animation-name: seat-glow;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-  animation-direction: alternate;
-}
-
-/* She is quiet: the leaves, the stars, and the glow stop. */
-#seat-board.calm .seat-sway,
-#seat-board.calm .seat-glow {
-  animation: none;
-}
-
-/* The hint does not move. */
-#seat-ghost .seat-sway,
-#seat-ghost .seat-glow {
-  animation: none;
-}
-
-@keyframes seat-sway {
-  from {
-    transform: rotate(calc(var(--sway) * -1));
-  }
-
-  to {
-    transform: rotate(var(--sway));
-  }
-}
-
-@keyframes seat-glow {
-  from {
-    opacity: 0.6;
-  }
-}
 
 @keyframes swing-take {
   from {
@@ -329,9 +289,7 @@ body {
   /* The seat only fades, and nothing on it moves. */
   #seat-board.shown,
   #seat-board.night.shown,
-  #seat-board.night.shown .seat-halo,
-  #seat-board .seat-sway,
-  #seat-board .seat-glow {
+  #seat-board.night.shown .seat-halo {
     animation: none;
   }
 

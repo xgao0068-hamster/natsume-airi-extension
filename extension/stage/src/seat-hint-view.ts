@@ -1,11 +1,13 @@
 import type { Rect } from './geometry'
 import type { BoardBox, ScreenHint, Shape } from './seat-hint'
 import type { SeatKind } from './seat-hint-time'
+import type { SeatPart } from './seat-motion'
 
-import { boardBox, ghostBox, hintLineInWindow, motionStyle } from './seat-hint'
+import { boardBox, ghostBox, hintLineInWindow, motionAnimation } from './seat-hint'
 import { seatHintShapes, seatShapes } from './seat-hint-drawing'
 import { SEAT_TIME_EVENT } from './seat-hint-events'
 import { SeatChoice, seatKindAt } from './seat-hint-time'
+import { SeatMotion } from './seat-motion'
 
 const SVG = 'http://www.w3.org/2000/svg'
 
@@ -18,29 +20,26 @@ const GHOST_LINGER_MS = 150
 /** The drawing is taken away after the fade, so nothing moves and nothing is painted while she does not sit. */
 const CLEAR_AFTER_MS = 250
 
-
-function element(shape: Shape, reducedMotion: boolean): SVGElement {
+/** Builds the element of a shape. What of it moves goes to `moving`. */
+function element(shape: Shape, moving: SeatPart[]): SVGElement {
   const node = document.createElementNS(SVG, shape.tag)
   for (const [name, value] of Object.entries(shape.attrs))
     node.setAttribute(name, String(value))
-  const motion = shape.motion && motionStyle(shape.motion, reducedMotion)
-  if (motion) {
-    node.classList.add(motion.className)
-    for (const [name, value] of Object.entries(motion.properties))
-      node.style.setProperty(name, value)
+  if (shape.motion) {
+    node.style.setProperty('transform-origin', motionAnimation(shape.motion).transformOrigin)
+    moving.push({ target: node, motion: shape.motion })
   }
   for (const child of shape.children ?? [])
-    node.append(element(child, reducedMotion))
+    node.append(element(child, moving))
   return node
 }
 
-function drawing(width: number, height: number, shapes: readonly Shape[]): SVGElement {
+function drawing(width: number, height: number, shapes: readonly Shape[], moving: SeatPart[] = []): SVGElement {
   const svg = document.createElementNS(SVG, 'svg')
   svg.setAttribute('width', String(width))
   svg.setAttribute('height', String(height))
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   for (const shape of shapes)
-    svg.append(element(shape, reducedMotion))
+    svg.append(element(shape, moving))
   return svg
 }
 
@@ -80,8 +79,12 @@ export class SeatHintView {
   private readonly choice = new SeatChoice()
   private ghostKind: SeatKind = 'day'
   private forced: SeatKind | undefined
+  /** The leaves, the stars, and the glow of the seat. The hint does not move. */
+  private readonly motion: SeatMotion
 
   constructor(private readonly options: SeatHintViewOptions) {
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+    this.motion = new SeatMotion(() => reduced.matches)
     window.addEventListener(SEAT_TIME_EVENT, (event) => {
       const { detail } = event as CustomEvent<unknown>
       this.forced = detail === 'day' || detail === 'night' ? detail : undefined
@@ -123,9 +126,9 @@ export class SeatHintView {
     this.options.ghost.classList.remove('shown')
   }
 
-  /** While she is calm, nothing on the seat moves. */
-  setCalm(calm: boolean): void {
-    this.options.board.classList.toggle('calm', calm)
+  /** Call it in each drawn frame of the stage. What is on the seat moves by these calls only. */
+  step(deltaMs: number, moves: boolean): void {
+    this.motion.step(deltaMs, moves)
   }
 
   /** Turns the seat by the angle that she is turned by, about the point that it hangs from. */
@@ -190,11 +193,14 @@ export class SeatHintView {
     board.style.left = `${this.boardLeft}px`
     board.style.width = `${box.width}px`
     board.style.height = `${box.top + box.height}px`
-    board.replaceChildren(drawing(box.width, box.top + box.height, seatShapes(kind, box, size, 'seat-board')))
+    const moving: SeatPart[] = []
+    board.replaceChildren(drawing(box.width, box.top + box.height, seatShapes(kind, box, size, 'seat-board'), moving))
+    this.motion.set(moving)
   }
 
   private clearBoard(): void {
     this.drawn = ''
+    this.motion.set([])
     this.options.board.replaceChildren()
   }
 
