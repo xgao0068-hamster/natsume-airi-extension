@@ -3124,12 +3124,15 @@ describe('main layer: music and osu! (PRO-1264)', () => {
 
   it('moves to a song, and stops when you record or when the watch process is gone', async () => {
     const t = await watched()
+    const hear = () => t.fromWatch({ type: 'desk.beat', beat: { in: 200, period: 600, accent: 0.1, size: 1 } })
     t.fromWatch({ type: 'desk.music', event: 'start' })
+    hear()
     t.pass(5000)
     expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
     await t.send({ type: 'voice-gate', muted: false, listening: true, meeting: false })
     expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'none' })
     await t.send({ type: 'voice-gate', muted: false, listening: false, meeting: false })
+    hear()
     t.pass(1000)
     expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
     t.desks.at(-1)!.events.onExit('1')
@@ -3165,6 +3168,7 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     // osu! is still "in front" of the song until it is stopped.
     expect(t.stage('groove.set')).toEqual([])
     await t.send({ type: 'act', name: 'osu.stop' })
+    t.fromWatch({ type: 'desk.beat', beat: { in: 200, period: 600, accent: 0.1, size: 1 } })
     t.pass(1000)
     expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
   })

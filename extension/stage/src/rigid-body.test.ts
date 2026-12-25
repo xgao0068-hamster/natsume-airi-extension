@@ -107,10 +107,14 @@ describe('her bones do not give (PRO-1345)', () => {
 
   it.each(GROOVE_MOVES)('%s to music: keeps the shape of every part', (move: GrooveMove) => {
     const groove = createGroove()
-    groove.set({ move, bpm: 120, level: 1, relax: 0 })
+    groove.set({ move, level: 1, relax: 0 })
     const frames = []
-    for (let at = 0; at <= 8000; at += FRAME_MS)
+    for (let at = 0; at <= 8000; at += FRAME_MS) {
+      // A steady beat at 120 a minute, every second one strong: with no beat she does not move.
+      const period = 60_000 / 120
+      groove.sync({ in: 2 * period - at % (2 * period), period, accent: 0, size: 1 }, at)
       frames.push({ body: groove.step(at).body, support: (move === 'seat' ? 'seat' : 'feet') as Support })
+    }
     expectRigid(frames)
   })
 
