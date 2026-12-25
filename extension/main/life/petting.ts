@@ -20,18 +20,18 @@ export type Stages = readonly [shy: readonly Performance[], enjoy: readonly Perf
 
 const ROWS: Record<PetPart, Stages> = {
   head: [
-    [{ face: 'shy' }, { face: 'shy', action: 'tiltRight' }],
-    [{ face: 'bliss', action: 'tiltLeft' }, { face: 'bliss', action: 'sway' }, { action: 'giggle' }],
+    [{ face: 'shy' }, { face: 'shy', action: 'tiltRight' }, { face: 'smile' }],
+    [{ face: 'smile', action: 'tiltLeft' }, { face: 'bliss', action: 'sway' }, { action: 'giggle' }, { face: 'smile' }],
     [{ face: 'awkward', action: 'lookDown' }, { face: 'shy', action: 'recoil' }, { face: 'pout', action: 'hips' }],
   ],
   face: [
     [{ face: 'surprised', action: 'blinkDouble' }, { face: 'shy', action: 'tiltLeft' }],
-    [{ face: 'bliss' }, { face: 'smile', action: 'tiltRight' }],
+    [{ face: 'bliss' }, { face: 'smile', action: 'tiltRight' }, { face: 'smile' }],
     [{ face: 'pout', action: 'shake' }, { face: 'awkward', action: 'recoil' }],
   ],
   body: [
-    [{ face: 'smile', action: 'leanIn' }, { face: 'puzzled', action: 'tiltLeft' }],
-    [{ face: 'smile', action: 'sway' }, { face: 'bliss', action: 'nod' }],
+    [{ face: 'smile', action: 'leanIn' }, { face: 'puzzled', action: 'tiltLeft' }, { face: 'smile' }],
+    [{ face: 'smile', action: 'sway' }, { face: 'bliss', action: 'nod' }, { face: 'smile' }],
     [{ face: 'awkward', action: 'recoil' }, { face: 'shy', action: 'lookDown' }, { face: 'puffed', action: 'hips' }],
   ],
   skirt: [

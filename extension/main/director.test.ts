@@ -44,11 +44,11 @@ const actions = (sent: Array<Record<string, unknown>>) => sent.flatMap(item => (
 
 /** The rows of the card: what happens, and the faces and actions that a candidate may use. */
 const ROWS: Array<[TriggerName, string[]]> = [
-  ['tapHead', ['shy', 'bliss', 'tiltLeft', 'tiltRight']],
+  ['tapHead', ['shy', 'smile', 'tiltLeft', 'tiltRight']],
   ['tapStreak3', ['speechless', 'lookUp']],
   ['tapStreak5', ['disgust', 'recoil', 'shake', 'puffed', 'hips', 'huffStomp']],
   ['tapBody', ['puzzled', 'smile', 'tiltLeft', 'leanIn']],
-  ['rub', ['bliss', 'shy', 'sway']],
+  ['rub', ['bliss', 'shy', 'smile', 'sway']],
   ['lifted', ['startled', 'surprised']],
   ['liftedAgain', ['puffed', 'speechless']],
   ['shaken', ['dizzy', 'dizzySway', 'sway']],
@@ -58,36 +58,36 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['bump', ['brace', 'squeeze']],
   ['landLight', ['surprised', 'blank']],
   ['landHeavy', ['blank', 'dizzy']],
-  ['thrownLight', ['smug', 'relieved']],
+  ['thrownLight', ['smug', 'relieved', 'smile']],
   ['thrownHeavy', ['puffed', 'angry', 'hips']],
   ['thrownAgain', ['dizzy', 'puffed', 'dizzySway', 'shake']],
-  ['sitDown', ['relieved', 'deepBreath']],
+  ['sitDown', ['relieved', 'smile', 'deepBreath']],
   ['windowClosed', ['surprised', 'startled', 'flinch', 'recoil', 'jumpBack']],
   ['shakenOff', ['angry', 'puffed', 'shake', 'hips']],
-  ['success', ['smile', 'smug', 'nod', 'hop', 'giggle']],
+  ['success', ['smile', 'nod', 'hop', 'giggle']],
   ['failure', ['aggrieved', 'sad', 'lookDown', 'hips', 'huffStomp']],
   ['unclear', ['puzzled', 'tiltLeft', 'tiltRight']],
-  ['praise', ['shy', 'smug', 'smile', 'tiltRight', 'tiptoe', 'squirm', 'puffChest', 'giggle']],
+  ['praise', ['shy', 'smile', 'tiltRight', 'tiptoe', 'squirm', 'puffChest', 'giggle']],
   ['listen', ['serious', 'expectant', 'leanIn']],
   ['think', ['thinking', 'lookUp', 'tiltRight', 'chin']],
   ['waiting', ['thinking', 'tiltLeft', 'chin', 'fidget']],
   ['copied', ['glanceLeft', 'glanceRight', 'nod']],
   ['pasted', ['glanceLeft', 'glanceRight', 'nod']],
-  ['saved', ['relieved', 'nod']],
-  ['undo', ['awkward', 'mischief', 'peek']],
-  ['greet', ['expectant', 'smile', 'wink', 'leanIn', 'tiptoe', 'tiltRight', 'wave', 'hopTwice']],
+  ['saved', ['smile', 'nod']],
+  ['undo', ['awkward', 'mischief', 'smile', 'peek']],
+  ['greet', ['smile', 'wink', 'leanIn', 'tiptoe', 'tiltRight', 'wave', 'hopTwice']],
   ['schedule', ['smile', 'readPaper']],
   ['meeting', ['serious', 'smile', 'bow']],
-  ['meal', ['expectant', 'smile', 'sway', 'leanIn', 'starryEyes']],
+  ['meal', ['smile', 'sway', 'leanIn', 'starryEyes']],
   ['bedtime', ['sleepy', 'yawn', 'yawning', 'doze', 'nodOff']],
-  ['sit', ['relieved', 'bigStretch']],
-  ['tea', ['relieved', 'holdTea']],
+  ['sit', ['smile', 'bigStretch']],
+  ['tea', ['smile', 'holdTea']],
   ['focus', ['serious', 'nod', 'leanIn']],
   ['chargingLow', ['relieved', 'worried', 'deepBreath', 'nod']],
   ['charging', ['smile', 'relieved', 'nod']],
   ['netDown', ['worried', 'puzzled', 'lookAround', 'tiltLeft']],
   ['netUp', ['relieved', 'smile', 'nod']],
-  ['download', ['expectant', 'smile', 'peek', 'nod', 'starryEyes']],
+  ['download', ['smile', 'peek', 'nod', 'starryEyes']],
   ['screenshot', ['wink', 'surprised', 'tiltRight', 'flinch']],
   ['readPaper', ['smile', 'readPaper']],
   ['commandSucceeded', ['smug', 'smile', 'nodTwice', 'hop', 'giggle']],
@@ -97,7 +97,7 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['music', ['bliss', 'smile', 'sway', 'nodTwice', 'stepDance']],
   ['screenDim', ['puzzled', 'sleepy', 'leanIn']],
   ['screenBright', ['squeeze', 'surprised', 'flinch', 'recoil', 'jumpBack']],
-  ['appeared', ['smile', 'expectant', 'tiptoe', 'peek', 'wave', 'hop']],
+  ['appeared', ['smile', 'tiptoe', 'peek', 'wave', 'hop']],
   ['resized', ['surprised', 'puzzled', 'tiptoe', 'lookDown']],
   ['moved', ['smile', 'nod', 'sway']],
   ['hushed', ['wink', 'serious', 'shush']],
@@ -108,21 +108,21 @@ const ROWS: Array<[TriggerName, string[]]> = [
 const DRAWN_ROWS: Partial<Record<TriggerName, string[]>> = {
   tapHead: ['catSmile', 'heartEyes'],
   tapBody: ['scrunch', 'tongueOut', 'tiltRight'],
-  rub: ['catSmile', 'heartEyes'],
+  rub: ['catSmile'],
   thrownLight: ['catSmug'],
-  success: ['catSmug', 'starEyes'],
+  success: ['catSmug'],
   failure: ['teary'],
   unclear: ['beanStare'],
-  praise: ['catSmile', 'heartEyes', 'tiltLeft'],
+  praise: ['catSmile', 'heartEyes'],
   waiting: ['catPlead', 'beanStare'],
   undo: ['tongueOut', 'catGiggle'],
-  greet: ['catSmile', 'catGiggle'],
+  greet: ['catSmile'],
   meal: ['drool', 'starEyes'],
   bedtime: ['snooze'],
   chargingLow: ['catPlead'],
   netDown: ['flustered'],
   download: ['starEyes'],
-  commandSucceeded: ['catSmug', 'starEyes'],
+  commandSucceeded: ['starEyes'],
   commandFailed: ['flustered'],
 }
 
@@ -183,7 +183,7 @@ describe('the trigger table', () => {
   it('does not show the same drawn face for a row and then for a hand on her', () => {
     const last = () => 0.999999
     expect(new Petting().next('head', 0, last).face).toBe('catSmile')
-    expect(new Petting().next('head', 0, last, 'catSmile').face).toBe('shy')
+    expect(new Petting().next('head', 0, last, 'catSmile').face).toBe('smile')
 
     // The last of both is the tongue: the hand gets the one before it.
     const t = setup({ random: last })
@@ -275,7 +275,7 @@ describe('your hand', () => {
       t.director.tapHead()
       seen.push(faces(t.take()))
     }
-    expect(seen.map(item => item[0])).toEqual(['shy', 'shy', 'bliss', 'bliss', 'awkward'])
+    expect(seen.map(item => item[0])).toEqual(['shy', 'shy', 'smile', 'bliss', 'awkward'])
     t.clock.advance(7000)
     t.director.tapHead()
     expect(faces(t.take())).toEqual(['shy'])
