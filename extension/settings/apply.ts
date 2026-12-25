@@ -1,0 +1,85 @@
+/** What the settings mean for the parts of the extension, and the steps of "how much she says". */
+import type { DeskConfigPatch } from '../watch/settings'
+import type { Values } from './store'
+
+import { deskConfigSchema, MAX_APP_MODES } from '../shared/desk'
+import { effective } from './store'
+
+/** The `desktop.*` keys that the watch process takes: the entry of its schema that has the same name. */
+export const DESK_CONFIG_KEYS: readonly string[] = Object.keys(deskConfigSchema.entries)
+
+const clip = (text: unknown, chars: number): string => Array.from(String(text)).slice(0, chars).join('')
+
+/**
+ * Cuts a value as `natsume-desktop/remote.lua` does: the watch process refuses the whole config for one value
+ * that is too long, and the file can be edited by hand.
+ */
+function fit(key: string, value: unknown): unknown {
+  if (key === 'bedtime' || key === 'lunch' || key === 'dinner')
+    return clip(value, 16)
+  if (key === 'lineOverrides' || key === 'appModes') {
+    let entries = Object.entries(value as Record<string, string>)
+    entries = key === 'appModes'
+      ? entries.filter(([id, mode]) => id.length <= 200 && ['quiet', 'normal', 'more'].includes(mode)).sort(([a], [b]) => a < b ? -1 : 1).slice(0, MAX_APP_MODES)
+      : entries.filter(([name]) => name.length <= 64).map(([name, text]) => [name, clip(text, 100)])
+    return Object.fromEntries(entries)
+  }
+  return value
+}
+
+/**
+ * The settings of the watchers. A key that the file does not have is left out: the watch process takes its
+ * default for it.
+ */
+export function deskConfig(all: Values): DeskConfigPatch {
+  const out: Record<string, unknown> = {}
+  for (const key of DESK_CONFIG_KEYS) {
+    const setting = `desktop.${key}`
+    if (Object.hasOwn(all, setting))
+      out[key] = fit(key, effective(all, setting))
+  }
+  return out as DeskConfigPatch
+}
+
+export interface VoiceChoice { engine: 'fish' | 'sovits', vary: boolean, timeoutS: number }
+
+export function voiceChoice(all: Values): VoiceChoice {
+  return {
+    engine: effective(all, 'voice.engine') as VoiceChoice['engine'],
+    vary: effective(all, 'voice.vary') as boolean,
+    timeoutS: effective(all, 'voice.timeout') as number,
+  }
+}
+
+/** `L.TIERS` of `lines.lua`. `apply.test.ts` compares the two. */
+export const TIERS: Readonly<Record<'quiet' | 'normal' | 'more', Readonly<Record<string, number | boolean>>>> = Object.freeze({
+  quiet: { perHour: 1, meal: false, tea: false, days: false, season: false, nowPlaying: false, rain: false, glance: false },
+  normal: { perHour: 3, meal: true, tea: true, days: true, season: true, nowPlaying: true, rain: true, glance: true },
+  more: { perHour: 5, meal: true, tea: true, days: true, season: true, nowPlaying: true, rain: true, glance: true },
+})
+
+export type Tier = keyof typeof TIERS
+
+/** The step that the switches fit, or `custom`. */
+export function tierOf(all: Values): Tier | 'custom' {
+  for (const name of ['normal', 'quiet', 'more'] as const) {
+    const same = Object.entries(TIERS[name]).every(([key, value]) => {
+      const now = effective(all, `desktop.${key}`) ?? (key === 'perHour' ? 3 : true)
+      return now === value
+    })
+    if (same)
+      return name
+  }
+  return 'custom'
+}
+
+/**
+ * The keys that a change of the step sets. A switch that no side reads here (`nowPlaying`, `rain`, `glance`)
+ * is written too: Hammerspoon reads the same file.
+ */
+export function tierChange(tier: Tier): Record<string, number | boolean | string> {
+  const out: Record<string, number | boolean | string> = { 'desktop.mode': tier }
+  for (const [key, value] of Object.entries(TIERS[tier]))
+    out[`desktop.${key}`] = value
+  return out
+}

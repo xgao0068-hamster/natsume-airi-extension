@@ -1,0 +1,240 @@
+import type { Run } from '../settings/keys'
+import type { PanelState } from '../settings/panel'
+import type { SettingsActions, SettingsDeps, SettingsWindow } from './settings'
+
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { Settings, validSettingsPath } from './settings'
+import { MemoryLogger } from './test-support'
+
+const cleanups: Array<() => void | Promise<void>> = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0))
+    await cleanup()
+})
+
+/** A key of an example, to look for where it must not be. */
+const KEY = 'sk-example-000000'
+
+async function setup(options: { text?: string } = {}) {
+  const folder = await mkdtemp(join(tmpdir(), 'natsume-window-'))
+  cleanups.push(() => rm(folder, { recursive: true, force: true }))
+  const path = join(folder, 'settings.json')
+  await writeFile(path, options.text ?? '{}')
+  const states: PanelState[] = []
+  const runs: Array<{ file: string, args: readonly string[], input?: string }> = []
+  const stored = new Map<string, string>()
+  const run: Run = async (file, args, input) => {
+    runs.push({ file, args, input })
+    if (file.endsWith('osascript'))
+      return { code: 0, stdout: `${KEY}\n` }
+    if (args[0] === '-i') {
+      stored.set(/-s "([^"]+)"/.exec(input!)![1]!, /-w "([^"]+)"/.exec(input!)![1]!)
+      return { code: 0, stdout: '' }
+    }
+    if (args[0] === 'find-generic-password') {
+      const key = stored.get(args[2]!)
+      return key === undefined ? { code: 44, stdout: '' } : { code: 0, stdout: args.includes('-w') ? `${key}\n` : '' }
+    }
+    return { code: 0, stdout: '' }
+  }
+  let handlers: Parameters<SettingsDeps['createWindow']>[0] | undefined
+  const window = { focused: 0, closed: 0 }
+  const deps: SettingsDeps = {
+    movedPath: join(folder, 'moved'),
+    statePath: join(folder, 'state', 'settings-state.json'),
+    checkAssets: async () => true,
+    createWindow: (given): SettingsWindow => {
+      handlers = given
+      return {
+        push: state => states.push(state),
+        focus: () => window.focused++,
+        close: () => {
+          window.closed++
+          given.closed()
+        },
+      }
+    },
+    run,
+    get: async () => 200,
+    cacheDir: join(folder, 'tts'),
+    logsDir: join(folder, 'logs'),
+    pickApp: async () => 'com.example.app',
+  }
+  const local = { scale: 1, muted: false, hidden: false }
+  const calls = { desk: [] as unknown[], voice: [] as unknown[], published: [] as unknown[] }
+  const actions: SettingsActions = {
+    desk: config => calls.desk.push(config),
+    voice: choice => calls.voice.push(choice),
+    size: scale => (local.scale = scale),
+    hidden: hidden => (local.hidden = hidden),
+    muted: muted => (local.muted = muted),
+    local: () => ({ ...local }),
+    publish: (event) => {
+      calls.published.push(event)
+      return true
+    },
+    listening: () => true,
+  }
+  const logger = new MemoryLogger()
+  const make = async () => {
+    const settings = new Settings(deps, actions, logger)
+    cleanups.push(() => settings.stop())
+    await settings.start()
+    await settings.idle()
+    return settings
+  }
+  const settings = await make()
+  const page = async (message: Record<string, unknown>) => {
+    await settings.onPage(message)
+    await settings.idle()
+  }
+  const written = async () => JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>
+  return { folder, path, deps, actions, settings, make, states, runs, window, local, calls, logger, page, written, last: () => states.at(-1)!, handlers: () => handlers }
+}
+
+describe('the settings in the main layer', () => {
+  it('has nothing to do until it knows where the file is', async () => {
+    const t = await setup()
+    expect(t.settings.taken()).toEqual([])
+    expect(t.settings.open()).toBe(false)
+    expect(t.settings.change({ 'desktop.tea': false })).toBe(false)
+  })
+
+  it('takes only a file that is named settings.json', async () => {
+    const t = await setup()
+    for (const path of ['settings.json', '/home/user/other.json', `/home/user/${'x'.repeat(2000)}/settings.json`])
+      expect(t.settings.setFile(path)).toBe(false)
+    expect(validSettingsPath('/home/user/settings.json', '/etc/old.json')).toBe(false)
+    expect(t.settings.setFile(t.path)).toBe(true)
+    expect(t.settings.taken()).toEqual(['settings'])
+  })
+
+  it('keeps the place of the file, so it works on the next start without Hammerspoon', async () => {
+    const t = await setup({ text: '{"desktop.sitMinutes": 90}' })
+    t.settings.setFile(t.path)
+    await t.settings.idle()
+    const again = await t.make()
+    expect(again.taken()).toEqual(['settings'])
+    expect(t.calls.desk.at(-1)).toEqual({ sitMinutes: 90 })
+  })
+
+  it('writes a key of Hammerspoon that the schema does not have, and does not take a value that does not fit', async () => {
+    const t = await setup()
+    t.settings.setFile(t.path)
+    expect(t.settings.change({ 'example.plugin': 'on', 'desktop.tea': false })).toBe(true)
+    await t.settings.idle()
+    expect(await t.written()).toMatchObject({ 'example.plugin': 'on', 'desktop.tea': false })
+    const before = await readFile(t.path, 'utf8')
+    // Not taken, so Hammerspoon writes it itself.
+    expect(t.settings.change({ 'desktop.meal': false, 'desktop.perHour': 31 })).toBe(false)
+    await t.settings.idle()
+    expect(await readFile(t.path, 'utf8')).toBe(before)
+  })
+
+  it('writes a change of the window, gives it to the watchers and the voice, and draws again', async () => {
+    const t = await setup()
+    t.settings.setFile(t.path)
+    expect(t.settings.open()).toBe(true)
+    await t.page({ type: 'set', key: 'desktop.sitMinutes', value: 90 })
+    expect((await t.written())['desktop.sitMinutes']).toBe(90)
+    expect(t.calls.desk.at(-1)).toEqual({ sitMinutes: 90 })
+    await t.page({ type: 'set', key: 'voice.engine', value: 'sovits' })
+    expect(t.calls.voice.at(-1)).toEqual({ engine: 'sovits', vary: true, timeoutS: 8 })
+    expect(t.last().pages.flatMap(page => page.groups.flatMap(group => group.items)).find(item => item.key === 'voice.engine')?.value).toBe('sovits')
+  })
+
+  it('shows why a value is refused, and writes nothing', async () => {
+    const t = await setup()
+    t.settings.setFile(t.path)
+    t.settings.open()
+    await t.page({ type: 'set', key: 'desktop.sitMinutes', value: 9999 })
+    expect(t.last().errors['desktop.sitMinutes']).toContain('之间')
+    expect(await t.written()).toEqual({})
+  })
+
+  it('writes what Hammerspoon changed, and keeps the other keys', async () => {
+    const t = await setup({ text: '{"desktop.tea": false}' })
+    t.settings.setFile(t.path)
+    expect(t.settings.change({ 'desktop.meal': false }, ['desktop.tea'])).toBe(true)
+    await t.settings.idle()
+    expect(await t.written()).toEqual({ 'description': expect.any(String), 'desktop.meal': false })
+  })
+
+  it('takes a change that another writer makes in the file', async () => {
+    const t = await setup()
+    t.settings.setFile(t.path)
+    await t.settings.idle()
+    await writeFile(t.path, '{"desktop.net": false}')
+    await vi.waitFor(() => expect(t.calls.desk.at(-1)).toEqual({ net: false }), { timeout: 5000 })
+  })
+
+  it('changes her size, voice switch, and whether she is shown, and tells Hammerspoon', async () => {
+    const t = await setup()
+    t.settings.setFile(t.path)
+    t.settings.open()
+    await t.page({ type: 'natsume', key: 'natsume.scale', value: 1.5 })
+    await t.page({ type: 'natsume', key: 'natsume.muted', value: true })
+    await t.page({ type: 'natsume', key: 'natsume.hidden', value: true })
+    expect(t.local).toEqual({ scale: 1.5, muted: true, hidden: true })
+    expect(t.calls.published.at(-1)).toEqual({ event: 'local', scale: 1.5, muted: true, hidden: true })
+    // Hidden stays hidden on the next start.
+    t.local.hidden = false
+    await t.make()
+    expect(t.local.hidden).toBe(true)
+  })
+
+  it('stores a key from the dialog without putting it on a command line, on the page, or in the log', async () => {
+    const t = await setup()
+    t.settings.setFile(t.path)
+    t.settings.open()
+    await t.page({ type: 'promptKey', name: 'fish' })
+    expect(t.last().keys.fish).toMatchObject({ stored: true, note: '存好了' })
+    await t.page({ type: 'testKey', name: 'fish' })
+    expect(t.last().keys.fish?.test).toBe('ok')
+    expect(JSON.stringify(t.runs.map(run => run.args))).not.toContain(KEY)
+    expect(JSON.stringify(t.states)).not.toContain(KEY)
+    expect(t.logger.text).not.toContain(KEY)
+    expect(t.calls.published).toContainEqual({ event: 'keys' })
+    await t.page({ type: 'promptKey', name: 'test' })
+    expect(t.runs.filter(run => run.file.endsWith('osascript'))).toHaveLength(1)
+  })
+
+  it('empties the kept lines, adds an application, and asks for the old panel', async () => {
+    const t = await setup()
+    t.settings.setFile(t.path)
+    t.settings.open()
+    await t.page({ type: 'clearCache' })
+    expect(t.last().voice.cache).toBe('0 KB · 0 句')
+    await t.page({ type: 'pickApp' })
+    expect((await t.written())['desktop.appModes']).toMatchObject({ 'com.example.app': 'quiet', 'com.apple.Terminal': 'quiet' })
+    await t.page({ type: 'hsPanel' })
+    expect(t.calls.published).toContainEqual({ event: 'panel' })
+  })
+
+  it('logs no value of a setting and no path', async () => {
+    const t = await setup()
+    t.settings.setFile(t.path)
+    t.settings.open()
+    await t.page({ type: 'set', key: 'listen.wakeReply', value: 'MARKER-reply' })
+    t.settings.change({ 'no.such': 'MARKER-value' })
+    await t.settings.idle()
+    expect(t.logger.text).not.toContain('MARKER')
+    expect(t.logger.text).not.toContain(t.folder)
+  })
+
+  it('leaves nothing behind when the window is closed', async () => {
+    const t = await setup()
+    t.settings.setFile(t.path)
+    t.settings.open()
+    await t.page({ type: 'close' })
+    const drawn = t.states.length
+    t.settings.change({ 'desktop.tea': false })
+    await t.settings.idle()
+    expect(t.states).toHaveLength(drawn)
+  })
+})

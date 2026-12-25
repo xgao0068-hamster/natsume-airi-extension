@@ -55,6 +55,7 @@ describe('the manifest of the Raycast extension', () => {
       'quiet-natsume',
       'unquiet-natsume',
       'run-shortcut',
+      'settings-natsume',
     ])
   })
 

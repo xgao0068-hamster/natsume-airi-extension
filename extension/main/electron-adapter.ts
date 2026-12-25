@@ -7,6 +7,7 @@ import type { VoiceInbound } from '../voice/messages'
 import type { WatchInbound } from '../watch/messages'
 import type { SocketLike } from './channel-client'
 import type { MainLayerDeps } from './main-layer'
+import type { SettingsWindow } from './settings'
 import type { OfficialWindow } from './official-windows'
 import type { StageWindowPort } from './stage-window'
 import type { ChildEvents, ChildHandle } from './supervisor'
@@ -18,6 +19,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 import { AIRI_CHAT_STATES } from '../shared'
+import { runProgram } from '../settings/run'
 import { focusAiriChatComposer, prepareAiriChat } from './airi-chat'
 import { readAiriChatState } from './airi-chat-state'
 import { installSessionGuard, removeSessionGuard } from './airi-session-guard'
@@ -39,6 +41,8 @@ type Electron = typeof ElectronModule
 /** The IPC channel names. The prefix keeps them apart from the official channels. */
 export const STAGE_TO_MAIN = 'natsume:stage:to-main'
 export const MAIN_TO_STAGE = 'natsume:stage:to-stage'
+/** The same name is in `extension/settings/preload.cjs`. */
+export const SETTINGS_TO_MAIN = 'natsume:settings:to-main'
 
 const STAGE_PARTITION = STAGE_WINDOW_OPTIONS.webPreferences.partition
 
@@ -198,6 +202,79 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       // A failed load leaves the window hidden. The stage never says it is ready, and the main layer logs that.
     })
     return wrapStageWindow(electron, window, id => ownIds.add(id))
+  }
+
+  const settingsPage = join(paths.extensionDir, 'settings', 'settings.html')
+  const settingsPreload = join(paths.extensionDir, 'settings', 'preload.cjs')
+
+  /** The window of the settings. It is made when you ask for it, and nothing of it is left when you close it. */
+  function createSettingsWindow(handlers: { message: (message: unknown) => void, closed: () => void }): SettingsWindow {
+    const settingsSession = session.fromPartition('natsume-settings')
+    settingsSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    settingsSession.setPermissionCheckHandler(() => false)
+    const window = new BrowserWindow({
+      width: 920,
+      height: 680,
+      minWidth: 760,
+      minHeight: 480,
+      // Not "AIRI": that is the title by which the character window of the official app is found.
+      title: '夏目设置',
+      show: false,
+      webPreferences: {
+        preload: settingsPreload,
+        partition: 'natsume-settings',
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+      },
+    })
+    const id = window.id
+    const contents = window.webContents
+    ownIds.add(id)
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    contents.on('will-navigate', event => event.preventDefault())
+    window.on('page-title-updated', event => event.preventDefault())
+    const listener = (event: ElectronModule.IpcMainEvent, message: unknown): void => {
+      if (event.sender === contents)
+        handlers.message(message)
+    }
+    electron.ipcMain.on(SETTINGS_TO_MAIN, listener)
+    window.once('closed', () => {
+      electron.ipcMain.removeListener(SETTINGS_TO_MAIN, listener)
+      ownIds.delete(id)
+      handlers.closed()
+    })
+    window.once('ready-to-show', () => window.show())
+    void window.loadFile(settingsPage).catch(() => window.destroy())
+    return {
+      push: (state) => {
+        if (!window.isDestroyed())
+          void contents.executeJavaScript(`window.settings && window.settings.load(${JSON.stringify(state)})`).catch(() => undefined)
+      },
+      focus: () => {
+        if (window.isDestroyed())
+          return
+        app.focus({ steal: true })
+        if (window.isMinimized())
+          window.restore()
+        window.show()
+        window.focus()
+      },
+      close: () => {
+        if (!window.isDestroyed())
+          window.close()
+      },
+    }
+  }
+
+  /** Asks for an application and gives its bundle id. */
+  async function pickApp(): Promise<string | undefined> {
+    const picked = await electron.dialog.showOpenDialog({ defaultPath: '/Applications', properties: ['openFile'], filters: [{ name: '应用', extensions: ['app'] }] })
+    const chosen = picked.filePaths[0]
+    if (picked.canceled || !chosen)
+      return undefined
+    const read = await runProgram('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(chosen, 'Contents', 'Info.plist')])
+    return read.code === 0 ? read.stdout.trim() || undefined : undefined
   }
 
   /** When each window of the official app had the focus last, as a count. */
@@ -455,6 +532,17 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
             powerMonitor.removeListener(name as 'resume', listener)
         }
       },
+    },
+    settings: {
+      movedPath: join(support, 'moved'),
+      statePath: join(support, 'settings-state.json'),
+      checkAssets: async () => await exists(settingsPage) && await exists(settingsPreload),
+      createWindow: createSettingsWindow,
+      run: runProgram,
+      get: async (url, headers) => (await fetch(url, { headers, signal: AbortSignal.timeout(20_000) })).status,
+      cacheDir: join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'tts'),
+      logsDir: join(homedir(), 'Library', 'Logs', 'zhimo-natsume'),
+      pickApp,
     },
     placement: {
       path: join(support, 'placement.json'),

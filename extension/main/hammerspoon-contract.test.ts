@@ -57,7 +57,7 @@ describe('the lines that the adapter writes to the control socket', () => {
         types.add(result.value.type)
     }
     // Every command that the adapter can send is in the fixture.
-    expect([...types].sort()).toEqual(['act', 'app-open-hold', 'desk', 'desk-config', 'desk-event', 'desk-facts', 'desk-spent', 'hide', 'home', 'line', 'moved', 'quiet', 'react', 'say', 'show', 'size', 'speak', 'subscribe', 'voice-config', 'voice-gate', 'voice-hold', 'voice-stop'])
+    expect([...types].sort()).toEqual(['act', 'app-open-hold', 'desk', 'desk-config', 'desk-event', 'desk-facts', 'desk-spent', 'hide', 'home', 'line', 'moved', 'open-settings', 'quiet', 'react', 'say', 'setting-set', 'settings-file', 'show', 'size', 'speak', 'subscribe', 'voice-config', 'voice-gate', 'voice-hold', 'voice-stop'])
   })
 
   it('carry no field of a window title, a clipboard text, or an app name', async () => {

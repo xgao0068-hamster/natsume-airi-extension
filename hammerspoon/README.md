@@ -263,6 +263,7 @@ extension is the body.
 | `claude` | It reads `claude.log` of `claude-hook.sh` and says that Claude Code waits or is done. It works only together with `voice`. |
 | `files` | The lines of downloads, new maps of osu!, and screenshots, and reading the words of a screenshot. It works only together with `voice`. |
 | `osu` | She keeps you company in osu!: a nod during a play, a joy or a kind word after it. The summary, the history, and the import of maps stay here. It works only together with `voice`. |
+| `settings` | It reads and writes `settings.json`, and has a window for the settings. Hammerspoon sends its own changes to it. It does not need `voice`. See `docs/hammerspoon-move-settings.md`. |
 
 Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file
 when it starts. Hammerspoon does not read it: it asks the extension over the control socket what it took

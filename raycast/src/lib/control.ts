@@ -27,6 +27,7 @@ export type ControlCommand
     | { v: 1, type: 'quiet', on: boolean }
     | { v: 1, type: 'airi-state' }
     | { v: 1, type: 'open-chat' }
+    | { v: 1, type: 'open-settings' }
 
 export const showCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'show' })
 export const hideCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'hide' })
@@ -35,6 +36,7 @@ export const quietCommand = (on: boolean): ControlCommand => ({ v: PROTOCOL_VERS
 
 export const airiStateCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'airi-state' })
 export const openChatCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'open-chat' })
+export const openSettingsCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'open-settings' })
 
 export function sizeCommand(scale: number): ControlCommand {
   if (!Number.isFinite(scale) || scale < 0.1 || scale > 4)

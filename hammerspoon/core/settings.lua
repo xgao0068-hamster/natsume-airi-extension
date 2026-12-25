@@ -91,8 +91,13 @@ end
 
 local function enc(v) return (hs.json.encode({ v }):sub(2, -2):gsub("\\/", "/")) end
 
+-- 设置归扩展时（moved 的 settings，PRO-1332）由它一个人写文件：这里只把改了哪几项交给 delegate(改的, 删掉的)；
+-- 它回 false（扩展不在）就照旧自己写
+local delegate
+function S.setDelegate(fn) delegate = fn end
+
 -- 写回：「说明」第一行；声明过的键按 排位、声明顺序；没人声明的键（别的 Mac 上才有的插件）排最后、照原样留着
-local function write(candidate)
+local function writeFile(candidate)
   local keys, rest = {}, {}
   for key in pairs(candidate) do
     if key ~= "description" then
@@ -198,6 +203,32 @@ function S.conflicts()
   local old = oldConflicts()
   if old ~= nil then store.set(key, old) end
   return old or {}
+end
+
+-- 交给扩展的那一份：和磁盘上比，改了哪几项、删了哪几项
+local function write(candidate)
+  if not delegate then return writeFile(candidate) end
+  local disk = readFile()
+  if not disk then return writeFile(candidate) end
+  local set, remove = {}, {}
+  for key, v in pairs(candidate) do
+    if key ~= "description" and not same(v, disk[key]) then set[key] = v end
+  end
+  for key in pairs(disk) do
+    if key ~= "description" and candidate[key] == nil then remove[#remove + 1] = key end
+  end
+  table.sort(remove)
+  if delegate(set, remove) then return true end
+  return writeFile(candidate)
+end
+
+-- 交给扩展没送到时（setting-set 没有回应）：把这几项补写进文件
+function S.writeBack(set, remove)
+  local disk = readFile()
+  if not disk then return nil end
+  for key, v in pairs(set) do disk[key] = v end
+  for _, key in ipairs(remove) do disk[key] = nil end
+  return writeFile(disk)
 end
 
 local function openLock()

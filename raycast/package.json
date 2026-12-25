@@ -109,6 +109,13 @@
       "subtitle": "系统",
       "description": "列出「快捷指令」App 里的快捷指令，回车运行。不会传入剪贴板或选中的文字。",
       "mode": "view"
+    },
+    {
+      "name": "settings-natsume",
+      "title": "夏目设置",
+      "subtitle": "夏目",
+      "description": "打开夏目的设置窗口。",
+      "mode": "no-view"
     }
   ],
   "dependencies": {

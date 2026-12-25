@@ -1,0 +1,342 @@
+[
+  {
+    "id": "look",
+    "title": "外观与位置",
+    "note": "大小、窗口层级、显示、留在原桌面、家这台 Mac 自己记；走动、气泡三台同步。",
+    "groups": [
+      {
+        "id": "look.basic",
+        "entries": [
+          {
+            "block": "natsume.hidden"
+          },
+          {
+            "block": "natsume.scale"
+          }
+        ],
+        "name": "显示、大小、窗口层级和落脚点"
+      }
+    ]
+  },
+  {
+    "id": "listen",
+    "title": "语音与麦克风",
+    "note": "按住右 ⌥ 说话。本机听得懂的口令直接做；拿不准的交给 DeepSeek，填进启动器等你按回车。",
+    "groups": [
+      {
+        "id": "listen.main",
+        "entries": [
+          "listen.hold",
+          "listen.aec",
+          "listen.live",
+          "listen.liveTip"
+        ],
+        "name": "录音设备、权限与录音方式"
+      },
+      {
+        "id": "listen.asr",
+        "entries": [
+          "listen.asr",
+          "listen.deepseek"
+        ],
+        "name": "识别引擎和本机模型"
+      },
+      {
+        "id": "listen.always",
+        "entries": [
+          "listen.wake",
+          "listen.wakeIdle",
+          "listen.wakeSense",
+          "listen.wakeReply",
+          "listen.voiceprint"
+        ],
+        "name": "唤醒与声纹"
+      },
+      {
+        "id": "listen.always.adv",
+        "entries": [
+          "listen.wakeFrames",
+          "listen.wakeEnd",
+          "listen.wakeCheck",
+          "listen.wakeName",
+          "listen.wakeHear",
+          "listen.wakeDuck",
+          "listen.wakeFuzz",
+          "listen.voiceprintMin"
+        ],
+        "name": "高级",
+        "fold": true
+      },
+      {
+        "id": "listen.dictation",
+        "entries": [
+          "listen.dictate",
+          "listen.preview",
+          "listen.bank"
+        ],
+        "name": "听写、语音确认与语音库"
+      },
+      {
+        "id": "listen.voicebank",
+        "entries": [
+          "listen.localEnd",
+          "listen.bankMax",
+          "listen.bankMB"
+        ],
+        "name": "高级",
+        "fold": true
+      }
+    ]
+  },
+  {
+    "id": "chat",
+    "title": "聊天与问答",
+    "note": "点她身体打字，或按住右 ⌥ 说闲话；按住右 ⌘ 问大模型。聊天记录和她记得的事只存在这台 Mac，不同步到另外两台。",
+    "groups": [
+      {
+        "id": "voice.main",
+        "entries": [
+          {
+            "block": "natsume.muted"
+          },
+          "voice.engine",
+          "voice.vary"
+        ],
+        "name": "全局声音",
+        "note": "出声和主声音管她所有说话（聊天、提醒、主动开口），不只聊天。说的是日语，气泡里是中文",
+        "sub": true
+      },
+      {
+        "id": "voice.tail",
+        "entries": [
+          "voice.timeout",
+          {
+            "block": "voice.cache"
+          }
+        ],
+        "name": "高级",
+        "fold": true
+      }
+    ]
+  },
+  {
+    "id": "desk",
+    "title": "桌面陪伴",
+    "note": "她会主动说的事、做完的事、注意到你的状态和她说的话。开关三台同步；数字填 0 就不说。",
+    "groups": [
+      {
+        "id": "see.tier",
+        "entries": [
+          {
+            "block": "desktop.tier"
+          },
+          "desktop.perHour",
+          "desktop.speak",
+          "desktop.waitTyping",
+          "desktop.focus",
+          {
+            "block": "desktop.focusHelp"
+          },
+          "desktop.meeting"
+        ],
+        "name": "陪伴强度和静音场景"
+      },
+      {
+        "id": "windows.apps",
+        "entries": [
+          "desktop.perApp",
+          {
+            "block": "desktop.apps"
+          }
+        ],
+        "name": "应用例外",
+        "note": "安静：不溜达、不主动开口，切走后补说；多陪：一小时多说两句"
+      },
+      {
+        "id": "osu",
+        "entries": [
+          "desktop.osuSummary",
+          "desktop.osuWrist",
+          "desktop.osuMaps",
+          "desktop.osuMove"
+        ],
+        "name": "osu!",
+        "note": "osu! 在前台时她不出声，话等你切出来再说；只用本机日志，不连 osu! 接口",
+        "sub": true
+      },
+      {
+        "id": "wechat",
+        "entries": [
+          "desktop.wechat",
+          "wechat.backlog",
+          "wechat.glance",
+          "wechat.report",
+          "wechat.quiet",
+          "wechat.night",
+          "wechat.call"
+        ],
+        "name": "微信",
+        "note": "只看 Dock 上的未读数字，不读聊天内容",
+        "sub": true
+      },
+      {
+        "id": "see.main",
+        "entries": [
+          "desktop.greet",
+          "desktop.speakGreet",
+          "desktop.overdue",
+          "desktop.eventLead",
+          "desktop.backAfter",
+          "desktop.backFromOut",
+          "desktop.bedtime",
+          "desktop.dayTally",
+          "desktop.sitMinutes",
+          "desktop.meal",
+          "desktop.lunch",
+          "desktop.dinner",
+          "desktop.tea",
+          "desktop.season",
+          "desktop.days",
+          "desktop.battery",
+          "desktop.net",
+          "desktop.devices"
+        ],
+        "name": "日常提醒、完成反馈与状态关注",
+        "note": "开关三台同步；数字填 0 就不说"
+      },
+      {
+        "id": "daily.main",
+        "entries": [
+          "desktop.focusMode",
+          "desktop.keys",
+          "desktop.screen",
+          "desktop.volume"
+        ],
+        "name": "日常小事",
+        "note": "专注、听歌、翻译这些零碎的",
+        "sub": true
+      },
+      {
+        "id": "done.main",
+        "entries": [
+          "desktop.shellSeconds",
+          "desktop.claudeWait",
+          "desktop.claudeSeconds",
+          "desktop.downloads",
+          "desktop.shots"
+        ],
+        "name": "你做完的事",
+        "note": "命令、Claude、下载、截图",
+        "sub": true
+      },
+      {
+        "id": "notice.main",
+        "entries": [
+          "desktop.notice",
+          "desktop.noticeLate",
+          "desktop.noticeErrors",
+          "desktop.noticeTyping"
+        ],
+        "name": "注意到你的状态",
+        "note": "很晚还连着用、命令行连着报错、打字节奏、聊天里的语气；只在本机算，都能单独关",
+        "sub": true
+      },
+      {
+        "id": "windows.lines",
+        "entries": [
+          {
+            "block": "desktop.lines"
+          }
+        ],
+        "name": "台词",
+        "note": "改了三台同步；{分钟}、{日程} 这类是会换成真内容的地方，留着才会填上"
+      }
+    ]
+  },
+  {
+    "id": "launcher",
+    "title": "启动器与快捷操作",
+    "note": "呼出、搜应用、右键轮盘、语音快捷指令，还有剪贴板历史、网页应用历史留多少，三台同步。",
+    "groups": [
+      {
+        "id": "daily.menu",
+        "entries": [
+          "desktop.menubar"
+        ],
+        "name": "右键轮盘与菜单栏",
+        "note": "在她身上右键弹的那个圈；菜单栏小头像的菜单按同一份顺序列出，三台同步"
+      },
+      {
+        "id": "shortcuts.adv",
+        "entries": [
+          "listen.shortcutFuzz"
+        ],
+        "name": "高级",
+        "fold": true
+      },
+      {
+        "id": "apps.adv",
+        "entries": [
+          "listen.appFuzz",
+          "listen.appFuzzGap"
+        ],
+        "name": "高级",
+        "fold": true
+      }
+    ]
+  },
+  {
+    "id": "time",
+    "title": "时间与提醒",
+    "note": "计时、闹钟、日历和系统的提醒事项。",
+    "groups": [
+      {
+        "id": "alarm.main",
+        "entries": [
+          "reminders.eventMinutes",
+          "reminders.eventAlert"
+        ],
+        "name": "计时、闹钟和日历",
+        "note": "启动器里打「25 分钟 收衣服」，或者说「一小时后叫我」「八点半叫我」，都在这一张表里；带具体事情的「提醒我交报告」进提醒事项"
+      },
+      {
+        "id": "reminders.main",
+        "entries": [
+          "reminders.alert",
+          "reminders.voiceAdd"
+        ],
+        "name": "提醒方式与语音加入",
+        "note": "读写系统的提醒事项，开关三台同步"
+      }
+    ]
+  },
+  {
+    "id": "system",
+    "title": "系统与维护",
+    "note": "更新、插件、密钥、文件和日志。",
+    "groups": [
+      {
+        "id": "keys.list",
+        "entries": [
+          {
+            "block": "keys"
+          },
+          {
+            "block": "files"
+          }
+        ],
+        "name": "服务密钥、文件和日志",
+        "note": "密钥只在这台 Mac 的登录钥匙串里，这里只看存没存、能不能用，不显示内容"
+      },
+      {
+        "id": "hs",
+        "name": "还在 Hammerspoon 里的",
+        "entries": [
+          {
+            "block": "hs.panel"
+          }
+        ]
+      }
+    ]
+  }
+]
