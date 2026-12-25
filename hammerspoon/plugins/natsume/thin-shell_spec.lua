@@ -859,7 +859,13 @@ local function handed(moved, opts)
   if opts.online then function control.online() return opts.online() end end
   function control.listen(onEvent) w.event = onEvent end
   function control.listening() return opts.listening ~= false end
-  function control.moved(done) if not opts.noAnswer then done(opts.moved and opts.moved() or moved) end end
+  -- 和真控制口一样，每次回话给一张新表：薄壳收回归属时会就地清它手里的那张
+  function control.moved(done)
+    if opts.noAnswer then return end
+    local set = {}
+    for item, on in pairs(opts.moved and opts.moved() or moved) do set[item] = on end
+    done(set)
+  end
   -- 状态观察的那几句（PRO-1251）
   function control.encodeDesk(flags) return tostring(flags.meeting) end
   function control.desk(flags) record("desk", tostring(flags.meeting)); return true end
