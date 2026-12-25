@@ -4,7 +4,7 @@ import type { TypingDesk } from './dictation'
 import { describe, expect, it } from 'vitest'
 
 import { FakeTime } from '../watch/test-support'
-import { Dictation } from './dictation'
+import { Dictation, HELPER_FAILED } from './dictation'
 
 interface Board { text: string, temporary: boolean }
 
@@ -18,6 +18,8 @@ function setup() {
     board: { text: '原来的剪贴板', temporary: false } as Board,
     count: 1,
     readable: true,
+    /** The request that gets no answer. The work behind it is done all the same. */
+    failing: undefined as 'same' | 'write' | 'paste' | undefined,
     /** Runs while the copy of the clipboard is made. */
     whileSaving: undefined as (() => void) | undefined,
   }
@@ -28,6 +30,10 @@ function setup() {
     state.board = { text, temporary }
     state.count += 1
   }
+  const fail = (request: 'same' | 'write' | 'paste'): void => {
+    if (state.failing === request)
+      throw new Error('helper-timeout')
+  }
   const desk: TypingDesk = {
     target: async () => {
       if (state.focus === undefined)
@@ -35,7 +41,10 @@ function setup() {
       targets.set(++last, state.focus)
       return last
     },
-    same: async target => targets.get(target) === state.focus,
+    same: async (target) => {
+      fail('same')
+      return targets.get(target) === state.focus
+    },
     count: async () => state.count,
     save: async () => {
       if (!state.readable)
@@ -48,6 +57,7 @@ function setup() {
       if (expected !== undefined && expected !== state.count)
         return undefined
       copy(text, expected !== undefined)
+      fail('write')
       return state.count
     },
     restore: async (snapshot, expected) => {
@@ -63,6 +73,7 @@ function setup() {
       if (targets.get(target) !== state.focus)
         return false
       calls.push(`paste ${state.board.text} into ${state.focus}`)
+      fail('paste')
       return true
     },
   }
@@ -192,5 +203,39 @@ describe('dictation', () => {
     const rig = setup()
     await rig.type('一句私下的话')
     expect(rig.logs).toEqual([{ event: 'dictated', fields: { chars: 6 } }])
+  })
+
+  it('gives the words to the panel and puts the clipboard back when the helper does not answer', async () => {
+    const rig = setup()
+    rig.state.failing = 'paste'
+    await rig.type('明天开会')
+    expect(rig.offered()).toEqual([`pending 明天开会 no field ${HELPER_FAILED}`])
+    await rig.later(0.9)
+    expect(rig.state.board).toEqual({ text: '原来的剪贴板', temporary: false })
+  })
+
+  it('puts the clipboard back when the write had no answer and was done all the same', async () => {
+    const rig = setup()
+    rig.state.failing = 'write'
+    await rig.type('明天开会')
+    expect(rig.offered()).toEqual([`pending 明天开会 no field ${HELPER_FAILED}`])
+    await rig.later(0.9)
+    expect(rig.state.board.text).toBe('原来的剪贴板')
+  })
+
+  it('gives the words to the panel when the field cannot be asked for', async () => {
+    const rig = setup()
+    rig.state.failing = 'same'
+    await rig.type('明天开会')
+    expect(rig.offered()).toEqual([`pending 明天开会 no field ${HELPER_FAILED}`])
+    expect(rig.state.board.text).toBe('原来的剪贴板')
+  })
+
+  it('forgets what it borrowed from a helper that was started again', async () => {
+    const rig = setup()
+    await rig.type('明天开会')
+    rig.dictation.lost()
+    await rig.later(0.9)
+    expect(rig.state.board.text).toBe('明天开会')
   })
 })

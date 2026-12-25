@@ -12,6 +12,8 @@ export const PENDING_WIDTH = 400
 export const PENDING_LINES = 3
 /** The body text starts at 58 and ends 18 before the edge. */
 export const PENDING_ROOM = PENDING_WIDTH - 58 - 18
+/** The widths when the helper does not say them: a Chinese character and another one, in points. */
+const GUESSED_WIDTHS = { wide: 14, narrow: 8 }
 /** More than three lines can ever hold, so the rest is not measured. */
 const MEASURED_CHARS = 400
 
@@ -73,7 +75,9 @@ export class PendingPanel {
     // Line breaks and runs of spaces show as one space. The copy has the text as it is.
     const flat = [...text.replace(/\s+/g, ' ')].slice(0, MEASURED_CHARS)
     const chars = [...new Set([...flat, '…'])]
+    // The text must not be lost with a helper that does not answer: the panel is then laid out by guess.
     const widths = await this.deps.view.measure(chars)
+      .catch(() => chars.map(char => (char.codePointAt(0)! > 0x2E7F ? GUESSED_WIDTHS.wide : GUESSED_WIDTHS.narrow)))
     if (id !== this.sequence)
       return
     const widthOf = new Map(chars.map((char, index) => [char, widths[index] ?? 0]))
