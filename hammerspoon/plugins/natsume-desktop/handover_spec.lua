@@ -714,6 +714,41 @@ it("keys：接管了不挂监听；扩展丢了接管挂上，再接管又停；
   restore()
 end)
 
+it("打字节奏归扩展时（PRO-1340）：这边不数按键，像不像卡住听扩展的；扩展丢了接管又自己数", function()
+  local No = require("plugins.natsume-desktop.watch.notice")
+  local realFail = No.FAIL
+  No.FAIL = T.tmp .. "/handover-typing.log"
+  local taps, restore = fakeTaps()
+  local owned = { notice = true, typing = true }
+  local w = fakeD(at(10, 0), owned, { notice = true, noticeTyping = true })
+  No.start(w.D)
+  eq(#taps, 1); eq(taps[1]:isEnabled(), false)
+  eq(w.D.stuck(), false)
+  No.stuckThere(true)
+  eq(w.D.stuck(), true)
+  owned.typing = nil
+  No.handover()
+  eq(taps[1]:isEnabled(), true); eq(w.D.stuck(), false)
+  owned.typing = true
+  No.handover()
+  eq(taps[1]:isEnabled(), false); eq(w.D.stuck(), false)
+  restore()
+  No.FAIL = realFail
+end)
+
+it("打字节奏归扩展时：不再发像卡住了，开关跟着给，扩展说的像卡住了转给 notice", function()
+  local w = fakeD(at(10, 0), { notice = true, typing = true }, { noticeTyping = false })
+  local got = {}
+  w.D.w = { notice = { stuckThere = function(value) got[#got + 1] = value end } }
+  w.D.stuck = function() return true end
+  local remote = R.new(w.D)
+  eq(remote.flags().stuck, nil)
+  eq(remote.config().noticeTyping, false)
+  remote.state({ stuck = true }); remote.state({ stuck = false }); remote.state({ game = false })
+  same(got, { true, false })
+  eq(R.new(fakeD(at(10, 0), { notice = true }, {}).D).config().noticeTyping, nil)
+end)
+
 it("wechat：接管了微信到前台不置标志；扩展说了才置上、解除时补说；扩展丢了按这边看到的前台算", function()
   local Wx = require("plugins.natsume-desktop.watch.wechat")
   local realWatcher, realFront = hs.application.watcher, hs.application.frontmostApplication

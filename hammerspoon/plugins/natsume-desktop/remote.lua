@@ -10,7 +10,7 @@ R.MAX_EVENTS = 20
 R.MAX_APP_MODES = 100
 -- The items of the second part. An extension that takes one of them knows the keys that came with them.
 -- An older one refuses a command with a key that it does not know, so these are not sent to it.
-R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "shell", "claude", "files", "osuday", "study", "tally", "wechat", "reminders", "calendar", "notice", "morning" }
+R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "shell", "claude", "files", "osuday", "study", "tally", "wechat", "reminders", "calendar", "typing", "notice", "morning" }
 R.TITLE_CHARS, R.LOC_CHARS, R.LINE_CHARS = 40, 80, 100
 
 local function clip(s, n)
@@ -60,8 +60,8 @@ function R.new(D)
       chatOpen = chatOpen,
     }
     if later() then flags.micSelf = D.micSelf ~= nil and D.micSelf() == true end
-    -- 打字像卡住了：只有这边数按键（watch/notice.lua），扩展只要这个结论
-    if taken("notice") then flags.stuck = D.stuck ~= nil and D.stuck() == true end
+    -- 打字像卡住了：这边数按键时（typing 没归扩展），扩展只要这个结论
+    if taken("notice") and not taken("typing") then flags.stuck = D.stuck ~= nil and D.stuck() == true end
     return flags
   end
 
@@ -117,6 +117,7 @@ function R.new(D)
       config.notice = cfg.notice ~= false
       config.noticeLate, config.noticeErrors = number(cfg.noticeLate, 2), number(cfg.noticeErrors, 3)
     end
+    if taken("typing") then config.noticeTyping = cfg.noticeTyping ~= false end
     return config
   end
 
@@ -131,6 +132,7 @@ function R.new(D)
     if taken("meeting") and last.meeting ~= nil and w.meeting then w.meeting.apply(last.meeting) end
     if taken("study") and last.studying ~= nil and w.study then w.study.apply(last.studying) end
     if taken("wechat") and last.wechat ~= nil and w.wechat then w.wechat.apply(last.wechat) end
+    if taken("typing") and last.stuck ~= nil and w.notice then w.notice.stuckThere(last.stuck) end
   end
   function self.state(state)
     last = state

@@ -1,6 +1,6 @@
 import type * as ElectronModule from 'electron'
 
-import type { AiriChatMode } from './airi-chat'
+import type { AiriChatMode, ChatFill } from './airi-chat'
 import type { SessionGuardState } from './airi-session-guard'
 import type { AiriChatState, BodyInbound } from '../shared'
 import type { VoiceInbound } from '../voice/messages'
@@ -20,7 +20,7 @@ import { pathToFileURL } from 'node:url'
 
 import { AIRI_CHAT_STATES } from '../shared'
 import { runProgram } from '../settings/run'
-import { focusAiriChatComposer, prepareAiriChat } from './airi-chat'
+import { fillAiriChatComposer, focusAiriChatComposer, prepareAiriChat } from './airi-chat'
 import { readAiriChatState } from './airi-chat-state'
 import { installSessionGuard, removeSessionGuard } from './airi-session-guard'
 import { utilityChildHandle } from './body-child'
@@ -457,6 +457,25 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     return false
   }
 
+  /** Puts a question into the chat box of the official chat window that is open, without sending it. */
+  async function fillOfficialChat(text: string): Promise<ChatFill> {
+    const renderer = rendererUrl()
+    // The window that was just opened may still draw its chat box.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const chats = listOfficialWindows().filter(window => window.isChatPage() && window.isVisible())
+      const chat = pickChatWindow(chats)
+      const window = chat && BrowserWindow.fromId(chat.id)
+      const url = window && URL.parse(window.webContents.getURL())
+      if (window && url && url.protocol === renderer.protocol && url.pathname === renderer.pathname) {
+        const result: unknown = await window.webContents.executeJavaScript(`(${fillAiriChatComposer.toString()})(${JSON.stringify(text)})`).catch(() => 'missing')
+        if (result === 'filled' || result === 'draft')
+          return result
+      }
+      await delay(200)
+    }
+    return 'missing'
+  }
+
   /** Calls the callback when a window of the app is shown, also a window that is made later. */
   function watchOfficialWindows(callback: () => void): () => void {
     const watched = new Map<ElectronModule.BrowserWindow, () => void>()
@@ -512,6 +531,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     },
     listOfficialWindows,
     openOfficialChat,
+    fillOfficialChat,
     readOfficialChatState,
     guardOfficialSession,
     watchOfficialWindows,

@@ -96,12 +96,18 @@ describe('the check before Hammerspoon is retired', () => {
   it('asks for the listening too, even before it is a moved item', () => {
     expect(REQUIRED_ITEMS).toContain('listen')
     expect(REQUIRED_ITEMS).toContain('settings')
+    expect(REQUIRED_ITEMS).toContain('typing')
     expect(new Set(REQUIRED_ITEMS).size).toBe(REQUIRED_ITEMS.length)
   })
 
   it('lists what was not taken over', async () => {
     const moved = REQUIRED_ITEMS.filter(item => item !== 'listen' && item !== 'calendar')
     expect(await check(world({ moved }).deps)).toEqual(['这些还没归扩展：calendar、listen'])
+  })
+
+  it('names the permission when the key combinations or the typing were not taken (PRO-1340)', async () => {
+    const moved = REQUIRED_ITEMS.filter(item => item !== 'typing')
+    expect(await check(world({ moved }).deps)).toEqual(['这些还没归扩展：typing（typing 要先给 AIRI 开「输入监控」）'])
   })
 
   it('refuses without an answer of the extension', async () => {

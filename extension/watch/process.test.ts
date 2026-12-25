@@ -59,6 +59,7 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     probeOutput: async () => undefined,
     eventsHelper: async () => ({ ok: false, error: 'launch' }),
     openLink: () => {},
+    copy: async () => true,
     watchOsuLog: (line) => {
       const stop = source('osu-log', line as (fact: never) => void, () => {})
       return { poke: () => {}, close: stop }

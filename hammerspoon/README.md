@@ -285,7 +285,8 @@ extension is the body.
 | `touch` | It picks and says the line for a pat on her head. It works only together with `voice`. |
 | `choice` | It draws the card of buttons under her bubble, for its own lines and for the cards of Hammerspoon. It works only together with `voice`. |
 | `reminders`, `calendar` | The line and the card when a reminder is due and before an event. Each works only together with `voice` and `choice`, and is taken only with the permission. Reading for the launcher and the chat, and adding, stay here. |
-| `notice` | Late at night and still at it, and a command that fails again and again. Hammerspoon still counts the keys, and asks the model when you click on her after the line about errors. It works only together with `voice`. |
+| `typing` | It counts how many keys went down and how many delete, never which, so that "late" comes sooner when you look stuck. It needs "Input Monitoring" for AIRI; without it the count stays here. The line for a rough day stays here. It works only together with `voice` and `notice`. |
+| `notice` | Late at night and still at it, and a command that fails again and again. A click on her after the line about errors puts a question into the chat of AIRI, and does not send it. It works only together with `voice`. |
 | `settings` | It reads and writes `settings.json`, and has a window for the settings. Hammerspoon sends its own changes to it. It does not need `voice`. See `docs/hammerspoon-move-settings.md`. |
 
 Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file

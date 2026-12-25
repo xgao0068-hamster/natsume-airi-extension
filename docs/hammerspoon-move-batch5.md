@@ -88,9 +88,8 @@ The file `moved` has three new items. Each needs `voice`. No item needs another 
 
 The line itself belongs to the item `notice` (`hammerspoon-move-reminders.md`). This part adds only the click.
 
-- [x] A click on her within 10 seconds of the line asks the model. The question is made and sent by
-  Hammerspoon, which reads the same `fail.log` and asks about what it saw last. It has the first word of the
-  command, the number of fails, and the exit code. Without Hammerspoon the line takes no click. **(Mac)**
+- [x] A click on her within 10 seconds of the line asks the model. Since PRO-1340 the extension does it
+  itself, without the command in the question and without sending it (`hammerspoon-move-typing.md`). **(Mac)**
 - [x] While `notice` is taken, only the extension empties a `fail.log` that is over 256 KB.
 
 ## Permissions
@@ -143,6 +142,6 @@ No new one. Asking whether osu! runs (`application id … is running`) sends no 
 | `natsume-desktop_spec`: the numbers of the day | R: takes the first two for the bedtime line … |
 | `natsume-desktop_spec`: the focus grid, the tray | Stays in Hammerspoon. |
 | `notice_spec`: repeated errors | The table of `hammerspoon-move-reminders.md`. The click: `watch/observers/notice.test.ts`. |
-| `notice_spec`: late at night, typing, the tone of a chat | Stays in Hammerspoon. |
+| `notice_spec`: late at night, typing, the tone of a chat | Late at night: `watch/observers/notice.test.ts`. Typing: `hammerspoon-move-typing.md`. The tone of a chat stays. |
 
 The Lua specs stay. `handover_spec.lua` and `control_spec.lua` have the new cases of the handover.

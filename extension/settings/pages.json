@@ -242,20 +242,12 @@
         "entries": [
           "desktop.notice",
           "desktop.noticeLate",
-          "desktop.noticeErrors"
-        ],
-        "name": "注意到你的状态",
-        "note": "很晚还连着用、命令行连着报错；只在本机算，都能单独关",
-        "sub": true
-      },
-      {
-        "id": "notice.hs",
-        "hs": true,
-        "entries": [
+          "desktop.noticeErrors",
           "desktop.noticeTyping"
         ],
-        "name": "打字节奏",
-        "note": "只有 Hammerspoon 在数按键"
+        "name": "注意到你的状态",
+        "note": "很晚还连着用、命令行连着报错、打字节奏；只在本机算，都能单独关",
+        "sub": true
       },
       {
         "id": "windows.lines",

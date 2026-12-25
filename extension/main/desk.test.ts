@@ -251,6 +251,20 @@ describe('reminders, events, and what she notices (PRO-1329)', () => {
     expect(wantedItems(moved('choice', 'reminders', 'calendar', 'notice'))).toEqual(['reminders', 'calendar', 'notice'])
   })
 
+  it('counts the keys only together with what reads them (PRO-1340)', () => {
+    expect(wantedItems(moved('typing'))).toEqual([])
+    expect(wantedItems(moved('typing', 'notice'))).toEqual(['typing', 'notice'])
+  })
+
+  it('passes the question of a click to the chat, and not to the sender', () => {
+    const questions: string[] = []
+    const t = watching({ question: text => questions.push(text) })
+    t.from({ type: 'desk.question', text: '一个问题' })
+    expect(questions).toEqual(['一个问题'])
+    expect(t.published).toEqual([])
+    t.desk.stop()
+  })
+
   it('tells the watch process once that the sender heard of an item', () => {
     const t = watching()
     t.from({ type: 'desk.running', items: ['reminders'] })

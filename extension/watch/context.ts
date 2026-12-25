@@ -97,6 +97,8 @@ export interface WatchContext {
   connected: () => boolean
   /** Asks Hammerspoon for something that only it has. */
   request: (what: DeskRequest) => void
+  /** Puts a question into the chat of AIRI, after your click. It is not sent, and it is not logged. */
+  question: (text: string) => void
   /** Tells the other watchers. */
   emit: (name: DeskEventName) => void
   /** The words about today for the end of a bedtime line: from the watcher of the numbers, or what was answered. */

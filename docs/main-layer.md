@@ -519,7 +519,10 @@ is in front, and hands it to the stage as `groove.beat`. A watcher can also ask 
 The items `clock`, `menu`, `keys`, `wechat`, `window`, `output`, and `touch` run there too. The clock and the
 menu bar menu are drawn by `natsume-bar` (`bar.swift`), the four key combinations are heard by `natsume-keys`
 (`keys.swift`; after the line `talk on` it also reports the right ⌥ key for listening, which nothing sends yet),
-and the default output device is asked through `natsume-out-probe`. The menu comes from
+and the default output device is asked through `natsume-out-probe`. The item `typing` runs a second
+`natsume-keys`, told `count on`: it says each second how many keys went down and how many delete, never which
+([the checklist](hammerspoon-move-typing.md)). The click on the line about repeated errors sends
+`desk.question` to the main layer, which puts it into the chat box of AIRI without sending it. The menu comes from
 Hammerspoon as `desk-menu`, and a pick goes back as the event `pick`. They are listed in
 `hammerspoon-move-menu.md`.
 

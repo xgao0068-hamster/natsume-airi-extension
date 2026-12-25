@@ -1,7 +1,7 @@
 /**
  * Two things that she notices: late at night and still at it, and a command that fails again and again. The
- * port of these parts of `notice.lua` and `watch/notice.lua`. The keys are counted by Hammerspoon, which only
- * says whether the typing looks stuck.
+ * port of these parts of `notice.lua` and `watch/notice.lua`. Whether the typing looks stuck comes from
+ * `typing.ts`, or from Hammerspoon while it counts the keys.
  */
 import type { WatchContext, Watcher } from '../context'
 
@@ -52,8 +52,8 @@ export function crowded(saidAt: (kind: string) => number | undefined, now: numbe
 export interface Fails { tty: Map<string, number[]>, asked: Map<string, number>, lastAsk?: number }
 export const newFails = (): Fails => ({ tty: new Map(), asked: new Map() })
 
-/** One line. It answers with the terminal when it is time to ask. */
-export function failStep(state: Fails, entry: FailEntry, now: number, options: { need: number, stuck?: boolean }): { tty: string } | { why: string } {
+/** One line. It answers with the terminal, the number of fails, and the last exit code when it is time to ask. */
+export function failStep(state: Fails, entry: FailEntry, now: number, options: { need: number, stuck?: boolean }): { tty: string, count: number, code: number } | { why: string } {
   if (entry.ev === 'ok') {
     state.tty.delete(entry.tty)
     return { why: 'fine' }
@@ -81,7 +81,16 @@ export function failStep(state: Fails, entry: FailEntry, now: number, options: {
     return { why: 'same-terminal' }
   if (state.lastAsk !== undefined && now - state.lastAsk < ANY_TTY)
     return { why: 'just-asked' }
-  return { tty: entry.tty }
+  return { tty: entry.tty, count: kept.length, code }
+}
+
+/**
+ * The question to the model. It is `N.failPrompt` without the name of the command: no name of a program goes
+ * into it, only two numbers.
+ */
+export function failPrompt(info: { count: number, code: number }): string {
+  return `我在命令行里跑一条命令，十分钟里连着失败了 ${info.count} 次，最后一次退出码 ${info.code}。`
+    + '一般会是哪几种原因？给我一个从最可能开始的排查顺序，每步一句。我可以接着把报错贴给你。'
 }
 
 /** It was said: this terminal counts anew. */
@@ -140,9 +149,10 @@ export function createNotice(ctx: WatchContext): Watcher {
       const result = failStep(fails, fact.entry, ctx.time.now(), { need: ctx.config().noticeErrors, stuck: stuck() })
       if (!('tty' in result) || justSaid('stuck'))
         return
+      const question = failPrompt(result)
       ctx.say('stuck', undefined, ctx.lines.t('notice.stuck'), {
-        // The question to the model is made by Hammerspoon, so there is a click only while it is there.
-        ...(ctx.connected() ? { click: () => ctx.request('failAsk'), claimSeconds: CLAIM_SECONDS } : {}),
+        click: () => ctx.question(question),
+        claimSeconds: CLAIM_SECONDS,
         done: (said) => {
           if (said)
             failAsked(fails, result.tty, ctx.time.now())
