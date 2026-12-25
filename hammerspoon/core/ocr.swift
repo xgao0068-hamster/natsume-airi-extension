@@ -5,7 +5,9 @@ import AppKit
 import Foundation
 import Vision
 
-let path = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : ""
+// `ocr --copy 图片路径`：认出的字直接放进剪贴板，只打印字数（扩展用它，字不经过扩展的进程）。
+let copy = CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--copy"
+let path = copy ? CommandLine.arguments[2] : (CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "")
 guard let img = NSImage(contentsOfFile: path),
       let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { exit(2) }
 let req = VNRecognizeTextRequest()
@@ -17,4 +19,14 @@ do { try VNImageRequestHandler(cgImage: cg).perform([req]) } catch { exit(3) }
 let obs = (req.results ?? []).sorted {
   abs($0.boundingBox.midY - $1.boundingBox.midY) > 0.01 ? $0.boundingBox.midY > $1.boundingBox.midY : $0.boundingBox.minX < $1.boundingBox.minX
 }
-print(obs.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n"))
+var text = obs.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+if copy {
+  while let last = text.last, last.isWhitespace { text.removeLast() }
+  if !text.isEmpty {
+    NSPasteboard.general.clearContents()
+    guard NSPasteboard.general.setString(text, forType: .string) else { exit(4) }
+  }
+  print(text.unicodeScalars.count)
+} else {
+  print(text)
+}

@@ -5,7 +5,7 @@
 import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, pipe, record, strictObject, string } from 'valibot'
 
 /** One watcher each. The file `moved` names them, one on each line. */
-export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu'] as const
+export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files'] as const
 export type DeskItem = typeof deskItems[number]
 
 /**
@@ -83,6 +83,15 @@ export const deskConfigEntries = {
   screen: optional(boolean()),
   /** `desktop.osuMove`: whether she moves a little while you play. */
   osuMove: optional(boolean()),
+  /** `desktop.shellSeconds`: a command that ran at least this long gets a word. 0 is off. */
+  shellSeconds: optional(count),
+  claudeWait: optional(boolean()),
+  /** `desktop.claudeSeconds`: a turn of Claude Code that took at least this long gets a word. 0 is off. */
+  claudeSeconds: optional(count),
+  downloads: optional(boolean()),
+  shots: optional(boolean()),
+  /** `desktop.osuMaps`: a downloaded map of osu! gets its own line, and a click imports it. */
+  osuMaps: optional(boolean()),
   /** `desktop.lineOverrides`: key to new text, `-` for off. */
   lineOverrides: optional(record(short, pipe(string(), maxLength(300)))),
 }

@@ -31,7 +31,7 @@ end
 
 -- 打游戏时被拦下的话攒着（say.lua 放进 backlog），切出去后补说：只攒这几条，各自多久以后就过期了（秒）；
 -- 日程（过了开始时间就丢，见 opts.expire）和电量 10% 先说，最多补 max 句
-G.KEEP = { event = 0, battery10 = 600, battery = 600, bedtime = 3600, sit = 1800, shell = 600, download = 600, shot = 300,
+G.KEEP = { event = 0, battery10 = 600, battery = 600, bedtime = 3600, sit = 1800, shell = 600, download = 600, shot = 300, osz = 600,
   claudeWait = 1800, claudeDone = 1800, wechatBacklog = 1800, wechatReport = 1800, studyDone = 1800,
   meal = 1800,
   late = 1800, lateStuck = 1800, care = 3600,    -- 注意到你的状态（11-07）：连着报错、卡住那两句过了就没意思，不攒

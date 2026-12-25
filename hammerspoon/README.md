@@ -259,6 +259,9 @@ extension is the body.
 | `volume`, `screen` | The gesture at a change of the volume or of the appearance. The brightness stays here. Each works only together with `voice`. |
 | `focus` | It reads the focus file and hides her for do-not-disturb. It works only together with `voice`. |
 | `music` | She moves to the song that plays. The title on hover and in the chat stays here. It works only together with `voice`. |
+| `shell` | It reads `cmd.log` of `zsh-hook.zsh` and says that a command ended or failed. It works only together with `voice`. |
+| `claude` | It reads `claude.log` of `claude-hook.sh` and says that Claude Code waits or is done. It works only together with `voice`. |
+| `files` | The lines of downloads, new maps of osu!, and screenshots, and reading the words of a screenshot. It works only together with `voice`. |
 | `osu` | She keeps you company in osu!: a nod during a play, a joy or a kind word after it. The summary, the history, and the import of maps stay here. It works only together with `voice`. |
 
 Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file

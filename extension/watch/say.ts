@@ -29,6 +29,8 @@ export interface SayOptions {
   /** Makes the text again when it is said later. `undefined`: it is over. */
   retext?: () => string | undefined
   expire?: number
+  /** What a click on her does for a moment after this line. */
+  click?: () => void
 }
 
 export interface Spoken {
@@ -38,6 +40,7 @@ export interface Spoken {
   text: string
   japanese?: string
   voiced: boolean
+  click?: () => void
 }
 
 export interface SpeakerDeps {
@@ -151,6 +154,7 @@ export class Speaker {
         text: text!,
         ...(options.japanese === undefined ? {} : { japanese: options.japanese }),
         voiced: options.voiced === true || this.deps.speak(),
+        ...(options.click === undefined ? {} : { click: options.click }),
       })
       log('say', { kind })
       options.done?.(true)

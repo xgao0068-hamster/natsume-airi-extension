@@ -19,17 +19,20 @@ function Cl.start(D)
     end
   end
 
+  local function theirs() return D.owned ~= nil and D.owned("claude") end   -- the extension watches Claude Code
+
   local function flush()
     batchTimer = nil
     local list = batch
     batch = {}
-    if #list == 0 then return end
+    if #list == 0 or theirs() then return end
     D.say("claudeDone", "giggle", L.claudeDoneMany(list), { claim = 8, onClick = back(list[#list].app) })
   end
 
   local function handle(e)
     local a, why = L.claudeStep(st, e, { now = D.now(), front = D.inFront and D.inFront(e.app) or false,
       wait = D.cfg.claudeWait, minSecs = D.cfg.claudeSeconds })
+    if theirs() then return end                                            -- 只记着哪一轮几点开始的，收回来时时长还对
     if not a then
       if e.ev ~= "start" then D.log("claudeSkip", { ev = e.ev, why = why }) end   -- 不记项目名
       return
@@ -43,7 +46,7 @@ function Cl.start(D)
   end
   Cl.handle = handle
 
-  local readNew = require("plugins.natsume-desktop.tail").new(Cl.file, handle)
+  local readNew = require("plugins.natsume-desktop.tail").new(Cl.file, handle, nil, function() return not theirs() end)
   C.keep(hs.pathwatcher.new(Cl.file:match("^(.*)/"), function(paths)
     for _, p in ipairs(paths) do if p:match("/claude%.log$") then return readNew() end end
   end):start())

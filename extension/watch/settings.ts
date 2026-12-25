@@ -46,6 +46,12 @@ export const DEFAULT_CONFIG: Readonly<DeskConfig> = Object.freeze({
   volume: true,
   screen: true,
   osuMove: true,
+  shellSeconds: 30,
+  claudeWait: true,
+  claudeSeconds: 60,
+  downloads: true,
+  shots: true,
+  osuMaps: true,
 })
 
 /** The whole configuration that the sender has. What it leaves out is the default. */

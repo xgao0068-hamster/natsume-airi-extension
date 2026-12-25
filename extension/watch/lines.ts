@@ -60,7 +60,7 @@ const BY_TEXT = new Map(LINE_TABLE.filter(([, text]) => !text.includes('{')).map
 
 /** The names of the variables in the lines, as Lua has them. */
 const VARIABLES: Readonly<Record<string, string>> = Object.freeze({
-  '分钟': 'minutes', '日程': 'schedule', '个数': 'count', '时长': 'duration', '哪天': 'whichDay', '提醒': 'reminder', '天': 'days', '文件': 'file',
+  '分钟': 'minutes', '日程': 'schedule', '个数': 'count', '时长': 'duration', '哪天': 'whichDay', '提醒': 'reminder', '天': 'days', '文件': 'file', '项目': 'project',
 })
 
 export interface CalendarEvent {
@@ -251,7 +251,188 @@ export class Lines {
   net(up: boolean): string | undefined {
     return this.t(up ? 'net.up' : 'net.down')
   }
+
+  claudeWait(project: string): string | undefined {
+    return this.t('claude.wait', { project: project === '' ? 'Claude' : project })
+  }
+
+  claudeDone(project: string, seconds: number | undefined): string | undefined {
+    const name = project === '' ? 'Claude' : project
+    return seconds === undefined ? `Claude 做完了：${name}。` : this.t('claude.done', { project: name, duration: duration(seconds) })
+  }
+
+  /** Several that ended close together become one sentence. */
+  claudeDoneMany(list: readonly ClaudeDone[]): string | undefined {
+    if (list.length === 1)
+      return this.claudeDone(list[0]!.project, list[0]!.seconds)
+    return `${NUMERALS[list.length - 1] ?? list.length}个 Claude 都做完了。`
+  }
+
+  downloads(names: readonly string[]): string | undefined {
+    return names.length === 1 ? this.t('download', { file: names[0]! }) : this.t('download.many', { count: names.length })
+  }
+
+  shot(): string | undefined {
+    return this.t('shot')
+  }
 }
+
+/** The word after a click on the line of a screenshot. */
+export const ocrLine = (count: number): string => count === 0 ? '没认出字。' : `认出 ${count} 个字，复制好了。`
+
+const NUMERALS = ['一', '两', '三', '四', '五', '六', '七', '八', '九']
+
+/** `45 秒`, `2 分 14 秒`, `1 小时 5 分`. */
+export function duration(seconds: number): string {
+  const all = Math.max(0, Math.floor(seconds + 0.5))
+  if (all < 60)
+    return `${all} 秒`
+  if (all < 3600) {
+    const rest = all % 60 > 0 ? ` ${all % 60} 秒` : ''
+    return `${Math.floor(all / 60)} 分${rest}`
+  }
+  const minutes = Math.floor((all % 3600) / 60)
+  const rest = minutes > 0 ? ` ${minutes} 分` : ''
+  return `${Math.floor(all / 3600)} 小时${rest}`
+}
+
+/** A name from a log line or the disk, cut so that a line stays short. */
+export function clip(name: string, max: number): string {
+  const units = [...name]
+  return units.length > max ? units.slice(0, max).join('') : name
+}
+
+/** One command that ended, as `zsh-hook.zsh` writes it. */
+export interface CommandEntry {
+  cmd: string
+  hasArgs: boolean
+  seconds: number
+  code: number
+  app: string
+}
+
+/** These stay open or are interactive, and get no word. */
+const LONG_RUNNING: ReadonlySet<string> = new Set(['vim', 'nvim', 'vi', 'less', 'more', 'man', 'top', 'htop', 'btop', 'ssh', 'mosh', 'tmux', 'screen', 'claude', 'watch'])
+/** These are interactive without arguments. */
+const BARE_ONLY: ReadonlySet<string> = new Set(['python', 'python3', 'ipython', 'node', 'irb', 'lua', 'R'])
+/** Ctrl-C, and the two ways to suspend. */
+const STOPPED_CODES: ReadonlySet<number> = new Set([130, 146, 148])
+
+export type ShellVerdict
+  = | { text: string, ok: boolean }
+    | { text?: undefined, why: 'none' | 'short' | 'stopped' | 'open' | 'interactive' }
+
+/** The port of `L.shell`: the word for a command that ended, or why there is none. */
+export function shellLine(entry: CommandEntry, minSeconds: number): ShellVerdict {
+  const words = entry.cmd.split(/\s+/).filter(word => word !== '')
+  const first = words[0]?.split('/').pop()
+  if (!first)
+    return { why: 'none' }
+  if (entry.seconds < minSeconds)
+    return { why: 'short' }
+  if (STOPPED_CODES.has(entry.code))
+    return { why: 'stopped' }
+  if (LONG_RUNNING.has(first))
+    return { why: 'open' }
+  if (BARE_ONLY.has(first) && !entry.hasArgs && words.length === 1)
+    return { why: 'interactive' }
+  const name = clip(first, 60)
+  return entry.code === 0
+    ? { text: `跑完了：${name}，${duration(entry.seconds)}。`, ok: true }
+    : { text: `${name} 没过，退出码 ${entry.code}。`, ok: false }
+}
+
+/** One line of `claude.log`, as `claude-hook.sh` writes it. Nothing that Claude said is in it. */
+export interface ClaudeEntry {
+  t?: number
+  ev: 'start' | 'wait' | 'done'
+  session: string
+  project: string
+  app: string
+}
+
+export interface ClaudeDone {
+  project: string
+  seconds: number | undefined
+  app: string
+}
+
+export interface ClaudeState {
+  /** The time at which each session began its turn. */
+  starts: Map<string, number>
+  /** The last time that each session was said to wait. */
+  waited: Map<string, number>
+}
+
+export const newClaude = (): ClaudeState => ({ starts: new Map(), waited: new Map() })
+
+/** One session says that it waits at most once in this time. */
+export const CLAUDE_WAIT_GAP = 30
+
+export type ClaudeStep
+  = | { kind: 'wait', project: string, app: string }
+    | ({ kind: 'done' } & ClaudeDone)
+    | { kind: 'none', why: 'start' | 'off' | 'watching' | 'said' | 'short' }
+
+/** The port of `L.claudeStep`. `front`: the application of the session is in front, so you see it. */
+export function claudeStep(
+  state: ClaudeState,
+  entry: ClaudeEntry,
+  options: { now: number, front: boolean, wait: boolean, minSeconds: number },
+): ClaudeStep {
+  const { session } = entry
+  const none = (why: Extract<ClaudeStep, { kind: 'none' }>['why']): ClaudeStep => ({ kind: 'none', why })
+  if (entry.ev === 'start') {
+    state.starts.set(session, entry.t ?? options.now)
+    return none('start')
+  }
+  if (entry.ev === 'wait') {
+    if (!options.wait)
+      return none('off')
+    if (options.front)
+      return none('watching')
+    const last = state.waited.get(session)
+    if (last !== undefined && options.now - last < CLAUDE_WAIT_GAP)
+      return none('said')
+    state.waited.set(session, options.now)
+    return { kind: 'wait', project: clip(entry.project, 80), app: entry.app }
+  }
+  const started = state.starts.get(session)
+  state.starts.delete(session)
+  state.waited.delete(session)
+  if (options.minSeconds <= 0)
+    return none('off')
+  const seconds = started === undefined ? undefined : (entry.t ?? options.now) - started
+  if (seconds !== undefined && seconds < options.minSeconds)
+    return none('short')
+  if (options.front)
+    return none('watching')
+  return { kind: 'done', project: clip(entry.project, 80), seconds, app: entry.app }
+}
+
+const TEMPORARY = /\.(?:crdownload|download|part|tmp|partial|opdownload)$/
+
+/** A file that is still being downloaded, or a hidden one. */
+export const isTemporary = (name: string): boolean => name.startsWith('.') || TEMPORARY.test(name)
+
+const SHOT_PREFIXES = ['截屏', '截图', '屏幕快照', 'Screenshot', 'Screen Shot']
+const SHOT_EXTENSIONS = /\.(?:png|jpg|jpeg|heic|tiff)$/i
+
+/** A screenshot of the system. A screen recording is none. */
+export const isShot = (name: string): boolean =>
+  !name.startsWith('.') && SHOT_EXTENSIONS.test(name) && SHOT_PREFIXES.some(prefix => name.startsWith(prefix))
+
+export const isBeatmap = (path: string): boolean => path.toLowerCase().endsWith('.osz')
+
+/** `2229417 artist - Title [no video].osz` to `Title`. The port of `O.oszName`. */
+export function beatmapName(path: string): string {
+  let name = (path.split('/').pop() ?? path).replace(/\.osz$/i, '')
+  name = name.replace(/\s*\(\d+\)$/, '').replaceAll('_', ' ').replace(/^\d+\s+/, '').replace(/\s*[[(]no video[\])]/i, '')
+  return /^.*? - (.+)$/.exec(name)?.[1] ?? name
+}
+
+export const beatmapLine = (paths: readonly string[]): string =>
+  paths.length === 1 ? `新图：${clip(beatmapName(paths[0]!), 100)}。` : `新图 ${paths.length} 张。`
 
 /** The step that the battery went down over, from `before` to `now` in percent. */
 export function batteryCross(before: number | undefined, now: number | undefined): 10 | 20 | undefined {
