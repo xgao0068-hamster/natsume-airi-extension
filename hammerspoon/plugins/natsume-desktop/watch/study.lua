@@ -396,6 +396,7 @@ function St.start(D)
   if not theirs() then hand(false); resume() end
 
   St.test = { begin = St.begin, stop = St.stop, finish = function()
+    if theirs() then return end                              -- the extension has the round
     if F.studying and not ask then stopTimer(timer); timer = nil; due() end   -- 马上到点（问着的时候不再到一次）
   end }
   return St

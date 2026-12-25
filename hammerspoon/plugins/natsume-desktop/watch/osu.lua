@@ -517,7 +517,8 @@ function O.start(D)
   end
 
   O.test = {
-    read = readLog,
+    -- While the extension has osuday, this side reads and says nothing, also by a test entry.
+    read = function() if theirs() then return 0 end; return readLog() end,
     -- 假记录（自测）：add(图名, 秒, 过没过) 记进今天，标着 fake，不碰 osu! 日志；clear() 只清掉今天的假记录
     add = function(map, secs, passed)
       local h, day = history(), L.dayKey(D.now(), 4)
@@ -536,7 +537,7 @@ function O.start(D)
       d.plays, d.secs, d.fake = keep, math.max(0, (d.secs or 0) - (d.fake or 0)), nil
       saveHistory()
     end,
-    finish = finish,
+    finish = function() if not theirs() then finish() end end,
     status = function()
       local d = today()
       return { today = { n = d.n, pass = d.pass, secs = d.secs }, front = sess.front, plays = sess.plays, wrist = sess.wrist,
