@@ -1,4 +1,3 @@
 # test/run.sh 里允许没过的用例文件。一行一个：路径（相对 hammerspoon/），空格，原因。
 # 只收要 Mac 实机或仓库外私人文件才能过的；用例过时了就改用例，不进这份名单。
 # 名单里的没过不算失败；名单里的过了会提示删掉；名单外的没过，整次运行失败。
-plugins/natsume-reminders/offline_notify_spec.lua  提醒的离线通知另有一张卡（PRO-1329）在修，修好后从这里删掉
