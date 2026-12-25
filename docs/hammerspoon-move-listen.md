@@ -1,11 +1,13 @@
 # Batch 6: she listens to you (PRO-1331)
 
 This is the plan and the checklist for `hammerspoon/plugins/natsume-listen/`: the name call, holding the
-right ⌥ key, voice commands, dictation, the voiceprint, and the voice of the chat card. It has no product
-code yet. File names without a directory are in `natsume-listen/`. The `file:line` numbers are those of
-commit `4a35a2e`.
+right ⌥ key, voice commands, dictation, the voiceprint, and the voice of the chat card. Part 2 is in
+`extension/listen/`; nothing calls it yet. File names without a directory are in `natsume-listen/`. The
+`file:line` numbers are those of commit `4a35a2e`.
 
-- `[ ]` To do. The pull request that does it ticks the item and names the test case.
+- `[ ]` To do. The pull request that does it ticks the item and names the test case. An item can say that
+  part 2 has its logic: it stays open until a later part connects it.
+- `[x]` The behaviour is in the code, with its test. It runs when part 7 connects the whole.
 - **(Mac)** Also check it on a real machine. Nothing marked so is verified.
 - **Changed** The extension does it differently from Hammerspoon, on purpose.
 - **Not ported** No port is planned. The reason is given.
@@ -19,16 +21,14 @@ commit `4a35a2e`.
 - AIRI's own recognition is not used.
 - What needs the launcher or the chat card is not ported, because neither is there to use it.
 
-## Questions for the review
+## Answers to the review
 
-Each has the choice that this plan takes. Only Q1 and Q2 change the size of the work.
-
-| | Question | This plan |
+| | Question | Answer |
 | --- | --- | --- |
-| Q1 | Is the launcher handed to Raycast (`launcher-owner` = `raycast`) on the real machine? | Yes. Port only what works then. If the Hammerspoon launcher is still in use, the command screen, "say yes" (`confirm.lua`), media control, search, quit, alarms, and the app list are lost at the switch, and this plan must grow. |
-| Q2 | The `chat` plugin is not in the repository, so the chat card cannot open. Are `chatvoice.lua`, `chatfix.lua`, and `chatterms.lua` necessary? | No. Dictation (double tap, then hold right ⌥) types into any input field, also the one of AIRI. |
-| Q3 | Some Lua cases test behaviour that is not ported. The rule of the batches says that the number of cases does not go down. | Each such case is listed with its reason. The Lua spec stays in the repository while its Lua file stays. |
-| Q4 | Recognized words are now written to `listen.log` and `wake.log`. | Do not write them (see "Logs"). Tuning then uses the voice bank, which keeps the words. |
+| Q1 | Is the launcher handed to Raycast (`launcher-owner` = `raycast`) on the real machine? | Yes. The command screen, "say yes" (`confirm.lua`), and the other things that need the launcher are not ported. |
+| Q2 | Are `chatvoice.lua`, `chatfix.lua`, and `chatterms.lua` necessary? | No. The voice of the chat card is not ported. |
+| Q3 | What about the Lua cases for behaviour that is not ported? | Each is listed with its reason. The Lua spec stays in the repository while its Lua file stays. |
+| Q4 | Are recognized words written to the logs? | No. |
 
 ## What leaves the machine, and what is logged
 
@@ -47,6 +47,7 @@ Logs today keep the recognized words: `听到「…」` (`hear.lua:107`), `识�
 
 - [ ] **Changed** The extension logs the route, the engine, the time, and the number of characters. Never
   the words, a title, or the arguments that DeepSeek returns (`hear.lua:130,138` log them today).
+  Part 2 has the logic for what it logs: `hear.test.ts` "never writes the words to the log".
 
 The voice bank keeps the words in the field `text` of its `index.json`. That is data for tests of
 recognition, not a log. It stays, and it stays on the machine. Recordings and the voiceprint never leave
@@ -129,20 +130,32 @@ The order of `rules.lua:319-429` is kept: a leading wake word is removed, then t
 - [ ] A shortcut of the vocabulary, by text or by sound (`listen.shortcutFuzz`): open a URL or a file, run
   an Apple Shortcut (`这个快捷指令没跑起来。` on failure), or a command of hers. Then its reply or `好了。`
   `rules.lua:149-169,329-331`
+  Part 2 has the logic: `rules.test.ts` "takes a shortcut before "open"", "finds a shortcut by sound".
 - [ ] A shortcut of the kind `launcher`: `启动器关着，这个我做不了，请用 Raycast。` `rules.lua:162-165`
-- [ ] Study focus, with Chinese or Arabic numbers. `rules.lua:122-146,332-335`
+  Part 2 has the logic: `no-launcher.test.ts` "a shortcut that opens the launcher".
+- [x] Study focus, with Chinese or Arabic numbers. `rules.lua:122-146,332-335`
+  Test: `rules.test.ts` "focuses for half an hour or a number of minutes, and stops".
 - [ ] Media words: the same "needs the launcher" answer. `rules.lua:243-285`
-- [ ] A negation with a mute word mutes her. `rules.lua:339-345`
+  Part 2 has the logic: `rules.test.ts` the cases of "play, pause, and the next song"; `no-launcher.test.ts` "play, pause, and next".
+- [x] A negation with a mute word mutes her. `rules.lua:339-345`
+  Test: `rules.test.ts` "mutes on a negation of making a sound", "takes no other command from a negation".
 - [ ] Reload Hammerspoon. `rules.lua:346-354`
-- [ ] Commands of her body (bigger, smaller, mute, hide, show, and so on). "Show" needs the whole sentence,
+  Part 2 has the logic: `rules.test.ts` "reloads Hammerspoon; a long sentence needs her name or "Hammerspoon"".
+- [x] Commands of her body (bigger, smaller, mute, hide, show, and so on). "Show" needs the whole sentence,
   or a short one with her name. `rules.lua:355-368`
+  Test: `rules.test.ts` "takes a short command of her body", "shows her for the whole sentence, or a short one with her name", "does not show her for a monitor, a return, or a long sentence".
 - [ ] "What is left to do today": the list on a card, and how many she says. The list is today on the card of
   the `ask` plugin, which is not in the repository, so only the sentence remains. `rules.lua:177-215,370`
-- [ ] Weather words. `rules.lua:219-230,371-375`
+  Part 2 has the logic: `rules.test.ts` "shows it without a preview", "reads the paper only when the reminders came".
+- [x] Weather words. `rules.lua:219-230,371-375`
+  Test: `rules.test.ts` "asks for the weather of today or tomorrow", "is not a weather question when it searches or opens something".
 - [ ] "Search": the "needs the launcher" answer. `rules.lua:396-409`
+  Part 2 has the logic: `rules.test.ts` the cases of "search".
 - [ ] "Open X": the vocabulary turns a spoken name into the application name, and macOS opens it. `好了。`, or
   `没找到这个应用。` with the name in the tip only. `rules.lua:411-418` **(Mac)**
+  Part 2 has the logic: `rules.test.ts` "hands the name after "open" to the system", "opens the application that another name means"; `no-launcher.test.ts` "open an application by its name through the system".
 - [ ] "Quit X": the "needs the launcher" answer. `rules.lua:423-427`
+  Part 2 has the logic: `rules.test.ts` "says that quitting needs the launcher".
 - **Not ported** The match of a spoken name against the app list, by sound, and the learning of a new alias
   (`rules.lua:52-96,419-422`, `listen.lua:292-307`). They need the app list of the launcher.
 
@@ -151,21 +164,29 @@ The order of `rules.lua:319-429` is kept: a leading wake word is removed, then t
 - [ ] A "do" result shows the preview for `listen.preview` (1 s) and then runs. Esc cancels (`取消了`),
   Return runs at once. A skill that asks for a confirmation waits for Return. `hear.lua:40-56`,
   `keys.lua:230-235`
+  Part 2 has the logic: `hear.test.ts` "show a preview, then run, and she says what the skill gave", "wait for Return when they ask for it, and Esc drops them".
 - [ ] A "now" result runs without a preview. `hear.lua:109`
+  Part 2 has the logic: `rules.test.ts` "shows it without a preview".
 - [ ] A sentence that no rule knows shows in the tip for 2.5 s and goes to DeepSeek (4 s, model and key as
   today). `hear.lua:118-147`
-- [ ] The request has the same tools as today, and `tool_choice` stays `required`: `open_app`,
+  Part 2 has the logic: `deepseek.test.ts` "puts the key in the header only and returns the whole reply", "times out, and a late answer counts for nothing".
+- [x] The request has the same tools as today, and `tool_choice` stays `required`: `open_app`,
   `media_control`, `web_search`, `quit_app`, `chat`, `add_reminder`, `list_reminders`, `cannot_do`
   (`deepseek.lua:26-48`), and one tool for each skill (`deepseek.lua:59-72`). Without the launcher the only
   skill is `add_event` of the reminders plugin (`natsume-reminders/reminders.lua:347-350`).
+  Test: `lua-contract.test.ts` "asks DeepSeek with the words of deepseek.lua"; `deepseek.test.ts` "has the sentence, the time, and the names of the reminder lists, and no application"; `hear.test.ts` "are tools beside the fixed ones".
 - [ ] `media_control`: the preview, then the "needs the launcher" answer. `hear.lua:142`, `rules.lua:270-285`
+  Part 2 has the logic: `hear.test.ts` "previews a media command and then says that it needs the launcher".
 - [ ] `open_app`, `web_search`, `quit_app`, `chat`, `cannot_do`, no answer in time, or DeepSeek turned
   off: `启动器关着，这句我没法照做。` with the tip
   `启动器关着：这句要在 Raycast 里做`. `hear.lua:17-23`
+  Part 2 has the logic: `hear.test.ts` "says that it cannot do what needs the launcher or the chat card".
 - [ ] A new reminder: preview, then `记下了。`; a tip when the named list is missing. `hear.lua:78-96`
-- [ ] A turn goes idle → listen → think → process, speak, or confirm → idle, and drives her poses. A turn
+  Part 2 has the logic: `hear.test.ts` "adds a reminder after the preview".
+- [x] A turn goes idle → listen → think → process, speak, or confirm → idle, and drives her poses. A turn
   that stays open for 60 s is cancelled, except while it waits for your confirmation.
   `turn.lua:5-32`
+  Test: the seven cases of `turn.test.ts`.
 
 ### The name call (`wake.lua`, `wakecmd.lua`, `wakeroute.lua`)
 
@@ -245,9 +266,13 @@ Today, with a `chat` plugin:
 - [ ] Read the same files with the same Chinese keys: the preference file or the seed
   `voice-vocabulary.json`, plus `private-vocab.json` on top, and `command-phrases.json` from the code.
   `vocab.lua:103-186`
+  Part 2 has the logic: `vocabulary.test.ts` the cases of "the private vocabulary". The caller still chooses the paths.
 - [ ] Read again when a file changes. `vocab.lua:448-473`
-- [ ] A file that cannot be read keeps the last good one and says so. `vocab.lua:164-186`
-- [ ] Writes keep the format and replace the file in one step. `vocab.lua:187-261`
+  Part 2 has the logic: `vocabulary.test.ts` "keeps everything when a write fails, and tells of a change once". The file watcher is not there yet.
+- [x] A file that cannot be read keeps the last good one and says so. `vocab.lua:164-186`
+  Test: `vocabulary.test.ts` "keeps the last good one when the file is broken".
+- [x] Writes keep the format and replace the file in one step. `vocab.lua:187-261`
+  Test: `vocabulary.test.ts` "writes only applications with another name, by name, so that two machines write the same", "replaces a file on disk and leaves no temporary file".
 - [ ] A change of the wake words restarts the keyword model.
 
 ### Tip and preview (`tip.lua`)
@@ -408,11 +433,11 @@ the new code, and the pull request lists old name and new name. "Part" is the pa
 
 | Spec | Cases | Part | Note |
 | --- | --- | --- | --- |
-| `listen_rules_spec.lua` | 58 | 2 | Cases of the launcher and the app list are listed as not ported. |
-| `listen_no_launcher_spec.lua` | 8 | 2 | |
-| `vocab_spec.lua` | 20 | 2 | |
-| `listen_skills_spec.lua` | 4 | 2 | |
-| `turn_spec.lua` | 7 | 2 | |
+| `listen_rules_spec.lua` | 58 | 2 | 45 ported, 13 not ported (below). |
+| `listen_no_launcher_spec.lua` | 8 | 2 | All ported. |
+| `vocab_spec.lua` | 20 | 2 | All ported. |
+| `listen_skills_spec.lua` | 4 | 2 | All ported, in `hear.test.ts`. |
+| `turn_spec.lua` | 7 | 2 | All ported. |
 | `mic_spec.lua` | 21 | 3 | |
 | `kws_spec.py` | 28 | 3 | Against the helper, with a recording in place of the microphone. |
 | `asr_privacy_spec.lua` | 10 | 4 | |
@@ -438,6 +463,29 @@ the new code, and the pull request lists old name and new name. "Part" is the pa
 The Lua side gets cases for "not started while the extension has `listen`" and "started again when the
 extension is gone".
 
+### Part 2: the cases that are not ported
+
+The five one-shot cases of `D.call` in `hammerspoon/test/ds_spec.lua` are also ported, to `deepseek.test.ts`.
+
+| `listen_rules_spec.lua` line | What the case checks | Reason |
+| --- | --- | --- |
+| 237 | A name that only contains the spoken word, if one application does. | Needs the app list of the launcher. |
+| 241 | An English name with a few wrong letters. | Needs the app list. |
+| 246 | Several applications match: confirm in the launcher. | Needs the app list and the launcher. |
+| 251 | No application matches: confirm in the launcher. | Needs the launcher. `no-launcher.test.ts` checks the answer for an application that is not found. |
+| 292 | The weather entries of the command screen. | The command screen (Q1). |
+| 409 | A name call while the command screen is open. | The command screen (Q1). |
+| 442 | Words that act as Return, Esc, and the arrows. | The command screen (Q1). |
+| 455 | "The first" to "the ninth" as ⌘1 to ⌘9. | The command screen (Q1). |
+| 465 | Words that filter instead of act. | The command screen (Q1). |
+| 473 | The entries of her group on the command screen. | The command screen (Q1). |
+| 513 | An application name that matches by sound. | Needs the app list. |
+| 551 | Other names that the launcher reads from the applications. | Needs the launcher. |
+| 556 | A new other name that is learned from the launcher. | Needs the launcher. |
+
+Ported cases that differ: an "open" command hands the spoken name (or what the vocabulary means by it) to
+macOS, not to an app list. "Search" and "quit" answer that they need the launcher.
+
 ## How it is split
 
 The new code is in `extension/listen/`, a utility process of its own, so that a failure does not reach the
@@ -446,7 +494,7 @@ voice or the watchers. Shared files get only the lines of this batch.
 | Part | Content | Changes what you see |
 | --- | --- | --- |
 | 1 | The two helpers, their build with pinned downloads, and the measurement. | No. |
-| 2 | Rules, vocabulary, turn, DeepSeek, in TypeScript with their cases. | No. |
+| 2 | Rules, vocabulary, turn, DeepSeek, in TypeScript with their cases (`extension/listen/`). | No. |
 | 3 | Microphone, wake words, voiceprint check in the helper, and the microphone logic. | No. |
 | 4 | Recognition, Soniox, model downloads, voice bank. | No. |
 | 5 | Right ⌥, dictation, tip and preview, permissions. | No. |
