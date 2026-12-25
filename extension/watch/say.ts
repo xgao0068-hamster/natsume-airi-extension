@@ -34,6 +34,8 @@ export interface SayOptions {
   click?: () => void
   /** For how many seconds the click is waited for, when it is not the usual time. */
   claimSeconds?: number
+  /** Its words go into the record of the chat, so Hammerspoon is told them. */
+  chatRecord?: boolean
   /** The answer to your own command: it does not go by the gate. */
   force?: boolean
   /** Two lines of one kind with another key wait apart. */
@@ -49,6 +51,7 @@ export interface Spoken {
   voiced: boolean
   click?: () => void
   claimSeconds?: number
+  chatRecord?: boolean
 }
 
 export interface SpeakerDeps {
@@ -166,6 +169,7 @@ export class Speaker {
         voiced: options.voiced === true || this.deps.speak(),
         ...(options.click === undefined ? {} : { click: options.click }),
         ...(options.claimSeconds === undefined ? {} : { claimSeconds: options.claimSeconds }),
+        ...(options.chatRecord ? { chatRecord: true } : {}),
       })
       log('say', { kind })
       options.done?.(true)

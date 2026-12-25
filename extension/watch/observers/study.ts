@@ -144,6 +144,7 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
     })
     const text = ctx.lines.t('study.done', { minutes: done.min })
     ctx.say('studyDone', 'watch', text, {
+      chatRecord: true,
       retext: () => mine.dead ? undefined : text,
       ...(ctx.connected() ? { click: () => ctx.request('chat'), claimSeconds: 8 } : {}),
       done: (said) => {
@@ -178,9 +179,9 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
     const rec = current?.rec
     gen += 1
     retire(true)
+    // The round that was over and is not said yet stays to be said: only the rest is dropped.
     cancelRest?.()
-    cancelReport?.()
-    cancelRest = cancelReport = undefined
+    cancelRest = undefined
     restWait = undefined
     const until = ctx.time.now() + minutes * 60
     round = { min: minutes, ...(total === undefined ? {} : { total }), ...(rec === undefined ? {} : { rec }) }
@@ -236,8 +237,11 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
     const minutes = kept.min ?? DEFAULT_MINUTES
     const total = (kept.total ?? 0) + minutes
     record(total, kept.rec ?? ctx.time.now())
-    keep({})
+    // A new round can run already: only the copy of the old one goes.
+    if (ctx.kept.get().study?.at === kept.at)
+      keep({})
     ctx.say('studyDone', 'watch', ctx.lines.t('study.done', { minutes }), {
+      chatRecord: true,
       ...(ctx.connected() ? { click: () => ctx.request('chat'), claimSeconds: 8 } : {}),
     })
   }
@@ -261,16 +265,16 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
       else {
         cancelReport = ctx.time.after(overdue, () => {
           cancelReport = undefined
-          if (!studying)
-            report(kept)
+          report(kept)
         })
       }
     }
   }
 
-  restore(ctx.kept.get().study ?? {}, OVERDUE_SECONDS)
-
   return {
+    started() {
+      restore(ctx.kept.get().study ?? {}, OVERDUE_SECONDS)
+    },
     event(name, data) {
       if (name === 'study-begin')
         begin(data?.minutes)

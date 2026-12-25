@@ -183,6 +183,7 @@ export class Host {
         continue
       try {
         this.watchers.set(item, make[item](this.context(item)))
+        this.watchers.get(item)!.started?.()
       }
       catch (error) {
         this.fail(item, error)
@@ -536,7 +537,6 @@ export class Host {
       music: event => this.deps.send({ v: 1, type: 'desk.music', event }),
       osu: state => this.deps.send({ v: 1, type: 'desk.osu', ...state }),
       held: () => !this.mainSeen || this.main.held,
-      connected: () => this.connected,
       helper: (kind, line) => this.deps.helper(kind, text => void guarded(() => line(text)), () => this.lost(item)),
       probeOutput: (answer) => {
         void this.deps.probeOutput().catch(() => undefined).then(text => void guarded(() => answer(text)))

@@ -377,7 +377,8 @@ export class Desk {
         if (message.kind === 'ocr')
           return
         // These go into the record of the chat, so Hammerspoon needs the words.
-        const words = message.kind === 'meal' || message.kind === 'outBack' || (message.kind === 'studyDone' && message.pose !== undefined)
+        // The line that was held for later has no pose, so the pose does not tell which of the two lines of study it is.
+        const words = message.kind === 'meal' || message.kind === 'outBack' || message.chatRecord === true
         this.options.publish({ event: 'said', kind: message.kind, ...(words ? { text: message.text } : {}) })
         return
       }

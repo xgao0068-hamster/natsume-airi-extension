@@ -209,6 +209,8 @@ describe('a start of the process during a round', () => {
     toDue(w, 25)
     desk(w, 'study-more')
     const next = again(w)
+    // She still studies, so other lines are held and Hammerspoon is told so.
+    expect(next.state().studying).toBe(true)
     next.time.advance(601)
     expect(next.texts().at(-1)).toBe('10 分钟到了。推进了多少？')
     expect(focus(next)).toMatchObject([{ min: 35 }])
@@ -473,18 +475,47 @@ describe('what was held is said after "done"', () => {
 
 describe('the round of the other side', () => {
   it('says a round that was over once, records it, and lets a new one end early (calendar_study_spec)', () => {
+    // A new round within the 15 seconds before the old one is said.
     const w = study({ keep: { study: { at: at(9, 59), min: 10 } } })
     desk(w, 'study-begin', 25)
     w.time.advance(30)
-    expect(count(w, '10 分钟到了。推进了多少？')).toBe(0)
+    expect(kinds(w)).toEqual(['studyStart', 'studyDone'])
+    expect(w.texts().at(-1)).toBe('10 分钟到了。推进了多少？')
+    expect(focus(w)).toMatchObject([{ min: 10 }])
+    expect(focus(w)).toHaveLength(1)
+    expect(w.state().studying).toBe(true)
+    expect(w.stored.keep?.study).toMatchObject({ at: at(10, 25), min: 25 })
     desk(w, 'study-stop')
     expect(w.state().studying).toBe(false)
+    expect(w.stored.keep?.study).toEqual({})
 
-    const over = study({ keep: { study: { at: at(9, 59), min: 10 } } })
-    over.time.advance(30)
-    over.time.advance(60)
-    expect(count(over, '10 分钟到了。推进了多少？')).toBe(1)
-    expect(focus(over)).toMatchObject([{ min: 10 }])
+    // A round that was kept and is not over goes on, and ends with "done".
+    const going = study({ keep: { study: { at: at(10, 1), min: 7 } } })
+    expect(going.state().studying).toBe(true)
+    going.time.advance(61)
+    expect(going.texts().at(-1)).toBe('7 分钟到了。推进了多少？')
+    desk(going, 'study-done')
+    expect(going.state().studying).toBe(false)
+  })
+
+  it('a line that was held during a game keeps its words for the record of the chat, and "you rested" has none', () => {
+    const w = study()
+    desk(w, 'study-begin', 25)
+    w.main({ game: true })
+    w.time.advance(25 * 60 + 1)
+    expect(kinds(w)).toEqual(['studyStart'])
+    w.main({})
+    w.time.advance(30)
+    expect(w.said().at(-1)).toMatchObject({ kind: 'studyDone', text: '25 分钟到了。推进了多少？', chatRecord: true })
+    expect(w.said().at(-1)!.pose).toBeUndefined()
+
+    const rest = study()
+    toDue(rest, 25)
+    expect(rest.said().at(-1)).toMatchObject({ kind: 'studyDone', chatRecord: true })
+    desk(rest, 'study-rest')
+    rest.time.advance(301)
+    expect(rest.texts().at(-1)).toBe('休息好了。')
+    expect(rest.said().at(-1)!.chatRecord).toBeUndefined()
   })
 
   it('goes on with the round that is handed over, and drops its own old one', () => {

@@ -127,7 +127,7 @@ describe('a line that waits for a click', () => {
       beatState: () => {},
     })
     desk.start()
-    const say = (kind: string, extra: { pose?: string, claim?: number } = {}) =>
+    const say = (kind: string, extra: { pose?: string, claim?: number, chatRecord?: boolean } = {}) =>
       child!.onMessage({ v: 1, type: 'desk.say', kind, text: '一句', voiced: false, ...extra })
     const clicks = () => sent.filter(message => message.type === 'desk.click')
     /** Time passes while the process lives. */
@@ -139,6 +139,19 @@ describe('a line that waits for a click', () => {
     }
     return { pass, desk, say, clicks, shown, published, window, exit: () => child!.onExit('crashed') }
   }
+
+  it('gives Hammerspoon the words for the record of the chat, also of a line that has no pose', () => {
+    const t = start()
+    // Held during a game and said after it: no pose.
+    t.say('studyDone', { chatRecord: true })
+    // "You rested" is of the same kind and is not written.
+    t.say('studyDone')
+    expect(t.published.filter(event => (event as { event: string }).event === 'said')).toEqual([
+      { event: 'said', kind: 'studyDone', text: '一句' },
+      { event: 'said', kind: 'studyDone' },
+    ])
+    t.desk.stop()
+  })
 
   it('takes one click within 8 seconds, and the next one is petting again', () => {
     const t = start()

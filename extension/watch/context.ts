@@ -95,8 +95,6 @@ export interface WatchContext {
   osu: (state: { screen: OsuScreen, move: boolean, cue?: OsuCue, long?: boolean }) => void
   /** Hammerspoon may not know yet what was taken over, so nothing is to be shown that it may show too. */
   held: () => boolean
-  /** Hammerspoon is there. */
-  connected: () => boolean
   /** Starts a helper of this watcher. The watcher is lost when it cannot be kept running. */
   helper: (kind: HelperKind, line: (line: string) => void) => Helper
   /** Asks `natsume-out-probe` once. */
@@ -129,6 +127,8 @@ export type Fact
     | { kind: 'file', dir: string, name: string }
 
 export interface Watcher {
+  /** It is in place now. What it was built with can set a state from here on: before, `own` does nothing. */
+  started?: () => void
   /** `false` while it cannot see yet. It is then not said to run, so Hammerspoon keeps its observer. */
   ready?: () => boolean
   /** Every 10 seconds, not during a game. `idle` is how long the keyboard and the pointer rest, in seconds. */
