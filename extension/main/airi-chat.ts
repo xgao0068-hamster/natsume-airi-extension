@@ -71,3 +71,55 @@ export const focusAiriChatComposer = `(() => {
   if (editor?.getClientRects().length)
     editor.focus({ preventScroll: true })
 })()`
+
+/** What became of a question for the chat box. `draft`: words of yours are in it, and they are left alone. */
+export type ChatFill = 'filled' | 'draft' | 'missing'
+
+/**
+ * Puts a question into the chat box of the official chat page, and does not send it. The text goes in as if you
+ * typed it, so the page knows of it. Words that are in the box stay: then nothing is put in.
+ *
+ * The floating chat can fold its box away. It is then at no height and `visibility: hidden`, and still has a
+ * rectangle. Such a box is opened with its button first. A box that you cannot see is `missing`.
+ *
+ * The function is sent to the page as its source text, so it uses nothing from outside its own body.
+ */
+export async function fillAiriChatComposer(text: string): Promise<ChatFill> {
+  type Editor = {
+    value: string
+    focus: (options?: { preventScroll?: boolean }) => void
+    getClientRects: () => { length: number }
+    dispatchEvent: (event: unknown) => boolean
+  }
+  const scope = globalThis as unknown as {
+    document: { querySelector: (selector: string) => unknown }
+    getComputedStyle: (element: unknown) => { visibility: string }
+    HTMLTextAreaElement: { prototype: object }
+    Event: new (type: string, options: { bubbles: boolean }) => unknown
+  }
+  const editor = scope.document.querySelector('.chat-composer textarea:not(:disabled)') as Editor | null
+  if (!editor)
+    return 'missing'
+  const seen = (): boolean => editor.getClientRects().length > 0 && scope.getComputedStyle(editor).visibility !== 'hidden'
+  if (!seen()) {
+    const unfold = scope.document.querySelector('.chat-composer-tab[aria-expanded="false"]') as { click: () => void } | null
+    if (!unfold)
+      return 'missing'
+    unfold.click()
+    // The page draws it again, and folds it open with a transition.
+    for (let wait = 0; wait < 10 && !seen(); wait += 1)
+      await new Promise<void>(resolve => setTimeout(resolve, 50))
+    if (!seen())
+      return 'missing'
+  }
+  if (editor.value.trim() !== '')
+    return 'draft'
+  // The setter of the element itself: a setter that the framework of the page put on the element is passed by.
+  const setter = Object.getOwnPropertyDescriptor(scope.HTMLTextAreaElement.prototype, 'value')?.set
+  if (!setter)
+    return 'missing'
+  setter.call(editor, text)
+  editor.dispatchEvent(new scope.Event('input', { bubbles: true }))
+  editor.focus({ preventScroll: true })
+  return editor.value === text ? 'filled' : 'missing'
+}

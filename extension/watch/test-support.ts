@@ -140,7 +140,7 @@ export function rig(options: RigOptions = {}) {
   const player = { now: undefined as NowPlaying | undefined, asks: [] as boolean[] }
   const files = fakeFiles()
   /** What was given to `open`, and what reading a screenshot answers. */
-  const mac = { opened: [] as string[][], read: [] as string[], characters: 12 as number | undefined }
+  const mac = { opened: [] as string[][], read: [] as string[], characters: 12 as number | undefined, copied: [] as string[], copies: true }
   /** The small data files of the watchers, by name. */
   const cache = new Map<string, string>(options.cache)
   /** The lines of the log of osu!, and whether the game runs. */
@@ -194,6 +194,11 @@ export function rig(options: RigOptions = {}) {
     // A command that hangs never answers.
     eventsHelper: async args => agenda.fails[args[0]!] === 'hang' ? new Promise<HelperResult>(() => {}) : answer(agenda, args),
     openLink: link => void agenda.links.push(link),
+    copy: async (text) => {
+      if (mac.copies)
+        mac.copied.push(text)
+      return mac.copies
+    },
   })
   const handle = (message: WatchInbound): void => host.handle(message)
   const of = <T extends WatchOutbound['type']>(type: T) => sent.filter((message): message is Extract<WatchOutbound, { type: T }> & { time: number } => message.type === type)

@@ -114,6 +114,8 @@ export interface DeskOptions {
   notify?: (notice: Notice) => void
   /** A gesture without a line. */
   act: (trigger: TriggerName) => void
+  /** You clicked after a line that offers to ask: this goes into the chat box, and is not sent. */
+  question?: (text: string) => void
   /** What the song does, and what happens in osu!. */
   music: (event: MusicEvent) => void
   osu: (state: OsuState) => void
@@ -130,7 +132,9 @@ export interface DeskOptions {
 export function wantedItems(moved: ReadonlySet<MovedItem>): DeskItem[] {
   // Reminders and events need the card with their buttons.
   const out = deskItems.filter(item => moved.has(item) && (moved.has('choice') || (item !== 'reminders' && item !== 'calendar')))
-  return moved.has('unlock') && moved.has('meal') ? out : out.filter(item => item !== 'unlock' && item !== 'meal')
+  const paired = moved.has('unlock') && moved.has('meal') ? out : out.filter(item => item !== 'unlock' && item !== 'meal')
+  // What the keys tell goes into the lines of `notice`.
+  return moved.has('notice') ? paired : paired.filter(item => item !== 'typing')
 }
 
 export class Desk {
@@ -296,6 +300,17 @@ export class Desk {
       this.send({ v: 1, type: 'desk.beats-hold', ms })
   }
 
+  /**
+   * A question that did not go into the chat box, for you to paste. The watch process writes it, as the main
+   * layer touches nothing that you copy. `false`: it does not run.
+   */
+  copy(text: string): boolean {
+    if (!this.supervisor)
+      return false
+    this.send({ v: 1, type: 'desk.copy', text })
+    return true
+  }
+
   /** A single click on her. `true`: a line waited for it, so it is not petting. */
   click(): boolean {
     const claim = this.claim
@@ -450,6 +465,9 @@ export class Desk {
         return
       case 'desk.request':
         this.options.publish({ event: 'request', what: message.what })
+        return
+      case 'desk.question':
+        this.options.question?.(message.text)
         return
       case 'desk.nag':
         this.options.publish({ event: 'nag', sit: message.sit, meal: message.meal })

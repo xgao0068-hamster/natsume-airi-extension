@@ -207,7 +207,7 @@ describe('what the page is told', () => {
   it('has the rows that only Hammerspoon reads while it listens', () => {
     const keys = (oldPanel: boolean) => panelState({}, { ...facts, oldPanel }).pages.flatMap(page => page.groups.flatMap(group => group.items.map(item => item.key)))
     const hsOnly = keys(true).filter(key => !keys(false).includes(key))
-    expect(hsOnly.sort()).toEqual(['desktop.days', 'desktop.menubar', 'desktop.noticeTyping', 'desktop.overdue', 'listen.appFuzz', 'listen.appFuzzGap', 'reminders.eventAlert', 'reminders.eventMinutes'])
+    expect(hsOnly.sort()).toEqual(['desktop.days', 'desktop.menubar', 'desktop.overdue', 'listen.appFuzz', 'listen.appFuzzGap', 'reminders.eventAlert', 'reminders.eventMinutes'])
   })
 
   it('gives every row the value of now', () => {

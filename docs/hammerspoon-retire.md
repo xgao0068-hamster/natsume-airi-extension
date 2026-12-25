@@ -22,7 +22,9 @@ It refuses, and changes nothing, while one of these is not true. It lists all th
 - Hammerspoon runs. Its "launch at login" can be turned off only from inside.
 
 The extension reports an item only when it can do it: `reminders` and `calendar` need their permission, `voice`
-needs its process, and `listen` needs the helpers, the models, the microphone, and Input Monitoring.
+needs its process, and `listen` needs the helpers, the models, the microphone, and Input Monitoring. `keys` and
+`typing` need "Input Monitoring" for AIRI (`typing` also `notice`); nothing asks for it, so grant it in System
+Settings, and `off` says so while one of the two is missing.
 
 ## What `off` does
 
@@ -56,12 +58,10 @@ These are not moved. "In use" is by the default of the setting; the owner knows 
 | --- | --- | --- |
 | The head in the menu bar and its menu (`desktop.menubar`) | Gone. Her right-click menu and Raycast have size, hide, quiet, home, and settings. Not there: tea, the focus round, "always listening", how much she says (the last two are in the settings window). | Yes, on by default |
 | Start or stop a focus round from a menu or by voice | No way to start one, until the voice commands of part 7 of batch 6 send `study:N` and `studyStop` to the extension. A round that runs ends as before. | Yes |
-| Click on "errors again and again" to ask the model | The line has no click. Not moved: the question has the name of the application, and no name goes to a model from the extension. | Yes, on by default |
 | The second line of the morning (`desktop.overdue`, `desktop.days`) | Not said. | Yes, on by default |
-| Typing rhythm (`desktop.noticeTyping`) | Nothing counts the keys: "late" does not come sooner, and the line for a rough day never comes. | Yes, on by default |
-| An event by voice ("明天三点开会") | Not added. A reminder by voice is added by the extension. | If you use it |
+| The line for a rough day and the caring line of the next day (`desktop.noticeChat`) | Not said. Nothing has sent what you type in a chat since the chat card left this repository, so Hammerspoon does not say them now either. | No |
 | Events that you missed during osu! | The summary after osu! does not name them. | Yes, with `desktop.osuSummary` |
-| Brightness gesture | Gone. | Yes, with `desktop.screen` |
+| Brightness gesture | Gone. Not moved: reading the brightness needs a private interface of macOS (`hammerspoon-move-typing.md`). | With a built-in screen as the main one, and `desktop.screen` |
 | Tea menu and its card | Gone. | If you use it |
 | The sync of the settings between your Macs | Nothing sends `settings.json`, the word lists, or the menu to another Mac. | Ask the owner |
 | Plugin manager, focus grid, motion preview, radial-menu editor of the old panel | Gone. The records of the focus rounds stay in `focus.json`. | If you use them |
@@ -80,6 +80,8 @@ The weather, rain, translation, timers, and alarms are not in this table: they s
 | The card with three buttons at the end of a focus round | `extension/watch/observers/study.ts` |
 | `wechat.night`, so that the late line does not come into WeChat when you turned that off | `extension/watch/host.ts` |
 | The events of the calendar for the greeting, the way back, and the bedtime line; "still chatting?" | `extension/watch/host.ts`, `observers/calendar.ts`, `observers/wechat.ts` |
+| The rhythm of your typing (`typing`, with "Input Monitoring"), and the click on "errors again and again" that puts a question into the chat | `extension/watch/observers/typing.ts`, `observers/notice.ts`, `main/main-layer.ts` ([checklist](hammerspoon-move-typing.md)) |
+| An event by voice | With `listen`, which `off` requires: once part 7 of batch 6 (PR #99) is in |
 | "Out loud" at the first time that the extension has the voice and the settings | `extension/main/main-layer.ts`, `speech.ts` |
 | The button that opens the word lists | `extension/main/settings.ts` |
 
