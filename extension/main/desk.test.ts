@@ -26,9 +26,9 @@ describe('which watchers `moved` asks for', () => {
 describe('the actions of her lines', () => {
   it('has a trigger for every pose of the watchers', async () => {
     const watchers = join(dir, '..', 'watch', 'observers')
-    const names = ['unlock', 'sitting', 'meal', 'battery', 'net', 'meeting', 'volume', 'screen', 'shell', 'claude', 'files']
+    const names = ['unlock', 'sitting', 'meal', 'battery', 'net', 'meeting', 'volume', 'screen', 'shell', 'claude', 'files', 'keys']
     const sources = await Promise.all(names.map(name => readFile(join(watchers, `${name}.ts`), 'utf8')))
-    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|pourTea|akimbo|plugRed|plugGreen|netDown|netUp|bow|unmute|mute|screenDim|screenBright|giggle|download|screenshot|readPaper|copied|success|failure)'/g)!.map(word => word.slice(1, -1)))
+    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|pourTea|akimbo|plugRed|plugGreen|netDown|netUp|bow|unmute|mute|screenDim|screenBright|giggle|download|screenshot|readPaper|copied|success|failure|saved|pasted|undoLeft)'/g)!.map(word => word.slice(1, -1)))
     // The names of a volume gesture are put together.
     for (const to of [10, 50, 90]) {
       poses.add(pickVolume({ volume: to - 5 }, { volume: to })!)
@@ -183,5 +183,45 @@ describe('a line that waits for a click', () => {
     expect(t.published).toEqual([{ event: 'said', kind: 'shell' }])
     expect(t.shown.at(-1)).toMatchObject({ trigger: 'commandSucceeded', face: 'smile' })
     t.desk.stop()
+  })
+})
+
+describe('the displays', () => {
+  it('are told to the watch process at the start and after each change', () => {
+    const sent: WatchInbound[] = []
+    let change: ((ids: number[]) => void) | undefined
+    let watching = false
+    const desk = new Desk({
+      clock: new FakeClock(),
+      logger: new MemoryLogger(),
+      moved: moved('voice', 'output'),
+      spawn: () => ({ send: message => sent.push(message), kill: () => {} }),
+      voiceTaken: () => true,
+      readIdle: () => ({ seconds: 0, locked: false }),
+      window: () => ({ hidden: false, userHidden: false, meeting: false, dnd: false, game: false, fullscreen: false }),
+      publish: () => {},
+      show: () => true,
+      quiet: () => {},
+      meeting: () => {},
+      act: () => {},
+      music: () => {},
+      osu: () => {},
+      beat: () => {},
+      beatState: () => {},
+      watchScreens: (callback) => {
+        watching = true
+        change = callback
+        callback([1])
+        return () => watching = false
+      },
+    })
+    desk.start()
+    change!([1, 2])
+    expect(sent.filter(message => message.type === 'desk.screens')).toEqual([
+      { v: 1, type: 'desk.screens', ids: [1] },
+      { v: 1, type: 'desk.screens', ids: [1, 2] },
+    ])
+    desk.stop()
+    expect(watching).toBe(false)
   })
 })

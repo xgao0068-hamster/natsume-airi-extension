@@ -2683,6 +2683,38 @@ describe('the desktop watchers (PRO-1251)', () => {
     expect(t.toWatch('desk.event')).toEqual([{ v: 1, type: 'desk.event', name: 'head-tap' }])
   })
 
+  it('leaves the line for a pat on the head to the watch process when it took `touch`', async () => {
+    const t = await watched('voice\ntouch\n')
+    t.fromWatch({ type: 'desk.running', items: ['touch'] })
+    const { received } = await t.subscribe()
+    t.win().fromStage({ v: 1, type: 'body.tap', part: 'head' })
+    expect(t.toWatch('desk.event')).toEqual([{ v: 1, type: 'desk.event', name: 'head-tap' }])
+    expect(t.bubbles()).toEqual([])
+    t.fromWatch({ type: 'desk.say', kind: 'touch', text: '……别闹。', voiced: true })
+    expect(t.bubbles()).toEqual(['……别闹。'])
+    expect(t.voiceSays()).toMatchObject([{ text: '……别闹。' }])
+    // Hammerspoon is not asked for a line, and this one does not count as one of its lines of the hour.
+    t.fromWatch({ type: 'desk.nag', sit: false, meal: false })
+    await vi.waitFor(() => expect(received.text).toContain('"event":"nag"'))
+    expect(received.text).not.toContain('"event":"touch"')
+    expect(received.text).not.toContain('"event":"said"')
+  })
+
+  it('passes the menu of the menu bar on and a pick back, and drops the menu when Hammerspoon goes', async () => {
+    const t = await watched('voice\nmenu\n')
+    t.fromWatch({ type: 'desk.running', items: ['menu'] })
+    const { socket, received } = await t.subscribe()
+    const menu = { shown: true, items: [{ id: 'hide', name: '藏起来', checked: false }, { sep: true }], tip: '夏目', icon: false }
+    expect(await t.send({ type: 'desk-menu', ...menu })).toEqual({ v: 1, ok: true })
+    expect(t.toWatch('desk.menu').at(-1)).toEqual({ v: 1, type: 'desk.menu', menu })
+    t.fromWatch({ type: 'desk.pick', id: 'hide' })
+    await vi.waitFor(() => expect(received.text).toContain('{"v":1,"event":"pick","id":"hide"}'))
+    // The names in the menu are not logged.
+    expect(t.logger.text).not.toContain('藏起来')
+    socket.destroy()
+    await vi.waitFor(() => expect(t.toWatch('desk.menu').at(-1)).toEqual({ v: 1, type: 'desk.menu' }))
+  })
+
   it('leaves the watchers with Hammerspoon when the watch process fails for good', async () => {
     const t = await watched('voice\nbattery\n')
     t.fromWatch({ type: 'desk.running', items: ['battery'] })

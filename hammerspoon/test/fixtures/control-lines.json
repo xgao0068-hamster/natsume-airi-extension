@@ -653,6 +653,51 @@
     "type": "desk-facts",
     "id": 1
    }
+  },
+  {
+   "label": "desk-menu: an item, a separator and a ticked item",
+   "command": {
+    "type": "desk-menu",
+    "menu": {
+     "shown": true,
+     "items": [
+      { "id": "hide", "name": "藏起来", "checked": false },
+      { "sep": true },
+      { "id": "wake:off", "name": "一直在听", "checked": true }
+     ],
+     "tip": "夏目",
+     "icon": true
+    }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-menu\",\"shown\":true,\"items\":[{\"checked\":false,\"id\":\"hide\",\"name\":\"藏起来\"},{\"sep\":true},{\"checked\":true,\"id\":\"wake:off\",\"name\":\"一直在听\"}],\"tip\":\"夏目\",\"icon\":true}",
+   "message": {
+    "v": 1,
+    "type": "desk-menu",
+    "shown": true,
+    "items": [
+     { "id": "hide", "name": "藏起来", "checked": false },
+     { "sep": true },
+     { "id": "wake:off", "name": "一直在听", "checked": true }
+    ],
+    "tip": "夏目",
+    "icon": true
+   }
+  },
+  {
+   "label": "desk-menu with no items: the menu bar is not shown",
+   "command": {
+    "type": "desk-menu",
+    "menu": { "shown": false, "items": {}, "tip": "", "icon": false }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-menu\",\"shown\":false,\"items\":[],\"tip\":\"\",\"icon\":false}",
+   "message": {
+    "v": 1,
+    "type": "desk-menu",
+    "shown": false,
+    "items": [],
+    "tip": "",
+    "icon": false
+   }
   }
  ],
  "rejects": [

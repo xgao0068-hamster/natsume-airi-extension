@@ -532,6 +532,16 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
             powerMonitor.removeListener(name as 'resume', listener)
         }
       },
+      watchScreens: (callback) => {
+        const report = (): void => callback(screen.getAllDisplays().map(display => display.id))
+        screen.on('display-added', report)
+        screen.on('display-removed', report)
+        report()
+        return () => {
+          screen.removeListener('display-added', report)
+          screen.removeListener('display-removed', report)
+        }
+      },
     },
     settings: {
       movedPath: join(support, 'moved'),

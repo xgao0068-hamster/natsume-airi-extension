@@ -68,5 +68,31 @@ T.it("唤醒和解锁立即刷新，并重新对齐整分钟；停用后回收�
   T.eq(clock.item, nil)
 end)
 
+T.it("扩展画时钟时（PRO-1330）这边的时钟不起；扩展交还后再起来", function()
+  local s = fixture()
+  local owned = true
+  local handlers, later = {}, {}
+  local plugin = require("plugins.menuclock")
+  plugin.start({
+    use = function(name)
+      if name == "natsume" then return { takes = function(item) return item == "clock" and owned end } end
+    end,
+    on = function(event, fn) handlers[event] = fn end,
+    after = function(_, fn) later[#later + 1] = fn end,
+  })
+  later[1]()
+  T.eq(clock.item, nil)
+  T.eq(s.title, nil)
+  T.eq(s.menuIcon, false)
+  owned = false
+  handlers["desktop.owned"]()
+  T.eq(s.title, "11-21 14:05")
+  owned = true
+  handlers["desktop.owned"]()
+  T.eq(s.deleted, true)
+  T.eq(clock.item, nil)
+  plugin.stop()
+end)
+
 os.time, os.date = time, date
 T.done()

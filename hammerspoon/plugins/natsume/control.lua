@@ -35,7 +35,7 @@ C.VOICE_EVENTS = { speaking = true, spoke = true, silent = true }
 C.MAX_HOLD_MS = 60000
 C.MIN_TIMEOUT_S, C.MAX_TIMEOUT_S = 1, 60
 -- The words of DeskEvent. They come with their fields, which need a JSON decoder (deps.decode).
-C.DESK_EVENTS = { said = true, mark = true, ask = true, nag = true, state = true }
+C.DESK_EVENTS = { said = true, mark = true, ask = true, nag = true, state = true, pick = true }
 -- The words of SettingsEvent. They come with their fields too.
 C.SETTINGS_EVENTS = { ["local"] = true, panel = true, keys = true }
 -- The flags of `desk`, all booleans.
@@ -177,6 +177,17 @@ function C.encode(command)
     local config = json(command.config)
     if type(command.config) ~= "table" or not config then return nil, "invalid" end
     line = head .. ',"config":' .. config .. "}"
+  elseif kind == "desk-menu" then
+    local menu = command.menu
+    if type(menu) ~= "table" or type(menu.shown) ~= "boolean" or type(menu.icon) ~= "boolean" or type(menu.items) ~= "table" then
+      return nil, "invalid"
+    end
+    -- An empty table would be written as an object.
+    local items = #menu.items > 0 and json(menu.items) or "[]"
+    local tip = limitText(menu.tip, C.NAME_UNITS)
+    if not items or not tip then return nil, "invalid" end
+    line = head .. ',"shown":' .. tostring(menu.shown) .. ',"items":' .. items .. ',"tip":' .. quote(tip)
+      .. ',"icon":' .. tostring(menu.icon) .. "}"
   elseif kind == "desk-spent" then
     local k = command.kind
     if type(k) ~= "string" or not k:match("^%w+$") or #k > 32 then return nil, "invalid" end
@@ -474,6 +485,8 @@ function C.new(deps)
   -- The line that `deskConfig` would send, to tell whether something changed.
   function client.encodeConfig(config) return C.encode({ type = "desk-config", config = config }) end
   function client.deskConfig(config) return client.send({ type = "desk-config", config = config }) end
+  function client.encodeMenu(menu) return C.encode({ type = "desk-menu", menu = menu }) end
+  function client.deskMenu(menu) return client.send({ type = "desk-menu", menu = menu }) end
   function client.deskSpent(kind) return client.send({ type = "desk-spent", kind = kind }) end
   function client.deskEvent(name) return client.send({ type = "desk-event", name = name }) end
   function client.deskFacts(id, facts) return client.send({ type = "desk-facts", id = id, facts = facts }) end

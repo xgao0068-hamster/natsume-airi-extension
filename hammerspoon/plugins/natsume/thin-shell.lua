@@ -178,7 +178,8 @@ S.SWITCHES = { "dnd", "game" }
 -- The watchers of natsume-desktop that the extension can take (the file `moved`).
 S.DESK_ITEMS = { unlock = true, sitting = true, meal = true, battery = true, net = true,
   game = true, apps = true, meeting = true, volume = true, screen = true, focus = true, music = true, osu = true,
-  shell = true, claude = true, files = true }
+  shell = true, claude = true, files = true,
+  clock = true, menu = true, keys = true, wechat = true, window = true, output = true, touch = true }
 -- The reasons of `quiet` and the watcher that sees each of them.
 S.QUIET_ITEM = { game = "game", dnd = "focus" }
 S.HIDING = { "meeting", "dnd" }
@@ -240,6 +241,7 @@ function S.new(deps)
   local toldFlags, toldSettings      -- what the extension was told last about the watchers
   local toldFile                     -- the socket that was told where settings.json is
   local pendingSet, pendingRemove, flushing = {}, {}, false
+  local toldMenu                     -- and about the menu of the menu bar
   local ownershipChanged             -- defined with the look for the extension
 
   local self = {
@@ -285,7 +287,7 @@ function S.new(deps)
 
   -- The other reasons to be quiet and the settings, each when it changed.
   function self.tellDesk()
-    if not deskTaken() then toldFlags, toldSettings = nil, nil; return end
+    if not deskTaken() then toldFlags, toldSettings, toldMenu = nil, nil, nil; return end
     local d = desk()
     if not d then return end
     local flags = d.flags()
@@ -294,6 +296,9 @@ function S.new(deps)
     local config = d.config()
     local line = control.encodeConfig(config)
     if line and line ~= toldSettings and control.deskConfig(config) then toldSettings = line end
+    local menu = d.menu and d.menu()
+    local drawn = menu and control.encodeMenu(menu)
+    if drawn and drawn ~= toldMenu and control.deskMenu(menu) then toldMenu = drawn end
   end
   function self.deskSpent(kind) if deskTaken() then control.deskSpent(kind) end end
   function self.deskEvent(name) if deskTaken() then control.deskEvent(name) end end
@@ -512,6 +517,7 @@ function S.new(deps)
     elseif word == "said" and type(event.kind) == "string" then d.said(event.kind, event.text)
     elseif word == "mark" then d.mark(event.key, event.value)
     elseif word == "nag" then d.nag(event.sit, event.meal)
+    elseif word == "pick" and type(event.id) == "string" then d.pick(event.id)
     elseif word == "ask" and math.tointeger(event.id) then
       d.facts(event.what, function(facts) control.deskFacts(math.tointeger(event.id), facts) end)
     end
@@ -541,7 +547,7 @@ function S.new(deps)
     elseif word == "spoke" then heardUntil = math.min(heardUntil, now())
     elseif word == "silent" then
       if id and waiting[id] then waiting[id](0) end
-    elseif word == "touch" then
+    elseif word == "touch" and not taken.touch then
       local lines = S.TOUCH_LINES
       local ok, text = pcall(function() return deps.touchLine and deps.touchLine(lines) end)
       tell("touch", ok and text or lines[math.random(#lines)])
@@ -753,7 +759,7 @@ function S.new(deps)
       end
       control.listen(onEvent)
       local identity = control.identity()
-      if identity ~= synced then toldConfig, toldGate, toldFlags, toldSettings = nil, nil, nil, nil end
+      if identity ~= synced then toldConfig, toldGate, toldFlags, toldSettings, toldMenu = nil, nil, nil, nil, nil end
       -- Where settings.json is, before the question: the extension takes the settings only when it knows.
       local s = identity ~= toldFile and settings()
       if s and s.path and control.settingsFile(s.path, s.read) then toldFile = identity end
@@ -860,6 +866,7 @@ function S.start(ctx, deps)
   end
   self.sync()
   ctx.on("desktop.said", function(kind) self.deskSpent(kind) end)
+  ctx.on("desktop.tray", function() self.tellDesk() end)
   ctx.on("desktop.deskEvent", function(name) self.deskEvent(name) end)
   for _, name in ipairs({ "natsume.meeting", "desktop.mic", "launcher.show", "launcher.hide", "chat.closed" }) do
     -- After the other listeners of this event have set their flags.
