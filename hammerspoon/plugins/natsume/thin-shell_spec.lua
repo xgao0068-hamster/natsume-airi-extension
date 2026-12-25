@@ -849,15 +849,23 @@ local function handed(moved, opts)
   local w = { sent = {}, spoken = {}, notes = {}, clock = 100, switches = { dnd = false, game = false }, timers = {}, stops = 0 }
   local function record(kind, value) w.sent[#w.sent + 1] = { kind, value } end
   local control = {}
+  w.control = control
   for _, kind in ipairs({ "show", "hide", "home", "size", "unlisten", "react", "act", "speak" }) do
     control[kind] = function() return true end
   end
   function control.quiet(on, reason) record("quiet", tostring(reason) .. (on and " on" or " off")); return true end
   function control.probe(done) done(opts.up == nil or opts.up()) end
-  function control.identity() return "a" end
+  function control.identity() return opts.identity and opts.identity() or "a" end
+  if opts.online then function control.online() return opts.online() end end
   function control.listen(onEvent) w.event = onEvent end
   function control.listening() return opts.listening ~= false end
-  function control.moved(done) if not opts.noAnswer then done(opts.moved and opts.moved() or moved) end end
+  -- 和真控制口一样，每次回话给一张新表：薄壳收回归属时会就地清它手里的那张
+  function control.moved(done)
+    if opts.noAnswer then return end
+    local set = {}
+    for item, on in pairs(opts.moved and opts.moved() or moved) do set[item] = on end
+    done(set)
+  end
   -- 状态观察的那几句（PRO-1251）
   function control.encodeDesk(flags) return tostring(flags.meeting) end
   function control.desk(flags) record("desk", tostring(flags.meeting)); return true end
@@ -1205,6 +1213,43 @@ it("提醒、日历刚归扩展时，把这边说过的单子交过去一次", f
   w.svc.tick()
   w.svc.tick()
   same(w.kinds("reminded"), { 1 })
+end)
+
+it("两次查看之间扩展重开过（控制口换了新的）：单子再交一次", function()
+  local id = "a"
+  local ledger = { all = function() return { { h = "2b0dee9d", t = 1 } } end, merge = function() end }
+  local w = handed({ voice = true, reminders = true }, { identity = function() return id end, ledger = ledger })
+  w.svc.tick()
+  same(w.kinds("reminded"), { 1 })
+  id = "b"
+  w.svc.tick()
+  w.svc.tick()
+  same(w.kinds("reminded"), { 1, 1 })
+end)
+
+it("控制口没了、还没轮到下一次查看：提醒、日历和卡当场归这边", function()
+  local online = true
+  local w = handed({ voice = true, reminders = true, calendar = true, notice = true, choice = true }, { online = function() return online end })
+  eq(w.svc.takes("reminders"), true); eq(w.svc.takesCard(), true)
+  online = false
+  eq(w.svc.takes("reminders"), false); eq(w.svc.takes("calendar"), false); eq(w.svc.takes("notice"), false)
+  eq(w.svc.takesCard(), false)
+  eq(w.svc.takes("voice"), true)
+end)
+
+it("问了两次没回：观察项归这边、她算不在；一回话就照它说的", function()
+  local answer = true
+  local w = handed({ voice = true, reminders = true }, { desk = fakeRemote() })
+  local real = w.control.moved
+  w.control.moved = function(done) if answer then real(done) end end
+  answer = false
+  w.svc.tick(); w.svc.tick()
+  eq(w.svc.takes("reminders"), true, "问了两次还没回，先照上一次的回答")
+  w.svc.tick()
+  eq(w.svc.takes("reminders"), false); eq(w.svc.visible(), false)
+  answer = true
+  w.svc.tick()
+  eq(w.svc.takes("reminders"), true); eq(w.svc.visible(), true)
 end)
 
 it("扩展说过的记进这边的单子；扩展要发的通知这边发", function()

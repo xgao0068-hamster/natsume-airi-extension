@@ -23,10 +23,13 @@ The file `moved` has four new items. Hammerspoon goes by the answer of the exten
 
 - [x] `reminders` and `calendar` are reported as taken only while the helper of the extension has full access.
   Without it they are not reported, and Hammerspoon goes on as before. **(Mac)**
-- [x] Until Hammerspoon has an answer, it holds its own alert back. The extension says nothing until the sender
-  has read the list with the item. So never both.
+- [x] While an extension that is there has not answered yet, Hammerspoon holds its own alert back. The extension
+  says nothing until the sender has read the list with the item.
+- [x] The hold has a limit: after two looks without an answer (a look is every 3 s), Hammerspoon takes the alert
+  back, and she counts as not there, so the alert goes as a notification. The next answer gives it back.
+- [x] No socket file, or nothing gets through: Hammerspoon has the alert at once, also before its first look.
 - [x] The extension is gone, or the permission is taken back: Hammerspoon takes the alert back and looks for
-  what fell due meanwhile. So never neither.
+  what fell due meanwhile.
 
 ## Exactly once
 
