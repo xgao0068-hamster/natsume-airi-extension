@@ -70,8 +70,12 @@ export async function check(deps: SwitchDeps): Promise<string[]> {
     return out
   }
   const missing = REQUIRED_ITEMS.filter(item => !moved.includes(item))
-  if (missing.length > 0)
-    out.push(`这些还没归扩展：${missing.join('、')}`)
+  if (missing.length > 0) {
+    // These two wait for a permission that nothing asks for, so the name alone would not say what to do.
+    const unheard = missing.filter(item => item === 'keys' || item === 'typing')
+    const hint = unheard.length > 0 ? `（${unheard.join('、')} 要先给 AIRI 开「输入监控」）` : ''
+    out.push(`这些还没归扩展：${missing.join('、')}${hint}`)
+  }
   return out
 }
 

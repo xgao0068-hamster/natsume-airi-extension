@@ -22,7 +22,9 @@ It refuses, and changes nothing, while one of these is not true. It lists all th
 - Hammerspoon runs. Its "launch at login" can be turned off only from inside.
 
 The extension reports an item only when it can do it: `reminders` and `calendar` need their permission, `voice`
-needs its process, and `listen` needs the helpers, the models, the microphone, and Input Monitoring.
+needs its process, and `listen` needs the helpers, the models, the microphone, and Input Monitoring. `keys` and
+`typing` need "Input Monitoring" for AIRI (`typing` also `notice`); nothing asks for it, so grant it in System
+Settings, and `off` says so while one of the two is missing.
 
 ## What `off` does
 
@@ -79,7 +81,7 @@ The weather, rain, translation, timers, and alarms are not in this table: they s
 | `wechat.night`, so that the late line does not come into WeChat when you turned that off | `extension/watch/host.ts` |
 | The events of the calendar for the greeting, the way back, and the bedtime line; "still chatting?" | `extension/watch/host.ts`, `observers/calendar.ts`, `observers/wechat.ts` |
 | The rhythm of your typing (`typing`, with "Input Monitoring"), and the click on "errors again and again" that puts a question into the chat | `extension/watch/observers/typing.ts`, `observers/notice.ts`, `main/main-layer.ts` ([checklist](hammerspoon-move-typing.md)) |
-| An event by voice | With `listen`, which `off` requires: part 7 of batch 6 (PR #99) |
+| An event by voice | With `listen`, which `off` requires: once part 7 of batch 6 (PR #99) is in |
 | "Out loud" at the first time that the extension has the voice and the settings | `extension/main/main-layer.ts`, `speech.ts` |
 | The button that opens the word lists | `extension/main/settings.ts` |
 
