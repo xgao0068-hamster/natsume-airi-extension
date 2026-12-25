@@ -418,7 +418,7 @@ end
 
 local function natsume() return C and C.use("natsume") end
 
--- 到点提醒归不归扩展（moved 的 reminders；薄壳还没问到时也先不说，问到不是它的再补）
+-- 到点提醒归不归扩展（moved 的 reminders）。扩展在、还没回话时薄壳也先说归它（有上限）；不归它了经 desktop.owned 补。扩展不在就不归它
 local function theirs()
   local N = natsume()
   return N ~= nil and N.takes ~= nil and N.takes("reminders") == true
