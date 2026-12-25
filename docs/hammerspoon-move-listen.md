@@ -1,8 +1,8 @@
 # Batch 6: she listens to you (PRO-1331)
 
 This is the plan and the checklist for `hammerspoon/plugins/natsume-listen/`: the name call, holding the
-right ⌥ key, voice commands, dictation, the voiceprint, and the voice of the chat card. Parts 2, 3, and 6
-are in `extension/listen/`; nothing calls them yet. File names without a directory are in `natsume-listen/`. The
+right ⌥ key, voice commands, dictation, the voiceprint, and the voice of the chat card. Parts 2 to 6 are in
+`extension/listen/`; nothing calls them yet. File names without a directory are in `natsume-listen/`. The
 `file:line` numbers are those of commit `4a35a2e`.
 
 - `[ ]` To do. The pull request that does it ticks the item and names the test case. An item can say that
@@ -372,17 +372,30 @@ lost when the recorder ends by itself", "tells nothing more after a cancel".
 
 ### Recognition (`asr.lua`)
 
-- [ ] `listen.asr` = `whisper`: Whisper, then SenseVoice if it fails. `soniox`: Soniox, then this machine.
-  A recording with a peak under 0.001 is not recognized. `asr.lua:840-893`
+- [x] `listen.asr` = `whisper`: Whisper, then SenseVoice if it fails. `soniox`: Soniox, then this machine.
+  A recording with a peak under 0.001 is not recognized. `asr.lua:840-893` `asr/recognizer.test.ts` "falls
+  back to this machine only after a Whisper error", "falls back to this machine with the same recording when
+  the whole recognition online fails", "stops a silent recording by the peak of the recorder".
 - [ ] Live words while you hold (`listen.live`, `listen.liveTip`): SenseVoice locally, or Soniox. At the end,
   one pass over the whole recording. `asr.lua:894-1060`, `local_live.py`
+  Part 4 has the recognition: `asr/recognizer.test.ts` "is dropped at the release, and the whole recording
+  is recognized"; `asr/local-live.test.ts`. The tip that shows the words is part 5.
+  **Changed** The sentences are cut in the extension, and each goes to the same helper as a whole recording.
 - [ ] A made-up sentence (known phrases, repeats, compression ratio) is dropped; a command is tried once more
   without the hint, a dictation is not. `asr_server.py:49-137`, `asr.lua:773-813`
-- [ ] A missing Soniox key means local recognition. A new key is read for the next segment.
-  `asr.lua:611-632`
-- [ ] Switching to local only cancels a request to Soniox that is on the way. `asr.lua:22-29`
+  Part 4 asks for the retry for commands only (`asr/recognizer.test.ts` "the retry without the hint"). The
+  phrases, repeats, and compression ratio are in `native/Whisper.swift`, which has no test. **(Mac)**
+- [x] A missing Soniox key means local recognition. A new key is read for the next segment.
+  `asr.lua:611-632` `asr/recognizer.test.ts` "keeps the kind of a segment while its key is read", "#299 reads
+  a new Soniox key for the next segment".
+- [x] Switching to local only cancels a request to Soniox that is on the way. `asr.lua:22-29`
+  `asr/recognizer.test.ts` "opens Soniox only when it is chosen, and stops an open stream at the switch to
+  local".
 - [ ] A missing model is downloaded only when you press the button; the size and the SHA-256 are checked;
   a broken download continues. `repair_model.py`, `asr.lua:399-425`
+  Part 4 has the logic: `asr/models.test.ts` "the download of a model". The button is part 7. After a
+  download of Whisper, and from the settings page, it is loaded once (`prime`): the first start compiles
+  the Metal shaders.
 - **Changed** The checks of the Python environment and its repair button (`asr.lua:135-610`) become checks
   of the helpers and the models.
 
@@ -406,7 +419,10 @@ missing Python package cannot happen. The page is part 7.
 - [ ] After recognition, a recording moves to the bank with its words, or is deleted when the bank is off.
   At most 300 recordings and 100 MB; the longest unused go first; files named `真声-` stay.
   `voicebank.lua:12-159,194-221`
-- [ ] A damaged index stops collection and says why once. Nothing is overwritten. `voicebank.lua:20-81`
+  Part 4 has the logic: `asr/voicebank.test.ts`. The parts that record call it.
+- [x] A damaged index stops collection and says why once. Nothing is overwritten. `voicebank.lua:20-81`
+  `asr/voicebank.test.ts` "says a bad record once, collects again after the repair, and says it again",
+  "does not overwrite an index that cannot be decoded, and removes no sample".
 
 ## The programs
 
@@ -462,9 +478,17 @@ process. A result that is worse stops that part, and the Python program stays fo
 
 ### Memory and time
 
+**Decided** after part 1 (`docs/speech-helpers.md`): the wake words, the voiceprint, SenseVoice, and Whisper
+all run in the native helpers, and the extension has no Python backend. SenseVoice starts with
+`MallocSpaceEfficient=1`. The choices and the estimates above are the plan from before the measurement. The
+extension switches the wake words over only after hits and false hits are checked on a real machine with
+real voices.
+
 - [ ] The keyword process stays while the name call is on. SenseVoice and Whisper load at the key press or
   the wake hit and end after a time without use, the least recently used first. The budget and the times are
   set after the measurement. **(Mac)**
+  Part 4 has the pool for SenseVoice and Whisper: `asr/pool.test.ts`. The numbers in `asr/config.ts` (300 s
+  idle, 1536 MiB) are a first choice.
 - [ ] From release to action is as fast as today or faster, also for the first one. **(Mac)**
 - [ ] No polling while idle, and no more frames for her window.
 
@@ -478,7 +502,7 @@ process. A result that is worse stops that part, and the Python program stays fo
 | Voiceprint recordings and model | `~/Library/Caches/zhimo-natsume/speaker/`. |
 | Voice bank | `~/Library/Caches/zhimo-natsume/asr/语音库/`. |
 | Keyword and SenseVoice models | `~/Library/Caches/zhimo-natsume/kws/` and `asr/`. |
-| Whisper model | New for whisper.cpp. The MLX copy stays for Hammerspoon. |
+| Whisper model | New for whisper.cpp, in `~/Library/Caches/zhimo-natsume/whisper/`. The MLX copy stays for Hammerspoon. |
 | Keys | Keychain items `soniox-api` and `deepseek-api`, account `hammerspoon`, read with `/usr/bin/security`. **(Mac)** that no prompt comes. |
 | Logs | `~/Library/Logs/zhimo-natsume/`. |
 
@@ -582,6 +606,33 @@ The five one-shot cases of `D.call` in `hammerspoon/test/ds_spec.lua` are also p
 
 Ported cases that differ: an "open" command hands the spoken name (or what the vocabulary means by it) to
 macOS, not to an app list. "Search" and "quit" answer that they need the launcher.
+
+### Part 4: the cases that are not ported
+
+The tests are in `extension/listen/asr/`. All cases of `asr_privacy_spec.lua` (10), `asr_pipe_spec.lua` (2),
+`repair_model_spec.py` (2), and `voicebank_spec.lua` (14) are ported. The others:
+
+| Spec | Ported | Not ported | Reason for what is not ported |
+| --- | ---: | ---: | --- |
+| `asr_retry_spec.lua` | 6 | 3 | Lines 937, 946 (the chat card inserts, Q2) and 990 (the right ⌘ voice question, which is not part of this directory). |
+| `local_live_spec.py` | 4 | 3 | The two checks without `retry`: live Whisper runs only for the name call, which is a command. `retry` that is not `true`: the type does not allow it. |
+| `soniox_ws_spec.py` | 2 | 2 | The confidence of each word serves the chat fix (Q2). |
+| `asr_server_spec.py` | 0 | 28 | `asr_server.py` is not used by the extension. Its work is in `native/Whisper.swift`, which has no test here. The retry is asked for commands only, and that is tested. |
+| `voice_env_spec.lua` | 7 | 38 | Below. |
+
+`voice_env_spec.lua`, by the line of each case. Ported: 108, 122 (without the part about Python), 131, 201,
+269, 376, 386. Not ported:
+
+| Lines | Cases | Reason |
+| --- | ---: | --- |
+| 51, 69, 77, 86, 95 | 5 | The shared Python environment is missing or broken. There is none. |
+| 148, 167 | 2 | The Python download of Whisper misses a package, or writes much to standard error. The download is in TypeScript. |
+| 183, 225, 235, 249, 260 | 5 | The record of missing Python packages. A helper that fails is started again at the next use (`helper.test.ts`). |
+| 211 | 1 | The status summary for the voice page. The page is part 7. |
+| 283, 318, 334, 346, 353, 359 | 6 | The path of the Python program. |
+| 430, 453, 472, 489, 505, 520, 537 | 7 | `asr_server.py` misses a package. |
+| 545, 578, 598 | 3 | Reading the log of the server, and probing its port. A helper has no log and no port. |
+| 642, 671, 700, 730, 753, 774, 802, 814, 824 | 9 | The repair button, which runs `env.sh`. |
 
 ### Parts 3 and 6: the cases that are not ported
 
