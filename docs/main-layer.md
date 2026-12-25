@@ -107,6 +107,9 @@ not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means 
 taken, but the stage page is not ready yet, so nothing shows. A `say`, or a `speak` with a length, is answered
 with `hidden` or `quiet` when she is hidden or quiet, and nothing is shown. The sender must not speak the line then.
 
+At most 32 connections are open at once (`LIMITS.controlConnections`). One more gets
+`{"v":1,"ok":false,"reason":"too-many"}` and is closed. Its line is not run, so the sender can send it again.
+
 `act` does one thing from the list in `extension/shared/performances.ts`: a trigger (`success`), a face
 (`face.smug`), an action (`action.nod`), or one of the reactions to music and osu! (`music.start`, `osu.pass`).
 Another name is refused. `react` is the older command: it takes the

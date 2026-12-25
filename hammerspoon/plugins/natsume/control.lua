@@ -462,7 +462,7 @@ function C.new(deps)
     local function arm()
       job.timer = deps.after(C.QUEUE_WAIT, function()
         for i, other in ipairs(queue) do
-          if other == job then table.remove(queue, i); return fail(job, "waited") end
+          if other == job then table.remove(queue, i); stopTimer(job); return fail(job, "waited") end
         end
       end)
     end
@@ -488,7 +488,8 @@ function C.new(deps)
     pausing[job], paused = true, paused + 1
     job.timer = deps.after(C.RETRY_PAUSE * 2 ^ (job.tries - 1), function()
       if not pausing[job] then return end
-      pausing[job], paused, job.timer = nil, paused - 1, nil
+      pausing[job], paused = nil, paused - 1
+      stopTimer(job)          -- also lets the owner of the timer forget it
       local rest = stillNew(job.command, job.seq, latest)
       if not rest then return finish(job, true) end          -- a later command said all of it
       if rest ~= job.command then job.command, job.line = rest, C.encode(rest) end

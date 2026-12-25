@@ -150,7 +150,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
 
   const connections = new Set<Socket>()
-  const refused = new Set<Socket>()
+  const turnedAway = new Set<Socket>()
   let subscriber: Socket | undefined
   const usable = (socket: Socket): boolean => !socket.destroyed && socket.writable
   function reply(socket: Socket, body: Record<string, string | number | boolean | readonly FallEntry[] | readonly string[] | RoamingStatus['places'] | NonNullable<RoamingStatus['last']> | StageStats>): void {
@@ -185,12 +185,18 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
     if (connections.size >= maxConnections) {
       // The answer tells the sender that its line was not run, so it can send it again. Only the write side
       // ends here: a sender that has not written yet must not meet a closed socket and lose the answer.
-      refused.add(socket)
-      socket.on('error', () => {})
-      socket.on('close', () => refused.delete(socket))
-      socket.setTimeout(REFUSED_MS, () => socket.destroy())
-      socket.resume()
-      socket.end(`${JSON.stringify({ v: 1, ok: false, reason: 'too-many' })}\n`)
+      // No more of them than of the others: past that, the connection is closed without an answer.
+      if (turnedAway.size >= maxConnections) {
+        socket.destroy()
+      }
+      else {
+        turnedAway.add(socket)
+        socket.on('error', () => {})
+        socket.on('close', () => turnedAway.delete(socket))
+        socket.setTimeout(REFUSED_MS, () => socket.destroy())
+        socket.resume()
+        socket.end(`${JSON.stringify({ v: 1, ok: false, reason: 'too-many' })}\n`)
+      }
       logger.warn(logLine('control-connection-refused', { reason: 'too-many' }))
       return
     }
@@ -291,12 +297,12 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
   catch {
     logger.warn(logLine('control-socket-failed', { step: 'chmod' }))
-    await closeServer(server, [...connections, ...refused], path)
+    await closeServer(server, [...connections, ...turnedAway], path)
     return { ok: false, reason: 'bad-permissions' }
   }
 
   logger.info(logLine('control-socket-listening'))
-  return { ok: true, socket: { publish, publishVoice, publishDesk, publishSettings, subscribed, close: () => closeServer(server, [...connections, ...refused], path) } }
+  return { ok: true, socket: { publish, publishVoice, publishDesk, publishSettings, subscribed, close: () => closeServer(server, [...connections, ...turnedAway], path) } }
 }
 
 async function closeServer(server: Server, connections: readonly Socket[], path: string): Promise<void> {
