@@ -142,7 +142,7 @@ describe('recording the voiceprint', () => {
     const r = rig()
     await r.voice.enroll()
     await r.step(0.5)
-    r.state.device = 'Hamster Bud'
+    r.state.device = 'Test Headphones'
     await r.step(2)
     expect(r.segments()).toHaveLength(0)
     expect((await r.last())?.msg).toContain('换了麦克风')
