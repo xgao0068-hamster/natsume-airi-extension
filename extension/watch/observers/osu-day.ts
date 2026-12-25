@@ -133,6 +133,9 @@ export function createOsuDay(ctx: WatchContext): Watcher {
       const summary = quit && config.osuSummary && (session.front >= 60 || session.plays > 0)
       const wrist = !session.wrist && config.osuWrist > 0 && session.front >= config.osuWrist * 60
       ctx.ask('osu', ASK_SECONDS, (facts) => {
+        // Back in the game while the answer was on its way: the time and the plays stay for later.
+        if (inOsu)
+          return
         const held = ctx.catchUp.sortAfterOsu({ wrist, summary })
         if (wrist) {
           session.wrist = true
