@@ -170,3 +170,138 @@ describe('official window hider', () => {
     expect(character.state.shows).toBe(0)
   })
 })
+
+describe('a hidden window that goes on drawing', () => {
+  const start = { x: 100, y: 200, width: 450, height: 600 }
+  const wider = { ...start, width: 451 }
+  /** Lets the check read an answer that was just given. */
+  const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0))
+
+  function setup() {
+    const { window: base, state } = fakeWindow(1, { floating: true })
+    let bounds = { ...start }
+    const sizes: Array<typeof start> = []
+    const checks: Array<(frames: number | undefined) => void> = []
+    const window: OfficialWindow = {
+      ...base,
+      getBounds: () => ({ ...bounds }),
+      setBounds: (next) => {
+        bounds = { ...next }
+        sizes.push({ ...next })
+      },
+      countFrames: () => new Promise(resolve => checks.push(resolve)),
+    }
+    const logger = new MemoryLogger()
+    const hider = new OfficialWindowHider(() => [window], logger)
+    const answer = async (frames: number | undefined) => {
+      checks.at(-1)!(frames)
+      await settle()
+    }
+    const warnings = () => logger.lines.filter(line => !line.includes('official-window-hidden') && !line.includes('official-window-restored'))
+    return { hider, window, state, sizes, checks, answer, warnings, bounds: () => bounds }
+  }
+
+  it('makes the window one wider after the hide, and sets exactly the old bounds again', async () => {
+    const { hider, sizes, checks, answer, warnings, bounds } = setup()
+    hider.hide()
+    expect(sizes).toEqual([wider, start])
+    await answer(0)
+    expect(checks).toHaveLength(1)
+    expect(sizes).toHaveLength(2)
+    expect(bounds()).toEqual(start)
+    expect(warnings()).toEqual([])
+  })
+
+  it('does nothing more while the window stays hidden', () => {
+    const { hider, sizes, checks } = setup()
+    hider.hide()
+    hider.hide()
+    hider.hide()
+    expect(sizes).toHaveLength(2)
+    expect(checks).toHaveLength(1)
+  })
+
+  it('does it again, with a new check, after the official app showed the window', async () => {
+    const { hider, state, sizes, checks, answer } = setup()
+    hider.hide()
+    await answer(0)
+    state.visible = true
+    hider.hide()
+    expect(state.visible).toBe(false)
+    expect(sizes).toEqual([wider, start, wider, start])
+    expect(checks).toHaveLength(2)
+  })
+
+  it('changes the size again while the page draws, and stops when it is still', async () => {
+    const { hider, sizes, checks, answer, warnings } = setup()
+    hider.hide()
+    await answer(30)
+    expect(sizes).toEqual([wider, start, wider, start])
+    await answer(1)
+    expect(checks).toHaveLength(2)
+    expect(sizes).toHaveLength(4)
+    expect(warnings()).toEqual([])
+  })
+
+  it('gives up after three tries with one line, also when the frames cannot be read', async () => {
+    for (const frames of [72, undefined]) {
+      const { hider, sizes, checks, answer, warnings, bounds } = setup()
+      hider.hide()
+      for (let index = 0; index < 3; index += 1)
+        await answer(frames)
+      expect(checks).toHaveLength(3)
+      expect(sizes).toHaveLength(6)
+      expect(bounds()).toEqual(start)
+      expect(warnings()).toEqual(['[natsume] official-window-still-drawing'])
+    }
+  })
+
+  it('leaves the size alone once the window is restored', async () => {
+    const { hider, sizes, answer, warnings, bounds } = setup()
+    hider.hide()
+    hider.restore()
+    await answer(60)
+    expect(sizes).toHaveLength(2)
+    expect(bounds()).toEqual(start)
+    expect(warnings()).toEqual([])
+  })
+
+  it('leaves a window alone that the official app shows during the check', async () => {
+    const { hider, state, sizes, answer, warnings } = setup()
+    hider.hide()
+    state.visible = true
+    await answer(60)
+    expect(sizes).toHaveLength(2)
+    expect(warnings()).toEqual([])
+  })
+
+  it('does not touch a window that is destroyed during the check', async () => {
+    const { hider, state, sizes, answer, warnings } = setup()
+    hider.hide()
+    state.destroyed = true
+    await answer(undefined)
+    expect(sizes).toHaveLength(2)
+    expect(warnings()).toEqual([])
+    expect(() => hider.restore()).not.toThrow()
+  })
+
+  it('keeps the window hidden when the size cannot be changed', () => {
+    const { window, state } = fakeWindow(1, { floating: true })
+    const logger = new MemoryLogger()
+    const hider = new OfficialWindowHider(() => [{ ...window, getBounds: () => start, setBounds: () => {
+      throw new Error('gone')
+    } }], logger)
+    expect(hider.hide()).toBe(true)
+    expect(state.visible).toBe(false)
+    expect(logger.lines).toContain('[natsume] official-window-resize-failed')
+  })
+
+  it('leaves the size of the character window alone when the chat is opened', () => {
+    const { window, sizes } = setup()
+    const chat = fakeWindow(2, { chat: true })
+    const hider = new OfficialWindowHider(() => [window, chat.window], new MemoryLogger())
+    hider.hide()
+    expect(hider.openChat()).toBe(true)
+    expect(sizes).toHaveLength(2)
+  })
+})

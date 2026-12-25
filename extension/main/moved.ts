@@ -8,7 +8,7 @@
 
 import { deskItems } from '../shared/desk'
 
-export const MOVED_ITEMS = ['voice', 'app-open', ...deskItems] as const
+export const MOVED_ITEMS = ['voice', 'app-open', ...deskItems, 'settings'] as const
 export type MovedItem = typeof MOVED_ITEMS[number]
 
 const MAX_CHARS = 4096

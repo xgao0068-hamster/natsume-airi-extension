@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, stat, symlink } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, readlink, rename, stat, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -98,6 +98,21 @@ describe('install', () => {
       autoReload: [],
       known: { natsume: { path: join(report.installPath, 'extension.airi.json') } },
     })
+  })
+
+  it('keeps relative framework links inside the installed copy', async () => {
+    const f = await fixture()
+    const framework = 'whisper.framework'
+    const versions = join(f.sourceDir, framework, 'Versions')
+    await writeText(join(versions, 'A', 'whisper'), 'framework binary')
+    await symlink('A', join(versions, 'Current'))
+    await symlink('Versions/Current/whisper', join(f.sourceDir, framework, 'whisper'))
+    const { installPath } = await installExtension(f.options())
+    await rename(f.sourceDir, `${f.sourceDir}-moved`)
+    const installed = join(installPath, framework)
+    expect(await readlink(join(installed, 'Versions', 'Current'))).toBe('A')
+    expect(await readlink(join(installed, 'whisper'))).toBe('Versions/Current/whisper')
+    expect(await readFile(join(installed, 'whisper'), 'utf8')).toBe('framework binary')
   })
 
   it('leaves no temporary file or staging folder behind', async () => {
@@ -255,6 +270,12 @@ describe('install', () => {
     await symlink(join(f.sourceDir, 'main.mjs'), join(f.sourceDir, 'link.mjs'))
     await expect(installExtension(f.options())).rejects.toThrow('符号链接')
 
+    const escaped = await fixture()
+    const framework = join(escaped.sourceDir, 'whisper.framework')
+    await mkdir(framework)
+    await symlink('../main.mjs', join(framework, 'whisper'))
+    await expect(installExtension(escaped.options())).rejects.toThrow('符号链接')
+
     const g = await fixture()
     await writeText(join(g.sourceDir, 'extension.airi.json'), JSON.stringify({ manifestVersion: 2 }))
     await expect(installExtension(g.options())).rejects.toThrow('清单不符合官方 v2 格式')
@@ -266,7 +287,7 @@ describe('install', () => {
     await writeText(join(h.sourceDir, 'extension.airi.json'), JSON.stringify(manifest))
     await expect(installExtension(h.options())).rejects.toThrow('入口文件不存在')
 
-    for (const each of [f, g, h])
+    for (const each of [f, escaped, g, h])
       expect(await exists(join(each.userData, 'extensions'))).toBe(false)
   })
 

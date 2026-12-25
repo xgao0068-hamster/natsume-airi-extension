@@ -1,4 +1,4 @@
-import type { Logger } from './ports'
+import type { Logger, Rect } from './ports'
 
 import { logLine } from './ports'
 
@@ -24,6 +24,10 @@ export interface OfficialWindow {
   /** With the opacity, a window that the official app shows again is not seen before it is hidden again. */
   getOpacity?: () => number
   setOpacity?: (opacity: number) => void
+  getBounds?: () => Rect
+  setBounds?: (bounds: Rect) => void
+  /** The frames that the page of the window draws in a short time. It is `undefined` when they cannot be read. */
+  countFrames?: () => Promise<number | undefined>
   isDestroyed: () => boolean
 }
 
@@ -41,6 +45,14 @@ export function chatRoute(url: string): string | undefined {
 export function isChatUrl(url: string): boolean {
   return chatRoute(url) !== undefined
 }
+
+/**
+ * A page that knows that it is hidden draws no frame in the time of the count, or one. A page that draws at the
+ * rate of a screen draws many more than this.
+ */
+const STILL_FRAMES = 5
+/** The most times that the size is changed after one hide. */
+const MAX_NUDGES = 3
 
 /**
  * Picks the official character window among the windows of the official app.
@@ -95,12 +107,18 @@ export function pickChatWindow(windows: readonly OfficialWindow[], exclude?: Off
  * The official app can show the window again by itself, for example when it is opened a second time. So
  * `hide` is meant to be called again and again: it hides the same window each time that it is visible. While
  * the window is hidden, its opacity is zero, so it is not seen in the moment before the next call.
+ *
+ * The page of a hidden window can go on drawing, which takes time of the graphics processor (AIRI 0.16.2 on
+ * macOS). A change of the size stops that. So after each hide the width is made one larger and set back, and
+ * after a moment the frames of the page are counted. The page itself is not paused: its chat and voice go on.
  */
 export class OfficialWindowHider {
   private hidden: OfficialWindow | undefined
   /** The window that was hidden before the last `restore`. It is taken again before any other. */
   private known: OfficialWindow | undefined
   private opacity = 1
+  /** Grows with each hide and each restore. A frame check that was started before stops. */
+  private frameCheck = 0
 
   constructor(
     private readonly listWindows: () => readonly OfficialWindow[],
@@ -137,6 +155,7 @@ export class OfficialWindowHider {
       this.hidden = target
       this.known = target
       this.logger.info(logLine('official-window-hidden'))
+      this.stopDrawing(target)
       return true
     }
     catch {
@@ -154,10 +173,56 @@ export class OfficialWindowHider {
       window.setOpacity?.(0)
       window.hide()
       this.logger.info(logLine('official-window-hidden-again'))
+      this.stopDrawing(window)
     }
     catch {
       this.logger.warn(logLine('official-window-hide-failed'))
     }
+  }
+
+  /** Called once after each hide, never for a window that was hidden already, so the checks do not pile up. */
+  private stopDrawing(window: OfficialWindow): void {
+    const check = ++this.frameCheck
+    this.nudgeSize(window)
+    void this.checkFrames(window, check).catch(() => {
+      this.logger.warn(logLine('official-window-frame-check-failed'))
+    })
+  }
+
+  /** Makes the window one wider and sets the old bounds again at once. */
+  private nudgeSize(window: OfficialWindow): void {
+    try {
+      const bounds = window.getBounds?.()
+      if (!bounds || !window.setBounds)
+        return
+      try {
+        window.setBounds({ ...bounds, width: bounds.width + 1 })
+      }
+      finally {
+        window.setBounds(bounds)
+      }
+    }
+    catch {
+      this.logger.warn(logLine('official-window-resize-failed'))
+    }
+  }
+
+  /** Changes the size again while the page still draws, or while this cannot be read. */
+  private async checkFrames(window: OfficialWindow, check: number): Promise<void> {
+    if (!window.countFrames)
+      return
+    for (let nudges = 1; ; nudges += 1) {
+      const frames = await window.countFrames()
+      // A later hide has its own check. A window that is shown or gone is left alone.
+      if (check !== this.frameCheck || window.isDestroyed() || window.isVisible())
+        return
+      if (frames !== undefined && frames <= STILL_FRAMES)
+        return
+      if (nudges >= MAX_NUDGES)
+        break
+      this.nudgeSize(window)
+    }
+    this.logger.warn(logLine('official-window-still-drawing'))
   }
 
   private putBackOpacity(window: OfficialWindow): void {
@@ -190,6 +255,7 @@ export class OfficialWindowHider {
   restore(): void {
     const target = this.hidden
     this.hidden = undefined
+    this.frameCheck += 1
     if (!target)
       return
     try {

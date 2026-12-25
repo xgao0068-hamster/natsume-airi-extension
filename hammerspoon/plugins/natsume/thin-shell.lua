@@ -197,6 +197,8 @@ S.KEYS = {
   muted = "zhimo.natsume.muted",
   mode = "zhimo.natsume.mode",
   scale = "zhimo.natsume.extensionScale",
+  -- The extension had the settings when it was last asked: then it keeps the size, and this side does not tell it one.
+  settingsTaken = "zhimo.natsume.settingsTaken",
 }
 
 local function noop() end
@@ -237,6 +239,8 @@ function S.new(deps)
   local toldConfig, toldGate         -- what the extension was told last
   local asked = false                -- whether it is known what the extension took over
   local toldFlags, toldSettings      -- what the extension was told last about the watchers
+  local toldFile                     -- the socket that was told where settings.json is
+  local pendingSet, pendingRemove, flushing = {}, {}, false
   local toldMenu                     -- and about the menu of the menu bar
   local ownershipChanged             -- defined with the look for the extension
 
@@ -522,8 +526,24 @@ function S.new(deps)
     end
   end
 
+  -- What was changed on the settings window: kept here too, so a way back finds it.
+  local function onSettings(word, event)
+    if word == "panel" then
+      if deps.openPanel then deps.openPanel() end
+    elseif word == "keys" then
+      if deps.forgetKeys then deps.forgetKeys() end
+    elseif word == "local" then
+      if type(event.scale) == "number" then scale = event.scale; store.set(S.KEYS.scale, scale) end
+      if type(event.muted) == "boolean" then muted = event.muted; store.set(S.KEYS.muted, muted) end
+      if type(event.hidden) == "boolean" then shown = not event.hidden; store.set(S.KEYS.hidden, event.hidden) end
+    end
+  end
+
   local function onEvent(word, id, ms)
-    if type(id) == "table" then return onDesk(word, id) end
+    if type(id) == "table" then
+      if word == "local" or word == "panel" or word == "keys" then return onSettings(word, id) end
+      return onDesk(word, id)
+    end
     if word == "speaking" then
       heardUntil = now() + (ms or 0) / 1000
       if id and waiting[id] then waiting[id]((ms or 0) / 1000) end
@@ -583,6 +603,35 @@ function S.new(deps)
     if key ~= toldGate and control.voiceGate(gate) then toldGate = key end
   end
 
+  -- The settings (moved item `settings`): the extension writes settings.json, this side sends what it changed.
+  -- One line for the changes that come together, such as the switches of one step of "how much she says".
+  local function settings() return deps.settings and deps.settings() end
+  local function flushSettings()
+    flushing = false
+    local set, names = pendingSet, {}
+    for key in pairs(pendingRemove) do names[#names + 1] = key end
+    table.sort(names)
+    pendingSet, pendingRemove = {}, {}
+    if next(set) == nil and #names == 0 then return end
+    local function ourselves()
+      local s = settings()
+      if s and s.writeBack then s.writeBack(set, names) end
+    end
+    if not control.settingSet(set, names, function(ok) if not ok then ourselves() end end) then ourselves() end
+  end
+  local function storeSettings(set, remove)
+    if not (taken.settings and (control.online == nil or control.online())) then return false end
+    for key, value in pairs(set) do pendingSet[key], pendingRemove[key] = value, nil end
+    for _, key in ipairs(remove) do pendingRemove[key], pendingSet[key] = true, nil end
+    if not deps.after then flushSettings()
+    elseif not flushing then flushing = true; deps.after(0.05, flushSettings) end
+    return true
+  end
+  local function settingsOwner()
+    local s = settings()
+    if s and s.delegate then s.delegate(taken.settings and storeSettings or nil) end
+  end
+
   function self.setMuted(value)
     muted = value == true
     store.set(S.KEYS.muted, muted)
@@ -640,6 +689,8 @@ function S.new(deps)
     elseif cmd == "mute" then self.setMuted(true)
     elseif cmd == "unmute" then self.setMuted(false)
     elseif cmd == "settings" then
+      -- The window in AIRI, when the settings are there. Its button opens the old panel for the rest.
+      if taken.settings and control.online() and control.openSettings() then return end
       local panel = ctx and ctx.use("panel")
       if panel and panel.open then panel.open() end
     elseif cmd == "quit" then
@@ -649,11 +700,15 @@ function S.new(deps)
     end
   end
 
+  -- Whether the extension had the settings at the last answer. Then it keeps whether she is shown: what is
+  -- kept here is only a copy, and is not told again.
+  local function keptThere() return store.get(S.KEYS.settingsTaken) == true end
+
   -- Tells the extension what the user chose earlier (hidden, size). The extension may not run yet: then the
   -- commands are dropped, and it starts with its own defaults.
   function self.sync()
-    if not shown then control.hide() end
-    if scale ~= S.DEFAULT_SCALE then control.size(scale) end
+    if not shown and not keptThere() then control.hide() end
+    if scale ~= S.DEFAULT_SCALE and store.get(S.KEYS.settingsTaken) ~= true then control.size(scale) end
   end
 
   -- Tells the extension the whole state: hidden by the user (or by a meeting), and each quiet reason,
@@ -661,7 +716,7 @@ function S.new(deps)
   -- Each command has its own connection, so there is no "clear all, then set": one line for each reason.
   -- While the switches are not known, no quiet line goes and it returns false, unless `giveUp` is true.
   function self.reconcile(giveUp)
-    if not shown then control.hide() end
+    if not shown and not keptThere() then control.hide() end
     local now
     if deps.switches then
       now = deps.switches()
@@ -698,6 +753,7 @@ function S.new(deps)
         synced, waited, asked = nil, 0, true
         -- The watchers come back to Hammerspoon at once.
         for item in pairs(S.DESK_ITEMS) do taken[item] = nil end
+        taken.settings, toldFile = nil, nil
         control.unlisten(); dropWaiting()
         local d = desk()
         if d and d.state then d.state(nil) end
@@ -707,9 +763,17 @@ function S.new(deps)
       control.listen(onEvent)
       local identity = control.identity()
       if identity ~= synced then toldConfig, toldGate, toldFlags, toldSettings, toldMenu = nil, nil, nil, nil, nil end
+      -- Where settings.json is, before the question: the extension takes the settings only when it knows.
+      local s = identity ~= toldFile and settings()
+      if s and s.path and control.settingsFile(s.path, s.read) then toldFile = identity end
       if control.moved then
         control.moved(function(set)
+          local had = keptThere()
           taken, asked = set, true
+          store.set(S.KEYS.settingsTaken, set.settings == true)
+          -- It had the settings and does not have them now: whether she is shown is told from here again.
+          if had and not set.settings and not shown then control.hide() end
+          settingsOwner()
           if ownershipChanged() then quietAgain() end
           tellVoice()
           self.tellDesk()
@@ -756,6 +820,19 @@ function S.start(ctx, deps)
     ja = deps.ja,
     voice = deps.voice,
     store = require("core.store"),
+    settings = function()
+      local S_ = ctx.use("settings")
+      if not (S_ and S_.setDelegate and S_.path) then return nil end
+      return { path = S_.path, read = require("core.paths").prefRead(S_.path), delegate = S_.setDelegate, writeBack = S_.writeBack }
+    end,
+    openPanel = function()
+      local panel = ctx.use("panel")
+      if panel and panel.open then panel.open() end
+    end,
+    forgetKeys = function()
+      local keychain = require("core.keychain")
+      for _, service in ipairs({ "fish-audio", "deepseek-api", "soniox-api" }) do keychain.forget(service) end
+    end,
     emit = ctx.emit,
     screen = function() return hs.screen.mainScreen() end,
     switches = function()
@@ -805,7 +882,11 @@ function S.start(ctx, deps)
   ctx.on("launcher.done", function(text) self.react("success", text) end)
   ctx.on("launcher.fail", function(text) self.react("failure", text) end)
   ctx.on("natsume.command", function(cmd) self.command(cmd, ctx) end)
-  function self.stop() self.stopVoice(); control.close() end
+  function self.stop()
+    self.stopVoice(); control.close()
+    local s = ctx.use("settings")
+    if s and s.setDelegate then s.setDelegate(nil) end
+  end
   return self
 end
 

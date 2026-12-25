@@ -1,6 +1,70 @@
 {
  "lines": [
   {
+   "label": "settings-file",
+   "command": {
+    "type": "settings-file",
+    "path": "/home/user/prefs/settings.json"
+   },
+   "line": "{\"v\":1,\"type\":\"settings-file\",\"path\":\"/home/user/prefs/settings.json\"}",
+   "message": {
+    "v": 1,
+    "type": "settings-file",
+    "path": "/home/user/prefs/settings.json"
+   }
+  },
+  {
+   "label": "settings-file 带旧名字",
+   "command": {
+    "type": "settings-file",
+    "path": "/home/user/prefs/settings.json",
+    "read": "/home/user/prefs/old.json"
+   },
+   "line": "{\"v\":1,\"type\":\"settings-file\",\"path\":\"/home/user/prefs/settings.json\",\"read\":\"/home/user/prefs/old.json\"}",
+   "message": {
+    "v": 1,
+    "type": "settings-file",
+    "path": "/home/user/prefs/settings.json",
+    "read": "/home/user/prefs/old.json"
+   }
+  },
+  {
+   "label": "setting-set",
+   "command": {
+    "type": "setting-set",
+    "values": {
+     "desktop.backAfter": 15,
+     "desktop.greet": false
+    },
+    "remove": [
+     "desktop.bedtime"
+    ]
+   },
+   "line": "{\"v\":1,\"type\":\"setting-set\",\"values\":{\"desktop.backAfter\":15,\"desktop.greet\":false},\"remove\":[\"desktop.bedtime\"]}",
+   "message": {
+    "v": 1,
+    "type": "setting-set",
+    "values": {
+     "desktop.backAfter": 15,
+     "desktop.greet": false
+    },
+    "remove": [
+     "desktop.bedtime"
+    ]
+   }
+  },
+  {
+   "label": "open-settings",
+   "command": {
+    "type": "open-settings"
+   },
+   "line": "{\"v\":1,\"type\":\"open-settings\"}",
+   "message": {
+    "v": 1,
+    "type": "open-settings"
+   }
+  },
+  {
    "label": "show",
    "command": {
     "type": "show"

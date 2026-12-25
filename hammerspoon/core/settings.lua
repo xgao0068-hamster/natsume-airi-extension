@@ -91,8 +91,40 @@ end
 
 local function enc(v) return (hs.json.encode({ v }):sub(2, -2):gsub("\\/", "/")) end
 
+-- 设置归扩展时（moved 的 settings，PRO-1332）由它一个人写文件：这里只把改了哪几项交给 delegate(改的, 删掉的)；
+-- 它回 false（扩展不在）就照旧自己写
+local delegate
+function S.setDelegate(fn) delegate = fn end
+
+-- 交出去、扩展还没写进文件的项：比较和重读时当作已经是新值，不然马上改回去算「没有变化」、再改一次误报两个值。
+-- behind 是「还没写到」时磁盘上可能是的值；磁盘变成别的（写到了，或别处改了）就以磁盘为准。过了时限也以磁盘为准。
+S.HANDED_SECONDS = 5
+local handed = {}     -- 键 → { value, behind, till }
+local ABSENT = {}     -- 文件里没有这一项（默认值）
+local function box(v) if v == nil then return ABSENT end return v end
+
+local function hand(key, value, onDisk)
+  local h = handed[key]
+  if h then h.behind[#h.behind + 1] = h.value else h = { behind = { box(onDisk) } }; handed[key] = h end
+  h.value, h.till = box(value), os.time() + S.HANDED_SECONDS
+end
+
+-- 把还没落盘的几项盖到刚读出来的那一份上（原地改）
+local function overlay(disk)
+  for key, h in pairs(handed) do
+    local now, waiting = box(disk[key]), false
+    for _, v in ipairs(h.behind) do
+      if (v == ABSENT) == (now == ABSENT) and same(v, now) then waiting = true; break end
+    end
+    if not waiting or os.time() > h.till then handed[key] = nil
+    elseif h.value == ABSENT then disk[key] = nil
+    else disk[key] = h.value end
+  end
+  return disk
+end
+
 -- 写回：「说明」第一行；声明过的键按 排位、声明顺序；没人声明的键（别的 Mac 上才有的插件）排最后、照原样留着
-local function write(candidate)
+local function writeFile(candidate)
   local keys, rest = {}, {}
   for key in pairs(candidate) do
     if key ~= "description" then
@@ -174,7 +206,7 @@ end
 function S.load(skipUnchanged)
   local nextRaw, text = readFile()
   if not nextRaw or (skipUnchanged and text == diskText) then return end
-  raw, diskText = nextRaw, text
+  raw, diskText = overlay(nextRaw), text
   for key in pairs(items) do settle(key) end
   changed(nil)
 end
@@ -198,6 +230,37 @@ function S.conflicts()
   local old = oldConflicts()
   if old ~= nil then store.set(key, old) end
   return old or {}
+end
+
+-- 交给扩展没送到时（setting-set 没有回应）：把这几项补写进文件
+function S.writeBack(set, remove)
+  local disk = readFile()
+  if not disk then return nil end
+  for key, v in pairs(set) do disk[key], handed[key] = v, nil end
+  for _, key in ipairs(remove) do disk[key], handed[key] = nil, nil end
+  return writeFile(disk)
+end
+
+-- 交给扩展的那一份：和磁盘上（连同交出去还没落盘的）比，改了哪几项、删了哪几项
+local function write(candidate)
+  if not delegate then return writeFile(candidate) end
+  local disk = readFile()
+  if not disk then return writeFile(candidate) end
+  local view = overlay(U.copy(disk))
+  local set, remove = {}, {}
+  for key, v in pairs(candidate) do
+    if key ~= "description" and not same(v, view[key]) then set[key] = v end
+  end
+  for key in pairs(view) do
+    if key ~= "description" and candidate[key] == nil then remove[#remove + 1] = key end
+  end
+  table.sort(remove)
+  if delegate(set, remove) then
+    for key, v in pairs(set) do hand(key, v, disk[key]) end
+    for _, key in ipairs(remove) do hand(key, nil, disk[key]) end
+    return true
+  end
+  return writeFile(candidate)
 end
 
 local function openLock()
@@ -239,6 +302,7 @@ local function edit(key, v, baseline, choice, id)
     end
     local disk, text = readFile()
     if not disk then return nil, "读不了最新的 settings.json，请检查文件后再保存。" end
+    disk = overlay(disk)
     external = text ~= diskText
 
     local desired = override(key, good)
@@ -304,6 +368,7 @@ function S.defaults() return defaults end
 function S.start(emitFn)
   emit = emitFn
   items, defaults, saved, seq = {}, {}, {}, 0
+  handed = {}
   raw, diskText = readFile()
   raw = raw or {}
   if watcher then watcher:stop() end

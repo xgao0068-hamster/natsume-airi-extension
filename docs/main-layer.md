@@ -25,12 +25,14 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
 | `process-child.ts` | The same for the voice and the watch processes (`voice-child.ts`, `desk.ts`). |
 | `speech.ts`, `desk.ts`, `moved.ts` | What moved from Hammerspoon: her lines, the watchers, and the file that names them. |
+| `settings.ts` and `../settings/` | The settings: the file `settings.json`, the settings window, and the keys ([Batch 7](hammerspoon-move-settings.md)). |
 | `director.ts`, `triggers.ts`, `gestures.ts` | What she does and when: the table of triggers, the priority, and the rub and the shake of the pointer. |
 | `life/` | What she does with herself: the daily scenes, the watch of the pointer, the nap, the evening sky, the back turn after a throw, petting, fading, and her trips to other places. |
 | `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
 | `body-child.ts` | The handle of the body process: messages, exit, and how it is ended. |
 | `placement-store.ts` | Reads and encodes the kept size and Dock place. |
 | `official-windows.ts` | Hides and restores the official character window. |
+| `official-frames.ts` | The function that counts the frames in the page of the hidden official window. |
 | `guard.ts` | Times every callback and logs the ones over 5 ms. The line of a stage message also has its type (`drag.move`, `stage.figure`), never its content. |
 
 ## Start order
@@ -56,6 +58,16 @@ While she is seen, the layer looks every 500 ms, and at each `show` event of a w
 whether the official character window is visible, and hides it again. This goes on as long as the
 extension runs, because the host may show its main window late or a second time. While she is hidden
 by a command, a window that was hidden before stays hidden.
+
+With AIRI 0.16.2 on macOS, the page of a hidden character window can still take itself for visible and go on
+drawing at the rate of the screen. So after each hide the layer makes the window one point wider and sets the
+old bounds again at once. About 1.5 seconds later it counts the animation frames of that page for half a
+second. While the page still draws, or does not answer, the size is changed again, three times in all for one hide; then
+one log line `official-window-still-drawing` says so. A window that stays hidden is not checked again. The
+page is not paused, so its chat, voice, and sync go on.
+
+The other official windows that are not on the screen (onboarding, inlay, controls menu, beat sync) also get
+frames. They draw nothing and take little time, so they are left as they are.
 
 The character window is the visible one that floats above the others, or the one of them with the
 title `AIRI`. After 9 seconds only a window with that title is taken, so a floating window that shows
@@ -88,8 +100,8 @@ The guard is removed when the layer stops.
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
 The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, `subscribe`, `airi-state`, `falls`,
-`places`, `roam`, `walk`, `facing`, `open-chat`, `stage-process`, and `stage-stats`; the shapes
-are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
+`places`, `roam`, `walk`, `facing`, `open-chat`, `open-settings`, `settings-file`, `setting-set`, `stage-process`, and
+`stage-stats`; the shapes are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
 answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
 taken, but the stage page is not ready yet, so nothing shows. A `say`, or a `speak` with a length, is answered
@@ -112,6 +124,10 @@ begins, your drag, a throw, a seat, quiet, and hiding end it at once. It answers
 with `not-ready` while her page loads.
 
 `open-chat` brings the official chat window to the front, as a double click on her does.
+
+`open-settings` opens the settings window. `settings-file` names the file of the settings, and `setting-set` changes
+values in it: Hammerspoon sends both once the extension has the item `settings`
+([Batch 7](hammerspoon-move-settings.md)).
 
 `airi-state` changes nothing and answers `{"v":1,"ok":true,"state":...}` with one word: `idle`, `answering`,
 `no-model`, `no-session`, or `unknown`. The layer reads it from the stores of the official main page

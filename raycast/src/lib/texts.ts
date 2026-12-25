@@ -66,6 +66,7 @@ export const CONTROL_OK_TEXTS = {
   quietOn: '夏目安静了',
   quietOff: '夏目恢复了',
   say: '夏目说了一句',
+  settings: '夏目的设置开了',
 } as const
 
 /** A `say` that did nothing because of what the user chose. It is not an error. */
