@@ -7,12 +7,13 @@ import type { DeskFlags, DeskItem, DeskQuietReason, DeskState } from '../shared/
 import type { Helper, HelperKind } from './helpers'
 import type { Japanese } from '../voice/ja'
 import type { AskWhat, Fact, Facts, WatchContext, Watcher } from './context'
+import type { FileReader } from './folders'
 import type { Flags } from './gate'
 import type { WatchInbound, WatchOutbound } from './messages'
 import type { BatteryWatcher } from './observers/battery'
 import type { MealWatcher } from './observers/meal'
 import type { UnlockWatcher } from './observers/unlock'
-import type { SayOptions, Scheduler } from './say'
+import type { SayOptions, Scheduler, Spoken } from './say'
 import type { DeskConfig } from './settings'
 import type { Stored } from './state'
 import type { NowPlaying } from './system'
@@ -22,6 +23,8 @@ import { Gate } from './gate'
 import { Lines } from './lines'
 import { createApps } from './observers/apps'
 import { createBattery } from './observers/battery'
+import { createClaude } from './observers/claude'
+import { createFiles } from './observers/files'
 import { createClock } from './observers/clock'
 import { createFocus } from './observers/focus'
 import { createGame } from './observers/game'
@@ -34,6 +37,7 @@ import { createNet } from './observers/net'
 import { createOsu } from './observers/osu'
 import { createOutput } from './observers/output'
 import { createScreen } from './observers/screen'
+import { createShell } from './observers/shell'
 import { createSitting } from './observers/sitting'
 import { createTouch } from './observers/touch'
 import { createUnlock } from './observers/unlock'
@@ -58,6 +62,9 @@ export interface HostDeps {
   online: () => boolean
   probe: () => Promise<boolean>
   nowPlaying: (netease: boolean) => Promise<NowPlaying | undefined>
+  files: FileReader
+  open: (args: string[]) => void
+  ocr: (path: string) => Promise<number | undefined>
   helper: (kind: HelperKind, line: (line: string) => void, gaveUp: () => void) => Helper
   probeOutput: () => Promise<string | undefined>
   random?: () => number
@@ -84,8 +91,6 @@ export class Host {
   private config: DeskConfig
   private main: Main = NO_MAIN
   private mainSeen = false
-  /** The items that run and may not do their work yet: Hammerspoon keeps them. */
-  private readonly unready = new Set<DeskItem>()
   private hs: DeskFlags = NO_HS
   private connected = false
   /** What the watchers that run here saw. */
@@ -100,6 +105,9 @@ export class Host {
   private askCount = 0
   private readonly acted = new Map<string, number>()
   private nag = { sit: false, meal: false }
+  /** What a click does after the newest line that asks for one. */
+  private claim: { id: number, run: () => void } | undefined
+  private claimCount = 0
 
   constructor(private readonly deps: HostDeps) {
     this.config = fullConfig(deps.stored.config)
@@ -109,14 +117,14 @@ export class Host {
       lines: this.lines,
       flags: () => this.flags(),
       speak: () => this.config.speak,
-      emit: line => deps.send({ v: 1, type: 'desk.say', ...line }),
+      emit: line => this.emit(line),
       log: (event, fields) => deps.send({ v: 1, type: 'desk.log', event, ...fields }),
     })
     this.applyConfig()
   }
 
   get running(): DeskItem[] {
-    return deskItems.filter(item => this.watchers.has(item) && !this.unready.has(item))
+    return deskItems.filter(item => this.watchers.has(item) && this.watchers.get(item)!.ready?.() !== false)
   }
 
   start(items: readonly DeskItem[]): void {
@@ -143,6 +151,9 @@ export class Host {
       focus: createFocus,
       music: createMusic,
       osu: createOsu,
+      shell: createShell,
+      claude: createClaude,
+      files: createFiles,
       clock: createClock,
       menu: createMenu,
       keys: createKeys,
@@ -240,6 +251,14 @@ export class Host {
         answer?.(facts)
         return
       }
+      case 'desk.click': {
+        const claim = this.claim
+        if (claim?.id !== message.claim)
+          return
+        this.claim = undefined
+        claim.run()
+        return
+      }
       case 'desk.sync':
         for (const [key, value] of Object.entries(this.deps.stored.state))
           this.deps.send({ v: 1, type: 'desk.mark', key: key as keyof Stored['state'], value })
@@ -250,7 +269,11 @@ export class Host {
   }
 
   sense(fact: Fact): void {
+    const before = this.running.length
     this.each(watcher => watcher.sense?.(fact))
+    // A watcher that could not see before can now.
+    if (this.running.length > before)
+      this.report()
   }
 
   /** A sensor gave up: its watcher stops, so that Hammerspoon takes it back. */
@@ -266,6 +289,14 @@ export class Host {
   activated(): void {
     this.each(watcher => watcher.activated?.())
     this.publishNag()
+  }
+
+  private emit({ click, ...line }: Spoken): void {
+    if (click) {
+      this.claimCount += 1
+      this.claim = { id: this.claimCount, run: click }
+    }
+    this.deps.send({ v: 1, type: 'desk.say', ...line, ...(click ? { claim: this.claimCount } : {}) })
   }
 
   private flags(): Flags {
@@ -388,9 +419,10 @@ export class Host {
       flags: () => this.flags(),
       locked: () => this.locked,
       say: (kind, pose, text, options: SayOptions = {}) => {
-        const { done, retext } = options
+        const { done, retext, click } = options
         this.speaker.say(kind, pose, text, {
           ...options,
+          ...(click ? { click: () => void guarded(click) } : {}),
           ...(done ? { done: (said, why) => void guarded(() => done(said, why)) } : {}),
           ...(retext ? { retext: () => guarded(retext) } : {}),
         })
@@ -422,6 +454,16 @@ export class Host {
       nowPlaying: (netease, callback) => {
         void this.deps.nowPlaying(netease).catch(() => undefined).then(now => void guarded(() => callback(now)))
       },
+      files: this.deps.files,
+      open: this.deps.open,
+      ocr: (path, callback) => {
+        void this.deps.ocr(path).catch(() => undefined).then(count => void guarded(() => callback(count)))
+      },
+      reply: (kind, pose, text) => {
+        if (alive())
+          this.deps.send({ v: 1, type: 'desk.say', kind, pose, text, voiced: true })
+      },
+      log: (event, why) => this.deps.send({ v: 1, type: 'desk.log', event, why }),
       music: event => this.deps.send({ v: 1, type: 'desk.music', event }),
       osu: state => this.deps.send({ v: 1, type: 'desk.osu', ...state }),
       held: () => !this.mainSeen || this.main.held,
@@ -430,26 +472,19 @@ export class Host {
       probeOutput: (answer) => {
         void this.deps.probeOutput().catch(() => undefined).then(text => void guarded(() => answer(text)))
       },
-      ready: (on) => {
-        if (on === !this.unready.has(item))
-          return
-        if (on)
-          this.unready.delete(item)
-        else
-          this.unready.add(item)
+      readyChanged: () => {
         // While it is being made, the report after the start has it.
         if (alive())
           this.report()
       },
       pick: id => this.deps.send({ v: 1, type: 'desk.pick', id }),
-      reply: (kind, text) => {
+      answer: (kind, text) => {
         const japanese = this.deps.japanese.say(text)
         this.deps.send({ v: 1, type: 'desk.say', kind, text, ...(japanese === undefined ? {} : { japanese }), voiced: true })
         this.deps.send({ v: 1, type: 'desk.log', event: 'say', kind })
       },
       nagged: () => ({ ...this.nag }),
       random: this.deps.random ?? Math.random,
-      log: event => this.deps.send({ v: 1, type: 'desk.log', event, watcher: item }),
     }
   }
 
@@ -526,7 +561,6 @@ export class Host {
   private fail(item: DeskItem, error: unknown): void {
     const watcher = this.watchers.get(item)
     this.watchers.delete(item)
-    this.unready.delete(item)
     try {
       watcher?.stop?.()
     }

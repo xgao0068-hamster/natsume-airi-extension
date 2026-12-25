@@ -35,7 +35,7 @@ export const HOUR = 3600
 export const KEEP: Readonly<Record<string, number>> = Object.freeze({
   event: 0, battery10: 600, battery: 600, bedtime: 3600, sit: 1800, shell: 600, download: 600, shot: 300,
   claudeWait: 1800, claudeDone: 1800, wechatBacklog: 1800, wechatReport: 1800, studyDone: 1800,
-  meal: 1800, late: 1800, lateStuck: 1800, care: 3600, todo: 1800,
+  meal: 1800, late: 1800, lateStuck: 1800, care: 3600, todo: 1800, osz: 600,
 })
 
 /** These are said first after a game. */

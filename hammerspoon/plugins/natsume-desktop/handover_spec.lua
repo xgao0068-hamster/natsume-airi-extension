@@ -345,6 +345,86 @@ it("osu：打歌时动不动的设置，只在接管了 osu 时给（旧扩展�
   eq(R.new(fakeD(at(10, 0), { osu = true }, {}).D).config().osuMove, true)
 end)
 
+it("shell：接管了不说；没接管照旧", function()
+  local Sh = require("plugins.natsume-desktop.watch.shell")
+  local realFront = hs.application.frontmostApplication
+  hs.application.frontmostApplication = frontApp("com.apple.finder")
+  local w = fakeD(at(10, 0), { shell = true }, { shellSeconds = 30 })
+  Sh.start(w.D)
+  Sh.test.line("make", 40, 0)
+  eq(#w.said, 0)
+  local v = fakeD(at(10, 0), {}, { shellSeconds = 30 })
+  Sh.start(v.D)
+  Sh.test.line("make", 40, 0)
+  eq(#v.said, 1); eq(v.said[1].kind, "shell"); eq(v.said[1].text, "跑完了：make，40 秒。")
+  hs.application.frontmostApplication = realFront
+end)
+
+it("claude：接管了不说、不起合并的计时；接管期间只记开始时间，收回来时时长还对", function()
+  local Cl = require("plugins.natsume-desktop.watch.claude")
+  local owned = { claude = true }
+  local w = fakeD(at(10, 0), owned, { claudeWait = true, claudeSeconds = 60 })
+  Cl.start(w.D)
+  Cl.test.line({ ev = "wait", session = "s1", project = "demo" })
+  Cl.test.line({ ev = "start", session = "s2", t = at(10, 0) })
+  Cl.test.line({ ev = "done", session = "s3", project = "demo" })
+  eq(#w.said, 0); eq(#w.timers, 0)
+  owned.claude = nil
+  w.now = at(10, 5)
+  Cl.test.line({ ev = "done", session = "s2", project = "demo", t = at(10, 5) })
+  runTimers(w)
+  eq(#w.said, 1); eq(w.said[1].text, "Claude 做完了：demo，5 分。")
+end)
+
+it("files：接管了下载、截图都不说、不做动作；没接管照旧", function()
+  local Fi = require("plugins.natsume-desktop.watch.files")
+  local realExecute, realAttributes, realDir = hs.execute, hs.fs.attributes, hs.fs.dir
+  hs.execute = function() return "" end
+  hs.fs.dir = function() return function() return nil end end   -- 不读本机的下载和桌面
+  local function run(owned)
+    local w = fakeD(at(10, 0), owned)
+    local acted = {}
+    w.D.act = function(_, name) acted[#acted + 1] = name end
+    hs.fs.attributes = realAttributes
+    Fi.start(w.D)
+    Fi.test.download({ "a.zip" })
+    hs.fs.attributes = function() return { mode = "file", ino = 7, dev = 1, size = 5, creation = w.now, modification = w.now } end
+    Fi.test.shot("/home/user/Desktop/Screenshot 1.png")
+    runTimers(w)
+    return w.said, acted
+  end
+  local said, acted = run({ files = true })
+  eq(#said, 0); eq(#acted, 0)
+  said, acted = run({})
+  eq(#said, 2); eq(said[1].kind, "download"); eq(said[2].kind, "shot"); same(acted, { "screenshot" })
+  hs.execute, hs.fs.attributes, hs.fs.dir = realExecute, realAttributes, realDir
+end)
+
+it("tail：这份日志归扩展时读完不清空", function()
+  local Tl = require("plugins.natsume-desktop.tail")
+  local path = T.tmp .. "/handover-tail.log"
+  local function write(text) local f = assert(io.open(path, "w")); f:write(text); f:close() end
+  local function size() local f = assert(io.open(path, "r")); local n = f:seek("end"); f:close(); return n end
+  write("")
+  local mine = false
+  local read = Tl.new(path, function() end, 8, function() return mine end)
+  write('{"cmd":"make"}\n')
+  read()
+  eq(size(), 15)
+  mine = true
+  write('{"cmd":"make"}\n{"cmd":"make"}\n')
+  read()
+  eq(size(), 0)
+end)
+
+it("命令、Claude、下载截图的设置，只在接管了那一项时给（旧扩展不认多出来的键）", function()
+  local none = R.new(fakeD(at(10, 0), { net = true }, {}).D).config()
+  eq(none.shellSeconds, nil); eq(none.claudeSeconds, nil); eq(none.downloads, nil)
+  local c = R.new(fakeD(at(10, 0), { shell = true, claude = true, files = true }, { shots = false }).D).config()
+  eq(c.shellSeconds, 30); eq(c.claudeWait, true); eq(c.claudeSeconds, 60)
+  eq(c.downloads, true); eq(c.shots, false); eq(c.osuMaps, true)
+end)
+
 T.section("remote.lua：扩展问这边的几样")
 
 it("日程裁短：只留没过一天的、最早的 20 个，标题和地点截短", function()

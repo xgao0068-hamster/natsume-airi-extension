@@ -20,8 +20,10 @@ function Sh.start(D)
 
   D.inFront = front
 
+  local function theirs() return D.owned ~= nil and D.owned("shell") end   -- the extension watches the commands
+
   local function handle(e)
-    if type(e) ~= "table" then return end
+    if type(e) ~= "table" or theirs() then return end
     local min = tonumber(D.cfg.shellSeconds) or 0
     if min <= 0 then return end
     local text, ok = L.shell(e, min)
@@ -31,7 +33,8 @@ function Sh.start(D)
   end
   Sh.handle = handle
 
-  local readNew = require("plugins.natsume-desktop.tail").new(Sh.file, handle)   -- 读新加的行（和 claude.log 共用）
+  -- 读新加的行（和 claude.log 共用）。扩展接管时这边照样读到末尾、只是不说：收回来时不把这段时间的行补说一遍
+  local readNew = require("plugins.natsume-desktop.tail").new(Sh.file, handle, nil, function() return not theirs() end)
 
   C.keep(hs.pathwatcher.new(Sh.file:match("^(.*)/"), function(paths)
     for _, p in ipairs(paths) do if p:match("/cmd%.log$") then return readNew() end end

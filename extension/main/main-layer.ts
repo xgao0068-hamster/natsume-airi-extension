@@ -604,6 +604,8 @@ export class MainLayer {
             return false
           if (line.trigger)
             this.director.trigger(line.trigger)
+          if (line.face)
+            this.director.play({ face: line.face }, PRIORITY.desktop)
           this.speech.own(line.text, line.japanese, line.voiced, line.aboutMeeting)
           return true
         },
@@ -898,7 +900,8 @@ export class MainLayer {
         return
       case 'body.tap':
         this.roaming?.halt()
-        if (this.canInteract() && !this.quiet)
+        // A line that waits for a click takes it: then it is not petting.
+        if (this.canInteract() && !this.quiet && !this.desk?.click())
           this.reactToTap(message.part)
         return
       case 'chat.open':

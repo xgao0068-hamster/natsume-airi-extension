@@ -84,7 +84,7 @@ describe('the four key combinations', () => {
     expect(r.running()).toEqual(['unlock'])
     r.helper('keys')!.line('{"permission":false}')
     expect(r.running()).toEqual(['unlock'])
-    expect(r.of('desk.log').map(log => log.event)).toContain('keys-no-permission')
+    expect(r.of('desk.log')).toContainEqual(expect.objectContaining({ event: 'keys', why: 'no-permission' }))
     r.helper('keys')!.line('{"permission":true}')
     expect(r.running()).toEqual(['unlock', 'keys'])
   })

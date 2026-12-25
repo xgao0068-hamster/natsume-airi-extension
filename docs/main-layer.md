@@ -461,13 +461,21 @@ application name. A file that is missing, longer than 16 KB, or wrong has no pla
 ## The watchers
 
 The status observers of Hammerspoon (`unlock`, `sitting`, `meal`, `battery`, `net`, `game`, `apps`,
-`meeting`, `volume`, `screen`, `focus`, `music`, `osu`) run in a utility process of their own (`extension/watch/`, built as `watch.mjs`), only when the file `moved` has one of them and
+`meeting`, `volume`, `screen`, `focus`, `music`, `osu`, `shell`, `claude`, `files`) run in a utility process of their own (`extension/watch/`, built as `watch.mjs`), only when the file `moved` has one of them and
 `voice`. It is supervised apart from the body and the voice: after three failures in a row the watchers go
 back to Hammerspoon. `desk.ts` gives it what only the main process can read (idle time, lock, sleep, power,
 the state of her window), shows the lines that it picks, and passes what goes to and from Hammerspoon over
 the control socket (`desk`, `desk-config`, `desk-spent`, `desk-event`, `desk-facts`, and the events `said`,
 `mark`, `ask`, `nag`, `state`). The log has the kind of a line and the reason, never its text. The behaviour
-is listed in `hammerspoon-move-batch2.md` and `hammerspoon-move-batch3.md`.
+is listed in `hammerspoon-move-batch2.md`, `hammerspoon-move-batch3.md`, and `hammerspoon-move-batch4.md`.
+
+`shell` and `claude` follow the logs that the two hooks of Hammerspoon write (`log-tail.ts`). `files` follows
+`~/Downloads`, the desktop, and the folder of the screenshots (`folders.ts`), and reads the words of a
+screenshot with `natsume-ocr` (`hammerspoon/core/ocr.swift`). It is listed as running only after the folders
+were listed. All three go by the notifications of the file system.
+
+A line that asks for a click carries a number (`claim` in `desk.say`). For 8 seconds a single click on her goes
+back to the watch process as `desk.click` and is not petting. A newer such line takes its place.
 
 For `music` and `osu` the process only says what happens (`desk.music`, `desk.osu`). What she does with it,
 and when she may, is in `main/life/accompany.ts`: during a play of osu! it is the one thing that goes on

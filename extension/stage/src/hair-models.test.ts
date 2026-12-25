@@ -51,9 +51,6 @@ const DESCRIPTIONS: Record<string, string> = {
   land_cushion: 'land_cushion/00_front/natsume_land_cushion',
 }
 
-/** The poses whose hair meshes have no clothes painted into them: their art keeps the locks by themselves. */
-const CLEAN_HAIR = ['standing', 'carry', 'sit', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch', 'curtsy', 'toss_up', 'fall_flail', 'land_cushion']
-
 interface Fixture {
   textures: string[]
   meshes: Array<{ id: string, points: number, indices: number, texture: number, opacity: number }>
@@ -229,8 +226,8 @@ describe('the hair of each model in the strongest wind (PRO-1245)', () => {
       if (!('pins' in found))
         throw new Error(found.fault)
       hair.pins = found.pins
-      // Painted clothes are in the hair of the older poses.
-      expect(found.pins.held.size > 0).toBe(!CLEAN_HAIR.includes(pose))
+      // No clothes are painted into the hair of any pose: the art keeps the locks by themselves.
+      expect(found.pins.held.size).toBe(0)
 
       const drawn = model.ids.map((_, drawable) => {
         if (hair.kinds[drawable] === undefined)

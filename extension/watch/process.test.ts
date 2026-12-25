@@ -5,7 +5,7 @@ import type { WatchSystem } from './process'
 
 import { LEGACY_PREFIX } from './state'
 import { startWatch } from './process'
-import { at, FakeTime, HS_FLAGS } from './test-support'
+import { at, fakeFiles, FakeTime, HS_FLAGS } from './test-support'
 
 function world(options: { stored?: string, legacy?: Record<string, string> } = {}) {
   const sent: WatchOutbound[] = []
@@ -44,6 +44,11 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     nowPlaying: async () => undefined,
     listenBeats: () => () => {},
     checkBeats: async () => undefined,
+    watchLog: (name, line, gaveUp) => source(`${name}-log`, line as (fact: never) => void, gaveUp),
+    watchFolders: (ready, _changed, gaveUp) => source('folders', ready as (fact: never) => void, gaveUp),
+    files: fakeFiles().reader,
+    open: () => {},
+    ocr: async () => undefined,
     helper: (kind, line, gaveUp) => {
       const stop = source(kind, line as (fact: never) => void, gaveUp)
       return { send: () => {}, stop }
@@ -126,6 +131,28 @@ describe('the watch process', () => {
     expect(w.sent).toContainEqual({ v: 1, type: 'desk.quiet', reason: 'game', on: false })
     expect(w.sent.filter(message => message.type === 'desk.state').at(-1)).toEqual({ v: 1, type: 'desk.state', meeting: false, focus: false })
     w.running.stop()
+  })
+
+  it('follows the logs and the folders only for their watchers, and gives each back alone', async () => {
+    const none = world()
+    await none.running.ready
+    none.send({ v: 1, type: 'desk.start', items: ['net'] })
+    expect([...none.sources.keys()]).toEqual([])
+    none.running.stop()
+
+    const w = world()
+    await w.running.ready
+    w.send({ v: 1, type: 'desk.start', items: ['shell', 'claude', 'files'] })
+    expect([...w.sources.keys()].sort()).toEqual(['claude-log', 'cmd-log', 'folders', 'front'])
+    // The folders are not listed yet: `files` is not said to run, so Hammerspoon keeps it.
+    expect(w.sent.filter(message => message.type === 'desk.running').at(-1)).toMatchObject({ items: ['shell', 'claude'] })
+    ;(w.sources.get('folders')!.fact as (folders: unknown) => void)({ downloads: '/home/user/Downloads', shots: [], listings: [] })
+    expect(w.sent.filter(message => message.type === 'desk.running').at(-1)).toMatchObject({ items: ['shell', 'claude', 'files'] })
+    w.sources.get('cmd-log')!.gaveUp()
+    w.sources.get('folders')!.gaveUp()
+    expect(w.sent.filter(message => message.type === 'desk.running').at(-1)).toMatchObject({ items: ['claude'] })
+    w.running.stop()
+    expect([...w.sources.keys()]).toEqual([])
   })
 
   it('drops a message that is not of the channel', async () => {

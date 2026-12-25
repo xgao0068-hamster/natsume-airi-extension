@@ -2,7 +2,8 @@
 -- 文件变短了（被清空）从头读；超过 limit 字节读完就清空，免得越长越大。起来之前已有的行不算。
 local Tl = {}
 
-function Tl.new(path, onLine, limit)
+-- mayTrim()：返回 false 时读完不清空（这份日志这时归扩展读，由它清，免得这边清掉它还没读到的行）
+function Tl.new(path, onLine, limit, mayTrim)
   limit = limit or 256 * 1024
   local a = hs.fs.attributes(path)
   local offset = a and a.size or 0
@@ -23,7 +24,7 @@ function Tl.new(path, onLine, limit)
       local ok, e = pcall(hs.json.decode, line)
       if ok and type(e) == "table" then onLine(e) end
     end
-    if offset > limit then
+    if offset > limit and (not mayTrim or mayTrim()) then
       local w = io.open(path, "w"); if w then w:close() end
       offset = 0
     end

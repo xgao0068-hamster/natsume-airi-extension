@@ -2,6 +2,7 @@
  * The entry of the watch process, an Electron utility process. It is supervised apart from the body and the
  * voice: when it fails for good, Hammerspoon takes the watchers back.
  */
+import type { FileReader, Folders } from './folders'
 import type { Scheduler } from './say'
 import type { DeskItem } from '../shared/desk'
 import type { WatchInbound, WatchOutbound } from './messages'
@@ -19,8 +20,10 @@ import { fileURLToPath } from 'node:url'
 
 import { Japanese } from '../voice/ja'
 import { createBeats } from './beats'
+import { fileReader, screenshotDir, watchFolders } from './folders'
 import { probeOutput, runHelper } from './helpers'
 import { Host } from './host'
+import { parseClaudeLine, parseCommandLine, watchLog } from './log-tail'
 import { watchInboundChannel } from './messages'
 import { OSU_APPS } from './observers/osu'
 import { watchOsuLog } from './osu-log'
@@ -56,6 +59,15 @@ export interface WatchSystem {
   listenBeats: (line: (line: string) => void, ended: () => void) => () => void
   /** The line of `natsume-beats --check`. */
   checkBeats: () => Promise<string | undefined>
+  /** The lines that are added to `cmd.log` or `claude.log`. */
+  watchLog: (name: 'cmd' | 'claude', line: (line: string) => void, gaveUp: () => void) => () => void
+  /** The folders of the downloads and of the screenshots. */
+  watchFolders: (ready: (folders: Folders) => void, changed: (dir: string, name: string) => void, gaveUp: () => void) => () => void
+  files: FileReader
+  /** `/usr/bin/open`. */
+  open: (args: string[]) => void
+  /** `natsume-ocr --copy`: the number of the characters that it put on the clipboard. */
+  ocr: (path: string) => Promise<number | undefined>
   /** `natsume-bar` or `natsume-keys`, until it is stopped. */
   helper: (kind: HelperKind, line: (line: string) => void, gaveUp: () => void) => Helper
   /** The line of `natsume-out-probe`. */
@@ -64,7 +76,7 @@ export interface WatchSystem {
 
 /** The watchers that read each source of `natsume-sense`. */
 const SENSE_USERS: Readonly<Record<SenseMode, readonly DeskItem[]>> = {
-  front: ['game', 'apps', 'osu', 'wechat'],
+  front: ['game', 'apps', 'osu', 'shell', 'claude', 'wechat'],
   meeting: ['meeting', 'wechat'],
   volume: ['volume', 'output'],
   theme: ['screen'],
@@ -119,6 +131,27 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
     }
     if (items.includes('focus'))
       stopSources.push(system.watchFocus(on => host?.sense({ kind: 'focus', on }), () => host?.lost('focus')))
+    if (items.includes('shell')) {
+      stopSources.push(system.watchLog('cmd', (line) => {
+        const entry = parseCommandLine(line)
+        if (entry)
+          host?.sense({ kind: 'command', entry })
+      }, () => host?.lost('shell')))
+    }
+    if (items.includes('claude')) {
+      stopSources.push(system.watchLog('claude', (line) => {
+        const entry = parseClaudeLine(line)
+        if (entry)
+          host?.sense({ kind: 'claude', entry })
+      }, () => host?.lost('claude')))
+    }
+    if (items.includes('files')) {
+      stopSources.push(system.watchFolders(
+        folders => host?.sense({ kind: 'folders', folders }),
+        (dir, name) => host?.sense({ kind: 'file', dir, name }),
+        () => host?.lost('files'),
+      ))
+    }
   }
 
   const handle = (message: WatchInbound): void => {
@@ -169,7 +202,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       const text = JSON.stringify(stored)
       writing = writing.then(() => system.writeStored(text)).catch(() => send({ v: 1, type: 'desk.log', event: 'state-not-written' }))
     }
-    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, helper: system.helper, probeOutput: system.probeOutput })
+    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput })
     save()
     for (const message of early.splice(0))
       handle(message)
@@ -188,8 +221,11 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
   }
 }
 
-const run = (file: string, args: string[]): Promise<string | undefined> =>
-  new Promise(resolve => execFile(file, args, { timeout: 10_000 }, (error, stdout) => resolve(error ? undefined : stdout)))
+const run = (file: string, args: string[], timeout = 10_000): Promise<string | undefined> =>
+  new Promise(resolve => execFile(file, args, { timeout }, (error, stdout) => resolve(error ? undefined : stdout)))
+
+/** Words of a large screenshot take a while. */
+const OCR_TIMEOUT_MS = 30_000
 
 async function electronNet(): Promise<typeof ElectronModule.net> {
   const electron = await import('electron') as unknown as { net?: typeof ElectronModule.net, default?: { net: typeof ElectronModule.net } }
@@ -202,6 +238,9 @@ if (process.parentPort) {
   const sense = fileURLToPath(new URL('./natsume-sense', import.meta.url))
   const nowPlayingScript = fileURLToPath(new URL('./nowplaying.js', import.meta.url))
   const beatsHelper = fileURLToPath(new URL('./natsume-beats', import.meta.url))
+  const ocrHelper = fileURLToPath(new URL('./natsume-ocr', import.meta.url))
+  /** The logs of the hooks, as for `watch/shell.lua` and `watch/claude.lua`. */
+  const caches = join(homedir(), 'Library', 'Caches', 'zhimo-natsume')
   const barHelper = fileURLToPath(new URL('./natsume-bar', import.meta.url))
   const keysHelper = fileURLToPath(new URL('./natsume-keys', import.meta.url))
   const outProbe = fileURLToPath(new URL('./natsume-out-probe', import.meta.url))
@@ -245,6 +284,20 @@ if (process.parentPort) {
     // The parent of this process is the application, whose own sound is left out.
     listenBeats: (line, ended) => streamLines(beatsHelper, ['--listen', String(process.pid), String(process.ppid)], line, ended),
     checkBeats: () => run(beatsHelper, ['--check']),
+    watchLog: (name, line, gaveUp) => watchLog(join(caches, `${name}.log`), line, gaveUp),
+    watchFolders: (ready, changed, gaveUp) => {
+      const desktop = join(homedir(), 'Desktop')
+      const setting = async (): Promise<string | undefined> =>
+        screenshotDir(await run('/usr/bin/defaults', ['read', 'com.apple.screencapture', 'location']), homedir(), desktop)
+      return watchFolders(join(homedir(), 'Downloads'), desktop, setting, ready, changed, gaveUp)
+    },
+    files: fileReader,
+    open: args => void run('/usr/bin/open', args),
+    ocr: async (path) => {
+      const output = await run(ocrHelper, ['--copy', path], OCR_TIMEOUT_MS)
+      const count = Number(output?.trim())
+      return output !== undefined && Number.isSafeInteger(count) && count >= 0 ? count : undefined
+    },
     helper: (kind, line, gaveUp) => kind === 'keys'
       ? runHelper(keysHelper, [String(process.pid)], line, gaveUp)
       : runHelper(barHelper, [`--${kind}`, String(process.pid), menuIcon], line, gaveUp),

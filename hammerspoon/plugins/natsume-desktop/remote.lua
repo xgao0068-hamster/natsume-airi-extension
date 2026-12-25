@@ -10,7 +10,7 @@ R.MAX_EVENTS = 20
 R.MAX_APP_MODES = 100
 -- The items of the second part. An extension that takes one of them knows the keys that came with them.
 -- An older one refuses a command with a key that it does not know, so these are not sent to it.
-R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "wechat" }
+R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "shell", "claude", "files", "wechat" }
 R.TITLE_CHARS, R.LOC_CHARS, R.LINE_CHARS = 40, 80, 100
 
 local function clip(s, n)
@@ -92,6 +92,11 @@ function R.new(D)
     end
     -- An extension before it moved osu! refuses the key, so it goes only when that item is taken.
     if taken("osu") then config.osuMove = cfg.osuMove ~= false end
+    if taken("shell") then config.shellSeconds = number(cfg.shellSeconds, 30) end
+    if taken("claude") then config.claudeWait, config.claudeSeconds = cfg.claudeWait ~= false, number(cfg.claudeSeconds, 60) end
+    if taken("files") then
+      config.downloads, config.shots, config.osuMaps = cfg.downloads ~= false, cfg.shots ~= false, cfg.osuMaps ~= false
+    end
     if taken("keys") then config.keys = cfg.keys ~= false end
     if taken("output") then config.devices = cfg.devices == true end
     if taken("wechat") then

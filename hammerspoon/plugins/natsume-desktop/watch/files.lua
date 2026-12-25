@@ -64,11 +64,13 @@ function Fi.start(D)
   local pending = {}                     -- 路径 → { size, same = 连着几次没变, id = 哪一份 }
   local batch, batchT0, batchTimer = {}, 0, nil
   local poll = nil
+  local function theirs() return D.owned ~= nil and D.owned("files") end   -- the extension watches the files
 
   -- ---------------------------------------------------------------- 下载
   local function flush()
     batchTimer = nil
     if #batch == 0 then return end
+    if theirs() then batch = {}; return end
     local paths, maps = {}, {}
     for _, p in ipairs(batch) do                           -- .osz 谱面另说一句（osu! 后2），点她交给 osu! 导入
       if D.cfg.osuMaps ~= false and Osu.isOsz(p) then maps[#maps + 1] = p else paths[#paths + 1] = p end
@@ -133,6 +135,7 @@ function Fi.start(D)
       seen[dl][name] = nil; pending[path] = nil
       return
     end
+    if theirs() then seen[dl][name] = settled(a); pending[path] = nil; return end   -- 只记下见过，收回来时不当新的
     local id = instance(a)
     local rec = seen[dl][name]
     if rec and rec.id == id then
@@ -185,9 +188,11 @@ function Fi.start(D)
     local id = instance(a)
     if shotSeen[path] == id then return end
     shotSeen[path] = id
+    if theirs() then return end
     if D.now() - math.max(a.creation or 0, a.modification or 0) > 30 then return end   -- 老图被碰了一下不算
     if D.cfg.shots == false then return end
     C.after(0.8, function()
+      if theirs() then return end
       -- 动作和话分开（11-12 用户：截图有时出不来）：以前动作跟着「截到了」那句走开口的门，每小时上限、打字等一下、等着时被下一张顶掉都会连动作一起丢。
       -- 现在动作照 ⌘S 那样走 D.act（同一种 1 分钟一次、不占开口数），做截图完成（反馈表「截图」，0.3.10 起）；话照旧过门，说不说不影响动作
       D.act("shot", "screenshot")

@@ -6,7 +6,7 @@
  * No judgement is made here. The text of a line is never logged.
  */
 import type { BeatEstimate, DeskItem, DeskQuietReason, MusicEvent } from '../shared/desk'
-import type { ControlCommand, DeskEvent, TriggerName } from '../shared'
+import type { ControlCommand, DeskEvent, FaceName, TriggerName } from '../shared'
 import type { WatchInbound, WatchOutbound } from '../watch/messages'
 import type { OsuState } from './life/accompany'
 import type { MovedItem } from './moved'
@@ -50,7 +50,6 @@ export const POSE_TRIGGERS: Readonly<Record<string, TriggerName>> = Object.freez
   netUp: 'netUp',
   bow: 'meeting',
   saved: 'saved',
-  copied: 'copied',
   pasted: 'pasted',
   undoLeft: 'undo',
   volUpLow: 'volume',
@@ -64,7 +63,23 @@ export const POSE_TRIGGERS: Readonly<Record<string, TriggerName>> = Object.freez
   mute: 'hushed',
   screenDim: 'screenDim',
   screenBright: 'screenBright',
+  giggle: 'commandSucceeded',
+  download: 'download',
+  screenshot: 'screenshot',
+  readPaper: 'readPaper',
+  copied: 'copied',
+  // The answer to a click that read a screenshot.
+  success: 'success',
+  failure: 'failure',
 })
+
+/** She also laughs with her face at these, as `S.FACE` of `say.lua` has it. */
+const LAUGHED: ReadonlySet<string> = new Set(['shell', 'claudeDone'])
+
+/** A click on her after a line that asks for one does its thing for this long. */
+export const CLAIM_MS = 8000
+/** A single click is told apart from a double one, so it arrives this much later. */
+export const TAP_DELAY_MS = 500
 
 export type PowerEvent = 'lock' | 'unlock' | 'suspend' | 'resume' | 'power'
 
@@ -84,7 +99,7 @@ export interface DeskOptions {
   window: () => WindowState
   publish: (event: DeskEvent) => void
   /** Shows a line, and says it when it is `voiced`. `false`: she is hidden or quiet now. */
-  show: (line: { text: string, japanese?: string, voiced: boolean, trigger?: TriggerName, aboutMeeting?: boolean }) => boolean
+  show: (line: { text: string, japanese?: string, voiced: boolean, trigger?: TriggerName, face?: FaceName, aboutMeeting?: boolean }) => boolean
   /** A watcher asks her to be quiet, or lets her be. */
   quiet: (reason: DeskQuietReason, on: boolean) => void
   /** Whether the watchers see a meeting, for her voice. */
@@ -118,6 +133,8 @@ export class Desk {
   private armTimer: TimerHandle | undefined
   private tickTimer: TimerHandle | undefined
   private lastMain = ''
+  /** The line that waits for a click. */
+  private claim: { id: number, until: number } | undefined
   private stopPower: (() => void) | undefined
   private stopScreens: (() => void) | undefined
   private screens: number[] | undefined
@@ -140,6 +157,8 @@ export class Desk {
       onMessage: (message: WatchEvent) => this.handle(message),
       onSpawn: () => this.configureChild(),
       onLost: () => {
+        // A new process counts its lines anew.
+        this.claim = undefined
         this.running = []
         this.release()
       },
@@ -236,6 +255,16 @@ export class Desk {
       this.send({ v: 1, type: 'desk.beats-hold', ms })
   }
 
+  /** A single click on her. `true`: a line waited for it, so it is not petting. */
+  click(): boolean {
+    const claim = this.claim
+    this.claim = undefined
+    if (!claim || this.options.clock.now() > claim.until)
+      return false
+    this.send({ v: 1, type: 'desk.click', claim: claim.id })
+    return true
+  }
+
   headTap(): void {
     this.send({ v: 1, type: 'desk.event', name: 'head-tap' })
   }
@@ -328,10 +357,16 @@ export class Desk {
           ...(message.japanese === undefined ? {} : { japanese: message.japanese }),
           voiced: message.voiced,
           ...(trigger === undefined ? {} : { trigger }),
+          ...(message.pose === 'giggle' && LAUGHED.has(message.kind) ? { face: 'smile' as const } : {}),
           ...(message.kind === 'meeting' ? { aboutMeeting: true } : {}),
         })
         // Her answer to your hand is not one of the lines of the hour, which Hammerspoon counts.
         if (!shown || message.kind === 'touch')
+          return
+        if (message.claim !== undefined)
+          this.claim = { id: message.claim, until: this.options.clock.now() + CLAIM_MS + TAP_DELAY_MS }
+        // An answer to your click is no line of her own: it does not count for the hour.
+        if (message.kind === 'ocr')
           return
         // These two go into the record of the chat, so Hammerspoon needs the words.
         const words = message.kind === 'meal' || message.kind === 'outBack'

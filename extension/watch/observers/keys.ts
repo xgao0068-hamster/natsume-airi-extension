@@ -37,6 +37,14 @@ export function parseKeyLine(line: string): KeyLine | undefined {
 
 export function createKeys(ctx: WatchContext): Watcher {
   let helper: Helper | undefined
+  /** Whether somebody listens as it should: the helper here, or nobody when it is switched off. */
+  let ready = true
+  const setReady = (on: boolean): void => {
+    if (on === ready)
+      return
+    ready = on
+    ctx.readyChanged()
+  }
   /** At the press of ⌘C: the launcher or another of your things was open, so that copy is not yours to see. */
   let busyCopy = false
 
@@ -45,9 +53,9 @@ export function createKeys(ctx: WatchContext): Watcher {
     if (!event)
       return
     if ('permission' in event) {
-      ctx.ready(event.permission)
+      setReady(event.permission)
       if (!event.permission)
-        ctx.log('keys-no-permission')
+        ctx.log('keys', 'no-permission')
       return
     }
     if (event.key === 'c') {
@@ -68,7 +76,7 @@ export function createKeys(ctx: WatchContext): Watcher {
     if (ctx.config().keys) {
       if (!helper) {
         // Not taken until the helper says that it may listen.
-        ctx.ready(false)
+        setReady(false)
         helper = ctx.helper('keys', heard)
       }
       return
@@ -76,9 +84,9 @@ export function createKeys(ctx: WatchContext): Watcher {
     helper?.stop()
     helper = undefined
     // Switched off: nobody listens, here or there.
-    ctx.ready(true)
+    setReady(true)
   }
 
   sync()
-  return { configured: sync, stop: () => helper?.stop() }
+  return { ready: () => ready, configured: sync, stop: () => helper?.stop() }
 }

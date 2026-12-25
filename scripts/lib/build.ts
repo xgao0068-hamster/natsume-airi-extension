@@ -164,6 +164,8 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume-desktop', 'out-probe.swift'), join(dirname(entryFile), 'natsume-out-probe'))
   // The beat of the sound of the Mac. ScreenCaptureKit gives sound from macOS 13 on.
   await compile(join(options.repoRoot, 'extension', 'watch', 'beats.swift'), join(dirname(entryFile), 'natsume-beats'), '13.0')
+  // The words of a screenshot, read on this Mac. It is the same source that Hammerspoon compiles on its own.
+  await compile(join(options.repoRoot, 'hammerspoon', 'core', 'ocr.swift'), join(dirname(entryFile), 'natsume-ocr'))
   // The watch process runs this with `osascript`: the system "now playing".
   await copyFile(join(options.repoRoot, 'extension', 'watch', 'nowplaying.js'), join(dirname(entryFile), 'nowplaying.js'))
   // The stage page and its preload script are loaded by the window as files. The preload

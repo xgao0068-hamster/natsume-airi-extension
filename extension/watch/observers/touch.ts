@@ -88,7 +88,7 @@ export function createTouch(ctx: WatchContext): Watcher {
       // At the 8th tap she stepped aside before. The body of the extension has no such step, as the thin shell had none.
       if (taps.length >= 8)
         taps = []
-      ctx.reply('touch', text)
+      ctx.answer('touch', text)
     },
   }
 }

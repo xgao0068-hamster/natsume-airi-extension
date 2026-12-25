@@ -1,9 +1,10 @@
 /** What a watcher gets, and what it is asked. Each watcher has its own context, so that one failure stops only it. */
 import type { DeskQuietReason, DeskState, MusicEvent, OsuCue, OsuScreen, deskEventNames } from '../shared/desk'
+import type { FileReader, Folders } from './folders'
 import type { DeskMenu } from '../shared/desk-menu'
 import type { Helper, HelperKind } from './helpers'
 import type { Flags } from './gate'
-import type { CalendarEvent, Lines } from './lines'
+import type { CalendarEvent, ClaudeEntry, CommandEntry, Lines } from './lines'
 import type { SayOptions, Scheduler } from './say'
 import type { DeskConfig } from './settings'
 import type { OsuLine } from './osu-log'
@@ -48,6 +49,16 @@ export interface WatchContext {
   probe: () => Promise<boolean>
   /** The system "now playing". `netease`: also ask whether NetEase plays. `undefined` when it cannot be read. */
   nowPlaying: (netease: boolean, callback: (now: NowPlaying | undefined) => void) => void
+  /** The facts of the files in the followed folders. */
+  files: FileReader
+  /** `/usr/bin/open` with these arguments: show a file in Finder, or bring an application to the front. */
+  open: (args: string[]) => void
+  /** Reads the words of a picture on this Mac, puts them on the clipboard, and answers with their number. */
+  ocr: (path: string, callback: (count: number | undefined) => void) => void
+  /** A word after your click: it is said without the gate, and does not count for the hour. */
+  reply: (kind: string, pose: string, text: string) => void
+  /** Short words only, never a name or a text. */
+  log: (event: string, why: string) => void
   /** What the song does. */
   music: (event: MusicEvent) => void
   /** The screen of osu!, and what happened. */
@@ -60,25 +71,35 @@ export interface WatchContext {
   helper: (kind: HelperKind, line: (line: string) => void) => Helper
   /** Asks `natsume-out-probe` once. */
   probeOutput: (answer: (text: string | undefined) => void) => void
-  /** `false`: the item does not count as taken now, and Hammerspoon keeps it. */
-  ready: (on: boolean) => void
+  /** `ready()` of this watcher answers otherwise now: tells what runs again. */
+  readyChanged: () => void
   /** You picked this item of the menu bar menu. */
   pick: (id: string) => void
-  /** Her answer to your hand: no gate, not counted for the hour, and spoken. */
-  reply: (kind: string, text: string) => void
+  /** Her answer to your hand: no gate, not counted for the hour, and spoken in Japanese. */
+  answer: (kind: string, text: string) => void
   /** What she just told you to do, as last known. */
   nagged: () => { sit: boolean, meal: boolean }
   /** 0 to 1. */
   random: () => number
-  log: (event: string) => void
 }
 
 export type DeskEventName = typeof deskEventNames[number]
 
 /** What the sensors report. */
-export type Fact = SenseFact | { kind: 'focus', on: boolean } | { kind: 'osu', line: OsuLine }
+export type Fact
+  = | SenseFact
+    | { kind: 'focus', on: boolean }
+    | { kind: 'osu', line: OsuLine }
+    | { kind: 'command', entry: CommandEntry }
+    | { kind: 'claude', entry: ClaudeEntry }
+    /** The followed folders, once, with what is in them. */
+    | { kind: 'folders', folders: Folders }
+    /** A file of a followed folder was made, changed, or removed. */
+    | { kind: 'file', dir: string, name: string }
 
 export interface Watcher {
+  /** `false` while it cannot see yet. It is then not said to run, so Hammerspoon keeps its observer. */
+  ready?: () => boolean
   /** Every 10 seconds, not during a game. `idle` is how long the keyboard and the pointer rest, in seconds. */
   tick?: (idle: number) => void
   /** Another application came to the front. */

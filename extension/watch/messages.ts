@@ -32,6 +32,8 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.beats'), on: boolean() }),
   /** She speaks for this long, and what is heard then is not the song. 0: she stopped. */
   strictObject({ v: version, type: literal('desk.beats-hold'), ms: pipe(number(), integer(), minValue(0), maxValue(600_000)) }),
+  /** You clicked on her after a line that asks for it. `claim` is the one of that line. */
+  strictObject({ v: version, type: literal('desk.click'), claim: id }),
   /** The menu of the menu bar, or none: nobody can carry out a pick. */
   strictObject({ v: version, type: literal('desk.menu'), menu: optional(deskMenuSchema) }),
   /** The displays that there are now. */
@@ -45,7 +47,7 @@ export const watchOutboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.heartbeat') }),
   /** The watchers that run now. */
   strictObject({ v: version, type: literal('desk.running'), items }),
-  strictObject({ v: version, type: literal('desk.say'), kind: word, pose: optional(word), text, japanese: optional(text), voiced: boolean() }),
+  strictObject({ v: version, type: literal('desk.say'), kind: word, pose: optional(word), text, japanese: optional(text), voiced: boolean(), claim: optional(id) }),
   strictObject({ v: version, type: literal('desk.mark'), key: picklist(STATE_KEYS), value: word }),
   strictObject({ v: version, type: literal('desk.ask'), id, what: picklist(['greet', 'bed', 'back']) }),
   strictObject({ v: version, type: literal('desk.nag'), ...deskNags }),

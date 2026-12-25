@@ -167,7 +167,7 @@ One new permission: **Input Monitoring** for AIRI, for `keys`.
 
 - Nothing asks for it. `natsume-keys` only checks whether it may listen.
 - To give it: System Settings → Privacy & Security → Input Monitoring → add AIRI, then start AIRI again.
-- Without it: `keys` does not count as taken, the log of the main layer has `keys-no-permission`, and
+- Without it: `keys` does not count as taken, the log of the main layer has `keys` with `no-permission`, and
   Hammerspoon goes on listening as before.
 
 **Accessibility** is not needed. The card expected it for WeChat and the windows: the unread count of WeChat

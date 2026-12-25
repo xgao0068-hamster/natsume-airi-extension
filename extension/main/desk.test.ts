@@ -8,7 +8,7 @@ import type { MovedItem } from './moved'
 import type { WatchInbound } from '../watch/messages'
 
 import { pickVolume } from '../watch/observers/volume'
-import { ARM_MS, Desk, POSE_TRIGGERS, wantedItems } from './desk'
+import { ARM_MS, CLAIM_MS, Desk, POSE_TRIGGERS, TAP_DELAY_MS, wantedItems } from './desk'
 import { FakeClock, MemoryLogger } from './test-support'
 
 const dir = dirname(fileURLToPath(import.meta.url))
@@ -26,9 +26,9 @@ describe('which watchers `moved` asks for', () => {
 describe('the actions of her lines', () => {
   it('has a trigger for every pose of the watchers', async () => {
     const watchers = join(dir, '..', 'watch', 'observers')
-    const names = ['unlock', 'sitting', 'meal', 'battery', 'net', 'meeting', 'volume', 'screen', 'keys']
+    const names = ['unlock', 'sitting', 'meal', 'battery', 'net', 'meeting', 'volume', 'screen', 'shell', 'claude', 'files', 'keys']
     const sources = await Promise.all(names.map(name => readFile(join(watchers, `${name}.ts`), 'utf8')))
-    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|pourTea|akimbo|plugRed|plugGreen|netDown|netUp|bow|unmute|mute|screenDim|screenBright|saved|copied|pasted|undoLeft)'/g)!.map(word => word.slice(1, -1)))
+    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|pourTea|akimbo|plugRed|plugGreen|netDown|netUp|bow|unmute|mute|screenDim|screenBright|giggle|download|screenshot|readPaper|copied|success|failure|saved|pasted|undoLeft)'/g)!.map(word => word.slice(1, -1)))
     // The names of a volume gesture are put together.
     for (const to of [10, 50, 90]) {
       poses.add(pickVolume({ volume: to - 5 }, { volume: to })!)
@@ -42,7 +42,8 @@ describe('the actions of her lines', () => {
     const table = (name: string) => Object.fromEntries([...new RegExp(`S\\.${name} = \\{([^}]*)\\}`).exec(shell)![1]!.matchAll(/(\w+) = "(\w+)"/g)].map(match => [match[1], match[2]]))
     // `say.lua` sends her to bed with the kind "idle", which has a table of its own.
     // Hammerspoon has no gesture for a mute of the volume.
-    const played = { mute: 'hushed', ...table('FEEDBACKS'), ...table('IDLE_FEEDBACKS') }
+    // A reaction with no feedback of its own, as after a click, goes by `ACTS`.
+    const played = { mute: 'hushed', ...table('ACTS'), ...table('FEEDBACKS'), ...table('IDLE_FEEDBACKS') }
     for (const [pose, trigger] of Object.entries(POSE_TRIGGERS))
       expect(played[pose], pose).toBe(trigger)
   })
@@ -89,6 +90,99 @@ describe('a sender that never asks what was taken over', () => {
     expect(sent.filter(message => message.type === 'desk.tick').at(-1)).toMatchObject({ idle: 0 })
     desk.stop()
     expect(desk.taken()).toEqual([])
+  })
+})
+
+describe('a line that waits for a click', () => {
+  function start() {
+    const clock = new FakeClock()
+    const sent: WatchInbound[] = []
+    const shown: unknown[] = []
+    const published: unknown[] = []
+    const window = { open: true }
+    let child: { onMessage: (raw: unknown) => void, onExit: (reason: string) => void } | undefined
+    const desk = new Desk({
+      clock,
+      logger: new MemoryLogger(),
+      moved: moved('voice', 'files', 'shell'),
+      spawn: (events) => {
+        child = events
+        return { send: message => sent.push(message), kill: () => {} }
+      },
+      voiceTaken: () => true,
+      readIdle: () => ({ seconds: 0, locked: false }),
+      window: () => ({ hidden: false, userHidden: false, meeting: false, dnd: false, game: false, fullscreen: false }),
+      publish: event => published.push(event),
+      show: (line) => {
+        if (window.open)
+          shown.push(line)
+        return window.open
+      },
+      quiet: () => {},
+      meeting: () => {},
+      act: () => {},
+      music: () => {},
+      osu: () => {},
+      beat: () => {},
+      beatState: () => {},
+    })
+    desk.start()
+    const say = (kind: string, extra: { pose?: string, claim?: number } = {}) =>
+      child!.onMessage({ v: 1, type: 'desk.say', kind, text: '一句', voiced: false, ...extra })
+    const clicks = () => sent.filter(message => message.type === 'desk.click')
+    /** Time passes while the process lives. */
+    const pass = (ms: number) => {
+      for (let left = ms; left > 0; left -= 1000) {
+        clock.advance(Math.min(1000, left))
+        child!.onMessage({ v: 1, type: 'desk.heartbeat' })
+      }
+    }
+    return { pass, desk, say, clicks, shown, published, window, exit: () => child!.onExit('crashed') }
+  }
+
+  it('takes one click within 8 seconds, and the next one is petting again', () => {
+    const t = start()
+    expect(t.desk.click()).toBe(false)
+    t.say('download', { claim: 3 })
+    t.pass(CLAIM_MS)
+    expect(t.desk.click()).toBe(true)
+    expect(t.clicks()).toEqual([{ v: 1, type: 'desk.click', claim: 3 }])
+    expect(t.desk.click()).toBe(false)
+    t.desk.stop()
+  })
+
+  it('ends with its time, and a newer line takes its place', () => {
+    const t = start()
+    t.say('download', { claim: 1 })
+    t.pass(CLAIM_MS + TAP_DELAY_MS + 1)
+    expect(t.desk.click()).toBe(false)
+    t.say('download', { claim: 2 })
+    t.say('shot', { claim: 3 })
+    expect(t.desk.click()).toBe(true)
+    expect(t.clicks()).toEqual([{ v: 1, type: 'desk.click', claim: 3 }])
+    t.desk.stop()
+  })
+
+  it('does not wait for a click on a line that was not shown, or after the process is gone', () => {
+    const t = start()
+    t.window.open = false
+    t.say('download', { claim: 1 })
+    expect(t.desk.click()).toBe(false)
+    t.window.open = true
+    t.say('download', { claim: 2 })
+    t.exit()
+    expect(t.desk.click()).toBe(false)
+    t.desk.stop()
+  })
+
+  it('does not count the answer to a click as a line of hers, and laughs at a command that went well', () => {
+    const t = start()
+    t.say('ocr', { pose: 'copied' })
+    expect(t.published).toEqual([])
+    t.say('shell', { pose: 'giggle' })
+    expect(t.published).toEqual([{ event: 'said', kind: 'shell' }])
+    expect(t.shown.at(-1)).toMatchObject({ trigger: 'commandSucceeded', face: 'smile' })
+    t.desk.stop()
   })
 })
 
