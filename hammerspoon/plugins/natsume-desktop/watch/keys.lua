@@ -56,12 +56,13 @@ function K.start(D)
   end
 
   local function sync()
-    if D.cfg.keys ~= false then
+    if D.cfg.keys ~= false and not (D.owned and D.owned("keys")) then   -- the extension listens
       if not tap then tap = C.keep(hs.eventtap.new({ hs.eventtap.event.types.keyDown }, onKey)) end
       if not tap:isEnabled() then tap:start() end
     elseif tap and tap:isEnabled() then tap:stop() end
   end
   sync()
+  C.on("desktop.owned", sync)
   C.on("settings.changed", function(k) if k == nil or k == "desktop.keys" then sync() end end)
   -- 系统偶尔会把超时的 eventtap 关掉：一分钟看一眼，开着的开关就重开
   C.keep(hs.timer.doEvery(60, sync))

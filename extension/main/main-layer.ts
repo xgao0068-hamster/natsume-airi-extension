@@ -106,6 +106,7 @@ export interface MainLayerDeps {
     checkAssets: () => Promise<boolean>
     spawn: SpawnWatch
     watchPower?: (callback: (event: PowerEvent) => void) => () => void
+    watchScreens?: (callback: (ids: number[]) => void) => () => void
   }
   /** The official channel. Without it, no client runs. */
   channel?: {
@@ -609,6 +610,7 @@ export class MainLayer {
           return true
         },
         watchPower: deps.watchPower && (callback => deps.watchPower!(this.guard('desk-power', callback))),
+        watchScreens: deps.watchScreens && (callback => deps.watchScreens!(this.guard('desk-screens', callback))),
       })
       this.desk.start()
     }
@@ -966,6 +968,9 @@ export class MainLayer {
     if (part !== 'head' && part !== 'face')
       return
     this.desk?.headTap()
+    // The watch process picks the line then, and nobody else does.
+    if (this.desk?.taken().includes('touch'))
+      return
     // A subscriber picks the line, shows it, and speaks it.
     if (this.publish('touch'))
       return
@@ -1602,6 +1607,7 @@ export class MainLayer {
       // These are handled before this switch, also without a window that is ready.
       case 'desk':
       case 'desk-config':
+      case 'desk-menu':
       case 'desk-spent':
       case 'desk-event':
       case 'desk-facts':

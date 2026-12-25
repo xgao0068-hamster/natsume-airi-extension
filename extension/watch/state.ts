@@ -12,7 +12,7 @@ import { deskConfigSchema } from '../shared/desk'
 
 
 /** The keys of `ctx.state` of `natsume-desktop` that the watchers use. Each value is a date. */
-export const STATE_KEYS = ['greetDay', 'bedDay', 'sitDouble', 'teaDay', 'meal.lunch', 'meal.dinner'] as const
+export const STATE_KEYS = ['greetDay', 'bedDay', 'sitDouble', 'teaDay', 'meal.lunch', 'meal.dinner', 'firstDay', 'touchBed'] as const
 export type StateKey = typeof STATE_KEYS[number]
 
 /** The domain of the settings of Hammerspoon, as in `hammerspoon/core/bundle-id.txt`. */

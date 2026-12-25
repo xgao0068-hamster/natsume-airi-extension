@@ -4,6 +4,7 @@
  * stopped alone, with one log line that has its name and the name of the error.
  */
 import type { DeskFlags, DeskItem, DeskQuietReason, DeskState } from '../shared/desk'
+import type { Helper, HelperKind } from './helpers'
 import type { Japanese } from '../voice/ja'
 import type { AskWhat, Fact, Facts, WatchContext, Watcher } from './context'
 import type { FileReader } from './folders'
@@ -24,18 +25,25 @@ import { createApps } from './observers/apps'
 import { createBattery } from './observers/battery'
 import { createClaude } from './observers/claude'
 import { createFiles } from './observers/files'
+import { createClock } from './observers/clock'
 import { createFocus } from './observers/focus'
 import { createGame } from './observers/game'
+import { createKeys } from './observers/keys'
 import { createMeal } from './observers/meal'
 import { createMeeting } from './observers/meeting'
+import { createMenu } from './observers/menu'
 import { createMusic } from './observers/music'
 import { createNet } from './observers/net'
 import { createOsu } from './observers/osu'
+import { createOutput } from './observers/output'
 import { createScreen } from './observers/screen'
 import { createShell } from './observers/shell'
 import { createSitting } from './observers/sitting'
+import { createTouch } from './observers/touch'
 import { createUnlock } from './observers/unlock'
 import { createVolume } from './observers/volume'
+import { createWechat } from './observers/wechat'
+import { createWindow } from './observers/window'
 import { Speaker } from './say'
 import { fullConfig } from './settings'
 
@@ -57,6 +65,9 @@ export interface HostDeps {
   files: FileReader
   open: (args: string[]) => void
   ocr: (path: string) => Promise<number | undefined>
+  helper: (kind: HelperKind, line: (line: string) => void, gaveUp: () => void) => Helper
+  probeOutput: () => Promise<string | undefined>
+  random?: () => number
 }
 
 type Main = Omit<Extract<WatchInbound, { type: 'desk.main' }>, 'v' | 'type'>
@@ -65,7 +76,7 @@ const NO_MAIN: Main = { hidden: false, meeting: false, dnd: false, game: false, 
 /** The reason to be quiet that each of these watchers puts on her. */
 const QUIET_OF: Partial<Record<DeskItem, DeskQuietReason>> = { meeting: 'meeting', focus: 'dnd', game: 'game' }
 type Own = Required<DeskState>
-const NO_OWN: Own = { meeting: false, focus: false, game: false, appQuiet: false, appMore: false }
+const NO_OWN: Own = { meeting: false, focus: false, game: false, appQuiet: false, appMore: false, wechat: false }
 const NO_HS: DeskFlags = { meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false }
 
 class SensorLost extends Error {
@@ -79,6 +90,7 @@ export class Host {
   private readonly speaker: Speaker
   private config: DeskConfig
   private main: Main = NO_MAIN
+  private mainSeen = false
   private hs: DeskFlags = NO_HS
   private connected = false
   /** What the watchers that run here saw. */
@@ -142,6 +154,13 @@ export class Host {
       shell: createShell,
       claude: createClaude,
       files: createFiles,
+      clock: createClock,
+      menu: createMenu,
+      keys: createKeys,
+      wechat: createWechat,
+      window: createWindow,
+      output: createOutput,
+      touch: createTouch,
     }
     for (const item of deskItems) {
       if (!items.includes(item))
@@ -184,12 +203,15 @@ export class Host {
         return
       case 'desk.main': {
         const { v: _v, type: _type, ...main } = message
+        this.mainSeen = true
         this.changed(() => this.main = main)
+        this.each(watcher => watcher.main?.())
         return
       }
       case 'desk.hs': {
         const { v: _v, type: _type, connected, ...hs } = message
         const micSelf = this.hs.micSelf === true
+        const was = this.connected
         this.changed(() => {
           this.connected = connected
           this.hs = connected ? hs : NO_HS
@@ -198,8 +220,16 @@ export class Host {
           this.each(watcher => watcher.mic?.(this.hs.micSelf === true))
         if (!connected)
           this.answerAll()
+        if (connected !== was)
+          this.each(watcher => watcher.sender?.())
         return
       }
+      case 'desk.menu':
+        this.each(watcher => watcher.menu?.(message.menu))
+        return
+      case 'desk.screens':
+        this.each(watcher => watcher.screens?.(message.ids))
+        return
       case 'desk.config':
         this.deps.stored.config = message.config
         this.config = fullConfig(message.config)
@@ -278,7 +308,7 @@ export class Host {
       meeting: from('meeting', 'meeting') || main.meeting,
       focus: from('focus', 'focus') || main.dnd,
       game: from('game', 'game') || main.game,
-      wechat: hs.wechat,
+      wechat: from('wechat', 'wechat'),
       wechatNight: hs.wechatNight,
       studying: hs.studying,
       appQuiet: from('apps', 'appQuiet'),
@@ -436,6 +466,25 @@ export class Host {
       log: (event, why) => this.deps.send({ v: 1, type: 'desk.log', event, why }),
       music: event => this.deps.send({ v: 1, type: 'desk.music', event }),
       osu: state => this.deps.send({ v: 1, type: 'desk.osu', ...state }),
+      held: () => !this.mainSeen || this.main.held,
+      connected: () => this.connected,
+      helper: (kind, line) => this.deps.helper(kind, text => void guarded(() => line(text)), () => this.lost(item)),
+      probeOutput: (answer) => {
+        void this.deps.probeOutput().catch(() => undefined).then(text => void guarded(() => answer(text)))
+      },
+      readyChanged: () => {
+        // While it is being made, the report after the start has it.
+        if (alive())
+          this.report()
+      },
+      pick: id => this.deps.send({ v: 1, type: 'desk.pick', id }),
+      answer: (kind, text) => {
+        const japanese = this.deps.japanese.say(text)
+        this.deps.send({ v: 1, type: 'desk.say', kind, text, ...(japanese === undefined ? {} : { japanese }), voiced: true })
+        this.deps.send({ v: 1, type: 'desk.log', event: 'say', kind })
+      },
+      nagged: () => ({ ...this.nag }),
+      random: this.deps.random ?? Math.random,
     }
   }
 
@@ -445,7 +494,7 @@ export class Host {
     const last = this.acted.get(kind)
     if (last !== undefined && now - last < ACT_GAP_SECONDS)
       return false
-    const verdict = this.gate.check('act', now, this.flags())
+    const verdict = this.gate.check('act', now, this.flags(), kind)
     if (!verdict.ok) {
       this.deps.send({ v: 1, type: 'desk.log', event: 'skip', kind, why: verdict.why })
       return false
@@ -459,7 +508,7 @@ export class Host {
   /** The states that run here, for what Hammerspoon still does with them. */
   private publishState(): void {
     const has = (item: DeskItem): boolean => this.watchers.has(item)
-    const { meeting, focus, game, appQuiet, appMore } = this.own
+    const { meeting, focus, game, appQuiet, appMore, wechat } = this.own
     this.deps.send({
       v: 1,
       type: 'desk.state',
@@ -467,6 +516,7 @@ export class Host {
       ...(has('focus') ? { focus } : {}),
       ...(has('game') ? { game } : {}),
       ...(has('apps') ? { appQuiet, appMore } : {}),
+      ...(has('wechat') ? { wechat } : {}),
     })
   }
 
