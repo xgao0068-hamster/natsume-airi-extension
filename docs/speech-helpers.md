@@ -13,6 +13,11 @@ The helpers are built separately from the AIRI runtime. The Hammerspoon flow con
   from stdin and emits the corresponding `kws.py` JSON lines. It retains two seconds of audio.
 - Prefix the recorder options with `--file-input` to exercise the same code with audio files.
   Each `feed <path>` command consumes another 16 kHz mono signed 16-bit WAV.
+- The recorder reads `--aec off` to record without voice processing. It prints `{"device":name}`
+  after it starts and again when the default input device changes. It does not follow the change.
+- `natsume-speech --device` prints the name of the default input device in the same form.
+- `natsume-speech --voice-embed --model "$speaker_model"` takes the requests of the recognizers and
+  answers `{"embedding":[...]}`, a normalized vector, or `null` for less than 0.5 s of audio.
 - `MallocSpaceEfficient=1 natsume-speech --sensevoice --model "$sensevoice_model"` loads
   SenseVoice in its own process. Set the environment variable on that process before launch.
   The caller can send `quit` after the last request to release the model.
