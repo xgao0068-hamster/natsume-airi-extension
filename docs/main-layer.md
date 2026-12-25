@@ -61,7 +61,7 @@ by a command, a window that was hidden before stays hidden.
 With AIRI 0.16.2 on macOS, the page of a hidden character window can still take itself for visible and go on
 drawing at the rate of the screen. So after each hide the layer makes the window one point wider and sets the
 old bounds again at once. About 1.5 seconds later it counts the animation frames of that page for half a
-second. While the page still draws, or does not answer, the size is changed again, three times at most; then
+second. While the page still draws, or does not answer, the size is changed again, three times in all for one hide; then
 one log line `official-window-still-drawing` says so. A window that stays hidden is not checked again. The
 page is not paused, so its chat, voice, and sync go on.
 
