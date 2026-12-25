@@ -45,6 +45,7 @@ The extension goes on as `moved` says, so after `on` Hammerspoon is the thin she
 
 - Hammerspoon does not run, also after a new login.
 - Her right-click menu opens "设置…", and Raycast opens "夏目设置".
+- Her head is in the menu bar, and each item of its menu does something.
 - A greeting, a bedtime line, and the line before an event come. A focus round ends with a card of three buttons.
 - "Out loud" is as it was.
 
@@ -54,15 +55,12 @@ These are not moved. "In use" is by the default of the setting; the owner knows 
 
 | What | Without Hammerspoon | In use today |
 | --- | --- | --- |
-| The head in the menu bar and its menu (`desktop.menubar`) | Gone. Her right-click menu and Raycast have size, hide, quiet, home, and settings. Not there: tea, the focus round, "always listening", how much she says (the last two are in the settings window). | Yes, on by default |
-| Start or stop a focus round from a menu or by voice | No way to start one, until the voice commands of part 7 of batch 6 send `study:N` and `studyStop` to the extension. A round that runs ends as before. | Yes |
+| In the menu of the menu bar: "stay at the edge", "in front / on the desktop", "quit", and `gesture:` items of your own | Not in the menu. The rest of the menu stays (`hammerspoon-move-own-menu.md`). | If you use them |
+| Start or stop a focus round by voice | The menu in the menu bar starts and stops one. By voice not until the voice commands of part 7 of batch 6 reach the extension. | Yes |
 | Click on "errors again and again" to ask the model | The line has no click. Not moved: the question has the name of the application, and no name goes to a model from the extension. | Yes, on by default |
-| The second line of the morning (`desktop.overdue`, `desktop.days`) | Not said. | Yes, on by default |
 | Typing rhythm (`desktop.noticeTyping`) | Nothing counts the keys: "late" does not come sooner, and the line for a rough day never comes. | Yes, on by default |
 | An event by voice ("明天三点开会") | Not added. A reminder by voice is added by the extension. | If you use it |
-| Events that you missed during osu! | The summary after osu! does not name them. | Yes, with `desktop.osuSummary` |
 | Brightness gesture | Gone. | Yes, with `desktop.screen` |
-| Tea menu and its card | Gone. | If you use it |
 | The sync of the settings between your Macs | Nothing sends `settings.json`, the word lists, or the menu to another Mac. | Ask the owner |
 | Plugin manager, focus grid, motion preview, radial-menu editor of the old panel | Gone. The records of the focus rounds stay in `focus.json`. | If you use them |
 | Editing the voice shortcuts and application aliases in tables | Edit `voice-vocabulary.json`: the button "语音词表" of the settings window opens it. | If you use it |
@@ -95,8 +93,8 @@ verified against that part.
   (`micSelf`, today from Hammerspoon). Without it, a running meeting application plus her own microphone looks
   like a meeting, and she steps out.
 - While you talk to her, her own lines must wait (`busy`).
-- `study:N` and `studyStop` must go to the watch process (`study-begin`, `study-stop`) when no Hammerspoon
-  listens.
+- `study:N` and `studyStop`, and the commands for the size, how much she says, and "always listening", must go
+  to `MainLayer.runNatsumeCommand` when no Hammerspoon listens. It is the entry that the menu uses.
 - The item is named `listen`.
 
 ## Permissions

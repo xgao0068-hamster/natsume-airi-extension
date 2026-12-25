@@ -27,7 +27,8 @@ asks it for the line at each `touch` event (`natsume/thin-shell.lua:523-526`).
 While Hammerspoon does not know yet what was taken over, it shows none of its own, and the extension shows
 nothing until Hammerspoon can have heard (the flag `held`). So a thing is never there two times.
 
-Without Hammerspoon there is no menu in the menu bar, since nothing could carry out a pick. The clock, the
+Later the items moved too (`menu-own`, see `hammerspoon-move-own-menu.md`). Without that item there is no menu
+in the menu bar when Hammerspoon is gone, since nothing could carry out a pick. The clock, the
 keys, and the other items go on.
 
 ## Not moved

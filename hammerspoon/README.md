@@ -275,7 +275,9 @@ extension is the body.
 | `study` | The focus round, its lines, and its record. The launcher, the voice, the menu, and the card with three buttons stay here. It works only together with `voice`. |
 | `tally` | It counts the time at the Mac and adds the numbers of the day to the bedtime line. The screen of the launcher stays here. It works only together with `voice`. |
 | `clock` | The date and time in the menu bar, and the click that opens the Calendar. `menuclock` stops its own. It works only together with `voice`. |
-| `menu` | Her head in the menu bar with the menu. The items and what a pick does stay here, so without Hammerspoon there is no menu. It works only together with `voice`. |
+| `menu` | Her head in the menu bar with the menu. Without `menu-own` the items and what a pick does stay here, so without Hammerspoon there is no menu. It works only together with `voice`. |
+| `menu-own` | It builds the items of that menu and carries out a pick, so the menu stays without Hammerspoon. What only Hammerspoon can do is still shown while it runs. It works only together with `menu` and `settings`. |
+| `morning` | The second line after the greeting: a late reminder, else the days together. It works only together with `unlock`, `meal`, and the permission for the reminders. |
 | `keys` | The small gesture at ⌘S, ⌘Z, ⌘C, and ⌘V. It needs "Input Monitoring" for AIRI; without it this stays here. It works only together with `voice`. |
 | `wechat` | It quiets her while WeChat is in front. It works only together with `voice`. |
 | `window` | The windows are the body of the extension, so `watch/window.lua` stops its tap and timers. It works only together with `voice`. |

@@ -71,7 +71,11 @@ function Tr.start(D)
       if it.sep then items[#items + 1] = { sep = true }
       else items[#items + 1] = { id = clip(it.id, Tr.ID_CHARS), name = clip(it.name, Tr.NAME_CHARS), checked = it.checked == true } end
     end
-    return { shown = true, items = items, tip = state and ("夏目 · " .. L.TRAY[state]) or "夏目", icon = writeIcon(state) }
+    -- When the extension builds the menu (`menu-own`), it draws the dot itself, and the file keeps her plain
+    -- head, also for the time when Hammerspoon is gone.
+    local drawn = state
+    if D.taken and D.taken("menu-own") then drawn = nil end
+    return { shown = true, items = items, tip = state and ("夏目 · " .. L.TRAY[state]) or "夏目", icon = writeIcon(drawn) }
   end
   D.trayMenu = Tr.menu
 

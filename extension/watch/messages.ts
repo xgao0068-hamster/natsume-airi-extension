@@ -7,7 +7,7 @@ import { defineChannel } from '../shared/codec'
 import { LIMITS } from '../shared/limits'
 import { cardTicket, cardTtl, choiceId, choiceListSchema } from '../shared/choices'
 import { agendaEntities, beatEntries, beatPermissions, deskConfigSchema, deskEventEntries, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskKeepEntries, deskNags, deskQuietReasons, deskRequests, deskStateEntries, doneListSchema, musicEvents, noticeEntries, osuCues, osuScreens } from '../shared/desk'
-import { deskMenuSchema, menuIdSchema } from '../shared/desk-menu'
+import { drawnMenuSchema, menuIdSchema } from '../shared/desk-menu'
 import { STATE_KEYS } from './state'
 
 const version = literal(1)
@@ -38,7 +38,7 @@ export const watchInboundSchema = variant('type', [
   /** You clicked on her after a line that asks for it. `claim` is the one of that line. */
   strictObject({ v: version, type: literal('desk.click'), claim: id }),
   /** The menu of the menu bar, or none: nobody can carry out a pick. */
-  strictObject({ v: version, type: literal('desk.menu'), menu: optional(deskMenuSchema) }),
+  strictObject({ v: version, type: literal('desk.menu'), menu: optional(drawnMenuSchema) }),
   /** The displays that there are now. */
   strictObject({ v: version, type: literal('desk.screens'), ids: pipe(array(pipe(number(), integer())), maxLength(32)) }),
   /** A new subscriber: tell it everything that it keeps. */

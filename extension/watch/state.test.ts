@@ -32,7 +32,8 @@ describe('what the watchers keep', () => {
       return legacy[key.slice(LEGACY_PREFIX.length)]
     })
     expect(stored.state).toEqual({ greetDay: '2026-11-02', bedDay: '2026-11-05' })
-    expect(read).toHaveLength(STATE_KEYS.length)
+    // And the two of the second line of the morning: `overdueSaid` and `daysSaid`.
+    expect(read).toHaveLength(STATE_KEYS.length + 2)
     expect(read.every(line => line.startsWith(`${LEGACY_DOMAIN} ${LEGACY_PREFIX}`))).toBe(true)
   })
 

@@ -142,7 +142,8 @@ export function createOsuDay(ctx: WatchContext): Watcher {
           // She just said it: the time at the desk starts anew.
           ctx.emit('sit-reset')
         }
-        session.missed.push(...facts?.missed ?? [])
+        // What was held here, and what Hammerspoon held while the calendar is its own.
+        session.missed.push(...held.missed ?? [], ...facts?.missed ?? [])
         ctx.log('osu-out', quit ? 'quit' : 'away')
         if (quit) {
           finish({ wrist: wrist && summary, bed: held.bed, senderBed: facts?.bed })

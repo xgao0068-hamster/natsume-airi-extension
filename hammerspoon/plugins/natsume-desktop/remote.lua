@@ -10,7 +10,7 @@ R.MAX_EVENTS = 20
 R.MAX_APP_MODES = 100
 -- The items of the second part. An extension that takes one of them knows the keys that came with them.
 -- An older one refuses a command with a key that it does not know, so these are not sent to it.
-R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "shell", "claude", "files", "osuday", "study", "tally", "wechat", "reminders", "calendar", "notice" }
+R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "shell", "claude", "files", "osuday", "study", "tally", "wechat", "reminders", "calendar", "notice", "morning" }
 R.TITLE_CHARS, R.LOC_CHARS, R.LINE_CHARS = 40, 80, 100
 
 local function clip(s, n)
@@ -112,6 +112,7 @@ function R.new(D)
       if reminders and reminders.config then config.reminderAlert = reminders.config.alert ~= false end
     end
     if taken("calendar") then config.eventLead = number(cfg.eventLead, 10) end
+    if taken("morning") then config.overdue, config.days = cfg.overdue ~= false, cfg.days ~= false end
     if taken("notice") then
       config.notice = cfg.notice ~= false
       config.noticeLate, config.noticeErrors = number(cfg.noticeLate, 2), number(cfg.noticeErrors, 3)
@@ -164,7 +165,8 @@ function R.new(D)
     D.gate:spent(kind, D.now())
     if D.holdNext then D.holdNext() end
     D.emit("said", kind)
-    if kind == "greet" and D.followUpNow then D.followUpNow() end      -- the second bubble of the morning stays here
+    -- The second bubble of the morning is said here, unless the extension has it (`morning`).
+    if kind == "greet" and D.followUpNow and not taken("morning") then D.followUpNow() end
     if (kind == "meal" or kind == "outBack" or kind == "studyDone") and text then
       local chat = C.use("chat")
       if chat and chat.herLine then chat.herLine(text) end

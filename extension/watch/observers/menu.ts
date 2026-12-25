@@ -1,9 +1,9 @@
 /**
- * Her head in the menu bar, with the menu. The port of `watch/tray.lua`. What is in the menu and what a pick
- * does stay with Hammerspoon (`menuitems.lua`, `natsume.command`): it sends the items, and hears the pick.
- * Without it there is no menu, since nothing could carry out a pick.
+ * Her head in the menu bar, with the menu. The port of `watch/tray.lua`. This only draws it and reports a
+ * pick. The items come from the main layer: built by the extension (`menu-own`), which also works without
+ * Hammerspoon, or the ones of Hammerspoon, which go with it since nothing else could carry out a pick.
  */
-import type { DeskMenu } from '../../shared/desk-menu'
+import type { DrawnMenu } from '../../shared/desk-menu'
 import type { Helper } from '../helpers'
 import type { WatchContext, Watcher } from '../context'
 
@@ -19,7 +19,7 @@ export function parsePick(line: string): string | undefined {
 }
 
 export function createMenu(ctx: WatchContext): Watcher {
-  let menu: DeskMenu | undefined
+  let menu: DrawnMenu | undefined
   let helper: Helper | undefined
   let sent = ''
 
@@ -31,7 +31,7 @@ export function createMenu(ctx: WatchContext): Watcher {
   }
 
   const sync = (): void => {
-    if (ctx.held() || !ctx.connected() || !menu?.shown) {
+    if (ctx.held() || !menu?.shown || (!menu.own && !ctx.connected())) {
       helper?.stop()
       helper = undefined
       sent = ''
