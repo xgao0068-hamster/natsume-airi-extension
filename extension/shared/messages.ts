@@ -205,11 +205,10 @@ export const stageInboundSchema = variant('type', [
     v: version,
     type: literal('groove.set'),
     move: picklist(['none', ...GROOVE_MOVES]),
-    bpm: bounded(40, 220),
     level: bounded(0, 1),
     relax: bounded(0, 1),
   }),
-  /** The beat of the song, which her moves then keep. Without `beat` she moves at the speed of `groove.set`. */
+  /** The beat of the song, which her moves keep. Without `beat` there is none, and no move of `groove.set` shows. */
   strictObject({ v: version, type: literal('groove.beat'), beat: optional(strictObject(beatEntries)) }),
   /** A play of osu! goes on: the stage draws less, and no more often than it must. */
   strictObject({ v: version, type: literal('stage.mode'), game: boolean() }),

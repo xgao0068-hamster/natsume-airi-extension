@@ -2,9 +2,9 @@
  * What she does with a song and with osu!. The watchers say what happens (`watch/observers/music.ts` and
  * `osu.ts`); here is what she answers, and when she may.
  *
- * She moves at an easy speed of her own. While a song or osu! goes on, the beat of the sound is asked for
- * (`watch/beats.ts`); when one is clear, her moves keep it, and without it or without the permission they
- * stay at that easy speed.
+ * While a song or osu! goes on, the beat of the sound is asked for (`watch/beats.ts`). While one is clear, she
+ * moves on it (`stage/src/groove.ts`). Without it, and without the permission for it, nothing that she does has
+ * a beat: she listens quietly, and now and then tilts her head or smiles, at no even pace.
  *
  * A game is a reason to be quiet for everything else, and this is the one thing that goes on in it: only for
  * osu!, without a voice, and during a play without a bubble, a step, or a jump.
@@ -14,8 +14,6 @@ import type { AccompanyAct, ActionName, GrooveMove } from '../../shared/performa
 import type { Clock, TimerHandle } from '../ports'
 import type { Performance } from '../triggers'
 
-export const BPM_MIN = 85
-export const BPM_MAX = 100
 /** One move goes on for this many beats, and then comes a rest. */
 export const SEGMENT_MIN_BEATS = 8
 export const SEGMENT_MAX_BEATS = 16
@@ -34,12 +32,15 @@ export const GROOVE_AT_MS = 2400
 export const RESUME_GROOVE_AT_MS = 800
 export const NEUTRAL_AFTER_MS = 4000
 export const STEP_MS = 500
+/** With no beat, a slow tilt of her head or a smile comes this far apart, at random. */
+export const QUIET_MIN_MS = 7000
+export const QUIET_MAX_MS = 16_000
 
 const MUSIC_LEVEL = 1
 const PLAY_LEVEL = 0.3
 const STANDING_MOVES: readonly GrooveMove[] = ['nod', 'sway', 'tap', 'shoulder']
 const SITTING_MOVES: readonly GrooveMove[] = ['seat', 'sway', 'nod']
-const BIG = ['spin', 'hum', 'bliss', 'step'] as const
+const BIG = ['spin', 'hum', 'bliss'] as const
 type Big = typeof BIG[number]
 
 export const PASS_LINES = ['过了！', '漂亮。', '这张拿下了。', '……打得不错嘛。'] as const
@@ -51,7 +52,6 @@ const PASS_ACTIONS: readonly ActionName[] = ['hop', 'starryEyes', 'spin']
 
 export interface GrooveState {
   move: GrooveMove | 'none'
-  bpm: number
   level: number
   relax: number
 }
@@ -93,13 +93,15 @@ export interface OsuState {
   long?: boolean
 }
 
-const NO_GROOVE: GrooveState = { move: 'none', bpm: BPM_MIN, level: 0, relax: 0 }
+const NO_GROOVE: GrooveState = { move: 'none', level: 0, relax: 0 }
 
 export class Accompany {
   private music: 'off' | 'playing' | 'paused' = 'off'
   /** When the look and the smile of the start are over, and she moves. */
   private movesAt = 0
-  private bpm = BPM_MIN
+  /** When she next does one of the quiet things of a song with no beat. */
+  private quietAt = 0
+  private tilt: 'tiltLeft' | 'tiltRight' = 'tiltRight'
   private segment: { move: GrooveMove | 'none', until: number } | undefined
   private lastMove: GrooveMove | undefined
   private trackAt = 0
@@ -108,7 +110,6 @@ export class Accompany {
   private faceAt = 0
 
   private osu: { screen: OsuScreen, move: boolean } = { screen: 'none', move: true }
-  private playBpm = BPM_MIN
   private wentHome = false
   private lastPass: ActionName | undefined
   private lastLine: string | undefined
@@ -125,7 +126,8 @@ export class Accompany {
   private sentFacing = 0
   private beatsOn = true
   private sentBeats = false
-  private keeping = false
+  /** The beat that her moves keep, and when it was heard. */
+  private kept: { estimate: BeatEstimate, at: number } | undefined
 
   constructor(private readonly host: AccompanyHost) {}
 
@@ -141,11 +143,18 @@ export class Accompany {
 
   /** What the watch process heard. It is dropped when nothing is asked for any more. */
   beat(estimate: BeatEstimate | undefined): void {
-    const kept = this.sentBeats ? estimate : undefined
-    if (!kept && !this.keeping)
+    const next = this.sentBeats ? estimate : undefined
+    if (!next && !this.kept)
       return
-    this.keeping = kept !== undefined
-    this.host.keepBeat(kept)
+    const changed = (next === undefined) !== (this.kept === undefined)
+    this.kept = next && { estimate: next, at: this.host.clock.now() }
+    this.host.keepBeat(next)
+    if (!changed)
+      return
+    // The quiet things start anew after a beat, and do not follow close on it.
+    if (!next)
+      this.quietAt = this.host.clock.now() + this.between(QUIET_MIN_MS, QUIET_MAX_MS)
+    this.apply()
   }
 
   dispose(): void {
@@ -166,7 +175,7 @@ export class Accompany {
 
   /** A new page of the stage knows nothing of what was sent. */
   reset(): void {
-    this.keeping = false
+    this.kept = undefined
     this.sent = NO_GROOVE
     this.sentPlaying = false
     this.sentFacing = 0
@@ -224,7 +233,6 @@ export class Accompany {
 
   private newTrack(now: number): void {
     this.trackAt = now
-    this.bpm = Math.round(this.between(BPM_MIN, BPM_MAX))
   }
 
   /** `full`: a song begins, and not one that goes on after a pause. */
@@ -233,6 +241,7 @@ export class Accompany {
     this.music = 'playing'
     this.movesAt = this.host.clock.now() + (full ? GROOVE_AT_MS : RESUME_GROOVE_AT_MS)
     this.segment = undefined
+    this.quietAt = this.movesAt + this.between(QUIET_MIN_MS, QUIET_MAX_MS)
     if (!this.host.still() && full) {
       this.host.perform({ face: 'expectant', holdMs: SMILE_AT_MS, plain: true, action: 'lookUp' }, false)
       this.later(this.musicSteps, SMILE_AT_MS, () => this.host.perform({ face: 'bliss', holdMs: 2500 }, false))
@@ -254,7 +263,7 @@ export class Accompany {
     this.apply()
   }
 
-  /** While a song plays: the next move, the soft face, and now and then a larger thing. */
+  /** While a song plays: the next move, the soft face, and now and then a larger thing or a quiet one. */
   private step(): void {
     this.stopSteps()
     this.stepTimer = this.host.clock.setTimeout(this.host.guard('accompany-step', () => {
@@ -264,8 +273,12 @@ export class Accompany {
       this.step()
       const now = this.host.clock.now()
       if (now >= this.movesAt && this.osu.screen === 'none' && !this.host.still()) {
-        if (now >= this.bigAt)
+        if (now >= this.bigAt) {
           this.big()
+        }
+        else if (!this.kept && now >= this.quietAt) {
+          this.quiet()
+        }
         else if (now >= this.faceAt) {
           this.faceAt = now + FACE_RENEW_MS
           this.host.perform({ face: 'smile', intensity: 0.6, holdMs: FACE_RENEW_MS + 1000, plain: true }, false)
@@ -281,11 +294,18 @@ export class Accompany {
     this.stepTimer = undefined
   }
 
-  /** The move of now: each for 8 to 16 beats, never the same twice in a row, with a rest between. */
+  /**
+   * The move of now: each for 8 to 16 beats, never the same twice in a row, with a rest between. Without a
+   * beat there is none.
+   */
   private current(): GrooveState {
     const now = this.host.clock.now()
+    if (!this.kept) {
+      this.segment = undefined
+      return NO_GROOVE
+    }
     if (!this.segment || now >= this.segment.until) {
-      const beat = 60_000 / this.bpm
+      const beat = this.kept.estimate.period
       if (this.segment && this.segment.move !== 'none') {
         this.segment = { move: 'none', until: now + beat * Math.round(this.between(REST_MIN_BEATS, REST_MAX_BEATS)) }
       }
@@ -299,24 +319,50 @@ export class Accompany {
     // In steps of a tenth, so that a new message is not needed all the time.
     const relax = Math.floor(Math.min(1, (now - this.trackAt) / RELAX_MS) * 10) / 10
     const { move } = this.segment
-    return move === 'none' ? NO_GROOVE : { move, bpm: this.bpm, level: MUSIC_LEVEL, relax }
+    return move === 'none' ? NO_GROOVE : { move, level: MUSIC_LEVEL, relax }
   }
 
+  /** She listens: her head to one side and then to the other, or a smile, with no pace of its own. */
+  private quiet(): void {
+    const now = this.host.clock.now()
+    this.quietAt = now + this.between(QUIET_MIN_MS, QUIET_MAX_MS)
+    this.faceAt = now + FACE_RENEW_MS
+    if (this.host.random() < 0.3) {
+      this.host.perform({ face: 'bliss', holdMs: 4000, plain: true }, false)
+      return
+    }
+    this.tilt = this.tilt === 'tiltLeft' ? 'tiltRight' : 'tiltLeft'
+    this.host.perform({ face: 'smile', intensity: 0.6, holdMs: FACE_RENEW_MS, plain: true, action: this.tilt }, false)
+  }
+
+  /**
+   * A larger thing. Those that move her turn only when there is a beat, and begin on a strong one. She does
+   * none that has a pace of its own, which would cross the beat of the song.
+   */
   private big(): void {
     this.bigAt = this.host.clock.now() + this.between(BIG_MIN_MS, BIG_MAX_MS)
-    // On her seat she does not turn and does not step.
-    const pool = BIG.filter(item => item !== this.lastBig && !(this.host.sitting() && (item === 'spin' || item === 'step')))
+    // On her seat she does not turn, and with no beat neither.
+    const pool = BIG.filter(item => item !== this.lastBig && !(item === 'spin' && (this.host.sitting() || !this.kept)))
     const big = this.one(pool)
     this.lastBig = big
     // The soft face waits until the large one is over.
     this.faceAt = this.host.clock.now() + FACE_RENEW_MS
     const performances: Readonly<Record<Big, Performance>> = {
       spin: { face: 'smile', action: 'spin' },
-      hum: { face: 'bliss', holdMs: 5000, plain: true, mark: 'note', action: 'sway' },
+      hum: { face: 'bliss', holdMs: 5000, plain: true, mark: 'note' },
       bliss: { face: 'bliss', holdMs: 6000 },
-      step: { face: 'smile', action: 'stepDance' },
     }
-    this.host.perform(performances[big], false)
+    const run = (): void => {
+      if (!this.host.still())
+        this.host.perform(performances[big], false)
+    }
+    if (!this.kept) {
+      run()
+      return
+    }
+    const round = this.kept.estimate.period * 2
+    const toStrong = this.kept.estimate.in - (this.host.clock.now() - this.kept.at)
+    this.later(this.musicSteps, ((toStrong % round) + round) % round, run)
   }
 
   // ---------------------------------------------------------------------------
@@ -329,7 +375,6 @@ export class Accompany {
     if (state.screen !== before) {
       this.clear(this.osuSteps)
       if (state.screen === 'play') {
-        this.playBpm = Math.round(this.between(BPM_MIN, BPM_MAX))
         if (!this.host.osuStill() && state.move) {
           this.host.hideBubble()
           if (!this.wentHome && !this.host.sitting()) {
@@ -469,7 +514,7 @@ export class Accompany {
     }
     let groove = NO_GROOVE
     if (joins)
-      groove = { move: 'nod', bpm: this.playBpm, level: PLAY_LEVEL, relax: 0 }
+      groove = { move: 'nod', level: PLAY_LEVEL, relax: 0 }
     else if (this.osu.screen === 'none' && this.music === 'playing' && this.host.clock.now() >= this.movesAt && !this.host.still())
       groove = this.current()
     // After a break she starts with a new move, and not with the rest of the old one.
@@ -484,8 +529,8 @@ export class Accompany {
       this.sentFacing = facing
       this.host.facing(facing)
     }
-    const { move, bpm, level, relax } = this.sent
-    if (groove.move === move && (groove.move === 'none' || (groove.bpm === bpm && groove.level === level && groove.relax === relax)))
+    const { move, level, relax } = this.sent
+    if (groove.move === move && (groove.move === 'none' || (groove.level === level && groove.relax === relax)))
       return
     this.sent = groove
     this.host.groove(groove)
