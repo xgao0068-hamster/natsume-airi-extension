@@ -108,7 +108,7 @@ export const SKIRT = Object.freeze({
    * The upper body turns at the belt, so the belt stays and gives no kick. So the change of the turn kicks the
    * sway itself: this much speed for each radian, the other way. A larger number swings the hem further behind.
    */
-  leanKick: 750,
+  leanKick: 1150,
   /** A turn slower than this, in radians per second, does not keep the skirt drawn at the full rate. */
   leanSeen: 0.03,
   /**
