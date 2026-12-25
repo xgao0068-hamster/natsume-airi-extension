@@ -539,7 +539,8 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       checkAssets: async () => await exists(settingsPage) && await exists(settingsPreload),
       createWindow: createSettingsWindow,
       run: runProgram,
-      get: async (url, headers) => (await fetch(url, { headers, signal: AbortSignal.timeout(20_000) })).status,
+      // `net.fetch` goes through the proxy of the system, as her voice does. The global `fetch` does not.
+      get: async (url, headers) => (await electron.net.fetch(url, { headers, signal: AbortSignal.timeout(20_000) })).status,
       cacheDir: join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'tts'),
       logsDir: join(homedir(), 'Library', 'Logs', 'zhimo-natsume'),
       pickApp,

@@ -63,9 +63,12 @@ describe('the lines that the adapter writes to the control socket', () => {
   it('carry no field of a window title, a clipboard text, or an app name', async () => {
     const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
     const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting', 'focus', 'game', 'wechat', 'wechatNight', 'studying', 'appQuiet', 'appMore', 'busy', 'chatOpen', 'config', 'kind', 'events', 'tally', 'wechatChat', 'micSelf'])
+    // Only the two commands of the settings carry the place of the settings file and the values of settings.
+    const own: Record<string, readonly string[]> = { 'settings-file': ['path', 'read'], 'setting-set': ['values', 'remove'] }
     for (const { label, line } of lines) {
-      for (const key of Object.keys(JSON.parse(line) as object))
-        expect(allowed.has(key), `${label}: ${key}`).toBe(true)
+      const command = JSON.parse(line) as { type: string }
+      for (const key of Object.keys(command))
+        expect(allowed.has(key) || Boolean(own[command.type]?.includes(key)), `${label}: ${key}`).toBe(true)
     }
   })
 

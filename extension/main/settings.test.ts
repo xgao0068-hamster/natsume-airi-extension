@@ -188,6 +188,27 @@ describe('the settings in the main layer', () => {
     expect(t.local.hidden).toBe(true)
   })
 
+  it('keeps whether she is shown over a restart, and tells a new subscriber', async () => {
+    const t = await setup()
+    // She was hidden before the file was known.
+    t.local.hidden = true
+    t.settings.setFile(t.path)
+    await t.settings.idle()
+    t.local.hidden = false
+    const again = await t.make()
+    expect(t.local.hidden).toBe(true)
+    again.tellLocal()
+    expect(t.calls.published.at(-1)).toEqual({ event: 'local', scale: 1, muted: false, hidden: true })
+    // Shown again while the sender is away: the next start does not hide her.
+    t.local.hidden = false
+    again.localChanged()
+    await again.idle()
+    const third = await t.make()
+    expect(t.local.hidden).toBe(false)
+    third.tellLocal()
+    expect(t.calls.published.at(-1)).toEqual({ event: 'local', scale: 1, muted: false, hidden: false })
+  })
+
   it('stores a key from the dialog without putting it on a command line, on the page, or in the log', async () => {
     const t = await setup()
     t.settings.setFile(t.path)

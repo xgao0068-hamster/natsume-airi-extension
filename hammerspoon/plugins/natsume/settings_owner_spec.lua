@@ -60,10 +60,32 @@ it("没送到时补写：只动那几项，别的键留着", function()
   ok(not text:find("desktop.greet", 1, true), "删掉的那项还在")
 end)
 
+it("交出去还没落盘的也算数：马上改回去照样发，再改一个值不算两个值；别处写的照认", function()
+  local cfg = boot('{}')
+  local got = {}
+  S.setDelegate(function(set, remove) got[#got + 1] = { set = set, remove = remove }; return true end)
+  eq(S.set("desktop.backAfter", 20), 20)
+  eq(S.set("desktop.backAfter", 10), 10)           -- 10 是默认值
+  eq(#got, 2)
+  same(got[2].set, {})
+  same(got[2].remove, { "desktop.backAfter" })
+  eq(S.set("desktop.backAfter", 30), 30)
+  same(got[3].set, { ["desktop.backAfter"] = 30 })
+  eq(cfg.backAfter, 30)
+  -- 扩展写到了最后一次；之后别处（新窗口）改的值照认
+  T.write(S.path, '{ "desktop.backAfter": 30 }')
+  S.load(true)
+  eq(cfg.backAfter, 30)
+  T.write(S.path, '{ "desktop.backAfter": 40 }')
+  S.load(true)
+  eq(cfg.backAfter, 40)
+  S.setDelegate(nil)
+end)
+
 T.section("薄壳：接管了就不自己写、不开旧面板")
 
 local function world(opts)
-  local w = { sent = {}, store = {}, later = {}, back = {}, panel = 0, forgot = 0, moved = opts.moved or {}, up = true }
+  local w = { sent = {}, store = opts.store or {}, later = {}, back = {}, panel = 0, forgot = 0, moved = opts.moved or {}, up = true }
   local function record(kind, value) w.sent[#w.sent + 1] = { kind, value } end
   local control = {}
   for _, kind in ipairs({ "show", "hide", "home", "unlisten", "react", "act", "speak", "quiet" }) do
@@ -75,7 +97,11 @@ local function world(opts)
   function control.identity() return "a" end
   function control.listen(onEvent) w.event = onEvent end
   function control.settingsFile(path, read) record("file", { path, read }); return true end
-  function control.moved(done) record("moved"); done(w.moved) end
+  -- later：回答晚一步到，和真的一样（这一轮的对账先做完）
+  function control.moved(done)
+    record("moved")
+    if opts.later then w.answer = function() done(w.moved) end else done(w.moved) end
+  end
   function control.settingSet(values, remove, delivered)
     record("set", { values = values, remove = remove })
     delivered(not opts.refuse)
@@ -180,6 +206,50 @@ it("窗口里改的大小、出声、藏起来，这边照着记；大小归扩�
   ok(not w.kinds():find("size", 1, true), w.kinds())
   w.event("keys", { event = "keys" })
   eq(w.forgot, 1)
+end)
+
+local HIDDEN, TAKEN = "zhimo.natsume.hidden", "zhimo.natsume.settingsTaken"
+local function hides(w)
+  local n = 0
+  for _, s in ipairs(w.sent) do if s[1] == "hide" then n = n + 1 end end
+  return n
+end
+local function reopen(moved, store)
+  local w = world({ moved = moved, store = store, later = true })
+  w.svc.sync()
+  w.svc.tick()
+  return w
+end
+
+it("重开时以扩展为准：这边记着藏了、那边让她出来了，不再藏回去", function()
+  local w = reopen({ settings = true }, { [TAKEN] = true, [HIDDEN] = true })
+  w.answer()
+  eq(hides(w), 0, w.kinds())
+  w.event("local", { event = "local", scale = 1, muted = false, hidden = false })
+  eq(w.store[HIDDEN], false)
+  eq(w.svc.visible(), true)
+end)
+
+it("重开时以扩展为准：这边记着显示、那边在窗口里藏了，这边知道她藏着", function()
+  local w = reopen({ settings = true }, { [TAKEN] = true })
+  w.answer()
+  w.event("local", { event = "local", scale = 1, muted = false, hidden = true })
+  eq(w.store[HIDDEN], true)
+  eq(w.svc.visible(), false)
+  eq(hides(w), 0, w.kinds())
+end)
+
+it("撤掉这一项以后照旧：这边记着藏了，回答一到就告诉它", function()
+  local w = reopen({}, { [TAKEN] = true, [HIDDEN] = true })
+  eq(hides(w), 0, "还不知道归谁")
+  w.answer()
+  eq(hides(w), 1, w.kinds())
+  eq(w.store[TAKEN], false)
+end)
+
+it("从没接管：连上就照旧告诉它藏着", function()
+  local w = reopen({}, { [HIDDEN] = true })
+  ok(hides(w) >= 1, w.kinds())
 end)
 
 T.done()

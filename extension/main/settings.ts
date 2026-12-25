@@ -174,6 +174,7 @@ export class Settings {
     if (this.kept.file?.path === path && this.kept.file.read === read)
       return true
     this.kept.file = { path, ...(read === undefined ? {} : { read }) }
+    this.kept.hidden ??= this.actions.local().hidden
     this.save()
     this.follow()
     return true
@@ -204,14 +205,12 @@ export class Settings {
   }
 
   /**
-   * Tells a new subscriber her size and her voice switch. Whether she is shown is left out: it says that itself
-   * when it connects, and an answer here could cross that.
+   * Tells a new subscriber her size, her voice switch, and whether she is shown. These are kept here: a sender
+   * that had the settings before does not tell its own again, and takes these.
    */
   tellLocal(): void {
-    if (!this.available)
-      return
-    const { scale, muted } = this.actions.local()
-    this.actions.publish({ event: 'local', scale, muted })
+    if (this.available)
+      this.actions.publish({ event: 'local', ...this.actions.local() })
   }
 
   /** Her size, her voice switch, or whether she is shown changed. */

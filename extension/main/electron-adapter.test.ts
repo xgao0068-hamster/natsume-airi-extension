@@ -174,6 +174,19 @@ describe('the session guard of the official main window', () => {
   })
 })
 
+describe('the test of a key of the settings', () => {
+  it('asks with the network of Electron, which goes through the proxy of the system', async () => {
+    const fetch = vi.fn(async (_url: string, _init: unknown) => ({ status: 401 }))
+    const global = vi.spyOn(globalThis, 'fetch')
+    const electron = { net: { fetch } } as unknown as Electron
+    const get = createElectronDeps(electron, { extensionDir: '/home/user/extension' }).settings!.get
+    expect(await get('https://example.com/check', { authorization: 'Bearer example' })).toBe(401)
+    expect(fetch.mock.calls[0]![0]).toBe('https://example.com/check')
+    expect(global).not.toHaveBeenCalled()
+    global.mockRestore()
+  })
+})
+
 describe('the state of the official chat, as the adapter reads it', () => {
   const page = 'file:///home/user/airi/out/bundle/renderer/index.html'
 

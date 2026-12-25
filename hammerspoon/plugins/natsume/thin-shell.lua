@@ -517,6 +517,19 @@ function S.new(deps)
     end
   end
 
+  -- What was changed on the settings window: kept here too, so a way back finds it.
+  local function onSettings(word, event)
+    if word == "panel" then
+      if deps.openPanel then deps.openPanel() end
+    elseif word == "keys" then
+      if deps.forgetKeys then deps.forgetKeys() end
+    elseif word == "local" then
+      if type(event.scale) == "number" then scale = event.scale; store.set(S.KEYS.scale, scale) end
+      if type(event.muted) == "boolean" then muted = event.muted; store.set(S.KEYS.muted, muted) end
+      if type(event.hidden) == "boolean" then shown = not event.hidden; store.set(S.KEYS.hidden, event.hidden) end
+    end
+  end
+
   local function onEvent(word, id, ms)
     if type(id) == "table" then
       if word == "local" or word == "panel" or word == "keys" then return onSettings(word, id) end
@@ -610,19 +623,6 @@ function S.new(deps)
     if s and s.delegate then s.delegate(taken.settings and storeSettings or nil) end
   end
 
-  -- What was changed on the settings window: kept here too, so a way back finds it.
-  local function onSettings(word, event)
-    if word == "panel" then
-      if deps.openPanel then deps.openPanel() end
-    elseif word == "keys" then
-      if deps.forgetKeys then deps.forgetKeys() end
-    elseif word == "local" then
-      if type(event.scale) == "number" then scale = event.scale; store.set(S.KEYS.scale, scale) end
-      if type(event.muted) == "boolean" then muted = event.muted; store.set(S.KEYS.muted, muted) end
-      if type(event.hidden) == "boolean" then shown = not event.hidden; store.set(S.KEYS.hidden, event.hidden) end
-    end
-  end
-
   function self.setMuted(value)
     muted = value == true
     store.set(S.KEYS.muted, muted)
@@ -691,10 +691,14 @@ function S.new(deps)
     end
   end
 
+  -- Whether the extension had the settings at the last answer. Then it keeps whether she is shown: what is
+  -- kept here is only a copy, and is not told again.
+  local function keptThere() return store.get(S.KEYS.settingsTaken) == true end
+
   -- Tells the extension what the user chose earlier (hidden, size). The extension may not run yet: then the
   -- commands are dropped, and it starts with its own defaults.
   function self.sync()
-    if not shown then control.hide() end
+    if not shown and not keptThere() then control.hide() end
     if scale ~= S.DEFAULT_SCALE and store.get(S.KEYS.settingsTaken) ~= true then control.size(scale) end
   end
 
@@ -703,7 +707,7 @@ function S.new(deps)
   -- Each command has its own connection, so there is no "clear all, then set": one line for each reason.
   -- While the switches are not known, no quiet line goes and it returns false, unless `giveUp` is true.
   function self.reconcile(giveUp)
-    if not shown then control.hide() end
+    if not shown and not keptThere() then control.hide() end
     local now
     if deps.switches then
       now = deps.switches()
@@ -755,8 +759,11 @@ function S.new(deps)
       if s and s.path and control.settingsFile(s.path, s.read) then toldFile = identity end
       if control.moved then
         control.moved(function(set)
+          local had = keptThere()
           taken, asked = set, true
           store.set(S.KEYS.settingsTaken, set.settings == true)
+          -- It had the settings and does not have them now: whether she is shown is told from here again.
+          if had and not set.settings and not shown then control.hide() end
           settingsOwner()
           if ownershipChanged() then quietAgain() end
           tellVoice()

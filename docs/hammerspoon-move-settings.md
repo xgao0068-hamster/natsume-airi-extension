@@ -137,7 +137,7 @@ The item is `settings` in the file `moved`. It does not need `voice`.
 | Where `settings.json` is | Hammerspoon (`core/paths.lua`) | Hammerspoon says it (`settings-file`). The extension keeps it in `settings-state.json` of its support folder, so it works later without Hammerspoon. |
 | Who writes the file | `core/settings.lua` | Only the extension. `core/settings.lua` sends the keys that changed (`setting-set`). While the extension is not there, the line does not arrive, or a value does not fit the schema of the extension, it writes itself. A key that the schema does not have (a plugin of your own) is written as it is. |
 | Who reads it | Hammerspoon | Both. Hammerspoon sees a change with its file watch, as with a change by hand. The extension watches the folder, and gives `desktop.*` to the watch process and `voice.*` to the voice. |
-| Her size, "out loud", shown or hidden | `hs.settings` of Hammerspoon | The extension. It tells Hammerspoon each change, which keeps a copy for the way back. Hammerspoon no longer sends the size when it connects. |
+| Her size, "out loud", shown or hidden | `hs.settings` of Hammerspoon | The extension. It tells Hammerspoon each change, and all of them when Hammerspoon connects; Hammerspoon keeps a copy for the way back. It no longer sends the size or "hidden" when it connects, so what was chosen on the side of the extension while it was away stays. |
 | The three keys | Keychain, `core/keychain.lua` | Keychain, the same entries. The window can set and test them. |
 | "夏目设置" | The panel of Hammerspoon | The window in AIRI: her menu ("设置…"), Raycast ("夏目设置"), and the old command. The window has a button that opens the old panel for what is not moved. |
 
