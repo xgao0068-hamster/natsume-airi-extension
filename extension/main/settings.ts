@@ -271,6 +271,8 @@ export class Settings {
     switch (type) {
       case 'ready':
         this.push()
+        // The listen process looks at its permissions and models only while a window shows them.
+        this.actions.listenPage?.({ type: 'listenPage' })
         await this.lookAround()
         return
       case 'close':
