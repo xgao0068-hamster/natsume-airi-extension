@@ -177,7 +177,8 @@ export const stageInboundSchema = variant('type', [
   /**
    * She walks: her side that way, at this frame of the step. The message comes with each move of her window, so
    * that the picture and the place go together. `dir` 0 ends the walk. `speed` is in points per second, with
-   * the sign of the direction. It is 0 while she turns, before the first step.
+   * the sign of the direction. It is 0 while she turns, before the first step. `loop` says that the frame is one
+   * of the loop with two equal steps, and `pace` how she goes, which sets how much her body moves.
    */
   strictObject({
     v: version,
@@ -185,6 +186,8 @@ export const stageInboundSchema = variant('type', [
     dir: picklist([-1, 0, 1]),
     phase: optional(bounded(0, 1)),
     speed: optional(velocity),
+    loop: optional(boolean()),
+    pace: optional(picklist(['usual', 'hurry', 'sleepy'])),
   }),
   /**
    * How she moves to what she hears, until the next one. `none` ends it. `level` is how large, and `relax`
@@ -562,8 +565,14 @@ export const bodyOutboundSchema = variant('type', [
     fullscreen: optional(boolean()),
     /** She moves by herself: a walk, or a jump of her own and its landing. Absent means no. */
     own: optional(boolean()),
-    /** She walks: the direction, the frame of the step that goes with `x`, and the speed in points per second. */
-    walk: optional(strictObject({ dir: picklist([-1, 1]), phase: bounded(0, 1), speed: velocity })),
+    /** She walks: what `walk.set` says, for the frame of the step that goes with `x`. */
+    walk: optional(strictObject({
+      dir: picklist([-1, 1]),
+      phase: bounded(0, 1),
+      speed: velocity,
+      loop: optional(boolean()),
+      pace: optional(picklist(['usual', 'hurry', 'sleepy'])),
+    })),
     /**
      * `say-close` and `say-shake` ask for the line of a window that closed and of a window that shook her
      * off. The body process decides when to say them, one time in three. The text is in the main layer.

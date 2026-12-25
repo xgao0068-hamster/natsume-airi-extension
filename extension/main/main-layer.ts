@@ -1850,7 +1850,7 @@ export class MainLayer {
   /** Tells the stage how she walks now, and once that she no longer does. */
   private showWalk(walk: Extract<BodyOutbound, { type: 'body.frame' }>['walk']): void {
     if (walk)
-      this.postToStage({ v: 1, type: 'walk.set', dir: walk.dir, phase: walk.phase, speed: walk.speed })
+      this.postToStage({ v: 1, type: 'walk.set', dir: walk.dir, phase: walk.phase, speed: walk.speed, loop: walk.loop, pace: walk.pace })
     else if (this.walking)
       this.postToStage({ v: 1, type: 'walk.set', dir: 0 })
     this.walking = walk !== undefined

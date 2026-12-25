@@ -91,6 +91,42 @@ describe('the gait', () => {
   })
 })
 
+/** The steps of a walk of this many cycles to its end, at a tick of `seconds`. */
+function stepsOf(cycles: number, seconds: number) {
+  const walk = createWalk(0, 1, cycles, 45)
+  const steps = [walkStep(walk, 0)]
+  while (!steps[steps.length - 1]!.done)
+    steps.push(walkStep(walk, seconds))
+  return steps
+}
+
+describe('the loop of two equal steps', () => {
+  it('is on from the middle of the first of three cycles to the middle of the last', () => {
+    for (const seconds of [1 / 144, 1 / 60]) {
+      for (const step of stepsOf(3, seconds)) {
+        const cycle = step.x / 45
+        expect(step.loop).toBe(!step.done && cycle >= 0.5 && cycle < 2.5)
+      }
+    }
+  })
+
+  it('changes twice, each time at a frame where the two ways of the step are the same', () => {
+    for (const seconds of [1 / 144, 1 / 60]) {
+      const steps = stepsOf(3, seconds)
+      const changes = steps.filter((step, i) => i > 0 && step.loop !== steps[i - 1]!.loop)
+      expect(changes.map(step => step.loop)).toEqual([true, false])
+      for (const step of changes)
+        // The art has the two ways the same from 0.375 to 0.625.
+        expect(Math.abs(step.phase - WALK.loopAt)).toBeLessThan(0.125)
+    }
+  })
+
+  it('is never on in a walk of one cycle', () => {
+    for (const step of stepsOf(1, 1 / 60))
+      expect(step.loop).toBe(false)
+  })
+})
+
 const DOCK: WalkEdge = { lo: 0, hi: 1240, window: false }
 const TOP: WalkEdge = { lo: 560, hi: 1060, window: true }
 

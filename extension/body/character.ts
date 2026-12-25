@@ -171,8 +171,11 @@ export interface FrameOut {
   eta?: number
   /** She moves by herself. Absent means no. */
   own?: boolean
-  /** She walks: the direction, the frame of the step that goes with `x`, and the speed in points per second. */
-  walk?: { dir: -1 | 1, phase: number, speed: number }
+  /**
+   * She walks: the direction, the frame of the step that goes with `x`, the speed in points per second, whether
+   * the step is that of the loop, and how she goes.
+   */
+  walk?: { dir: -1 | 1, phase: number, speed: number, loop: boolean, pace: Gait }
 }
 
 /** A place that she goes to by herself. */
@@ -581,9 +584,9 @@ export function createCharacter(deps: CharacterDeps) {
     const sit = mode === 'stand' ? sitting : undefined
     const sitKey = sit ? (sit.below ? 'board' : 'edge') : ''
     const walk = mode === 'stand' && trip?.stroll && trip.step
-      ? { dir: trip.stroll.walk.dir, phase: trip.step.phase, speed: trip.step.speed }
+      ? { dir: trip.stroll.walk.dir, phase: trip.step.phase, speed: trip.step.speed, loop: trip.step.loop, pace: trip.stroll.walk.gait }
       : undefined
-    const walkKey = walk ? `${walk.dir}:${walk.phase}` : ''
+    const walkKey = walk ? `${walk.dir}:${walk.phase}:${walk.loop}` : ''
     const unchanged = seq !== undefined && seq.x === x && seq.y === y && seq.kind === on.kind && seq.id === id && seq.sit === sitKey && seq.full === layout.fullscreen && seq.walk === walkKey
     const jolted = jolt
     jolt = undefined
@@ -1476,7 +1479,7 @@ export function createCharacter(deps: CharacterDeps) {
     const walk = createWalk(b.x, dir, now, lay.stride!, gait)
     b.x = walk.x0
     current.stroll = { ...next, walk, later: cycles - now }
-    current.step = { x: walk.x0, phase: 0, speed: 0, done: false }
+    current.step = { x: walk.x0, phase: 0, loop: false, speed: 0, done: false }
     const under = next.edge.id === undefined ? undefined : frames.get(next.edge.id)
     current.ledge = next.edge.id !== undefined && under ? { id: next.edge.id, frame: { ...under } } : undefined
     if (ground.kind === 'window' && ground.f)

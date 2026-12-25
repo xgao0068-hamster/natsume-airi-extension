@@ -124,6 +124,10 @@ describe('a walk on the Dock edge', () => {
     expect(Math.abs(middle(t) - 700)).toBeLessThanOrEqual(STRIDE / 2)
     const walked = t.frames.filter(frame => frame.walk !== undefined)
     expect(walked.length).toBeGreaterThan(300)
+    // It starts and ends with both feet together, and goes in the loop between.
+    expect(walked[0]!.walk).toMatchObject({ loop: false, pace: 'usual' })
+    expect(walked[walked.length - 1]!.walk).toMatchObject({ phase: 0, loop: false })
+    expect(walked.some(frame => frame.walk!.loop)).toBe(true)
     for (const frame of walked) {
       expect(frame).toMatchObject({ y: FLOOR - 300, own: true, standingOn: { kind: 'dock' }, walk: { dir: -1 } })
       // The frame of the step is the way of the window: the planted foot does not move on the screen.

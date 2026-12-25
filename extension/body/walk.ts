@@ -9,6 +9,10 @@
  * Both feet are together at the start and the end of a cycle only, so a walk is a whole number of cycles. It
  * ends within half a cycle of where it was asked to, and never past the end of the edge.
  *
+ * The art has two ways of the step (PRO-1325): one that starts and ends with both feet together, and a loop
+ * with two equal steps. They are the same about the middle of a cycle only (from 0.375 to 0.625), so the walk
+ * goes into the loop in the middle of its first cycle and out of it in the middle of its last.
+ *
  * It does not touch the operating system, so a test can run it.
  */
 
@@ -30,6 +34,8 @@ export const WALK = Object.freeze({
   peek: 1.8,
   /** How far she goes back from the end of a window, in cycles. */
   back: 3,
+  /** The frame of the step at which she goes into the loop and out of it: the two ways are the same there. */
+  loopAt: 0.5,
 })
 
 export type Gait = 'usual' | 'hurry' | 'sleepy'
@@ -48,6 +54,7 @@ export interface Walk {
   /** How far one cycle goes, in points: the size that she is shown at. */
   stride: number
   cadence: number
+  gait: Gait
   /** What is left of the time before the first step, in seconds. */
   lead: number
   /** How many cycles she has gone. */
@@ -59,6 +66,8 @@ export interface WalkStep {
   x: number
   /** The frame of the step, from 0 to below 1. 0 is with both feet together. */
   phase: number
+  /** The step is that of the loop, and not the one with both feet together at 0. */
+  loop: boolean
   /** Points per second, with the sign of the direction. */
   speed: number
   done: boolean
@@ -80,7 +89,15 @@ export function cyclesFor(distance: number, stride: number, room: number): numbe
 }
 
 export function createWalk(x: number, dir: -1 | 1, cycles: number, stride: number, gait: Gait = 'usual'): Walk {
-  return { x0: Math.round(x), dir, cycles, stride, cadence: CADENCE[gait], lead: WALK.lead, gone: 0 }
+  return { x0: Math.round(x), dir, cycles, stride, cadence: CADENCE[gait], gait, lead: WALK.lead, gone: 0 }
+}
+
+/**
+ * Whether she is in the loop when she has gone `cycle` cycles of a walk of `cycles`: from the middle of the
+ * first cycle to the middle of the last one. A walk of one cycle never is.
+ */
+export function loopAt(cycle: number, cycles: number): boolean {
+  return cycle >= WALK.loopAt && cycle < cycles - WALK.loopAt
 }
 
 /** Where the walk ends. */
@@ -115,6 +132,8 @@ export function walkStep(walk: Walk, seconds: number): WalkStep {
   return {
     x: walk.x0 + walk.dir * way,
     phase: done ? 0 : (way / walk.stride) % 1,
+    // From the same way as the phase, so that the two never disagree.
+    loop: !done && loopAt(way / walk.stride, walk.cycles),
     speed: done || walk.lead > 0 ? 0 : walk.dir * rateOf(walk) * walk.stride,
     done,
   }

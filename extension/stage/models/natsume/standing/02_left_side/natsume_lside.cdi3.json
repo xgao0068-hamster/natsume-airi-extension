@@ -385,6 +385,11 @@
       "Id": "ParamWeightShift",
       "GroupId": "",
       "Name": "重心"
+    },
+    {
+      "Id": "ParamWalkLoop",
+      "GroupId": "",
+      "Name": "连续走路"
     }
   ],
   "ParameterGroups": [
