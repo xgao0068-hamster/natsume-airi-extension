@@ -84,7 +84,11 @@ export interface FakeSocket {
 
 export function fakeSockets() {
   const sockets: FakeSocket[] = []
+  /** While it is set, a handshake fails with it. */
+  const fault: { refuse?: Error } = {}
   const open: OpenSocket = (url, headers, events) => {
+    if (fault.refuse)
+      return Promise.reject(fault.refuse)
     const socket: FakeSocket = { url, headers, events, texts: [], bytes: 0, closed: false }
     sockets.push(socket)
     return Promise.resolve({
@@ -93,7 +97,7 @@ export function fakeSockets() {
       close: () => void (socket.closed = true),
     })
   }
-  return { sockets, open }
+  return { sockets, open, fault }
 }
 
 export interface FakeEngine extends Engine {
@@ -165,7 +169,7 @@ export function createRig({ asr = 'whisper', live = false, readPeak }: RigOption
   const config: RecognitionConfig = { ...DEFAULT_RECOGNITION_CONFIG, asr, live }
   const whisper = fakeEngine('whisper')
   const senseVoice = fakeEngine('sensevoice')
-  const { sockets, open } = fakeSockets()
+  const { sockets, open, fault } = fakeSockets()
   const { content, files } = memoryAudio()
   content.set(RECORDING, encodeWav(speech(0.1, 0.5, 0.1)))
   const logs: { event: string, fields?: Record<string, unknown> }[] = []
@@ -209,5 +213,5 @@ export function createRig({ asr = 'whisper', live = false, readPeak }: RigOption
     recognizer.modeChanged()
   }
 
-  return { time, config, whisper, senseVoice, sockets, content, logs, keys, recognizer, giveKey, results, done, run, switchTo }
+  return { time, config, whisper, senseVoice, sockets, fault, content, logs, keys, recognizer, giveKey, results, done, run, switchTo }
 }

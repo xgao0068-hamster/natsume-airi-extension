@@ -315,7 +315,7 @@ Today, with a `chat` plugin:
 - [ ] A made-up sentence (known phrases, repeats, compression ratio) is dropped; a command is tried once more
   without the hint, a dictation is not. `asr_server.py:49-137`, `asr.lua:773-813`
   Part 4 asks for the retry for commands only (`asr/recognizer.test.ts` "the retry without the hint"). The
-  phrases and repeats are in `native/Whisper.swift`. The compression ratio is not there yet.
+  phrases, repeats, and compression ratio are in `native/Whisper.swift`, which has no test. **(Mac)**
 - [x] A missing Soniox key means local recognition. A new key is read for the next segment.
   `asr.lua:611-632` `asr/recognizer.test.ts` "keeps the kind of a segment while its key is read", "#299 reads
   a new Soniox key for the next segment".

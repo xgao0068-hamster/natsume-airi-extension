@@ -1,6 +1,7 @@
 /** The cases of `asr_privacy_spec.lua`, `asr_retry_spec.lua`, `local_live_spec.py`, and a part of `voice_env_spec.lua`. */
 import { describe, expect, it } from 'vitest'
 
+import { SocketRefused } from './soniox'
 import { createRig, PEAK, RECORDING, settle, speech } from './test-support'
 import { encodeWav } from './wav'
 
@@ -139,6 +140,21 @@ describe('what stays on this machine', () => {
     expect(rig.recognizer.keyState()).toBe('unknown')
     expect(JSON.stringify(rig.logs)).not.toContain('夏目')
     expect(rig.results.map(one => one.engine)).toEqual(['whisper'])
+  })
+})
+
+describe('a handshake that Soniox refuses', () => {
+  it.each(['whole', 'live'] as const)('forgets the key (%s)', async (way) => {
+    const rig = createRig({ asr: 'soniox', live: true })
+    rig.fault.refuse = new SocketRefused(401)
+    if (way === 'whole') {
+      rig.recognizer.recognize(RECORDING, rig.done, { peak: PEAK })
+    }
+    else {
+      rig.recognizer.liveStart(RECORDING)
+    }
+    await rig.giveKey('bad-key')
+    expect(rig.recognizer.keyState()).toBe('unknown')
   })
 })
 

@@ -36,6 +36,7 @@ export class SocketRefused extends Error {
   constructor(status: number) {
     super(`${status}`)
     this.name = 'SocketRefused'
+    this.status = status
   }
 }
 

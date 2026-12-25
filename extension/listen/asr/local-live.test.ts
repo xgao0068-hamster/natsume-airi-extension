@@ -14,7 +14,7 @@ function setup(engine: EngineId, answers: Heard[] = []) {
   const time = new FakeTime()
   const lines: LiveLine[] = []
   const lengths: number[] = []
-  let sound = Buffer.alloc(0)
+  let sound: Buffer = Buffer.alloc(0)
   const session = localLive({
     time,
     engine,
