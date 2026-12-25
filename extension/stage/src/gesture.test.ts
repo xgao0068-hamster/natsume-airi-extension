@@ -8,6 +8,7 @@ import { PETTING } from '../../main/life/petting'
 import { DAILY_SCENES, sulkScene, WAKE_SCENE } from '../../main/life/scenes'
 import { TRIGGERS } from '../../main/triggers'
 import { ACT_NAMES, ACTION_MS, GESTURE_NAMES, GESTURES } from '../../shared/performances'
+import { SMILE_CAPS } from '../../shared/smile'
 import { clampPose, GESTURE_KEEP_MS, GESTURE_LATE_MS, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, wantedPoseOf } from './gesture'
 import { createPerformer, sampleAction } from './performer'
 import { POSES, PRELOAD_POSE_IDS } from './pose'
@@ -234,7 +235,7 @@ describe('the five gestures of the hands (PRO-1258)', () => {
 
   it('comes with its own face', () => {
     const at = (name: typeof HANDS[number], share: number) => sampleAction(name, share * ACTION_MS[name])
-    expect(at('giggle', 0.5)).toMatchObject({ eyeSmile: 1, cheek: 0.9 })
+    expect(at('giggle', 0.5)).toMatchObject({ eyeSmile: SMILE_CAPS.happy.eyeSmile, cheek: SMILE_CAPS.happy.cheek })
     expect(at('bigStretch', 0.3)).toMatchObject({ eyeOpenL: -1, eyeOpenR: -1 })
     expect(at('readPaper', 0.5).headY).toBeLessThan(-0.25)
     expect(at('holdTea', 0.45).mouthO).toBeGreaterThan(0.4)

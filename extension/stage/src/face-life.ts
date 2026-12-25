@@ -38,6 +38,11 @@ type SprungPart = keyof typeof FACE_TIMING
 const SPRUNG: readonly SprungPart[] = Object.freeze(['brow', 'rest', 'eye', 'mouth'])
 /** One small overshoot, of about a twentieth. */
 const FACE_DAMPING = 0.7
+/**
+ * A smile comes and goes slower than the other faces, and goes past nothing that can be seen. The damping
+ * stays under 1, where the solution of `spring.ts` divides by zero.
+ */
+export const SOFT_SMILE = Object.freeze({ pace: 0.6, damping: 0.95 })
 export const BLUSH_IN_MS = 900
 export const BLUSH_OUT_MS = 1200
 const SETTLED = 0.002
@@ -51,8 +56,10 @@ function smooth(u: number): number {
  * How much of one face is on, for each part of it.
  *
  * @param holdMs - A further wait before all parts, while the face in between shows.
+ * @param soft - The face is a smile: see `SOFT_SMILE`.
  */
-export function createFaceWeights(holdMs = 0) {
+export function createFaceWeights(holdMs = 0, soft = false) {
+  const { pace, damping } = soft ? SOFT_SMILE : { pace: 1, damping: FACE_DAMPING }
   const springs = Object.fromEntries(SPRUNG.map(part => [part, restingSpring()])) as Record<SprungPart, Spring>
   /** The changes of the target, oldest first. A part reads the newest one that is old enough for it. */
   let changes: Array<{ at: number, target: number }> = []
@@ -73,7 +80,7 @@ export function createFaceWeights(holdMs = 0) {
         const { delayMs, omega } = FACE_TIMING[part]
         const change = changes.findLast(item => item.at + delayMs <= nowMs)
         reached[part] = change?.target ?? reached[part]
-        stepSpring(springs[part], reached[part], dtMs, omega, FACE_DAMPING)
+        stepSpring(springs[part], reached[part], dtMs, omega * pace, damping)
       }
       // Older changes than the one that the slowest part reads are done with.
       const oldest = changes.findLastIndex(item => item.at + FACE_TIMING.mouth.delayMs <= nowMs)

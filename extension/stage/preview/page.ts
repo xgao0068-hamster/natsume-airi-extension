@@ -19,6 +19,7 @@ import { SEAT_TIME_EVENT } from '../src/seat-hint-events'
 import { TEXTURE_EVENT, TEXTURE_PARTS } from '../src/texture-events'
 import type { TexturePart } from '../src/texture-events'
 import { createDesk } from './desk'
+import { showWall } from './wall'
 
 /** The time between two of a row, in milliseconds. It is longer than a mark stays. */
 const STEP_MS = 4200
@@ -83,6 +84,7 @@ section('画面', [
   ['浅底', () => { screen.className = 'light' }],
   ['深底', () => { screen.className = 'dark' }],
   ['停', () => send({ v: 1, type: 'perform.stop' })],
+  ['笑脸对照墙', () => { window.location.search = '?wall=1' }],
   ['气泡', () => send({ v: 1, type: 'bubble.show', text: '这是一条气泡。', ttlMs: 8000 })],
   ['说话', () => send({ v: 1, type: 'speech.start', durationMs: 2000 })],
   ['全部表情', () => playRow(FACE_NAMES, (name) => {
@@ -507,3 +509,6 @@ section('性能', [
   ['不看了', () => stats(false)],
 ])
 controls.lastElementChild!.append(statsLine)
+
+// Last, so that the rest of the page is set up: with `?wall` in the address the wall takes its place.
+showWall()

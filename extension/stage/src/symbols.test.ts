@@ -51,11 +51,12 @@ describe('the marks of the faces', () => {
       expect(table.length, name).toBeLessThanOrEqual(2)
     }
     // Those with drawn features say it with them: a mark would say it a second time.
-    expect(FACE_NAMES.filter(name => 'none' in FACE_SYMBOLS[name])).toEqual(['blank', 'catPlead', 'tongueOut', 'teary', 'drool'])
+    expect(FACE_NAMES.filter(name => 'none' in FACE_SYMBOLS[name])).toEqual(['smile', 'blank', 'catPlead', 'tongueOut', 'teary', 'drool'])
   })
 
   it.each([
-    ['smile', ['flower']],
+    ['smile', []],
+    ['catSmile', ['flower']],
     ['sad', ['tear']],
     ['angry', ['vein']],
     ['surprised', ['exclaim']],
@@ -107,7 +108,7 @@ describe('how long and how many', () => {
   it('takes the marks of the face before away when the face changes', () => {
     const symbols = createSymbols()
     symbols.face('angry', 0, { fresh: true })
-    symbols.face('smile', 1000, { fresh: true })
+    symbols.face('catSmile', 1000, { fresh: true })
     expect(names(symbols, 1400)).toEqual(['flower'])
     symbols.face('neutral', 1500, { fresh: false })
     expect(names(symbols, 1800)).toEqual([])
@@ -153,7 +154,7 @@ describe('the idea after a time of thought', () => {
   it('lights a bulb beside the face of the answer', () => {
     const symbols = createSymbols()
     symbols.face('thinking', 0, { fresh: true })
-    symbols.face('smile', 1000, { fresh: true })
+    symbols.face('catSmile', 1000, { fresh: true })
     expect(names(symbols, 1400)).toEqual(['bulb', 'flower'])
   })
 

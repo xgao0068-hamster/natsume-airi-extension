@@ -19,6 +19,7 @@ import type { Spring } from './spring'
 import type { Tempo } from './tempo'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, gestureOf, kneesOf } from '../../shared/performances'
+import { SMILE_TIERS } from '../../shared/smile'
 import { DRAWN_FROM, OWN_FACE_ACTIONS } from './drawn-face'
 import { BRIDGE_LEAD_MS, BRIDGE_MS, bridgeLook, bridgeWeight, createFaceWeights, createGazeJump, facePartOf, shimmerAt, startleShake } from './face-life'
 import { BODY_EPSILON, BODY_KEYS, limitBody, REDUCED_FIGURE_SCALE } from './figure-motion'
@@ -671,7 +672,7 @@ export function createPerformer(options: PerformerOptions = {}) {
         return false
       let layer = faces.find(item => item.name === name)
       if (!layer) {
-        layer = { name, weight: 0, target: 0, until: 0, idle, parts: createFaceWeights(before ? BRIDGE_LEAD_MS : 0), shownAt: nowMs, askedAt: nowMs }
+        layer = { name, weight: 0, target: 0, until: 0, idle, parts: createFaceWeights(before ? BRIDGE_LEAD_MS : 0, SMILE_TIERS[name] !== undefined), shownAt: nowMs, askedAt: nowMs }
         faces.push(layer)
       }
       if (fresh)

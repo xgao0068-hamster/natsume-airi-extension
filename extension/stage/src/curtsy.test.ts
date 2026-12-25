@@ -3,6 +3,7 @@ import type { Track } from './performance-data'
 import { describe, expect, it } from 'vitest'
 
 import { ACTION_MS, CURTSY_REACH, gestureOf, GESTURES } from '../../shared/performances'
+import { SMILE_CAPS } from '../../shared/smile'
 import { artGoesWith, clampPose, gesturesToRelease, gestureValues, limitsOf, playedAction } from './gesture'
 import { ACTIONS } from './performance-data'
 import { createPerformer } from './performer'
@@ -41,7 +42,7 @@ describe('the curtsy of her body (PRO-1262)', () => {
         for (const ms of [450, 700]) {
           expect(at(seen.eyeOpenL!, ms / durationMs)).toBeCloseTo(-1)
           expect(at(seen.eyeOpenR!, ms / durationMs)).toBeCloseTo(-1)
-          expect(at(seen.eyeSmile!, ms / durationMs)).toBeCloseTo(1)
+          expect(at(seen.eyeSmile!, ms / durationMs)).toBeCloseTo(SMILE_CAPS.happy.eyeSmile)
         }
       }
     }
@@ -49,8 +50,8 @@ describe('the curtsy of her body (PRO-1262)', () => {
 
   it('opens them and smiles as she comes up', () => {
     expect(at(curtsy.tracks.eyeOpenL!, 0.75)).toBeGreaterThan(-0.5)
-    expect(at(curtsy.tracks.eyeSmile!, 0.75)).toBeGreaterThan(0.5)
-    expect(at(curtsy.tracks.mouthForm!, 0.75)).toBeGreaterThan(0.5)
+    expect(at(curtsy.tracks.eyeSmile!, 0.75)).toBeGreaterThan(0.3)
+    expect(at(curtsy.tracks.mouthForm!, 0.75)).toBeGreaterThan(0.4)
   })
 
   it('goes down only a little on the seat', () => {

@@ -409,7 +409,7 @@ export type SymbolName = typeof SYMBOL_NAMES[number]
 export type FaceSymbols = readonly [SymbolName] | readonly [SymbolName, SymbolName] | { readonly none: string }
 
 export const FACE_SYMBOLS: Readonly<Record<FaceName, FaceSymbols>> = Object.freeze({
-  smile: ['flower'],
+  smile: { none: '浅浅的微笑不画记号，小花留给特别开心的时候' },
   sad: ['tear'],
   angry: ['vein'],
   surprised: ['exclaim'],

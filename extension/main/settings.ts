@@ -5,15 +5,18 @@
  * the window works later without Hammerspoon. From then on this is the only writer of the file, and it
  * gives each change to the parts that read it. Hammerspoon sees the same change with its own file watch.
  *
- * Nothing runs while nothing changes: one watch on the folder of the file, and no timer. No value of a
- * setting is logged, and the place of the file is not logged.
+ * One watch on the folder of the file. When that folder is a checkout of the shared preferences, the changes
+ * are synced with the other Macs (`sync/schedule.ts`). No value of a setting is logged, and the place of the
+ * file is not logged.
  */
 import type { SettingsEvent } from '../shared'
 import type { KeyName, KeyState, PanelState } from '../settings/panel'
 import type { Get, Run } from '../settings/keys'
 import type { SettingsPath, Values } from '../settings/store'
+import type { Choice } from '../sync/checkout'
+import type { Git } from '../sync/git'
 import type { DeskConfigPatch } from '../watch/settings'
-import type { Logger } from './ports'
+import type { Clock, Logger } from './ports'
 
 import { watch as watchFolder } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -26,6 +29,9 @@ import { keyStored, promptKey, testKey } from '../settings/keys'
 import { KEY_SERVICES, panelState } from '../settings/panel'
 import { settingItem, SETTINGS } from '../settings/schema'
 import { changeSettings, effective, readSettings } from '../settings/store'
+import { PrefsCheckout } from '../sync/checkout'
+import { ALL_SYNC_FILES, LEGACY_NAMES } from '../sync/merge'
+import { SyncSchedule } from '../sync/schedule'
 import { MENU_FILES } from './menu-items'
 import { errorName, logLine } from './ports'
 
@@ -51,6 +57,10 @@ export interface SettingsDeps {
   logsDir: string
   /** Asks for an application and gives its bundle id. `undefined`: you cancelled. */
   pickApp: () => Promise<string | undefined>
+  /** The folder of the shared preferences. Its `settings.json` is taken while nobody said another place. */
+  prefsDir?: string
+  /** The sync of the shared preferences. Without it nothing is synced. `off`: it is switched off on this Mac. */
+  sync?: { git: (folder: string) => Git, clock: Clock, off?: boolean }
 }
 
 /** What the main layer does with a change. */
@@ -174,6 +184,8 @@ export class Settings {
   private cache = ''
   private errors: Record<string, string> = {}
   private disposed = false
+  private sync: SyncSchedule | undefined
+  private syncFolder: string | undefined
 
   constructor(
     private readonly deps: SettingsDeps,
@@ -188,11 +200,34 @@ export class Settings {
     catch {
       this.kept = {}
     }
-    if (this.disposed || !this.kept.file)
+    if (this.disposed)
       return
+    if (!this.kept.file) {
+      await this.takePrefs()
+      return
+    }
     if (this.kept.hidden)
       this.actions.hidden(true)
     this.follow()
+    await this.idle()
+  }
+
+  /** A Mac without Hammerspoon: nobody says where the file is, so the one of the shared preferences is used. */
+  private async takePrefs(): Promise<void> {
+    const folder = this.deps.prefsDir
+    if (folder === undefined)
+      return
+    const path = join(folder, 'settings.json')
+    const old = join(folder, LEGACY_NAMES['settings.json']!)
+    const isFile = (file: string): Promise<boolean> => stat(file).then(info => info.isFile(), () => false)
+    const found = await isFile(path) ? { path } : await isFile(old) ? { path, read: old } : undefined
+    if (!found) {
+      this.logger.info(logLine('settings-no-file', { see: 'docs/settings-sync.md' }))
+      return
+    }
+    if (this.disposed || this.kept.file)
+      return
+    this.setFile(found.path, found.read)
     await this.idle()
   }
 
@@ -200,6 +235,9 @@ export class Settings {
     this.disposed = true
     this.stopWatch?.()
     this.stopWatch = undefined
+    this.sync?.stop()
+    this.sync = undefined
+    this.syncFolder = undefined
     clearTimeout(this.waiting)
     this.window?.close()
     this.window = undefined
@@ -297,6 +335,7 @@ export class Settings {
     switch (type) {
       case 'ready':
         this.push()
+        void this.sync?.refresh()
         // The listen process looks at its permissions and models only while a window shows them.
         this.actions.listenPage?.({ type: 'listenPage' })
         await this.lookAround()
@@ -384,6 +423,16 @@ export class Settings {
       case 'hsPanel':
         this.actions.publish({ event: 'panel' })
         return
+      // Not waited for: the other messages of the window must not stand behind the network.
+      case 'syncNow':
+        void this.sync?.run()
+        return
+      case 'syncChoose': {
+        const choice = (message as { choice?: unknown }).choice
+        if (typeof id === 'string' && (choice === 'mine' || choice === 'theirs'))
+          void this.sync?.choose(id, choice as Choice)
+        return
+      }
       default:
         if (typeof type === 'string' && LISTEN_MESSAGES.has(type))
           this.actions.listenPage?.(message as Record<string, unknown>)
@@ -414,6 +463,13 @@ export class Settings {
     })
   }
 
+  /** Runs a job of another part that writes the files, after what is asked for and before what comes. */
+  private exclusive<T>(job: () => Promise<T>): Promise<T> {
+    const done = this.queue.then(job)
+    this.queue = done.then(() => undefined, () => undefined)
+    return done
+  }
+
   private enqueue(job: () => Promise<void>): void {
     this.queue = this.queue.then(job).catch(error => this.logger.warn(logLine('settings-failed', { error: errorName(error) })))
   }
@@ -440,6 +496,25 @@ export class Settings {
     this.actions.voice(voiceChoice(all))
   }
 
+  /** The sync of the folder of the file. It says by itself when that folder is not a checkout to sync. */
+  private syncWith(folder: string): void {
+    const deps = this.deps.sync
+    if (!deps || folder === this.syncFolder)
+      return
+    this.sync?.stop()
+    this.syncFolder = folder
+    this.sync = new SyncSchedule({
+      checkout: new PrefsCheckout(folder, deps.git(folder), job => this.exclusive(job)),
+      clock: deps.clock,
+      logger: this.logger,
+      off: deps.off,
+      redraw: () => this.redraw(),
+      // As a change on the window: the files are read again and given to the parts.
+      applied: () => this.reread(),
+    })
+    this.sync.start()
+  }
+
   /** Gives the file to the parts that read it, and watches its folder for changes of other writers. */
   private follow(): void {
     const file = this.kept.file
@@ -447,12 +522,15 @@ export class Settings {
       return
     this.stopWatch?.()
     this.stopWatch = undefined
+    this.syncWith(dirname(file.path))
     // In the queue: whoever waits for it finds the watch in place.
     this.enqueue(async () => {
       await mkdir(dirname(file.path), { recursive: true })
       if (this.disposed || file !== this.kept.file || this.stopWatch)
         return
       const watcher = watchFolder(dirname(file.path), (_event, name) => {
+        if (name === null || ALL_SYNC_FILES.includes(name))
+          this.sync?.touched()
         if (name !== null && name !== basename(file.path) && !MENU_FILES.includes(name))
           return
         clearTimeout(this.waiting)
@@ -510,6 +588,7 @@ export class Settings {
       page: this.kept.page,
       oldPanel: this.actions.listening(),
       listen: this.actions.listenRows?.(),
+      sync: this.sync?.panel(),
     }))
   }
 

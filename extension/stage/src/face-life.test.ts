@@ -136,7 +136,7 @@ describe('the performer and the face (PRO-1256)', () => {
     for (let at = 1016; at <= 1300; at += 4)
       lowest = Math.min(lowest, performer.step(at).values.eyeOpenL ?? 0)
     // Both faces narrow the eyes less than this.
-    expect(lowest).toBeLessThan(-0.3)
+    expect(lowest).toBeLessThan(-0.24)
   })
 
   it('jumps with the eyes to where she looks', () => {

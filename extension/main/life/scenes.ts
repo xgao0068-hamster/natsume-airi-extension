@@ -160,7 +160,7 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
     sitting: true,
     steps: [
       { ms: 1200, look: 'pointer', eyesOnly: true },
-      { ms: 900, look: 'pointer', face: 'smile', intensity: 0.5 },
+      { ms: 900, look: 'pointer', face: 'smile', intensity: 0.9 },
       { ms: 1800, look: 'away', face: 'pout', action: 'tiltLeft' },
       { ms: 700, look: 'pointer', eyesOnly: true },
       { ms: 1000, look: 'away' },
@@ -437,7 +437,7 @@ export const WAKE_SCENE: Scene = {
     { ms: 2900, face: 'surprised', intensity: 0.6, action: 'lookAround' },
     // She has slept: a good stretch.
     { ms: ACTION_MS.bigStretch + 200, action: 'bigStretch' },
-    { ms: 1800, face: 'smile', intensity: 0.6, look: 'pointer', action: 'wave' },
+    { ms: 1800, face: 'smile', look: 'pointer', action: 'wave' },
     // You are back: it shows before she can stop it.
     { ms: ACTION_MS.hopTwice, action: 'hopTwice' },
   ],
