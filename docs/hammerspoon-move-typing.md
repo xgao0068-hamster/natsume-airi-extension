@@ -64,14 +64,17 @@ Part 7 of batch 6 (PRO-1331) does this with the rest of the voice commands: the 
 `extension/listen/reminders-service.ts`, through `natsume-events.app` (**夏目提醒（AIRI）**). The same as `R`: the
 name, the description and the parameters of the skill, the preview line, the default length
 (`reminders.eventMinutes`), the early alert (`reminders.eventAlert`), a whole day without a time, the question
-back when the title or the time is missing, and the lines for an error, also the one that names where to grant
-Calendars.
+back when the title or the time is missing, and the lines for an error.
 
 - [x] After it added an event, the calendar is read at once, so the line before it is planned at once. The listen
   process says `listen.calendar`, the main layer says `desk.calendar` to the watch process. **(Mac)**
 - [x] When macOS lets it write but not read, she says that the event is in the calendar; when it refuses, she
   says where to grant it. Both times the watch process reads the state of the permission (it asks for nothing),
   logs it, and gives `calendar` back to Hammerspoon. **(Mac)**
+- [x] **Changed** The line for a refused calendar names System Settings, not the button of the old panel, and the
+  page of the calendars opens. When macOS never asked about `natsume-events.app`, that page does not list it, so
+  the extension asks then. **(Mac)**
+- [x] The settings window has the two rows (how long, the early alert) also without Hammerspoon.
 - [x] A length of 0 is used as it is. The default is only for a length that is no number.
 - [x] Cases: the three about `add_event` in `reminders_spec.lua` (the skill, a question back, the lines) are in
   `listen/reminders-service.test.ts`, with the calendar that may only be written, the refusal, and the length 0.

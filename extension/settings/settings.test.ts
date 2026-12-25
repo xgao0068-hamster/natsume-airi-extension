@@ -207,7 +207,9 @@ describe('what the page is told', () => {
   it('has the rows that only Hammerspoon reads while it listens', () => {
     const keys = (oldPanel: boolean) => panelState({}, { ...facts, oldPanel }).pages.flatMap(page => page.groups.flatMap(group => group.items.map(item => item.key)))
     const hsOnly = keys(true).filter(key => !keys(false).includes(key))
-    expect(hsOnly.sort()).toEqual(['desktop.days', 'desktop.menubar', 'desktop.overdue', 'listen.appFuzz', 'listen.appFuzzGap', 'reminders.eventAlert', 'reminders.eventMinutes'])
+    expect(hsOnly.sort()).toEqual(['desktop.days', 'desktop.menubar', 'desktop.overdue', 'listen.appFuzz', 'listen.appFuzzGap'])
+    // An event by voice is made by the extension: only here can you change these after Hammerspoon.
+    expect(keys(false)).toEqual(expect.arrayContaining(['reminders.eventAlert', 'reminders.eventMinutes']))
   })
 
   it('gives every row the value of now', () => {
