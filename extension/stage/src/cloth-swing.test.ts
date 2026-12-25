@@ -31,7 +31,8 @@ describe('the springs of the skirt (PRO-1256)', () => {
     const low = Math.min(...landing.slice(0, 20).map(frame => frame.puff))
     expect(low).toBeLessThan(-0.2)
     const lowAt = landing.find(frame => frame.puff === low)!.at
-    expect(Math.max(...landing.filter(frame => frame.at > lowAt).map(frame => frame.puff))).toBeGreaterThan(0.1)
+    // It comes out again once, and gently (PRO-1345).
+    expect(Math.max(...landing.filter(frame => frame.at > lowAt).map(frame => frame.puff))).toBeGreaterThan(0.05)
     expect(swing.value.puff).toBe(0)
     expect(swing.awake).toBe(false)
   })

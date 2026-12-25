@@ -45,14 +45,14 @@ describe('the contact shadow (PRO-1256)', () => {
   })
 
   it('gets wider and darker as a landing presses her down', () => {
-    const pressed = standing({ transform: { ...IDENTITY, scaleY: 0.85 } })
+    const pressed = standing({ transform: { ...IDENTITY, dip: BODY.height * 0.075 } })
     expect(pressed.width).toBeGreaterThan(standing().width * 1.15)
     expect(pressed.opacity).toBeGreaterThan(standing().opacity)
   })
 
   it('goes toward the side that she leans to, less far than her weight', () => {
     const deform = createDeform(deformSpecOf('feet', BODY, undefined), 0.2)!
-    const weight = deform({ x: 108, y: BODY.y + BODY.height / 2 }).x
+    const weight = deform({ x: 108, y: BODY.y + BODY.height / 3 }).x
     const shadow = standing({ deform })
     expect(shadow.x).toBeGreaterThan(108.5)
     expect(shadow.x).toBeLessThan(weight)

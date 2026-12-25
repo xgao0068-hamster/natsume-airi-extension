@@ -104,6 +104,22 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
     expect(seen).toEqual([expect.closeTo(300)])
   })
 
+  it('asks a move of her body which one each mesh takes (PRO-1345)', () => {
+    const { core, copy } = fakeCore()
+    const before = copy()
+    // The first mesh is a leg, which does not move, and the second goes its own way.
+    const body = Object.assign((point: { x: number, y: number }) => ({ x: point.x + 10, y: point.y }), {
+      forMesh: (drawable: number) => drawable === 0 ? undefined : ({ x, y }: { x: number, y: number }) => ({ x: x + 20, y }),
+    })
+    let drawn: number[][] = []
+    createMeshBender()(core, TO_WINDOW, body, () => {
+      drawn = copy()
+    })
+    expect(drawn[0]).toEqual(before[0])
+    expect(drawn[1]![0]).toBeCloseTo(0.7)
+    expect(copy()).toEqual(before)
+  })
+
   it('puts them back when the draw fails', () => {
     const { core, copy } = fakeCore()
     const before = copy()

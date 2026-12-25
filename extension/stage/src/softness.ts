@@ -72,17 +72,69 @@ export const BREEZE = Object.freeze({
   hem: 0.8,
 })
 
+/**
+ * The springs of the skirt (see `cloth-swing.ts`). `puff` is how far it is blown out, from -1 to 1, and `sway` how
+ * far the hem goes to a side. Only real movement kicks them: a hop, a slide, her upper body going down or aside,
+ * a turn to another direction, and the speed of the window. A damping of 0.5 goes past once, and what swings
+ * back after that is too small to see.
+ */
+export const SKIRT = Object.freeze({
+  /** A lower omega is slower and lighter: it comes half a beat late. */
+  puffOmega: 11,
+  puffDamping: 0.5,
+  swayOmega: 10,
+  swayDamping: 0.5,
+  /** The speed of puff that one point per second of change of her belt up or down gives. */
+  puffKick: 0.06,
+  /** The same for sway, to a side, in points of the design window. */
+  swayKick: 0.3,
+  /** A stop on the way down presses it with no more than this share of the hardest kick, so it covers her softly. */
+  coverKick: 0.5,
+  /** A kick comes in over about this long, so that no frame jumps. */
+  kickMs: 60,
+  /**
+   * The springs go on in steps of this length, in milliseconds, and a frame shows the place between the last
+   * two, so the skirt swings the same at every refresh rate.
+   */
+  stepMs: 2,
+  /** A change of direction by this angle of the hair or more gives the whole of the two kicks below. */
+  turnFull: 14 * DEGREE,
+  /** How hard a change of direction blows it out, and swings the hem, as shares of the omega of each. */
+  turnPuff: 0.7,
+  turnSway: 2.6,
+  /** A skirt that is blown out, as in a curtsy, gets this much of its share, for what the slow coming in takes. */
+  swell: 1.35,
+  /**
+   * The upper body turns at the belt, so the belt stays and gives no kick. So the change of the turn kicks the
+   * sway itself: this much speed for each radian, the other way. A larger number swings the hem further behind.
+   */
+  leanKick: 1150,
+  /** A turn slower than this, in radians per second, does not keep the skirt drawn at the full rate. */
+  leanSeen: 0.03,
+  /**
+   * How long the skirt takes to go from the springs of the stage to the physics of the model, and back, in
+   * milliseconds: when a quiet time or a game begins, or the skirt is switched off, nothing jumps.
+   */
+  handoverMs: 400,
+})
+
+/**
+ * Where the stage swings the skirt, this much of what the physics of the model writes to the skirt stays. The
+ * physics of the art has little damping and rang on for seconds under the springs of the stage (PRO-1345).
+ */
+export const MODEL_SKIRT_SHARE = 0
+
 /** The places along the hem, from left to right, that each have a spring of their own. */
 export const HEM_COLUMNS = 5
 /** Each column of the hem is this late after its neighbor, so that a wave runs along the edge. */
-export const HEM_LINK = link(17, 0.6)
+export const HEM_LINK = link(17, 0.7)
 /** The frill follows the skirt a beat late, through two springs. */
-export const FRILL_CHAIN: ReadonlyArray<Readonly<Link>> = Object.freeze([link(11, 0.5), link(9, 0.42)])
-/** The small cloth. The lighter it is, the later it stops. */
-export const APRON_LINK = link(12, 0.46)
-export const BOW_LINK = link(12, 0.32)
-export const CUFF_LINK = link(13, 0.26)
-export const LACE_LINK = link(14, 0.21)
+export const FRILL_CHAIN: ReadonlyArray<Readonly<Link>> = Object.freeze([link(13, 0.7), link(11, 0.65)])
+/** The small cloth. The lighter it is, the later it stops, but none of it shakes. */
+export const APRON_LINK = link(12, 0.62)
+export const BOW_LINK = link(12, 0.58)
+export const CUFF_LINK = link(13, 0.55)
+export const LACE_LINK = link(14, 0.55)
 
 /**
  * A skirt that is off its rest by less than this moves by under half a point, which is not seen at the rate of
@@ -115,7 +167,7 @@ export const PRESS = Object.freeze({
 /** The kicks of a change of pose, as shares of the natural frequency of the spring that gets them. */
 export const POSE_KICKS = Object.freeze({
   /** She sits down: the skirt falls in, and then spreads. */
-  seat: Object.freeze({ omega: 9, damping: 0.45, speed: 1.5 }),
+  seat: Object.freeze({ omega: 9, damping: 0.55, speed: 1.7 }),
   /** She is picked up: the cloth and the hair are drawn down. */
   liftSkirt: 0.6,
   liftHair: 0.7,

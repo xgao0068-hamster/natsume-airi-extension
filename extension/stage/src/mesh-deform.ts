@@ -165,11 +165,13 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
     for (let drawable = 0; drawable < count; drawable += 1) {
       const delta = again ? memory?.get(drawable) : undefined
       const own = again ? undefined : layer?.(drawable)
-      if (again ? !delta : !own && !deform)
+      // An arm and a leg have a move of their own, or none (see `partDeform`).
+      const move = again ? undefined : deform?.forMesh ? deform.forMesh(drawable) : deform
+      if (again ? !delta : !own && !move)
         continue
       const vertices = core.getDrawableVertices(drawable)
       // Nothing moves a mesh that lies above the move of the figure, and it is left as it is.
-      if (delta ? delta.length !== vertices.length : !own && deform!.top !== undefined && !reachesBelow(vertices, toWindow, deform!.top))
+      if (delta ? delta.length !== vertices.length : !own && move!.top !== undefined && !reachesBelow(vertices, toWindow, move!.top))
         continue
       saved.set(vertices, at)
       // A move may leave every point of a mesh as it is, and then there is nothing to put back or to keep.
@@ -189,8 +191,8 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
           let moved: Point = point
           if (own)
             moved = own(moved, i / 2)
-          if (deform)
-            moved = deform(moved)
+          if (move)
+            moved = move(moved)
           // The point object itself came back: the point stays, and is not written through the two matrices.
           if (moved === point)
             continue

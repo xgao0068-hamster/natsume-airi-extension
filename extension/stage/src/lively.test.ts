@@ -64,10 +64,10 @@ describe('her waist and weight answer a tilt of the head (PRO-1285)', () => {
   })
 
   it('keeps her feet where they are in the moves of the three gestures', () => {
-    // A bend, a sway, and a change of height move nothing at her soles. `x` would slide them.
+    // A turn at the belt, a sway, and a dip move nothing at her soles. `x` would slide them.
     for (const name of ['wave', 'chin', 'hips'] as const) {
       for (const key of Object.keys(ACTIONS[name].body ?? {}))
-        expect(['bend', 'sway', 'sy'], `${name} ${key}`).toContain(key)
+        expect(['bend', 'sway', 'dip'], `${name} ${key}`).toContain(key)
     }
   })
 })
@@ -188,7 +188,7 @@ describe('a change of pose is hidden (PRO-1285)', () => {
       for (const frame of frames.filter(item => item.at >= change.at && item.at <= change.at + SWAP_FADE_MS)) {
         expect(frame.values.eyeOpenL, `at ${frame.at}`).toBeLessThanOrEqual(-0.95)
         expect(frame.values.eyeOpenR, `at ${frame.at}`).toBeLessThanOrEqual(-0.95)
-        expect(frame.body.sy, `at ${frame.at}`).toBeLessThanOrEqual(-SWAP_SINK + 1e-9)
+        expect(frame.body.dip, `at ${frame.at}`).toBeGreaterThanOrEqual(SWAP_SINK - 1e-9)
         expect(frame.swapping, `at ${frame.at}`).toBe(true)
       }
     }
@@ -281,9 +281,9 @@ describe('the body takes part, far enough to be seen (PRO-1285)', () => {
     return [Math.min(...values), Math.max(...values)]
   }
 
-  it('presses down and springs up into the wave, and sways with its beats, each less than the one before', () => {
-    expect(span('wave', 'sy', 0, 260)[0]).toBeLessThanOrEqual(-0.035)
-    expect(span('wave', 'sy', 260, 700)[1]).toBeGreaterThanOrEqual(0.035)
+  it('goes down and draws up into the wave, and sways with its beats, each less than the one before', () => {
+    expect(span('wave', 'dip', 0, 260)[1]).toBeGreaterThanOrEqual(0.02)
+    expect(span('wave', 'dip', 260, 700)[0]).toBeLessThanOrEqual(-0.015)
     const beats = [span('wave', 'bend', 300, 650)[1], -span('wave', 'bend', 650, 1000)[0], span('wave', 'bend', 1000, 1350)[1]]
     expect(beats[0]).toBeGreaterThanOrEqual(5)
     expect(beats[0]).toBeLessThanOrEqual(6.2)
@@ -293,9 +293,9 @@ describe('the body takes part, far enough to be seen (PRO-1285)', () => {
     expect(Math.min(-left, right)).toBeGreaterThanOrEqual(2)
   })
 
-  it('presses and draws up for the hands on her hips, and then puts her weight on the other side', () => {
-    expect(span('hips', 'sy')[0]).toBeLessThanOrEqual(-0.04)
-    expect(span('hips', 'sy')[1]).toBeGreaterThanOrEqual(0.03)
+  it('goes down and draws up for the hands on her hips, and then puts her weight on the other side', () => {
+    expect(span('hips', 'dip')[1]).toBeGreaterThanOrEqual(0.025)
+    expect(span('hips', 'dip')[0]).toBeLessThanOrEqual(-0.012)
     expect(span('hips', 'bend', 300, 1800)[0]).toBeLessThanOrEqual(-5)
     expect(span('hips', 'sway', 300, 1800)[1]).toBeGreaterThanOrEqual(4)
     expect(span('hips', 'sway', 2200, 3300)[0]).toBeLessThanOrEqual(-4)
@@ -303,16 +303,17 @@ describe('the body takes part, far enough to be seen (PRO-1285)', () => {
   })
 
   it('sinks into the hand under her chin, and rocks once', () => {
-    expect(span('chin', 'sy')[0]).toBeLessThanOrEqual(-0.035)
+    expect(span('chin', 'dip')[1]).toBeGreaterThanOrEqual(0.025)
     expect(span('chin', 'bend')[0]).toBeLessThanOrEqual(-4.5)
     expect(span('chin', 'bend', 4000, 4500)[1] - span('chin', 'bend', 3400, 3600)[1]).toBeGreaterThanOrEqual(1.5)
   })
 
-  it('goes up on her toes to look up, draws herself long to breathe in, and folds to look down', () => {
-    expect(span('lookUp', 'sy')[1]).toBeGreaterThanOrEqual(0.035)
-    expect(span('deepBreath', 'sy')[1]).toBeGreaterThanOrEqual(0.075)
-    expect(span('deepBreath', 'sy')[0]).toBeLessThanOrEqual(-0.045)
-    expect(span('lookDown', 'bow')[1]).toBeGreaterThanOrEqual(0.06)
+  it('goes up on her toes to look up, draws herself up to breathe in, and goes down to look down', () => {
+    expect(span('lookUp', 'lift')[1]).toBeGreaterThanOrEqual(0.012)
+    expect(span('lookUp', 'dip')[0]).toBeLessThanOrEqual(-0.012)
+    expect(span('deepBreath', 'dip')[0]).toBeLessThanOrEqual(-0.015)
+    expect(span('deepBreath', 'dip')[1]).toBeGreaterThanOrEqual(0.025)
+    expect(span('lookDown', 'dip')[1]).toBeGreaterThanOrEqual(0.035)
     expect(Math.max(...record('deepBreath').map(frame => frame.values.puff ?? 0))).toBeGreaterThanOrEqual(0.6)
     const up = nearest(record('lookUp'), 600)
     expect(up.eyeOpenL).toBeGreaterThanOrEqual(0.3)

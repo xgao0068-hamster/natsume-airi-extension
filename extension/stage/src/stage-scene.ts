@@ -8,7 +8,7 @@ import type { ClothCore, ClothModel } from './cloth-field'
 import type { DrawnFrame } from './drawn-face'
 import type { FaceCore, FaceLayer, FaceRenderer } from './drawn-face-layer'
 import type { Eyelid } from './face-life'
-import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
+import type { BodyPart, Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
 import type { Pace } from './frame-rate'
 import type { FlightFrame } from './flight'
 import type { Rect, Size } from './geometry'
@@ -40,7 +40,7 @@ import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 import type { MotionImpact, StageStats } from '../../shared/messages'
 import type { ActionName, FaceName, GestureName, SymbolName } from '../../shared/performances'
 import type { BreathCore } from './breath'
-import type { Inertia, InertiaCore, LiftCore } from './inertia'
+import type { Inertia, InertiaCore, LiftCore, SkirtCore } from './inertia'
 import type { MeshCapture, MeshCore, MeshLayer } from './mesh-deform'
 import type { MotionPart } from './motion-speed'
 import type { Picture } from './model-texture'
@@ -52,7 +52,7 @@ import { AIR_BLINK_MS, AIR_KEEP_MS, AIR_LIMITS, airChannels, airFadeMs, airInUse
 import { createBodyTurn, speakingYaw } from './body-turn'
 import { createBreath, writeBreath } from './breath'
 import { clothLines, clothRuleOf, createClothDeform, measureCloth, NATSUME_CLOTH } from './cloth-field'
-import { createClothSwing } from './cloth-swing'
+import { createClothSwing, createSkirtBlend } from './cloth-swing'
 import { createDrawnFace } from './drawn-face'
 import { createFaceLayer, measureFace, spritesOf, writeFaceParameters } from './drawn-face-layer'
 import { DrawnFaceView } from './drawn-face-view'
@@ -71,7 +71,7 @@ import { createSpeedLines } from './speed-lines'
 import { contactShadow, createShadowFade } from './shadow'
 import { isTextureSwitch, TEXTURE_EVENT } from './texture-events'
 import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from './crossfade'
-import { BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, IDENTITY, isStill, keepInWindow, limitSquash, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
+import { BELT, BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, IDENTITY, isStill, keepInWindow, partOfMesh, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
 import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
 import { artGoesWith, clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, SWAP_FADE_MS, wantedPoseOf } from './gesture'
@@ -81,7 +81,7 @@ import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
 import { findPins, paintFollowsAt, paintLayer } from './hair-paint'
 import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-preview'
 import { createHairSwing, turnKick } from './hair-swing'
-import { createInertia, LOOSE_END, pushPhysics, writeLift } from './inertia'
+import { createInertia, LOOSE_END, pushPhysics, SKIRT_OUTPUT, writeLift, writeSkirtShare } from './inertia'
 import { compose, createBendMemory, createMeshBender, createMeshCapture } from './mesh-deform'
 import { createMotionMeter, createSlowGate, motionPartOf } from './motion-speed'
 import { createOutlineGate } from './outline-gate'
@@ -153,6 +153,8 @@ interface Loaded {
   lids: readonly Eyelid[]
   /** Where the skirt of the model is, or `undefined` when it does not follow her. */
   cloth?: ClothModel
+  /** The drawables that are an arm or a leg, which do not move by their height. */
+  bodyParts?: ReadonlyArray<BodyPart | undefined>
   /** Puts the drawn features on the model, or `undefined` for one that cannot have them. */
   face?: FaceLayer
   /** How far her eyes were open at the last update, which drawn eyes follow. */
@@ -653,6 +655,8 @@ export class StageScene {
   /** The skirt follows her late. See `cloth-swing.ts`. */
   private readonly clothSwing = createClothSwing({ reducedMotion: prefersReducedMotion() })
   private skirtOn = true
+  /** Goes from the springs of the stage to the physics of the model and back, with no jump. */
+  private readonly skirtBlend = createSkirtBlend()
   /** The soft pieces of the hair and the clothes. See `soft.ts`. */
   private readonly soft = createSoftBody({ reducedMotion: prefersReducedMotion() })
   private readonly speedLines = createSpeedLines()
@@ -874,6 +878,8 @@ export class StageScene {
     await pause()
     this.prepareSheen(loaded, images)
     await pause()
+    const drawables = core as unknown as ClothCore
+    loaded.bodyParts = Array.from({ length: drawables.getDrawableCount() }, (_, drawable) => partOfMesh(String(drawables.getDrawableId(drawable)), loaded.pose))
     const clothes = clothRuleOf(loaded.pose)
     if (clothes) {
       ;(core as unknown as { update: () => void }).update()
@@ -893,6 +899,7 @@ export class StageScene {
     const valuesNow = (): ChannelValues => air ? airChannels(this.values) : this.values
     let pullBack: (() => void) | undefined
     const places = placesOf(ids)
+    const modelSkirt = ids.filter(id => SKIRT_OUTPUT.test(id))
     // The idle motion carries the breath, so the SDK breath is replaced, or she would breathe twice. The
     // library calls this slot after it saved the parameters and before the physics, so the hair and the
     // skirt follow the head and the body, and nothing adds up from frame to frame.
@@ -916,6 +923,11 @@ export class StageScene {
       writePose(core, air ? airPoseValues(this.poseValues) : this.poseValues)
       writeWalkStep(core as unknown as WalkCore, this.walkLook)
       this.writePreview(core as unknown as HairCore)
+      // Where the stage swings this skirt, the physics of the model does not swing it a second time. With
+      // reduced motion the springs of the stage stay still, so the model keeps its own. This comes before the
+      // lift, which raises the skirt in a fall.
+      if (!this.reducedMotion && loaded.cloth)
+        writeSkirtShare(core as unknown as SkirtCore, modelSkirt, this.skirtBlend.model)
       writeLift(core as unknown as LiftCore, looseEnds, this.previewPose?.lift || this.thrown.lift)
       const speech = this.speech
       if (speech)
@@ -1207,18 +1219,30 @@ export class StageScene {
     return layer
   }
 
-  /** The move of every point of a model: the skirt and the long hair first, and then the bend of the figure. */
+  /**
+   * The move of every point of a model: the skirt and the long hair first, and then the turn of the figure at
+   * the belt. An arm goes with the upper body in one piece, and neither an arm nor a leg swings with the skirt.
+   */
   private deformOf(loaded: Loaded): Deform | undefined {
     const figure = this.deform
     let cloth: Deform | undefined
-    if (loaded.cloth && this.skirtOn && !this.calm && this.rates.extras) {
-      const state = { ...this.clothSwing.value, hair: this.soft.tail(this.hairSwing.value.long), soft: this.soft.cloth }
+    if (loaded.cloth && this.skirtBlend.share > 0) {
+      const state = this.skirtBlend.show({ ...this.clothSwing.value, hair: this.soft.tail(this.hairSwing.value.long), soft: this.soft.cloth })
       cloth = createClothDeform(clothLines(loaded.cloth, this.toFigure(loaded.model)), state, this.size.height / DESIGN_SIZE.height)
     }
     else if (loaded.seatCloth && this.skirtOn && this.soft.seat !== 0) {
       cloth = createClothDeform(clothLines(loaded.seatCloth, this.toFigure(loaded.model)), { puff: this.soft.seat, sway: 0, hair: 0 }, this.size.height / DESIGN_SIZE.height)
     }
-    return cloth && figure ? (point: Point) => figure(cloth(point)) : cloth ?? figure
+    const both: Deform | undefined = cloth && figure ? (point: Point) => figure(cloth(point)) : cloth ?? figure
+    const parts = loaded.bodyParts
+    if (!both || !parts)
+      return both
+    const whole: Deform = Object.assign((point: Point) => both(point), { top: both.top })
+    const arm = figure?.arm
+    const leg = figure?.leg
+    return Object.assign((point: Point) => whole(point), {
+      forMesh: (drawable: number) => parts[drawable] === 'arm' ? arm : parts[drawable] === 'leg' ? leg : whole,
+    })
   }
 
   /** Moves the springs of the skirt by what her waist and her window do. */
@@ -1230,15 +1254,16 @@ export class StageScene {
       return
     }
     const scale = this.size.height / DESIGN_SIZE.height
-    const waist = { x: body.x + body.width / 2, y: body.y + body.height * 0.72 }
-    // To a song the bend alone moves her waist, and the skirt has to feel that too.
-    const bent = this.groove.awake && this.deform ? this.deform(waist) : waist
-    const now = transformPoint(this.figureNow, this.figurePivot, bent)
+    // The skirt hangs from her belt, so it feels what really moves her belt: a hop, a slide, her upper body
+    // going down. A turn about the belt leaves it where it is, so the turn goes to the skirt by itself.
+    const waist = { x: body.x + body.width / 2, y: body.y + body.height * (1 - BELT) }
+    const now = transformPoint(this.figureNow, this.figurePivot, this.deform ? this.deform(waist) : waist)
     const speed = this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed
     this.clothSwing.step({
       nowMs: this.frameTime,
       moved: { x: (now.x - waist.x) / scale, y: (now.y - waist.y) / scale },
       speed: { x: speed.x / scale, y: speed.y / scale },
+      turn: this.figureNow.bend,
     })
   }
 
@@ -1628,8 +1653,8 @@ export class StageScene {
   // ---------------------------------------------------------------------------
 
   /**
-   * Puts the offsets of the frame on the container of the models, and sets the bend that the draw and the hit
-   * mask use. The hit mask reads the meshes where they are drawn, so it moves with her. Her figure, which the
+   * Puts the offsets of the frame on the container of the models, and sets the turn at the belt that the draw
+   * and the hit mask use. The hit mask reads the meshes where they are drawn, so it moves with her. Her figure, which the
    * main layer stands on the ground, stays as it is.
    */
   private applyFigure(): void {
@@ -1664,8 +1689,9 @@ export class StageScene {
       if (support === 'feet' || support === 'seat') {
         if (this.weight.lean !== 0)
           offsets.bend = (offsets.bend ?? 0) + this.weight.lean * share
+        // A knee under 0 gives: her upper body goes down.
         if (this.weight.knee !== 0)
-          offsets.sy = (offsets.sy ?? 0) + this.weight.knee * share
+          offsets.dip = (offsets.dip ?? 0) - this.weight.knee * share
       }
       // The lean of a walk bends her over her feet. It goes on while she turns back, as it comes out.
       const walkBend = support === 'feet' ? this.walkLook.bend : 0
@@ -1673,7 +1699,7 @@ export class StageScene {
         offsets.bend = (offsets.bend ?? 0) + walkBend
       // While she walks, only her window moves her: a shift of the figure would slide her feet. The bend of her
       // lean moves nothing near them.
-      const wanted = figureTransform(this.walkLook.walking ? { bend: walkBend } : limitSquash(offsets), size.height, support, rect.width, rect.height)
+      const wanted = figureTransform(this.walkLook.walking ? { bend: walkBend } : offsets, size.height, support, rect.width, rect.height)
       // At rest nothing is corrected: she stays where she stands.
       next = isStill(wanted) ? IDENTITY : keepInWindow(wanted, this.figurePivot, rect, size, { spec, free: support === 'air', pinned: support === 'grip' })
       if (this.onBoard && support === 'seat' && geometry)
@@ -1681,7 +1707,7 @@ export class StageScene {
       // The swing turns her and the seat by the same angle about the same point.
       if (this.weight.swing !== 0 && this.onBoard && support === 'seat' && this.hang)
         next = turnAbout(next, this.figurePivot, this.hang, this.weight.swing)
-      deform = createDeform(spec, next.bend, next.bow, next.sway)
+      deform = createDeform(spec, next.bend, next.dip, next.sway)
       this.bendOf = { spec, bend: next.bend }
     }
     this.figureNow = next
@@ -1691,7 +1717,6 @@ export class StageScene {
     const origin = isStill(next) ? { x: 0, y: 0 } : this.figurePivot
     this.figure.pivot.set(origin.x, origin.y)
     this.figure.position.set(origin.x + next.x, origin.y + next.y)
-    this.figure.scale.set(next.scaleX, next.scaleY)
     this.figure.rotation = next.angle
   }
 
@@ -2002,6 +2027,8 @@ export class StageScene {
       this.actionYaw = yaw
       this.turnToYaw()
     }
+    // Before the models, so that their physics and the picture take the same share of the skirt.
+    this.skirtBlend.step(this.skirtOn && !this.calm && this.rates.extras, this.frameTime)
     for (const model of this.visibleModels())
       model.update(deltaMS)
     this.updateCrossfade(deltaMS)
@@ -2066,7 +2093,7 @@ export class StageScene {
       weight: this.weight.swing !== 0 || this.weight.hang !== 0 || this.weight.lean !== 0 || this.weight.knee !== 0,
       symbols: this.symbols.active.length > 0,
       shadow: !grooving && this.shadowFade.moving,
-      skirt: !grooving && this.clothSwing.awake,
+      skirt: !grooving && (this.clothSwing.awake || this.skirtBlend.moving),
       soft: !grooving && this.soft.awake,
       streaks: this.streaking,
       walk: this.walkLook.walking,
@@ -2075,7 +2102,7 @@ export class StageScene {
       align: this.alignment.running,
     }
     // Not even anything slow: then only her breath and the air move her.
-    this.quiet = !grooving && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && !Object.values(moving).some(Boolean)
+    this.quiet = !grooving && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.skirtBlend.moving && !this.soft.awake && !Object.values(moving).some(Boolean)
     if (this.slowBody) {
       for (const name of REST_WHEN_BODY_SLOW)
         moving[name] = false
@@ -2709,6 +2736,7 @@ export class StageScene {
       this.symbols.clear()
       this.speedLines.clear()
       this.clothSwing.stop()
+      this.skirtBlend.reset()
       this.soft.stop()
       this.symbolView.clear(this.size, this.resolution)
     }
