@@ -142,6 +142,14 @@ describe('her bones do not give (PRO-1345)', () => {
     for (const id of ['ArtMeshFootwearL', 'ArtMeshLegwearR2', 'ArtMesh_leg_front'])
       expect(partOfMesh(id, 'standing'), id).toBe('leg')
     expect(partOfMesh('ArtMeshHandwearL2', 'sit')).toBe('arm')
+    // The three models of a throw name theirs otherwise.
+    for (const pose of ['toss_up', 'fall_flail', 'land_cushion']) {
+      for (const id of ['ArtMesh_left_0_0', 'ArtMesh_right_0_2'])
+        expect(partOfMesh(id, pose), id).toBe('arm')
+      expect(partOfMesh('ArtMesh_legL_1_0', pose)).toBe('leg')
+      for (const id of ['ArtMesh_dress_1_0', 'ArtMesh_lining_0_0', 'ArtMesh_hair_2_1'])
+        expect(partOfMesh(id, pose), id).toBeUndefined()
+    }
     // The extra layers are heels while she stands, and hands and what they hold in the other poses.
     expect(partOfMesh('ArtMeshLayer1', 'standing')).toBe('leg')
     expect(partOfMesh('ArtMeshLayer1', 'sit')).toBe('arm')

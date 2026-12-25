@@ -201,17 +201,20 @@ the stage draws at its moving rate.
 - **Contact shadow.** `shadow.ts` and `shadow-view.ts`: a soft ellipse behind her, under her feet or on her seat.
   It is not part of the hit mask. She has none while she is held or in the air.
 - **Skirt.** `cloth-swing.ts` has two springs that her motion kicks: the skirt blows out in a fall, goes down on a
-  landing, stays behind when she sets off, and swings out on a turn. A kick comes in over `SKIRT.kickMs`, the
-  springs take steps of the same length at every refresh rate, and after it passes its rest it comes back once at
-  the most. `cloth-field.ts` puts them on the picture as one smooth move below the waist, of every mesh, so no seam
+  landing, stays behind when she sets off or leans her upper body over, and swings out on a turn. A turn at the belt
+  leaves the belt where it is, so the change of that turn kicks the sway by itself (`SKIRT.leanKick`): the hem goes
+  the other way, a little late. A kick comes in over `SKIRT.kickMs`, the springs take steps of the same length at
+  every refresh rate, and after it passes its rest it comes back once at the most. `cloth-field.ts` puts them on the picture as one smooth move below the waist, of every mesh, so no seam
   can open, whatever is painted where. Her legs stay. The bow lags a little. In the side and back directions the
   long hair swings by the same kind of move, with the pendulum of the hair. A sitting skirt only falls in and
   spreads as she sits down.
 - **One skirt, one swing.** The physics of the model swings the skirt too, by the same body angles. While the
   springs above run, the stage leaves `MODEL_SKIRT_SHARE` (none) of what the model wrote to its skirt parameters
   (`writeSkirtShare`), so that the two do not add up; the lift of a fall comes after that and stays. In a quiet
-  time, in the low tier, with reduced motion, with the skirt switched off, and on art that the stage does not
-  swing (the seat and the air), the model keeps its own.
+  time, in a game, in the low tier, with the skirt switched off, the model takes its skirt back over
+  `SKIRT.handoverMs` while the picture of the springs goes to rest (`createSkirtBlend`), and gives it up the same
+  way, so no frame jumps. With reduced motion, and on art that the stage does not swing (the seat and the air), the
+  model keeps its own.
 - **Soft motion.** `soft.ts`, with the rows of springs of `follow.ts`. Each lock is four pieces from its root to its
   tip, each later and wider than the one above, and the left, middle, and right of the head are not in step. The
   hem has five places, so a wave runs along it, and the frill, the apron, the bow, the cuffs, and the headband each

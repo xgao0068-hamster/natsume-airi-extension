@@ -1,11 +1,16 @@
-import type { ClothLines } from './cloth-field'
-import type { Point } from './figure-motion'
+import type { ClothLines, ClothState } from './cloth-field'
+import type { BodyValues, Point } from './figure-motion'
 
 import { describe, expect, it } from 'vitest'
 
+import { ACTION_MS } from '../../shared/performances'
 import { createClothDeform } from './cloth-field'
-import { createClothSwing } from './cloth-swing'
+import { createClothSwing, createSkirtBlend } from './cloth-swing'
+import { DESIGN_SIZE, figureTransform } from './figure-motion'
+import { createGroove } from './groove'
+import { createPerformer } from './performer'
 import { createSoftBody } from './soft'
+import { SKIRT } from './softness'
 
 /** The places of the front model in a window of the design size. */
 const LINES: ClothLines = { x: 108, half: 70, waist: 178, hem: 254, sole: 283, legs: 16, chin: undefined, hairSide: 0, bow: { x: 108, y: 165, radius: 9 } }
@@ -108,5 +113,128 @@ describe.each(Object.entries(KICKS))('the skirt and the small cloth after %s (PR
         expect(Math.max(...values) - Math.min(...values), `${name} at ${at}`).toBeLessThanOrEqual(kick.apart)
       }
     }
+  })
+})
+
+/**
+ * Her skirt while her body moves as `body` says for `ms`, at 60 frames a second: how far the hem goes to the
+ * side. Her upper body turns about the belt, so the belt itself stays where it is.
+ */
+function follow(body: (atMs: number) => BodyValues, ms: number): Array<{ at: number, hem: number }> {
+  const swing = createClothSwing()
+  const soft = createSoftBody()
+  return Array.from({ length: Math.round(ms * 60 / 1000) + 1 }, (_, i) => {
+    const at = i * 1000 / 60
+    const turn = figureTransform(body(at), DESIGN_SIZE.height, 'feet', 129.6, 261).bend
+    swing.step({ nowMs: at, moved: NONE, speed: NONE, turn })
+    soft.step({ nowMs: at, swing: { long: 0, short: 0, lift: 0 }, skirt: swing.value, calm: false, allow: { segments: true, breeze: false } })
+    const deform = createClothDeform(LINES, { ...swing.value, hair: 0, soft: soft.cloth }, 1)
+    const hem = deform ? deform({ ...PLACES.hemLeft! }).x - PLACES.hemLeft!.x : 0
+    return { at, hem }
+  })
+}
+
+describe('the skirt and a turn of her upper body (PRO-1345)', () => {
+  it('moves with a sway to music, and swings back once at the most when she stops', () => {
+    const groove = createGroove()
+    groove.set({ move: 'sway', bpm: 90, level: 1, relax: 0 })
+    let held: BodyValues | undefined
+    const frames = follow((at) => {
+      const { body } = groove.step(at)
+      // She stops dead in the middle of a move, which is the hardest stop there is.
+      if (at >= 6000)
+        held ??= body
+      return held ?? body
+    }, 9000)
+    const dancing = frames.filter(frame => frame.at >= 2000 && frame.at < 6000).map(frame => frame.hem)
+    expect(Math.max(...dancing)).toBeGreaterThanOrEqual(1)
+    expect(Math.min(...dancing)).toBeLessThanOrEqual(-1)
+    // The side that the hem is on, and one back.
+    expect(swings(frames.filter(frame => frame.at >= 6000).map(frame => frame.hem), 0.25)).toBeLessThanOrEqual(2)
+    expect(Math.abs(frames.at(-1)!.hem)).toBeLessThan(0.1)
+  })
+
+  it('moves with a tilt of her body, and swings back once at the most when she is up again', () => {
+    const performer = createPerformer({ random: () => 0.5 })
+    let played = false
+    const frames = follow((at) => {
+      if (!played && at >= 500) {
+        played = true
+        performer.play('tiltLeft', at)
+      }
+      return performer.step(at).body
+    }, 500 + ACTION_MS.tiltLeft + 3000)
+    expect(Math.max(...frames.map(frame => Math.abs(frame.hem)))).toBeGreaterThanOrEqual(1.5)
+    const after = frames.filter(frame => frame.at >= 500 + ACTION_MS.tiltLeft).map(frame => frame.hem)
+    expect(swings(after, 0.25)).toBeLessThanOrEqual(2)
+    expect(Math.abs(frames.at(-1)!.hem)).toBeLessThan(0.1)
+  })
+})
+
+describe('the change to the physics of the model and back (PRO-1345)', () => {
+  const OUT: ClothState = { puff: 0.5, sway: 3, hair: 0.2 }
+  const REST: ClothState = { puff: 0, sway: 0, hair: 0 }
+
+  /**
+   * The share of the model and the sway that shows, at `hz` frames a second. The springs have `OUT` until the
+   * stage is first not to swing the skirt, and rest from then on, as they do in the scene.
+   */
+  function run(wanted: (atMs: number) => boolean, hz = 60): Array<{ at: number, model: number, sway: number, moving: boolean }> {
+    const blend = createSkirtBlend()
+    let stopped = false
+    return Array.from({ length: 2 * hz + 1 }, (_, i) => {
+      const at = i * 1000 / hz
+      blend.step(wanted(at), at)
+      stopped ||= !wanted(at)
+      const sway = blend.share > 0 ? blend.show(stopped ? REST : OUT).sway : 0
+      return { at, model: blend.model, sway, moving: blend.moving }
+    })
+  }
+
+  /** The most that a value changes from one frame to the next. */
+  function jump(values: readonly number[]): number {
+    return Math.max(...values.slice(1).map((value, i) => Math.abs(value - values[i]!)))
+  }
+
+  /** No frame may take more than this share of the whole way, at 60 frames a second. */
+  const step = 1.6 * 1000 / 60 / SKIRT.handoverMs
+
+  it('takes the first frame as it is', () => {
+    expect(run(() => true)[0]).toMatchObject({ model: 0, sway: 3, moving: false })
+    expect(run(() => false)[0]).toMatchObject({ model: 1, sway: 0, moving: false })
+  })
+
+  it('lets the picture go and the model come in, with no jump', () => {
+    const frames = run(at => at < 1000)
+    expect(jump(frames.map(frame => frame.sway))).toBeLessThanOrEqual(3 * step)
+    expect(jump(frames.map(frame => frame.model))).toBeLessThanOrEqual(step)
+    expect(frames.find(frame => frame.at >= 1100)!.moving).toBe(true)
+    expect(frames.at(-1)).toMatchObject({ model: 1, sway: 0, moving: false })
+  })
+
+  it('goes back to the stage with no jump, also when the way out is not at its end', () => {
+    for (const back of [1100, 1600]) {
+      const frames = run(at => at < 1000 || at >= back)
+      expect(jump(frames.map(frame => frame.sway)), `${back}`).toBeLessThanOrEqual(3 * step)
+      expect(jump(frames.map(frame => frame.model)), `${back}`).toBeLessThanOrEqual(step)
+      expect(frames.at(-1)!.model).toBeCloseTo(0)
+    }
+  })
+
+  it('takes the same time at 60 and 144 frames a second', () => {
+    const at = (hz: number): number => run(time => time < 1000, hz).find(frame => frame.at >= 1200)!.model
+    expect(Math.abs(at(60) - at(144))).toBeLessThanOrEqual(0.05)
+  })
+
+  it('keeps a copy of what it showed, for the springs reuse their lists', () => {
+    const blend = createSkirtBlend()
+    const hem = [1, 1, 1, 1, 1]
+    const none = { puff: 0, sway: 0 }
+    const state: ClothState = { puff: 0, sway: 2, hair: 0, soft: { puff: hem, sway: hem, breeze: hem, frill: none, apron: none, bow: none } }
+    blend.step(true, 0)
+    blend.show(state)
+    hem.fill(0)
+    blend.step(false, SKIRT.handoverMs / 2)
+    expect(blend.show(REST)).toMatchObject({ sway: 1, soft: { sway: [0.5, 0.5, 0.5, 0.5, 0.5] } })
   })
 })

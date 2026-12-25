@@ -104,6 +104,18 @@ export const SKIRT = Object.freeze({
   turnSway: 2.6,
   /** A skirt that is blown out, as in a curtsy, gets this much of its share, for what the slow coming in takes. */
   swell: 1.35,
+  /**
+   * The upper body turns at the belt, so the belt stays and gives no kick. So the change of the turn kicks the
+   * sway itself: this much speed for each radian, the other way. A larger number swings the hem further behind.
+   */
+  leanKick: 750,
+  /** A turn slower than this, in radians per second, does not keep the skirt drawn at the full rate. */
+  leanSeen: 0.03,
+  /**
+   * How long the skirt takes to go from the springs of the stage to the physics of the model, and back, in
+   * milliseconds: when a quiet time or a game begins, or the skirt is switched off, nothing jumps.
+   */
+  handoverMs: 400,
 })
 
 /**

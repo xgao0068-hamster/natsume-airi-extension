@@ -52,7 +52,7 @@ import { AIR_BLINK_MS, AIR_KEEP_MS, AIR_LIMITS, airChannels, airFadeMs, airInUse
 import { createBodyTurn, speakingYaw } from './body-turn'
 import { createBreath, writeBreath } from './breath'
 import { clothLines, clothRuleOf, createClothDeform, measureCloth, NATSUME_CLOTH } from './cloth-field'
-import { createClothSwing } from './cloth-swing'
+import { createClothSwing, createSkirtBlend } from './cloth-swing'
 import { createDrawnFace } from './drawn-face'
 import { createFaceLayer, measureFace, spritesOf, writeFaceParameters } from './drawn-face-layer'
 import { DrawnFaceView } from './drawn-face-view'
@@ -87,7 +87,7 @@ import { createMotionMeter, createSlowGate, motionPartOf } from './motion-speed'
 import { createOutlineGate } from './outline-gate'
 import { refineCore } from './mesh-refine'
 import { createSoftBody, wearLayer, wornParts } from './soft'
-import { MODEL_SKIRT_SHARE, REFINE } from './softness'
+import { REFINE } from './softness'
 import { clearMask, createMask, fillMesh, maskContains, maskToRects } from './hit-mask'
 import { computeModelFit } from './model-fit'
 import { mouthOpenAt } from './mouth'
@@ -655,6 +655,8 @@ export class StageScene {
   /** The skirt follows her late. See `cloth-swing.ts`. */
   private readonly clothSwing = createClothSwing({ reducedMotion: prefersReducedMotion() })
   private skirtOn = true
+  /** Goes from the springs of the stage to the physics of the model and back, with no jump. */
+  private readonly skirtBlend = createSkirtBlend()
   /** The soft pieces of the hair and the clothes. See `soft.ts`. */
   private readonly soft = createSoftBody({ reducedMotion: prefersReducedMotion() })
   private readonly speedLines = createSpeedLines()
@@ -924,8 +926,8 @@ export class StageScene {
       // Where the stage swings this skirt, the physics of the model does not swing it a second time. With
       // reduced motion the springs of the stage stay still, so the model keeps its own. This comes before the
       // lift, which raises the skirt in a fall.
-      if (!this.reducedMotion && this.swingsSkirt(loaded))
-        writeSkirtShare(core as unknown as SkirtCore, modelSkirt, MODEL_SKIRT_SHARE)
+      if (!this.reducedMotion && loaded.cloth)
+        writeSkirtShare(core as unknown as SkirtCore, modelSkirt, this.skirtBlend.model)
       writeLift(core as unknown as LiftCore, looseEnds, this.previewPose?.lift || this.thrown.lift)
       const speech = this.speech
       if (speech)
@@ -1217,11 +1219,6 @@ export class StageScene {
     return layer
   }
 
-  /** Whether the stage swings the skirt of this model now. */
-  private swingsSkirt(loaded: Loaded): boolean {
-    return loaded.cloth !== undefined && this.skirtOn && !this.calm && this.rates.extras
-  }
-
   /**
    * The move of every point of a model: the skirt and the long hair first, and then the turn of the figure at
    * the belt. An arm goes with the upper body in one piece, and neither an arm nor a leg swings with the skirt.
@@ -1229,8 +1226,8 @@ export class StageScene {
   private deformOf(loaded: Loaded): Deform | undefined {
     const figure = this.deform
     let cloth: Deform | undefined
-    if (loaded.cloth && this.swingsSkirt(loaded)) {
-      const state = { ...this.clothSwing.value, hair: this.soft.tail(this.hairSwing.value.long), soft: this.soft.cloth }
+    if (loaded.cloth && this.skirtBlend.share > 0) {
+      const state = this.skirtBlend.show({ ...this.clothSwing.value, hair: this.soft.tail(this.hairSwing.value.long), soft: this.soft.cloth })
       cloth = createClothDeform(clothLines(loaded.cloth, this.toFigure(loaded.model)), state, this.size.height / DESIGN_SIZE.height)
     }
     else if (loaded.seatCloth && this.skirtOn && this.soft.seat !== 0) {
@@ -1258,7 +1255,7 @@ export class StageScene {
     }
     const scale = this.size.height / DESIGN_SIZE.height
     // The skirt hangs from her belt, so it feels what really moves her belt: a hop, a slide, her upper body
-    // going down or aside. A turn about the belt leaves it where it is.
+    // going down. A turn about the belt leaves it where it is, so the turn goes to the skirt by itself.
     const waist = { x: body.x + body.width / 2, y: body.y + body.height * (1 - BELT) }
     const now = transformPoint(this.figureNow, this.figurePivot, this.deform ? this.deform(waist) : waist)
     const speed = this.previewPose?.wind ? { x: this.previewPose.wind, y: 0 } : this.windowSpeed
@@ -1266,6 +1263,7 @@ export class StageScene {
       nowMs: this.frameTime,
       moved: { x: (now.x - waist.x) / scale, y: (now.y - waist.y) / scale },
       speed: { x: speed.x / scale, y: speed.y / scale },
+      turn: this.figureNow.bend,
     })
   }
 
@@ -2029,6 +2027,8 @@ export class StageScene {
       this.actionYaw = yaw
       this.turnToYaw()
     }
+    // Before the models, so that their physics and the picture take the same share of the skirt.
+    this.skirtBlend.step(this.skirtOn && !this.calm && this.rates.extras, this.frameTime)
     for (const model of this.visibleModels())
       model.update(deltaMS)
     this.updateCrossfade(deltaMS)
@@ -2093,7 +2093,7 @@ export class StageScene {
       weight: this.weight.swing !== 0 || this.weight.hang !== 0 || this.weight.lean !== 0 || this.weight.knee !== 0,
       symbols: this.symbols.active.length > 0,
       shadow: !grooving && this.shadowFade.moving,
-      skirt: !grooving && this.clothSwing.awake,
+      skirt: !grooving && (this.clothSwing.awake || this.skirtBlend.moving),
       soft: !grooving && this.soft.awake,
       streaks: this.streaking,
       walk: this.walkLook.walking,
@@ -2102,7 +2102,7 @@ export class StageScene {
       align: this.alignment.running,
     }
     // Not even anything slow: then only her breath and the air move her.
-    this.quiet = !grooving && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.soft.awake && !Object.values(moving).some(Boolean)
+    this.quiet = !grooving && !this.thrown.active && !this.hairSwing.awake && !this.clothSwing.awake && !this.skirtBlend.moving && !this.soft.awake && !Object.values(moving).some(Boolean)
     if (this.slowBody) {
       for (const name of REST_WHEN_BODY_SLOW)
         moving[name] = false
@@ -2736,6 +2736,7 @@ export class StageScene {
       this.symbols.clear()
       this.speedLines.clear()
       this.clothSwing.stop()
+      this.skirtBlend.reset()
       this.soft.stop()
       this.symbolView.clear(this.size, this.resolution)
     }

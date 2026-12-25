@@ -164,7 +164,8 @@ export type BodyPart = 'arm' | 'leg'
 export function partOfMesh(id: string, pose: string): BodyPart | undefined {
   if (/^ArtMesh(?:Footwear|Legwear|_leg)/.test(id))
     return 'leg'
-  if (/^ArtMeshHandwear/.test(id))
+  // The three models of a throw name their arms by the side alone.
+  if (/^ArtMesh(?:Handwear|_left_|_right_)/.test(id))
     return 'arm'
   if (/^ArtMeshLayer/.test(id))
     return pose === 'standing' ? 'leg' : 'arm'

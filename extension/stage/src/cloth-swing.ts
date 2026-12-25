@@ -1,14 +1,16 @@
 /**
  * How the skirt is off its rest: two damped springs that her motion kicks. `puff` blows it out in a fall,
  * presses it down when she lands or takes off, and lets it come back. `sway` leaves the hem behind when she
- * goes to a side, and swings it out and back when she turns. `cloth-field.ts` puts the two on the picture.
+ * goes to a side or leans her upper body over, and swings it out and back when she turns. `cloth-field.ts` puts
+ * the two on the picture.
  *
  * It does not touch Live2D, so a test can run it.
  */
 
+import type { ClothState } from './cloth-field'
 import type { Spring } from './spring'
 
-import { CLOTH_SEEN, POSE_KICKS, SKIRT } from './softness'
+import { CLOTH_SEEN, MODEL_SKIRT_SHARE, POSE_KICKS, SKIRT } from './softness'
 import { restingSpring, stepSpring } from './spring'
 
 /** At this speed of a fall, in design points per second, the air holds the skirt all the way out. */
@@ -29,6 +31,8 @@ export interface ClothSwingInput {
   moved: { x: number, y: number }
   /** The speed of the whole window, in points of the design window per second. */
   speed: { x: number, y: number }
+  /** How far her upper body is turned at the belt, in radians, to the right. */
+  turn?: number
 }
 
 function clamp(value: number, low: number, high: number): number {
@@ -58,6 +62,7 @@ export function createClothSwing(options: { reducedMotion?: boolean } = {}) {
   let lastAt: number | undefined
   let place = { x: 0, y: 0 }
   let speed = { x: 0, y: 0 }
+  let turned = 0
   let awake = false
 
   /** Adds a kick, which comes in over the next steps. A stop on the way down presses less than a jolt blows out. */
@@ -99,6 +104,7 @@ export function createClothSwing(options: { reducedMotion?: boolean } = {}) {
       if (!(gap > 0) || gap > PAUSE_MS) {
         place = { ...input.moved }
         speed = { ...input.speed }
+        turned = input.turn ?? 0
         return
       }
       const share = 1 - Math.exp(-gap / SMOOTH_MS)
@@ -107,8 +113,11 @@ export function createClothSwing(options: { reducedMotion?: boolean } = {}) {
         y: speed.y + ((input.moved.y - place.y) / gap * 1000 + input.speed.y - speed.y) * share,
       }
       place = { ...input.moved }
+      const lean = (input.turn ?? 0) - turned
+      turned = input.turn ?? 0
+      const leaning = Math.abs(lean) / gap * 1000 > SKIRT.leanSeen
       // A stop on the way down has a gain under 0: the skirt goes on down, and covers her.
-      kick((next.y - speed.y) * SKIRT.puffKick, -(next.x - speed.x) * SKIRT.swayKick)
+      kick((next.y - speed.y) * SKIRT.puffKick, -(next.x - speed.x) * SKIRT.swayKick - lean * SKIRT.leanKick)
       speed = next
       const fall = clamp(input.speed.y / FULL_FALL, -RISE_PRESS, 1)
       const wind = clamp(-input.speed.x / FULL_WIND, -1, 1) * MAX_SWAY
@@ -124,10 +133,11 @@ export function createClothSwing(options: { reducedMotion?: boolean } = {}) {
         stepSpring(sway, wind, SKIRT.stepMs, SKIRT.swayOmega, SKIRT.swayDamping)
       }
       const pushed = Math.abs(push.puff) > 0.2 || Math.abs(push.sway) > 1.2
-      if (!pushed)
+      // While she leans over, what is small is the beginning of a move, and is not thrown away.
+      if (!pushed && !leaning)
         push.puff = push.sway = 0
       const puffing = settle(puff, fall, 0.02, 0.2, CLOTH_SEEN.puff)
-      const swaying = settle(sway, wind, 0.12, 1.2, CLOTH_SEEN.sway)
+      const swaying = leaning || settle(sway, wind, 0.12, 1.2, CLOTH_SEEN.sway)
       awake = pushed || puffing || swaying
       // A spring that has arrived is exactly there; else the frame shows the place between the last two steps.
       const at = owed / SKIRT.stepMs
@@ -158,3 +168,73 @@ export function createClothSwing(options: { reducedMotion?: boolean } = {}) {
 }
 
 export type ClothSwing = ReturnType<typeof createClothSwing>
+
+/** All of what the skirt shows, times `share`. */
+function shareOf(state: Readonly<ClothState>, share: number): ClothState {
+  const times = (values: readonly number[]): number[] => values.map(value => value * share)
+  const part = (off: { puff: number, sway: number }) => ({ puff: off.puff * share, sway: off.sway * share })
+  const { soft } = state
+  return {
+    puff: state.puff * share,
+    sway: state.sway * share,
+    hair: state.hair * share,
+    soft: soft && { puff: times(soft.puff), sway: times(soft.sway), frill: part(soft.frill), apron: part(soft.apron), bow: part(soft.bow), breeze: times(soft.breeze) },
+  }
+}
+
+/**
+ * Who swings the skirt: the springs of the stage, or the physics of the model. The one takes over from the other
+ * over `SKIRT.handoverMs`, so that no frame jumps. On the way out the stage keeps the picture that it had and
+ * lets it go back to rest, for its springs stop at once. A way out goes to its end before the way back begins.
+ */
+export function createSkirtBlend() {
+  let at = 0
+  let lastAt: number | undefined
+  let leaving = false
+  let moving = false
+  let held: ClothState | undefined
+  const share = (): number => at * at * (3 - 2 * at)
+  return {
+    /** Whether the change is under way. The stage draws at its full rate then. */
+    get moving(): boolean {
+      return moving
+    },
+    /** How much of the skirt the stage swings, from 0 to 1. */
+    get share(): number {
+      return share()
+    },
+    /** How much of what the physics of the model writes to the skirt stays. */
+    get model(): number {
+      return 1 + (MODEL_SKIRT_SHARE - 1) * share()
+    },
+    /** `wanted` is whether the stage is to swing the skirt now. The first frame takes it at once. */
+    step(wanted: boolean, nowMs: number): void {
+      const gap = lastAt === undefined ? undefined : Math.max(0, nowMs - lastAt)
+      lastAt = nowMs
+      if (gap === undefined) {
+        at = wanted ? 1 : 0
+        leaving = moving = false
+        return
+      }
+      leaving = at > 0 && (leaving || !wanted)
+      const way = wanted && !leaving ? 1 : -1
+      at = Math.max(0, Math.min(1, at + way * gap / SKIRT.handoverMs))
+      if (at === 0)
+        leaving = false
+      moving = at !== (wanted ? 1 : 0)
+    },
+    /** What the stage shows of its skirt, of what its springs have `now`. */
+    show(now: Readonly<ClothState>): ClothState {
+      if (!leaving || !held)
+        held = shareOf(now, 1)
+      return shareOf(held, share())
+    },
+    /** She is hidden: the next frame begins again. */
+    reset(): void {
+      at = 0
+      lastAt = undefined
+      leaving = moving = false
+      held = undefined
+    },
+  }
+}
