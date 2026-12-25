@@ -58,10 +58,14 @@ final class Voiceprint {
     private let extractor: OpaquePointer
     private let profiles: [String: [Float]]
 
-    init(model: String, profile: String) throws {
-        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: profile)))
-        guard let record = json as? [String: Any] else { throw SpeechError.profile }
-        let devices = record["devices"] as? [String: [String: Any]] ?? ["未知设备": record]
+    // Without a profile it only makes embeddings, for a new one.
+    init(model: String, profile: String?) throws {
+        var devices: [String: [String: Any]] = [:]
+        if let profile: String = profile {
+            let json = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: profile)))
+            guard let record = json as? [String: Any] else { throw SpeechError.profile }
+            devices = record["devices"] as? [String: [String: Any]] ?? ["未知设备": record]
+        }
         let strings = ConfigStrings()
         var config = SherpaOnnxSpeakerEmbeddingExtractorConfig()
         config.model = try strings.add(existing(model))
@@ -85,8 +89,8 @@ final class Voiceprint {
         return norm.isFinite && norm > 0 ? vector.map { $0 / norm } : nil
     }
 
-    func score(_ samples: [Float]) -> (value: Float, device: String)? {
-        guard samples.count >= sampleRate / 2, !profiles.isEmpty,
+    func embed(_ samples: [Float]) -> [Float]? {
+        guard samples.count >= sampleRate / 2,
               let stream = SherpaOnnxSpeakerEmbeddingExtractorCreateStream(extractor) else { return nil }
         defer { SherpaOnnxDestroyOnlineStream(stream) }
         SherpaOnnxOnlineStreamAcceptWaveform(stream, Int32(sampleRate), samples, Int32(samples.count))
@@ -95,7 +99,11 @@ final class Voiceprint {
               let embedding = SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(extractor, stream) else { return nil }
         defer { SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding(embedding) }
         let dimension = Int(SherpaOnnxSpeakerEmbeddingExtractorDim(extractor))
-        guard let vector = Self.normalized(Array(UnsafeBufferPointer(start: embedding, count: dimension))) else { return nil }
+        return Self.normalized(Array(UnsafeBufferPointer(start: embedding, count: dimension)))
+    }
+
+    func score(_ samples: [Float]) -> (value: Float, device: String)? {
+        guard !profiles.isEmpty, let vector: [Float] = embed(samples) else { return nil }
         return profiles.sorted(by: { $0.key < $1.key }).map { device, profile in
             (value: zip(vector, profile).reduce(Float(0)) { $0 + $1.0 * $1.1 }, device: device)
         }.max { $0.value < $1.value }
