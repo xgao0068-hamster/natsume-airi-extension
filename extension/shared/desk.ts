@@ -115,6 +115,8 @@ export const deskConfigEntries = {
   wechat: optional(boolean()),
   wechatQuiet: optional(boolean()),
   wechatCall: optional(boolean()),
+  /** `wechat.night`: without Hammerspoon, it is read from here and not from its states. */
+  wechatNight: optional(boolean()),
   /** `reminders.alert`: the line when a reminder is due. */
   reminderAlert: optional(boolean()),
   /** `desktop.eventLead`: the minutes before an event. 0: no line. */

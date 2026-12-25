@@ -61,6 +61,7 @@ export const DEFAULT_CONFIG: Readonly<DeskConfig> = Object.freeze({
   wechat: true,
   wechatQuiet: true,
   wechatCall: true,
+  wechatNight: true,
   reminderAlert: true,
   eventLead: 10,
   notice: true,

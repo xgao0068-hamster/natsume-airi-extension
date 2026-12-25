@@ -17,7 +17,8 @@ interface PageSource {
   title: string
   note: string
   category?: string
-  groups: Array<{ id: string, name?: string, note?: string, sub?: boolean, fold?: boolean, entries: Array<string | { block: string }> }>
+  /** `hs`: only Hammerspoon reads these rows. They are on the window while it listens. */
+  groups: Array<{ id: string, name?: string, note?: string, sub?: boolean, fold?: boolean, hs?: boolean, entries: Array<string | { block: string }> }>
 }
 
 /** The blocks that are about this Mac only: the window marks them so. */
@@ -41,7 +42,7 @@ export interface PanelFacts {
   hidden: boolean
   cache: string
   keys: Readonly<Partial<Record<KeyName, KeyState>>>
-  files: { settings: string, logs: string }
+  files: { settings: string, logs: string, vocab?: string }
   errors: Readonly<Record<string, string>>
   page?: string
   /** Whether Hammerspoon is there to open its old panel. */
@@ -81,7 +82,7 @@ export function panelState(all: Values, facts: PanelFacts) {
   const localNames: string[] = []
   const built = (pages as PageSource[]).map(page => ({
     ...page,
-    groups: page.groups.map((group) => {
+    groups: page.groups.filter(group => !group.hs || facts.oldPanel).map((group) => {
       const items: ReturnType<typeof row>[] = []
       const entries: Array<{ key?: string, block?: string, localOnly?: boolean }> = []
       for (const entry of group.entries) {

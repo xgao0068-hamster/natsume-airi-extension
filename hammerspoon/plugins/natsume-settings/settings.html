@@ -832,7 +832,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       case 'preview': return previewHtml(s.preview);
       case 'keys': return s.keys ? keyRow('fish', 'Fish Audio', s.keys.fish) + keyRow('deepseek', 'DeepSeek', s.keys.deepseek) + keyRow('soniox', 'Soniox', s.keys.soniox) : '';
       // Only the window in AIRI sends this block: the rest is still set in the old panel.
-      case 'hs.panel': return item('Hammerspoon 的设置面板', '声纹、本机语音环境、语音词表、右键菜单、插件这些还在那里改', '<button class="btn" data-act="hsPanel">打开旧面板</button>', null, 'hs.panel');
+      case 'hs.panel': return item('Hammerspoon 的设置面板', '声纹、本机语音环境这些还在那里改；停用 Hammerspoon 后这一项就没有了', '<button class="btn" data-act="hsPanel">打开旧面板</button>', null, 'hs.panel');
       case 'files': return s.files ? (
         item('设置', '', `<button class="btn" data-open="settings">用文本编辑器打开</button><span class="path">${pathHtml(s.files.settings)}</span>`) +
         (s.files.vocab ? item('语音词表', '', `<button class="btn" data-open="vocab">用文本编辑器打开</button><span class="path">${pathHtml(s.files.vocab)}</span>`) : '') +

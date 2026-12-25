@@ -1,8 +1,11 @@
 # Batch 7: the settings, and the end of Hammerspoon (PRO-1332)
 
 This batch has two parts. The first one is here: where each file of Hammerspoon goes, the settings store in the
-extension, and the settings window. The second one (the switch that stops Hammerspoon, the way back, and the
-login item) comes after batches 3 to 6 are merged. The `file:line` numbers are those of commit `4a35a2e`.
+extension, and the settings window. The second one, the switch that stops Hammerspoon and the way back, is in
+`hammerspoon-retire.md`. The `file:line` numbers are those of commit `4a35a2e`.
+
+The table is as of the second part: batches 1 to 5 are done, and batch 6 is done up to its last part, which
+connects the listening. The switch refuses until `moved` answers with `listen`.
 
 ## Every file of `hammerspoon/core` and `hammerspoon/plugins`
 
@@ -13,14 +16,14 @@ Paths are below `hammerspoon/`. A file that no card names is put by what uses it
 | Batch 1 (PRO-1244): voice. Done | 9 |
 | Batch 2 (PRO-1251): status observers. Done | 19 |
 | Music and osu! (PRO-1264). Done | 3 |
-| Batch 3 (PRO-1328): commands, Claude, downloads, osu!, study, tally | 17 |
-| Batch 4 (PRO-1329): reminders, calendar, option cards | 20 |
-| Batch 5 (PRO-1330): menu, clock, keys, WeChat, windows | 20 |
+| Batch 3 (PRO-1328): commands, Claude, downloads, osu!, study, tally. Done | 17 |
+| Batch 4 (PRO-1329): reminders, calendar, option cards. Done | 20 |
+| Batch 5 (PRO-1330): menu, clock, keys, WeChat, windows. Done | 20 |
 | Batch 6 (PRO-1331): listening | 64 |
-| Batch 7 (PRO-1332): settings | 12 |
+| Batch 7 (PRO-1332): settings, and the switch | 13 |
 | Not moved | 77 |
-| Deleted when Hammerspoon stops | 67 |
-| All | 308 |
+| Not used after Hammerspoon stops; kept for the way back | 67 |
+| All | 309 |
 
 ### Batch 1 (PRO-1244): voice. Done
 
@@ -45,7 +48,7 @@ Paths are below `hammerspoon/`. A file that no card names is put by what uses it
 | `plugins/natsume-desktop/` | `music_spec.lua` | done |
 | `plugins/natsume-desktop/watch/` | `music.lua` | done |
 
-### Batch 3 (PRO-1328): commands, Claude, downloads, osu!, study, tally
+### Batch 3 (PRO-1328): commands, Claude, downloads, osu!, study, tally. Done
 
 | Folder | Files | Note |
 | --- | --- | --- |
@@ -54,7 +57,7 @@ Paths are below `hammerspoon/`. A file that no card names is put by what uses it
 | `plugins/natsume-desktop/watch/` | `claude.lua` `files.lua` `shell.lua` `study.lua` `tally.lua` |  |
 | `plugins/natsume-desktop/watch/` | `osu.lua` | music and osu! did the reactions; the summary, history, and import are batch 3 |
 
-### Batch 4 (PRO-1329): reminders, calendar, option cards
+### Batch 4 (PRO-1329): reminders, calendar, option cards. Done
 
 | Folder | Files | Note |
 | --- | --- | --- |
@@ -64,7 +67,9 @@ Paths are below `hammerspoon/`. A file that no card names is put by what uses it
 | `plugins/natsume-reminders/test/` | `EventKitStub.swift` |  |
 | `plugins/natsume/` | `ledger.lua` `ledger_spec.lua` | new in batch 4: the Hammerspoon side of the list of what is done |
 
-### Batch 5 (PRO-1330): menu, clock, keys, WeChat, windows
+### Batch 5 (PRO-1330): menu, clock, keys, WeChat, windows. Done
+
+The extension draws the menu in the menu bar and hands each pick to Hammerspoon, so the menu goes with it.
 
 | Folder | Files | Note |
 | --- | --- | --- |
@@ -84,11 +89,12 @@ Paths are below `hammerspoon/`. A file that no card names is put by what uses it
 | `core/` | `skills.lua` | the table of voice skills |
 | `plugins/natsume-listen/` | `asr.lua` `asr_chat_terms_spec.lua` `asr_pipe_spec.lua` `asr_privacy_spec.lua` `asr_retry_spec.lua` `asr_server.py` `asr_server_spec.py` `chatfix.lua` `chatfix_spec.lua` `chatterms.lua` `chatvoice.lua` `command-phrases.json` `confirm.lua` `deepseek.lua` `hear.lua` `init.lua` `keys.lua` `kws.py` `kws_spec.py` `launcher_registration_spec.lua` `listen.lua` `listen_chat_handoff_spec.lua` `listen_chat_spec.lua` `listen_confirm_spec.lua` `listen_dictate_spec.lua` `listen_no_launcher_spec.lua` `listen_rules_spec.lua` `listen_skills_spec.lua` `listen_vp_spec.lua` `listen_wake_spec.lua` `local_live.py` `local_live_spec.py` `mic.lua` `mic_spec.lua` `micrec.swift` `models.lua` `repair_model.py` `repair_model_spec.py` `rules.lua` `single-microphone-refactor.md` `soniox_ws.py` `soniox_ws_spec.py` `tip.lua` `turn.lua` `turn_spec.lua` `vocab.lua` `vocab_spec.lua` `voice-models.json` `voice-vocabulary.json` `voice_env_spec.lua` `voicebank.lua` `voicebank_spec.lua` `voiceprint.py` `vpenroll.lua` `wake.lua` `wake_spec.lua` `wakecmd.lua` `wakeroute.lua` |  |
 
-### Batch 7 (PRO-1332): settings
+### Batch 7 (PRO-1332): settings, and the switch
 
 | Folder | Files | Note |
 | --- | --- | --- |
 | `core/` | `keychain.lua` | the three keys: ported to `extension/settings/keys.ts` |
+| `core/` | `retired.lua` | new in the second part: with the file `hammerspoon-off`, `init.lua` starts nothing |
 | `core/` | `settings.lua` | the settings store: ported to `extension/settings/` |
 | `plugins/natsume/` | `settings_owner_spec.lua` | new in this part: the Hammerspoon side of the settings |
 | `plugins/natsume-settings/` | `init.lua` `panel.lua` `panel_spec.lua` `settings-catalog.json` `settings-manifest.json` `settings.html` `settings_inventory_spec.lua` `settings_page_spec.js` `test-state.json` |  |
@@ -114,7 +120,7 @@ Paths are below `hammerspoon/`. A file that no card names is put by what uses it
 | `plugins/natsume-desktop/watch/` | `weather.lua` | weather does not work now |
 | `plugins/natsume/` | `launcher.js` `launcher_attach_spec.lua` | commands of the launcher |
 
-### Deleted when Hammerspoon stops
+### Not used after Hammerspoon stops; kept for the way back
 
 | Folder | Files | Note |
 | --- | --- | --- |
@@ -137,8 +143,8 @@ The item is `settings` in the file `moved`. It does not need `voice`.
 | --- | --- | --- |
 | Where `settings.json` is | Hammerspoon (`core/paths.lua`) | Hammerspoon says it (`settings-file`). The extension keeps it in `settings-state.json` of its support folder, so it works later without Hammerspoon. |
 | Who writes the file | `core/settings.lua` | Only the extension. `core/settings.lua` sends the keys that changed (`setting-set`). While the extension is not there, the line does not arrive, or a value does not fit the schema of the extension, it writes itself. A key that the schema does not have (a plugin of your own) is written as it is. |
-| Who reads it | Hammerspoon | Both. Hammerspoon sees a change with its file watch, as with a change by hand. The extension watches the folder, and gives `desktop.*`, `wechat.quiet`, and `wechat.call` to the watch process and `voice.*` to the voice. `wechat.night` still comes from Hammerspoon with its states (batch 5), so without Hammerspoon its default counts. |
-| Her size, "out loud", shown or hidden | `hs.settings` of Hammerspoon | The extension. It tells Hammerspoon each change, and all of them when Hammerspoon connects; Hammerspoon keeps a copy for the way back. It no longer sends the size or "hidden" when it connects, so what was chosen on the side of the extension while it was away stays. |
+| Who reads it | Hammerspoon | Both. Hammerspoon sees a change with its file watch, as with a change by hand. The extension watches the folder, and gives `desktop.*`, `wechat.quiet`, and `wechat.call` to the watch process and `voice.*` to the voice. |
+| Her size, "out loud", shown or hidden | `hs.settings` of Hammerspoon | The extension. It tells Hammerspoon each change, and all of them when Hammerspoon connects; Hammerspoon keeps a copy for the way back. It no longer sends the size or "hidden" when it connects, so what was chosen on the side of the extension while it was away stays. The first time, before the extension ever had "out loud", it takes the value of Hammerspoon. |
 | The three keys | Keychain, `core/keychain.lua` | Keychain, the same entries. The window can set and test them. |
 | "夏目设置" | The panel of Hammerspoon | The window in AIRI: her menu ("设置…"), the item "设置" of the menu bar, Raycast ("夏目设置"), and the old command. The window has a button that opens the old panel for what is not moved. |
 
@@ -161,9 +167,12 @@ the keys with `settings-manifest.json`.
 There is no entry in the menu of the AIRI tray. The entries are her right-click menu ("设置…"), the item "设置" of
 the menu in the menu bar (batch 5, PRO-1330), and Raycast ("夏目设置").
 
-Still set in the old panel (the button "打开旧面板"): the voiceprint, the local voice environment and the Whisper
-model, the word lists and voice shortcuts, the context menu, the permissions, the plugins, and the focus grid. They
-belong to batches 3 to 6. The second part must not stop Hammerspoon before each has its place.
+Still set in the old panel (the button "打开旧面板", there while Hammerspoon runs): the voiceprint, the local
+voice environment, and the Whisper model, until the voice page of part 7 of batch 6 has them. The word lists and
+voice shortcuts open as a file ("语音词表"). The context menu, the plugins, and the focus grid have no place
+(see `hammerspoon-retire.md`).
+
+Rows that only Hammerspoon reads are on the window only while it listens (`"hs": true` in `pages.json`).
 
 Removed from the window, because no side reads them in the extension, or their plugin is gone. The keys stay in the
 file as they are.
@@ -208,7 +217,9 @@ The folder of the local voice engine (`sovitsRoot`) still comes from Hammerspoon
 | `natsume-settings/settings_inventory_spec.lua` | `extension/settings/settings.test.ts` compares the schema with `settings-manifest.json`, `lines.lua`, and the page. |
 | (new) `natsume/settings_owner_spec.lua` | The Hammerspoon side: with the item it writes nothing and opens no panel. |
 
-## Missed: no batch takes these yet
+## Missed: no batch takes these
+
+What this means after Hammerspoon stops is in `hammerspoon-retire.md`.
 
 - [ ] The second bubble of the morning (`watch/unlock.lua:71-136`). The overdue reminder (`desktop.overdue`) and
   the days together (`desktop.days`) still work in Hammerspoon and end when it stops. The follow-up of yesterday
@@ -225,7 +236,8 @@ The folder of the local voice engine (`sovitsRoot`) still comes from Hammerspoon
 
 ## Before the delete
 
-The extension still reads these files of `hammerspoon/`. The second part has to move them first.
+The switch deletes nothing. The extension still reads these files of `hammerspoon/`, so a later delete has to move
+them first.
 
 | File | Who reads it |
 | --- | --- |

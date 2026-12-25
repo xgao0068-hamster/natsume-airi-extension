@@ -46,6 +46,11 @@ ln -s <the old checkout>/integrations/natsume-hammerspoon/engine engine
 The link is ignored by git. Without it the `hammerspoon` mode cannot start the renderer, and the log says so.
 The `extension` mode does not need it.
 
+## Retire Hammerspoon
+
+When the extension has taken everything over, `npx tsx scripts/hammerspoon.ts off` stops Hammerspoon and keeps it
+from starting, and `on` brings it back. See `../docs/hammerspoon-retire.md`.
+
 ## Who has ⌘Space: the launcher or Raycast
 
 The launcher of Hammerspoon uses ⌘Space. Raycast can take the key instead. A second small file decides, in the same
@@ -234,7 +239,7 @@ The update script of the settings panel is not copied. It assumes the layout of 
 ## Tests
 
 `test/run.sh` runs every `*_spec.lua`, `*_spec.js`, and `*_spec.py` under this directory. It needs Lua 5.4 and Node.js.
-`test/run.sh body-owner_spec natsume/control_spec thin-shell_spec launcher_owner_spec listen_no_launcher_spec launcher_attach_spec offline_notify_spec raycast-open_spec voice_proxy_spec`
+`test/run.sh body-owner_spec natsume/control_spec thin-shell_spec launcher_owner_spec listen_no_launcher_spec launcher_attach_spec offline_notify_spec raycast-open_spec voice_proxy_spec settings_owner_spec retired_spec`
 runs the specs of the adapter and of the launcher switch only (the CI job runs this list).
 The specs that need a Mac session, an installed asset pack, or the built renderer are not copied.
 The other specs of the old plugins come with their code. They have not been run in this repository yet,

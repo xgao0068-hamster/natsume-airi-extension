@@ -46,6 +46,16 @@ export function parseVoiceSettings(text: string): VoiceSettings {
   return out
 }
 
+/** Whether the switch "out loud" was ever stored here. */
+export function hasStoredMute(text: string): boolean {
+  try {
+    return typeof (JSON.parse(text) as { muted?: unknown } | null)?.muted === 'boolean'
+  }
+  catch {
+    return false
+  }
+}
+
 export interface SpeechOptions {
   clock: Clock
   logger: Logger
@@ -69,6 +79,7 @@ interface Line {
 export const openedLine = (name: string): string => `打开 ${name} 了。`
 
 export class Speech {
+  private muteKnown = false
   private supervisor: VoiceSupervisor | undefined
   private settings: VoiceSettings = { ...DEFAULT_VOICE_SETTINGS }
   private readonly lines = new Map<number, Line>()
@@ -91,8 +102,10 @@ export class Speech {
       return
     try {
       const text = await this.options.settings?.read()
-      if (text !== undefined)
+      if (text !== undefined) {
         this.settings = parseVoiceSettings(text)
+        this.muteKnown = hasStoredMute(text)
+      }
     }
     catch {
       // No file yet.
@@ -216,6 +229,11 @@ export class Speech {
     return this.settings.muted
   }
 
+  /** Whether somebody ever said the switch. Before that, the sender's value is taken over. */
+  get mutedKnown(): boolean {
+    return this.muteKnown
+  }
+
   command(command: Extract<ControlCommand, { type: 'voice-stop' | 'voice-hold' | 'voice-config' | 'voice-gate' | 'app-open-hold' }>): void {
     switch (command.type) {
       case 'voice-stop':
@@ -236,9 +254,14 @@ export class Speech {
         this.meeting = command.meeting
         if (command.muted !== this.settings.muted) {
           this.settings.muted = command.muted
+          this.muteKnown = true
           this.keep()
           if (command.muted)
             this.supervisor?.send({ v: 1, type: 'voice.stop' })
+        }
+        else if (!this.muteKnown) {
+          this.muteKnown = true
+          this.keep()
         }
         return
       case 'app-open-hold':
@@ -268,7 +291,9 @@ export class Speech {
   }
 
   private keep(): void {
-    void this.options.settings?.write(JSON.stringify(this.settings)).catch(() => {
+    // A default is not written down: it would look like a choice.
+    const { muted, ...config } = this.settings
+    void this.options.settings?.write(JSON.stringify(this.muteKnown ? { muted, ...config } : config)).catch(() => {
       this.options.logger.warn(logLine('voice-settings-not-written'))
     })
   }

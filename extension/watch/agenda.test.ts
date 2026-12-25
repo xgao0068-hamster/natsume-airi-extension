@@ -14,7 +14,7 @@ describe('what the helper answers', () => {
     expect(parseReminders({ items: [{ id: 'A', title: '交报告', due: 5, list: 'x' }, { title: 'no id' }, null] }))
       .toEqual([{ id: 'A', title: '交报告', due: 5 }])
     expect(parseEvents({ items: [{ id: 'e', start: 5, end: 9, title: '组会', loc: 'x' }, { id: 'no start' }] }))
-      .toEqual([{ id: 'e', start: 5, end: 9, title: '组会' }])
+      .toEqual([{ id: 'e', start: 5, end: 9, title: '组会', loc: 'x' }])
     expect(parseReminders({})).toEqual([])
   })
 })

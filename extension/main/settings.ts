@@ -98,6 +98,9 @@ function parseKept(text: string): Kept {
   }
 }
 
+/** The words of the voice commands are beside the settings, as `core/paths.lua` keeps them. */
+const vocabularyPath = (settings: string): string => join(dirname(settings), 'voice-vocabulary.json')
+
 async function folderSize(dir: string): Promise<string> {
   let count = 0
   let bytes = 0
@@ -309,6 +312,8 @@ export class Settings {
       case 'open':
         if (what === 'settings' && this.kept.file)
           await this.deps.run('/usr/bin/open', ['-t', this.kept.file.path])
+        else if (what === 'vocab' && this.kept.file)
+          await this.deps.run('/usr/bin/open', ['-t', vocabularyPath(this.kept.file.path)])
         else if (what === 'logs')
           await this.deps.run('/usr/bin/open', [this.deps.logsDir])
         return
@@ -420,12 +425,16 @@ export class Settings {
     const home = dirname(dirname(this.deps.statePath)).replace(/\/Library\/Application Support$/, '')
     const short = (path: string): string => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
     const local = this.actions.local()
+    const vocab = vocabularyPath(file.path)
+    const hasVocab = await stat(vocab).then(info => info.isFile(), () => false)
+    if (!this.window)
+      return
     this.window.push(panelState(all, {
       ...local,
       muted: local.muted ?? false,
       cache: this.cache,
       keys: this.keys,
-      files: { settings: short(file.path), logs: short(this.deps.logsDir) },
+      files: { settings: short(file.path), logs: short(this.deps.logsDir), ...(hasVocab ? { vocab: short(vocab) } : {}) },
       errors: this.errors,
       page: this.kept.page,
       oldPanel: this.actions.listening(),

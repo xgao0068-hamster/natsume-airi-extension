@@ -174,6 +174,17 @@ describe('the settings', () => {
     expect(s.children[1]!.sent[0]).toMatchObject({ type: 'voice.configure', engine: 'fish', sovitsRoot: '/home/user/natsume' })
   })
 
+  it('do not write down the switch "out loud" before somebody said it', async () => {
+    const s = await setup()
+    s.speech.command({ v: 1, type: 'voice-config', engine: 'sovits', vary: false, timeoutS: 8 })
+    expect(JSON.parse(s.written.at(-1)!)).not.toHaveProperty('muted')
+    expect(s.speech.mutedKnown).toBe(false)
+    // The value of the sender, also when it is the default.
+    s.speech.command({ v: 1, type: 'voice-gate', muted: false, listening: false, meeting: false })
+    expect(s.speech.mutedKnown).toBe(true)
+    expect(JSON.parse(s.written.at(-1)!)).toMatchObject({ muted: false })
+  })
+
   it('take the defaults for a bad file', () => {
     for (const text of ['', 'null', '[]', '{"engine":"other","timeoutS":999,"muted":"yes"}'])
       expect(parseVoiceSettings(text), text).toEqual({ muted: false, engine: 'fish', vary: true, timeoutS: 8 })

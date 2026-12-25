@@ -18,5 +18,11 @@ if not package.searchpath("core", package.path) then
   end
 end
 
+-- 停用了（PRO-1332）：夏目全搬进了 AIRI 扩展，这里什么都不起，只留命令行连接给退回脚本用。文件和设置都不动。
+if require("core.retired").off() then
+  print("纸墨：Hammerspoon 已停用（~/Library/Application Support/natsume/hammerspoon-off）。退回：npx tsx scripts/hammerspoon.ts on")
+  return
+end
+
 core = require("core")
 core.boot()
