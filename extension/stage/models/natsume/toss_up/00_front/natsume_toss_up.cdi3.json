@@ -822,164 +822,164 @@
       "Name": "ears-r"
     },
     {
-      "Id": "ArtMeshTopwear",
-      "Name": "toss_up bow tie"
+      "Id": "ArtMesh_dress_0_0",
+      "Name": "toss_up dress 0 0"
     },
     {
-      "Id": "ArtMeshTopwear2",
-      "Name": "toss_up collar front"
+      "Id": "ArtMesh_dress_0_1",
+      "Name": "toss_up dress 0 1"
     },
     {
-      "Id": "ArtMeshTopwearL",
-      "Name": "toss_up shoulder frill l"
+      "Id": "ArtMesh_dress_0_2",
+      "Name": "toss_up dress 0 2"
     },
     {
-      "Id": "ArtMeshTopwearR",
-      "Name": "toss_up shoulder frill r"
+      "Id": "ArtMesh_dress_0_3",
+      "Name": "toss_up dress 0 3"
     },
     {
-      "Id": "ArtMeshTopwear3",
-      "Name": "toss_up bodice base"
+      "Id": "ArtMesh_dress_1_0",
+      "Name": "toss_up dress 1 0"
     },
     {
-      "Id": "ArtMeshHandwearL",
-      "Name": "toss_up arm forearm cuff l"
+      "Id": "ArtMesh_right_0_0",
+      "Name": "toss_up right 0 0"
     },
     {
-      "Id": "ArtMeshLayerL",
-      "Name": "toss_up hand l"
+      "Id": "ArtMesh_right_0_1",
+      "Name": "toss_up right 0 1"
     },
     {
-      "Id": "ArtMeshHandwearL2",
-      "Name": "toss_up arm upper l"
+      "Id": "ArtMesh_right_0_2",
+      "Name": "toss_up right 0 2"
     },
     {
-      "Id": "ArtMeshHandwearR",
-      "Name": "toss_up arm forearm cuff r"
+      "Id": "ArtMesh_left_0_0",
+      "Name": "toss_up left 0 0"
     },
     {
-      "Id": "ArtMeshLayerR",
-      "Name": "toss_up hand r"
+      "Id": "ArtMesh_left_0_1",
+      "Name": "toss_up left 0 1"
     },
     {
-      "Id": "ArtMeshHandwearR2",
-      "Name": "toss_up arm upper r"
+      "Id": "ArtMesh_left_0_2",
+      "Name": "toss_up left 0 2"
     },
     {
-      "Id": "ArtMeshNeck",
-      "Name": "neck collarbone"
+      "Id": "ArtMesh_dress_1_1",
+      "Name": "toss_up dress 1 1"
     },
     {
-      "Id": "ArtMeshNeck2",
-      "Name": "neck shadow"
+      "Id": "ArtMesh_dress_1_2",
+      "Name": "toss_up dress 1 2"
     },
     {
-      "Id": "ArtMeshNeck3",
-      "Name": "neck"
+      "Id": "ArtMesh_dress_1_3",
+      "Name": "toss_up dress 1 3"
     },
     {
-      "Id": "ArtMeshNeckwear",
-      "Name": "neckwear collar back"
+      "Id": "ArtMesh_dress_2_0",
+      "Name": "toss_up dress 2 0"
     },
     {
-      "Id": "ArtMeshBottomwear",
-      "Name": "toss_up waist sash"
+      "Id": "ArtMesh_dress_2_1",
+      "Name": "toss_up dress 2 1"
     },
     {
-      "Id": "ArtMeshBottomwearL",
-      "Name": "toss_up apron skirt l"
+      "Id": "ArtMesh_dress_2_2",
+      "Name": "toss_up dress 2 2"
     },
     {
-      "Id": "ArtMeshBottomwear2",
-      "Name": "toss_up apron skirt c"
+      "Id": "ArtMesh_dress_2_3",
+      "Name": "toss_up dress 2 3"
     },
     {
-      "Id": "ArtMeshBottomwearR",
-      "Name": "toss_up apron skirt r"
+      "Id": "ArtMesh_dress_3_0",
+      "Name": "toss_up dress 3 0"
     },
     {
-      "Id": "ArtMeshBottomwearL2",
-      "Name": "toss_up skirt hem lace l"
+      "Id": "ArtMesh_dress_3_1",
+      "Name": "toss_up dress 3 1"
     },
     {
-      "Id": "ArtMeshBottomwear3",
-      "Name": "toss_up skirt hem lace c"
+      "Id": "ArtMesh_dress_3_2",
+      "Name": "toss_up dress 3 2"
     },
     {
-      "Id": "ArtMeshBottomwearR2",
-      "Name": "toss_up skirt hem lace r"
+      "Id": "ArtMesh_dress_3_3",
+      "Name": "toss_up dress 3 3"
     },
     {
-      "Id": "ArtMeshBottomwearL3",
-      "Name": "toss_up skirt navy l"
+      "Id": "ArtMesh_dress_4_0",
+      "Name": "toss_up dress 4 0"
     },
     {
-      "Id": "ArtMeshBottomwear4",
-      "Name": "toss_up skirt navy c"
+      "Id": "ArtMesh_dress_4_1",
+      "Name": "toss_up dress 4 1"
     },
     {
-      "Id": "ArtMeshBottomwearR3",
-      "Name": "toss_up skirt navy r"
+      "Id": "ArtMesh_dress_4_2",
+      "Name": "toss_up dress 4 2"
     },
     {
-      "Id": "ArtMeshTopwear4",
-      "Name": "toss_up topwear back lining"
+      "Id": "ArtMesh_dress_4_3",
+      "Name": "toss_up dress 4 3"
     },
     {
-      "Id": "ArtMeshFootwearL",
-      "Name": "toss_up shoe l"
+      "Id": "ArtMesh_legR_1_0",
+      "Name": "toss_up legR 1 0"
     },
     {
-      "Id": "ArtMeshLegwearL",
-      "Name": "toss_up leg sock l"
+      "Id": "ArtMesh_legR_0_0",
+      "Name": "toss_up legR 0 0"
     },
     {
-      "Id": "ArtMeshFootwearR",
-      "Name": "toss_up shoe r"
+      "Id": "ArtMesh_legL_1_0",
+      "Name": "toss_up legL 1 0"
     },
     {
-      "Id": "ArtMeshLegwearR",
-      "Name": "toss_up leg sock r"
+      "Id": "ArtMesh_legL_0_0",
+      "Name": "toss_up legL 0 0"
     },
     {
-      "Id": "ArtMeshBottomwear5",
-      "Name": "toss_up skirt back lining"
+      "Id": "ArtMesh_lining_0_0",
+      "Name": "toss_up lining 0 0"
     },
     {
-      "Id": "ArtMeshBackHairL",
-      "Name": "toss_up back hair tip l"
+      "Id": "ArtMesh_hair_0_0",
+      "Name": "toss_up hair 0 0"
     },
     {
-      "Id": "ArtMeshBackHairR",
-      "Name": "toss_up back hair tip r"
+      "Id": "ArtMesh_hair_0_1",
+      "Name": "toss_up hair 0 1"
     },
     {
-      "Id": "ArtMeshBackHairL2",
-      "Name": "toss_up back hair lower l"
+      "Id": "ArtMesh_hair_0_2",
+      "Name": "toss_up hair 0 2"
     },
     {
-      "Id": "ArtMeshBackHairR2",
-      "Name": "toss_up back hair lower r"
+      "Id": "ArtMesh_hair_1_0",
+      "Name": "toss_up hair 1 0"
     },
     {
-      "Id": "ArtMeshBackHairL3",
-      "Name": "toss_up back hair mid l"
+      "Id": "ArtMesh_hair_1_1",
+      "Name": "toss_up hair 1 1"
     },
     {
-      "Id": "ArtMeshBackHairR3",
-      "Name": "toss_up back hair mid r"
+      "Id": "ArtMesh_hair_1_2",
+      "Name": "toss_up hair 1 2"
     },
     {
-      "Id": "ArtMeshBackHairL4",
-      "Name": "toss_up back hair crown l"
+      "Id": "ArtMesh_hair_2_0",
+      "Name": "toss_up hair 2 0"
     },
     {
-      "Id": "ArtMeshBackHairR4",
-      "Name": "toss_up back hair crown r"
+      "Id": "ArtMesh_hair_2_1",
+      "Name": "toss_up hair 2 1"
     },
     {
-      "Id": "ArtMeshBackHair",
-      "Name": "toss_up back hair undercoat"
+      "Id": "ArtMesh_hair_2_2",
+      "Name": "toss_up hair 2 2"
     },
     {
       "Id": "ArtMeshHeadwear3",
