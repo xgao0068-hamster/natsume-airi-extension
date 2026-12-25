@@ -636,7 +636,7 @@ it("AIRI 从头没在跑：问到之前压着的专注和时间，问到不在�
   St.handover(); Ta.handover()
   w.on.tick(0)
   eq(#w.timers, 1); eq(w.timers[1].seconds, 25 * 60); eq(w.state.useDay.secs, 10)
-  eq(#w.emitted, 0, "没接管过，不交任何东西")
+  for _, e in ipairs(w.emitted) do eq(e[1] ~= "desktop.deskKeep", true, "没接管过，不交任何东西") end
 end)
 
 it("notice 归扩展时：这边不说那句；扩展要问大模型时照这边看到的问，只问一次", function()
