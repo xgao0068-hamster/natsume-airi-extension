@@ -22,6 +22,7 @@ import type { ActionName, FaceName, SymbolName } from '../../shared/performances
 import type { BodyKey } from './figure-motion'
 
 import { ACTION_MS, GESTURES } from '../../shared/performances'
+import { SMILE_CAPS, SMILE_TIERS } from '../../shared/smile'
 
 export const CHANNEL_PARAMETERS = Object.freeze({
   eyeOpenL: ['ParamEyeLOpen'],
@@ -175,8 +176,21 @@ function eyes(value: number): ChannelValues {
   return { eyeOpenL: value, eyeOpenR: value }
 }
 
+/** The caps of the three smiles (`shared/smile.ts`). Every smile below is made from them. */
+const { daily: DAILY, happy: HAPPY, delighted: DELIGHTED } = SMILE_CAPS
+/** How much higher her left corner goes than her right one: a smile is not quite even. */
+const LOPSIDED = 0.08
+
+/**
+ * The mouth of a smile at the most of its tier. A direction without the corners adds half of the left one to
+ * the shape, so there too it comes to the cap and no higher.
+ */
+function smiling(cap: number): ChannelValues {
+  return { mouthForm: cap - LOPSIDED / 2, cornerL: LOPSIDED }
+}
+
 export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
-  smile: { label: '笑', channels: { ...eyes(-0.25), mouthForm: 1, browY: 0.3, eyeSmile: 1, browAngle: 0.2, cheek: 0.4, headZ: 0.15 } },
+  smile: { label: '笑', channels: { ...eyes(-DAILY.eyeShut), ...smiling(DAILY.mouthForm), eyeSmile: DAILY.eyeSmile, browY: 0.15, browAngle: 0.1, cheek: DAILY.cheek, headZ: DAILY.headZ } },
   sad: { label: '难过', channels: { ...eyes(-0.15), mouthForm: -0.8, browY: -0.5, eyeForm: -0.8, browAngle: 0.9, browForm: 0.4, headY: -0.35 } },
   angry: { label: '生气', channels: { ...eyes(-0.1), mouthForm: -0.5, browY: -0.8, eyeForm: 0.6, browAngle: -0.8, eyeSquint: 0.1, headY: -0.15, lean: 0.2 } },
   surprised: { label: '惊讶', channels: { ...eyes(0.1), ballForm: -0.35, mouthOpen: 0.45, mouthO: 0.4, browY: 0.8, browAngle: 0.3, headY: 0.2, lean: -0.2 } },
@@ -184,7 +198,7 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   sleepy: { label: '困', channels: { ...eyes(-0.7), browY: -0.3, eyeSquint: 0.2, browAngle: 0.3, headY: -0.3, headZ: 0.2 } },
   smug: {
     label: '得意',
-    channels: { ...eyes(-0.3), eyeSmile: 0.3, browY: 0.4, browAngleL: -0.3, browAngleR: 0.3, browYL: 0.2, mouthForm: 0.8, cornerL: 0.8, headY: 0.35, headZ: 0.15, bodyY: 0.2 },
+    channels: { ...eyes(-0.3), eyeSmile: 0.3, browY: 0.4, browAngleL: -0.3, browAngleR: 0.3, browYL: 0.2, mouthForm: HAPPY.mouthForm * 0.7, cornerL: HAPPY.mouthForm * 0.6, headY: 0.3, headZ: HAPPY.headZ, bodyY: 0.2 },
   },
   speechless: {
     label: '无语',
@@ -216,7 +230,7 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   },
   expectant: {
     label: '期待',
-    channels: { ...eyes(0.2), ballForm: 0.7, browY: 0.6, mouthForm: 0.7, mouthOpen: 0.3, cheek: 0.4, lean: 0.45, headY: 0.15 },
+    channels: { ...eyes(0.2), ballForm: 0.7, browY: 0.6, ...smiling(HAPPY.mouthForm), mouthOpen: HAPPY.mouthOpen, cheek: HAPPY.cheek, lean: 0.45, headY: 0.15 },
   },
   startled: {
     label: '惊吓',
@@ -228,7 +242,7 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   },
   relieved: {
     label: '松一口气',
-    channels: { ...eyes(-1), eyeSmile: 0.8, browY: 0.25, browAngle: 0.5, mouthForm: 0.5, mouthOpen: 0.25, headY: -0.2, bodyY: -0.2 },
+    channels: { ...eyes(-HAPPY.eyeShut), eyeSmile: HAPPY.eyeSmile, browY: 0.25, browAngle: 0.5, mouthForm: HAPPY.mouthForm * 0.75, mouthOpen: HAPPY.mouthOpen, headY: -0.2, bodyY: -0.2 },
   },
   puffed: {
     label: '鼓腮生气',
@@ -240,15 +254,15 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   },
   mischief: {
     label: '坏笑',
-    channels: { eyeSmile: 0.35, eyeSquint: 0.55, eyeForm: 0.6, browAngle: -0.55, browYL: 0.3, browYR: -0.4, mouthForm: 1, cornerL: 1, cornerR: 0.2, mouthOpen: 0.15, headY: -0.25, headZ: -0.3 },
+    channels: { eyeSmile: 0.3, eyeSquint: 0.25, eyeForm: 0.6, browAngle: -0.55, browYL: 0.3, browYR: -0.4, mouthForm: HAPPY.mouthForm * 0.6, cornerL: HAPPY.mouthForm * 0.6, cornerR: HAPPY.mouthForm * 0.15, mouthOpen: HAPPY.mouthOpen, headY: -0.25, headZ: -HAPPY.headZ },
   },
   wink: {
     label: '单眼眨',
-    channels: { eyeOpenR: -1, eyeOpenL: 0.05, browYL: 0.4, browYR: -0.4, mouthForm: 0.9, cheek: 0.3, headZ: 0.4, bodyZ: 0.2 },
+    channels: { eyeOpenR: -1, eyeOpenL: 0.05, browYL: 0.4, browYR: -0.4, ...smiling(HAPPY.mouthForm), cheek: HAPPY.cheek, headZ: HAPPY.headZ, bodyZ: 0.2 },
   },
   bliss: {
     label: '眯眼享受',
-    channels: { ...eyes(-1), eyeSmile: 1, browY: 0.2, browAngle: 0.3, mouthForm: 0.7, cheek: 0.9, headY: 0.15, headZ: 0.3 },
+    channels: { ...eyes(-HAPPY.eyeShut), eyeSmile: HAPPY.eyeSmile, browY: 0.15, browAngle: 0.2, ...smiling(HAPPY.mouthForm), cheek: HAPPY.cheek, headY: 0.1, headZ: HAPPY.headZ },
   },
   blank: {
     label: '发呆',
@@ -280,11 +294,11 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   catSmile: {
     label: '猫猫笑',
     // Open eyes, a little round with the outer corners up, the lower lid pushed up by the smile.
-    channels: { eyeSmile: 0.5, eyeForm: 0.35, browY: 0.45, browAngle: 0.15, mouthForm: 1, cheek: 0.6, headY: 0.15, headZ: -0.35, bodyZ: -0.2 },
+    channels: { eyeSmile: DELIGHTED.eyeSmile * 0.6, eyeForm: 0.35, browY: 0.45, browAngle: 0.15, ...smiling(DELIGHTED.mouthForm), cheek: DELIGHTED.cheek / 2, headY: 0.15, headZ: -DELIGHTED.headZ, bodyZ: -0.2 },
   },
   catSmug: {
     label: '猫猫得意',
-    channels: { ...eyes(-0.45), eyeSmile: 0.2, browYL: 0.7, browYR: -0.35, mouthForm: 0.8, headY: 0.3, headZ: 0.35, lean: -0.2 },
+    channels: { ...eyes(-DELIGHTED.eyeShut * 0.8), eyeSmile: 0.2, browYL: 0.7, browYR: -0.35, mouthForm: DELIGHTED.mouthForm * 0.9, headY: 0.3, headZ: DELIGHTED.headZ, lean: -0.2 },
   },
   catPlead: {
     label: '猫猫求你',
@@ -292,19 +306,19 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   },
   catGiggle: {
     label: '猫猫偷笑',
-    channels: { ...eyes(-0.2), eyeSmile: 0.45, gazeX: 0.85, browY: 0.2, mouthForm: 1, mouthOpen: 0.2, cheek: 0.5, headY: -0.2, headZ: -0.4 },
+    channels: { ...eyes(-0.2), eyeSmile: DELIGHTED.eyeSmile * 0.7, gazeX: 0.85, browY: 0.2, ...smiling(DELIGHTED.mouthForm), mouthOpen: DELIGHTED.mouthOpen, cheek: DELIGHTED.cheek * 0.8, headY: -0.2, headZ: -DELIGHTED.headZ },
   },
   tongueOut: {
     label: '吐舌头',
-    channels: { eyeOpenR: -1, browYL: 0.4, browYR: -0.4, mouthForm: 0.6, mouthOpen: 0.25, cheek: 0.3, headZ: -0.4, bodyZ: -0.2 },
+    channels: { eyeOpenR: -1, browYL: 0.4, browYR: -0.4, mouthForm: DELIGHTED.mouthForm * 0.8, mouthOpen: DELIGHTED.mouthOpen, cheek: DELIGHTED.cheek * 0.6, headY: -0.15, headZ: -DELIGHTED.headZ, bodyZ: -0.2 },
   },
   starEyes: {
     label: '星星眼',
-    channels: { ...eyes(0.1), ballForm: 0.7, browY: 0.8, mouthForm: 0.9, mouthOpen: 0.5, cheek: 0.3, headY: 0.25, headZ: 0.2, lean: 0.2 },
+    channels: { ...eyes(0.1), ballForm: 0.7, browY: 0.8, ...smiling(DELIGHTED.mouthForm), mouthOpen: DELIGHTED.mouthOpen, cheek: DELIGHTED.cheek * 0.6, headY: 0.25, headZ: DELIGHTED.headZ, bodyZ: -0.15, lean: 0.2 },
   },
   heartEyes: {
     label: '爱心眼',
-    channels: { cheek: 1, browY: 0.35, browAngle: 0.4, mouthForm: 0.9, mouthOpen: 0.3, headY: 0.1, headZ: -0.3, lean: 0.3 },
+    channels: { cheek: DELIGHTED.cheek, browY: 0.35, browAngle: 0.4, ...smiling(DELIGHTED.mouthForm), mouthOpen: DELIGHTED.mouthOpen, headY: 0.1, headZ: -DELIGHTED.headZ, lean: 0.3 },
   },
   scrunch: {
     label: '用力闭眼',
@@ -448,35 +462,46 @@ function timed(name: ActionName, ...points: Array<readonly [number, number]>): T
 /** How long a face of an action takes to come in, and the last one to go. */
 const ACT_IN_MS = 110
 const ACT_OUT_MS = 260
+/** The same for a smile, where there is the time: it does not pop up. */
+const SMILE_IN_MS = 300
+const SMILE_OUT_MS = 420
 
 /** A face of an action: one of the table, or channels of its own. */
 type Look = FaceName | ChannelValues
 
 /**
  * The faces of an action as tracks: each one comes at its `t` and stays until the next one. The head and the
- * body of a face of the table are left out, because the action moves them itself.
+ * body of a face of the table are left out, because the action moves them itself. A smile comes in and goes
+ * out more slowly than another face.
  */
 function acting(name: ActionName, ...phases: Array<readonly [number, Look]>): Partial<Record<Channel, Track>> {
   const looks = phases.map(([at, look]) => [at, typeof look === 'string' ? FACES[look].channels : look] as const)
   const channels = new Set(looks.flatMap(([, look]) => Object.keys(look) as Channel[]).filter(channel => !CHANNEL_GROUPS[channel]))
-  const into = ACT_IN_MS / ACTION_MS[name]
+  const share = (ms: number): number => ms / ACTION_MS[name]
+  const smiles = phases.map(([, look]) => typeof look === 'string' ? SMILE_TIERS[look] !== undefined : (look.eyeSmile ?? 0) > 0)
+  // The last one goes slowly only where it has the time to come in slowly first.
+  const [lastAt] = looks.at(-1)!
+  const slowOut = smiles.at(-1) && 1 - share(SMILE_OUT_MS) - lastAt >= share(SMILE_IN_MS)
+  const outAt = Math.max(lastAt + share(ACT_IN_MS), 1 - share(slowOut ? SMILE_OUT_MS : ACT_OUT_MS))
+  /** How long each look takes to come in: never past the start of the next one. */
+  const intos = looks.map(([at], index) => Math.max(share(ACT_IN_MS), Math.min(share(smiles[index] ? SMILE_IN_MS : ACT_IN_MS), (looks[index + 1]?.[0] ?? outAt) - at)))
   const tracks: Partial<Record<Channel, Track>> = {}
   for (const channel of channels) {
     const points: Array<readonly [number, number]> = [[0, 0]]
     let before = 0
-    for (const [at, look] of looks) {
+    for (const [index, [at, look]] of looks.entries()) {
       const value = look[channel] ?? 0
-      points.push([at, before], [at + into, value])
+      points.push([at, before], [at + intos[index]!, value])
       before = value
     }
-    points.push([1 - ACT_OUT_MS / ACTION_MS[name], before], [1, 0])
+    points.push([outAt, before], [1, 0])
     tracks[channel] = points
   }
   return tracks
 }
 
 /** Eyes that shine: wide, the irises large so that the light in them shows. */
-const STARRY: ChannelValues = { eyeOpenL: 0.45, eyeOpenR: 0.45, ballForm: 1, browY: 0.8, mouthForm: 0.8, mouthOpen: 0.4, cheek: 0.8 }
+const STARRY: ChannelValues = { eyeOpenL: 0.45, eyeOpenR: 0.45, ballForm: 1, browY: 0.8, ...smiling(DELIGHTED.mouthForm), mouthOpen: DELIGHTED.mouthOpen, cheek: DELIGHTED.cheek }
 /** Heavy lids that are not closed. */
 const DROWSY: ChannelValues = { eyeOpenL: -0.55, eyeOpenR: -0.55, browY: -0.3, mouthForm: -0.1 }
 
@@ -666,7 +691,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     bend: keys([0.14, 2.5], [0.26, -5], [0.4, 5], [0.54, -5], [0.68, 4], [0.8, -1]),
     x: keys([0.26, -4], [0.4, 4], [0.54, -4], [0.68, 3]),
     sy: keys([0.14, -0.055], [0.7, -0.045], [0.82, 0.03], [0.91, -0.008]),
-  }, { mirror: true, stiffness: 1.4, lively: true, cues: [[0.3, { mark: 'blush' }], [0.5, { mark: 'flower' }]] }),
+  }, { mirror: true, stiffness: 1.4, lively: true, cues: [[0.3, { mark: 'blush' }]] }),
   jumpBack: action('jumpBack', '吃惊往后蹦半步', {
     ...acting('jumpBack', [0, 'startled'], [0.42, 'surprised'], [0.62, 'relieved'], [0.8, 'serious']),
     lean: keys([0.06, 0.3], [0.2, -0.9], [0.4, -0.6], [0.6, -0.25], [0.74, 0.25], [0.86, 0]),
@@ -683,18 +708,18 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
 }
 
 /** Laughing behind the hand: the eyes shut in a smile, and red cheeks. */
-const GIGGLING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: 1, browY: 0.3, mouthForm: 0.8, cheek: 0.9 }
+const GIGGLING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: HAPPY.eyeSmile, browY: 0.3, ...smiling(HAPPY.mouthForm), cheek: HAPPY.cheek }
 /** Hush: she means it. A wink or a serious face of the trigger comes on top. */
 const HUSHING: ChannelValues = { browY: -0.15, browAngle: -0.1, mouthForm: 0.35 }
 /** Eyes on the page, gently: the gaze goes down and not the lids, the brows are a little up, and the mouth turns up. */
 const READING: ChannelValues = { eyeOpenL: -0.06, eyeOpenR: -0.06, browY: 0.25, browAngle: 0.2, mouthForm: 0.3 }
 /** At ease with the cup, then a breath over it, and the eyes shut over the warmth. */
-const AT_EASE: ChannelValues = { eyeOpenL: -0.2, eyeOpenR: -0.2, eyeSmile: 0.3, browY: 0.1, mouthForm: 0.4, cheek: 0.25 }
-const BLOWING: ChannelValues = { eyeOpenL: -0.5, eyeOpenR: -0.5, eyeSmile: 0.7, browY: 0.3, browAngle: 0.25, mouthO: 0.6, mouthOpen: 0.15, pucker: -0.5, cheek: 0.4 }
-const SAVOURING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: 0.85, mouthForm: 0.6, cheek: 0.45 }
+const AT_EASE: ChannelValues = { eyeOpenL: -0.2, eyeOpenR: -0.2, eyeSmile: DAILY.eyeSmile * 0.9, browY: 0.1, mouthForm: DAILY.mouthForm * 0.8, cheek: DAILY.cheek }
+const BLOWING: ChannelValues = { eyeOpenL: -0.5, eyeOpenR: -0.5, eyeSmile: HAPPY.eyeSmile, browY: 0.3, browAngle: 0.25, mouthO: 0.6, mouthOpen: 0.15, pucker: -0.5, cheek: HAPPY.cheek }
+const SAVOURING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: HAPPY.eyeSmile, mouthForm: DAILY.mouthForm, cheek: HAPPY.cheek }
 /** A stretch with shut eyes, and the breath out at its top. */
-const STRETCHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: 0.7, mouthForm: 0.4 }
-const SIGHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: 0.9, mouthForm: 0.55, mouthOpen: 0.3, mouthO: 0.3 }
+const STRETCHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: HAPPY.eyeSmile, mouthForm: DAILY.mouthForm * 0.8 }
+const SIGHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: HAPPY.eyeSmile, mouthForm: DAILY.mouthForm, mouthOpen: HAPPY.mouthOpen, mouthO: 0.2 }
 
 type HandName = 'wave' | 'chin' | 'hips' | 'giggle' | 'shush' | 'readPaper' | 'holdTea' | 'bigStretch'
 
@@ -721,12 +746,12 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
   }, {
     // Happy, with her eyes shut in a smile for a moment in the middle.
     ownFace: {
-      eyeSmile: timed('wave', [200, 0.45], [1150, 0.45], [1260, 0.9], [1580, 0.9], [1740, 0.45], [2600, 0.45]),
+      eyeSmile: timed('wave', [320, DAILY.eyeSmile], [1150, DAILY.eyeSmile], [1320, HAPPY.eyeSmile], [1580, HAPPY.eyeSmile], [1800, DAILY.eyeSmile], [2600, DAILY.eyeSmile]),
       ...both('eyeOpen', timed('wave', [1150, 0], [1230, -1], [1580, -1], [1700, 0])),
-      mouthForm: timed('wave', [200, 0.85], [2600, 0.7]),
-      mouthOpen: timed('wave', [220, 0.4], [1150, 0.3], [1290, 0.55], [1560, 0.5], [1750, 0.3], [2600, 0.25]),
+      mouthForm: timed('wave', [360, HAPPY.mouthForm], [2600, DAILY.mouthForm]),
+      mouthOpen: timed('wave', [360, HAPPY.mouthOpen * 0.7], [1150, HAPPY.mouthOpen / 2], [1320, HAPPY.mouthOpen], [1560, HAPPY.mouthOpen], [1800, HAPPY.mouthOpen / 2], [2600, HAPPY.mouthOpen * 0.4]),
       browY: timed('wave', [200, 0.35], [2600, 0.25]),
-      cheek: timed('wave', [300, 0.45], [2600, 0.35]),
+      cheek: timed('wave', [360, HAPPY.cheek], [2600, HAPPY.cheek * 0.75]),
     },
     bodyFirst: true,
   }),
@@ -747,14 +772,14 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
       gazeY: timed('chin', [250, 0.65], [2800, 0.65], [3050, 0]),
       press: timed('chin', [300, -0.8], [2850, -0.8], [3000, 0]),
       mouthX: timed('chin', [300, 0.45], [2850, 0.45], [3000, 0]),
-      mouthForm: timed('chin', [300, -0.2], [2850, -0.2], [3150, 0.35], [5500, 0.25], [5900, 0.85], [7400, 0.7]),
+      mouthForm: timed('chin', [300, -0.2], [2850, -0.2], [3150, 0.35], [5500, 0.25], [5900, HAPPY.mouthForm * 0.9], [7400, DAILY.mouthForm]),
       mouthOpen: timed('chin', [3050, 0], [3200, 0.35], [3700, 0.3], [4000, 0]),
       browYL: timed('chin', [300, 0.4], [2850, 0.4], [3000, 0]),
       browYR: timed('chin', [300, -0.2], [2850, -0.2], [3000, 0]),
       browY: timed('chin', [2900, 0], [3120, 0.9], [3600, 0.8], [4000, 0.2], [7400, 0.15]),
       ...both('eyeOpen', timed('chin', [2900, 0], [3120, 0.35], [3600, 0.3], [3900, 0], [5600, 0], [5900, -0.35], [7400, -0.3])),
-      eyeSmile: timed('chin', [5500, 0], [5900, 0.7], [7400, 0.6]),
-      cheek: timed('chin', [5500, 0], [5900, 0.35], [7400, 0.3]),
+      eyeSmile: timed('chin', [5500, 0], [5900, HAPPY.eyeSmile * 0.75], [7400, DAILY.eyeSmile]),
+      cheek: timed('chin', [5500, 0], [5900, DAILY.cheek], [7400, DAILY.cheek]),
     },
   }),
   hips: action('hips', GESTURES.hips.label, {
@@ -776,10 +801,10 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
       browAngleL: timed('hips', [300, -0.3], [3500, -0.3]),
       browAngleR: timed('hips', [300, 0.3], [3500, 0.3]),
       ...both('eyeOpen', timed('hips', [300, -0.3], [1360, -0.3], [1470, -1], [1850, -1], [2000, -0.3], [3500, -0.25])),
-      eyeSmile: timed('hips', [300, 0.35], [1360, 0.35], [1470, 0.7], [1850, 0.7], [2000, 0.35], [3500, 0.3]),
-      mouthForm: timed('hips', [300, 0.85], [1400, 0.85], [1500, 0.2], [1850, 0.2], [2050, 0.9], [3500, 0.7]),
+      eyeSmile: timed('hips', [300, DAILY.eyeSmile], [1360, DAILY.eyeSmile], [1470, HAPPY.eyeSmile], [1850, HAPPY.eyeSmile], [2000, DAILY.eyeSmile], [3500, DAILY.eyeSmile * 0.8]),
+      mouthForm: timed('hips', [300, HAPPY.mouthForm * 0.7], [1400, HAPPY.mouthForm * 0.7], [1500, 0.15], [1850, 0.15], [2050, HAPPY.mouthForm * 0.7], [3500, HAPPY.mouthForm * 0.6]),
       press: timed('hips', [1400, 0], [1500, -0.7], [1850, -0.7], [2000, 0]),
-      cornerL: timed('hips', [300, 0.85], [3500, 0.7]),
+      cornerL: timed('hips', [300, HAPPY.mouthForm * 0.6], [3500, HAPPY.mouthForm * 0.5]),
     },
     bodyFirst: true,
   }),
@@ -839,7 +864,7 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
 function curtsy(name: 'curtsy' | 'curtsyLight', label: string, depth: number, knee: number, extra: ActionExtra = {}): ActionDefinition {
   const dip = (value: number): Track => keys([0.333, value * depth], [0.52, value * depth], [0.89, 0])
   // At the bottom her eyes are shut in a smile. Half open, with level brows, she looked cross.
-  const shut: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: 1, browY: 0.25, browAngle: 0.2, mouthForm: 0.5 }
+  const shut: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: HAPPY.eyeSmile, browY: 0.25, browAngle: 0.2, mouthForm: DAILY.mouthForm }
   const face = acting(name, [0.08, shut], [0.6, 'smile'])
   return action(name, label, {
     ...face,

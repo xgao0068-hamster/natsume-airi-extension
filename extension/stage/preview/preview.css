@@ -68,3 +68,33 @@ nav section {
 nav button {
   margin: 0 4px 4px 0;
 }
+
+/* The wall of smiling faces (`wall.ts`): the stages side by side on a light ground. */
+body.wall {
+  display: block;
+  background: #f4f4f4;
+  color: #202226;
+}
+
+#wall {
+  display: grid;
+  gap: 8px;
+}
+
+#wall figure {
+  margin: 0;
+}
+
+#wall figure > div {
+  overflow: hidden;
+}
+
+#wall iframe {
+  display: block;
+  border: 0;
+  transform-origin: top left;
+}
+
+#wall figcaption {
+  text-align: center;
+}
