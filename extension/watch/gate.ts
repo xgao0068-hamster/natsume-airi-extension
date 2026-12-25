@@ -23,8 +23,6 @@ export interface Flags {
   busy?: boolean
   chatOpen?: boolean
   typing?: boolean
-  /** The typing looks stuck. The gate does not read it. */
-  stuck?: boolean
 }
 
 /** The gestures that she also makes over a window in full screen, when she is seen there. */

@@ -244,6 +244,19 @@ export class Lines {
     return this.t('sit', { minutes })
   }
 
+  /** The line before an event, `minutes` ahead. */
+  event(minutes: number, event: { title?: string, link?: boolean }): string | undefined {
+    const text = this.t('event', { minutes, schedule: event.title ?? '日程' })
+    if (text === undefined)
+      return undefined
+    return event.link ? `${text}${this.t('event.link') ?? ''}` : text
+  }
+
+  /** It started while she could not say so. */
+  eventOn(event: { title?: string, link?: boolean }): string {
+    return `${event.title ?? '日程'} 已经开始了。${event.link ? '⌘空格 回车就能进会议。' : ''}`
+  }
+
   battery(which: 10 | 20 | 'ac'): string | undefined {
     return this.t(which === 'ac' ? 'battery.ac' : which === 10 ? 'battery.10' : 'battery.20')
   }

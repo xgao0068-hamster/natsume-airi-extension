@@ -4,10 +4,10 @@
  */
 import type { InferOutput } from 'valibot'
 
-import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, pipe, record, strictObject, string } from 'valibot'
+import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, pipe, record, regex, strictObject, string } from 'valibot'
 
 /** One watcher each. The file `moved` names them, one on each line. */
-export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'errors', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch'] as const
+export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch', 'reminders', 'calendar', 'notice'] as const
 export type DeskItem = typeof deskItems[number]
 
 /**
@@ -35,7 +35,7 @@ export const deskFlagEntries = {
    * It is sent only when the meeting watcher is taken over.
    */
   micSelf: optional(boolean()),
-  /** The typing looks stuck: many keys and many of them deleted. Sent only when the errors watcher is taken over. */
+  /** The sender counts the keys, and the typing looks stuck. Sent only when `notice` is taken over. */
   stuck: optional(boolean()),
 }
 export type DeskFlags = { [K in Exclude<keyof typeof deskFlagEntries, 'micSelf' | 'stuck'>]: boolean } & { micSelf?: boolean, stuck?: boolean }
@@ -107,9 +107,6 @@ export const deskConfigEntries = {
   focusMode: optional(boolean()),
   /** `desktop.dayTally`: the bedtime line takes the numbers of the day. */
   dayTally: optional(boolean()),
-  notice: optional(boolean()),
-  /** `desktop.noticeErrors`: after this many failed commands she asks. 0 is off. */
-  noticeErrors: optional(count),
   /** `desktop.keys`: a small gesture at ⌘S, ⌘Z, ⌘C, and ⌘V. */
   keys: optional(boolean()),
   /** `desktop.devices`: a line for headphones and for an external screen. */
@@ -118,6 +115,13 @@ export const deskConfigEntries = {
   wechat: optional(boolean()),
   wechatQuiet: optional(boolean()),
   wechatCall: optional(boolean()),
+  /** `reminders.alert`: the line when a reminder is due. */
+  reminderAlert: optional(boolean()),
+  /** `desktop.eventLead`: the minutes before an event. 0: no line. */
+  eventLead: optional(count),
+  notice: optional(boolean()),
+  noticeLate: optional(count),
+  noticeErrors: optional(count),
   /** `desktop.lineOverrides`: key to new text, `-` for off. */
   lineOverrides: optional(record(short, pipe(string(), maxLength(300)))),
 }
@@ -212,3 +216,31 @@ export const deskNags = {
   sit: boolean(),
   meal: boolean(),
 }
+
+/**
+ * A reminder or an event that is done with: said, sent as a notification, or put away. `h` is made from the id
+ * and the time (see `watch/ledger.ts` and `natsume/ledger.lua`), so no id and no title is in it. `again`: you
+ * picked "later", and it is said once more at this time.
+ */
+export const doneEntrySchema = strictObject({
+  h: pipe(string(), regex(/^[0-9a-f]{8}$/)),
+  t: time,
+  again: optional(time),
+  snoozed: optional(boolean()),
+})
+export interface DoneEntry { h: string, t: number, again?: number, snoozed?: boolean }
+export const MAX_DONE_ENTRIES = 60
+export const doneListSchema = pipe(array(doneEntrySchema), maxLength(MAX_DONE_ENTRIES))
+
+/** The two kinds of data that the helper of the extension asks a permission for. */
+export const agendaEntities = ['reminders', 'events'] as const
+export type AgendaEntity = typeof agendaEntities[number]
+
+/** A system notification in place of a line that she could not say. */
+export const noticeEntries = {
+  title: pipe(string(), maxLength(40)),
+  body: pipe(string(), maxLength(300)),
+  /** A click on it opens the Reminders app. */
+  reminders: optional(boolean()),
+}
+export interface Notice { title: string, body: string, reminders?: boolean }

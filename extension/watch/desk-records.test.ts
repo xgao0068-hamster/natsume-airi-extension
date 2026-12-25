@@ -1,5 +1,5 @@
 /**
- * The summary of osu!, the focus study, the numbers of the day, and repeated errors. The cases are those of the
+ * The summary of osu!, the focus study, and the numbers of the day. The cases are those of the
  * Lua specs of `natsume-desktop` (see `docs/hammerspoon-move-batch5.md` for the table). All names are made up.
  */
 import { describe, expect, it } from 'vitest'
@@ -8,7 +8,7 @@ import type { OsuNamedLine } from './osu-log'
 
 import { dayKey } from './lines'
 import { OSU_APPS } from './observers/osu'
-import { addFocus, bedWords, dayOf, failAsked, failStep, mapTitle, newFails, parseHistory, prune, recordPlay, summaryLine, tallyBed } from './records'
+import { addFocus, bedWords, dayOf, mapTitle, parseHistory, prune, recordPlay, summaryLine, tallyBed } from './records'
 import { GAP } from './say'
 import { at, rig } from './test-support'
 
@@ -814,113 +814,3 @@ describe('the numbers of the day', () => {
 })
 
 // Commands that fail again and again --------------------------------------------------------------------
-
-describe('commands that fail again and again (notice_spec)', () => {
-  const fail = (state: ReturnType<typeof newFails>, t: number, options = { need: 3, stuck: false }, cmd = 'make', tty = 'ttys001', code = 2) =>
-    failStep(state, { ev: 'fail', cmd, code, tty, t }, t, options)
-  const t = at(15)
-
-  it('asks at the third in one window within 10 minutes; each window counts for itself', () => {
-    const state = newFails()
-    expect(fail(state, t).ask).toBe(false)
-    expect(fail(state, t + 60, undefined, 'make', 'ttys002').ask).toBe(false)
-    expect(fail(state, t + 120).ask).toBe(false)
-    expect(fail(state, t + 180)).toEqual({ ask: true, tty: 'ttys001' })
-  })
-
-  it('leaves those that are too old, and starts anew after a success', () => {
-    const old = newFails()
-    fail(old, t)
-    fail(old, t + 60)
-    expect(fail(old, t + 11 * 60).ask).toBe(false)
-    const after = newFails()
-    fail(after, t)
-    fail(after, t + 30)
-    failStep(after, { ev: 'ok', cmd: '', code: 0, tty: 'ttys001' }, t + 40, { need: 3, stuck: false })
-    expect(fail(after, t + 50).ask).toBe(false)
-  })
-
-  it('does not count grep, diff, Ctrl-C, or a command that is not there; a path counts by its last part', () => {
-    const state = newFails()
-    for (let i = 0; i < 5; i++)
-      expect(fail(state, t + i, undefined, 'grep')).toEqual({ ask: false, why: 'skipped' })
-    expect(fail(state, t, undefined, 'make', 'ttys001', 130)).toEqual({ ask: false, why: 'code' })
-    expect(fail(state, t, undefined, 'make', 'ttys001', 127)).toEqual({ ask: false, why: 'code' })
-    expect(fail(state, t, undefined, '/usr/bin/diff')).toEqual({ ask: false, why: 'skipped' })
-  })
-
-  it('after it asked: not in this window for half an hour, and in no window for 15 minutes', () => {
-    const state = newFails()
-    fail(state, t)
-    fail(state, t + 1)
-    expect(fail(state, t + 2).ask).toBe(true)
-    failAsked(state, 'ttys001', t + 2)
-    fail(state, t + 60)
-    fail(state, t + 61)
-    expect(fail(state, t + 62)).toEqual({ ask: false, why: 'window' })
-    const other = (time: number) => fail(state, time, undefined, 'cargo', 'ttys009')
-    other(t + 63)
-    other(t + 64)
-    expect(other(t + 65)).toEqual({ ask: false, why: 'recent' })
-    other(t + 16 * 60)
-    other(t + 16 * 60 + 1)
-    expect(other(t + 16 * 60 + 2).ask).toBe(true)
-  })
-
-  it('asks one time earlier (at 2) when your typing looks stuck; 0 switches it off', () => {
-    const state = newFails()
-    fail(state, t, { need: 3, stuck: true })
-    expect(fail(state, t + 1, { need: 3, stuck: true }).ask).toBe(true)
-    expect(fail(newFails(), t, { need: 0, stuck: false })).toEqual({ ask: false, why: 'off' })
-  })
-
-  function errors(options: Parameters<typeof rig>[0] = {}) {
-    const w = rig({ now: at(15), items: ['errors'], ...options })
-    w.hs()
-    return w
-  }
-  const feed = (w: Rig, times: number, cmd = 'cargo') => {
-    for (let i = 0; i < times; i++)
-      w.sense({ kind: 'fail', entry: { ev: 'fail', cmd, code: 101, tty: 'ttys001', t: w.time.now() } })
-  }
-
-  it('says the line at the third fail, and a click asks Hammerspoon to ask the model; the command goes nowhere', () => {
-    const w = errors()
-    feed(w, 3)
-    expect(kinds(w)).toEqual(['stuck'])
-    w.click()
-    expect(requests(w)).toEqual(['failAsk'])
-    expect(JSON.stringify([...w.said(), ...w.of('desk.log')])).not.toContain('cargo')
-  })
-
-  it('is asked about in a quiet application, and is not kept for later', () => {
-    const w = errors()
-    w.hs({ appQuiet: true })
-    feed(w, 3)
-    expect(kinds(w)).toEqual(['stuck'])
-  })
-
-  it('says nothing when the whole of it, or this part, is switched off', () => {
-    for (const config of [{ notice: false }, { noticeErrors: 0 }]) {
-      const w = errors({ config })
-      feed(w, 5)
-      expect(w.said()).toHaveLength(0)
-    }
-  })
-
-  it('says nothing without Hammerspoon, which asks the model', () => {
-    const w = rig({ now: at(15), items: ['errors'] })
-    feed(w, 3)
-    expect(w.said()).toHaveLength(0)
-  })
-
-  it('not so soon after she sent you to stand up, or to bed', () => {
-    for (const kind of ['sit', 'bedtime'] as const) {
-      const w = errors()
-      w.handle({ v: 1, type: 'desk.spent', kind })
-      w.time.advance(10 * 60)
-      feed(w, 3)
-      expect(w.said(), kind).toHaveLength(0)
-    }
-  })
-})

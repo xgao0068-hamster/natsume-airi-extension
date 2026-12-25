@@ -30,6 +30,9 @@ function No.start(D)
     if kind == "greet" then greetAt = D.now() end
   end)
 
+  -- 很晚还连着用、连着报错归扩展（moved 的 notice）：这边不说；打字节奏照样在这边数，结论给扩展
+  local function theirs() return D.owned ~= nil and D.owned("notice") == true end
+
   local function crowded(signal)
     local k = N.crowded(said, D.now())
     if k then note(signal, false, "刚说过 " .. k) end
@@ -38,7 +41,7 @@ function No.start(D)
 
   -- ---------------------------------------------------------------- 很晚还连着用
   local function checkLate(idle, force)
-    if not on("noticeLate") or idle >= 60 or F.locked then return end
+    if theirs() or not on("noticeLate") or idle >= 60 or F.locked then return end
     if D.now() < lateTry then return end
     local night = L.dayKey(D.now(), 12)
     if C.state("lateNight") == night then return end
@@ -124,15 +127,19 @@ function No.start(D)
   local function evalTyping()
     if not on("noticeTyping") then stuckNow = false; return end
     local s = N.typingEval(typing, os.time())
-    if s ~= stuckNow then note("typing", s) end                    -- 只记变了：像卡住了 / 不像了（不记数字以外的东西，数字也不记）
+    if s ~= stuckNow then
+      note("typing", s)                                            -- 只记变了：像卡住了 / 不像了（不记数字以外的东西，数字也不记）
+      stuckNow = s
+      if theirs() then C.emit("desktop.stuck") end
+      return
+    end
     stuckNow = s
   end
+  D.stuck = function() return stuckNow and on("noticeTyping") end
 
   -- ---------------------------------------------------------------- 连着报错
-  -- The extension reads fail.log (moved has errors): it says the line, and the question to the model stays here.
-  local function theirs() return D.owned ~= nil and D.owned("errors") end
-  local pending                                               -- what she would ask about, as last seen
-  function No.stuck() return stuckNow and on("noticeTyping") end
+  -- 归扩展时那句由扩展说，问大模型还在这边：点了她，扩展叫这边照最后看到的那次问
+  local pending
   function No.askFail()
     local info = pending
     if not info then return end

@@ -1,4 +1,4 @@
-# Batch 5: the summary of osu!, the focus study, the numbers of the day, and repeated errors (PRO-1328, second part)
+# Batch 5: the summary of osu!, the focus study, and the numbers of the day (PRO-1328, second part)
 
 This is the checklist for the second part of the move that `hammerspoon-move-batch4.md` started. All
 `file:line` numbers are those of commit `3da0912`, before this move, and are relative to
@@ -10,14 +10,13 @@ This is the checklist for the second part of the move that `hammerspoon-move-bat
 
 ## Who owns what
 
-The file `moved` has four new items. Each needs `voice`. No item needs another one.
+The file `moved` has three new items. Each needs `voice`. No item needs another one.
 
 | Item | The extension speaks and writes | Hammerspoon keeps |
 | --- | --- | --- |
 | `osuday` | the summary after osu!, "wrist", the time in osu!, `osu-history.json` | the line for the chat and the screen in the launcher (they read the file) |
 | `study` | the timer, the lines, `focus.json` | the launcher commands, the voice commands, the menu, the chat card, the card with three buttons |
 | `tally` | counts the time at the Mac, adds the numbers to the bedtime line | the screen in the launcher and the line for the chat |
-| `errors` | reads `fail.log`, says that commands failed again and again | the question to the model, the typing rhythm, the other signals of `notice` |
 
 - Three stores of Hammerspoon are not files: the focus round (`study`), the place in the log of osu!
   (`osuLog`), and the time at the Mac (`useDay`). The extension does not write the settings store of
@@ -87,16 +86,12 @@ The file `moved` has four new items. Each needs `voice`. No item needs another o
 
 ## Repeated errors (`watch/notice.lua`, `notice.lua`)
 
-- [x] Source: the new lines of `fail.log`. The first word of a command stays in the watch process.
-- [x] 3 fails in one window within 10 minutes (`desktop.noticeErrors`; one less when the typing looks stuck):
-  `……一直报错？点我一下，帮你问问。` A click within 10 seconds asks the model. `notice.lua:57-85`,
-  `watch/notice.lua:132-145`
-- [x] Not asked: `grep`, `diff`, `ssh`, `claude`, … ; codes 127, 130, 146, 148; the same window within 30
-  minutes; any window within 15; soon after "go to bed", "stand up", or "it is late".
-  `notice.lua:34-55`
-- [x] While `errors` is taken, only the extension empties a log that is over 256 KB.
-- Stays: the question to the model. Hammerspoon reads the same log and makes it from what it saw, when the
-  extension says that you clicked. So without Hammerspoon the line is not said. **(Mac)**
+The line itself belongs to the item `notice` (`hammerspoon-move-reminders.md`). This part adds only the click.
+
+- [x] A click on her within 10 seconds of the line asks the model. The question is made and sent by
+  Hammerspoon, which reads the same `fail.log` and asks about what it saw last. It has the first word of the
+  command, the number of fails, and the exit code. Without Hammerspoon the line takes no click. **(Mac)**
+- [x] While `notice` is taken, only the extension empties a `fail.log` that is over 256 KB.
 
 ## Permissions
 
@@ -147,9 +142,7 @@ No new one. Asking whether osu! runs (`application id … is running`) sends no 
 | `natsume-desktop_spec`: study keeps other lines, the end does not count; quiet applications | G (moved before) |
 | `natsume-desktop_spec`: the numbers of the day | R: takes the first two for the bedtime line … |
 | `natsume-desktop_spec`: the focus grid, the tray | Stays in Hammerspoon. |
-| `notice_spec`: the 6 cases of repeated errors except the question | R: "commands that fail again and again" |
-| `notice_spec`: the question to the model | Stays in Hammerspoon. |
-| `notice_spec`: asked in quiet applications, not kept; three lines ask once; switched off | R: is asked about in a quiet application …; says the line at the third fail …; says nothing when the whole of it … |
+| `notice_spec`: repeated errors | The table of `hammerspoon-move-reminders.md`. The click: `watch/observers/notice.test.ts`. |
 | `notice_spec`: late at night, typing, the tone of a chat | Stays in Hammerspoon. |
 
 The Lua specs stay. `handover_spec.lua` and `control_spec.lua` have the new cases of the handover.

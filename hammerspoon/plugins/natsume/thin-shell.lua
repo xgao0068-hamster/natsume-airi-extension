@@ -178,8 +178,9 @@ S.SWITCHES = { "dnd", "game" }
 -- The watchers of natsume-desktop that the extension can take (the file `moved`).
 S.DESK_ITEMS = { unlock = true, sitting = true, meal = true, battery = true, net = true,
   game = true, apps = true, meeting = true, volume = true, screen = true, focus = true, music = true, osu = true,
-  shell = true, claude = true, files = true, osuday = true, study = true, tally = true, errors = true,
-  clock = true, menu = true, keys = true, wechat = true, window = true, output = true, touch = true }
+  shell = true, claude = true, files = true, osuday = true, study = true, tally = true,
+  clock = true, menu = true, keys = true, wechat = true, window = true, output = true, touch = true,
+  reminders = true, calendar = true, notice = true }
 -- The reasons of `quiet` and the watcher that sees each of them.
 S.QUIET_ITEM = { game = "game", dnd = "focus" }
 S.HIDING = { "meeting", "dnd" }
@@ -217,6 +218,8 @@ local function noop() end
 --   screen()  the main screen, for `where`
 --   after(seconds, fn)  a one-shot timer, for a line whose sound never starts
 --   desk()     the `remote` of the desktop plugin, for the watchers that moved, or nil
+--   ledger     the reminders and events that are done with (ledger.lua)
+--   notify(title, body, reminders)  a system notification; `reminders`: a click opens the Reminders app
 --   log(text) one line
 function S.new(deps)
   local control = deps.control
@@ -239,6 +242,7 @@ function S.new(deps)
   local toldConfig, toldGate         -- what the extension was told last
   local asked = false                -- whether it is known what the extension took over
   local toldFlags, toldSettings      -- what the extension was told last about the watchers
+  local cards, cardId = {}, 0        -- id of a card in the extension -> { pick, gone }
   local toldFile                     -- the socket that was told where settings.json is
   local pendingSet, pendingRemove, flushing = {}, {}, false
   local toldMenu                     -- and about the menu of the menu bar
@@ -303,6 +307,30 @@ function S.new(deps)
   function self.deskSpent(kind) if deskTaken() then control.deskSpent(kind) end end
   function self.deskEvent(name, minutes) if deskTaken() then control.deskEvent(name, minutes) end end
   function self.deskKeep(keep) if deskTaken() then control.deskKeep(keep) end end
+
+  -- The card of choices, for choice.lua, once the extension shows it (the item `choice` of `moved`).
+  local function endCard(id, pick, why)
+    local card = cards[id]
+    if not card then return end
+    cards[id] = nil
+    if pick then card.pick(pick) else card.gone(why) end
+  end
+  function self.takesCard() return taken.choice == true end
+  function self.choices(items, ttlMs, onPick, onGone)
+    cardId = cardId + 1
+    local id = cardId
+    cards[id] = { pick = onPick, gone = onGone }
+    local sent = control.choices(id, items, ttlMs, function(delivered) if not delivered then endCard(id) end end)
+    if not sent then endCard(id) end
+    return id
+  end
+  function self.choicesClose(id)
+    if not cards[id] then return end
+    cards[id] = nil
+    control.choicesClose(id)
+  end
+  -- You asked for access in the settings: the helper of the extension asks for its own.
+  function self.eventsAuth(entity) if control.eventsAuth then control.eventsAuth(entity) end end
 
   -- A stand-in for the window of the old body. The plugins ask it if she is visible and where her frame is.
   local window = { isVisible = function() return self.visible() end, frame = function() return nil end }
@@ -512,6 +540,22 @@ function S.new(deps)
 
   -- An event of the extension. It already shows the face, and leaves the bubble to the shell.
   local function onDesk(word, event)
+    if word == "choice" then
+      local id = math.tointeger(event.id)
+      if id then endCard(id, type(event.pick) == "string" and event.pick or nil) end
+      return
+    end
+    -- What the extension is done with, so that this side does not say it again after it takes over.
+    if word == "reminded" then
+      if deps.ledger then deps.ledger.merge({ event }) end
+      return
+    end
+    if word == "notify" then
+      if deps.notify and type(event.title) == "string" and type(event.body) == "string" then
+        deps.notify(event.title, event.body, event.reminders == true)
+      end
+      return
+    end
     local d = desk()
     if not d then return end
     if word == "state" then if d.state then d.state(event) end
@@ -753,8 +797,10 @@ function S.new(deps)
         synced, waited, asked = nil, 0, true
         -- The watchers come back to Hammerspoon at once.
         for item in pairs(S.DESK_ITEMS) do taken[item] = nil end
+        taken.choice = nil
         taken.settings, toldFile = nil, nil
         control.unlisten(); dropWaiting()
+        for id in pairs(cards) do endCard(id) end
         local d = desk()
         if d and d.state then d.state(nil) end
         ownershipChanged()
@@ -768,6 +814,10 @@ function S.new(deps)
       if s and s.path and control.settingsFile(s.path, s.read) then toldFile = identity end
       if control.moved then
         control.moved(function(set)
+          local newReminded = false
+          for _, item in ipairs({ "reminders", "calendar" }) do
+            if set[item] and not taken[item] then newReminded = true end
+          end
           local had = keptThere()
           taken, asked = set, true
           store.set(S.KEYS.settingsTaken, set.settings == true)
@@ -775,6 +825,11 @@ function S.new(deps)
           if had and not set.settings and not shown then control.hide() end
           settingsOwner()
           if ownershipChanged() then quietAgain() end
+          -- After the plugins stopped their own lines: what this side is done with, and what still waits.
+          if newReminded and deps.ledger and control.deskReminded then
+            local entries = deps.ledger.all()
+            if #entries > 0 then control.deskReminded(entries) end
+          end
           tellVoice()
           self.tellDesk()
         end)
@@ -813,6 +868,11 @@ function S.start(ctx, deps)
   })
   local self = S.new({
     control = control,
+    ledger = require("plugins.natsume.ledger"),
+    notify = function(title, body, reminders)
+      local click = reminders and function() hs.application.launchOrFocusByBundleID("com.apple.reminders") end or nil
+      hs.notify.new(click, { title = title, informativeText = body, withdrawAfter = 0, soundName = hs.notify.defaultNotificationSound }):send()
+    end,
     desk = function()
       local desktop = ctx.use("desktop")
       return desktop and desktop.remote
@@ -872,7 +932,7 @@ function S.start(ctx, deps)
   ctx.on("desktop.tray", function() self.tellDesk() end)
   ctx.on("desktop.deskEvent", function(name, minutes) self.deskEvent(name, minutes) end)
   ctx.on("desktop.deskKeep", function(keep) self.deskKeep(keep) end)
-  for _, name in ipairs({ "natsume.meeting", "desktop.mic", "launcher.show", "launcher.hide", "chat.closed" }) do
+  for _, name in ipairs({ "natsume.meeting", "desktop.mic", "desktop.stuck", "launcher.show", "launcher.hide", "chat.closed" }) do
     -- After the other listeners of this event have set their flags.
     ctx.on(name, function() ctx.after(0.1, self.tellDesk) end)
   end

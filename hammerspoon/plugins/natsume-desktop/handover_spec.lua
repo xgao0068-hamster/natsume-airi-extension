@@ -622,11 +622,28 @@ it("tally：接管了不记时间，记下的数交过去、收回扩展记的�
   eq(v.state.useDay.secs, 10)
 end)
 
-it("errors 归扩展时：这边不说那句；扩展要问大模型时照这边看到的问，只问一次", function()
+it("AIRI 从头没在跑：问到之前压着的专注和时间，问到不在就在这边接着走、接着记", function()
+  local St = require("plugins.natsume-desktop.watch.study")
+  local Ta = require("plugins.natsume-desktop.watch.tally")
+  local owned = { study = true, tally = true }             -- 还没问到：先压着
+  local w = fakeD(at(10, 0), owned, {})
+  w.D.taken = function() return false end
+  w.state.study = { at = at(10, 25), min = 25 }
+  St.start(w.D); Ta.start(w.D)
+  w.on.tick(0)
+  eq(#w.timers, 0); eq(w.state.useDay, nil)
+  owned.study, owned.tally = nil, nil                      -- 看过了，扩展不在
+  St.handover(); Ta.handover()
+  w.on.tick(0)
+  eq(#w.timers, 1); eq(w.timers[1].seconds, 25 * 60); eq(w.state.useDay.secs, 10)
+  eq(#w.emitted, 0, "没接管过，不交任何东西")
+end)
+
+it("notice 归扩展时：这边不说那句；扩展要问大模型时照这边看到的问，只问一次", function()
   local No = require("plugins.natsume-desktop.watch.notice")
   local realFail = No.FAIL
   No.FAIL = T.tmp .. "/handover-fail.log"
-  local w = fakeD(at(15, 0), { errors = true }, { notice = true, noticeErrors = 3 })
+  local w = fakeD(at(15, 0), { notice = true }, { notice = true, noticeErrors = 3 })
   local asked = {}
   w.services.ask = { ask = function(q) asked[#asked + 1] = q end }
   w.D.ctx.on = function() end
@@ -639,19 +656,20 @@ it("errors 归扩展时：这边不说那句；扩展要问大模型时照这边
 end)
 
 it("这几项的设置只在接管了时给；扩展发来的本机状态和请求转给对应的那个", function()
-  local cfg = { osuSummary = false, osuWrist = 30, noticeErrors = 4 }
+  local cfg = { osuSummary = false, osuWrist = 30 }
   local none = R.new(fakeD(at(10, 0), { net = true }, cfg).D).config()
-  eq(none.osuSummary, nil); eq(none.focusMode, nil); eq(none.dayTally, nil); eq(none.noticeErrors, nil)
-  local c = R.new(fakeD(at(10, 0), { osuday = true, study = true, tally = true, errors = true }, cfg).D).config()
-  eq(c.osuSummary, false); eq(c.osuWrist, 30); eq(c.focusMode, true); eq(c.dayTally, true); eq(c.notice, true); eq(c.noticeErrors, 4)
-  local w = fakeD(at(10, 0), { study = true, errors = true }, {})
+  eq(none.osuSummary, nil); eq(none.focusMode, nil); eq(none.dayTally, nil)
+  local c = R.new(fakeD(at(10, 0), { osuday = true, study = true, tally = true }, cfg).D).config()
+  eq(c.osuSummary, false); eq(c.osuWrist, 30); eq(c.focusMode, true); eq(c.dayTally, true)
+  local w = fakeD(at(10, 0), { study = true, notice = true }, {})
   local got = {}
   w.D.w = {
     study = { keep = function(s) got[#got + 1] = "keep:" .. s.at end, card = function() got[#got + 1] = "card" end,
       cardClose = function() got[#got + 1] = "close" end, chat = function() got[#got + 1] = "chat" end },
-    notice = { askFail = function() got[#got + 1] = "ask" end, stuck = function() return true end },
+    notice = { askFail = function() got[#got + 1] = "ask" end },
     tally = { keep = function() got[#got + 1] = "tally" end },
   }
+  w.D.stuck = function() return true end
   local remote = R.new(w.D)
   remote.keep("study", { at = 5 })
   remote.keep("use", {})                                  -- tally 没接管

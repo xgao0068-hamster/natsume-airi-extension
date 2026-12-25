@@ -23,6 +23,8 @@ package.loaded["core.web"] = { page = function() return "<html></html>" end }
 
 -- opts.present = false：扩展没在跑。opts.body = "hammerspoon"：身体归 Hammerspoon（假的旧身体，这时看不见）
 local function world(opts)
+  -- 「说过了」的记录每个场景从空的开始
+  hs.settings.clear("zhimo.natsume.ledger"); require("plugins.natsume.ledger").reset()
   opts = opts or {}
   local bus = require("core.bus").new()
   local w = { present = opts.present ~= false, lines = {}, notes = {}, timers = {}, kept = {}, items = {} }

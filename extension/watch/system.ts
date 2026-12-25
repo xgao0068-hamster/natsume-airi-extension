@@ -3,6 +3,7 @@
  * `natsume-sense`, and the file of do-not-disturb.
  */
 import type { WatchContext } from './context'
+import type { FailEntry } from './observers/notice'
 import type { Scheduler } from './say'
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs'
@@ -342,5 +343,24 @@ export function watchFocusFile(file: string, changed: (on: boolean) => void, gav
   catch {
     gaveUp()
     return () => {}
+  }
+}
+
+/** `undefined` for a line that `zsh-hook.zsh` does not write into `fail.log`. */
+export function parseFail(line: string): FailEntry | undefined {
+  try {
+    const value = JSON.parse(line) as Record<string, unknown>
+    if ((value?.ev !== 'fail' && value?.ev !== 'ok') || !text(value.tty))
+      return undefined
+    return {
+      ev: value.ev,
+      tty: value.tty,
+      ...(text(value.cmd) ? { cmd: value.cmd } : {}),
+      ...(typeof value.code === 'number' && Number.isFinite(value.code) ? { code: value.code } : {}),
+      ...(typeof value.t === 'number' && Number.isFinite(value.t) ? { t: value.t } : {}),
+    }
+  }
+  catch {
+    return undefined
   }
 }

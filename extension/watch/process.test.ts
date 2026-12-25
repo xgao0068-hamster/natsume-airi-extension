@@ -57,6 +57,8 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
       return { send: () => {}, stop }
     },
     probeOutput: async () => undefined,
+    eventsHelper: async () => ({ ok: false, error: 'launch' }),
+    openLink: () => {},
     watchOsuLog: (line) => {
       const stop = source('osu-log', line as (fact: never) => void, () => {})
       return { poke: () => {}, close: stop }
@@ -78,7 +80,7 @@ describe('the watch process', () => {
     expect(w.sent.filter(message => message.type === 'desk.heartbeat')).toHaveLength(2)
     w.send({ v: 1, type: 'desk.sync' })
     expect(w.sent).toContainEqual({ v: 1, type: 'desk.mark', key: 'greetDay', value: '2026-11-02' })
-    expect(JSON.parse(w.written.at(-1)!)).toEqual({ state: { greetDay: '2026-11-02' }, config: {} })
+    expect(JSON.parse(w.written.at(-1)!)).toEqual({ state: { greetDay: '2026-11-02' }, config: {}, ledger: { since: at(8, 30), entries: [] } })
     w.running.stop()
     vi.useRealTimers()
   })

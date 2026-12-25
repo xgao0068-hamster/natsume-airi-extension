@@ -753,6 +753,135 @@
    }
   },
   {
+   "label": "choices: a card of the sender",
+   "command": {
+    "type": "choices",
+    "id": 1,
+    "items": [
+     {
+      "id": "done",
+      "label": "完成"
+     },
+     {
+      "id": "later",
+      "label": "稍后"
+     }
+    ],
+    "ttlMs": 60000
+   },
+   "line": "{\"v\":1,\"type\":\"choices\",\"id\":1,\"items\":[{\"id\":\"done\",\"label\":\"完成\"},{\"id\":\"later\",\"label\":\"稍后\"}],\"ttlMs\":60000}",
+   "message": {
+    "v": 1,
+    "type": "choices",
+    "id": 1,
+    "items": [
+     {
+      "id": "done",
+      "label": "完成"
+     },
+     {
+      "id": "later",
+      "label": "稍后"
+     }
+    ],
+    "ttlMs": 60000
+   }
+  },
+  {
+   "label": "choices-close",
+   "command": {
+    "type": "choices-close",
+    "id": 1
+   },
+   "line": "{\"v\":1,\"type\":\"choices-close\",\"id\":1}",
+   "message": {
+    "v": 1,
+    "type": "choices-close",
+    "id": 1
+   }
+  },
+  {
+   "label": "desk-reminded: what the sender is done with",
+   "command": {
+    "type": "desk-reminded",
+    "entries": [
+     {
+      "h": "2b0dee9d",
+      "t": 1800000000
+     },
+     {
+      "again": 1800000400,
+      "h": "0b42f444",
+      "snoozed": true,
+      "t": 1800000100
+     }
+    ]
+   },
+   "line": "{\"v\":1,\"type\":\"desk-reminded\",\"entries\":[{\"h\":\"2b0dee9d\",\"t\":1800000000},{\"again\":1800000400,\"h\":\"0b42f444\",\"snoozed\":true,\"t\":1800000100}]}",
+   "message": {
+    "v": 1,
+    "type": "desk-reminded",
+    "entries": [
+     {
+      "h": "2b0dee9d",
+      "t": 1800000000
+     },
+     {
+      "again": 1800000400,
+      "h": "0b42f444",
+      "snoozed": true,
+      "t": 1800000100
+     }
+    ]
+   }
+  },
+  {
+   "label": "events-auth",
+   "command": {
+    "type": "events-auth",
+    "entity": "reminders"
+   },
+   "line": "{\"v\":1,\"type\":\"events-auth\",\"entity\":\"reminders\"}",
+   "message": {
+    "v": 1,
+    "type": "events-auth",
+    "entity": "reminders"
+   }
+  },
+  {
+   "label": "desk: the typing looks stuck",
+   "command": {
+    "type": "desk",
+    "meeting": true,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": false,
+    "chatOpen": false,
+    "stuck": true
+   },
+   "line": "{\"v\":1,\"type\":\"desk\",\"meeting\":true,\"focus\":false,\"game\":false,\"wechat\":false,\"wechatNight\":true,\"studying\":false,\"appQuiet\":false,\"appMore\":false,\"busy\":false,\"chatOpen\":false,\"stuck\":true}",
+   "message": {
+    "v": 1,
+    "type": "desk",
+    "meeting": true,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": false,
+    "chatOpen": false,
+    "stuck": true
+   }
+  },
+  {
    "label": "desk-menu: an item, a separator and a ticked item",
    "command": {
     "type": "desk-menu",
@@ -878,6 +1007,36 @@
    "command": {
     "type": "desk-facts",
     "facts": {}
+   }
+  },
+  {
+   "label": "choices without items",
+   "command": {
+    "type": "choices",
+    "id": 1,
+    "items": [],
+    "ttlMs": 60000
+   }
+  },
+  {
+   "label": "choices-close without a number",
+   "command": {
+    "type": "choices-close",
+    "id": "x"
+   }
+  },
+  {
+   "label": "desk-reminded without entries",
+   "command": {
+    "type": "desk-reminded",
+    "entries": []
+   }
+  },
+  {
+   "label": "events-auth for other data",
+   "command": {
+    "type": "events-auth",
+    "entity": "contacts"
    }
   }
  ]

@@ -5,12 +5,12 @@ local R = {}
 
 -- The kept days that the extension may write here, so that Hammerspoon can take over again.
 R.MARKS = { greetDay = true, bedDay = true, sitDouble = true, teaDay = true, ["meal.lunch"] = true, ["meal.dinner"] = true,
-  touchBed = true }
+  lateNight = true, touchBed = true }
 R.MAX_EVENTS = 20
 R.MAX_APP_MODES = 100
 -- The items of the second part. An extension that takes one of them knows the keys that came with them.
 -- An older one refuses a command with a key that it does not know, so these are not sent to it.
-R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "shell", "claude", "files", "osuday", "study", "tally", "errors", "wechat" }
+R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "shell", "claude", "files", "osuday", "study", "tally", "wechat", "reminders", "calendar", "notice" }
 R.TITLE_CHARS, R.LOC_CHARS, R.LINE_CHARS = 40, 80, 100
 
 local function clip(s, n)
@@ -60,11 +60,8 @@ function R.new(D)
       chatOpen = chatOpen,
     }
     if later() then flags.micSelf = D.micSelf ~= nil and D.micSelf() == true end
-    -- Only the watcher of repeated errors reads it.
-    if taken("errors") then
-      local n = D.w and D.w.notice
-      flags.stuck = n ~= nil and n.stuck ~= nil and n.stuck() == true
-    end
+    -- 打字像卡住了：只有这边数按键（watch/notice.lua），扩展只要这个结论
+    if taken("notice") then flags.stuck = D.stuck ~= nil and D.stuck() == true end
     return flags
   end
 
@@ -105,11 +102,19 @@ function R.new(D)
     if taken("osuday") then config.osuSummary, config.osuWrist = cfg.osuSummary ~= false, number(cfg.osuWrist, 0) end
     if taken("study") then config.focusMode = cfg.focusMode ~= false end
     if taken("tally") then config.dayTally = cfg.dayTally ~= false end
-    if taken("errors") then config.notice, config.noticeErrors = cfg.notice ~= false, number(cfg.noticeErrors, 0) end
     if taken("keys") then config.keys = cfg.keys ~= false end
     if taken("output") then config.devices = cfg.devices == true end
     if taken("wechat") then
       config.wechat, config.wechatQuiet, config.wechatCall = cfg.wechat ~= false, cfg.wechatQuiet ~= false, cfg.wechatCall ~= false
+    end
+    if taken("reminders") then
+      local reminders = C.use("reminders")
+      if reminders and reminders.config then config.reminderAlert = reminders.config.alert ~= false end
+    end
+    if taken("calendar") then config.eventLead = number(cfg.eventLead, 10) end
+    if taken("notice") then
+      config.notice = cfg.notice ~= false
+      config.noticeLate, config.noticeErrors = number(cfg.noticeLate, 2), number(cfg.noticeErrors, 3)
     end
     return config
   end

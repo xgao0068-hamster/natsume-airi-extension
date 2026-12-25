@@ -591,6 +591,15 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       read: () => readFile(join(support, 'raycast-greet.json'), 'utf8'),
       write: text => writePrivate(join(support, 'raycast-greet.json'), text),
     },
+    // A click on a notification about reminders opens the application of them.
+    notify: (notice) => {
+      if (!electron.Notification?.isSupported())
+        return
+      const notification = new electron.Notification({ title: notice.title, body: notice.body })
+      if (notice.reminders)
+        notification.on('click', () => void electron.shell.openPath('/System/Applications/Reminders.app'))
+      notification.show()
+    },
     // Only the number of idle seconds, and whether the screen is locked.
     readIdle: () => ({ seconds: powerMonitor.getSystemIdleTime(), locked: powerMonitor.getSystemIdleState(1) === 'locked' }),
     onSystemEvent: (callback) => {

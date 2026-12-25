@@ -5,6 +5,8 @@
  *
  * The log has the kind of a line and the reason, never its text: a line can hold the name of an event.
  */
+import type { CardOffer, Choice } from '../shared/choices'
+import type { Notice } from '../shared/desk'
 import type { Flags, Gate, Queued } from './gate'
 import type { Lines } from './lines'
 
@@ -36,10 +38,16 @@ export interface SayOptions {
   claimSeconds?: number
   /** Its words go into the record of the chat, so Hammerspoon is told them. */
   chatRecord?: boolean
-  /** The answer to your own command: it does not go by the gate. */
-  force?: boolean
-  /** Two lines of one kind with another key wait apart. */
+  /** Two lines of one kind with two keys wait apart, and neither takes the place of the other. */
   key?: string
+  /** Looks at the newest state right before the line is said. `undefined`: it is over. */
+  recheck?: (done: (text: string | undefined) => void) => void
+  /** The card under the bubble, made at the moment the line is said. */
+  card?: () => (CardOffer & { pick: (id: Choice['id']) => void }) | undefined
+  /** The answer to your own click: no gate and no gap. */
+  force?: boolean
+  /** The notification that takes the place of the line when her window cannot show it. */
+  fallback?: () => Notice | undefined
 }
 
 export interface Spoken {
@@ -52,6 +60,8 @@ export interface Spoken {
   click?: () => void
   claimSeconds?: number
   chatRecord?: boolean
+  card?: ReturnType<NonNullable<SayOptions['card']>>
+  fallback?: Notice
 }
 
 export interface SpeakerDeps {
@@ -77,6 +87,8 @@ export const BACKLOG_MAX = 2
 export const BACKLOG_REST = 30
 /** A held line that gets no answer in this time does not hold up the next one. */
 export const BACKLOG_STUCK = 70
+/** A look at the newest state that takes longer than this is not waited for. */
+export const RECHECK_SECONDS = 5
 /** For these reasons a line is kept and said later. */
 const HOLD_FOR: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'chat'])
 
@@ -112,7 +124,8 @@ export class Speaker {
     this.waiting.set(slot, mine)
     const started = time.now()
     let waited = false
-    const attempt = (): void => {
+    /** `checked`: true after a fresh look, `turn` after the wait for the gap. */
+    const attempt = (checked: boolean | 'turn' = false): void => {
       if (this.waiting.get(slot) !== mine)
         return
       const verdict = options.force ? { ok: true as const } : gate.check(kind, time.now(), this.deps.flags())
@@ -127,21 +140,23 @@ export class Speaker {
           waited = true
           log('wait', { kind, why })
         }
-        time.after(why === 'typing' ? 0.5 : 2, attempt)
+        time.after(why === 'typing' ? 0.5 : 2, () => attempt())
         return
       }
       this.waiting.delete(slot)
       if (why !== undefined) {
         // You still type after a minute, or the chat card is still open: it is kept like the other reasons.
         const keep = HOLD_FOR.has(why) && (!patient || why === 'typing' || why === 'chat')
-        if (keep && queue(this.backlog, { kind, ...(options.key === undefined ? {} : { key: options.key }), text: text!, options, at: time.now(), expire: options.expire, why })) {
+        if (keep && queue(this.backlog, { kind, key: options.key, text: text!, options, at: time.now(), expire: options.expire, why })) {
           log('hold', { kind, why })
           return options.done?.(false, why)
         }
         log('skip', { kind, why: patient ? 'too-long' : why })
         return options.done?.(false, why)
       }
-      if (options.retext) {
+      if (options.recheck && !checked)
+        return lookAgain()
+      if (options.retext && checked !== true) {
         const fresh = options.retext()
         if (fresh === undefined) {
           log('skip', { kind, why: 'expired' })
@@ -149,18 +164,20 @@ export class Speaker {
         }
         text = fresh
       }
-      if (!options.voiced && time.now() < this.nextAt) {
+      if (!options.voiced && !options.force && time.now() < this.nextAt) {
         this.waiting.set(slot, mine)
         log('turn', { kind })
         time.after(this.nextAt - time.now(), () => {
           if (this.waiting.get(slot) !== mine)
             return options.done?.(false, 'replaced')
-          attempt()
+          attempt('turn')
         })
         return
       }
       this.spent(kind)
       this.drop(kind, options.key)
+      const card = options.card?.()
+      const fallback = options.fallback?.()
       this.deps.emit({
         kind,
         ...(pose === undefined ? {} : { pose }),
@@ -170,9 +187,36 @@ export class Speaker {
         ...(options.click === undefined ? {} : { click: options.click }),
         ...(options.claimSeconds === undefined ? {} : { claimSeconds: options.claimSeconds }),
         ...(options.chatRecord ? { chatRecord: true } : {}),
+        ...(card ? { card } : {}),
+        ...(fallback ? { fallback } : {}),
       })
       log('say', { kind })
       options.done?.(true)
+    }
+    const lookAgain = (): void => {
+      this.waiting.set(slot, mine)
+      let settled = false
+      let stop: (() => void) | undefined
+      const back = (fresh: string | undefined, late: boolean): void => {
+        if (settled)
+          return
+        settled = true
+        stop?.()
+        if (this.waiting.get(slot) !== mine)
+          return options.done?.(false, 'replaced')
+        if (late)
+          log('recheck', { kind, why: 'late' })
+        if (fresh === undefined) {
+          this.waiting.delete(slot)
+          log('skip', { kind, why: 'expired' })
+          return options.done?.(false, 'expired')
+        }
+        text = fresh
+        attempt(true)
+      }
+      options.recheck!(fresh => back(fresh, false))
+      if (!settled)
+        stop = time.after(RECHECK_SECONDS, () => back(options.retext ? options.retext() : text, true))
     }
     attempt()
   }

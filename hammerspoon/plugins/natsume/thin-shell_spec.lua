@@ -879,7 +879,13 @@ local function handed(moved, opts)
   function control.voiceConfig(c) record("config", c) return true end
   function control.voiceGate(g) record("gate", g) return true end
   function control.appHold() record("appHold") return true end
+  -- 选项卡、提醒、日历（PRO-1329）
+  function control.choices(id, items, ttlMs) record("choices", { id = id, n = #items, ttlMs = ttlMs }); return true end
+  function control.choicesClose(id) record("choicesClose", id); return true end
+  function control.deskReminded(entries) record("reminded", #entries); return true end
   w.svc = S.new({
+    ledger = opts.ledger,
+    notify = opts.notify,
     control = control,
     ja = {
       say = function(text) return "ja:" .. text end,
@@ -1068,6 +1074,11 @@ it("扩展的 said / mark / nag / ask 交给 remote；ask 的答复带着同一�
   same(w.kinds("facts"), { { id = 7, facts = { tally = "今天。" } } })
 end)
 
+it("AIRI 从头没在跑：第一次看过就归这边，不一直压着等回答", function()
+  local w = handed({}, { up = function() return false end, desk = fakeRemote() })
+  for _, item in ipairs({ "shell", "claude", "files", "osuday", "study", "tally" }) do eq(w.svc.takes(item), false, item) end
+end)
+
 it("扩展断开：这几项马上回到这边，不等下一次回报", function()
   local up = true
   local w = handed({ voice = true, net = true, sitting = true }, { up = function() return up end, desk = fakeRemote() })
@@ -1151,6 +1162,61 @@ it("开会归扩展：开会时她算不在（藏她是扩展做的）；开始�
   eq(w.timers[#w.timers].seconds, 0.1)
   v.svc.turn("listen_start")
   eq(#v.timers, 0)
+end)
+
+T.section("选项卡、提醒、日历归扩展（PRO-1329）")
+
+it("回报里有 choice 才用扩展的卡；点了、收了各只回一次", function()
+  eq(handed({ voice = true }).svc.takesCard(), false)
+  local w = handed({ voice = true, choice = true })
+  eq(w.svc.takesCard(), true)
+  local got = {}
+  local function pick(id) got[#got + 1] = id end
+  local function gone() got[#got + 1] = "gone" end
+  local id = w.svc.choices({ { id = "done", label = "完成" } }, 60000, pick, gone)
+  same(w.kinds("choices"), { { id = id, n = 1, ttlMs = 60000 } })
+  w.event("choice", { id = id, pick = "done" })
+  w.event("choice", { id = id, pick = "done" })
+  local other = w.svc.choices({ { id = "done", label = "完成" } }, 60000, pick, gone)
+  w.event("choice", { id = other, gone = true })
+  local mine = w.svc.choices({ { id = "done", label = "完成" } }, 60000, pick, gone)
+  w.svc.choicesClose(mine)
+  w.event("choice", { id = mine, gone = true })
+  same(got, { "done", "gone" })
+  same(w.kinds("choicesClose"), { mine })
+end)
+
+it("扩展断开：开着的卡算收掉，卡回到这边", function()
+  local up, gone = true, 0
+  local w = handed({ voice = true, choice = true }, { up = function() return up end })
+  w.svc.choices({ { id = "done", label = "完成" } }, 60000, function() end, function() gone = gone + 1 end)
+  up = false
+  w.svc.tick()
+  eq(gone, 1)
+  eq(w.svc.takesCard(), false)
+end)
+
+it("提醒、日历刚归扩展时，把这边说过的单子交过去一次", function()
+  local set = { voice = true }
+  local ledger = { all = function() return { { h = "2b0dee9d", t = 1 } } end, merge = function() end }
+  local w = handed({}, { moved = function() return set end, ledger = ledger })
+  eq(#w.kinds("reminded"), 0)
+  set = { voice = true, reminders = true }
+  w.svc.tick()
+  w.svc.tick()
+  same(w.kinds("reminded"), { 1 })
+end)
+
+it("扩展说过的记进这边的单子；扩展要发的通知这边发", function()
+  local merged, notes = {}, {}
+  local w = handed({ voice = true, reminders = true }, {
+    ledger = { all = function() return {} end, merge = function(list) for _, e in ipairs(list) do merged[#merged + 1] = e.h end end },
+    notify = function(title, body, reminders) notes[#notes + 1] = { title, body, reminders } end,
+  })
+  w.event("reminded", { h = "2b0dee9d", t = 1 })
+  w.event("notify", { title = "到点了", body = "交报告", reminders = true })
+  same(merged, { "2b0dee9d" })
+  same(notes, { { "到点了", "交报告", true } })
 end)
 
 T.section("菜单栏、摸头（PRO-1330）")

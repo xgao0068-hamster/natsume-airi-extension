@@ -1,7 +1,7 @@
 /**
- * The judgements and the files of the summary of osu!, the focus study, the numbers of the day, and repeated
- * errors. The port of the pure parts of `watch/osu.lua`, `watch/study.lua`, `watch/tally.lua`, and `notice.lua`
- * of `natsume-desktop`. Each time is in seconds since 1970.
+ * The judgements and the files of the summary of osu!, the focus study, and the numbers of the day. The port of
+ * the pure parts of `watch/osu.lua`, `watch/study.lua`, and `watch/tally.lua` of `natsume-desktop`. Each time is
+ * in seconds since 1970.
  *
  * The files stay where they are and keep their form, so that Hammerspoon reads and writes them as before.
  */
@@ -212,71 +212,3 @@ export function tallyBed(numbers: DayNumbers): string | undefined {
 }
 
 // Commands that fail again and again ------------------------------------------------------------------
-
-/** A line of `fail.log`. Only the first word of a command is in it, and it goes no further than this process. */
-export interface FailEntry {
-  ev: 'fail' | 'ok'
-  cmd: string
-  code: number
-  tty: string
-  t?: number
-}
-
-export const FAIL_WINDOW = 10 * 60
-/** A window that was asked about is left alone this long, and each window this long. */
-export const SAME_TTY = 30 * 60
-export const ANY_TTY = 15 * 60
-/** These end with another code than 0 in their normal work. */
-const SKIPPED: ReadonlySet<string> = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'test', '[', '[[', 'diff', 'cmp', 'false', 'which', 'type', 'where', 'whence', 'pgrep', 'pkill', 'killall', 'kill', 'cd', 'ls', 'man', 'less', 'ssh', 'claude'])
-/** No such command, Ctrl-C, and the two ways to suspend. */
-const SKIPPED_CODES: ReadonlySet<number> = new Set([127, 130, 146, 148])
-
-export interface FailState {
-  /** The times of the fails of each window. */
-  tty: Map<string, number[]>
-  asked: Map<string, number>
-  lastAsk?: number
-}
-
-export const newFails = (): FailState => ({ tty: new Map(), asked: new Map() })
-
-export type FailStep
-  = | { ask: true, tty: string }
-    | { ask: false, why: 'ok' | 'off' | 'skipped' | 'code' | 'few' | 'window' | 'recent' }
-
-/** `N.failStep`. `need`: how many fails count as stuck. `stuck`: the typing looks stuck, so one less is enough. */
-export function failStep(state: FailState, entry: FailEntry, now: number, options: { need: number, stuck: boolean }): FailStep {
-  const no = (why: Extract<FailStep, { ask: false }>['why']): FailStep => ({ ask: false, why })
-  if (entry.ev === 'ok') {
-    state.tty.delete(entry.tty)
-    return no('ok')
-  }
-  let { need } = options
-  if (need <= 0)
-    return no('off')
-  const first = entry.cmd.split(/\s+/).find(word => word !== '') ?? ''
-  if (SKIPPED.has(first.slice(first.lastIndexOf('/') + 1)))
-    return no('skipped')
-  if (SKIPPED_CODES.has(entry.code))
-    return no('code')
-  const time = entry.t ?? now
-  const times = [...(state.tty.get(entry.tty) ?? []).filter(item => time - item < FAIL_WINDOW), time]
-  state.tty.set(entry.tty, times)
-  if (options.stuck && need > 2)
-    need -= 1
-  if (times.length < need)
-    return no('few')
-  const asked = state.asked.get(entry.tty)
-  if (asked !== undefined && now - asked < SAME_TTY)
-    return no('window')
-  if (state.lastAsk !== undefined && now - state.lastAsk < ANY_TTY)
-    return no('recent')
-  return { ask: true, tty: entry.tty }
-}
-
-/** She asked: the window counts from the start again. */
-export function failAsked(state: FailState, tty: string, now: number): void {
-  state.asked.set(tty, now)
-  state.lastAsk = now
-  state.tty.delete(tty)
-}

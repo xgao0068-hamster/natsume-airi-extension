@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import type { DeskEvent } from '../shared'
 import type { MovedItem } from './moved'
+import type { DeskOptions } from './desk'
 import type { WatchInbound } from '../watch/messages'
 
 import { pickVolume } from '../watch/observers/volume'
@@ -26,9 +28,9 @@ describe('which watchers `moved` asks for', () => {
 describe('the actions of her lines', () => {
   it('has a trigger for every pose of the watchers', async () => {
     const watchers = join(dir, '..', 'watch', 'observers')
-    const names = ['unlock', 'sitting', 'meal', 'battery', 'net', 'meeting', 'volume', 'screen', 'shell', 'claude', 'files', 'osu-day', 'study', 'keys']
+    const names = ['unlock', 'sitting', 'meal', 'battery', 'net', 'meeting', 'volume', 'screen', 'shell', 'claude', 'files', 'osu-day', 'study', 'keys', 'reminders', 'calendar']
     const sources = await Promise.all(names.map(name => readFile(join(watchers, `${name}.ts`), 'utf8')))
-    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|pourTea|akimbo|plugRed|plugGreen|netDown|netUp|bow|unmute|mute|screenDim|screenBright|giggle|download|screenshot|readPaper|copied|success|failure|hourglass|saved|pasted|undoLeft)'/g)!.map(word => word.slice(1, -1)))
+    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|pourTea|akimbo|plugRed|plugGreen|netDown|netUp|bow|unmute|mute|screenDim|screenBright|agenda|giggle|download|screenshot|readPaper|copied|success|failure|hourglass|saved|pasted|undoLeft)'/g)!.map(word => word.slice(1, -1)))
     // The names of a volume gesture are put together.
     for (const to of [10, 50, 90]) {
       poses.add(pickVolume({ volume: to - 5 }, { volume: to })!)
@@ -42,8 +44,10 @@ describe('the actions of her lines', () => {
     const table = (name: string) => Object.fromEntries([...new RegExp(`S\\.${name} = \\{([^}]*)\\}`).exec(shell)![1]!.matchAll(/(\w+) = "(\w+)"/g)].map(match => [match[1], match[2]]))
     // `say.lua` sends her to bed with the kind "idle", which has a table of its own.
     // Hammerspoon has no gesture for a mute of the volume.
+    const feedbacks = table('FEEDBACKS')
     // A reaction with no feedback of its own, as after a click, goes by `ACTS`.
-    const played = { mute: 'hushed', ...table('ACTS'), ...table('FEEDBACKS'), ...table('IDLE_FEEDBACKS') }
+    // `agenda` is the `watch` of a reminder or an event, which the extension must tell apart from bed.
+    const played = { mute: 'hushed', agenda: feedbacks.watch, ...table('ACTS'), ...feedbacks, ...table('IDLE_FEEDBACKS') }
     for (const [pose, trigger] of Object.entries(POSE_TRIGGERS))
       expect(played[pose], pose).toBe(trigger)
   })
@@ -195,6 +199,116 @@ describe('a line that waits for a click', () => {
     t.say('shell', { pose: 'giggle' })
     expect(t.published).toEqual([{ event: 'said', kind: 'shell' }])
     expect(t.shown.at(-1)).toMatchObject({ trigger: 'commandSucceeded', face: 'smile' })
+    t.desk.stop()
+  })
+})
+
+describe('reminders, events, and what she notices (PRO-1329)', () => {
+  function watching(options: Partial<DeskOptions> = {}) {
+    const clock = new FakeClock()
+    const sent: WatchInbound[] = []
+    const published: DeskEvent[] = []
+    let child: { onMessage: (raw: unknown) => void } | undefined
+    const desk = new Desk({
+      clock,
+      logger: new MemoryLogger(),
+      moved: moved('voice', 'choice', 'reminders', 'calendar', 'notice'),
+      spawn: (events) => {
+        child = events
+        return { send: message => sent.push(message), kill: () => {} }
+      },
+      voiceTaken: () => true,
+      readIdle: () => ({ seconds: 5, locked: false }),
+      window: () => ({ hidden: false, userHidden: false, meeting: false, dnd: false, game: false, fullscreen: false }),
+      publish: event => published.push(event),
+      show: () => true,
+      quiet: () => {},
+      meeting: () => {},
+      act: () => {},
+      music: () => {},
+      osu: () => {},
+      beat: () => {},
+      beatState: () => {},
+      ...options,
+    })
+    desk.start()
+    const from = (message: object): void => child!.onMessage({ v: 1, ...message })
+    const pass = (ms: number): void => {
+      for (let left = ms; left > 0; left -= 1000) {
+        clock.advance(1000)
+        from({ type: 'desk.heartbeat' })
+      }
+    }
+    const told = () => sent.flatMap(message => message.type === 'desk.told' ? [message.items] : [])
+    return { desk, sent, published, from, pass, told }
+  }
+
+  const card = { ticket: 4, items: [{ id: 'done', label: '完成' }], ttlMs: 60_000 }
+  const line = { type: 'desk.say', kind: 'todo', pose: 'agenda', text: '到点了：交报告', voiced: true, card, fallback: { title: '到点了', body: '交报告', reminders: true } }
+
+  it('takes reminders and events only with the card', () => {
+    expect(wantedItems(moved('reminders', 'calendar', 'notice'))).toEqual(['notice'])
+    expect(wantedItems(moved('choice', 'reminders', 'calendar', 'notice'))).toEqual(['reminders', 'calendar', 'notice'])
+  })
+
+  it('tells the watch process once that the sender heard of an item', () => {
+    const t = watching()
+    t.from({ type: 'desk.running', items: ['reminders'] })
+    expect(t.told()).toEqual([])
+    t.desk.told(['voice', 'reminders'])
+    t.desk.told(['voice', 'reminders'])
+    expect(t.told()).toEqual([['reminders']])
+    // It is told anew when it comes back.
+    t.from({ type: 'desk.running', items: [] })
+    t.from({ type: 'desk.running', items: ['reminders'] })
+    t.desk.told(['reminders'])
+    expect(t.told()).toEqual([['reminders'], ['reminders']])
+    t.desk.stop()
+  })
+
+  it('tells it after a while when no sender asks', () => {
+    const t = watching()
+    t.from({ type: 'desk.running', items: ['notice'] })
+    t.pass(ARM_MS - 1000)
+    expect(t.told()).toEqual([])
+    t.pass(2000)
+    expect(t.told()).toEqual([['notice']])
+    t.desk.stop()
+  })
+
+  it('puts the card under a line that was shown', () => {
+    const cards: unknown[] = []
+    const notices: unknown[] = []
+    const t = watching({ card: (ticket, offer) => cards.push([ticket, offer]), notify: notice => notices.push(notice) })
+    t.from(line)
+    expect(cards).toEqual([[4, { items: card.items, ttlMs: 60_000 }]])
+    expect(notices).toEqual([])
+    t.desk.pick(4, 'done')
+    expect(t.sent.at(-1)).toEqual({ v: 1, type: 'desk.choose', ticket: 4, id: 'done' })
+    t.desk.stop()
+  })
+
+  it('sends a notification for a line that her window cannot show', () => {
+    const cards: unknown[] = []
+    const notices: unknown[] = []
+    const t = watching({ show: () => false, card: ticket => cards.push(ticket), notify: notice => notices.push(notice) })
+    t.from(line)
+    t.from({ type: 'desk.notify', title: '提醒事项', body: '没标上' })
+    expect(cards).toEqual([])
+    expect(notices).toEqual([line.fallback, { title: '提醒事项', body: '没标上' }])
+    expect(t.published).toEqual([])
+    t.desk.stop()
+  })
+
+  it('passes the done list and the request for access both ways', () => {
+    const t = watching()
+    const entries = [{ h: '2b0dee9d', t: 100 }]
+    t.from({ type: 'desk.reminded', entries })
+    expect(t.published).toEqual([{ event: 'reminded', h: '2b0dee9d', t: 100 }])
+    t.desk.command({ v: 1, type: 'desk-reminded', entries })
+    expect(t.sent.at(-1)).toEqual({ v: 1, type: 'desk.reminded', entries })
+    t.desk.command({ v: 1, type: 'events-auth', entity: 'events' })
+    expect(t.sent.at(-1)).toEqual({ v: 1, type: 'desk.auth', entity: 'events' })
     t.desk.stop()
   })
 })

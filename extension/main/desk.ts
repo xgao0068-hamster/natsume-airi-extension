@@ -5,7 +5,8 @@
  *
  * No judgement is made here. The text of a line is never logged.
  */
-import type { BeatEstimate, DeskItem, DeskQuietReason, MusicEvent } from '../shared/desk'
+import type { CardOffer } from '../shared/choices'
+import type { BeatEstimate, DeskItem, DeskQuietReason, MusicEvent, Notice } from '../shared/desk'
 import type { ControlCommand, DeskEvent, FaceName, TriggerName } from '../shared'
 import type { WatchInbound, WatchOutbound } from '../watch/messages'
 import type { OsuState } from './life/accompany'
@@ -21,8 +22,8 @@ import { ProcessSupervisor } from './process-child'
 export type SpawnWatch = SpawnProcess<WatchInbound>
 export type WatchEvent = Exclude<WatchOutbound, { type: 'desk.heartbeat' }>
 
-export type DeskCommand = Extract<ControlCommand, { type: 'desk' | 'desk-config' | 'desk-menu' | 'desk-spent' | 'desk-event' | 'desk-keep' | 'desk-facts' }>
-const DESK_COMMANDS: ReadonlySet<string> = new Set(['desk', 'desk-config', 'desk-menu', 'desk-spent', 'desk-event', 'desk-keep', 'desk-facts'])
+export type DeskCommand = Extract<ControlCommand, { type: 'desk' | 'desk-config' | 'desk-menu' | 'desk-spent' | 'desk-event' | 'desk-keep' | 'desk-facts' | 'desk-reminded' | 'events-auth' }>
+const DESK_COMMANDS: ReadonlySet<string> = new Set(['desk', 'desk-config', 'desk-menu', 'desk-spent', 'desk-event', 'desk-keep', 'desk-facts', 'desk-reminded', 'events-auth'])
 export const isDeskCommand = (command: ControlCommand): command is DeskCommand => DESK_COMMANDS.has(command.type)
 
 /** What the main layer knows of her window and of the reasons to be quiet. */
@@ -63,6 +64,7 @@ export const POSE_TRIGGERS: Readonly<Record<string, TriggerName>> = Object.freez
   hourglass: 'focus',
   // A finger to her lips. Hammerspoon has no such gesture of its own.
   mute: 'hushed',
+  agenda: 'schedule',
   screenDim: 'screenDim',
   screenBright: 'screenBright',
   giggle: 'commandSucceeded',
@@ -106,6 +108,10 @@ export interface DeskOptions {
   quiet: (reason: DeskQuietReason, on: boolean) => void
   /** Whether the watchers see a meeting, for her voice. */
   meeting: (on: boolean) => void
+  /** The card under the bubble of a line that was just shown. */
+  card?: (ticket: number, offer: CardOffer) => void
+  /** A notification in place of a line. */
+  notify?: (notice: Notice) => void
   /** A gesture without a line. */
   act: (trigger: TriggerName) => void
   /** What the song does, and what happens in osu!. */
@@ -122,7 +128,8 @@ export interface DeskOptions {
 
 /** Which watchers the file `moved` asks for. The meal and the return share one path, so they move together. */
 export function wantedItems(moved: ReadonlySet<MovedItem>): DeskItem[] {
-  const out = deskItems.filter(item => moved.has(item))
+  // Reminders and events need the card with their buttons.
+  const out = deskItems.filter(item => moved.has(item) && (moved.has('choice') || (item !== 'reminders' && item !== 'calendar')))
   return moved.has('unlock') && moved.has('meal') ? out : out.filter(item => item !== 'unlock' && item !== 'meal')
 }
 
@@ -141,6 +148,9 @@ export class Desk {
   private stopScreens: (() => void) | undefined
   private screens: number[] | undefined
   private menu: Extract<DeskCommand, { type: 'desk-menu' }> | undefined
+  /** The items that the watch process heard are no longer said by the sender. */
+  private readonly toldItems = new Set<DeskItem>()
+  private tellTimer: TimerHandle | undefined
   /** The last of what the sender told, for a new process. */
   private flags: Extract<DeskCommand, { type: 'desk' }> | undefined
   private config: Extract<DeskCommand, { type: 'desk-config' }> | undefined
@@ -162,6 +172,7 @@ export class Desk {
         // A new process counts its lines anew.
         this.claim = undefined
         this.running = []
+        this.toldItems.clear()
         this.release()
       },
     })
@@ -181,6 +192,7 @@ export class Desk {
     this.stopScreens = undefined
     this.clear(this.tickTimer)
     this.clear(this.armTimer)
+    this.clear(this.tellTimer)
     this.supervisor?.stop()
     this.running = []
     this.release()
@@ -212,8 +224,24 @@ export class Desk {
 
   /** The sender has heard this list: from now on only one side speaks for each item. */
   told(items: readonly string[]): void {
-    if (this.running.some(item => items.includes(item)))
-      this.arm()
+    if (!this.running.some(item => items.includes(item)))
+      return
+    this.arm()
+    this.tell(this.running.filter(item => items.includes(item)))
+  }
+
+  /** A choice of a card of a watcher was picked. */
+  pick(ticket: number, id: string): void {
+    this.send({ v: 1, type: 'desk.choose', ticket, id })
+  }
+
+  private tell(items: readonly DeskItem[]): void {
+    const fresh = items.filter(item => !this.toldItems.has(item))
+    if (fresh.length === 0)
+      return
+    for (const item of fresh)
+      this.toldItems.add(item)
+    this.send({ v: 1, type: 'desk.told', items: fresh })
   }
 
   command(command: DeskCommand): void {
@@ -244,7 +272,13 @@ export class Desk {
       case 'desk-facts': {
         const { v: _v, type: _type, ...facts } = command
         this.send({ v: 1, type: 'desk.facts', ...facts })
+        return
       }
+      case 'desk-reminded':
+        this.send({ v: 1, type: 'desk.reminded', entries: command.entries })
+        return
+      case 'events-auth':
+        this.send({ v: 1, type: 'desk.auth', entity: command.entity })
     }
   }
 
@@ -354,6 +388,17 @@ export class Desk {
     switch (message.type) {
       case 'desk.running':
         this.running = message.items
+        for (const item of [...this.toldItems]) {
+          if (!message.items.includes(item))
+            this.toldItems.delete(item)
+        }
+        // Without a sender that asks, the watchers hear after a while that nobody else speaks.
+        if (this.tellTimer === undefined && message.items.some(item => !this.toldItems.has(item))) {
+          this.tellTimer = this.options.clock.setTimeout(() => {
+            this.tellTimer = undefined
+            this.tell(this.running)
+          }, ARM_MS)
+        }
         if (!this.armed && this.armTimer === undefined && message.items.length > 0)
           this.armTimer = this.options.clock.setTimeout(() => this.arm(), ARM_MS)
         return
@@ -369,10 +414,15 @@ export class Desk {
           ...(message.kind === 'meeting' ? { aboutMeeting: true } : {}),
         })
         // Her answer to your hand is not one of the lines of the hour, which Hammerspoon counts.
-        if (!shown || message.kind === 'touch')
+        if (!shown || message.kind === 'touch') {
+          if (!shown && message.fallback)
+            this.options.notify?.(message.fallback)
           return
+        }
         if (message.claim !== undefined)
           this.claim = { id: message.claim, until: this.options.clock.now() + (message.claimSeconds === undefined ? CLAIM_MS : message.claimSeconds * 1000) + TAP_DELAY_MS }
+        if (message.card)
+          this.options.card?.(message.card.ticket, { items: message.card.items, ttlMs: message.card.ttlMs })
         // An answer to your click is no line of her own: it does not count for the hour.
         if (message.kind === 'ocr')
           return
@@ -403,6 +453,15 @@ export class Desk {
         return
       case 'desk.nag':
         this.options.publish({ event: 'nag', sit: message.sit, meal: message.meal })
+        return
+      case 'desk.notify': {
+        const { v: _v, type: _type, ...notice } = message
+        this.options.notify?.(notice)
+        return
+      }
+      case 'desk.reminded':
+        for (const entry of message.entries)
+          this.options.publish({ event: 'reminded', ...entry })
         return
       case 'desk.pick':
         this.options.publish({ event: 'pick', id: message.id })

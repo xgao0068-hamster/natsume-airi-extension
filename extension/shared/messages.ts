@@ -1,5 +1,5 @@
 import type { InferOutput } from 'valibot'
-import type { DeskRequest, DeskState, OsuCursor, StudyKept, UseDay } from './desk'
+import type { DeskRequest, DeskState, DoneEntry, Notice, OsuCursor, StudyKept, UseDay } from './desk'
 
 import {
   boolean,
@@ -23,7 +23,8 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
-import { beatEntries, deskConfigSchema, deskEventEntries, deskFactsEntries, deskFlagEntries, deskKeepEntries, senderEventNames } from './desk'
+import { cardTicket, cardTtl, choiceId, choiceListSchema } from './choices'
+import { agendaEntities, beatEntries, deskConfigSchema, deskEventEntries, deskFactsEntries, deskFlagEntries, deskKeepEntries, doneListSchema, senderEventNames } from './desk'
 import { deskMenuEntries } from './desk-menu'
 import { ACT_NAMES, ACTION_NAMES, GROOVE_MOVES, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
@@ -148,6 +149,10 @@ export const stageInboundSchema = variant('type', [
     ttlMs: optional(pipe(number(), integer(), minValue(500), maxValue(60_000))),
   }),
   strictObject({ v: version, type: literal('bubble.hide') }),
+  /** The card of choices under the bubble. The bubble stays as long as the card. */
+  strictObject({ v: version, type: literal('choices.show'), ticket: cardTicket, items: choiceListSchema, ttlMs: cardTtl }),
+  /** The card goes. `keepBubble`: the bubble is of a newer line by now, and is left alone. */
+  strictObject({ v: version, type: literal('choices.hide'), keepBubble: optional(boolean()) }),
   /** A face. `intensity` is how strong it is, from 0 to 1, and `holdMs` how long it stays. `neutral` ends the face. */
   strictObject({
     v: version,
@@ -282,6 +287,8 @@ export const stageOutboundSchema = variant('type', [
     sway: optional(strictObject({ vx: velocity, vy: velocity })),
   }),
   strictObject({ v: version, type: literal('chat.open') }),
+  /** A button of the card was picked. */
+  strictObject({ v: version, type: literal('choice.pick'), ticket: cardTicket, id: choiceId }),
   strictObject({ v: version, type: literal('menu.open'), x: coordinate, y: coordinate }),
   strictObject({ v: version, type: literal('body.tap'), part: picklist(['head', 'face', 'body', 'skirt', 'feet']) }),
   /**
@@ -730,6 +737,13 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('desk-keep'), ...deskKeepEntries }),
   /** The answer to the event `ask` with the same `id`. */
   strictObject({ v: version, type: literal('desk-facts'), id: pipe(sequence, minValue(1)), ...deskFactsEntries }),
+  /** A card of the sender, for the line that it just sent. `id` is the ticket of the sender. */
+  strictObject({ v: version, type: literal('choices'), id: cardTicket, items: choiceListSchema, ttlMs: cardTtl }),
+  strictObject({ v: version, type: literal('choices-close'), id: cardTicket }),
+  /** The reminders and events that the sender is done with, so that they are not said again. */
+  strictObject({ v: version, type: literal('desk-reminded'), entries: doneListSchema }),
+  /** You asked for access: the helper of the extension asks macOS. */
+  strictObject({ v: version, type: literal('events-auth'), entity: picklist(agendaEntities) }),
   /** A question: the answer is `{"v":1,"ok":true,"moved":[...]}` with what the extension took over. */
   strictObject({ v: version, type: literal('moved') }),
   /** Where `settings.json` of the sender is, and where it is read while that file does not exist. */
@@ -787,6 +801,10 @@ export type DeskEvent
     | ({ event: 'state' } & DeskState)
     /** You picked this item of the menu bar menu. */
     | { event: 'pick', id: string }
+    | ({ event: 'reminded' } & DoneEntry)
+    | ({ event: 'notify' } & Notice)
+    /** What became of a card of the sender: the picked id, or that it went without a pick. */
+    | { event: 'choice', id: number, pick?: string, gone?: boolean }
 
 /** Whether the official chat can answer now. See `main/airi-chat-state.ts`. */
 export const AIRI_CHAT_STATES = ['idle', 'answering', 'no-model', 'no-session', 'unknown'] as const
