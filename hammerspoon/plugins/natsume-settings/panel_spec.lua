@@ -119,81 +119,6 @@ for _, name in ipairs({ "listen", "chat" }) do
   end)
 end
 
-it("面板删单条、清空、撤销：写盘失败可重试，重启后逐条读回", function()
-  local chat = require("plugins.natsume-chat.chat")
-  chat.dir, chat.config.logDir = T.tmp .. "/聊天", T.tmp .. "/logs"
-  hs.fs.mkdir(chat.dir)
-  local file = chat.dir .. "/记忆.json"
-  local one = { id = "a", kind = "fact", text = "合成甲" }
-  local two = { id = "b", kind = "fact", text = "合成乙" }
-  T.write(file, hs.json.encode({ items = { one, two }, updated = 1, upto = 2 }))
-  local chatCtx = { use = function() end }
-  chat.start(chatCtx)
-  local previous = services.chat
-  services.chat = chat
-
-  local function verify(items)
-    same(P.state().chat.items, items)
-    same(hs.json.decode(T.read(file)).items, items)
-    chat.stop()
-    chat.start(chatCtx)
-    same(P.state().chat.items, items, "聊天插件重启后")
-  end
-  local function fail(action, stage, undo)
-    local before = T.read(file)
-    local state = hs.json.decode(before)
-    local open, rename = io.open, os.rename
-    io.open = function(path, mode)
-      if mode ~= "wb" or path:find(file .. ".tmp-", 1, true) ~= 1 then return open(path, mode) end
-      local f = assert(open(path, mode))
-      return {
-        write = function(_, data)
-          if stage == "写入" then f:write(data:sub(1, 5)); return nil, stage end
-          return f:write(data)
-        end,
-        close = function()
-          local closed = f:close()
-          if stage == "关闭" then return nil, stage end
-          return closed
-        end,
-      }
-    end
-    os.rename = function(src, dst)
-      if dst == file and stage == "重命名" then return nil, stage end
-      return rename(src, dst)
-    end
-    local sent, err = pcall(send, action)
-    io.open, os.rename = open, rename
-    assert(sent, err)
-    has(lastState().chat.msg, "保存记忆失败：" .. stage)
-    eq(lastState().chat.undo, undo)
-    eq(T.read(file), before)
-    eq(chat.memoryUpdated(), state.updated)
-    verify(state.items)
-  end
-
-  local single = { type = "chatForget", id = "a" }
-  local clear = { type = "chatForget" }
-  local undo = { type = "chatUndo" }
-  fail(single, "写入", false)
-  send(single)
-  eq(lastState().chat.msg, "删了一条")
-  verify({ two })
-  fail(clear, "关闭", true)  -- 仍可撤销前一次成功的单删
-  fail(undo, "重命名", true)
-  send(undo)
-  eq(lastState().chat.msg, "撤销了")
-  eq(lastState().chat.undo, false)
-  verify({ one, two })
-  send(clear)
-  eq(lastState().chat.msg, "全部忘掉了")
-  verify({})
-  send(undo)
-  verify({ one, two })
-  chat.stop()
-  services.chat = previous
-end)
-
 it("撤销写盘失败：原来的 8 秒期限一到，撤销入口和失败提示一起消失", function()
   local previous = services.chat
   local attempts = 0
@@ -239,30 +164,6 @@ it("聊天朗读（PRO-664）：面板的开关交给聊天插件记，状态也
   eq(#web.js, n + 1, "面板开着就重新送一次状态")
   eq(lastState().chat.read, false)
   services.chat = previous
-end)
-
-it("旧记忆补 ID 写盘失败：保留原文件，恢复写盘后可直接按内存里的 ID 删除", function()
-  local chat = require("plugins.natsume-chat.chat")
-  chat.dir, chat.config.logDir = T.tmp .. "/旧聊天", T.tmp .. "/logs"
-  hs.fs.mkdir(chat.dir)
-  local file = chat.dir .. "/记忆.json"
-  local before = hs.json.encode({ items = { { kind = "fact", text = "旧记忆" } }, updated = 1 })
-  T.write(file, before)
-  local rename = os.rename
-  os.rename = function(src, dst)
-    if dst == file then return nil, "重命名失败" end
-    return rename(src, dst)
-  end
-  local started, err = pcall(chat.start, { use = function() end })
-  os.rename = rename
-  assert(started, err)
-  eq(T.read(file), before)
-  eq(chat.memoryUpdated(), 1)
-  local id = chat.memoryItems()[1].id
-  ok(type(id) == "string" and id ~= "")
-  ok(chat.forget(id))
-  eq(#hs.json.decode(T.read(file)).items, 0)
-  chat.stop()
 end)
 
 it("按目录排页（PRO-662）：页、组、组里的顺序照 settings-catalog.json；块按目录插在它的位置、带上跟着的键；跳转行带上去哪；小节、折叠带过去；没声明的键不出；目录里没列的键收进「系统与维护 › 插件」后面", function()
@@ -552,7 +453,7 @@ it("Rust 更新构建失败保留运行态，同一提交补齐后等渲染器�
   same(plugs, { natsume = true }); eq(full, false)
   local function lastTask()
     local task = T.fake.tasks[#T.fake.tasks]
-    ok(task.args[1]:match("/natsume%-hammerspoon/update%.sh$"))
+    eq(task.args[1], require("core.paths").app .. "/update.sh")
     return task
   end
   P.runUpdate()
@@ -653,64 +554,6 @@ it("两台改了同一项设置：列出项和两边的值，选一边再跑 upd
   eq(#T.fake.tasks, n2, "没有签名不跑")
   has(P.state().update.text, "冲突列表过期了")
 end)
-
--- 端到端（#145 验收）：面板保存 → 真 update.sh 发布 → 第二台真 update.sh 拉下 → 输出交给面板 → 运行设置生效。没有 zsh / git / python3 就跳过
-local function sh(cmd)
-  local p = io.popen(cmd .. " 2>&1"); local out = p:read("a"); local okc, _, code = p:close()
-  return out, okc and 0 or code
-end
-local zsh = (sh("command -v zsh")):match("^(%S+)")
-local tools = zsh and sh("command -v git >/dev/null && command -v python3 >/dev/null && echo yes"):match("yes")
-if not tools then
-  print("  ○ 跳过端到端同步用例（没有 zsh、git 或 python3）")
-else
-it("端到端：这台面板改了停听秒数，点更新发布到 prefs；另一台点更新，运行设置就是新值，main 不动（#145）", function()
-  local E = T.tmp .. "/同步"
-  local HSD = "Hammerspoon-界面设计/hammerspoon"
-  local env = "GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=测试 GIT_AUTHOR_EMAIL=user@example.com GIT_COMMITTER_NAME=测试 GIT_COMMITTER_EMAIL=user@example.com HOME='" .. E .. "/home' "
-  local setup, c = sh("export " .. env .. "; set -e; rm -rf '" .. E .. "'; mkdir -p '" .. E .. "'; cd '" .. E .. "'; git init -q --bare -b main origin.git; git clone -q origin.git A 2>/dev/null; " ..
-    "mkdir -p 'A/" .. HSD .. "'; printf '{\\n  \"说明\": \"x\"\\n}\\n' > 'A/" .. HSD .. "/settings.json'; " ..
-    "git -C A add -A; git -C A commit -qm 初始; git -C A push -q origin main; " ..
-    "git init -q -b prefs 种子; cp 'A/" .. HSD .. "/settings.json' 种子/; printf 'settings.json merge=zhimo-prefs\\n' > 种子/.gitattributes; " ..
-    "git -C 种子 add -A; git -C 种子 commit -qm 共享偏好; git -C 种子 push -q \"$PWD/origin.git\" prefs; git clone -q origin.git B")
-  eq(c, 0, "临时仓库建好了\n" .. setup)
-  local main0 = sh("git -C '" .. E .. "/origin.git' rev-parse main")
-  local script = HERE_DIR .. "update.sh"
-  local function update(at, args)
-    return sh(env .. "NATSUME_CODE_REPO='" .. E .. "/" .. at .. "' ZHIMO_ROOT='" .. E .. "/" .. at .. "' ZHIMO_PREFS='" .. E .. "/" .. at .. "-偏好' '" .. zsh .. "' '" .. script .. "' " .. (args or ""))
-  end
-  has(update("A"), "设置迁移"); has(update("B"), "设置迁移")   -- 两台各自第一次同步
-  sh("touch '" .. E .. "/A-偏好.在用' '" .. E .. "/B-偏好.在用'")     -- 两台都重载过、读上了新位置（真机上是 P.pref 记的）
-  local paths = require("core.paths")
-  local keep, keepLock = S.path, paths.settingsLock
-  -- 这台（A）：面板里改停听秒数，写的是偏好目录
-  P.close()
-  paths.settingsLock = E .. "/A-偏好.设置锁"
-  S.path = E .. "/A-偏好/settings.json"; S.load(); P.open()
-  send({ type = "set", key = "listen.wakeIdle", value = 12 })
-  eq(S.get("listen.wakeIdle"), 12)
-  has(update("A"), "发布 这台改的设置已发布到 GitHub")
-  -- 另一台（B）：还是默认值；点更新，把真脚本的输出交给面板
-  paths.settingsLock = E .. "/B-偏好.设置锁"
-  S.path = E .. "/B-偏好/settings.json"; S.load()
-  eq(S.get("listen.wakeIdle"), 8, "B 还没拉，是默认值")
-  P.runUpdate()
-  local run = T.fake.tasks[#T.fake.tasks]
-  ok(run.args[1]:match("/natsume%-hammerspoon/update%.sh$"))
-  local progress, rc = update("B", "--面板结果 '" .. run.args[3] .. "'")
-  eq(rc, 0)
-  has(progress, "进度 在问 GitHub")
-  ok(not progress:find("代码结果", 1, true))
-  run.cb(rc, "")      -- 真脚本已把两段结果写入这次任务的文件
-  eq(S.get("listen.wakeIdle"), 12, "B 的运行设置是 A 改的值，没重载")
-  eq(listenCfg.wakeIdle, 12)
-  has(P.state().update.text, "别的 Mac 改的设置已同步并生效")
-  eq(P.state().update.full, false)
-  eq(sh("git -C '" .. E .. "/origin.git' rev-parse main"), main0, "main 一个提交都没多")
-  paths.settingsLock = keepLock
-  P.close(); S.path = keep; S.load(); P.open()
-end)
-end
 
 it("设置那段（prefs）：不管代码那段结果如何都先重读；第一次迁移要整体重载（#145）", function()
   local vocabReload = services.listen.vocab.reload

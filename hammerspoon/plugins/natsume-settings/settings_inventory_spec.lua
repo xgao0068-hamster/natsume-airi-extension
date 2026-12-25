@@ -282,19 +282,26 @@ local function plain(item, dyn)                           -- 给 S.declare 的�
   return d
 end
 
+-- 薄壳（身体在扩展时起的 thin-shell.lua）把旧身体的几项设置原样再声明一遍；两个只起一个。
+-- 清单只收旧身体那份，下面单独核对两份一字不差
+local MIRRORS = { ["plugins/natsume/thin-shell.lua"] = true }
+
 local function generate()
-  local G = { calls = {}, raw = 0, byOwner = {}, keys = {}, items = {}, perFile = {} }
+  local G = { calls = {}, mirror = {}, raw = 0, byOwner = {}, keys = {}, items = {}, perFile = {} }
   for _, rel in ipairs(luaFiles()) do
     local src = assert(readFile(ROOT .. "/" .. rel))
     local calls, raw = scanSource(src, rel)
-    G.raw = G.raw + raw
     G.perFile[rel] = { raw = raw, parsed = #calls }
     local owner = rel:match("^plugins/([^/]+)/")
+    local mirrored = MIRRORS[rel]
+    if not mirrored then G.raw = G.raw + raw end
     for _, c in ipairs(calls) do
       c.owner, c.file = owner, rel
+      if mirrored then G.mirror[#G.mirror + 1] = c; goto continue end
       G.calls[#G.calls + 1] = c
       G.byOwner[owner] = G.byOwner[owner] or {}
       table.insert(G.byOwner[owner], c)
+      ::continue::
     end
   end
   -- 不变
@@ -374,6 +381,70 @@ if not okGen then G = nil end
 local baseText = readFile(BASE)
 local base = baseText and hs.json.decode(baseText) or nil
 
+-- 这三个插件没搬进这个仓库（聊天、问答、走动归官方 AIRI 和扩展，见 hammerspoon/README.md）。共享的 settings.json 里还有它们的键，
+-- 基准和目录照留，对账时把这些键摘掉
+local GONE = { ["natsume-ask"] = true, ["natsume-chat"] = true, ["natsume-roam"] = true }
+local goneKeys = {}
+for k, x in pairs(base and base["unchanged"] or {}) do
+  if GONE[x["owner"]] then goneKeys[k] = true end
+end
+
+-- 基准里摘掉 goneKeys
+local function stillHere(name)
+  local want = {}
+  for k, w in pairs(base[name] or {}) do
+    if not goneKeys[k] then want[k] = w end
+  end
+  return want
+end
+
+-- 「位置」的组内序换成剩下这些键在同组里的先后（摘掉键以后序号有空档，两边都这样排一遍再比）
+local function ranked(tbl)
+  local groups, out = {}, {}
+  for k, x in pairs(tbl) do
+    out[k] = x
+    if x["orderInGroup"] then
+      local id = tostring(x.page) .. "\0" .. tostring(x.group)
+      groups[id] = groups[id] or {}
+      table.insert(groups[id], k)
+    end
+  end
+  for _, keys in pairs(groups) do
+    table.sort(keys, function(a, b)
+      local x, y = tbl[a]["orderInGroup"], tbl[b]["orderInGroup"]
+      if x ~= y then return x < y end
+      return a < b
+    end)
+    for i, k in ipairs(keys) do
+      local copy = {}
+      for f, v in pairs(tbl[k]) do copy[f] = v end
+      copy["orderInGroup"] = i
+      out[k] = copy
+    end
+  end
+  return out
+end
+
+-- 设置目录里摘掉 goneKeys
+local function dropGone(dir)
+  local function keep(list)
+    local out = {}
+    for _, x in ipairs(list or {}) do if not goneKeys[x] then out[#out + 1] = x end end
+    return out
+  end
+  for _, p in ipairs(dir["page"]) do
+    for _, g in ipairs(p["group"]) do g["items"] = keep(g["items"]) end
+  end
+  for _, b in pairs(dir["blocks"]) do
+    b["controls"] = keep(b["controls"])
+    if goneKeys[b["follows"] or ""] then b["follows"] = nil end
+  end
+  for k in pairs(dir["outsideCatalog"] or {}) do
+    if goneKeys[k] then dir["outsideCatalog"][k] = nil end
+  end
+  return dir
+end
+
 local SAY = "#157 重排设置目录的护栏。「不变」「位置」由 settings_inventory_spec.lua 生成（ZHIMO_DUMP_SETTINGS=1），「面板直管」手写（写了「不标仅本机」的不是设置，面板那一行不画「仅本机」，PRO-663）。" ..
   "重排 PR 只许改「位置」；「不变」动了要在 PR 里说明属于哪个专项需求（共享设置在 prefs 分支，不能重建）。序 = 在 owner 里按源码先后的第几项；范围：同步 = settings.json（prefs 分支），本机 = 每台自己记。"
 
@@ -390,6 +461,9 @@ end
 
 if DUMP then
   if not G then io.stderr:write("生成失败：" .. genErr .. "\n"); os.execute("rm -rf '" .. T.tmp .. "'"); os.exit(1) end
+  for k in pairs(goneKeys) do                             -- 源码里抠不到的照旧带过来
+    G["unchanged"][k], G["position"][k] = base["unchanged"][k], base["position"][k]
+  end
   local out = { "{", "  " .. enc("description") .. ": " .. enc(SAY) .. "," }
   section("unchanged", G["unchanged"], out); out[#out] = out[#out] .. ","
   section("position", G["position"], out); out[#out] = out[#out] .. ","
@@ -410,7 +484,8 @@ end
 local function diffSection(name)
   need()
   ok(base, "基准 settings-manifest.json 不存在（或不是 JSON）；照文件开头的命令生成，看过再提交")
-  local want, got = base[name] or {}, G[name]
+  local want, got = stillHere(name), G[name]
+  if name == "position" then want, got = ranked(want), ranked(got) end
   local bad = {}
   local keys, seenK = {}, {}
   for k in pairs(want) do keys[#keys + 1] = k; seenK[k] = true end
@@ -454,6 +529,19 @@ it("b. settings( 调用点都抠到了，每处 key = 的个数等于抠出的�
   eq(#G.keys, G.count, "键数（有重复就少）")
   ok(#G.calls > 0 and G.count > 0, "一个都没抠到")
   print(string.format("      %d 处调用，%d 个键", #G.calls, G.count))
+end)
+
+it("b. 薄壳重复声明的设置和旧身体的一字不差", function()
+  need()
+  ok(#G.mirror > 0, "一处都没抠到")
+  for _, c in ipairs(G.mirror) do
+    for _, x in ipairs(c.items) do
+      local own = G.items[x.item.key]
+      ok(own, x.item.key .. "：薄壳里有、别处没声明")
+      eq(enc(x.item), enc(own.item), x.item.key)
+      eq(c.rank, own.call.rank, x.item.key .. " 的 rank")
+    end
+  end
 end)
 
 -- ---------------------------------------------------------------- c
@@ -561,7 +649,7 @@ it("d. 公开的 settings.json 夹具的每个键都在清单里", function()
   local fixture = hs.json.decode(assert(readFile(ROOT .. "/test/fixtures/settings.json"), "读不到 settings.json 夹具"))
   local bad = {}
   for k in pairs(fixture) do
-    if k ~= "description" and not G["unchanged"][k] then bad[#bad + 1] = k end
+    if k ~= "description" and not G["unchanged"][k] and not goneKeys[k] then bad[#bad + 1] = k end
   end
   table.sort(bad)
   if #bad > 0 then error("清单里没有：" .. table.concat(bad, "、")) end
@@ -734,7 +822,7 @@ it("g. settings-catalog.json（PRO-662 验收要点 7）：进目录的键、块
   for k, x in pairs(G.items) do
     if x.item.label ~= nil and x.item.kind ~= "map" then labeled[k] = true else outside[k] = true end
   end
-  local bad = dirGaps(dir, labeled, outside, base["panelManaged"])
+  local bad = dirGaps(dropGone(dir), labeled, outside, base["panelManaged"])
   if #bad > 0 then error(table.concat(bad, "\n")) end
 end)
 -- ---------------------------------------------------------------- f
@@ -788,9 +876,11 @@ it("h. 「仅本机」和插件占位对账（PRO-663）：块「管」的每项
   end
   local names = {}
   for _, n in ipairs(manifest()) do names[n] = true end
+  for n in pairs(GONE) do ok(not names[n], n .. " 又在 plugins.json 里了：从上面的 GONE 里拿掉") end
   local tagged = {}
   for b, d in pairs(dir["blocks"] or {}) do
-    if d["plugin"] ~= nil then ok(names[d["plugin"]], b .. "：「插件」" .. tostring(d["plugin"]) .. " 不在 plugins.json 里") end
+    local p = d["plugin"]
+    if p ~= nil then ok(names[p] or GONE[p], b .. "：「插件」" .. tostring(p) .. " 不在 plugins.json 里") end
     local n, all = 0, true
     for _, x in ipairs(d["controls"] or {}) do
       ok(direct[x] or fixed[x], b .. "：「管」的 " .. x .. " 不在 settings-manifest.json 里")

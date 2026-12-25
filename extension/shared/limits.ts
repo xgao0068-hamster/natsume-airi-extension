@@ -7,6 +7,12 @@
 export const LIMITS = Object.freeze({
   /** One line on the control socket, in bytes. */
   controlLineBytes: 16 * 1024,
+  /**
+   * Connections to the control socket at the same time. Hammerspoon has at most 8 commands on their way
+   * (`C.MAX_OPEN` in control.lua), one connection that listens, and one that looks whether we are there.
+   * A closed connection still counts until its close is seen here, so there is room to spare.
+   */
+  controlConnections: 32,
   /** One message between the main layer, the stage, and the body process, in bytes. */
   messageBytes: 64 * 1024,
   /** One frame from the official channel, in UTF-16 code units. A longer frame is dropped without a parse. */

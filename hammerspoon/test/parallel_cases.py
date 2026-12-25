@@ -19,6 +19,26 @@ def mac_only_specs():
     }
 
 
+def known_failures():
+    """known-failures.txt：一行一个「路径  原因」，路径相对 hammerspoon/。"""
+    path = Path(__file__).with_name("known-failures.txt")
+    known, problems = {}, []
+    if not path.exists():
+        return known, problems
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, *reason = line.split(None, 1)
+        if not reason:
+            problems.append(f"名单里没写原因：{name}")
+        elif "./" + name in known:
+            problems.append(f"名单里写了两次：{name}")
+        else:
+            known["./" + name] = reason[0]
+    return known, problems
+
+
 def main():
     files = [line.rstrip("\n") for line in sys.stdin]
     whitebox = os.environ.get("ZHIMO_WHITEBOX") == "1"
@@ -30,6 +50,12 @@ def main():
             print(f"Mac 专用用例不存在：{name}", file=sys.stderr)
         if missing:
             return 2
+    known, problems = known_failures()
+    problems += [f"名单里的用例不存在：{name[2:]}" for name in sorted(set(known).difference(files))]
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if problems:
+        return 2
     if sys.argv[1:]:
         files = [name for name in files if any(word in name for word in sys.argv[1:])]
     if not files:
@@ -68,6 +94,7 @@ def main():
             return log, rc
 
         passed = skipped = failed = 0
+        skips, expected, stale = [], [], []
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             for name, (log, rc) in zip(files, pool.map(run, enumerate(files))):
                 print(f"━━━━ {name}")
@@ -79,14 +106,29 @@ def main():
                     print(f"!!!! {name} 退出码 {rc} 与 mac-only-tests.txt 不符")
                 elif rc == 0:
                     passed += 1
+                    if name in known:
+                        stale.append(name)
                 elif skip and (whitebox or name in mac_specs):
                     skipped += 1
+                    skips.append(name)
                     print(f"跳过 {name}")
+                elif name in known:
+                    expected.append(name)
+                    print(f"名单内没过（不算失败）{name}：{known[name]}")
                 else:
                     failed += 1
                     print(f"!!!! {name} 没过")
                 print()
-    print(f"━━━━ 一共 {len(files)} 个测试文件：{passed} 个全过，{skipped} 个跳过，{failed} 个有失败")
+    for name in skips:
+        print(f"跳过：{name}（退出码 77，原因见上面它自己的输出）")
+    for name in expected:
+        print(f"名单内没过：{name}：{known[name]}")
+    for name in stale:
+        # GitHub Actions 会把 ::warning:: 行列在这次运行的摘要里
+        prefix = "::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else ""
+        print(f"{prefix}{name[2:]} 已经过了，请从 test/known-failures.txt 删掉")
+    listed = f"，另有 {len(expected)} 个在名单里没过" if expected else ""
+    print(f"━━━━ 一共 {len(files)} 个测试文件：{passed} 个全过，{skipped} 个跳过，{failed} 个有失败{listed}")
     return int(failed != 0)
 
 

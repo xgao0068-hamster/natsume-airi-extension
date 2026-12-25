@@ -97,6 +97,8 @@ describe('the lines that the adapter writes to the control socket', () => {
     expect(number('MAX_CARD_MS')).toBe(MAX_CARD_MS)
     expect(number('MIN_SCALE')).toBe(0.1)
     expect(number('MAX_SCALE')).toBe(4)
+    // The commands on their way, the connection that listens, the probe, and as much again to spare.
+    expect(LIMITS.controlConnections).toBeGreaterThanOrEqual(2 * (number('MAX_OPEN') + 2))
   })
 
   it('knows the same event words as the extension', async () => {

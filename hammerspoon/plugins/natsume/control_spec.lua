@@ -72,7 +72,7 @@ it("只有清单上的字段：没有别的东西能夹带", function()
   eq(line, '{"v":1,"type":"say","text":"x"}')
 end)
 
-T.section("send：不等、不排队、不卡")
+T.section("send：不等、不卡")
 
 it("扩展没在跑（套接字文件不在）：安静丢掉，不建连接", function()
   local w = world({ present = false })
@@ -114,13 +114,15 @@ it("答复一直不来：到点断开，不留着（睡眠、崩溃、重启后�
   eq(#w.sockets[1].written, 0)
 end)
 
-it("同时最多 MAX_OPEN 个连接，再来的丢掉；有一个关了又能发", function()
+it("同时最多 MAX_OPEN 个连接，再来的排队；有一个关了就补上", function()
   local w = world()
-  for _ = 1, C.MAX_OPEN do eq(w.client.show(), true) end
-  eq(w.client.show(), false)
+  for _ = 1, C.MAX_OPEN do eq(w.client.home(), true) end
+  eq(w.client.home(), true)
   eq(#w.sockets, C.MAX_OPEN)
-  w.timers[1].fn()
-  eq(w.client.show(), true)
+  w.sockets[1].connectDone()
+  w.sockets[1].callback('{"v":1,"ok":true}\n')
+  eq(#w.sockets, C.MAX_OPEN + 1)
+  eq(w.client.open, C.MAX_OPEN)
 end)
 
 it("建不出套接字：丢掉，计数不漏", function()
@@ -166,6 +168,185 @@ it("格式不对的命令不算离线：照样每条记", function()
   w.client.show()
   w.client.say(""); w.client.say("")
   eq(#w.logs, 3)
+end)
+
+T.section("排队和重试：交接时一下子来很多条（PRO-1338）")
+
+local OK = '{"v":1,"ok":true}\n'
+local FULL = '{"v":1,"ok":false,"reason":"too-many"}\n'
+
+-- 从第 from 个连接起挨个连上、答应，补发出来的也一起答；返回写出去的行。
+local function drain(w, from)
+  local lines, i = {}, from or 1
+  while w.sockets[i] do
+    local s = w.sockets[i]
+    if not s.disconnected then
+      s.connectDone()
+      lines[#lines + 1] = s.written[1] and s.written[1]:gsub("\n$", "")
+      ok(w.client.open <= C.MAX_OPEN, "同时的连接超了")
+      s.callback(OK)
+    end
+    i = i + 1
+  end
+  return lines
+end
+
+local function refuse(w, index)
+  w.sockets[index].connectDone()
+  w.sockets[index].callback(FULL)
+end
+
+-- 到点：只走这么长的、还没停的计时器
+local function fire(w, seconds)
+  local n = #w.timers
+  for i = 1, n do
+    local t = w.timers[i]
+    if t.seconds == seconds and not t.stopped then t.stopped = true; t.fn() end
+  end
+end
+
+local function fillUp(w)
+  for _ = 1, C.MAX_OPEN do w.client.home() end
+end
+
+it("同时 40 条：全部按先后送到，每条的回调各一次", function()
+  local w, got, want = world(), {}, {}
+  for i = 1, 40 do
+    eq(w.client.say("第" .. i, function(ok_) got[#got + 1] = ok_ and i end), true)
+    want[i] = '{"v":1,"type":"say","text":"第' .. i .. '"}'
+  end
+  same(drain(w), want)
+  eq(#got, 40); eq(got[40], 40)
+  eq(w.client.open, 0)
+  eq(#w.logs, 0)
+end)
+
+it("排队里说整件事的命令只留最后一次；增量的一条不少", function()
+  local w = world()
+  fillUp(w)
+  w.client.quiet(true, "dnd"); w.client.size(1); w.client.quiet(true, "game")
+  w.client.settingSet({ a = 1 }, {}); w.client.hide()
+  w.client.quiet(false, "dnd"); w.client.size(2); w.client.show()
+  w.client.settingSet({ b = 2 }, {})
+  local lines = drain(w)
+  local rest = {}
+  for i = C.MAX_OPEN + 1, #lines do rest[#rest + 1] = lines[i] end
+  same(rest, {
+    '{"v":1,"type":"quiet","on":false,"reason":"dnd"}', '{"v":1,"type":"size","scale":2}',
+    '{"v":1,"type":"quiet","on":true,"reason":"game"}', '{"v":1,"type":"setting-set","values":{"a":1}}',
+    '{"v":1,"type":"show"}', '{"v":1,"type":"setting-set","values":{"b":2}}',
+  })
+end)
+
+it("被拒（too-many）：过一会重发，收下了回调给一次 true", function()
+  local w, got = world(), {}
+  w.client.say("到点了", function(ok_) got[#got + 1] = ok_ end)
+  refuse(w, 1)
+  eq(#got, 0); eq(#w.sockets, 1); eq(w.client.open, 0)
+  fire(w, C.RETRY_PAUSE)
+  same(drain(w, 2), { '{"v":1,"type":"say","text":"到点了"}' })
+  same(got, { true })
+  eq(#w.logs, 0)
+end)
+
+it("一直被拒：停顿加倍，试够次数就丢掉、记一行", function()
+  local w, got = world(), {}
+  w.client.say("到点了", function(ok_) got[#got + 1] = ok_ end)
+  for i = 1, C.MAX_RETRIES do
+    refuse(w, i)
+    fire(w, C.RETRY_PAUSE * 2 ^ (i - 1))
+  end
+  refuse(w, C.MAX_RETRIES + 1)
+  eq(#w.sockets, C.MAX_RETRIES + 1)
+  same(got, { false })
+  eq(#w.logs, 1); has(w.logs[1], "too-many")
+end)
+
+it("重发以最后一次为准：后面已经说过的不再发，改设置只发还作数的那几项", function()
+  local w, got = world(), {}
+  w.client.hide()
+  w.client.settingSet({ x = 1, y = 1 }, {}, function(ok_) got[#got + 1] = ok_ end)
+  refuse(w, 1); refuse(w, 2)
+  w.client.show()
+  w.client.settingSet({ x = 2 }, {})
+  drain(w, 3)
+  fire(w, C.RETRY_PAUSE)
+  same(drain(w, 5), { '{"v":1,"type":"setting-set","values":{"y":1}}' })
+  same(got, { true })
+end)
+
+it("扩展不回话：排队有上限和时限，不越积越多", function()
+  local w, got = world(), {}
+  local taken = 0
+  for i = 1, 200 do
+    if w.client.say("第" .. i, function(ok_) got[#got + 1] = ok_ end) then taken = taken + 1 end
+  end
+  eq(taken, C.MAX_OPEN + C.MAX_QUEUE)
+  eq(#w.sockets, C.MAX_OPEN)
+  for i = 1, C.MAX_OPEN do w.sockets[i].connectDone() end   -- 连得上、不答复
+  fire(w, C.QUEUE_WAIT)
+  eq(#got, C.MAX_QUEUE, "排队超时的回 false")
+  fire(w, C.TIMEOUT)
+  eq(#got, taken)
+  eq(#w.sockets, C.MAX_OPEN, "超时丢掉的不再发")
+  eq(w.client.open, 0)
+end)
+
+it("AIRI 不在（连不上）：排着的和等重发的都丢掉，不重试，只记一行", function()
+  local w, got = world(), {}
+  local function done(ok_) got[#got + 1] = ok_ end
+  w.client.say("拒", done)
+  refuse(w, 1)
+  for _ = 1, C.MAX_OPEN + 3 do w.client.say("排", done) end
+  fire(w, C.TIMEOUT)
+  eq(#w.sockets, C.MAX_OPEN + 1)
+  eq(#got, C.MAX_OPEN + 4)
+  eq(w.client.open, 0)
+  fire(w, C.RETRY_PAUSE); fire(w, C.QUEUE_WAIT)
+  eq(#w.sockets, C.MAX_OPEN + 1)
+  eq(#w.logs, 1); has(w.logs[1], "no-answer")
+end)
+
+it("排着的时候套接字文件没了：安静丢掉", function()
+  local w = world()
+  fillUp(w)
+  w.client.say("一"); w.client.say("二")
+  w.present = false
+  w.sockets[1].connectDone()
+  w.sockets[1].callback(OK)
+  eq(#w.sockets, C.MAX_OPEN)
+  eq(#w.logs, 1); has(w.logs[1], "not-running")
+end)
+
+it("名额占满时 probe 照样问得到", function()
+  local w, up = world(), nil
+  fillUp(w)
+  w.client.say("排着")
+  w.client.probe(function(v) up = v end)
+  w.sockets[#w.sockets].connectDone()
+  eq(up, true)
+  eq(w.client.open, C.MAX_OPEN)
+end)
+
+it("订阅被拒（too-many）：下一次再订", function()
+  local w = world()
+  w.client.listen(function() end)
+  refuse(w, 1)
+  w.client.listen(function() end)
+  eq(#w.sockets, 2)
+end)
+
+it("close 之后：排着的、等重发的都不发，也不调回调", function()
+  local w, got = world(), {}
+  local function done(ok_) got[#got + 1] = ok_ end
+  w.client.say("拒", done)
+  refuse(w, 1)
+  for _ = 1, C.MAX_OPEN + 1 do w.client.say("排", done) end
+  w.client.close()
+  for _, t in ipairs(w.timers) do ok(t.stopped, "计时器都停了") end
+  eq(#w.sockets, C.MAX_OPEN + 1)
+  eq(#got, 0)
+  eq(w.client.open, 0)
 end)
 
 T.section("online 和 probe：扩展在不在")

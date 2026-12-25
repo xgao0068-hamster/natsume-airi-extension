@@ -15,7 +15,11 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 from repair_model import MODELS, repair
 
-DOWNLOADER = HERE.parents[2] / "download-model.sh"
+# download-model.sh is not in this repository. This stand-in keeps what repair_model.py relies on: the download goes to
+# the .part file, and the archive gets its name only when the download is complete.
+DOWNLOADER = """#!/bin/zsh
+curl -C - -o "$2.part" "$1" && mv "$2.part" "$2"
+"""
 
 
 def archive_bytes(directory, files):
@@ -35,6 +39,8 @@ class RepairTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.cache = self.root / "cache"
         self.server = self.root / "releases"
+        self.downloader = self.root / "download-model.sh"
+        self.downloader.write_text(DOWNLOADER)
         curl = self.root / "curl"
         curl.write_text(f"#!{sys.executable}\n" + """
 import os, sys
@@ -76,7 +82,7 @@ with part.open("ab") as out:
         return target, files, url
 
     def install(self, kind):
-        repair(self.cache, kind, self.server, DOWNLOADER)
+        repair(self.cache, kind, self.server, self.downloader)
 
     def test_repair_and_reuse(self):
         for kind in MODELS:
