@@ -4,17 +4,25 @@
 -- (`controlCommandSchema`). The extension rejects a line with any field it does not know, so this file
 -- builds each line from a fixed list of fields and nothing else.
 --
--- Nothing here waits and nothing here queues:
+-- Nothing here blocks:
 --   * The socket file is missing, or nothing answers on it (the extension is not running): the command is
 --     dropped, quietly. The log gets one line for one time without the extension, not one for each command.
 --   * Each command uses its own short connection. A connection that answers nothing is closed after
 --     TIMEOUT seconds. A stale connection after a restart or a sleep can never block a later command.
---   * At most MAX_OPEN connections are open at once. More commands are dropped.
+--   * At most MAX_OPEN commands are on their way at once. More of them wait in a queue, in order: at most
+--     MAX_QUEUE of them, and none longer than QUEUE_WAIT seconds. When the extension is not there, what waits
+--     is dropped quietly.
+--   * A command that the extension refused with `too-many` was not run. It is sent again, up to MAX_RETRIES
+--     times, each time after a longer pause. A command that got no answer is not sent again: it may have run.
+--   * Of the commands that say the whole of one thing (shown or hidden, one reason of `quiet`, the size, ...)
+--     only the last one counts: it takes the place of one that waits, and an older one is not sent again.
 --   * The log has the type of a command and the reason of a drop. It never has the text of a `say`.
---   * `probe` connects and writes nothing. It tells if the extension is there now.
+--   * `probe` connects and writes nothing. It tells if the extension is there now. It is not one of the
+--     MAX_OPEN, so a queue never holds it back.
 --   * `listen` keeps one more connection open, the only one that stays: it subscribes, and the extension
 --     writes a fixed word on it for each event (a tap on her head, a fall from a window). It is not one of
---     the MAX_OPEN. It never logs. An extension that refuses it is not asked again until its socket is new.
+--     the MAX_OPEN. It never logs. An extension that does not know `subscribe` is not asked again until its
+--     socket is new.
 local C = {}
 
 C.VERSION = 1
@@ -25,7 +33,11 @@ C.LINE_BYTES = 16 * 1024
 C.MIN_SCALE = 0.1
 C.MAX_SCALE = 4
 C.TIMEOUT = 2
-C.MAX_OPEN = 8
+C.MAX_OPEN = 8          -- well under `controlConnections` of extension/shared/limits.ts
+C.MAX_QUEUE = 64
+C.QUEUE_WAIT = 10
+C.MAX_RETRIES = 5
+C.RETRY_PAUSE = 0.2     -- seconds before the first retry; it doubles each time
 C.REASONS = { meeting = true, dnd = true, game = true }
 C.MAX_SPEAK_MS = 600000
 -- The words of CONTROL_EVENTS in extension/shared/messages.ts. Another word does nothing.
@@ -273,6 +285,61 @@ function C.encode(command)
   return line
 end
 
+-- The commands that say the whole of one thing -> the name of that thing. `quiet` has one for each reason.
+local SLOTS = { show = "shown", hide = "shown", size = "size", speak = "speak", desk = "desk", ["desk-config"] = "desk-config",
+  ["desk-menu"] = "desk-menu", ["voice-config"] = "voice-config", ["voice-gate"] = "voice-gate", ["settings-file"] = "settings-file" }
+
+local function slotOf(command)
+  if command.type == "quiet" then return "quiet:" .. tostring(command.reason) end
+  return SLOTS[command.type]
+end
+
+-- What a command says, by name: a later command that says the same name makes this part of it old.
+local function namesOf(command)
+  local names = {}
+  if command.type == "setting-set" then
+    for key in pairs(command.values) do names[#names + 1] = "set:" .. key end
+    for _, key in ipairs(command.remove or {}) do names[#names + 1] = "set:" .. key end
+  elseif command.type == "desk-keep" then
+    for _, key in ipairs({ "cursor", "study", "use" }) do
+      if command[key] ~= nil then names[#names + 1] = "keep:" .. key end
+    end
+  else
+    names[1] = slotOf(command)
+  end
+  return names
+end
+
+-- The part of a command that no later one has said: the command itself, a smaller one, or nil.
+-- latest: name -> the number of the last command that said it.
+local function stillNew(command, seq, latest)
+  local function new(name) return latest[name] == seq end
+  if command.type == "setting-set" then
+    local values, remove, left, cut = {}, {}, false, false
+    for key, value in pairs(command.values) do
+      if new("set:" .. key) then values[key], left = value, true else cut = true end
+    end
+    for _, key in ipairs(command.remove or {}) do
+      if new("set:" .. key) then remove[#remove + 1], left = key, true else cut = true end
+    end
+    if not cut then return command end
+    return left and { type = command.type, values = values, remove = remove } or nil
+  end
+  if command.type == "desk-keep" then
+    local part, left, cut = { type = command.type }, false, false
+    for _, key in ipairs({ "cursor", "study", "use" }) do
+      if command[key] ~= nil then
+        if new("keep:" .. key) then part[key], left = command[key], true else cut = true end
+      end
+    end
+    if not cut then return command end
+    return left and part or nil
+  end
+  local slot = slotOf(command)
+  if slot and not new(slot) then return nil end
+  return command
+end
+
 -- The reasons of a drop that mean that the extension is not there.
 local OFFLINE = { ["not-running"] = true, ["no-socket"] = true, ["connect"] = true, ["no-answer"] = true }
 
@@ -287,6 +354,10 @@ function C.new(deps)
   -- unreachable: the file is there, but the last connection did not get through.
   local client = { open = 0, dropped = 0, unreachable = false }
   local alive = {}   -- the connections and their timers stay referenced until they are closed
+  local queue = {}   -- the commands that wait for a free connection, the oldest first
+  local pausing = {} -- the refused commands that wait to be sent again -> true
+  local paused = 0   -- how many those are
+  local seq, latest = 0, {}
   local told = false -- the log already has the line for this time without the extension
 
   local function drop(why, kind)
@@ -309,12 +380,14 @@ function C.new(deps)
   -- did not get through in TIMEOUT seconds. Returns true, or false and the reason.
   -- answered(ok, reason, answer), if given, is called one time: true when the extension took the line, false when it
   -- refused it, with the reason of its answer, or did not answer in TIMEOUT seconds. `answer` is its answer line.
-  local function connect(path, connected, lost, answered)
+  -- finished(), if given, is called after that: a place may be free now.
+  -- `free`: the connection does not count for MAX_OPEN.
+  local function connect(path, connected, lost, answered, finished, free)
     local entry = { closed = false, through = false }
     local function close()
       if entry.closed then return end
       entry.closed = true
-      client.open = client.open - 1
+      if entry.socket and not free then client.open = client.open - 1 end
       alive[entry] = nil
       if entry.timer then pcall(function() entry.timer:stop() end) end
       if entry.socket then pcall(function() entry.socket:disconnect() end) end
@@ -332,10 +405,11 @@ function C.new(deps)
       close()
       local text = type(data) == "string" and data or ""
       answer(text:find('"ok":true', 1, true) ~= nil, text:match('"reason":"([%a%-]+)"'), text)
+      if finished then finished() end
     end)
     if not ok or not made then return false, "no-socket" end
     entry.socket = made
-    client.open = client.open + 1
+    if not free then client.open = client.open + 1 end
     alive[entry] = true
     entry.timer = deps.after(C.TIMEOUT, function()
       if entry.closed then return end
@@ -345,6 +419,7 @@ function C.new(deps)
         lost()
       end
       answer(false)
+      if finished then finished() end
     end)
     local started = pcall(function()
       made:connect(path, function()
@@ -358,18 +433,113 @@ function C.new(deps)
     return true
   end
 
-  -- command -> true when the line was handed to a connection. delivered(ok) is then called one time
-  -- (not after client.close()). When it returns false, delivered is not called.
+  -- A job is one command of `send`: { command, line, seq, slot, tries, delivered, timer }.
+  local function finish(job, ok, reason, answer)
+    if job.delivered then job.delivered(ok, reason, answer) end
+  end
+  local function stopTimer(job)
+    if job.timer then pcall(function() job.timer:stop() end) end
+    job.timer = nil
+  end
+  local function fail(job, why)
+    drop(why, job.command.type)
+    finish(job, false)
+  end
+
+  -- The extension is not there: what waits is dropped, and none of it is sent again.
+  local function flush()
+    local all = queue
+    for job in pairs(pausing) do all[#all + 1] = job end
+    queue, pausing, paused = {}, {}, 0
+    table.sort(all, function(a, b) return a.seq < b.seq end)
+    for _, job in ipairs(all) do stopTimer(job); fail(job, "no-answer") end
+  end
+
+  local transmit, pump
+
+  -- Puts the job into the queue. A job of the same slot gives up its place to it.
+  local function enqueue(job, front)
+    local function arm()
+      job.timer = deps.after(C.QUEUE_WAIT, function()
+        for i, other in ipairs(queue) do
+          if other == job then table.remove(queue, i); return fail(job, "waited") end
+        end
+      end)
+    end
+    for i, old in ipairs(queue) do
+      if job.slot and old.slot == job.slot then
+        stopTimer(old)
+        queue[i] = job
+        arm()
+        return finish(old, true)
+      end
+    end
+    table.insert(queue, front and 1 or #queue + 1, job)
+    arm()
+  end
+
+  local function full() return #queue + paused >= C.MAX_QUEUE end
+  local function busy() return client.open >= C.MAX_OPEN or #queue > 0 end
+
+  -- The extension refused the line, so it did not run it: it goes again after a pause.
+  local function again(job)
+    job.tries = job.tries + 1
+    if job.tries > C.MAX_RETRIES then return fail(job, "too-many") end
+    pausing[job], paused = true, paused + 1
+    job.timer = deps.after(C.RETRY_PAUSE * 2 ^ (job.tries - 1), function()
+      if not pausing[job] then return end
+      pausing[job], paused, job.timer = nil, paused - 1, nil
+      local rest = stillNew(job.command, job.seq, latest)
+      if not rest then return finish(job, true) end          -- a later command said all of it
+      if rest ~= job.command then job.command, job.line = rest, C.encode(rest) end
+      if busy() then return enqueue(job, true) end
+      local ok, why = transmit(job)
+      if not ok then fail(job, why) end
+    end)
+  end
+
+  function transmit(job)
+    local path = socketPath()
+    if not path then return false, "not-running" end
+    return connect(path, function(socket)
+      socket:write(job.line .. "\n")
+      socket:read("\n")
+    end, function()
+      drop("no-answer", job.command.type)
+      flush()
+    end, function(ok, reason, answer)
+      if reason == "too-many" then return again(job) end
+      finish(job, ok, reason, answer)
+    end, pump)
+  end
+
+  -- Sends what waits, as far as there is room.
+  function pump()
+    while queue[1] and client.open < C.MAX_OPEN do
+      local job = table.remove(queue, 1)
+      stopTimer(job)
+      local ok, why = transmit(job)
+      if not ok then fail(job, why) end
+    end
+  end
+
+  -- command -> true when the line was handed to a connection or to the queue. delivered(ok) is then called one
+  -- time (not after client.close()). When it returns false, delivered is not called.
   function client.send(command, delivered)
     local line, why = C.encode(command)
     if not line then return drop(why, command and command.type) end
-    local path = socketPath()
-    if not path then return drop("not-running", command.type) end
-    if client.open >= C.MAX_OPEN then return drop("busy", command.type) end
-    local ok, reason = connect(path, function(socket)
-      socket:write(line .. "\n")
-      socket:read("\n")
-    end, function() drop("no-answer", command.type) end, delivered)
+    if not socketPath() then return drop("not-running", command.type) end
+    local wait, slot = busy(), slotOf(command)
+    if wait then
+      local replaces = false
+      for _, old in ipairs(queue) do replaces = replaces or (slot ~= nil and old.slot == slot) end
+      if client.unreachable or (full() and not replaces) then return drop("busy", command.type) end
+    end
+    seq = seq + 1
+    for _, name in ipairs(namesOf(command)) do latest[name] = seq end
+    local job = { command = command, line = line, seq = seq, slot = slot, tries = 0, delivered = delivered }
+    if wait then enqueue(job); return true end
+    local ok, reason = transmit(job)
     if not ok then return drop(reason, command.type) end
     return true
   end
@@ -383,8 +553,7 @@ function C.new(deps)
   function client.probe(done)
     local path = socketPath()
     if not path then return done(false) end
-    if client.open >= C.MAX_OPEN then return end
-    local ok = connect(path, function(_, close) close(); done(true) end, function() done(false) end)
+    local ok = connect(path, function(_, close) close(); done(true) end, function() flush(); done(false) end, nil, nil, true)
     if not ok then done(false) end
   end
 
@@ -432,7 +601,8 @@ function C.new(deps)
           if entry.timer then pcall(function() entry.timer:stop() end) end
           return read()
         end
-        if data:find('"ok":false', 1, true) then refused = identity end   -- an extension without `subscribe`
+        -- An extension without `subscribe`. One that only had no room is asked again at the next call.
+        if data:find('"ok":false', 1, true) and not data:find('"reason":"too-many"', 1, true) then refused = identity end
         return client.unlisten()
       end
       read()
@@ -463,6 +633,9 @@ function C.new(deps)
 
   function client.close()
     client.unlisten()
+    for _, job in ipairs(queue) do stopTimer(job) end
+    for job in pairs(pausing) do stopTimer(job) end
+    queue, pausing, paused = {}, {}, 0
     for entry in pairs(alive) do entry.close() end
   end
 

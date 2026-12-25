@@ -41,7 +41,10 @@ export interface ControlSocketOptions {
   onSubscriberGone?: () => void
   /** A connection subscribed. */
   onSubscribed?: () => void
-  /** Connections at the same time. More are closed at once. The default is 8. */
+  /**
+   * Connections at the same time. One more gets the answer `too-many` and is closed, and its line is not run.
+   * The default is `LIMITS.controlConnections`.
+   */
   maxConnections?: number
   /** A connection that sends nothing for this time is closed. The default is 60 seconds. */
   idleMs?: number
@@ -67,6 +70,9 @@ export type ControlSocketStart
 
 /** The permission of the socket file: the owner reads and writes, nobody else does. */
 export const SOCKET_MODE = 0o600
+
+/** How long a refused connection may stay while it reads the answer. */
+const REFUSED_MS = 1000
 
 /** Tries to connect to an old socket file. It tells whether another process still listens there. */
 function probe(path: string): Promise<'alive' | 'stale' | 'absent' | 'error'> {
@@ -113,7 +119,7 @@ function listen(server: Server, path: string): Promise<void> {
  */
 export async function openControlSocket(options: ControlSocketOptions): Promise<ControlSocketStart> {
   const { path, logger, guard } = options
-  const maxConnections = options.maxConnections ?? 8
+  const maxConnections = options.maxConnections ?? LIMITS.controlConnections
   const idleMs = options.idleMs ?? 60_000
 
   try {
@@ -144,6 +150,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
 
   const connections = new Set<Socket>()
+  const refused = new Set<Socket>()
   let subscriber: Socket | undefined
   const usable = (socket: Socket): boolean => !socket.destroyed && socket.writable
   function reply(socket: Socket, body: Record<string, string | number | boolean | readonly FallEntry[] | readonly string[] | RoamingStatus['places'] | NonNullable<RoamingStatus['last']> | StageStats>): void {
@@ -176,7 +183,14 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
 
   const server = createServer(guard('control-connection', (socket: Socket) => {
     if (connections.size >= maxConnections) {
-      socket.destroy()
+      // The answer tells the sender that its line was not run, so it can send it again. Only the write side
+      // ends here: a sender that has not written yet must not meet a closed socket and lose the answer.
+      refused.add(socket)
+      socket.on('error', () => {})
+      socket.on('close', () => refused.delete(socket))
+      socket.setTimeout(REFUSED_MS, () => socket.destroy())
+      socket.resume()
+      socket.end(`${JSON.stringify({ v: 1, ok: false, reason: 'too-many' })}\n`)
       logger.warn(logLine('control-connection-refused', { reason: 'too-many' }))
       return
     }
@@ -277,15 +291,15 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
   catch {
     logger.warn(logLine('control-socket-failed', { step: 'chmod' }))
-    await closeServer(server, connections, path)
+    await closeServer(server, [...connections, ...refused], path)
     return { ok: false, reason: 'bad-permissions' }
   }
 
   logger.info(logLine('control-socket-listening'))
-  return { ok: true, socket: { publish, publishVoice, publishDesk, publishSettings, subscribed, close: () => closeServer(server, connections, path) } }
+  return { ok: true, socket: { publish, publishVoice, publishDesk, publishSettings, subscribed, close: () => closeServer(server, [...connections, ...refused], path) } }
 }
 
-async function closeServer(server: Server, connections: Set<Socket>, path: string): Promise<void> {
+async function closeServer(server: Server, connections: readonly Socket[], path: string): Promise<void> {
   for (const socket of connections)
     socket.destroy()
   await new Promise<void>(resolve => server.close(() => resolve()))
