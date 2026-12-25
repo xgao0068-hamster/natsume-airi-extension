@@ -280,3 +280,13 @@ describe('messages of a trip of her own', () => {
     expect(bodyOutboundChannel.parse({ v: 1, type: 'body.trip', id: 3, phase: 'failed', reason: 'something else' })).toMatchObject({ ok: false })
   })
 })
+
+describe('the facing command', () => {
+  it('takes the range of `facing.set`, and nothing else', () => {
+    for (const degrees of [-360, -90, 0, 45.5, 180, 360])
+      expect(controlChannel.parse({ v: 1, type: 'facing', degrees }), String(degrees)).toMatchObject({ ok: true })
+    for (const degrees of [-361, 361, '90', null, undefined])
+      expect(controlChannel.parse({ v: 1, type: 'facing', degrees }), String(degrees)).toMatchObject({ ok: false })
+    expect(controlChannel.parse({ v: 1, type: 'facing', degrees: 0, ms: 5 })).toMatchObject({ ok: false })
+  })
+})

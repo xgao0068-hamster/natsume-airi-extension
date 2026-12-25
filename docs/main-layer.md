@@ -88,7 +88,7 @@ The guard is removed when the layer stops.
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
 The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, `subscribe`, `airi-state`, `falls`,
-`places`, `roam`, `walk`, `open-chat`, `stage-process`, and `stage-stats`; the shapes
+`places`, `roam`, `walk`, `facing`, `open-chat`, `stage-process`, and `stage-stats`; the shapes
 are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
 answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
@@ -102,6 +102,14 @@ name of a face.
 
 `speak` moves the mouth for `durationMs`; 0 stops a mouth that `speak` started, and leaves the mouth of an
 answer alone. The one that started last wins.
+
+`facing` turns her by hand, for a test or a picture: `{"v":1,"type":"facing","degrees":90}`. `degrees` is from
+-360 to 360, as in `facing.set`: 0 is the front, 45 and 90 turn to the right, -45 and -90 to the left, and 180 is
+the back. The direction stays for 30 seconds, and a new `facing` starts that time again. In that time she starts no
+scene, no nap, and no watch of the pointer. Then she faces the front and is on her own again. A walk or a trip that
+begins, your drag, a throw, a seat, quiet, and hiding end it at once. It answers `ok: false` with `hidden` or
+`quiet`, with `held`, `air`, `sitting`, or `moving` (a walk or a trip of her own) when she cannot be turned now, and
+with `not-ready` while her page loads.
 
 `open-chat` brings the official chat window to the front, as a double click on her does.
 

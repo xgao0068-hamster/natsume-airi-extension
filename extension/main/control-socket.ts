@@ -9,7 +9,7 @@ import { chmod, mkdir, stat, unlink } from 'node:fs/promises'
 import { connect, createServer } from 'node:net'
 import { dirname } from 'node:path'
 
-import { controlChannel, LIMITS, SILENT_REASONS } from '../shared'
+import { controlChannel, FACING_REFUSALS, LIMITS, SILENT_REASONS } from '../shared'
 import { LineBuffer } from './line-buffer'
 import { errorCode, errorName, logLine } from './ports'
 
@@ -20,7 +20,7 @@ export interface ControlSocketOptions {
   guard: Guard
   /**
    * Called for each command that passed the whitelist, except `subscribe`. When it returns `false`, the answer
-   * is not ok. When it returns one of `SILENT_REASONS`, the answer is not ok with that reason.
+   * is not ok. When it returns one of `SILENT_REASONS` or `FACING_REFUSALS`, the answer is not ok with that reason.
    */
   onCommand: (command: ControlCommand) => unknown
   /** Answers `airi-state`. Without it the answer is `unknown`. */
@@ -231,8 +231,8 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
           continue
         }
         const done = options.onCommand(parsed.value)
-        const silent = SILENT_REASONS.find(reason => reason === done)
-        reply(socket, silent ? { ok: false, reason: silent } : done === false ? { ok: false, reason: 'not-ready' } : { ok: true })
+        const refused = [...SILENT_REASONS, ...FACING_REFUSALS].find(reason => reason === done)
+        reply(socket, refused ? { ok: false, reason: refused } : done === false ? { ok: false, reason: 'not-ready' } : { ok: true })
       }
     })
 

@@ -18,20 +18,16 @@ function readJson(path: string): any {
   return JSON.parse(readFileSync(path, 'utf8'))
 }
 
-/**
- * The faces that the art has, for each direction of each pose. The side directions of the standing pose have no
- * sleepy face, and the back has no shy face either.
- */
+/** The faces that the art has, for each direction of each pose: all six everywhere. */
 const ALL_FACES = ['angry', 'sad', 'shy', 'sleepy', 'smile', 'surprised']
-const SIDE_FACES = ['angry', 'sad', 'shy', 'smile', 'surprised']
 const FACES: Record<PoseId, Record<string, string[]>> = {
   standing: {
     front: ALL_FACES,
-    l34: SIDE_FACES,
-    lside: SIDE_FACES,
-    back: ['angry', 'sad', 'smile', 'surprised'],
-    rside: SIDE_FACES,
-    r34: SIDE_FACES,
+    l34: ALL_FACES,
+    lside: ALL_FACES,
+    back: ALL_FACES,
+    rside: ALL_FACES,
+    r34: ALL_FACES,
   },
   carry: { front: ALL_FACES },
   sit: { front: ALL_FACES },
@@ -148,6 +144,19 @@ describe.each(POSE_IDS)('the suite of the %s pose', (id) => {
       const model = readJson(join(manifestDir, angle.model3))
       const keys = model.FileReferences.Expressions.map((expression: any) => /\.([a-z]+)\.exp3\.json$/.exec(expression.File)?.[1])
       expect(keys.sort(), `${id} ${angle.key}`).toEqual(FACES[id][angle.key])
+    }
+  })
+
+  it('writes only parameters that the model of the direction has, in every expression', () => {
+    for (const angle of manifest.angles) {
+      const modelPath = join(manifestDir, angle.model3)
+      const model = readJson(modelPath)
+      const display = readJson(join(dirname(modelPath), model.FileReferences.DisplayInfo))
+      const ids = new Set(display.Parameters.map((parameter: any) => parameter.Id))
+      for (const expression of model.FileReferences.Expressions) {
+        for (const parameter of readJson(join(dirname(modelPath), expression.File)).Parameters)
+          expect(ids.has(parameter.Id), `${id} ${angle.key} ${expression.File}: ${parameter.Id}`).toBe(true)
+      }
     }
   })
 

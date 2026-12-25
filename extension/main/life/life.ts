@@ -31,6 +31,8 @@ export const SKY_SPREAD_MS = 120_000
 export const SKY_STARTLE = 250
 /** After the unlock she goes back to the Dock edge first, and only then starts awake. */
 export const WAKE_DELAY_MS = 600
+/** How long a direction that was set by hand stays, before she is on her own again. */
+export const FACING_HOLD_MS = 30_000
 /** She may not be home yet by then. The wake looks this many times for her to stand. */
 const WAKE_TRIES = 5
 /** A throw that could not be followed by the back turn within this time is forgotten. */
@@ -83,6 +85,8 @@ export class Life {
   /** She dozed since you left, so there is something to wake from. */
   private napped = false
   private sulkFrom: number | undefined
+  /** Until when the direction that was set by hand stays. */
+  private heldUntil: number | undefined
   private yaw = 0
   private side: Side = 1
 
@@ -116,6 +120,22 @@ export class Life {
     this.clearWake()
     this.runner.cancel()
     this.attention.release(this.host.clock.now())
+    this.endHold()
+  }
+
+  /**
+   * Turns her by hand. What she does of her own ends, and nothing of it begins until the time is over. A new
+   * direction starts the time again.
+   */
+  holdFacing(degrees: number): void {
+    const now = this.host.clock.now()
+    this.sulkFrom = undefined
+    this.clearWake()
+    this.napped = false
+    this.runner.cancel()
+    this.attention.release(now)
+    this.heldUntil = now + FACING_HOLD_MS
+    this.turn(degrees)
   }
 
   /** You called for her: what she does of her own ends, a nap too, and she faces the front. */
@@ -157,11 +177,13 @@ export class Life {
     this.clearWake()
     this.runner.cancel()
     this.attention.release(this.host.clock.now())
+    this.endHold()
   }
 
   /** A new page: it faces the front already. */
   reset(): void {
     this.yaw = 0
+    this.heldUntil = undefined
     this.cancel()
   }
 
@@ -189,6 +211,7 @@ export class Life {
       return
     }
     if (posture === 'held' || posture === 'air') {
+      this.heldUntil = undefined
       this.sulkFrom = undefined
       this.clearWake()
       this.away.forget()
@@ -203,6 +226,7 @@ export class Life {
       return
     }
     if (posture === 'sitting') {
+      this.heldUntil = undefined
       this.sulkFrom = undefined
       this.attention.release(now)
       const running = this.runner.running
@@ -283,8 +307,15 @@ export class Life {
       this.readIdle()
     }
     if (host.calm()) {
-      if (this.runner.running !== undefined || this.sulkFrom !== undefined || this.yaw !== 0)
+      if (this.runner.running !== undefined || this.sulkFrom !== undefined || this.yaw !== 0 || this.heldUntil !== undefined)
         this.cancel()
+      return
+    }
+    if (this.heldUntil !== undefined) {
+      if (now >= this.heldUntil) {
+        this.endHold()
+        this.restAfterScene()
+      }
       return
     }
     if (posture === 'held' || posture === 'air' || host.travelling())
@@ -474,6 +505,14 @@ export class Life {
     const pointer = this.host.pointer()
     this.side = pointer && pointer.x < 0 ? -1 : 1
     return this.side
+  }
+
+  /** The direction that was set by hand ends: she faces the front. */
+  private endHold(): void {
+    if (this.heldUntil === undefined)
+      return
+    this.heldUntil = undefined
+    this.turn(0)
   }
 
   private turn(degrees: number): void {

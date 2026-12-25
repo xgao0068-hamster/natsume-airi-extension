@@ -2862,6 +2862,60 @@ describe('main layer: trips of her own', () => {
   })
 })
 
+describe('main layer: the facing command (PRO-1071)', () => {
+  const turns = (t: Fixture) => t.win().toStage.flatMap(message => (message.type === 'facing.set' ? [message.degrees] : []))
+
+  async function standing() {
+    const t = await startReady({ body: true })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.children[0]?.events.onMessage(dockFrame(1, HOME.x))
+    const face = async (degrees: number) => (await sendCommand(t.socketPath, { v: 1, type: 'facing', degrees }))[0]
+    return { ...t, face }
+  }
+
+  it('turns her while she stands', async () => {
+    const t = await standing()
+    expect(await t.face(90)).toEqual({ v: 1, ok: true })
+    expect(turns(t).at(-1)).toBe(90)
+  })
+
+  it('refuses a number out of range', async () => {
+    const t = await standing()
+    expect(await t.face(400)).toEqual({ v: 1, ok: false, reason: 'invalid' })
+    expect(turns(t)).toEqual([])
+  })
+
+  it('does not turn her while she walks, is in the air, or sits', async () => {
+    const t = await standing()
+    const walk = { dir: 1, phase: 0, speed: 40, loop: true, pace: 'usual' }
+    for (const [frame, reason] of [
+      [{ ...dockFrame(2, HOME.x), own: true, walk }, 'moving'],
+      [airFrame(3), 'air'],
+      [sitFrame(4, false), 'sitting'],
+    ] as const) {
+      t.children[0]?.events.onMessage(frame)
+      const before = turns(t).length
+      expect(await t.face(90), reason).toEqual({ v: 1, ok: false, reason })
+      expect(turns(t).length, reason).toBe(before)
+    }
+  })
+
+  it('does not turn her while you hold her', async () => {
+    const t = await standing()
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: HOME.x + 40 - 200, y: HOME.y + 100 - 50 })
+    const before = turns(t).length
+    expect(await t.face(90)).toEqual({ v: 1, ok: false, reason: 'held' })
+    expect(turns(t).length).toBe(before)
+  })
+
+  it('says that she is hidden', async () => {
+    const t = await standing()
+    await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+    expect(await t.face(90)).toEqual({ v: 1, ok: false, reason: 'hidden' })
+  })
+})
+
 describe('main layer: music and osu! (PRO-1264)', () => {
   async function watched() {
     const t = await setup({ moved: 'voice\ngame\nmusic\nosu\n' })

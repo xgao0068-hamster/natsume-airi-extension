@@ -23,6 +23,14 @@
       {
         "Name": "惊讶",
         "File": "natsume_back.surprised.exp3.json"
+      },
+      {
+        "Name": "害羞",
+        "File": "natsume_back.shy.exp3.json"
+      },
+      {
+        "Name": "困倦",
+        "File": "natsume_back.sleepy.exp3.json"
       }
     ],
     "Motions": {
