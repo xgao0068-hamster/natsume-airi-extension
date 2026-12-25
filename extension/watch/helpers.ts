@@ -18,8 +18,11 @@ const RETRY_MS = 1000
 const MAX_FAILURES = 5
 const PROBE_TIMEOUT_MS = 4000
 
-/** Starts a helper again when it ends, and calls `gaveUp` when it ends too often. */
-export function runHelper(executable: string, args: string[], onLine: (line: string) => void, gaveUp: () => void): Helper {
+/**
+ * Starts a helper again when it ends, and calls `gaveUp` when it ends too often. `replay`: a new one gets the
+ * newest line again.
+ */
+export function runHelper(executable: string, args: string[], onLine: (line: string) => void, gaveUp: () => void, replay = true): Helper {
   let stopped = false
   let failures = 0
   let last: string | undefined
@@ -54,7 +57,8 @@ export function runHelper(executable: string, args: string[], onLine: (line: str
   run()
   return {
     send(line) {
-      last = line
+      if (replay)
+        last = line
       write(line)
     },
     stop() {
