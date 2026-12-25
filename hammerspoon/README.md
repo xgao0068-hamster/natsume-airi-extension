@@ -262,7 +262,11 @@ extension is the body.
 | `shell` | It reads `cmd.log` of `zsh-hook.zsh` and says that a command ended or failed. It works only together with `voice`. |
 | `claude` | It reads `claude.log` of `claude-hook.sh` and says that Claude Code waits or is done. It works only together with `voice`. |
 | `files` | The lines of downloads, new maps of osu!, and screenshots, and reading the words of a screenshot. It works only together with `voice`. |
-| `osu` | She keeps you company in osu!: a nod during a play, a joy or a kind word after it. The summary, the history, and the import of maps stay here. It works only together with `voice`. |
+| `osu` | She keeps you company in osu!: a nod during a play, a joy or a kind word after it. It works only together with `voice`. |
+| `osuday` | The summary after osu!, the word about the wrist, and the history of the plays. The chat line and the screen of the launcher stay here. It works only together with `voice`. |
+| `study` | The focus round, its lines, and its record. The launcher, the voice, the menu, and the card with three buttons stay here. It works only together with `voice`. |
+| `tally` | It counts the time at the Mac and adds the numbers of the day to the bedtime line. The screen of the launcher stays here. It works only together with `voice`. |
+| `errors` | It reads `fail.log` and says that commands keep failing. The question to the model stays here. It works only together with `voice`. |
 
 Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file
 when it starts. Hammerspoon does not read it: it asks the extension over the control socket what it took

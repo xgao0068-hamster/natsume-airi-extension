@@ -106,6 +106,19 @@ function O.count(d, p)
   return true
 end
 
+-- 一天的数从记录里算：扩展记过以后，收回来时接着数（首数、过了几首、秒数、掉了几次）
+function O.dayFrom(h, day)
+  local d, rec = O.newDay(day), h.days[day]
+  if type(rec) ~= "table" then return d end
+  d.secs = tonumber(rec.secs) or 0
+  for _, p in ipairs(rec.plays or {}) do
+    d.n = d.n + 1
+    if p.passed then d.pass = d.pass + 1
+    elseif p.map then d.fails[p.map] = (d.fails[p.map] or 0) + 1 end
+  end
+  return d
+end
+
 -- 这次（从进 osu! 到收工）：在前台的秒数、算了几首、手腕说过没、错过的日程
 function O.newSession() return { front = 0, plays = 0, wrist = false, missed = {} } end
 
@@ -147,7 +160,7 @@ function O.sort(list, o)
   end
   for i = #list, 1, -1 do list[i] = nil end
   for i, b in ipairs(keep) do list[i] = b end
-  if o.wrist then
+  if o.wrist and not o.elsewhere then                     -- elsewhere：这句由扩展说
     if o.quit then x.wrist = true
     else list[#list + 1] = { kind = "wrist", pose = "stretch", text = O.WRIST, at = 0, expire = o.now + 600 } end   -- at = 0：排在别的前面
   end
@@ -282,7 +295,11 @@ function O.start(D)
     return best
   end
 
+  -- The extension writes the records (moved has osuday): they are read from the file each time.
+  local function theirs() return D.owned ~= nil and D.owned("osuday") end
+
   local function history()
+    if theirs() then hist = nil end
     if not hist then
       local f = io.open(O.histFile, "r")
       local ok, h = false, nil
@@ -372,6 +389,7 @@ function O.start(D)
 
   -- osu! 到前台 / 离开前台：只记时间，别的什么都不做
   D.on("game", function(on)
+    if theirs() then inOsu, frontAt = false, nil; return end
     if on then
       local app = hs.application.frontmostApplication()
       inOsu = O.owns(app and app:bundleID())
@@ -393,6 +411,15 @@ function O.start(D)
 
   -- game.lua 切出 osu! 时交过来：flush = 它的补说（读 D.backlog）。3 秒后看 osu! 还开没开，再整理攒着的话
   function O.leaving(flush)
+    -- The extension sums up: it asks for the held lines to be sorted (sortFor), and they follow its sentence.
+    if theirs() then
+      C.after(3, function()
+        if F.game then return end
+        -- After a quit the summary comes first (she says it, then 6 seconds).
+        C.after(O.running() and 2 or 7, function() if not F.game then flush() end end)
+      end)
+      return
+    end
     C.after(3, function()
       if F.game then return end                           -- 又切回去了：攒着的留着
       readLog()
@@ -421,6 +448,48 @@ function O.start(D)
         end)
       end
     end)
+  end
+
+  local pendingBed                                        -- 催睡那条并进扩展的小结里了：说出来以后记上
+  function O.sortFor(quit, wrist)
+    if not D.backlog then return {} end
+    local x = O.sort(D.backlog, { now = D.now(), wrist = wrist, quit = quit, elsewhere = true })
+    pendingBed = x.bed
+    if wrist and D.w.sitting and D.w.sitting.reset then D.w.sitting.reset() end
+    local missed = {}
+    for i = 1, math.min(#x.missed, 20) do missed[i] = x.missed[i] end
+    return { missed = #missed > 0 and missed or nil, bed = x.bed ~= nil or nil }
+  end
+  function O.summed()
+    local b = pendingBed
+    pendingBed = nil
+    if b and b.opts and b.opts.done then b.opts.done(true) end
+  end
+
+  -- How far the log was read goes over with the item, and comes back with it.
+  local handed = C.state("osuWithExtension") == true      -- kept over a reload
+  local function hand(on) handed = on; C.state("osuWithExtension", on or nil) end
+  function O.keep(c)
+    if not handed or type(c.file) ~= "string" or not c.file:match("^%d+%.runtime%.log$") then return end
+    logPath, offset = O.dir .. "/" .. c.file, tonumber(c.offset) or 0
+    C.state("osuLog", { path = logPath, offset = offset })
+  end
+  local function takeBack()
+    hand(false)
+    st, sess = O.new(), O.newSession()
+    C.state("osuDay", O.dayFrom(history(), L.dayKey(D.now(), 4)))
+  end
+  if handed and not theirs() then takeBack() end          -- the body is in Hammerspoon again
+  function O.handover()
+    if theirs() then
+      if D.taken("osuday") and not handed then
+        hand(true)
+        stopOut()
+        if logPath then C.emit("desktop.deskKeep", { cursor = { file = logPath:match("[^/]+$"), offset = math.floor(offset or 0) } }) end
+      end
+    elseif handed then
+      takeBack()
+    end
   end
 
   -- 切出去还没到 15 分钟就关了 osu!：马上收工
