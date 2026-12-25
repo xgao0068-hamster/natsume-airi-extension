@@ -269,7 +269,8 @@ and a drag with the mouse in the stage picks her up there. 「日常」 plays ea
 「自己换地方」 runs her trips there: it draws her places, where she goes next, and why. 「走路」 walks her left and
 right, a click on the small desktop walks her there, and the stage can follow her window over fixed marks, to see
 whether the planted foot slips; she can also walk on the spot without end, and at a quarter of the speed, to look
-at her steps. 「质感」 turns the shadow,
+at her steps. 「笑脸对照墙」 (or `/?wall`, `?wall=2`, `?wall=3` in the address) puts every face that
+smiles side by side, each in a stage at the size of the window (`preview/wall.ts`). 「质感」 turns the shadow,
 the order of the face, the rhythm, the breath, the skirt, the light of the hour, the speed lines, the soft pieces,
 the air, the soft touch, and each light on her hair and cloth off and on, to record the two next to each other. It reads the
 Cubism Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.
@@ -459,6 +460,25 @@ her. What happens and which face or action follows is decided in the main layer 
 
 `npm run preview:acts` is a development tool that shows the faces, actions, and triggers one by one in the
 running app. She does nothing while she is hidden or quiet.
+
+### How far she smiles
+
+`shared/smile.ts` gives every face that smiles one of three tiers, with the most that each tier does with the
+corners and the opening of the mouth, the lids, the blush, and the tilt of the head. The faces and the smiles of
+the actions are made from these numbers, so a change there changes the look.
+
+| Tier | Faces | Look |
+| --- | --- | --- |
+| `daily` | `smile` | Her mouth shut and turned up by half, her eyes a little, almost no blush, no comic mark. |
+| `happy` | `bliss`, `smug`, `mischief`, `wink`, `expectant`, `relieved` | A little more; the mouth may open a little. |
+| `delighted` | the cat faces that smile, `tongueOut`, `starEyes`, `heartEyes` | With their drawn features, small and in thin lines. The comic flower is for these only. |
+
+Her smirk (`smug`, `mischief`, and the hand on her hip) lifts one corner much higher than the other, up to a
+number of its own (`SMIRK_SIDE_CAP`).
+
+A smile comes and goes more slowly than another face, and goes past nothing (`SOFT_SMILE` in `face-life.ts`,
+and `acting()` for the smiles of an action). Most candidates of the trigger and petting tables are the daily
+smile. The delighted ones are fewer, and the main layer gives them 4 seconds at most.
 
 ## The make-do poses
 

@@ -148,9 +148,10 @@ function shade(ctx: FaceContext, alpha: number, draw: () => void): void {
 
 /**
  * The cat mouths and the tongue are drawn this much larger, so that they read at the size that she has on the
- * screen. Their lines are given thinner here, and come out a little thicker than those of the other mouths.
+ * screen, and no larger: a cat mouth that is wide and heavy looks like a sticker (PRO-1347). Their lines are
+ * given thinner here, and come out about as thick as those of the other mouths.
  */
-const LARGE = 1.4
+const LARGE = 1.15
 const LARGE_MOUTHS: ReadonlySet<string> = new Set<MouthPart>(['cat', 'catFang', 'tongue'])
 
 /** The two bows of a cat mouth, from left to right. */
@@ -161,7 +162,7 @@ const OMEGA: readonly [Curve, Curve] = [
 
 function omega(ctx: FaceContext): void {
   for (const bow of OMEGA)
-    brush(ctx, flatten([bow]), swell(8, 3.6), LIP)
+    brush(ctx, flatten([bow]), swell(6.4, 2.8), LIP)
 }
 
 const MOUTHS: Readonly<Record<MouthPart, (ctx: FaceContext) => void>> = {
@@ -181,7 +182,7 @@ const MOUTHS: Readonly<Record<MouthPart, (ctx: FaceContext) => void>> = {
       [[-11, 11], [-13, 17], [-16, 24], [-19, 27]],
       [[-19, 27], [-22, 22], [-26, 15], [-27, 10]],
     ])
-    brush(ctx, flatten([lower]), swell(6, 3.5), LIP)
+    brush(ctx, flatten([lower]), swell(5, 2.8), LIP)
     omega(ctx)
   },
   // A smile that turns up, and the tongue out from under it, to one side.
@@ -192,9 +193,9 @@ const MOUTHS: Readonly<Record<MouthPart, (ctx: FaceContext) => void>> = {
     ]
     fillShape(ctx, TONGUE, tongue)
     for (const side of tongue)
-      brush(ctx, flatten([side]), swell(5, 3.5), LIP)
+      brush(ctx, flatten([side]), swell(4, 2.8), LIP)
     brush(ctx, flatten([[[10, 9], [11, 18], [12, 26], [14, 34]]]), swell(3.5, 1), TONGUE_SHADE)
-    brush(ctx, flatten([[[-46, -15], [-27, 10], [21, 13], [47, -19]]]), swell(8.5, 3.6), LIP)
+    brush(ctx, flatten([[[-46, -15], [-27, 10], [21, 13], [47, -19]]]), swell(6.8, 2.8), LIP)
   },
   wavy(ctx) {
     brush(ctx, flatten([
@@ -280,6 +281,9 @@ const HEART: readonly Curve[] = [
   [[68, -26], [72, 2], [44, 30], [0, 56]],
 ]
 
+/** How large a heart eye is, of the drawing above. */
+const HEART_SCALE = 0.85
+
 /** The turns of a dizzy eye, and how long one takes. */
 const SPIRAL_TURNS = 2.75
 export const SPIRAL_PERIOD_MS = 1100
@@ -364,29 +368,29 @@ function wing(ctx: FaceContext, side: -1 | 1): void {
   const curve: Curve = side < 0
     ? [[46, -27], [32, -31], [20, -37], [13, -54]]
     : [[-47, -25], [-33, -28], [-21, -35], [-15, -54]]
-  brush(ctx, flatten([curve]), u => 1.5 + 17 * (1 - u), LASH_END)
+  brush(ctx, flatten([curve]), u => 1.5 + 13 * (1 - u), LASH_END)
 }
 
 const EYES: Readonly<Record<Exclude<EyePart, 'slit'>, (ctx: FaceContext, side: -1 | 1, ms: number) => void>> = {
   // Inside the iris of the art, which stays: its origin is the middle of the iris.
   star(ctx) {
-    const outer = starCurves(50, 24)
+    const outer = starCurves(40, 19)
     polygon(ctx, '#fff3a0', outer)
-    polygon(ctx, '#fffbe0', starCurves(26, 13))
-    rim(ctx, outer, 6, '#a8621c')
-    dot(ctx, GLINT, -9, -7, 7)
-    sparkle(ctx, -40, -32, 13)
-    sparkle(ctx, 43, 30, 10)
-    sparkle(ctx, 36, -40, 7)
+    polygon(ctx, '#fffbe0', starCurves(21, 10))
+    rim(ctx, outer, 4, '#a8621c')
+    dot(ctx, GLINT, -7, -6, 6)
+    sparkle(ctx, -36, -29, 9)
+    sparkle(ctx, 38, 27, 7)
   },
   heart(ctx) {
+    ctx.scale(HEART_SCALE, HEART_SCALE)
     fillShape(ctx, '#ff5d85', HEART)
     shade(ctx, 0.55, () => fillShape(ctx, '#ff9ab3', [
       [[0, 40], [-28, 22], [-50, 2], [-48, -18]],
       [[-48, -18], [-20, -2], [20, -2], [48, -18]],
       [[48, -18], [50, 2], [28, 22], [0, 40]],
     ]))
-    brush(ctx, flatten(HEART), () => 8, '#a52a4c')
+    brush(ctx, flatten(HEART), () => 6, '#a52a4c')
     dot(ctx, GLINT, -34, -28, 14, 11)
     dot(ctx, GLINT, -12, -10, 5)
   },
@@ -440,13 +444,13 @@ const EYES: Readonly<Record<Exclude<EyePart, 'slit'>, (ctx: FaceContext, side: -
 // The small things on the face
 // ---------------------------------------------------------------------------
 
-/** Three slanted lines on a soft patch. The origin is the middle of one cheek. */
+/** Three slanted lines on a soft patch, faint. The origin is the middle of one cheek. */
 function blush(ctx: FaceContext): void {
-  shade(ctx, 0.16, () => dot(ctx, BLUSH, 0, 0, 62, 27))
-  shade(ctx, 0.09, () => dot(ctx, BLUSH, 0, 0, 78, 36))
-  shade(ctx, 0.85, () => {
+  shade(ctx, 0.09, () => dot(ctx, BLUSH, 0, 0, 62, 27))
+  shade(ctx, 0.05, () => dot(ctx, BLUSH, 0, 0, 78, 36))
+  shade(ctx, 0.5, () => {
     for (const x of [-31, 0, 31])
-      brush(ctx, flatten([[[x + 10, -17], [x + 4, -6], [x - 4, 6], [x - 11, 17]]]), swell(7, 2), BLUSH)
+      brush(ctx, flatten([[[x + 10, -17], [x + 4, -6], [x - 4, 6], [x - 11, 17]]]), swell(5, 1.5), BLUSH)
   })
 }
 

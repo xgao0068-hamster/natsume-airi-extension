@@ -2,6 +2,7 @@
  * What the settings page is told to draw. The page is `settings.html` of the plugin `natsume-settings`: it
  * draws only what the state has, so what is not here is not on the window.
  */
+import type { SyncPanel } from '../sync/schedule'
 import type { SettingItem } from './schema'
 import type { Values } from './store'
 
@@ -49,6 +50,8 @@ export interface PanelFacts {
   oldPanel: boolean
   /** The rows of the voice page that the listen process gives. */
   listen?: Readonly<Record<string, unknown>>
+  /** The sync of the shared preferences. */
+  sync?: SyncPanel
 }
 
 /** The names of the applications that the default table of `desktop.appModes` has. */
@@ -126,6 +129,7 @@ export function panelState(all: Values, facts: PanelFacts) {
     keys,
     /** Only with the item `listen`: the rows of the voice page. */
     listen: facts.listen,
+    sync: facts.sync,
     files: facts.files,
     errors: facts.errors,
     settingConflicts: {},

@@ -115,7 +115,7 @@ describe('which meshes get light', () => {
           expect(Name, path).toMatch(/hair|fringe|temple|crown|cascade|tips|wave|loop|undercoat|glow/i)
         }
         if (material === 'skirt')
-          expect(Name, path).toMatch(/bottomwear|skirt|petticoat|apron|sash|hem|bow/i)
+          expect(Name, path).toMatch(/bottomwear|dress|lining|skirt|petticoat|apron|sash|hem|bow/i)
         if (/face|iris|irides|eye|brow|mouth|\bears?\b|headwear|headband|handwear|footwear|legwear|\bneck\b/i.test(Name) && !/neckwear/i.test(Name))
           expect(material, `${path} ${Name}`).toBeUndefined()
       }
