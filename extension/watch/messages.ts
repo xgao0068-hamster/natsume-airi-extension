@@ -5,7 +5,7 @@ import { array, boolean, integer, literal, maxLength, maxValue, minValue, number
 
 import { defineChannel } from '../shared/codec'
 import { LIMITS } from '../shared/limits'
-import { beatEntries, beatPermissions, deskConfigSchema, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskNags, deskQuietReasons, deskStateEntries, musicEvents, osuCues, osuScreens } from '../shared/desk'
+import { beatEntries, beatPermissions, deskConfigSchema, deskEventEntries, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskKeepEntries, deskNags, deskQuietReasons, deskRequests, deskStateEntries, musicEvents, osuCues, osuScreens } from '../shared/desk'
 import { STATE_KEYS } from './state'
 
 const version = literal(1)
@@ -25,7 +25,9 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.hs'), connected: boolean(), ...deskFlagEntries }),
   strictObject({ v: version, type: literal('desk.config'), config: deskConfigSchema }),
   strictObject({ v: version, type: literal('desk.spent'), kind: word }),
-  strictObject({ v: version, type: literal('desk.event'), name: picklist(deskEventNames) }),
+  strictObject({ v: version, type: literal('desk.event'), name: picklist(deskEventNames), ...deskEventEntries }),
+  /** What Hammerspoon hands over. */
+  strictObject({ v: version, type: literal('desk.keep'), ...deskKeepEntries }),
   strictObject({ v: version, type: literal('desk.facts'), id, ...deskFactsEntries }),
   /** Whether the beat of the sound of the Mac is wanted now: a song plays, or osu! is in front. */
   strictObject({ v: version, type: literal('desk.beats'), on: boolean() }),
@@ -42,9 +44,12 @@ export const watchOutboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.heartbeat') }),
   /** The watchers that run now. */
   strictObject({ v: version, type: literal('desk.running'), items }),
-  strictObject({ v: version, type: literal('desk.say'), kind: word, pose: optional(word), text, japanese: optional(text), voiced: boolean(), claim: optional(id) }),
+  strictObject({ v: version, type: literal('desk.say'), kind: word, pose: optional(word), text, japanese: optional(text), voiced: boolean(), claim: optional(id), claimSeconds: optional(pipe(number(), minValue(0), maxValue(60))) }),
   strictObject({ v: version, type: literal('desk.mark'), key: picklist(STATE_KEYS), value: word }),
-  strictObject({ v: version, type: literal('desk.ask'), id, what: picklist(['greet', 'bed', 'back']) }),
+  strictObject({ v: version, type: literal('desk.ask'), id, what: picklist(['greet', 'bed', 'back', 'osu']), quit: optional(boolean()), wrist: optional(boolean()) }),
+  /** A store of Hammerspoon that changed here. */
+  strictObject({ v: version, type: literal('desk.keep'), ...deskKeepEntries }),
+  strictObject({ v: version, type: literal('desk.request'), what: picklist(deskRequests) }),
   strictObject({ v: version, type: literal('desk.nag'), ...deskNags }),
   /** The meeting, do-not-disturb, or a game asks her to be quiet, or lets her be again. */
   strictObject({ v: version, type: literal('desk.quiet'), reason: picklist(deskQuietReasons), on: boolean() }),

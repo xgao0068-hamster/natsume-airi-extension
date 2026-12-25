@@ -26,9 +26,9 @@ describe('which watchers `moved` asks for', () => {
 describe('the actions of her lines', () => {
   it('has a trigger for every pose of the watchers', async () => {
     const watchers = join(dir, '..', 'watch', 'observers')
-    const names = ['unlock', 'sitting', 'meal', 'battery', 'net', 'meeting', 'volume', 'screen', 'shell', 'claude', 'files']
+    const names = ['unlock', 'sitting', 'meal', 'battery', 'net', 'meeting', 'volume', 'screen', 'shell', 'claude', 'files', 'osu-day', 'study']
     const sources = await Promise.all(names.map(name => readFile(join(watchers, `${name}.ts`), 'utf8')))
-    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|pourTea|akimbo|plugRed|plugGreen|netDown|netUp|bow|unmute|mute|screenDim|screenBright|giggle|download|screenshot|readPaper|copied|success|failure)'/g)!.map(word => word.slice(1, -1)))
+    const poses = new Set(sources.join('\n').match(/'(?:wave|watch|stretch|tray|pourTea|akimbo|plugRed|plugGreen|netDown|netUp|bow|unmute|mute|screenDim|screenBright|giggle|download|screenshot|readPaper|copied|success|failure|hourglass)'/g)!.map(word => word.slice(1, -1)))
     // The names of a volume gesture are put together.
     for (const to of [10, 50, 90]) {
       poses.add(pickVolume({ volume: to - 5 }, { volume: to })!)

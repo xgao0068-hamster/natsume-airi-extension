@@ -2,17 +2,19 @@
  * The words that Hammerspoon, the main layer, and the watch process share about the desktop watchers. The
  * control socket and the channel of the watch process are both made of them.
  */
+import type { InferOutput } from 'valibot'
+
 import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, pipe, record, strictObject, string } from 'valibot'
 
 /** One watcher each. The file `moved` names them, one on each line. */
-export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files'] as const
+export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'errors'] as const
 export type DeskItem = typeof deskItems[number]
 
 /**
  * What happens in Hammerspoon that a watcher wants to know: the tea of the menu, "move your wrist" of osu!.
  * The two `meeting-test` names are for a check on a Mac: they stand for a camera that goes on and off.
  */
-export const senderEventNames = ['tea', 'sit-reset', 'meeting-test-on', 'meeting-test-off'] as const
+export const senderEventNames = ['tea', 'sit-reset', 'meeting-test-on', 'meeting-test-off', 'study-begin', 'study-stop', 'study-more', 'study-rest', 'study-done', 'study-gone'] as const
 /** `shown`: a command showed her, also out of a meeting. */
 export const deskEventNames = [...senderEventNames, 'head-tap', 'shown'] as const
 
@@ -33,8 +35,10 @@ export const deskFlagEntries = {
    * It is sent only when the meeting watcher is taken over.
    */
   micSelf: optional(boolean()),
+  /** The typing looks stuck: many keys and many of them deleted. Sent only when the errors watcher is taken over. */
+  stuck: optional(boolean()),
 }
-export type DeskFlags = { [K in Exclude<keyof typeof deskFlagEntries, 'micSelf'>]: boolean } & { micSelf?: boolean }
+export type DeskFlags = { [K in Exclude<keyof typeof deskFlagEntries, 'micSelf' | 'stuck'>]: boolean } & { micSelf?: boolean, stuck?: boolean }
 
 /** What the extension tells the sender of the states that it took over. A state that it did not take is left out. */
 export const deskStateEntries = {
@@ -43,6 +47,8 @@ export const deskStateEntries = {
   game: optional(boolean()),
   appQuiet: optional(boolean()),
   appMore: optional(boolean()),
+  /** A focus round runs. */
+  studying: optional(boolean()),
 }
 export type DeskState = { [K in keyof typeof deskStateEntries]?: boolean }
 
@@ -92,6 +98,17 @@ export const deskConfigEntries = {
   shots: optional(boolean()),
   /** `desktop.osuMaps`: a downloaded map of osu! gets its own line, and a click imports it. */
   osuMaps: optional(boolean()),
+  /** `desktop.osuSummary`: a word when you are done with osu!. */
+  osuSummary: optional(boolean()),
+  /** `desktop.osuWrist`: after this many minutes in osu!, "wrist". 0 is off. */
+  osuWrist: optional(count),
+  /** `desktop.focusMode`: the focus rounds. */
+  focusMode: optional(boolean()),
+  /** `desktop.dayTally`: the bedtime line takes the numbers of the day. */
+  dayTally: optional(boolean()),
+  notice: optional(boolean()),
+  /** `desktop.noticeErrors`: after this many failed commands she asks. 0 is off. */
+  noticeErrors: optional(count),
   /** `desktop.lineOverrides`: key to new text, `-` for off. */
   lineOverrides: optional(record(short, pipe(string(), maxLength(300)))),
 }
@@ -113,7 +130,45 @@ export const deskFactsEntries = {
   events: optional(pipe(array(calendarEventSchema), maxLength(MAX_FACT_EVENTS))),
   tally: optional(pipe(string(), maxLength(200))),
   wechatChat: optional(boolean()),
+  /** The events of the calendar that ended while you were in osu!, by name. */
+  missed: optional(pipe(array(pipe(string(), maxLength(120))), maxLength(MAX_FACT_EVENTS))),
+  /** A bedtime line was held back: the summary of osu! says it. */
+  bed: optional(boolean()),
 }
+
+/** What the sender asks of her with `study-begin`. */
+export const deskEventEntries = {
+  minutes: optional(pipe(number(), integer(), minValue(0), maxValue(10_000))),
+}
+
+/** How far the log of osu! was read. `file` is a name in the folder of the logs. */
+export const osuCursorSchema = strictObject({ file: pipe(string(), maxLength(64)), offset: pipe(number(), integer(), minValue(0)) })
+export type OsuCursor = InferOutput<typeof osuCursorSchema>
+/** The focus round as `natsume-desktop` keeps it. Without a field, there is none. */
+export const studyEntries = {
+  at: optional(time),
+  min: optional(count),
+  total: optional(count),
+  rec: optional(time),
+  asked: optional(boolean()),
+  rest: optional(time),
+}
+export const studySchema = strictObject(studyEntries)
+export type StudyKept = InferOutput<typeof studySchema>
+/** The seconds at the Mac of one day, the day turning at 4 o'clock. */
+export const useDaySchema = strictObject({ day: pipe(string(), maxLength(10)), secs: pipe(number(), minValue(0), maxValue(200_000)) })
+export type UseDay = InferOutput<typeof useDaySchema>
+/** The stores of Hammerspoon that are not files. Each side tells the other when one changes. */
+export const deskKeepEntries = {
+  cursor: optional(osuCursorSchema),
+  study: optional(studySchema),
+  use: optional(useDaySchema),
+}
+export interface DeskKeep { cursor?: OsuCursor, study?: StudyKept, use?: UseDay }
+
+/** What the extension asks the sender to do: only the sender has the cards and the model. */
+export const deskRequests = ['studyCard', 'studyCardClose', 'chat', 'failAsk'] as const
+export type DeskRequest = typeof deskRequests[number]
 
 /** What the song of a player does. `resume`: the same song goes on after a pause. */
 export const musicEvents = ['start', 'resume', 'change', 'pause', 'stop'] as const

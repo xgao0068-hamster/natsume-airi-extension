@@ -1,5 +1,5 @@
 import type { InferOutput } from 'valibot'
-import type { DeskState } from './desk'
+import type { DeskRequest, DeskState, OsuCursor, StudyKept, UseDay } from './desk'
 
 import {
   boolean,
@@ -21,7 +21,7 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
-import { beatEntries, deskConfigSchema, deskFactsEntries, deskFlagEntries, senderEventNames } from './desk'
+import { beatEntries, deskConfigSchema, deskEventEntries, deskFactsEntries, deskFlagEntries, deskKeepEntries, senderEventNames } from './desk'
 import { ACT_NAMES, ACTION_NAMES, GROOVE_MOVES, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
 
@@ -711,7 +711,9 @@ export const controlCommandSchema = variant('type', [
   /** The sender said a line of this kind: it counts for the hour. */
   strictObject({ v: version, type: literal('desk-spent'), kind: pipe(string(), maxLength(32)) }),
   /** The tea of the menu, or "move your wrist": the time at the desk starts anew. */
-  strictObject({ v: version, type: literal('desk-event'), name: picklist(senderEventNames) }),
+  strictObject({ v: version, type: literal('desk-event'), name: picklist(senderEventNames), ...deskEventEntries }),
+  /** The sender hands over what it keeps of the watchers that are now the extension's. */
+  strictObject({ v: version, type: literal('desk-keep'), ...deskKeepEntries }),
   /** The answer to the event `ask` with the same `id`. */
   strictObject({ v: version, type: literal('desk-facts'), id: pipe(sequence, minValue(1)), ...deskFactsEntries }),
   /** A question: the answer is `{"v":1,"ok":true,"moved":[...]}` with what the extension took over. */
@@ -747,7 +749,11 @@ export type VoiceEvent
 export type DeskEvent
   = | { event: 'said', kind: string, text?: string }
     | { event: 'mark', key: string, value: string }
-    | { event: 'ask', id: number, what: 'greet' | 'bed' | 'back' }
+    | { event: 'ask', id: number, what: 'greet' | 'bed' | 'back' | 'osu', quit?: boolean, wrist?: boolean }
+    | ({ event: 'cursor' } & OsuCursor)
+    | ({ event: 'study' } & StudyKept)
+    | ({ event: 'use' } & UseDay)
+    | { event: 'request', what: DeskRequest }
     | { event: 'nag', sit: boolean, meal: boolean }
     | ({ event: 'state' } & DeskState)
 

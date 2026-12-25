@@ -2,11 +2,12 @@
  * The entry of the watch process, an Electron utility process. It is supervised apart from the body and the
  * voice: when it fails for good, Hammerspoon takes the watchers back.
  */
+import type { WatchContext } from './context'
 import type { FileReader, Folders } from './folders'
 import type { Scheduler } from './say'
-import type { DeskItem } from '../shared/desk'
+import type { DeskItem, OsuCursor } from '../shared/desk'
 import type { WatchInbound, WatchOutbound } from './messages'
-import type { OsuLine, OsuTail } from './osu-log'
+import type { OsuLine, OsuRead, OsuTail } from './osu-log'
 import type { NowPlaying, SenseFact, SenseMode } from './system'
 import type * as ElectronModule from 'electron'
 
@@ -21,12 +22,12 @@ import { Japanese } from '../voice/ja'
 import { createBeats } from './beats'
 import { fileReader, screenshotDir, watchFolders } from './folders'
 import { Host } from './host'
-import { parseClaudeLine, parseCommandLine, watchLog } from './log-tail'
+import { parseClaudeLine, parseCommandLine, parseFailLine, watchLog } from './log-tail'
 import { watchInboundChannel } from './messages'
 import { OSU_APPS } from './observers/osu'
-import { watchOsuLog } from './osu-log'
+import { readOsuSince, watchOsuLog } from './osu-log'
 import { mergeLegacy, parseStored } from './state'
-import { createNowPlayingSource, neteasePlays, parseBattery, streamLines, watchActivation, watchFocusFile, watchSense } from './system'
+import { createNowPlayingSource, fileCache, neteasePlays, parseBattery, streamLines, watchActivation, watchFocusFile, watchSense } from './system'
 
 export const HEARTBEAT_MS = 1000
 export const BATTERY_MS = 30_000
@@ -57,8 +58,14 @@ export interface WatchSystem {
   listenBeats: (line: (line: string) => void, ended: () => void) => () => void
   /** The line of `natsume-beats --check`. */
   checkBeats: () => Promise<string | undefined>
-  /** The lines that are added to `cmd.log` or `claude.log`. */
-  watchLog: (name: 'cmd' | 'claude', line: (line: string) => void, gaveUp: () => void) => () => void
+  /** The lines that are added to `cmd.log`, `claude.log`, or `fail.log`. */
+  watchLog: (name: 'cmd' | 'claude' | 'fail', line: (line: string) => void, gaveUp: () => void) => () => void
+  /** The files of the caches that Hammerspoon shares. */
+  cache: WatchContext['cache']
+  /** The lines of the log of osu! since a place. */
+  readOsu: (cursor: OsuCursor | undefined) => OsuRead
+  /** Whether osu! runs now. */
+  osuRunning: () => Promise<boolean>
   /** The folders of the downloads and of the screenshots. */
   watchFolders: (ready: (folders: Folders) => void, changed: (dir: string, name: string) => void, gaveUp: () => void) => () => void
   files: FileReader
@@ -70,7 +77,7 @@ export interface WatchSystem {
 
 /** The watchers that read each source of `natsume-sense`. */
 const SENSE_USERS: Readonly<Record<SenseMode, readonly DeskItem[]>> = {
-  front: ['game', 'apps', 'osu', 'shell', 'claude'],
+  front: ['game', 'apps', 'osu', 'shell', 'claude', 'osuday'],
   meeting: ['meeting'],
   volume: ['volume'],
   theme: ['screen'],
@@ -139,6 +146,13 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
           host?.sense({ kind: 'claude', entry })
       }, () => host?.lost('claude')))
     }
+    if (items.includes('errors')) {
+      stopSources.push(system.watchLog('fail', (line) => {
+        const entry = parseFailLine(line)
+        if (entry)
+          host?.sense({ kind: 'fail', entry })
+      }, () => host?.lost('errors')))
+    }
     if (items.includes('files')) {
       stopSources.push(system.watchFolders(
         folders => host?.sense({ kind: 'folders', folders }),
@@ -196,7 +210,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       const text = JSON.stringify(stored)
       writing = writing.then(() => system.writeStored(text)).catch(() => send({ v: 1, type: 'desk.log', event: 'state-not-written' }))
     }
-    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr })
+    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning })
     save()
     for (const message of early.splice(0))
       handle(message)
@@ -270,6 +284,13 @@ if (process.parentPort) {
       return { playing: now?.playing ?? false, ...now, netease: true }
     },
     watchOsuLog: line => watchOsuLog(osuLogs, line),
+    readOsu: cursor => readOsuSince(osuLogs, cursor),
+    // It asks the system only: nothing is sent to osu!, and no permission is needed.
+    osuRunning: async () => {
+      const answers = await Promise.all([...OSU_APPS].map(id => run('/usr/bin/osascript', ['-e', `application id "${id}" is running`])))
+      return answers.some(answer => answer?.trim() === 'true')
+    },
+    cache: fileCache(caches),
     // The parent of this process is the application, whose own sound is left out.
     listenBeats: (line, ended) => streamLines(beatsHelper, ['--listen', String(process.pid), String(process.ppid)], line, ended),
     checkBeats: () => run(beatsHelper, ['--check']),

@@ -57,12 +57,12 @@ describe('the lines that the adapter writes to the control socket', () => {
         types.add(result.value.type)
     }
     // Every command that the adapter can send is in the fixture.
-    expect([...types].sort()).toEqual(['act', 'app-open-hold', 'desk', 'desk-config', 'desk-event', 'desk-facts', 'desk-spent', 'hide', 'home', 'line', 'moved', 'quiet', 'react', 'say', 'show', 'size', 'speak', 'subscribe', 'voice-config', 'voice-gate', 'voice-hold', 'voice-stop'])
+    expect([...types].sort()).toEqual(['act', 'app-open-hold', 'desk', 'desk-config', 'desk-event', 'desk-facts', 'desk-keep', 'desk-spent', 'hide', 'home', 'line', 'moved', 'quiet', 'react', 'say', 'show', 'size', 'speak', 'subscribe', 'voice-config', 'voice-gate', 'voice-hold', 'voice-stop'])
   })
 
   it('carry no field of a window title, a clipboard text, or an app name', async () => {
     const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
-    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting', 'focus', 'game', 'wechat', 'wechatNight', 'studying', 'appQuiet', 'appMore', 'busy', 'chatOpen', 'config', 'kind', 'events', 'tally', 'wechatChat', 'micSelf'])
+    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting', 'focus', 'game', 'wechat', 'wechatNight', 'studying', 'appQuiet', 'appMore', 'busy', 'chatOpen', 'config', 'kind', 'events', 'tally', 'wechatChat', 'micSelf', 'stuck', 'minutes', 'cursor', 'study', 'use', 'missed', 'bed'])
     for (const { label, line } of lines) {
       for (const key of Object.keys(JSON.parse(line) as object))
         expect(allowed.has(key), `${label}: ${key}`).toBe(true)
@@ -113,9 +113,10 @@ describe('the lines that the adapter writes to the control socket', () => {
     const source = await readFile(join(root, 'plugins', 'natsume', 'control.lua'), 'utf8')
     const table = (name: string) => new RegExp(`C\\.${name} = \\{([^}]*)\\}`).exec(source)?.[1] ?? ''
     // `micSelf` is not in the list: it is sent only to an extension that has the meeting watcher.
-    expect([...table('DESK_FLAGS').matchAll(/"(\w+)"/g)].map(match => match[1])).toEqual(Object.keys(deskFlagEntries).filter(key => key !== 'micSelf'))
+    expect([...table('DESK_FLAGS').matchAll(/"(\w+)"/g)].map(match => match[1])).toEqual(Object.keys(deskFlagEntries).filter(key => key !== 'micSelf' && key !== 'stuck'))
     expect(source).toContain('"micSelf"')
-    expect([...table('DESK_EVENTS').matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual(['said', 'mark', 'ask', 'nag', 'state'])
+    expect(source).toContain('"stuck"')
+    expect([...table('DESK_EVENTS').matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual(['said', 'mark', 'ask', 'nag', 'state', 'cursor', 'study', 'use', 'request'])
     expect([...table('DESK_EVENT_NAMES').matchAll(/(?:\["([\w-]+)"\]|(\w+)) = true/g)].map(match => match[1] ?? match[2])).toEqual([...senderEventNames])
     // The client reads an event word as letters only.
     const events = [{ event: 'said', kind: 'meal' }, { event: 'mark', key: 'greetDay', value: '2026-11-02' }, { event: 'ask', id: 1, what: 'greet' }, { event: 'nag', sit: true, meal: false }, { event: 'state', meeting: true, focus: false }] satisfies DeskEvent[]

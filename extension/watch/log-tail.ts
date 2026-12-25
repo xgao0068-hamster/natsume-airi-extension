@@ -1,12 +1,13 @@
 /**
- * Reads the lines that are added to a log that is only appended to: `cmd.log` of `zsh-hook.zsh` and
- * `claude.log` of `claude-hook.sh`. The port of `natsume-desktop/tail.lua`: what is in the file at the start
+ * Reads the lines that are added to a log that is only appended to: `cmd.log` and `fail.log` of `zsh-hook.zsh`
+ * and `claude.log` of `claude-hook.sh`. The port of `natsume-desktop/tail.lua`: what is in the file at the start
  * is old, half a line waits for its end, a shorter file is read from its beginning, and a file over the limit
  * is emptied after it is read.
  *
  * A line holds the name of a command or of a project. It is not logged here or by a caller.
  */
 import type { ClaudeEntry, CommandEntry } from './lines'
+import type { FailEntry } from './records'
 
 import { Buffer } from 'node:buffer'
 import { closeSync, mkdirSync, openSync, readSync, statSync, truncateSync, watch } from 'node:fs'
@@ -52,6 +53,20 @@ export function parseClaudeLine(line: string): ClaudeEntry | undefined {
     session: string(value.session),
     project: string(value.project),
     app: string(value.app),
+  }
+}
+
+export function parseFailLine(line: string): FailEntry | undefined {
+  const value = record(line)
+  const ev = value?.ev
+  if (!value || (ev !== 'fail' && ev !== 'ok'))
+    return undefined
+  return {
+    ev,
+    cmd: string(value.cmd),
+    code: typeof value.code === 'number' && Number.isFinite(value.code) ? value.code : 1,
+    tty: string(value.tty),
+    ...(typeof value.t === 'number' && Number.isFinite(value.t) ? { t: value.t } : {}),
   }
 }
 

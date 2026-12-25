@@ -2,10 +2,11 @@
  * What the watch process reads from the system: the battery, which application came to the front, the facts of
  * `natsume-sense`, and the file of do-not-disturb.
  */
+import type { WatchContext } from './context'
 import type { Scheduler } from './say'
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, watch } from 'node:fs'
-import { dirname } from 'node:path'
+import { mkdirSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
 
 import { LineBuffer } from '../main/line-buffer'
@@ -25,6 +26,30 @@ export function isActivation(line: string): boolean {
   }
   catch {
     return false
+  }
+}
+
+/** The files of `dir` that Hammerspoon reads and writes too. A write takes the place of the file at once. */
+export function fileCache(dir: string): WatchContext['cache'] {
+  return {
+    read(name) {
+      try {
+        return readFileSync(join(dir, name), 'utf8')
+      }
+      catch {
+        return undefined
+      }
+    },
+    write(name, text) {
+      try {
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, `${name}.tmp`), text)
+        renameSync(join(dir, `${name}.tmp`), join(dir, name))
+      }
+      catch {
+        // The disk is full, or the folder may not be written. The next write tries again.
+      }
+    },
   }
 }
 

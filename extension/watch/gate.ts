@@ -23,6 +23,8 @@ export interface Flags {
   busy?: boolean
   chatOpen?: boolean
   typing?: boolean
+  /** The typing looks stuck. The gate does not read it. */
+  stuck?: boolean
 }
 
 export const EXEMPT: ReadonlySet<string> = new Set(['event', 'battery10', 'meeting', 'claudeWait', 'studyDone', 'weather', 'act', 'todo'])

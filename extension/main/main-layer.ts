@@ -1604,6 +1604,7 @@ export class MainLayer {
       case 'desk-config':
       case 'desk-spent':
       case 'desk-event':
+      case 'desk-keep':
       case 'desk-facts':
         return
       case 'open-chat':
