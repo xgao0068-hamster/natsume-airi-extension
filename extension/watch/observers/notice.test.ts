@@ -116,6 +116,25 @@ describe('the lines of what she notices', () => {
     expect(r.said().map(line => line.kind)).toEqual(['stuck'])
   })
 
+  it('asks Hammerspoon to ask the model at a click, and the command goes nowhere', () => {
+    const r = setup({ now: at(14) })
+    r.hs()
+    for (let i = 0; i < 3; i += 1)
+      r.sense({ kind: 'fail', entry: { ev: 'fail', tty: 't1', cmd: 'cargo', code: 101 } })
+    expect(r.said()).toMatchObject([{ kind: 'stuck', claimSeconds: 10 }])
+    r.click()
+    expect(r.of('desk.request').map(message => message.what)).toEqual(['failAsk'])
+    expect(JSON.stringify([...r.said(), ...r.of('desk.log')])).not.toContain('cargo')
+  })
+
+  it('takes no click while Hammerspoon is not there', () => {
+    const r = setup({ now: at(14) })
+    for (let i = 0; i < 3; i += 1)
+      r.sense({ kind: 'fail', entry: { ev: 'fail', tty: 't1', cmd: 'make', code: 2 } })
+    expect(r.said().map(line => line.kind)).toEqual(['stuck'])
+    expect(r.said()[0]!.claim).toBeUndefined()
+  })
+
   it('says nothing when it is switched off', () => {
     const r = setup({ now: at(0), config: { notice: false } })
     work(r, 3 * 3600)

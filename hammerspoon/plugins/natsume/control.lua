@@ -35,13 +35,13 @@ C.VOICE_EVENTS = { speaking = true, spoke = true, silent = true }
 C.MAX_HOLD_MS = 60000
 C.MIN_TIMEOUT_S, C.MAX_TIMEOUT_S = 1, 60
 -- The words of DeskEvent. They come with their fields, which need a JSON decoder (deps.decode).
-C.DESK_EVENTS = { said = true, mark = true, ask = true, nag = true, state = true, pick = true, reminded = true, notify = true, choice = true }
+C.DESK_EVENTS = { said = true, mark = true, ask = true, nag = true, state = true, pick = true, reminded = true, notify = true, choice = true, cursor = true, study = true, use = true, request = true }
 -- The words of SettingsEvent. They come with their fields too.
 C.SETTINGS_EVENTS = { ["local"] = true, panel = true, keys = true }
 -- The flags of `desk`, all booleans.
 C.DESK_FLAGS = { "meeting", "focus", "game", "wechat", "wechatNight", "studying", "appQuiet", "appMore", "busy", "chatOpen" }
 C.MAX_CARD_MS = 3600000
-C.DESK_EVENT_NAMES = { tea = true, ["sit-reset"] = true, ["meeting-test-on"] = true, ["meeting-test-off"] = true }
+C.DESK_EVENT_NAMES = { tea = true, ["sit-reset"] = true, ["meeting-test-on"] = true, ["meeting-test-off"] = true, ["study-begin"] = true, ["study-stop"] = true, ["study-more"] = true, ["study-rest"] = true, ["study-done"] = true, ["study-gone"] = true }
 
 local ESCAPES = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
 
@@ -198,12 +198,26 @@ function C.encode(command)
     line = head .. ',"kind":' .. quote(k) .. "}"
   elseif kind == "desk-event" then
     if not C.DESK_EVENT_NAMES[command.name] then return nil, "invalid" end
-    line = head .. ',"name":' .. quote(command.name) .. "}"
+    line = head .. ',"name":' .. quote(command.name)
+    local minutes = math.tointeger(command.minutes)
+    if minutes then line = line .. ',"minutes":' .. string.format("%d", math.max(0, math.min(10000, minutes))) end
+    line = line .. "}"
+  elseif kind == "desk-keep" then
+    line = head
+    for _, key in ipairs({ "cursor", "study", "use" }) do
+      local value = command[key]
+      if value ~= nil then
+        local made = type(value) == "table" and json(value)
+        if not made then return nil, "invalid" end
+        line = line .. ',"' .. key .. '":' .. made
+      end
+    end
+    line = line .. "}"
   elseif kind == "desk-facts" then
     local id = math.tointeger(command.id)
     if not id or id < 1 or type(command.facts) ~= "table" then return nil, "invalid" end
     line = head .. ',"id":' .. string.format("%d", id)
-    for _, key in ipairs({ "events", "tally", "wechatChat" }) do
+    for _, key in ipairs({ "events", "tally", "wechatChat", "missed", "bed" }) do
       local value = command.facts[key]
       if value ~= nil then
         local made = json(value)
@@ -510,7 +524,8 @@ function C.new(deps)
   function client.encodeMenu(menu) return C.encode({ type = "desk-menu", menu = menu }) end
   function client.deskMenu(menu) return client.send({ type = "desk-menu", menu = menu }) end
   function client.deskSpent(kind) return client.send({ type = "desk-spent", kind = kind }) end
-  function client.deskEvent(name) return client.send({ type = "desk-event", name = name }) end
+  function client.deskEvent(name, minutes) return client.send({ type = "desk-event", name = name, minutes = minutes }) end
+  function client.deskKeep(keep) return client.send({ type = "desk-keep", cursor = keep.cursor, study = keep.study, use = keep.use }) end
   function client.deskFacts(id, facts) return client.send({ type = "desk-facts", id = id, facts = facts }) end
   -- done(ok, reason) is called when the extension answered, such as when she may not be clicked now.
   function client.choices(id, items, ttlMs, done) return client.send({ type = "choices", id = id, items = items, ttlMs = ttlMs }, done) end

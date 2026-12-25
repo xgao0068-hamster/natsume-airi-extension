@@ -52,8 +52,32 @@ function Ta.start(D)
   -- 催睡那句里接的（desktop.dayTally 关了就不接）
   function D.tally() if D.cfg.dayTally == false then return nil end; return L.tallyBed(Ta.stats()) end
 
+  -- The extension counts the time (moved has tally): what it counted is kept here, so that the numbers stay.
+  local function theirs() return D.owned ~= nil and D.owned("tally") end
+  local handed = C.state("useWithExtension") == true      -- kept over a reload
+  local function hand(on)                                -- written only on a change
+    if on == handed then return end
+    handed = on; C.state("useWithExtension", on or nil)
+  end
+  function Ta.keep(u)
+    if type(u.day) ~= "string" or not handed then return end
+    C.state("useDay", { day = u.day, secs = tonumber(u.secs) or 0 })
+  end
+  if handed and not theirs() then hand(false) end          -- the body is in Hammerspoon again
+  function Ta.handover()
+    if not theirs() then
+      if handed then hand(false) end
+    elseif D.taken("tally") and not handed then
+      hand(true)
+      local u = C.state("useDay")
+      if type(u) == "table" and type(u.day) == "string" then
+        C.emit("desktop.deskKeep", { use = { day = u.day, secs = u.secs or 0 } })
+      end
+    end
+  end
+
   D.on("tick", function(idle)
-    if F.locked or idle >= 5 * 60 then return end
+    if theirs() or F.locked or idle >= 5 * 60 then return end
     local _, key = dayStart()
     local u = C.state("useDay")
     if type(u) ~= "table" or u.day ~= key then u = { day = key, secs = 0 } end

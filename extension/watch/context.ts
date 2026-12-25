@@ -1,5 +1,5 @@
 /** What a watcher gets, and what it is asked. Each watcher has its own context, so that one failure stops only it. */
-import type { AgendaEntity, DeskQuietReason, DeskState, MusicEvent, Notice, OsuCue, OsuScreen, deskEventNames } from '../shared/desk'
+import type { AgendaEntity, DeskKeep, DeskQuietReason, DeskRequest, DeskState, MusicEvent, Notice, OsuCue, OsuCursor, OsuScreen, deskEventNames } from '../shared/desk'
 import type { HelperResult } from './agenda'
 import type { FileReader, Folders } from './folders'
 import type { DeskMenu } from '../shared/desk-menu'
@@ -9,12 +9,15 @@ import type { Ledger } from './ledger'
 import type { CalendarEvent, ClaudeEntry, CommandEntry, Lines } from './lines'
 import type { SayOptions, Scheduler } from './say'
 import type { DeskConfig } from './settings'
-import type { OsuLine } from './osu-log'
 import type { FailEntry } from './observers/notice'
+import type { OsuLine, OsuRead } from './osu-log'
 import type { StateKey } from './state'
 import type { NowPlaying, SenseFact } from './system'
 
-export type AskWhat = 'greet' | 'bed' | 'back'
+export type AskWhat = 'greet' | 'bed' | 'back' | 'osu'
+
+/** The files of `~/Library/Caches/zhimo-natsume` that the watchers read or write. */
+export type CacheName = 'osu-history.json' | 'focus.json' | 'cmd.log' | 'claude.log'
 
 /** What only Hammerspoon knows. */
 export interface Facts {
@@ -23,6 +26,10 @@ export interface Facts {
   tally?: string
   /** WeChat is in front late at night. */
   wechatChat?: boolean
+  /** Events of the calendar that ended while you were in osu!. */
+  missed?: string[]
+  /** A bedtime line was held back for the summary of osu!. */
+  bed?: boolean
 }
 
 /** What the watchers of reminders and events get. */
@@ -56,7 +63,7 @@ export interface WatchContext {
   locked: () => boolean
   say: (kind: string, pose: string | undefined, text: string | undefined, options?: SayOptions) => void
   /** `undefined` when nobody answers in time, or Hammerspoon does not run. */
-  ask: (what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void) => void
+  ask: (what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void, after?: { quit: boolean, wrist: boolean }) => void
   /** Whether this kind of small action was done in the last minute. It notes this one. */
   actRecent: (kind: string) => boolean
   /** A gesture without a line, when nothing forbids it and this kind had none in the last minute. */
@@ -82,6 +89,26 @@ export interface WatchContext {
   ocr: (path: string, callback: (count: number | undefined) => void) => void
   /** A word after your click: it is said without the gate, and does not count for the hour. */
   reply: (kind: string, pose: string, text: string) => void
+  cache: { read: (name: CacheName) => string | undefined, write: (name: CacheName, text: string) => void }
+  /** The stores of Hammerspoon that are not files. A change is kept here and told to it. */
+  kept: { get: () => Readonly<DeskKeep>, set: (patch: DeskKeep) => void }
+  /** Whether Hammerspoon runs. */
+  connected: () => boolean
+  /** Asks Hammerspoon for something that only it has. */
+  request: (what: DeskRequest) => void
+  /** Tells the other watchers. */
+  emit: (name: DeskEventName) => void
+  /** The words about today for the end of a bedtime line: from the watcher of the numbers, or what was answered. */
+  tally: (answered: string | undefined) => string | undefined
+  /** The lines that were held, around the end of a time in osu!. */
+  catchUp: {
+    pause: (seconds: number) => void
+    release: () => void
+    sortAfterOsu: (options: { wrist: boolean, summary: boolean }) => { bed?: (said: boolean) => void }
+  }
+  /** The lines of the log of osu! since a place. */
+  readOsu: (cursor: OsuCursor | undefined) => OsuRead
+  osuRunning: (callback: (running: boolean) => void) => void
   /** Short words only, never a name or a text. */
   log: (event: string, why: string) => void
   /** What the song does. */
@@ -90,8 +117,6 @@ export interface WatchContext {
   osu: (state: { screen: OsuScreen, move: boolean, cue?: OsuCue, long?: boolean }) => void
   /** Hammerspoon may not know yet what was taken over, so nothing is to be shown that it may show too. */
   held: () => boolean
-  /** Hammerspoon is there. */
-  connected: () => boolean
   /** Starts a helper of this watcher. The watcher is lost when it cannot be kept running. */
   helper: (kind: HelperKind, line: (line: string) => void) => Helper
   /** Asks `natsume-out-probe` once. */
@@ -117,13 +142,15 @@ export type Fact
     | { kind: 'osu', line: OsuLine }
     | { kind: 'command', entry: CommandEntry }
     | { kind: 'claude', entry: ClaudeEntry }
+    | { kind: 'fail', entry: FailEntry }
     /** The followed folders, once, with what is in them. */
     | { kind: 'folders', folders: Folders }
     /** A file of a followed folder was made, changed, or removed. */
     | { kind: 'file', dir: string, name: string }
-    | { kind: 'fail', entry: FailEntry }
 
 export interface Watcher {
+  /** It is in place now. What it was built with can set a state from here on: before, `own` does nothing. */
+  started?: () => void
   /** `false` while it cannot see yet. It is then not said to run, so Hammerspoon keeps its observer. */
   ready?: () => boolean
   /** Called at each tick of the main layer, which comes each second. */
@@ -145,7 +172,7 @@ export interface Watcher {
   /** The settings changed. */
   configured?: () => void
   unlockedQuiet?: () => void
-  event?: (name: DeskEventName) => void
+  event?: (name: DeskEventName, data?: { minutes?: number }) => void
   gameEnded?: () => void
   /** She just told you something and you have not left since. */
   nagged?: () => boolean

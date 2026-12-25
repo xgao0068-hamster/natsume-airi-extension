@@ -180,7 +180,7 @@ S.SWITCHES = { "dnd", "game" }
 -- The watchers of natsume-desktop that the extension can take (the file `moved`).
 S.DESK_ITEMS = { unlock = true, sitting = true, meal = true, battery = true, net = true,
   game = true, apps = true, meeting = true, volume = true, screen = true, focus = true, music = true, osu = true,
-  shell = true, claude = true, files = true,
+  shell = true, claude = true, files = true, osuday = true, study = true, tally = true,
   clock = true, menu = true, keys = true, wechat = true, window = true, output = true, touch = true,
   reminders = true, calendar = true, notice = true }
 -- The reasons of `quiet` and the watcher that sees each of them.
@@ -315,7 +315,8 @@ function S.new(deps)
     if drawn and drawn ~= toldMenu and control.deskMenu(menu) then toldMenu = drawn end
   end
   function self.deskSpent(kind) if deskTaken() then control.deskSpent(kind) end end
-  function self.deskEvent(name) if deskTaken() then control.deskEvent(name) end end
+  function self.deskEvent(name, minutes) if deskTaken() then control.deskEvent(name, minutes) end end
+  function self.deskKeep(keep) if deskTaken() then control.deskKeep(keep) end end
 
   -- The card of choices, for choice.lua, once the extension shows it (the item `choice` of `moved`).
   local function endCard(id, pick, why)
@@ -573,7 +574,9 @@ function S.new(deps)
     elseif word == "nag" then d.nag(event.sit, event.meal)
     elseif word == "pick" and type(event.id) == "string" then d.pick(event.id)
     elseif word == "ask" and math.tointeger(event.id) then
-      d.facts(event.what, function(facts) control.deskFacts(math.tointeger(event.id), facts) end)
+      d.facts(event.what, function(facts) control.deskFacts(math.tointeger(event.id), facts) end, event)
+    elseif word == "cursor" or word == "study" or word == "use" then d.keep(word, event)
+    elseif word == "request" and type(event.what) == "string" then d.request(event.what)
     end
   end
 
@@ -955,7 +958,8 @@ function S.start(ctx, deps)
   self.sync()
   ctx.on("desktop.said", function(kind) self.deskSpent(kind) end)
   ctx.on("desktop.tray", function() self.tellDesk() end)
-  ctx.on("desktop.deskEvent", function(name) self.deskEvent(name) end)
+  ctx.on("desktop.deskEvent", function(name, minutes) self.deskEvent(name, minutes) end)
+  ctx.on("desktop.deskKeep", function(keep) self.deskKeep(keep) end)
   for _, name in ipairs({ "natsume.meeting", "desktop.mic", "desktop.stuck", "launcher.show", "launcher.hide", "chat.closed" }) do
     -- After the other listeners of this event have set their flags.
     ctx.on(name, function() ctx.after(0.1, self.tellDesk) end)

@@ -11,6 +11,7 @@ import type { Flags, Gate, Queued } from './gate'
 import type { Lines } from './lines'
 
 import { pickBacklog, queue } from './gate'
+import { WRIST } from './records'
 
 export interface Scheduler {
   /** Seconds since 1970. */
@@ -33,6 +34,10 @@ export interface SayOptions {
   expire?: number
   /** What a click on her does for a moment after this line. */
   click?: () => void
+  /** For how many seconds the click is waited for, when it is not the usual time. */
+  claimSeconds?: number
+  /** Its words go into the record of the chat, so Hammerspoon is told them. */
+  chatRecord?: boolean
   /** Two lines of one kind with two keys wait apart, and neither takes the place of the other. */
   key?: string
   /** Looks at the newest state right before the line is said. `undefined`: it is over. */
@@ -53,6 +58,8 @@ export interface Spoken {
   japanese?: string
   voiced: boolean
   click?: () => void
+  claimSeconds?: number
+  chatRecord?: boolean
   card?: ReturnType<NonNullable<SayOptions['card']>>
   fallback?: Notice
 }
@@ -91,6 +98,8 @@ export class Speaker {
   private nextAt = 0
   private run: object | undefined
   private restUntil = 0
+  /** Nothing is caught up before this time, unless it is released. */
+  private pausedUntil = 0
 
   constructor(private readonly deps: SpeakerDeps) {}
 
@@ -176,6 +185,8 @@ export class Speaker {
         ...(options.japanese === undefined ? {} : { japanese: options.japanese }),
         voiced: options.voiced === true || this.deps.speak(),
         ...(options.click === undefined ? {} : { click: options.click }),
+        ...(options.claimSeconds === undefined ? {} : { claimSeconds: options.claimSeconds }),
+        ...(options.chatRecord ? { chatRecord: true } : {}),
         ...(card ? { card } : {}),
         ...(fallback ? { fallback } : {}),
       })
@@ -221,6 +232,39 @@ export class Speaker {
     this.restUntil = 0
   }
 
+  /** Holds back what was kept, for the sorting after osu!. */
+  pause(seconds: number): void {
+    this.pausedUntil = this.deps.time.now() + seconds
+  }
+
+  release(): void {
+    this.pausedUntil = 0
+    this.flush()
+  }
+
+  /**
+   * The port of `O.sort` of `watch/osu.lua` for the lines that are held here: "wrist" takes the place of
+   * "stand up", and goes first when she does not sum up; a bedtime line goes into the summary.
+   */
+  sortAfterOsu(options: { wrist: boolean, summary: boolean }): { bed?: (said: boolean) => void } {
+    const now = this.deps.time.now()
+    let bed: ((said: boolean) => void) | undefined
+    for (let i = this.backlog.length - 1; i >= 0; i--) {
+      const item = this.backlog[i]!
+      if (item.kind === 'sit' && options.wrist) {
+        this.backlog.splice(i, 1)
+      }
+      else if (item.kind === 'bedtime' && options.summary && item.expire! > now) {
+        bed = item.options.done ?? (() => {})
+        this.backlog.splice(i, 1)
+      }
+    }
+    // At 0: before the others.
+    if (options.wrist && !options.summary)
+      this.backlog.push({ kind: 'wrist', text: WRIST, options: {}, at: 0, expire: now + 600, why: 'game' })
+    return bed ? { bed } : {}
+  }
+
   private drop(kind: string, key: string | undefined): void {
     for (let i = this.backlog.length - 1; i >= 0; i--) {
       if (this.backlog[i]!.kind === kind && this.backlog[i]!.key === key)
@@ -229,6 +273,8 @@ export class Speaker {
   }
 
   private quiet(): string | undefined {
+    if (this.deps.time.now() < this.pausedUntil)
+      return 'paused'
     const flags = this.deps.flags()
     if (flags.game)
       return 'game'

@@ -1763,6 +1763,7 @@ export class MainLayer {
       case 'desk-menu':
       case 'desk-spent':
       case 'desk-event':
+      case 'desk-keep':
       case 'desk-facts':
       case 'settings-file':
       case 'setting-set':
