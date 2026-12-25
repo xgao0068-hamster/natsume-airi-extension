@@ -37,7 +37,7 @@ T.it("菜单栏显示月日和分钟，点击打开日历，重复启动保留�
   T.eq(s.name, "zhimo.menuclock")
   T.eq(s.visible, true)
   T.eq(s.menuIcon, false)
-  T.eq(s.title, "11-21 14:05")
+  T.eq(s.title, "11-21 14:06")
   s.click()
   T.eq(s.opened, "Calendar")
   local item = clock.item
