@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, StageStats, VoiceEvent } from '../shared'
+import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, SettingsEvent, StageStats, VoiceEvent } from '../shared'
 import type { Guard } from './guard'
 import type { RoamingStatus } from './life/roaming'
 import type { LineEvent } from './line-buffer'
@@ -54,6 +54,10 @@ export interface ControlSocket {
   publishVoice: (event: VoiceEvent) => void
   /** Writes an event of the watchers to the subscriber, if there is one. */
   publishDesk: (event: DeskEvent) => void
+  /** Writes an event of the settings to the subscriber. It returns `false` when there is none. */
+  publishSettings: (event: SettingsEvent) => boolean
+  /** Whether there is a subscriber. */
+  subscribed: () => boolean
   close: () => Promise<void>
 }
 
@@ -159,6 +163,13 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   function publishDesk(event: DeskEvent): void {
     if (subscriber && usable(subscriber))
       reply(subscriber, { ...event })
+  }
+  const subscribed = (): boolean => subscriber !== undefined && usable(subscriber)
+  function publishSettings(event: SettingsEvent): boolean {
+    if (!subscriber || !usable(subscriber))
+      return false
+    reply(subscriber, { ...event })
+    return true
   }
 
   const server = createServer(guard('control-connection', (socket: Socket) => {
@@ -269,7 +280,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
 
   logger.info(logLine('control-socket-listening'))
-  return { ok: true, socket: { publish, publishVoice, publishDesk, close: () => closeServer(server, connections, path) } }
+  return { ok: true, socket: { publish, publishVoice, publishDesk, publishSettings, subscribed, close: () => closeServer(server, connections, path) } }
 }
 
 async function closeServer(server: Server, connections: Set<Socket>, path: string): Promise<void> {

@@ -14,8 +14,10 @@ import {
   optional,
   picklist,
   pipe,
+  record,
   strictObject,
   string,
+  union,
   variant,
 } from 'valibot'
 
@@ -321,6 +323,8 @@ const menuAction = variant('type', [
   strictObject({ type: literal('forget') }),
   /** Turns the greeting for Raycast on or off. */
   strictObject({ type: literal('greet') }),
+  /** Opens the window of the settings. */
+  strictObject({ type: literal('settings') }),
 ])
 
 export const bodyInboundSchema = variant('type', [
@@ -330,6 +334,8 @@ export const bodyInboundSchema = variant('type', [
     x: coordinate, y: coordinate, scale: bounded(0.1, 4), quiet: boolean(), stay: optional(boolean()),
     /** Whether she greets you when you call Raycast. */
     greet: optional(boolean()),
+    /** The extension has the settings: the menu gets the entry for its window. */
+    settings: optional(boolean()),
   }),
   strictObject({
     v: version,
@@ -632,6 +638,11 @@ export type BodyOutbound = InferOutput<typeof bodyOutboundSchema>
 // Control socket -> main layer. One JSON object per line.
 // ---------------------------------------------------------------------------
 
+const settingsPath = pipe(string(), maxLength(1024))
+const settingName = pipe(string(), maxLength(64))
+const settingText = pipe(string(), maxLength(1000))
+const settingValue = union([boolean(), pipe(number(), finite()), settingText, record(settingText, settingText)])
+
 export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('show') }),
   strictObject({ v: version, type: literal('hide') }),
@@ -719,6 +730,12 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('desk-facts'), id: pipe(sequence, minValue(1)), ...deskFactsEntries }),
   /** A question: the answer is `{"v":1,"ok":true,"moved":[...]}` with what the extension took over. */
   strictObject({ v: version, type: literal('moved') }),
+  /** Where `settings.json` of the sender is, and where it is read while that file does not exist. */
+  strictObject({ v: version, type: literal('settings-file'), path: settingsPath, read: optional(settingsPath) }),
+  /** The sender changed settings. The extension writes them: it is the only writer of the file. */
+  strictObject({ v: version, type: literal('setting-set'), values: record(settingName, settingValue), remove: optional(boundedArray(settingName, 200)) }),
+  /** Opens the window of the settings, like the entry of her menu. */
+  strictObject({ v: version, type: literal('open-settings') }),
   strictObject({
     v: version,
     type: literal('quiet'),
@@ -731,6 +748,15 @@ export type ControlCommand = InferOutput<typeof controlCommandSchema>
 /** The events that a subscriber is told: a tap on the head, a window that closed, a window that shook her off. */
 export const CONTROL_EVENTS = ['touch', 'fell', 'shake'] as const
 export type ControlEvent = typeof CONTROL_EVENTS[number]
+
+/**
+ * What the subscriber is told of the settings window: the size, the voice switch, and whether she is shown, so
+ * that Hammerspoon keeps the same; that its old panel is asked for; and that a key in the keychain is new.
+ */
+export type SettingsEvent
+  = | { event: 'local', scale: number, muted?: boolean, hidden?: boolean }
+    | { event: 'panel' }
+    | { event: 'keys' }
 
 /**
  * What the subscriber is told of the voice. Each `line` ends in `silent`, or in `speaking` and then `spoke`.

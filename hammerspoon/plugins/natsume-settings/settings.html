@@ -768,7 +768,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     };
     switch (id) {
       // 本机的外观开关（PRO-663 方案 6）：没存上的原因（Lua 改完读回来比）写在各自那一行，键和页面发的消息一样
-      case 'natsume.scale': return item('大小', '也可以按住 ⌥ 在她身上滚滚轮', `<input type="range" data-key="natsume.scale" min="0.75" max="3" step="0.25" value="${n.scale}"><span class="val">${Number(n.scale).toFixed(2)} 倍</span>`, null, null, null, lo);
+      case 'natsume.scale': return item('大小', s.airi ? '' : '也可以按住 ⌥ 在她身上滚滚轮', `<input type="range" data-key="natsume.scale" min="0.75" max="3" step="0.25" value="${n.scale}"><span class="val">${Number(n.scale).toFixed(2)} 倍</span>`, null, null, null, lo);
       case 'natsume.mode': return item('位置', '桌面层：在所有窗口后面，说话时浮上来', seg('natsume.mode', n.mode, [['desktop', '桌面层'], ['top', '一直在最前']]), 'natsume.mode', null, null, lo);
       case 'natsume.muted': return item('出声', '全局：她所有说话都管（聊天、提醒、主动开口）；关掉后只出气泡、动嘴', seg('natsume.muted', n.muted ? 'off' : 'on', [['on', '开'], ['off', '关']]), 'natsume.muted', null, null, lo);
       case 'natsume.hidden': return item('显示', '', seg('natsume.hidden', n.hidden ? 'hide' : 'show', [['show', '显示'], ['hide', '藏起来']]), 'natsume.hidden', null, null, lo);
@@ -831,9 +831,11 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       case 'plugins': return pluginsHtml(s.plugins);
       case 'preview': return previewHtml(s.preview);
       case 'keys': return s.keys ? keyRow('fish', 'Fish Audio', s.keys.fish) + keyRow('deepseek', 'DeepSeek', s.keys.deepseek) + keyRow('soniox', 'Soniox', s.keys.soniox) : '';
+      // Only the window in AIRI sends this block: the rest is still set in the old panel.
+      case 'hs.panel': return item('Hammerspoon 的设置面板', '声纹、本机语音环境、语音词表、右键菜单、插件这些还在那里改', '<button class="btn" data-act="hsPanel">打开旧面板</button>', null, 'hs.panel');
       case 'files': return s.files ? (
         item('设置', '', `<button class="btn" data-open="settings">用文本编辑器打开</button><span class="path">${pathHtml(s.files.settings)}</span>`) +
-        item('语音词表', '', `<button class="btn" data-open="vocab">用文本编辑器打开</button><span class="path">${pathHtml(s.files.vocab)}</span>`) +
+        (s.files.vocab ? item('语音词表', '', `<button class="btn" data-open="vocab">用文本编辑器打开</button><span class="path">${pathHtml(s.files.vocab)}</span>`) : '') +
         item('日志', '', `<button class="btn" data-open="logs">在访达中打开</button><span class="path">${pathHtml(s.files.logs)}</span>`)) : '';
       // 聊天朗读（PRO-664）：这台 Mac 自己记，和聊天卡页头的「朗读 开 / 关」是同一个开关
       case 'chat.read': return item('聊天朗读', '聊天卡里她的回复自动念出来；关掉后只显示文字。只管聊天卡（和卡顶上的「朗读」是同一个开关），要让她整个不出声用下面「全局声音」的「出声」。这台 Mac 自己记',
@@ -871,7 +873,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
         const gate = from => off ? hintHtml('「按应用换方式」关着，这张表现在不起作用', goBtn('gate:desktop.perApp', from, '去打开')) : '';
         return apps.map((a, i) => item(a.name, a.here ? a.id : a.id + ' · 这台没装', seg('app:' + a.id, a.mode, [['quiet', '安静'], ['normal', '照常'], ['more', '多陪']]) +
             `<button class="btn" data-app-del="${esc(a.id)}">删</button>`, null, null, null, { off, hint: i === 0 ? gate('key:app:' + a.id) : '' })).join('') +
-          item('加一行', '从最近在前台的应用里挑', `<span class="sel"><select data-app-add="1"><option value="">选一个应用…</option>` +
+          item('加一行', d.pick ? '从「应用程序」里挑' : '从最近在前台的应用里挑', d.pick ? '<button class="btn" data-act="pickApp">选一个应用…</button>' : `<span class="sel"><select data-app-add="1"><option value="">选一个应用…</option>` +
             (d.recent || []).filter(r => !apps.some(a => a.id === r.id)).map(r => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('') + `</select></span>`,
             'desktop.appModes', 'apps.add', null, { hint: apps.length ? '' : gate('find:apps.add') }); }
       case 'desktop.lines': return (

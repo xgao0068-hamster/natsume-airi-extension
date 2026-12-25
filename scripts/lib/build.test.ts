@@ -26,11 +26,21 @@ describe('the build', { timeout: 30_000 }, () => {
   it('packages the body bundle and executable next to the main entry', async () => {
     const outDir = join(await tempDir(), 'natsume')
     const report = await buildExtension({ ...buildOptions, outDir })
-    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'extension.airi.json', 'main.mjs', 'natsume-bar', 'natsume-beats', 'natsume-input', 'natsume-keys', 'natsume-ocr', 'natsume-out-probe', 'natsume-play', 'natsume-sense', 'natsume-windows', 'nowplaying.js', 'stage', 'voice.mjs', 'watch.mjs'])
+    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'extension.airi.json', 'main.mjs', 'natsume-bar', 'natsume-beats', 'natsume-input', 'natsume-keys', 'natsume-ocr', 'natsume-out-probe', 'natsume-play', 'natsume-sense', 'natsume-windows', 'nowplaying.js', 'settings', 'stage', 'voice.mjs', 'watch.mjs'])
     expect((await readdir(join(outDir, 'stage'))).sort()).toEqual(['index.html', 'models', 'preload.cjs', 'stage.css', 'stage.js'])
     expect(report.entryFile).toBe(join(outDir, 'main.mjs'))
     const manifest = parseManifestText(await readFile(join(outDir, 'extension.airi.json'), 'utf8'))
     expect(manifest).toMatchObject({ success: true })
+  })
+
+  it('builds the settings page with the style sheet inside it, next to its preload script', async () => {
+    const outDir = join(await tempDir(), 'natsume')
+    await buildExtension({ ...buildOptions, outDir })
+    expect((await readdir(join(outDir, 'settings'))).sort()).toEqual(['preload.cjs', 'settings.html'])
+    const page = await readFile(join(outDir, 'settings', 'settings.html'), 'utf8')
+    expect(page).toContain('<style>')
+    expect(page).not.toContain('design/zhimo.css')
+    expect(page).toContain('window.settings = {')
   })
 
   it('puts the poses next to the stage page, with every file of the suite', async () => {

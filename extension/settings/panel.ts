@@ -1,0 +1,133 @@
+/**
+ * What the settings page is told to draw. The page is `settings.html` of the plugin `natsume-settings`: it
+ * draws only what the state has, so what is not here is not on the window.
+ */
+import type { SettingItem } from './schema'
+import type { Values } from './store'
+
+import { LINE_TABLE } from '../watch/lines'
+import lineLabels from './line-labels.json'
+import pages from './pages.json'
+import { settingItem } from './schema'
+import { tierOf } from './apply'
+import { effective } from './store'
+
+interface PageSource {
+  id: string
+  title: string
+  note: string
+  category?: string
+  groups: Array<{ id: string, name?: string, note?: string, sub?: boolean, fold?: boolean, entries: Array<string | { block: string }> }>
+}
+
+/** The blocks that are about this Mac only: the window marks them so. */
+const LOCAL_BLOCKS: ReadonlySet<string> = new Set(['natsume.scale', 'natsume.muted', 'natsume.hidden', 'voice.cache', 'keys'])
+
+export const KEY_SERVICES = Object.freeze({ fish: 'fish-audio', deepseek: 'deepseek-api', soniox: 'soniox-api' })
+export type KeyName = keyof typeof KEY_SERVICES
+
+export interface KeyState {
+  /** `undefined`: the keychain was not asked yet, or did not say. */
+  stored?: boolean
+  test?: 'ok' | 'bad' | 'net' | 'testing'
+  note?: string
+  bad?: boolean
+}
+
+/** What is not in `settings.json`. */
+export interface PanelFacts {
+  scale: number
+  muted: boolean
+  hidden: boolean
+  cache: string
+  keys: Readonly<Partial<Record<KeyName, KeyState>>>
+  files: { settings: string, logs: string }
+  errors: Readonly<Record<string, string>>
+  page?: string
+  /** Whether Hammerspoon is there to open its old panel. */
+  oldPanel: boolean
+}
+
+/** The names of the applications that the default table of `desktop.appModes` has. */
+const APP_NAMES: Readonly<Record<string, string>> = {
+  'com.jetbrains.pycharm': 'PyCharm',
+  'com.jetbrains.pycharm.ce': 'PyCharm CE',
+  'com.microsoft.VSCode': 'VS Code',
+  'com.apple.dt.Xcode': 'Xcode',
+  'com.todesktop.230313mt0lfpxv': 'Cursor',
+  'dev.warp.Warp-Stable': 'Warp',
+  'com.apple.Terminal': 'Terminal',
+  'com.googlecode.iterm2': 'iTerm',
+  'com.mitchellh.ghostty': 'Ghostty',
+  'com.colliderli.iina': 'IINA',
+  'com.bilibili.bilibiliPC': '哔哩哔哩',
+}
+
+function row(key: string, item: SettingItem, value: unknown) {
+  const { kind, label, help, min, max, unit, values, labels, dim, placeholder } = item
+  return { key, kind, label, help, min, max, unit, values, labels, dim, placeholder, value }
+}
+
+export function lineList(overrides: Readonly<Record<string, string>>) {
+  const labels = lineLabels as Record<string, string>
+  return LINE_TABLE.map(([key, text]) => {
+    const own = overrides[key]
+    return { key, label: labels[key] ?? key, default: text, text: own !== undefined && own !== '-' ? own : text, off: own === '-' }
+  })
+}
+
+export function panelState(all: Values, facts: PanelFacts) {
+  const kinds: Record<string, string> = {}
+  const localNames: string[] = []
+  const built = (pages as PageSource[]).map(page => ({
+    ...page,
+    groups: page.groups.map((group) => {
+      const items: ReturnType<typeof row>[] = []
+      const entries: Array<{ key?: string, block?: string, localOnly?: boolean }> = []
+      for (const entry of group.entries) {
+        if (typeof entry === 'string') {
+          const item = settingItem(entry)
+          if (!item)
+            continue
+          kinds[entry] = item.kind
+          items.push(row(entry, item, effective(all, entry)))
+          entries.push({ key: entry })
+        }
+        else if (entry.block !== 'hs.panel' || facts.oldPanel) {
+          entries.push({ block: entry.block, localOnly: LOCAL_BLOCKS.has(entry.block) || undefined })
+        }
+      }
+      return { ...group, items, entries }
+    }).filter(group => group.entries.length > 0),
+  })).filter(page => page.groups.length > 0)
+
+  const modes = effective(all, 'desktop.appModes') as Record<string, string>
+  const keys = Object.fromEntries((Object.keys(KEY_SERVICES) as KeyName[]).map((name) => {
+    const key = facts.keys[name] ?? {}
+    return [name, { service: KEY_SERVICES[name], stored: key.stored === true, known: key.stored !== undefined, test: key.test, note: key.note, bad: key.bad }]
+  }))
+
+  return {
+    /** The page leaves out what is true only of the window of Hammerspoon. */
+    airi: true,
+    natsume: { scale: facts.scale, muted: facts.muted, hidden: facts.hidden },
+    voice: { cache: facts.cache },
+    desktop: {
+      tier: tierOf(all),
+      perApp: effective(all, 'desktop.perApp'),
+      apps: Object.entries(modes).map(([id, mode]) => ({ id, name: APP_NAMES[id] ?? id, mode, here: true })).sort((a, b) => a.name.localeCompare(b.name)),
+      /** An application is picked in a file dialog: the page shows a button for it. */
+      pick: true,
+      lines: lineList(effective(all, 'desktop.lineOverrides') as Record<string, string> ?? {}),
+    },
+    keys,
+    files: facts.files,
+    errors: facts.errors,
+    settingConflicts: {},
+    page: facts.page,
+    kinds,
+    pages: built,
+    localNames,
+  }
+}
+export type PanelState = ReturnType<typeof panelState>

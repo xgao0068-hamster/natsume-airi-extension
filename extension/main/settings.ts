@@ -1,0 +1,455 @@
+/**
+ * The settings, as the main layer sees them (the item `settings` of `moved`).
+ *
+ * Hammerspoon says where `settings.json` is, and the extension keeps that place in a file of its own, so
+ * the window works later without Hammerspoon. From then on this is the only writer of the file, and it
+ * gives each change to the parts that read it. Hammerspoon sees the same change with its own file watch.
+ *
+ * Nothing runs while nothing changes: one watch on the folder of the file, and no timer. No value of a
+ * setting is logged, and the place of the file is not logged.
+ */
+import type { SettingsEvent } from '../shared'
+import type { KeyName, KeyState, PanelState } from '../settings/panel'
+import type { Get, Run } from '../settings/keys'
+import type { SettingsPath, Values } from '../settings/store'
+import type { DeskConfigPatch } from '../watch/settings'
+import type { Logger } from './ports'
+
+import { watch as watchFolder } from 'node:fs'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join } from 'node:path'
+
+import { deskConfig, TIERS, tierChange, voiceChoice } from '../settings/apply'
+import type { Tier, VoiceChoice } from '../settings/apply'
+import { checkSetting } from '../settings/check'
+import { keyStored, promptKey, testKey } from '../settings/keys'
+import { KEY_SERVICES, panelState } from '../settings/panel'
+import { settingItem } from '../settings/schema'
+import { changeSettings, effective, readSettings } from '../settings/store'
+import { errorName, logLine } from './ports'
+
+/** The window of the settings, as `electron-adapter.ts` makes it. */
+export interface SettingsWindow {
+  push: (state: PanelState) => void
+  focus: () => void
+  close: () => void
+}
+
+export interface SettingsDeps {
+  /** The file `moved`. */
+  movedPath: string
+  /** The private file of the extension: where `settings.json` is, and what the window remembers. */
+  statePath: string
+  /** Whether the page of the window was built. */
+  checkAssets: () => Promise<boolean>
+  createWindow: (handlers: { message: (message: unknown) => void, closed: () => void }) => SettingsWindow
+  run: Run
+  get: Get
+  /** The folder of the spoken lines that are kept, and the folder of the logs. */
+  cacheDir: string
+  logsDir: string
+  /** Asks for an application and gives its bundle id. `undefined`: you cancelled. */
+  pickApp: () => Promise<string | undefined>
+}
+
+/** What the main layer does with a change. */
+export interface SettingsActions {
+  desk: (config: DeskConfigPatch) => void
+  voice: (choice: VoiceChoice) => void
+  size: (scale: number) => void
+  hidden: (hidden: boolean) => void
+  muted: (muted: boolean) => void
+  /** `muted` is absent when nothing here knows the switch: without her voice, until it is chosen here. */
+  local: () => { scale: number, muted?: boolean, hidden: boolean }
+  /** To Hammerspoon. `false`: it does not listen. */
+  publish: (event: SettingsEvent) => boolean
+  listening: () => boolean
+}
+
+interface Kept {
+  file?: SettingsPath
+  hidden?: boolean
+  page?: string
+}
+
+const WATCH_WAIT_MS = 100
+const MAX_PATH = 1024
+
+/** Only a file with this name is taken as the settings, so a wrong line cannot make her write another file. */
+export function validSettingsPath(path: string, read?: string): boolean {
+  const fine = (value: string): boolean => value.length <= MAX_PATH && isAbsolute(value) && !value.includes('\0') && value.endsWith('.json')
+  return fine(path) && basename(path) === 'settings.json' && (read === undefined || (fine(read) && dirname(read) === dirname(path)))
+}
+
+function parseKept(text: string): Kept {
+  try {
+    const value = JSON.parse(text) as Kept
+    const out: Kept = {}
+    if (typeof value.file?.path === 'string' && validSettingsPath(value.file.path, value.file.read))
+      out.file = { path: value.file.path, ...(value.file.read === undefined ? {} : { read: value.file.read }) }
+    if (typeof value.hidden === 'boolean')
+      out.hidden = value.hidden
+    if (typeof value.page === 'string' && value.page.length <= 64)
+      out.page = value.page
+    return out
+  }
+  catch {
+    return {}
+  }
+}
+
+async function folderSize(dir: string): Promise<string> {
+  let count = 0
+  let bytes = 0
+  try {
+    for (const name of await readdir(dir)) {
+      const info = name.startsWith('.') ? undefined : await stat(join(dir, name)).catch(() => undefined)
+      if (info?.isFile()) {
+        count++
+        bytes += info.size
+      }
+    }
+  }
+  catch {
+    // No folder yet: nothing is kept.
+  }
+  const size = bytes > 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.floor(bytes / 1024)} KB`
+  return `${size} · ${count} 句`
+}
+
+export class Settings {
+  private kept: Kept = {}
+  private window: SettingsWindow | undefined
+  private stopWatch: (() => void) | undefined
+  private waiting: ReturnType<typeof setTimeout> | undefined
+  /** The reads and writes of the files run one after another, in the order they were asked for. */
+  private queue: Promise<unknown> = Promise.resolve()
+  private keys: Partial<Record<KeyName, KeyState>> = {}
+  private cache = ''
+  private errors: Record<string, string> = {}
+  private disposed = false
+
+  constructor(
+    private readonly deps: SettingsDeps,
+    private readonly actions: SettingsActions,
+    private readonly logger: Logger,
+  ) {}
+
+  async start(): Promise<void> {
+    try {
+      this.kept = parseKept(await readFile(this.deps.statePath, 'utf8'))
+    }
+    catch {
+      this.kept = {}
+    }
+    if (this.disposed || !this.kept.file)
+      return
+    if (this.kept.hidden)
+      this.actions.hidden(true)
+    this.follow()
+    await this.idle()
+  }
+
+  stop(): void {
+    this.disposed = true
+    this.stopWatch?.()
+    this.stopWatch = undefined
+    clearTimeout(this.waiting)
+    this.window?.close()
+    this.window = undefined
+  }
+
+  /** The place of the file is known: the window works. */
+  get available(): boolean {
+    return this.kept.file !== undefined && !this.disposed
+  }
+
+  taken(): string[] {
+    return this.available ? ['settings'] : []
+  }
+
+  /** Hammerspoon says where the file is. */
+  setFile(path: string, read?: string): boolean {
+    if (!validSettingsPath(path, read))
+      return false
+    if (this.kept.file?.path === path && this.kept.file.read === read)
+      return true
+    this.kept.file = { path, ...(read === undefined ? {} : { read }) }
+    this.kept.hidden ??= this.actions.local().hidden
+    this.save()
+    this.follow()
+    return true
+  }
+
+  /**
+   * Hammerspoon changed a setting, and sends it here to be written. `true`: the line is taken. `false`: it
+   * writes the change itself, so a value that does not fit the schema here is not lost.
+   */
+  change(set: Values, remove: readonly string[] = []): boolean {
+    const file = this.kept.file
+    const fits = Object.entries(set).every(([key, value]) => {
+      const item = settingItem(key)
+      return !item || checkSetting(item, value).ok
+    })
+    if (!file || this.disposed || !fits)
+      return false
+    this.enqueue(async () => {
+      const done = await changeSettings(file, set, remove, true)
+      if (!done.ok) {
+        this.logger.warn(logLine('settings-refused'))
+        return
+      }
+      this.apply(done.values)
+      await this.draw()
+    })
+    return true
+  }
+
+  /**
+   * Tells a new subscriber her size, her voice switch, and whether she is shown. These are kept here: a sender
+   * that had the settings before does not tell its own again, and takes these.
+   */
+  tellLocal(): void {
+    if (this.available)
+      this.actions.publish({ event: 'local', ...this.actions.local() })
+  }
+
+  /** Her size, her voice switch, or whether she is shown changed. */
+  localChanged(): void {
+    if (!this.available)
+      return
+    const local = this.actions.local()
+    if (this.kept.hidden !== local.hidden) {
+      this.kept.hidden = local.hidden
+      this.save()
+    }
+    this.actions.publish({ event: 'local', ...local })
+    this.push()
+  }
+
+  open(): boolean {
+    if (!this.available)
+      return false
+    if (!this.window) {
+      this.errors = {}
+      this.window = this.deps.createWindow({
+        message: message => void this.onPage(message).catch(error => this.logger.warn(logLine('settings-page-failed', { error: errorName(error) }))),
+        closed: () => {
+          this.window = undefined
+          this.keys = {}
+        },
+      })
+    }
+    this.window.focus()
+    return true
+  }
+
+  async onPage(message: unknown): Promise<void> {
+    if (typeof message !== 'object' || message === null || this.disposed)
+      return
+    const { type, key, value, name, id, what } = message as Record<string, unknown>
+    switch (type) {
+      case 'ready':
+        this.push()
+        await this.lookAround()
+        return
+      case 'close':
+        this.window?.close()
+        return
+      case 'page':
+        if (typeof id === 'string' && id.length <= 64) {
+          this.kept.page = id
+          this.save()
+        }
+        return
+      case 'set':
+        if (typeof key === 'string')
+          this.set(key, value)
+        return
+      case 'bad': {
+        const item = typeof key === 'string' ? settingItem(key) : undefined
+        const checked = item && checkSetting(item, value)
+        if (typeof key === 'string' && checked && !checked.ok) {
+          this.errors[key] = checked.why
+          this.push()
+        }
+        return
+      }
+      case 'natsume':
+        if (key === 'natsume.scale' && typeof value === 'number' && value >= 0.1 && value <= 4)
+          this.actions.size(value)
+        else if (key === 'natsume.muted' && typeof value === 'boolean')
+          this.actions.muted(value)
+        else if (key === 'natsume.hidden' && typeof value === 'boolean')
+          this.actions.hidden(value)
+        else
+          return
+        this.localChanged()
+        return
+      case 'testKey':
+        if (isKeyName(name)) {
+          this.keys[name] = { ...this.keys[name], test: 'testing', note: undefined }
+          this.push()
+          const test = await testKey(this.deps.run, this.deps.get, name)
+          this.keys[name] = { ...this.keys[name], test }
+          this.push()
+        }
+        return
+      case 'promptKey':
+        if (isKeyName(name)) {
+          const done = await promptKey(this.deps.run, name)
+          if (!done)
+            return
+          this.keys[name] = { stored: done.ok || this.keys[name]?.stored, note: done.note, bad: !done.ok }
+          if (done.ok)
+            this.actions.publish({ event: 'keys' })
+          this.push()
+        }
+        return
+      case 'open':
+        if (what === 'settings' && this.kept.file)
+          await this.deps.run('/usr/bin/open', ['-t', this.kept.file.path])
+        else if (what === 'logs')
+          await this.deps.run('/usr/bin/open', [this.deps.logsDir])
+        return
+      case 'clearCache':
+        await rm(this.deps.cacheDir, { recursive: true, force: true })
+        await mkdir(this.deps.cacheDir, { recursive: true })
+        this.cache = await folderSize(this.deps.cacheDir)
+        this.push()
+        return
+      case 'pickApp': {
+        const bundle = await this.deps.pickApp()
+        const file = this.kept.file
+        const all = bundle && file ? await readSettings(file) : undefined
+        if (bundle && all) {
+          const modes = effective(all, 'desktop.appModes') as Record<string, string>
+          this.set('desktop.appModes', { [bundle]: 'quiet', ...modes })
+        }
+        return
+      }
+      case 'hsPanel':
+        this.actions.publish({ event: 'panel' })
+    }
+  }
+
+  /** A change on the window. The step of "how much she says" changes its switches with it. */
+  private set(key: string, value: unknown): void {
+    const file = this.kept.file
+    if (!file || !settingItem(key))
+      return
+    const set = key === 'desktop.mode' && typeof value === 'string' && Object.hasOwn(TIERS, value)
+      ? tierChange(value as Tier)
+      : { [key]: value }
+    this.enqueue(async () => {
+      const done = await changeSettings(file, set)
+      delete this.errors[key]
+      if (done.ok)
+        this.apply(done.values)
+      else
+        this.errors[key] = done.why
+      await this.draw()
+    })
+  }
+
+  private enqueue(job: () => Promise<void>): void {
+    this.queue = this.queue.then(job).catch(error => this.logger.warn(logLine('settings-failed', { error: errorName(error) })))
+  }
+
+  /** For the tests: what was asked for is done. */
+  async idle(): Promise<void> {
+    let last: unknown
+    while (last !== this.queue) {
+      last = this.queue
+      await last
+    }
+  }
+
+  private apply(all: Values): void {
+    this.actions.desk(deskConfig(all))
+    this.actions.voice(voiceChoice(all))
+  }
+
+  /** Gives the file to the parts that read it, and watches its folder for changes of other writers. */
+  private follow(): void {
+    const file = this.kept.file
+    if (!file || this.disposed)
+      return
+    this.stopWatch?.()
+    this.stopWatch = undefined
+    // In the queue: whoever waits for it finds the watch in place.
+    this.enqueue(async () => {
+      await mkdir(dirname(file.path), { recursive: true })
+      if (this.disposed || file !== this.kept.file || this.stopWatch)
+        return
+      const watcher = watchFolder(dirname(file.path), (_event, name) => {
+        if (name !== null && name !== basename(file.path))
+          return
+        clearTimeout(this.waiting)
+        this.waiting = setTimeout(() => this.reread(), WATCH_WAIT_MS)
+      })
+      watcher.on('error', () => watcher.close())
+      this.stopWatch = () => watcher.close()
+    })
+    this.reread()
+  }
+
+  private reread(): void {
+    this.enqueue(async () => {
+      const file = this.kept.file
+      const all = file && !this.disposed ? await readSettings(file) : undefined
+      if (!all || this.disposed)
+        return
+      this.apply(all)
+      await this.draw()
+    })
+  }
+
+  /** Draws the window again, after what is already asked for. */
+  private push(): void {
+    this.enqueue(() => this.draw())
+  }
+
+  private async draw(): Promise<void> {
+    const file = this.kept.file
+    if (!this.window || !file)
+      return
+    const all = await readSettings(file)
+    if (!all || !this.window)
+      return
+    const home = dirname(dirname(this.deps.statePath)).replace(/\/Library\/Application Support$/, '')
+    const short = (path: string): string => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
+    const local = this.actions.local()
+    this.window.push(panelState(all, {
+      ...local,
+      muted: local.muted ?? false,
+      cache: this.cache,
+      keys: this.keys,
+      files: { settings: short(file.path), logs: short(this.deps.logsDir) },
+      errors: this.errors,
+      page: this.kept.page,
+      oldPanel: this.actions.listening(),
+    }))
+  }
+
+  /** What takes a moment: the keychain entries and the size of the kept lines. */
+  private async lookAround(): Promise<void> {
+    this.cache = await folderSize(this.deps.cacheDir)
+    for (const name of Object.keys(KEY_SERVICES) as KeyName[])
+      this.keys[name] = { ...this.keys[name], stored: await keyStored(this.deps.run, name) }
+    this.push()
+  }
+
+  /** Keeps what the private file holds. */
+  private save(): void {
+    const text = JSON.stringify(this.kept)
+    this.enqueue(async () => {
+      await mkdir(dirname(this.deps.statePath), { recursive: true, mode: 0o700 })
+      await writeFile(this.deps.statePath, text, { mode: 0o600 })
+    })
+  }
+}
+
+function isKeyName(name: unknown): name is KeyName {
+  return typeof name === 'string' && Object.hasOwn(KEY_SERVICES, name)
+}

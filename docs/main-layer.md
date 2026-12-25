@@ -25,6 +25,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
 | `process-child.ts` | The same for the voice and the watch processes (`voice-child.ts`, `desk.ts`). |
 | `speech.ts`, `desk.ts`, `moved.ts` | What moved from Hammerspoon: her lines, the watchers, and the file that names them. |
+| `settings.ts` and `../settings/` | The settings: the file `settings.json`, the settings window, and the keys ([Batch 7](hammerspoon-move-settings.md)). |
 | `director.ts`, `triggers.ts`, `gestures.ts` | What she does and when: the table of triggers, the priority, and the rub and the shake of the pointer. |
 | `life/` | What she does with herself: the daily scenes, the watch of the pointer, the nap, the evening sky, the back turn after a throw, petting, fading, and her trips to other places. |
 | `mouse-gate.ts`, `drag-tracker.ts`, `geometry.ts` | Click-through, drag, and window places. |
@@ -99,8 +100,8 @@ The guard is removed when the layer stops.
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
 The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, `subscribe`, `airi-state`, `falls`,
-`places`, `roam`, `walk`, `facing`, `open-chat`, `stage-process`, and `stage-stats`; the shapes
-are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
+`places`, `roam`, `walk`, `facing`, `open-chat`, `open-settings`, `settings-file`, `setting-set`, `stage-process`, and
+`stage-stats`; the shapes are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
 answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
 taken, but the stage page is not ready yet, so nothing shows. A `say`, or a `speak` with a length, is answered
@@ -123,6 +124,10 @@ begins, your drag, a throw, a seat, quiet, and hiding end it at once. It answers
 with `not-ready` while her page loads.
 
 `open-chat` brings the official chat window to the front, as a double click on her does.
+
+`open-settings` opens the settings window. `settings-file` names the file of the settings, and `setting-set` changes
+values in it: Hammerspoon sends both once the extension has the item `settings`
+([Batch 7](hammerspoon-move-settings.md)).
 
 `airi-state` changes nothing and answers `{"v":1,"ok":true,"state":...}` with one word: `idle`, `answering`,
 `no-model`, `no-session`, or `unknown`. The layer reads it from the stores of the official main page
