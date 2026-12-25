@@ -11,6 +11,7 @@ import type { BeatPermission, DeskQuietReason, Notice } from '../shared/desk'
 import type { MovedItem } from './moved'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
 import type { SummonState } from './raycast-greet'
+import type { ChatFill } from './airi-chat'
 import type { ReactionState, ReactionStep } from './reactions'
 import type { SettingsActions, SettingsDeps } from './settings'
 import type { DisplayPort, StageWindowPort } from './stage-window'
@@ -41,7 +42,7 @@ import { OfficialWindowHider } from './official-windows'
 import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
 import { RaycastGreeting } from './raycast-greet'
-import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall } from './reactions'
+import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall, QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { Settings } from './settings'
 import { Speech } from './speech'
 import { BodySupervisor } from './supervisor'
@@ -83,6 +84,8 @@ export interface MainLayerDeps {
   display: DisplayPort
   listOfficialWindows: () => readonly OfficialWindow[]
   openOfficialChat?: (current: () => boolean, activateHost: () => void) => Promise<boolean>
+  /** Puts a question into the chat box, without sending it. Only after your click. */
+  fillOfficialChat?: (text: string) => Promise<ChatFill>
   /** Whether the official chat can answer now (see `airi-chat-state.ts`). Without it the state is unknown. */
   readOfficialChatState?: () => Promise<AiriChatState>
   /**
@@ -829,6 +832,7 @@ export class MainLayer {
             this.roaming?.halt()
         },
         notify: notice => this.notify(notice),
+        question: text => void this.askInChat(text),
         watchPower: deps.watchPower && (callback => deps.watchPower!(this.guard('desk-power', callback))),
         watchScreens: deps.watchScreens && (callback => deps.watchScreens!(this.guard('desk-screens', callback))),
       })
@@ -1129,7 +1133,7 @@ export class MainLayer {
           this.reactToTap(message.part)
         return
       case 'chat.open':
-        this.openChat()
+        void this.openChat()
         return
       case 'choice.pick':
         this.roaming?.halt()
@@ -1169,7 +1173,7 @@ export class MainLayer {
       return
     this.deps.logger.info(logLine('menu-action', { type: action.type }))
     if (action.type === 'chat')
-      this.openChat()
+      void this.openChat()
     else if (action.type === 'stay')
       this.roaming?.toggleStay()
     else if (action.type === 'forget')
@@ -1265,27 +1269,44 @@ export class MainLayer {
   }
 
   /** Shows the official chat window. When it is not there, the bubble says how to open it. */
-  private openChat(): void {
+  private async openChat(): Promise<boolean> {
     const open = this.deps.openOfficialChat
     if (open) {
       const window = this.window
       if (!window || this.chatOpening === window)
-        return
+        return false
       this.chatOpening = window
       const current = () => !this.disposed && this.stageReady && this.window === window
       const activateHost = () => {
         if (current())
           this.supervisor?.send({ v: 1, type: 'body.activate-chat' })
       }
-      void open(current, activateHost).catch(() => false).then((opened) => {
-        if (this.chatOpening === window)
-          this.chatOpening = undefined
-        if (current())
-          this.reportChatOpen(opened)
-      })
-      return
+      const opened = await open(current, activateHost).catch(() => false)
+      if (this.chatOpening === window)
+        this.chatOpening = undefined
+      if (!current())
+        return false
+      this.reportChatOpen(opened)
+      return opened
     }
-    this.reportChatOpen(this.hider.openChat())
+    const opened = this.hider.openChat()
+    this.reportChatOpen(opened)
+    return opened
+  }
+
+  /**
+   * Your click after "errors again and again": the chat opens with the question in its box. It is not sent. When
+   * it cannot go in, it is copied for you to paste and she says so. The question is not logged.
+   */
+  private async askInChat(question: string): Promise<void> {
+    const opened = await this.openChat()
+    const fill = this.deps.fillOfficialChat
+    const result: ChatFill = opened && fill ? await fill(question).catch((): ChatFill => 'missing') : 'missing'
+    this.deps.logger.info(logLine('chat-question', { result }))
+    if (result === 'filled' || this.disposed || !this.desk?.copy(question))
+      return
+    this.choices?.close(true)
+    this.postToStage({ v: 1, type: 'bubble.show', text: result === 'draft' ? QUESTION_DRAFT_TEXT : QUESTION_COPIED_TEXT })
   }
 
   private reportChatOpen(opened: boolean): void {
@@ -1898,7 +1919,7 @@ export class MainLayer {
       case 'open-settings':
         return
       case 'open-chat':
-        this.openChat()
+        void this.openChat()
         return
       case 'show': {
         // She comes back on the Dock edge, where she was hidden.

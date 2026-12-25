@@ -136,10 +136,10 @@ entry besides the 夏目提醒 of Hammerspoon, with a bundle identifier of its o
 - [x] Errors: the same terminal fails `noticeErrors` times in 10 minutes (`fail.log` of `zsh-hook.zsh`):
   `……一直报错？点我一下，帮你问问。` Commands that fail by design, exit 127 and Ctrl-C do not count. Not
   again for that terminal for 30 minutes, for any terminal for 15. `N:53-98`, `W:132-155`
-- [x] A click on her within 10 seconds of that line asks the model. The question is made and sent by
-  Hammerspoon; see `hammerspoon-move-batch5.md`. Without Hammerspoon the line takes no click. **(Mac)**
-- Stays in Hammerspoon: the count of the keys (`W:100-130`). It needs the permission to watch the keyboard,
-  which the extension does not ask for. It sends only whether the typing looks stuck.
+- [x] A click on her within 10 seconds of that line puts a question into the chat of AIRI, and does not send
+  it (`hammerspoon-move-typing.md`). **(Mac)**
+- [x] The count of the keys is the item `typing` (`hammerspoon-move-typing.md`). While it is not taken,
+  Hammerspoon counts, and sends only whether the typing looks stuck.
 - Stays in Hammerspoon: the mood of a chat, the caring line of the next day, and the line for a rough day
   (`W:60-98`, `N:128-203`). No plugin sends `chat.said` any more, so they are not heard now.
 
@@ -149,8 +149,8 @@ entry besides the 夏目提醒 of Hammerspoon, with a bundle identifier of its o
   logged and not sent to a model. A line in Japanese for them is the fixed one of the voice table.
 - The command socket carries: the cards of Hammerspoon (ids and button words), the numbers of the lists, and
   the text of a notification. All of it stays on this Mac.
-- `fail.log`: the first word of a command and its exit code. The watch process keeps them. Only when you click
-  on her after the line, Hammerspoon puts them into the question to the model, from its own reading of the log.
+- `fail.log`: the first word of a command and its exit code. The watch process keeps them. The question to the
+  model has only the number of fails and the exit code.
 
 ## The Lua cases and their TypeScript cases
 
@@ -252,7 +252,8 @@ Names of the TypeScript files: `rem` = `watch/observers/reminders.test.ts`, `cal
 |---|---|
 | notice 1–4 | ntc "a run of work" |
 | notice 5–9 | ntc "a command that fails again and again" |
-| notice 10–19, 23 the question to the model, typing, mood, care | stays: not part of this move |
+| notice 10–15 the question to the model, typing | moved later: `hammerspoon-move-typing.md` |
+| notice 16–19, 23 mood, care | stays: it reads a chat |
 | notice 20–22, 24, 25 | ntc "the lines of what she notices"; `watch/system.test.ts` |
 | offline 1–9 | stays: what Hammerspoon does while the extension does not run. The extension has dk "sends a notification for a line" |
 | refresh, reminders 4 (reads, access, failed refresh) | rem "the permission", "is said from the list of before"; cal "does not read the calendar during a game" |

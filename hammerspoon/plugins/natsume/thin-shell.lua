@@ -187,7 +187,7 @@ S.DESK_ITEMS = { unlock = true, sitting = true, meal = true, battery = true, net
   game = true, apps = true, meeting = true, volume = true, screen = true, focus = true, music = true, osu = true,
   shell = true, claude = true, files = true, osuday = true, study = true, tally = true,
   clock = true, menu = true, keys = true, wechat = true, window = true, output = true, touch = true,
-  reminders = true, calendar = true, notice = true }
+  reminders = true, calendar = true, typing = true, notice = true }
 -- The reasons of `quiet` and the watcher that sees each of them.
 S.QUIET_ITEM = { game = "game", dnd = "focus" }
 S.HIDING = { "meeting", "dnd" }

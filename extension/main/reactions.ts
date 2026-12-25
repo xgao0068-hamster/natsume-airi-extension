@@ -126,6 +126,10 @@ export const TOOL_BUBBLE_GAP_MS = 8000
 export const TOOL_BUBBLE_TEXT = '我来办……'
 export const TOOL_BUBBLE_TTL_MS = 2500
 export const CHAT_NOT_FOUND_TEXT = '没能打开官方聊天，请在官方应用里打开聊天。'
+/** The question could not go into the chat box, so it was copied for you to paste. */
+export const QUESTION_COPIED_TEXT = '……没填进聊天框。问题放到剪贴板了，打开聊天按 ⌘V。'
+/** The chat box holds words of yours, so the question did not go in. */
+export const QUESTION_DRAFT_TEXT = '……聊天框里还有你没发的字。问题放到剪贴板了。'
 
 const endsWithQuestion = new RegExp('[?？]$')
 /** One sentence with its closing marks. */
