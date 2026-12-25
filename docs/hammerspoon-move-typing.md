@@ -30,6 +30,8 @@ and for the brightness gesture. All `file:line` numbers are those of commit `25a
 - [x] What you press in a game does not count.
 - [x] Stuck: at least 120 keys in 10 minutes, the part that deletes at least 0.2 and twice your usual one, and
   at least 4 minutes in which a quarter deletes. `N:127-145`
+- [x] Your usual part follows you, as before. About a quarter of an hour of deleting much without a break is
+  then your usual, and no longer counts as stuck.
 - [x] It says nothing by itself. It makes the late line come after half the time and changes its words, and
   one fail less is enough for the line about errors.
 - [x] `desktop.noticeTyping` or `desktop.notice` off: no key is counted. The row is now in the settings window
@@ -48,6 +50,10 @@ and for the brightness gesture. All `file:line` numbers are those of commit `25a
   the command: no name of a program goes to a model.
 - [x] Words of yours in the box stay. Then, and when the box does not take the text or the chat does not open,
   the question goes to the clipboard and she says so in a bubble.
+- [x] The floating chat can fold its box away (the message feed starts so). The click opens it first, with the
+  button of the chat, and it stays open. A box that does not open counts as not there. **(Mac)**
+- [x] The watch process puts the text on the clipboard (`/usr/bin/pbcopy`, the message `desk.copy`). The main
+  layer touches nothing that you copy (`main/static-rules.test.ts`). **(Mac)** The Chinese text pastes whole.
 - [x] The question is not logged.
 - [x] It works without Hammerspoon. Also while Hammerspoon runs, the extension does it: `natsume-ask`, which
   did it before, is not in this repository.
@@ -99,7 +105,7 @@ without `calendar`.
 | 15 long pauses, old minutes | "counts a long pause, not a walk away, and drops old minutes" |
 | 16–19, 23 mood, care, rough day | Stays in Hammerspoon (see above). |
 
-New cases: `typing.test.ts` (the watcher), `notice.test.ts` (the click), `main/main-layer.test.ts` "the question
+New cases: `typing.test.ts` (the watcher), `notice.test.ts` (the click and the copy), `main/main-layer.test.ts` "the question
 of a click", `main/airi-chat.test.ts`, `main/desk.test.ts`, `main/moved.test.ts`, `handover_spec.lua` (two).
 
 ## Privacy and permissions

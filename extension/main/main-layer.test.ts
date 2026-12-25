@@ -2811,40 +2811,40 @@ describe('the desktop watchers (PRO-1251)', () => {
   describe('the question of a click (PRO-1340)', () => {
     async function asked(options: { opened?: boolean, result?: 'filled' | 'draft' | 'missing' } = {}) {
       const t = await watched('voice\nnotice\n')
-      const copied: string[] = []
       const fill = vi.fn(async () => options.result ?? 'filled')
       t.deps.openOfficialChat = vi.fn(async () => options.opened ?? true)
       t.deps.fillOfficialChat = fill
-      t.deps.writeClipboard = text => copied.push(text)
       t.fromWatch({ type: 'desk.question', text: '一个问题' })
       await vi.waitFor(() => expect(t.logger.text).toContain('chat-question'))
+      /** What the watch process was told to copy. */
+      const copied = () => t.toWatch('desk.copy')
       return { ...t, copied, fill }
     }
 
     it('opens the chat and fills the box, and leaves the clipboard alone', async () => {
       const t = await asked()
       expect(t.fill).toHaveBeenCalledWith('一个问题')
-      expect(t.copied).toEqual([])
+      expect(t.copied()).toEqual([])
       expect(t.bubbles()).toEqual([])
       expect(t.logger.text).not.toContain('一个问题')
     })
 
     it('puts the question on the clipboard and says so when the box does not take it', async () => {
       const t = await asked({ result: 'missing' })
-      expect(t.copied).toEqual(['一个问题'])
+      expect(t.copied()).toMatchObject([{ text: '一个问题' }])
       expect(t.bubbles().at(-1)).toBe(QUESTION_COPIED_TEXT)
     })
 
     it('does not write over words that you have not sent', async () => {
       const t = await asked({ result: 'draft' })
-      expect(t.copied).toEqual(['一个问题'])
+      expect(t.copied()).toMatchObject([{ text: '一个问题' }])
       expect(t.bubbles().at(-1)).toBe(QUESTION_DRAFT_TEXT)
     })
 
     it('copies the question when the chat does not open', async () => {
       const t = await asked({ opened: false })
       expect(t.fill).not.toHaveBeenCalled()
-      expect(t.copied).toEqual(['一个问题'])
+      expect(t.copied()).toMatchObject([{ text: '一个问题' }])
       expect(t.bubbles().at(-1)).toBe(QUESTION_COPIED_TEXT)
     })
   })

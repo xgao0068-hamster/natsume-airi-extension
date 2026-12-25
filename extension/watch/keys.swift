@@ -142,7 +142,7 @@ private let callback: CGEventTapCallBack = { _, type, event, _ in
         return Unmanaged.passUnretained(event)
     }
     if talking && type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { otherKey() }
-    if counting && type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { count(event) }
+    if counting && type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { countKey(event) }
     let flags: CGEventFlags = event.flags
     guard type == .keyDown,
           flags.contains(.maskCommand), !flags.contains(.maskShift), !flags.contains(.maskAlternate), !flags.contains(.maskControl),

@@ -37,6 +37,8 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.beats-hold'), ms: pipe(number(), integer(), minValue(0), maxValue(600_000)) }),
   /** You clicked on her after a line that asks for it. `claim` is the one of that line. */
   strictObject({ v: version, type: literal('desk.click'), claim: id }),
+  /** A question that did not go into the chat box: it is copied for you to paste. */
+  strictObject({ v: version, type: literal('desk.copy'), text: pipe(string(), maxLength(300)) }),
   /** The menu of the menu bar, or none: nobody can carry out a pick. */
   strictObject({ v: version, type: literal('desk.menu'), menu: optional(deskMenuSchema) }),
   /** The displays that there are now. */

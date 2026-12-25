@@ -69,13 +69,15 @@ describe('the count of the keys', () => {
 describe('the watcher of the typing', () => {
   const start = (options: Parameters<typeof rig>[0] = {}) => rig({ now: at(0), items: ['typing', 'notice'], ...options })
   const allow = (r: ReturnType<typeof rig>) => r.helper('keys')!.line('{"permission":true}')
-  /** Types and deletes for this many minutes, without a rest of the Mac. */
-  const churn = (r: ReturnType<typeof rig>, minutes: number) => {
+  /** Types for this many minutes without a rest of the Mac, `deletes` of each 30 keys delete. */
+  const typing = (r: ReturnType<typeof rig>, minutes: number, deletes: number) => {
     for (let i = 0; i < minutes; i += 1) {
-      r.helper('keys')!.line('{"typed":{"n":30,"del":12}}')
+      r.helper('keys')!.line(JSON.stringify({ typed: { n: 30, del: deletes } }))
       r.pass(60, 30)
     }
   }
+  /** Typing and deleting. */
+  const churn = (r: ReturnType<typeof rig>, minutes: number) => typing(r, minutes, 12)
 
   it('asks the helper to count, and is not taken until it may listen', () => {
     const r = start()
@@ -91,11 +93,24 @@ describe('the watcher of the typing', () => {
   it('makes late come after half the time, and tells Hammerspoon that you look stuck', () => {
     const r = start()
     allow(r)
-    churn(r, 62)
+    // Usual typing for most of the hour, then you get stuck.
+    typing(r, 55, 3)
+    expect(r.said()).toEqual([])
+    churn(r, 8)
     expect(r.said().map(line => line.kind)).toEqual(['lateStuck'])
     expect(r.state()).toMatchObject({ stuck: true })
     // Only that it changed, with no count.
     expect(r.of('desk.log').filter(message => message.kind === 'typing')).toMatchObject([{ why: 'stuck' }])
+  })
+
+  it('no longer calls it stuck when deleting much has become your usual', () => {
+    const r = start()
+    allow(r)
+    churn(r, 62)
+    // The usual part follows you, as in `notice.lua`: an hour of it is not a sign of anything.
+    expect(r.state()).toMatchObject({ stuck: false })
+    expect(r.said()).toEqual([])
+    expect(r.of('desk.log').filter(message => message.kind === 'typing')).toMatchObject([{ why: 'stuck' }, { why: 'fine' }])
   })
 
   it('counts by itself while it may, whatever Hammerspoon says', () => {

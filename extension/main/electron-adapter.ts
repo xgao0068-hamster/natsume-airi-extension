@@ -532,7 +532,6 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     listOfficialWindows,
     openOfficialChat,
     fillOfficialChat,
-    writeClipboard: text => electron.clipboard.writeText(text),
     readOfficialChatState,
     guardOfficialSession,
     watchOfficialWindows,

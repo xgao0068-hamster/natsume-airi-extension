@@ -137,6 +137,17 @@ describe('the lines of what she notices', () => {
     expect(JSON.stringify(r.sent)).not.toContain('cargo')
   })
 
+  it('copies what the main layer could not put into the chat box, and logs only a failure', async () => {
+    const r = setup({ now: at(14) })
+    r.handle({ v: 1, type: 'desk.copy', text: '一个问题' })
+    expect(r.mac.copied).toEqual(['一个问题'])
+    r.mac.copies = false
+    r.handle({ v: 1, type: 'desk.copy', text: '另一个问题' })
+    await Promise.resolve()
+    expect(r.of('desk.log')).toContainEqual(expect.objectContaining({ event: 'copy-failed' }))
+    expect(JSON.stringify(r.sent)).not.toContain('问题')
+  })
+
   it('takes the click also without Hammerspoon', () => {
     const r = setup({ now: at(14) })
     for (let i = 0; i < 3; i += 1)

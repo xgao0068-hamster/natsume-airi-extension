@@ -300,6 +300,17 @@ export class Desk {
       this.send({ v: 1, type: 'desk.beats-hold', ms })
   }
 
+  /**
+   * A question that did not go into the chat box, for you to paste. The watch process writes it, as the main
+   * layer touches nothing that you copy. `false`: it does not run.
+   */
+  copy(text: string): boolean {
+    if (!this.supervisor)
+      return false
+    this.send({ v: 1, type: 'desk.copy', text })
+    return true
+  }
+
   /** A single click on her. `true`: a line waited for it, so it is not petting. */
   click(): boolean {
     const claim = this.claim

@@ -80,7 +80,6 @@ export interface MainLayerDeps {
   openOfficialChat?: (current: () => boolean, activateHost: () => void) => Promise<boolean>
   /** Puts a question into the chat box, without sending it. Only after your click. */
   fillOfficialChat?: (text: string) => Promise<ChatFill>
-  writeClipboard?: (text: string) => void
   /** Whether the official chat can answer now (see `airi-chat-state.ts`). Without it the state is unknown. */
   readOfficialChatState?: () => Promise<AiriChatState>
   /**
@@ -1178,16 +1177,15 @@ export class MainLayer {
 
   /**
    * Your click after "errors again and again": the chat opens with the question in its box. It is not sent. When
-   * it cannot go in, it is put on the clipboard and she says so. The question is not logged.
+   * it cannot go in, it is copied for you to paste and she says so. The question is not logged.
    */
   private async askInChat(question: string): Promise<void> {
     const opened = await this.openChat()
     const fill = this.deps.fillOfficialChat
     const result: ChatFill = opened && fill ? await fill(question).catch((): ChatFill => 'missing') : 'missing'
     this.deps.logger.info(logLine('chat-question', { result }))
-    if (result === 'filled' || this.disposed || !this.deps.writeClipboard)
+    if (result === 'filled' || this.disposed || !this.desk?.copy(question))
       return
-    this.deps.writeClipboard(question)
     this.choices?.close(true)
     this.postToStage({ v: 1, type: 'bubble.show', text: result === 'draft' ? QUESTION_DRAFT_TEXT : QUESTION_COPIED_TEXT })
   }

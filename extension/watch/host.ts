@@ -86,6 +86,8 @@ export interface HostDeps {
   /** The helper of reminders and calendar. */
   eventsHelper: RunHelper
   openLink: (link: string) => void
+  /** Puts a text on the clipboard. `false`: it could not. */
+  copy: (text: string) => Promise<boolean>
 }
 
 type Main = Omit<Extract<WatchInbound, { type: 'desk.main' }>, 'v' | 'type'>
@@ -289,6 +291,13 @@ export class Host {
         return
       case 'desk.screens':
         this.each(watcher => watcher.screens?.(message.ids))
+        return
+      case 'desk.copy':
+        void this.deps.copy(message.text).then((done) => {
+          // That it failed, and never the text.
+          if (!done)
+            this.deps.send({ v: 1, type: 'desk.log', event: 'copy-failed' })
+        })
         return
       case 'desk.config':
         this.deps.stored.config = message.config

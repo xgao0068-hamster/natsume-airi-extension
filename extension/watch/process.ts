@@ -84,6 +84,8 @@ export interface WatchSystem {
   /** The helper of reminders and calendar. */
   eventsHelper: RunHelper
   openLink: (link: string) => void
+  /** `/usr/bin/pbcopy`. `false`: it could not. */
+  copy: (text: string) => Promise<boolean>
 }
 
 /** The watchers that read each source of `natsume-sense`. */
@@ -221,7 +223,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       const text = JSON.stringify(stored)
       writing = writing.then(() => system.writeStored(text)).catch(() => send({ v: 1, type: 'desk.log', event: 'state-not-written' }))
     }
-    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, eventsHelper: system.eventsHelper, openLink: system.openLink })
+    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, eventsHelper: system.eventsHelper, openLink: system.openLink, copy: system.copy })
     save()
     for (const message of early.splice(0))
       handle(message)
@@ -242,6 +244,14 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
 
 const run = (file: string, args: string[], timeout = 10_000): Promise<string | undefined> =>
   new Promise(resolve => execFile(file, args, { timeout }, (error, stdout) => resolve(error ? undefined : stdout)))
+
+/** The text goes in by stdin, so it is in no list of processes. */
+const copy = (text: string): Promise<boolean> => new Promise((resolve) => {
+  // An application that was not started from a shell has no locale, and `pbcopy` then garbles Chinese.
+  const child = execFile('/usr/bin/pbcopy', [], { timeout: 10_000, env: { ...process.env, LC_CTYPE: 'UTF-8' } }, error => resolve(!error))
+  child.stdin?.on('error', () => {})
+  child.stdin?.end(text)
+})
 
 /** Words of a large screenshot take a while. */
 const OCR_TIMEOUT_MS = 30_000
@@ -311,6 +321,7 @@ if (process.parentPort) {
     cache: fileCache(caches),
     eventsHelper: createHelper(eventsApp),
     openLink: link => void execFile('/usr/bin/open', [link], () => {}),
+    copy,
     // The parent of this process is the application, whose own sound is left out.
     listenBeats: (line, ended) => streamLines(beatsHelper, ['--listen', String(process.pid), String(process.ppid)], line, ended),
     checkBeats: () => run(beatsHelper, ['--check']),

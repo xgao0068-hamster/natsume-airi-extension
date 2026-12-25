@@ -51,8 +51,21 @@ describe('the AIRI chat button bridge', () => {
   })
 })
 
-/** A chat box as the page has it: a textarea whose value goes through the setter of its prototype. */
-function chatPage(options: { draft?: string, shown?: boolean, absent?: boolean } = {}) {
+/**
+ * A chat box as the page has it: a textarea whose value goes through the setter of its prototype. `folded`: the
+ * floating chat folded it away, and its button `opens` it or `stays` without effect.
+ */
+function chatPage(options: { draft?: string, shown?: boolean, absent?: boolean, folded?: 'opens' | 'stays' } = {}) {
+  let folded = options.folded !== undefined
+  const tab = {
+    clicks: 0,
+    click(): void {
+      this.clicks += 1
+      // The page draws it again only later.
+      if (options.folded === 'opens')
+        setTimeout(() => folded = false, 60)
+    },
+  }
   class TextArea {
     private text = options.draft ?? ''
     readonly events: string[] = []
@@ -79,35 +92,58 @@ function chatPage(options: { draft?: string, shown?: boolean, absent?: boolean }
     }
   }
   const editor = new TextArea()
-  vi.stubGlobal('document', { querySelector: () => options.absent ? null : editor })
+  vi.stubGlobal('document', {
+    querySelector: (selector: string) => {
+      if (selector === '.chat-composer-tab[aria-expanded="false"]')
+        return folded ? tab : null
+      return options.absent ? null : editor
+    },
+  })
+  // A folded box keeps its rectangle and is only not visible.
+  vi.stubGlobal('getComputedStyle', () => ({ visibility: folded ? 'hidden' : 'visible' }))
   vi.stubGlobal('HTMLTextAreaElement', TextArea)
   vi.stubGlobal('Event', class {
     constructor(readonly type: string) {}
   })
-  return editor
+  return Object.assign(editor, { tab })
 }
 
 describe('a question for the chat box', () => {
-  it('goes in as typed text, and nothing sends it', () => {
+  it('goes in as typed text, and nothing sends it', async () => {
     const editor = chatPage()
-    expect(fillAiriChatComposer('一个问题')).toBe('filled')
+    expect(await fillAiriChatComposer('一个问题')).toBe('filled')
     expect(editor.value).toBe('一个问题')
     // Only `input`: no key and no submit.
     expect(editor.events).toEqual(['input'])
     expect(editor.focused).toBe(true)
   })
 
-  it('leaves words that are in the box', () => {
+  it('leaves words that are in the box', async () => {
     const editor = chatPage({ draft: '写了一半' })
-    expect(fillAiriChatComposer('一个问题')).toBe('draft')
+    expect(await fillAiriChatComposer('一个问题')).toBe('draft')
     expect(editor.value).toBe('写了一半')
     expect(editor.events).toEqual([])
   })
 
-  it('says when there is no box to take it', () => {
+  it('says when there is no box to take it', async () => {
     chatPage({ absent: true })
-    expect(fillAiriChatComposer('一个问题')).toBe('missing')
+    expect(await fillAiriChatComposer('一个问题')).toBe('missing')
     chatPage({ shown: false })
-    expect(fillAiriChatComposer('一个问题')).toBe('missing')
+    expect(await fillAiriChatComposer('一个问题')).toBe('missing')
+  })
+
+  it('opens a folded box first, and fills it when you can see it', async () => {
+    const editor = chatPage({ folded: 'opens' })
+    expect(await fillAiriChatComposer('一个问题')).toBe('filled')
+    expect(editor.tab.clicks).toBe(1)
+    expect(editor.value).toBe('一个问题')
+  })
+
+  it('takes a folded box that does not open as no box, and puts nothing in', async () => {
+    const editor = chatPage({ folded: 'stays' })
+    expect(await fillAiriChatComposer('一个问题')).toBe('missing')
+    expect(editor.tab.clicks).toBe(1)
+    expect(editor.value).toBe('')
+    expect(editor.events).toEqual([])
   })
 })
