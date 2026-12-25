@@ -1,5 +1,6 @@
 /** A time and a host that the tests of the watchers move by hand. */
 import type { DeskFlags, DeskItem } from '../shared/desk'
+import type { HelperResult } from './agenda'
 import type { Fact, Facts } from './context'
 import type { FileFacts, FileReader } from './folders'
 import type { WatchInbound, WatchOutbound } from './messages'
@@ -92,11 +93,41 @@ export interface RigOptions {
   items?: DeskItem[]
   state?: Stored['state']
   config?: DeskConfigPatch
+  ledger?: Stored['ledger']
+  /** What the helper of reminders and calendar answers. */
+  agenda?: Partial<FakeAgenda>
+}
+
+export interface FakeAgenda {
+  /** The answer of `auth` for both kinds of data. */
+  access: string
+  reminders: Array<Record<string, unknown>>
+  events: Array<Record<string, unknown>>
+  /** A command that fails, with its error. */
+  fails: Record<string, string>
+  calls: string[][]
+  links: string[]
+}
+
+function answer(agenda: FakeAgenda, args: string[]): HelperResult {
+  const [command] = args as [string]
+  agenda.calls.push(args)
+  const error = agenda.fails[command]
+  if (error !== undefined)
+    return { ok: false, error }
+  if (command === 'auth')
+    return { ok: true, data: { reminders: agenda.access, events: agenda.access } }
+  if (command === 'today')
+    return { ok: true, data: { items: agenda.reminders.map(item => ({ ...item })) } }
+  if (command === 'events')
+    return { ok: true, data: { items: agenda.events.map(item => ({ ...item })) } }
+  return { ok: true, data: {} }
 }
 
 export function rig(options: RigOptions = {}) {
   const time = new FakeTime(options.now ?? at(10))
-  const stored: Stored = { state: { ...options.state }, config: { ...options.config } }
+  const stored: Stored = { state: { ...options.state }, config: { ...options.config }, ...(options.ledger ? { ledger: options.ledger } : {}) }
+  const agenda: FakeAgenda = { access: 'full', reminders: [], events: [], fails: {}, calls: [], links: [], ...options.agenda }
   const sent: Array<WatchOutbound & { time: number }> = []
   const net = { online: true, up: true, probes: 0 }
   let saves = 0
@@ -144,6 +175,9 @@ export function rig(options: RigOptions = {}) {
       return output.answer
     },
     random: () => chance.value,
+    // A command that hangs never answers.
+    eventsHelper: async args => agenda.fails[args[0]!] === 'hang' ? new Promise<HelperResult>(() => {}) : answer(agenda, args),
+    openLink: link => void agenda.links.push(link),
   })
   const handle = (message: WatchInbound): void => host.handle(message)
   const of = <T extends WatchOutbound['type']>(type: T) => sent.filter((message): message is Extract<WatchOutbound, { type: T }> & { time: number } => message.type === type)
@@ -170,6 +204,7 @@ export function rig(options: RigOptions = {}) {
     menu: (menu: Extract<WatchInbound, { type: 'desk.menu' }>['menu']) => handle({ v: 1, type: 'desk.menu', ...(menu ? { menu } : {}) }),
     screens: (...ids: number[]) => handle({ v: 1, type: 'desk.screens', ids }),
     picks: () => of('desk.pick').map(message => message.id),
+    agenda,
     get saves() {
       return saves
     },

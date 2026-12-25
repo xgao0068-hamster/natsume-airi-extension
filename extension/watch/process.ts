@@ -5,6 +5,7 @@
 import type { FileReader, Folders } from './folders'
 import type { Scheduler } from './say'
 import type { DeskItem } from '../shared/desk'
+import type { RunHelper } from './agenda'
 import type { WatchInbound, WatchOutbound } from './messages'
 import type { Helper, HelperKind } from './helpers'
 import type { OsuLine, OsuTail } from './osu-log'
@@ -19,6 +20,7 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 import { Japanese } from '../voice/ja'
+import { createHelper } from './agenda'
 import { createBeats } from './beats'
 import { fileReader, screenshotDir, watchFolders } from './folders'
 import { probeOutput, runHelper } from './helpers'
@@ -28,7 +30,7 @@ import { watchInboundChannel } from './messages'
 import { OSU_APPS } from './observers/osu'
 import { watchOsuLog } from './osu-log'
 import { mergeLegacy, parseStored } from './state'
-import { createNowPlayingSource, neteasePlays, parseBattery, streamLines, watchActivation, watchFocusFile, watchSense } from './system'
+import { createNowPlayingSource, neteasePlays, parseBattery, parseFail, streamLines, watchActivation, watchFocusFile, watchSense } from './system'
 
 export const HEARTBEAT_MS = 1000
 export const BATTERY_MS = 30_000
@@ -60,7 +62,7 @@ export interface WatchSystem {
   /** The line of `natsume-beats --check`. */
   checkBeats: () => Promise<string | undefined>
   /** The lines that are added to `cmd.log` or `claude.log`. */
-  watchLog: (name: 'cmd' | 'claude', line: (line: string) => void, gaveUp: () => void) => () => void
+  watchLog: (name: 'cmd' | 'claude' | 'fail', line: (line: string) => void, gaveUp: () => void) => () => void
   /** The folders of the downloads and of the screenshots. */
   watchFolders: (ready: (folders: Folders) => void, changed: (dir: string, name: string) => void, gaveUp: () => void) => () => void
   files: FileReader
@@ -72,6 +74,9 @@ export interface WatchSystem {
   helper: (kind: HelperKind, line: (line: string) => void, gaveUp: () => void) => Helper
   /** The line of `natsume-out-probe`. */
   probeOutput: () => Promise<string | undefined>
+  /** The helper of reminders and calendar. */
+  eventsHelper: RunHelper
+  openLink: (link: string) => void
 }
 
 /** The watchers that read each source of `natsume-sense`. */
@@ -152,6 +157,13 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
         () => host?.lost('files'),
       ))
     }
+    if (items.includes('notice')) {
+      stopSources.push(system.watchLog('fail', (line) => {
+        const entry = parseFail(line)
+        if (entry)
+          host?.sense({ kind: 'fail', entry })
+      }, () => host?.lost('notice')))
+    }
   }
 
   const handle = (message: WatchInbound): void => {
@@ -202,7 +214,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       const text = JSON.stringify(stored)
       writing = writing.then(() => system.writeStored(text)).catch(() => send({ v: 1, type: 'desk.log', event: 'state-not-written' }))
     }
-    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput })
+    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, eventsHelper: system.eventsHelper, openLink: system.openLink })
     save()
     for (const message of early.splice(0))
       handle(message)
@@ -247,6 +259,8 @@ if (process.parentPort) {
   /** Hammerspoon draws her head and writes it here. It stays for when Hammerspoon is gone. */
   const menuIcon = join(dirname(file), 'menu-icon.png')
   const osuLogs = join(homedir(), 'Library', 'Application Support', 'osu', 'logs')
+  /** Built beside this file. It is an application of its own, so that macOS asks for it by its name. */
+  const eventsApp = fileURLToPath(new URL('./natsume-events.app', import.meta.url))
   /** The two shortcuts of do-not-disturb write here, as for `watch/focus.lua`. */
   const focusFile = join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'focus')
   let net: typeof ElectronModule.net | undefined
@@ -281,6 +295,8 @@ if (process.parentPort) {
       return { playing: now?.playing ?? false, ...now, netease: true }
     },
     watchOsuLog: line => watchOsuLog(osuLogs, line),
+    eventsHelper: createHelper(eventsApp),
+    openLink: link => void execFile('/usr/bin/open', [link], () => {}),
     // The parent of this process is the application, whose own sound is left out.
     listenBeats: (line, ended) => streamLines(beatsHelper, ['--listen', String(process.pid), String(process.ppid)], line, ended),
     checkBeats: () => run(beatsHelper, ['--check']),

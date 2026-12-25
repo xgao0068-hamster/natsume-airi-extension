@@ -7,7 +7,7 @@ import type { BodyState } from './director'
 import type { PetPart } from './life/petting'
 import type { AccompanyAct } from '../shared/performances'
 import type { OfficialWindow } from './official-windows'
-import type { BeatPermission, DeskQuietReason } from '../shared/desk'
+import type { BeatPermission, DeskQuietReason, Notice } from '../shared/desk'
 import type { MovedItem } from './moved'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
 import type { SummonState } from './raycast-greet'
@@ -22,6 +22,7 @@ import { ACCOMPANY_ACTS, THROW_SPEED } from '../shared/performances'
 import { frameIn } from '../shared/stage-frame'
 import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
+import { Choices } from './choice'
 import { openControlSocket } from './control-socket'
 import { Desk, isDeskCommand } from './desk'
 import { Director } from './director'
@@ -138,6 +139,8 @@ export interface MainLayerDeps {
    * to the Dock edge then. It returns the function that stops the watch.
    */
   onSystemEvent?: (callback: (kind: 'wake' | 'unlock' | 'screens') => void) => () => void
+  /** A notification of the system, for when she cannot say a line. `open`: an application that a click opens. */
+  notify?: (notice: Notice) => void
   /** How long the system has been idle, and whether the screen is locked. It reads nothing else. */
   readIdle?: () => { seconds: number, locked: boolean }
 }
@@ -303,6 +306,9 @@ export class MainLayer {
   private senderMuted: boolean | undefined
   private speech: Speech | undefined
   private desk: Desk | undefined
+  private choices: Choices | undefined
+  /** The file `moved` asks for the card, and her voice is taken over. */
+  private cardMoved = false
   /** The latest reasons why she left a window. They are only read with the `falls` command. */
   private falls: FallEntry[] = []
   private started = false
@@ -547,14 +553,41 @@ export class MainLayer {
         publish: event => this.control?.publishVoice(event),
       })
       await this.speech.start()
-      if (this.disposed)
+      if (this.disposed) {
         this.speech.stop()
-      else
+      }
+      else {
+        if (moved.has('choice'))
+          this.startChoices()
         await this.startDesk(moved)
+      }
     }
     catch (error) {
       this.deps.logger.warn(logLine('voice-start-failed', { error: errorName(error) }))
     }
+  }
+
+  /** The card of choices is shown here, for the sender and for the watchers. */
+  private startChoices(): void {
+    this.cardMoved = true
+    this.choices = new Choices({
+      clock: guardClock(this.deps.clock, this.guard, 'choice-timer'),
+      blocked: () => this.disposed || !this.stageReady || this.quiet || this.fullscreen || !this.effectiveVisible()
+        || this.drag.active || this.motion === 'held' || this.motion === 'air' || this.deps.readIdle?.().locked === true,
+      stage: message => this.postToStage(message),
+      pickDesk: (ticket, id) => this.desk?.pick(ticket, id),
+      answer: (id, pick) => void this.control?.publishDesk({ event: 'choice', id, ...(pick === undefined ? { gone: true } : { pick }) }),
+    })
+  }
+
+  /** The sender shows the notification when it listens, else the application does. */
+  private notify(notice: Notice): void {
+    if (!this.control?.publishDesk({ event: 'notify', ...notice }))
+      this.deps.notify?.(notice)
+  }
+
+  private get choiceTaken(): boolean {
+    return this.cardMoved && this.speech?.taken().includes('voice') === true
   }
 
   /** The settings, when the file `moved` names them. They do not need her voice. */
@@ -665,9 +698,17 @@ export class MainLayer {
             this.director.trigger(line.trigger)
           if (line.face)
             this.director.play({ face: line.face }, PRIORITY.desktop)
+          // The card of an older line goes with it.
+          this.choices?.close(true)
           this.speech.own(line.text, line.japanese, line.voiced, line.aboutMeeting)
           return true
         },
+        card: (ticket, offer) => {
+          // A walk would carry the buttons away from the pointer.
+          if (this.choices?.show({ kind: 'desk', ticket }, offer))
+            this.roaming?.halt()
+        },
+        notify: notice => this.notify(notice),
         watchPower: deps.watchPower && (callback => deps.watchPower!(this.guard('desk-power', callback))),
         watchScreens: deps.watchScreens && (callback => deps.watchScreens!(this.guard('desk-screens', callback))),
       })
@@ -685,6 +726,7 @@ export class MainLayer {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed() || this.quiet || !this.wantVisible || !this.speech?.taken().includes('app-open'))
       return
+    this.choices?.close(true)
     if (this.speech.opened(name))
       this.act('success')
   }
@@ -751,6 +793,7 @@ export class MainLayer {
     this.gate?.stop()
     this.stopDrag()
     this.desk?.stop()
+    this.choices?.stop()
     this.settings?.stop()
     this.speech?.stop()
     this.supervisor?.stop()
@@ -967,6 +1010,10 @@ export class MainLayer {
       case 'chat.open':
         this.openChat()
         return
+      case 'choice.pick':
+        this.roaming?.halt()
+        this.choices?.picked(message.ticket, message.id)
+        return
       case 'stage.fault':
         this.handleStageFault(window, message.message)
     }
@@ -1045,6 +1092,7 @@ export class MainLayer {
     // A subscriber picks the line, shows it, and speaks it.
     if (this.publish('touch'))
       return
+    this.choices?.close(true)
     this.postToStage({ v: 1, type: 'bubble.show', text: HEAD_LINES[this.headLine]! })
     this.headLine = (this.headLine + 1) % HEAD_LINES.length
   }
@@ -1121,8 +1169,10 @@ export class MainLayer {
 
   private reportChatOpen(opened: boolean): void {
     this.deps.logger.info(logLine('chat-open', { opened }))
-    if (!opened)
+    if (!opened) {
+      this.choices?.close(true)
       this.postToStage({ v: 1, type: 'bubble.show', text: CHAT_NOT_FOUND_TEXT })
+    }
   }
 
   private handleStageReady(window: StageWindowPort): void {
@@ -1564,9 +1614,9 @@ export class MainLayer {
       readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
       readStageStats: () => this.readStageStats(),
       readMoved: () => {
-        const moved = [...this.speech?.taken() ?? [], ...this.desk?.taken() ?? [], ...this.settings?.taken() ?? []]
+        const moved: MovedItem[] = [...this.speech?.taken() ?? [], ...(this.choiceTaken ? ['choice' as const] : []), ...this.desk?.taken() ?? []]
         this.desk?.told(moved)
-        return moved
+        return [...moved, ...this.settings?.taken() ?? []]
       },
       readPlaces: () => this.roaming?.status() ?? { places: [], stay: false },
       readBeats: () => ({
@@ -1613,6 +1663,17 @@ export class MainLayer {
     // A voice that is not taken over takes no command of it: the sender goes by `moved`.
     if ((command.type === 'voice-stop' || command.type === 'voice-hold' || command.type === 'voice-config' || command.type === 'voice-gate' || command.type === 'app-open-hold') && !this.speech)
       return false
+    if (command.type === 'choices' || command.type === 'choices-close') {
+      if (!this.choiceTaken || !this.choices)
+        return false
+      if (command.type === 'choices-close') {
+        this.choices.closeSender(command.id)
+        return true
+      }
+      if (this.choices.show({ kind: 'sender', id: command.id }, command))
+        return true
+      return this.wantVisible ? 'quiet' : 'hidden'
+    }
     if (isDeskCommand(command)) {
       if (!this.desk)
         return false
@@ -1666,6 +1727,9 @@ export class MainLayer {
     const menuSwitch = command.type === 'quiet' && quietReason === MENU_QUIET && command.on !== this.quietReasons.has(MENU_QUIET)
     if (menuSwitch && command.on)
       this.director.trigger('hushed')
+    // A new line of the sender takes the card of a watcher away.
+    if (command.type === 'say' || command.type === 'line' || command.type === 'react')
+      this.choices?.closeDesk()
     switch (command.type) {
       case 'line':
         if (this.speech) {
@@ -1690,6 +1754,10 @@ export class MainLayer {
         this.speech?.command(command)
         return
       // These are handled before this switch, also without a window that is ready.
+      case 'choices':
+      case 'choices-close':
+      case 'desk-reminded':
+      case 'events-auth':
       case 'desk':
       case 'desk-config':
       case 'desk-menu':
@@ -2211,6 +2279,9 @@ export class MainLayer {
   /** After a wake, an unlock, or a change of screens, she goes back to the Dock edge. */
   private watchSystem(): void {
     this.stopSystemWatch = this.deps.onSystemEvent?.(this.guard('system-event', (kind: string) => {
+      // The place of a card on the old screens is of no use.
+      if (kind === 'screens')
+        this.choices?.close()
       const window = this.window
       if (this.disposed || !window || window.isDestroyed())
         return

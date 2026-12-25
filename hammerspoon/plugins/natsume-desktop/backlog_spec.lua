@@ -10,6 +10,8 @@ local S = require("plugins.natsume-desktop.say")
 local Ga_GAP = require("plugins.natsume-desktop.watch.game").GAP
 
 local function rig(opts)
+  -- 「说过了」的记录每个场景从空的开始
+  hs.settings.clear("zhimo.natsume.ledger"); require("plugins.natsume.ledger").reset()
   opts = opts or {}
   local t, seq, timers = opts.t or 1000, 0, {}
   local said = {}                                     -- { kind = 条, text = 话 }（真的出了气泡的）

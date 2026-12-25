@@ -14,13 +14,13 @@ Paths are below `hammerspoon/`. A file that no card names is put by what uses it
 | Batch 2 (PRO-1251): status observers. Done | 19 |
 | Music and osu! (PRO-1264). Done | 3 |
 | Batch 3 (PRO-1328): commands, Claude, downloads, osu!, study, tally | 17 |
-| Batch 4 (PRO-1329): reminders, calendar, option cards | 18 |
+| Batch 4 (PRO-1329): reminders, calendar, option cards | 20 |
 | Batch 5 (PRO-1330): menu, clock, keys, WeChat, windows | 20 |
 | Batch 6 (PRO-1331): listening | 64 |
 | Batch 7 (PRO-1332): settings | 12 |
 | Not moved | 77 |
 | Deleted when Hammerspoon stops | 67 |
-| All | 306 |
+| All | 308 |
 
 ### Batch 1 (PRO-1244): voice. Done
 
@@ -62,6 +62,7 @@ Paths are below `hammerspoon/`. A file that no card names is put by what uses it
 | `plugins/natsume-desktop/watch/` | `calendar.lua` `notice.lua` |  |
 | `plugins/natsume-reminders/` | `.gitignore` `init.lua` `offline_notify_spec.lua` `permissions_spec.py` `refresh_spec.lua` `reminders.lua` `reminders.swift` `reminders_spec.lua` `todo_reply_spec.lua` |  |
 | `plugins/natsume-reminders/test/` | `EventKitStub.swift` |  |
+| `plugins/natsume/` | `ledger.lua` `ledger_spec.lua` | new in batch 4: the Hammerspoon side of the list of what is done |
 
 ### Batch 5 (PRO-1330): menu, clock, keys, WeChat, windows
 

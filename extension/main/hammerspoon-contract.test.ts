@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import { MAX_CARD_MS } from '../shared/choices'
 import { deskFlagEntries, senderEventNames } from '../shared/desk'
 import { LIMITS } from '../shared/limits'
 import type { DeskEvent, VoiceEvent } from '../shared/messages'
@@ -57,12 +58,12 @@ describe('the lines that the adapter writes to the control socket', () => {
         types.add(result.value.type)
     }
     // Every command that the adapter can send is in the fixture.
-    expect([...types].sort()).toEqual(['act', 'app-open-hold', 'desk', 'desk-config', 'desk-event', 'desk-facts', 'desk-menu', 'desk-spent', 'hide', 'home', 'line', 'moved', 'open-settings', 'quiet', 'react', 'say', 'setting-set', 'settings-file', 'show', 'size', 'speak', 'subscribe', 'voice-config', 'voice-gate', 'voice-hold', 'voice-stop'])
+    expect([...types].sort()).toEqual(['act', 'app-open-hold', 'choices', 'choices-close', 'desk', 'desk-config', 'desk-event', 'desk-facts', 'desk-menu', 'desk-reminded', 'desk-spent', 'events-auth', 'hide', 'home', 'line', 'moved', 'open-settings', 'quiet', 'react', 'say', 'setting-set', 'settings-file', 'show', 'size', 'speak', 'subscribe', 'voice-config', 'voice-gate', 'voice-hold', 'voice-stop'])
   })
 
   it('carry no field of a window title, a clipboard text, or an app name', async () => {
     const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
-    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting', 'focus', 'game', 'wechat', 'wechatNight', 'studying', 'appQuiet', 'appMore', 'busy', 'chatOpen', 'config', 'kind', 'events', 'tally', 'wechatChat', 'micSelf', 'shown', 'items', 'tip', 'icon'])
+    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting', 'focus', 'game', 'wechat', 'wechatNight', 'studying', 'appQuiet', 'appMore', 'busy', 'chatOpen', 'config', 'kind', 'events', 'tally', 'wechatChat', 'micSelf', 'stuck', 'items', 'ttlMs', 'entries', 'entity', 'shown', 'tip', 'icon'])
     // Only the two commands of the settings carry the place of the settings file and the values of settings.
     const own: Record<string, readonly string[]> = { 'settings-file': ['path', 'read'], 'setting-set': ['values', 'remove'] }
     for (const { label, line } of lines) {
@@ -93,6 +94,7 @@ describe('the lines that the adapter writes to the control socket', () => {
     expect(number('TEXT_UNITS')).toBe(LIMITS.textChars)
     expect(number('NAME_UNITS')).toBe(LIMITS.nameChars)
     expect(number('LINE_BYTES')).toBe(LIMITS.controlLineBytes)
+    expect(number('MAX_CARD_MS')).toBe(MAX_CARD_MS)
     expect(number('MIN_SCALE')).toBe(0.1)
     expect(number('MAX_SCALE')).toBe(4)
   })
@@ -115,13 +117,14 @@ describe('the lines that the adapter writes to the control socket', () => {
   it('knows the same flags and words of the watchers as the extension', async () => {
     const source = await readFile(join(root, 'plugins', 'natsume', 'control.lua'), 'utf8')
     const table = (name: string) => new RegExp(`C\\.${name} = \\{([^}]*)\\}`).exec(source)?.[1] ?? ''
-    // `micSelf` is not in the list: it is sent only to an extension that has the meeting watcher.
-    expect([...table('DESK_FLAGS').matchAll(/"(\w+)"/g)].map(match => match[1])).toEqual(Object.keys(deskFlagEntries).filter(key => key !== 'micSelf'))
+    // `micSelf` and `stuck` are not in the list: each is sent only to an extension that has its watcher.
+    expect([...table('DESK_FLAGS').matchAll(/"(\w+)"/g)].map(match => match[1])).toEqual(Object.keys(deskFlagEntries).filter(key => key !== 'micSelf' && key !== 'stuck'))
     expect(source).toContain('"micSelf"')
-    expect([...table('DESK_EVENTS').matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual(['said', 'mark', 'ask', 'nag', 'state', 'pick'])
+    expect(source).toContain('"stuck"')
+    expect([...table('DESK_EVENTS').matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual(['said', 'mark', 'ask', 'nag', 'state', 'pick', 'reminded', 'notify', 'choice'])
     expect([...table('DESK_EVENT_NAMES').matchAll(/(?:\["([\w-]+)"\]|(\w+)) = true/g)].map(match => match[1] ?? match[2])).toEqual([...senderEventNames])
     // The client reads an event word as letters only.
-    const events = [{ event: 'said', kind: 'meal' }, { event: 'mark', key: 'greetDay', value: '2026-11-02' }, { event: 'ask', id: 1, what: 'greet' }, { event: 'nag', sit: true, meal: false }, { event: 'state', meeting: true, focus: false }, { event: 'pick', id: 'hide' }] satisfies DeskEvent[]
+    const events = [{ event: 'said', kind: 'meal' }, { event: 'mark', key: 'greetDay', value: '2026-11-02' }, { event: 'ask', id: 1, what: 'greet' }, { event: 'nag', sit: true, meal: false }, { event: 'state', meeting: true, focus: false }, { event: 'pick', id: 'hide' }, { event: 'reminded', h: '2b0dee9d', t: 1 }, { event: 'notify', title: '到点了', body: '交报告' }, { event: 'choice', id: 1, pick: 'done' }] satisfies DeskEvent[]
     for (const event of events)
       expect(event.event).toMatch(/^[a-z]+$/)
   })
