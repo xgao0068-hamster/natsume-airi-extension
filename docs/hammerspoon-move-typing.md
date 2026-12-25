@@ -1,7 +1,7 @@
 # The rest of what she notices: typing, the question to the model, an event by voice (PRO-1340)
 
 This is the checklist for three things that the retire table of PRO-1332 listed as stopping with Hammerspoon,
-and for the brightness gesture. All `file:line` numbers are those of commit `066b15d`. `N` is
+and for the brightness gesture. All `file:line` numbers are those of commit `25a6c50`. `N` is
 `natsume-desktop/notice.lua`, `W` is `natsume-desktop/watch/notice.lua`, `R` is
 `natsume-reminders/reminders.lua`, and `S` is `natsume-desktop/watch/screen.lua`.
 
@@ -54,10 +54,10 @@ and for the brightness gesture. All `file:line` numbers are those of commit `066
 
 ## An event by voice (`R:338-390`)
 
-Part 7 of batch 6 (PRO-1331) does this with the rest of the voice commands: the skill `add_event` through
+Part 7 of batch 6 (PRO-1331, PR #99, open) does this with the rest of the voice commands: the skill `add_event` through
 `natsume-events.app` (**夏目提醒（AIRI）**), with the preview, the default length (`reminders.eventMinutes`), the
 early alert (`reminders.eventAlert`), and the line that names where to grant Calendars. It is not on the base of
-this change, and nothing here adds a second one. Two points to check there:
+this change, and nothing here adds a second one. Two points to check there (read at its head `fa38747`):
 
 - No case is about `add_event` itself.
 - Hammerspoon reads the calendar again right after it added an event (`R:345`). The watchers of the extension
