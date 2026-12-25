@@ -478,7 +478,8 @@ function acting(name: ActionName, ...phases: Array<readonly [number, Look]>): Pa
   const looks = phases.map(([at, look]) => [at, typeof look === 'string' ? FACES[look].channels : look] as const)
   const channels = new Set(looks.flatMap(([, look]) => Object.keys(look) as Channel[]).filter(channel => !CHANNEL_GROUPS[channel]))
   const share = (ms: number): number => ms / ACTION_MS[name]
-  const smiles = phases.map(([, look]) => typeof look === 'string' ? SMILE_TIERS[look] !== undefined : (look.eyeSmile ?? 0) > 0)
+  // A look of its own is a smile when it has smiling lids or the lifted corner of `smiling()`.
+  const smiles = phases.map(([, look]) => typeof look === 'string' ? SMILE_TIERS[look] !== undefined : (look.eyeSmile ?? 0) > 0 || (look.cornerL ?? 0) > 0)
   // The last one goes slowly only where it has the time to come in slowly first.
   const [lastAt] = looks.at(-1)!
   const slowOut = smiles.at(-1) && 1 - share(SMILE_OUT_MS) - lastAt >= share(SMILE_IN_MS)
