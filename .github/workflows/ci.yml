@@ -58,3 +58,6 @@ jobs:
         run: |
           python3 -m unittest discover -s tools/migration -p 'test_*.py'
           node --test tools/migration/memory_plan.test.mjs
+      - name: Specs that are not run here
+        if: ${{ !cancelled() }}
+        run: echo 'Not run, scripts/keyword-tokens-spec.py. It needs macOS with swiftc, a Python with sherpa-onnx, and the downloaded keyword model.'
