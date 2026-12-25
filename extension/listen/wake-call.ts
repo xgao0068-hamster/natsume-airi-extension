@@ -8,7 +8,7 @@
  * The log has the route and the number of characters. It never has the words.
  */
 import type { Scheduler } from '../watch/say'
-import type { LiveSession, Recognized, Recognizer, VoiceBank } from './recognition'
+import type { LiveSession, Recognizer, Transcript, VoiceBank } from './recognition'
 import type { Turn } from './turn'
 import type { WakeConfig } from './wake-config'
 import type { SplitWakeWord, WakeSplit } from './wake-word'
@@ -215,7 +215,7 @@ export class NameCall {
         if (call.phase === 'hear')
           this.done(call, '识别没成')
       },
-    })
+    }, { call: true })
     // No word at all: without a live engine the whole recording is recognized; with one it was noise. A local
     // Whisper often finds no end of a sentence while a song plays, so it also gets the whole recording.
     this.timer(call, 'fall', NO_WORDS_SECONDS, () => {
@@ -310,7 +310,7 @@ export class NameCall {
         this.stop('没有在线识别')
         return
       }
-      call.live.finish(call.file, result => this.recognized(call, result), call.peak)
+      call.live.finish(call.file, result => this.recognized(call, result), { peak: call.peak })
     }
     call.afterEnd = go
     if (call.streamEnded) {
@@ -321,14 +321,14 @@ export class NameCall {
     this.timer(call, 'end', 1, go)
   }
 
-  private recognized(call: Call, result: Recognized): void {
+  private recognized(call: Call, result: Transcript): void {
     if (this.call !== call || call.phase !== 'think')
       return
     const { log, bank, time, tip, config, hearer } = this.deps
     const file = call.file
     call.file = undefined
     if (file)
-      time.after(0.5, () => bank.keep(file, { mode: 'wake', text: result.text, engine: result.engine, error: result.error }))
+      time.after(0.5, () => bank.take(file, { mode: 'wake', text: result.text, engine: result.engine, error: result.error }))
     if (result.error) {
       log('wake.check', { n: call.n, error: result.error, engine: result.engine })
       if (result.error === 'no_speech') {

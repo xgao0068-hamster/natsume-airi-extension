@@ -10,7 +10,8 @@ import type { Scheduler } from '../watch/say'
 import type { Hearer } from './hear'
 import type { PermissionState } from './permissions'
 import type { TalkConfig } from './talk-config'
-import type { LiveTranscription, Microphone, Recognizer, Recording, Transcript, VoiceBank } from './talk-ports'
+import type { LiveSession, Recognizer, Transcript, VoiceBank } from './recognition'
+import type { Microphone, Recording } from './talk-ports'
 import type { Turn } from './turn'
 
 export const TIPS = Object.freeze({
@@ -58,7 +59,7 @@ interface Hold {
   /** The input field that had the focus at the press of a dictation. */
   target?: Promise<number | undefined>
   recording?: Recording
-  live?: LiveTranscription
+  live?: LiveSession
   /** Words of the live transcription are on the screen. */
   words: boolean
   /** Held for `hold` seconds. A shorter press is a tap. */
@@ -71,6 +72,8 @@ export class TalkKey {
   private readonly deps: TalkKeyDeps
   private hold: Hold | undefined
   private lastTap: number | undefined
+  /** The recordings that were released and are not closed yet. */
+  private closing = 0
   /** A press and a discard each start a new one. A result of an older one does nothing. */
   private sequence = 0
 
@@ -81,6 +84,11 @@ export class TalkKey {
   /** While the key is down, she does not start to speak. */
   holding(): boolean {
     return this.hold !== undefined
+  }
+
+  /** The key is down, or the microphone still writes a recording of it or of a dictation. */
+  busy(): boolean {
+    return this.hold !== undefined || this.closing > 0
   }
 
   down(): void {
@@ -182,11 +190,13 @@ export class TalkKey {
     const { tip, recognizer } = this.deps
     tip.show('listen', hold.dictation ? TIPS.dictate : TIPS.listen)
     const sequence = this.sequence
-    hold.live ??= recognizer.live(hold.recording!.path, (final, pending) => {
-      if (sequence !== this.sequence || final + pending === '')
-        return
-      hold.words = true
-      tip.live(final, pending)
+    hold.live ??= recognizer.live(hold.recording!.path, {
+      text: (final, pending) => {
+        if (sequence !== this.sequence || final + pending === '')
+          return
+        hold.words = true
+        tip.live(final, pending)
+      },
     })
   }
 
@@ -225,8 +235,10 @@ export class TalkKey {
       stop()
     const sequence = this.sequence
     const recording = hold.recording!
+    this.closing += 1
     this.deps.time.after(this.deps.config().tail, () => {
       if (recording.ended) {
+        this.closing -= 1
         hold.live?.cancel()
         if (sequence === this.sequence) {
           this.deps.turn.event('cancel')
@@ -234,7 +246,10 @@ export class TalkKey {
         }
         return
       }
-      this.deps.microphone.close(recording, peak => this.transcribe(hold, sequence, recording.path, peak))
+      this.deps.microphone.close(recording, (peak) => {
+        this.closing -= 1
+        this.transcribe(hold, sequence, recording.path, peak)
+      })
     })
   }
 
@@ -247,7 +262,7 @@ export class TalkKey {
         tip.show('think', TIPS.think)
     }
     let completed = false
-    recognizer.finish({ path, live: hold.live, dictation: hold.dictation, peak }, (result) => {
+    const done = (result: Transcript): void => {
       if (completed)
         return
       completed = true
@@ -255,7 +270,12 @@ export class TalkKey {
       if (sequence !== this.sequence)
         return
       this.heard(hold, result)
-    })
+    }
+    const options = { dictation: hold.dictation, peak }
+    if (hold.live)
+      hold.live.finish(path, done, options)
+    else
+      recognizer.recognize(path, done, options)
   }
 
   private heard(hold: Hold, result: Transcript): void {
