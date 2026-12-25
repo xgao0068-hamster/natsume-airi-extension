@@ -1,0 +1,237 @@
+/**
+ * When the shared settings are synced, and what the settings window says about it: a minute after the start,
+ * a minute after the last change of a synced file, every half hour, and when you ask. One run at a time; what
+ * comes while it runs is done by one more run after it.
+ *
+ * A log line has the kind of the result and file names only.
+ */
+import type { Clock, Logger, TimerHandle } from '../main/ports'
+import type { Choice, OfflineWhy, OffWhy, ShownConflict, StopWhy, SyncResult } from './checkout'
+
+import { errorName, logLine } from '../main/ports'
+import { PrefsCheckout } from './checkout'
+import { LEGACY_NAMES } from './merge'
+
+export const FIRST_MS = 60_000
+export const QUIET_MS = 60_000
+export const EVERY_MS = 30 * 60_000
+
+export interface SyncPanel {
+  /** The folder is a checkout that is synced. */
+  on: boolean
+  busy: boolean
+  /** Why it is off, or what was wrong the last time. Empty when all is well. */
+  note: string
+  /** When it last worked. */
+  last: string
+  conflicts: Array<{ id: string, file: string, item: string, mine: string, theirs: string }>
+}
+
+const OFF: Readonly<Record<OffWhy, string>> = {
+  'no-checkout': '没开：设置文件所在的文件夹不是设置检出（怎么建见扩展仓库 docs/settings-sync.md）。',
+  'branch': '没开：设置检出不在 prefs 分支上。',
+  'upstream': '没开：设置检出的 prefs 分支没有上游。',
+}
+
+const STOPPED: Readonly<Record<StopWhy, string>> = {
+  'merging': '停下了：设置检出在合并中，先手动处理完。',
+  'rebasing': '停下了：设置检出在变基中，先手动处理完。',
+  'busy': '停下了：另一个 git 正在用设置检出，或留下了 index.lock。',
+  'unknown-state': '停下了：设置检出有没做完的 git 操作。',
+  'broken-file': '停下了：{file} 不是合法的 JSON，改好再同步。',
+  'broken-remote': '停下了：另一台推上来的 {file} 读不了。',
+  'not-a-file': '停下了：{file} 不是普通文件。',
+  'manual': '停下了：{file} 两边都改了，要手动合。',
+  'local-changes': '停下了：设置检出里别的文件有没提交的改动，会和拉下来的撞上。',
+  'unrelated': '停下了：本机和远端的 prefs 没有共同历史。',
+  'state-file': '停下了：同步记录（git 目录里的 natsume-sync.json）读不了。',
+  'identity': '停下了：这台的 git 还没设名字和邮箱。',
+  'git': '停下了：git 出错了。',
+}
+
+const OFFLINE: Readonly<Record<OfflineWhy, string>> = {
+  'network': '这次没连上，下次再试。',
+  'login': '这次没登录上远端，下次再试。',
+  'timeout': '这次超时了，下次再试。',
+  'rejected': '这次推送被拒，下次再试。',
+  'no-remote-branch': '远端还没有 prefs 分支。',
+}
+
+export function noteOf(result: SyncResult | undefined): string {
+  if (!result || result.state === 'ok')
+    return ''
+  if (result.state === 'off')
+    return OFF[result.why]
+  if (result.state === 'offline')
+    return OFFLINE[result.why]
+  return STOPPED[result.why].replace('{file}', result.file ?? '')
+}
+
+function shown(file: string, value: unknown): string {
+  if (value === undefined)
+    return file === 'settings.json' || file === LEGACY_NAMES['settings.json'] ? '（回到默认）' : '（删掉了）'
+  const text = JSON.stringify(value)
+  return text.length > 60 ? `${text.slice(0, 59)}…` : text
+}
+
+export function conflictRows(conflicts: readonly ShownConflict[]): SyncPanel['conflicts'] {
+  return conflicts.map(item => ({
+    id: item.id,
+    file: item.file,
+    item: item.path.join(' › '),
+    mine: shown(item.file, item.mine),
+    theirs: shown(item.file, item.theirs),
+  }))
+}
+
+export function timeText(at: number | undefined): string {
+  if (at === undefined)
+    return '还没有'
+  const date = new Date(at)
+  const two = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日 ${two(date.getHours())}:${two(date.getMinutes())}`
+}
+
+export interface SyncOptions {
+  checkout: PrefsCheckout
+  clock: Clock
+  logger: Logger
+  /** What the window shows changed. */
+  redraw: () => void
+  /** A run wrote these files here. */
+  applied: (files: readonly string[]) => void
+}
+
+export class SyncSchedule {
+  private first: TimerHandle | undefined
+  private quiet: TimerHandle | undefined
+  private every: TimerHandle | undefined
+  private running: Promise<void> | undefined
+  private again = false
+  private stopped = false
+  private result: SyncResult | undefined
+  private lastOk: number | undefined
+  private conflicts: ShownConflict[] = []
+  private told = ''
+
+  constructor(private readonly options: SyncOptions) {}
+
+  start(): void {
+    this.first = this.options.clock.setTimeout(() => void this.run(), FIRST_MS)
+    this.tick()
+    void this.refresh()
+  }
+
+  stop(): void {
+    this.stopped = true
+    for (const timer of [this.first, this.quiet, this.every])
+      this.options.clock.clearTimeout(timer)
+  }
+
+  /** A synced file changed. The run waits until the changes have stopped for a while. */
+  touched(): void {
+    if (this.stopped)
+      return
+    this.options.clock.clearTimeout(this.quiet)
+    this.quiet = this.options.clock.setTimeout(() => void this.run(), QUIET_MS)
+  }
+
+  run(): Promise<void> {
+    if (this.stopped)
+      return Promise.resolve()
+    if (this.running) {
+      this.again = true
+      return this.running
+    }
+    this.running = this.loop().finally(() => {
+      this.running = undefined
+      this.options.redraw()
+    })
+    this.options.redraw()
+    return this.running
+  }
+
+  async choose(id: string, choice: Choice): Promise<void> {
+    try {
+      const done = await this.options.checkout.choose(id, choice)
+      await this.refresh()
+      if (!done)
+        return
+      if (choice === 'theirs')
+        this.options.applied([])
+      await this.run()
+    }
+    catch (error) {
+      this.options.logger.warn(logLine('settings-sync-failed', { error: errorName(error) }))
+    }
+  }
+
+  /** Reads what is held and whether the folder is synced, without a run. */
+  async refresh(): Promise<void> {
+    try {
+      const view = await this.options.checkout.view()
+      this.conflicts = view.conflicts
+      this.lastOk = view.lastOk ?? this.lastOk
+      if (view.problem)
+        this.result = view.problem
+      else if (this.result?.state === 'off')
+        this.result = undefined
+    }
+    catch (error) {
+      this.options.logger.warn(logLine('settings-sync-failed', { error: errorName(error) }))
+    }
+    if (!this.stopped)
+      this.options.redraw()
+  }
+
+  panel(): SyncPanel {
+    return {
+      on: this.result?.state !== 'off',
+      busy: this.running !== undefined,
+      note: noteOf(this.result),
+      last: timeText(this.lastOk),
+      conflicts: conflictRows(this.conflicts),
+    }
+  }
+
+  private tick(): void {
+    this.every = this.options.clock.setTimeout(() => {
+      this.tick()
+      void this.run()
+    }, EVERY_MS)
+  }
+
+  private async loop(): Promise<void> {
+    do {
+      this.again = false
+      let result: SyncResult
+      try {
+        result = await this.options.checkout.sync()
+      }
+      catch (error) {
+        this.options.logger.warn(logLine('settings-sync-failed', { error: errorName(error) }))
+        result = { state: 'stopped', why: 'git' }
+      }
+      this.result = result
+      this.log(result)
+      await this.refresh()
+      if (result.state === 'ok' && result.changed.length > 0 && !this.stopped)
+        this.options.applied(result.changed)
+    } while (this.again && !this.stopped)
+  }
+
+  /** A line when the result is another one than the last time, or files were written. */
+  private log(result: SyncResult): void {
+    const files = result.state === 'ok' ? result.changed.join(',') : result.state === 'stopped' ? result.file ?? '' : ''
+    const line = logLine('settings-sync', {
+      state: result.state,
+      ...(result.state === 'ok' ? {} : { why: result.why }),
+      ...(files === '' ? {} : { files }),
+    })
+    const written = result.state === 'ok' && result.changed.length > 0
+    if (line === this.told && !written)
+      return
+    this.told = line
+    this.options.logger.info(line)
+  }
+}

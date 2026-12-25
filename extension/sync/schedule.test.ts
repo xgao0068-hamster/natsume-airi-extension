@@ -1,0 +1,127 @@
+import type { PrefsCheckout, ShownConflict, SyncResult } from './checkout'
+
+import { describe, expect, it } from 'vitest'
+
+import { FakeClock, flush, MemoryLogger } from '../main/test-support'
+import { conflictRows, EVERY_MS, FIRST_MS, noteOf, QUIET_MS, SyncSchedule, timeText } from './schedule'
+
+function setup() {
+  const clock = new FakeClock()
+  const logger = new MemoryLogger()
+  const runs: Array<(result: SyncResult) => void> = []
+  const view: { conflicts: ShownConflict[], problem?: SyncResult } = { conflicts: [] }
+  const applied: string[][] = []
+  const checkout = {
+    sync: () => new Promise<SyncResult>(resolve => runs.push(resolve)),
+    view: async () => view,
+    choose: async () => true,
+  } as unknown as PrefsCheckout
+  const schedule = new SyncSchedule({ checkout, clock, logger, redraw: () => {}, applied: files => applied.push([...files]) })
+  const finish = async (result: SyncResult = { state: 'ok', changed: [] }): Promise<void> => {
+    runs.at(-1)!(result)
+    await flush()
+  }
+  return { clock, logger, runs, view, applied, schedule, finish }
+}
+
+describe('when the settings are synced', () => {
+  it('runs a minute after the start and every half hour', async () => {
+    const t = setup()
+    t.schedule.start()
+    t.clock.advance(FIRST_MS - 1)
+    expect(t.runs).toHaveLength(0)
+    t.clock.advance(1)
+    expect(t.runs).toHaveLength(1)
+    await t.finish()
+    t.clock.advance(EVERY_MS - FIRST_MS)
+    expect(t.runs).toHaveLength(2)
+    await t.finish()
+    t.clock.advance(EVERY_MS)
+    expect(t.runs).toHaveLength(3)
+  })
+
+  it('waits until the changes have stopped for a minute', () => {
+    const t = setup()
+    t.schedule.touched()
+    t.clock.advance(QUIET_MS - 1)
+    t.schedule.touched()
+    t.clock.advance(QUIET_MS - 1)
+    expect(t.runs).toHaveLength(0)
+    t.clock.advance(1)
+    expect(t.runs).toHaveLength(1)
+  })
+
+  it('runs one at a time, and once more for what came meanwhile', async () => {
+    const t = setup()
+    void t.schedule.run()
+    void t.schedule.run()
+    void t.schedule.run()
+    expect(t.runs).toHaveLength(1)
+    expect(t.schedule.panel().busy).toBe(true)
+    await t.finish()
+    expect(t.runs).toHaveLength(2)
+    await t.finish()
+    expect(t.runs).toHaveLength(2)
+    expect(t.schedule.panel().busy).toBe(false)
+  })
+
+  it('gives the written files on, and logs file names and the kind of the result only', async () => {
+    const t = setup()
+    void t.schedule.run()
+    await t.finish({ state: 'ok', changed: ['settings.json'] })
+    expect(t.applied).toEqual([['settings.json']])
+    t.view.conflicts = [{ id: 'x', file: 'private-vocab.json', path: ['words'], mine: ['MARKER-mine'], theirs: ['MARKER-theirs'] }]
+    void t.schedule.run()
+    await t.finish({ state: 'stopped', why: 'manual', file: 'rules.md' })
+    expect(t.logger.lines).toEqual([
+      '[natsume] settings-sync state=ok files=settings.json',
+      '[natsume] settings-sync state=stopped why=manual files=rules.md',
+    ])
+    expect(t.schedule.panel().conflicts).toMatchObject([{ mine: '["MARKER-mine"]', theirs: '["MARKER-theirs"]' }])
+  })
+
+  it('does not log the message of an error', async () => {
+    const logger = new MemoryLogger()
+    const checkout = {
+      sync: async () => {
+        throw new Error('MARKER at /home/user/place')
+      },
+      view: async () => ({ conflicts: [] }),
+    } as unknown as PrefsCheckout
+    await new SyncSchedule({ checkout, clock: new FakeClock(), logger, redraw: () => {}, applied: () => {} }).run()
+    expect(logger.text).not.toContain('MARKER')
+  })
+
+  it('runs nothing after it is stopped', () => {
+    const t = setup()
+    t.schedule.start()
+    t.schedule.touched()
+    t.schedule.stop()
+    t.clock.advance(EVERY_MS * 2)
+    expect(t.runs).toHaveLength(0)
+  })
+})
+
+describe('what the window is told', () => {
+  it('says why it is off, and what was wrong', async () => {
+    const t = setup()
+    t.view.problem = { state: 'off', why: 'branch' }
+    await t.schedule.refresh()
+    expect(t.schedule.panel()).toMatchObject({ on: false, last: '还没有' })
+    expect(t.schedule.panel().note).toContain('prefs 分支')
+    expect(noteOf({ state: 'stopped', why: 'broken-file', file: 'settings.json' })).toContain('settings.json')
+    expect(noteOf({ state: 'offline', why: 'network' })).toContain('下次再试')
+    expect(noteOf({ state: 'ok', changed: [] })).toBe('')
+  })
+
+  it('shows the values of a held item', () => {
+    expect(conflictRows([
+      { id: 'a', file: 'settings.json', path: ['desktop.sitMinutes'], theirs: 90 },
+      { id: 'b', file: 'voice-vocabulary.json', path: ['apps', 'Example'], mine: ['x'.repeat(80)] },
+    ])).toEqual([
+      { id: 'a', file: 'settings.json', item: 'desktop.sitMinutes', mine: '（回到默认）', theirs: '90' },
+      { id: 'b', file: 'voice-vocabulary.json', item: 'apps › Example', mine: expect.stringMatching(/^\["x+…$/), theirs: '（删掉了）' },
+    ])
+    expect(timeText(new Date(2026, 0, 2, 3, 4).getTime())).toBe('1 月 2 日 03:04')
+  })
+})

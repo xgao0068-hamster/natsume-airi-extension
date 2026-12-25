@@ -21,6 +21,8 @@ import { pathToFileURL } from 'node:url'
 
 import { AIRI_CHAT_STATES } from '../shared'
 import { runProgram } from '../settings/run'
+import { createGit } from '../sync/git'
+import { systemClock } from './ports'
 import { fillAiriChatComposer, focusAiriChatComposer, prepareAiriChat } from './airi-chat'
 import { readAiriChatState } from './airi-chat-state'
 import { installSessionGuard, removeSessionGuard } from './airi-session-guard'
@@ -617,6 +619,9 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       cacheDir: join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'tts'),
       logsDir: join(homedir(), 'Library', 'Logs', 'zhimo-natsume'),
       pickApp,
+      // The same folder as the one of the old update script and of `core/paths.lua`.
+      prefsDir: join(homedir(), '.local', 'state', '纸墨', '偏好'),
+      sync: { git: folder => createGit(folder), clock: systemClock },
     },
     menu: {
       home: homedir(),

@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Settings, validSettingsPath } from './settings'
-import { MemoryLogger } from './test-support'
+import { FakeClock, MemoryLogger } from './test-support'
 
 const cleanups: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -266,5 +266,36 @@ describe('the settings in the main layer', () => {
     t.settings.change({ 'desktop.tea': false })
     await t.settings.idle()
     expect(t.states).toHaveLength(drawn)
+  })
+
+  it('takes the settings of the shared preferences when nobody says a place, and only then', async () => {
+    const t = await setup({ text: '{"desktop.sitMinutes": 90}' })
+    t.deps.prefsDir = join(t.folder, 'none')
+    await t.make()
+    expect(t.logger.text).toContain('settings-no-file')
+    t.deps.prefsDir = t.folder
+    const taken = await t.make()
+    expect(taken.taken()).toEqual(['settings'])
+    expect(t.calls.desk.at(-1)).toEqual({ sitMinutes: 90 })
+    // A place that is said later is the one that counts.
+    const other = join(t.folder, 'elsewhere', 'settings.json')
+    expect(taken.setFile(other)).toBe(true)
+    await taken.idle()
+    const again = await t.make()
+    expect(again.taken()).toEqual(['settings'])
+    expect(JSON.parse(await readFile(t.deps.statePath, 'utf8')).file.path).toBe(other)
+  })
+
+  it('tells the window why a folder that is not a checkout is not synced, without running git', async () => {
+    const t = await setup()
+    const git = vi.fn()
+    t.deps.sync = { git: () => git, clock: new FakeClock() }
+    const settings = await t.make()
+    settings.setFile(t.path)
+    settings.open()
+    await t.handlers()!.message({ type: 'ready' })
+    await vi.waitFor(() => expect(t.last().sync?.note).toContain('没开'))
+    expect(t.last().sync?.on).toBe(false)
+    expect(git).not.toHaveBeenCalled()
   })
 })
