@@ -27,7 +27,7 @@ access. The main layer owns the window, its place, and its size.
 | `speech.start`, `speech.stop` | Opens and closes the mouth for the announced time. The mouth does not follow the real voice. The channel has no sound level. |
 | `bubble.show`, `bubble.hide` | Shows the text, or hides it. |
 | `visibility.set` | Stops drawing while the window is hidden. |
-| `walk.set` | Shows her side while her window moves along an edge: `dir`, the frame of the step, and the speed. `dir` 0 ends the walk. See "Walking" below. |
+| `walk.set` | Shows her side while her window moves along an edge: `dir`, the frame of the step, the speed, whether the frame is one of the loop (`loop`), and the gait (`pace`). `dir` 0 ends the walk. See "Walking" below. |
 | `motion.set` | Shows a pose for what her body does: `held` (with the speed of the pointer), `sitting` (with `board`), `air` (with the speed), `landing`, or `standing`. `impact` is a hit, and `calm` asks for no movement of the stage's own. See below. |
 | `seat.hint` | The line of the seat while she is held: `hint` is dashed, `sure` is solid, `off` hides it. The ends and the height are in screen points, so the page keeps the line still while its own window moves. |
 
@@ -227,13 +227,28 @@ the stage draws at its moving rate.
 ## Walking
 
 `walk-view.ts`. While she walks the side model of that direction shows, whatever the body yaw and the actions ask
-for. Her weight moves first, then the step begins. The frame of the step (`ParamWalkPhase`) comes from the body
-with each move of the window, and the stage does not go on with it by itself: the planted foot goes back in the art
-by 400 canvas pixels in a cycle, and the window goes forward by as much. So nothing else moves the figure while she
-walks. The hair and the skirt feel a small bounce and the way of the window. After a walk that she ended she turns
-to the front and wobbles a little. A move to a song (`groove.ts`) waits until the walk and the wobble are over, so
-the two never add up. The side models have no drawn features (`drawn-face-layer.ts` needs the meshes of the front
-face), so none of them shows while she walks.
+for.
+
+- **The turn.** From the front she turns to her side through the three-quarter direction of that side, and back the
+  same way. Each direction shows for 120 ms, and each change takes 50 ms at most, with her eyes shut over it, so
+  two bodies never show for long. The turn is over before the first step. A walk that she ends herself stands on
+  its side a moment before she turns back; one that is cut short turns back at once. A turn to the other side goes
+  through the front. A lift, a throw, or a seat ends the turn at once, and so does an action that answers you.
+- **The step.** The frame (`ParamWalkPhase`) comes from the body with each move of the window, and the stage does
+  not go on with it by itself: the planted foot goes back in the art by 400 canvas pixels in a cycle, and the window
+  goes forward by as much. `loop` in the same message sets `ParamWalkLoop`: the way with two equal steps, from the
+  middle of the first cycle to the middle of the last. Art without this parameter walks as before. A cut walk keeps
+  its frame and its way until the side is off the screen.
+- **The upper body.** After the turn her weight moves to the side that she walks to. She leans that way a little,
+  and on the sides her body is low where a foot comes down and high where she stands on one, her head follows a
+  little later, and she rocks once to each side in a cycle, with the head taking some of it back. A hurry makes all
+  of it larger, sleep smaller (`pace` in the message). With reduced motion only the steps move. The side models have
+  no parameters for the arms, so her folded hands go with her body.
+
+So nothing else moves the figure while she walks. The hair and the skirt feel the move of the body and the way of the
+window. After a walk that she ended she wobbles a little. A move to a song (`groove.ts`) waits until the turn and the
+wobble are over, so the two never add up. The side models have no drawn features (`drawn-face-layer.ts` needs the
+meshes of the front face), so none of them shows while she walks.
 
 ## The offline preview
 
@@ -243,7 +258,8 @@ desktop of three displays with a few windows: 「丢起来」 runs the body proc
 and a drag with the mouse in the stage picks her up there. 「日常」 plays each scene of her own, one by one.
 「自己换地方」 runs her trips there: it draws her places, where she goes next, and why. 「走路」 walks her left and
 right, a click on the small desktop walks her there, and the stage can follow her window over fixed marks, to see
-whether the planted foot slips. 「质感」 turns the shadow,
+whether the planted foot slips; she can also walk on the spot without end, and at a quarter of the speed, to look
+at her steps. 「质感」 turns the shadow,
 the order of the face, the rhythm, the breath, the skirt, the light of the hour, the speed lines, the soft pieces,
 the air, the soft touch, and each light on her hair and cloth off and on, to record the two next to each other. It reads the
 Cubism Core from the installed official app (`--app`) and keeps it in memory. It is not part of the build.

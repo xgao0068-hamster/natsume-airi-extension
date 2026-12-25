@@ -145,7 +145,7 @@ and stays there for 3 seconds, the body sends `body.in-the-way`.
 
 A way along the edge that she stands on is walked, not hopped (`walk.ts`), when `body.world` has `stride`, the way
 of one cycle of her step, and `body.go` has no `noWalk`. The window and the frame of the step go out in one
-`body.frame`, in `walk`. A walk ends at once, where she is, when the window under her moves or closes, a window in front hides the rest of the way, or
+`body.frame`, in `walk`, with whether the frame is one of the loop with two equal steps and how she goes. A walk ends at once, where she is, when the window under her moves or closes, a window in front hides the rest of the way, or
 anything above takes her off. `body.go-stop` with `sit` sits her down where she is, on a top edge with a seat.
 
 ### What the follower is told

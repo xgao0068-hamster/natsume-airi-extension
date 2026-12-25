@@ -298,7 +298,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
           seatView.clearHint()
         return
       case 'walk.set':
-        stage.setWalk(message.dir, message.phase, message.speed)
+        stage.setWalk(message.dir, message.phase, message.speed, message.loop, message.pace)
         return
       case 'motion.jolt':
         stage.jolt(message.vx, message.vy)

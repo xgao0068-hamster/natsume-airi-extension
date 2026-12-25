@@ -303,6 +303,10 @@ how far one cycle of it goes at her size, and the body moves her window by the s
 on its place. A walk is a whole number of cycles, so it ends within half a cycle of the place. About one cycle
 goes in a second, faster in a hurry and slower when she is sleepy. A walk counts as a trip.
 
+The art has two ways of the step: one that starts and ends with both feet together, and a loop with two equal
+steps. They are the same in the middle of a cycle only, so the body names the loop from the middle of the first
+cycle to the middle of the last, with the frame of the step (`walk.ts`).
+
 While a song plays or osu! is in front she takes no walk: the `walk` command is refused, and a trip goes by jumps
 (`body.go` with `noWalk`). A walk that already runs when a song begins goes to its end, and she does not move to
 the song while she is on a trip.

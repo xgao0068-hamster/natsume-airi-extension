@@ -9,6 +9,7 @@ import type { Director } from '../../main/director'
 import type { StageInbound, StageOutbound } from '../../shared/messages'
 
 import { createCharacter } from '../../body/character'
+import { CADENCE, loopAt, WALK } from '../../body/walk'
 import { DragTracker, withSway } from '../../main/drag-tracker'
 import { THROW_SPEED } from '../../shared/performances'
 import { frameIn, windowSizeFor } from '../../shared/stage-frame'
@@ -27,6 +28,8 @@ const SCALE = 1 / 6
 const TRAIL_SECONDS = 4
 const SNAPSHOT_MS = 50
 const AIR_SEND_MS = 33
+/** The share of the usual speed that the slow motion of the walk runs at. */
+const SLOW = 0.25
 
 interface Win { id: number, x: number, y: number, w: number, h: number }
 
@@ -81,6 +84,64 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
     timers.add(id)
   }
 
+  /** The clock of the body, in milliseconds, which can go slower so that her steps can be looked at. */
+  let clock = { real: performance.now(), body: performance.now(), rate: 1 }
+  const bodyNow = (): number => clock.body + (performance.now() - clock.real) * clock.rate
+  /** She walks on the spot, one cycle after another. Her window does not move. */
+  let spot: { dir: -1 | 1, gone: number, cycles: number, at: number } | undefined
+  let spotDir: -1 | 1 = 1
+
+  function spotTick(now: number): void {
+    if (!spot)
+      return
+    // Nothing moves before `at`: she turns to her side first.
+    const elapsed = Math.min(0.1, Math.max(0, now - spot.at) / 1000)
+    spot.at = Math.max(spot.at, now)
+    const cadence = CADENCE.usual * clock.rate
+    spot.gone = Math.min(spot.cycles, spot.gone + elapsed * cadence)
+    const done = spot.gone >= spot.cycles
+    const speed = done || elapsed === 0 ? 0 : spot.dir * (figure?.stride ?? 0) * cadence
+    send({ v: 1, type: 'walk.set', dir: spot.dir, phase: done ? 0 : spot.gone % 1, speed, loop: !done && loopAt(spot.gone, spot.cycles), pace: 'usual' })
+    if (done) {
+      send({ v: 1, type: 'walk.set', dir: 0 })
+      spot = undefined
+      return
+    }
+    window.requestAnimationFrame(spotTick)
+  }
+
+  function walkOnSpot(dir: -1 | 1): void {
+    const running = spot !== undefined
+    spotDir = dir
+    spot = { dir, gone: 0, cycles: Number.POSITIVE_INFINITY, at: performance.now() + WALK.lead * 1000 }
+    if (!running)
+      window.requestAnimationFrame(spotTick)
+  }
+
+  /** Toward a side: on the spot when she walks there already, else along her edge. */
+  function walk(dir: -1 | 1): void {
+    if (spot)
+      walkOnSpot(dir)
+    else
+      roam.walk({ by: dir * 300 })
+  }
+
+  /** Starts to walk on the spot, or lets her end the cycle that she is in and stop. */
+  function toggleSpot(): boolean {
+    if (!spot || spot.cycles !== Number.POSITIVE_INFINITY) {
+      roam.cancel()
+      walkOnSpot(spotDir)
+      return true
+    }
+    spot.cycles = Math.ceil(spot.gone + WALK.loopAt)
+    return false
+  }
+
+  function toggleSlow(): boolean {
+    clock = { real: performance.now(), body: bodyNow(), rate: clock.rate === 1 ? SLOW : 1 }
+    return clock.rate !== 1
+  }
+
   const roam = createRoamDesk({
     character: () => character,
     /** The drawn body on the desktop. */
@@ -95,8 +156,10 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
 
   function setMotion(message: Omit<Extract<StageInbound, { type: 'motion.set' }>, 'v' | 'type'>, own = false): void {
     motion = message.state
-    if (motion !== 'standing')
+    if (motion !== 'standing') {
       walking = false
+      spot = undefined
+    }
     director.motion(message.state, message.vx, message.vy, message.impact, own)
     send({ v: 1, type: 'motion.set', ...message })
   }
@@ -130,8 +193,11 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
       setMotion({ state: frame.events.includes('landed') ? 'landing' : 'standing' }, frame.own)
     }
     // The frame of the step goes with the place of the window, as from the main layer.
-    if (frame.walk)
+    // A walk of the body takes the place of the one on the spot.
+    if (frame.walk) {
+      spot = undefined
       send({ v: 1, type: 'walk.set', ...frame.walk })
+    }
     else if (walking)
       send({ v: 1, type: 'walk.set', dir: 0 })
     walking = frame.walk !== undefined
@@ -163,7 +229,7 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
     }
     if (!character) {
       character = createCharacter({
-        now: () => performance.now() / 1000,
+        now: () => bodyNow() / 1000,
         after: (seconds, run) => { window.setTimeout(run, seconds * 1000) },
         every: (seconds, run) => {
           const id = window.setInterval(run, seconds * 1000)
@@ -265,6 +331,7 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
 
   function reset(): void {
     stop()
+    spot = undefined
     roam.cancel()
     windows = WINDOWS.map(win => ({ ...win }))
     trail = []
@@ -371,5 +438,5 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
   })
 
   window.requestAnimationFrame(draw)
-  return { fromStage, throwHer, putOn, moveWindow, closeWindow, addStep, reset, roam }
+  return { fromStage, throwHer, putOn, moveWindow, closeWindow, addStep, reset, roam, walk, toggleSpot, toggleSlow }
 }
