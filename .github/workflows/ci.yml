@@ -31,16 +31,29 @@ jobs:
         run: |
           npm install --prefix raycast --no-audit --no-fund
           npm run typecheck --prefix raycast
-      - name: Install Lua
-        id: lua
-        if: ${{ !cancelled() }}
-        run: sudo apt-get update && sudo apt-get install -y lua5.4
-      - name: Lua specs of the Hammerspoon adapter
-        if: ${{ !cancelled() && steps.lua.outcome == 'success' }}
-        run: sh hammerspoon/test/run.sh body-owner_spec natsume/control_spec thin-shell_spec launcher_owner_spec listen_no_launcher_spec launcher_attach_spec offline_notify_spec raycast-open_spec voice_proxy_spec settings_owner_spec
       - name: Scan for secrets
         if: ${{ !cancelled() }}
         run: scripts/scan-secrets.sh --all
       - name: Check names
         if: ${{ !cancelled() }}
         run: scripts/check-names.sh --all
+
+  # The specs that vitest does not run. They need no npm packages, so this job runs next to `check`.
+  specs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Lua
+        run: sudo apt-get update && sudo apt-get install -y lua5.4
+      # Every *_spec.lua, *_spec.js, and *_spec.py under hammerspoon/. test/known-failures.txt names the files
+      # that are allowed to fail, with the reason for each one.
+      - name: Lua, JavaScript, and Python specs of hammerspoon/
+        run: sh hammerspoon/test/run.sh
+      - name: Tests of the migration tools
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m unittest discover -s tools/migration -p 'test_*.py'
+          node --test tools/migration/memory_plan.test.mjs

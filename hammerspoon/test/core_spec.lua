@@ -601,10 +601,13 @@ local MODS = { launcher = "plugins.launcher.launcher", natsume = "plugins.natsum
 -- 换掉真代码：记下谁在什么时候被 start，start 时全局 launcher 在不在
 local function fakeOldModules(trace)
   for _, name in ipairs({ "launcher", "natsume", "menuclock" }) do
-    package.loaded[MODS[name]] = { start = function()
+    -- 菜单栏时钟的适配器把模块表本身交给全局 menuclock（真模块的 start 返回它自己），所以假模块也带 which、返回自己
+    local module = { which = name, stop = function() end }
+    module.start = function()
       trace[#trace + 1] = name .. (rawget(_G, "launcher") and "(有launcher)" or "(无launcher)")
-      return { which = name }
-    end, stop = function() end }
+      return name == "menuclock" and module or { which = name }
+    end
+    package.loaded[MODS[name]] = module
   end
   for _, k in ipairs({ "plugins.launcher", "plugins.natsume", "plugins.menuclock" }) do package.loaded[k] = nil end
   -- 清单里的子插件：这里只测 core 和三个薄适配器，子插件换成什么都不做的（真的要启动器的 register、夏目本体）
@@ -615,10 +618,15 @@ local function fakeOldModules(trace)
   launcher, natsume, menuclock = nil, nil, nil
 end
 
+-- 菜单栏时钟等下一轮事件才决定由谁画（PRO-1330）：启动以后走一轮
+local function bootAndTurn() core.boot(); fake.fire() end
+
 it("真适配器：按清单起老模块、全局变量照旧赋值、夏目起的时候 launcher 已经在了", function()
   local trace = {}
   fakeOldModules(trace)
   core.boot()   -- 读真的 plugins.json，require 真的 plugins/*
+  same(trace, { "launcher(无launcher)", "natsume(有launcher)" }, "菜单栏时钟还没起")
+  fake.fire()
   same(trace, { "launcher(无launcher)", "natsume(有launcher)", "menuclock(有launcher)" })
   eq(launcher.which, "launcher"); eq(natsume.which, "natsume"); eq(menuclock.which, "menuclock")
   eq(core.get("natsume"), natsume, "core.get 和全局是同一张表")
@@ -628,7 +636,7 @@ end)
 it("真适配器：启动器能单独重载（11-07 补的 stop）：依赖它的 launcher-* 跟着停、跟着起；夏目不再依赖它（PRO-1044），不动，菜单栏时钟不动", function()
   local trace = {}
   fakeOldModules(trace)
-  core.boot()
+  bootAndTurn()
   natsume.stop = function() trace[#trace + 1] = "natsume 停" end
   package.loaded[MODS.launcher].stop = function() trace[#trace + 1] = "launcher 停" end
   -- 清掉 package.loaded 以后重新 require 到的「新代码」
@@ -664,7 +672,7 @@ it("真适配器：夏目能单独重载（R3 起有 stop）：先 natsume.stop(
   package.preload[MODS.natsume] = function()   -- 清掉 package.loaded 以后重新 require 到的「新代码」
     return { start = function() trace[#trace + 1] = "natsume(新)"; return { which = "natsume2" } end }
   end
-  core.boot()
+  bootAndTurn()
   natsume.stop = function() stopped = stopped + 1 end   -- 适配器的 stop 调的是 start 返回的那张表（真代码里就是 natsume 模块）
   local ok2, why = core.reload("natsume")
   package.preload[MODS.natsume] = nil
@@ -688,6 +696,7 @@ it("入口 init.lua：找得到 core 就走 core.boot()，全局 core 可用", f
   package.loaded["hs.ipc"] = true
   _G.core = nil
   dofile(ROOT .. "/init.lua")
+  fake.fire()
   ok(rawget(_G, "core"), "全局 core 该有"); eq(#core.status(), 3 + #LAUNCHER_PARTS)
   same(trace, { "launcher(无launcher)", "natsume(有launcher)", "menuclock(有launcher)" })
 end)
@@ -700,6 +709,7 @@ it("入口 init.lua：还没链上 core 时，把自己所在的文件夹加进 
   _G.core = nil
   fake.printed = {}
   local okd, err = pcall(dofile, ROOT .. "/init.lua")
+  fake.fire()
   local added = package.path
   package.path = saved
   ok(okd, tostring(err))
