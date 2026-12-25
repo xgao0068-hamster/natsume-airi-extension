@@ -118,85 +118,85 @@ describe('the check before Hammerspoon is retired', () => {
 
 describe('retiring Hammerspoon', () => {
   it('writes the marker, turns off the launch at login, and quits', async () => {
-    const it = world()
-    expect(await off(it.deps)).toBe(true)
-    expect(it.state.files.get('hammerspoon-off')).toBe('autoLaunch=true\n')
-    expect(it.state.autoLaunch).toBe(false)
-    expect(it.state.running).toBe(false)
+    const w = world()
+    expect(await off(w.deps)).toBe(true)
+    expect(w.state.files.get('hammerspoon-off')).toBe('autoLaunch=true\n')
+    expect(w.state.autoLaunch).toBe(false)
+    expect(w.state.running).toBe(false)
     // Only the marker is written, and nothing is deleted.
-    expect(it.calls.filter(call => call.startsWith('write') || call.startsWith('remove'))).toEqual(['write hammerspoon-off'])
+    expect(w.calls.filter(call => call.startsWith('write') || call.startsWith('remove'))).toEqual(['write hammerspoon-off'])
   })
 
   it('changes nothing when the check fails', async () => {
-    const it = world({ moved: [] })
-    expect(await off(it.deps)).toBe(false)
-    expect(it.changed()).toEqual([])
-    expect(it.said.join('\n')).toContain('什么都没改')
+    const w = world({ moved: [] })
+    expect(await off(w.deps)).toBe(false)
+    expect(w.changed()).toEqual([])
+    expect(w.said.join('\n')).toContain('什么都没改')
   })
 
   it('changes nothing while Hammerspoon does not run', async () => {
-    const it = world({ running: false })
-    expect(await off(it.deps)).toBe(false)
-    expect(it.changed()).toEqual([])
+    const w = world({ running: false })
+    expect(await off(w.deps)).toBe(false)
+    expect(w.changed()).toEqual([])
   })
 
   it('puts it back when the launch at login stays on', async () => {
-    const it = world({ stuckAutoLaunch: true })
-    expect(await off(it.deps)).toBe(false)
-    expect(it.state.files.has('hammerspoon-off')).toBe(false)
-    expect(it.state.autoLaunch).toBe(true)
-    expect(it.state.running).toBe(true)
+    const w = world({ stuckAutoLaunch: true })
+    expect(await off(w.deps)).toBe(false)
+    expect(w.state.files.has('hammerspoon-off')).toBe(false)
+    expect(w.state.autoLaunch).toBe(true)
+    expect(w.state.running).toBe(true)
   })
 
   it('uses the tool in the application when hs is not on the PATH, and killall when it does not quit', async () => {
-    const it = world({ noHs: true, stubborn: true })
-    expect(await off(it.deps)).toBe(true)
-    expect(it.calls).toContain('/usr/bin/killall Hammerspoon')
-    expect(it.state.running).toBe(false)
+    const w = world({ noHs: true, stubborn: true })
+    expect(await off(w.deps)).toBe(true)
+    expect(w.calls).toContain('/usr/bin/killall Hammerspoon')
+    expect(w.state.running).toBe(false)
   })
 
   it('a second time keeps what the first one noted', async () => {
-    const it = world()
-    await off(it.deps)
-    expect(await off(it.deps)).toBe(true)
+    const w = world()
+    await off(w.deps)
+    expect(await off(w.deps)).toBe(true)
     // Opened by hand: it is inert, and is quit again. The extension is not asked again.
-    it.state.running = true
-    it.state.moved = undefined
-    expect(await off(it.deps)).toBe(true)
-    expect(it.state.files.get('hammerspoon-off')).toBe('autoLaunch=true\n')
+    w.state.running = true
+    w.state.moved = undefined
+    expect(await off(w.deps)).toBe(true)
+    expect(w.state.files.get('hammerspoon-off')).toBe('autoLaunch=true\n')
   })
 })
 
 describe('the way back', () => {
   it('deletes the marker, starts it, and turns the launch at login on again, without the extension', async () => {
-    const it = world()
-    await off(it.deps)
-    it.state.moved = undefined
-    expect(await on(it.deps)).toBe(true)
-    expect(it.state.files.has('hammerspoon-off')).toBe(false)
-    expect(it.state.running).toBe(true)
-    expect(it.state.autoLaunch).toBe(true)
-    expect(it.calls).toContain('/usr/bin/open -g -a Hammerspoon')
+    const w = world()
+    await off(w.deps)
+    w.state.moved = undefined
+    expect(await on(w.deps)).toBe(true)
+    expect(w.state.files.has('hammerspoon-off')).toBe(false)
+    expect(w.state.running).toBe(true)
+    expect(w.state.autoLaunch).toBe(true)
+    expect(w.calls).toContain('/usr/bin/open -g -a Hammerspoon')
   })
 
   it('reloads an inert one that runs', async () => {
-    const it = world({ files: new Map([['hammerspoon-off', 'autoLaunch=true\n']]), autoLaunch: false })
-    expect(await on(it.deps)).toBe(true)
-    expect(it.calls.some(call => call.includes('hs.reload'))).toBe(true)
-    expect(it.calls).not.toContain('/usr/bin/open -g -a Hammerspoon')
-    expect(it.state.autoLaunch).toBe(true)
+    const w = world({ files: new Map([['hammerspoon-off', 'autoLaunch=true\n']]), autoLaunch: false })
+    expect(await on(w.deps)).toBe(true)
+    expect(w.calls.some(call => call.includes('hs.reload'))).toBe(true)
+    expect(w.calls).not.toContain('/usr/bin/open -g -a Hammerspoon')
+    expect(w.state.autoLaunch).toBe(true)
   })
 
   it('leaves the launch at login off when it was off before', async () => {
-    const it = world({ autoLaunch: false })
-    await off(it.deps)
-    expect(await on(it.deps)).toBe(true)
-    expect(it.state.autoLaunch).toBe(false)
+    const w = world({ autoLaunch: false })
+    await off(w.deps)
+    expect(await on(w.deps)).toBe(true)
+    expect(w.state.autoLaunch).toBe(false)
   })
 
   it('does nothing when it was not retired', async () => {
-    const it = world()
-    expect(await on(it.deps)).toBe(true)
-    expect(it.calls).toEqual([])
+    const w = world()
+    expect(await on(w.deps)).toBe(true)
+    expect(w.calls).toEqual([])
   })
 })
