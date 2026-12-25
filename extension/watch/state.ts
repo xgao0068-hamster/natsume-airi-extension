@@ -4,15 +4,15 @@
  * Hammerspoon keeps the same days in its own settings store. They are read from there at each start, and the
  * newer day wins. That store is never written here: Hammerspoon hears each new day and writes it itself.
  */
+import type { LedgerData } from './ledger'
 import type { DeskConfigPatch } from './settings'
 
 import { safeParse } from 'valibot'
 
-import { deskConfigSchema } from '../shared/desk'
-
+import { deskConfigSchema, doneEntrySchema } from '../shared/desk'
 
 /** The keys of `ctx.state` of `natsume-desktop` that the watchers use. Each value is a date. */
-export const STATE_KEYS = ['greetDay', 'bedDay', 'sitDouble', 'teaDay', 'meal.lunch', 'meal.dinner', 'firstDay', 'touchBed'] as const
+export const STATE_KEYS = ['greetDay', 'bedDay', 'sitDouble', 'teaDay', 'meal.lunch', 'meal.dinner', 'firstDay', 'touchBed', 'lateNight'] as const
 export type StateKey = typeof STATE_KEYS[number]
 
 /** The domain of the settings of Hammerspoon, as in `hammerspoon/core/bundle-id.txt`. */
@@ -24,12 +24,25 @@ export const DATE = /^\d{4}-\d{2}-\d{2}$/
 export interface Stored {
   state: Partial<Record<StateKey, string>>
   config: DeskConfigPatch
+  /** The reminders and events that are done with. */
+  ledger?: LedgerData
 }
 
 export function parseStored(text: string | undefined): Stored {
   const out: Stored = { state: {}, config: {} }
   try {
-    const value = JSON.parse(text ?? '') as { state?: Record<string, unknown>, config?: unknown }
+    const value = JSON.parse(text ?? '') as { state?: Record<string, unknown>, config?: unknown, ledger?: { since?: unknown, entries?: unknown } }
+    const since = value.ledger?.since
+    if (typeof since === 'number' && Number.isFinite(since) && since >= 0) {
+      const entries = Array.isArray(value.ledger?.entries) ? value.ledger.entries : []
+      out.ledger = {
+        since,
+        entries: entries.flatMap((entry) => {
+          const parsed = safeParse(doneEntrySchema, entry)
+          return parsed.success ? [parsed.output] : []
+        }),
+      }
+    }
     for (const key of STATE_KEYS) {
       const day = value.state?.[key]
       if (typeof day === 'string' && DATE.test(day))

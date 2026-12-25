@@ -52,8 +52,8 @@ export interface ControlSocket {
   publish: (event: ControlEvent) => boolean
   /** Writes a voice event to the subscriber, if there is one. */
   publishVoice: (event: VoiceEvent) => void
-  /** Writes an event of the watchers to the subscriber, if there is one. */
-  publishDesk: (event: DeskEvent) => void
+  /** Writes an event of the watchers to the subscriber, if there is one. `false` when nobody listens. */
+  publishDesk: (event: DeskEvent) => boolean
   /** Writes an event of the settings to the subscriber. It returns `false` when there is none. */
   publishSettings: (event: SettingsEvent) => boolean
   /** Whether there is a subscriber. */
@@ -160,9 +160,11 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
     if (subscriber && usable(subscriber))
       reply(subscriber, { ...event })
   }
-  function publishDesk(event: DeskEvent): void {
-    if (subscriber && usable(subscriber))
-      reply(subscriber, { ...event })
+  function publishDesk(event: DeskEvent): boolean {
+    if (!subscriber || !usable(subscriber))
+      return false
+    reply(subscriber, { ...event })
+    return true
   }
   const subscribed = (): boolean => subscriber !== undefined && usable(subscriber)
   function publishSettings(event: SettingsEvent): boolean {

@@ -6,6 +6,7 @@
 import type { DeskFlags, DeskItem, DeskQuietReason, DeskState } from '../shared/desk'
 import type { Helper, HelperKind } from './helpers'
 import type { Japanese } from '../voice/ja'
+import type { RunHelper } from './agenda'
 import type { AskWhat, Fact, Facts, WatchContext, Watcher } from './context'
 import type { FileReader } from './folders'
 import type { Flags } from './gate'
@@ -20,9 +21,11 @@ import type { NowPlaying } from './system'
 
 import { deskItems } from '../shared/desk'
 import { Gate } from './gate'
+import { Ledger } from './ledger'
 import { Lines } from './lines'
 import { createApps } from './observers/apps'
 import { createBattery } from './observers/battery'
+import { createCalendar } from './observers/calendar'
 import { createClaude } from './observers/claude'
 import { createFiles } from './observers/files'
 import { createClock } from './observers/clock'
@@ -34,8 +37,10 @@ import { createMeeting } from './observers/meeting'
 import { createMenu } from './observers/menu'
 import { createMusic } from './observers/music'
 import { createNet } from './observers/net'
+import { createNotice } from './observers/notice'
 import { createOsu } from './observers/osu'
 import { createOutput } from './observers/output'
+import { createReminders } from './observers/reminders'
 import { createScreen } from './observers/screen'
 import { createShell } from './observers/shell'
 import { createSitting } from './observers/sitting'
@@ -68,6 +73,9 @@ export interface HostDeps {
   helper: (kind: HelperKind, line: (line: string) => void, gaveUp: () => void) => Helper
   probeOutput: () => Promise<string | undefined>
   random?: () => number
+  /** The helper of reminders and calendar. */
+  eventsHelper: RunHelper
+  openLink: (link: string) => void
 }
 
 type Main = Omit<Extract<WatchInbound, { type: 'desk.main' }>, 'v' | 'type'>
@@ -76,6 +84,8 @@ const NO_MAIN: Main = { hidden: false, meeting: false, dnd: false, game: false, 
 /** The reason to be quiet that each of these watchers puts on her. */
 const QUIET_OF: Partial<Record<DeskItem, DeskQuietReason>> = { meeting: 'meeting', focus: 'dnd', game: 'game' }
 type Own = Required<DeskState>
+/** These are taken only while the helper has access. */
+const NEEDS_ACCESS: ReadonlySet<DeskItem> = new Set(['reminders', 'calendar'])
 const NO_OWN: Own = { meeting: false, focus: false, game: false, appQuiet: false, appMore: false, wechat: false }
 const NO_HS: DeskFlags = { meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false }
 
@@ -108,9 +118,21 @@ export class Host {
   /** What a click does after the newest line that asks for one. */
   private claim: { id: number, run: () => void } | undefined
   private claimCount = 0
+  private readonly ledger: Ledger
+  private readonly ready = new Set<DeskItem>()
+  private readonly told = new Set<DeskItem>()
+  private readonly saidAt = new Map<string, number>()
+  /** The cards that are up or may still come up, by their tickets. */
+  private readonly cards = new Map<number, (id: string) => void>()
+  private cardCount = 0
 
   constructor(private readonly deps: HostDeps) {
     this.config = fullConfig(deps.stored.config)
+    deps.stored.ledger ??= { since: deps.time.now(), entries: [] }
+    this.ledger = new Ledger(deps.stored.ledger, (entries) => {
+      deps.save()
+      deps.send({ v: 1, type: 'desk.reminded', entries })
+    })
     this.speaker = new Speaker({
       time: deps.time,
       gate: this.gate,
@@ -124,7 +146,7 @@ export class Host {
   }
 
   get running(): DeskItem[] {
-    return deskItems.filter(item => this.watchers.has(item) && this.watchers.get(item)!.ready?.() !== false)
+    return deskItems.filter(item => this.watchers.has(item) && this.watchers.get(item)!.ready?.() !== false && (!NEEDS_ACCESS.has(item) || this.ready.has(item)))
   }
 
   start(items: readonly DeskItem[]): void {
@@ -161,6 +183,9 @@ export class Host {
       window: createWindow,
       output: createOutput,
       touch: createTouch,
+      reminders: createReminders,
+      calendar: createCalendar,
+      notice: createNotice,
     }
     for (const item of deskItems) {
       if (!items.includes(item))
@@ -197,7 +222,27 @@ export class Host {
           this.locked = message.locked
         this.idle = message.idle
         this.screenLocked = message.locked
+        this.each(watcher => watcher.pulse?.())
         return
+      case 'desk.told':
+        for (const item of message.items)
+          this.told.add(item)
+        return
+      case 'desk.reminded':
+        if (this.ledger.merge(message.entries)) {
+          this.deps.save()
+          this.each(watcher => watcher.ledgerChanged?.())
+        }
+        return
+      case 'desk.auth':
+        this.each(watcher => watcher.auth?.(message.entity))
+        return
+      case 'desk.choose': {
+        const pick = this.cards.get(message.ticket)
+        this.cards.delete(message.ticket)
+        pick?.(message.id)
+        return
+      }
       case 'desk.system':
         this.system(message.event)
         return
@@ -238,6 +283,7 @@ export class Host {
         this.each(watcher => watcher.configured?.())
         return
       case 'desk.spent':
+        this.saidAt.set(message.kind, this.deps.time.now())
         this.speaker.spent(message.kind)
         return
       case 'desk.event':
@@ -263,6 +309,8 @@ export class Host {
         for (const [key, value] of Object.entries(this.deps.stored.state))
           this.deps.send({ v: 1, type: 'desk.mark', key: key as keyof Stored['state'], value })
         this.deps.send({ v: 1, type: 'desk.nag', ...this.nag })
+        if (this.ledger.data.entries.length > 0)
+          this.deps.send({ v: 1, type: 'desk.reminded', entries: this.ledger.all() })
         this.report()
         this.publishState()
     }
@@ -291,12 +339,21 @@ export class Host {
     this.publishNag()
   }
 
-  private emit({ click, ...line }: Spoken): void {
+  private emit({ click, card, ...line }: Spoken): void {
+    this.saidAt.set(line.kind, this.deps.time.now())
     if (click) {
       this.claimCount += 1
       this.claim = { id: this.claimCount, run: click }
     }
-    this.deps.send({ v: 1, type: 'desk.say', ...line, ...(click ? { claim: this.claimCount } : {}) })
+    let offer: { ticket: number, items: NonNullable<typeof card>['items'], ttlMs: number } | undefined
+    if (card) {
+      const ticket = ++this.cardCount
+      this.cards.set(ticket, card.pick)
+      // Only the newest few can still be picked.
+      this.cards.delete(ticket - 8)
+      offer = { ticket, items: card.items, ttlMs: card.ttlMs }
+    }
+    this.deps.send({ v: 1, type: 'desk.say', ...line, ...(click ? { claim: this.claimCount } : {}), ...(offer ? { card: offer } : {}) })
   }
 
   private flags(): Flags {
@@ -375,6 +432,7 @@ export class Host {
     this.lockAt = undefined
     this.locked = false
     this.guard('unlock', () => (this.watchers.get('unlock') as UnlockWatcher | undefined)?.unlocked(away))
+    this.each(watcher => watcher.woke?.())
   }
 
   private schedule(): void {
@@ -405,6 +463,32 @@ export class Host {
     const guarded = <T>(run: () => T): T | undefined => alive() ? this.guard(item, run) : undefined
     const { time } = this.deps
     return {
+      agenda: {
+        run: (args, timeoutMs, done) => {
+          void this.deps.eventsHelper(args, timeoutMs)
+            .catch(() => ({ ok: false as const, error: 'launch' }))
+            .then(result => void guarded(() => done(result)))
+        },
+        ledger: this.ledger,
+        owned: () => this.told.has(item),
+        ready: (on) => {
+          if (on)
+            this.ready.add(item)
+          else
+            this.ready.delete(item)
+          // It is told anew when it comes back.
+          if (!on)
+            this.told.delete(item)
+          if (alive())
+            this.report()
+        },
+        notify: notice => this.deps.send({ v: 1, type: 'desk.notify', ...notice }),
+        openLink: link => this.deps.openLink(link),
+        log: (event, fields) => this.deps.send({ v: 1, type: 'desk.log', event, ...fields }),
+      },
+      idle: () => this.idle ?? 0,
+      saidAt: kind => this.saidAt.get(kind),
+      stuck: () => this.hs.stuck === true,
       time: { now: time.now, after: (seconds, callback) => time.after(seconds, () => void guarded(callback)) },
       config: () => this.config,
       lines: this.lines,
@@ -419,12 +503,22 @@ export class Host {
       flags: () => this.flags(),
       locked: () => this.locked,
       say: (kind, pose, text, options: SayOptions = {}) => {
-        const { done, retext, click } = options
+        const { done, retext, recheck, card, fallback, click } = options
         this.speaker.say(kind, pose, text, {
           ...options,
           ...(click ? { click: () => void guarded(click) } : {}),
           ...(done ? { done: (said, why) => void guarded(() => done(said, why)) } : {}),
           ...(retext ? { retext: () => guarded(retext) } : {}),
+          ...(recheck ? { recheck: answer => void guarded(() => recheck(fresh => void guarded(() => answer(fresh)))) } : {}),
+          ...(card
+            ? {
+                card: () => {
+                  const offer = guarded(card)
+                  return offer && { ...offer, pick: (id: string) => void guarded(() => offer.pick(id)) }
+                },
+              }
+            : {}),
+          ...(fallback ? { fallback: () => guarded(fallback) } : {}),
         })
       },
       ask: (what, timeout, callback) => this.ask(what, timeout, facts => void guarded(() => callback(facts))),
@@ -561,6 +655,8 @@ export class Host {
   private fail(item: DeskItem, error: unknown): void {
     const watcher = this.watchers.get(item)
     this.watchers.delete(item)
+    this.ready.delete(item)
+    this.told.delete(item)
     try {
       watcher?.stop?.()
     }

@@ -57,6 +57,11 @@ export const DEFAULT_CONFIG: Readonly<DeskConfig> = Object.freeze({
   wechat: true,
   wechatQuiet: true,
   wechatCall: true,
+  reminderAlert: true,
+  eventLead: 10,
+  notice: true,
+  noticeLate: 2,
+  noticeErrors: 3,
 })
 
 /** The whole configuration that the sender has. What it leaves out is the default. */

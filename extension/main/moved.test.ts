@@ -28,6 +28,10 @@ describe('the file of what was moved', () => {
     expect(await read('focus\nscreen\nvolume\nmeeting\napps\ngame\n')).toEqual(['game', 'apps', 'meeting', 'volume', 'screen', 'focus'])
   })
 
+  it('moves the card, reminders, events, and what she notices (PRO-1329)', async () => {
+    expect(await read('notice\ncalendar\nreminders\nchoice\n')).toEqual(['choice', 'reminders', 'calendar', 'notice'])
+  })
+
   it('moves each item of its lines, and ignores a line that it does not know', async () => {
     expect(await read('voice\nfuture\napp-open\n')).toEqual(['voice', 'app-open'])
   })
