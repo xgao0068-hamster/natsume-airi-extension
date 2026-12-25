@@ -52,6 +52,11 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     cache: { read: () => undefined, write: () => {} },
     readOsu: () => ({ lines: [], cursor: { file: '', offset: 0 }, anew: false }),
     osuRunning: async () => false,
+    helper: (kind, line, gaveUp) => {
+      const stop = source(kind, line as (fact: never) => void, gaveUp)
+      return { send: () => {}, stop }
+    },
+    probeOutput: async () => undefined,
     watchOsuLog: (line) => {
       const stop = source('osu-log', line as (fact: never) => void, () => {})
       return { poke: () => {}, close: stop }

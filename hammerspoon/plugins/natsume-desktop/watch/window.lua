@@ -85,6 +85,8 @@ function W.start(D)
   local function N() return C.use("natsume") end
   local E = hs.eventtap.event.types
   local UW = hs.uielement.watcher
+  -- The extension has the windows: nothing here does anything while it is the body, so nothing is read.
+  local function owned() return D.owned ~= nil and D.owned("window") == true end
   local st = { id = nil, win = nil, objs = {}, dragging = false, shaker = nil, down = false, touch = os.time(), last = nil, v = { 0, 0 } }
   local push = { id = nil, f = nil, t = 0 }   -- 正在被拖、可能挤到她的那个别的窗口
   local sayClose, sayShake                                  -- 三次里说一次（核心的 geo.every），第一次用到时建
@@ -368,7 +370,14 @@ function W.start(D)
     end
     return false
   end))
-  if not D.flags.game then pushTap:start() end
+  local function syncPush()
+    if D.flags.game or owned() then pushTap:stop() else pushTap:start() end
+  end
+  syncPush()
+  function W.handover()
+    if owned() then awaitingDrag = false; stopPush() end
+    syncPush()
+  end
 
   C.on("desktop.game", function(on)
     local n = N()
@@ -376,7 +385,7 @@ function W.start(D)
       awaitingDrag = false
       stopPush(); pushTap:stop()
       if n and n.ground().kind == "window" then stopTrack(); n.toDock() end
-    else pushTap:start() end
+    else syncPush() end
   end)
 
   -- 坐在视频窗口上：前台是视频网站或播放器在放、没全屏 → 到那个窗口露出来的上沿上去（在窗口上就跳过去，在 Dock 上就走过去再上去）。
@@ -384,7 +393,7 @@ function W.start(D)
   local watched = {}
   C.keep(hs.timer.doEvery(W.VIDEO.tick, function()
     local n, pl = N(), C.use("player")
-    if not (n and pl and n.config.stand) then return end
+    if not (n and pl and n.config.stand) or owned() then return end
     local app = hs.application.frontmostApplication()
     local bid = app and app:bundleID()
     if not (bid and pl.apps[bid]) then return end
@@ -421,7 +430,7 @@ function W.start(D)
   C.keep(hs.timer.doEvery(2, function()
     local n = N()
     -- desktop.glance 关着（「少说点」那档也关它，第八批）：连窗口表都不读
-    if not n or D.cfg.glance == false or D.flags.game or hs.host.idleTime() > 60 then seenIds = nil; return end
+    if not n or owned() or D.cfg.glance == false or D.flags.game or hs.host.idleTime() > 60 then seenIds = nil; return end
     if n.lifted() then return end
     local wins = n.windows()
     local w = W.newFront(seenIds, wins)
@@ -441,7 +450,7 @@ function W.start(D)
   end)
   C.keep(hs.timer.doEvery(W.CLIMB.tick, function()
     local n, r = N(), C.use("roam")
-    if not n then return end
+    if not n or owned() then return end
     local s = D.status()
     local ok = W.climbOk({ on = D.cfg.climb == true, ground = n.ground().kind, herIdle = os.time() - st.touch,
       userIdle = hs.host.idleTime(), quiet = s.meeting or s.focus, fullscreen = s.fullscreen, gaming = s.game, hidden = s.hidden,

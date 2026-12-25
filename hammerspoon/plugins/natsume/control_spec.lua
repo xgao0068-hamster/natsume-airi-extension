@@ -486,4 +486,17 @@ it("专注的几个事件名、分钟数、几处本机状态、像卡住了：�
   ok(w.client.encodeDesk(flags):find('"stuck":true', 1, true))
 end)
 
+
+it("菜单栏（PRO-1330）：desk-menu 编得出、空的项是数组；pick 事件带着编号进来", function()
+  eq(C.encode({ type = "desk-menu", menu = { shown = false, items = {}, tip = "", icon = false } }),
+    '{"v":1,"type":"desk-menu","shown":false,"items":[],"tip":"","icon":false}')
+  eq(C.encode({ type = "desk-menu", menu = { shown = true, items = {}, tip = "夏目", icon = true } }),
+    '{"v":1,"type":"desk-menu","shown":true,"items":[],"tip":"夏目","icon":true}')
+  local line = C.encode({ type = "desk-menu", menu = { shown = true, items = { { id = "hide", name = "藏起来", checked = false } }, tip = "夏目", icon = false } })
+  ok(line:find('"items":[{', 1, true))
+  ok(line:find('"id":"hide"', 1, true))
+  eq(C.encode({ type = "desk-menu", menu = { shown = true } }), nil)
+  eq(C.DESK_EVENTS.pick, true)
+end)
+
 T.done()

@@ -1,6 +1,8 @@
 /** What a watcher gets, and what it is asked. Each watcher has its own context, so that one failure stops only it. */
 import type { DeskKeep, DeskQuietReason, DeskRequest, DeskState, MusicEvent, OsuCue, OsuCursor, OsuScreen, deskEventNames } from '../shared/desk'
 import type { FileReader, Folders } from './folders'
+import type { DeskMenu } from '../shared/desk-menu'
+import type { Helper, HelperKind } from './helpers'
 import type { Flags } from './gate'
 import type { CalendarEvent, ClaudeEntry, CommandEntry, Lines } from './lines'
 import type { SayOptions, Scheduler } from './say'
@@ -91,6 +93,24 @@ export interface WatchContext {
   music: (event: MusicEvent) => void
   /** The screen of osu!, and what happened. */
   osu: (state: { screen: OsuScreen, move: boolean, cue?: OsuCue, long?: boolean }) => void
+  /** Hammerspoon may not know yet what was taken over, so nothing is to be shown that it may show too. */
+  held: () => boolean
+  /** Hammerspoon is there. */
+  connected: () => boolean
+  /** Starts a helper of this watcher. The watcher is lost when it cannot be kept running. */
+  helper: (kind: HelperKind, line: (line: string) => void) => Helper
+  /** Asks `natsume-out-probe` once. */
+  probeOutput: (answer: (text: string | undefined) => void) => void
+  /** `ready()` of this watcher answers otherwise now: tells what runs again. */
+  readyChanged: () => void
+  /** You picked this item of the menu bar menu. */
+  pick: (id: string) => void
+  /** Her answer to your hand: no gate, not counted for the hour, and spoken in Japanese. */
+  answer: (kind: string, text: string) => void
+  /** What she just told you to do, as last known. */
+  nagged: () => { sit: boolean, meal: boolean }
+  /** 0 to 1. */
+  random: () => number
 }
 
 export type DeskEventName = typeof deskEventNames[number]
@@ -126,5 +146,12 @@ export interface Watcher {
   gameEnded?: () => void
   /** She just told you something and you have not left since. */
   nagged?: () => boolean
+  /** The main layer said how her window is. */
+  main?: () => void
+  /** Hammerspoon came or went. */
+  sender?: () => void
+  menu?: (menu: DeskMenu | undefined) => void
+  /** The displays that there are now. */
+  screens?: (ids: readonly number[]) => void
   stop?: () => void
 }

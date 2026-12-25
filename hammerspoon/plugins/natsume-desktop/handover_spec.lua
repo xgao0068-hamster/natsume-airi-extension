@@ -660,4 +660,192 @@ it("这几项的设置只在接管了时给；扩展发来的本机状态和请�
   eq(remote.flags().stuck, true)
 end)
 
+
+T.section("第五批（PRO-1330）：菜单栏、按键、微信、窗口、耳机和外接屏")
+
+-- 装着开关的假 eventtap：每个自己记开没开
+local function fakeTaps()
+  local taps = {}
+  local real = hs.eventtap.new
+  hs.eventtap.new = function(types, fn)
+    local tap = { on = false, types = types, fn = fn }
+    function tap:isEnabled() return self.on end
+    function tap:start() self.on = true; return self end
+    function tap:stop() self.on = false; return self end
+    taps[#taps + 1] = tap
+    return tap
+  end
+  return taps, function() hs.eventtap.new = real end
+end
+
+it("keys：接管了不挂监听；扩展丢了接管挂上，再接管又停；没接管照旧", function()
+  local K = require("plugins.natsume-desktop.watch.keys")
+  local taps, restore = fakeTaps()
+  local owned = { keys = true }
+  local w = fakeD(at(10, 0), owned)
+  K.start(w.D)
+  eq(#taps, 0); eq(K.test.enabled(), false)
+  owned.keys = nil
+  w.cmd["desktop.owned"]()
+  eq(#taps, 1); eq(K.test.enabled(), true)
+  owned.keys = true
+  w.cmd["desktop.owned"]()
+  eq(K.test.enabled(), false)
+  K.start(fakeD(at(10, 0)).D)
+  eq(K.test.enabled(), true)
+  restore()
+end)
+
+it("wechat：接管了微信到前台不置标志；扩展说了才置上、解除时补说；扩展丢了按这边看到的前台算", function()
+  local Wx = require("plugins.natsume-desktop.watch.wechat")
+  local realWatcher, realFront = hs.application.watcher, hs.application.frontmostApplication
+  local appEvent
+  hs.application.watcher = { activated = 5, deactivated = 6, terminated = 2, new = function(fn)
+    appEvent = fn
+    return { start = function(self) return self end }
+  end }
+  hs.application.frontmostApplication = frontApp(Wx.BUNDLE)
+  local owned = { wechat = true }
+  local w = fakeD(at(10, 0), owned, {})
+  local flushed = 0
+  w.D.flushBacklog = function() flushed = flushed + 1 end
+  Wx.start(w.D)
+  appEvent(nil, 5)
+  eq(Wx.front(), true); eq(w.D.flags.wechat, nil)
+  w.D.w = { wechat = Wx }
+  local remote = R.new(w.D)
+  remote.state({ wechat = true })
+  eq(w.D.flags.wechat, true)
+  remote.state({ wechat = false })
+  eq(w.D.flags.wechat, false); eq(flushed, 1)
+  owned.wechat = nil
+  Wx.handover()
+  eq(w.D.flags.wechat, true)
+  local v = fakeD(at(10, 0), {}, {})
+  Wx.start(v.D)
+  appEvent(nil, 5)
+  eq(v.D.flags.wechat, true)
+  hs.application.watcher, hs.application.frontmostApplication = realWatcher, realFront
+end)
+
+it("window：接管了挤窗口的监听不开；扩展丢了接管开上，打游戏时照旧停着", function()
+  local Win = require("plugins.natsume-desktop.watch.window")
+  local taps, restore = fakeTaps()
+  local realSpaces, realElement, realWatcher, realEvery = hs.spaces, hs.uielement, hs.application.watcher, hs.timer.doEvery
+  local function watcher() return { start = function(self) return self end, stop = function() end } end
+  local E = hs.eventtap.event.types
+  local oldTypes = { E.leftMouseDown, E.leftMouseUp, E.leftMouseDragged }
+  E.leftMouseDown, E.leftMouseUp, E.leftMouseDragged = 1, 2, 6
+  hs.spaces = { watcher = { new = watcher } }
+  hs.uielement = { watcher = { elementDestroyed = 1, windowMinimized = 2, windowMoved = 3, windowResized = 4 } }
+  hs.application.watcher = { new = watcher }
+  hs.timer.doEvery = watcher
+  local function push()
+    for _, tap in ipairs(taps) do if #tap.types == 3 then return tap end end
+  end
+  local owned = { window = true }
+  local w = fakeD(at(10, 0), owned)
+  Win.start(w.D)
+  eq(push().on, false)
+  w.cmd["desktop.game"](false)
+  eq(push().on, false)
+  owned.window = nil
+  Win.handover()
+  eq(push().on, true)
+  w.D.flags.game = true
+  Win.handover()
+  eq(push().on, false)
+  restore()
+  E.leftMouseDown, E.leftMouseUp, E.leftMouseDragged = table.unpack(oldTypes, 1, 3)
+  hs.spaces, hs.uielement, hs.application.watcher, hs.timer.doEvery = realSpaces, realElement, realWatcher, realEvery
+end)
+
+it("output：接管了耳机、外接屏那几句这边不说；没接管照旧", function()
+  local Nw = require("plugins.natsume-desktop.watch.net")
+  local realNet, realScreen, realHttp = hs.network, hs.screen, hs.http
+  local screens, onScreens = { "a" }, nil
+  hs.network = { reachability = { internet = function() return nil end } }
+  hs.screen = { allScreens = function()
+    local out = {}
+    for i, id in ipairs(screens) do out[i] = { getUUID = function() return id end } end
+    return out
+  end, watcher = { new = function(fn) onScreens = fn; return { start = function(s) return s end } end } }
+  hs.http = { asyncGet = function() end }
+  local function run(owned)
+    local w = fakeD(at(10, 0), owned, { net = true, devices = true })
+    local output
+    w.D.outProbe = { subscribe = function(fn) output = fn end }
+    screens = { "a" }
+    Nw.start(w.D)
+    output({ headphones = false }); output({ headphones = true })
+    screens = { "a", "b" }; onScreens()
+    screens = { "a" }; onScreens()
+    local said = {}
+    for i, s in ipairs(w.said) do said[i] = s.text end
+    return said
+  end
+  same(run({ output = true }), {})
+  same(run({}), { "耳机连上了。", "接上外接屏了。", "外接屏拔了。" })
+  hs.network, hs.screen, hs.http = realNet, realScreen, realHttp
+end)
+
+it("menu：接管了删掉自己的菜单栏，把同一套项交给扩展；点的那一项走原来的命令；没接管照旧", function()
+  local Tr = require("plugins.natsume-desktop.watch.tray")
+  local realBar, realImage, realFile = hs.menubar, hs.image, Tr.FILE
+  Tr.FILE = T.tmp .. "/menu-icon.png"
+  local bars = {}
+  hs.menubar = { new = function()
+    local bar = { deleted = false }
+    function bar:setMenu(fn) self.menu = fn end
+    function bar:setIcon() end
+    function bar:setTitle() end
+    function bar:setTooltip() end
+    function bar:delete() self.deleted = true end
+    bars[#bars + 1] = bar
+    return bar
+  end }
+  hs.image = { imageFromPath = function() return nil end }
+  local owned = {}
+  local w = fakeD(at(10, 0), owned, {})
+  local picked = {}
+  w.D.menuItems = function() return { { id = "hide", name = "藏起来" }, { sep = true }, { id = "wake:off", name = "一直在听", checked = true } } end
+  w.D.menuPick = function(id) picked[#picked + 1] = id end
+  Tr.start(w.D)
+  eq(#bars, 1)
+  local remote = R.new(w.D)
+  eq(remote.menu(), nil)
+  remote.pick("hide")
+  eq(#picked, 0, "没接管时扩展的话不算数")
+  owned.menu = true
+  Tr.handover()
+  eq(bars[1].deleted, true)
+  eq(w.emitted[#w.emitted][1], "desktop.tray")
+  local menu = remote.menu()
+  eq(menu.shown, true); eq(menu.tip, "夏目"); eq(menu.icon, false)
+  eq(#menu.items, 3)
+  eq(menu.items[1].id, "hide"); eq(menu.items[1].name, "藏起来"); eq(menu.items[1].checked, false)
+  eq(menu.items[2].sep, true)
+  eq(menu.items[3].checked, true)
+  remote.pick("wake:off")
+  same(picked, { "wake:off" })
+  w.D.cfg.menubar = false
+  eq(remote.menu().shown, false)
+  w.D.cfg.menubar = nil
+  owned.menu = nil
+  Tr.handover()
+  eq(#bars, 2); eq(bars[2].deleted, false)
+  hs.menubar, hs.image, Tr.FILE = realBar, realImage, realFile
+end)
+
+it("这一批的设置只在接管了对应项时给（旧扩展不认多出来的键）；催睡以外的那个记号也认", function()
+  local cfg = { keys = false, devices = true, wechatQuiet = false }
+  local c = R.new(fakeD(at(10, 0), { sitting = true }, cfg).D).config()
+  eq(c.keys, nil); eq(c.devices, nil); eq(c.wechat, nil); eq(c.wechatQuiet, nil); eq(c.wechatCall, nil)
+  local d = R.new(fakeD(at(10, 0), { keys = true, output = true, wechat = true }, cfg).D).config()
+  eq(d.keys, false); eq(d.devices, true); eq(d.wechat, true); eq(d.wechatQuiet, false); eq(d.wechatCall, true)
+  local w = fakeD(at(10, 0))
+  R.new(w.D).mark("touchBed", "2026-11-02")
+  eq(w.state.touchBed, "2026-11-02")
+end)
+
 T.done()

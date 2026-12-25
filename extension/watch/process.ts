@@ -7,6 +7,7 @@ import type { FileReader, Folders } from './folders'
 import type { Scheduler } from './say'
 import type { DeskItem, OsuCursor } from '../shared/desk'
 import type { WatchInbound, WatchOutbound } from './messages'
+import type { Helper, HelperKind } from './helpers'
 import type { OsuLine, OsuRead, OsuTail } from './osu-log'
 import type { NowPlaying, SenseFact, SenseMode } from './system'
 import type * as ElectronModule from 'electron'
@@ -21,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { Japanese } from '../voice/ja'
 import { createBeats } from './beats'
 import { fileReader, screenshotDir, watchFolders } from './folders'
+import { probeOutput, runHelper } from './helpers'
 import { Host } from './host'
 import { parseClaudeLine, parseCommandLine, parseFailLine, watchLog } from './log-tail'
 import { watchInboundChannel } from './messages'
@@ -73,13 +75,17 @@ export interface WatchSystem {
   open: (args: string[]) => void
   /** `natsume-ocr --copy`: the number of the characters that it put on the clipboard. */
   ocr: (path: string) => Promise<number | undefined>
+  /** `natsume-bar` or `natsume-keys`, until it is stopped. */
+  helper: (kind: HelperKind, line: (line: string) => void, gaveUp: () => void) => Helper
+  /** The line of `natsume-out-probe`. */
+  probeOutput: () => Promise<string | undefined>
 }
 
 /** The watchers that read each source of `natsume-sense`. */
 const SENSE_USERS: Readonly<Record<SenseMode, readonly DeskItem[]>> = {
-  front: ['game', 'apps', 'osu', 'shell', 'claude', 'osuday'],
-  meeting: ['meeting'],
-  volume: ['volume'],
+  front: ['game', 'apps', 'osu', 'shell', 'claude', 'wechat', 'osuday'],
+  meeting: ['meeting', 'wechat'],
+  volume: ['volume', 'output'],
   theme: ['screen'],
   music: ['music'],
 }
@@ -210,7 +216,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       const text = JSON.stringify(stored)
       writing = writing.then(() => system.writeStored(text)).catch(() => send({ v: 1, type: 'desk.log', event: 'state-not-written' }))
     }
-    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning })
+    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, helper: system.helper, probeOutput: system.probeOutput })
     save()
     for (const message of early.splice(0))
       handle(message)
@@ -249,6 +255,11 @@ if (process.parentPort) {
   const ocrHelper = fileURLToPath(new URL('./natsume-ocr', import.meta.url))
   /** The logs of the hooks, as for `watch/shell.lua` and `watch/claude.lua`. */
   const caches = join(homedir(), 'Library', 'Caches', 'zhimo-natsume')
+  const barHelper = fileURLToPath(new URL('./natsume-bar', import.meta.url))
+  const keysHelper = fileURLToPath(new URL('./natsume-keys', import.meta.url))
+  const outProbe = fileURLToPath(new URL('./natsume-out-probe', import.meta.url))
+  /** Hammerspoon draws her head and writes it here. It stays for when Hammerspoon is gone. */
+  const menuIcon = join(dirname(file), 'menu-icon.png')
   const osuLogs = join(homedir(), 'Library', 'Application Support', 'osu', 'logs')
   /** The two shortcuts of do-not-disturb write here, as for `watch/focus.lua`. */
   const focusFile = join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'focus')
@@ -308,6 +319,10 @@ if (process.parentPort) {
       const count = Number(output?.trim())
       return output !== undefined && Number.isSafeInteger(count) && count >= 0 ? count : undefined
     },
+    helper: (kind, line, gaveUp) => kind === 'keys'
+      ? runHelper(keysHelper, [String(process.pid)], line, gaveUp)
+      : runHelper(barHelper, [`--${kind}`, String(process.pid), menuIcon], line, gaveUp),
+    probeOutput: () => probeOutput(outProbe),
     probe: async () => {
       try {
         const response = await net!.fetch(PROBE_URL, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })

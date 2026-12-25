@@ -8,6 +8,7 @@ import type { Scheduler } from './say'
 import type { DeskConfigPatch } from './settings'
 import type { Stored } from './state'
 import type { NowPlaying } from './system'
+import type { HelperKind } from './helpers'
 
 import { Japanese } from '../voice/ja'
 import { Host } from './host'
@@ -113,6 +114,11 @@ export function rig(options: RigOptions = {}) {
   const cache = new Map<string, string>(options.cache)
   /** The lines of the log of osu!, and whether the game runs. */
   const osu = { lines: [] as OsuNamedLine[], running: false }
+  /** The helpers that were started, with what was written to them. */
+  const helpers: Array<{ kind: HelperKind, sent: string[], stopped: boolean, line: (line: string) => void, gaveUp: () => void }> = []
+  /** What `natsume-out-probe` answers next, and how often it was asked. */
+  const output = { answer: undefined as string | undefined, asks: 0 }
+  const chance = { value: 0.99 }
   const host = new Host({
     time,
     stored,
@@ -141,6 +147,19 @@ export function rig(options: RigOptions = {}) {
       anew: false,
     }),
     osuRunning: async () => osu.running,
+    helper: (kind, line, gaveUp) => {
+      const helper = { kind, sent: [] as string[], stopped: false, line, gaveUp }
+      helpers.push(helper)
+      return {
+        send: text => void helper.sent.push(text),
+        stop: () => void (helper.stopped = true),
+      }
+    },
+    probeOutput: async () => {
+      output.asks += 1
+      return output.answer
+    },
+    random: () => chance.value,
   })
   const handle = (message: WatchInbound): void => host.handle(message)
   const of = <T extends WatchOutbound['type']>(type: T) => sent.filter((message): message is Extract<WatchOutbound, { type: T }> & { time: number } => message.type === type)
@@ -159,6 +178,16 @@ export function rig(options: RigOptions = {}) {
     osu,
     /** You click on her after the newest line that asks for it. */
     click: () => handle({ v: 1, type: 'desk.click', claim: of('desk.say').findLast(line => line.claim !== undefined)!.claim! }),
+    helpers,
+    output,
+    chance,
+    /** The newest helper of a kind that still runs. */
+    helper: (kind: HelperKind) => helpers.findLast(helper => helper.kind === kind && !helper.stopped),
+    /** The items that count as taken, as last told. */
+    running: () => of('desk.running').at(-1)?.items,
+    menu: (menu: Extract<WatchInbound, { type: 'desk.menu' }>['menu']) => handle({ v: 1, type: 'desk.menu', ...(menu ? { menu } : {}) }),
+    screens: (...ids: number[]) => handle({ v: 1, type: 'desk.screens', ids }),
+    picks: () => of('desk.pick').map(message => message.id),
     get saves() {
       return saves
     },

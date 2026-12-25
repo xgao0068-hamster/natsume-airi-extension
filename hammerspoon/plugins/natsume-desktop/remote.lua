@@ -4,12 +4,13 @@
 local R = {}
 
 -- The kept days that the extension may write here, so that Hammerspoon can take over again.
-R.MARKS = { greetDay = true, bedDay = true, sitDouble = true, teaDay = true, ["meal.lunch"] = true, ["meal.dinner"] = true }
+R.MARKS = { greetDay = true, bedDay = true, sitDouble = true, teaDay = true, ["meal.lunch"] = true, ["meal.dinner"] = true,
+  touchBed = true }
 R.MAX_EVENTS = 20
 R.MAX_APP_MODES = 100
 -- The items of the second part. An extension that takes one of them knows the keys that came with them.
 -- An older one refuses a command with a key that it does not know, so these are not sent to it.
-R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "shell", "claude", "files", "osuday", "study", "tally", "errors" }
+R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "shell", "claude", "files", "osuday", "study", "tally", "errors", "wechat" }
 R.TITLE_CHARS, R.LOC_CHARS, R.LINE_CHARS = 40, 80, 100
 
 local function clip(s, n)
@@ -105,6 +106,11 @@ function R.new(D)
     if taken("study") then config.focusMode = cfg.focusMode ~= false end
     if taken("tally") then config.dayTally = cfg.dayTally ~= false end
     if taken("errors") then config.notice, config.noticeErrors = cfg.notice ~= false, number(cfg.noticeErrors, 0) end
+    if taken("keys") then config.keys = cfg.keys ~= false end
+    if taken("output") then config.devices = cfg.devices == true end
+    if taken("wechat") then
+      config.wechat, config.wechatQuiet, config.wechatCall = cfg.wechat ~= false, cfg.wechatQuiet ~= false, cfg.wechatCall ~= false
+    end
     return config
   end
 
@@ -118,6 +124,7 @@ function R.new(D)
     if taken("apps") and last.appQuiet ~= nil and w.apps then w.apps.apply(last.appQuiet, last.appMore) end
     if taken("meeting") and last.meeting ~= nil and w.meeting then w.meeting.apply(last.meeting) end
     if taken("study") and last.studying ~= nil and w.study then w.study.apply(last.studying) end
+    if taken("wechat") and last.wechat ~= nil and w.wechat then w.wechat.apply(last.wechat) end
   end
   function self.state(state)
     last = state
@@ -163,6 +170,15 @@ function R.new(D)
 
   function self.mark(key, value)
     if R.MARKS[key] and type(value) == "string" and value:match("^%d%d%d%d%-%d%d%-%d%d$") then C.state(key, value) end
+  end
+
+  -- The menu of the menu bar, when the extension draws it. `tray.lua` makes it, `menu.lua` runs a pick.
+  function self.menu()
+    if not taken("menu") then return nil end
+    return D.trayMenu and D.trayMenu() or nil
+  end
+  function self.pick(id)
+    if taken("menu") and D.menuPick then D.menuPick(id) end
   end
 
   function self.nag(sit, meal) D.remoteNag = { sit = sit == true, meal = meal == true } end

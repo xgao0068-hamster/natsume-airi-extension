@@ -325,7 +325,7 @@ return {
     -- What the extension has changed (moved, lost, or taken back): the states follow the one that has them.
     ctx.on("desktop.owned", function()
       api.remote.apply()
-      for _, name in ipairs({ "game", "apps", "meeting", "focus", "osu", "study", "tally" }) do
+      for _, name in ipairs({ "game", "apps", "meeting", "focus", "osu", "study", "tally", "wechat", "window", "tray" }) do
         local w = D.w[name]
         if w and w.handover then w.handover() end
       end

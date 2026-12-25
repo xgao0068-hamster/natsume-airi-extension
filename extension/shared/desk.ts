@@ -7,7 +7,7 @@ import type { InferOutput } from 'valibot'
 import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, pipe, record, strictObject, string } from 'valibot'
 
 /** One watcher each. The file `moved` names them, one on each line. */
-export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'errors'] as const
+export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'errors', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch'] as const
 export type DeskItem = typeof deskItems[number]
 
 /**
@@ -49,6 +49,7 @@ export const deskStateEntries = {
   appMore: optional(boolean()),
   /** A focus round runs. */
   studying: optional(boolean()),
+  wechat: optional(boolean()),
 }
 export type DeskState = { [K in keyof typeof deskStateEntries]?: boolean }
 
@@ -109,6 +110,14 @@ export const deskConfigEntries = {
   notice: optional(boolean()),
   /** `desktop.noticeErrors`: after this many failed commands she asks. 0 is off. */
   noticeErrors: optional(count),
+  /** `desktop.keys`: a small gesture at ⌘S, ⌘Z, ⌘C, and ⌘V. */
+  keys: optional(boolean()),
+  /** `desktop.devices`: a line for headphones and for an external screen. */
+  devices: optional(boolean()),
+  /** `desktop.wechat`, `wechat.quiet`, and `wechat.call`. */
+  wechat: optional(boolean()),
+  wechatQuiet: optional(boolean()),
+  wechatCall: optional(boolean()),
   /** `desktop.lineOverrides`: key to new text, `-` for off. */
   lineOverrides: optional(record(short, pipe(string(), maxLength(300)))),
 }

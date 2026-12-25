@@ -27,6 +27,9 @@ export interface Flags {
   stuck?: boolean
 }
 
+/** The gestures that she also makes over a window in full screen, when she is seen there. */
+const FULLSCREEN_ACTS: ReadonlySet<string> = new Set(['copy', 'paste', 'save'])
+
 export const EXEMPT: ReadonlySet<string> = new Set(['event', 'battery10', 'meeting', 'claudeWait', 'studyDone', 'weather', 'act', 'todo'])
 export const HOUR = 3600
 
@@ -90,7 +93,7 @@ export class Gate {
     return this.said.length
   }
 
-  check(kind: string, now: number, s: Flags): Verdict {
+  check(kind: string, now: number, s: Flags, action?: string): Verdict {
     const no = (why: string): Verdict => ({ ok: false, why })
     // When several hold, the strictest one counts: a meeting and do-not-disturb come before all that is kept.
     if (s.meeting && kind !== 'meeting')
@@ -111,7 +114,7 @@ export class Gate {
       return no('locked')
     if (s.away)
       return no('away')
-    if (s.fullscreen)
+    if (s.fullscreen && !(kind === 'act' && action !== undefined && FULLSCREEN_ACTS.has(action)))
       return no('fullscreen')
     if (s.busy)
       return { ok: false, why: s.chatOpen ? 'chat' : 'busy', wait: true }
