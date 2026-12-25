@@ -96,6 +96,12 @@ describe('how far she smiles (PRO-1347)', () => {
     expect(FACES.relieved.channels.eyeOpenL).toBeGreaterThan(-0.2)
   })
 
+  it('keeps her mouth shut while her eyes shine in an action, so that the smile shows there too', () => {
+    const shining = sampleAction('starryEyes', ACTIONS.starryEyes.durationMs / 2)
+    expect(shining.mouthOpen ?? 0).toBe(0)
+    expect(shining.mouthForm).toBeGreaterThan(SMILE_CAPS.happy.mouthForm)
+  })
+
   it('has a tier for every face that turns her mouth up, apart from those that say something else', () => {
     const untiered = FACE_NAMES.filter(name => SMILE_TIERS[name] === undefined && (FACES[name].channels.mouthForm ?? 0) >= 0.4)
     expect(untiered).toEqual(['shy', 'catPlead', 'drool'])

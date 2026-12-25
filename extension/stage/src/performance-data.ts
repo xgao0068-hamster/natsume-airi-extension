@@ -499,8 +499,8 @@ function acting(name: ActionName, ...phases: Array<readonly [number, Look]>): Pa
   return tracks
 }
 
-/** Eyes that shine: wide, the irises large so that the light in them shows. */
-const STARRY: ChannelValues = { eyeOpenL: 0.45, eyeOpenR: 0.45, ballForm: 1, browY: 0.8, ...smiling(DELIGHTED.mouthForm), mouthOpen: DELIGHTED.mouthOpen, cheek: DELIGHTED.cheek }
+/** Eyes that shine: wide, the irises large so that the light in them shows. Her mouth is shut: parted a little, it loses the smile. */
+const STARRY: ChannelValues = { eyeOpenL: 0.45, eyeOpenR: 0.45, ballForm: 1, browY: 0.8, ...smiling(DELIGHTED.mouthForm), cheek: DELIGHTED.cheek }
 /** Heavy lids that are not closed. */
 const DROWSY: ChannelValues = { eyeOpenL: -0.55, eyeOpenR: -0.55, browY: -0.3, mouthForm: -0.1 }
 
