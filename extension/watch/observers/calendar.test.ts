@@ -231,13 +231,14 @@ describe('after a command by voice added to the calendar, or was refused', () =>
   })
 
   it('takes the item and reads at once when the access came meanwhile', async () => {
-    // Not `setup`: it gives the helper its own answers.
-    const r = await agendaRig({ items: ['calendar'], agenda: { access: 'denied', events: [soon] } })
+    // Not `setup`: it gives the helper its own answers. The sender has not heard of an item that does not run.
+    const r = await agendaRig({ items: ['calendar'], told: false, agenda: { access: 'denied', events: [soon] } })
     expect(r.host.running).toEqual([])
     r.agenda.access = 'full'
     await told(r)
     expect(r.host.running).toEqual(['calendar'])
     expect(r.agenda.calls.filter(([command]) => command === 'events')).toHaveLength(1)
+    expect(r.texts()).toEqual([])
     // As the sender does after it heard that the item is taken: then the line may be said.
     r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     await r.step(5)
