@@ -154,6 +154,41 @@ describe('done, and a card that goes away', () => {
   })
 })
 
+describe('the card without Hammerspoon', () => {
+  const carded = () => {
+    const w = rig({ items: ['study'] })
+    toDue(w, 25)
+    const card = w.said().at(-1)!.card!
+    const choose = (id: string) => w.handle({ v: 1, type: 'desk.choose', ticket: card.ticket, id })
+    return { w, card, choose }
+  }
+
+  it('comes under her line with the three buttons, and asks nobody for one', () => {
+    const { w, card } = carded()
+    expect(card.items.map(item => item.id)).toEqual(['rest5', 'more10', 'done'])
+    expect(card.ttlMs).toBe(30_000)
+    expect(requests(w)).toEqual([])
+    expect(w.state().studying).toBe(true)
+  })
+
+  it('ten more goes on with the same record', () => {
+    const { w, choose } = carded()
+    choose('more10')
+    expect(w.state().studying).toBe(true)
+    w.time.advance(10 * 60 + 1)
+    expect(focus(w)).toMatchObject([{ min: 35 }])
+  })
+
+  it('done ends the round, and so does a card that is not answered', () => {
+    for (const answer of [(w: ReturnType<typeof carded>) => w.choose('done'), (w: ReturnType<typeof carded>) => w.w.time.advance(31)]) {
+      const shown = carded()
+      answer(shown)
+      expect(shown.w.state().studying).toBe(false)
+      expect(focus(shown.w)).toHaveLength(1)
+    }
+  })
+})
+
 describe('an old card', () => {
   it('does nothing after a new round started', () => {
     const w = study()

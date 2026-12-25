@@ -181,6 +181,10 @@ export interface Watcher {
   /** Hammerspoon came or went. */
   sender?: () => void
   menu?: (menu: DeskMenu | undefined) => void
+  /** The events of the calendar, for what Hammerspoon is asked while it runs. */
+  events?: (done: (events: CalendarEvent[] | undefined) => void) => void
+  /** WeChat is in front, and the line at bedtime may say so. */
+  chatting?: () => boolean
   /** The displays that there are now. */
   screens?: (ids: readonly number[]) => void
   stop?: () => void

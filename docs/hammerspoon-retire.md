@@ -1,0 +1,105 @@
+# Retire Hammerspoon (PRO-1332, second part)
+
+A switch stops Hammerspoon when the extension has taken everything over, and one command brings it back.
+Nothing runs the switch by itself. No file and no setting is deleted.
+
+Run it on the Mac that has Natsume, in a checkout with its dependencies installed:
+
+```sh
+npx tsx scripts/hammerspoon.ts check   # what still keeps Hammerspoon in use; changes nothing
+npx tsx scripts/hammerspoon.ts off     # retire it
+npx tsx scripts/hammerspoon.ts on      # the way back
+```
+
+## What `off` checks
+
+It refuses, and changes nothing, while one of these is not true. It lists all that are not.
+
+- `~/Library/Application Support/natsume/body-owner` says `extension`.
+- `launcher-owner` in the same folder says `raycast`.
+- AIRI runs, and the extension answers `moved` over its socket with every item: all of `MOVED_ITEMS`
+  (`extension/main/moved.ts`) and `listen`. The file `moved` is not read: only the answer counts.
+- Hammerspoon runs. Its "launch at login" can be turned off only from inside.
+
+The extension reports an item only when it can do it: `reminders` and `calendar` need their permission, `voice`
+needs its process, and `listen` needs the helpers, the models, the microphone, and Input Monitoring.
+
+## What `off` does
+
+1. It writes `hammerspoon-off` in the folder above, with the old value of "launch at login".
+2. It turns off "launch at login" of Hammerspoon.
+3. It quits Hammerspoon.
+
+While the file is there, `hammerspoon/init.lua` starts no plugin (`core/retired.lua`), also when somebody opens
+Hammerspoon by hand. When a step fails, `off` puts back what it changed and says so.
+
+## The way back
+
+`on` deletes the file, starts Hammerspoon (or reloads an inert one), and turns "launch at login" on again if it
+was on before. It needs neither AIRI nor the extension. Without the script: delete `hammerspoon-off`, open
+Hammerspoon, and turn on "Launch Hammerspoon at login" in its preferences.
+
+The extension goes on as `moved` says, so after `on` Hammerspoon is the thin shell again, as before `off`.
+
+## Check on the Mac after `off`
+
+- Hammerspoon does not run, also after a new login.
+- Her right-click menu opens "设置…", and Raycast opens "夏目设置".
+- A greeting, a bedtime line, and the line before an event come. A focus round ends with a card of three buttons.
+- "Out loud" is as it was.
+
+## What stops with Hammerspoon
+
+These are not moved. "In use" is by the default of the setting; the owner knows whether it is used.
+
+| What | Without Hammerspoon | In use today |
+| --- | --- | --- |
+| The head in the menu bar and its menu (`desktop.menubar`) | Gone. Her right-click menu and Raycast have size, hide, quiet, home, and settings. Not there: tea, the focus round, "always listening", how much she says (the last two are in the settings window). | Yes, on by default |
+| Start or stop a focus round from a menu or by voice | No way to start one, until the voice commands of part 7 of batch 6 send `study:N` and `studyStop` to the extension. A round that runs ends as before. | Yes |
+| Click on "errors again and again" to ask the model | The line has no click. Not moved: the question has the name of the application, and no name goes to a model from the extension. | Yes, on by default |
+| The second line of the morning (`desktop.overdue`, `desktop.days`) | Not said. | Yes, on by default |
+| Typing rhythm (`desktop.noticeTyping`) | Nothing counts the keys: "late" does not come sooner, and the line for a rough day never comes. | Yes, on by default |
+| An event by voice ("明天三点开会") | Not added. A reminder by voice is added by the extension. | If you use it |
+| Events that you missed during osu! | The summary after osu! does not name them. | Yes, with `desktop.osuSummary` |
+| Brightness gesture | Gone. | Yes, with `desktop.screen` |
+| Tea menu and its card | Gone. | If you use it |
+| The sync of the settings between your Macs | Nothing sends `settings.json`, the word lists, or the menu to another Mac. | Ask the owner |
+| Plugin manager, focus grid, motion preview, radial-menu editor of the old panel | Gone. The records of the focus rounds stay in `focus.json`. | If you use them |
+| Editing the voice shortcuts and application aliases in tables | Edit `voice-vocabulary.json`: the button "语音词表" of the settings window opens it. | If you use it |
+| The buttons that ask for Calendar and Reminders permission (old panel) | Grant it in System Settings. `off` refuses until both are granted. | Only after a permission is taken away |
+| The small `listen` service that tells the other plugins that you talk | Gone with what asked it. The extension must say this itself: see "What part 7 must do". | With Hammerspoon only |
+| An event from the chat | Gone already: the chat card is not in this repository. | No |
+| `studyQuick`, the test entry that makes the rest and "ten more" short | Gone. | Tests only |
+
+The weather, rain, translation, timers, and alarms are not in this table: they stopped when Raycast took ⌘Space.
+
+## What was moved for this
+
+| What | Where |
+| --- | --- |
+| The card with three buttons at the end of a focus round | `extension/watch/observers/study.ts` |
+| `wechat.night`, so that the late line does not come into WeChat when you turned that off | `extension/watch/host.ts` |
+| The events of the calendar for the greeting, the way back, and the bedtime line; "still chatting?" | `extension/watch/host.ts`, `observers/calendar.ts`, `observers/wechat.ts` |
+| "Out loud" at the first time that the extension has the voice and the settings | `extension/main/main-layer.ts`, `speech.ts` |
+| The button that opens the word lists | `extension/main/settings.ts` |
+
+The voiceprint, the Whisper model, and the permissions of the microphone and Input Monitoring belong to the
+voice page of part 7 of batch 6.
+
+## What part 7 of batch 6 must do
+
+`off` refuses until `moved` answers with `listen`, so these come before the switch can run. They are not
+verified against that part.
+
+- While she records, or holds the microphone for "always listening", the watch process must know it
+  (`micSelf`, today from Hammerspoon). Without it, a running meeting application plus her own microphone looks
+  like a meeting, and she steps out.
+- While you talk to her, her own lines must wait (`busy`).
+- `study:N` and `studyStop` must go to the watch process (`study-begin`, `study-stop`) when no Hammerspoon
+  listens.
+- The item is named `listen`.
+
+## Permissions
+
+The switch asks for none. Without Hammerspoon, a line that cannot be shown becomes a notification of AIRI, so
+macOS can ask for the permission of notifications then. If you say no, that line is lost.

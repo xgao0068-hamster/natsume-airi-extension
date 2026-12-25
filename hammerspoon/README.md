@@ -46,6 +46,11 @@ ln -s <the old checkout>/integrations/natsume-hammerspoon/engine engine
 The link is ignored by git. Without it the `hammerspoon` mode cannot start the renderer, and the log says so.
 The `extension` mode does not need it.
 
+## Retire Hammerspoon
+
+When the extension has taken everything over, `npx tsx scripts/hammerspoon.ts off` stops Hammerspoon and keeps it
+from starting, and `on` brings it back. See `../docs/hammerspoon-retire.md`.
+
 ## Who has ⌘Space: the launcher or Raycast
 
 The launcher of Hammerspoon uses ⌘Space. Raycast can take the key instead. A second small file decides, in the same

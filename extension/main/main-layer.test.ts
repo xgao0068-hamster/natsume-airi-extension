@@ -150,6 +150,8 @@ interface SetupOptions {
   summon?: boolean
   /** Gives the layer the settings and their window. */
   settings?: MainLayerDeps['settings']
+  /** What `voice.json` holds. Without it the voice has no place to keep its settings. */
+  voiceText?: string
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -267,6 +269,9 @@ async function setup(options: SetupOptions = {}) {
         voices.push(child)
         return { send: message => child.sent.push(message), kill: () => (child.killed = true) }
       },
+      ...(options.voiceText === undefined
+        ? {}
+        : { settings: { read: async () => options.voiceText!, write: async (text: string) => void writes.push({ path: 'voice.json', text }) } }),
     },
     desk: {
       checkAssets: async () => true,
@@ -3196,12 +3201,13 @@ describe('main layer: the card of choices (PRO-1329)', () => {
 })
 
 describe('main layer: the settings', () => {
-  async function withSettings(moved: string) {
+  async function withSettings(moved: string, options: SetupOptions = {}) {
     const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-settings-'))
     cleanups.push(() => rm(folder, { recursive: true, force: true }))
     const path = join(folder, 'settings.json')
     const windows = { opened: 0 }
     const t = await startReady({
+      ...options,
       moved,
       settings: {
         movedPath: '/home/user/natsume/moved',
@@ -3232,6 +3238,19 @@ describe('main layer: the settings', () => {
     await vi.waitFor(async () => expect(await readFile(t.path, 'utf8')).toContain('"desktop.tea": false'))
     expect((await sendCommand(t.socketPath, { v: 1, type: 'open-settings' }))[0]).toEqual({ v: 1, ok: true })
     expect(t.opened.opened).toBe(1)
+  })
+
+  it('takes over the "out loud" of Hammerspoon the first time, and keeps its own after that', async () => {
+    for (const [voiceText, taken] of [['{}', true], ['{"muted":false}', false]] as const) {
+      const t = await withSettings('voice\nsettings\n', { voiceText })
+      const send = (command: object) => sendCommand(t.socketPath, { v: 1, ...command })
+      await send({ type: 'settings-file', path: t.path })
+      // Hammerspoon has her muted.
+      await send({ type: 'voice-gate', muted: true, listening: false, meeting: false })
+      const stored = t.writes.filter(write => write.path === 'voice.json').map(write => (JSON.parse(write.text) as { muted?: boolean }).muted)
+      expect(stored.at(-1) === true, voiceText).toBe(taken)
+      expect(stored.includes(true), voiceText).toBe(taken)
+    }
   })
 
   it('refuses all of it without the item, so Hammerspoon writes and opens its own panel', async () => {

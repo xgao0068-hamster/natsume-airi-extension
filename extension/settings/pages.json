@@ -2,7 +2,7 @@
   {
     "id": "look",
     "title": "外观与位置",
-    "note": "大小、窗口层级、显示、留在原桌面、家这台 Mac 自己记；走动、气泡三台同步。",
+    "note": "大小和显示只记在这台 Mac。",
     "groups": [
       {
         "id": "look.basic",
@@ -14,14 +14,14 @@
             "block": "natsume.scale"
           }
         ],
-        "name": "显示、大小、窗口层级和落脚点"
+        "name": "显示和大小"
       }
     ]
   },
   {
     "id": "listen",
     "title": "语音与麦克风",
-    "note": "按住右 ⌥ 说话。本机听得懂的口令直接做；拿不准的交给 DeepSeek，填进启动器等你按回车。",
+    "note": "按住右 ⌥ 说话。本机听得懂的口令直接做，拿不准的交给 DeepSeek 认。",
     "groups": [
       {
         "id": "listen.main",
@@ -102,8 +102,8 @@
   },
   {
     "id": "chat",
-    "title": "聊天与问答",
-    "note": "点她身体打字，或按住右 ⌥ 说闲话；按住右 ⌘ 问大模型。聊天记录和她记得的事只存在这台 Mac，不同步到另外两台。",
+    "title": "她的声音",
+    "note": "出不出声、用哪个声音。她说日语，气泡里是中文。",
     "groups": [
       {
         "id": "voice.main",
@@ -115,7 +115,7 @@
           "voice.vary"
         ],
         "name": "全局声音",
-        "note": "出声和主声音管她所有说话（聊天、提醒、主动开口），不只聊天。说的是日语，气泡里是中文",
+        "note": "出声和主声音管她所有说话：提醒、主动开口、回你的话",
         "sub": true
       },
       {
@@ -134,7 +134,7 @@
   {
     "id": "desk",
     "title": "桌面陪伴",
-    "note": "她会主动说的事、做完的事、注意到你的状态和她说的话。开关三台同步；数字填 0 就不说。",
+    "note": "她会主动说的事、做完的事、注意到你的状态和她说的话。数字填 0 就不说。",
     "groups": [
       {
         "id": "see.tier",
@@ -196,7 +196,6 @@
         "entries": [
           "desktop.greet",
           "desktop.speakGreet",
-          "desktop.overdue",
           "desktop.eventLead",
           "desktop.backAfter",
           "desktop.backFromOut",
@@ -208,13 +207,22 @@
           "desktop.dinner",
           "desktop.tea",
           "desktop.season",
-          "desktop.days",
           "desktop.battery",
           "desktop.net",
           "desktop.devices"
         ],
         "name": "日常提醒、完成反馈与状态关注",
-        "note": "开关三台同步；数字填 0 就不说"
+        "note": "数字填 0 就不说"
+      },
+      {
+        "id": "see.hs",
+        "hs": true,
+        "entries": [
+          "desktop.overdue",
+          "desktop.days"
+        ],
+        "name": "早上的第二句",
+        "note": "接在早上招呼后面的那句，现在由 Hammerspoon 说"
       },
       {
         "id": "daily.main",
@@ -225,7 +233,7 @@
           "desktop.volume"
         ],
         "name": "日常小事",
-        "note": "专注、听歌、翻译这些零碎的",
+        "note": "专注、按键、屏幕、音量这些零碎的",
         "sub": true
       },
       {
@@ -246,12 +254,20 @@
         "entries": [
           "desktop.notice",
           "desktop.noticeLate",
-          "desktop.noticeErrors",
-          "desktop.noticeTyping"
+          "desktop.noticeErrors"
         ],
         "name": "注意到你的状态",
-        "note": "很晚还连着用、命令行连着报错、打字节奏、聊天里的语气；只在本机算，都能单独关",
+        "note": "很晚还连着用、命令行连着报错；只在本机算，都能单独关",
         "sub": true
+      },
+      {
+        "id": "notice.hs",
+        "hs": true,
+        "entries": [
+          "desktop.noticeTyping"
+        ],
+        "name": "打字节奏",
+        "note": "只有 Hammerspoon 在数按键"
       },
       {
         "id": "windows.lines",
@@ -261,22 +277,23 @@
           }
         ],
         "name": "台词",
-        "note": "改了三台同步；{分钟}、{日程} 这类是会换成真内容的地方，留着才会填上"
+        "note": "{分钟}、{日程} 这类是会换成真内容的地方，留着才会填上"
       }
     ]
   },
   {
     "id": "launcher",
-    "title": "启动器与快捷操作",
-    "note": "呼出、搜应用、右键轮盘、语音快捷指令，还有剪贴板历史、网页应用历史留多少，三台同步。",
+    "title": "快捷指令",
+    "note": "按住右 ⌥ 说快捷指令时用。",
     "groups": [
       {
         "id": "daily.menu",
+        "hs": true,
         "entries": [
           "desktop.menubar"
         ],
-        "name": "右键轮盘与菜单栏",
-        "note": "在她身上右键弹的那个圈；菜单栏小头像的菜单按同一份顺序列出，三台同步"
+        "name": "菜单栏小头像",
+        "note": "由 Hammerspoon 画"
       },
       {
         "id": "shortcuts.adv",
@@ -288,6 +305,7 @@
       },
       {
         "id": "apps.adv",
+        "hs": true,
         "entries": [
           "listen.appFuzz",
           "listen.appFuzzGap"
@@ -300,16 +318,17 @@
   {
     "id": "time",
     "title": "时间与提醒",
-    "note": "计时、闹钟、日历和系统的提醒事项。",
+    "note": "系统的日历和提醒事项。",
     "groups": [
       {
         "id": "alarm.main",
+        "hs": true,
         "entries": [
           "reminders.eventMinutes",
           "reminders.eventAlert"
         ],
-        "name": "计时、闹钟和日历",
-        "note": "启动器里打「25 分钟 收衣服」，或者说「一小时后叫我」「八点半叫我」，都在这一张表里；带具体事情的「提醒我交报告」进提醒事项"
+        "name": "语音建日程",
+        "note": "说「明天三点开会」建进日历时用，由 Hammerspoon 建"
       },
       {
         "id": "reminders.main",
@@ -318,14 +337,14 @@
           "reminders.voiceAdd"
         ],
         "name": "提醒方式与语音加入",
-        "note": "读写系统的提醒事项，开关三台同步"
+        "note": "读写系统的提醒事项"
       }
     ]
   },
   {
     "id": "system",
     "title": "系统与维护",
-    "note": "更新、插件、密钥、文件和日志。",
+    "note": "密钥、文件和日志。",
     "groups": [
       {
         "id": "keys.list",
@@ -342,7 +361,7 @@
       },
       {
         "id": "hs",
-        "name": "还在 Hammerspoon 里的",
+        "name": "旧面板",
         "entries": [
           {
             "block": "hs.panel"

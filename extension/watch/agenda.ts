@@ -33,6 +33,8 @@ export interface AgendaEvent {
   end?: number
   allDay?: boolean
   link?: string
+  /** Where it is: the line for your way back reads it. */
+  loc?: string
 }
 
 const word = (value: unknown, max: number): string | undefined => typeof value === 'string' ? value.slice(0, max) : undefined
@@ -59,7 +61,8 @@ export function parseEvents(data: Record<string, unknown>): AgendaEvent[] {
     const title = word(item.title, 120)
     const end = time(item.end)
     const link = word(item.link, 2049)
-    return [{ id, start, ...(title ? { title } : {}), ...(end === undefined ? {} : { end }), ...(item.allDay === true ? { allDay: true } : {}), ...(link ? { link } : {}) }]
+    const loc = word(item.loc, 120)
+    return [{ id, start, ...(title ? { title } : {}), ...(end === undefined ? {} : { end }), ...(item.allDay === true ? { allDay: true } : {}), ...(link ? { link } : {}), ...(loc ? { loc } : {}) }]
   })
 }
 

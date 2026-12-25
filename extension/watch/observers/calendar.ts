@@ -7,6 +7,7 @@ import type { AgendaEvent } from '../agenda'
 import type { WatchContext, Watcher } from '../context'
 
 import { joinLink, parseEvents } from '../agenda'
+import { MAX_FACT_EVENTS } from '../../shared/desk'
 import { fingerprint } from '../ledger'
 import { createFeed } from './agenda-feed'
 import { SWEEP_DELAY_SECONDS } from './reminders'
@@ -179,6 +180,16 @@ export function createCalendar(ctx: WatchContext): Watcher {
     },
     woke() {
       feed.read()
+    },
+    events(done) {
+      // As `R.events` of `remote.lua`: the link is only whether there is one.
+      const answer = (items: AgendaEvent[] | undefined): void =>
+        done(items?.slice(0, MAX_FACT_EVENTS).map(({ id: _id, link, ...event }) => ({ ...event, ...(link ? { link: true } : {}) })))
+      // The list of the last read, as Hammerspoon answers from its own: a new one has no event that ended,
+      // and the line for your way back is about one that did.
+      if (feed.items)
+        return answer(feed.items)
+      feed.read(answer)
     },
     auth(entity) {
       if (entity === 'events')

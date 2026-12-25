@@ -36,5 +36,6 @@ export function createWechat(ctx: WatchContext): Watcher {
       look()
     },
     configured: look,
+    chatting: () => front && ctx.config().wechat && ctx.config().wechatNight,
   }
 }

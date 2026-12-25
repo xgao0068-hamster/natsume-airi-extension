@@ -118,6 +118,19 @@ function parseKept(text: string): Kept {
   }
 }
 
+/** The names of the words of the voice commands: the one of now, and the one before the rename. */
+const VOCABULARY = ['voice-vocabulary.json', '语音词表.json'] // rename:keep-legacy
+
+/** They are beside the settings, as `core/paths.lua` keeps them. `undefined`: there is no file. */
+async function vocabularyOf(settings: string): Promise<string | undefined> {
+  for (const name of VOCABULARY) {
+    const path = join(dirname(settings), name)
+    if (await stat(path).then(info => info.isFile(), () => false))
+      return path
+  }
+  return undefined
+}
+
 async function folderSize(dir: string): Promise<string> {
   let count = 0
   let bytes = 0
@@ -331,6 +344,11 @@ export class Settings {
       case 'open':
         if (what === 'settings' && this.kept.file)
           await this.deps.run('/usr/bin/open', ['-t', this.kept.file.path])
+        else if (what === 'vocab' && this.kept.file) {
+          const vocab = await vocabularyOf(this.kept.file.path)
+          if (vocab !== undefined)
+            await this.deps.run('/usr/bin/open', ['-t', vocab])
+        }
         else if (what === 'logs')
           await this.deps.run('/usr/bin/open', [this.deps.logsDir])
         return
@@ -427,6 +445,12 @@ export class Settings {
     this.reread()
   }
 
+  /** The sender went: the watchers had its config, and take the one of the file again. */
+  senderGone(): void {
+    if (this.kept.file && !this.disposed)
+      this.reread()
+  }
+
   private reread(): void {
     this.enqueue(async () => {
       const file = this.kept.file
@@ -453,12 +477,15 @@ export class Settings {
     const home = dirname(dirname(this.deps.statePath)).replace(/\/Library\/Application Support$/, '')
     const short = (path: string): string => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
     const local = this.actions.local()
+    const vocab = await vocabularyOf(file.path)
+    if (!this.window)
+      return
     this.window.push(panelState(all, {
       ...local,
       muted: local.muted ?? false,
       cache: this.cache,
       keys: this.keys,
-      files: { settings: short(file.path), logs: short(this.deps.logsDir) },
+      files: { settings: short(file.path), logs: short(this.deps.logsDir), ...(vocab === undefined ? {} : { vocab: short(vocab) }) },
       errors: this.errors,
       page: this.kept.page,
       oldPanel: this.actions.listening(),
