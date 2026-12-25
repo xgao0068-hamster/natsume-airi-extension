@@ -16,8 +16,10 @@ export const MAX_MINUTES = 240
 /** "Ten more" and "rest for five" of the card. */
 export const MORE_MINUTES = 10
 export const REST_MINUTES = 5
-/** How long the card stays open in Hammerspoon. */
+/** How long the card with the three buttons stays open. */
 export const ASK_TTL = 30
+/** The card, when Hammerspoon does not run: `L.STUDY_CHOICES` of `lines.lua`. */
+const CARD_ITEMS = [{ id: 'rest5', label: '休息 5 分钟' }, { id: 'more10', label: '再专注 10 分钟' }, { id: 'done', label: '完成' }]
 /** A round that is asked about and gets no answer in this time counts as done. */
 export const ASK_WAIT = 120
 /** "You rested" is dropped when it could not be said for this long. */
@@ -143,17 +145,40 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
         finish('no-answer')
     })
     const text = ctx.lines.t('study.done', { minutes: done.min })
+    let carded = false
     ctx.say('studyDone', 'watch', text, {
       chatRecord: true,
       retext: () => mine.dead ? undefined : text,
+      // Without Hammerspoon the buttons come under her own bubble.
+      card: () => {
+        if (ctx.connected() || asked !== mine)
+          return undefined
+        carded = true
+        return {
+          items: CARD_ITEMS,
+          ttlMs: ASK_TTL * 1000,
+          pick: (id) => {
+            if (asked === mine)
+              pick(id === 'more10' ? 'more' : id === 'rest5' ? 'rest' : 'done')
+          },
+        }
+      },
       ...(ctx.connected() ? { click: () => ctx.request('chat'), claimSeconds: 8 } : {}),
       done: (said) => {
         if (asked !== mine)
           return
-        // The card is in Hammerspoon. Without it, the round is over as when a card cannot open.
         if (said && ctx.connected()) {
           mine.card = true
           ctx.request('studyCard')
+        }
+        else if (said && carded) {
+          // A card that goes away unanswered counts as done, as with the one of Hammerspoon.
+          mine.card = true
+          mine.cancel()
+          mine.cancel = ctx.time.after(ASK_TTL, () => {
+            if (asked === mine)
+              finish('gone')
+          })
         }
         else {
           finish(said ? 'no-card' : 'not-said')

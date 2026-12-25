@@ -9,7 +9,7 @@ import { effective } from './store'
 export const DESK_CONFIG_KEYS: readonly string[] = Object.keys(deskConfigSchema.entries)
 
 /** A key of the watch process whose setting is not `desktop.` and the same name. */
-const OTHER_NAMES: Readonly<Record<string, string>> = { wechatQuiet: 'wechat.quiet', wechatCall: 'wechat.call', reminderAlert: 'reminders.alert' }
+const OTHER_NAMES: Readonly<Record<string, string>> = { wechatQuiet: 'wechat.quiet', wechatCall: 'wechat.call', wechatNight: 'wechat.night', reminderAlert: 'reminders.alert' }
 
 export const settingOf = (key: string): string => OTHER_NAMES[key] ?? `desktop.${key}`
 

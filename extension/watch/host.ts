@@ -403,7 +403,8 @@ export class Host {
       focus: from('focus', 'focus') || main.dnd,
       game: from('game', 'game') || main.game,
       wechat: from('wechat', 'wechat'),
-      wechatNight: hs.wechatNight,
+      // Without Hammerspoon its side is always true, and the setting alone decides.
+      wechatNight: hs.wechatNight && this.config.wechatNight,
       studying: from('study', 'studying'),
       appQuiet: from('apps', 'appQuiet'),
       appMore: from('apps', 'appMore'),
@@ -678,7 +679,7 @@ export class Host {
 
   private ask(what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void, after?: { quit: boolean, wrist: boolean }): void {
     if (!this.connected)
-      return callback(undefined)
+      return this.askHere(what, timeoutSeconds, callback)
     const id = ++this.askCount
     const stop = this.deps.time.after(timeoutSeconds, () => {
       if (this.asks.delete(id))
@@ -689,6 +690,27 @@ export class Host {
       callback(facts)
     })
     this.deps.send({ v: 1, type: 'desk.ask', id, what, ...after })
+  }
+
+  /**
+   * What Hammerspoon answers, from the watchers that run here: the events of the calendar, and at bedtime
+   * whether WeChat is in front. The numbers of the day come by `tally`. There is nothing for osu!.
+   */
+  private askHere(what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void): void {
+    const calendar = what === 'osu' ? undefined : this.watchers.get('calendar')
+    const chat: Facts = what === 'bed' && this.watchers.get('wechat')?.chatting?.() ? { wechatChat: true } : {}
+    if (!calendar?.events)
+      return callback(chat.wechatChat ? chat : undefined)
+    let answered = false
+    const answer = (events?: Facts['events']): void => {
+      if (answered)
+        return
+      answered = true
+      stop()
+      callback({ ...chat, ...(events?.length ? { events } : {}) })
+    }
+    const stop = this.deps.time.after(timeoutSeconds, () => answer())
+    calendar.events(answer)
   }
 
   /** Hammerspoon went away: nobody answers what was asked. */

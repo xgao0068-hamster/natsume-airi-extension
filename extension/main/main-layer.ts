@@ -622,7 +622,8 @@ export class MainLayer {
         this.answerMute(muted)
         this.speech?.setMuted(muted)
       },
-      local: () => ({ scale: this.scale, muted: this.speech?.muted ?? this.ownMuted, hidden: !this.wantVisible }),
+      // A default is not told: the sender would take it for a choice, and drop its own.
+      local: () => ({ scale: this.scale, muted: this.speech?.mutedKnown ? this.speech.muted : this.ownMuted, hidden: !this.wantVisible }),
       publish: event => this.control?.publishSettings(event) ?? false,
       listening: () => this.control?.subscribed() ?? false,
     }
@@ -631,13 +632,14 @@ export class MainLayer {
   /**
    * The voice switch of a `voice-gate`. With the settings here the sender only mirrors the switch, so only a
    * change on its side counts: what it repeats after a restart must not undo a choice made on the window.
+   * Before the extension ever had the switch, the value of the sender is taken over.
    */
   private gateMuted(told: boolean): boolean {
     const before = this.senderMuted
     this.senderMuted = told
-    if (!this.settings?.available || (before !== undefined && before !== told))
+    if (!this.settings?.available || !this.speech?.mutedKnown || (before !== undefined && before !== told))
       return told
-    return this.speech?.muted ?? told
+    return this.speech.muted
   }
 
   /** The desktop watchers that the file `moved` names. A failure leaves them with Hammerspoon. */
@@ -1629,6 +1631,7 @@ export class MainLayer {
         this.speech?.forgetSender()
         this.desk?.forgetSender()
         this.senderMuted = undefined
+        this.settings?.senderGone()
         // Nobody records you any more.
         this.accompany.refresh()
       },

@@ -218,6 +218,28 @@ describe('sitting and bedtime', () => {
     t.pass(10 * 60, WORK)
     expect(t.texts()).toEqual(['……都 00:30 了。去睡。'])
   })
+
+  it('goes by wechat.night of its own settings while Hammerspoon does not run', () => {
+    const chatting = (wechatNight: boolean): unknown[] => {
+      const t = rig({ now: at(0, 40, 3), items: ['sitting', 'wechat'], config: { sitMinutes: 0, wechatNight } })
+      t.sense({ kind: 'front', bundle: 'com.tencent.xinWeChat' })
+      t.pass(30, WORK)
+      return t.said()
+    }
+    expect(chatting(true)).toHaveLength(1)
+    expect(chatting(false)).toEqual([])
+  })
+
+  it('takes the event of tomorrow from its own calendar while Hammerspoon does not run', async () => {
+    const t = rig({ now: at(0, 40, 3), items: ['sitting', 'calendar'], config: { sitMinutes: 0, eventLead: 0 }, agenda: { events: [{ id: 'e', title: '组会', start: at(10, 0, 3), end: at(11, 0, 3) }] } })
+    const settle = () => new Promise<void>(resolve => setImmediate(resolve))
+    for (let i = 0; i < 20; i++) {
+      t.pass(1, WORK)
+      await settle()
+    }
+    expect(t.of('desk.ask')).toEqual([])
+    expect(t.texts()).toEqual(['……都 00:40 了。明天 10 点有组会，去睡。'])
+  })
 })
 
 describe('meals', () => {
