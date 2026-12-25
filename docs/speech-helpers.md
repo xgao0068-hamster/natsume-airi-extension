@@ -88,6 +88,46 @@ gate. The keyword benchmark used the same built-in words on both engines. It had
 labeled wake clips. A temporary profile made from one held-out clip was used for the CAM++
 comparison because a saved profile was unavailable.
 
+## Whisper first result after restart
+
+Both engines ran three times with the same local clip that started the full comparison.
+Each run exited before the next launch. The order alternated, and the machine stayed up
+between runs. Startup time spans process launch through readiness. MLX loads its weights
+after readiness when it receives the first request, so launch-to-result is the comparison.
+
+| Run | MLX ready ms | MLX first result ms | Metal ready ms | Metal first result ms | Metal / MLX |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 92.5 | 3281.6 | 5294.1 | 7188.8 | 2.19 |
+| 2 | 122.6 | 2628.2 | 279.4 | 2170.6 | 0.83 |
+| 3 | 99.3 | 2728.1 | 250.9 | 2140.0 | 0.78 |
+
+The normalized first result matched on all three pairs. The original 15527.5 ms run
+was followed by a 7188.8 ms first repeat and two runs near 2150 ms. The first repeat
+spent 5294.1 ms before readiness. Runs 2 and 3 brought that phase below 280 ms,
+with first-request inference near 1890 ms throughout. The test kept operating-system
+caches intact, so it cannot attribute the change to shader compilation or file caching
+individually.
+
+| Run | Flash on ready ms | Flash on first result ms | Flash off ready ms | Flash off first result ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 8552.3 | 10448.0 | 284.5 | 2945.9 |
+| 2 | 282.5 | 2171.8 | 281.2 | 2741.1 |
+| 3 | 282.0 | 2173.6 | 279.6 | 2737.0 |
+
+The temporary helper toggled the context's Flash Attention setting and alternated launch
+order. Each pair produced the same normalized first result. Turning it off left later
+readiness near 280 ms and added about 570 ms to the first result. The pinned library's
+default has Flash Attention enabled.
+
+The pinned XCFramework embeds Metal source. With a probe file named `default.metallib`
+beside the executable, the diagnostic still reported loading the embedded Metal library
+and selecting the Metal backend. Loading a precompiled
+`default.metallib` requires a build with `GGML_METAL_EMBED_LIBRARY=OFF`. The installed
+Xcode could locate the `metal` launcher, but it reported that the Metal Toolchain was
+missing, and `metallib` was unavailable. No precompiled-library timing was collected.
+[Metal loader](https://github.com/ggml-org/whisper.cpp/blob/v1.8.3/ggml/src/ggml-metal/ggml-metal-device.m)
+[XCFramework build options](https://github.com/ggml-org/whisper.cpp/blob/v1.8.3/build-xcframework.sh)
+
 ## SenseVoice memory investigation
 
 All runs used the same 239233841-byte int8 model with the hash from `voice-models.json`.
@@ -137,10 +177,13 @@ CAM++ rerun had 38 matching score pairs and zero changes at 0.3.
 - Use the native SenseVoice helper with `MallocSpaceEfficient=1` and launch it at key press
   or wake. Verify that startup is hidden by recording and measure release-to-text in AIRI.
   This helper processes whole files. Live segmentation belongs to the next recognition part.
-- Keep MLX Whisper. In the matched run, Metal saved 1735.73 MiB after the last request and took
-  10530.8 ms longer on the cold request and 519.6 ms longer on the first warm request. A labeled
-  Mandarin and English comparison remains open. The source of the 81 reference characters was
-  prior engine output.
+- Use native Whisper with Metal and the default Flash Attention in the AIRI integration.
+  The second and third fresh processes were below the 1.5× MLX limit, with ratios of 0.83
+  and 0.78. The first launch can still take longer. Start it at key press or wake and
+  measure the first launch after a reboot from release to displayed text. The labeled
+  Mandarin and English comparison remains open. The 81 reference characters came
+  from prior engine output. The Python MLX path stays available to Hammerspoon until
+  the integration takes ownership.
 - Keep the current wake path pending labeled positive and negative clips and a combined
   microphone, keyword and speaker process measurement. Use a saved profile and clips from
   both the enrolled and another speaker to check threshold decisions.
