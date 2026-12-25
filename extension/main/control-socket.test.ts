@@ -162,13 +162,32 @@ describe('control socket', () => {
     await expect(stat(f.path)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('refuses a connection over the limit', async () => {
+  it('takes many commands at once with the default limit', async () => {
+    const f = await setup()
+    await f.open()
+    // Twice as many as Hammerspoon has on their way at once, all open before the first one writes.
+    const sockets = await Promise.all(Array.from({ length: 16 }, () => new Promise<ReturnType<typeof connect>>((resolve) => {
+      const socket = connect(f.path, () => resolve(socket))
+    })))
+    const replies = await Promise.all(sockets.map(socket => new Promise<string>((resolve) => {
+      socket.once('data', chunk => resolve(String(chunk)))
+      socket.once('close', () => resolve('null'))
+      socket.on('error', () => {})
+      socket.write(`${JSON.stringify({ v: 1, type: 'show' })}\n`)
+    })))
+    for (const socket of sockets)
+      socket.destroy()
+    expect(replies.map(reply => JSON.parse(reply))).toEqual(sockets.map(() => ({ v: 1, ok: true })))
+    expect(f.commands).toHaveLength(16)
+  })
+
+  it('refuses a connection over the limit, says so, and does not run its line', async () => {
     const f = await setup()
     const result = await openControlSocket({
       path: f.path,
       logger: f.logger,
       guard: createGuard({ clock: new FakeClock(), logger: f.logger }),
-      onCommand: () => {},
+      onCommand: command => f.commands.push(command),
       maxConnections: 1,
     })
     expect(result.ok).toBe(true)
@@ -177,7 +196,14 @@ describe('control socket', () => {
     const first = connect(f.path)
     await new Promise<void>(resolve => first.on('connect', () => resolve()))
     const second = connect(f.path)
+    second.on('connect', () => second.write(`${JSON.stringify({ v: 1, type: 'show' })}\n`))
+    let answer = ''
+    second.on('data', (chunk) => {
+      answer += String(chunk)
+    })
     await new Promise<void>(resolve => second.on('close', () => resolve()))
+    expect(JSON.parse(answer)).toEqual({ v: 1, ok: false, reason: 'too-many' })
+    expect(f.commands).toEqual([])
     expect(f.logger.text).toContain('control-connection-refused reason=too-many')
     first.destroy()
   })
