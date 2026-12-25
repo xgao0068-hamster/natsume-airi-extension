@@ -125,10 +125,9 @@ async function mergeMorning(stored: Stored, read: ReadLegacy): Promise<void> {
 export type ReadLegacy = (domain: string, key: string) => Promise<string | undefined>
 
 export async function mergeLegacy(stored: Stored, read: ReadLegacy): Promise<void> {
-  await mergeMorning(stored, read)
-  await Promise.all(STATE_KEYS.map(async (key) => {
+  await Promise.all([mergeMorning(stored, read), ...STATE_KEYS.map(async (key) => {
     const day = (await read(LEGACY_DOMAIN, LEGACY_PREFIX + key).catch(() => undefined))?.trim()
     if (day !== undefined && DATE.test(day) && day > (stored.state[key] ?? ''))
       stored.state[key] = day
-  }))
+  })])
 }
