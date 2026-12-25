@@ -214,7 +214,9 @@ export class TalkKey {
       this.deps.microphone.cancel(hold.recording)
     if (hold.listening)
       this.deps.turn.event('cancel')
-    this.deps.tip.hide()
+    // Without a recording the tip says why there is none, and keeps its time.
+    if (hold.recording)
+      this.deps.tip.hide()
   }
 
   private finish(hold: Hold): void {

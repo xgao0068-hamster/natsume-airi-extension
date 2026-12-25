@@ -409,6 +409,9 @@ describe('when there is nothing to recognize', () => {
       expect(rig.recordings).toHaveLength(0)
       expect(rig.tips()).toEqual([`note ${tip}`])
       expect(rig.calls).not.toContain('turn listen_start ear')
+      rig.key.up()
+      // The hint stays for its time after the release.
+      expect(rig.calls).not.toContain('hide')
     }
   })
 
@@ -418,6 +421,7 @@ describe('when there is nothing to recognize', () => {
     rig.time.advance(0.31)
     rig.key.up()
     expect(rig.tips()).toEqual(['note 麦克风用不了'])
+    expect(rig.calls).not.toContain('hide')
   })
 
   it('never writes the words to the log', () => {
