@@ -146,6 +146,7 @@ lands.
 `symbols.ts` has the rules and `symbol-art.ts` the drawings, as paths on a 2D canvas (`#marks`) over her
 and under the bubble. `FACE_SYMBOLS` in `shared/performances.ts` lists the marks of each face, or why it
 has none. The canvas is no part of the hit region, so a press on a mark goes through.
+It is displayed only while it shows a mark, so it is no layer to composite the rest of the time.
 
 - A mark comes when a face newly appears, and goes after 2.2 seconds, however long the face stays. There
   are two at most.
@@ -383,6 +384,11 @@ The swing is drawn with SVG (`swingShapes` in `seat-hint.ts`): two twisted ropes
 a wooden board with a lit top and a dark front on the seat line, knots, and a soft shadow. It is all behind her and
 takes no mouse. It drops from above in 250 ms with a small bounce, swings with her (see "Weight"), and fades when she
 leaves. With reduced motion it only fades.
+
+The leaves, the stars, and the glow of the moon move by script, in the frames that the stage draws (`seat-motion.ts`),
+so they cost no frame of their own. They hold while she is calm, in game mode, hidden, or with reduced motion, and go
+on from there. No CSS animation of the page runs without end: it would have the whole window composited at every
+refresh of the display (`page-frames.test.ts`).
 
 ### The gestures
 

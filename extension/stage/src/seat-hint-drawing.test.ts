@@ -2,7 +2,7 @@ import type { Shape } from './seat-hint'
 
 import { describe, expect, it } from 'vitest'
 
-import { boardBox, motionStyle, SWING } from './seat-hint'
+import { boardBox, motionAnimation, SWING } from './seat-hint'
 import { seatHintShapes, seatShapes } from './seat-hint-drawing'
 import { SeatChoice, seatKindAt } from './seat-hint-time'
 
@@ -149,9 +149,15 @@ describe('the seat drawings', () => {
     expect(seatShapes('day', box, window, 'a')).toEqual(seatShapes('day', box, window, 'a'))
   })
 
-  it('move nothing when the system asks for reduced motion', () => {
+  it('go to and fro, each about its point and in its own time', () => {
     const motion = { kind: 'sway' as const, x: 1, y: 2, degrees: 1.5, seconds: 5, delay: -1 }
-    expect(motionStyle(motion, true)).toBeUndefined()
-    expect(motionStyle(motion, false)?.className).toBe('seat-sway')
+    const timing = { duration: 5000, delay: -1000, iterations: Number.POSITIVE_INFINITY, direction: 'alternate', easing: 'ease-in-out' }
+    expect(motionAnimation(motion)).toEqual({
+      transformOrigin: '1px 2px',
+      keyframes: [{ transform: 'rotate(-1.5deg)' }, { transform: 'rotate(1.5deg)' }],
+      timing,
+    })
+    // The glow starts faint, and its way ends at the full strength of the element.
+    expect(motionAnimation({ ...motion, kind: 'glow' })).toMatchObject({ keyframes: [{ opacity: 0.6, offset: 0 }], timing })
   })
 })

@@ -195,7 +195,13 @@ private func watchMeeting() {
 
     func report() {
         let camera = cameras().contains(where: cameraInUse)
-        let mic = micWatch?.device.map { (audioValue($0, running, UInt32(0)) ?? 0) != 0 } ?? false
+        // Written out: Swift 6.4 takes `micWatch?.device.map { … }` for a `Bool??`.
+        let mic: Bool
+        if let device = micWatch?.device {
+            mic = (audioValue(device, running, UInt32(0)) ?? 0) != 0
+        } else {
+            mic = false
+        }
         // The list of applications is only read while the microphone is in use.
         let app = mic && meetingApplication()
         let now = [camera, mic, app]
