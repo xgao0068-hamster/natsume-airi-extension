@@ -32,7 +32,12 @@ bank and profile without updating them. It sends local inputs to child processes
 metrics. The optional per-clip rows contain the bank row number and metrics. Wake labels can be
 supplied as a local JSON object whose keys are one-based bank row numbers and whose values are booleans.
 
+The keyword tokenizer regression can be run on macOS with the legacy Python environment
+and the pinned keyword model. It compares 137 individual characters and 11 words.
+
 ```sh
+"$legacy_python" -B scripts/keyword-tokens-spec.py --model "$keyword_model"
+
 "$legacy_python" -B scripts/measure-speech.py \
   --bank "$voice_bank" --bin-dir dist/natsume --scratch "$scratch" \
   --sensevoice "$sensevoice_model" --keyword-model "$keyword_model" --words "$wake_words" \

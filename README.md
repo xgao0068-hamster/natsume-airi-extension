@@ -56,6 +56,7 @@ NATSUME_SPEECH_CACHE="$HOME/.cache/natsume-speech" NATSUME_SPEECH_DOWNLOAD=1 npm
 The build puts `natsume-speech` and `natsume-whisper` in `dist/natsume`. The speech
 helper needs macOS 13 or later and expects `speech-libs` beside it. The Whisper
 helper needs macOS 13.3 or later and expects `whisper.framework` beside it.
+Use `npm run install:extension` to install this build with its framework links.
 Use existing model files by passing their paths to the helpers. The optional
 `NATSUME_WHISPER_MODEL_DOWNLOAD=1` downloads the pinned 574 MB Whisper model to
 the same cache. See [the speech helper notes](docs/speech-helpers.md) for commands

@@ -111,7 +111,7 @@ export async function buildSpeechHelpers(repoRoot: string, output: string): Prom
       const lib = join(work, archive.name.replace('.tar.bz2', ''), 'lib')
       const libraries = ['libsherpa-onnx-c-api.dylib', 'libonnxruntime.dylib']
       await run('swiftc', ['-O', '-target', `${architecture}-apple-macosx13.0`, '-import-objc-header', header, common,
-        join(native, 'Sherpa.swift'), join(native, 'Speech.swift'),
+        join(native, 'KeywordTokens.swift'), join(native, 'Sherpa.swift'), join(native, 'Speech.swift'),
         ...libraries.map(name => join(lib, name)),
         '-Xlinker', '-rpath', '-Xlinker', '@executable_path/speech-libs',
         '-o', join(output, 'natsume-speech')])
