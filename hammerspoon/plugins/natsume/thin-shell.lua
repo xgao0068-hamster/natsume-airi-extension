@@ -173,12 +173,14 @@ S.MARK_TTL = 15
 -- How long a line waits for the extension to say that its sound started, or that there is none.
 S.VOICE_WAIT = 30
 S.WAIT_TICKS = 5
+-- How many looks may go unanswered. At the next look, the extension that does not answer counts as not there.
+S.SILENT_LOOKS = 2
 -- The reasons of `quiet` that the shell owns, and those of them that hide her.
 S.SWITCHES = { "dnd", "game" }
 -- The watchers of natsume-desktop that the extension can take (the file `moved`).
 S.DESK_ITEMS = { unlock = true, sitting = true, meal = true, battery = true, net = true,
   game = true, apps = true, meeting = true, volume = true, screen = true, focus = true, music = true, osu = true,
-  shell = true, claude = true, files = true,
+  shell = true, claude = true, files = true, osuday = true, study = true, tally = true,
   clock = true, menu = true, keys = true, wechat = true, window = true, output = true, touch = true,
   reminders = true, calendar = true, notice = true }
 -- The reasons of `quiet` and the watcher that sees each of them.
@@ -241,6 +243,9 @@ function S.new(deps)
   local heardUntil = 0               -- until when the sound of the extension is heard
   local toldConfig, toldGate         -- what the extension was told last
   local asked = false                -- whether it is known what the extension took over
+  local silent = false               -- it is there and was asked, but does not answer: it has nothing until it does
+  local looks = 0                    -- looks for the extension since the last one that was answered
+  local remindedTo                   -- the socket of the AIRI that got the ledger
   local toldFlags, toldSettings      -- what the extension was told last about the watchers
   local cards, cardId = {}, 0        -- id of a card in the extension -> { pick, gone }
   local toldFile                     -- the socket that was told where settings.json is
@@ -275,10 +280,15 @@ function S.new(deps)
     end,
   }, { __index = real })
 
+  -- Its socket file is there, the last connection got through, and it answers what it is asked.
+  local function there() return not silent and (control.online == nil or control.online()) end
+
   -- While nobody knows yet whether the extension has a watcher, Hammerspoon holds it back: one side only.
+  -- It holds back only for an extension that is there, and only for SILENT_LOOKS looks (see tick).
+  -- Without an extension, Hammerspoon has every watcher, also before the first look came back.
   function self.takes(item)
-    if S.DESK_ITEMS[item] and not asked then return true end
-    return taken[item] == true
+    if not S.DESK_ITEMS[item] then return taken[item] == true end
+    return there() and (not asked or taken[item] == true)
   end
   -- Only once the extension said so: for a state that is read here until then.
   function self.taken(item) return taken[item] == true end
@@ -305,7 +315,8 @@ function S.new(deps)
     if drawn and drawn ~= toldMenu and control.deskMenu(menu) then toldMenu = drawn end
   end
   function self.deskSpent(kind) if deskTaken() then control.deskSpent(kind) end end
-  function self.deskEvent(name) if deskTaken() then control.deskEvent(name) end end
+  function self.deskEvent(name, minutes) if deskTaken() then control.deskEvent(name, minutes) end end
+  function self.deskKeep(keep) if deskTaken() then control.deskKeep(keep) end end
 
   -- The card of choices, for choice.lua, once the extension shows it (the item `choice` of `moved`).
   local function endCard(id, pick, why)
@@ -314,7 +325,7 @@ function S.new(deps)
     cards[id] = nil
     if pick then card.pick(pick) else card.gone(why) end
   end
-  function self.takesCard() return taken.choice == true end
+  function self.takesCard() return taken.choice == true and there() end
   function self.choices(items, ttlMs, onPick, onGone)
     cardId = cardId + 1
     local id = cardId
@@ -563,7 +574,9 @@ function S.new(deps)
     elseif word == "nag" then d.nag(event.sit, event.meal)
     elseif word == "pick" and type(event.id) == "string" then d.pick(event.id)
     elseif word == "ask" and math.tointeger(event.id) then
-      d.facts(event.what, function(facts) control.deskFacts(math.tointeger(event.id), facts) end)
+      d.facts(event.what, function(facts) control.deskFacts(math.tointeger(event.id), facts) end, event)
+    elseif word == "cursor" or word == "study" or word == "use" then d.keep(word, event)
+    elseif word == "request" and type(event.what) == "string" then d.request(event.what)
     end
   end
 
@@ -692,7 +705,7 @@ function S.new(deps)
     for _, reason in ipairs(S.HIDING) do
       if quietOn[reason] then return false end
     end
-    return control.online == nil or control.online()
+    return there()
   end
   function self.mode() return mode end
   function self.muted() return muted end
@@ -787,11 +800,26 @@ function S.new(deps)
     end
   end
 
+  -- Asked, and no answer: the extension has none of the watchers, and she counts as not there, so a line that
+  -- must not get lost goes as a notification. desktop.owned lets this side say what came due while it held back.
+  local function takeBack()
+    silent, asked = true, true
+    for item in pairs(S.DESK_ITEMS) do taken[item] = nil end
+    taken.choice = nil
+    for id in pairs(cards) do endCard(id) end
+    local d = desk()
+    if d and d.state then d.state(nil) end
+    if ownershipChanged() then quietAgain() end
+  end
+
   -- One look for the extension. It reconciles when the extension is new to us.
   function self.tick()
+    -- The looks before this one asked, or tried to, and nothing came back.
+    if looks >= S.SILENT_LOOKS and not silent then takeBack() end
+    looks = looks + 1
     control.probe(function(up)
       if not up then
-        synced, waited, asked = nil, 0, true
+        synced, waited, asked, silent, looks = nil, 0, true, false, 0
         -- The watchers come back to Hammerspoon at once.
         for item in pairs(S.DESK_ITEMS) do taken[item] = nil end
         taken.choice = nil
@@ -811,10 +839,13 @@ function S.new(deps)
       if s and s.path and control.settingsFile(s.path, s.read) then toldFile = identity end
       if control.moved then
         control.moved(function(set)
+          looks, silent = 0, false
+          -- Newly its own, or another AIRI behind the same answer (it started again between two looks).
           local newReminded = false
           for _, item in ipairs({ "reminders", "calendar" }) do
-            if set[item] and not taken[item] then newReminded = true end
+            if set[item] and (not taken[item] or identity ~= remindedTo) then newReminded = true end
           end
+          if newReminded then remindedTo = identity end
           local had = keptThere()
           taken, asked = set, true
           store.set(S.KEYS.settingsTaken, set.settings == true)
@@ -831,7 +862,7 @@ function S.new(deps)
           self.tellDesk()
         end)
       else
-        asked = true
+        asked, silent, looks = true, false, 0
         ownershipChanged()
       end
       if identity == synced then return end
@@ -927,7 +958,8 @@ function S.start(ctx, deps)
   self.sync()
   ctx.on("desktop.said", function(kind) self.deskSpent(kind) end)
   ctx.on("desktop.tray", function() self.tellDesk() end)
-  ctx.on("desktop.deskEvent", function(name) self.deskEvent(name) end)
+  ctx.on("desktop.deskEvent", function(name, minutes) self.deskEvent(name, minutes) end)
+  ctx.on("desktop.deskKeep", function(keep) self.deskKeep(keep) end)
   for _, name in ipairs({ "natsume.meeting", "desktop.mic", "desktop.stuck", "launcher.show", "launcher.hide", "chat.closed" }) do
     -- After the other listeners of this event have set their flags.
     ctx.on(name, function() ctx.after(0.1, self.tellDesk) end)

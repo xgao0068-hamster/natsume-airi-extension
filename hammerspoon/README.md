@@ -262,7 +262,10 @@ extension is the body.
 | `shell` | It reads `cmd.log` of `zsh-hook.zsh` and says that a command ended or failed. It works only together with `voice`. |
 | `claude` | It reads `claude.log` of `claude-hook.sh` and says that Claude Code waits or is done. It works only together with `voice`. |
 | `files` | The lines of downloads, new maps of osu!, and screenshots, and reading the words of a screenshot. It works only together with `voice`. |
-| `osu` | She keeps you company in osu!: a nod during a play, a joy or a kind word after it. The summary, the history, and the import of maps stay here. It works only together with `voice`. |
+| `osu` | She keeps you company in osu!: a nod during a play, a joy or a kind word after it. It works only together with `voice`. |
+| `osuday` | The summary after osu!, the word about the wrist, and the history of the plays. The chat line and the screen of the launcher stay here. It works only together with `voice`. |
+| `study` | The focus round, its lines, and its record. The launcher, the voice, the menu, and the card with three buttons stay here. It works only together with `voice`. |
+| `tally` | It counts the time at the Mac and adds the numbers of the day to the bedtime line. The screen of the launcher stays here. It works only together with `voice`. |
 | `clock` | The date and time in the menu bar, and the click that opens the Calendar. `menuclock` stops its own. It works only together with `voice`. |
 | `menu` | Her head in the menu bar with the menu. The items and what a pick does stay here, so without Hammerspoon there is no menu. It works only together with `voice`. |
 | `keys` | The small gesture at ⌘S, ⌘Z, ⌘C, and ⌘V. It needs "Input Monitoring" for AIRI; without it this stays here. It works only together with `voice`. |
@@ -272,7 +275,7 @@ extension is the body.
 | `touch` | It picks and says the line for a pat on her head. It works only together with `voice`. |
 | `choice` | It draws the card of buttons under her bubble, for its own lines and for the cards of Hammerspoon. It works only together with `voice`. |
 | `reminders`, `calendar` | The line and the card when a reminder is due and before an event. Each works only together with `voice` and `choice`, and is taken only with the permission. Reading for the launcher and the chat, and adding, stay here. |
-| `notice` | Late at night and still at it, and a command that fails again and again. Hammerspoon still counts the keys. It works only together with `voice`. |
+| `notice` | Late at night and still at it, and a command that fails again and again. Hammerspoon still counts the keys, and asks the model when you click on her after the line about errors. It works only together with `voice`. |
 | `settings` | It reads and writes `settings.json`, and has a window for the settings. Hammerspoon sends its own changes to it. It does not need `voice`. See `docs/hammerspoon-move-settings.md`. |
 
 Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file

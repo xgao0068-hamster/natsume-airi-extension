@@ -10,7 +10,7 @@ R.MAX_EVENTS = 20
 R.MAX_APP_MODES = 100
 -- The items of the second part. An extension that takes one of them knows the keys that came with them.
 -- An older one refuses a command with a key that it does not know, so these are not sent to it.
-R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "shell", "claude", "files", "wechat", "reminders", "calendar", "notice" }
+R.LATER = { "game", "apps", "meeting", "volume", "screen", "focus", "music", "osu", "shell", "claude", "files", "osuday", "study", "tally", "wechat", "reminders", "calendar", "notice" }
 R.TITLE_CHARS, R.LOC_CHARS, R.LINE_CHARS = 40, 80, 100
 
 local function clip(s, n)
@@ -99,6 +99,9 @@ function R.new(D)
     if taken("files") then
       config.downloads, config.shots, config.osuMaps = cfg.downloads ~= false, cfg.shots ~= false, cfg.osuMaps ~= false
     end
+    if taken("osuday") then config.osuSummary, config.osuWrist = cfg.osuSummary ~= false, number(cfg.osuWrist, 0) end
+    if taken("study") then config.focusMode = cfg.focusMode ~= false end
+    if taken("tally") then config.dayTally = cfg.dayTally ~= false end
     if taken("keys") then config.keys = cfg.keys ~= false end
     if taken("output") then config.devices = cfg.devices == true end
     if taken("wechat") then
@@ -125,6 +128,7 @@ function R.new(D)
     if taken("focus") and last.focus ~= nil and w.focus then w.focus.apply(last.focus) end
     if taken("apps") and last.appQuiet ~= nil and w.apps then w.apps.apply(last.appQuiet, last.appMore) end
     if taken("meeting") and last.meeting ~= nil and w.meeting then w.meeting.apply(last.meeting) end
+    if taken("study") and last.studying ~= nil and w.study then w.study.apply(last.studying) end
     if taken("wechat") and last.wechat ~= nil and w.wechat then w.wechat.apply(last.wechat) end
   end
   function self.state(state)
@@ -133,8 +137,14 @@ function R.new(D)
   end
 
   -- What the extension asks before a line: today's calendar, and for bedtime the day's numbers and WeChat.
-  function self.facts(what, cb)
+  function self.facts(what, cb, ask)
     local out = {}
+    -- After osu!: the lines that are held here are sorted as for the summary, which the extension says.
+    if what == "osu" then
+      local osu = D.w and D.w.osu
+      if osu and osu.sortFor then out = osu.sortFor(ask and ask.quit == true, ask and ask.wrist == true) end
+      return cb(out)
+    end
     if what == "bed" then
       out.tally = D.tally and D.tally() or nil
       local wc = D.w and D.w.wechat
@@ -155,10 +165,12 @@ function R.new(D)
     if D.holdNext then D.holdNext() end
     D.emit("said", kind)
     if kind == "greet" and D.followUpNow then D.followUpNow() end      -- the second bubble of the morning stays here
-    if (kind == "meal" or kind == "outBack") and text then
+    if (kind == "meal" or kind == "outBack" or kind == "studyDone") and text then
       local chat = C.use("chat")
       if chat and chat.herLine then chat.herLine(text) end
     end
+    local osu = D.w and D.w.osu
+    if kind == "osuDone" and osu and osu.summed then osu.summed() end
   end
 
   function self.mark(key, value)
@@ -175,6 +187,24 @@ function R.new(D)
   end
 
   function self.nag(sit, meal) D.remoteNag = { sit = sit == true, meal = meal == true } end
+
+  -- A store of this side that the extension changed: the focus round, the log of osu!, the time at the Mac.
+  local KEEPERS = { cursor = { "osuday", "osu" }, study = { "study", "study" }, use = { "tally", "tally" } }
+  function self.keep(word, event)
+    local who = KEEPERS[word]
+    local w = who and taken(who[1]) and D.w and D.w[who[2]]
+    if w and w.keep then w.keep(event) end
+  end
+
+  -- What only this side has: the card with buttons, the chat card, the question to the model.
+  function self.request(what)
+    local w = D.w or {}
+    if what == "studyCard" and w.study then w.study.card()
+    elseif what == "studyCardClose" and w.study then w.study.cardClose()
+    elseif what == "chat" and w.study then w.study.chat()
+    elseif what == "failAsk" and w.notice and w.notice.askFail then w.notice.askFail()
+    end
+  end
 
   return self
 end

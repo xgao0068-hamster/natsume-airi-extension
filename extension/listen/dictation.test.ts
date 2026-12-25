@@ -1,0 +1,196 @@
+/** Dictation: the paste cases of `listen_dictate_spec.lua`. */
+import type { TypingDesk } from './dictation'
+
+import { describe, expect, it } from 'vitest'
+
+import { FakeTime } from '../watch/test-support'
+import { Dictation } from './dictation'
+
+interface Board { text: string, temporary: boolean }
+
+function setup() {
+  const time = new FakeTime()
+  const calls: string[] = []
+  const logs: unknown[] = []
+  const state = {
+    /** What has the focus now. `undefined`: no field that takes text. */
+    focus: 'editor field' as string | undefined,
+    board: { text: '原来的剪贴板', temporary: false } as Board,
+    count: 1,
+    readable: true,
+    /** Runs while the copy of the clipboard is made. */
+    whileSaving: undefined as (() => void) | undefined,
+  }
+  const targets = new Map<number, string>()
+  const snapshots = new Map<number, Board>()
+  let last = 0
+  const copy = (text: string, temporary = false): void => {
+    state.board = { text, temporary }
+    state.count += 1
+  }
+  const desk: TypingDesk = {
+    target: async () => {
+      if (state.focus === undefined)
+        return undefined
+      targets.set(++last, state.focus)
+      return last
+    },
+    same: async target => targets.get(target) === state.focus,
+    count: async () => state.count,
+    save: async () => {
+      if (!state.readable)
+        return undefined
+      state.whileSaving?.()
+      snapshots.set(++last, { ...state.board })
+      return { id: last, count: state.count }
+    },
+    write: async (text, expected) => {
+      if (expected !== undefined && expected !== state.count)
+        return undefined
+      copy(text, expected !== undefined)
+      return state.count
+    },
+    restore: async (snapshot, expected) => {
+      const saved = snapshots.get(snapshot)
+      if (!saved || state.count !== expected)
+        return false
+      state.board = { ...saved }
+      state.count += 1
+      return true
+    },
+    drop: async snapshot => void snapshots.delete(snapshot),
+    paste: async (target) => {
+      if (targets.get(target) !== state.focus)
+        return false
+      calls.push(`paste ${state.board.text} into ${state.focus}`)
+      return true
+    },
+  }
+  const dictation = new Dictation({
+    desk,
+    time,
+    tip: { show: (kind, text) => calls.push(`${kind} ${text}`), hide: () => calls.push('hide') },
+    pending: { show: async (text, { target, reason }) => void calls.push(`pending ${text} ${target === undefined ? 'no field' : 'field'} ${reason}`) },
+    log: (event, fields) => logs.push({ event, fields }),
+  })
+  const rig = {
+    time,
+    calls,
+    logs,
+    state,
+    snapshots,
+    copy,
+    dictation,
+    type: (text: string) => dictation.insert(text, dictation.remember()),
+    /** The restore that is due. */
+    async later(seconds = 1) {
+      time.advance(seconds)
+      await dictation.insert('', undefined)
+    },
+    pastes: () => calls.filter(call => call.startsWith('paste ')),
+    offered: () => calls.filter(call => call.startsWith('pending ')),
+  }
+  return rig
+}
+
+describe('dictation', () => {
+  it('pastes through the clipboard, marked as temporary, and puts the old content back after 0.8 s', async () => {
+    const rig = setup()
+    await rig.type('  明天下午三点开会。 ')
+    expect(rig.state.board).toEqual({ text: '明天下午三点开会。', temporary: true })
+    expect(rig.pastes()).toEqual(['paste 明天下午三点开会。 into editor field'])
+    expect(rig.calls).toContain('done 打进去了')
+    await rig.later(0.5)
+    expect(rig.state.board.text).toBe('明天下午三点开会。')
+    await rig.later(0.4)
+    expect(rig.state.board).toEqual({ text: '原来的剪贴板', temporary: false })
+    expect(rig.snapshots.size).toBe(0)
+    await rig.type('   ')
+    expect(rig.pastes()).toHaveLength(1)
+  })
+
+  it('goes back to the first content after two dictations', async () => {
+    const rig = setup()
+    await rig.type('第一次')
+    rig.time.advance(0.5)
+    await rig.type('第二次')
+    await rig.later(0.4)
+    expect(rig.state.board.text).toBe('第二次')
+    await rig.later(0.5)
+    expect(rig.state.board.text).toBe('原来的剪贴板')
+    expect(rig.snapshots.size).toBe(0)
+  })
+
+  it('puts nothing back after you copied something yourself', async () => {
+    const rig = setup()
+    await rig.type('同文')
+    rig.copy('同文')
+    await rig.later()
+    expect(rig.state.board).toEqual({ text: '同文', temporary: false })
+  })
+
+  it.each([
+    ['you went to a chat application', 'chat field'],
+    ['you went to another window of the editor', 'second window field'],
+    ['the window was closed', undefined],
+    ['you chose another field of the window', 'other field'],
+    ['only the window has the focus', undefined],
+  ])('offers the text when %s', async (_why, focus) => {
+    const rig = setup()
+    const target = rig.dictation.remember()
+    await target
+    rig.state.focus = focus
+    const before = rig.state.count
+    await rig.dictation.insert('待插入原文', target)
+    expect(rig.pastes()).toEqual([])
+    expect(rig.state.count).toBe(before)
+    expect(rig.offered()).toEqual(['pending 待插入原文 field 输入框变了，没有自动贴'])
+    expect(rig.calls[0]).toBe('hide')
+  })
+
+  it('takes the field of the press, not the one at the end of the words', async () => {
+    const rig = setup()
+    const target = rig.dictation.remember()
+    rig.state.focus = 'second window field'
+    await rig.dictation.insert('录音时切窗', target)
+    // The fake reads the focus at the call, as the helper does at the press.
+    expect(rig.pastes()).toEqual([])
+    expect(rig.offered()).toHaveLength(1)
+  })
+
+  it('puts the clipboard back when the focus moves while the copy is made', async () => {
+    const rig = setup()
+    rig.state.whileSaving = () => {
+      rig.state.focus = 'other field'
+    }
+    await rig.type('准备粘贴时换了焦点')
+    expect(rig.state.board.text).toBe('原来的剪贴板')
+    expect(rig.pastes()).toEqual([])
+    expect(rig.offered()).toHaveLength(1)
+  })
+
+  it('offers the text when no field was found at the press, also if there is one now', async () => {
+    const rig = setup()
+    rig.state.focus = undefined
+    const target = rig.dictation.remember()
+    await target
+    rig.state.focus = 'editor field'
+    await rig.dictation.insert('自己选去向', target)
+    expect(rig.pastes()).toEqual([])
+    expect(rig.offered()).toEqual(['pending 自己选去向 no field 没认出输入框，没有自动贴'])
+  })
+
+  it('says so when the clipboard cannot be kept', async () => {
+    const rig = setup()
+    rig.state.readable = false
+    await rig.type('写不了')
+    expect(rig.calls).toEqual(['note 暂时写不了剪贴板'])
+    expect(rig.state.board.text).toBe('原来的剪贴板')
+  })
+
+  it('logs the number of characters and never the words', async () => {
+    const rig = setup()
+    await rig.type('一句私下的话')
+    expect(rig.logs).toEqual([{ event: 'dictated', fields: { chars: 6 } }])
+  })
+})

@@ -1,8 +1,8 @@
 # Batch 6: she listens to you (PRO-1331)
 
 This is the plan and the checklist for `hammerspoon/plugins/natsume-listen/`: the name call, holding the
-right ⌥ key, voice commands, dictation, the voiceprint, and the voice of the chat card. Part 2 is in
-`extension/listen/`; nothing calls it yet. File names without a directory are in `natsume-listen/`. The
+right ⌥ key, voice commands, dictation, the voiceprint, and the voice of the chat card. Parts 2 to 6 are in
+`extension/listen/`; nothing calls them yet. File names without a directory are in `natsume-listen/`. The
 `file:line` numbers are those of commit `4a35a2e`.
 
 - `[ ]` To do. The pull request that does it ticks the item and names the test case. An item can say that
@@ -47,7 +47,8 @@ Logs today keep the recognized words: `听到「…」` (`hear.lua:107`), `识�
 
 - [ ] **Changed** The extension logs the route, the engine, the time, and the number of characters. Never
   the words, a title, or the arguments that DeepSeek returns (`hear.lua:130,138` log them today).
-  Part 2 has the logic for what it logs: `hear.test.ts` "never writes the words to the log".
+  Part 2 has the logic for what it logs: `hear.test.ts` "never writes the words to the log". Parts 3 and 6:
+  `wake-call.test.ts` "has no wake word, no words that were heard, and no name of a device".
 
 The voice bank keeps the words in the field `text` of its `index.json`. That is data for tests of
 recognition, not a log. It stays, and it stays on the machine. Recordings and the voiceprint never leave
@@ -95,33 +96,56 @@ status.
 - [ ] Holding right ⌥ (key code 61) alone records. The recording starts at the press, with 0.3 s from
   before it. After 0.3 s of holding, she stops talking and listens. `keys.lua:171-206`, `listen.lua:44-103`
   **(Mac)**
+  Part 5 has it: `talk-key.test.ts` "records at the press with 0.3 s before it, and listens after 0.3 s of holding". The key
+  comes from `natsume-keys` after `talk on`: `key-line.test.ts`.
 - [ ] **Changed** At 0.3 s she takes the listening pose and the tip shows, also when the microphone is not
   ready. Today the pose waits for the first audio (`keys.lua:114-119`). The tip says
   `稍等，麦克风在起来…` until audio arrives, then `在听…松开就好`. A cold start must feel like a warm one.
   **(Mac)** measure both.
-- [ ] Release: 0.25 s more, then recognize. `在想…` shows only if no live words are there.
+  Part 5 has it: `talk-key.test.ts` "takes the pose at 0.3 s and says that the microphone is starting, until it writes".
+- [x] Release: 0.25 s more, then recognize. `在想…` shows only if no live words are there.
   `keys.lua:76,156-169`
-- [ ] A tap, then a hold within 0.4 s, is dictation. A release while the microphone starts is not a tap.
+  Test: `talk-key.test.ts` "records 0.25 s more after the release, then recognizes, and the command goes on", "keeps the
+  live words on the tip instead of 在想".
+- [x] A tap, then a hold within 0.4 s, is dictation. A release while the microphone starts is not a tap.
   `keys.lua:184-185,210-213`
-- [ ] Another modifier or any key while you hold throws the recording away. `keys.lua:215-216,222`
-- [ ] A hold of 60 s ends it. `keys.lua:200-205`
+  Test: `talk-key.test.ts` "takes a hold within 0.4 s of a tap as dictation, and remembers the field at the press", "does
+  not count a release while the microphone starts, after 0.3 s, as a tap".
+- [x] Another modifier or any key while you hold throws the recording away. `keys.lua:215-216,222`
+  Test: `talk-key.test.ts` "throws the recording away at another key or modifier, and then it was no tap".
+- [x] A hold of 60 s ends it. `keys.lua:200-205`
+  Test: `talk-key.test.ts` "ends a hold of 60 s as a release does", "gives up after 60 s when the microphone never wrote".
 - [ ] A new press cancels a waiting preview, "say yes", and the name call. `keys.lua:178-181`
-- [ ] A recording that stops while you hold: `录音断了，再按一次`. `keys.lua:131-137`
-- [ ] A segment that ends after a newer press does nothing: no text, no action, no microphone. `keys.lua:74`,
+  Part 5 has the preview: `talk-key.test.ts` "ends the name call and a waiting preview at a new press". "Say yes" is not
+  ported. Part 6 has the name call, for `stopOthers` (part 7 connects it): `wake-call.test.ts` "stops for a
+  recording of the key, and ignores a hit while the key is held".
+- [x] A recording that stops while you hold: `录音断了，再按一次`. `keys.lua:131-137`
+  Test: `talk-key.test.ts` "says that a recording stopped while you held the key".
+- [x] A segment that ends after a newer press does nothing: no text, no action, no microphone. `keys.lua:74`,
   `hear.lua:50,126`
-- [ ] No speech. **Changed** The permission hint shows only when the permission is denied or the recording is
+  Test: `talk-key.test.ts` "does nothing with a result that comes after a newer press", "leaves the tip of the newer press
+  when an older recording closes late".
+- [x] No speech. **Changed** The permission hint shows only when the permission is denied or the recording is
   all zeros. Today a peak under 0.001 is enough (`keys.lua:93-98`). The other case stays
   `没听到，再说一次`, and she says `太短了，没听到。`
+  Test: `talk-key.test.ts` "says that nothing was heard, also for a quiet recording", "names the permission only when it
+  is refused or the recording is all zeros".
 - [ ] The permission hint names AIRI, not Hammerspoon, and the pane of System Settings. **(Mac)**
-- [ ] Failures keep their words: `这次没能用本机识别。`, `没听成，再试一次。`, `……再说一遍。`
+  Part 5 has it: the tip `麦克风没有声音：隐私与安全性 → 麦克风 → AIRI`, and `permissions.test.ts` "says where to turn
+  on what is not given".
+- [x] Failures keep their words: `这次没能用本机识别。`, `没听成，再试一次。`, `……再说一遍。`
   `keys.lua:83-100`
-- [ ] A transcription that times out does not block: you can hold again at once, and the late result is
+  Test: `talk-key.test.ts` "keeps the words of the other failures".
+- [x] A transcription that times out does not block: you can hold again at once, and the late result is
   dropped.
+  Test: `talk-key.test.ts` "does not wait for a transcription: you can hold again at once, and the late result is dropped".
 - [ ] Dictation: remember the focused input field at the press. Paste with ⌘V only if the focus is still
   there, through the clipboard, and restore the clipboard 0.8 s later. Show `打进去了`.
   `keys.lua:19-70` **(Mac)**
+  Part 5 has it: `dictation.test.ts`; `natsume-tip` reads the field and sends ⌘V.
 - [ ] Dictation with no field, or with a changed focus: the panel "听写待插入" with 复制 and 取消, 30 s, or
   1.6 s after a copy. `keys.lua:44-52`, `tip.lua:309-431`
+  Part 5 has it: `pending.test.ts`, `dictation.test.ts`; `natsume-tip` draws the panel.
 
 ### The sentence (`rules.lua`)
 
@@ -165,6 +189,7 @@ The order of `rules.lua:319-429` is kept: a leading wake word is removed, then t
   Return runs at once. A skill that asks for a confirmation waits for Return. `hear.lua:40-56`,
   `keys.lua:230-235`
   Part 2 has the logic: `hear.test.ts` "show a preview, then run, and she says what the skill gave", "wait for Return when they ask for it, and Esc drops them".
+  Part 5 has the card and the keys: `tip.test.ts`, `tip-helper.test.ts`, `tip-native.test.ts`.
 - [ ] A "now" result runs without a preview. `hear.lua:109`
   Part 2 has the logic: `rules.test.ts` "shows it without a preview".
 - [ ] A sentence that no rule knows shows in the tip for 2.5 s and goes to DeepSeek (4 s, model and key as
@@ -190,26 +215,44 @@ The order of `rules.lua:319-429` is kept: a leading wake word is removed, then t
 
 ### The name call (`wake.lua`, `wakecmd.lua`, `wakeroute.lua`)
 
-- [ ] With `listen.wake` on, the keyword model listens on the machine for the wake words of the vocabulary.
+- [x] With `listen.wake` on, the keyword model listens on the machine for the wake words of the vocabulary.
   `wake.lua:122-153`
-- [ ] A hit is ignored while she talks (and 0.6 s after), while you record, and for the reasons below.
+  Test: `wake.test.ts` "starts the recorder with the words, the sensitivity, and the frames", "starts again for other words and other settings, and only then", "does not count with a file that is missing, cut, or changed at the same length".
+  **(Mac)** hits and false hits with a real voice. Without that result the switch does not happen.
+- [x] A hit is ignored while she talks (and 0.6 s after), while you record, and for the reasons below.
   `wake.lua:164-177`
+  Test: `wake.test.ts` "ignores a hit while it is held, ends its file, and deletes it", "ignores a hit while she speaks, and while somebody records".
 - [ ] It stops listening while the screen is locked or asleep, in a meeting (and 3 s after), and while a
   meeting application runs. The extension takes the meeting state from its watch process.
   `wake.lua:112-119,205-227` **(Mac)**
-- [ ] With a voiceprint of this microphone, another voice does not wake her. `wake.lua:127-136,197`
+  Part 3 has the logic: `wake.test.ts` "stops the process in a meeting, and starts it 3 s after", "stops while the screen is locked and while a meeting application runs". Open for part 7: nothing calls
+  `setMeeting`, `setMeetingApp`, or `setLocked` yet. The watch process reports a meeting application only
+  while the microphone is in use (`extension/watch/sense.swift`), and the name call itself uses it, so part 7
+  needs a fact of its own for "a meeting application runs".
+  As before, do-not-disturb does not stop it.
+- [x] With a voiceprint of this microphone, another voice does not wake her. `wake.lua:127-136,197`
+  The recorder judges; the rules give it the model, the profile, and the threshold.
+  Test: `wake.test.ts` "gives the voiceprint to the recorder only with both files, and says once why not". **(Mac)** the scores.
 - [ ] On a hit: the sound volume goes down to `listen.wakeDuck`, she stops talking, the tip shows `在听…`
   with live words. `wakecmd.lua:43-57,342-365`
+  Part 6 has the logic: `wake-call.test.ts` the cases of "the volume while you speak after the name" and
+  "takes "夏目，打开 Safari" in one breath: the words show, a preview, then it opens". Open: the tip (part 5),
+  and the port that reads and sets the system volume is not written (part 7). `listen.wakeDuck` is 1 (off) by default.
 - [ ] 1 s of quiet ends the sentence; at most 20 s; 4 s with no words means one try on the whole recording.
   `wakecmd.lua:317-339,377-386`
+  Test: `wake-call.test.ts` "takes the sentence after a pause behind the name, when it comes before 1.5 s", "ends a sentence after wakeHear seconds", "closes quietly after 4 s without a word", "goes on when the file never ends, one second after", "recognizes the whole recording after 4 s without a word, and finds the name by its sound". The recognizer in them is a fake: part 4 makes the real one.
 - [ ] The sentence must start with a wake word (by sound too). If not, she stays silent. Then the rest goes
   the same way as a sentence of the key. `wakeroute.lua:55-123`, `wakecmd.lua:242-293`
+  Test: `wake-call.test.ts` "does nothing and says nothing for a sentence that does not start with a wake word", "takes a name that a local engine wrote by its sound", and the cases of "a local Whisper".
 - [ ] Only the name, and nothing for 1.5 s: she says `启动器关着，叫了名字请把话接着说完。`
   `wakecmd.lua:208-215,226-237`
+  Test: `wake-call.test.ts` "says after 1.5 s of the name alone that the launcher is off, and closes the file", "says the line when the whole recording has the name alone (#273)".
 - [ ] A recording that fails or has no speech ends the turn; a tip `没听清，再说一次` for a failed one.
   `wakecmd.lua:263-274`
+  Test: `wake-call.test.ts` "tells of a recognition that failed, and says nothing of silence".
 - [ ] The state text (在听, 暂停：…, 停了：…, 出错了：…, and so on) goes to the voice page.
   `wake.lua:86-103`
+  Part 3 has the logic: `statusText()` of `wake.ts`, checked in `wake.test.ts`. The page is part 7.
 #### The command screen: **Not ported** (Q1)
 
 The screen is a screen of the launcher, and the short answer comes only after it opened. So is
@@ -274,63 +317,112 @@ Today, with a `chat` plugin:
 - [x] Writes keep the format and replace the file in one step. `vocab.lua:187-261`
   Test: `vocabulary.test.ts` "writes only applications with another name, by name, so that two machines write the same", "replaces a file on disk and leaves no temporary file".
 - [ ] A change of the wake words restarts the keyword model.
+  Part 3 has the logic: `wake.test.ts` "starts again for other words and other settings, and only then".
 
 ### Tip and preview (`tip.lua`)
 
 - [ ] A one-line tip beside the pointer: listen, think, heard, done, note; at most 400 wide; a blinking
   square unless "reduce motion" is on. `tip.lua:44-90`
+  Part 5 has it: `tip.test.ts`; `natsume-tip` draws it.
 - [ ] The preview card: 听到, 要做, a countdown bar, the source. `tip.lua:99-160`
+  Part 5 has it: `natsume-tip`.
 - [ ] Live words, with the newest always visible. `tip.lua:163-205`
+  Part 5 has it: `tip.test.ts` "takes live words in the place of 在听 and 在想 only"; `natsume-tip` cuts the front.
 - [ ] The panel "听写待插入". `tip.lua:216-431`
+  Part 5 has it: `pending.test.ts`; `natsume-tip` draws it.
 - [ ] The windows never take the focus: native panels of the helper, not Electron windows. No timer runs
   while nothing shows. **(Mac)**
+  Part 5 has it: `tip-native.test.ts` "are above other windows, on every desktop and full screen, and take no focus".
 
 ### The microphone (`mic.lua`, `micrec.swift`)
 
-- [ ] One program holds the microphone, with echo cancellation and a 2 s buffer. The setting `listen.aec`
+The recorder is `natsume-speech` (`docs/speech-helpers.md`); `mic.ts` keeps it. The cases that need the real
+recorder are in `recorder-native.test.ts`. They are skipped unless `NATSUME_SPEECH_BIN` names a built one.
+`talk-mic.ts` is the microphone that the right ⌥ key of part 5 asks for (`talk-ports.ts`):
+`talk-mic.test.ts` "is a segment: it starts when the recorder writes, and close gives the loudest sample", "is
+lost when the recorder ends by itself", "tells nothing more after a cancel".
+
+- [x] One program holds the microphone, with echo cancellation and a 2 s buffer. The setting `listen.aec`
   turns cancellation off.
-- [ ] One recording at a time. Keys, dictation, and voiceprint come before the name call. `mic.lua:43,339-370`
-- [ ] With the name call off, the microphone closes 60 s after a recording. `mic.lua:23`
+  Test: `mic.test.ts` "opens a segment: the process starts with --wake off and gets rec with pre-roll and limit"; `wake.test.ts` "records without it when listen.aec is off, and does not touch her voice"; `recorder-native.test.ts` "writes the pre-roll and then every block, and ends on recend". **(Mac)** both ways of recording.
+- [x] One recording at a time. Keys, dictation, and voiceprint come before the name call. `mic.lua:43,339-370`
+  Test: `mic.test.ts` "gives the microphone by priority", "calls beforeOpen for the priority of the name call and above".
+- [x] With the name call off, the microphone closes 60 s after a recording. `mic.lua:23`
+  Test: `mic.test.ts` "keeps the process 60 s after a recording when the name call is off".
 - [ ] Before the recorder opens or closes, she is asked to be quiet, because macOS sets the speakers up
   again. `mic.lua:28,63,275-305`
-- [ ] A segment that does not end 30 s after its limit counts as failed. `mic.lua:32-33,169-198`
-- [ ] A recorder that cannot start is tried again after 5, 15, then 60 s. Three exits stop it.
+  Part 3 has the logic: `wake.test.ts` the cases of "the start and the stop of the echo cancellation". The
+  message to the voice process is part 7.
+- [x] A segment that does not end 30 s after its limit counts as failed. `mic.lua:32-33,169-198`
+  **Changed** One timer for each segment, not a look every 5 s.
+  Test: `mic.test.ts` "stops a process that never ends a segment, after the limit and 30 s more", "times out only a preempted segment and keeps the process".
+- [x] A recorder that cannot start is tried again after 5, 15, then 60 s. Three exits stop it.
   `mic.lua:36,225-255`
-- [ ] All zeros in the first 3 s means that the permission is missing. `mic.lua:137`
-- [ ] A changed default microphone restarts it. **Changed** By the notice of CoreAudio, not by a look every
-  5 s (`mic.lua:383-389`). No timer runs while idle.
+  **Changed** After three exits, or without the permission, it stays off until the listen process starts
+  again, and tells its owner, so that part 7 can hand `listen` back.
+  Test: `mic.test.ts` "tries a start again after 5, 15, 60, and 60 s while the name call is on", "stays off after three exits in a row and says so once", "gives up at once without the permission of the microphone".
+- [x] All zeros in the first 3 s means that the permission is missing. `mic.lua:137`
+  Test: `wake.test.ts` "says that the permission is missing after 3 s of silence, until there is sound". **(Mac)**
+- [x] A changed default microphone restarts it. **Changed** The recorder reports the notice of CoreAudio; there
+  is no look every 5 s (`mic.lua:383-389`). No timer runs while idle. The log has no device name.
+  Test: `mic.test.ts` "starts the process again when the default microphone changes". **(Mac)**
 - **Changed** No `ffmpeg` fallback: the helper records with and without cancellation itself.
+- **Changed** The peak of a segment takes every sample, not every other one (`kws.py`), and a hit has no
+  score.
 
 ### Recognition (`asr.lua`)
 
-- [ ] `listen.asr` = `whisper`: Whisper, then SenseVoice if it fails. `soniox`: Soniox, then this machine.
-  A recording with a peak under 0.001 is not recognized. `asr.lua:840-893`
+- [x] `listen.asr` = `whisper`: Whisper, then SenseVoice if it fails. `soniox`: Soniox, then this machine.
+  A recording with a peak under 0.001 is not recognized. `asr.lua:840-893` `asr/recognizer.test.ts` "falls
+  back to this machine only after a Whisper error", "falls back to this machine with the same recording when
+  the whole recognition online fails", "stops a silent recording by the peak of the recorder".
 - [ ] Live words while you hold (`listen.live`, `listen.liveTip`): SenseVoice locally, or Soniox. At the end,
   one pass over the whole recording. `asr.lua:894-1060`, `local_live.py`
+  Part 4 has the recognition: `asr/recognizer.test.ts` "is dropped at the release, and the whole recording
+  is recognized"; `asr/local-live.test.ts`. The tip that shows the words is part 5.
+  **Changed** The sentences are cut in the extension, and each goes to the same helper as a whole recording.
 - [ ] A made-up sentence (known phrases, repeats, compression ratio) is dropped; a command is tried once more
   without the hint, a dictation is not. `asr_server.py:49-137`, `asr.lua:773-813`
-- [ ] A missing Soniox key means local recognition. A new key is read for the next segment.
-  `asr.lua:611-632`
-- [ ] Switching to local only cancels a request to Soniox that is on the way. `asr.lua:22-29`
+  Part 4 asks for the retry for commands only (`asr/recognizer.test.ts` "the retry without the hint"). The
+  phrases, repeats, and compression ratio are in `native/Whisper.swift`, which has no test. **(Mac)**
+- [x] A missing Soniox key means local recognition. A new key is read for the next segment.
+  `asr.lua:611-632` `asr/recognizer.test.ts` "keeps the kind of a segment while its key is read", "#299 reads
+  a new Soniox key for the next segment".
+- [x] Switching to local only cancels a request to Soniox that is on the way. `asr.lua:22-29`
+  `asr/recognizer.test.ts` "opens Soniox only when it is chosen, and stops an open stream at the switch to
+  local".
 - [ ] A missing model is downloaded only when you press the button; the size and the SHA-256 are checked;
   a broken download continues. `repair_model.py`, `asr.lua:399-425`
+  Part 4 has the logic: `asr/models.test.ts` "the download of a model". The button is part 7. After a
+  download of Whisper, and from the settings page, it is loaded once (`prime`): the first start compiles
+  the Metal shaders.
 - **Changed** The checks of the Python environment and its repair button (`asr.lua:135-610`) become checks
   of the helpers and the models.
 
 ### Voiceprint (`vpenroll.lua`, `voiceprint.py`)
 
-- [ ] Five sentences, 4.5 s each, 2 s to get ready. `vpenroll.lua:22,144-170`
-- [ ] Accept only with 4 usable sentences or more and a lowest score of 0.6; otherwise keep the old one.
+**Changed** The recorder gives one embedding for each file (`--voice-embed`); the mean and the judgement are
+in `voiceprint.ts`. The paths and the format of `声纹.json` are the same, with the same device names. A
+missing Python package cannot happen. The page is part 7.
+
+- [x] Five sentences, 4.5 s each, 2 s to get ready. `vpenroll.lua:22,144-170`
+  Test: `voiceprint.test.ts` "holds the name call, records five sentences, and puts the new one in place of the old". **(Mac)**
+- [x] Accept only with 4 usable sentences or more and a lowest score of 0.6; otherwise keep the old one.
   One per microphone. A changed microphone during the recording stops it. `vpenroll.lua:104-143`
-- [ ] Forget the one of a microphone; download the model when you press the button.
+  Test: `voiceprint.test.ts` "keeps the old one when a sentence is not like the others", "needs four sentences with a voice", "stops when the microphone changes in the middle". **(Mac)** that the helper gives the vectors of `voiceprint.py`.
+- [x] Forget the one of a microphone; download the model when you press the button.
   `vpenroll.lua:193-238`
+  Test: `voiceprint.test.ts` "deletes one and keeps the others; without any there is no file", "takes its place when the size and the SHA-256 are right", "is thrown away with another size or other bytes".
 
 ### Voice bank (`voicebank.lua`)
 
 - [ ] After recognition, a recording moves to the bank with its words, or is deleted when the bank is off.
   At most 300 recordings and 100 MB; the longest unused go first; files named `真声-` stay.
   `voicebank.lua:12-159,194-221`
-- [ ] A damaged index stops collection and says why once. Nothing is overwritten. `voicebank.lua:20-81`
+  Part 4 has the logic: `asr/voicebank.test.ts`. The parts that record call it.
+- [x] A damaged index stops collection and says why once. Nothing is overwritten. `voicebank.lua:20-81`
+  `asr/voicebank.test.ts` "says a bad record once, collects again after the repair, and says it again",
+  "does not overwrite an index that cannot be decoded, and removes no sample".
 
 ## The programs
 
@@ -386,9 +478,17 @@ process. A result that is worse stops that part, and the Python program stays fo
 
 ### Memory and time
 
+**Decided** after part 1 (`docs/speech-helpers.md`): the wake words, the voiceprint, SenseVoice, and Whisper
+all run in the native helpers, and the extension has no Python backend. SenseVoice starts with
+`MallocSpaceEfficient=1`. The choices and the estimates above are the plan from before the measurement. The
+extension switches the wake words over only after hits and false hits are checked on a real machine with
+real voices.
+
 - [ ] The keyword process stays while the name call is on. SenseVoice and Whisper load at the key press or
   the wake hit and end after a time without use, the least recently used first. The budget and the times are
   set after the measurement. **(Mac)**
+  Part 4 has the pool for SenseVoice and Whisper: `asr/pool.test.ts`. The numbers in `asr/config.ts` (300 s
+  idle, 1536 MiB) are a first choice.
 - [ ] From release to action is as fast as today or faster, also for the first one. **(Mac)**
 - [ ] No polling while idle, and no more frames for her window.
 
@@ -402,7 +502,7 @@ process. A result that is worse stops that part, and the Python program stays fo
 | Voiceprint recordings and model | `~/Library/Caches/zhimo-natsume/speaker/`. |
 | Voice bank | `~/Library/Caches/zhimo-natsume/asr/语音库/`. |
 | Keyword and SenseVoice models | `~/Library/Caches/zhimo-natsume/kws/` and `asr/`. |
-| Whisper model | New for whisper.cpp. The MLX copy stays for Hammerspoon. |
+| Whisper model | New for whisper.cpp, in `~/Library/Caches/zhimo-natsume/whisper/`. The MLX copy stays for Hammerspoon. |
 | Keys | Keychain items `soniox-api` and `deepseek-api`, account `hammerspoon`, read with `/usr/bin/security`. **(Mac)** that no prompt comes. |
 | Logs | `~/Library/Logs/zhimo-natsume/`. |
 
@@ -418,11 +518,32 @@ macOS should count the helpers as AIRI, because AIRI starts them. **(Mac)**, not
 | Input Monitoring | Right ⌥, and "another key was pressed". | A button on the voice page. | `listen` stays with Hammerspoon. |
 | Accessibility | Dictation (read the focused field, send ⌘V). Keeping Esc and Return from the front application while a preview waits. | A button on the voice page. | Dictation shows the panel with 复制. Esc and Return also reach the front application. |
 
-- [ ] The code checks each permission and never asks by itself. It opens no microphone while the permission
+- [x] The code checks each permission and never asks by itself. It opens no microphone while the permission
   is not decided.
+  Test: `permissions.test.ts` "looks without asking", "asks only for a button of the page", "has the questions of macOS
+  in natsume-permission only"; `talk-key.test.ts` "opens no microphone while the permission is refused or not decided".
 - Speech Recognition and Screen Recording are not necessary.
 - Batch 5 also needs Input Monitoring and has a key helper. It merges first. Use one key tap for both if its
   helper can report the press and the release of right ⌥.
+
+## Part 5: the key, dictation, the tip, and the permissions (PRO-1335)
+
+Nothing starts this yet. The microphone and the recognizer are the interfaces of `talk-ports.ts`; `talk-mic.ts`
+(part 3) is that microphone.
+
+- `natsume-keys` reports right ⌥ after the line `talk on`: `down`, `up`, and `other`, with the same listener as
+  the four keys. It never says which key. After a release it reports one key, within 5 s, so that typing
+  after a tap ends the dictation.
+- `natsume-tip` (`native/Tip.swift`) draws the tip, the preview, and the panel, and reads the field, the
+  clipboard, and sends ⌘V for dictation. The clipboard content and the application names stay in it.
+  Escape and Return are taken only while a preview shows. It sends ⌘V by the place of the key V.
+- `natsume-permission` (`native/Permission.swift`) looks at the three permissions, and asks for one only for
+  a button. `permissions.ts` has the messages and the rows for the voice page.
+- Part 7 starts them, adds the buttons to the page, and reports `listen` only if `listenPermitted`. Without
+  Accessibility `listen` is still taken: dictation is offered to copy, as the table of "Permissions" says.
+
+**(Mac)** Not built and not run yet: the two helpers and the change of `natsume-keys`; which application macOS
+names when it asks for the three permissions; the paste, the focus, and the panels.
 
 ## Cases of the specs
 
@@ -438,8 +559,8 @@ the new code, and the pull request lists old name and new name. "Part" is the pa
 | `vocab_spec.lua` | 20 | 2 | All ported. |
 | `listen_skills_spec.lua` | 4 | 2 | All ported, in `hear.test.ts`. |
 | `turn_spec.lua` | 7 | 2 | All ported. |
-| `mic_spec.lua` | 21 | 3 | |
-| `kws_spec.py` | 28 | 3 | Against the helper, with a recording in place of the microphone. |
+| `mic_spec.lua` | 21 | 3 | All ported, in `mic.test.ts`. |
+| `kws_spec.py` | 28 | 3 | 24 ported to `recorder-native.test.ts`, against the helper with a recording in place of the microphone; 4 not ported (below). |
 | `asr_privacy_spec.lua` | 10 | 4 | |
 | `asr_pipe_spec.lua` | 2 | 4 | |
 | `asr_retry_spec.lua` | 9 | 4 | |
@@ -450,9 +571,9 @@ the new code, and the pull request lists old name and new name. "Part" is the pa
 | `voice_env_spec.lua` | 45 | 4 | Many case names are about the Python environment. Listed one by one. |
 | `voicebank_spec.lua` | 14 | 4 | |
 | `listen_dictate_spec.lua` | 39 | 5 | |
-| `wake_spec.lua` | 16 | 6 | |
-| `listen_wake_spec.lua` | 27 | 6 | Command screen cases are not ported. |
-| `listen_vp_spec.lua` | 15 | 6 | |
+| `wake_spec.lua` | 16 | 6 | All ported, in `wake.test.ts`. |
+| `listen_wake_spec.lua` | 27 | 6 | 22 ported, in `wake-call.test.ts` and `wake.test.ts`; 5 not here (below). |
+| `listen_vp_spec.lua` | 15 | 6 | 12 ported, in `voiceprint.test.ts`; 3 not ported (below). |
 | `asr_chat_terms_spec.lua` | 57 | none | Q2. |
 | `listen_chat_spec.lua` | 33 | none | Q2. |
 | `listen_chat_handoff_spec.lua` | 4 | none | Q2. |
@@ -485,6 +606,97 @@ The five one-shot cases of `D.call` in `hammerspoon/test/ds_spec.lua` are also p
 
 Ported cases that differ: an "open" command hands the spoken name (or what the vocabulary means by it) to
 macOS, not to an app list. "Search" and "quit" answer that they need the launcher.
+
+### Part 4: the cases that are not ported
+
+The tests are in `extension/listen/asr/`. All cases of `asr_privacy_spec.lua` (10), `asr_pipe_spec.lua` (2),
+`repair_model_spec.py` (2), and `voicebank_spec.lua` (14) are ported. The others:
+
+| Spec | Ported | Not ported | Reason for what is not ported |
+| --- | ---: | ---: | --- |
+| `asr_retry_spec.lua` | 6 | 3 | Lines 937, 946 (the chat card inserts, Q2) and 990 (the right ⌘ voice question, which is not part of this directory). |
+| `local_live_spec.py` | 4 | 3 | The two checks without `retry`: live Whisper runs only for the name call, which is a command. `retry` that is not `true`: the type does not allow it. |
+| `soniox_ws_spec.py` | 2 | 2 | The confidence of each word serves the chat fix (Q2). |
+| `asr_server_spec.py` | 0 | 28 | `asr_server.py` is not used by the extension. Its work is in `native/Whisper.swift`, which has no test here. The retry is asked for commands only, and that is tested. |
+| `voice_env_spec.lua` | 7 | 38 | Below. |
+
+`voice_env_spec.lua`, by the line of each case. Ported: 108, 122 (without the part about Python), 131, 201,
+269, 376, 386. Not ported:
+
+| Lines | Cases | Reason |
+| --- | ---: | --- |
+| 51, 69, 77, 86, 95 | 5 | The shared Python environment is missing or broken. There is none. |
+| 148, 167 | 2 | The Python download of Whisper misses a package, or writes much to standard error. The download is in TypeScript. |
+| 183, 225, 235, 249, 260 | 5 | The record of missing Python packages. A helper that fails is started again at the next use (`helper.test.ts`). |
+| 211 | 1 | The status summary for the voice page. The page is part 7. |
+| 283, 318, 334, 346, 353, 359 | 6 | The path of the Python program. |
+| 430, 453, 472, 489, 505, 520, 537 | 7 | `asr_server.py` misses a package. |
+| 545, 578, 598 | 3 | Reading the log of the server, and probing its port. A helper has no log and no port. |
+| 642, 671, 700, 730, 753, 774, 802, 814, 824 | 9 | The repair button, which runs `env.sh`. |
+
+### Parts 3 and 6: the cases that are not ported
+
+| Spec and line | What the case checks | Reason |
+| --- | --- | --- |
+| `kws_spec.py`, sampled peak | The peak takes every other sample. | The helper takes every sample. |
+| `kws_spec.py`, old recordings (5 s and 60 s) | The peak of a file that has none (`--file-peak`). | Only recognition asks for it (`asr.lua:640`): part 4. |
+| `kws_spec.py`, fallback (two cases) | `micrec` that fails to start gives way to `ffmpeg`. | No `ffmpeg`. |
+| `listen_wake_spec.lua` 173 | A sentence on the command screen that filters to nothing. | The command screen (Q1). |
+| `listen_wake_spec.lua` 394 | A slow sentence that arrives after the command screen opened. | The command screen (Q1). |
+| `listen_wake_spec.lua` 428 | SenseVoice while Whisper is not ready. | The choice of the engine: part 4. |
+| `listen_wake_spec.lua` 464 | The menu command writes `listen.wake`, and she answers. | Writing a setting is part 7. The reading of the command is ported. |
+| `listen_wake_spec.lua` 479 | A changed Soniox key is read again. | Part 4. |
+| `listen_vp_spec.lua` 257, 277 | The records of a missing Python package, and another place of Python. | No Python. |
+| `listen_vp_spec.lua` 296 | No voiceprint while the Python environment is repaired. | No repair of an environment. |
+
+Ported cases that differ: where the command screen opened, she says that the launcher is off.
+
+### Part 5: the cases of `listen_dictate_spec.lua`
+
+A name without an ending is `<name>.test.ts`. "Source only": the spec reads the Swift source, so only a Mac
+shows that it works.
+
+| Old case | New test |
+| --- | --- |
+| 只按住右 ⌥：照旧是口令 | `talk-key` "records at the press with 0.3 s before it, and listens after 0.3 s of holding" |
+| 轻点一下、0.4 秒内再按住：听写 | `talk-key` "takes a hold within 0.4 s of a tap as dictation, and remembers the field at the press" |
+| 麦克风进程还没起来：先写「稍等」 | `talk-key` "takes the pose at 0.3 s and says that the microphone is starting, until it writes" (**Changed**: the pose does not wait) |
+| 麦克风还没起来时按满 hold 秒：她就停念 | `talk-key` "stops her at 0.3 s, also before the microphone writes, and not at a tap" |
+| 轻点后隔太久、或者中间打了字：不算听写 | `talk-key` "does not take a late hold, or one after typing, as dictation" |
+| 打进去：借剪贴板贴、标成临时 | `dictation` "pastes through the clipboard, marked as temporary, and puts the old content back after 0.8 s" |
+| 连续听写回到最早的剪贴板 | `dictation` "goes back to the first content after two dictations", "puts nothing back after you copied something yourself" |
+| 焦点变了的五种（一条循环）：显示原文 | `dictation` "offers the text when …" (five cases) |
+| 录音中已切窗：以按下时的窗口为准 | `dictation` "takes the field of the press, not the one at the end of the words" |
+| 备份剪贴板期间换输入框 | `dictation` "puts the clipboard back when the focus moves while the copy is made" |
+| 开始时取不到焦点 | `dictation` "offers the text when no field was found at the press, also if there is one now"; `pending` "takes the buttons away after a copy, and a second click writes nothing" |
+| 焦点保持：重复回调只贴一次 | `talk-key` "takes one result of a transcription, however often it comes" |
+| 浮层：置顶、所有桌面和全屏、不激活 | `tip-native` "are above other windows, on every desktop and full screen, and take no focus" (source only) |
+| 浮层：页头写原应用，主次按钮 | `tip-native` "name the application of the dictation, and have one main button" (source only) |
+| 浮层：矩形外放行，外按内松等不算 | `tip-native` "count a click that goes down and up on the same button". The rest is **not ported**: there is no tap of the whole mouse, the panel gets only its own clicks |
+| 浮层：鼠标 tap 在各种收起后停掉 | `pending` "goes at 取消 with a fade, and a panel that is replaced goes without one", "goes after 30 s, and the clipboard is not touched". No tap to stop |
+| 浮层：show / delete 不传 nil | **Not ported** (a fault of `hs.canvas`). The fade: `pending` "goes at 取消 with a fade, and a panel that is replaced goes without one" |
+| 浮层：删画布出错也清掉状态和 tap | **Not ported** (`hs.canvas` and the mouse tap) |
+| 浮层：按下后被替换，松开放行 | `pending` "goes at 取消 with a fade, and a panel that is replaced goes without one" (the old panel's buttons do nothing) |
+| 浮层：显示出错时停掉 tap、删掉画布 | **Not ported** (no tap). A helper that is gone: `pending` "does not come when it is closed while it is measured, or when the helper is gone" |
+| 浮层：鼠标回调出错时放行 | **Not ported** (no tap) |
+| 浮层：不拦键盘 | `tip-native` "take Escape and Return only while a preview shows" (source only) |
+| 浮层：放着到时自己收起 | `pending` "goes after 30 s, and the clipboard is not touched" |
+| 浮层：长原文截断，复制完整原文 | `pending` "cuts a long text after three lines and copies all of it" |
+| 浮层：正好两行画两行 | `pending` "draws two lines for two full lines of text" |
+| 浮层：每行不超过正文宽，英文词不断开 | `pending` "keeps every line inside, and does not split a word" |
+| 浮层：第 3 行接上剩下的再截尾 | `pending` "puts the rest on the third line and cuts it there, not earlier" |
+| 浮层：超宽的词按字拆开 | `pending` "splits a word that is wider than a line" |
+| 浮层：45 个汉字排 23/22 | `pending` "lays out 45 characters of 14 points as 23 and 22" |
+| 浮层：逗号句号不排到行首 | `pending` "does not start a line with a comma" |
+| 浮层：超长词跨到第 3 行，不加空格 | `pending` "adds no space when a long word reaches the third line" |
+| 浮层：第 3 行保留原文空格 | `pending` "keeps the spaces of the text on the third line" |
+| 浮层：短原文一行 | `pending` "is as high as one short line needs" |
+| 浮层：鼠标在右下角，整个在可见区域 | `tip-native` "stay inside the screen" (source only) |
+| 浮层：又一次待插入换掉上一个 | `pending` "goes at 取消 with a fade, and a panel that is replaced goes without one" |
+| 浮层：写不了剪贴板时可再点 | `pending` "says on the panel itself that it cannot copy, and lets you try again" |
+| 浮层：点复制、取消、写失败都不另开画布 | `pending` "says on the panel itself that it cannot copy, and lets you try again": every answer redraws the same panel |
+| 浮层：复制后按钮收掉 | `pending` "takes the buttons away after a copy, and a second click writes nothing" |
+| 听写时给 Whisper 的提示不带应用名 | Part 4 has the hint. Here: `talk-key` "takes a hold within 0.4 s of a tap …" passes `dictation` to recognition |
 
 ## How it is split
 

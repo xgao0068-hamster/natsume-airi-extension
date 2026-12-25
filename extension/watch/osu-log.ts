@@ -3,8 +3,11 @@
  * screen is entered or left, and the reader that follows the newest file. The port of `O.parseLine` and of
  * `readLog` of `watch/osu.lua`.
  *
- * The name of a map becomes a number here and goes no further.
+ * For what she does while you play, the name of a map becomes a number here and goes no further. The records
+ * keep the name in their file, as `watch/osu.lua` does: it is read for them only, and it is never logged.
  */
+import type { OsuCursor } from '../shared/desk'
+
 import { Buffer } from 'node:buffer'
 import { closeSync, openSync, readdirSync, readSync, statSync, watch } from 'node:fs'
 import { join } from 'node:path'
@@ -45,6 +48,80 @@ export function parseOsuLine(line: string): OsuLine | undefined {
 /** At most this much is read in one go. What is older is passed over. */
 const MAX_READ = 1 << 20
 const NEWEST = /^(\d+)\.runtime\.log$/
+
+/** A line with the name of the map: for the records, which keep it in their own file. */
+export type OsuNamedLine
+  = | { ev: 'map', at: number, name: string }
+    | Extract<OsuLine, { ev: 'enter' | 'exit' }>
+
+export interface OsuRead {
+  lines: OsuNamedLine[]
+  /** How far it was read. `file` is empty while there is no log. */
+  cursor: OsuCursor
+  /** Another file than at the last read: what was open then is over. */
+  anew: boolean
+}
+
+/** At most this much of a log is read at once for the records. */
+const MAX_BATCH = 16 << 20
+
+/**
+ * The port of `readLog` of `watch/osu.lua`: the whole lines that came since `cursor`, of the newest log. Without
+ * a cursor nothing is read, and the answer says where the newest log ends now.
+ */
+export function readOsuSince(dir: string, cursor: OsuCursor | undefined): OsuRead {
+  const nothing: OsuRead = { lines: [], cursor: cursor ?? { file: '', offset: 0 }, anew: false }
+  try {
+    let file: string | undefined
+    let time = -1
+    for (const name of readdirSync(dir)) {
+      const found = NEWEST.exec(name)
+      if (found && Number(found[1]) > time) {
+        time = Number(found[1])
+        file = name
+      }
+    }
+    if (file === undefined)
+      return nothing
+    const path = join(dir, file)
+    const size = statSync(path).size
+    if (!cursor)
+      return { lines: [], cursor: { file, offset: size }, anew: false }
+    const anew = cursor.file !== file
+    let offset = anew || cursor.offset > size ? 0 : cursor.offset
+    if (size - offset > MAX_BATCH)
+      offset = size - MAX_BATCH
+    const chunk = Buffer.alloc(size - offset)
+    const handle = openSync(path, 'r')
+    let got: number
+    try {
+      got = readSync(handle, chunk, 0, chunk.length, offset)
+    }
+    finally {
+      closeSync(handle)
+    }
+    const data = chunk.subarray(0, got)
+    const end = data.lastIndexOf(10)
+    const lines: OsuNamedLine[] = []
+    for (const text of end < 0 ? [] : data.toString('utf8', 0, end).split('\n')) {
+      const parsed = parseOsuLine(text)
+      if (!parsed)
+        continue
+      if (parsed.ev === 'map') {
+        const name = MAP.exec(LINE.exec(text.replace(/\r$/, ''))![7]!)![1]!
+        lines.push({ ev: 'map', at: parsed.at, name })
+      }
+      else {
+        lines.push(parsed)
+      }
+    }
+    return { lines, cursor: { file, offset: offset + end + 1 }, anew }
+  }
+  catch {
+    // osu! is not installed, or the file went away while it was read.
+    return nothing
+  }
+}
 
 export interface OsuTail {
   /** Looks at the folder again, for a file that came without a notification, or a folder that was not there. */

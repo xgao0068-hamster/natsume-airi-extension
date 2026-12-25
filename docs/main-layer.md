@@ -477,18 +477,25 @@ application name. A file that is missing, longer than 16 KB, or wrong has no pla
 ## The watchers
 
 The status observers of Hammerspoon (`unlock`, `sitting`, `meal`, `battery`, `net`, `game`, `apps`,
-`meeting`, `volume`, `screen`, `focus`, `music`, `osu`, `shell`, `claude`, `files`) run in a utility process of their own (`extension/watch/`, built as `watch.mjs`), only when the file `moved` has one of them and
+`meeting`, `volume`, `screen`, `focus`, `music`, `osu`, `shell`, `claude`, `files`, `osuday`, `study`, `tally`) run in a utility process of their own (`extension/watch/`, built as `watch.mjs`), only when the file `moved` has one of them and
 `voice`. It is supervised apart from the body and the voice: after three failures in a row the watchers go
 back to Hammerspoon. `desk.ts` gives it what only the main process can read (idle time, lock, sleep, power,
 the state of her window), shows the lines that it picks, and passes what goes to and from Hammerspoon over
-the control socket (`desk`, `desk-config`, `desk-spent`, `desk-event`, `desk-facts`, and the events `said`,
-`mark`, `ask`, `nag`, `state`). The log has the kind of a line and the reason, never its text. The behaviour
-is listed in `hammerspoon-move-batch2.md`, `hammerspoon-move-batch3.md`, and `hammerspoon-move-batch4.md`.
+the control socket (`desk`, `desk-config`, `desk-spent`, `desk-event`, `desk-keep`, `desk-facts`, and the
+events `said`, `mark`, `ask`, `nag`, `state`, `cursor`, `study`, `use`, `request`). The log has the kind of a
+line and the reason, never its text. The behaviour is listed in `hammerspoon-move-batch2.md`,
+`hammerspoon-move-batch3.md`, `hammerspoon-move-batch4.md`, and `hammerspoon-move-batch5.md`.
 
 `shell` and `claude` follow the logs that the two hooks of Hammerspoon write (`log-tail.ts`). `files` follows
 `~/Downloads`, the desktop, and the folder of the screenshots (`folders.ts`), and reads the words of a
 screenshot with `natsume-ocr` (`hammerspoon/core/ocr.swift`). It is listed as running only after the folders
 were listed. All three go by the notifications of the file system.
+
+`osuday`, `study`, and `tally` write the data files of Hammerspoon where they are, in the same format
+(`records.ts`): `osu-history.json` and `focus.json`. What Hammerspoon keeps in its own settings (how far the
+log of osu! was read, the focus round, the time at the Mac) goes over with `desk-keep`, and comes back with the
+events `cursor`, `study`, and `use` on each change and to each new subscriber. `request` asks Hammerspoon for
+what only it has: the card with buttons, the chat card, and the question to the model.
 
 A line that asks for a click carries a number (`claim` in `desk.say`). For 8 seconds a single click on her goes
 back to the watch process as `desk.click` and is not petting. A newer such line takes its place.
@@ -508,7 +515,8 @@ is in front, and hands it to the stage as `groove.beat`. A watcher can also ask 
 
 The items `clock`, `menu`, `keys`, `wechat`, `window`, `output`, and `touch` run there too. The clock and the
 menu bar menu are drawn by `natsume-bar` (`bar.swift`), the four key combinations are heard by `natsume-keys`
-(`keys.swift`), and the default output device is asked through `natsume-out-probe`. The menu comes from
+(`keys.swift`; after the line `talk on` it also reports the right ⌥ key for listening, which nothing sends yet),
+and the default output device is asked through `natsume-out-probe`. The menu comes from
 Hammerspoon as `desk-menu`, and a pick goes back as the event `pick`. They are listed in
 `hammerspoon-move-menu.md`.
 

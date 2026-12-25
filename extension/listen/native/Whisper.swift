@@ -1,4 +1,5 @@
 import Foundation
+import zlib
 
 private let prompt = "以下是普通话的句子。"
 private let boilerplate = [
@@ -7,10 +8,26 @@ private let boilerplate = [
     "谢谢观看", "謝謝觀看", "谢谢收看", "謝謝收看", "词曲", "作词", "作曲", "编曲",
 ]
 
-private func suspicious(_ text: String) -> Bool {
-    let plain = text.lowercased().replacingOccurrences(of: #"[\s\W_]+"#, with: "", options: .regularExpression)
+private struct Decoded {
+    let text: String
+    let segments: [String]
+}
+
+// UTF-8 bytes over the bytes of `zlib.compress`, as mlx_whisper counts it for `asr_server.py`.
+private func compressionRatio(_ text: String) -> Double {
+    let bytes = [UInt8](text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+    var size = compressBound(uLong(bytes.count))
+    var packed = [UInt8](repeating: 0, count: Int(size))
+    guard compress(&packed, &size, bytes, uLong(bytes.count)) == Z_OK else { return 0 }
+    return Double(bytes.count) / Double(size)
+}
+
+private func suspicious(_ heard: Decoded) -> Bool {
+    let plain = heard.text.lowercased().replacingOccurrences(of: #"[\s\W_]+"#, with: "", options: .regularExpression)
     return plain.isEmpty || boilerplate.contains { plain.contains($0) }
         || plain.range(of: #"(.{2,6})\1{3,}"#, options: .regularExpression) != nil
+        // Many characters that compress this well are a loop too.
+        || heard.segments.contains { compressionRatio($0) > 2.4 }
 }
 
 private func speechSpan(_ samples: [Float]) -> [Float]? {
@@ -47,19 +64,19 @@ private final class WhisperEngine {
         let start = now()
         guard let samples = try speechSpan(readSamples(path)) else { return ["error": "no_speech"] }
         let hint = request["hint"] as? String ?? ""
-        var text = try decode(samples, instruction: hint.isEmpty ? prompt : String(prompt.dropLast()) + "，" + hint)
+        var heard = try decode(samples, instruction: hint.isEmpty ? prompt : String(prompt.dropLast()) + "，" + hint)
         var tags: [String: Any] = [:]
-        if suspicious(text), !hint.isEmpty, request["retry"] as? Bool == true {
-            text = try decode(samples, instruction: prompt)
+        if suspicious(heard), !hint.isEmpty, request["retry"] as? Bool == true {
+            heard = try decode(samples, instruction: prompt)
             tags["retried"] = "no_hint"
         }
         tags["ms"] = elapsed(start)
-        if suspicious(text) { tags["error"] = "made_up" }
-        else { tags["text"] = text }
+        if suspicious(heard) { tags["error"] = "made_up" }
+        else { tags["text"] = heard.text }
         return tags
     }
 
-    private func decode(_ samples: [Float], instruction: String) throws -> String {
+    private func decode(_ samples: [Float], instruction: String) throws -> Decoded {
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
         params.print_progress = false
         params.print_realtime = false
@@ -76,9 +93,10 @@ private final class WhisperEngine {
             }
         }
         guard status == 0 else { throw SpeechError.model }
-        return (0..<whisper_full_n_segments(context)).compactMap { index in
+        let segments = (0..<whisper_full_n_segments(context)).compactMap { index in
             whisper_full_get_segment_text(context, index).map { String(cString: $0) }
-        }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return Decoded(text: segments.joined().trimmingCharacters(in: .whitespacesAndNewlines), segments: segments)
     }
 }
 

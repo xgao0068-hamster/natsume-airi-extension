@@ -27,7 +27,7 @@ describe('the build', { timeout: 30_000 }, () => {
   it('packages the body bundle and executable next to the main entry', async () => {
     const outDir = join(await tempDir(), 'natsume')
     const report = await buildExtension({ ...buildOptions, outDir })
-    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'extension.airi.json', 'main.mjs', 'natsume-bar', 'natsume-beats', 'natsume-events.app', 'natsume-input', 'natsume-keys', 'natsume-ocr', 'natsume-out-probe', 'natsume-play', 'natsume-sense', 'natsume-windows', 'nowplaying.js', 'settings', 'stage', 'voice.mjs', 'watch.mjs'])
+    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'extension.airi.json', 'main.mjs', 'natsume-bar', 'natsume-beats', 'natsume-events.app', 'natsume-input', 'natsume-keys', 'natsume-ocr', 'natsume-out-probe', 'natsume-permission', 'natsume-play', 'natsume-sense', 'natsume-tip', 'natsume-windows', 'nowplaying.js', 'settings', 'stage', 'voice.mjs', 'watch.mjs'])
     expect((await readdir(join(outDir, 'stage'))).sort()).toEqual(['index.html', 'models', 'preload.cjs', 'stage.css', 'stage.js'])
     const eventsApp = join(outDir, 'natsume-events.app', 'Contents')
     expect(await readdir(join(eventsApp, 'MacOS'))).toEqual(['natsume-events'])

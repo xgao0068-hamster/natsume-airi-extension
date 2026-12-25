@@ -3,20 +3,23 @@
  * screen, the flags of the main layer and of Hammerspoon, and the kept days. A watcher that throws is
  * stopped alone, with one log line that has its name and the name of the error.
  */
-import type { DeskFlags, DeskItem, DeskQuietReason, DeskState } from '../shared/desk'
+import type { DeskFlags, DeskItem, DeskKeep, DeskQuietReason, DeskState, OsuCursor } from '../shared/desk'
 import type { Helper, HelperKind } from './helpers'
 import type { Japanese } from '../voice/ja'
 import type { RunHelper } from './agenda'
-import type { AskWhat, Fact, Facts, WatchContext, Watcher } from './context'
+import type { AskWhat, CacheName, Fact, Facts, WatchContext, Watcher } from './context'
 import type { FileReader } from './folders'
 import type { Flags } from './gate'
 import type { WatchInbound, WatchOutbound } from './messages'
 import type { BatteryWatcher } from './observers/battery'
 import type { MealWatcher } from './observers/meal'
+import type { StudyWatcher } from './observers/study'
+import type { TallyWatcher } from './observers/tally'
 import type { UnlockWatcher } from './observers/unlock'
 import type { SayOptions, Scheduler, Spoken } from './say'
 import type { DeskConfig } from './settings'
 import type { Stored } from './state'
+import type { OsuRead } from './osu-log'
 import type { NowPlaying } from './system'
 
 import { deskItems } from '../shared/desk'
@@ -39,11 +42,14 @@ import { createMusic } from './observers/music'
 import { createNet } from './observers/net'
 import { createNotice } from './observers/notice'
 import { createOsu } from './observers/osu'
+import { createOsuDay } from './observers/osu-day'
 import { createOutput } from './observers/output'
 import { createReminders } from './observers/reminders'
 import { createScreen } from './observers/screen'
 import { createShell } from './observers/shell'
 import { createSitting } from './observers/sitting'
+import { createStudy } from './observers/study'
+import { createTally } from './observers/tally'
 import { createTouch } from './observers/touch'
 import { createUnlock } from './observers/unlock'
 import { createVolume } from './observers/volume'
@@ -70,6 +76,9 @@ export interface HostDeps {
   files: FileReader
   open: (args: string[]) => void
   ocr: (path: string) => Promise<number | undefined>
+  cache: WatchContext['cache']
+  readOsu: (cursor: OsuCursor | undefined) => OsuRead
+  osuRunning: () => Promise<boolean>
   helper: (kind: HelperKind, line: (line: string) => void, gaveUp: () => void) => Helper
   probeOutput: () => Promise<string | undefined>
   random?: () => number
@@ -86,7 +95,7 @@ const QUIET_OF: Partial<Record<DeskItem, DeskQuietReason>> = { meeting: 'meeting
 type Own = Required<DeskState>
 /** These are taken only while the helper has access. */
 const NEEDS_ACCESS: ReadonlySet<DeskItem> = new Set(['reminders', 'calendar'])
-const NO_OWN: Own = { meeting: false, focus: false, game: false, appQuiet: false, appMore: false, wechat: false }
+const NO_OWN: Own = { meeting: false, focus: false, game: false, appQuiet: false, appMore: false, studying: false, wechat: false }
 const NO_HS: DeskFlags = { meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false }
 
 class SensorLost extends Error {
@@ -176,6 +185,9 @@ export class Host {
       shell: createShell,
       claude: createClaude,
       files: createFiles,
+      osuday: createOsuDay,
+      study: createStudy,
+      tally: createTally,
       clock: createClock,
       menu: createMenu,
       keys: createKeys,
@@ -192,6 +204,7 @@ export class Host {
         continue
       try {
         this.watchers.set(item, make[item](this.context(item)))
+        this.watchers.get(item)!.started?.()
       }
       catch (error) {
         this.fail(item, error)
@@ -287,9 +300,14 @@ export class Host {
         this.speaker.spent(message.kind)
         return
       case 'desk.event':
-        this.each(watcher => watcher.event?.(message.name))
+        this.each(watcher => watcher.event?.(message.name, message.minutes === undefined ? {} : { minutes: message.minutes }))
         this.publishNag()
         return
+      case 'desk.keep': {
+        const { v: _v, type: _type, ...kept } = message
+        this.adopt(kept)
+        return
+      }
       case 'desk.facts': {
         const { v: _v, type: _type, id, ...facts } = message
         const answer = this.asks.get(id)
@@ -313,6 +331,8 @@ export class Host {
           this.deps.send({ v: 1, type: 'desk.reminded', entries: this.ledger.all() })
         this.report()
         this.publishState()
+        if (this.deps.stored.keep)
+          this.deps.send({ v: 1, type: 'desk.keep', ...this.deps.stored.keep })
     }
   }
 
@@ -337,6 +357,23 @@ export class Host {
   activated(): void {
     this.each(watcher => watcher.activated?.())
     this.publishNag()
+  }
+
+  /** What Hammerspoon had of the watchers that are the extension's now. */
+  private adopt({ study, use, cursor }: DeskKeep): void {
+    if (study)
+      this.guard('study', () => (this.watchers.get('study') as StudyWatcher | undefined)?.adopt(study))
+    if (use)
+      this.guard('tally', () => (this.watchers.get('tally') as TallyWatcher | undefined)?.adopt(use))
+    if (!cursor || cursor.file === '')
+      return
+    // The place that is further on: a newer log has a greater name.
+    const mine = this.deps.stored.keep?.cursor
+    const newer = !mine || mine.file === '' || cursor.file.localeCompare(mine.file, 'en', { numeric: true }) > 0 || (cursor.file === mine.file && cursor.offset > mine.offset)
+    if (newer) {
+      this.deps.stored.keep = { ...this.deps.stored.keep, cursor }
+      this.deps.save()
+    }
   }
 
   private emit({ click, card, ...line }: Spoken): void {
@@ -367,7 +404,7 @@ export class Host {
       game: from('game', 'game') || main.game,
       wechat: from('wechat', 'wechat'),
       wechatNight: hs.wechatNight,
-      studying: hs.studying,
+      studying: from('study', 'studying'),
       appQuiet: from('apps', 'appQuiet'),
       appMore: from('apps', 'appMore'),
       hidden: main.hidden,
@@ -521,7 +558,32 @@ export class Host {
           ...(fallback ? { fallback: () => guarded(fallback) } : {}),
         })
       },
-      ask: (what, timeout, callback) => this.ask(what, timeout, facts => void guarded(() => callback(facts))),
+      ask: (what, timeout, callback, after) => this.ask(what, timeout, facts => void guarded(() => callback(facts)), after),
+      cache: this.deps.cache,
+      kept: {
+        get: () => this.deps.stored.keep ?? {},
+        set: (patch) => {
+          this.deps.stored.keep = { ...this.deps.stored.keep, ...patch }
+          this.deps.save()
+          this.deps.send({ v: 1, type: 'desk.keep', ...patch })
+        },
+      },
+      connected: () => this.connected,
+      request: what => this.deps.send({ v: 1, type: 'desk.request', what }),
+      emit: name => this.each(watcher => watcher.event?.(name)),
+      tally: (answered) => {
+        const watcher = this.watchers.get('tally') as TallyWatcher | undefined
+        return watcher ? this.guard('tally', () => watcher.bedWords()) : answered
+      },
+      catchUp: {
+        pause: seconds => this.speaker.pause(seconds),
+        release: () => this.speaker.release(),
+        sortAfterOsu: options => this.speaker.sortAfterOsu(options),
+      },
+      readOsu: cursor => this.deps.readOsu(cursor),
+      osuRunning: (callback) => {
+        void this.deps.osuRunning().catch(() => false).then(running => void guarded(() => callback(running)))
+      },
       actRecent: (kind) => {
         const last = this.acted.get(kind)
         if (last !== undefined && time.now() - last < ACT_GAP_SECONDS)
@@ -561,7 +623,6 @@ export class Host {
       music: event => this.deps.send({ v: 1, type: 'desk.music', event }),
       osu: state => this.deps.send({ v: 1, type: 'desk.osu', ...state }),
       held: () => !this.mainSeen || this.main.held,
-      connected: () => this.connected,
       helper: (kind, line) => this.deps.helper(kind, text => void guarded(() => line(text)), () => this.lost(item)),
       probeOutput: (answer) => {
         void this.deps.probeOutput().catch(() => undefined).then(text => void guarded(() => answer(text)))
@@ -602,7 +663,7 @@ export class Host {
   /** The states that run here, for what Hammerspoon still does with them. */
   private publishState(): void {
     const has = (item: DeskItem): boolean => this.watchers.has(item)
-    const { meeting, focus, game, appQuiet, appMore, wechat } = this.own
+    const { meeting, focus, game, appQuiet, appMore, wechat, studying } = this.own
     this.deps.send({
       v: 1,
       type: 'desk.state',
@@ -610,11 +671,12 @@ export class Host {
       ...(has('focus') ? { focus } : {}),
       ...(has('game') ? { game } : {}),
       ...(has('apps') ? { appQuiet, appMore } : {}),
+      ...(has('study') ? { studying } : {}),
       ...(has('wechat') ? { wechat } : {}),
     })
   }
 
-  private ask(what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void): void {
+  private ask(what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void, after?: { quit: boolean, wrist: boolean }): void {
     if (!this.connected)
       return callback(undefined)
     const id = ++this.askCount
@@ -626,7 +688,7 @@ export class Host {
       stop()
       callback(facts)
     })
-    this.deps.send({ v: 1, type: 'desk.ask', id, what })
+    this.deps.send({ v: 1, type: 'desk.ask', id, what, ...after })
   }
 
   /** Hammerspoon went away: nobody answers what was asked. */

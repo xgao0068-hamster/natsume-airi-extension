@@ -174,5 +174,5 @@ One new permission: **Input Monitoring** for AIRI, for `keys`.
 is not read, and the windows are not read.
 
 The new helpers send this and nothing else: `natsume-bar` the item that you picked, `natsume-keys` which of
-the four combinations, `natsume-out-probe` the class of the output device. No window title, clipboard text,
+the four combinations (and, only after `talk on`, that right ⌥ went down or up or another key was pressed), `natsume-out-probe` the class of the output device. No window title, clipboard text,
 or application name is logged or sent to a model.

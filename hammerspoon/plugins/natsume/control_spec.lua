@@ -468,6 +468,25 @@ it("desk 的 micSelf 只在给了布尔时带上；开会自测的两个事件�
   same(lines, { '{"v":1,"type":"desk-event","name":"meeting-test-on"}\n', '{"v":1,"type":"desk-event","name":"meeting-test-off"}\n' })
 end)
 
+it("专注的几个事件名、分钟数、几处本机状态、像卡住了：都发得出去", function()
+  local w = world()
+  w.client.deskEvent("study-begin", 50)
+  w.client.deskEvent("study-gone")
+  w.client.deskKeep({ cursor = { file = "1.runtime.log", offset = 12 }, study = {}, use = { day = "2026-11-02", secs = 30 } })
+  local lines = {}
+  for i, s in ipairs(w.sockets) do s.connectDone(); lines[i] = s.written[1] end
+  same(lines, {
+    '{"v":1,"type":"desk-event","name":"study-begin","minutes":50}\n',
+    '{"v":1,"type":"desk-event","name":"study-gone"}\n',
+    '{"v":1,"type":"desk-keep","cursor":{"file":"1.runtime.log","offset":12},"study":{},"use":{"day":"2026-11-02","secs":30}}\n',
+  })
+  local flags = {}
+  for _, key in ipairs(C.DESK_FLAGS) do flags[key] = false end
+  flags.stuck = true
+  ok(w.client.encodeDesk(flags):find('"stuck":true', 1, true))
+end)
+
+
 it("菜单栏（PRO-1330）：desk-menu 编得出、空的项是数组；pick 事件带着编号进来", function()
   eq(C.encode({ type = "desk-menu", menu = { shown = false, items = {}, tip = "", icon = false } }),
     '{"v":1,"type":"desk-menu","shown":false,"items":[],"tip":"","icon":false}')

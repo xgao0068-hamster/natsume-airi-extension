@@ -4,6 +4,7 @@ import type { HelperResult } from './agenda'
 import type { Fact, Facts } from './context'
 import type { FileFacts, FileReader } from './folders'
 import type { WatchInbound, WatchOutbound } from './messages'
+import type { OsuNamedLine } from './osu-log'
 import type { Scheduler } from './say'
 import type { DeskConfigPatch } from './settings'
 import type { Stored } from './state'
@@ -93,6 +94,10 @@ export interface RigOptions {
   items?: DeskItem[]
   state?: Stored['state']
   config?: DeskConfigPatch
+  /** What was kept over from a run before. */
+  keep?: Stored['keep']
+  /** The data files that are there already. */
+  cache?: Map<string, string>
   ledger?: Stored['ledger']
   /** What the helper of reminders and calendar answers. */
   agenda?: Partial<FakeAgenda>
@@ -126,7 +131,7 @@ function answer(agenda: FakeAgenda, args: string[]): HelperResult {
 
 export function rig(options: RigOptions = {}) {
   const time = new FakeTime(options.now ?? at(10))
-  const stored: Stored = { state: { ...options.state }, config: { ...options.config }, ...(options.ledger ? { ledger: options.ledger } : {}) }
+  const stored: Stored = { state: { ...options.state }, config: { ...options.config }, ...(options.keep ? { keep: structuredClone(options.keep) } : {}), ...(options.ledger ? { ledger: options.ledger } : {}) }
   const agenda: FakeAgenda = { access: 'full', reminders: [], events: [], fails: {}, calls: [], links: [], ...options.agenda }
   const sent: Array<WatchOutbound & { time: number }> = []
   const net = { online: true, up: true, probes: 0 }
@@ -136,6 +141,10 @@ export function rig(options: RigOptions = {}) {
   const files = fakeFiles()
   /** What was given to `open`, and what reading a screenshot answers. */
   const mac = { opened: [] as string[][], read: [] as string[], characters: 12 as number | undefined }
+  /** The small data files of the watchers, by name. */
+  const cache = new Map<string, string>(options.cache)
+  /** The lines of the log of osu!, and whether the game runs. */
+  const osu = { lines: [] as OsuNamedLine[], running: false }
   /** The helpers that were started, with what was written to them. */
   const helpers: Array<{ kind: HelperKind, sent: string[], stopped: boolean, line: (line: string) => void, gaveUp: () => void }> = []
   /** What `natsume-out-probe` answers next, and how often it was asked. */
@@ -162,6 +171,13 @@ export function rig(options: RigOptions = {}) {
       mac.read.push(path)
       return mac.characters
     },
+    cache: { read: name => cache.get(name), write: (name, text) => void cache.set(name, text) },
+    readOsu: cursor => ({
+      lines: cursor ? osu.lines.slice(cursor.offset) : [],
+      cursor: { file: '1.runtime.log', offset: osu.lines.length },
+      anew: false,
+    }),
+    osuRunning: async () => osu.running,
     helper: (kind, line, gaveUp) => {
       const helper = { kind, sent: [] as string[], stopped: false, line, gaveUp }
       helpers.push(helper)
@@ -192,6 +208,8 @@ export function rig(options: RigOptions = {}) {
     player,
     files,
     mac,
+    cache,
+    osu,
     /** You click on her after the newest line that asks for it. */
     click: () => handle({ v: 1, type: 'desk.click', claim: of('desk.say').findLast(line => line.claim !== undefined)!.claim! }),
     helpers,

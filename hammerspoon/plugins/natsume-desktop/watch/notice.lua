@@ -138,9 +138,23 @@ function No.start(D)
   D.stuck = function() return stuckNow and on("noticeTyping") end
 
   -- ---------------------------------------------------------------- 连着报错
+  -- 归扩展时那句由扩展说，问大模型还在这边：点了她，扩展叫这边照最后看到的那次问
+  local pending
+  function No.askFail()
+    local info = pending
+    if not info then return end
+    pending = nil
+    local A = C.use("ask")
+    if A and A.ask then A.ask(N.failPrompt(info), "命令行连着报错") end
+    N.failAsked(fails, info.tty, D.now())
+  end
   local function onFail(e)
-    if type(e) ~= "table" or theirs() or not on("noticeErrors") then return end
+    if type(e) ~= "table" or not on("noticeErrors") then return end
     local info, why = N.failStep(fails, e, D.now(), { need = cfg.noticeErrors, stuck = stuckNow and on("noticeTyping") })
+    if theirs() then
+      if info then pending = info end
+      return
+    end
     if not info then
       if e.ev == "fail" then note("errors", false, why) end
       return
@@ -152,7 +166,8 @@ function No.start(D)
       if A and A.ask then A.ask(N.failPrompt(info), "命令行连着报错") end
     end, done = function(ok) if ok then N.failAsked(fails, info.tty, D.now()) end end })
   end
-  local readNew = require("plugins.natsume-desktop.tail").new(No.FAIL, onFail)
+  -- While it is taken, only the extension empties a log that is too long.
+  local readNew = require("plugins.natsume-desktop.tail").new(No.FAIL, onFail, nil, function() return not theirs() end)
   C.keep(hs.pathwatcher.new(No.FAIL:match("^(.*)/"), function(paths)
     for _, p in ipairs(paths) do if p:match("/fail%.log$") then return readNew() end end
   end):start())
