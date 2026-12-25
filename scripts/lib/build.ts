@@ -209,6 +209,9 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   await compile(join(options.repoRoot, 'extension', 'watch', 'sense.swift'), join(dirname(entryFile), 'natsume-sense'))
   await compile(join(options.repoRoot, 'extension', 'watch', 'bar.swift'), join(dirname(entryFile), 'natsume-bar'))
   await compile(join(options.repoRoot, 'extension', 'watch', 'keys.swift'), join(dirname(entryFile), 'natsume-keys'))
+  // Listening: the tip and dictation, and the three permissions. Nothing starts them yet.
+  await compile(join(options.repoRoot, 'extension', 'listen', 'native', 'Tip.swift'), join(dirname(entryFile), 'natsume-tip'))
+  await compile(join(options.repoRoot, 'extension', 'listen', 'native', 'Permission.swift'), join(dirname(entryFile), 'natsume-permission'))
   await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume-desktop', 'out-probe.swift'), join(dirname(entryFile), 'natsume-out-probe'))
   // The beat of the sound of the Mac. ScreenCaptureKit gives sound from macOS 13 on.
   await compile(join(options.repoRoot, 'extension', 'watch', 'beats.swift'), join(dirname(entryFile), 'natsume-beats'), '13.0')

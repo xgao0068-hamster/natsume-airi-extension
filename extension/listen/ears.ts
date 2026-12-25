@@ -2,8 +2,9 @@
  * The microphone, the rules of the name call, the call itself, and the voiceprint, put together as the
  * listen process will use them. Nothing starts until `wake.arm()`; nobody calls this yet (part 7).
  *
- * For the right ⌥ key (part 5): `mic.open('keys', …)` stops a name call by itself. A press must also call
- * `wake.hold('keys', true)` and the release `false`, and `keyDown` must tell that the key is held.
+ * For the right ⌥ key (`talk-key.ts`): its `microphone` is `talkMicrophone(ears.mic)`, its `stopOthers` is
+ * `ears.call.stop(…)`, and `keyDown` here is its `holding()`, so that a hit does not count while the key is
+ * down.
  */
 import type { SpawnRecorder } from './mic'
 import type { NameCallDeps, NameCallTip } from './wake-call'

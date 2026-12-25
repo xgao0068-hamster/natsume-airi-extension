@@ -15,6 +15,8 @@ export const LATE_AGAIN_SECONDS = 5 * 60
 export const FAIL_WINDOW = 10 * 60
 export const SAME_TTY = 30 * 60
 export const ANY_TTY = 15 * 60
+/** For this long a click on her after the line about errors asks the model. */
+export const CLAIM_SECONDS = 10
 /** A line of these kinds that was just said takes the place of one of these. In seconds. */
 export const CROWD: Readonly<Record<string, number>> = Object.freeze({ 'bedtime': 90 * 60, 'bedtime.chat': 90 * 60, 'sit': 20 * 60, 'late': 60 * 60, 'lateStuck': 60 * 60 })
 /** Commands that return more than 0 by design. */
@@ -139,6 +141,8 @@ export function createNotice(ctx: WatchContext): Watcher {
       if (!('tty' in result) || justSaid('stuck'))
         return
       ctx.say('stuck', undefined, ctx.lines.t('notice.stuck'), {
+        // The question to the model is made by Hammerspoon, so there is a click only while it is there.
+        ...(ctx.connected() ? { click: () => ctx.request('failAsk'), claimSeconds: CLAIM_SECONDS } : {}),
         done: (said) => {
           if (said)
             failAsked(fails, result.tty, ctx.time.now())

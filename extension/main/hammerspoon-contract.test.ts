@@ -58,12 +58,12 @@ describe('the lines that the adapter writes to the control socket', () => {
         types.add(result.value.type)
     }
     // Every command that the adapter can send is in the fixture.
-    expect([...types].sort()).toEqual(['act', 'app-open-hold', 'choices', 'choices-close', 'desk', 'desk-config', 'desk-event', 'desk-facts', 'desk-menu', 'desk-reminded', 'desk-spent', 'events-auth', 'hide', 'home', 'line', 'moved', 'open-settings', 'quiet', 'react', 'say', 'setting-set', 'settings-file', 'show', 'size', 'speak', 'subscribe', 'voice-config', 'voice-gate', 'voice-hold', 'voice-stop'])
+    expect([...types].sort()).toEqual(['act', 'app-open-hold', 'choices', 'choices-close', 'desk', 'desk-config', 'desk-event', 'desk-facts', 'desk-keep', 'desk-menu', 'desk-reminded', 'desk-spent', 'events-auth', 'hide', 'home', 'line', 'moved', 'open-settings', 'quiet', 'react', 'say', 'setting-set', 'settings-file', 'show', 'size', 'speak', 'subscribe', 'voice-config', 'voice-gate', 'voice-hold', 'voice-stop'])
   })
 
   it('carry no field of a window title, a clipboard text, or an app name', async () => {
     const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
-    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting', 'focus', 'game', 'wechat', 'wechatNight', 'studying', 'appQuiet', 'appMore', 'busy', 'chatOpen', 'config', 'kind', 'events', 'tally', 'wechatChat', 'micSelf', 'stuck', 'items', 'ttlMs', 'entries', 'entity', 'shown', 'tip', 'icon'])
+    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting', 'focus', 'game', 'wechat', 'wechatNight', 'studying', 'appQuiet', 'appMore', 'busy', 'chatOpen', 'config', 'kind', 'events', 'tally', 'wechatChat', 'micSelf', 'stuck', 'minutes', 'cursor', 'study', 'use', 'missed', 'bed', 'items', 'ttlMs', 'entries', 'entity', 'shown', 'tip', 'icon'])
     // Only the two commands of the settings carry the place of the settings file and the values of settings.
     const own: Record<string, readonly string[]> = { 'settings-file': ['path', 'read'], 'setting-set': ['values', 'remove'] }
     for (const { label, line } of lines) {
@@ -121,7 +121,7 @@ describe('the lines that the adapter writes to the control socket', () => {
     expect([...table('DESK_FLAGS').matchAll(/"(\w+)"/g)].map(match => match[1])).toEqual(Object.keys(deskFlagEntries).filter(key => key !== 'micSelf' && key !== 'stuck'))
     expect(source).toContain('"micSelf"')
     expect(source).toContain('"stuck"')
-    expect([...table('DESK_EVENTS').matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual(['said', 'mark', 'ask', 'nag', 'state', 'pick', 'reminded', 'notify', 'choice'])
+    expect([...table('DESK_EVENTS').matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual(['said', 'mark', 'ask', 'nag', 'state', 'pick', 'reminded', 'notify', 'choice', 'cursor', 'study', 'use', 'request'])
     expect([...table('DESK_EVENT_NAMES').matchAll(/(?:\["([\w-]+)"\]|(\w+)) = true/g)].map(match => match[1] ?? match[2])).toEqual([...senderEventNames])
     // The client reads an event word as letters only.
     const events = [{ event: 'said', kind: 'meal' }, { event: 'mark', key: 'greetDay', value: '2026-11-02' }, { event: 'ask', id: 1, what: 'greet' }, { event: 'nag', sit: true, meal: false }, { event: 'state', meeting: true, focus: false }, { event: 'pick', id: 'hide' }, { event: 'reminded', h: '2b0dee9d', t: 1 }, { event: 'notify', title: '到点了', body: '交报告' }, { event: 'choice', id: 1, pick: 'done' }] satisfies DeskEvent[]

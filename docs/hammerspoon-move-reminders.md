@@ -23,10 +23,13 @@ The file `moved` has four new items. Hammerspoon goes by the answer of the exten
 
 - [x] `reminders` and `calendar` are reported as taken only while the helper of the extension has full access.
   Without it they are not reported, and Hammerspoon goes on as before. **(Mac)**
-- [x] Until Hammerspoon has an answer, it holds its own alert back. The extension says nothing until the sender
-  has read the list with the item. So never both.
+- [x] While an extension that is there has not answered yet, Hammerspoon holds its own alert back. The extension
+  says nothing until the sender has read the list with the item.
+- [x] The hold has a limit: after two looks without an answer (a look is every 3 s), Hammerspoon takes the alert
+  back, and she counts as not there, so the alert goes as a notification. The next answer gives it back.
+- [x] No socket file, or nothing gets through: Hammerspoon has the alert at once, also before its first look.
 - [x] The extension is gone, or the permission is taken back: Hammerspoon takes the alert back and looks for
-  what fell due meanwhile. So never neither.
+  what fell due meanwhile.
 
 ## Exactly once
 
@@ -133,8 +136,8 @@ entry besides the 夏目提醒 of Hammerspoon, with a bundle identifier of its o
 - [x] Errors: the same terminal fails `noticeErrors` times in 10 minutes (`fail.log` of `zsh-hook.zsh`):
   `……一直报错？点我一下，帮你问问。` Commands that fail by design, exit 127 and Ctrl-C do not count. Not
   again for that terminal for 30 minutes, for any terminal for 15. `N:53-98`, `W:132-155`
-- Kept as it is: a tap on her head after that line does not open the question to the model. The thin shell has
-  had no such click since the body moved, so nothing new goes to a model.
+- [x] A click on her within 10 seconds of that line asks the model. The question is made and sent by
+  Hammerspoon; see `hammerspoon-move-batch5.md`. Without Hammerspoon the line takes no click. **(Mac)**
 - Stays in Hammerspoon: the count of the keys (`W:100-130`). It needs the permission to watch the keyboard,
   which the extension does not ask for. It sends only whether the typing looks stuck.
 - Stays in Hammerspoon: the mood of a chat, the caring line of the next day, and the line for a rough day
@@ -146,7 +149,8 @@ entry besides the 夏目提醒 of Hammerspoon, with a bundle identifier of its o
   logged and not sent to a model. A line in Japanese for them is the fixed one of the voice table.
 - The command socket carries: the cards of Hammerspoon (ids and button words), the numbers of the lists, and
   the text of a notification. All of it stays on this Mac.
-- `fail.log`: the first word of a command and its exit code. They stay in the watch process.
+- `fail.log`: the first word of a command and its exit code. The watch process keeps them. Only when you click
+  on her after the line, Hammerspoon puts them into the question to the model, from its own reading of the log.
 
 ## The Lua cases and their TypeScript cases
 

@@ -218,7 +218,12 @@ function St.start(D)
     timer = armed
   end
 
+  -- The extension runs the rounds (moved has study). The commands and the card stay here.
+  local function theirs() return D.owned ~= nil and D.owned("study") end
+  local function extension() return D.taken ~= nil and D.taken("study") end
+
   function St.begin(mins)
+    if extension() then return C.emit("desktop.deskEvent", "study-begin", math.floor(tonumber(mins) or 25)) end
     if D.cfg.focusMode == false then return end
     mins = math.max(1, math.min(240, math.floor(tonumber(mins) or 25)))
     local again = F.studying == true                         -- 续时（专注中又开一次，含到点问着的时候）：只换到点时间，不叫夏目核心（不翻沙漏、不打断姿势），说「再陪你 N 分钟」
@@ -242,6 +247,7 @@ function St.start(D)
   end
 
   function St.stop()
+    if extension() then return C.emit("desktop.deskEvent", "study-stop") end
     if not F.studying then return end
     gen = gen + 1
     local asked = ask ~= nil                                 -- 到点问着的时候说「不专注了」：这一轮已经记过了，照收尾
@@ -308,26 +314,89 @@ function St.start(D)
   end
 
   -- 重载前：在专注 → 接着走；过了点 → 马上到点（不给按钮）；到点问着 → 当完成收掉姿势（记过了，不再说）；休息中 → 接着等
-  local s = C.state("study")
-  if type(s) == "table" and s.asked then
-    C.state("study", nil)
-    pose(false)
-  elseif type(s) == "table" and tonumber(s.rest) then
-    if s.rest > D.now() then restAt(s.rest) else C.state("study", nil) end
-  elseif type(s) == "table" and tonumber(s.at) then
-    if s.at > D.now() then
-      round = { min = s.min or 25, total = s.total, rec = s.rec }
-      arm(s.at); pose(true, { flip = false })   -- 接着停在专注陪伴（走返场段，#280；旧包：捧沙漏），不再翻（渲染器还没起来时夏目核心等它回到候命再进）
-    else
-      C.after(3, function()
-        local current = C.state("study")
-        if current and current.at == s.at and not F.studying then C.state("study", nil) end
-        report(s.min or 25, s.total, s.rec)
-      end)
+  local resumed = false
+  local function resume()
+    resumed = true
+    local s = C.state("study")
+    if type(s) == "table" and s.asked then
+      C.state("study", nil)
+      pose(false)
+    elseif type(s) == "table" and tonumber(s.rest) then
+      if s.rest > D.now() then restAt(s.rest) else C.state("study", nil) end
+    elseif type(s) == "table" and tonumber(s.at) then
+      if s.at > D.now() then
+        round = { min = s.min or 25, total = s.total, rec = s.rec }
+        arm(s.at); pose(true, { flip = false })   -- 接着停在专注陪伴（走返场段，#280；旧包：捧沙漏），不再翻（渲染器还没起来时夏目核心等它回到候命再进）
+      else
+        C.after(3, function()
+          local current = C.state("study")
+          if current and current.at == s.at and not F.studying then C.state("study", nil) end
+          report(s.min or 25, s.total, s.rec)
+        end)
+      end
     end
   end
 
+  -- The card with the three buttons for the round that the extension asks about. What you take goes back there.
+  local mine = false
+  function St.card()
+    local answered = false
+    local function answer(name)
+      mine = false
+      if answered then return end
+      answered = true
+      C.emit("desktop.deskEvent", name)
+    end
+    local ticket = D.choice and D.choice.open(L.STUDY_CHOICES, { ttl = St.ASK_TTL, kind = "studyDone",
+      onPick = function(id) answer(id == "more10" and "study-more" or id == "rest5" and "study-rest" or "study-done") end,
+      onGone = function() answer("study-gone") end })
+    if ticket then mine = true else answer("study-gone") end
+  end
+  function St.cardClose() if mine and D.choice and D.choice.shown() then D.choice.close("不问了") end end
+  function St.chat() openChat() end
+
+  -- Kept over a reload: what the extension has is not replaced with the copy of this side again.
+  local handed = C.state("studyWithExtension") == true
+  local function hand(on)                                -- written only on a change
+    if on == handed then return end
+    handed = on; C.state("studyWithExtension", on or nil)
+  end
+  -- The round as the extension has it now: kept here, so that it goes on here when the item comes back.
+  function St.keep(s)
+    if not handed then return end
+    local kept = { at = s.at, min = s.min, total = s.total, rec = s.rec, asked = s.asked, rest = s.rest }
+    C.state("study", next(kept) and kept or nil)
+  end
+  function St.apply(on)
+    if (F.studying == true) == on then return end
+    F.studying = on
+    D.emit("study", on)
+    if not on and D.flushBacklog then D.flushBacklog() end
+  end
+  function St.handover()
+    if theirs() then
+      if not extension() or handed then return end
+      hand(true)
+      local s = C.state("study")
+      -- Nothing runs here any more. What runs goes over.
+      gen = gen + 1
+      retire(ask, true)
+      stopTimer(timer); stopTimer(restTimer)
+      timer, restTimer, restWait, round = nil, nil, nil, nil
+      C.emit("desktop.deskKeep", { study = type(s) == "table" and { at = s.at, min = s.min, total = s.total, rec = s.rec, asked = s.asked, rest = s.rest } or {} })
+    elseif handed or not resumed then
+      hand(false)
+      St.cardClose()
+      resume()
+      -- A round that ended on the other side leaves nothing to go on with.
+      local s = C.state("study")
+      if F.studying and not (type(s) == "table" and tonumber(s.at) and s.at > D.now()) then St.apply(false) end
+    end
+  end
+  if not theirs() then hand(false); resume() end
+
   St.test = { begin = St.begin, stop = St.stop, finish = function()
+    if theirs() then return end                              -- the extension has the round
     if F.studying and not ask then stopTimer(timer); timer = nil; due() end   -- 马上到点（问着的时候不再到一次）
   end }
   return St

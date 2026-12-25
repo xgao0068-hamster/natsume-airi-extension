@@ -96,33 +96,56 @@ status.
 - [ ] Holding right ⌥ (key code 61) alone records. The recording starts at the press, with 0.3 s from
   before it. After 0.3 s of holding, she stops talking and listens. `keys.lua:171-206`, `listen.lua:44-103`
   **(Mac)**
+  Part 5 has it: `talk-key.test.ts` "records at the press with 0.3 s before it, and listens after 0.3 s of holding". The key
+  comes from `natsume-keys` after `talk on`: `key-line.test.ts`.
 - [ ] **Changed** At 0.3 s she takes the listening pose and the tip shows, also when the microphone is not
   ready. Today the pose waits for the first audio (`keys.lua:114-119`). The tip says
   `稍等，麦克风在起来…` until audio arrives, then `在听…松开就好`. A cold start must feel like a warm one.
   **(Mac)** measure both.
-- [ ] Release: 0.25 s more, then recognize. `在想…` shows only if no live words are there.
+  Part 5 has it: `talk-key.test.ts` "takes the pose at 0.3 s and says that the microphone is starting, until it writes".
+- [x] Release: 0.25 s more, then recognize. `在想…` shows only if no live words are there.
   `keys.lua:76,156-169`
-- [ ] A tap, then a hold within 0.4 s, is dictation. A release while the microphone starts is not a tap.
+  Test: `talk-key.test.ts` "records 0.25 s more after the release, then recognizes, and the command goes on", "keeps the
+  live words on the tip instead of 在想".
+- [x] A tap, then a hold within 0.4 s, is dictation. A release while the microphone starts is not a tap.
   `keys.lua:184-185,210-213`
-- [ ] Another modifier or any key while you hold throws the recording away. `keys.lua:215-216,222`
-- [ ] A hold of 60 s ends it. `keys.lua:200-205`
+  Test: `talk-key.test.ts` "takes a hold within 0.4 s of a tap as dictation, and remembers the field at the press", "does
+  not count a release while the microphone starts, after 0.3 s, as a tap".
+- [x] Another modifier or any key while you hold throws the recording away. `keys.lua:215-216,222`
+  Test: `talk-key.test.ts` "throws the recording away at another key or modifier, and then it was no tap".
+- [x] A hold of 60 s ends it. `keys.lua:200-205`
+  Test: `talk-key.test.ts` "ends a hold of 60 s as a release does", "gives up after 60 s when the microphone never wrote".
 - [ ] A new press cancels a waiting preview, "say yes", and the name call. `keys.lua:178-181`
-- [ ] A recording that stops while you hold: `录音断了，再按一次`. `keys.lua:131-137`
-- [ ] A segment that ends after a newer press does nothing: no text, no action, no microphone. `keys.lua:74`,
+  Part 5 has the preview: `talk-key.test.ts` "ends the name call and a waiting preview at a new press". "Say yes" is not
+  ported. Part 6 has the name call, for `stopOthers` (part 7 connects it): `wake-call.test.ts` "stops for a
+  recording of the key, and ignores a hit while the key is held".
+- [x] A recording that stops while you hold: `录音断了，再按一次`. `keys.lua:131-137`
+  Test: `talk-key.test.ts` "says that a recording stopped while you held the key".
+- [x] A segment that ends after a newer press does nothing: no text, no action, no microphone. `keys.lua:74`,
   `hear.lua:50,126`
-- [ ] No speech. **Changed** The permission hint shows only when the permission is denied or the recording is
+  Test: `talk-key.test.ts` "does nothing with a result that comes after a newer press", "leaves the tip of the newer press
+  when an older recording closes late".
+- [x] No speech. **Changed** The permission hint shows only when the permission is denied or the recording is
   all zeros. Today a peak under 0.001 is enough (`keys.lua:93-98`). The other case stays
   `没听到，再说一次`, and she says `太短了，没听到。`
+  Test: `talk-key.test.ts` "says that nothing was heard, also for a quiet recording", "names the permission only when it
+  is refused or the recording is all zeros".
 - [ ] The permission hint names AIRI, not Hammerspoon, and the pane of System Settings. **(Mac)**
-- [ ] Failures keep their words: `这次没能用本机识别。`, `没听成，再试一次。`, `……再说一遍。`
+  Part 5 has it: the tip `麦克风没有声音：隐私与安全性 → 麦克风 → AIRI`, and `permissions.test.ts` "says where to turn
+  on what is not given".
+- [x] Failures keep their words: `这次没能用本机识别。`, `没听成，再试一次。`, `……再说一遍。`
   `keys.lua:83-100`
-- [ ] A transcription that times out does not block: you can hold again at once, and the late result is
+  Test: `talk-key.test.ts` "keeps the words of the other failures".
+- [x] A transcription that times out does not block: you can hold again at once, and the late result is
   dropped.
+  Test: `talk-key.test.ts` "does not wait for a transcription: you can hold again at once, and the late result is dropped".
 - [ ] Dictation: remember the focused input field at the press. Paste with ⌘V only if the focus is still
   there, through the clipboard, and restore the clipboard 0.8 s later. Show `打进去了`.
   `keys.lua:19-70` **(Mac)**
+  Part 5 has it: `dictation.test.ts`; `natsume-tip` reads the field and sends ⌘V.
 - [ ] Dictation with no field, or with a changed focus: the panel "听写待插入" with 复制 and 取消, 30 s, or
   1.6 s after a copy. `keys.lua:44-52`, `tip.lua:309-431`
+  Part 5 has it: `pending.test.ts`, `dictation.test.ts`; `natsume-tip` draws the panel.
 
 ### The sentence (`rules.lua`)
 
@@ -166,6 +189,7 @@ The order of `rules.lua:319-429` is kept: a leading wake word is removed, then t
   Return runs at once. A skill that asks for a confirmation waits for Return. `hear.lua:40-56`,
   `keys.lua:230-235`
   Part 2 has the logic: `hear.test.ts` "show a preview, then run, and she says what the skill gave", "wait for Return when they ask for it, and Esc drops them".
+  Part 5 has the card and the keys: `tip.test.ts`, `tip-helper.test.ts`, `tip-native.test.ts`.
 - [ ] A "now" result runs without a preview. `hear.lua:109`
   Part 2 has the logic: `rules.test.ts` "shows it without a preview".
 - [ ] A sentence that no rule knows shows in the tip for 2.5 s and goes to DeepSeek (4 s, model and key as
@@ -299,16 +323,24 @@ Today, with a `chat` plugin:
 
 - [ ] A one-line tip beside the pointer: listen, think, heard, done, note; at most 400 wide; a blinking
   square unless "reduce motion" is on. `tip.lua:44-90`
+  Part 5 has it: `tip.test.ts`; `natsume-tip` draws it.
 - [ ] The preview card: 听到, 要做, a countdown bar, the source. `tip.lua:99-160`
+  Part 5 has it: `natsume-tip`.
 - [ ] Live words, with the newest always visible. `tip.lua:163-205`
+  Part 5 has it: `tip.test.ts` "takes live words in the place of 在听 and 在想 only"; `natsume-tip` cuts the front.
 - [ ] The panel "听写待插入". `tip.lua:216-431`
+  Part 5 has it: `pending.test.ts`; `natsume-tip` draws it.
 - [ ] The windows never take the focus: native panels of the helper, not Electron windows. No timer runs
   while nothing shows. **(Mac)**
+  Part 5 has it: `tip-native.test.ts` "are above other windows, on every desktop and full screen, and take no focus".
 
 ### The microphone (`mic.lua`, `micrec.swift`)
 
 The recorder is `natsume-speech` (`docs/speech-helpers.md`); `mic.ts` keeps it. The cases that need the real
 recorder are in `recorder-native.test.ts`. They are skipped unless `NATSUME_SPEECH_BIN` names a built one.
+`talk-mic.ts` is the microphone that the right ⌥ key of part 5 asks for (`talk-ports.ts`):
+`talk-mic.test.ts` "is a segment: it starts when the recorder writes, and close gives the loudest sample", "is
+lost when the recorder ends by itself", "tells nothing more after a cancel".
 
 - [x] One program holds the microphone, with echo cancellation and a 2 s buffer. The setting `listen.aec`
   turns cancellation off.
@@ -462,11 +494,32 @@ macOS should count the helpers as AIRI, because AIRI starts them. **(Mac)**, not
 | Input Monitoring | Right ⌥, and "another key was pressed". | A button on the voice page. | `listen` stays with Hammerspoon. |
 | Accessibility | Dictation (read the focused field, send ⌘V). Keeping Esc and Return from the front application while a preview waits. | A button on the voice page. | Dictation shows the panel with 复制. Esc and Return also reach the front application. |
 
-- [ ] The code checks each permission and never asks by itself. It opens no microphone while the permission
+- [x] The code checks each permission and never asks by itself. It opens no microphone while the permission
   is not decided.
+  Test: `permissions.test.ts` "looks without asking", "asks only for a button of the page", "has the questions of macOS
+  in natsume-permission only"; `talk-key.test.ts` "opens no microphone while the permission is refused or not decided".
 - Speech Recognition and Screen Recording are not necessary.
 - Batch 5 also needs Input Monitoring and has a key helper. It merges first. Use one key tap for both if its
   helper can report the press and the release of right ⌥.
+
+## Part 5: the key, dictation, the tip, and the permissions (PRO-1335)
+
+Nothing starts this yet. The microphone and the recognizer are the interfaces of `talk-ports.ts`; `talk-mic.ts`
+(part 3) is that microphone.
+
+- `natsume-keys` reports right ⌥ after the line `talk on`: `down`, `up`, and `other`, with the same listener as
+  the four keys. It never says which key. After a release it reports one key, within 5 s, so that typing
+  after a tap ends the dictation.
+- `natsume-tip` (`native/Tip.swift`) draws the tip, the preview, and the panel, and reads the field, the
+  clipboard, and sends ⌘V for dictation. The clipboard content and the application names stay in it.
+  Escape and Return are taken only while a preview shows. It sends ⌘V by the place of the key V.
+- `natsume-permission` (`native/Permission.swift`) looks at the three permissions, and asks for one only for
+  a button. `permissions.ts` has the messages and the rows for the voice page.
+- Part 7 starts them, adds the buttons to the page, and reports `listen` only if `listenPermitted`. Without
+  Accessibility `listen` is still taken: dictation is offered to copy, as the table of "Permissions" says.
+
+**(Mac)** Not built and not run yet: the two helpers and the change of `natsume-keys`; which application macOS
+names when it asks for the three permissions; the paste, the focus, and the panels.
 
 ## Cases of the specs
 
@@ -546,6 +599,53 @@ macOS, not to an app list. "Search" and "quit" answer that they need the launche
 | `listen_vp_spec.lua` 296 | No voiceprint while the Python environment is repaired. | No repair of an environment. |
 
 Ported cases that differ: where the command screen opened, she says that the launcher is off.
+
+### Part 5: the cases of `listen_dictate_spec.lua`
+
+A name without an ending is `<name>.test.ts`. "Source only": the spec reads the Swift source, so only a Mac
+shows that it works.
+
+| Old case | New test |
+| --- | --- |
+| 只按住右 ⌥：照旧是口令 | `talk-key` "records at the press with 0.3 s before it, and listens after 0.3 s of holding" |
+| 轻点一下、0.4 秒内再按住：听写 | `talk-key` "takes a hold within 0.4 s of a tap as dictation, and remembers the field at the press" |
+| 麦克风进程还没起来：先写「稍等」 | `talk-key` "takes the pose at 0.3 s and says that the microphone is starting, until it writes" (**Changed**: the pose does not wait) |
+| 麦克风还没起来时按满 hold 秒：她就停念 | `talk-key` "stops her at 0.3 s, also before the microphone writes, and not at a tap" |
+| 轻点后隔太久、或者中间打了字：不算听写 | `talk-key` "does not take a late hold, or one after typing, as dictation" |
+| 打进去：借剪贴板贴、标成临时 | `dictation` "pastes through the clipboard, marked as temporary, and puts the old content back after 0.8 s" |
+| 连续听写回到最早的剪贴板 | `dictation` "goes back to the first content after two dictations", "puts nothing back after you copied something yourself" |
+| 焦点变了的五种（一条循环）：显示原文 | `dictation` "offers the text when …" (five cases) |
+| 录音中已切窗：以按下时的窗口为准 | `dictation` "takes the field of the press, not the one at the end of the words" |
+| 备份剪贴板期间换输入框 | `dictation` "puts the clipboard back when the focus moves while the copy is made" |
+| 开始时取不到焦点 | `dictation` "offers the text when no field was found at the press, also if there is one now"; `pending` "takes the buttons away after a copy, and a second click writes nothing" |
+| 焦点保持：重复回调只贴一次 | `talk-key` "takes one result of a transcription, however often it comes" |
+| 浮层：置顶、所有桌面和全屏、不激活 | `tip-native` "are above other windows, on every desktop and full screen, and take no focus" (source only) |
+| 浮层：页头写原应用，主次按钮 | `tip-native` "name the application of the dictation, and have one main button" (source only) |
+| 浮层：矩形外放行，外按内松等不算 | `tip-native` "count a click that goes down and up on the same button". The rest is **not ported**: there is no tap of the whole mouse, the panel gets only its own clicks |
+| 浮层：鼠标 tap 在各种收起后停掉 | `pending` "goes at 取消 with a fade, and a panel that is replaced goes without one", "goes after 30 s, and the clipboard is not touched". No tap to stop |
+| 浮层：show / delete 不传 nil | **Not ported** (a fault of `hs.canvas`). The fade: `pending` "goes at 取消 with a fade, and a panel that is replaced goes without one" |
+| 浮层：删画布出错也清掉状态和 tap | **Not ported** (`hs.canvas` and the mouse tap) |
+| 浮层：按下后被替换，松开放行 | `pending` "goes at 取消 with a fade, and a panel that is replaced goes without one" (the old panel's buttons do nothing) |
+| 浮层：显示出错时停掉 tap、删掉画布 | **Not ported** (no tap). A helper that is gone: `pending` "does not come when it is closed while it is measured, or when the helper is gone" |
+| 浮层：鼠标回调出错时放行 | **Not ported** (no tap) |
+| 浮层：不拦键盘 | `tip-native` "take Escape and Return only while a preview shows" (source only) |
+| 浮层：放着到时自己收起 | `pending` "goes after 30 s, and the clipboard is not touched" |
+| 浮层：长原文截断，复制完整原文 | `pending` "cuts a long text after three lines and copies all of it" |
+| 浮层：正好两行画两行 | `pending` "draws two lines for two full lines of text" |
+| 浮层：每行不超过正文宽，英文词不断开 | `pending` "keeps every line inside, and does not split a word" |
+| 浮层：第 3 行接上剩下的再截尾 | `pending` "puts the rest on the third line and cuts it there, not earlier" |
+| 浮层：超宽的词按字拆开 | `pending` "splits a word that is wider than a line" |
+| 浮层：45 个汉字排 23/22 | `pending` "lays out 45 characters of 14 points as 23 and 22" |
+| 浮层：逗号句号不排到行首 | `pending` "does not start a line with a comma" |
+| 浮层：超长词跨到第 3 行，不加空格 | `pending` "adds no space when a long word reaches the third line" |
+| 浮层：第 3 行保留原文空格 | `pending` "keeps the spaces of the text on the third line" |
+| 浮层：短原文一行 | `pending` "is as high as one short line needs" |
+| 浮层：鼠标在右下角，整个在可见区域 | `tip-native` "stay inside the screen" (source only) |
+| 浮层：又一次待插入换掉上一个 | `pending` "goes at 取消 with a fade, and a panel that is replaced goes without one" |
+| 浮层：写不了剪贴板时可再点 | `pending` "says on the panel itself that it cannot copy, and lets you try again" |
+| 浮层：点复制、取消、写失败都不另开画布 | `pending` "says on the panel itself that it cannot copy, and lets you try again": every answer redraws the same panel |
+| 浮层：复制后按钮收掉 | `pending` "takes the buttons away after a copy, and a second click writes nothing" |
+| 听写时给 Whisper 的提示不带应用名 | Part 4 has the hint. Here: `talk-key` "takes a hold within 0.4 s of a tap …" passes `dictation` to recognition |
 
 ## How it is split
 

@@ -56,7 +56,7 @@ export function createSitting(ctx: WatchContext): Watcher {
     ctx.ask('bed', 5, (facts) => {
       const text = (): string | undefined => {
         const at = ctx.time.now()
-        return ctx.lines.bedtime(at, firstEvent(facts?.events, at, at + 20 * 3600), facts?.tally)
+        return ctx.lines.bedtime(at, firstEvent(facts?.events, at, at + 20 * 3600), ctx.tally(facts?.tally))
       }
       // As in `sitting.lua`: `retext` makes the words again before they are said, so `bedtime.chat` is not heard.
       const first = (facts?.wechatChat ? ctx.lines.bedtimeChat(ctx.time.now()) : undefined) ?? text()
