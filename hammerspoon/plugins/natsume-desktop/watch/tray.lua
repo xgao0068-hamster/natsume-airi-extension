@@ -7,6 +7,15 @@ local Tr = {}
 Tr.HEAD = "/语音助手/美术工作区/outputs/助理差分-宽袖候命修正/合成大图/平时.png"
 Tr.CROP = { x = 150, y = 0, w = 780, h = 780 }     -- 1075 × 1463 画布里头部那一块（11-02 对着图量的）
 Tr.COLOR = { meeting = "warn", study = "accent", hidden = "faint", quiet = "muted" }
+-- The picture of her head for the menu bar of the extension, and the limits of its menu (shared/desk-menu.ts).
+Tr.FILE = os.getenv("HOME") .. "/Library/Application Support/natsume/menu-icon.png"
+Tr.MAX_ITEMS, Tr.ID_CHARS, Tr.NAME_CHARS = 32, 1000, 120
+
+local function clip(s, n)
+  s = tostring(s or "")
+  if not utf8.len(s) or utf8.len(s) <= n then return s end
+  return s:sub(1, utf8.offset(s, n + 1) - 1)
+end
 
 function Tr.start(D)
   local L, C, F = D.L, D.ctx, D.flags
@@ -38,7 +47,40 @@ function Tr.start(D)
     return out
   end
 
+  local function stateNow()
+    return L.trayState({ meeting = F.meeting, studying = F.studying, appQuiet = F.appQuiet,
+      hidden = store.get("zhimo.natsume.hidden") == true })
+  end
+
+  -- The extension draws the menu bar (the file `moved` names `menu`): the same items, the same picture.
+  local written
+  local function writeIcon(state)
+    local key = state or ""
+    if written == key then return true end
+    local img = icon(state)
+    if not (img and img.saveToFile and img:saveToFile(Tr.FILE)) then return false end
+    written = key
+    return true
+  end
+  function Tr.menu()
+    if D.cfg.menubar == false then return { shown = false, items = {}, tip = "", icon = false } end
+    local state = stateNow()
+    local items = {}
+    for _, it in ipairs(D.menuItems and D.menuItems() or {}) do
+      if #items >= Tr.MAX_ITEMS then break end
+      if it.sep then items[#items + 1] = { sep = true }
+      else items[#items + 1] = { id = clip(it.id, Tr.ID_CHARS), name = clip(it.name, Tr.NAME_CHARS), checked = it.checked == true } end
+    end
+    return { shown = true, items = items, tip = state and ("夏目 · " .. L.TRAY[state]) or "夏目", icon = writeIcon(state) }
+  end
+  D.trayMenu = Tr.menu
+
   local function update()
+    if D.owned and D.owned("menu") then
+      if bar then bar:delete(); bar = nil; shown = nil end
+      C.emit("desktop.tray")                                -- the thin shell sends the menu when it changed
+      return
+    end
     if D.cfg.menubar == false then
       if bar then bar:delete(); bar = nil; shown = nil end
       return
@@ -49,8 +91,7 @@ function Tr.start(D)
       bar:setMenu(menu)
       shown = false
     end
-    local state = L.trayState({ meeting = F.meeting, studying = F.studying, appQuiet = F.appQuiet,
-      hidden = store.get("zhimo.natsume.hidden") == true })
+    local state = stateNow()
     if state == shown then return end
     shown = state
     local img = icon(state)
@@ -58,6 +99,7 @@ function Tr.start(D)
     bar:setTooltip(state and ("夏目 · " .. L.TRAY[state]) or "夏目")
   end
   Tr.update = update
+  Tr.handover = update
 
   update()
   C.keep({}, function() if bar then bar:delete(); bar = nil end end)

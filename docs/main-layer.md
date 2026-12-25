@@ -490,6 +490,12 @@ is in front, and hands it to the stage as `groove.beat`. A watcher can also ask 
 (`desk.quiet`: meeting, do-not-disturb, game). The layer keeps those reasons apart from the ones of the
 `quiet` command, so one does not clear the other, and drops them when the watch process is gone.
 
+The items `clock`, `menu`, `keys`, `wechat`, `window`, `output`, and `touch` run there too. The clock and the
+menu bar menu are drawn by `natsume-bar` (`bar.swift`), the four key combinations are heard by `natsume-keys`
+(`keys.swift`), and the default output device is asked through `natsume-out-probe`. The menu comes from
+Hammerspoon as `desk-menu`, and a pick goes back as the event `pick`. They are listed in
+`hammerspoon-move-menu.md`.
+
 ## Her voice
 
 The voice runs in a utility process of its own (`extension/voice/`, built as `voice.mjs`), only when the

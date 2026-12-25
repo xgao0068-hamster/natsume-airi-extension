@@ -4,9 +4,22 @@ local M = require("plugins.menuclock.menuclock")
 
 return {
   name = "menuclock",
-  start = function()
-    menuclock = M.start()
-    return menuclock
+  start = function(ctx)
+    menuclock = M
+    -- The extension can draw the clock (the file `natsume/moved` names `clock`; see hammerspoon/README.md).
+    -- The first look waits one turn of the run loop, so that the order of the plugins does not matter.
+    local function sync()
+      local n = ctx.use("natsume")
+      if n and n.takes and n.takes("clock") then
+        M.stop()
+        hs.menuIcon(false)
+      else
+        M.start()
+      end
+    end
+    ctx.on("desktop.owned", sync)
+    ctx.after(0, sync)
+    return M
   end,
   stop = function() M.stop() end,
 }

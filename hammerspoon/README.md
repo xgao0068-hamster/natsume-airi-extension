@@ -263,6 +263,13 @@ extension is the body.
 | `claude` | It reads `claude.log` of `claude-hook.sh` and says that Claude Code waits or is done. It works only together with `voice`. |
 | `files` | The lines of downloads, new maps of osu!, and screenshots, and reading the words of a screenshot. It works only together with `voice`. |
 | `osu` | She keeps you company in osu!: a nod during a play, a joy or a kind word after it. The summary, the history, and the import of maps stay here. It works only together with `voice`. |
+| `clock` | The date and time in the menu bar, and the click that opens the Calendar. `menuclock` stops its own. It works only together with `voice`. |
+| `menu` | Her head in the menu bar with the menu. The items and what a pick does stay here, so without Hammerspoon there is no menu. It works only together with `voice`. |
+| `keys` | The small gesture at ⌘S, ⌘Z, ⌘C, and ⌘V. It needs "Input Monitoring" for AIRI; without it this stays here. It works only together with `voice`. |
+| `wechat` | It quiets her while WeChat is in front. It works only together with `voice`. |
+| `window` | The windows are the body of the extension, so `watch/window.lua` stops its tap and timers. It works only together with `voice`. |
+| `output` | The words for headphones and external screens (`desktop.devices`). It works only together with `voice`. |
+| `touch` | It picks and says the line for a pat on her head. It works only together with `voice`. |
 
 Without the file, or without an item, Hammerspoon does that work as before. The extension reads the file
 when it starts. Hammerspoon does not read it: it asks the extension over the control socket what it took
@@ -287,3 +294,6 @@ store, so it goes on from there when you go back. See `docs/hammerspoon-move-bat
 
 For the items from `game` on, update Hammerspoon first as well: an older one does not know them and goes on
 watching, so she would react two times.
+
+For the items from `clock` on, the same holds. See `docs/hammerspoon-move-menu.md` for each behaviour and for
+the permission.

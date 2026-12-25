@@ -867,6 +867,8 @@ local function handed(moved, opts)
   function control.deskEvent(name) record("deskEvent", name); return true end
   function control.deskFacts(id, facts) record("facts", { id = id, facts = facts }); return true end
   function control.say(text, delivered) record("say", text); if delivered then delivered(true) end; return true end
+  function control.encodeMenu(menu) return menu.tip end
+  function control.deskMenu(menu) record("menu", menu.tip); return true end
   function control.line(id, text, japanese, delivered)
     record("line", { id = id, text = text, japanese = japanese })
     delivered(opts.refuse == nil, opts.refuse)
@@ -1018,6 +1020,8 @@ T.section("状态观察归扩展（PRO-1251）：按扩展的回报走")
 local function fakeRemote()
   local r = { calls = {}, meeting = false, greet = true }
   function r.flags() return { meeting = r.meeting } end
+  function r.menu() return r.drawn end
+  function r.pick(id) r.calls[#r.calls + 1] = { "pick", id } end
   function r.config() return { greet = r.greet } end
   function r.said(kind, text) r.calls[#r.calls + 1] = { "said", kind, text } end
   function r.mark(key, value) r.calls[#r.calls + 1] = { "mark", key, value } end
@@ -1147,6 +1151,36 @@ it("开会归扩展：开会时她算不在（藏她是扩展做的）；开始�
   eq(w.timers[#w.timers].seconds, 0.1)
   v.svc.turn("listen_start")
   eq(#v.timers, 0)
+end)
+
+T.section("菜单栏、摸头（PRO-1330）")
+
+it("菜单栏归扩展：菜单变了才发；点的那一项交给 remote", function()
+  local r = fakeRemote()
+  r.drawn = { tip = "夏目" }
+  local none = handed({ voice = true, net = true }, { desk = fakeRemote() })
+  eq(#none.kinds("menu"), 0)
+  local w = handed({ voice = true, menu = true }, { desk = r })
+  w.svc.tick(); w.svc.tellDesk()
+  same(w.kinds("menu"), { "夏目" })
+  r.drawn = { tip = "夏目 · 专注中" }
+  w.svc.tellDesk()
+  same(w.kinds("menu"), { "夏目", "夏目 · 专注中" })
+  w.event("pick", { id = "hide" })
+  w.event("pick", {})
+  same(r.calls, { { "pick", "hide" } })
+end)
+
+it("摸头归扩展：这边不挑话，扩展报 touch 也不说；没接管照旧", function()
+  local w = handed({ voice = true, touch = true }, { desk = fakeRemote() })
+  eq(w.svc.takes("touch"), true)
+  w.sent = {}
+  w.event("touch")
+  same(w.kinds("line"), {}); same(w.kinds("say"), {})
+  local v = handed({ voice = true }, { desk = fakeRemote() })
+  v.sent = {}
+  v.event("touch")
+  eq(#v.kinds("line") + #v.kinds("say"), 1)
 end)
 
 T.done()
