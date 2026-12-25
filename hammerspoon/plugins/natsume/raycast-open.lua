@@ -23,7 +23,7 @@ R.LATE = 0.3         -- seconds: how long an event waits for the notification of
 R.SETTLE = 0.15      -- seconds: a second look after a notification, for a window list that is behind
 R.MAX_OPEN = 120     -- seconds: a floating window that stays longer is not the search panel (notes, chat)
 R.SUPPRESS = 2       -- seconds after a voice command started
-R.SKIP = { [R.RAYCAST] = true, ["ai.moeru.airi"] = true }   -- this application itself: deps.isSelf
+R.SKIP = { [R.RAYCAST] = true, ["org.hammerspoon.Hammerspoon"] = true, ["ai.moeru.airi"] = true }
 R.NOTIFICATIONS = {
   "AXWindowCreated", "AXUIElementDestroyed", "AXFocusedWindowChanged", "AXFocusedUIElementChanged",
   "AXMainWindowChanged", "AXWindowMiniaturized",

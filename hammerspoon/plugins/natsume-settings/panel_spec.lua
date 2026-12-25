@@ -453,7 +453,7 @@ it("Rust 更新构建失败保留运行态，同一提交补齐后等渲染器�
   same(plugs, { natsume = true }); eq(full, false)
   local function lastTask()
     local task = T.fake.tasks[#T.fake.tasks]
-    ok(task.args[1]:match("/hammerspoon/update%.sh$"))
+    eq(task.args[1], require("core.paths").app .. "/update.sh")
     return task
   end
   P.runUpdate()

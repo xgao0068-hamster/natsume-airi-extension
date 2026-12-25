@@ -15,7 +15,6 @@ local function world()
     front = function() return w.front end,
     after = function(sec, fn) w.timers[#w.timers + 1] = { at = w.clock + sec, fn = fn } end,
     opened = function(name) w.told[#w.told + 1] = name end,
-    isSelf = require("core.appid").isSelf,                 -- what R.start passes
   })
   function w.pass(sec)
     local untilAt = w.clock + sec

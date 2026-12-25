@@ -70,7 +70,9 @@ end)
 
 it("非测试的 Lua 和脚本里不再写死 org.hammerspoon.Hammerspoon（只剩 bundle-id.txt 一处）", function()
   local repo = T.root .. "/.."
-  local hits = gitGrep(repo, "-l 'org\\.hammerspoon\\.Hammerspoon' -- '*.lua' '*.sh' '*.zsh' '*.py' '*.js' '*.cjs' ':!*_spec.*' ':!*美术工作区*'")
+  local hits = gitGrep(repo, "-l 'org\\.hammerspoon\\.Hammerspoon' -- '*.lua' '*.sh' '*.zsh' '*.py' '*.js' '*.cjs' ':!*_spec.*' ':!*美术工作区*' "
+    -- raycast-open.lua 的 R.SKIP 是「这些应用不报」的名单，和 extension/body/app-open.ts 的 SKIPPED 逐个对齐（lua-contract.test.ts 核对），照写
+    .. "':!hammerspoon/plugins/natsume/raycast-open.lua'")
   -- 测试夹具（_spec 结尾的）已排除；这里不该有任何命中
   eq(table.concat(hits, "\n"), "", "还有写死的 bundle id")
 end)
