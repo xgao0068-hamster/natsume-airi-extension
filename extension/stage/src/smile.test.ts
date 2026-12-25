@@ -8,7 +8,7 @@ import { PETTING } from '../../main/life/petting'
 import { DRAWN_SCENES } from '../../main/drawn-face-triggers'
 import { TRIGGERS } from '../../main/triggers'
 import { ACTION_NAMES, FACE_NAMES, FACE_SYMBOLS } from '../../shared/performances'
-import { DELIGHTED_HOLD_MS, SMILE_CAPS, SMILE_TIERS } from '../../shared/smile'
+import { DELIGHTED_HOLD_MS, LOPSIDED, SMILE_CAPS, SMILE_TIERS, SMIRK_SIDE_CAP } from '../../shared/smile'
 import { DRAWN_FACES } from './drawn-face'
 import { ACTIONS, CHANNEL_PARAMETERS, FACES } from './performance-data'
 import { createPerformer, resolveChannels, sampleAction, sampleFace } from './performer'
@@ -22,6 +22,14 @@ function coreWithout(lacks: readonly string[]): PerformanceCore {
     getParameterIndex: (id: string) => (ids.includes(id as typeof ids[number]) ? ids.indexOf(id as typeof ids[number]) : ids.length),
     getParameterCount: () => ids.length,
   } as unknown as PerformanceCore
+}
+
+/** Lopsided on purpose, so held to `SMIRK_SIDE_CAP` on a side. The hand on her hip is an action. */
+const SMIRKS: readonly FaceName[] = ['smug', 'mischief']
+
+/** How far up one side of her mouth goes: its shape and that corner together. */
+function side(values: ChannelValues): number {
+  return (values.mouthForm ?? 0) + Math.max(values.cornerL ?? 0, values.cornerR ?? 0)
 }
 
 const LIDS = ['EyeLSmile', 'EyeRSmile', 'Squint']
@@ -73,6 +81,21 @@ describe('how far she smiles (PRO-1347)', () => {
       withinCap(resolveChannels(direction.core, FACES[name].channels, false), name, direction.name, direction.lids)
   })
 
+  it.each(smiles)('%s: one side of her mouth stays within its own cap', (name) => {
+    const cap = SMIRKS.includes(name) ? SMIRK_SIDE_CAP : SMILE_CAPS[SMILE_TIERS[name]!].mouthForm + LOPSIDED / 2
+    for (const direction of DIRECTIONS)
+      expect(side(resolveChannels(direction.core, FACES[name].channels, false)), direction.name).toBeLessThanOrEqual(cap + 1e-9)
+  })
+
+  it('has a shut mouth in the looks that hope and that sigh with relief, so that the smile shows', () => {
+    for (const name of ['relieved', 'expectant'] as const) {
+      expect(FACES[name].channels.mouthOpen ?? 0, name).toBe(0)
+      expect(FACES[name].channels.mouthForm, name).toBeGreaterThanOrEqual(0.35)
+    }
+    // Her eyes stay nearly open in relief.
+    expect(FACES.relieved.channels.eyeOpenL).toBeGreaterThan(-0.2)
+  })
+
   it('has a tier for every face that turns her mouth up, apart from those that say something else', () => {
     const untiered = FACE_NAMES.filter(name => SMILE_TIERS[name] === undefined && (FACES[name].channels.mouthForm ?? 0) >= 0.4)
     expect(untiered).toEqual(['shy', 'catPlead', 'drool'])
@@ -90,7 +113,20 @@ describe('how far she smiles (PRO-1347)', () => {
       for (const values of [sampleAction(name, at), sampleAction(name, at, true), sampleFace(name, at)]) {
         expect(values.mouthForm ?? 0).toBeLessThanOrEqual(SMILE_CAPS.delighted.mouthForm + 1e-9)
         expect(values.eyeSmile ?? 0).toBeLessThanOrEqual(SMILE_CAPS.happy.eyeSmile + 1e-9)
+        expect(side(values)).toBeLessThanOrEqual(SMIRK_SIDE_CAP + 1e-9)
       }
+    }
+  })
+
+  it.each(ACTION_NAMES)('%s: a smile that it brings has the comic flower only when it is a delighted one', (name: ActionName) => {
+    const { cues, durationMs } = ACTIONS[name]
+    for (const [at, cue] of cues ?? []) {
+      if (cue.mark !== 'flower')
+        continue
+      // A cue names no face: the smile that comes with it is read off the tracks, once it has had time to come in.
+      const mouths = Array.from({ length: 20 }, (_, step) => at * durationMs + step * 16)
+        .flatMap(ms => [sampleAction(name, ms).mouthForm ?? 0, sampleFace(name, ms).mouthForm ?? 0])
+      expect(Math.max(...mouths)).toBeGreaterThan(SMILE_CAPS.happy.mouthForm)
     }
   })
 

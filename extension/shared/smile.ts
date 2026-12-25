@@ -31,6 +31,16 @@ export const SMILE_CAPS: Readonly<Record<SmileTier, Readonly<SmileCap>>> = Objec
   delighted: Object.freeze({ mouthForm: 0.75, mouthOpen: 0.2, eyeSmile: 0.65, eyeShut: 0.45, cheek: 0.3, headZ: 0.2 }),
 })
 
+/** How much higher her left corner goes than her right one in a smile. So one side comes to half of this over the cap. */
+export const LOPSIDED = 0.08
+
+/**
+ * Her smirk (smug, mischief, and the hand on her hip) is one-sided on purpose: the most that one side of her
+ * mouth comes to in it, the shape of the mouth and that corner together. Both sides taken together stay
+ * within the tier.
+ */
+export const SMIRK_SIDE_CAP = 0.85
+
 /**
  * The faces that smile. Shy, awkward, pleading, and drooling turn the mouth up too, but they say something
  * else, and are as they were.

@@ -473,6 +473,9 @@ the actions are made from these numbers, so a change there changes the look.
 | `happy` | `bliss`, `smug`, `mischief`, `wink`, `expectant`, `relieved` | A little more; the mouth may open a little. |
 | `delighted` | the cat faces that smile, `tongueOut`, `starEyes`, `heartEyes` | With their drawn features, small and in thin lines. The comic flower is for these only. |
 
+Her smirk (`smug`, `mischief`, and the hand on her hip) lifts one corner much higher than the other, up to a
+number of its own (`SMIRK_SIDE_CAP`).
+
 A smile comes and goes more slowly than another face, and goes past nothing (`SOFT_SMILE` in `face-life.ts`,
 and `acting()` for the smiles of an action). Most candidates of the trigger and petting tables are the daily
 smile. The delighted ones are fewer, and the main layer gives them 4 seconds at most.

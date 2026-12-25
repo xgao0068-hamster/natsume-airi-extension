@@ -22,7 +22,7 @@ import type { ActionName, FaceName, SymbolName } from '../../shared/performances
 import type { BodyKey } from './figure-motion'
 
 import { ACTION_MS, GESTURES } from '../../shared/performances'
-import { SMILE_CAPS, SMILE_TIERS } from '../../shared/smile'
+import { LOPSIDED, SMILE_CAPS, SMILE_TIERS } from '../../shared/smile'
 
 export const CHANNEL_PARAMETERS = Object.freeze({
   eyeOpenL: ['ParamEyeLOpen'],
@@ -178,11 +178,8 @@ function eyes(value: number): ChannelValues {
 
 /** The caps of the three smiles (`shared/smile.ts`). Every smile below is made from them. */
 const { daily: DAILY, happy: HAPPY, delighted: DELIGHTED } = SMILE_CAPS
-/** How much higher her left corner goes than her right one: a smile is not quite even. */
-const LOPSIDED = 0.08
-
 /**
- * The mouth of a smile at the most of its tier. A direction without the corners adds half of the left one to
+ * The mouth of a smile at the most of its tier, not quite even. A direction without the corners adds half of the left one to
  * the shape, so there too it comes to the cap and no higher.
  */
 function smiling(cap: number): ChannelValues {
@@ -230,7 +227,7 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   },
   expectant: {
     label: '期待',
-    channels: { ...eyes(0.2), ballForm: 0.7, browY: 0.6, ...smiling(HAPPY.mouthForm), mouthOpen: HAPPY.mouthOpen, cheek: HAPPY.cheek, lean: 0.45, headY: 0.15 },
+    channels: { ...eyes(0.2), ballForm: 0.7, browY: 0.6, ...smiling(HAPPY.mouthForm), cheek: HAPPY.cheek, lean: 0.45, headY: 0.15 },
   },
   startled: {
     label: '惊吓',
@@ -242,7 +239,8 @@ export const FACES: Readonly<Record<FaceName, FaceDefinition>> = Object.freeze({
   },
   relieved: {
     label: '松一口气',
-    channels: { ...eyes(-HAPPY.eyeShut), eyeSmile: HAPPY.eyeSmile, browY: 0.25, browAngle: 0.5, mouthForm: HAPPY.mouthForm * 0.75, mouthOpen: HAPPY.mouthOpen, headY: -0.2, bodyY: -0.2 },
+    // Her eyes nearly open and her mouth shut: half-shut and parted read as sleepy and cross.
+    channels: { ...eyes(-DAILY.eyeShut * 1.5), eyeSmile: DAILY.eyeSmile * 0.6, browY: 0.2, browAngle: 0.1, mouthForm: DAILY.mouthForm * 0.8, headY: -0.2, headZ: -DAILY.headZ * 1.5, bodyY: -0.25, lean: -0.15 },
   },
   puffed: {
     label: '鼓腮生气',
@@ -533,7 +531,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     lift: keys([0.13, 0], [0.22, 0.08], [0.31, 0], [0.38, 0], [0.48, 0.12], [0.59, 0], [0.65, 0.02], [0.7, 0]),
     sy: keys([0.09, -0.08], [0.16, 0.045], [0.33, -0.085], [0.41, 0.05], [0.48, 0.025], [0.62, -0.095], [0.71, 0.04], [0.8, -0.012]),
     bend: keys([0.22, -3], [0.48, 3.5], [0.66, -1.5]),
-  }, { squash: 0.1, stiffness: 2.2, lively: true, cues: [[0.2, { mark: 'note' }], [0.48, { mark: 'flower' }]] }),
+  }, { squash: 0.1, stiffness: 2.2, lively: true, cues: [[0.2, { mark: 'note' }]] }),
   spin: action('spin', '转一圈', {
     ...acting('spin', [0, 'expectant'], [0.3, 'bliss'], [0.7, 'startled'], [0.82, 'serious']),
     headZ: keys([0.08, 0.45], [0.2, -0.55], [0.5, -0.4], [0.68, -0.5], [0.77, 0.55], [0.86, -0.15]),
@@ -631,7 +629,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     sink: keys([0.11, 0], [0.24, 0.78], [0.38, 0.78], [0.46, 0.6], [0.6, 0.6], [0.64, 0.68], [0.7, 0]),
     lift: keys([0.66, 0], [0.73, 0.09], [0.81, 0]),
     sy: keys([0.09, -0.06], [0.18, 0.045], [0.3, 0], [0.62, 0], [0.64, -0.05], [0.71, 0.05], [0.82, -0.085], [0.91, 0.025]),
-  }, { squash: 0.1, mirror: true, stiffness: 2, lively: true, cues: [[0.45, { mark: 'sparkle' }], [0.74, { mark: 'flower' }]] }),
+  }, { squash: 0.1, mirror: true, stiffness: 2, lively: true, cues: [[0.45, { mark: 'sparkle' }]] }),
   halfHide: action('halfHide', '躲一半探头', {
     ...acting('halfHide', [0, 'shy'], [0.26, 'worried'], [0.42, 'expectant'], [0.66, 'startled'], [0.8, 'awkward']),
     headZ: keys([0.14, -0.2], [0.38, -0.1], [0.48, 0.85], [0.62, 0.75], [0.69, -0.2], [0.8, 0]),
