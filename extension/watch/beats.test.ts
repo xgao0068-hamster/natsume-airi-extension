@@ -2,12 +2,14 @@
  * The beat of the sound: how a tempo and a beat are found in the loudness, and when `natsume-beats` runs at
  * all. The sound is made up: a short thump at each beat.
  */
-import type { BeatState, Tracked } from './beats'
+import type { Tracked } from './beat-tracker'
+import type { BeatState } from './beats'
 import type { BeatEstimate } from '../shared/desk'
 
 import { describe, expect, it } from 'vitest'
 
-import { BeatTracker, createBeats, MAX_FAILURES, parseBeatLine, RETRY_SECONDS, SILENT_MS, START_MS } from './beats'
+import { BeatTracker } from './beat-tracker'
+import { createBeats, HOLD_COAST_MS, MAX_FAILURES, parseBeatLine, RETRY_SECONDS, SILENT_MS, START_MS } from './beats'
 import { FakeTime } from './test-support'
 
 const HOP = 1024 / 48
@@ -96,12 +98,12 @@ function world() {
     state: state => states.push(state),
   })
   /** `seconds` of thumps from the program that runs now, as time passes. */
-  const play = (seconds: number, level = 1): void => {
+  const play = (seconds: number, level = 1, latency?: number): void => {
     const start = time.now() * 1000
     for (let t = start; t < start + seconds * 1000; t += 4 * HOP) {
       const { low, full } = piece(t, 500, 0)
       time.advance(4 * HOP / 1000)
-      runs.at(-1)!.line({ kind: 'sound', t, hop: HOP, low: low.map(value => value * level), full: full.map(value => value * level) })
+      runs.at(-1)!.line({ kind: 'sound', t, hop: HOP, low: low.map(value => value * level), full: full.map(value => value * level), ...(latency ? { latency } : {}) })
     }
   }
   const granted = (): void => runs.at(-1)!.line({ kind: 'permission', granted: true })
@@ -189,6 +191,32 @@ describe('when the sound is listened to', () => {
     expect(t.runs[0]!.killed).toBe(false)
   })
 
+  it('tells the beat as late as the output device says that it is heard (PRO-1346)', () => {
+    const said = (latency?: number): number => {
+      const t = world()
+      t.listener.want(true)
+      t.granted()
+      t.play(8, 1, latency)
+      return t.beats.at(-1)!.in
+    }
+    const later = (said(180) - said() + 4000) % 1000
+    expect(Math.abs(later - 180)).toBeLessThan(10)
+  })
+
+  it('carries the beat on while she speaks, and not for long (PRO-1346)', () => {
+    const t = world()
+    t.listener.want(true)
+    t.granted()
+    t.play(8)
+    const before = t.beats.length
+    t.listener.hold(60_000)
+    t.play(3, 0.5)
+    expect(t.beats.length).toBeGreaterThan(before)
+    expect(Math.abs(t.beats.at(-1)!.period - 500)).toBeLessThan(15)
+    t.play(HOLD_COAST_MS / 1000)
+    expect(t.beats.at(-1)).toBeUndefined()
+  })
+
   it('gives up after a few failures, until it is asked anew', () => {
     const t = world()
     t.listener.want(true)
@@ -208,5 +236,9 @@ describe('the lines of natsume-beats', () => {
     expect(parseBeatLine('{"kind":"sound","t":1,"hop":21.3,"low":[0.1],"full":[]}')).toBeUndefined()
     expect(parseBeatLine('{"kind":"sound","t":1,"hop":0,"low":[],"full":[]}')).toBeUndefined()
     expect(parseBeatLine('not json')).toBeUndefined()
+    const sound = '"kind":"sound","t":1,"hop":21.3,"low":[0.1],"full":[0.2]'
+    expect(parseBeatLine(`{${sound},"latency":180}`)).toMatchObject({ latency: 180 })
+    // A latency that no output device has is left out.
+    expect(parseBeatLine(`{${sound},"latency":5000}`)).not.toHaveProperty('latency')
   })
 })

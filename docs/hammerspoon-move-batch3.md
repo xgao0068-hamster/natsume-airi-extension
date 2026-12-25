@@ -7,8 +7,8 @@ those of commit `e44c61f`.
   cases run on a development machine, not on the build server.
 - **(Mac)** Also check it on the real machine.
 
-Real beats (the second part of the card) are not here. She moves at a calm speed between 85 and 100 beats a
-minute and does not claim to hit the beat.
+The first batch moved at a calm speed of its own and did not claim to hit the beat. Since PRO-1346 she moves
+only on a beat that is heard: see "The beat of the song" below.
 
 ## Who owns what
 
@@ -44,16 +44,18 @@ Sources:
 
 What she does:
 
-- [x] Start: she looks up, then smiles with narrowed eyes, then moves. The models have no ears, so there is
-  no "ear twitch": the look up stands for it.
+- [x] Start: she looks up, then smiles with narrowed eyes, then moves once the beat is heard. The models have
+  no ears, so there is no "ear twitch": the look up stands for it.
 - [x] While it plays: nod, sway, tap, shoulders, one at a time, a new one every 8 to 16 beats, never the same
   twice in a row, with a rest between them. The models have no shoulder or foot parameters: these two are
   moves of the body as a whole.
-- [x] A bigger one every 3 to 6 minutes: a turn, humming with a note, eyes closed, or small steps.
+- [x] A bigger one every 3 to 6 minutes: a turn (only on a beat, and it begins on a strong one), humming
+  with a note, or eyes closed. The small steps and the sway of the humming are left out of a song: they have a
+  pace of their own, which crosses the beat (PRO-1346).
 - [x] The longer the same song plays, the more she lets herself go: the moves get up to a third larger
   (full after 3 minutes).
 - [x] Pause: she stops, looks toward the pointer, and returns to her usual face after 4 seconds.
-- [x] Another song: another speed and another move.
+- [x] Another song: another move, at the speed of its beat.
 - [x] Sitting: her upper body and her whole body sway.
 - [x] No daily scene and no nap while a song plays. Nap and music would fight, and music wins.
 - [x] Not while: hidden, any reason to be quiet (meeting, do-not-disturb, game, menu), you hold a talk key or
@@ -130,7 +132,19 @@ that her moves land on the beat. It is new: Hammerspoon never had it.
   receive that channel. Reaching it would mean code injected into that window, which depends on an internal
   message format, and would switch the beat sync of the official app on and off under your hand. So
   `natsume-beats` (`extension/watch/beats.swift`) listens itself, and `extension/watch/beats.ts` finds the beat
-  with a small recognition of its own: the rise of the loudness, how well it repeats, and where its peaks are.
+  and `extension/watch/beat-tracker.ts` finds the beat with a small recognition of its own. How well the rise
+  of the loudness repeats only proposes tempos. A tempo is taken when the same beat was found several times in
+  a row, and from then on the next beat is predicted and the prediction is moved a little by what is heard. A
+  beat that cannot be heard is carried on for a few seconds. A beat that is heard elsewhere than predicted
+  (another song, another tempo) is given up at once.
+- **On the beat (PRO-1346).** The stage begins a move so that it is whole on a strong beat, changes moves on
+  beats, draws one frame ahead, and has no speed of its own. With no clear beat she listens quietly: a slow
+  tilt of her head or a smile at uneven times, and her breath.
+- **Output latency.** Each line of `natsume-beats` says how long the default output device takes until the
+  sound is heard, as CoreAudio tells it (0 when it cannot), and the beat is told that much later.
+- **The gauge.** `npx tsx scripts/measure-beat.ts song.wav --beats song.beats.txt` runs a sound through the
+  same parts and tells how far her moves land from the beats; `--synthetic` runs the made-up songs of
+  `scripts/lib/beat-meter.test.ts`.
 - **Sound only.** It uses ScreenCaptureKit (macOS 13 or later). A stream of ScreenCaptureKit always has a
   picture: here it is 2 by 2 points, at most one in a minute, and no output takes it. Only two numbers for
   each 21 ms leave the program. The sound of AIRI itself is left out of the capture, and nothing is counted
@@ -140,7 +154,7 @@ that her moves land on the beat. It is new: Hammerspoon never had it.
   official application that is in daily use). The extension never asks for it and never changes it: you switch
   it on in System Settings, and you may have to add `AIRI` with the "+" there and start it again. **(Mac)** the
   name that the list shows.
-- **Without it** she moves as in the first batch, and the control socket says so:
+- **Without it** she listens to a song with no move of a beat, and the control socket says so:
   `{"v":1,"type":"beats"}` answers `{"v":1,"ok":true,"listening":false,"permission":"missing","failed":false}`.
 - **Only while it is needed:** while a song plays or osu! is in front, and she may move. It ends when that ends,
   and after 4 seconds with no sound.

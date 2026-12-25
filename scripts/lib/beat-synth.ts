@@ -193,6 +193,7 @@ export const BEAT_CASES: readonly Case[] = [
   steady(140),
   steady(160),
   steady(180),
+  { name: 'quiet drums', make: () => makeSong([{ seconds: 40, bpm: 98, style: 'drums' }], { seed: 16, drums: 0.25 }) },
   { name: 'pickup', make: () => makeSong([{ seconds: 40, bpm: 100, style: 'drums' }], { seed: 11, pickup: 1.5 }) },
   { name: 'tempo change', make: () => makeSong([{ seconds: 40, bpm: 96, style: 'drums' }, { seconds: 40, bpm: 118, style: 'drums' }], { seed: 12 }) },
   { name: 'interlude', make: () => makeSong([{ seconds: 30, bpm: 110, style: 'drums' }, { seconds: 10, bpm: 0, style: 'free' }, { seconds: 30, bpm: 110, style: 'drums' }], { seed: 13 }) },
@@ -204,6 +205,9 @@ export const BEAT_CASES: readonly Case[] = [
 export const NO_BEAT_CASES: readonly Case[] = [
   { name: 'vocals only', make: () => makeSong([{ seconds: 40, bpm: 0, style: 'vocals' }], { seed: 21 }) },
   { name: 'vocals only 2', make: () => makeSong([{ seconds: 40, bpm: 0, style: 'vocals' }], { seed: 22 }) },
+  // Two voices whose syllables happen to come at nearly even times for a while.
+  { name: 'vocals only 3', make: () => makeSong([{ seconds: 45, bpm: 0, style: 'vocals' }], { seed: 601 }) },
+  { name: 'vocals only 4', make: () => makeSong([{ seconds: 45, bpm: 0, style: 'vocals' }], { seed: 606 }) },
   { name: 'noise', make: () => makeSong([{ seconds: 40, bpm: 0, style: 'noise' }], { seed: 23 }) },
   { name: 'free music', make: () => makeSong([{ seconds: 40, bpm: 0, style: 'free' }], { seed: 24 }) },
 ]

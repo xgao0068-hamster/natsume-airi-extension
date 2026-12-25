@@ -509,8 +509,12 @@ export class Accompany {
     if (listen !== this.sentBeats) {
       this.sentBeats = listen
       this.host.listenBeats(listen)
-      if (!listen)
-        this.beat(undefined)
+      // Not by `beat`, which would come back here.
+      if (!listen && this.kept) {
+        this.kept = undefined
+        this.quietAt = this.host.clock.now() + this.between(QUIET_MIN_MS, QUIET_MAX_MS)
+        this.host.keepBeat(undefined)
+      }
     }
     let groove = NO_GROOVE
     if (joins)

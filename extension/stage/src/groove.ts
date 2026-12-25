@@ -154,7 +154,7 @@ export function createGroove(options: { reducedMotion?: boolean } = {}) {
     },
     /** Something of it still shows, or is about to. */
     get awake(): boolean {
-      return weights.size > 0 || (input.move !== 'none' && heard !== undefined)
+      return weights.size > 0 || (input.move !== 'none' && beatAt(lastAt ?? 0) !== undefined)
     },
     /** `held`: she cannot move so now, and it fades. */
     step(nowMs: number, held = false): GrooveFrame {
@@ -231,7 +231,7 @@ export function createGroove(options: { reducedMotion?: boolean } = {}) {
           state.now = state.from + (state.to - state.from) * ease((beat - state.start) / state.beats)
         }
         const weight = state.now
-        if (weight < GONE && (state.to === 0 || !on || held) && !(turns && state.to > 0)) {
+        if (weight < GONE && (state.to === 0 || !on || held)) {
           weights.delete(move)
           continue
         }

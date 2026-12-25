@@ -4,7 +4,9 @@ import type { Performance } from '../triggers'
 import { describe, expect, it } from 'vitest'
 
 import { FakeClock } from '../test-support'
-import { Accompany, AGAIN_LINE, BPM_MAX, BPM_MIN, CARE_LINE, COMEBACK_LINES, FAIL_LINE, GROOVE_AT_MS, PASS_LINES } from './accompany'
+import { Accompany, AGAIN_LINE, CARE_LINE, COMEBACK_LINES, FAIL_LINE, GROOVE_AT_MS, PASS_LINES, QUIET_MAX_MS, QUIET_MIN_MS } from './accompany'
+
+const BEAT = { in: 120, period: 500, accent: 0.1, size: 1.1 }
 
 function world() {
   const clock = new FakeClock()
@@ -53,6 +55,11 @@ function world() {
     kept,
     groove: () => grooves.at(-1),
     actions: () => performed.flatMap(performance => performance.action ?? []),
+    /** A song starts, and its beat is heard. */
+    song: () => {
+      accompany.song('start')
+      accompany.beat(BEAT)
+    },
     osu: (screen: 'none' | 'select' | 'play' | 'results', cue?: Parameters<Accompany['game']>[0]['cue'], more: { move?: boolean, long?: boolean } = {}) =>
       accompany.game({ screen, move: more.move ?? true, ...(cue ? { cue } : {}), ...(more.long ? { long: true } : {}) }),
   }
@@ -61,20 +68,50 @@ function world() {
 describe('a song', () => {
   it('begins with a look, then a smile, then moves', () => {
     const t = world()
-    t.accompany.song('start')
+    t.song()
     expect(t.performed.map(item => item.action)).toEqual(['lookUp'])
     t.clock.advance(1400)
     expect(t.performed.at(-1)).toMatchObject({ face: 'bliss' })
     expect(t.grooves).toEqual([])
     t.clock.advance(GROOVE_AT_MS)
     expect(t.groove()!.move).not.toBe('none')
-    expect(t.groove()!.bpm).toBeGreaterThanOrEqual(BPM_MIN)
-    expect(t.groove()!.bpm).toBeLessThanOrEqual(BPM_MAX)
+  })
+
+  it('has no move and no pace of its own while no beat is heard, and listens quietly (PRO-1346)', () => {
+    const t = world()
+    t.accompany.song('start')
+    t.clock.advance(5000)
+    expect(t.grooves).toEqual([])
+    const before = t.performed.length
+    t.clock.advance(300_000)
+    expect(t.grooves).toEqual([])
+    const after = t.performed.slice(before)
+    const tilts = after.filter(item => item.action !== undefined)
+    // A tilt of her head to one side and then to the other, and nothing with a beat of its own.
+    expect(new Set(tilts.map(item => item.action))).toEqual(new Set(['tiltLeft', 'tiltRight']))
+    for (let i = 1; i < tilts.length; i++) {
+      expect(tilts[i]!.action).not.toBe(tilts[i - 1]!.action)
+      expect(tilts[i]!.at - tilts[i - 1]!.at).toBeGreaterThanOrEqual(QUIET_MIN_MS)
+    }
+    // Not at even times.
+    expect(new Set(tilts.slice(1).map((item, i) => item.at - tilts[i]!.at)).size).toBeGreaterThan(3)
+    expect(QUIET_MAX_MS).toBeGreaterThan(QUIET_MIN_MS)
+  })
+
+  it('takes up a move when the beat comes, and ends it when the beat is lost', () => {
+    const t = world()
+    t.accompany.song('start')
+    t.clock.advance(10_000)
+    expect(t.grooves).toEqual([])
+    t.accompany.beat(BEAT)
+    expect(t.groove()!.move).not.toBe('none')
+    t.accompany.beat(undefined)
+    expect(t.groove()).toMatchObject({ move: 'none' })
   })
 
   it('changes the way she moves, with a rest between, and never the same twice in a row', () => {
     const t = world()
-    t.accompany.song('start')
+    t.song()
     t.clock.advance(120_000)
     const moves = t.grooves.map(groove => groove.move).filter((move, index, all) => move !== all[index - 1])
     const shown = moves.filter(move => move !== 'none')
@@ -87,9 +124,9 @@ describe('a song', () => {
 
   it('does a larger thing every few minutes, and grows more relaxed with one song', () => {
     const t = world()
-    t.accompany.song('start')
+    t.song()
     t.clock.advance(170_000)
-    const large = () => t.performed.filter(item => item.action === 'spin' || item.action === 'stepDance' || item.action === 'sway' || item.holdMs === 6000)
+    const large = () => t.performed.filter(item => item.action === 'spin' || item.mark === 'note' || item.holdMs === 6000)
     expect(large()).toHaveLength(0)
     t.clock.advance(1_200_000)
     expect(large().length).toBeGreaterThanOrEqual(3)
@@ -97,10 +134,23 @@ describe('a song', () => {
     expect(t.grooves.find(groove => groove.move !== 'none')!.relax).toBe(0)
   })
 
+  it('turns on a strong beat, and does nothing with a pace of its own (PRO-1346)', () => {
+    const t = world()
+    t.song()
+    t.clock.advance(3_600_000)
+    const spins = t.performed.filter(item => item.action === 'spin')
+    expect(spins.length).toBeGreaterThan(0)
+    // The beat was told once, at 0: a strong one comes at 120 ms and every 1000 ms after it.
+    for (const spin of spins)
+      expect((spin.at - BEAT.in) % (BEAT.period * 2)).toBe(0)
+    expect(t.actions()).not.toContain('stepDance')
+    expect(t.actions()).not.toContain('sway')
+  })
+
   it('stays on her seat while she sits', () => {
     const t = world()
     t.state.sitting = true
-    t.accompany.song('start')
+    t.song()
     t.clock.advance(1_200_000)
     expect(t.grooves.map(groove => groove.move)).not.toContain('tap')
     expect(t.grooves.map(groove => groove.move)).toContain('seat')
@@ -110,7 +160,7 @@ describe('a song', () => {
 
   it('stops at a pause, looks, and comes back to her usual face', () => {
     const t = world()
-    t.accompany.song('start')
+    t.song()
     t.clock.advance(10_000)
     t.accompany.song('pause')
     expect(t.groove()).toMatchObject({ move: 'none' })
@@ -122,7 +172,7 @@ describe('a song', () => {
 
   it('does nothing while something forbids it, and goes on after it', () => {
     const t = world()
-    t.accompany.song('start')
+    t.song()
     t.clock.advance(10_000)
     t.state.still = true
     t.accompany.refresh()
@@ -133,6 +183,7 @@ describe('a song', () => {
     expect(t.performed).toHaveLength(before)
     t.state.still = false
     t.clock.advance(1000)
+    t.accompany.beat(BEAT)
     expect(t.groove()!.move).not.toBe('none')
   })
 
@@ -145,15 +196,17 @@ describe('a song', () => {
     expect(t.performed).toEqual([])
     t.state.still = false
     t.clock.advance(1000)
+    t.accompany.beat(BEAT)
     expect(t.groove()!.move).not.toBe('none')
   })
 
-  it('tells a new page what runs', () => {
+  it('tells a new page what runs, once the beat is said again', () => {
     const t = world()
-    t.accompany.song('start')
+    t.song()
     t.clock.advance(5000)
     const count = t.grooves.length
     t.accompany.reset()
+    t.accompany.beat(BEAT)
     expect(t.grooves).toHaveLength(count + 1)
   })
 })
@@ -254,7 +307,7 @@ describe('a play of osu!', () => {
 
   it('leaves the song alone while osu! is in front, and takes it up again', () => {
     const t = world()
-    t.accompany.song('start')
+    t.song()
     t.clock.advance(5000)
     t.osu('select')
     expect(t.groove()).toMatchObject({ move: 'none' })
@@ -268,21 +321,19 @@ describe('a play of osu!', () => {
 })
 
 describe('the beat', () => {
-  const beat = { in: 120, period: 500, accent: 0.1, size: 1.1 }
-
   it('is asked for while a song plays, and no more when it pauses or she may not move', () => {
     const t = world()
     expect(t.listens).toEqual([])
     t.accompany.song('start')
     expect(t.listens).toEqual([true])
-    t.accompany.beat(beat)
-    expect(t.kept).toEqual([beat])
+    t.accompany.beat(BEAT)
+    expect(t.kept).toEqual([BEAT])
     t.accompany.song('pause')
     expect(t.listens).toEqual([true, false])
-    expect(t.kept).toEqual([beat, undefined])
+    expect(t.kept).toEqual([BEAT, undefined])
     // A late one is dropped.
-    t.accompany.beat(beat)
-    expect(t.kept).toEqual([beat, undefined])
+    t.accompany.beat(BEAT)
+    expect(t.kept).toEqual([BEAT, undefined])
     t.accompany.song('resume')
     t.state.still = true
     t.accompany.refresh()
