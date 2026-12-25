@@ -11,6 +11,11 @@ import type { Skill } from './skills'
 import { isRecord, trimSpace } from './text'
 
 const TIMEOUT_MS = 60_000
+/** The first question of macOS waits for you. */
+const AUTH_TIMEOUT_MS = 95_000
+/** The page of the system settings for the calendars. */
+export const CALENDAR_PANE = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars'
+const NOT_ASKED_LINE = '还没有日历的权限：在系统弹出的框里允许「夏目提醒（AIRI）」访问日历，再说一遍。'
 const WEEK = ['日', '一', '二', '三', '四', '五', '六']
 
 const two = (value: number): string => String(value).padStart(2, '0')
@@ -32,7 +37,7 @@ export function dueText(due: string | undefined, now: Date): string {
 
 export function errorText(error: unknown): string {
   switch (error) {
-    case 'denied-events': return '没有日历的权限：在夏目设置的「时间与提醒」页点日历的「授权并刷新」。'
+    case 'denied-events': return '没有日历的权限：在系统设置的「隐私与安全性」→「日历」里给「夏目提醒（AIRI）」开「完全访问」。'
     case 'denied': return '没有提醒事项的权限：在夏目设置的「时间与提醒」页点提醒事项的「授权并刷新」。'
     case 'timeout': return '提醒事项没有回话（超时）。'
     case 'build': return '提醒事项的小程序没编出来，看 reminders.log。'
@@ -49,9 +54,11 @@ export interface ReminderServiceOptions {
   config: () => { voiceAdd: boolean, eventMinutes: number, eventAlert: number }
   /** An event was added, or the calendar refused: the watcher of the calendar looks at it again. */
   calendarChanged: () => void
+  /** Opens a page of the system settings. */
+  openSettings: (pane: string) => void
 }
 
-export function createReminderService({ run, now, config, calendarChanged }: ReminderServiceOptions) {
+export function createReminderService({ run, now, config, calendarChanged, openSettings }: ReminderServiceOptions) {
   let lists: string[] = []
   let defaultList = ''
 
@@ -133,7 +140,16 @@ export function createReminderService({ run, now, config, calendarChanged }: Rem
         // Also after an event that could only be written: what may be read is for the watcher to find out.
         if (result.ok || result.error === 'denied')
           calendarChanged()
+        if (!result.ok && result.error === 'denied' && result.detail === 'undetermined') {
+          // The page of the system settings lists an application only after it asked. So it asks, as the button
+          // of the old panel did.
+          void run(['auth', '--request', '--entity', 'events'], AUTH_TIMEOUT_MS).then(() => calendarChanged()).catch(() => {})
+          done(false, NOT_ASKED_LINE)
+          return
+        }
         if (!result.ok) {
+          if (result.error === 'denied')
+            openSettings(CALENDAR_PANE)
           done(false, errorText(result.error === 'denied' ? 'denied-events' : result.error))
           return
         }

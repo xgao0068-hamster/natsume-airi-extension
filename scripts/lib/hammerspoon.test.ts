@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import type { Ran, SwitchDeps } from './hammerspoon'
 
-import { BUNDLED_HS, check, off, on, REQUIRED_ITEMS } from './hammerspoon'
+import process from 'node:process'
+
+import { BUNDLED_HS, check, off, on, REQUIRED_ITEMS, runProgram } from './hammerspoon'
 
 const DIR = '/home/user/natsume'
 
@@ -204,5 +206,15 @@ describe('the way back', () => {
     const w = world()
     expect(await on(w.deps)).toBe(true)
     expect(w.calls).toEqual([])
+  })
+})
+
+describe('how a program is run', () => {
+  /** As `hs` with a pipe: it reads its input to the end first, and answers only then. */
+  const READS_FIRST = 'let n = 0; process.stdin.on("data", c => n += c.length); process.stdin.on("end", () => process.stdout.write(`read ${n}`))'
+
+  // Long limits: without the closing it would hang until the program is killed, on a slow machine too.
+  it('closes its input, so a program that reads it first still answers', { timeout: 30_000 }, async () => {
+    expect(await runProgram(process.execPath, ['-e', READS_FIRST], 20_000)).toEqual({ code: 0, stdout: 'read 0' })
   })
 })

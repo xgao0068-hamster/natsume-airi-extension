@@ -297,6 +297,7 @@ export function startHost(system: ListenSystem) {
     now: system.date,
     config: () => config.reminders,
     calendarChanged: () => send({ v: 1, type: 'listen.calendar' }),
+    openSettings: pane => void system.open([pane]).catch(() => false),
   })
   const picker = createPicker({
     client: createDeepSeekClient({ fetch: system.fetch, readKey: () => system.readKey('deepseek-api'), time }),

@@ -63,8 +63,7 @@ These are not moved. "In use" is by the default of the setting; the owner knows 
 | The sync of the settings between your Macs | Nothing sends `settings.json`, the word lists, or the menu to another Mac. | Ask the owner |
 | Plugin manager, focus grid, motion preview, radial-menu editor of the old panel | Gone. The records of the focus rounds stay in `focus.json`. | If you use them |
 | Editing the voice shortcuts and application aliases in tables | Edit `voice-vocabulary.json`: the button "语音词表" of the settings window opens it. | If you use it |
-| The buttons that ask for Calendar and Reminders permission (old panel) | Grant it in System Settings. `off` refuses until both are granted. Her line after a refused event or reminder still names the button. | Only after a permission is taken away |
-| The rows "语音建日程" of the settings: how long an event is, and how early it alerts | The settings window shows them only with Hammerspoon. The values in the file stay in force. | If you change them |
+| The buttons that ask for Calendar and Reminders permission (old panel) | Grant it in System Settings. `off` refuses until both are granted. After a refused event by voice the extension says where, opens that page, and asks macOS itself when it never asked. Her line after a refused reminder still names the button. | Only after a permission is taken away |
 | The small `listen` service that tells the other plugins that you talk | Gone with what asked it. The extension says this itself: see "What part 7 of batch 6 does". | With Hammerspoon only |
 | An event from the chat | Gone already: the chat card is not in this repository. | No |
 | `studyQuick`, the test entry that makes the rest and "ten more" short | Gone. | Tests only |

@@ -6,6 +6,8 @@
  * nothing, turns off "launch at login", and quits Hammerspoon. No file and no setting is deleted.
  * `on` needs neither AIRI nor the extension.
  */
+import { execFile } from 'node:child_process'
+
 import { resolveBodyOwner } from '../../extension/main/body-owner'
 import { MOVED_ITEMS } from '../../extension/main/moved'
 
@@ -22,6 +24,7 @@ export const BUNDLED_HS = '/Applications/Hammerspoon.app/Contents/Frameworks/hs/
 /** `hs.application:kill()` on itself: it quits as from its menu, and no permission prompt comes. */
 const QUIT_LUA = 'hs.timer.doAfter(0.3, function() hs.application.applicationForPID(hs.processInfo.processID):kill() end)'
 const RELOAD_LUA = 'hs.timer.doAfter(0.3, hs.reload)'
+const RUN_MS = 15_000
 const WAIT_MS = 500
 const TRIES = 30
 
@@ -42,6 +45,19 @@ export interface SwitchDeps {
   run: (program: string, args: readonly string[]) => Promise<Ran>
   sleep: (ms: number) => Promise<void>
   say: (text: string) => void
+}
+
+/** Runs a program with no input. */
+export function runProgram(program: string, args: readonly string[], timeoutMs = RUN_MS): Promise<Ran> {
+  return new Promise((resolve) => {
+    const child = execFile(program, [...args], { timeout: timeoutMs }, (error, stdout) => {
+      // A program that could not be started has a text as its code, such as `ENOENT`.
+      const code = !error ? 0 : typeof error.code === 'number' ? error.code : typeof error.code === 'string' ? undefined : 1
+      resolve({ code, stdout: String(stdout) })
+    })
+    // Its input is a pipe that stays open. `hs` reads a pipe to its end before it runs the line.
+    child.stdin?.end()
+  })
 }
 
 const path = (deps: SwitchDeps, name: string): string => `${deps.dir}/${name}`

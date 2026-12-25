@@ -314,13 +314,12 @@
     "groups": [
       {
         "id": "alarm.main",
-        "hs": true,
         "entries": [
           "reminders.eventMinutes",
           "reminders.eventAlert"
         ],
         "name": "语音建日程",
-        "note": "说「明天三点开会」建进日历时用，由 Hammerspoon 建"
+        "note": "说「明天三点开会」建进日历时用"
       },
       {
         "id": "reminders.main",
