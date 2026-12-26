@@ -13,7 +13,7 @@ import { isRecord, trimSpace } from './text'
 const TIMEOUT_MS = 60_000
 /** The first question of macOS waits for you. */
 const AUTH_TIMEOUT_MS = 95_000
-/** The page of the system settings for the calendars. */
+const REMINDERS_PANE = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders'
 export const CALENDAR_PANE = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars'
 const NOT_ASKED_LINE = '还没有日历的权限：在系统弹出的框里允许「夏目提醒（AIRI）」访问日历，再说一遍。'
 const WEEK = ['日', '一', '二', '三', '四', '五', '六']
@@ -38,7 +38,8 @@ export function dueText(due: string | undefined, now: Date): string {
 export function errorText(error: unknown): string {
   switch (error) {
     case 'denied-events': return '没有日历的权限：在系统设置的「隐私与安全性」→「日历」里给「夏目提醒（AIRI）」开「完全访问」。'
-    case 'denied': return '没有提醒事项的权限：在夏目设置的「时间与提醒」页点提醒事项的「授权并刷新」。'
+    case 'denied': return '请在系统设置的「隐私与安全性」→「提醒事项」里允许「夏目提醒（AIRI）」访问提醒事项。'
+    case 'undetermined': return '请在系统弹出的框里允许「夏目提醒（AIRI）」访问提醒事项，再说一遍。'
     case 'timeout': return '提醒事项没有回话（超时）。'
     case 'build': return '提醒事项的小程序没编出来，看 reminders.log。'
     case 'launch': return '提醒事项的小程序没能启动，看 reminders.log。'
@@ -61,11 +62,29 @@ export interface ReminderServiceOptions {
 export function createReminderService({ run, now, config, calendarChanged, openSettings }: ReminderServiceOptions) {
   let lists: string[] = []
   let defaultList = ''
+  let requestingReminders = false
 
-  const today: ReminderService['today'] = (done) => {
+  /** Only for voice commands. Leave the retry to the user so a grant never writes a reminder. */
+  const reminderError = (error: string, detail?: string): string => {
+    if (error !== 'denied')
+      return error
+    if (detail !== 'undetermined') {
+      openSettings(REMINDERS_PANE)
+      return error
+    }
+    if (!requestingReminders) {
+      requestingReminders = true
+      void run(['auth', '--request', '--entity', 'reminders'], AUTH_TIMEOUT_MS)
+        .catch(() => {})
+        .finally(() => { requestingReminders = false })
+    }
+    return 'undetermined'
+  }
+
+  const readToday = (source: 'voice' | 'refresh', done: Parameters<ReminderService['today']>[0]) => {
     void run(['today'], TIMEOUT_MS).then((result) => {
       if (!result.ok) {
-        done(undefined, result.error)
+        done(undefined, source === 'voice' ? reminderError(result.error, result.detail) : result.error)
         return
       }
       const { items, lists: names, default: name } = result.data
@@ -88,7 +107,7 @@ export function createReminderService({ run, now, config, calendarChanged, openS
     lists: () => lists,
     dueText: due => dueText(due, now()),
     errorText,
-    today,
+    today: done => readToday('voice', done),
     add(item, done) {
       const args = ['add', '--title', item.title]
       if (item.due)
@@ -97,7 +116,7 @@ export function createReminderService({ run, now, config, calendarChanged, openS
         args.push('--list', item.list)
       void run(args, TIMEOUT_MS).then((result) => {
         if (!result.ok)
-          done(undefined, result.error)
+          done(undefined, reminderError(result.error, result.detail))
         else
           done({ list: typeof result.data.list === 'string' ? result.data.list : '', fellBack: result.data.fellBack === true })
       }).catch(() => done(undefined, 'launch'))
@@ -164,6 +183,6 @@ export function createReminderService({ run, now, config, calendarChanged, openS
     service,
     skills: [addEvent] as readonly Skill[],
     /** Reads the names of the lists, for DeepSeek. */
-    refresh: () => today(() => {}),
+    refresh: () => readToday('refresh', () => {}),
   }
 }
