@@ -59,6 +59,8 @@ export interface ListenOptions {
   pageChanged: () => void
   /** A command of yours added to the calendar, or was refused. */
   calendarChanged: () => void
+  /** Its process failed for good. */
+  gaveUp?: () => void
 }
 
 function parseFiles(text: string): ListenFiles | undefined {
@@ -114,6 +116,7 @@ export class Listen {
         this.configure()
       },
       onLost: () => this.lost(),
+      onGaveUp: this.options.gaveUp,
     })
     this.supervisor.start()
     this.stopPower = this.options.watchPower?.((event) => {

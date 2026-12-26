@@ -15,7 +15,7 @@ import type { SpawnListen } from './listen'
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -27,6 +27,8 @@ import { Japanese } from '../voice/ja'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { MainLayer } from './main-layer'
+import { LayerHost } from './revive'
+import { PART_STOPPED_NOTICES, STOPPED_NO_WAKE_NOTICE, STOPPED_NOTICE } from './stop-notices'
 import { CROUCH_STILL_MS } from './life/cute'
 import { SCENE_MIN_GAP_MS } from './life/selector'
 import { GREETING_JAPANESE, GREETING_TIMES } from '../shared/greetings'
@@ -3522,6 +3524,20 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     return { ...t, hear, prefsDir, config, settingsPath: join(folder, 'settings.json') }
   }
 
+  it('says once that she no longer hears when the listen process fails for good (PRO-1469)', async () => {
+    const t = await listening('battery\n')
+    const notices: unknown[] = []
+    t.deps.notify = notice => void notices.push(notice)
+    for (let i = 0; i < 3; i += 1) {
+      expect(notices).toEqual([])
+      t.listens.at(-1)!.events.onExit('1')
+      t.clock.advance(500)
+    }
+    t.clock.advance(500)
+    expect(notices).toEqual([PART_STOPPED_NOTICES.listen])
+    expect(t.layer.isStarted).toBe(true)
+  })
+
   it('checks readiness twice without acknowledging a handoff for the subscriber (PRO-1403)', async () => {
     const t = await listening('battery\n')
     const socket = connect(t.socketPath)
@@ -3672,5 +3688,176 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     // Her ways to say it take turns, and one is picked by chance.
     const line = said()[0] as Extract<VoiceInbound, { type: 'voice.say' }>
     expect(new Japanese().all(line.text)).toContain(line.japanese)
+  })
+})
+
+describe('main layer: when she stops by herself (PRO-1469)', () => {
+  async function hosted(options: SetupOptions = {}) {
+    const t = await setup(options)
+    const notices: unknown[] = []
+    const wakeSocketPath = join(dirname(t.socketPath), 'natsume-wake.sock')
+    const host = new LayerHost({ ...t.deps, wakeSocketPath, notify: notice => void notices.push(notice) })
+    cleanups.push(() => host.dispose())
+    const ready = () => t.win().fromStage({ v: 1, type: 'stage.ready' })
+    /** Crashes of the renderer in a row. The fourth stops her. */
+    const crash = (times: number) => {
+      for (let i = 0; i < times; i += 1)
+        t.win().rendererGone()
+    }
+    const standing = () => vi.waitFor(async () => void await stat(wakeSocketPath))
+    const show = async () => {
+      const reply = await sendCommand(wakeSocketPath, { v: 1, type: 'show' })
+      t.clock.advance(0)
+      return reply
+    }
+    return { ...t, host, notices, wakeSocketPath, ready, crash, standing, show }
+  }
+
+  async function hostedReady(options: SetupOptions = {}) {
+    const t = await hosted(options)
+    expect(await t.host.start()).toEqual({ started: true })
+    t.ready()
+    return t
+  }
+
+  it('tells once, after the page failed too often, how to call her back', async () => {
+    const t = await hostedReady()
+    t.crash(3)
+    expect(t.notices).toEqual([])
+    t.crash(1)
+    await t.standing()
+    await vi.waitFor(() => expect(t.notices).toEqual([STOPPED_NOTICE]))
+    t.crash(1)
+    t.clock.advance(60_000)
+    await flush()
+    expect(t.notices).toHaveLength(1)
+    await expect(stat(t.socketPath)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('does only `show` while stopped, and comes back with its failure count at zero', async () => {
+    const t = await hostedReady()
+    t.crash(4)
+    await t.standing()
+    expect(await sendCommand(t.wakeSocketPath, { v: 1, type: 'hide' })).toEqual([{ v: 1, ok: false, reason: 'not-ready' }])
+    expect(await t.show()).toEqual([{ v: 1, ok: true }])
+    await vi.waitFor(async () => void await stat(t.socketPath))
+    await vi.waitFor(() => expect(t.windows).toHaveLength(5))
+    await expect(stat(t.wakeSocketPath)).rejects.toMatchObject({ code: 'ENOENT' })
+    t.ready()
+    expect(t.win().visible).toBe(true)
+    t.crash(3)
+    expect(t.windows).toHaveLength(8)
+    expect(t.notices).toHaveLength(1)
+    t.crash(1)
+    await vi.waitFor(() => expect(t.notices).toEqual([STOPPED_NOTICE, STOPPED_NOTICE]))
+  })
+
+  it('shows her after `show`, also when a kept setting had hidden her', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-revive-'))
+    cleanups.push(() => rm(folder, { recursive: true, force: true }))
+    const statePath = join(folder, 'state.json')
+    await writeFile(statePath, JSON.stringify({ file: { path: join(folder, 'settings.json') }, hidden: true }))
+    const t = await hostedReady({
+      moved: 'settings\n',
+      settings: {
+        movedPath: '/home/user/natsume/moved',
+        statePath,
+        checkAssets: async () => true,
+        createWindow: () => ({ push: () => {}, focus: () => {}, close: () => {} }),
+        run: async () => ({ code: 44, stdout: '' }),
+        get: async () => 200,
+        cacheDir: join(folder, 'tts'),
+        logsDir: join(folder, 'logs'),
+        pickApp: async () => undefined,
+      },
+    })
+    expect(t.win().visible).toBe(false)
+    t.crash(4)
+    await t.standing()
+    await t.show()
+    await vi.waitFor(() => expect(t.windows).toHaveLength(5))
+    t.ready()
+    await vi.waitFor(() => expect(t.win().visible).toBe(true))
+  })
+
+  it('tells once when the body process failed three times', async () => {
+    const t = await hostedReady({ body: true })
+    for (let index = 0; index < 3; index += 1) {
+      t.children[index]?.events.onExit('1')
+      t.clock.advance(200)
+    }
+    await t.standing()
+    await vi.waitFor(() => expect(t.notices).toEqual([STOPPED_NOTICE]))
+  })
+
+  it('tells when the window cannot be made at the start', async () => {
+    const t = await hosted({ failWindow: true })
+    expect(await t.host.start()).toEqual({ started: false, reason: 'window-failed' })
+    await vi.waitFor(() => expect(t.notices).toEqual([STOPPED_NOTICE]))
+  })
+
+  it('names the restart of AIRI when the socket for `show` cannot be opened', async () => {
+    const openControl: typeof openControlSocket = options => options.path.endsWith('natsume-wake.sock')
+      ? Promise.resolve({ ok: false, reason: 'listen-failed' })
+      : openControlSocket(options)
+    const t = await hostedReady({ openControl })
+    t.crash(4)
+    await vi.waitFor(() => expect(t.notices).toEqual([STOPPED_NO_WAKE_NOTICE]))
+  })
+
+  it('says nothing when it is stopped from outside, or the app quits', async () => {
+    for (const stop of ['host', 'quit'] as const) {
+      const t = await hostedReady()
+      if (stop === 'host') {
+        await t.host.dispose()
+      }
+      else {
+        for (const listener of [...t.quitListeners])
+          listener()
+        await t.host.dispose()
+      }
+      t.clock.advance(60_000)
+      expect(t.notices).toEqual([])
+      await expect(stat(t.wakeSocketPath)).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+  })
+
+  it('says nothing for a closed window, which may have been you, and `show` still brings her back', async () => {
+    const t = await hostedReady()
+    t.win().closedByUser()
+    await t.standing()
+    expect(await t.show()).toEqual([{ v: 1, ok: true }])
+    await vi.waitFor(() => expect(t.windows).toHaveLength(2))
+    expect(t.notices).toEqual([])
+  })
+
+  it('closes the socket for `show` when the extension is stopped or the app quits after she stopped', async () => {
+    for (const stop of ['host', 'quit'] as const) {
+      const t = await hostedReady()
+      t.crash(4)
+      await t.standing()
+      await vi.waitFor(() => expect(t.notices).toHaveLength(1))
+      if (stop === 'quit') {
+        for (const listener of [...t.quitListeners])
+          listener()
+      }
+      await t.host.dispose()
+      await expect(stat(t.wakeSocketPath)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(t.windows).toHaveLength(4)
+    }
+  })
+
+  it('says once that she has no voice, or no longer watches the desktop, and stays', async () => {
+    const t = await startReady({ moved: 'voice\nbattery\n' })
+    const notices: unknown[] = []
+    t.deps.notify = notice => void notices.push(notice)
+    for (const [children, notice] of [[t.desks, PART_STOPPED_NOTICES.desk], [t.voices, PART_STOPPED_NOTICES.voice]] as const) {
+      for (let i = 0; i < 3; i += 1) {
+        children.at(-1)!.events.onExit('1')
+        t.clock.advance(500)
+      }
+      expect(notices.splice(0)).toEqual([notice])
+    }
+    expect(t.layer.isStarted).toBe(true)
   })
 })

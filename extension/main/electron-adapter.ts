@@ -8,6 +8,7 @@ import type { VoiceInbound } from '../voice/messages'
 import type { WatchInbound } from '../watch/messages'
 import type { SocketLike } from './channel-client'
 import type { MainLayerDeps } from './main-layer'
+import type { HostDeps } from './revive'
 import type { SettingsWindow } from './settings'
 import type { OfficialWindow } from './official-windows'
 import type { StageWindowPort } from './stage-window'
@@ -167,7 +168,7 @@ function wrapStageWindow(electron: Electron, window: ElectronModule.BrowserWindo
   }
 }
 
-export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omit<MainLayerDeps, 'clock' | 'logger'> {
+export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omit<HostDeps, 'clock' | 'logger'> {
   const { app, BrowserWindow, powerMonitor, screen, session, utilityProcess } = electron
   const support = supportDirectory()
   const stageHtml = join(paths.extensionDir, 'stage', 'index.html')
@@ -539,9 +540,10 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     }
   }
 
-  const deps: Omit<MainLayerDeps, 'clock' | 'logger'> = {
+  const deps: Omit<HostDeps, 'clock' | 'logger'> = {
     ownerFilePath: join(support, 'body-owner'),
     socketPath: join(support, 'natsume.sock'),
+    wakeSocketPath: join(support, 'natsume-wake.sock'),
     readText: path => readFile(path, 'utf8'),
     checkAssets: async () => ({
       stage: await exists(stageHtml) && await exists(stagePreload),

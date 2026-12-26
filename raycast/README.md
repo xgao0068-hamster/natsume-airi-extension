@@ -63,6 +63,9 @@ When she is not running, the command says so. "Bigger" and "smaller" move one st
 0.6, 0.8, 1, 1.25, 1.5, 2. The socket has no query for the size, so the extension remembers the last
 size it sent; `home` does not change the size.
 
+When the extension stopped by itself, `natsume.sock` is gone. `show` then goes to `natsume-wake.sock` in the
+same folder, which takes only `show` and starts her again.
+
 ## Run shortcut
 
 `/usr/bin/shortcuts list` gives the names; `/usr/bin/shortcuts run <name>` runs one. The name is one argument of

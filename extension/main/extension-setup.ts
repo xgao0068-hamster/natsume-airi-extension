@@ -2,8 +2,8 @@ import type * as ElectronModule from 'electron'
 
 import type { Logger } from './ports'
 import { createElectronDeps } from './electron-adapter'
-import { MainLayer } from './main-layer'
 import { logLine, errorName, systemClock } from './ports'
+import { LayerHost } from './revive'
 
 type Electron = typeof ElectronModule
 
@@ -25,7 +25,8 @@ export interface SetupOptions {
 const REGISTRY_KEY = Symbol.for('natsume.main-layer')
 
 interface Registry {
-  [REGISTRY_KEY]?: MainLayer
+  /** A `LayerHost`, or the layer itself of an older copy. Both can be disposed. */
+  [REGISTRY_KEY]?: Disposable
 }
 
 interface Disposable {
@@ -50,13 +51,13 @@ function subscriptionsOf(context: unknown): { add: (disposable: Disposable) => u
  */
 export async function startMainLayer(options: SetupOptions): Promise<void> {
   const { logger } = options
-  let layer: MainLayer | undefined
+  let host: LayerHost | undefined
   let stopped = false
   try {
     subscriptionsOf(options.context)?.add({
       dispose: async () => {
         stopped = true
-        await layer?.dispose()
+        await host?.dispose()
       },
     })
 
@@ -71,11 +72,11 @@ export async function startMainLayer(options: SetupOptions): Promise<void> {
       return
 
     const deps = createElectronDeps(electron, { extensionDir: options.extensionDir })
-    layer = new MainLayer({ ...deps, clock: systemClock, logger })
-    registry[REGISTRY_KEY] = layer
-    await layer.start()
+    host = new LayerHost({ ...deps, clock: systemClock, logger })
+    registry[REGISTRY_KEY] = host
+    await host.start()
     if (stopped)
-      await layer.dispose()
+      await host.dispose()
   }
   catch (error) {
     logger.warn(logLine('setup-failed', { error: errorName(error) }))

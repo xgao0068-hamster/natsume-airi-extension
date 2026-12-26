@@ -28,6 +28,8 @@ import {
   showCommand,
   silentReason,
   sizeCommand,
+  WAKE_SOCKET_FILE,
+  withWake,
 } from './control'
 import { unixSocketTransport } from './control-net'
 import { ControlError } from './errors'
@@ -267,5 +269,26 @@ describe('the question for the state of the official chat', () => {
     expect(await queryAiriState(async () => {
       throw new ControlError('not-running')
     })).toBe('unknown')
+  })
+})
+
+describe('the wake socket (PRO-1469)', () => {
+  const ok = async () => '{"v":1,"ok":true}'
+  const fails = (code: 'not-running' | 'no-reply') => async (): Promise<string> => {
+    throw new ControlError(code)
+  }
+
+  it('is the one that the extension opens', async () => {
+    const adapter = await readFile(join(dirname(fileURLToPath(import.meta.url)), '../../../extension/main/electron-adapter.ts'), 'utf8')
+    expect(adapter).toContain(`join(support, '${WAKE_SOCKET_FILE}')`)
+  })
+
+  it('takes the line only when nothing answers on the control socket', async () => {
+    await expect(sendControl(showCommand(), withWake(fails('not-running'), ok))).resolves.toBeUndefined()
+    await expect(sendControl(showCommand(), withWake(fails('no-reply'), ok))).rejects.toMatchObject({ code: 'no-reply' })
+  })
+
+  it('keeps the first error when both are gone', async () => {
+    await expect(sendControl(showCommand(), withWake(fails('not-running'), fails('no-reply')))).rejects.toMatchObject({ code: 'not-running' })
   })
 })
