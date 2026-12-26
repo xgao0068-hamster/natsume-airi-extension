@@ -16,6 +16,7 @@ import type { BodyKey, BodyValues } from './figure-motion'
 import type { ActionCue, ActionTracks, Channel, ChannelValues, MotionGroup, Track } from './performance-data'
 import type { PoseId } from './pose'
 import type { Spring } from './spring'
+import type { StandingHands } from './standing-hands'
 import type { Tempo } from './tempo'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, gestureOf, isCute, kneesOf } from '../../shared/performances'
@@ -38,6 +39,7 @@ import {
   SPEECH_CHANNELS,
 } from './performance-data'
 import { hasSettled, restingSpring, stepSpring } from './spring'
+import { handsAt, lowerHands, standingTrack } from './standing-hands'
 import { ACTION_TEMPO, liftProgress, stepProgress, TEMPOS } from './tempo'
 
 /** The time constant of the fade of a face. It is 95 % in three times this. */
@@ -263,6 +265,7 @@ function yawOf(name: ActionName, elapsedMs: number): number | undefined {
 }
 
 export interface PerformanceFrame {
+  hands?: StandingHands
   /**
    * The gesture that plays now, and how far into it she is. `knees` is what goes with her knees. `size` is
    * the random amplitude. `remaining` brings the hand back to rest before another gesture.
@@ -310,6 +313,7 @@ interface Playing {
   idle: boolean
   /** It began in a pose that has the front only. */
   front: boolean
+  hands?: StandingHands['name']
   /** How many of its cues have gone out. */
   cued: number
   /** She was picked up while it ran: its offsets of the whole character are gone. */
@@ -415,6 +419,11 @@ function playValues(current: Playing, nowMs: number, even: boolean): ChannelValu
       const t = clamp(partTime(current, part, elapsed) / durationMs, 0, 1)
       value = landing(tracks[channel]!, t, durationMs) ?? value + heldLife(tracks[channel]!, t, durationMs)
     }
+    // Only her own yawn waits for the cover. Speech and a requested face keep their mouths.
+    if (current.hands === 'yawning' && (channel === 'mouthOpen' || channel === 'jaw' || channel === 'mouthO')) {
+      const t = elapsed / durationMs
+      value *= clamp(Math.min(t - 0.24, 0.76 - t) / 0.09, 0, 1)
+    }
     add(channel, value)
   }
   if (current.ownShare > 0 && ACTIONS[current.name].ownFace) {
@@ -491,6 +500,17 @@ export function createPerformer(options: PerformerOptions = {}) {
   let faces: FaceLayer[] = []
   let playing: Playing | undefined
   let blinking: Playing | undefined
+  let hands: StandingHands | undefined
+  let lowering: ReturnType<typeof lowerHands> | undefined
+  let nextPlay: { name: ActionName, idle: boolean, art: boolean, hide: boolean } | undefined
+
+  function putHandsDown(nowMs: number): void {
+    if (playing)
+      playing.hands = undefined
+    if (hands && !lowering)
+      lowering = lowerHands(hands, nowMs)
+  }
+
   /** What is left of an action or a blink on the eyes and the mouth after something stopped it. It goes to zero. */
   let residual: ChannelValues = {}
   /** The springs of the moving channels and of the whole character. One that rests is not in the list. */
@@ -581,6 +601,8 @@ export function createPerformer(options: PerformerOptions = {}) {
     release(playing, nowMs)
     playing = start(name, nowMs, idle, stance !== 'standing' && ACTIONS[name].front !== undefined, true)
     playing.art = art
+    if (art && stance === 'standing' && !options.reducedMotion)
+      playing.hands = standingTrack(name)
     stiffness = ACTIONS[name].stiffness ?? 1
   }
 
@@ -725,6 +747,13 @@ export function createPerformer(options: PerformerOptions = {}) {
         blinking = start(blink, blinkedAt, idle, false, false)
         return
       }
+      if (hands) {
+        release(playing, nowMs)
+        putHandsDown(nowMs)
+        playing = undefined
+        nextPlay = { name, idle, art, hide: !urgent }
+        return
+      }
       if (!urgent && waitsFor(name, nowMs)) {
         // The hand that is on its way back goes on from where it is.
         waiting = { name, idle, art, since: waiting?.since ?? nowMs, elapsedMs: waiting?.elapsedMs ?? timeOf(playing!, nowMs) }
@@ -747,6 +776,9 @@ export function createPerformer(options: PerformerOptions = {}) {
       // Your hand on her does not wait: the change shows at once.
       held = undefined
       swapSince = undefined
+      hands = lowering = nextPlay = undefined
+      if (playing)
+        playing.hands = undefined
       stance = next
       bodySprings.clear()
       if (next !== 'carry' || !playing)
@@ -764,6 +796,8 @@ export function createPerformer(options: PerformerOptions = {}) {
      * changes back while she is down with her eyes shut. It does nothing when another one plays by now.
      */
     end(name: ActionName, nowMs: number): void {
+      if (nextPlay?.name === name)
+        nextPlay = undefined
       if (waiting?.name === name)
         waiting = undefined
       if (playing?.name !== name || playing.leaving)
@@ -771,6 +805,7 @@ export function createPerformer(options: PerformerOptions = {}) {
       const hand = handOf(playing.name, playing.art)
       if (!hand) {
         release(playing, nowMs)
+        putHandsDown(nowMs)
         playing = undefined
         return
       }
@@ -780,7 +815,15 @@ export function createPerformer(options: PerformerOptions = {}) {
     },
 
     /** The gesture that runs ends, smoothly. Another action goes on. */
-    dropGesture(nowMs: number): void {
+    dropGesture(nowMs: number, bodyChanged = false): void {
+      putHandsDown(nowMs)
+      // A pickup or a flight takes over at once, even when it uses the standing model.
+      if (bodyChanged)
+        hands = lowering = nextPlay = undefined
+      if (nextPlay && gestureOf(nextPlay.name))
+        nextPlay = undefined
+      else if (nextPlay)
+        nextPlay.art = false
       waiting = undefined
       held = undefined
       const name = playing && gestureOf(playing.name)
@@ -818,6 +861,8 @@ export function createPerformer(options: PerformerOptions = {}) {
         layer.target = 0
       release(playing, nowMs)
       release(blinking, nowMs)
+      putHandsDown(nowMs)
+      nextPlay = undefined
       playing = undefined
       blinking = undefined
       waiting = undefined
@@ -866,6 +911,16 @@ export function createPerformer(options: PerformerOptions = {}) {
         busy = busy === 'none' ? 'idle' : busy
       }
 
+      if (lowering) {
+        hands = lowering(nowMs)
+        if (!hands) {
+          lowering = undefined
+          if (nextPlay) {
+            begin(nextPlay.name, nowMs, nextPlay.idle, nextPlay.art, nextPlay.hide)
+            nextPlay = undefined
+          }
+        }
+      }
       // She has gone down while she waited, so the change that follows is hidden already.
       if (waiting && nowMs - waiting.since >= GESTURE_SETTLE_MS)
         begin(waiting.name, nowMs, waiting.idle, waiting.art, false)
@@ -876,6 +931,8 @@ export function createPerformer(options: PerformerOptions = {}) {
       }
       if (playing && isOver(playing, nowMs))
         playing = undefined
+      if (!lowering)
+        hands = playing?.hands ? handsAt(playing.hands, timeOf(playing, nowMs) / ACTIONS[playing.name].durationMs) : undefined
       if (playing && ACTIONS[playing.name].ownFace) {
         playing.borrowed ||= faceAsked(nowMs)
         playing.ownShare += ((playing.borrowed ? 0 : 1) - playing.ownShare) * faceStep
@@ -1008,7 +1065,7 @@ export function createPerformer(options: PerformerOptions = {}) {
 
       // A blink of the idle time is not counted: the rate of her breathing draws it well, as it draws the
       // eyelids of the art, and at its own rate she would draw twice as often for a tenth of the time.
-      if ((playing && !playing.idle) || (blinking && !blinking.idle) || left || speaking || (swinging && !springsIdle))
+      if (lowering || (playing && !playing.idle) || (blinking && !blinking.idle) || left || speaking || (swinging && !springsIdle))
         busy = 'full'
       else if (busy === 'none' && (playing || gazing || swinging))
         busy = 'idle'
@@ -1027,7 +1084,7 @@ export function createPerformer(options: PerformerOptions = {}) {
       if (held && nowMs >= held.until)
         held = undefined
       const gesture = held ? held.gesture : playing && gestureNow(playing, nowMs)
-      return { values, yaw, busy, body, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS, ...(gesture ? { gesture } : {}), ...(swap ? { swapping: true } : {}), ...(cues.length > 0 ? { cues } : {}) }
+      return { values, yaw, busy, body, hands, eyesHeld: nowMs - faceAt < FACE_BLINK_HOLD_MS, ...(gesture ? { gesture } : {}), ...(swap ? { swapping: true } : {}), ...(cues.length > 0 ? { cues } : {}) }
     },
   }
 }
