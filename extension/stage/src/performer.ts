@@ -660,6 +660,10 @@ export function createPerformer(options: PerformerOptions = {}) {
 
   return {
     limitPose: createHeadLimits(),
+    /** A full dance or jump already has its own weight transfer. */
+    get dancing(): boolean {
+      return playing?.name === 'stepDance' || playing?.name === 'hopTwice'
+    },
     /** Keep her weight centered through the stunned look, the pout and the idle hips pose. */
     holdsWeight(nowMs: number): boolean {
       return (playing?.name === 'hips' && playing.idle)
@@ -870,7 +874,7 @@ export function createPerformer(options: PerformerOptions = {}) {
       looks = []
     },
 
-    step(nowMs: number): PerformanceFrame {
+    step(nowMs: number, danceSide?: number): PerformanceFrame {
       const dt = lastAt === undefined ? 16 : Math.max(0, Math.min(100, nowMs - lastAt))
       lastAt = nowMs
       if (speaking && !spoke)
@@ -931,8 +935,18 @@ export function createPerformer(options: PerformerOptions = {}) {
       }
       if (playing && isOver(playing, nowMs))
         playing = undefined
-      if (!lowering)
+      // Use the existing handover for an interruption, including a turn or
+      // another action. Only the lift belongs to the authored dance clock.
+      const dance = !playing && stance === 'standing' && !options.reducedMotion && danceSide !== undefined
+      if (!dance && hands?.side !== undefined)
+        putHandsDown(nowMs)
+      if (!lowering && dance) {
+        const phase = Math.min(1, (hands?.side === undefined ? 0 : hands.phase) + dt / 450)
+        hands = { name: 'stepDance', phase, side: danceSide * Math.max(0, (phase - 0.8) * 5) }
+      }
+      else if (!lowering) {
         hands = playing?.hands ? handsAt(playing.hands, timeOf(playing, nowMs) / ACTIONS[playing.name].durationMs, playing.mirrored) : undefined
+      }
       if (playing && ACTIONS[playing.name].ownFace) {
         playing.borrowed ||= faceAsked(nowMs)
         playing.ownShare += ((playing.borrowed ? 0 : 1) - playing.ownShare) * faceStep

@@ -206,6 +206,7 @@ export const stageInboundSchema = variant('type', [
   strictObject({
     v: version,
     type: literal('groove.set'),
+    energy: beatEntries.energy,
     move: picklist(['none', ...GROOVE_MOVES]),
     level: bounded(0, 1),
     relax: bounded(0, 1),

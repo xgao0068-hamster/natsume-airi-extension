@@ -2007,7 +2007,10 @@ export class StageScene {
     }
     this.poseValues = this.motion.step(this.frameTime)
     this.performer.setSpeaking(this.speech !== undefined)
-    this.frame = this.performer.step(this.frameTime)
+    const side = this.groove.armSide(now)
+    const dance = side !== undefined && !this.gameMode && canRaiseHands(this.motion.state, this.standingYaw(),
+      this.suite?.selector.current.switchId === 0, this.walkView.walking || this.walkView.turning || this.crossfader.fading || !!this.awaiting)
+    this.frame = this.performer.step(now, dance ? side : undefined)
     if (this.turnAfterHands && !this.frame.hands)
       this.turnToYaw()
     this.thrown = this.flight.step(this.frameTime)
@@ -2050,7 +2053,7 @@ export class StageScene {
     // While she walks, and until she stands firm again, a song does not move her: the two do not add up.
     const offGround = this.motion.state !== 'standing' && this.motion.state !== 'sitting'
     const onHerWay = this.walkLook.walking || this.walkView.turning || this.walkView.wobbling
-    this.grooveFrame = this.groove.step(this.frameTime, offGround || onHerWay || this.frame.gesture !== undefined)
+    this.grooveFrame = this.groove.step(this.frameTime, offGround || onHerWay || this.frame.gesture !== undefined || this.performer.dancing)
     for (const [channel, value] of Object.entries(this.grooveFrame.values) as Array<[keyof ChannelValues, number]>)
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
     this.breathFrame = this.breath.step(this.frameTime, {

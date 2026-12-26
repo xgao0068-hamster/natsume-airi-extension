@@ -4,7 +4,7 @@
  */
 import type { InferOutput } from 'valibot'
 
-import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, pipe, record, regex, strictObject, string } from 'valibot'
+import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, picklist, pipe, record, regex, strictObject, string } from 'valibot'
 
 /** One watcher each. The file `moved` names them, one on each line. */
 export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch', 'reminders', 'calendar', 'typing', 'notice', 'morning'] as const
@@ -207,17 +207,21 @@ export type OsuScreen = typeof osuScreens[number]
 export const osuCues = ['pass', 'comeback', 'fail', 'failQuiet', 'failCare', 'peek', 'wait'] as const
 export type OsuCue = typeof osuCues[number]
 
+const energies = ['quiet', 'normal', 'lively'] as const
+export type MusicEnergy = typeof energies[number]
+
 /**
  * The beat of the song that sounds: `in` milliseconds from now comes a strong one, `period` apart she moves.
  * `accent`: how much stronger every second one is. `size`: how loud it is now against the last while.
  */
 export const beatEntries = {
+  energy: optional(picklist(energies)),
   in: pipe(number(), integer(), minValue(-4000), maxValue(8000)),
   period: pipe(number(), integer(), minValue(250), maxValue(2000)),
   accent: pipe(number(), minValue(0), maxValue(0.5)),
   size: pipe(number(), minValue(0.5), maxValue(1.5)),
 }
-export interface BeatEstimate { in: number, period: number, accent: number, size: number }
+export interface BeatEstimate { in: number, period: number, accent: number, size: number, energy?: MusicEnergy }
 
 /** "Screen & System Audio Recording", as far as it is known. */
 export const beatPermissions = ['unknown', 'granted', 'missing'] as const

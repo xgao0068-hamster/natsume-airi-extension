@@ -65,6 +65,8 @@ export interface StandingHands {
   phase: number
   settle?: number
   mirrored?: boolean
+  /** Signed beat phase at the low, open dance pose. */
+  side?: number
 }
 
 export function handsAt(name: Name, t: number, mirrored = false): StandingHands | undefined {
@@ -115,7 +117,7 @@ export function coverLimits({ name, phase, settle = 0 }: StandingHands) {
   }
 }
 
-export function writeStandingHands(core: HandoverCore, { name, phase, settle, mirrored }: StandingHands): void {
+export function writeStandingHands(core: HandoverCore, { name, phase, settle, mirrored, side }: StandingHands): void {
   const { hold: [up, down], keys } = tracks[name]
   const ids = axes(name)
   // Give the old swing the first and last part of the move to hand over at zero.
@@ -136,6 +138,14 @@ export function writeStandingHands(core: HandoverCore, { name, phase, settle, mi
     const column = 1 + (mirrored ? (i + wideRight.length) % ids.length : i)
     const value = mix(a[column], b[column], u)
     const sign = mirrored && (id.endsWith('Wrist') || id.endsWith('Bank')) ? -1 : 1
-    core.setParameterValueById(id, sign * (rest ? mix(value, rest[column], settle!) : value))
+    let target = sign * (rest ? mix(value, rest[column], settle!) : value)
+    if (side !== undefined) {
+      const beat = side * (1 - (settle ?? 0))
+      if (id.endsWith('Bank'))
+        target += 0.12 * beat
+      if (id.endsWith('Shoulder'))
+        target += (id === 'ParamArmRShoulder' ? 0.045 : -0.045) * beat
+    }
+    core.setParameterValueById(id, target)
   })
 }

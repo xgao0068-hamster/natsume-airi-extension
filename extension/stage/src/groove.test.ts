@@ -143,6 +143,7 @@ describe('a move on the beat of the song', () => {
       ['nod', headDown, 600],
       ['tap', (frame: GrooveFrame) => frame.values.headY ?? 0, 600],
       ['shoulder', bodyAside, 600],
+      ['step', bodyAside, 600],
       ['sway', bodyAside, 1200],
       ['seat', bodyAside, 1200],
     ] as const) {
@@ -153,6 +154,50 @@ describe('a move on the beat of the song', () => {
       for (const at of found)
         expect(off(at, period), move).toBeLessThanOrEqual(15)
     }
+  })
+
+  it('sways over eight beats at normal size without bouncing on the accents', () => {
+    for (const move of ['sway', 'seat'] as const) {
+      const groove = createGroove()
+      groove.set({ move, level: 1, relax: 0, energy: 'quiet' })
+      const frames = run(groove, 0, 14_000, { period: 500, accent: 0.35 })
+      const peaks = tops(frames, bodyAside, 0.4)
+      expect(peaks.length).toBeGreaterThan(5)
+      for (let i = 1; i < peaks.length; i++)
+        expect(peaks[i]! - peaks[i - 1]!).toBe(2000)
+      expect(Math.max(...frames.map(bodyAside))).toBeGreaterThan(0.5)
+    }
+  })
+
+  it('keeps the wrists on the beat between lively moves, and releases them on loss or exit', () => {
+    const groove = createGroove()
+    groove.set({ move: 'none', level: 0, relax: 0, energy: 'lively' })
+    expect(groove.armSide(0)).toBeUndefined()
+    groove.sync({ in: 20, period: 500, accent: 0, size: 1 }, 0)
+    expect(groove.armSide(0)).toBe(1)
+    expect(groove.armSide(500)).toBe(-1)
+    expect(groove.armSide(BEAT_LOST_MS)).toBeUndefined()
+    groove.set({ move: 'nod', level: 1, relax: 0 })
+    expect(groove.armSide(1000)).toBeUndefined()
+  })
+
+  it('steps to both sides without sliding, lifting or adding a half beat on exit', () => {
+    const groove = createGroove()
+    groove.set({ move: 'step', level: 1, relax: 0 })
+    const frames = run(groove, 0, 3990, { period: 500 })
+    groove.set({ move: 'none', level: 0, relax: 0 })
+    frames.push(...run(groove, 4000, 3000, { period: 500 }))
+    const weight = frames.map(frame => frame.body.sway ?? 0)
+    expect(Math.max(...weight)).toBeCloseTo(10.5, 1)
+    expect(Math.max(...frames.map(frame => frame.body.dip ?? 0))).toBeCloseTo(0.03, 3)
+    expect(Math.min(...weight)).toBeLessThan(-5)
+    for (const frame of frames)
+      expect([frame.body.x, frame.body.lift, frame.body.tilt].every(value => !value)).toBe(true)
+    const landings = tops(frames, bodyAside, 0.04)
+    expect(landings.length).toBeGreaterThan(5)
+    for (const at of landings)
+      expect(off(at, 500)).toBeLessThanOrEqual(15)
+    expect(groove.awake).toBe(false)
   })
 
   it('is larger on the strong beat, and larger when the song is louder', () => {

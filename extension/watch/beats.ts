@@ -13,6 +13,7 @@ import type { Scheduler } from './say'
 
 import { MARKS } from './beat-side'
 import { BeatTracker } from './beat-tracker'
+import { MusicDynamics } from './music-dynamics'
 
 /** The loudness below which a piece is silence. */
 export const SILENCE = 0.001
@@ -84,6 +85,7 @@ export interface BeatsDeps {
 
 export function createBeats(deps: BeatsDeps) {
   const tracker = new BeatTracker()
+  const dynamics = new MusicDynamics()
   let wanted = false
   let kill: (() => void) | undefined
   let cancelRetry: (() => void) | undefined
@@ -117,6 +119,7 @@ export function createBeats(deps: BeatsDeps) {
   }
 
   const forget = (): void => {
+    dynamics.reset()
     tracker.reset()
     untell()
   }
@@ -138,6 +141,7 @@ export function createBeats(deps: BeatsDeps) {
     if (soon < 0)
       soon += Math.ceil(-soon / (beat.period * 2)) * beat.period * 2
     deps.beat({
+      energy: dynamics.energy,
       in: Math.round(soon),
       period: Math.round(clamp(beat.period, 250, 2000)),
       accent: Math.round(beat.accent * 100) / 100,
@@ -201,6 +205,7 @@ export function createBeats(deps: BeatsDeps) {
       failures = 0
     }
     const found = tracker.push(line.t, line.hop, line.full, line.marks)
+    dynamics.push(line.hop, line.full, line.marks, found)
     if (found === 'none')
       untell()
     else if (found !== undefined)

@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 
 import { BeatTracker } from './beat-tracker'
 import { createBeats, HOLD_COAST_MS, MAX_FAILURES, parseBeatLine, RETRY_SECONDS, SILENT_MS, START_MS } from './beats'
+import { MusicDynamics } from './music-dynamics'
 import { FakeTime } from './test-support'
 
 const HOP = 1024 / 48
@@ -219,6 +220,20 @@ describe('when the sound is listened to', () => {
     expect(t.beats.at(-1)).toBeUndefined()
   })
 
+  it('does not count speech or a brief loud passage toward two bars of new energy', () => {
+    const t = world()
+    t.listener.want(true)
+    t.granted()
+    t.play(10, 0.55)
+    expect(t.beats.at(-1)?.energy).toBe('quiet')
+    t.listener.hold(8000)
+    t.play(8, 3)
+    t.play(3, 3)
+    expect(t.beats.at(-1)?.energy).toBe('quiet')
+    t.play(9, 3)
+    expect(t.beats.at(-1)?.energy).toBe('normal')
+  })
+
   it('gives up after a few failures, until it is asked anew', () => {
     const t = world()
     t.listener.want(true)
@@ -246,5 +261,34 @@ describe('the lines of natsume-beats', () => {
     expect(parseBeatLine(`{${sound},"latency":180}`)).toMatchObject({ latency: 180 })
     // A latency that no output device has is left out.
     expect(parseBeatLine(`{${sound},"latency":5000}`)).not.toHaveProperty('latency')
+  })
+})
+
+describe('normalized drum energy', () => {
+  // Ten seconds of normalized low-band rise and evenly spaced bright hits.
+  function section(dynamics: MusicDynamics, kick: number, density: number, volume: number) {
+    const beat = { period: 500, at: 0, size: 1, accent: 0 }
+    for (let i = 0; i < 500; i++) {
+      const hit = Math.floor((i + 1) * density / 50) !== Math.floor(i * density / 50)
+      dynamics.push(20, [volume], [[kick, 0, 0, hit ? 1 : 0, 0, 0]], beat)
+    }
+    return dynamics.energy
+  }
+
+  it('separates sparse, medium and dense drums independently of gain', () => {
+    for (const [kick, density, tier] of [
+      [0.05, 0.7, 'quiet'], [0.05, 2, 'quiet'], [0.07, 2.2, 'quiet'],
+      [0.10, 2.2, 'normal'], [0.12, 1.5, 'normal'], [0.13, 2.8, 'normal'], [0.12, 3, 'normal'],
+      [0.19, 4.7, 'lively'], [0.16, 4.5, 'lively'], [0.16, 3.9, 'lively'], [0.18, 3.8, 'lively'],
+    ] as const) {
+      for (const gain of [1, 0.5, 0.25, 0.1])
+        expect(section(new MusicDynamics(), kick, density, 0.15 * gain)).toBe(tier)
+    }
+  })
+
+  it('rises from a sparse verse to a heavy chorus at constant volume', () => {
+    const dynamics = new MusicDynamics()
+    expect(section(dynamics, 0.09, 1.6, 0.015)).toBe('quiet')
+    expect(section(dynamics, 0.18, 3, 0.015)).toBe('lively')
   })
 })
