@@ -22,6 +22,49 @@ function sample(hands: StandingHands) {
 }
 
 describe('standing hands', () => {
+  it('holds both arms low, alternates wrists and lowers before the next action', () => {
+    const player = make()
+    for (let at = 0; at <= 600; at += 20)
+      player.step(at, 1)
+    const right = player.step(700, 1).hands!
+    const left = player.step(1200, -1).hands!
+    expect(right.phase).toBe(1)
+    expect(left.phase).toBe(1)
+    for (const side of ['L', 'R']) {
+      expect(sample(right)[`ParamArm${side}Reach`]).toBeCloseTo(-0.8)
+      const bank = `ParamHand${side}Bank`
+      expect(sample(right)[bank] - sample(left)[bank]).toBeCloseTo(0.24)
+    }
+    player.play('wave', 1200)
+    expect(player.step(1300, 1).hands?.phase).toBeLessThan(1)
+    expect(player.step(1500, 1).hands).toBeUndefined()
+    const wave = player.step(1650, 1)
+    expect(wave.hands).toBeUndefined()
+    expect(wave.gesture?.name).toBe('wave')
+  })
+
+  it('lowers on leaving the lively tier and has no dance hands while seated or with reduced motion', () => {
+    const player = make()
+    for (let at = 0; at <= 600; at += 20)
+      player.step(at, 1)
+    expect(player.step(650).hands?.name).toBe('stepDance')
+    expect(player.step(950).hands).toBeUndefined()
+    player.setStance('sit')
+    expect(player.step(1000, 1).hands).toBeUndefined()
+    expect(make(true).step(0, 1).hands).toBeUndefined()
+  })
+
+  it.each(['stepDance', 'hopTwice'] as const)('lets %s finish before lifting the groove arms again', (action) => {
+    const player = make()
+    player.play(action, 0)
+    const at = ACTION_MS[action] * 0.9
+    expect(player.step(at, 1).hands?.side).toBeUndefined()
+    expect(player.dancing).toBe(true)
+    const next = player.step(ACTION_MS[action] + 1000, 1)
+    expect(player.dancing).toBe(false)
+    expect(next.hands?.phase).toBeLessThan(0.3)
+  })
+
   it('has both arms and all finger axes in the standing model', () => {
     const axes = new Set(display.Parameters.map(parameter => parameter.Id))
     for (const side of ['L', 'R'] as const) {

@@ -362,6 +362,8 @@ describe('the beat', () => {
 })
 
 describe('moving with the energy of the song', () => {
+  const chorus = (item: Performance) => item.action === 'hopTwice' || item.action === 'cheer' || item.action === 'stepDance'
+
   function start(sitting = false) {
     const t = world()
     t.state.sitting = sitting
@@ -373,14 +375,14 @@ describe('moving with the energy of the song', () => {
 
   it('changes on the strong beat and spaces highlights at least 45 seconds apart, including timed ones', () => {
     const t = start()
-    const highlights = () => t.performed.filter(item => item.action === 'spin' || item.action === 'hopTwice' || item.mark === 'note' || item.holdMs === 6000)
-    expect(t.groove()).toMatchObject({ move: 'sway', level: 0.5 })
+    const highlights = () => t.performed.filter(item => item.action === 'spin' || chorus(item) || item.mark === 'note' || item.holdMs === 6000)
+    expect(t.groove()).toMatchObject({ move: 'sway', level: 1, energy: 'quiet' })
     t.accompany.beat({ ...BEAT, energy: 'lively' })
     t.clock.advance(119)
-    expect(t.groove()).toMatchObject({ move: 'sway', level: 0.5 })
+    expect(t.groove()).toMatchObject({ move: 'sway', level: 1, energy: 'quiet' })
     expect(highlights()).toHaveLength(0)
     t.clock.advance(1)
-    expect(t.groove()!.level).toBe(1)
+    expect(t.groove()!.energy).toBe('lively')
     expect(highlights().map(item => item.at)).toEqual([3120])
     t.accompany.demo('music.big')
     for (const at of [13_000, 23_000, 33_000, 48_000]) {
@@ -391,13 +393,59 @@ describe('moving with the energy of the song', () => {
     expect(highlights().map(item => item.at)).toEqual([3120, 48_120])
   })
 
+  it('chooses a different front-facing action for each consecutive chorus', () => {
+    const t = start()
+    for (let i = 0; i < 5; i++) {
+      t.accompany.beat({ ...BEAT, energy: 'lively' })
+      t.clock.advance(20_000)
+      t.accompany.beat({ ...BEAT, energy: 'normal' })
+      t.clock.advance(25_000)
+    }
+    const actions = t.performed.filter(chorus).map(item => item.action)
+    expect(actions).toHaveLength(5)
+    for (let i = 1; i < actions.length; i++)
+      expect(actions[i]).not.toBe(actions[i - 1])
+    expect(t.actions()).not.toContain('spin')
+  })
+
+  it('keeps the fallback segment when the first estimate is normal', () => {
+    const t = start()
+    t.accompany.beat(undefined)
+    t.accompany.beat(BEAT)
+    const count = t.grooves.length
+    t.clock.advance(1000)
+    t.accompany.beat({ ...BEAT, energy: 'normal' })
+    t.clock.advance(1000)
+    expect(t.grooves).toHaveLength(count)
+    expect(t.actions()).toEqual(['lookUp'])
+  })
+
+  it('uses a fallback move on relock without treating the first tier as a chorus', () => {
+    const t = start()
+    t.accompany.beat(undefined)
+    t.accompany.beat(BEAT)
+    const count = t.grooves.length
+    t.clock.advance(1000)
+    t.accompany.beat({ ...BEAT, energy: 'lively' })
+    t.clock.advance(119)
+    expect(t.grooves).toHaveLength(count)
+    t.clock.advance(1)
+    expect(t.groove()?.energy).toBe('lively')
+    expect(t.performed.filter(chorus)).toHaveLength(0)
+    expect(t.actions()).toEqual(['lookUp'])
+    t.clock.advance(30_000)
+    const rests = t.grooves.slice(count).filter(item => item.move === 'none')
+    expect(rests.length).toBeGreaterThan(1)
+    expect(rests.every(item => item.energy === 'lively')).toBe(true)
+  })
+
   it('does not postpone a chorus when the sound output is several reports behind', () => {
     const t = start()
     for (let i = 0; i < 3; i++) {
       t.accompany.beat({ ...BEAT, in: 2120, energy: 'lively' })
       t.clock.advance(1000)
     }
-    expect(t.performed.filter(item => item.action === 'spin' || item.action === 'hopTwice').map(item => item.at)).toEqual([5120])
+    expect(t.performed.filter(chorus).map(item => item.at)).toEqual([5120])
   })
 
   it('uses small steps, rests for eight beats after 90 seconds and resumes without a new highlight', () => {
@@ -410,12 +458,12 @@ describe('moving with the energy of the song', () => {
     expect(t.groove()!.move).toBe('none')
     t.clock.advance(1)
     expect(t.groove()!.move).not.toBe('none')
-    expect(t.actions().filter(action => action === 'spin' || action === 'hopTwice')).toHaveLength(1)
+    expect(t.performed.filter(chorus)).toHaveLength(1)
   })
 
   it('stays seated across all three levels and uses a musical note at the chorus', () => {
     const t = start(true)
-    expect(t.groove()).toMatchObject({ move: 'seat', level: 0.5 })
+    expect(t.groove()).toMatchObject({ move: 'seat', level: 1, energy: 'quiet' })
     t.accompany.beat({ ...BEAT, energy: 'normal' })
     t.clock.advance(5000)
     t.accompany.beat({ ...BEAT, energy: 'lively' })

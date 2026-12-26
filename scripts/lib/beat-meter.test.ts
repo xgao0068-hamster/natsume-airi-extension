@@ -69,8 +69,8 @@ describe('the files that the gauge reads', () => {
 })
 
 describe('energy heard through the watch process', () => {
-  const part = (bpm: number, style: 'drums' | 'floor', drums: number, gain: number) =>
-    makeSong([{ seconds: 24, bpm, style }], { drums }).samples.map(value => gain * value)
+  const part = (bpm: number, style: 'drums' | 'floor', drums: number) =>
+    makeSong([{ seconds: 24, bpm, style }], { drums }).samples
 
   function changes(samples: Float32Array) {
     const levels = runSound(samples).told.filter(item => item.beat).map(item => item.beat!.energy)
@@ -78,23 +78,31 @@ describe('energy heard through the watch process', () => {
   }
 
   it('keeps a soft slow song quiet, a steady song normal and dense heavy drums lively', () => {
-    expect(changes(part(72, 'drums', 0.4, 0.18))).toEqual(['quiet'])
-    expect(changes(part(100, 'drums', 1, 1))).toEqual(['normal'])
-    expect(changes(part(160, 'floor', 1.5, 1))).toEqual(['lively'])
+    expect(changes(part(72, 'drums', 0.4))).toEqual(['quiet'])
+    expect(changes(part(100, 'drums', 1))).toEqual(['normal'])
+    expect(changes(part(160, 'floor', 1.5))).toEqual(['lively'])
   }, SONG_TIMEOUT_MS)
 
   it('changes twice for verse, chorus and verse at the same tempo', () => {
-    const verse = part(120, 'drums', 0.5, 0.9)
-    const chorus = part(120, 'floor', 1.6, 1)
+    const verse = part(120, 'drums', 0.5)
+    const chorus = part(120, 'floor', 1.6)
     const song = new Float32Array(3 * verse.length)
     song.set(verse)
     song.set(chorus, verse.length)
     song.set(verse, 2 * verse.length)
-    expect(changes(song)).toEqual(['normal', 'lively', 'normal'])
+    const timeline = (gain: number) => {
+      const heard = runSound(song.map(value => gain * value)).told.filter(item => item.beat?.energy)
+      return heard.filter((item, i) => item.beat!.energy !== heard[i - 1]?.beat?.energy)
+        .map(item => ({ at: item.at, energy: item.beat!.energy }))
+    }
+    const full = timeline(1)
+    expect(full.map(item => item.energy)).toEqual(['normal', 'lively', 'normal'])
+    for (const gain of [0.5, 0.25, 0.1])
+      expect(timeline(gain)).toEqual(full)
   }, SONG_TIMEOUT_MS)
 
   it('ignores volume jumps every second over the same drums', () => {
-    const song = part(100, 'drums', 1, 1).map((value, i) => value * (Math.floor(i / 48_000) % 2 ? 0.25 : 1.65))
+    const song = part(100, 'drums', 1).map((value, i) => value * (Math.floor(i / 48_000) % 2 ? 0.25 : 1.65))
     expect(changes(song)).toEqual(['normal'])
   }, SONG_TIMEOUT_MS)
 })

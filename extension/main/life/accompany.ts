@@ -36,6 +36,7 @@ export const STEP_MS = 500
 export const QUIET_MIN_MS = 7000
 export const QUIET_MAX_MS = 16_000
 
+const CHORUS = ['hopTwice', 'cheer', 'stepDance'] as const
 const BIG_GAP_MS = 45_000
 const LIVELY_MS = 90_000
 const LIVELY_MOVES: readonly GrooveMove[] = ['step', 'nod', 'shoulder']
@@ -54,6 +55,7 @@ export const CARE_LINE = '手先歇一下。这张不急。'
 const PASS_ACTIONS: readonly ActionName[] = ['cheer', 'hop', 'starryEyes', 'spin']
 
 export interface GrooveState {
+  energy?: MusicEnergy
   move: GrooveMove | 'none'
   level: number
   relax: number
@@ -110,6 +112,7 @@ export class Accompany {
   private trackAt = 0
   private bigAt = 0
   private lastBig: Big | undefined
+  private lastChorus: typeof CHORUS[number] | undefined
   private lastBigAt = -Infinity
   private energy: MusicEnergy | undefined
   private pendingEnergy: { energy: MusicEnergy, timer: TimerHandle } | undefined
@@ -160,7 +163,7 @@ export class Accompany {
     if (!next)
       this.clearEnergy()
     else if (next.energy)
-      this.followEnergy(next.energy, next.in)
+      this.followEnergy(next.energy, next.in, changed)
     if (!changed)
       return
     // The quiet things start anew after a beat, and do not follow close on it.
@@ -169,7 +172,7 @@ export class Accompany {
     this.apply()
   }
 
-  private followEnergy(energy: MusicEnergy, delay: number): void {
+  private followEnergy(energy: MusicEnergy, delay: number, acquired: boolean): void {
     // Keep the announced landing. A slow output device can place it several
     // reports ahead, so re-arming on each report would postpone it forever.
     if (this.pendingEnergy?.energy === energy)
@@ -177,7 +180,7 @@ export class Accompany {
     this.cancelChange()
     if (this.energy === energy)
       return
-    if (this.energy === undefined) {
+    if (acquired || (this.energy === undefined && energy === 'normal')) {
       // The first move already enters on a strong beat. No chorus on acquisition.
       this.energy = energy
       this.easeAt = energy === 'lively' ? this.host.clock.now() + LIVELY_MS : Infinity
@@ -188,10 +191,11 @@ export class Accompany {
       if (this.kept?.estimate.energy !== energy)
         return
       const now = this.host.clock.now()
+      const rising = this.energy !== undefined && energy === 'lively'
       this.energy = energy
       this.easeAt = energy === 'lively' ? now + LIVELY_MS : Infinity
       this.segment = undefined
-      if (energy === 'lively' && this.listening && !this.inOsu && now >= this.movesAt)
+      if (rising && this.listening && !this.inOsu && now >= this.movesAt)
         this.highlight()
       this.apply()
     }), Math.max(0, delay))
@@ -386,7 +390,10 @@ export class Accompany {
     // In steps of a tenth, so that a new message is not needed all the time.
     const relax = Math.floor(Math.min(1, (now - this.trackAt) / RELAX_MS) * 10) / 10
     const { move } = this.segment
-    return move === 'none' ? NO_GROOVE : { move, level: quiet ? 0.5 : 1, relax }
+    // Rest the body between moves without lowering the arms between them.
+    if (move === 'none')
+      return lively ? { ...NO_GROOVE, energy: 'lively' } : NO_GROOVE
+    return { move, level: 1, relax, energy: this.energy ?? 'normal' }
   }
 
   /** She listens: her head to one side and then to the other, or a smile, with no pace of its own. */
@@ -445,8 +452,10 @@ export class Accompany {
     this.faceAt = now + FACE_RENEW_MS
     if (this.host.sitting())
       this.host.perform({ face: 'bliss', holdMs: 5000, plain: true, mark: 'note' }, false)
-    else
-      this.host.perform({ face: 'smile', action: this.host.random() < 0.5 ? 'spin' : 'hopTwice' }, false)
+    else {
+      this.lastChorus = this.one(CHORUS.filter(action => action !== this.lastChorus))
+      this.host.perform({ face: 'smile', action: this.lastChorus }, false)
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -620,7 +629,7 @@ export class Accompany {
       this.host.facing(facing)
     }
     const { move, level, relax } = this.sent
-    if (groove.move === move && (groove.move === 'none' || (groove.level === level && groove.relax === relax)))
+    if (groove.energy === this.sent.energy && groove.move === move && (groove.move === 'none' || (groove.level === level && groove.relax === relax)))
       return
     this.sent = groove
     this.host.groove(groove)

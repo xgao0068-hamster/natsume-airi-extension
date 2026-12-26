@@ -3,8 +3,8 @@ import type { Tracked } from './beat-tracker'
 
 /**
  * Classify short sections, independently of the tempo search. Count attacks only once
- * across adjacent FFT frames. The marks are gain-normalized, so keep the absolute
- * loudness too: even the loudest part of a soft song can still be soft.
+ * across adjacent FFT frames. The marks already compensate for playback
+ * volume. Only near silence needs an absolute level.
  */
 export class MusicDynamics {
   energy: MusicEnergy | undefined
@@ -16,8 +16,10 @@ export class MusicDynamics {
   private kick = 0
   private hits = 0
   private gap = 0
+  private previous: number | undefined
 
   reset(): void {
+    this.previous = undefined
     this.energy = this.candidate = undefined
     this.period = this.steadyMs = this.gap = 0
     this.clearWindow()
@@ -59,13 +61,13 @@ export class MusicDynamics {
     const loud = this.loud / this.elapsed
     const kick = this.kick / this.elapsed
     const density = this.hits * 1000 / this.elapsed
-    // Require percussion as well as volume. Use different thresholds on the way
-    // down so that a few extra hits near the boundary do not alternate the moves.
-    const soft = this.energy === 'quiet'
-    const high = this.energy === 'lively'
-    const quiet = loud < (soft ? 0.06 : 0.04) || (density < (soft ? 1.6 : 1.3) && kick < 0.085)
-    const lively = loud >= (high ? 0.085 : 0.115)
-      && kick + 0.035 * density >= (high ? 0.18 : 0.22)
+    // Count a hit per second as roughly 0.02 of the normalized low-band rise.
+    // Average adjacent windows so a fill or a gain jump cannot dominate a bar.
+    const score = loud < 0.001 ? 0 : kick + 0.02 * density
+    const drive = (score + (this.previous ?? score)) / 2
+    this.previous = score
+    const quiet = drive < (this.energy === 'quiet' ? 0.14 : 0.13)
+    const lively = drive >= (this.energy === 'lively' ? 0.20 : 0.22)
     const next = quiet ? 'quiet' : lively ? 'lively' : 'normal'
     if (this.candidate !== next) {
       this.candidate = next

@@ -6,6 +6,7 @@
  * Live2D, so a test can run it.
  */
 
+import type { MusicEnergy } from '../../shared/desk'
 import type { GrooveMove } from '../../shared/performances'
 import type { BodyValues } from './figure-motion'
 import type { ChannelValues } from './performance-data'
@@ -14,6 +15,7 @@ import { GROOVE_MOVES } from '../../shared/performances'
 import { REDUCED_FIGURE_SCALE } from './figure-motion'
 
 export interface GrooveInput {
+  energy?: MusicEnergy
   move: GrooveMove | 'none'
   level: number
   relax: number
@@ -107,7 +109,7 @@ const SHAPES: Readonly<Record<GrooveMove, Shape>> = Object.freeze({
     const side = wave(beat, 2)
     return {
       values: { bodyZ: 0.16 * side, headZ: -0.08 * wave(beat - lag, 2), armL: -0.28 * side, armR: 0.28 * side },
-      body: { sway: 5 * side, dip: 0.018 * side * side - 0.003 },
+      body: { sway: 10.5 * side, dip: 0.034 * side * side - 0.004 },
     }
   },
   seat: (beat: number, lag: number) => {
@@ -129,7 +131,7 @@ const FALL_BEATS = 1
  * How large a move is. A change goes from `from` to `to` over `beats` beats from `start` on. It is level at
  * both ends, so the farthest point of a move stays on its beat.
  */
-interface Weight { now: number, from: number, to: number, start: number, beats: number }
+interface Weight { now: number, from: number, to: number, start: number, beats: number, slowAt?: number }
 
 const ease = (share: number): number => (1 - Math.cos(Math.PI * Math.max(0, Math.min(1, share)))) / 2
 
@@ -160,9 +162,14 @@ export function createGroove(options: { reducedMotion?: boolean } = {}) {
     sync(next: GrooveBeat | undefined, nowMs: number): void {
       heard = next && { ...next, anchor: nowMs + next.in, at: nowMs }
     },
+    /** Keep the wrists on the song through the short rests between moves. */
+    armSide(nowMs: number): number | undefined {
+      const on = input.energy === 'lively' && beatAt(nowMs)
+      return on ? wave((nowMs + DISPLAY_LEAD_MS - on.anchor) / on.period, 2) : undefined
+    },
     /** Something of it still shows, or is about to. */
     get awake(): boolean {
-      return weights.size > 0 || (input.move !== 'none' && beatAt(lastAt ?? 0) !== undefined)
+      return weights.size > 0 || ((input.move !== 'none' || input.energy === 'lively') && beatAt(lastAt ?? 0) !== undefined)
     },
     /** `held`: she cannot move so now, and it fades. */
     step(nowMs: number, held = false): GrooveFrame {
@@ -212,13 +219,16 @@ export function createGroove(options: { reducedMotion?: boolean } = {}) {
         music += (to - music) * (first ? 1 : share)
         softened += (input.relax - softened) * (first ? 1 : share)
       }
-      const size = (options.reducedMotion ? REDUCED_FIGURE_SCALE : 1) * strength
+      const scale = options.reducedMotion ? REDUCED_FIGURE_SCALE : 1
       const relaxed = 1 + RELAXED_MORE * softened
       /** To music her head and body go farther from the start, and a little softer as she relaxes. */
       const larger = relaxed + music * (1 + MUSIC_MORE - MUSIC_SOFTER * softened - relaxed)
       for (const move of GROOVE_MOVES) {
-        const target = input.move === move ? input.level : 0
         let state = weights.get(move)
+        const slow = input.energy === 'quiet' && (move === 'sway' || move === 'seat')
+        // Even when the next move is also a sway, finish the old wave first.
+        const changingPace = state && slow !== (state.slowAt !== undefined)
+        const target = input.move === move && !changingPace ? input.level : 0
         if (turns && target !== (state?.to ?? 0) && !(goes && target > 0)) {
           const strong = 2 * Math.floor((beat + 1) / 2)
           const from = state?.now ?? 0
@@ -226,7 +236,10 @@ export function createGroove(options: { reducedMotion?: boolean } = {}) {
           // there so the fading opposite side cannot look like another hit.
           const fall = move === 'step' || move === 'shoulder' ? 0.5 : FALL_BEATS
           const beats = target === 0 ? fall : RISE_BEATS[move]
-          state = { now: from, from, to: target, start: target === 0 ? strong : strong - beats, beats }
+          state = {
+            now: from, from, to: target, start: target === 0 ? strong : strong - beats, beats,
+            slowAt: target === 0 ? state?.slowAt : slow ? strong : undefined,
+          }
           weights.set(move, state)
         }
         if (!state)
@@ -246,11 +259,17 @@ export function createGroove(options: { reducedMotion?: boolean } = {}) {
           weights.delete(move)
           continue
         }
-        const shape = SHAPES[move](beat, HEAD_LAG_MS * music / period)
+        // Anchor the eight-beat wave to its first landing. Beat accents would
+        // put a faster pulse on top of it. Keep the head lag in milliseconds.
+        const pace = state.slowAt === undefined ? 1 : 0.5
+        const shape = SHAPES[move]((beat - (state.slowAt ?? 0)) * pace, HEAD_LAG_MS * music / period * pace)
+        const amount = weight * scale * (state.slowAt === undefined ? strength : 1)
         for (const [key, value] of Object.entries(shape.values) as Array<[keyof ChannelValues, number]>)
-          frame.values[key] = (frame.values[key] ?? 0) + value * weight * size * (AS_THEY_ARE.has(key) ? relaxed : larger)
+          frame.values[key] = (frame.values[key] ?? 0) + value * amount * (AS_THEY_ARE.has(key) ? relaxed : larger)
+        // The step already uses design points at 70% of the full dance.
+        const bodySize = move === 'step' ? Math.min(amount, 1.14) : amount * larger
         for (const [key, value] of Object.entries(shape.body) as Array<[keyof BodyValues, number]>)
-          frame.body[key] = (frame.body[key] ?? 0) + value * weight * size * (AS_THEY_ARE.has(key) ? relaxed : larger)
+          frame.body[key] = (frame.body[key] ?? 0) + value * (AS_THEY_ARE.has(key) ? amount * relaxed : bodySize)
       }
       return frame
     },
