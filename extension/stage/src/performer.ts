@@ -24,6 +24,7 @@ import { DRAWN_FROM, OWN_FACE_ACTIONS } from './drawn-face'
 import { BRIDGE_LEAD_MS, BRIDGE_MS, bridgeLook, bridgeWeight, createFaceWeights, createGazeJump, facePartOf, shimmerAt, startleShake } from './face-life'
 import { BODY_EPSILON, BODY_KEYS, limitBody, REDUCED_FIGURE_SCALE } from './figure-motion'
 import { GESTURE_SETTLE_MS, handIsOut, sinkOf, SWAP_DOWN_MS, SWAP_SINK, swapAt } from './gesture'
+import { createHeadLimits } from './head-limits'
 import {
   ACTIONS,
   CHANNEL_GROUPS,
@@ -634,6 +635,7 @@ export function createPerformer(options: PerformerOptions = {}) {
   }
 
   return {
+    limitPose: createHeadLimits(),
     /** When her eyes last did something of their own: a blink or a look. */
     get eyesAt(): number {
       return Math.max(lookedAt, blinkedAt)
