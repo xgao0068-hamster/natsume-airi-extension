@@ -406,18 +406,19 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
 /** Which way a turn goes: -1 to the left of the screen, and 1 to the right. */
 export type Side = -1 | 1
 
-/** After a throw: she is stunned, turns her back, glances at you, and turns to the front again. */
+/** The side is the pointer's. She turns the other way and looks back with just her eyes. */
 export function sulkScene(side: Side): Scene {
   return {
     name: 'sulk',
-    label: '被丢之后背过身',
+    label: '被丢之后侧脸鼓腮',
     steps: [
-      { ms: 1200, face: 'blank' },
-      { ms: 250, facing: 90 * side },
-      { ms: 10_000, facing: 180 },
-      { ms: 2200, facing: 45 * side, look: 'pointer', face: 'pout', intensity: 0.6 },
-      { ms: 300, look: [0, 0], action: 'blink' },
-      { ms: 600, facing: 0, action: 'hips' },
+      { ms: 700, facing: 0, face: 'blank', look: [0, 0], eyesOnly: true },
+      // Only the front model has cheek puff. Let it show before the three-quarter mouth takes over.
+      { ms: 500, face: 'puffed', intensity: 0.65, look: [-0.8, 0], eyesOnly: true },
+      { ms: 2500, facing: -45 * side, face: 'puffed', intensity: 0.6, look: [-0.8, 0], eyesOnly: true },
+      { ms: 1000, look: 'pointer', eyesOnly: true, face: 'puffed', intensity: 0.35 },
+      { ms: 200, facing: 0, look: [0, 0], eyesOnly: true, action: 'blink' },
+      { ms: 1650, facing: 0, action: 'hips' },
     ],
   }
 }

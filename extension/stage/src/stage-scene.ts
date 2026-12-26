@@ -2053,7 +2053,8 @@ export class StageScene {
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
     this.breathFrame = this.breath.step(this.frameTime, {
       face: strongestFace(this.performer.faces),
-      mayShift: this.motion.state === 'standing' && !this.calm && !this.walkLook.walking && !this.walkView.turning && !this.headDrop(this.shown?.pose),
+      mayShift: this.motion.state === 'standing' && !this.performer.holdsWeight(this.frameTime)
+        && !this.calm && !this.walkLook.walking && !this.walkView.turning && !this.headDrop(this.shown?.pose),
       eyesAt: this.performer.eyesAt,
     })
     this.drawn = this.drawnFace.step({

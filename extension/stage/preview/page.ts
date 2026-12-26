@@ -285,7 +285,7 @@ section('日常', [
     ['nap', '站着打盹'],
     ['wake', '惊醒'],
     ['wakeShort', '抬一下头'],
-    ['sulk', '被丢之后背过身'],
+    ['sulk', '被丢之后侧脸鼓腮'],
     ['sky', '傍晚看天'],
   ].map(([name, label]): [string, () => void] => [label!, () => playScene(name!, label!)]),
   ['脚下的窗口没了', () => director.ledgeGone()],

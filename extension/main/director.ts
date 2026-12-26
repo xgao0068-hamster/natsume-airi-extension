@@ -436,7 +436,7 @@ export class Director {
     this.attendedAt = now
     if (this.options.calm() || this.aloft)
       return
-    // With her back turned, or about to turn it: a hand on her head turns her round at once, and she is shy.
+    // A pat on the head cuts the sulk short and makes her shy.
     const sulking = this.life.stopSulk()
     // What was to come after the landing does not cover this.
     if (sulking)

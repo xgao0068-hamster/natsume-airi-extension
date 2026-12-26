@@ -660,6 +660,13 @@ export function createPerformer(options: PerformerOptions = {}) {
 
   return {
     limitPose: createHeadLimits(),
+    /** Keep her weight centered through the stunned look, the pout and the idle hips pose. */
+    holdsWeight(nowMs: number): boolean {
+      return (playing?.name === 'hips' && playing.idle)
+        || (lookAt(nowMs)?.eyesOnly === true && faces.some(face => face.idle && face.target > 0
+          && nowMs < face.until && (face.name === 'blank' || face.name === 'puffed')))
+    },
+
     /** When her eyes last did something of their own: a blink or a look. */
     get eyesAt(): number {
       return Math.max(lookedAt, blinkedAt)
@@ -880,8 +887,12 @@ export function createPerformer(options: PerformerOptions = {}) {
         layer.parts.step(layer.target, nowMs, dt)
         const definition = FACES[layer.name]
         const weightOf = (channel: Channel): number => lively() ? layer.parts.weight(facePartOf(channel)) : layer.weight
-        for (const [channel, value] of Object.entries(definition.channels) as Array<[Channel, number]>)
+        for (const [channel, value] of Object.entries(definition.channels) as Array<[Channel, number]>) {
+          // The puffed face looks left by default. The sulk supplies its own mirrored gaze.
+          if (channel === 'gazeX' && layer.name === 'puffed' && layer.idle && lookAt(nowMs)?.eyesOnly)
+            continue
           values[channel] = (values[channel] ?? 0) + value * weightOf(channel)
+        }
         for (const wobble of definition.wobble ?? []) {
           const offset = wobble.amp * Math.sin(2 * Math.PI * (nowMs / wobble.periodMs + wobble.phase))
           values[wobble.channel] = (values[wobble.channel] ?? 0) + offset * weightOf(wobble.channel)
@@ -941,7 +952,14 @@ export function createPerformer(options: PerformerOptions = {}) {
 
       const targets: ChannelValues = playing ? playValues(playing, nowMs, even()) : {}
       const bodyTargets: BodyValues = playing ? playBody(playing, nowMs, even()) : {}
-      if (playing && !options.reducedMotion)
+      // Only the sulk uses idle hips. Keep the hand pose and head movement without the weight transfer.
+      if (playing?.name === 'hips' && playing.idle) {
+        delete targets.bodyZ
+        delete bodyTargets.bend
+        delete bodyTargets.sway
+        delete bodyTargets.dip
+      }
+      else if (playing && !options.reducedMotion)
         addDrift(playing, nowMs, targets, bodyTargets)
       if (blinking)
         addInto(values, playValues(blinking, nowMs, even()))
