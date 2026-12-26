@@ -6,7 +6,7 @@ import { inflateSync } from 'node:zlib'
 
 import { expect } from 'vitest'
 
-/** The pictures of a texture, a quarter as wide and as high: the size that the stage reads. */
+/** The pictures of a texture, sampled at the width the stage reads (1024 for both atlas sizes). */
 export function readTexture(url: URL): Pixels {
   const file = readFileSync(fileURLToPath(url))
   const width = file.readUInt32BE(16)

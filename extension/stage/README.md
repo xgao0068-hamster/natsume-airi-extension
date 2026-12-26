@@ -91,6 +91,19 @@ The tests of the hair read the meshes of a model from `src/fixtures/hair/<pose>.
 the model of a pose changes, with a copy of the Cubism Core:
 `npx tsx scripts/hair-fixture.ts <pose> <path of live2dcubismcore.min.js>`.
 
+## Runtime textures and budgets
+
+Keep the 4096 px originals in a separate art tree. From the repository root, run
+`python3 scripts/half-textures.py <art-tree> extension/stage/models/natsume` with Pillow and NumPy.
+The source must have the same relative paths as the runtime tree. Only `texture_*.png` files are written.
+The script filters premultiplied colors and alpha with Lanczos, then extends the edge colors under transparent
+pixels. The original folder names (including `.4096`) stay as referenced by the manifests and fixtures.
+UVs in the fixtures use 12 fractional bits regardless of texture dimensions.
+
+Run `npx vitest run extension/stage/src/model-budget.test.ts` after importing art. The limits in
+`src/fixtures/model-budget.json` allow 5% growth (rounded up) in mesh and vertex counts per model.
+Each atlas is capped at 2048 by 2048. Explain any budget increase in the PR.
+
 ## The Cubism Core
 
 The Core is not in this repository. The page loads it from `../vendor/live2dcubismcore.min.js`, which the

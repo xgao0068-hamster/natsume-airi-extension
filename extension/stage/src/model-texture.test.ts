@@ -8,7 +8,7 @@ import { createTextureStore, SMALL_BITMAP, WHOLE_BITMAP } from './model-texture'
 /** A page that reads and decodes. `fails` names what does not work. */
 function page(fails: { read?: boolean, decode?: ImageBitmapOptions, image?: boolean } = {}) {
   const made: Array<{ width: number, height: number, options: ImageBitmapOptions, close: ReturnType<typeof vi.fn<() => void>> }> = []
-  const image = { width: 4096, height: 4096 }
+  const image = { width: 2048, height: 2048 }
   const tools = {
     read: vi.fn<TextureTools['read']>(async () => {
       if (fails.read)
@@ -18,7 +18,7 @@ function page(fails: { read?: boolean, decode?: ImageBitmapOptions, image?: bool
     decode: vi.fn<TextureTools['decode']>(async (_, options) => {
       if (options === fails.decode)
         throw new Error('undecodable')
-      const side = options.resizeWidth ?? 4096
+      const side = options.resizeWidth ?? image.width
       const bitmap = { width: side, height: side, options, close: vi.fn<() => void>() }
       made.push(bitmap)
       return bitmap
@@ -35,8 +35,8 @@ function page(fails: { read?: boolean, decode?: ImageBitmapOptions, image?: bool
 
 describe('a texture as bitmaps', () => {
   it('reads the file once for a whole one, with its alpha as an upload would give it, and a small one', async () => {
-    const { tools, made, store } = page()
-    await expect(store.load(true)).resolves.toEqual({ width: 4096, height: 4096 })
+    const { tools, made, image, store } = page()
+    await expect(store.load(true)).resolves.toEqual(image)
     expect(tools.read).toHaveBeenCalledTimes(1)
     expect(made.map(bitmap => bitmap.options)).toEqual([WHOLE_BITMAP, SMALL_BITMAP])
     expect(WHOLE_BITMAP).toEqual({ premultiplyAlpha: 'premultiply' })
@@ -95,7 +95,7 @@ describe('a texture without bitmaps', () => {
     ['the small one does not decode', { decode: SMALL_BITMAP }],
   ])('loads as an image, as before, when %s', async (_, fails) => {
     const { tools, made, image, store } = page(fails)
-    await expect(store.load(true)).resolves.toEqual({ width: 4096, height: 4096 })
+    await expect(store.load(true)).resolves.toEqual(image)
     expect(store.source).toBe(image)
     expect(tools.onFault).toHaveBeenCalledTimes(1)
     // The one of the two that did decode is not kept.
