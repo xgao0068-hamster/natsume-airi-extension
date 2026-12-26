@@ -7,7 +7,7 @@ import type { TriggerName } from '../../shared/performances'
 import { PETTING } from '../../main/life/petting'
 import { DAILY_SCENES, sulkScene, WAKE_SCENE } from '../../main/life/scenes'
 import { TRIGGERS } from '../../main/triggers'
-import { ACT_NAMES, ACTION_MS, GESTURE_NAMES, GESTURES } from '../../shared/performances'
+import { ACT_NAMES, ACTION_MS, folderOf, GESTURE_NAMES, GESTURES } from '../../shared/performances'
 import { SMILE_CAPS } from '../../shared/smile'
 import { clampPose, GESTURE_KEEP_MS, GESTURE_LATE_MS, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, wantedPoseOf } from './gesture'
 import { createPerformer, sampleAction } from './performer'
@@ -16,10 +16,10 @@ import { headOffsetOf, parsePoseAnchors, poseChinInWindow } from './pose-anchors
 
 describe('the pose of a gesture (PRO-1237)', () => {
   it('has an action and a suite for each gesture, and preloads none of them', () => {
-    expect(GESTURE_NAMES).toEqual(['wave', 'chin', 'hips', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch', 'curtsy'])
+    expect(GESTURE_NAMES).toEqual(['wave', 'chin', 'hips', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch', 'curtsy', 'cheeks', 'rubEye', 'crouchWatch', 'cheer'])
     for (const name of GESTURE_NAMES) {
       expect(ACTION_MS[name]).toBe(GESTURES[name].ms)
-      expect(POSES[name].manifestPath).toBe(`models/natsume/${name}/multi-angle-switch.json`)
+      expect(POSES[name].manifestPath).toBe(`models/natsume/${folderOf(name)}/multi-angle-switch.json`)
       expect(PRELOAD_POSE_IDS).not.toContain(name)
     }
   })
@@ -30,7 +30,9 @@ describe('the pose of a gesture (PRO-1237)', () => {
     const pivot = { x: 1024, y: 1400 }
     for (const name of GESTURE_NAMES) {
       expect(headOffsetOf(anchors, name)).toEqual([0, 0])
-      expect(poseChinInWindow(anchors, fit, pivot, name)).toBe(poseChinInWindow(anchors, fit, pivot, 'standing'))
+      // The squat is the one whose head is lower. `cute-poses.test.ts` has it.
+      if (name !== 'crouchWatch')
+        expect(poseChinInWindow(anchors, fit, pivot, name)).toBe(poseChinInWindow(anchors, fit, pivot, 'standing'))
     }
   })
 

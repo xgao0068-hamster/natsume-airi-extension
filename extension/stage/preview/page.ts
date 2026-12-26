@@ -11,7 +11,7 @@ import { Accompany } from '../../main/life/accompany'
 import { DAILY_SCENES } from '../../main/life/scenes'
 import { STATS_EVENT, STATS_REPORT_EVENT } from '../src/frame-stats'
 import type { StatsReport } from '../src/frame-stats'
-import { ACTION_MS, ACTION_NAMES, FACE_NAMES, GESTURE_NAMES, GESTURES } from '../../shared/performances'
+import { ACTION_MS, ACTION_NAMES, FACE_NAMES, GESTURE_NAMES, GESTURES, isCute } from '../../shared/performances'
 import { HAIR_PREVIEW_EVENT } from '../src/hair-preview'
 import type { HairPreviewName } from '../src/hair-preview'
 import { ACTIONS, FACES } from '../src/performance-data'
@@ -111,6 +111,23 @@ section('手势', GESTURE_NAMES.map((name): [string, () => void] => [GESTURES[na
   send({ v: 1, type: 'facing.set', degrees: 0 })
   playAction(name)
 }]))
+/** Stands her to the front and plays a gesture there. */
+function playStanding(name: typeof GESTURE_NAMES[number]): void {
+  send({ v: 1, type: 'motion.set', state: 'standing' })
+  send({ v: 1, type: 'facing.set', degrees: 0 })
+  playAction(name)
+}
+
+const CUTE_NAMES = GESTURE_NAMES.filter(isCute)
+section('可爱姿势', [
+  ...CUTE_NAMES.map((name): [string, () => void] => [GESTURES[name].label, () => playStanding(name)]),
+  ['站姿 → 每个姿势 → 站姿', () => playRow(CUTE_NAMES, (name) => {
+    playStanding(name)
+    status.textContent = GESTURES[name].label
+    // Long enough for its model to load before it, and to stand again after it.
+    return ACTION_MS[name] + 2500
+  })],
+])
 section('表情', FACE_NAMES.map((name, index) => [`${index + 1} ${FACES[name].label}`, () => showFace(name)]))
 section('动作', ACTION_NAMES.map((name, index) => [`${FACE_NAMES.length + index + 1} ${ACTIONS[name].label}`, () => playAction(name)]))
 
@@ -206,6 +223,7 @@ const director = new Director({
   stage: {
     face: (name, options) => send({ v: 1, type: 'expression.set', name, ...options }),
     action: (name, idle) => send({ v: 1, type: 'action.play', name, ...(idle ? { idle } : {}) }),
+    end: name => send({ v: 1, type: 'action.end', name }),
     gaze: (x, y, durationMs, eyesOnly) => send({ v: 1, type: 'gaze.set', x, y, durationMs, ...(eyesOnly ? { eyesOnly } : {}) }),
     facing: degrees => send({ v: 1, type: 'facing.set', degrees }),
     mark: name => send({ v: 1, type: 'symbol.show', name }),

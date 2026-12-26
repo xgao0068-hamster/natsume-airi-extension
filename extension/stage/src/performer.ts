@@ -18,12 +18,12 @@ import type { PoseId } from './pose'
 import type { Spring } from './spring'
 import type { Tempo } from './tempo'
 
-import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, gestureOf, kneesOf } from '../../shared/performances'
+import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, gestureOf, isCute, kneesOf } from '../../shared/performances'
 import { SMILE_TIERS } from '../../shared/smile'
 import { DRAWN_FROM, OWN_FACE_ACTIONS } from './drawn-face'
 import { BRIDGE_LEAD_MS, BRIDGE_MS, bridgeLook, bridgeWeight, createFaceWeights, createGazeJump, facePartOf, shimmerAt, startleShake } from './face-life'
 import { BODY_EPSILON, BODY_KEYS, limitBody, REDUCED_FIGURE_SCALE } from './figure-motion'
-import { GESTURE_SETTLE_MS, handIsOut, SWAP_DOWN_MS, SWAP_SINK, swapAt } from './gesture'
+import { GESTURE_SETTLE_MS, handIsOut, sinkOf, SWAP_DOWN_MS, SWAP_SINK, swapAt } from './gesture'
 import {
   ACTIONS,
   CHANNEL_GROUPS,
@@ -325,6 +325,8 @@ interface Playing {
   borrowed: boolean
   /** It has begun to hide the change back to her standing pose. */
   leaving: boolean
+  /** It was told to end before its time: it is over at this moment. */
+  endAt?: number
 }
 
 /**
@@ -342,7 +344,7 @@ function timeOf(current: Playing, nowMs: number): number {
 }
 
 function isOver(current: Playing, nowMs: number): boolean {
-  return timeOf(current, nowMs) >= ACTIONS[current.name].durationMs
+  return timeOf(current, nowMs) >= ACTIONS[current.name].durationMs || (current.endAt !== undefined && nowMs >= current.endAt)
 }
 
 const GAZE_CHANNELS: ReadonlySet<Channel> = new Set<Channel>(['gazeX', 'gazeY'])
@@ -521,7 +523,8 @@ export function createPerformer(options: PerformerOptions = {}) {
   let springsIdle = false
 
   function start(name: ActionName, nowMs: number, idle: boolean, front: boolean, vary: boolean): Playing {
-    const size = (): number => (vary ? 1 + (random() * 2 - 1) * VARIATION : 1)
+    // A cute pose is the same each time: its curves are the moves of its art.
+    const size = (): number => (vary && !isCute(name) ? 1 + (random() * 2 - 1) * VARIATION : 1)
     const amplitude = size()
     const rate = size()
     // A lively one plays in full also in a scene of her own: at the idle frame rate a hop stutters.
@@ -535,15 +538,21 @@ export function createPerformer(options: PerformerOptions = {}) {
     return faces.some(layer => layer.target > 0 && nowMs < layer.until)
   }
 
-  /** When the change of pose that is being hidden began. */
+  /** When the change of pose that is being hidden began, and how far down she goes for it. */
   let swapSince: number | undefined
+  let swapSink = SWAP_SINK
   /** The gesture that the frame still names, while she is on her way down for a change of pose. */
   let held: { gesture: PerformanceFrame['gesture'], until: number } | undefined
 
   /** Starts to hide a change of pose, unless she is on her way down for one already. */
-  function startSwap(nowMs: number): void {
-    if (swapSince === undefined || nowMs - swapSince >= SWAP_DOWN_MS)
+  function startSwap(nowMs: number, sink: number): void {
+    if (swapSince === undefined || nowMs - swapSince >= SWAP_DOWN_MS) {
       swapSince = nowMs
+      swapSink = sink
+    }
+    else {
+      swapSink = Math.max(swapSink, sink)
+    }
   }
 
   /** The gesture whose hands show now. */
@@ -566,7 +575,7 @@ export function createPerformer(options: PerformerOptions = {}) {
     if (hide && !knees && before?.name !== handOf(name, art)) {
       // The hand of the old one is at its rest by now, or has none that shows.
       held = { gesture: before && { ...before, size: 0 }, until: (swapSince !== undefined && nowMs - swapSince < SWAP_DOWN_MS ? swapSince : nowMs) + SWAP_DOWN_MS }
-      startSwap(nowMs)
+      startSwap(nowMs, Math.max(sinkOf(before?.name), sinkOf(handOf(name, art))))
     }
     release(playing, nowMs)
     playing = start(name, nowMs, idle, stance !== 'standing' && ACTIONS[name].front !== undefined, true)
@@ -709,7 +718,7 @@ export function createPerformer(options: PerformerOptions = {}) {
         // The hand that is on its way back goes on from where it is.
         waiting = { name, idle, art, since: waiting?.since ?? nowMs, elapsedMs: waiting?.elapsedMs ?? timeOf(playing!, nowMs) }
         // She goes down while the hand comes back.
-        startSwap(waiting.since)
+        startSwap(waiting.since, Math.max(sinkOf(gestureOf(playing!.name)), sinkOf(gestureOf(name))))
         return
       }
       begin(name, nowMs, idle, art, !urgent)
@@ -737,6 +746,26 @@ export function createPerformer(options: PerformerOptions = {}) {
         release(playing, lastAt ?? playing.startedAt)
         playing = undefined
       }
+    },
+
+    /**
+     * The action of this name ends before its time, as it would at its end: she presses down, and the pose
+     * changes back while she is down with her eyes shut. It does nothing when another one plays by now.
+     */
+    end(name: ActionName, nowMs: number): void {
+      if (waiting?.name === name)
+        waiting = undefined
+      if (playing?.name !== name || playing.leaving)
+        return
+      const hand = handOf(playing.name, playing.art)
+      if (!hand) {
+        release(playing, nowMs)
+        playing = undefined
+        return
+      }
+      playing.leaving = true
+      playing.endAt = nowMs + SWAP_LEAD_MS
+      startSwap(nowMs, sinkOf(hand))
     },
 
     /** The gesture that runs ends, smoothly. Another action goes on. */
@@ -825,9 +854,10 @@ export function createPerformer(options: PerformerOptions = {}) {
       // She has gone down while she waited, so the change that follows is hidden already.
       if (waiting && nowMs - waiting.since >= GESTURE_SETTLE_MS)
         begin(waiting.name, nowMs, waiting.idle, waiting.art, false)
-      if (playing && !playing.leaving && !waiting && handOf(playing.name, playing.art) && (ACTIONS[playing.name].durationMs - timeOf(playing, nowMs)) / playing.rate <= SWAP_LEAD_MS) {
+      const hand = playing && handOf(playing.name, playing.art)
+      if (playing && hand && !playing.leaving && !waiting && (ACTIONS[playing.name].durationMs - timeOf(playing, nowMs)) / playing.rate <= SWAP_LEAD_MS) {
         playing.leaving = true
-        startSwap(nowMs)
+        startSwap(nowMs, sinkOf(hand))
       }
       if (playing && isOver(playing, nowMs))
         playing = undefined
@@ -898,7 +928,7 @@ export function createPerformer(options: PerformerOptions = {}) {
       const swap = swapSince === undefined ? undefined : swapAt(nowMs - swapSince)
       if (swap) {
         const dip = moved.dip ?? 0
-        moved.dip = dip + (Math.max(dip, SWAP_SINK) - dip) * swap.down - swap.hop
+        moved.dip = dip + (Math.max(dip, swapSink) - dip) * swap.down - swap.hop
         busy = 'full'
       }
       else if (swapSince !== undefined && nowMs > swapSince) {

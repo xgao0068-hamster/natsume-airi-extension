@@ -47,6 +47,9 @@
         1652.3
       ]
     },
+    "crouch": {
+      "head_drop_px": 752
+    },
     "toss_up": {
       "head_offset_px": [
         0,

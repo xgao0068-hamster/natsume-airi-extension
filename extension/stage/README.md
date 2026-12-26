@@ -69,16 +69,18 @@ because they need a browser, WebGL, and the Cubism Core. They are on the black-b
 ## Poses
 
 One pose is one suite of models, and the suite holds the directions. A gesture is a pose that an action shows: to add
-one, put its suite in `models/natsume/<name>/` and add one row to `GESTURES` in `shared/performances.ts`. A pose that
+one, put its suite in `models/natsume/<name>/` (or the folder that `suite` of its row names) and add one row to `GESTURES` in `shared/performances.ts`. A pose that
 a state of the body shows also needs a line in `poseOfMotion` (`src/pose.ts`) and its anchors.
 
 The standing pose has six directions. The carried pose (`carry`), the sit pose (`sit`), the poses of the air
 (`toss_up`, `fall_flail`, `land_cushion`), and the gestures (`wave`,
-`chin`, `hips`, `giggle`, `shush`, `readPaper`, `holdTea`, `bigStretch`, `curtsy`) have the front only. Their
+`chin`, `hips`, `giggle`, `shush`, `readPaper`, `holdTea`, `bigStretch`, `curtsy`, and the cute poses `cheeks`,
+`rubEye`, `crouch`, `cheer`) have the front only. Their
 files are the runtime files of the art (the model, the moc, the texture, the physics, the display info, the
 expressions, and the motions). The layered source files and the check scripts are not in this repository.
 `models/natsume/pose-anchors.json` has the seat surface of the sit pose, the grip point of the carried pose, and the
-middle of the body in the poses that a throw goes through, in the pixels of the canvas that all poses share.
+middle of the body in the poses that a throw goes through, in the pixels of the canvas that all poses share. It also
+says how far down the head of the squat is (`crouch.head_drop_px`): its feet are where the standing feet are.
 
 The three poses of the air have no motion of their own: the stage writes their parameters while a throw runs
 (`src/air-pose.ts`). Their models load as she is picked up and are released a while after she is back on her feet.

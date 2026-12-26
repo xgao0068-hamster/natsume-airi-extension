@@ -74,6 +74,7 @@ export function pickScene(scenes: readonly DailyScene[], context: PickContext): 
     const last = context.lastRun.get(scene.name)
     return (!context.sitting || scene.sitting === true)
       && !recent.includes(scene.name)
+      && (scene.only === undefined || scene.only === dayPart(context.hour))
       && (scene.perDay === undefined || (context.today?.get(scene.name) ?? 0) < scene.perDay)
       && (last === undefined || context.now - last >= scene.cooldownMs)
   })

@@ -79,10 +79,10 @@ export const SWAP_IN_MS = 100
 /** A face that is weaker than this has no drawn features. */
 export const DRAWN_FROM = 0.5
 /**
- * The actions that bring a face of their own: the curtsy and the five with her hands. While one plays that
+ * The actions that bring a face of their own: the curtsy, the five with her hands, and the cute poses. While one plays that
  * began after a face was asked for, the drawn features of that face are taken back, so hers shows.
  */
-export const OWN_FACE_ACTIONS: ReadonlySet<ActionName> = new Set<ActionName>(['curtsy', 'curtsyLight', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch'])
+export const OWN_FACE_ACTIONS: ReadonlySet<ActionName> = new Set<ActionName>(['curtsy', 'curtsyLight', 'giggle', 'shush', 'readPaper', 'holdTea', 'bigStretch', 'cheeks', 'rubEye', 'crouchWatch', 'cheer'])
 /** The time that the moving pictures are drawn at when nothing may move. */
 const STILL_MS = 2000
 /** The faces that a sleeping one goes to without waking: the bubble only shrinks. */

@@ -4,21 +4,22 @@
  * One pose is one suite of models, and the suite holds the directions (front, left 3/4, and so on).
  * A suite lives in its own folder under `models/natsume/` and lists its directions in a
  * `multi-angle-switch.json` manifest. A new gesture is that folder and one row of `GESTURES` in
- * `shared/performances.ts`. The stage code does not change.
+ * `shared/performances.ts`. The stage code does not change. The row can name a folder of its own (`suite`).
  *
  * The standing pose has six directions. The carried pose (she is held by the collar) and the sit pose (she
  * sits on the edge of a window) have the front only. They share the canvas of the standing pose, and
  * `pose-anchors.json` says where their anchors are in it.
  *
  * The gestures (a wave, the chin on the hand, a cup of tea, and the rest) have the front only too. Their heads and
- * their feet are where those of the standing pose are.
+ * their feet are where those of the standing pose are. The squat (`crouchWatch`) is the one whose head is far
+ * lower: its feet are where the standing feet are, and `pose-anchors.json` says how far its head is down.
  *
  * The three poses of the air (thrown up, falling, and landing) have the front only too. See `air-pose.ts`.
  */
 import type { GestureName } from '../../shared/performances'
 import type { MotionState } from './pose-motion'
 
-import { GESTURE_NAMES } from '../../shared/performances'
+import { folderOf, GESTURE_NAMES, isGesture } from '../../shared/performances'
 
 /** The way up and the top, the way down, and the landing of a throw. */
 export const AIR_POSE_IDS = Object.freeze(['toss_up', 'fall_flail', 'land_cushion'] as const)
@@ -40,7 +41,7 @@ export interface PoseDefinition {
 
 export const POSES = Object.freeze(Object.fromEntries(POSE_IDS.map(id => [
   id,
-  { id, manifestPath: `models/natsume/${id}/multi-angle-switch.json` },
+  { id, manifestPath: `models/natsume/${isGesture(id) ? folderOf(id) : id}/multi-angle-switch.json` },
 ]))) as Readonly<Record<PoseId, PoseDefinition>>
 
 /**

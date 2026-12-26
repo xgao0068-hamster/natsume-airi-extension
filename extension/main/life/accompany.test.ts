@@ -278,7 +278,7 @@ describe('a play of osu!', () => {
     const before = t.performed.length
     t.osu('results', 'comeback')
     t.clock.advance(10_000)
-    expect(t.performed.slice(before).map(item => item.action)).toEqual(['spin', 'hopTwice', 'starryEyes'])
+    expect(t.performed.slice(before).map(item => item.action)).toEqual(['spin', 'cheer', 'starryEyes'])
     expect((COMEBACK_LINES as readonly string[]).includes(t.bubbles.at(-1)!)).toBe(true)
   })
 

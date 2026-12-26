@@ -110,11 +110,34 @@ export function handIsOut(name: GestureName, elapsedMs: number): boolean {
   return curves.some(({ keys, still }) => !still && Math.abs(curveAt(keys, t)) > SETTLED_HAND)
 }
 
-/** What plays when she is asked for an action: the older one, when the pose of a gesture that has one cannot show. */
-export function playedAction(name: ActionName, state: MotionState, front: boolean): ActionName {
-  if (!isGesture(name) || wantedPoseOf(state, name, front) === name)
+/**
+ * What plays when she is asked for an action: the older one, when the pose of a gesture that has one cannot
+ * show. A cute pose also gives way to it with reduced motion.
+ */
+export function playedAction(name: ActionName, state: MotionState, front: boolean, reducedMotion = false): ActionName {
+  if (!isGesture(name))
     return name
-  return (GESTURES[name] as GestureDefinition).fallback ?? name
+  const { fallback, cute } = GESTURES[name] as GestureDefinition
+  if (wantedPoseOf(state, name, front) === name && !(cute && reducedMotion))
+    return name
+  return fallback ?? name
+}
+
+/**
+ * What starts once the load of the model of a gesture has ended. Nothing starts when it took too long. Where
+ * the model did not load, a cute pose gives way to its older action, and another gesture moves her head and
+ * body without its art.
+ */
+export function afterLoad(name: GestureName, ready: boolean, late: boolean): ActionName | undefined {
+  if (late)
+    return undefined
+  const { fallback, cute } = GESTURES[name] as GestureDefinition
+  return !ready && cute ? fallback ?? name : name
+}
+
+/** How far her upper body goes down to hide the change into or out of the pose of a gesture. */
+export function sinkOf(name: GestureName | undefined): number {
+  return (name && (GESTURES[name] as GestureDefinition).sink) || SWAP_SINK
 }
 
 /** On the seat, a head that is turned farther has the end of its headband beside her hair (PRO-1284). */

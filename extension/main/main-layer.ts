@@ -354,6 +354,7 @@ export class MainLayer {
       hour: deps.performance?.hour ?? (() => new Date().getHours()),
       guard: (name, callback) => this.guard(name, callback),
       calm: () => this.disposed || this.quiet || !this.effectiveVisible(),
+      meeting: () => this.speech?.inMeeting === true,
       calmInGame: () => this.disposed || this.quietBesidesGame || !this.effectiveVisible(),
       company: () => this.accompany.company,
       listening: () => this.accompany.listening,
@@ -366,6 +367,7 @@ export class MainLayer {
       stage: {
         face: (name, options) => this.postToStage({ v: 1, type: 'expression.set', name, ...options }),
         action: (name, idle) => this.postToStage({ v: 1, type: 'action.play', name, ...(idle ? { idle } : {}) }),
+        end: name => this.postToStage({ v: 1, type: 'action.end', name }),
         gaze: (x, y, durationMs, eyesOnly) => this.postToStage({ v: 1, type: 'gaze.set', x, y, durationMs, ...(eyesOnly ? { eyesOnly } : {}) }),
         facing: degrees => this.postToStage({ v: 1, type: 'facing.set', degrees }),
         mark: name => this.postToStage({ v: 1, type: 'symbol.show', name }),

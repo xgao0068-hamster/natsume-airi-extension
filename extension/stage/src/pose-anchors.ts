@@ -41,6 +41,8 @@ const anchorsSchema = object({
       shoe_tips_y: array(number()),
       body_center_xy: optional(pair),
     }),
+    /** The squat. Its feet are on the standing feet, and its head is `head_drop_px` under the standing head. */
+    crouch: optional(object({ head_drop_px: number() })),
     toss_up: optional(airSchema),
     fall_flail: optional(airSchema),
     land_cushion: optional(airSchema),
@@ -66,6 +68,11 @@ export interface PoseAnchors {
     headOffset: readonly [number, number]
     gripPoint: readonly [number, number]
   }
+  /**
+   * How far down the head of a pose is from the standing head while the pose stands on the standing feet, in
+   * canvas pixels. The pose is not moved for it, unlike a head offset: its art has it already.
+   */
+  drops: Partial<Record<PoseId, number>>
   /** The head offsets of the poses of the air. A pose that is not there has its head at the standing head. */
   air: Partial<Record<AirPoseId, { headOffset: readonly [number, number] }>>
   /**
@@ -93,9 +100,11 @@ export function parsePoseAnchors(json: unknown): PoseAnchors {
     air[id] = { headOffset: pose.head_offset_px }
     bodyCenters[id] = pose.body_center_xy
   }
+  const crouch = anchors.poses.crouch
   return {
     air,
     bodyCenters,
+    drops: crouch ? { crouchWatch: crouch.head_drop_px } : {},
     canvas: { width: anchors.canvas.width, height: anchors.canvas.height },
     standingFootY: anchors.poses.standing.foot_ground_y,
     standingChinY: anchors.poses.standing.chin_y,
@@ -145,6 +154,11 @@ export function headOffsetOf(anchors: PoseAnchors, pose: PoseId): readonly [numb
   return pose === 'sit' || pose === 'carry' ? anchors[pose].headOffset : [0, 0]
 }
 
+/** How far the head of a pose is down while its feet stay, in canvas pixels. */
+export function headDropOf(anchors: PoseAnchors, pose: PoseId): number {
+  return anchors.drops[pose] ?? 0
+}
+
 /** The active art uses the same head offset as its transformed chin anchor. */
 export function poseChinInWindow(
   anchors: PoseAnchors, fit: StandFit, pivot: Point, pose: PoseId,
@@ -152,7 +166,7 @@ export function poseChinInWindow(
   if (anchors.standingChinY === undefined)
     return undefined
   const offset = headOffsetOf(anchors, pose)
-  return canvasPointInWindow(poseFit(fit, offset), pivot, offset[0], anchors.standingChinY + offset[1]).y
+  return canvasPointInWindow(poseFit(fit, offset), pivot, offset[0], anchors.standingChinY + offset[1] + headDropOf(anchors, pose)).y
 }
 
 export interface PoseGeometry {

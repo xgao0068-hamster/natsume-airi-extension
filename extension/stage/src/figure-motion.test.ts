@@ -1,11 +1,11 @@
-import type { ActionName, GestureDefinition } from '../../shared/performances'
+import type { ActionName, GestureDefinition, GestureName } from '../../shared/performances'
 import type { FigureTransform, Support } from './figure-motion'
 import type { Rect } from './geometry'
 import type { PoseGeometry } from './pose-anchors'
 
 import { describe, expect, it } from 'vitest'
 
-import { ACTION_MS, ACTION_NAMES, BLINK_ACTIONS, GESTURES } from '../../shared/performances'
+import { ACTION_MS, ACTION_NAMES, BLINK_ACTIONS, GESTURE_NAMES, GESTURES, isCute } from '../../shared/performances'
 import { frameIn, windowSizeFor } from '../../shared/stage-frame'
 import {
   BELT,
@@ -35,13 +35,12 @@ const POSES: PoseGeometry = { sit: { seatY: 247, bottom: 306 }, grip: { x: 108, 
 const EYES_ONLY: readonly ActionName[] = [...BLINK_ACTIONS, 'glanceLeft', 'glanceRight']
 const MOVING = ACTION_NAMES.filter(name => !EYES_ONLY.includes(name))
 /**
- * These gestures show in the hand and in what it holds. Where their pose cannot show, an older action plays,
- * so that action is what has to show in the head or the height.
+ * These gestures show in the hand and in what it holds, and the cute poses in the curves of their art. Where
+ * their pose cannot show, an older action plays, so that action is what has to show in the head or the height.
  */
-const SHOWN_BY_HAND = ['shush', 'readPaper', 'holdTea'] as const
+const SHOWN_BY_HAND: readonly string[] = ['shush', 'readPaper', 'holdTea', ...GESTURE_NAMES.filter(isCute)]
 const shownAs = (name: ActionName): ActionName => {
-  const hand = SHOWN_BY_HAND.find(item => item === name)
-  return hand ? (GESTURES[hand] as GestureDefinition).fallback! : name
+  return SHOWN_BY_HAND.includes(name) ? (GESTURES[name as GestureName] as GestureDefinition).fallback! : name
 }
 /** The time between two samples of an action, in milliseconds. */
 const SAMPLE_MS = 4

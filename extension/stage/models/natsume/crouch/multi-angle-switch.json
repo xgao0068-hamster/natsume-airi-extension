@@ -1,0 +1,19 @@
+{
+  "format": "natsume-live2d-multi-angle-v1",
+  "switch_parameter": "ParamBodyTurn",
+  "hysteresis_deg": 4.0,
+  "crossfade_ms": 50,
+  "angles": [
+    {
+      "switch_id": 0,
+      "key": "front",
+      "label": "正面蹲着看你",
+      "yaw_deg": 0,
+      "yaw_range_deg": [
+        -180.0,
+        180.0
+      ],
+      "model3": "00_front/natsume_crouch.model3.json"
+    }
+  ]
+}

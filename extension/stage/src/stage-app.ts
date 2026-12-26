@@ -289,6 +289,9 @@ export async function startStage(bridge: StageBridge): Promise<void> {
       case 'action.play':
         stage.playAction(message.name, message.idle)
         return
+      case 'action.end':
+        stage.endAction(message.name)
+        return
       case 'perform.stop':
         stage.stopPerformance()
         return

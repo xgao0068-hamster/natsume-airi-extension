@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { ACTION_MS, ACTION_NAMES, BLINK_ACTIONS, FACE_NAMES } from '../../shared/performances'
+import { ACTION_MS, ACTION_NAMES, BLINK_ACTIONS, FACE_NAMES, isCute } from '../../shared/performances'
 import { MAX_BEND, MAX_DIP, MAX_RISE } from './figure-motion'
 import { ACTIONS, CHANNEL_PARAMETERS, FACES, SPEECH_CHANNELS } from './performance-data'
 import { createPerformer, resolveChannels, sampleAction, writePerformance } from './performer'
@@ -316,7 +316,8 @@ describe('the actions', () => {
 
   it('writes something on every direction, apart from the blinks on the back', () => {
     for (const direction of DIRECTIONS) {
-      for (const name of moving) {
+      // A cute pose is a face only, and its art has the front: elsewhere its older action plays.
+      for (const name of moving.filter(item => !isCute(item))) {
         const { core, writes } = fakeCore(direction.parameters)
         for (let at = 0; at <= ACTION_MS[name]; at += 100)
           writePerformance(core, sampleAction(name, at), false)

@@ -47,10 +47,11 @@ export const NATSUME_CLOTH: ClothRule = Object.freeze({
 })
 
 /**
- * The poses whose skirt does not follow her: the sit pose lies on the seat, and the poses of the air draw what
- * the skirt does by themselves. A pose with other names adds a line here.
+ * The poses whose skirt does not follow her: the sit pose lies on the seat, the poses of the air draw what
+ * the skirt does by themselves, and in the squat it is gathered under her. A pose with other names adds a line
+ * here.
  */
-export const CLOTH_RULES: Readonly<Record<string, ClothRule | null>> = Object.freeze({ sit: null, toss_up: null, fall_flail: null, land_cushion: null })
+export const CLOTH_RULES: Readonly<Record<string, ClothRule | null>> = Object.freeze({ sit: null, toss_up: null, fall_flail: null, land_cushion: null, crouchWatch: null })
 
 export function clothRuleOf(pose: string): ClothRule | undefined {
   const rule = CLOTH_RULES[pose]

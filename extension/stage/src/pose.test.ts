@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { parseMultiAngleManifest } from './multi-angle'
 import type { PoseId } from './pose'
 
-import { GESTURE_NAMES, GESTURES, isGesture } from '../../shared/performances'
+import { folderOf, GESTURE_NAMES, GESTURES, isGesture } from '../../shared/performances'
 import { gestureValues } from './gesture'
 import { anchorsUrl, DEFAULT_POSE_ID, isAirPose, POSE_IDS, PRELOAD_POSE_IDS, poseOfMotion, POSES, poseManifestUrl } from './pose'
 import { parsePoseAnchors } from './pose-anchors'
@@ -43,6 +43,10 @@ const FACES: Record<PoseId, Record<string, string[]>> = {
   holdTea: { front: ALL_FACES },
   bigStretch: { front: ALL_FACES },
   curtsy: { front: ALL_FACES },
+  cheeks: { front: ALL_FACES },
+  rubEye: { front: ALL_FACES },
+  crouchWatch: { front: ALL_FACES },
+  cheer: { front: ALL_FACES },
 }
 
 describe('poses', () => {
@@ -100,7 +104,8 @@ describe.each(POSE_IDS)('the suite of the %s pose', (id) => {
 
   it('uses the switch rules of the design: 4 degrees of hysteresis, and a 90 ms crossfade or 150 ms for a gesture', () => {
     expect(manifest.hysteresisDeg).toBe(4)
-    expect(manifest.crossfadeMs).toBe(isGesture(id) ? 150 : 90)
+    // The squat is far lower than the standing body: the two must not show long (PRO-1351).
+    expect(manifest.crossfadeMs).toBe(id === 'crouchWatch' ? 50 : isGesture(id) ? 150 : 90)
   })
 
   it('has every file that each direction refers to', () => {
@@ -184,7 +189,7 @@ describe('the models of the gestures (PRO-1237)', () => {
   it('has the parameters that a gesture moves and limits, in the model of its pose', () => {
     for (const name of GESTURE_NAMES) {
       // The files of the art have names of their own, so the manifest of the suite leads to them.
-      const suite = join(stageDir, 'models/natsume', name)
+      const suite = join(stageDir, 'models/natsume', folderOf(name))
       const model = join(suite, readJson(join(suite, 'multi-angle-switch.json')).angles[0].model3)
       const display = readJson(join(dirname(model), readJson(model).FileReferences.DisplayInfo))
       const ids = new Set(display.Parameters.map((parameter: any) => parameter.Id))

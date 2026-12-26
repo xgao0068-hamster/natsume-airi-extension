@@ -471,7 +471,7 @@ export class Desk {
         return
       case 'desk.say': {
         // `watch` sends her to bed. With a round that is due it is a look at the time, as the thin shell has it.
-        const trigger = message.pose === undefined ? undefined : message.kind === 'studyDone' && message.pose === 'watch' ? 'schedule' : POSE_TRIGGERS[message.pose]
+        const trigger = message.pose === undefined ? undefined : message.kind === 'studyDone' && message.pose === 'watch' ? 'focusDone' : POSE_TRIGGERS[message.pose]
         const shown = this.options.show({
           text: message.text,
           ...(message.japanese === undefined ? {} : { japanese: message.japanese }),
