@@ -1,6 +1,6 @@
 /**
  * What she does with herself: the daily scenes, the watch of the pointer, the nap while you are away, the
- * evening sky, and her back turned after a throw. The director owns it, and tells it what else happens to her.
+ * evening sky, and her sulk after a throw. The director owns it, and tells it what else happens to her.
  *
  * One timer drives it. In a tick it reads the place of the pointer, and once a second how long the system has
  * been idle. It sends to the stage only when something is to change.
@@ -99,6 +99,7 @@ export class Life {
   private sulkFrom: number | undefined
   /** Until when the direction that was set by hand stays. */
   private heldUntil: number | undefined
+  private sulkHips = false
   private yaw = 0
   private side: Side = 1
 
@@ -107,7 +108,13 @@ export class Life {
       clock: host.clock,
       guard: host.guard,
       perform: step => this.perform(step),
-      front: () => this.turn(0),
+      front: () => {
+        this.turn(0)
+        if (this.sulkHips) {
+          this.sulkHips = false
+          host.stage.end?.('hips')
+        }
+      },
     })
     this.attention = new Attention({
       look: (x, y, durationMs, eyesOnly) => host.stage.gaze(x, y, durationMs, eyesOnly),
@@ -261,13 +268,13 @@ export class Life {
     this.runner.release()
   }
 
-  /** She landed from a throw: she turns her back once the reaction to it has played. */
+  /** She landed from a throw: she sulks once the reaction to it has played. */
   thrown(): void {
     this.runner.cancel()
     this.sulkFrom = this.host.clock.now()
   }
 
-  /** Your hand is on her while her back is turned, or about to be. It returns whether she was. */
+  /** A touch cancels a pending or active sulk. */
   stopSulk(): boolean {
     const sulking = this.sulkFrom !== undefined || this.runner.running === 'sulk'
     this.sulkFrom = undefined
@@ -604,8 +611,10 @@ export class Life {
         ...(step.intensity === undefined ? {} : { intensity: step.intensity }),
       })
     }
-    if (action !== undefined)
+    if (action !== undefined) {
+      this.sulkHips = action === 'hips' && this.runner.running === 'sulk'
       stage.action(action, true)
+    }
     if (step.mark !== undefined)
       stage.mark(step.mark)
   }
@@ -615,7 +624,7 @@ export class Life {
       return { x: look[0] * flip, y: look[1] }
     const pointer = this.host.pointer()
     if (!pointer)
-      return undefined
+      return this.runner.running === 'sulk' ? { x: flip, y: 0 } : undefined
     const x = Math.max(-1, Math.min(1, pointer.x / 350))
     const y = Math.max(-1, Math.min(1, pointer.y / 300))
     return look === 'pointer' ? { x, y } : { x: x < 0 ? 0.8 : -0.8, y: 0 }

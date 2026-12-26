@@ -7,7 +7,7 @@ import { FakeClock } from '../test-support'
 import { FACING_HOLD_MS } from './life'
 import { Petting, PETTING } from './petting'
 import { SceneRunner } from './runner'
-import { DAILY_SCENES } from './scenes'
+import { DAILY_SCENES, sulkScene } from './scenes'
 import { Energy, pickScene, sceneWeight } from './selector'
 
 // The real pick, watched: what the director hands to it is checked.
@@ -34,6 +34,7 @@ function setup(options: { hour?: number, random?: () => number, guard?: (name: s
   const stage: DirectorStage = {
     face: (name, extra) => sent.push({ face: name, ...extra }),
     action: name => sent.push({ action: name }),
+    end: name => sent.push({ end: name }),
     gaze: (x, y, _durationMs, eyesOnly) => sent.push({ gaze: [x, y], ...(eyesOnly ? { eyesOnly } : {}) }),
     facing: degrees => sent.push({ facing: degrees }),
     mark: name => sent.push({ mark: name }),
@@ -298,7 +299,7 @@ describe('the daily scenes', () => {
     const t = setup()
     t.director.start()
     t.director.playScene('tidy')
-    t.run(4000)
+    t.run(5200)
     t.state.calm = true
     t.director.stop()
     expect(facings(t.take())).toEqual([0])
@@ -518,29 +519,40 @@ describe('after a throw', () => {
     return t
   }
 
-  it('turns her back for ten seconds, glances, and turns round, every time', () => {
+  it.each([-1, 1] as const)('looks away from pointer side %i and glances back without turning away', (side) => {
+    const { steps } = sulkScene(side)
+    expect(steps.every(step => Math.abs(step.facing ?? 0) <= 45)).toBe(true)
+    expect(steps.reduce((ms, step) => ms + step.ms, 0)).toBeLessThanOrEqual(7000)
     const t = started()
-    for (let i = 0; i < 2; i += 1) {
-      thrown(t)
-      // First the reaction of the landing, on her face.
-      expect(facings(t.run(AFTER_LIGHT_MS + 500))).toEqual([])
-      const seen = t.run(5000)
-      expect(facings(seen)).toEqual([90, 180])
-      expect(facings(t.run(6000))).toEqual([])
-      expect(facings(t.run(10_000))).toEqual([45, 0])
-      t.run(30_000)
-    }
+    t.state.pointer.x = side * 350
+    t.director.motion('held')
+    t.director.motion('air', side * 1900, -900)
+    t.clock.advance(300)
+    t.director.motion('air', -side * 600, 500, { kind: 'wall', vx: side * 1900, vy: 500 })
+    t.clock.advance(300)
+    t.director.motion('air', -side * 400, -300, { kind: 'land', vx: -side * 400, vy: 800 })
+    t.clock.advance(300)
+    t.director.motion('landing', 0, 0, { kind: 'land', vx: 0, vy: 400 })
+    const seen = t.run(12_000)
+    expect(facings(seen)).toEqual([-45 * side, 0])
+    expect(faces(seen)).toContain('puffed')
+    const looks = seen.filter(item => item.eyesOnly).map(item => item.gaze)
+    expect(looks).toContainEqual([-0.8 * side, 0])
+    expect(looks).toContainEqual([side, 0])
+    expect(actions(seen)).toContain('hips')
+    expect(seen).toContainEqual({ end: 'hips' })
+    expect(t.director.scene).toBeUndefined()
   })
 
   it('turns round at once for a hand on her head, and is shy', () => {
-    for (const wait of [200, 8000]) {
+    for (const wait of [200, 5200]) {
       const t = started()
       thrown(t)
       t.run(wait)
       t.director.pet('head')
       const seen = t.take()
       expect(faces(seen)).toEqual(['shy'])
-      expect(facings(seen)).toEqual(wait > 5000 ? [0] : [])
+      expect(facings(seen)).toEqual(wait > 200 ? [0] : [])
       const after = t.run(30_000)
       expect(facings(after)).toEqual([])
       // The reaction that was to follow the landing does not cover the shy face.
@@ -548,12 +560,16 @@ describe('after a throw', () => {
     }
   })
 
-  it('faces the front again when she is picked up', () => {
+  it('drops the first sulk as soon as she is thrown again', () => {
     const t = started()
     thrown(t)
-    t.run(8000)
+    t.run(5200)
+    expect(t.director.scene).toBe('sulk')
     t.director.motion('held')
+    t.director.motion('air', 700, -600)
+    expect(t.director.scene).toBeUndefined()
     expect(facings(t.take())).toEqual([0])
+    expect(actions(t.run(4000))).not.toContain('hips')
   })
 
   it('does not turn after a gentle put down, or when she ends up sitting', () => {
