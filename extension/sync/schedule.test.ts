@@ -147,9 +147,33 @@ describe('what the window is told', () => {
       { id: 'a', file: 'settings.json', path: ['desktop.sitMinutes'], theirs: 90 },
       { id: 'b', file: 'voice-vocabulary.json', path: ['apps', 'Example'], mine: ['x'.repeat(80)] },
     ])).toEqual([
-      { id: 'a', file: 'settings.json', item: 'desktop.sitMinutes', mine: '（回到默认）', theirs: '90' },
-      { id: 'b', file: 'voice-vocabulary.json', item: 'apps › Example', mine: expect.stringMatching(/^\["x+…$/), theirs: '（删掉了）' },
+      { id: 'a', file: '设置', item: '久坐提醒', mine: '（回到默认）', theirs: '90 分钟' },
+      { id: 'b', file: '语音词表', item: 'apps › Example', mine: expect.stringMatching(/^\["x+…$/), theirs: '（删掉了）' },
     ])
     expect(timeText(new Date(2026, 0, 2, 3, 4).getTime())).toBe('1 月 2 日 03:04')
+  })
+
+  it('names a held setting and its values as the window does', () => {
+    const row = (key: string, mine: unknown, theirs: unknown) =>
+      conflictRows([{ id: 'a', file: 'settings.json', path: [key], mine, theirs }])[0]
+    expect(row('desktop.sitMinutes', 50, 0)).toMatchObject({ item: '久坐提醒', mine: '50 分钟', theirs: '0 分钟' })
+    expect(row('listen.asr', 'whisper', 'soniox')).toMatchObject({ item: '识别', mine: '只用本机', theirs: '先用 Soniox' })
+    expect(row('desktop.greet', true, false)).toMatchObject({ item: '早上打招呼', mine: '开', theirs: '关' })
+    expect(row('desktop.dinner', '', '18:00-20:00')).toMatchObject({ item: '晚饭时段', mine: '（空）', theirs: '18:00-20:00' })
+    expect(row('listen.voiceprintMin', 0.3, 0.4)).toMatchObject({ mine: '0.3', theirs: '0.4' })
+  })
+
+  it('keeps the key or the JSON text where the window has no name or wording for it', () => {
+    expect(conflictRows([
+      { id: 'a', file: 'settings.json', path: ['example.unknown'], mine: 'x', theirs: true },
+      { id: 'b', file: 'settings.json', path: ['desktop.greet'], mine: 'yes', theirs: false },
+      { id: 'c', file: 'settings.json', path: ['desktop.appModes', 'com.example.app'], mine: 'quiet', theirs: 'more' },
+      { id: 'd', file: 'example.json', path: ['desktop.greet'], mine: true },
+    ])).toMatchObject([
+      { item: 'example.unknown', mine: '"x"', theirs: 'true' },
+      { item: '早上打招呼', mine: '"yes"', theirs: '关' },
+      { item: 'desktop.appModes › com.example.app', mine: '"quiet"', theirs: '"more"' },
+      { file: 'example.json', item: 'desktop.greet', mine: 'true', theirs: '（删掉了）' },
+    ])
   })
 })

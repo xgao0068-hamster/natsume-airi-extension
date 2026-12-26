@@ -73,6 +73,8 @@ worked.
 The branch keeps the value that was pushed first. This Mac keeps its own value in its file, not committed, and the
 window shows both. Until you choose, each Mac uses its own, and the other items are synced as usual.
 
+The row has the names and the wording of the settings window. An item without a name there is shown with its key.
+
 - "保留这台的": the next run commits and pushes the value of this Mac.
 - "用另一台的": the value of the other Mac is written here.
 - When the two values become equal, the question goes away.

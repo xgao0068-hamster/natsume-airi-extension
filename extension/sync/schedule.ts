@@ -8,9 +8,11 @@
  * A log line has the kind of the result and file names only.
  */
 import type { Clock, Logger, TimerHandle } from '../main/ports'
+import type { SettingItem } from '../settings/schema'
 import type { Choice, OfflineWhy, OffWhy, ShownConflict, StopWhy, SyncResult } from './checkout'
 
 import { errorName, logLine } from '../main/ports'
+import { settingItem } from '../settings/schema'
 import { PrefsCheckout } from './checkout'
 import { LEGACY_NAMES } from './merge'
 
@@ -75,21 +77,56 @@ export function noteOf(result: SyncResult | undefined): string {
   return STOPPED[result.why].replace('{file}', result.file ?? '')
 }
 
-function shown(file: string, value: unknown): string {
+/** What the settings window calls the synced files. */
+const FILE_NAMES: Readonly<Record<string, string>> = {
+  'settings.json': '设置',
+  'voice-vocabulary.json': '语音词表',
+  'context-menu.json': '快捷轮盘',
+  'private-vocab.json': '个人词表',
+}
+
+function fileName(file: string): string {
+  const now = Object.keys(LEGACY_NAMES).find(name => LEGACY_NAMES[name] === file) ?? file
+  return FILE_NAMES[now] ?? file
+}
+
+const cut = (text: string): string => text.length > 60 ? `${text.slice(0, 59)}…` : text
+
+/** A value as the row of its setting has it. `undefined`: it is not of the kind of the setting. */
+function worded(setting: SettingItem, value: unknown): string | undefined {
+  if (setting.kind === 'bool')
+    return typeof value === 'boolean' ? (value ? '开' : '关') : undefined
+  if (setting.kind === 'int' || setting.kind === 'num') {
+    if (typeof value !== 'number')
+      return undefined
+    return setting.unit ? `${value} ${setting.unit}` : String(value)
+  }
+  if (setting.kind === 'map' || typeof value !== 'string')
+    return undefined
+  if (value === '')
+    return '（空）'
+  return cut(setting.labels && Object.hasOwn(setting.labels, value) ? setting.labels[value]! : value)
+}
+
+function shown(file: string, setting: SettingItem | undefined, value: unknown): string {
   if (value === undefined)
     return file === 'settings.json' || file === LEGACY_NAMES['settings.json'] ? '（回到默认）' : '（删掉了）'
-  const text = JSON.stringify(value)
-  return text.length > 60 ? `${text.slice(0, 59)}…` : text
+  return (setting && worded(setting, value)) ?? cut(JSON.stringify(value))
 }
 
 export function conflictRows(conflicts: readonly ShownConflict[]): SyncPanel['conflicts'] {
-  return conflicts.map(item => ({
-    id: item.id,
-    file: item.file,
-    item: item.path.join(' › '),
-    mine: shown(item.file, item.mine),
-    theirs: shown(item.file, item.theirs),
-  }))
+  return conflicts.map((item) => {
+    const inSettings = item.file === 'settings.json' || item.file === LEGACY_NAMES['settings.json']
+    // A longer path is an entry inside a table setting: its value is not of the kind of the setting.
+    const setting = inSettings && item.path.length === 1 ? settingItem(item.path[0]!) : undefined
+    return {
+      id: item.id,
+      file: fileName(item.file),
+      item: setting?.label ?? item.path.join(' › '),
+      mine: shown(item.file, setting, item.mine),
+      theirs: shown(item.file, setting, item.theirs),
+    }
+  })
 }
 
 export function timeText(at: number | undefined): string {
