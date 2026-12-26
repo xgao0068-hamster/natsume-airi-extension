@@ -61,7 +61,7 @@ describe('the build', { timeout: 30_000 }, () => {
     const outDir = join(await tempDir(), 'natsume')
     await buildExtension({ ...buildOptions, outDir })
     const models = join(outDir, 'stage', 'models', 'natsume')
-    expect((await readdir(models)).sort()).toEqual(['bigStretch', 'carry', 'chin', 'curtsy', 'fall_flail', 'giggle', 'hips', 'holdTea', 'land_cushion', 'pose-anchors.json', 'readPaper', 'shush', 'sit', 'standing', 'toss_up', 'wave'])
+    expect((await readdir(models)).sort()).toEqual(['bigStretch', 'carry', 'cheeks', 'cheer', 'chin', 'crouch', 'curtsy', 'fall_flail', 'giggle', 'hips', 'holdTea', 'land_cushion', 'pose-anchors.json', 'readPaper', 'rubEye', 'shush', 'sit', 'standing', 'toss_up', 'wave'])
     for (const [pose, prefix] of [['carry', 'natsume_carry'], ['sit', 'natsume_sit'], ['toss_up', 'natsume_toss_up'], ['fall_flail', 'natsume_fall_flail'], ['land_cushion', 'natsume_land_cushion']] as const) {
       expect((await readdir(join(models, pose))).sort()).toEqual(['00_front', 'multi-angle-switch.json'])
       const front = await readdir(join(models, pose, '00_front'))
