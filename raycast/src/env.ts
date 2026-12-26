@@ -10,7 +10,7 @@ import { environment, getPreferenceValues } from '@raycast/api'
 
 import { DEFAULT_CHANNEL_PORT } from './lib/ask'
 import { systemClock } from './lib/clock'
-import { queryAiriState, SOCKET_FILE, SOCKET_FOLDER } from './lib/control'
+import { queryAiriState, SOCKET_FILE, SOCKET_FOLDER, WAKE_SOCKET_FILE, withWake } from './lib/control'
 import { unixSocketTransport } from './lib/control-net'
 import { nodeLockFs, processIsAlive } from './lib/lock-node'
 import { OFFICIAL_CONFIG_FILE, OFFICIAL_USER_DATA_FOLDER, resolveToken } from './lib/token'
@@ -70,4 +70,9 @@ export function askDeps(): RunAskDeps {
 
 export function controlTransport(): ControlTransport {
   return unixSocketTransport(controlSocketPath())
+}
+
+/** For `show` only: it also reaches her when she stopped by herself. */
+export function showTransport(): ControlTransport {
+  return withWake(controlTransport(), unixSocketTransport(join(SUPPORT_FOLDER, SOCKET_FOLDER, WAKE_SOCKET_FILE)))
 }

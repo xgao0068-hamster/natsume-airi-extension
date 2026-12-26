@@ -23,6 +23,8 @@ export interface ProcessSupervisorOptions<Inbound, Outbound> {
   onSpawn: () => void
   /** The process is gone: what it had is lost. */
   onLost: () => void
+  /** Too many failures in a row: it is not started again. Once at most, and never for `stop`. */
+  onGaveUp?: () => void
 }
 
 const HEARTBEAT_TIMEOUT_MS = 5000
@@ -123,7 +125,9 @@ export class ProcessSupervisor<Inbound extends { type: string }, Raw extends { t
     this.options.logger.warn(logLine(this.off ? `${this.name}-disabled` : `${this.name}-restarting`, { failures: this.failures, cause }))
     this.end()
     this.options.onLost()
-    if (!this.off)
+    if (this.off)
+      this.options.onGaveUp?.()
+    else
       this.restart = this.options.clock.setTimeout(() => this.spawn(), RESTART_DELAY_MS)
   }
 
