@@ -516,7 +516,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armR: keys([0.1, -0.3], [0.3, 0.9], [0.46, -0.5], [0.6, 0.2]),
   }, {
     lift: keys([0.18, 0], [0.31, 0.11], [0.44, 0], [0.5, 0.02], [0.56, 0]),
-    dip: keys([0.14, 0.058], [0.22, -0.013], [0.31, -0.005], [0.46, 0.055], [0.56, -0.009], [0.66, 0.007]),
+    dip: keys([0.14, 0.033], [0.22, -0.013], [0.31, -0.005], [0.46, 0.036], [0.56, -0.009], [0.66, 0.007]),
   }, { stiffness: 2.2, lively: true, cues: [[0.24, { mark: 'sparkle' }]] }),
   hopTwice: action('hopTwice', '开心连跳两下', {
     ...acting('hopTwice', [0, 'smile'], [0.2, 'bliss'], [0.68, STARRY], [0.8, 'awkward']),
@@ -526,7 +526,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armR: keys([0.22, 0.9], [0.34, -0.4], [0.48, 1], [0.63, -0.5], [0.72, 0.2]),
   }, {
     lift: keys([0.13, 0], [0.22, 0.08], [0.31, 0], [0.38, 0], [0.48, 0.12], [0.59, 0], [0.65, 0.02], [0.7, 0]),
-    dip: keys([0.09, 0.052], [0.16, -0.011], [0.33, 0.055], [0.41, -0.013], [0.48, -0.006], [0.62, 0.062], [0.71, -0.01], [0.8, 0.008]),
+    dip: keys([0.09, 0.03], [0.16, -0.011], [0.33, 0.032], [0.41, -0.013], [0.48, -0.006], [0.62, 0.038], [0.71, -0.01], [0.8, 0.008]),
     bend: keys([0.22, -3], [0.48, 3.5], [0.66, -1.5]),
   }, { stiffness: 2.2, lively: true, cues: [[0.2, { mark: 'note' }]] }),
   spin: action('spin', '转一圈', {
@@ -583,7 +583,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armR: keys([0.3, 0.8], [0.41, -0.8], [0.52, 0.2]),
   }, {
     lift: keys([0.18, 0], [0.31, 0.07], [0.35, 0.065], [0.4, 0]),
-    dip: keys([0.14, 0.023], [0.3, -0.013], [0.42, 0.062], [0.51, -0.007], [0.6, 0.01]),
+    dip: keys([0.14, 0.023], [0.3, -0.013], [0.42, 0.038], [0.51, -0.007], [0.6, 0.01]),
     x: keys([0.4, 0], [0.43, -3], [0.46, 3], [0.49, -2], [0.52, 0]),
   }, { mirror: true, stiffness: 2.4, lively: true, cues: [[0.41, { mark: 'vein' }], [0.54, { mark: 'dust' }]] }),
   sneeze: action('sneeze', '打喷嚏', {
@@ -596,7 +596,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armL: keys([0.42, 0.4], [0.55, -0.7], [0.68, 0.9], [0.8, 0.2]),
     armR: keys([0.42, 0.4], [0.55, -0.7], [0.68, 0.9], [0.8, 0.2]),
   }, {
-    dip: keys([0.18, -0.006], [0.24, -0.003], [0.36, -0.014], [0.5, -0.015], [0.55, 0.085], [0.63, 0.052], [0.7, -0.012], [0.8, 0.006]),
+    dip: keys([0.18, -0.006], [0.24, -0.003], [0.36, -0.014], [0.5, -0.015], [0.55, 0.032], [0.63, 0.018], [0.7, -0.012], [0.8, 0.006]),
     lift: keys([0.62, 0], [0.69, 0.05], [0.76, 0]),
   }, { stiffness: 2.2, lively: true, cues: [[0.54, { say: '哈啾！', burst: true }], [0.66, { mark: 'exclaimDouble' }], [0.8, { mark: 'sweat' }]] }),
   hiccup: action('hiccup', '打嗝', {
@@ -644,7 +644,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armL: keys([0.62, 0], [0.69, 0.9], [0.78, -0.2]),
     armR: keys([0.62, 0], [0.69, 0.9], [0.78, -0.2]),
   }, {
-    dip: keys([0.13, 0.021], [0.22, 0.003], [0.39, 0.046], [0.47, 0.014], [0.55, 0.031], [0.62, 0.084], [0.67, -0.016], [0.77, 0.012], [0.86, 0]),
+    dip: keys([0.13, 0.01], [0.22, 0.003], [0.39, 0.02], [0.47, 0.006], [0.55, 0.014], [0.62, 0.03], [0.67, -0.009], [0.77, 0.006], [0.86, 0]),
   }, { mirror: true, bodyFirst: true, lively: true, cues: [[0.12, { mark: 'zzz' }], [0.66, { mark: 'exclaim' }]] }),
   starryEyes: action('starryEyes', '眼睛发亮往前探', {
     ...acting('starryEyes', [0, 'surprised'], [0.22, STARRY], [0.72, 'awkward'], [0.86, 'serious']),
@@ -691,7 +691,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     x: keys([0.06, -2], [0.24, 12], [0.6, 11], [0.76, -2], [0.86, 0]),
     lift: keys([0.07, 0], [0.19, 0.08], [0.31, 0]),
     bend: keys([0.06, -1.5], [0.22, 5.5], [0.4, 3.5], [0.6, 3], [0.76, -1.5], [0.88, 0]),
-    dip: keys([0.06, 0.033], [0.17, -0.014], [0.34, 0.055], [0.46, -0.009], [0.56, 0.007]),
+    dip: keys([0.06, 0.033], [0.17, -0.014], [0.34, 0.036], [0.46, -0.009], [0.56, 0.007]),
   }, { mirror: true, stiffness: 2.2, lively: true, cues: [[0.34, { mark: 'dust' }]] }),
 }
 
@@ -892,7 +892,7 @@ function curtsy(name: 'curtsy' | 'curtsyLight', label: string, depth: number, kn
 
 export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.freeze({
   ...HANDS,
-  curtsy: curtsy('curtsy', '提裙礼', 1, 0.085, { cues: [[0.3, { swell: 0.5 }]] }),
+  curtsy: curtsy('curtsy', '提裙礼', 1, 0.061, { cues: [[0.3, { swell: 0.5 }]] }),
   curtsyLight: curtsy('curtsyLight', '轻提裙礼', 0.55, 0.05),
   nod: action('nod', '点头', { headY: keys([0.22, -0.9], [0.42, 0.2], [0.66, -0.55]), bodyY: peak(-0.25, 0.25) }, {
     dip: keys([0.26, 0.02], [0.45, 0], [0.68, 0.01]),
@@ -1059,7 +1059,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     dip: keys([0.13, 0.052], [0.4, -0.02], [0.65, -0.019], [0.85, 0.03], [0.96, -0.002]),
   }, { bodyFirst: true }),
   crouch: action('crouch', '小蹲', { bodyY: peak(-0.7, 0.4), lean: peak(0.25, 0.4), bust: through(-0.5, 0.25), headY: peak(-0.25, 0.4) }, {
-    dip: keys([0.35, 0.08], [0.7, -0.008]),
+    dip: keys([0.35, 0.058], [0.7, -0.008]),
   }, { stiffness: 1.6 }),
   deepCrouch: action('deepCrouch', '深蹲再站直', {
     bodyY: [[0, 0], [0.18, -1], [0.55, -0.9], [0.82, 0.2], [1, 0]],
@@ -1068,8 +1068,8 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     armL: hold(0.8, 0.18, 0.55),
     armR: hold(0.8, 0.18, 0.55),
   }, {
-    // As far down as the skirt can take up. The lowest point is only a moment.
-    dip: keys([0.18, 0.09], [0.3, 0.078], [0.55, 0.073], [0.82, -0.012], [0.92, 0.004]),
+    // Keep the shoes visible below the lowered hem.
+    dip: keys([0.18, 0.079], [0.3, 0.071], [0.55, 0.068], [0.82, -0.012], [0.92, 0.004]),
   }, { stiffness: 1.3 }),
   bow: action('bow', '鞠躬', {
     // Hinge forward at the hips first. The chin follows the chest in both directions.

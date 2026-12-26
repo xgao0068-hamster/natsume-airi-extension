@@ -72,6 +72,14 @@ describe('the cute actions (PRO-1247)', () => {
     }
   })
 
+  it.each(['hop', 'hopTwice', 'jumpBack', 'huffStomp', 'nodOff', 'sneeze'] as const)('%s: cushions the impact with a short knee dip (PRO-1493)', (name) => {
+    for (const random of [0, 0.999]) {
+      const depth = Math.max(...play(name, random).map(frame => frame.body.dip ?? 0))
+      expect(depth).toBeGreaterThan(0.025)
+      expect(depth).toBeLessThan(0.046)
+    }
+  })
+
   it('leaves the ground in a hop, by a share of her height', () => {
     const rise = (height: number) => Math.min(...play('hop', 0.5).map(frame => figureTransform(frame.body, height / 0.82, 'feet', 100, height).y))
     expect(rise(256)).toBeLessThan(-12)

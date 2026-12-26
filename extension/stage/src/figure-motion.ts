@@ -56,7 +56,7 @@ export const MAX_RISE = 0.02
 export const BELT = 0.47
 /** A turn comes in over this share under the belt, in the top of the skirt. */
 export const BELT_BAND = 0.14
-/** The hem of the skirt, as a share of her drawn height. A move down or aside is taken up between it and the belt. */
+/** The hem of the skirt, as a share of her drawn height. A lateral move fades between the belt and the hem. */
 export const HEM = 0.12
 /** The belt on the seat, as a share of the way from the seat line to the top of her head. */
 export const SEAT_BELT = 0.31
@@ -210,8 +210,9 @@ export function bandWeight(band: readonly [number, number], along: number): numb
  * none.
  *
  * What is over the belt turns about the middle of the belt and moves as one piece, so it keeps its shape.
- * Under the belt the turn goes out over a narrow band, and a move down or aside over the skirt. Under the hem
- * nothing moves. A carried body is the other way around: it is held at the top, and swings under the belt.
+ * Under the belt the turn fades over a narrow band and sway fades over the skirt. A standing dip
+ * carries the hem with the belt, leaving the legs and shoes to their own transforms.
+ * A carried body hangs from the grip and swings under the belt.
  *
  * `dip` and `sway` are in points of the window.
  */
@@ -230,9 +231,13 @@ export function createDeform(spec: DeformSpec, bend: number, dip = 0, sway = 0, 
   const angle = spec.down ? -bend : bend
   const belt = { x: spec.x, y: spec.y + sign * spec.length * (spec.down ? spec.turn[0] : spec.turn[1]) }
 
+  // Match the container translation even when a simultaneous turn requires
+  // per-vertex motion. Only a seated dip fades towards the support.
+  const kneeDip = moveDown !== 0 && spec.drop[0] === HEM
   const moved = (point: Point, turned: number, share: number): Point => {
+    const dyDip = kneeDip ? moveDown : moveDown * share
     if (angle === 0)
-      return { x: point.x + across + sway * share, y: point.y + moveDown * share }
+      return { x: point.x + across + sway * share, y: point.y + dyDip }
     const theta = angle * turned
     const cos = Math.cos(theta)
     const sin = Math.sin(theta)
@@ -240,12 +245,12 @@ export function createDeform(spec: DeformSpec, bend: number, dip = 0, sway = 0, 
     const dy = point.y - belt.y
     return {
       x: belt.x + dx * cos - dy * sin + across + sway * share,
-      y: belt.y + dx * sin + dy * cos + moveDown * share,
+      y: belt.y + dx * sin + dy * cos + dyDip,
     }
   }
 
   // Below this nothing has come in yet: a point stays, and no new one is made.
-  const fixed = spec.length * Math.min(bend === 0 ? Number.POSITIVE_INFINITY : spec.turn[0], moveDown === 0 && sway === 0 ? Number.POSITIVE_INFINITY : spec.drop[0])
+  const fixed = kneeDip ? 0 : spec.length * Math.min(bend === 0 ? Number.POSITIVE_INFINITY : spec.turn[0], moveDown === 0 && sway === 0 ? Number.POSITIVE_INFINITY : spec.drop[0])
 
   const deform: Deform = (point: Point): Point => {
     if (shift && !bend && !sway && !moveDown)
