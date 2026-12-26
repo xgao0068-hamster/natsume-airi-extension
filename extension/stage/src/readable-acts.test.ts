@@ -10,6 +10,17 @@ import { sampleAction, sampleBody } from './performer'
 const standing = ['shiver', 'recoil', 'sway', 'lookAround', 'bow', 'hairFlick', 'stretch', 'bigStretch', 'wave', 'puffChest', 'squirm', 'nodOff', 'stepDance'] as const
 
 describe('readable actions (PRO-1436)', () => {
+  it.each(['sway', 'dizzySway', 'stepDance', 'squirm', 'lookAround', 'wave', 'hiccup', 'yawning'] as const)('%s changes sides without rolling at the waist', (name) => {
+    const { tracks, body } = ACTIONS[name]
+    expect(tracks.headZ).toBeUndefined()
+    expect(tracks.bodyZ).toBeUndefined()
+    expect(body?.sway).toBeUndefined()
+    expect(body?.bend).toBeUndefined()
+    const shifts = body!.shift!.map(([, degrees]) => degrees)
+    expect(Math.min(...shifts)).toBeLessThan(0)
+    expect(Math.max(...shifts)).toBeGreaterThan(0)
+  })
+
   it.each(standing)('%s keeps both feet planted and the head within twelve degrees', (name) => {
     for (const key of ['x', 'tilt', 'bend', 'lift', 'sink'] as const)
       expect(ACTIONS[name].body?.[key], key).toBeUndefined()
@@ -18,14 +29,17 @@ describe('readable actions (PRO-1436)', () => {
   })
 
   it('shivers in shrinking strokes, recoils once and looks both ways', () => {
-    const across = (name: typeof standing[number], t: number) => sampleBody(name, ACTION_MS[name] * t).sway ?? 0
+    const across = (name: typeof standing[number], t: number) => {
+      const body = sampleBody(name, ACTION_MS[name] * t)
+      return body.sway ?? body.shift ?? 0
+    }
     const shakes = [0.17, 0.27, 0.37, 0.47, 0.57].map(t => across('shiver', t))
     for (const [i, value] of shakes.slice(1).entries())
       expect(value * shakes[i]!).toBeLessThan(-10)
     expect(Math.abs(shakes[4]!)).toBeLessThan(Math.abs(shakes[0]!))
     expect(across('recoil', 0.32)).toBeGreaterThan(9)
     for (const [name, far] of [['lookAround', 0.66], ['sway', 0.4], ['stepDance', 0.31]] as const)
-      expect(across(name, 0.2) * across(name, far), name).toBeLessThan(-20)
+      expect(across(name, 0.2) * across(name, far), name).toBeLessThan(-4)
   })
 
   it('leads the bow with the torso, holds it and follows it up with the chin', () => {
@@ -54,7 +68,7 @@ describe('readable actions (PRO-1436)', () => {
         expect(body.lift ?? 0).toBe(0)
         expect(body.x ?? 0).toBe(0)
         if ([1200, 1800].includes(at + DISPLAY_LEAD_MS))
-          expect(Math.abs((move === 'tap' ? values.headY : values.bodyZ) ?? 0)).toBeGreaterThan(0.45)
+          expect(Math.abs((move === 'tap' ? values.headY : body.shift) ?? 0)).toBeGreaterThan(0.45)
       }
     }
   })

@@ -64,10 +64,10 @@ describe('her waist and weight answer a tilt of the head (PRO-1285)', () => {
   })
 
   it('keeps her feet where they are in the moves of the three gestures', () => {
-    // A turn at the belt, a sway, and a dip move nothing at her soles. `x` would slide them.
+    // Weight transfers, turns at the belt and dips move nothing at her soles. `x` would slide them.
     for (const name of ['wave', 'chin', 'hips'] as const) {
       for (const key of Object.keys(ACTIONS[name].body ?? {}))
-        expect(['bend', 'sway', 'dip'], `${name} ${key}`).toContain(key)
+        expect(['bend', 'sway', 'shift', 'dip'], `${name} ${key}`).toContain(key)
     }
   })
 })
@@ -319,13 +319,13 @@ describe('the body takes part, far enough to be seen (PRO-1285)', () => {
   it('goes down and draws up into the wave, and sways with its beats, each less than the one before', () => {
     expect(span('wave', 'dip', 0, 260)[1]).toBeGreaterThanOrEqual(0.02)
     expect(span('wave', 'dip', 260, 700)[0]).toBeLessThanOrEqual(-0.015)
-    const beats = [span('wave', 'sway', 300, 650)[1], -span('wave', 'sway', 650, 1000)[0], span('wave', 'sway', 1000, 1350)[1]]
-    expect(beats[0]).toBeGreaterThanOrEqual(5)
-    expect(beats[0]).toBeLessThanOrEqual(6.2)
+    const beats = [span('wave', 'shift', 300, 650)[1], -span('wave', 'shift', 650, 1000)[0], span('wave', 'shift', 1000, 1350)[1]]
+    expect(beats[0]).toBeGreaterThanOrEqual(1.7)
+    expect(beats[0]).toBeLessThanOrEqual(2.3)
     expect(beats[1]).toBeLessThan(beats[0]!)
     expect(beats[2]).toBeLessThan(beats[1]!)
-    const [left, right] = span('wave', 'sway')
-    expect(Math.min(-left, right)).toBeGreaterThanOrEqual(2)
+    const [left, right] = span('wave', 'shift')
+    expect(Math.min(-left, right)).toBeGreaterThanOrEqual(1.3)
   })
 
   it('goes down and draws up for the hands on her hips, and then puts her weight on the other side', () => {
@@ -423,16 +423,17 @@ describe('the reactions of the report (PRO-1285)', () => {
 describe('the three gestures that had a tilt of the head only (PRO-1285)', () => {
   it.each(['wave', 'chin', 'hips'] as const)('%s: has eyes that go first, a body that follows, and a way back to rest', (name) => {
     const { tracks, body } = ACTIONS[name]
-    for (const channel of ['gazeX', 'headZ', 'bodyZ'] as const)
-      expect(tracks[channel], channel).toBeDefined()
-    expect(tracks.gazeX![1]![0]).toBeLessThan(tracks.headZ![1]![0])
+    const head = name === 'wave' ? tracks.headY! : tracks.headZ!
+    const weight = name === 'wave' ? body!.shift! : tracks.bodyZ!
+    expect(weight).toBeDefined()
+    expect(tracks.gazeX![1]![0]).toBeLessThan(head[1]![0])
     for (const track of [...Object.values(tracks), ...Object.values(body!)]) {
       expect(track[0]).toEqual([0, 0])
       expect(track.at(-1)).toEqual([1, 0])
       expect(track.map(point => point[0])).toEqual([...track.map(point => point[0])].sort((a, b) => a - b))
     }
     // The head changes its mind once or twice before it comes back: it is not one hold.
-    const turns = tracks.headZ!.slice(1, -1).map((point, index, all) => index === 0 ? 0 : Math.sign(point[1] - all[index - 1]![1])).filter(Boolean)
+    const turns = head.slice(1, -1).map((point, index, all) => index === 0 ? 0 : Math.sign(point[1] - all[index - 1]![1])).filter(Boolean)
     expect(turns.filter((sign, index) => index > 0 && sign !== turns[index - 1]).length).toBeGreaterThanOrEqual(2)
   })
 
@@ -488,14 +489,14 @@ describe('the idle time is livelier (PRO-1285)', () => {
     let last = 0
     for (let at = 0; at <= 26_000; at += 20) {
       const frame = breath.step(at, { face: undefined, mayShift: true, eyesAt: at >= eyesAt ? eyesAt : undefined })!
-      if (frame.bodyZ !== 0)
+      if (frame.shift !== 0)
         started ??= at
-      most = Math.max(most, Math.abs(frame.waist ?? 0))
-      last = frame.waist ?? 0
+      most = Math.max(most, Math.abs(frame.shift))
+      last = frame.shift
     }
     expect(started!).toBeGreaterThanOrEqual(eyesAt + SHIFT_CLEAR_MS)
-    expect(most).toBeCloseTo(WAIST_SWAY, 3)
-    expect(last).toBe(0)
+    expect(most).toBeCloseTo(1.3 + WAIST_SWAY, 3)
+    expect(Math.abs(last)).toBeCloseTo(1.3, 6)
   })
 
   const shut = (values: ChannelValues) => (values.eyeOpenL ?? 0) < -0.5

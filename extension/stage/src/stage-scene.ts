@@ -71,7 +71,8 @@ import { createSpeedLines } from './speed-lines'
 import { contactShadow, createShadowFade } from './shadow'
 import { isTextureSwitch, TEXTURE_EVENT } from './texture-events'
 import { crossfadeDuration, Crossfader, isThrowSwitch, QUICK_LEAD_MS, swapWeight, THROW_SWITCH_MS, TURN_LEAD_MS, TURN_RISE_MS, turnAlignment } from './crossfade'
-import { BELT, BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, IDENTITY, isStill, keepInWindow, partOfMesh, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
+import { BELT, BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, IDENTITY, isStill, keepInWindow, partOfMesh, pivotOf, REDUCED_FIGURE_SCALE, shiftAngle, transformPoint, turnAbout } from './figure-motion'
+import { dressDeform, measureSkeleton, supportBody } from './skeleton'
 import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
 import { afterLoad, artGoesWith, clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, sipMouthLimit, SWAP_FADE_MS, SWAP_SINK, wantedPoseOf } from './gesture'
@@ -449,6 +450,7 @@ export class StageScene {
 
   /** The bend of the figure now. */
   private deform: Deform | undefined
+  private transfer: Point | undefined
   private readonly bend = createMeshBender()
   /** The points of each model as its last draw moved them. The hit mask follows them. */
   private readonly captures = new WeakMap<Model, MeshCapture>()
@@ -597,6 +599,7 @@ export class StageScene {
     this.loop.pace = next
   }
   private readonly breath = createBreath({ reducedMotion: prefersReducedMotion() })
+  private counterRoll: number | undefined
   private breathFrame: Readonly<BreathFrame> | undefined
   /** How she moves to a song or during a play. See `groove.ts`. */
   private readonly groove = createGroove({ reducedMotion: prefersReducedMotion() })
@@ -962,7 +965,7 @@ export class StageScene {
       // Last, so that nothing goes past what the art of the pose can show.
       const hands = loaded.pose === 'standing' && loaded.angle.switchId === 0 && this.motion.state === 'standing' ? this.frame.hands : undefined
       const limits = hands ? coverLimits(hands) : limitsOf(loaded.pose)
-      air ? clampPose(core, AIR_LIMITS) : this.performer.limitPose(core, this.frameTime, limits)
+      air ? clampPose(core, AIR_LIMITS) : this.performer.limitPose(core, this.frameTime, limits, this.counterRoll)
       const change = this.crossfader.layers
       const role = change?.top === loaded.model ? 'over' : change?.below === loaded.model ? 'under' : 'alone'
       this.handover.write(core, loaded.model, role, this.frameTime, places)
@@ -970,6 +973,8 @@ export class StageScene {
         writeStandingHands(core, hands)
         clampPose(core, limits)
       }
+      if (this.counterRoll !== undefined || air || loaded.pose === 'carry')
+        core.setParameterValueById('ParamBodyAngleZ', 0)
       // The library puts the parameters back after the update, so the tilt is read here: the one of the meshes.
       if (loaded.hair?.perUnit)
         loaded.tilt = core.getParameterValueById('ParamAngleZ')
@@ -979,17 +984,22 @@ export class StageScene {
       }
     })
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
+    ;(core as unknown as { update: () => void }).update()
+    const skeleton = measureSkeleton(drawables, loaded.pose, loaded.angle.yawDeg === 0)
     const draw = internalModel.draw.bind(internalModel)
     const memory = createBendMemory()
     /** Whether the last bend was left out. */
     let bentAgain = false
+    let placed: Point | undefined
     /** When this model was drawn last: the moves of a model that was away are old. */
     let drawnAt = Number.NEGATIVE_INFINITY
     internalModel.draw = (gl: WebGLRenderingContext) => {
       const toWindow = this.toFigure(loaded.model)
       // While her body goes very slowly, the moves of the last bend are added to the new places of the meshes,
       // and nothing is worked out. Not twice in a row.
-      const again: boolean = this.bendCalm && !bentAgain && this.frameTime - drawnAt < BEND_HELD_MS && memory.holds(toWindow)
+      const sameFeet = placed?.x === this.transfer?.x && placed?.y === this.transfer?.y
+      placed = this.transfer
+      const again: boolean = sameFeet && this.bendCalm && !bentAgain && this.frameTime - drawnAt < BEND_HELD_MS && memory.holds(toWindow)
       bentAgain = again
       drawnAt = this.frameTime
       if (again)
@@ -998,7 +1008,7 @@ export class StageScene {
       let deform: Deform | undefined
       if (!again) {
         let done = this.meter.start('shape')
-        hair = this.shapeHairOf(loaded) ?? this.paintedOf(loaded)
+        hair = skeleton(toWindow, this.shapeHairOf(loaded) ?? this.paintedOf(loaded))
         done()
         done = this.meter.start('deform')
         deform = this.deformOf(loaded)
@@ -1243,16 +1253,7 @@ export class StageScene {
     else if (loaded.seatCloth && this.skirtOn && this.soft.seat !== 0) {
       cloth = createClothDeform(clothLines(loaded.seatCloth, this.toFigure(loaded.model)), { puff: this.soft.seat, sway: 0, hair: 0 }, this.size.height / DESIGN_SIZE.height)
     }
-    const both: Deform | undefined = cloth && figure ? (point: Point) => figure(cloth(point)) : cloth ?? figure
-    const parts = loaded.bodyParts
-    if (!both || !parts)
-      return both
-    const whole: Deform = Object.assign((point: Point) => both(point), { top: both.top })
-    const arm = figure?.arm
-    const leg = figure?.leg
-    return Object.assign((point: Point) => whole(point), {
-      forMesh: (drawable: number) => parts[drawable] === 'arm' ? arm : parts[drawable] === 'leg' ? leg : whole,
-    })
+    return dressDeform(loaded.bodyParts, figure, cloth, this.transfer)
   }
 
   /** Moves the springs of the skirt by what her waist and her window do. */
@@ -1273,7 +1274,7 @@ export class StageScene {
       nowMs: this.frameTime,
       moved: { x: (now.x - waist.x) / scale, y: (now.y - waist.y) / scale },
       speed: { x: speed.x / scale, y: speed.y / scale },
-      turn: this.figureNow.bend,
+      turn: this.figureNow.bend + (this.figureNow.shift ?? 0),
     })
   }
 
@@ -1699,7 +1700,7 @@ export class StageScene {
       const rect = support === 'seat' && geometry ? { ...bodyRect, height: geometry.sit.bottom - bodyRect.y } : bodyRect
       this.figurePivot = pivotOf(support, rect, geometry)
       const spec = deformSpecOf(support, rect, geometry)
-      const offsets = { ...this.frame.body }
+      const offsets = supportBody(this.frame.body, support, this.performer.deepDip)
       if (this.swapDown && !this.reducedMotion) {
         // Gestures already have their own deeper dip. Never add the two.
         if (support === 'feet' || support === 'seat')
@@ -1718,10 +1719,13 @@ export class StageScene {
         if (added !== undefined)
           offsets[key] = (offsets[key] ?? 0) + added
       }
+      if (support === 'feet' && this.breathFrame?.shift)
+        offsets.shift = (offsets.shift ?? 0) + this.breathFrame.shift
+      const thrown = supportBody(this.thrown.body, support, false)
       if (this.previewPose?.bend)
         offsets.bend = (offsets.bend ?? 0) + this.previewPose.bend
       for (const key of BODY_KEYS) {
-        const added = this.thrown.body[key]
+        const added = thrown[key]
         if (added !== undefined)
           offsets[key] = (offsets[key] ?? 0) + added
       }
@@ -1730,13 +1734,13 @@ export class StageScene {
         offsets.tilt = (offsets.tilt ?? 0) + this.weight.hang * 180 / Math.PI * share
       if (support === 'feet' || support === 'seat') {
         if (this.weight.lean !== 0)
-          offsets.bend = (offsets.bend ?? 0) + this.weight.lean * share
+          offsets.shift = (offsets.shift ?? 0) + this.weight.lean * share * 0.42
         // A knee under 0 gives: her upper body goes down.
         if (this.weight.knee !== 0)
           offsets.dip = (offsets.dip ?? 0) - this.weight.knee * share
       }
       // The lean of a walk bends her over her feet. It goes on while she turns back, as it comes out.
-      const walkBend = support === 'feet' ? this.walkLook.bend : 0
+      const walkBend = support === 'feet' ? Math.max(-1.8, Math.min(1.8, this.walkLook.bend)) : 0
       if (walkBend !== 0)
         offsets.bend = (offsets.bend ?? 0) + walkBend
       // While she walks, only her window moves her: a shift of the figure would slide her feet. The bend of her
@@ -1749,7 +1753,7 @@ export class StageScene {
       // The swing turns her and the seat by the same angle about the same point.
       if (this.weight.swing !== 0 && this.onBoard && support === 'seat' && this.hang)
         next = turnAbout(next, this.figurePivot, this.hang, this.weight.swing)
-      deform = createDeform(spec, next.bend, next.dip, next.sway)
+      deform = createDeform(spec, next.bend, next.dip, next.sway, next.shift)
       this.bendOf = { spec, bend: next.bend }
     }
     this.figureNow = next
@@ -1758,7 +1762,13 @@ export class StageScene {
     this.applyShadow(support)
     const origin = isStill(next) ? { x: 0, y: 0 } : this.figurePivot
     this.figure.pivot.set(origin.x, origin.y)
-    this.figure.position.set(origin.x + next.x, origin.y + next.y)
+    // A weight transfer is a translation for all but the legs. Move the
+    // container once, leaving the logical pose for shadows, hair and marks.
+    this.transfer = support === 'feet' && !next.sway && !next.bend && !this.headDrop(this.shown?.pose)
+      ? deform?.arm?.({ x: 0, y: 0 })
+      : undefined
+    const placement = this.transfer ? transformPoint(next, { x: 0, y: 0 }, this.transfer) : next
+    this.figure.position.set(origin.x + placement.x, origin.y + placement.y)
     this.figure.rotation = next.angle
   }
 
@@ -2053,15 +2063,22 @@ export class StageScene {
     // While she walks, and until she stands firm again, a song does not move her: the two do not add up.
     const offGround = this.motion.state !== 'standing' && this.motion.state !== 'sitting'
     const onHerWay = this.walkLook.walking || this.walkView.turning || this.walkView.wobbling
-    this.grooveFrame = this.groove.step(this.frameTime, offGround || onHerWay || this.frame.gesture !== undefined || this.performer.dancing)
+    this.grooveFrame = this.groove.step(
+      this.frameTime, offGround || onHerWay || this.frame.gesture !== undefined || this.performer.dancing, this.motion.state === 'sitting',
+    )
     for (const [channel, value] of Object.entries(this.grooveFrame.values) as Array<[keyof ChannelValues, number]>)
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
     this.breathFrame = this.breath.step(this.frameTime, {
       face: strongestFace(this.performer.faces),
-      mayShift: this.motion.state === 'standing' && !this.performer.holdsWeight(this.frameTime)
+      mayShift: this.motion.state === 'standing' && this.frame.body.shift === undefined && !this.groove.awake && !this.performer.holdsWeight(this.frameTime)
         && !this.calm && !this.walkLook.walking && !this.walkView.turning && !this.headDrop(this.shown?.pose),
       eyesAt: this.performer.eyesAt,
     })
+    const action = this.frame.body.shift
+    const beat = this.grooveFrame.body.shift
+    this.counterRoll = undefined
+    if (!offGround && !onHerWay && (action !== undefined || beat !== undefined || this.breathFrame?.shift))
+      this.counterRoll = this.motion.state === 'sitting' ? shiftAngle((action ?? 0) + (beat ?? 0), true) : 0
     this.drawn = this.drawnFace.step({
       nowMs: this.frameTime,
       face: this.performer.wantedFace(this.frameTime),

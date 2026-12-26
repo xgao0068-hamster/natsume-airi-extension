@@ -51,7 +51,7 @@ const FACE_MOODS: Readonly<Partial<Record<FaceName, BreathMood>>> = Object.freez
 export const CALM_SPREAD = { periodMs: 360, depth: 0.1 }
 const BREATHS_PER_CHANGE = { least: 3, spread: 3 }
 /** As her weight goes over, her waist goes with it this much, and comes back as she breathes out. */
-export const WAIST_SWAY = 0.045
+export const WAIST_SWAY = 0.25
 const WAIST_MS = 2400
 /** Her weight does not start to move this soon after her eyes did. */
 export const SHIFT_CLEAR_MS = 500
@@ -83,15 +83,11 @@ export interface BreathFrame {
   bust: number
   bodyY: number
   headY: number
-  bodyZ: number
-  headZ: number
-  /** `ParamWeightShift`, from -1 to 1. A model that has it takes it, and no `bodyZ` and `headZ`. */
-  weight?: number
-  /** A sway of the waist while her weight goes over, for `ParamBodyAngleZ` of every model. */
-  waist?: number
+  /** Ankle angle in degrees, including the small settling motion. */
+  shift: number
 }
 
-export const NO_BREATH: Readonly<BreathFrame> = Object.freeze({ breath: 0, bust: 0, bodyY: 0, headY: 0, bodyZ: 0, headZ: 0 })
+export const NO_BREATH: Readonly<BreathFrame> = Object.freeze({ breath: 0, bust: 0, bodyY: 0, headY: 0, shift: 0 })
 
 export interface BreathInput {
   /** The face that shows the most, if any. */
@@ -174,10 +170,7 @@ export function createBreath(options: { reducedMotion?: boolean, random?: () => 
         bust: (chest - 0.5) * depth * 0.14,
         bodyY: (chest - 0.5) * depth * 0.05,
         headY: (chest - 0.5) * depth * 0.02,
-        bodyZ: weight * 0.13,
-        headZ: -weight * 0.05,
-        weight,
-        waist,
+        shift: weight * 1.3 + waist,
       }
     },
   }
@@ -198,8 +191,6 @@ const ADDED = Object.freeze([
   ['ParamBustY', 'bust'],
   ['ParamBodyAngleY', 'bodyY'],
   ['ParamAngleY', 'headY'],
-  ['ParamBodyAngleZ', 'bodyZ'],
-  ['ParamAngleZ', 'headZ'],
 ] as const)
 
 /** Writes a frame of the breath, over what the motions wrote. It goes before the physics. */
@@ -211,17 +202,8 @@ export function writeBreath(core: BreathCore, frame: Readonly<BreathFrame>): voi
   // The breath of the motion of the art is replaced, or two rhythms would run at once.
   if (indexOf('ParamBreath') !== undefined)
     core.setParameterValueById('ParamBreath', frame.breath)
-  // Art with a parameter for the weight moves the hips, with both soles on the ground. Without it the body tilts.
-  const shifts = frame.weight !== undefined && indexOf('ParamWeightShift') !== undefined
-  if (shifts)
-    core.setParameterValueById('ParamWeightShift', frame.weight!)
-  const waistAt = indexOf('ParamBodyAngleZ')
-  if (waistAt !== undefined && frame.waist)
-    core.addParameterValueById('ParamBodyAngleZ', frame.waist * core.getParameterMaximumValue(waistAt))
   for (const [id, key] of ADDED) {
     const index = indexOf(id)
-    if (shifts && (key === 'bodyZ' || key === 'headZ'))
-      continue
     if (index !== undefined && frame[key] !== 0)
       core.addParameterValueById(id, frame[key] * core.getParameterMaximumValue(index))
   }

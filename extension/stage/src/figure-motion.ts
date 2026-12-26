@@ -4,7 +4,7 @@
  *
  * Her bones do not give (PRO-1345). Nothing here scales her, so her head, her torso, her arms, her legs, and
  * her shoes keep their lengths and widths in every frame. What is over the belt moves as one rigid piece, the
- * skirt takes up the difference, and under its hem nothing moves at all (see `createDeform`). Only the
+ * skirt follows the hips, and the legs turn about the ankles (see `createDeform`). Only the
  * clothes and the hair are soft. The scene moves the points of the meshes so.
  *
  * The slide and the tilt turn about the point that she rests on: the feet while she stands, the seat while she
@@ -21,12 +21,13 @@
 import type { Rect, Size } from './geometry'
 import type { PoseGeometry } from './pose-anchors'
 
-export type BodyKey = 'x' | 'sway' | 'tilt' | 'bend' | 'dip' | 'lift' | 'sink'
+export type BodyKey = 'x' | 'shift' | 'sway' | 'tilt' | 'bend' | 'dip' | 'lift' | 'sink'
 
 /**
  * The offsets of an action from her rest.
  *
  * - `x`: to the right, in points of the design window.
+ * - `shift`: weight transfer in degrees at the ankles or the seat.
  * - `sway`: what is over her belt to the right, in the same points, over legs that stay.
  * - `tilt`: in degrees. Above 0 the top goes to the right.
  * - `bend`: the turn of the upper body at the belt, in degrees. Above 0 the far end goes to the right.
@@ -35,14 +36,14 @@ export type BodyKey = 'x' | 'sway' | 'tilt' | 'bend' | 'dip' | 'lift' | 'sink'
  */
 export type BodyValues = Partial<Record<BodyKey, number>>
 
-export const BODY_KEYS: readonly BodyKey[] = Object.freeze(['x', 'sway', 'tilt', 'bend', 'dip', 'lift', 'sink'])
+export const BODY_KEYS: readonly BodyKey[] = Object.freeze(['x', 'shift', 'sway', 'tilt', 'bend', 'dip', 'lift', 'sink'])
 
 /** The frame that the numbers of the tracks are written for: that of her window at the size 0.6 (see `stage-frame.ts`). */
 export const DESIGN_SIZE = Object.freeze({ width: 216, height: 312 })
 /** With reduced motion, the transform goes this much of the way. */
 export const REDUCED_FIGURE_SCALE = 0.3
 /** Below this, a value is no offset. */
-export const BODY_EPSILON: Readonly<Record<BodyKey, number>> = Object.freeze({ x: 0.05, sway: 0.05, tilt: 0.02, bend: 0.05, dip: 0.001, lift: 0.001, sink: 0.001 })
+export const BODY_EPSILON: Readonly<Record<BodyKey, number>> = Object.freeze({ x: 0.05, shift: 0.01, sway: 0.05, tilt: 0.02, bend: 0.05, dip: 0.001, lift: 0.001, sink: 0.001 })
 /** Half of the distance between the outer edges of her shoes, as a share of the width of the drawn body. */
 export const FOOT_HALF_WIDTH = 0.18
 /** The turn at the belt stays within this many degrees. A body with bones does not fold farther from the side. */
@@ -91,12 +92,14 @@ export interface FigureTransform {
   dip: number
   /** What is over the belt to the side, in points of the window. */
   sway?: number
+  /** Ankle rotation in radians. */
+  shift?: number
 }
 
 export const IDENTITY: Readonly<FigureTransform> = Object.freeze({ x: 0, y: 0, angle: 0, bend: 0, dip: 0 })
 
 export function isStill(transform: Readonly<FigureTransform>): boolean {
-  return transform.x === 0 && transform.y === 0 && transform.angle === 0 && transform.bend === 0 && transform.dip === 0 && !transform.sway
+  return transform.x === 0 && transform.y === 0 && transform.angle === 0 && transform.bend === 0 && transform.dip === 0 && !transform.sway && !transform.shift
 }
 
 /** What she rests on. `air` is nothing: she turns about her middle. */
@@ -150,19 +153,24 @@ export type Deform = ((point: Point) => Point) & {
   arm?: Deform
   /** The move of a leg and a shoe. Without it they do not move at all. A carried body swings them. */
   leg?: Deform
+  shoe?: Deform
   /** The move of one mesh of a model, for a move that is not the same for all of them. */
   forMesh?: (drawable: number) => Deform | undefined
 }
 
 /** The parts of her that do not go by their height: see `partDeform`. */
-export type BodyPart = 'arm' | 'leg'
+export type BodyPart = 'torso' | 'arm' | 'leg' | 'shoe'
 
 /**
  * Which part a mesh of a model is, by its id. In the standing art a layer mesh is a heel of the side
  * directions, and in the other poses it is a hand or what the hand holds.
  */
 export function partOfMesh(id: string, pose: string): BodyPart | undefined {
-  if (/^ArtMesh(?:Footwear|Legwear|_leg)/.test(id))
+  if (/^ArtMesh(?:Topwear|Bottomwear$)/.test(id))
+    return 'torso'
+  if (/^ArtMeshFootwear/.test(id))
+    return 'shoe'
+  if (/^ArtMesh(?:Legwear|_leg)/.test(id))
     return 'leg'
   // The three models of a throw name their arms by the side alone.
   if (/^ArtMesh(?:Handwear|_left_|_right_)/.test(id))
@@ -171,18 +179,20 @@ export function partOfMesh(id: string, pose: string): BodyPart | undefined {
   if (/^ArtMesh(?:(?:Upper|Forearm|Cuff)[LR]|[LR](?:RestPalm|(?:Front|Back)(?:Palm|(?:Thumb|Index|Middle|Ring|Pinky)(?:Base|Tip))))$/.test(id))
     return 'arm'
   if (/^ArtMeshLayer/.test(id))
-    return pose === 'standing' ? 'leg' : 'arm'
+    return pose === 'standing' ? 'shoe' : 'arm'
   return undefined
 }
 
 /**
- * The move of a part. A leg and a shoe of a body that stands, sits, or flies do not move at all. An arm goes
+ * The move of a part. Only legs turn about the ankles. Shoes stay planted. An arm goes
  * with the upper body as one piece. All else goes by its height.
  */
 export function partDeform(deform: Deform, part: BodyPart | undefined): Deform | undefined {
+  if (part === 'shoe')
+    return deform.shoe
   if (part === 'leg')
     return deform.leg
-  return part === 'arm' ? deform.arm ?? deform : deform
+  return part === 'arm' || part === 'torso' ? deform.arm ?? deform : deform
 }
 
 function smooth(value: number): number {
@@ -205,22 +215,31 @@ export function bandWeight(band: readonly [number, number], along: number): numb
  *
  * `dip` and `sway` are in points of the window.
  */
-export function createDeform(spec: DeformSpec, bend: number, dip = 0, sway = 0): Deform | undefined {
+export function createDeform(spec: DeformSpec, bend: number, dip = 0, sway = 0, shift = 0): Deform | undefined {
   const moveDown = spec.down ? 0 : dip
-  if ((bend === 0 && moveDown === 0 && sway === 0) || !(spec.length > 0))
+  if ((bend === 0 && moveDown === 0 && sway === 0 && shift === 0) || !(spec.length > 0))
     return undefined
+  // The ankle is 6% of the front model's height above the sole. A single
+  // rotation carries the leg to the hidden hip. Everything above it and the
+  // entire skirt travel the same distance, independent of vertex height.
+  const ankle = spec.y - 0.06 * spec.length
+  const sinShift = Math.sin(shift)
+  const cosShift = Math.cos(shift)
+  const across = (BELT - 0.06) * spec.length * sinShift
   const sign = spec.down ? 1 : -1
   const angle = spec.down ? -bend : bend
   const belt = { x: spec.x, y: spec.y + sign * spec.length * (spec.down ? spec.turn[0] : spec.turn[1]) }
 
   const moved = (point: Point, turned: number, share: number): Point => {
+    if (angle === 0)
+      return { x: point.x + across + sway * share, y: point.y + moveDown * share }
     const theta = angle * turned
     const cos = Math.cos(theta)
     const sin = Math.sin(theta)
     const dx = point.x - belt.x
     const dy = point.y - belt.y
     return {
-      x: belt.x + dx * cos - dy * sin + sway * share,
+      x: belt.x + dx * cos - dy * sin + across + sway * share,
       y: belt.y + dx * sin + dy * cos + moveDown * share,
     }
   }
@@ -229,21 +248,34 @@ export function createDeform(spec: DeformSpec, bend: number, dip = 0, sway = 0):
   const fixed = spec.length * Math.min(bend === 0 ? Number.POSITIVE_INFINITY : spec.turn[0], moveDown === 0 && sway === 0 ? Number.POSITIVE_INFINITY : spec.drop[0])
 
   const deform: Deform = (point: Point): Point => {
+    if (shift && !bend && !sway && !moveDown)
+      return { x: point.x + across, y: point.y }
     const s = (point.y - spec.y) * sign
     if (s <= fixed)
-      return point
+      return shift ? { x: point.x + across, y: point.y } : point
     const along = s / spec.length
     return moved(point, bandWeight(spec.turn, along), bandWeight(spec.drop, along))
   }
   if (spec.down) {
     // A carried body hangs from its top: its arms stay with it, and its legs swing.
     deform.arm = point => point
-    deform.leg = deform
+    deform.shoe = deform
   }
   else {
     deform.arm = point => moved(point, 1, 1)
   }
+  deform.leg = spec.down ? deform : !shift ? undefined : ({ x, y }) => ({
+    x: spec.x + (x - spec.x) * cosShift - (y - ankle) * sinShift,
+    y: ankle + (x - spec.x) * sinShift + (y - ankle) * cosShift,
+  })
   return deform
+}
+
+// A seat supports the pelvis directly. Only the small seated tilt needs a
+// counter-rotation at the neck. A standing transfer leaves the head level.
+export function shiftAngle(degrees: number, seated: boolean): number {
+  const limit = seated ? 4.5 : 6.35
+  return Math.max(-limit, Math.min(limit, degrees))
 }
 
 /**
@@ -259,7 +291,8 @@ export function figureTransform(
   bodyWidth: number,
   bodyHeight = windowHeight * USUAL_HEIGHT_FILL,
 ): FigureTransform {
-  const angle = (values.tilt ?? 0) * Math.PI / 180
+  const shift = shiftAngle(values.shift ?? 0, support === 'seat') * Math.PI / 180
+  const angle = (values.tilt ?? 0) * Math.PI / 180 + (support === 'seat' ? shift : 0)
   const roll = support === 'feet' && angle !== 0 ? -Math.abs(Math.sin(angle)) * bodyWidth * FOOT_HALF_WIDTH : 0
   // A spring swings past its rest: a landing does not go through the ground, and coming up does not hop.
   const rise = support === 'feet' ? (Math.max(0, values.lift ?? 0) - Math.max(0, values.sink ?? 0)) * bodyHeight : 0
@@ -270,6 +303,7 @@ export function figureTransform(
     angle,
     bend: (held.bend ?? 0) * Math.PI / 180,
     dip: (held.dip ?? 0) * bodyHeight || 0,
+    ...(shift && support === 'feet' ? { shift } : {}),
     ...(values.sway ? { sway: values.sway * windowHeight / DESIGN_SIZE.height } : {}),
   }
 }
@@ -344,8 +378,13 @@ export function keepInWindow(transform: Readonly<FigureTransform>, pivot: Point,
   const { spec, free = false, pinned = false } = options
   const above = pivot.y - body.y
 
-  const measure = (x: number): Rect => transformedBounds({ ...result, x }, pivot, body, spec && createDeform(spec, result.bend, result.dip, result.sway))
+  const measure = (x: number): Rect => transformedBounds({ ...result, x }, pivot, body, spec && createDeform(spec, result.bend, result.dip, result.sway, result.shift))
   let bounds = measure(result.x)
+  // Shorten a weight transfer before a window correction can slide the shoes.
+  for (let step = 0; step < 12 && result.shift && (bounds.x < 0 || bounds.x + bounds.width > window.width); step += 1) {
+    result.shift *= 0.7
+    bounds = measure(result.x)
+  }
   // A bend gives way before she slides, so that the feet stay where they are.
   for (let step = 0; step < 12 && result.bend !== 0 && (bounds.x < 0 || bounds.x + bounds.width > window.width); step += 1) {
     result.bend *= 0.8
