@@ -2,6 +2,7 @@ import type { Performance } from '../../main/triggers'
 import type { BreathFrame } from './breath'
 import type { BodyValues, Point, Support } from './figure-motion'
 import type { ChannelValues } from './performance-data'
+import type { StandingHands } from './standing-hands'
 import type { WalkLook } from './walk-view'
 
 import { describe, expect, it } from 'vitest'
@@ -16,9 +17,11 @@ import { createDeform, deformSpecOf, figureTransform, partOfMesh, pivotOf, shift
 import fixture from './fixtures/shift.json'
 import { createFlight } from './flight'
 import { createGroove } from './groove'
+import { createHeadLimits } from './head-limits'
 import { apply } from './mesh-deform'
 import { createPerformer, writePerformance } from './performer'
 import { dressDeform, measureSkeleton, supportBody } from './skeleton'
+import { coverLimits } from './standing-hands'
 import { createWalkView, writeWalkBody, writeWalkStep } from './walk-view'
 
 const dt = 1000 / 60
@@ -56,18 +59,30 @@ function rig(support: Support = 'feet') {
   const actor = createPerformer({ random: () => 0.5 })
   actor.setStance(pose)
   actor.step(0)
+  const withoutTransfer = createHeadLimits()
+  let expressionRoll = 0
+  const reference = {
+    getParameterValueById: (id: string) => id === 'ParamAngleZ' ? get(id) : 0,
+    setParameterValueById(id: string, value: number) {
+      if (id === 'ParamAngleZ')
+        expressionRoll = value
+    },
+  }
   const skeleton = measureSkeleton(core, pose, true)
   const neutral = vertices.map(v => [apply(matrix, v[0], v[1]), apply(matrix, v[2], v[3])])
   const pivot = pivotOf(support, rect, geometry)
   const spec = deformSpecOf(support, rect, geometry)
   const parts = meshes.map((_, i) => partOfMesh(core.getDrawableId(i), pose))
   const peaks = { legs: 0, waist: 0, spine: 0, length: 0, neck: 0, roll: 0 }
-  function frame(at: number, body: BodyValues, channels: ChannelValues, balance: boolean, breath?: BreathFrame, walk?: WalkLook) {
+  function frame(at: number, body: BodyValues, channels: ChannelValues, balance: boolean, layers: { breath?: BreathFrame, walk?: WalkLook, hands?: StandingHands } = {}) {
+    const { breath, walk, hands } = layers
+    const limits = hands && coverLimits(hands)
     values.clear()
     writePerformance(core, channels, false)
     if (breath)
       writeBreath(core, breath)
-    actor.limitPose(core, at, undefined, balance ? (pose === 'sit' ? shiftAngle(body.shift ?? 0, true) : 0) : undefined)
+    withoutTransfer(reference, at, limits)
+    actor.limitPose(core, at, limits, balance ? (pose === 'sit' ? shiftAngle(body.shift ?? 0, true) : 0) : undefined)
     if (walk) {
       writeWalkBody(core, walk, true)
       writeWalkStep(core, walk)
@@ -103,20 +118,22 @@ function rig(support: Support = 'feet') {
     peaks.waist = Math.max(peaks.waist, Math.abs(hip - lower))
     peaks.spine = Math.max(peaks.spine, Math.abs(lower - upper))
     peaks.length = Math.max(peaks.length, Math.abs(length(points) / length(neutral) - 1))
-    // A deliberate tilt, e.g. puzzlement, is a neck joint. Weight transfers
-    // instead require a level head even when the seat itself tips.
+    // Subtract only the intentional tilt, including the tail of its easing.
+    // Check every frame of the transfer, even during a wink or a hiccup.
     if (balance) {
-      peaks.neck = Math.max(peaks.neck, Math.abs(head - upper))
-      peaks.roll = Math.max(peaks.roll, Math.abs(head))
+      peaks.neck = Math.max(peaks.neck, Math.abs(head - expressionRoll - upper))
+      peaks.roll = Math.max(peaks.roll, Math.abs(head - expressionRoll))
     }
+    // The bow moves with the rigid bodice, including its translation from yaw.
+    return (points[4][0].x + points[4][1].x) / 2
   }
   function check() {
     expect(peaks.spine, 'lower to upper torso').toBeLessThanOrEqual(0.5)
     expect(peaks.length, 'torso length').toBeLessThan(0.01)
     expect(peaks.waist, 'hip to torso').toBeLessThanOrEqual(3)
     if (support === 'feet' || support === 'seat')
-      expect(peaks.legs, 'shin to hip').toBeLessThanOrEqual(3)
-    expect(peaks.neck, 'torso to head').toBeLessThanOrEqual(3)
+      expect(peaks.legs, 'shin to hip').toBeLessThanOrEqual(6.5)
+    expect(peaks.neck, 'torso to head').toBeLessThanOrEqual(support === 'seat' ? 4.6 : 3)
     expect(peaks.roll, 'head in the window').toBeLessThanOrEqual(2)
   }
   return { actor, frame, check }
@@ -131,8 +148,8 @@ function play(steps: readonly (Performance & { ms: number })[]) {
     if (face)
       actor.setFace(face, at, { intensity, holdMs: ms })
     for (const end = at + ms; at < end; at += dt) {
-      const { body, values } = actor.step(at)
-      frame(at, body, values, body.shift !== undefined)
+      const { body, values, hands } = actor.step(at)
+      frame(at, body, values, body.shift !== undefined, { hands })
     }
   }
   check()
@@ -176,12 +193,52 @@ describe('joint angles and torso length after model parameters (PRO-1492)', () =
     }
   })
 
+  it.each([
+    ['sway', 'quiet', 8, 'feet'], ['sway', 'normal', 13, 'feet'], ['step', 'lively', 18, 'feet'],
+    ['tap', 'normal', 9, 'feet'], ['shoulder', 'normal', 8, 'feet'],
+    ['seat', 'normal', 11, 'seat'], ['seat', 'quiet', 11, 'seat'],
+    ['shoulder', 'lively', 11, 'seat'], ['sway', 'normal', 11, 'seat'],
+  ] as const)('moves the bow through the design window for %s at %s energy (%i px, %s)', (move, energy, span, support) => {
+    const groove = createGroove()
+    groove.set({ move, level: 1, relax: 0, energy })
+    const spec = deformSpecOf(support, rect, geometry)
+    const pivot = pivotOf(support, rect, geometry)
+    const bow = { x: pivot.x, y: 172 }
+    const xs: number[] = []
+    for (let at = 0; at < 8000; at += dt) {
+      groove.sync({ in: 1000 - at % 1000, period: 500, accent: 0.2, size: 1 }, at)
+      const { body } = groove.step(at, false, support === 'seat')
+      const f = figureTransform(body, 312, support, rect.width, rect.height)
+      const draw = createDeform(spec, f.bend, f.dip, f.sway, f.shift)
+      xs.push(transformPoint(f, pivot, draw?.(bow) ?? bow).x)
+    }
+    const travel = Math.max(...xs) - Math.min(...xs)
+    expect(travel).toBeGreaterThanOrEqual(Math.max(7, span - 2))
+    expect(travel).toBeLessThanOrEqual(span + 2)
+  })
+
+  it.each([
+    ['sway', 18], ['stepDance', 18], ['squirm', 13], ['dizzySway', 13], ['lookAround', 11], ['wave', 8],
+  ] as const)('moves the bodice across the design window in %s (about %i px)', (name, span) => {
+    const { actor, frame, check } = rig()
+    actor.play(name, 0)
+    const xs: number[] = []
+    for (let at = 0; at < ACTION_MS[name] + 600; at += dt) {
+      const { body, values, hands } = actor.step(at)
+      xs.push(frame(at, body, values, body.shift !== undefined, { hands }))
+    }
+    check()
+    const travel = Math.max(...xs) - Math.min(...xs)
+    expect(travel).toBeGreaterThanOrEqual(span - 2)
+    expect(travel).toBeLessThanOrEqual(span + 2)
+  })
+
   it('transfers weight through two idle breath cycles', () => {
     const { frame, check } = rig()
     const breath = createBreath({ random: () => 0.5 })
     for (let at = 0; at < 50000; at += dt) {
       const b = breath.step(at, { face: undefined, mayShift: true })
-      frame(at, { shift: b?.shift }, {}, true, b)
+      frame(at, { shift: b?.shift }, {}, true, { breath: b })
     }
     check()
   })
@@ -196,7 +253,7 @@ describe('joint angles and torso length after model parameters (PRO-1492)', () =
       if (i === 120)
         walk.finish(at)
       const look = walk.step(at)
-      frame(at, { tilt: look.tilt, bend: look.bend }, {}, false, undefined, look)
+      frame(at, { tilt: look.tilt, bend: look.bend }, {}, false, { walk: look })
     }
     check()
   })

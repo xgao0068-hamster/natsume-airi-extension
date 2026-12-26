@@ -50,17 +50,17 @@ describe('the breath (PRO-1256)', () => {
   it('moves her weight from one foot to the other now and then', () => {
     const frames = record(50_000)
     const at = (time: number) => frames.find(frame => frame.at === time)!
-    expect(at(20_000).bodyZ).toBe(0)
-    const first = at(FIRST_SHIFT_MS + 2000).bodyZ
-    expect(Math.abs(first)).toBeCloseTo(0.13, 6)
-    expect(at(2 * FIRST_SHIFT_MS + 2000).bodyZ).toBeCloseTo(-first, 6)
+    expect(at(20_000).shift).toBe(0)
+    const first = at(FIRST_SHIFT_MS + 2600).shift
+    expect(Math.abs(first)).toBeCloseTo(1.3, 6)
+    expect(at(2 * FIRST_SHIFT_MS + 2600).shift).toBeCloseTo(-first, 6)
   })
 
   it('stands straight again when she may not move her weight, and does not move it with reduced motion', () => {
     const left = record(30_000, undefined, {}, time => time < 25_000)
-    expect(left.at(-1)!.bodyZ).toBe(0)
+    expect(left.at(-1)!.shift).toBe(0)
     for (const frame of record(60_000, undefined, { reducedMotion: true })) {
-      expect(frame.bodyZ).toBe(0)
+      expect(frame.shift).toBe(0)
       expect(frame.breath).toBeLessThan(0.25)
     }
   })
@@ -80,11 +80,11 @@ describe('the breath (PRO-1256)', () => {
       getParameterMaximumValue: () => 10,
       setParameterValueById: (id, value) => { values.set(id, value) },
       addParameterValueById: (id, value) => { values.set(id, values.get(id)! + value) },
-    }, { breath: 0.4, bust: 0.05, bodyY: 0.1, headY: 0.1, bodyZ: 0.1, headZ: 0.1 })
+    }, { breath: 0.4, bust: 0.05, bodyY: 0.1, headY: 0.1, shift: 1 })
     expect([...values]).toEqual([['ParamBreath', 0.4], ['ParamBustY', 0.6]])
   })
 
-  it('moves the weight by its own parameter on art that has one, and tilts the body on other art', () => {
+  it('leaves the whole shift to the skeleton on both kinds of art', () => {
     const written = (ids: string[]) => {
       const values = new Map<string, number>()
       writeBreath({
@@ -93,10 +93,10 @@ describe('the breath (PRO-1256)', () => {
         getParameterMaximumValue: () => 10,
         setParameterValueById: (id, value) => values.set(id, value),
         addParameterValueById: (id, value) => values.set(id, (values.get(id) ?? 0) + value),
-      }, { breath: 0, bust: 0, bodyY: 0, headY: 0, bodyZ: 0.13, headZ: -0.05, weight: 1 })
+      }, { breath: 0, bust: 0, bodyY: 0, headY: 0, shift: 1.3 })
       return Object.fromEntries(values)
     }
-    expect(written(['ParamBodyAngleZ', 'ParamAngleZ', 'ParamWeightShift'])).toEqual({ ParamWeightShift: 1 })
-    expect(written(['ParamBodyAngleZ', 'ParamAngleZ'])).toEqual({ ParamBodyAngleZ: 1.3, ParamAngleZ: -0.5 })
+    expect(written(['ParamBodyAngleZ', 'ParamAngleZ', 'ParamWeightShift'])).toEqual({})
+    expect(written(['ParamBodyAngleZ', 'ParamAngleZ'])).toEqual({})
   })
 })
