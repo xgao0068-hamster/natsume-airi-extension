@@ -559,7 +559,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armL: keys([0.19, 0.7], [0.31, -0.5], [0.43, 0.7], [0.55, -0.5], [0.67, 0.9]),
     armR: keys([0.19, -0.5], [0.31, 0.7], [0.43, -0.5], [0.55, 0.7], [0.67, -0.3]),
   }, {
-    shift: keys([0.08, 0.34], [0.19, -2.55], [0.31, 2.55], [0.43, -2.55], [0.55, 2.55], [0.67, -2.89], [0.78, 0.17]),
+    shift: keys([0.08, 0.53], [0.19, -3.95], [0.31, 3.95], [0.43, -3.95], [0.55, 3.95], [0.67, -4.48], [0.78, 0.26]),
     dip: keys([0.13, -0.006], [0.19, 0.043], [0.25, -0.006], [0.31, 0.043], [0.37, -0.006], [0.43, 0.043], [0.49, -0.006], [0.55, 0.043], [0.61, -0.007], [0.67, 0.051], [0.77, -0.003]),
   }, { mirror: true, bodyFirst: true, stiffness: 2, lively: true, cues: [[0.2, { mark: 'note' }]] }),
   fidget: action('fidget', '踮脚小跺步', {
@@ -675,7 +675,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armR: keys([0.26, -0.4], [0.4, 0.6], [0.54, -0.4], [0.68, 0.6]),
     gazeX: keys([0.2, -0.7], [0.44, -0.6], [0.5, 0.2], [0.68, 0.8], [0.82, 0]),
   }, {
-    shift: keys([0.12, 0.17], [0.26, -2.27], [0.4, 2.1], [0.54, -2.1], [0.68, 1.75], [0.84, 0]),
+    shift: keys([0.12, 0.4], [0.26, -5.3], [0.4, 4.91], [0.54, -4.91], [0.68, 4.09], [0.84, 0]),
     dip: keys([0.13, 0.037], [0.36, 0.023], [0.55, 0.04], [0.7, 0.029], [0.82, -0.007], [0.91, 0.005]),
   }, { mirror: true, bodyFirst: true, stiffness: 1.4, lively: true, cues: [[0.3, { mark: 'blush' }]] }),
   jumpBack: action('jumpBack', '吃惊往后蹦半步', {
@@ -962,7 +962,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     headX: keys([0.06, 0], [0.24, -1], [0.39, -0.95], [0.64, 1], [0.8, 0.95]),
     headY: keys([0.24, 0.24], [0.49, -0.18], [0.65, 0.28], [0.8, 0.22]),
   }, {
-    shift: keys([0.19, -2.24], [0.36, -2.08], [0.59, 2.24], [0.78, 2.08]),
+    shift: keys([0.19, -3.02], [0.36, -2.81], [0.59, 3.02], [0.78, 2.81]),
     dip: keys([0.07, 0.016], [0.22, -0.01], [0.48, 0.018], [0.62, -0.01], [0.9, 0.005]),
   }, { mirror: true, bodyFirst: true }),
   peek: action('peek', '偷看', { headX: hold(0.4, 0.3, 0.75), gazeX: hold(0.95, 0.2, 0.75), headZ: hold(0.55, 0.3, 0.75), bodyZ: hold(0.2, 0.3, 0.75), ...both('eyeOpen', hold(-0.2, 0.2, 0.75)) }, {
@@ -1026,7 +1026,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     dip: timed('deepBreath', [1250, -0.02], [1650, -0.019], [2300, 0.034], [2580, 0.024], [2830, -0.004]),
   }),
   sway: action('sway', '轻轻左右晃', {}, {
-    shift: keys([0.15, 2.81], [0.38, -2.81], [0.6, 2.29], [0.81, -1.53]),
+    shift: keys([0.15, 4.9], [0.38, -4.9], [0.6, 4], [0.81, -2.67]),
     dip: keys([0.05, 0.012], [0.16, -0.014], [0.27, 0.014], [0.39, -0.014], [0.5, 0.012], [0.61, -0.005], [0.72, 0.009], [0.82, -0.004]),
   }, { mirror: true, bodyFirst: true }),
   tiptoe: action('tiptoe', '踮一下', { bodyY: [[0, 0], [0.35, 0.95], [0.55, 0.8], [0.8, -0.2], [1, 0]], headY: peak(0.35, 0.4), armL: peak(0.6, 0.4), armR: peak(0.6, 0.4) }, {
@@ -1037,7 +1037,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
   turnRight: turn('turnRight', '转身看右边', 1),
   dizzySway: action('dizzySway', '眩晕摇晃', { headX: through(0.4, -0.4, 0.3, -0.25) }, {
     // The shift and the height run a quarter apart, so the head draws circles.
-    shift: keys([0.12, 2.61], [0.37, -2.61], [0.62, 2.17], [0.85, -1.52]),
+    shift: keys([0.12, 3.39], [0.37, -3.39], [0.62, 2.82], [0.85, -1.98]),
     dip: keys([0.25, 0.025], [0.5, -0.007], [0.75, 0.016]),
   }, { mirror: true }),
   stretch: action('stretch', '伸展身子', {

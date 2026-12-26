@@ -93,7 +93,7 @@ describe('a move to music (PRO-1272)', () => {
   const most = (values: number[]) => Math.max(...values.map(Math.abs))
 
   it('scales the weight transfer by 1.7 while preserving the arm and game amplitudes', () => {
-    expect(most(frames('sway', 1).map(frame => frame.body.shift!))).toBeCloseTo(1.4 * 1.7, 2)
+    expect(most(frames('sway', 1).map(frame => frame.body.shift!))).toBeCloseTo(2 * 1.7, 2)
     expect(most(frames('sway', 1).map(frame => frame.body.bend ?? 0))).toBe(0)
     expect(most(frames('sway', 1).map(frame => frame.values.armL!))).toBeCloseTo(0.2, 2)
     expect(most(frames('nod', 0.3).map(frame => frame.values.headY!))).toBeCloseTo(0.35 * 0.3, 2)
@@ -107,7 +107,7 @@ describe('a move to music (PRO-1272)', () => {
     const fresh = most(frames('sway', 1).map(frame => frame.body.shift!))
     const relaxed = most(frames('sway', 1, 1).map(frame => frame.body.shift!))
     expect(relaxed).toBeLessThan(fresh)
-    expect(relaxed).toBeGreaterThan(1.4 * 1.35)
+    expect(relaxed).toBeGreaterThan(2 * 1.35)
   })
 
   it('keeps her head so close to her body from side to side that both land as one (PRO-1346)', () => {
@@ -155,7 +155,7 @@ describe('a move on the beat of the song', () => {
     }
   })
 
-  it('sways over eight beats at 55 percent without bouncing on the accents', () => {
+  it('takes eight quiet beats at 65 percent standing travel or a full seated arc', () => {
     function runNormal(move: GrooveMove) {
       const groove = createGroove()
       groove.set({ move, level: 1, relax: 0 })
@@ -169,7 +169,24 @@ describe('a move on the beat of the song', () => {
       expect(peaks.length).toBeGreaterThan(5)
       for (let i = 1; i < peaks.length; i++)
         expect(peaks[i]! - peaks[i - 1]!).toBe(2000)
-      expect(Math.max(...frames.map(bodyAside))).toBeCloseTo(Math.max(...runNormal(move).map(bodyAside)) * 0.55, 2)
+      expect(Math.max(...frames.map(bodyAside))).toBeCloseTo(Math.max(...runNormal(move).map(bodyAside)) * (move === 'seat' ? 1 : 0.65), 2)
+    }
+  })
+
+  it.each([400, 364, 333])('crosses in two full beats at %i ms without losing travel or wrist timing', (period) => {
+    for (const move of ['step', 'shoulder'] as const) {
+      const groove = createGroove()
+      groove.set({ move, level: 1, relax: 0, energy: 'lively' })
+      const frames = run(groove, 0, 8000, { period, accent: 0.25 }).filter(f => f.at > 2000)
+      const peaks = tops(frames, bodyAside, move === 'step' ? 4.8 : 2)
+      expect(peaks.length).toBeGreaterThanOrEqual(7)
+      for (const [i, at] of peaks.entries()) {
+        expect(off(at, period * 2)).toBeLessThanOrEqual(10)
+        if (i)
+          expect(Math.abs(at - peaks[i - 1]! - period * 2)).toBeLessThanOrEqual(10)
+      }
+      const last = frames.at(-1)!
+      expect(groove.armSide(last.at)).toBeCloseTo(last.body.shift! / (move === 'step' ? 4.9 : 1.2 * 1.7), 4)
     }
   })
 
@@ -192,7 +209,7 @@ describe('a move on the beat of the song', () => {
     groove.set({ move: 'none', level: 0, relax: 0 })
     frames.push(...run(groove, 4000, 3000, { period: 500 }))
     const weight = frames.map(frame => frame.body.shift ?? 0)
-    expect(Math.max(...weight)).toBeCloseTo(2.5, 1)
+    expect(Math.max(...weight)).toBeCloseTo(4.9, 1)
     expect(Math.max(...frames.map(frame => frame.body.dip ?? 0))).toBeCloseTo(0.03, 3)
     expect(Math.min(...weight)).toBeLessThan(-2)
     for (const frame of frames)

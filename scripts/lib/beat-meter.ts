@@ -248,9 +248,9 @@ export function runSound(samples: Float32Array, options: RunOptions = {}): Run {
     }
     now = frameAt
     const { values, body } = groove.step(now)
-    // A full transfer is about three degrees. Detect the requested peak
+    // A full transfer reaches the hip limit. Detect the requested peak
     // before the support limit flattens its tip at the strongest accents.
-    const side = (body.shift ?? 0) / 3
+    const side = (body.shift ?? 0) / 6.5
     const up = values.headY ?? 0
     signals.side.push(Math.abs(side))
     signals.up.push(Math.abs(up))

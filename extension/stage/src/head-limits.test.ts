@@ -153,6 +153,68 @@ describe('the final head angles (PRO-1434)', () => {
     return { min: Math.min(...angles), max: Math.max(...angles) }
   }
 
+  it.each([
+    ['idle', 0], ['music', 0], ['sway', 0], ['seat', 0], ['idle', 180], ['music', 180], ['seat', 180],
+  ] as const)('keeps a held puzzled tilt through %s weight transfer and its edges (face at frame %i)', (kind, start) => {
+    const { core, performer, values } = model()
+    const reference = model()
+    const breath = createBreath(FIXED)
+    const groove = createGroove()
+    performer.step(0)
+    reference.performer.step(0)
+    // Start just before the first idle transfer at 22 seconds.
+    breath.step(0, { face: undefined, mayShift: true })
+    let previous = 0
+    let moved = false
+    let ended = false
+    for (let i = 0; i < 600; i++) {
+      const at = i * DT
+      if (i === start) {
+        for (const actor of [performer, reference.performer])
+          actor.setFace('puzzled', at, { holdMs: 15000 })
+      }
+      if (i === 90) {
+        if (kind === 'sway')
+          performer.play('sway', at)
+        if (kind === 'music' || kind === 'seat')
+          groove.set({ move: kind === 'seat' ? 'seat' : 'sway', level: 1, relax: 0 })
+      }
+      if (i === 360)
+        groove.set({ move: 'none', level: 0, relax: 0 })
+      groove.sync({ in: 1000 - at % 1000, period: 500, accent: 0, size: 1 }, at)
+      const air = breath.step(20000 + at, { face: i >= start ? 'puzzled' : undefined, mayShift: kind === 'idle' && i < 360 })
+      const frame = performer.step(at)
+      const shift = (air?.shift ?? 0) + (frame.body.shift ?? 0) + (groove.step(at).body.shift ?? 0)
+      moved ||= Math.abs(shift) > 1
+      ended ||= moved && i > 450 && !shift
+      values.ParamAngleZ = (frame.values.headZ ?? 0) * 30
+      reference.values.ParamAngleZ = (reference.performer.step(at).values.headZ ?? 0) * 30
+      reference.performer.limitPose(reference.core, at, undefined)
+      const roll = kind === 'seat' ? shift : 0
+      performer.limitPose(core, at, undefined, shift ? roll : undefined)
+      if (i === start && start > 0)
+        expect(Math.abs(shift)).toBeGreaterThan(0.5)
+      if (i > start + 70) {
+        expect(reference.values.ParamAngleZ).toBeGreaterThan(6)
+        expect(Math.abs(roll + values.ParamAngleZ - reference.values.ParamAngleZ)).toBeLessThanOrEqual(1)
+        expect(Math.abs(roll + values.ParamAngleZ - previous)).toBeLessThan(0.5)
+      }
+      previous = roll + values.ParamAngleZ
+    }
+    expect(moved && ended).toBe(true)
+  })
+
+  it('compensates only the yaw that remains when a raised hand limits the turn', () => {
+    const { performer, core, values } = model()
+    for (let i = 0; i < 60; i++) {
+      values.ParamBodyAngleX = 8
+      values.ParamAngleZ = 0
+      performer.limitPose(core, i * DT, { ParamBodyAngleX: 0 }, 0)
+    }
+    expect(values.ParamBodyAngleX).toBe(0)
+    expect(values.ParamAngleZ).toBe(0)
+  })
+
   it('counters the seat and model yaw without stacking body and head rolls', () => {
     const { performer, core, values } = model()
     for (let at = 0; at < 6000; at += DT) {
@@ -162,8 +224,8 @@ describe('the final head angles (PRO-1434)', () => {
       values.ParamBodyAngleZ = 10
       performer.limitPose(core, at, undefined, tilt)
       expect(values.ParamBodyAngleZ).toBe(0)
-      if (at > 200)
-        expect(Math.abs(tilt + values.ParamAngleZ - 0.23 * values.ParamBodyAngleX)).toBeLessThan(0.5)
+      if (at > 400)
+        expect(Math.abs(tilt + values.ParamAngleZ - 0.23 * values.ParamBodyAngleX - 12 * Math.tanh(0.7))).toBeLessThan(0.5)
     }
   })
 

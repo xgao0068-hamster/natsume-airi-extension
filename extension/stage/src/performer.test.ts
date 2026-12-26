@@ -309,7 +309,7 @@ describe('the actions', () => {
     const range = rangeCheck()
     for (const at of walkTimes(name)) {
       const values = sampleAction(name, at)
-      moved = Math.max(moved, size(values), Math.abs(sampleBody(name, at).shift ?? 0) / 3)
+      moved = Math.max(moved, size(values), Math.abs(sampleBody(name, at).shift ?? 0) / 6.5)
       range.write(values, `${name} at ${Math.round(at)}`)
     }
     expect(range.wrong).toEqual([])

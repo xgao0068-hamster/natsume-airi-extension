@@ -1046,11 +1046,6 @@ export function createPerformer(options: PerformerOptions = {}) {
       addInto(values, residual)
 
       const body = limitBody(moved)
-      // A face in the action can carry a roll of its own (for example a wink).
-      if (body.shift !== undefined) {
-        delete values.headZ
-        delete values.bodyZ
-      }
       const shake = lively() && stance === 'standing' ? startleShake(faces, nowMs) : 0
       if (shake !== 0) {
         body.x = (body.x ?? 0) + shake

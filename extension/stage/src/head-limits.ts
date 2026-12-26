@@ -41,9 +41,15 @@ export function createHeadLimits() {
         // A seated weight transfer rotates the whole model. Counter that
         // rotation at the neck, through the usual limits. In the front mesh
         // a ten-degree yaw also rolls the cheeks by about -2.3 degrees.
-        const goal = balance !== undefined && id === 'ParamAngleZ'
-          ? -balance + 0.23 * core.getParameterValueById('ParamBodyAngleX')
-          : softAngle(core.getParameterValueById(id), limit)
+        const expression = softAngle(core.getParameterValueById(id), limit)
+        let correction = 0
+        if (balance !== undefined && id === 'ParamAngleZ') {
+          // A raised hand can stop the turn when clampPose runs below.
+          const maxYaw = limits?.ParamBodyAngleX ?? Infinity
+          const yaw = Math.max(-maxYaw, Math.min(maxYaw, core.getParameterValueById('ParamBodyAngleX')))
+          correction = -balance + 0.23 * yaw
+        }
+        const goal = Math.max(-limit, Math.min(limit, expression + correction))
         const velocity = Math.max(-speed, Math.min(speed, (goal - target) / dt))
         // Exact exponential follower of a linear ramp. Its velocity averages the bounded ramp
         // velocities, so speed stays bounded and acceleration is at most 2 * speed / EASE_S.
