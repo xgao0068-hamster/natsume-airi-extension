@@ -527,7 +527,7 @@ export function createPerformer(options: PerformerOptions = {}) {
     // A cute pose is the same each time: its curves are the moves of its art.
     const size = (): number => (vary && !isCute(name) ? 1 + (random() * 2 - 1) * VARIATION : 1)
     const amplitude = size()
-    const rate = size()
+    const rate = name === 'wave' ? 1 : size()
     // A lively one plays in full also in a scene of her own: at the idle frame rate a hop stutters.
     const mirrored = vary && ACTIONS[name].mirror === true && random() < 0.5
     const borrowed = faceAsked(nowMs)
@@ -617,14 +617,16 @@ export function createPerformer(options: PerformerOptions = {}) {
       return undefined
     const elapsedMs = timeOf(current, nowMs)
     const follows = kneesOf(name)
+    // The wave must reach its authored palm and finger positions, even on a small play.
+    const reach = name === 'wave' ? 1 : Math.min(1, current.amplitude)
     if (!follows && waiting) {
       // The hand stays where it was in its own time, and goes back to its rest from there.
       const u = clamp((nowMs - waiting.since) / GESTURE_SETTLE_MS, 0, 1)
-      return { name, elapsedMs: waiting.elapsedMs, size: Math.min(1, current.amplitude) * (1 - u * u * (3 - 2 * u)) }
+      return { name, elapsedMs: waiting.elapsedMs, size: reach * (1 - u * u * (3 - 2 * u)) }
     }
     // The hand only goes less far than the art, and never farther: some parts are on their limit already.
     if (!follows)
-      return { name, elapsedMs, ...(current.amplitude < 1 ? { size: current.amplitude } : {}) }
+      return { name, elapsedMs, ...(reach < 1 ? { size: reach } : {}) }
     return current.art && !current.front ? { name, elapsedMs, knees: follows.reach[current.name]! * kneeShare(current.name) } : undefined
   }
 

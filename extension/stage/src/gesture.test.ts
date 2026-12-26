@@ -75,25 +75,23 @@ describe('the pose of a gesture (PRO-1237)', () => {
 })
 
 describe('what a gesture moves (PRO-1237)', () => {
-  it('waves once, each way less than the one before, and less with reduced motion (PRO-1285)', () => {
-    const wave = (at: number, reduced = false) => gestureValues('wave', at, reduced)[0]!.value
-    // The draw back comes first.
-    expect(wave(180)).toBeCloseTo(-0.1, 6)
-    const toOne = [520, 1060, 1640, 2280].map(at => wave(at))
-    const toOther = [790, 1350, 1950, 2570].map(at => wave(at))
-    for (const [index, value] of toOne.entries()) {
-      expect(value).toBeGreaterThan(0.3)
-      expect(toOther[index]!).toBeLessThan(-0.1)
-      if (index > 0) {
-        expect(value).toBeLessThan(toOne[index - 1]!)
-        expect(toOther[index]!).toBeGreaterThan(toOther[index - 1]!)
-      }
+  it('raises the hand, waves three times with decreasing reach and lowers it (PRO-1451)', () => {
+    const wave = (at: number, id = 'ParamWave', reduced = false) =>
+      gestureValues('wave', at, reduced).find(item => item.parameter === id)!.value
+    expect(GESTURES.wave.ms).toBe(3400)
+    expect(wave(340, 'ParamWaveRaise')).toBeCloseTo(0.41, 1)
+    const beats = [810, 1090, 1370, 1650, 1930, 2210, 2490]
+    for (const [i, at] of beats.entries()) {
+      expect(wave(at, 'ParamWaveRaise')).toBeCloseTo(1, 3)
+      expect(wave(at) * (-1) ** i).toBeGreaterThan(0.25)
+      if (i > 0)
+        expect(Math.abs(wave(at))).toBeLessThan(Math.abs(wave(beats[i - 1]!)))
     }
-    expect([wave(0), wave(GESTURES.wave.ms)]).toEqual([0, 0])
-    // Smooth: no step of a frame moves the hand far.
+    expect(wave(3100, 'ParamWaveRaise')).toBeLessThan(0.5)
+    // The strongest elbow stroke in the art covers 0.172 in one 60 Hz frame.
     for (let at = 16; at <= GESTURES.wave.ms; at += 16)
-      expect(Math.abs(wave(at) - wave(at - 16)), `at ${at}`).toBeLessThan(0.15)
-    expect(wave(520, true)).toBeCloseTo(0.86 * 0.35, 6)
+      expect(Math.abs(wave(at) - wave(at - 16)), `at ${at}`).toBeLessThan(0.172)
+    expect(wave(810, 'ParamWave', true)).toBeCloseTo(wave(810) * 0.35, 6)
     expect(gestureValues('hips', 100)).toEqual([])
   })
 
