@@ -1,6 +1,6 @@
 /**
  * One sync of the shared settings: the folder of `settings.json` is a git checkout of the branch `prefs` with an
- * upstream. The steps: commit what changed here (the synced files only), fetch, merge item by item, bring the
+ * upstream. The steps: fetch, check both histories, commit local settings, merge item by item, bring the
  * folder up to date, and push `prefs`. See `docs/settings-sync.md`.
  *
  * The checkout never enters a merge or a rebase: the merge commit is made in an index of its own, and the folder
@@ -32,7 +32,7 @@ const STATE_FILE = 'natsume-sync.json'
 
 /** `switch`: switched off on this Mac, so the checkout was not looked at (`schedule.ts`). */
 export type OffWhy = 'no-checkout' | 'branch' | 'upstream' | 'switch'
-export type StopWhy = 'merging' | 'rebasing' | 'busy' | 'unknown-state' | 'broken-file' | 'broken-remote' | 'not-a-file' | 'manual' | 'local-changes' | 'unrelated' | 'state-file' | 'identity' | 'git'
+export type StopWhy = 'merging' | 'rebasing' | 'busy' | 'unknown-state' | 'broken-file' | 'broken-remote' | 'not-a-file' | 'outside-settings' | 'remote-removal' | 'staged' | 'local-changes' | 'unrelated' | 'state-file' | 'identity' | 'git'
 export type OfflineWhy = 'network' | 'login' | 'timeout' | 'rejected' | 'no-remote-branch'
 
 export type SyncResult =
@@ -57,6 +57,8 @@ export type Exclusive = <T>(job: () => Promise<T>) => Promise<T>
 
 interface SyncState {
   holds: HeldItem[]
+  /** The only mismatch we can repair after an interrupted branch/index update. */
+  pending?: { head: string, index: string }
   lastOk?: number
 }
 
@@ -128,24 +130,29 @@ export class PrefsCheckout {
   async sync(): Promise<SyncResult> {
     try {
       const checkout = await this.inspect()
-      await this.exclusive(async () => {
-        await this.expectClean(checkout)
-        await this.commitLocal(checkout)
-      })
+      await this.expectClean(checkout)
       const changed = new Set<string>()
       // A push that is refused means that the other side moved: fetch and merge once more.
       for (let attempt = 0; attempt < 2; attempt++) {
-        const fetched = await this.remoteCall(['fetch', '--no-tags', checkout.remote, `+refs/heads/${BRANCH}:${FETCHED}`])
-        if (fetched.code !== 0)
-          return { state: 'offline', why: failureOf(fetched) }
-        await this.exclusive(async () => {
+        const result = await this.remoteCall(['fetch', '--no-tags', checkout.remote, `+refs/heads/${BRANCH}:${FETCHED}`])
+        const fetched = result.code === 0 ? (await this.run(['rev-parse', '--verify', FETCHED])).trim() : undefined
+        const head = await this.exclusive(async () => {
           await this.expectClean(checkout)
-          await this.commitLocal(checkout)
-          for (const name of await this.mergeAndApply(checkout))
+          const local = await this.head()
+          if (!fetched) {
+            // Offline edits still get a local commit.
+            await this.commitLocal(checkout, local)
+            throw new Halt({ state: 'offline', why: failureOf(result) })
+          }
+          const base = await this.checkHistory(local, fetched)
+          const committed = await this.commitLocal(checkout, local)
+          const merged = await this.mergeAndApply(checkout, committed, fetched, base)
+          for (const name of merged.written)
             changed.add(name)
+          // Push only the exact commit we checked or built, even if another writer moves HEAD.
+          return merged.head
         })
-        const head = await this.head()
-        if (!await this.isAncestor(head, FETCHED)) {
+        if (head !== fetched) {
           const pushed = await this.remoteCall(['push', '--porcelain', checkout.remote, `${head}:refs/heads/${BRANCH}`])
           if (pushed.code !== 0) {
             const refused = /^!\t/m.test(pushed.stdout) || /non-fast-forward|fetch first/i.test(pushed.stderr)
@@ -201,16 +208,24 @@ export class PrefsCheckout {
         const held = state.holds.find(item => conflictId(item) === id)
         if (!held)
           return false
-        if (choice === 'theirs') {
-          const committed = (await this.tree('HEAD')).get(held.file)
-          const branch = committed ? loadObject(held.file, await this.blob(committed.sha)) : {}
-          const text = await this.read(held.file)
-          const mine = text === undefined ? {} : loadObject(held.file, text)
-          if (!branch || !mine)
-            return false
-          await writeAtomic(join(this.folder, held.file), render(held.file, setAt(mine, held.path, getAt(branch, held.path))))
+        const committed = (await this.tree('HEAD')).get(held.file)
+        const branch = committed ? loadObject(held.file, await this.blob(committed.sha)) : {}
+        const text = await this.read(held.file)
+        const local = text === undefined ? {} : loadObject(held.file, text)
+        if (!branch || !local)
+          return false
+        const mine = getAt(local, held.path)
+        const theirs = getAt(branch, held.path)
+        const holds = state.holds.filter(item => item !== held)
+        if (!same(mine, held.mine) || !same(theirs, held.theirs)) {
+          if (!same(mine, theirs))
+            holds.push({ ...held, mine, theirs })
+          await this.writeState(checkout.gitDir, { ...state, holds })
+          return false
         }
-        await this.writeState(checkout.gitDir, { ...state, holds: state.holds.filter(item => item !== held) })
+        if (choice === 'theirs')
+          await writeAtomic(join(this.folder, held.file), render(held.file, setAt(local, held.path, theirs)))
+        await this.writeState(checkout.gitDir, { ...state, holds })
         return true
       })
     }
@@ -240,8 +255,36 @@ export class PrefsCheckout {
     return (await this.run(['rev-parse', '--verify', 'HEAD'])).trim()
   }
 
-  private async isAncestor(older: string, newer: string): Promise<boolean> {
-    return (await this.git(['merge-base', '--is-ancestor', older, newer])).code === 0
+  /** Check before touching the checkout, including before copying a legacy file or refreshing holds. */
+  private async checkHistory(head: string, fetched: string): Promise<string> {
+    const found = await this.git(['merge-base', head, fetched])
+    if (found.code !== 0)
+      throw stopped('unrelated')
+    const base = found.stdout.trim()
+    const removed = await this.run(['diff-tree', '-r', '--no-renames', '--name-only', '--diff-filter=D', '-z', base, fetched, '--', ...ALL_SYNC_FILES])
+    if (removed)
+      throw stopped('remote-removal', removed.split('\0')[0])
+
+    // Inspect every outgoing commit, including reverted changes and both sides of renames.
+    // A previous sync merge may have pulled unrelated files. Compare it to its upstream parent,
+    // and inspect its local parents separately. A merge resolution of our own still counts.
+    const history = await this.run(['rev-list', '--parents', `${fetched}..${head}`])
+    if (history) {
+      const commits = history.trim().split('\n').map(line => line.split(' '))
+      const outgoing = new Set(commits.map(([id]) => id))
+      const comparisons = commits.map(([id, ...parents]) => {
+        const parent = parents.find(p => !outgoing.has(p)) ?? parents[0]
+        return parent ? `${id} ${parent}\n` : `${id}\n`
+      })
+      // Also check the net result in case a merge chose an older upstream parent.
+      comparisons.push(`${head} ${base}\n`)
+      const paths = await this.run([
+        'diff-tree', '--stdin', '--root', '-r', '--no-renames', '--ignore-submodules=none', '--no-commit-id', '--name-only', '-z',
+      ], { input: comparisons.join('') })
+      if (paths.split('\0').some(name => name && !ALL_SYNC_FILES.includes(name)))
+        throw stopped('outside-settings')
+    }
+    return base
   }
 
   private async tree(revision: string): Promise<Tree> {
@@ -266,12 +309,14 @@ export class PrefsCheckout {
   }
 
   /** Sets some entries of an index. `undefined` takes the file out. */
-  private async setEntries(entries: ReadonlyMap<string, Entry | undefined>, env: Record<string, string> = {}): Promise<void> {
-    for (const [name, entry] of entries) {
-      await this.run(entry
-        ? ['update-index', '--add', '--cacheinfo', `${entry.mode},${entry.sha},${name}`]
-        : ['update-index', '--force-remove', '--', name], { env })
-    }
+  private async setEntries(head: string, entries: ReadonlyMap<string, Entry | undefined>, env: Record<string, string> = {}): Promise<void> {
+    if (entries.size === 0)
+      return
+    // One index lock and one rename, so an interruption cannot leave a partial set.
+    const input = [...entries].map(([name, entry]) => entry
+      ? `${entry.mode} ${entry.sha}\t${name}\0`
+      : `0 ${'0'.repeat(head.length)}\t${name}\0`).join('')
+    await this.run(['update-index', '-z', '--index-info'], { env, input })
   }
 
   /** Works in an index of its own, so the one of the checkout is as it was when something fails. */
@@ -344,7 +389,10 @@ export class PrefsCheckout {
       const value = JSON.parse(text) as SyncState
       if (!Array.isArray(value.holds) || !value.holds.every(item => ALL_SYNC_FILES.includes(item.file) && Array.isArray(item.path)))
         throw stopped('state-file')
-      return { holds: value.holds, ...(typeof value.lastOk === 'number' ? { lastOk: value.lastOk } : {}) }
+      const { pending } = value
+      if (pending !== undefined && ![pending.head, pending.index].every(id => typeof id === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id)))
+        throw stopped('state-file')
+      return { holds: value.holds, pending, ...(typeof value.lastOk === 'number' ? { lastOk: value.lastOk } : {}) }
     }
     catch {
       throw stopped('state-file')
@@ -372,16 +420,46 @@ export class PrefsCheckout {
 
   // ---- the two steps that write
 
+  private staged(revision: string): Promise<string> {
+    return this.run(['diff-index', '--cached', '--no-renames', '--ignore-submodules=none', '--name-only', '-z', revision, '--', ...ALL_SYNC_FILES])
+  }
+
+  private async recoverIndex(gitDir: string, head: string, tree: Tree): Promise<void> {
+    const state = await this.readState(gitDir)
+    const { pending } = state
+    const paths = await this.staged(head)
+    if (paths) {
+      if (pending?.head !== head || await this.staged(pending.index))
+        throw stopped('staged')
+      await this.setEntries(head, new Map(paths.split('\0').filter(Boolean).map(name => [name, tree.get(name)])))
+    }
+    if (pending)
+      await this.writeState(gitDir, { ...state, pending: undefined })
+  }
+
+  /** Record the exact intermediate state before the first of the two atomic updates. */
+  private async advance(gitDir: string, head: string, next: string, entries: ReadonlyMap<string, Entry | undefined>, indexFirst: boolean): Promise<void> {
+    const state = await this.readState(gitDir)
+    // Another git client could have staged settings while the temporary tree was built.
+    if (await this.staged(head))
+      throw stopped('staged')
+    const pending = indexFirst ? { head, index: next } : { head: next, index: head }
+    await this.writeState(gitDir, { ...state, pending })
+    if (indexFirst)
+      await this.setEntries(head, entries)
+    await this.run(['update-ref', `refs/heads/${BRANCH}`, next, head])
+    if (!indexFirst)
+      await this.setEntries(head, entries)
+    await this.writeState(gitDir, state)
+  }
+
   /**
    * Commits the synced files that changed, without the held items. A file that was removed here is not committed
    * as removed: a removal by mistake must not reach the other Macs.
    */
-  private async commitLocal({ gitDir }: Checkout): Promise<void> {
-    const head = await this.head()
+  private async commitLocal({ gitDir }: Checkout, head: string): Promise<string> {
     const tree = await this.tree(head)
-    // A run that was broken off can leave the index behind the branch. The changes are in the files anyway.
-    const behind = (await this.run(['diff-index', '--cached', '--name-only', '-z', head, '--', ...ALL_SYNC_FILES])).split('\0').filter(Boolean)
-    await this.setEntries(new Map(behind.map(name => [name, tree.get(name)])))
+    await this.recoverIndex(gitDir, head, tree)
 
     // A file that has only its old name gets a copy under the new one.
     for (const [name, old] of Object.entries(LEGACY_NAMES)) {
@@ -432,34 +510,33 @@ export class PrefsCheckout {
     for (const [name, text] of texts)
       entries.set(name, { mode: tree.get(name)?.mode ?? '100644', sha: await this.hash(text) })
     if (entries.size === 0)
-      return
+      return head
     const next = await this.withIndex(async (env) => {
       await this.run(['read-tree', head], { env })
-      await this.setEntries(entries, env)
+      await this.setEntries(head, entries, env)
       return (await this.run(['write-tree'], { env })).trim()
     })
     const commit = (await this.run(['commit-tree', next, '-p', head, '-m', `同步夏目偏好：${[...entries.keys()].join('、')}`])).trim()
-    await this.run(['update-ref', `refs/heads/${BRANCH}`, commit, head])
-    await this.setEntries(entries)
+    await this.advance(gitDir, head, commit, entries, false)
+    return commit
   }
 
-  /** Brings the folder to the merge of this branch and the fetched one. It gives the files that it wrote. */
-  private async mergeAndApply(checkout: Checkout): Promise<string[]> {
-    const head = await this.head()
+  /** Brings the folder to the merge of this branch and the fetched one. */
+  private async mergeAndApply(checkout: Checkout, head: string, fetched: string, base: string): Promise<{ head: string, written: string[] }> {
     const conflicts: HeldItem[] = []
     let merged = head
-    if (!await this.isAncestor(FETCHED, head)) {
-      const fetched = (await this.run(['rev-parse', '--verify', FETCHED])).trim()
-      merged = await this.isAncestor(head, fetched) ? fetched : await this.mergeCommit(head, fetched, conflicts)
-    }
-
+    if (base !== fetched)
+      merged = base === head ? fetched : await this.mergeCommit(base, head, fetched, conflicts)
     const before = await this.tree(head)
     const after = await this.tree(merged)
     const values = new Map<string, JsonObject>()
     for (const name of ALL_SYNC_FILES) {
       const entry = after.get(name)
-      if (!entry)
+      if (!entry) {
+        if (before.has(name))
+          throw stopped('remote-removal', name)
         continue
+      }
       const value = loadObject(name, await this.blob(entry.sha))
       if (!value && entry.sha !== before.get(name)?.sha)
         throw stopped('broken-remote', name)
@@ -481,7 +558,7 @@ export class PrefsCheckout {
       await this.git(['update-index', '-q', '--refresh'])
       const others = await this.withIndex(async (env) => {
         await this.run(['read-tree', merged], { env })
-        await this.setEntries(new Map(ALL_SYNC_FILES.map(name => [name, before.get(name)])), env)
+        await this.setEntries(head, new Map(ALL_SYNC_FILES.map(name => [name, before.get(name)])), env)
         return (await this.run(['write-tree'], { env })).trim()
       })
       if ((await this.git(['read-tree', '-m', '-u', head, others])).code !== 0)
@@ -495,18 +572,11 @@ export class PrefsCheckout {
     const entries = new Map<string, Entry | undefined>()
     for (const name of ALL_SYNC_FILES) {
       const entry = after.get(name)
-      if (entry?.sha === before.get(name)?.sha)
+      if (!entry || same(entry, before.get(name)))
         continue
       entries.set(name, entry)
       const path = join(this.folder, name)
       const now = await this.read(name)
-      if (!entry) {
-        if (now !== undefined) {
-          await rm(path, { force: true })
-          written.push(name)
-        }
-        continue
-      }
       const held = holds.filter(item => item.file === name)
       let text = await this.blob(entry.sha)
       if (held.length > 0) {
@@ -522,19 +592,13 @@ export class PrefsCheckout {
     }
 
     // Last: as long as the branch is not moved, a run that is broken off is done again from the start.
-    if (merged !== head) {
-      await this.setEntries(entries)
-      await this.run(['update-ref', `refs/heads/${BRANCH}`, merged, head])
-    }
-    return written
+    if (merged !== head)
+      await this.advance(checkout.gitDir, head, merged, entries, true)
+    return { head: merged, written }
   }
 
   /** The merge commit of two sides that both have commits of their own. No file of the folder is touched. */
-  private async mergeCommit(head: string, fetched: string, conflicts: HeldItem[]): Promise<string> {
-    const found = await this.git(['merge-base', head, fetched])
-    if (found.code !== 0)
-      throw stopped('unrelated')
-    const base = found.stdout.trim()
+  private async mergeCommit(base: string, head: string, fetched: string, conflicts: HeldItem[]): Promise<string> {
     const [before, mine, theirs] = [await this.tree(base), await this.tree(head), await this.tree(fetched)]
 
     const entries = new Map<string, Entry | undefined>()
@@ -563,29 +627,9 @@ export class PrefsCheckout {
     }
 
     const tree = await this.withIndex(async (env) => {
-      await this.run(['read-tree', '-i', '-m', '--aggressive', base, head, fetched], { env })
-      // The other files that both sides changed are merged by lines.
-      const stages = new Map<string, Array<Entry | undefined>>()
-      for (const line of (await this.run(['ls-files', '-u', '-z'], { env })).split('\0').filter(Boolean)) {
-        const [info, name] = line.split('\t') as [string, string]
-        const [mode, sha, stage] = info.split(' ') as [string, string, string]
-        const sides = stages.get(name) ?? [undefined, undefined, undefined]
-        sides[Number(stage) - 1] = { mode, sha }
-        stages.set(name, sides)
-      }
-      for (const [name, [b, m, t]] of stages) {
-        if (ALL_SYNC_FILES.includes(name))
-          continue
-        if (!b || !m || !t)
-          throw stopped('manual', name)
-        const texts = [await this.blob(b.sha), await this.blob(m.sha), await this.blob(t.sha)] as const
-        // A file that is not text would be changed by the way it is read here.
-        const text = texts.some(part => part.includes('\0') || part.includes('�')) ? undefined : await this.textual(...texts)
-        if (text === undefined)
-          throw stopped('manual', name)
-        await this.setEntries(new Map([[name, { mode: m.mode, sha: await this.hash(text) }]]), env)
-      }
-      await this.setEntries(entries, env)
+      // Only settings can originate here. All other paths follow the fetched tree unchanged.
+      await this.run(['read-tree', fetched], { env })
+      await this.setEntries(head, entries, env)
       return (await this.run(['write-tree'], { env })).trim()
     })
     return (await this.run(['commit-tree', tree, '-p', head, '-p', fetched, '-m', '合并别的 Mac 改的设置'])).trim()

@@ -74,7 +74,7 @@ These are not moved. "In use" is by the default of the setting; the owner knows 
 | Brightness gesture | Gone. Not moved: reading the brightness needs a private interface of macOS (`hammerspoon-move-typing.md`). | With a built-in screen as the main one, and `desktop.screen` |
 | Plugin manager, focus grid, motion preview, radial-menu editor of the old panel | Gone. The records of the focus rounds stay in `focus.json`. | If you use them |
 | Editing the voice shortcuts and application aliases in tables | Edit `voice-vocabulary.json`: the button "语音词表" of the settings window opens it. | If you use it |
-| The buttons that ask for Calendar and Reminders permission (old panel) | Grant it in System Settings. `off` refuses until both are granted. After a refused event by voice the extension says where, opens that page, and asks macOS itself when it never asked. Her line after a refused reminder still names the button. | Only after a permission is taken away |
+| The buttons that ask for Calendar and Reminders permission (old panel) | `off` requires both permissions. When you ask by voice to add an event, check today's reminders, or add a reminder, the extension requests the relevant permission if macOS has never asked. After a refusal it opens the corresponding page in System Settings. Repeat the command after granting access. | When permission is missing |
 | The small `listen` service that tells the other plugins that you talk | Gone with what asked it. The extension says this itself: see "What part 7 of batch 6 does". | With Hammerspoon only |
 | An event from the chat | Gone already: the chat card is not in this repository. | No |
 | `studyQuick`, the test entry that makes the rest and "ten more" short | Gone. | Tests only |

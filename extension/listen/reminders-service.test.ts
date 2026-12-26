@@ -1,6 +1,5 @@
 /**
- * The skill `add_event` (PRO-1340). The cases of `reminders_spec.lua` that are about it, and what `R.addEvent`
- * does with the calendar after it.
+ * Reminder permissions (PRO-1411) and the skill `add_event` (PRO-1340).
  */
 import type { HelperResult } from '../watch/agenda'
 
@@ -18,7 +17,7 @@ function rig(answer: HelperResult = added()) {
   const run = vi.fn(async (_args: string[]) => answer)
   const calendarChanged = vi.fn()
   const openSettings = vi.fn()
-  const { skills } = createReminderService({
+  const { skills, service, refresh } = createReminderService({
     run,
     now: () => new Date(2026, 10, 7, 12),
     config: () => ({ voiceAdd: true, eventMinutes: 60, eventAlert: 10 }),
@@ -32,8 +31,75 @@ function rig(answer: HelperResult = added()) {
     const args = run.mock.calls.at(-1)![0]
     return args[args.indexOf('--minutes') + 1]
   }
-  return { run, calendarChanged, openSettings, add, minutes, skills }
+  const reminder = (action: 'today' | 'add') => new Promise<string | undefined>((resolve) => {
+    const done = (result: unknown, error?: unknown) => resolve(result ? undefined : service.errorText(error))
+    if (action === 'today')
+      service.today(done)
+    else
+      service.add({ title: '交报告' }, done)
+  })
+  return { run, calendarChanged, openSettings, add, minutes, skills, reminder, refresh, service }
 }
+
+const unasked: HelperResult = { ok: false, error: 'denied', detail: 'undetermined' }
+const request = ['auth', '--request', '--entity', 'reminders']
+const flush = () => new Promise<void>(resolve => setImmediate(resolve))
+
+describe('reminder permissions', () => {
+  for (const action of ['today', 'add'] as const) {
+    const args = action === 'today' ? ['today'] : ['add', '--title', '交报告']
+
+    it(`${action} asks only for Reminders and never repeats the command after a grant`, async () => {
+      const r = rig({ ok: true, data: { reminders: 'full' } })
+      r.run.mockResolvedValueOnce(unasked)
+      expect(await r.reminder(action)).toBe('请在系统弹出的框里允许「夏目提醒（AIRI）」访问提醒事项，再说一遍。')
+      await flush()
+      expect(r.run.mock.calls.map(([argv]) => argv)).toEqual([args, request])
+      expect(r.openSettings).not.toHaveBeenCalled()
+    })
+
+    it(`${action} opens the Reminders pane after a refusal without asking again`, async () => {
+      const r = rig({ ok: false, error: 'denied', detail: 'denied' })
+      expect(await r.reminder(action)).toBe('请在系统设置的「隐私与安全性」→「提醒事项」里允许「夏目提醒（AIRI）」访问提醒事项。')
+      expect(r.openSettings.mock.calls).toEqual([['x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders']])
+      expect(r.run.mock.calls.map(([argv]) => argv)).toEqual([args])
+    })
+  }
+
+  it('shares a pending prompt between a query and an addition, and allows another attempt after a timeout', async () => {
+    const r = rig(unasked)
+    let finish!: (answer: HelperResult) => void
+    const prompt = new Promise<HelperResult>((resolve) => { finish = resolve })
+    r.run.mockImplementation(async ([command]) => command === 'auth' ? prompt : unasked)
+    await r.reminder('today')
+    await r.reminder('add')
+    expect(r.run.mock.calls.map(([argv]) => argv)).toEqual([['today'], request, ['add', '--title', '交报告']])
+    finish({ ok: false, error: 'timeout' })
+    await flush()
+    await r.reminder('today')
+    expect(r.run.mock.calls.at(-1)![0]).toEqual(request)
+  })
+
+  it.each(['undetermined', 'denied'])('keeps startup silent when permission is %s', async (detail) => {
+    const r = rig({ ok: false, error: 'denied', detail })
+    r.refresh()
+    await flush()
+    expect(r.run.mock.calls.map(([argv]) => argv)).toEqual([['today']])
+    expect(r.openSettings).not.toHaveBeenCalled()
+  })
+
+  it('still caches list names on startup and leaves other errors alone', async () => {
+    const r = rig({ ok: false, error: 'timeout' })
+    r.run.mockResolvedValueOnce({ ok: true, data: { lists: ['工作'], default: '工作' } })
+    r.refresh()
+    await flush()
+    expect(r.service.lists()).toEqual(['工作'])
+    expect(r.service.defaultList).toBe('工作')
+    expect(await r.reminder('today')).toBe('提醒事项没有回话（超时）。')
+    expect(r.openSettings).not.toHaveBeenCalled()
+    expect(r.run).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe('an event by voice', () => {
   it('is a skill that needs a title and a start, and says where the alarms and reminders begin', () => {

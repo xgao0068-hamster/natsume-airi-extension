@@ -72,10 +72,10 @@ describe('when the settings are synced', () => {
     expect(t.applied).toEqual([['settings.json']])
     t.view.conflicts = [{ id: 'x', file: 'private-vocab.json', path: ['words'], mine: ['MARKER-mine'], theirs: ['MARKER-theirs'] }]
     void t.schedule.run()
-    await t.finish({ state: 'stopped', why: 'manual', file: 'rules.md' })
+    await t.finish({ state: 'stopped', why: 'remote-removal', file: 'settings.json' })
     expect(t.logger.lines).toEqual([
       '[natsume] settings-sync state=ok files=settings.json',
-      '[natsume] settings-sync state=stopped why=manual files=rules.md',
+      '[natsume] settings-sync state=stopped why=remote-removal files=settings.json',
     ])
     expect(t.schedule.panel().conflicts).toMatchObject([{ mine: '["MARKER-mine"]', theirs: '["MARKER-theirs"]' }])
   })
@@ -138,6 +138,9 @@ describe('what the window is told', () => {
     expect(t.schedule.panel()).toMatchObject({ on: false, last: '还没有' })
     expect(t.schedule.panel().note).toContain('prefs 分支')
     expect(noteOf({ state: 'stopped', why: 'broken-file', file: 'settings.json' })).toContain('settings.json')
+    expect(noteOf({ state: 'stopped', why: 'outside-settings' })).toContain('手动处理')
+    expect(noteOf({ state: 'stopped', why: 'remote-removal', file: 'settings.json' })).toContain('settings.json')
+    expect(noteOf({ state: 'stopped', why: 'staged' })).toContain('暂存')
     expect(noteOf({ state: 'offline', why: 'network' })).toContain('下次再试')
     expect(noteOf({ state: 'ok', changed: [] })).toBe('')
   })
