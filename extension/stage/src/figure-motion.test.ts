@@ -13,6 +13,7 @@ import {
   deformSpecOf,
   DESIGN_SIZE,
   FOOT_HALF_WIDTH,
+  HEM,
   figureTransform,
   isStill,
   keepInWindow,
@@ -20,6 +21,7 @@ import {
   MAX_BEND,
   MAX_DIP,
   MAX_RISE,
+  partDeform,
   pivotOf,
   transformedBounds,
   transformPoint,
@@ -145,14 +147,26 @@ describe('the turn at the belt (PRO-1235, PRO-1345)', () => {
     expect(hang({ x: 108, y: feet }).x).toBeGreaterThan(115)
   })
 
-  it('takes the upper body down as one piece, and the skirt takes it up', () => {
+  it('takes the entire skirt with the hips over planted legs and shoes (PRO-1493)', () => {
     const dip = createDeform(spec, 0, 20)!
-    expect(dip({ x: 90, y: BODY.y })).toEqual({ x: 90, y: BODY.y + 20 })
-    expect(dip({ x: 120, y: feet - BODY.height * BELT })).toEqual({ x: 120, y: feet - BODY.height * BELT + 20 })
-    const skirt = dip({ x: 108, y: feet - BODY.height * 0.3 }).y - (feet - BODY.height * 0.3)
-    expect(skirt).toBeGreaterThan(0)
-    expect(skirt).toBeLessThan(20)
-    expect(dip({ x: 108, y: feet - BODY.height * 0.1 })).toEqual({ x: 108, y: feet - BODY.height * 0.1 })
+    for (const height of [1, BELT, 0.3, HEM, 0.1]) {
+      const point = { x: 90, y: feet - BODY.height * height }
+      expect(dip(point)).toEqual({ x: point.x, y: point.y + 20 })
+    }
+    expect(partDeform(dip, 'leg')).toBeUndefined()
+    expect(partDeform(dip, 'shoe')).toBeUndefined()
+    expect(dip({ x: 108, y: feet }).y).toBe(feet)
+  })
+
+  it('keeps the same dip at the hem during a turn without moving the seat (PRO-1493)', () => {
+    const hem = { x: 140, y: feet - BODY.height * HEM }
+    const turn = createDeform(spec, 0.08, 0, 4, 0.03)!(hem)
+    for (const depth of [-4, 16])
+      expect(createDeform(spec, 0.08, depth, 4, 0.03)!(hem)).toEqual({ x: turn.x, y: turn.y + depth })
+    const seated = createDeform(deformSpecOf('seat', BODY, POSES), 0, 4)!
+    const seat = { x: 108, y: POSES.sit.seatY }
+    expect(seated(seat)).toEqual(seat)
+    expect(seated({ x: 108, y: BODY.y }).y).toBe(BODY.y + 4)
   })
 
   it('gives way at the edge of the window before she slides off her place', () => {
