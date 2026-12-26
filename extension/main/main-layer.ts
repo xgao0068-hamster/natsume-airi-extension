@@ -361,7 +361,6 @@ export class MainLayer {
       cursor: () => this.cursorFromHead(),
       pointer: () => this.pointerFromHead(),
       idle: deps.readIdle,
-      fullscreen: () => this.fullscreen,
       travelling: () => this.roaming?.travelling ?? false,
       wall: deps.performance?.wall,
       stage: {
@@ -390,7 +389,7 @@ export class MainLayer {
       clock,
       guard: (name, callback) => this.guard(name, callback),
       random: performance?.random ?? Math.random,
-      still: () => away() || this.quiet || this.fullscreen || this.roaming?.travelling === true,
+      still: () => away() || this.quiet || this.roaming?.travelling === true,
       osuStill: () => away() || this.quietBesidesGame,
       sitting: () => this.motion === 'sitting',
       inward: () => this.inward(),

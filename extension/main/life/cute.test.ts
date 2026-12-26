@@ -19,7 +19,6 @@ function setup(options: { hour?: number } = {}) {
     hour: options.hour ?? 14,
     calm: false,
     meeting: false,
-    fullscreen: false,
     idleSeconds: 0,
     /** 0 takes every chance. */
     random: 0.5,
@@ -44,7 +43,6 @@ function setup(options: { hour?: number } = {}) {
     wall: () => start + clock.now(),
     pointer: () => ({ x: 2000, y: 0 }),
     idle: () => ({ seconds: state.idleSeconds, locked: false }),
-    fullscreen: () => state.fullscreen,
   })
   const actions = () => sent.splice(0).flatMap(item => (typeof item.action === 'string' && !item.action.startsWith('blink') ? [item.action] : []))
   /** The squats and the ends of them since the last look. */
@@ -191,10 +189,6 @@ describe('the squat', () => {
   it.each([
     ['a tap on her', (t: ReturnType<typeof setup>) => t.director.pet('head')],
     ['a desktop event', (t: ReturnType<typeof setup>) => void t.director.trigger('success')],
-    ['a full-screen window', (t: ReturnType<typeof setup>) => {
-      t.state.fullscreen = true
-      t.clock.advance(200)
-    }],
     ['a quiet time', (t: ReturnType<typeof setup>) => {
       t.state.calm = true
       t.clock.advance(200)
@@ -222,7 +216,6 @@ describe('the squat', () => {
     ['before you have been still that long', (t: ReturnType<typeof setup>) => { t.state.idleSeconds = still - 1 }],
     ['in a meeting', (t: ReturnType<typeof setup>) => { t.state.meeting = true }],
     ['while she is quiet', (t: ReturnType<typeof setup>) => { t.state.calm = true }],
-    ['with a full-screen window', (t: ReturnType<typeof setup>) => { t.state.fullscreen = true }],
     ['while she sits', (t: ReturnType<typeof setup>) => t.director.motion('sitting')],
   ])('does not come %s', (_, set) => {
     const t = setup()

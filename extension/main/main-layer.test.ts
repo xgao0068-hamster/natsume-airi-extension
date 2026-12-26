@@ -26,6 +26,8 @@ import { Japanese } from '../voice/ja'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { MainLayer } from './main-layer'
+import { CROUCH_STILL_MS } from './life/cute'
+import { SCENE_MIN_GAP_MS } from './life/selector'
 import { GREETING_JAPANESE, GREETING_TIMES } from '../shared/greetings'
 import { ACTION_MS } from '../shared/performances'
 import { rig } from '../watch/test-support'
@@ -2345,7 +2347,7 @@ describe('main layer: her own life (PRO-1241)', () => {
     expect(t.win().toStage).toContainEqual({ v: 1, type: 'gaze.set', x: 0, y: -1, durationMs: 900 })
   })
 
-  it('turns to a pointer that stays, and not while the body tells of a full-screen window', async () => {
+  it('turns to a pointer that stays, also while the body tells of a full-screen window (PRO-1368)', async () => {
     for (const fullscreen of [false, true]) {
       const t = await startReady({ body: true, idle: true })
       t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, chin: 200 })
@@ -2360,8 +2362,44 @@ describe('main layer: her own life (PRO-1241)', () => {
         t.children[0]?.events.onMessage({ v: 1, type: 'body.heartbeat', seq })
       }
       expect(sent(t, 'gaze.set').length).toBeGreaterThan(0)
-      expect(sent(t, 'facing.set')).toEqual(fullscreen ? [] : [{ v: 1, type: 'facing.set', degrees: 45 }])
+      expect(sent(t, 'facing.set')).toEqual([{ v: 1, type: 'facing.set', degrees: 45 }])
     }
+  })
+
+  /** A body that lives on: without heartbeats it is started again, and the full screen is forgotten. */
+  function fullScreenBody(t: Fixture) {
+    let seq = 0
+    return {
+      screen: (fullscreen: boolean): void => t.children[0]?.events.onMessage({ ...dockFrame(++seq, HOME.x), y: HOME.y, ...(fullscreen ? { fullscreen } : {}) }),
+      run: (ms: number): void => {
+        for (let done = 0; done < ms; done += 500) {
+          t.clock.advance(500)
+          t.children[0]?.events.onMessage({ v: 1, type: 'body.heartbeat', seq: ++seq })
+        }
+      },
+    }
+  }
+
+  it('starts a scene of her own in full screen (PRO-1368)', async () => {
+    const t = await startReady({ body: true, idle: true })
+    const body = fullScreenBody(t)
+    body.screen(true)
+    body.run(SCENE_MIN_GAP_MS + 10_000)
+    // A face of the idle time: only her own scenes show one here.
+    expect(sent(t, 'expression.set').filter(message => 'idle' in message)).not.toEqual([])
+  })
+
+  it('squats in full screen, and goes on with it as the full screen comes and goes (PRO-1368)', async () => {
+    const t = await startReady({ body: true, idle: true, idleState: { seconds: CROUCH_STILL_MS / 1000 + 10, locked: false } })
+    const body = fullScreenBody(t)
+    body.screen(true)
+    body.run(2000)
+    expect(sent(t, 'action.play')).toContainEqual(expect.objectContaining({ name: 'crouchWatch' }))
+    for (const fullscreen of [false, true]) {
+      body.screen(fullscreen)
+      body.run(1000)
+    }
+    expect(sent(t, 'action.end')).toEqual([])
   })
 
   it('starts awake after an unlock, once she is home, and takes the greeting in', async () => {
@@ -3029,8 +3067,8 @@ describe('main layer: the facing command (PRO-1071)', () => {
 })
 
 describe('main layer: music and osu! (PRO-1264)', () => {
-  async function watched() {
-    const t = await setup({ moved: 'voice\ngame\nmusic\nosu\n' })
+  async function watched(options: SetupOptions = {}) {
+    const t = await setup({ moved: 'voice\ngame\nmusic\nosu\n', ...options })
     await t.layer.start()
     t.win().fromStage({ v: 1, type: 'stage.ready' })
     t.voices[0]?.events.onMessage({ v: 1, type: 'voice.heartbeat' })
@@ -3137,6 +3175,36 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
     t.desks.at(-1)!.events.onExit('1')
     expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'none' })
+  })
+
+  it('moves to a song in full screen, and goes on listening as the full screen comes and goes (PRO-1368)', async () => {
+    const t = await watched({ body: true })
+    let seq = 0
+    const screen = (fullscreen: boolean): void => t.children[0]?.events.onMessage({ ...dockFrame(++seq, HOME.x), y: HOME.y, ...(fullscreen ? { fullscreen } : {}) })
+    /** With heartbeats of the body too, or it would be started again and forget the full screen. */
+    const run = (ms: number): void => {
+      for (let done = 0; done < ms; done += 500) {
+        t.children[0]?.events.onMessage({ v: 1, type: 'body.heartbeat', seq: ++seq })
+        t.pass(500)
+      }
+    }
+    const asked = () => t.desks.at(-1)!.sent.filter(message => message.type === 'desk.beats').map(message => (message as { on: boolean }).on)
+    screen(true)
+    t.fromWatch({ type: 'desk.music', event: 'start' })
+    t.fromWatch({ type: 'desk.beat', beat: { in: 200, period: 600, accent: 0.1, size: 1 } })
+    run(3000)
+    expect(asked()).toEqual([true])
+    expect(t.stage('groove.set').at(-1)).toMatchObject({ level: 1 })
+    expect(t.stage('groove.set').at(-1)!.move).not.toBe('none')
+    for (const fullscreen of [false, true]) {
+      screen(fullscreen)
+      run(500)
+    }
+    expect(asked()).toEqual([true])
+    expect(t.stage('groove.beat').filter(message => !('beat' in message))).toEqual([])
+    t.fromWatch({ type: 'desk.quiet', reason: 'meeting', on: true })
+    expect(t.stage('groove.set').at(-1)).toMatchObject({ move: 'none' })
+    expect(asked()).toEqual([true, false])
   })
 
   it('asks for the beat while a song plays, hands it to the stage, and says when the permission is missing', async () => {

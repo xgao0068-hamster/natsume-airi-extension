@@ -54,8 +54,6 @@ export interface DirectorOptions {
   pointer?: () => Point | undefined
   /** How long the system has been idle. Without it she never takes you to be away. */
   idle?: () => IdleState | undefined
-  /** She is on a display with a full-screen window: she only breathes, blinks, and looks. */
-  fullscreen?: () => boolean
   /** She is on a trip to another place, or about to leave. */
   travelling?: () => boolean
   /** A meeting that does not make her quiet: no cute pose then. */
@@ -177,7 +175,6 @@ export class Director {
       greet: () => void this.trigger('greet'),
       pointer: () => options.pointer?.(),
       idle: () => options.idle?.(),
-      fullscreen: () => options.fullscreen?.() ?? false,
       travelling: () => options.travelling?.() ?? false,
       listening: () => options.listening?.() ?? false,
     })

@@ -64,7 +64,6 @@ export interface LifeHost {
   /** Where the pointer is from her head, in points, with `y` up. */
   pointer: () => Point | undefined
   idle: () => IdleState | undefined
-  fullscreen: () => boolean
   /** She is on a trip to another place, or about to leave: nothing else of her own begins. */
   travelling: () => boolean
   /** What she did of the cute poses lately. */
@@ -348,14 +347,6 @@ export class Life {
     if (posture === 'held' || posture === 'air' || host.travelling())
       return
     const pointer = host.pointer()
-    const fullscreen = host.fullscreen()
-    // With a full-screen window she only breathes, blinks, and looks: no scene, no nap, no start from one.
-    if (fullscreen && this.runner.running !== undefined) {
-      this.runner.cancel()
-      this.napped = false
-    }
-    if (fullscreen)
-      this.standUp()
     if (this.squatUntil !== undefined && now >= this.squatUntil)
       this.squatUntil = undefined
     // Her eyes stay with you in the squat, and nothing turns her or starts.
@@ -372,17 +363,17 @@ export class Life {
     if (this.wakeTimer !== undefined)
       return
     if (running !== undefined || this.sulkFrom !== undefined) {
-      this.startSulk(now, posture, fullscreen)
+      this.startSulk(now, posture)
       return
     }
     const listening = host.listening?.() === true
     if (this.away.away) {
       if (listening) {
         // She does not fall asleep while a song plays.
-        this.attention.tick(now, pointer, posture === 'standing' && !fullscreen)
+        this.attention.tick(now, pointer, posture === 'standing')
         return
       }
-      if (posture === 'standing' && !fullscreen && !host.speaking() && !host.reacting()) {
+      if (posture === 'standing' && !host.speaking() && !host.reacting()) {
         this.attention.release(now)
         this.napped = true
         this.runner.start(NAP_SCENE, { loop: true })
@@ -390,8 +381,8 @@ export class Life {
       return
     }
     if (!host.speaking())
-      this.attention.tick(now, pointer, posture === 'standing' && !fullscreen)
-    if (fullscreen || listening || host.speaking() || host.reacting())
+      this.attention.tick(now, pointer, posture === 'standing')
+    if (listening || host.speaking() || host.reacting())
       return
     if (this.startSquat(now, posture))
       return
@@ -443,8 +434,6 @@ export class Life {
     this.clearWake()
     this.runner.cancel()
     this.attention.release(this.host.clock.now())
-    if (this.host.fullscreen())
-      return
     // Counted now, so that a greeting that comes before the scene is taken in.
     const scene = this.away.wake(this.host.wall()) ? WAKE_SCENE : WAKE_SHORT_SCENE
     if (delayMs <= 0)
@@ -489,10 +478,10 @@ export class Life {
     this.wakeTimer = undefined
   }
 
-  private startSulk(now: number, posture: Posture, fullscreen: boolean): void {
+  private startSulk(now: number, posture: Posture): void {
     if (this.sulkFrom === undefined || this.runner.running !== undefined)
       return
-    if (now - this.sulkFrom > SULK_WAIT_MS || fullscreen || posture !== 'standing') {
+    if (now - this.sulkFrom > SULK_WAIT_MS || posture !== 'standing') {
       this.sulkFrom = undefined
       return
     }
