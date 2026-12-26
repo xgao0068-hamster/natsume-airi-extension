@@ -358,6 +358,8 @@ export interface ActionCue {
   say?: string
   /** A sneeze comes out now: short lines go from her mouth. */
   burst?: boolean
+  /** Impulse in radians as the fingers brush past the ear. */
+  hairKick?: number
   /** The skirt is blown out and falls back, from 0 to 1. */
   swell?: number
 }
@@ -558,8 +560,8 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armL: keys([0.19, 0.7], [0.31, -0.5], [0.43, 0.7], [0.55, -0.5], [0.67, 0.9]),
     armR: keys([0.19, -0.5], [0.31, 0.7], [0.43, -0.5], [0.55, 0.7], [0.67, -0.3]),
   }, {
-    sway: keys([0.08, 2], [0.19, -8], [0.31, 8], [0.43, -8], [0.55, 8], [0.67, -9], [0.78, 1]),
-    dip: keys([0.13, -0.006], [0.19, 0.029], [0.25, -0.006], [0.31, 0.029], [0.37, -0.006], [0.43, 0.029], [0.49, -0.006], [0.55, 0.029], [0.61, -0.007], [0.67, 0.036], [0.77, -0.003]),
+    sway: keys([0.08, 2], [0.19, -15], [0.31, 15], [0.43, -15], [0.55, 15], [0.67, -17], [0.78, 1]),
+    dip: keys([0.13, -0.006], [0.19, 0.043], [0.25, -0.006], [0.31, 0.043], [0.37, -0.006], [0.43, 0.043], [0.49, -0.006], [0.55, 0.043], [0.61, -0.007], [0.67, 0.051], [0.77, -0.003]),
   }, { mirror: true, bodyFirst: true, stiffness: 2, lively: true, cues: [[0.2, { mark: 'note' }]] }),
   fidget: action('fidget', '踮脚小跺步', {
     ...acting('fidget', [0, 'worried'], [0.3, 'aggrieved'], [0.62, 'puffed'], [0.78, 'awkward']),
@@ -642,7 +644,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armL: keys([0.62, 0], [0.69, 0.9], [0.78, -0.2]),
     armR: keys([0.62, 0], [0.69, 0.9], [0.78, -0.2]),
   }, {
-    dip: keys([0.13, 0.014], [0.22, 0.003], [0.39, 0.032], [0.47, 0.014], [0.6, 0.055], [0.67, -0.016], [0.77, 0.012], [0.86, 0]),
+    dip: keys([0.13, 0.021], [0.22, 0.003], [0.39, 0.046], [0.47, 0.014], [0.55, 0.031], [0.62, 0.084], [0.67, -0.016], [0.77, 0.012], [0.86, 0]),
   }, { mirror: true, bodyFirst: true, lively: true, cues: [[0.12, { mark: 'zzz' }], [0.66, { mark: 'exclaim' }]] }),
   starryEyes: action('starryEyes', '眼睛发亮往前探', {
     ...acting('starryEyes', [0, 'surprised'], [0.22, STARRY], [0.72, 'awkward'], [0.86, 'serious']),
@@ -675,7 +677,7 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
     armR: keys([0.26, -0.4], [0.4, 0.6], [0.54, -0.4], [0.68, 0.6]),
     gazeX: keys([0.2, -0.7], [0.44, -0.6], [0.5, 0.2], [0.68, 0.8], [0.82, 0]),
   }, {
-    sway: keys([0.12, 1], [0.26, -6], [0.4, 5], [0.54, -5], [0.68, 4], [0.84, 0]),
+    sway: keys([0.12, 1], [0.26, -13], [0.4, 12], [0.54, -12], [0.68, 10], [0.84, 0]),
     dip: keys([0.13, 0.037], [0.36, 0.023], [0.55, 0.04], [0.7, 0.029], [0.82, -0.007], [0.91, 0.005]),
   }, { mirror: true, bodyFirst: true, stiffness: 1.4, lively: true, cues: [[0.3, { mark: 'blush' }]] }),
   jumpBack: action('jumpBack', '吃惊往后蹦半步', {
@@ -964,7 +966,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     headX: keys([0.06, 0], [0.24, -1], [0.39, -0.95], [0.64, 1], [0.8, 0.95]),
     headY: keys([0.24, 0.24], [0.49, -0.18], [0.65, 0.28], [0.8, 0.22]),
   }, {
-    sway: keys([0.19, -10], [0.36, -9], [0.59, 10], [0.78, 9]),
+    sway: keys([0.19, -14], [0.36, -13], [0.59, 14], [0.78, 13]),
     dip: keys([0.07, 0.016], [0.22, -0.01], [0.48, 0.018], [0.62, -0.01], [0.9, 0.005]),
   }, { mirror: true, bodyFirst: true }),
   peek: action('peek', '偷看', { headX: hold(0.4, 0.3, 0.75), gazeX: hold(0.95, 0.2, 0.75), headZ: hold(0.55, 0.3, 0.75), bodyZ: hold(0.2, 0.3, 0.75), ...both('eyeOpen', hold(-0.2, 0.2, 0.75)) }, {
@@ -980,7 +982,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
   }, {
     sway: keys([0.12, -2], [0.29, 7], [0.5, 4], [0.86, 0]),
     dip: keys([0.13, 0.018], [0.32, -0.008], [0.56, 0]),
-  }, { mirror: true, bodyFirst: true }),
+  }, { mirror: true, bodyFirst: true, cues: [[0.45, { hairKick: -0.13 }]] }),
   shiver: action('shiver', '抖一下', {
     bodyZ: keys([0.17, -0.4], [0.27, 0.4], [0.37, -0.35], [0.47, 0.33], [0.57, -0.28], [0.67, 0.18], [0.77, -0.08]),
     headY: keys([0.09, 0.1], [0.24, -0.55], [0.68, -0.42], [0.88, 0.06]),
