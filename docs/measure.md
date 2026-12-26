@@ -43,11 +43,13 @@ no host name. `--machine <name>` adds a name for two machines of one model.
 
 The exit code is not 0, and the failed items are named, when:
 
-- while she stands and only breathes, she draws fewer than 29 frames a second;
+- while she stands and only breathes, she draws fewer than 29 frames a second (on a display that cannot give
+  that, such as 144 Hz with its 28.8, the gate is 97% of what it can give);
 - with `--compare`, the time of a frame or the memory of the graphics process is more than 1.15 times the older one;
 - a number of a gate is missing, for example because the installed version gives no account.
 
-A comparison is refused for another machine, another refresh rate, or an unknown refresh rate.
+A comparison is refused for another machine, another refresh rate, or an unknown refresh rate. Rates within
+3% of each other are the same: the reading of one display differs a little from run to run.
 `measure:cpu` learns the refresh rate from the account of her stage.
 
 ## Who reads it

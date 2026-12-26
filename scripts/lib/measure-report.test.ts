@@ -146,6 +146,25 @@ describe('the gates and the comparison (PRO-1470)', () => {
     expect(refusal(result(), { ...result(), tool: 'measure:stage' })).toContain('measure:stage')
   })
 
+  it('takes two readings of one display for the same rate', () => {
+    const at = (hertz: number): Result => result({ meta: { hertz } })
+    expect(refusal(at(144.9), at(142.9))).toBeUndefined()
+    expect(refusal(at(59.9), at(60.2))).toBeUndefined()
+    expect(refusal(at(60), at(75))).toContain('刷新率不同')
+    expect(refusal(at(120.5), at(144.9))).toContain('刷新率不同')
+  })
+
+  it('asks of a display no more frames than it can give', () => {
+    const at = (hertz: number | null, fps: number): string[] => gateFailures(result({ fps, meta: { hertz } }))
+    expect(at(144, 28.8)).toEqual([])
+    expect(at(144, 27)).toEqual([`${BREATHING}：每秒 27 帧，少于 27.94 帧（档位 full）。`])
+    expect(at(60, 28.9)).toHaveLength(1)
+    expect(at(120, 28.9)).toHaveLength(1)
+    expect(at(null, 28.9)).toHaveLength(1)
+    // On the battery she breathes at 20 frames.
+    expect(at(144, 20)).toHaveLength(1)
+  })
+
   it('says how much each item changed', () => {
     const lines = compareLines(result(), result({ fps: 31, gpu: 640, meta: { power: 'Battery Power' } }))
     expect(lines).toContain('  每秒帧数：30 → 31（+1，+3.3%）')

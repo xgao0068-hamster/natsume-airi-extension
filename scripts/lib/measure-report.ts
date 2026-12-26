@@ -6,6 +6,7 @@
 import type { StageStats } from '../../extension/shared/messages'
 import type { ProcessSample } from './cpu-sample'
 
+import { strideOf } from '../../extension/stage/src/frame-rate'
 import { cpuShares, processKind } from './cpu-sample'
 
 export const HER = 'AIRI 画她的渲染进程'
@@ -19,8 +20,15 @@ const HELPERS = 'AIRI 其他辅助进程'
 export const BREATHING = '站着只呼吸'
 export const USUAL = '平常待着'
 
-/** The fewest frames a second while she stands and only breathes. */
+/** The fewest frames a second while she stands and only breathes, on most displays (see `fpsFloor`). */
 export const MIN_FPS = 29
+/** How far under the frames that a display allows she may be. */
+const FPS_ROOM = 0.97
+/**
+ * Two rates that differ by no more than this share are one display: `measure:cpu` has the rate that the page
+ * measured, and two runs do not read the same number.
+ */
+const SAME_HERTZ = 0.03
 /** How much the time of a frame and the memory of the graphics process may grow since the older result. */
 export const MOST_GROWTH = 1.15
 
@@ -229,7 +237,7 @@ export function refusal(old: Result, now: Result): string | undefined {
   }
   if (old.meta.hertz === null || now.meta.hertz === null)
     return '有一份没有记到刷新率。'
-  if (old.meta.hertz !== now.meta.hertz)
+  if (Math.abs(old.meta.hertz - now.meta.hertz) > SAME_HERTZ * Math.min(old.meta.hertz, now.meta.hertz))
     return `刷新率不同：${old.meta.hertz} Hz 和 ${now.meta.hertz} Hz。`
   return undefined
 }
@@ -293,14 +301,22 @@ const gpuMemory = (section: Section | undefined): number | null => {
   return row?.memoryFrom === 'footprint' ? row.memoryMb : null
 }
 
+/**
+ * The gate of the frames. A display draws her breathing on every n-th refresh, so for some rates, 144 Hz for
+ * one, even a full rate is under `MIN_FPS`.
+ */
+export function fpsFloor(hertz: number | null): number {
+  return hertz === null ? MIN_FPS : Math.min(MIN_FPS, round(hertz / strideOf('rest', hertz) * FPS_ROOM, 2))
+}
+
 /** What failed, one line for each item. A number that is missing fails too. */
 export function gateFailures(now: Result, old?: Result): string[] {
   const failures: string[] = []
   const breathing = now.sections.find(section => section.name === BREATHING)
   if (!breathing || breathing.fps === null)
     failures.push(`${BREATHING}：没量到帧数。`)
-  else if (breathing.fps < MIN_FPS)
-    failures.push(`${BREATHING}：每秒 ${breathing.fps} 帧，少于 ${MIN_FPS} 帧（档位 ${breathing.tier}）。`)
+  else if (breathing.fps < fpsFloor(now.meta.hertz))
+    failures.push(`${BREATHING}：每秒 ${breathing.fps} 帧，少于 ${fpsFloor(now.meta.hertz)} 帧（档位 ${breathing.tier}）。`)
   for (const before of old?.sections ?? []) {
     const section = now.sections.find(other => other.name === before.name)
     const items = [
