@@ -3,7 +3,7 @@
  *
  * Being held and sitting have a pose of their own in the art (the carried pose and the sit pose), so those
  * two states ask for no arms. The carried body only sways with the pointer, so the hair and the skirt lag
- * behind her. The air and the landing have no pose in the art yet. The stage shows them on the standing pose
+ * behind her. When the flight art is unavailable, the stage shows the air and landing on the standing pose
  * with the parameters that every direction has: the tilt of the body, the lean, the swing of the arms, and
  * the bust. The skirt and the hair move by the physics of the model. The numbers here are the "normalized"
  * values from -1 to 1. The scene maps them to the range of each parameter of the model.
@@ -85,10 +85,9 @@ export function targetPose(input: MotionInput): PoseValues {
       // Carried by the collar: the body swings with the pointer, and the hair and the skirt lag behind it.
       // The arms and the legs are in the art of the carried pose, so they are not asked for.
       const side = clamp(input.vx / FULL_TILT_SPEED)
-      const fall = clamp(input.vy / FULL_FALL_SPEED)
+      // The pendulum already moves her about the grip. A forward lean pulls the face off the collar.
       target.bodyAngleZ = side * 0.5 * SIGN.tilt
-      target.bodyAngleX = side * 0.25 * SIGN.turn
-      target.bodyLean = fall * 0.2 * SIGN.lean
+      target.bodyAngleX = side * 0.12 * SIGN.turn
       return target
     }
     case 'air': {
@@ -96,8 +95,8 @@ export function targetPose(input: MotionInput): PoseValues {
       const fall = clamp(input.vy / FULL_FALL_SPEED)
       // The body leans into the flight, and the arms go up when she falls and down when she rises.
       target.bodyAngleZ = side * 0.8 * SIGN.tilt
-      target.bodyAngleX = side * 0.4 * SIGN.turn
-      target.bodyLean = fall * 0.5 * SIGN.lean
+      target.bodyAngleX = side * 0.18 * SIGN.turn
+      target.bodyLean = fall * 0.12 * SIGN.lean
       target.armL = clamp(0.3 + fall * 0.6) * SIGN.arms
       target.armR = clamp(0.3 + fall * 0.6) * SIGN.arms
       target.bust = clamp(-fall * 0.6)
@@ -108,7 +107,6 @@ export function targetPose(input: MotionInput): PoseValues {
       const t = clamp(input.sinceMs / LANDING_MS, 0, 1)
       const dip = Math.sin(Math.PI * t)
       target.bodyAngleY = -dip * 0.9 * SIGN.sink
-      target.bodyLean = dip * 0.4 * SIGN.lean
       target.bust = -dip * 0.8
       return target
     }

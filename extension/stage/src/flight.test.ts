@@ -247,6 +247,19 @@ describe('the body around the art of the air (PRO-1293)', () => {
   }
   const most = (frames: FlightFrame[], read: (frame: FlightFrame) => number | undefined) => Math.max(...of(frames, frame => Math.abs(read(frame) ?? 0)))
 
+  it.each([true, false])('turns as one piece and recovers over planted feet (drawn=%s)', (drawn) => {
+    const { air, land } = thrown(drawn)
+    // The support transform turns the whole figure. A second roll on the
+    // model would tip the face away from the now rigid bodice.
+    for (const frame of [...air, ...land]) {
+      expect(frame.values.headZ ?? 0).toBe(0)
+      expect(frame.values.bodyZ ?? 0).toBe(0)
+    }
+    const recovery = land.filter(frame => frame.phase === 'land').slice(-30)
+    expect(most(recovery, frame => frame.body.x)).toBe(0)
+    expect(most(recovery, frame => frame.body.shift)).toBeGreaterThan(0.05)
+  })
+
   it('writes no arm or waist, and adds no float of its own, but keeps her head and eyes', () => {
     const { air, land } = thrown(true)
     for (const frame of [...air, ...land]) {
@@ -267,8 +280,8 @@ describe('the body around the art of the air (PRO-1293)', () => {
     expect(Math.max(...bends)).toBeGreaterThan(2)
     expect(Math.min(...bends)).toBeLessThan(-2)
     // The shake of herself is the same.
-    expect(of(art.land, frame => frame.body.x)).toEqual(of(plain.land, frame => frame.body.x))
-    expect(most(art.land, frame => frame.body.x)).toBeGreaterThan(0.05)
+    expect(of(art.land, frame => frame.body.shift)).toEqual(of(plain.land, frame => frame.body.shift))
+    expect(most(art.land, frame => frame.body.shift)).toBeGreaterThan(0.05)
   })
 
   it('says so from the launch to the end of the landing, with what the art is played by, and leaves nothing after', () => {
