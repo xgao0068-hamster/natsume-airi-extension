@@ -9,6 +9,7 @@ import { createPerformer } from './performer'
 import { canRaiseHands, coverLimits, writeStandingHands } from './standing-hands'
 
 const make = (reducedMotion = false) => createPerformer({ random: () => 0.5, reducedMotion })
+const second = ['lookAround', 'hairFlick', 'squirm', 'puffChest', 'hopTwice', 'stepDance'] as const
 const names = ['yawning', 'sneeze', 'hiccup', 'huffStomp', 'starryEyes', 'recoil', 'jumpBack'] as const
 
 function sample(hands: StandingHands) {
@@ -24,8 +25,142 @@ describe('standing hands', () => {
   it('has both arms and all finger axes in the standing model', () => {
     const axes = new Set(display.Parameters.map(parameter => parameter.Id))
     for (const side of ['L', 'R'] as const) {
-      for (const id of [`ParamArm${side}Shoulder`, `ParamArm${side}Elbow`, ...HAND_PARAMETERS[side]])
+      for (const id of [`ParamArm${side}Shoulder`, `ParamArm${side}Elbow`, `ParamArm${side}Reach`, `ParamHand${side}Bank`, ...HAND_PARAMETERS[side]])
         expect(axes.has(id), id).toBe(true)
+    }
+  })
+
+  it.each(second)('%s takes over only its own side and returns on interruption', (name) => {
+    const player = make()
+    player.play(name, 0)
+    const at = ACTION_MS[name] * 0.5
+    const hands = player.step(at).hands!
+    expect(hands?.name).toBe(name)
+    const values = sample(hands)
+    const left = name !== 'lookAround' && name !== 'puffChest'
+    const right = name !== 'hairFlick'
+    expect(values.ParamArmLSwing).toBeCloseTo(left ? 0 : -0.7)
+    expect(values.ParamArmRSwing).toBe(right ? 0 : 0.8)
+    expect(values.ParamMouthOpenY).toBe(0.6)
+    expect(values.ParamArmLReach !== undefined).toBe(left)
+    expect(values.ParamArmRReach !== undefined).toBe(right)
+    expect(Math.max(values.ParamArmLShoulder ?? 0, values.ParamArmRShoulder ?? 0)).toBeGreaterThan(0.15)
+    player.play('wave', at)
+    expect(player.step(at + 120).hands?.name).toBe(name)
+    expect(player.step(at + 340).hands).toBeUndefined()
+    expect(player.step(at + 450).gesture?.name).toBe('wave')
+  })
+
+  it.each(['lookAround', 'hairFlick'] as const)('%s centers at eye level on the way up and down', (name) => {
+    for (const phase of [0.65, 0.9, 2.1, 2.35])
+      expect(coverLimits({ name, phase })).toMatchObject({ ParamAngleX: 0, ParamAngleY: 0, ParamAngleZ: 0 })
+    expect(coverLimits({ name, phase: 1.5 })).toMatchObject({ ParamAngleX: 6, ParamAngleY: 3, ParamAngleZ: 3 })
+    const values = sample({ name, phase: 1.5 })
+    if (name === 'lookAround') {
+      expect(values.ParamArmRReach).toBe(1)
+      expect(values.ParamHandRBank).toBeGreaterThan(0.6)
+    }
+    else {
+      expect(values.ParamArmLReach).toBeCloseTo(0.42)
+      const player = make()
+      player.play(name, 0)
+      const kicks = Array.from({ length: 109 }, (_, i) => player.step(i * 1000 / 60))
+        .filter(frame => frame.cues?.some(cue => (cue.hairKick ?? 0) < 0))
+      expect(kicks).toHaveLength(1)
+      expect(kicks[0].hands!.phase).toBeGreaterThan(1)
+      expect(kicks[0].hands!.phase).toBeLessThan(1.6)
+    }
+  })
+
+  it.each(['lookAround', 'hairFlick'] as const)('%s centers within the head speed limit, even on a fast stop', (name) => {
+    for (const interrupt of [false, true]) {
+      const player = createPerformer({ random: () => 0.999 })
+      const axes = ['ParamAngleX', 'ParamAngleY', 'ParamAngleZ']
+      const values: Record<string, number> = {}
+      const core = {
+        getParameterValueById: (id: string) => values[id] ?? 0,
+        setParameterValueById: (id: string, value: number) => { values[id] = value },
+      }
+      const dt = 1000 / 60
+      player.play(name, 0)
+      for (let i = 0; i * dt < ACTION_MS[name]; i++) {
+        if (interrupt && i === Math.round(ACTION_MS[name] * 0.45 / dt))
+          player.stop(i * dt)
+        const { hands } = player.step(i * dt)
+        const before = axes.map(core.getParameterValueById)
+        // A sustained look beyond the limits of the hand pose.
+        for (const id of axes)
+          values[id] = 30
+        player.limitPose(core, i * dt, hands && coverLimits(hands))
+        for (const [k, id] of axes.entries())
+          expect(Math.abs(values[id] - before[k]) * 60).toBeLessThanOrEqual(k === 2 ? 90.001 : 120.001)
+      }
+    }
+  })
+
+  it('keeps the two index fingers together and the chest hand on the right through either turn', () => {
+    for (const name of ['squirm', 'puffChest'] as const) {
+      const left = make()
+      const right = createPerformer({ random: () => 0 })
+      left.play(name, 0)
+      right.play(name, 0)
+      for (let i = 0; i <= 100; i++) {
+        const ms = ACTION_MS[name] * (0.25 + i / 250)
+        const a = sample(left.step(ms).hands!)
+        const b = sample(right.step(ms / 0.9).hands!)
+        expect(a.ParamArmRShoulder).toBeCloseTo(b.ParamArmRShoulder, 5)
+        if (name === 'squirm') {
+          expect(a.ParamHandRIndex).toBe(1)
+          expect(a.ParamHandLIndex).toBe(1)
+          expect(Math.abs(a.ParamArmLElbow - a.ParamArmRElbow)).toBeLessThan(0.002)
+          expect(Math.abs(a.ParamArmLShoulder - a.ParamArmRShoulder)).toBeLessThan(0.001)
+        }
+        else {
+          expect(a.ParamHandRShape).toBeCloseTo(0.32)
+          expect(b.ParamHandLShape).toBeUndefined()
+        }
+      }
+    }
+  })
+
+  it('raises both wrists at both jump peaks and alternates on all five footfalls in either direction', () => {
+    for (const mirror of [false, true]) {
+      for (const name of ['hopTwice', 'stepDance'] as const) {
+        const player = createPerformer({ random: () => mirror ? 0 : 0.5 })
+        player.play(name, 0)
+        const samples = Array.from({ length: 500 }, (_, i) => player.step(i * 8))
+        const height = (i: number) => samples[i].body[name === 'hopTwice' ? 'lift' : 'dip'] ?? 0
+        const peaks = samples.filter((_, i) => i > 0 && i < samples.length - 1 && height(i) > 0.03 && height(i) > height(i - 1) && height(i) >= height(i + 1))
+        expect(peaks).toHaveLength(name === 'hopTwice' ? 2 : 5)
+        for (const [index, frame] of peaks.entries()) {
+          const values = sample(frame.hands!)
+          expect(values.ParamArmLReach).toBeCloseTo(-0.8)
+          expect(values.ParamHandRBank).toBeGreaterThan(0.3)
+          expect(values.ParamHandLBank).toBeLessThan(-0.3)
+          if (name === 'hopTwice') {
+            expect(values.ParamArmLShoulder).toBeGreaterThan(0.543)
+            expect(values.ParamArmRShoulder).toBeGreaterThan(0.543)
+          }
+          else {
+            const side = (mirror ? -1 : 1) * (index % 2 ? -1 : 1)
+            expect((values.ParamArmLShoulder - values.ParamArmRShoulder) * side).toBeGreaterThan(0.07)
+            expect(frame.body.sway! * side).toBeLessThan(-12)
+          }
+        }
+      }
+    }
+  })
+
+  it('keeps visible weight shifts and a deep last nod in the smallest play', () => {
+    for (const name of ['stepDance', 'squirm', 'nodOff'] as const) {
+      const player = createPerformer({ random: () => 0 })
+      player.play(name, 0)
+      const frames = Array.from({ length: 320 }, (_, i) => player.step(i * 16))
+      const shifts = frames.map(frame => frame.body.sway ?? 0)
+      if (name === 'nodOff')
+        expect(Math.max(...frames.map(frame => frame.body.dip ?? 0))).toBeGreaterThan(0.073)
+      else
+        expect(Math.max(...shifts) - Math.min(...shifts)).toBeGreaterThan(name === 'stepDance' ? 26 : 20)
     }
   })
 
@@ -118,7 +253,7 @@ describe('standing hands', () => {
     expect(player.step(1700).hands).toBeUndefined()
   })
 
-  it.each(names)('%s keeps its body and face without hands outside a settled front or with reduced motion', (name) => {
+  it.each([...names, ...second])('%s keeps its body and face without hands outside a settled front or with reduced motion', (name) => {
     expect(canRaiseHands('standing', 0, true, false)).toBe(true)
     for (const state of ['sitting', 'held', 'air', 'landing'] as MotionState[])
       expect(canRaiseHands(state, 0, true, false)).toBe(false)

@@ -2023,6 +2023,8 @@ export class StageScene {
         this.symbols.mark(cue.mark, this.frameTime)
       if (cue.say)
         this.options.onSay(cue.say)
+      if (cue.hairKick && this.frame.hands?.name === 'hairFlick' && !this.gameMode && !this.calm)
+        this.hairSwing.kick(cue.hairKick)
       if (cue.swell)
         this.clothSwing.swell(cue.swell)
       this.burst ||= cue.burst === true

@@ -932,7 +932,7 @@ export function createPerformer(options: PerformerOptions = {}) {
       if (playing && isOver(playing, nowMs))
         playing = undefined
       if (!lowering)
-        hands = playing?.hands ? handsAt(playing.hands, timeOf(playing, nowMs) / ACTIONS[playing.name].durationMs) : undefined
+        hands = playing?.hands ? handsAt(playing.hands, timeOf(playing, nowMs) / ACTIONS[playing.name].durationMs, playing.mirrored) : undefined
       if (playing && ACTIONS[playing.name].ownFace) {
         playing.borrowed ||= faceAsked(nowMs)
         playing.ownShare += ((playing.borrowed ? 0 : 1) - playing.ownShare) * faceStep
