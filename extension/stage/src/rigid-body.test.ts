@@ -145,6 +145,8 @@ describe('her bones do not give (PRO-1345)', () => {
   it('knows the arms and the legs by their meshes', () => {
     for (const id of ['ArtMeshFootwearL', 'ArtMeshLegwearR2', 'ArtMesh_leg_front'])
       expect(partOfMesh(id, 'standing'), id).toBe('leg')
+    for (const id of ['ArtMeshUpperL', 'ArtMeshForearmR', 'ArtMeshCuffL', 'ArtMeshRRestPalm', 'ArtMeshLFrontPalm', 'ArtMeshRBackIndexTip'])
+      expect(partOfMesh(id, 'wave'), id).toBe('arm')
     expect(partOfMesh('ArtMeshHandwearL2', 'sit')).toBe('arm')
     // The three models of a throw name theirs otherwise.
     for (const pose of ['toss_up', 'fall_flail', 'land_cushion']) {

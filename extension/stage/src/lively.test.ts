@@ -104,11 +104,22 @@ describe('a part that stays is not still (PRO-1285)', () => {
 })
 
 describe('no two plays of a hand alike (PRO-1285)', () => {
+  it('keeps the wave at full reach and on the art clock for every random size (PRO-1451)', () => {
+    for (const random of [0, 0.5, 0.999]) {
+      const frames = record('wave', { random, until: 3400 })
+      for (const { at, gesture } of frames.filter(frame => frame.at % 100 === 0 && frame.at < 3400)) {
+        expect(gesture?.elapsedMs).toBe(at)
+        expect(gestureValues('wave', at, false, 0, gesture?.size)).toEqual(gestureValues('wave', at))
+      }
+      expect(frames.at(-1)!.gesture).toBeUndefined()
+    }
+  })
+
   it('moves the hand a little less in a small play, and never farther than the art', () => {
-    const sizeAt = (random: number) => record('wave', { random, until: 100 }).at(-1)!.gesture!.size
+    const sizeAt = (random: number) => record('shush', { random, until: 100 }).at(-1)!.gesture!.size
     expect(sizeAt(0)).toBeCloseTo(0.9, 6)
     expect(sizeAt(0.999)).toBeUndefined()
-    const value = (size: number) => gestureValues('wave', 340, false, 0, size)[0]!.value
+    const value = (size: number) => gestureValues('shush', 340, false, 0, size)[0]!.value
     expect(value(0.9)).toBeCloseTo(value(1) * 0.9, 6)
   })
 
@@ -155,7 +166,7 @@ describe('one gesture changes into another (PRO-1285)', () => {
   it('lets the hand of the old one come back first, and then changes', () => {
     expect(handIsOut('wave', 960)).toBe(true)
     const performer = change()
-    let before = 0.78
+    let before = hand({ elapsedMs: 960 })
     for (let at = 976; at < 960 + GESTURE_SETTLE_MS; at += 16) {
       const { gesture } = performer.step(at)
       expect(gesture!.name).toBe('wave')

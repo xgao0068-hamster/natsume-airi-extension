@@ -6,6 +6,8 @@
  * channel data of each face and action is in `stage/src/performance-data.ts`.
  */
 
+import waveMotion from '../stage/models/natsume/wave/00_front/wave.motion3.json'
+
 export const FACE_NAMES = [
   // The six faces that the art exports.
   'smile',
@@ -58,12 +60,31 @@ export type FaceName = typeof FACE_NAMES[number]
 export interface GestureCurve {
   parameter: string
   keys: ReadonlyArray<readonly [number, number]>
+  /** The art has already sampled the motion. Keep the straight segments between samples. */
+  linear?: boolean
   /** A part of the picture and no move, such as the steam of a cup: reduced motion leaves it as it is. */
   still?: boolean
   /** A lift that must reach the mouth even in a randomly smaller play. */
   contact?: boolean
   /** The value while the pose is on the screen and the gesture does not play, when the model starts with another. */
   rest?: number
+}
+
+/** Sides are the character's own. Each hand has a wrist, five fingers, spread and a turn of the palm. */
+function handParameters(side: 'L' | 'R') {
+  return (['Wrist', 'Thumb', 'Index', 'Middle', 'Ring', 'Pinky', 'Spread', 'Shape'] as const)
+    .map(part => `ParamHand${side}${part}` as const)
+}
+
+export const HAND_PARAMETERS = { L: handParameters('L'), R: handParameters('R') } as const
+
+/** The wave is sampled at 60 Hz. Cubism stores [time, value] followed by [0, time, value] per line. */
+function waveCurve(parameter: string): GestureCurve {
+  const { Segments: points } = waveMotion.Curves.find(track => track.Id === parameter)!
+  const keys: Array<[number, number]> = []
+  for (let i = 0; i < points.length; i += 3)
+    keys.push([points[i]! / waveMotion.Meta.Duration, points[i + 1]!])
+  return { parameter, keys, linear: true }
 }
 
 /**
@@ -115,14 +136,13 @@ export interface GestureDefinition {
  * that folder.
  */
 export const GESTURES = Object.freeze({
-  // One wave that dies down (PRO-1285): a small draw back, then each way less than the one before, and not
-  // two rounds that are alike. The times are in milliseconds of the gesture.
+  // The elbow follows the art once, together with the lift, wrist and fingers (PRO-1451).
   wave: {
     label: '挥手',
-    ms: 3000,
+    ms: waveMotion.Meta.Duration * 1000,
     // Beyond these her back hair comes out from under the headband. The chin and the hips have the same.
     limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 },
-    curves: [{ parameter: 'ParamWave', keys: ([[0, 0], [180, -0.1], [520, 0.86], [790, -0.74], [1060, 0.78], [1350, -0.58], [1640, 0.62], [1950, -0.43], [2280, 0.38], [2570, -0.18], [2810, 0.07], [3000, 0]] as const).map(([ms, value]) => [ms / 3000, value] as const) }],
+    curves: ['ParamWaveRaise', 'ParamWave', ...HAND_PARAMETERS.L].map(waveCurve),
   },
   chin: { label: '托腮', ms: 8000, limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 } },
   hips: { label: '叉腰', ms: 4000, limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 } },
