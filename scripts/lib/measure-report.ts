@@ -77,7 +77,8 @@ export function classify(pid: number, comm: string, command: string, options: Cl
   switch (processKind(command)) {
     case 'renderer': return pid === options.her ? HER : OTHER_RENDERERS
     case 'gpu': return GPU
-    case 'main': return MAIN
+    // Another program of the bundle has no `--type=` either, for example a helper that handles crashes.
+    case 'main': return comm.includes(`${options.app}MacOS/`) ? MAIN : HELPERS
     default: {
       const name = options.named.get(pid)
       if (name)

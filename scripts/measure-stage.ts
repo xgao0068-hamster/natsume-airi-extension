@@ -1,7 +1,7 @@
 /**
  * What the stage costs, off line: it opens the stage page alone in Electron, in a window like hers, and
  * measures its renderer while she only breathes and while she passes her usual time (`lib/usual-time.ts`),
- * with the account of the stage for each. It is done within 45 seconds. It needs the installed official app
+ * with the account of the stage for each. It is done within 50 seconds. It needs the installed official app
  * for the Cubism Core. It is a tool for development and no part of the extension.
  *
  *   npm run measure:stage

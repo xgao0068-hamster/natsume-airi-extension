@@ -3674,3 +3674,12 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     expect(new Japanese().all(line.text)).toContain(line.japanese)
   })
 })
+
+describe('main layer: the question for her processes (PRO-1470)', () => {
+  it('answers with the background processes that the app tells', async () => {
+    const t = await startReady()
+    t.deps.backgroundProcesses = () => [{ pid: 5, name: 'natsume-body' }]
+    const answer = await sendCommand(t.socketPath, { v: 1, type: 'stage-process' })
+    expect(answer).toMatchObject([{ v: 1, processes: [{ pid: 5, name: 'natsume-body' }] }])
+  })
+})
