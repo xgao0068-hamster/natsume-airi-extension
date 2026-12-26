@@ -1,0 +1,13 @@
+  100   204800 /Applications/AIRI.app/Contents/MacOS/AIRI
+  101   307200 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper (GPU).app/Contents/MacOS/AIRI Helper (GPU)
+  102   409600 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper (Renderer).app/Contents/MacOS/AIRI Helper (Renderer)
+  103   102400 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper (Renderer).app/Contents/MacOS/AIRI Helper (Renderer)
+  104    51200 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper.app/Contents/MacOS/AIRI Helper
+  105    40960 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper.app/Contents/MacOS/AIRI Helper
+  106    30720 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper.app/Contents/MacOS/AIRI Helper
+  107    10240 /home/user/Library/Application Support/ai.moeru.airi/extensions/natsume/natsume-sense
+  200  1024000 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  201    20480 /usr/sbin/coreaudiod
+  202    61440 /usr/libexec/replayd
+  300    81920 /Applications/Hammerspoon.app/Contents/MacOS/Hammerspoon
+  400   204800 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (GPU).app/Contents/MacOS/Google Chrome Helper (GPU)
