@@ -33,6 +33,8 @@ export interface ListenOptions {
   spawn: SpawnListen
   /** Where the places of the vocabulary files are kept, so that listening works without the sender too. */
   files: { read: () => Promise<string>, write: (text: string) => Promise<void> }
+  /** Only when the sender has never named the files. */
+  discoverFiles?: () => Promise<ListenFiles | undefined>
   /** Her voice and the settings are taken over. */
   others: () => boolean
   /** Whether there is a sender. */
@@ -79,6 +81,7 @@ export class Listen {
   private supervisor: ProcessSupervisor<ListenInbound, ListenOutbound, ListenChildMessage> | undefined
   private values: Record<string, boolean | number | string> | undefined
   private files: ListenFiles | undefined
+  private inferred: ListenFiles | undefined
   private ready = false
   /** The sender heard an answer with `listen`, or there is none that asks. */
   private heard = false
@@ -95,7 +98,8 @@ export class Listen {
 
   async start(): Promise<void> {
     try {
-      this.files ??= parseFiles(await this.options.files.read())
+      const saved = parseFiles(await this.options.files.read())
+      this.files ??= saved
     }
     catch {
       // The sender has not said them yet.
@@ -146,8 +150,16 @@ export class Listen {
   }
 
   /** The `listen.*` and `reminders.*` settings. */
-  settings(values: Record<string, boolean | number | string>): void {
+  async settings(values: Record<string, boolean | number | string>): Promise<void> {
     this.values = values
+    if (!this.files && this.options.discoverFiles) {
+      this.inferred = undefined
+      const found = await this.options.discoverFiles()
+      // A later settings read or an explicit handoff wins while the lookup is in flight.
+      if (this.values !== values || this.files)
+        return
+      this.inferred = found
+    }
     this.configure()
   }
 
@@ -187,8 +199,9 @@ export class Listen {
   }
 
   private configure(): void {
+    const files = this.files ?? this.inferred
     if (this.values)
-      this.send({ v: 1, type: 'listen.configure', values: this.values, ...(this.files ? { files: this.files } : {}) })
+      this.send({ v: 1, type: 'listen.configure', values: this.values, ...(files ? { files } : {}) })
   }
 
   private activate(on: boolean): void {

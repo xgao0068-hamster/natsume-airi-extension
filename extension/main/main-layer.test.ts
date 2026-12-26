@@ -12,7 +12,7 @@ import type { VoiceInbound } from '../voice/messages'
 import type { WatchInbound } from '../watch/messages'
 import type { ListenInbound } from '../listen/messages'
 import type { SpawnListen } from './listen'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,6 +31,8 @@ import { SCENE_MIN_GAP_MS } from './life/selector'
 import { GREETING_JAPANESE, GREETING_TIMES } from '../shared/greetings'
 import { ACTION_MS } from '../shared/performances'
 import { rig } from '../watch/test-support'
+import { listenInboundChannel } from '../listen/messages'
+import { LEGACY_NAMES } from '../sync/merge'
 import { watchInboundChannel } from '../watch/messages'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
 
@@ -164,6 +166,7 @@ interface SetupOptions {
   voiceText?: string
   /** Gives the layer the listen process. */
   listen?: boolean
+  listenFiles?: string
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -306,9 +309,11 @@ async function setup(options: SetupOptions = {}) {
             checkAssets: async () => true,
             files: {
               read: async () => {
-                throw new Error('missing')
+                if (options.listenFiles === undefined)
+                  throw new Error('missing')
+                return options.listenFiles
               },
-              write: async () => {},
+              write: async (text: string) => void writes.push({ path: 'listen-files.json', text }),
             },
             spawn: (handlers: Parameters<SpawnListen>[0]) => {
               const child = { sent: [] as ListenInbound[], killed: false, events: handlers }
@@ -3482,17 +3487,25 @@ describe('main layer: the settings', () => {
 })
 
 describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
-  async function listening(watchers: string) {
+  async function listening(watchers: string, prefs?: { names: string[], saved?: string }) {
     const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-listen-'))
     cleanups.push(() => rm(folder, { recursive: true, force: true }))
+    const prefsDir = join(folder, 'prefs')
+    if (prefs) {
+      await mkdir(prefsDir)
+      for (const name of prefs.names)
+        await writeFile(join(prefsDir, name), '{}')
+    }
     const t = await startReady({
       listen: true,
+      listenFiles: prefs?.saved,
       // What gives the layer the entry of her menu.
       opened: [],
       moved: `voice\nsettings\nlisten\n${watchers}`,
       settings: {
         movedPath: '/home/user/natsume/moved',
         statePath: join(folder, 'state.json'),
+        prefsDir,
         checkAssets: async () => true,
         createWindow: () => ({ push: () => {}, focus: () => {}, close: () => {} }),
         run: async () => ({ code: 44, stdout: '' }),
@@ -3504,8 +3517,48 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     })
     t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
     const hear = (message: object) => t.listens[0]!.events.onMessage({ v: 1, ...message })
-    return { ...t, hear }
+    const config = () => t.listens[0]!.sent.filter(message => message.type === 'listen.configure').at(-1)
+    return { ...t, hear, prefsDir, config }
   }
+
+  it('finds both word lists beside the settings on a new Mac without a handoff (PRO-1410)', async () => {
+    const t = await listening('', { names: ['settings.json', 'voice-vocabulary.json', LEGACY_NAMES['voice-vocabulary.json']!, 'private-vocab.json'] })
+    expect(t.config()?.files).toEqual({ vocabulary: join(t.prefsDir, 'voice-vocabulary.json'), private: join(t.prefsDir, 'private-vocab.json') })
+    expect(listenInboundChannel.parse(t.config()).ok).toBe(true)
+    expect(t.writes.some(write => write.path === 'listen-files.json')).toBe(false)
+    expect(t.logger.text).not.toContain(t.prefsDir)
+  })
+
+  it('uses the old names without creating a private list, and remembers a later explicit handoff (PRO-1410)', async () => {
+    const old = LEGACY_NAMES['voice-vocabulary.json']!
+    const t = await listening('', { names: [LEGACY_NAMES['settings.json']!, old] })
+    const vocabulary = join(t.prefsDir, old)
+    expect(t.config()?.files).toEqual({ vocabulary })
+    expect(t.logger.text).toContain('private-vocab.json')
+    await expect(stat(join(t.prefsDir, 'private-vocab.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await sendCommand(t.socketPath, { v: 1, type: 'listen-files', vocabulary })
+    expect(t.writes.filter(write => write.path === 'listen-files.json')).toEqual([{ path: 'listen-files.json', text: JSON.stringify({ vocabulary }) }])
+  })
+
+  it('keeps the saved list even when both local files exist (PRO-1410)', async () => {
+    const files = { vocabulary: '/home/user/explicit.json' }
+    const t = await listening('', { names: ['settings.json', 'voice-vocabulary.json', 'private-vocab.json'], saved: JSON.stringify(files) })
+    expect(t.config()?.files).toEqual(files)
+  })
+
+  it('drops the inferred lists when the new settings folder only links to another one (PRO-1410)', async () => {
+    const t = await listening('', { names: ['settings.json', 'voice-vocabulary.json', 'private-vocab.json'] })
+    const other = join(t.prefsDir, 'other')
+    await mkdir(other)
+    for (const name of ['voice-vocabulary.json', 'private-vocab.json'])
+      await symlink(join(t.prefsDir, name), join(other, name))
+    expect(t.config()?.files).toBeDefined()
+    await sendCommand(t.socketPath, { v: 1, type: 'settings-file', path: join(other, 'settings.json') })
+    await vi.waitFor(() => expect(t.config()?.files).toBeUndefined())
+    expect(t.logger.text).toContain('voice-vocabulary.json')
+    expect(t.logger.text).toContain('private-vocab.json')
+    expect(t.logger.text).not.toContain(t.prefsDir)
+  })
 
   /** The watch process, which gets what the main layer says about the sender and about itself. */
   async function watched() {

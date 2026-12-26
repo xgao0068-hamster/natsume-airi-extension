@@ -139,6 +139,23 @@ describe('the key and the microphone', () => {
 })
 
 describe('giving `listen` back', () => {
+  it('gives listening back when the current settings have no vocabulary (PRO-1410)', async () => {
+    const r = rig()
+    await r.configure()
+    expect(r.state()?.ready).toBe(true)
+    r.active()
+    r.meetingApp(false)
+    expect(r.recorders.some(recorder => recorder.running)).toBe(true)
+    r.host.handle({ v: 1, type: 'listen.configure', values: {} })
+    expect(r.helpers.keys[0]!.stopped).toBe(true)
+    expect(r.recorders.some(recorder => recorder.running)).toBe(false)
+    await settle()
+    await r.host.idle()
+    expect(r.state()).toMatchObject({ ready: false, why: '还没拿到词表' })
+    await r.configure()
+    expect(r.state()?.ready).toBe(true)
+  })
+
   it('is not ready without Input Monitoring', async () => {
     const r = rig({ ...GRANTED, input: 'undetermined' })
     await r.configure()
