@@ -745,7 +745,9 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('desk-reminded'), entries: doneListSchema }),
   /** You asked for access: the helper of the extension asks macOS. */
   strictObject({ v: version, type: literal('events-auth'), entity: picklist(agendaEntities) }),
-  /** A question: the answer is `{"v":1,"ok":true,"moved":[...]}` with what the extension took over. */
+  /** Same list as `moved`, without acknowledging a handoff. */
+  strictObject({ v: version, type: literal('moved-status') }),
+  /** Hammerspoon asks what to hand over, acknowledging the items in the answer. */
   strictObject({ v: version, type: literal('moved') }),
   /** Where `settings.json` of the sender is, and where it is read while that file does not exist. */
   strictObject({ v: version, type: literal('settings-file'), path: settingsPath, read: optional(settingsPath) }),

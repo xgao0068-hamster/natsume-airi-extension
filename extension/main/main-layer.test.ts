@@ -19,6 +19,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { askMoved, check } from '../../scripts/lib/hammerspoon'
 import { openControlSocket } from './control-socket'
 import { Director } from './director'
 import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
@@ -3518,8 +3519,48 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
     const hear = (message: object) => t.listens[0]!.events.onMessage({ v: 1, ...message })
     const config = () => t.listens[0]!.sent.filter(message => message.type === 'listen.configure').at(-1)
-    return { ...t, hear, prefsDir, config }
+    return { ...t, hear, prefsDir, config, settingsPath: join(folder, 'settings.json') }
   }
+
+  it('checks readiness twice without acknowledging a handoff for the subscriber (PRO-1403)', async () => {
+    const t = await listening('battery\n')
+    const socket = connect(t.socketPath)
+    cleanups.push(async () => void socket.destroy())
+    let received = ''
+    socket.on('data', chunk => (received += chunk.toString('utf8')))
+    socket.write('{"v":1,"type":"subscribe"}\n')
+    await vi.waitFor(() => expect(received).toContain('"ok":true'))
+
+    const send = async (command: object) => JSON.parse((await talk(t.socketPath, `${JSON.stringify({ v: 1, ...command })}\n`, 1))[0]!)
+    expect(await send({ type: 'settings-file', path: t.settingsPath })).toMatchObject({ ok: true })
+    t.desks[0]!.events.onMessage({ v: 1, type: 'desk.running', items: ['battery'] })
+    t.hear({ type: 'listen.state', ready: true, page: {} })
+    const told = () => t.desks[0]!.sent.filter(message => message.type === 'desk.told')
+    // Startup already sent the initial inactive state.
+    const before = t.listens[0]!.sent.length
+    const active = () => t.listens[0]!.sent.slice(before).filter(message => message.type === 'listen.active')
+    const items = ['voice', 'battery', 'settings', 'listen']
+    for (let i = 0; i < 2; i++) {
+      const reasons = await check({
+        dir: '/home/user/natsume',
+        readText: async path => path.endsWith('body-owner') ? 'extension' : 'raycast',
+        askMoved: async () => {
+          const snapshot = await askMoved(t.socketPath)
+          expect(snapshot).toEqual(items)
+          return snapshot
+        },
+      })
+      // Only a subset of the watchers is running here.
+      expect(reasons).toEqual([expect.stringContaining('这些还没归扩展')])
+    }
+    expect(told()).toEqual([])
+    expect(active()).toEqual([])
+
+    for (let i = 0; i < 2; i++)
+      expect(await send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: items })
+    expect(told()).toEqual([{ v: 1, type: 'desk.told', items: ['battery'] }])
+    expect(active()).toEqual([{ v: 1, type: 'listen.active', on: true }])
+  })
 
   it('finds both word lists beside the settings on a new Mac without a handoff (PRO-1410)', async () => {
     const t = await listening('', { names: ['settings.json', 'voice-vocabulary.json', LEGACY_NAMES['voice-vocabulary.json']!, 'private-vocab.json'] })
