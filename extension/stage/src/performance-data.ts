@@ -699,10 +699,10 @@ const GIGGLING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: HAPP
 const HUSHING: ChannelValues = { browY: -0.15, browAngle: -0.1, mouthForm: 0.35 }
 /** Eyes on the page, gently: the gaze goes down and not the lids, the brows are a little up, and the mouth turns up. */
 const READING: ChannelValues = { eyeOpenL: -0.06, eyeOpenR: -0.06, browY: 0.25, browAngle: 0.2, mouthForm: 0.3 }
-/** At ease with the cup, then a breath over it, and the eyes shut over the warmth. */
+/** At ease with the cup, then a breath over it, then a sip with half-closed eyes. */
 const AT_EASE: ChannelValues = { eyeOpenL: -0.2, eyeOpenR: -0.2, eyeSmile: DAILY.eyeSmile * 0.9, browY: 0.1, mouthForm: DAILY.mouthForm * 0.8, cheek: DAILY.cheek }
-const BLOWING: ChannelValues = { eyeOpenL: -0.5, eyeOpenR: -0.5, eyeSmile: HAPPY.eyeSmile, browY: 0.3, browAngle: 0.25, mouthO: 0.6, mouthOpen: 0.15, pucker: -0.5, cheek: HAPPY.cheek }
-const SAVOURING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: HAPPY.eyeSmile, mouthForm: DAILY.mouthForm, cheek: HAPPY.cheek }
+const BLOWING: ChannelValues = { eyeOpenL: -0.5, eyeOpenR: -0.5, eyeSmile: HAPPY.eyeSmile, browY: 0.3, browAngle: 0.25, mouthO: 0.18, mouthOpen: 0.055, pucker: -0.3, cheek: HAPPY.cheek }
+const SAVOURING: ChannelValues = { eyeOpenL: -0.5, eyeOpenR: -0.5, eyeSmile: HAPPY.eyeSmile, press: -0.3, cheek: HAPPY.cheek }
 /** A stretch with shut eyes, and the breath out at its top. */
 const STRETCHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: HAPPY.eyeSmile, mouthForm: DAILY.mouthForm * 0.8 }
 const SIGHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: HAPPY.eyeSmile, mouthForm: DAILY.mouthForm, mouthOpen: HAPPY.mouthOpen, mouthO: 0.2 }
@@ -830,10 +830,10 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
     gazeX: keys([0.12, -0.15], [0.3, 0.2], [0.45, -0.15], [0.6, 0.2], [0.75, -0.1], [0.88, 0.1]),
   }),
   holdTea: action('holdTea', GESTURES.holdTea.label, {
-    ...acting('holdTea', [0.04, AT_EASE], [0.36, BLOWING], [0.53, SAVOURING], [0.78, AT_EASE]),
+    ...acting('holdTea', [0.04, AT_EASE], [0.3, BLOWING], [0.4, SAVOURING], [0.78, AT_EASE]),
     // Her eyes go to the cup.
     gazeY: timed('holdTea', [260, -0.18], [1120, -0.32], [1750, -0.12], [2360, 0]),
-    headY: keys([0.2, 0], [0.36, -0.35], [0.56, -0.3], [0.76, 0.05]),
+    headY: timed('holdTea', [930, 0], [1872, -0.16], [2410, -0.13], [3040, -0.13], [3980, 0.05]),
     headZ: hold(0.14, 0.2, 0.82),
   }),
   bigStretch: action('bigStretch', GESTURES.bigStretch.label, {
