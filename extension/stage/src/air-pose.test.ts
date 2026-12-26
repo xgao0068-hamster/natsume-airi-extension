@@ -147,10 +147,10 @@ describe('the parameters of the art', () => {
   })
 
   it('leave the head no farther than the art can show', () => {
-    expect(AIR_LIMITS).toEqual({ ParamAngleX: 20, ParamAngleY: 12, ParamAngleZ: 10, ParamBodyAngleZ: 3.5 })
+    expect(AIR_LIMITS).toEqual({ ParamAngleX: 20, ParamAngleY: 12, ParamAngleZ: 2, ParamBodyAngleZ: 3.5 })
     const values: Record<string, number> = { ParamAngleX: -30, ParamAngleY: 20, ParamAngleZ: 25, ParamBodyAngleZ: -8 }
     clampPose({ getParameterValueById: id => values[id]!, setParameterValueById: (id, value) => { values[id] = value } }, AIR_LIMITS)
-    expect(values).toEqual({ ParamAngleX: -20, ParamAngleY: 12, ParamAngleZ: 10, ParamBodyAngleZ: -3.5 })
+    expect(values).toEqual({ ParamAngleX: -20, ParamAngleY: 12, ParamAngleZ: 2, ParamBodyAngleZ: -3.5 })
   })
 
   it('take from the face, the action, and the make-do pose nothing that the art draws', () => {
@@ -186,6 +186,16 @@ describe('the parameters of the art', () => {
     expect(Math.min(...wind)).toBeGreaterThanOrEqual(0.35)
     // Near the ground she flails less.
     expect(Math.max(...read(long.slice(-5), 'fall_flail', 'ParamFallArmsFlail').map(Math.abs))).toBeLessThan(0.75)
+  })
+
+  it('keeps the alternating kicks smaller than the arm flail, including the trailing ankles', () => {
+    const { fall } = thrown(2000)
+    for (const id of ['ParamFallLegsKick', 'ParamAnkleFollow']) {
+      const kicks = read(fall, 'fall_flail', id)
+      expect(Math.max(...kicks)).toBeGreaterThan(0.45)
+      expect(Math.min(...kicks)).toBeLessThan(-0.45)
+      expect(Math.max(...kicks.map(Math.abs))).toBeLessThanOrEqual(0.65)
+    }
   })
 
   it('move the forearms and the toes a little after what they follow', () => {

@@ -65,6 +65,13 @@ describe('the target pose of a state', () => {
     expect(falling.armL).toBeGreaterThan(rising.armL)
   })
 
+  it('keeps the collar steady and leaves the landing crouch to the knees', () => {
+    const fast = { vx: FULL_TILT_SPEED, vy: 2600, sinceMs: LANDING_MS / 2 }
+    expect(targetPose({ ...fast, state: 'held' }).bodyLean).toBe(0)
+    expect(targetPose({ ...fast, state: 'air' }).bodyLean).toBeLessThanOrEqual(0.15)
+    expect(targetPose({ ...fast, state: 'landing' }).bodyLean).toBe(0)
+  })
+
   it('landing sinks and comes back in 150 ms', () => {
     const at = (sinceMs: number) => targetPose({ state: 'landing', vx: 0, vy: 0, sinceMs })
     expect(at(0).bodyAngleY).toBeCloseTo(0)

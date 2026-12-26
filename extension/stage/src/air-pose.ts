@@ -39,11 +39,11 @@ export function airInUse(state: MotionState, flight: Pick<FlightFrame, 'art' | '
   return (state !== 'standing' && state !== 'sitting') || (flight.drawn && flight.art !== undefined) || isAirPose(wanted) || visible
 }
 
-/** How far the head may turn on these models, and the body to the side, in degrees. */
+/** Keep expression roll small relative to the whole turn, including the dizzy face on landing. */
 export const AIR_LIMITS: Readonly<Record<string, number>> = Object.freeze({
   ParamAngleX: 20,
   ParamAngleY: 12,
-  ParamAngleZ: 10,
+  ParamAngleZ: 2,
   ParamBodyAngleZ: 3.5,
 })
 
@@ -130,6 +130,8 @@ const FALL_S = 1.2
 const FALL_EASE_MS = 300
 const FALL_EASE_SHARE = 0.5
 const FALL_EASE_FROM_S = 0.3
+/** The wind already lifts the feet. Keep each kick and its delayed ankle on the same smaller arc. */
+const FALL_KICK = 0.6
 
 /** The one dip of the landing: shares of its time, and how far down she is. */
 const LAND_DIP: ReadonlyArray<readonly [number, number]> = [[0, 0], [0.29, 1], [0.59, 0.07], [0.73, 0.225], [0.94, 0], [1, 0]]
@@ -207,11 +209,11 @@ function fall(elapsedS: number, air: AirSense): Record<string, number> {
   const at = (values: readonly number[], frames: number): number => sample(values, FALL_STEP_S, FALL_S, elapsedS - frames * FRAME_S * lateness)
   return {
     ParamFallArmsFlail: size * at(FALL_ARMS, 0),
-    ParamFallLegsKick: size * at(FALL_LEGS, 0),
+    ParamFallLegsKick: FALL_KICK * size * at(FALL_LEGS, 0),
     ParamFallWindFloat: at(FALL_WIND, 0),
     ParamElbowFollow: size * at(FALL_ARMS, lag.elbow),
     ParamWristFollow: size * at(FALL_ARMS, lag.wrist),
-    ParamAnkleFollow: size * at(FALL_LEGS, lag.ankle),
+    ParamAnkleFollow: FALL_KICK * size * at(FALL_LEGS, lag.ankle),
     ParamHairEnd: at(FALL_WIND, lag.hair),
     ParamHipTwist: lag.twist * size * at(FALL_ARMS, lag.hip),
   }

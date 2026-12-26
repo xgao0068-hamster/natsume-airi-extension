@@ -13,7 +13,8 @@
  * flies with the make-do pose, and the numbers here do all of it. See `air-pose.ts`.
  *
  * Nothing here presses her flat or draws her out: her bones do not give (see `figure-motion.ts`). A hit and a
- * landing take her upper body down (`dip`) behind the skirt, and turn her at the belt.
+ * landing use the same dip as a crouch. The support transform turns the whole figure in the air and
+ * shifts her weight over her feet on landing. A separate head roll would pull against both.
  */
 
 import type { MotionImpact } from '../../shared/messages'
@@ -306,21 +307,21 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
       case 'launch':
         // Drawn up toward where she is thrown, with the arms left behind.
         return {
-          values: { armL: -0.9, armR: -0.9, headY: -0.4, headZ: -side * 0.4, bodyY: -0.3, eyeOpenL: 0.3, eyeOpenR: 0.3 },
+          values: { armL: -0.9, armR: -0.9, headY: -0.4, bodyY: -0.3, eyeOpenL: 0.3, eyeOpenR: 0.3 },
           body: { dip: -0.02, bend: side * 6 },
           lift: -0.6,
         }
       case 'rise':
         // The body leads into the flight, and the loose ends drag behind and below.
         return {
-          values: { armL: -0.6, armR: -0.6, headY: -0.25, headZ: side * 0.2, bodyY: -0.4, bodyZ: side * 0.6, lean: -0.3 },
+          values: { armL: -0.6, armR: -0.6, headY: -0.25, bodyY: -0.4 },
           body: { dip: -0.006 - 0.012 * fast, bend: side * 5 },
           lift: -1,
         }
       case 'apex':
         // For a moment she floats, curled up, with wide eyes.
         return {
-          values: { armL: 0.35, armR: 0.35, headY: 0.25, bodyY: -0.6, lean: 0.55, eyeOpenL: 0.45, eyeOpenR: 0.45 },
+          values: { armL: 0.35, armR: 0.35, headY: 0.25, bodyY: -0.6, eyeOpenL: 0.45, eyeOpenR: 0.45 },
           body: { dip: 0.05 },
           lift: 0.2,
         }
@@ -333,11 +334,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
             // One arm goes up while the other one comes down.
             armL: 0.45 + 0.55 * swing,
             armR: 0.45 - 0.55 * swing,
-            bodyX: 0.6 * twist,
-            bodyZ: side * 0.4 - 0.35 * twist,
-            headZ: -0.4 * twist,
             headY: 0.35,
-            lean: -0.35,
           },
           body: { dip: -0.006 - 0.01 * fast, bend: side * 4 + 2 * twist },
           lift: 0.5 + 0.5 * fast,
@@ -348,7 +345,7 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
         const press = curve(t, [[0, 0], [0.25, 1], [0.6, -0.3], [1, 0]]) * bump!.strength
         const wall = bump!.kind === 'wall'
         return {
-          values: { eyeOpenL: -1, eyeOpenR: -1, headZ: -bump!.side * 0.6 * press, headY: wall ? 0 : -0.7 * press, armL: 0.7 * press, armR: 0.7 * press },
+          values: { eyeOpenL: -1, eyeOpenR: -1, headY: wall ? 0 : -0.7 * press, armL: 0.7 * press, armR: 0.7 * press },
           // Into what she hit and back off it, or ducked under it.
           body: wall
             ? { x: bump!.side * BUMP_NUDGE * press, bend: -bump!.side * BUMP_TURN * press, dip: BUMP_DUCK * press }
@@ -379,13 +376,10 @@ export function createFlight(options: { reducedMotion?: boolean } = {}) {
           values: {
             bodyY: -down,
             headY: -0.7 * down,
-            headZ: sway / 9,
-            lean: 0.6 * down,
             armL: 0.8 * down + 0.6 * pat,
             armR: 0.8 * down - 0.6 * pat,
-            bodyX: 0.35 * pat,
           },
-          body: { dip: curve(t, [[0, 0], [0.09, MAX_DIP], [0.18, 0.07], [0.36, 0.045], [0.62, 0.015], [0.75, -0.01], [0.9, 0]]), bend: sway, x: 2.5 * pat },
+          body: { dip: curve(t, [[0, 0], [0.09, MAX_DIP], [0.18, 0.07], [0.36, 0.045], [0.62, 0.015], [0.75, -0.01], [0.9, 0]]), bend: sway, shift: 1.5 * pat },
           lift: 0,
         }
       }
