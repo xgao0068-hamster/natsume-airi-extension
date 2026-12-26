@@ -1,8 +1,12 @@
 import type { FadeFilter, FadeLayer } from './crossfade'
 
+import { readFileSync } from 'node:fs'
+
 import { describe, expect, it } from 'vitest'
 
-import { crossfadeDuration, Crossfader, isThrowSwitch, QUICK_CROSSFADE_MS } from './crossfade'
+import { crossfadeDuration, Crossfader, isThrowSwitch, QUICK_CROSSFADE_MS, QUICK_LEAD_MS, swapWeight, TURN_LEAD_MS, TURN_RISE_MS, turnAlignment } from './crossfade'
+import { parseMultiAngleManifest } from './multi-angle'
+import { POSE_IDS, POSES } from './pose'
 
 function setUp() {
   const filter: FadeFilter & { destroyed: boolean } = {
@@ -23,6 +27,46 @@ function setUp() {
   const start = (incoming: FadeLayer, ms = 90, resolution = 4) => fader.start(incoming, visible(), ms, resolution)
   return { filter, fader, first, second, third, all, visible, opacity, start }
 }
+
+describe('solid swaps (PRO-1435)', () => {
+  it.each([TURN_LEAD_MS, QUICK_LEAD_MS, 0])('cuts at full blink and dip after %i ms, then rises', (lead) => {
+    expect(swapWeight(-1, lead)).toBe(0)
+    expect(swapWeight(lead * 0.8, lead)).toBe(1)
+    expect(swapWeight(lead, lead)).toBe(1)
+    expect(swapWeight(lead + TURN_RISE_MS / 2, lead)).toBeCloseTo(0.5)
+    expect(swapWeight(lead + TURN_RISE_MS, lead)).toBe(0)
+  })
+
+  it('aligns the upper body and shoes through either side and back', () => {
+    for (const yaw of [-90, -45, 45, 90]) {
+      const out = turnAlignment(0, yaw)
+      const back = turnAlignment(yaw, 0)
+      expect(out.feet * yaw).toBeGreaterThan(0)
+      expect(out.upper * yaw).toBeLessThan(0)
+      expect(back.feet + out.feet).toBeCloseTo(0)
+      expect(back.upper + out.upper).toBeCloseTo(0)
+    }
+    expect(turnAlignment(0, 180).feet).toBeCloseTo(0)
+  })
+
+  it.each(POSE_IDS)('%s: keeps full coverage and never draws a second silhouette at 60 Hz', (pose) => {
+    const file = new URL(`../${POSES[pose].manifestPath}`, import.meta.url)
+    const manifest = parseMultiAngleManifest(JSON.parse(readFileSync(file, 'utf8')))
+    const { first, second, fader, opacity, start } = setUp()
+    start(second, crossfadeDuration(manifest.crossfadeMs, false))
+    let overlap = 0
+    for (let frame = 0; frame <= 12; frame++) {
+      const old = opacity(first)
+      const next = opacity(second)
+      expect(next + (1 - next) * old).toBe(1)
+      if (old > 0 && next > 0)
+        overlap++
+      fader.step(1000 / 60)
+    }
+    expect(overlap).toBe(0)
+    expect([opacity(first), opacity(second)]).toEqual([0, 1])
+  })
+})
 
 describe('a change from one model to another (PRO-1235)', () => {
   it('keeps the one below solid until the new one on top is solid, and then takes it away', () => {
