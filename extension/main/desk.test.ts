@@ -157,6 +157,14 @@ describe('a line that waits for a click', () => {
     t.desk.stop()
   })
 
+  it('cheers a focus block that is done, and only looks at the time for another look at the clock (PRO-1351)', () => {
+    const t = start()
+    t.say('studyDone', { pose: 'watch' })
+    t.say('bedtime', { pose: 'watch' })
+    expect((t.shown as Array<{ trigger?: string }>).map(line => line.trigger)).toEqual(['focusDone', 'bedtime'])
+    t.desk.stop()
+  })
+
   it('takes one click within 8 seconds, and the next one is petting again', () => {
     const t = start()
     expect(t.desk.click()).toBe(false)

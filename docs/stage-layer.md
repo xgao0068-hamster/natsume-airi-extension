@@ -21,6 +21,7 @@ access. The main layer owns the window, its place, and its size.
 | `facing.set` | Wraps the yaw into one turn and picks the direction. The direction changes with 4 degrees of hysteresis, and the new one fades in over 90 ms above the old one. |
 | `expression.set` | Shows a face of the table in `performance-data.ts`, and `neutral` clears it. It can have a strength (`intensity`), a time (`holdMs`, 8 seconds without one), and `idle`. |
 | `action.play` | Plays one action of the table, once. See "The whole character" below. |
+| `action.end` | The action of this name ends before its time, with the same hidden change as at its end. It does nothing when another one plays by then. |
 | `gaze.set` | Looks to a side for a moment: the eyes first, and the head 120 ms later. With `eyesOnly` the head stays. |
 | `perform.stop` | The face and the action ease back to the plain one, and the comic marks go at once. |
 | `symbol.show` | One comic mark, with no face. |
@@ -461,6 +462,25 @@ are loaded only while one fades into the next. The curtsy stays, so it adds that
 about 170 MB with the mipmaps that Pixi makes for such a texture by default. Its textures are marked as used in each
 frame, or Pixi would take them off the graphics card after a while. The Cubism heap is reserved at 128 MB. These numbers are estimates from
 the sizes. The real figures, from the activity monitor of the renderer before and after, are on the black-box list.
+
+### The cute poses
+
+`cheeks`, `rubEye`, `crouchWatch` (the folder `crouch/`), and `cheer` (PRO-1351) are gestures with `cute` in their
+row of `GESTURES`. The stage does not play the motion files of the art: the `curves` of each row are the moves that
+the wiring note of the art describes, on the `Param` of that pose. When each comes, and how often, is in
+`main/life/cute.ts`.
+
+- They play by the same clock each time, with no variation of their size or speed. Their actions have a face only.
+- The limits keep the head of the model still where the art turns or holds it: no turn at all with the hands on her
+  face, no tilt and no sway of the body in the squat, and a shut mouth in the cheer.
+- Where one cannot show (she sits or faces aside), with reduced motion, and where its model did not load, its older
+  action plays: `tiltLeft`, `yawning`, `tiltRight`, and `hop`. Nothing plays when the load takes more than 1.5 s.
+- The squat stands on the standing feet with no shift. Its head is lower by `head_drop_px` of `pose-anchors.json`,
+  and the face, the comic marks, the hair lines, the taps, and the figure that the page reports go by that. The bend
+  of the body is measured on a standing one, so the squat has none, and no spring of the skirt.
+- Her upper body goes down by 0.07 of her height, instead of 0.03, on the way to and from the squat (`sink`), and
+  the two models fade into each other in 50 ms.
+- They load as they are wanted, and are released like the other gestures. Nothing of them stays loaded.
 
 ## Faces and actions
 

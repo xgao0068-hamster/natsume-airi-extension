@@ -8,13 +8,16 @@
 
 import type { Clock, Point, TimerHandle } from '../ports'
 import type { IdleState } from './away'
+import type { CutePacing } from './cute'
 import type { Scene, Side, Step } from './scenes'
 import type { DirectorStage } from '../director'
 
+import { ACTION_MS, isCute } from '../../shared/performances'
 import { Attention } from './attention'
-import { Away, GREET_MERGE_MS } from './away'
+import { Away, AWAY_AFTER_MS, GREET_MERGE_MS } from './away'
+import { CROUCH_CHANCE, CROUCH_STILL_MS } from './cute'
 import { SceneRunner } from './runner'
-import { DAILY_SCENES, NAP_SCENE, skyScene, sulkScene, WAKE_SCENE, WAKE_SHORT_SCENE } from './scenes'
+import { DAILY_SCENES, MORNING_WAKE_SCENE, NAP_SCENE, skyScene, sulkScene, WAKE_SCENE, WAKE_SHORT_SCENE } from './scenes'
 import { Energy, pickScene, RECENT_SCENES, SCENE_GAP_SPREAD_MS, SCENE_MIN_GAP_MS, SCENE_RETRY_MS } from './selector'
 
 export const TICK_MS = 200
@@ -64,6 +67,10 @@ export interface LifeHost {
   fullscreen: () => boolean
   /** She is on a trip to another place, or about to leave: nothing else of her own begins. */
   travelling: () => boolean
+  /** What she did of the cute poses lately. */
+  cute: CutePacing
+  /** A meeting that does not make her quiet: no cute pose then. */
+  meeting?: () => boolean
 }
 
 export class Life {
@@ -81,6 +88,12 @@ export class Life {
   private heldGreetingAt: number | undefined
   private nextSceneAt = 0
   private idleReadAt = Number.NEGATIVE_INFINITY
+  /** How long you have given no input, at the last look. */
+  private stillMs = 0
+  /** Until when she squats, while she does. */
+  private squatUntil: number | undefined
+  /** Whether she was asked to squat in this stretch without input. */
+  private squatAsked = false
   private skyDay = ''
   /** She dozed since you left, so there is something to wake from. */
   private napped = false
@@ -116,6 +129,7 @@ export class Life {
 
   /** She is about to go somewhere: what she does of her own ends now, and she faces the front. */
   depart(): void {
+    this.standUp()
     this.sulkFrom = undefined
     this.clearWake()
     this.runner.cancel()
@@ -129,6 +143,7 @@ export class Life {
    */
   holdFacing(degrees: number): void {
     const now = this.host.clock.now()
+    this.standUp()
     this.sulkFrom = undefined
     this.clearWake()
     this.napped = false
@@ -153,7 +168,12 @@ export class Life {
 
   /** She is in something of her own, so no small look is added. */
   get occupied(): boolean {
-    return this.runner.running !== undefined || this.away.away || this.attention.watchedMs(this.host.clock.now()) !== undefined
+    return this.runner.running !== undefined || this.squatUntil !== undefined || this.away.away || this.attention.watchedMs(this.host.clock.now()) !== undefined
+  }
+
+  /** She squats and looks at you now. */
+  get squatting(): boolean {
+    return this.squatUntil !== undefined
   }
 
   start(): void {
@@ -173,6 +193,7 @@ export class Life {
 
   /** Quiet or hidden: what she does ends now, and she faces the front. */
   cancel(): void {
+    this.standUp()
     this.sulkFrom = undefined
     this.clearWake()
     this.runner.cancel()
@@ -189,6 +210,7 @@ export class Life {
 
   /** A reaction of a higher priority has her until `until`. */
   interrupt(until: number): void {
+    this.standUp()
     this.runner.interrupt(until)
   }
 
@@ -210,6 +232,9 @@ export class Life {
       this.turn(0)
       return
     }
+    // The stage ends the pose by itself as her body changes.
+    if (posture !== 'standing')
+      this.squatUntil = undefined
     if (posture === 'held' || posture === 'air') {
       this.heldUntil = undefined
       this.sulkFrom = undefined
@@ -254,6 +279,7 @@ export class Life {
 
   /** Your hand wakes her from a nap. It returns whether she slept. */
   touch(): boolean {
+    this.standUp()
     this.attention.release(this.host.clock.now())
     this.away.forget()
     if (this.runner.running !== 'nap') {
@@ -302,12 +328,13 @@ export class Life {
     const now = host.clock.now()
     const posture = host.posture()
     this.energy.update(now, posture === 'sitting' || this.runner.running === 'nap', host.hour())
-    if (now - this.idleReadAt >= IDLE_READ_MS) {
+    // While she squats it is read at each tick, so that she stands up soon after you move.
+    if (this.squatUntil !== undefined || now - this.idleReadAt >= IDLE_READ_MS) {
       this.idleReadAt = now
       this.readIdle()
     }
     if (host.calm()) {
-      if (this.runner.running !== undefined || this.sulkFrom !== undefined || this.yaw !== 0 || this.heldUntil !== undefined)
+      if (this.runner.running !== undefined || this.squatUntil !== undefined || this.sulkFrom !== undefined || this.yaw !== 0 || this.heldUntil !== undefined)
         this.cancel()
       return
     }
@@ -326,6 +353,16 @@ export class Life {
     if (fullscreen && this.runner.running !== undefined) {
       this.runner.cancel()
       this.napped = false
+    }
+    if (fullscreen)
+      this.standUp()
+    if (this.squatUntil !== undefined && now >= this.squatUntil)
+      this.squatUntil = undefined
+    // Her eyes stay with you in the squat, and nothing turns her or starts.
+    if (this.squatUntil !== undefined) {
+      if (!host.speaking())
+        this.attention.tick(now, pointer, false)
+      return
     }
     const running = this.runner.running
     if (running === 'sky' && pointer && Math.hypot(pointer.x, pointer.y) <= SKY_STARTLE) {
@@ -356,14 +393,44 @@ export class Life {
       this.attention.tick(now, pointer, posture === 'standing' && !fullscreen)
     if (fullscreen || listening || host.speaking() || host.reacting())
       return
+    if (this.startSquat(now, posture))
+      return
     if (!this.startSky(now, posture, pointer))
       this.startDaily(now, posture)
+  }
+
+  /** Now and then, when you have been still for a while, she squats and looks at you. */
+  private startSquat(now: number, posture: Posture): boolean {
+    // Not so late that the nap would come in the middle of it.
+    if (this.squatAsked || posture !== 'standing' || this.stillMs < CROUCH_STILL_MS
+      || this.stillMs > AWAY_AFTER_MS - ACTION_MS.crouchWatch || this.host.meeting?.() === true)
+      return false
+    this.squatAsked = true
+    if (!this.host.cute.ready('crouchWatch', this.host.wall()) || this.host.random() >= CROUCH_CHANCE)
+      return false
+    this.attention.release(now)
+    this.squatUntil = now + ACTION_MS.crouchWatch
+    this.host.stage.action('crouchWatch', true)
+    return true
+  }
+
+  /** You moved, or something else takes her: she gets up from the squat, as at its end. */
+  private standUp(): void {
+    if (this.squatUntil === undefined)
+      return
+    this.squatUntil = undefined
+    this.host.stage.end?.('crouchWatch')
   }
 
   private readIdle(): void {
     const idle = this.host.idle()
     if (!idle)
       return
+    this.stillMs = idle.seconds * 1000
+    if (this.stillMs < CROUCH_STILL_MS) {
+      this.squatAsked = false
+      this.standUp()
+    }
     const change = this.away.tick(this.host.wall(), idle)
     if (change === 'back' && this.napped && !this.host.calm())
       this.wake(WAKE_DELAY_MS)
@@ -396,7 +463,8 @@ export class Life {
       return
     if (this.host.posture() === 'standing') {
       this.heldGreetingAt = undefined
-      this.runner.start(scene)
+      const morning = scene === WAKE_SCENE && this.host.meeting?.() !== true && this.host.cute.morningDue(this.host.wall(), this.host.hour())
+      this.runner.start(morning ? MORNING_WAKE_SCENE : scene)
     }
     else if (tries > 1) {
       this.armWake(scene, WAKE_DELAY_MS, tries - 1)
@@ -467,7 +535,11 @@ export class Life {
     const day = new Date(this.host.wall()).toDateString()
     if (this.counts.day !== day)
       this.counts = { day, of: new Map() }
-    const scene = pickScene(DAILY_SCENES, {
+    // A scene with a cute pose that she did a short while ago waits, and all of them in a meeting.
+    const meeting = this.host.meeting?.() === true
+    const scenes = DAILY_SCENES.filter(item => item.steps.every(step => step.action === undefined
+      || (!(meeting && isCute(step.action)) && this.host.cute.ready(step.action, this.host.wall()))))
+    const scene = pickScene(scenes, {
       now,
       hour: this.host.hour(),
       energy: this.energy.value,

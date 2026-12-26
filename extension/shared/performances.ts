@@ -71,6 +71,11 @@ export interface GestureCurve {
  */
 export const CURTSY_REACH = Object.freeze({ curtsy: 0.85, curtsyLight: 0.3 })
 
+/** A curve whose points are in milliseconds of a gesture that stays `ms`. */
+function curve(ms: number, parameter: string, ...points: Array<readonly [number, number]>): GestureCurve {
+  return { parameter, keys: points.map(([at, value]) => [at / ms, value] as const) }
+}
+
 /** What a hand gesture of the art needs. */
 export interface GestureDefinition {
   /** The name that the preview shows. */
@@ -82,7 +87,17 @@ export interface GestureDefinition {
   /** The parameters of the art that the gesture moves once, with a start, a stop, and a way back. */
   curves?: readonly GestureCurve[]
   /** The older action that plays in its place where the pose cannot show: while she sits or faces aside. */
-  fallback?: 'stretch' | 'nod' | 'lookDown' | 'deepBreath'
+  fallback?: 'stretch' | 'nod' | 'lookDown' | 'deepBreath' | 'tiltLeft' | 'tiltRight' | 'yawning' | 'hop'
+  /** The folder of its models under `stage/models/natsume/`, where that is not its name. */
+  suite?: string
+  /** How far her upper body goes down to hide the change into and out of the pose. The default is `SWAP_SINK`. */
+  sink?: number
+  /**
+   * One of the cute poses (PRO-1351). It is an extra over its `fallback`, which also plays with reduced motion
+   * and where the model did not load. It plays by its own clock, the same each time, and `main/life/cute.ts`
+   * says how often she does it by herself.
+   */
+  cute?: boolean
   /**
    * For a pose that goes on an action with a body of its own. The action starts at once, and the pose shows
    * only if its model is ready at that moment: she does not wait for it. The model loads with the stage and
@@ -163,12 +178,89 @@ export const GESTURES = Object.freeze({
     limits: { ParamAngleX: 8, ParamAngleY: 8, ParamAngleZ: 8 },
     knees: { parameter: 'ParamCurtsy', reach: CURTSY_REACH },
   },
+  // The four cute poses of PRO-1351. The curves are the moves that the wiring note of the art describes, as
+  // the stage does not play the motion files. The parameters are those of the models: `Cheeks*`, `RubEye*`,
+  // `Crouch*`, and `Cheer*`. Where a curve turns her head, the limit holds the turn of the model itself at 0.
+  cheeks: {
+    label: '双手捧脸',
+    ms: 2400,
+    cute: true,
+    fallback: 'tiltLeft',
+    // Her palms are on her cheeks: a turn of the head would take them off.
+    limits: { ParamAngleX: 0, ParamAngleY: 0, ParamAngleZ: 0 },
+    curves: [
+      // To the right of the screen, through the middle to the left, and back.
+      curve(2400, 'ParamCheeksTilt', [0, 0], [150, 0], [700, -1], [1600, 0.8], [2200, 0], [2400, 0]),
+      curve(2400, 'ParamCheeksGaze', [0, 0], [200, 0], [700, 1], [1900, 1], [2250, 0], [2400, 0]),
+      curve(2400, 'ParamCheeksL', [0, 0], [200, 0], [700, 0.5], [1600, -0.4], [2200, 0], [2400, 0]),
+      curve(2400, 'ParamCheeksR', [0, 0], [200, 0], [700, -0.4], [1600, 0.5], [2200, 0], [2400, 0]),
+    ],
+  },
+  rubEye: {
+    label: '揉眼睛',
+    ms: 2600,
+    cute: true,
+    fallback: 'yawning',
+    // Her fist is on her eye.
+    limits: { ParamAngleX: 0, ParamAngleY: 0, ParamAngleZ: 0 },
+    curves: [
+      curve(2600, 'ParamRubEyeTilt', [0, 0], [100, 0], [500, 1], [2100, 1], [2450, 0], [2600, 0]),
+      curve(2600, 'ParamRubEyeStroke', [0, 0], [400, 0], [640, 0.9], [920, -0.9], [1200, 0.75], [1480, -0.7], [1760, 0.35], [2000, 0], [2600, 0]),
+      curve(2600, 'ParamRubEyeWrist', [0, 0], [400, 0], [640, 0.6], [920, -0.6], [1200, 0.5], [1480, -0.5], [1760, 0.2], [2000, 0], [2600, 0]),
+      // The other eye opens slowly, and eases back.
+      curve(2600, 'ParamRubEyeOpen', [0, 0], [700, 0], [1600, 1], [1900, 1], [2400, 0], [2600, 0]),
+    ],
+  },
+  // She squats and looks at you (the pose of `crouch`; the action of that name is the dip of a trip). It stays
+  // while you are still, and the move of the art is in it once. `pose-anchors.json` says where her head is.
+  crouchWatch: {
+    label: '蹲着看你',
+    ms: 12_000,
+    cute: true,
+    fallback: 'tiltRight',
+    suite: 'crouch',
+    // Her upper body goes farther down than for a hand, on the way to and from the squat.
+    sink: 0.07,
+    // Her chin is on her knees, and the sway and the tilt are those of the art.
+    limits: { ParamAngleX: 4, ParamAngleY: 0, ParamAngleZ: 0, ParamBodyAngleZ: 0 },
+    curves: [
+      curve(12_000, 'ParamCrouchGaze', [0, 0], [300, 0], [900, 1], [11_300, 1], [11_700, 0], [12_000, 0]),
+      // One sway, with one tilt of the head in its middle.
+      curve(12_000, 'ParamCrouchSway', [0, 0], [2400, 0], [3100, 0.9], [4300, -0.9], [5200, 0], [12_000, 0]),
+      curve(12_000, 'ParamCrouchTilt', [0, 0], [3300, 0], [3900, 1], [4700, 1], [5400, 0], [12_000, 0]),
+      curve(12_000, 'ParamCrouchGrip', [0, 0], [2400, 0], [3200, 0.6], [4800, 0.6], [5600, 0], [12_000, 0]),
+    ],
+  },
+  cheer: {
+    label: '举手欢呼',
+    ms: 1800,
+    cute: true,
+    fallback: 'hop',
+    // Her mouth stays shut: the art has a closed smile, and `ParamMouthOpenY` stays 0 with it.
+    limits: { ParamAngleX: 6, ParamAngleY: 6, ParamAngleZ: 6, ParamMouthOpenY: 0 },
+    curves: [
+      // Her arms go up, she comes up on her toes once, smiles, comes down, and lets her arms go.
+      curve(1800, 'ParamCheerRaise', [0, 0], [130, 0], [480, 1], [1350, 1], [1650, 0], [1800, 0]),
+      curve(1800, 'ParamCheerToe', [0, 0], [450, 0], [750, 1], [950, 1], [1250, 0], [1800, 0]),
+      curve(1800, 'ParamCheerSmile', [0, 0], [300, 0], [700, 1], [1400, 1], [1650, 0], [1800, 0]),
+      curve(1800, 'ParamCheerWrist', [0, 0], [350, 0], [650, 0.7], [950, -0.5], [1250, 0.3], [1600, 0], [1800, 0]),
+    ],
+  },
 } satisfies Record<string, GestureDefinition>)
 export type GestureName = keyof typeof GESTURES
 export const GESTURE_NAMES = Object.keys(GESTURES) as GestureName[]
 
 export function isGesture(name: string): name is GestureName {
   return Object.hasOwn(GESTURES, name)
+}
+
+/** The folder of the models of a gesture, under `stage/models/natsume/`. */
+export function folderOf(name: GestureName): string {
+  return (GESTURES[name] as GestureDefinition).suite ?? name
+}
+
+export function isCute(name: string): boolean {
+  return isGesture(name) && (GESTURES[name] as GestureDefinition).cute === true
 }
 
 export function kneesOf(name: GestureName): GestureDefinition['knees'] {
@@ -288,6 +380,7 @@ export const TRIGGER_NAMES = [
   'sit',
   'tea',
   'focus',
+  'focusDone',
   'chargingLow',
   'charging',
   'netDown',

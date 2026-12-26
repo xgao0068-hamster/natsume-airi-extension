@@ -167,6 +167,8 @@ export const stageInboundSchema = variant('type', [
   }),
   /** One action, one time. `idle` marks a small action of an idle time, which is drawn at the idle frame rate. */
   strictObject({ v: version, type: literal('action.play'), name: picklist(ACTION_NAMES), idle: optional(boolean()) }),
+  /** The action of this name ends before its time, when it still plays. */
+  strictObject({ v: version, type: literal('action.end'), name: picklist(ACTION_NAMES) }),
   /** The face and the action end now, smoothly. */
   strictObject({ v: version, type: literal('perform.stop') }),
   /** One comic mark that comes with no face, as the dust of a landing. */

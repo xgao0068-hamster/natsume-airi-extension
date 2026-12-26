@@ -91,10 +91,12 @@ const ROWS: Record<TriggerName, Trigger> = {
   schedule: desktop({ face: 'smile', intensity: 0.6, plain: true, action: 'readPaper' }, { action: 'readPaper' }),
   meeting: desktop({ face: 'serious', action: 'bow' }, { face: 'smile', action: 'bow' }),
   meal: desktop({ face: 'smile', action: 'sway' }, { face: 'smile', action: 'leanIn' }, { action: 'starryEyes' }),
-  bedtime: desktop({ face: 'sleepy', action: 'yawning' }, { face: 'yawn', action: 'doze' }, { action: 'nodOff' }),
+  bedtime: desktop({ face: 'sleepy', action: 'yawning' }, { face: 'yawn', action: 'doze' }, { action: 'nodOff' }, { face: 'sleepy', action: 'rubEye' }),
   sit: desktop({ action: 'bigStretch' }, { face: 'smile', action: 'bigStretch' }),
   tea: desktop({ action: 'holdTea' }, { face: 'smile', action: 'holdTea' }),
   focus: desktop({ face: 'serious', action: 'nod' }, { face: 'serious', action: 'leanIn' }),
+  // A focus block is over. A second one soon after gets the older hop (`life/cute.ts`).
+  focusDone: desktop({ face: 'smile', action: 'cheer' }, { face: 'bliss', action: 'cheer' }),
   chargingLow: desktop({ face: 'relieved', action: 'deepBreath' }, { face: 'worried', action: 'nod' }),
   charging: desktop({ face: 'smile', action: 'nod' }, { face: 'relieved' }),
   netDown: desktop({ face: 'worried', action: 'lookAround' }, { face: 'puzzled', action: 'tiltLeft' }),

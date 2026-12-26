@@ -74,7 +74,7 @@ import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from '.
 import { BELT, BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, IDENTITY, isStill, keepInWindow, partOfMesh, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
 import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
-import { artGoesWith, clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, SWAP_FADE_MS, wantedPoseOf } from './gesture'
+import { afterLoad, artGoesWith, clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, SWAP_FADE_MS, wantedPoseOf } from './gesture'
 import { createHandover, headLimits, placesOf, sharesPlace } from './handover'
 import { bendTurnAt, hairRuleOf } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
@@ -103,7 +103,7 @@ import { installModelTextures, ModelTextureResource } from './model-texture-reso
 import { OpacityFilter } from './opacity-filter'
 import { artInWindow, computeStandFit, faceRegion } from './placement'
 import { AIR_POSE_IDS, anchorsUrl, isAirPose, POSES, PRELOAD_POSE_IDS, poseManifestUrl, poseOfMotion } from './pose'
-import { canvasPointInWindow, headOffsetOf, parsePoseAnchors, poseChinInWindow, poseFit, poseGeometry } from './pose-anchors'
+import { canvasPointInWindow, headDropOf, headOffsetOf, parsePoseAnchors, poseChinInWindow, poseFit, poseGeometry } from './pose-anchors'
 import { createPoseMotion, writePose } from './pose-motion'
 import { applyResolution } from './resolution'
 import { SymbolView } from './symbol-view'
@@ -363,6 +363,8 @@ export class StageScene {
   private readonly gestureLoads = new Map<GestureName, Promise<void>>()
   /** When each loaded gesture was last on the screen or wanted. */
   private readonly gestureUsedAt = new Map<GestureName, number>()
+  /** The gesture whose model loads for the action that is to start. */
+  private pendingGesture: GestureName | undefined
   /** Counts what ends a gesture that still loads: another action, a stop, and a change of the body. */
   private actionTicket = 0
   /** When your hand was on her last. */
@@ -1194,7 +1196,7 @@ export class StageScene {
 
   /** The move of the hair of a model for the meshes of this frame. It runs after the update of the model. */
   private shapeHairOf(loaded: Loaded): MeshLayer | undefined {
-    const head = loaded.hair && this.restHead()
+    const head = loaded.hair && this.restHead(loaded.pose)
     if (!loaded.hair || !head)
       return undefined
     const tilted = this.figureNow.angle
@@ -1224,7 +1226,8 @@ export class StageScene {
    * the belt. An arm goes with the upper body in one piece, and neither an arm nor a leg swings with the skirt.
    */
   private deformOf(loaded: Loaded): Deform | undefined {
-    const figure = this.deform
+    // The bend is measured on a standing body. It would go through the head of a squat, so that one has none.
+    const figure = this.headDrop(loaded.pose) ? undefined : this.deform
     let cloth: Deform | undefined
     if (loaded.cloth && this.skirtBlend.share > 0) {
       const state = this.skirtBlend.show({ ...this.clothSwing.value, hair: this.soft.tail(this.hairSwing.value.long), soft: this.soft.cloth })
@@ -1282,7 +1285,7 @@ export class StageScene {
       turned: this.turnedFast,
       burst: this.burst,
       body: { ...body, x: body.x + this.figureNow.x, y: body.y + this.figureNow.y },
-      mouth: followHead(head, this.values, this.figureNow, this.figurePivot, this.deform)(mouth),
+      mouth: followHead(head, this.values, this.figureNow, this.figurePivot, this.shownDeform)(mouth),
       scale: this.size.height / DESIGN_SIZE.height,
     })
   }
@@ -1620,16 +1623,37 @@ export class StageScene {
     this.drawSymbols()
   }
 
-  /** The area of the body in the window and the face in it. They are `undefined` until the body is measured. */
+  /**
+   * The area of the body in the window and the face in it. They are `undefined` until the body is measured. In
+   * a squat the body starts at her head there, and the soles stay.
+   */
   get body(): { body: Rect | undefined, face: Rect | undefined } {
-    const face = this.faceRect
-    return { body: this.bodyRect, face: face && this.faceShift ? { ...face, x: face.x + this.faceShift } : face }
+    const drop = this.headDrop(this.shown?.pose)
+    let body = this.bodyRect
+    let face = this.faceRect
+    if (drop && body) {
+      body = { ...body, y: body.y + drop, height: body.height - drop }
+      face = faceRegion(body, this.chin)
+    }
+    return { body, face: face && this.faceShift ? { ...face, x: face.x + this.faceShift } : face }
+  }
+
+  /** How far down the head of a pose is while it stands on the standing feet, in the window. */
+  private headDrop(pose: PoseId | undefined): number {
+    const { anchors, currentFit } = this
+    return pose && anchors && currentFit ? headDropOf(anchors, pose) * currentFit.scale : 0
+  }
+
+  /** The bend that the pose on the screen takes. */
+  private get shownDeform(): Deform | undefined {
+    return this.headDrop(this.shown?.pose) ? undefined : this.deform
   }
 
   /** The height of the chin in the window, or `undefined` until the anchors are read. */
   get chin(): number | undefined {
     const { anchors, currentFit, pivot } = this
-    return anchors && currentFit && pivot ? poseChinInWindow(anchors, currentFit, pivot, 'standing') : undefined
+    const pose = this.shown && this.headDrop(this.shown.pose) ? this.shown.pose : 'standing'
+    return anchors && currentFit && pivot ? poseChinInWindow(anchors, currentFit, pivot, pose) : undefined
   }
 
   /**
@@ -1751,7 +1775,7 @@ export class StageScene {
           seatY: geometry?.sit.seatY,
           transform: this.figureNow,
           pivot: this.figurePivot,
-          deform: this.deform,
+          deform: this.shownDeform,
           window: size,
         })
       : undefined
@@ -1764,7 +1788,8 @@ export class StageScene {
     if (!head)
       return
     const rest = { x: head.x, y: (head.top + head.chin) / 2 }
-    const now = transformPoint(this.figureNow, this.figurePivot, this.deform ? this.deform(rest) : rest)
+    const deform = this.shownDeform
+    const now = transformPoint(this.figureNow, this.figurePivot, deform ? deform(rest) : rest)
     this.push = this.inertia.step({
       nowMs: this.frameTime,
       head: { x: now.x - rest.x, y: now.y - rest.y },
@@ -1772,8 +1797,8 @@ export class StageScene {
     })
   }
 
-  /** Where her head is at rest. The heads of all poses are at the standing head. */
-  private restHead(): HeadBox | undefined {
+  /** Where her head is at rest. The heads of all poses are at the standing head, apart from that of a squat. */
+  private restHead(pose: PoseId = this.shown?.pose ?? 'standing'): HeadBox | undefined {
     const { bodyRect, anchors, currentFit, pivot } = this
     if (!bodyRect)
       return undefined
@@ -1782,7 +1807,8 @@ export class StageScene {
     const chin = anchors?.standingChinY
     if (!anchors || !currentFit || !pivot || top === undefined || eye === undefined || chin === undefined)
       return headBox(bodyRect, undefined)
-    const at = (y: number) => canvasPointInWindow(currentFit, pivot, anchors.canvas.width / 2, y)
+    const drop = headDropOf(anchors, pose)
+    const at = (y: number) => canvasPointInWindow(currentFit, pivot, anchors.canvas.width / 2, y + drop)
     return headBox(bodyRect, { x: at(top).x, top: at(top).y, eye: at(eye).y, chin: at(chin).y })
   }
 
@@ -1795,7 +1821,7 @@ export class StageScene {
           head,
           view: headViewOf(this.shown?.angle.yawDeg ?? 0),
           window: this.size,
-          follow: followHead(head, this.values, this.figureNow, this.figurePivot, this.deform),
+          follow: followHead(head, this.values, this.figureNow, this.figurePivot, this.shownDeform),
           feet: this.bodyRect ? { x: this.bodyRect.x + this.bodyRect.width / 2, y: this.bodyRect.y + this.bodyRect.height } : undefined,
           bubble: this.options.bubbleRect(),
           reducedMotion: this.reducedMotion,
@@ -1821,7 +1847,7 @@ export class StageScene {
     if (chin === undefined)
       return undefined
     const bottom = pose === 'sit' && geometry ? geometry.sit.bottom : bodyRect.y + bodyRect.height
-    return tapZone(y, bodyRect.y, chin, bottom)
+    return tapZone(y, bodyRect.y + this.headDrop(pose), chin, bottom)
   }
 
   /** Tells whether a point of the window is on her body. */
@@ -2007,7 +2033,7 @@ export class StageScene {
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
     this.breathFrame = this.breath.step(this.frameTime, {
       face: strongestFace(this.performer.faces),
-      mayShift: this.motion.state === 'standing' && !this.calm && !this.walkLook.walking && !this.walkView.turning,
+      mayShift: this.motion.state === 'standing' && !this.calm && !this.walkLook.walking && !this.walkView.turning && !this.headDrop(this.shown?.pose),
       eyesAt: this.performer.eyesAt,
     })
     this.drawn = this.drawnFace.step({
@@ -2279,7 +2305,11 @@ export class StageScene {
       if (isAirPose(from) || isAirPose(loaded.pose) || walkTurn)
         this.airBlinkUntil = now + AIR_BLINK_MS
     }
+    const dropBefore = this.headDrop(from)
     this.shown = loaded
+    // Her head went down or came up: the page places the bubble again, and tells where she is.
+    if (this.headDrop(loaded.pose) !== dropBefore)
+      this.options.onGeometry()
     this.handover.begin()
     // A change that she hides is over while she is down with her eyes shut.
     const usual = left ?? crossfadeMs
@@ -2503,7 +2533,9 @@ export class StageScene {
     const front = (this.suite?.selector.current.switchId ?? 0) === 0
     // While a model of the air shows her landing, no gesture can show.
     const state = this.thrown.drawn && this.thrown.art ? 'landing' : this.motion.state
-    const played = playedAction(name, state, front)
+    if (!BLINK_ACTIONS.includes(name))
+      this.pendingGesture = undefined
+    const played = playedAction(name, state, front, this.reducedMotion)
     const pose = gestureOf(played)
     // A curtsy does not wait for its model: her body starts now, and the art goes with it only if it is there.
     if (pose && kneesOf(pose)) {
@@ -2519,10 +2551,28 @@ export class StageScene {
     // Its pose and its time start together, once the model is there.
     const ticket = this.actionTicket
     const askedAt = performance.now()
+    this.pendingGesture = played
     void this.loadGesture(played).then(() => {
-      if (!this.destroyed && ticket === this.actionTicket && !isLateGesture(askedAt, performance.now()))
-        this.startAction(played, idle)
+      if (this.destroyed || ticket !== this.actionTicket)
+        return
+      this.pendingGesture = undefined
+      const ready = (this.otherSuites.get(played)?.loaded.size ?? 0) > 0
+      const next = afterLoad(played, ready, isLateGesture(askedAt, performance.now()))
+      if (next)
+        this.startAction(next, idle)
     })
+  }
+
+  /** The action of this name ends before its time, and one whose model still loads does not start. */
+  endAction(name: ActionName): void {
+    if (this.destroyed)
+      return
+    if (this.pendingGesture === name) {
+      this.pendingGesture = undefined
+      this.actionTicket += 1
+    }
+    this.performer.end(name, performance.now())
+    this.loop.wake()
   }
 
   private startAction(name: ActionName, idle: boolean, art = true): void {

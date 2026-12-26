@@ -281,6 +281,14 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
   scenes of her own (`solo`: a thought, fighting sleep, tidying, a stretch, a daydream, her feet) weigh half
   and the others one and a half. From then to 20 minutes her own ones grow to twice and the others fall to half.
 - A reaction interrupts a scene. It goes on when that takes at most 3 seconds, and else it is dropped.
+- Four cute poses (`life/cute.ts`, which has every number): she cups her cheeks in an idle scene (45 minutes
+  apart, 3 a day); rubs her eyes at the first greeting or wake of a morning, in a scene of the night, and at your
+  bedtime (40 minutes, 4 a day); squats and looks at you (40 minutes, 4 a day); and cheers a focus block that is done
+  and an osu! play that you pass (10 minutes, 12 a day). A pose that comes too soon gives way to its older action,
+  or its scene waits. None comes while she is quiet or in a meeting.
+- The squat: after 90 seconds without input, and before 5 minutes, she takes a chance of 0.3, once in such a
+  stretch. It stays for 12 seconds. She stands up as you give input (the idle seconds are read at each tick while she
+  squats), and for a tap, a reaction, a full-screen window, a quiet time, a turn, or a trip.
 - A pointer within 400 points that stays for half a second gets her eyes, then her head, and after a while her
   body turns 45 degrees. She blinks before she turns back, and does not turn to the same side again within 30
   seconds. When it goes to the other side, she comes to the front and blinks first. A pointer that moves fast

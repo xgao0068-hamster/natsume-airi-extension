@@ -11,8 +11,10 @@ import type { Clock, Point, TimerHandle } from './ports'
 import type { Performance, Priority } from './triggers'
 
 import { ACTION_MS, FACE_HOLD_DEFAULT_MS, HEAVY_FALL_SPEED, THROW_SPEED } from '../shared'
+import { isCute } from '../shared/performances'
 import { withoutRepeat } from './drawn-face-triggers'
 import { RubDetector, ShakeDetector } from './gestures'
+import { CutePacing, olderAction } from './life/cute'
 import { Fading, FADING } from './life/fading'
 import { Life } from './life/life'
 import { Petting } from './life/petting'
@@ -21,6 +23,8 @@ import { IDLE_BLINKS, PRIORITY, RUB_HOLD_MS, TRIGGERS } from './triggers'
 export interface DirectorStage {
   face: (name: FaceName | 'neutral', options?: { intensity?: number, holdMs?: number, idle?: boolean, symbols?: boolean }) => void
   action: (name: ActionName, idle: boolean) => void
+  /** The action of this name ends before its time, when it still plays. */
+  end?: (name: ActionName) => void
   gaze: (x: number, y: number, durationMs: number, eyesOnly?: boolean) => void
   /** The direction of her body, in degrees. 0 is the front. */
   facing: (degrees: number) => void
@@ -54,6 +58,8 @@ export interface DirectorOptions {
   fullscreen?: () => boolean
   /** She is on a trip to another place, or about to leave. */
   travelling?: () => boolean
+  /** A meeting that does not make her quiet: no cute pose then. */
+  meeting?: () => boolean
   /** The time of day in milliseconds. */
   wall?: () => number
   /** Runs a timer callback in the guard of the main layer. */
@@ -103,6 +109,9 @@ type Glance = (typeof GLANCES)[number]
 /** A look that is not toward the pointer is short and near, and her head goes with every third one. */
 const SHORT_GLANCE = { minMs: 420, spreadMs: 480, reach: 0.13, reachSpread: 0.11, down: -0.25, headEvery: 3 }
 
+/** What she does at the first greeting of a morning. */
+export const MORNING_GREETING: Performance = Object.freeze({ face: 'sleepy', action: 'rubEye' })
+
 export class Director {
   private current: { priority: Priority, until: number } | undefined
   private readonly lastPick = new Map<TriggerName, number>()
@@ -123,6 +132,9 @@ export class Director {
   private readonly petting = new Petting()
   private readonly fading = new Fading()
   private readonly life: Life
+  private readonly cute = new CutePacing()
+  /** The way to the stage, which counts the cute poses that go there. */
+  private readonly stage: DirectorStage
   /** She was thrown, and has not landed yet. */
   private inThrow = false
   private ledgeAt = Number.NEGATIVE_INFINITY
@@ -139,13 +151,24 @@ export class Director {
 
   constructor(private readonly options: DirectorOptions) {
     this.attendedAt = options.clock.now()
+    // Everything but `action` is looked up on the given object at the time of the call.
+    this.stage = Object.create(options.stage, {
+      action: {
+        value: (name: ActionName, idle: boolean) => {
+          this.cute.count(name, this.wall(), options.hour())
+          options.stage.action(name, idle)
+        },
+      },
+    }) as DirectorStage
     this.life = new Life({
       clock: options.clock,
       guard: (name, callback) => options.guard?.(name, callback) ?? callback,
-      stage: options.stage,
+      stage: this.stage,
+      cute: this.cute,
+      meeting: () => options.meeting?.() === true,
       random: options.random,
       hour: options.hour,
-      wall: options.wall ?? (() => Date.now()),
+      wall: () => this.wall(),
       posture: () => this.body === 'landing' ? 'standing' : this.body,
       calm: options.calm,
       speaking: () => this.speaking,
@@ -158,6 +181,19 @@ export class Director {
       travelling: () => options.travelling?.() ?? false,
       listening: () => options.listening?.() ?? false,
     })
+  }
+
+  private wall(): number {
+    return this.options.wall?.() ?? Date.now()
+  }
+
+  /** What she does by herself or for an event: a cute pose that is not to be done now gives way to its older action. */
+  private paced(performance: Performance): Performance {
+    const { action } = performance
+    if (action === undefined || !isCute(action)
+      || (this.options.meeting?.() !== true && this.cute.ready(action, this.wall())))
+      return performance
+    return { ...performance, action: olderAction(action) }
   }
 
   /** Her energy, from 0 to 100. */
@@ -224,7 +260,7 @@ export class Director {
     this.inThrow = false
     this.forgetAfter()
     this.life.cancel()
-    this.options.stage.stop()
+    this.stage.stop()
   }
 
   /** A new page: the body is on the ground and nothing runs. */
@@ -273,7 +309,7 @@ export class Director {
   ledgeGone(): void {
     if (this.aloft || !this.play({ face: 'surprised', action: 'lookDown' }, PRIORITY.body))
       return
-    this.options.stage.gaze(0, -1, 900)
+    this.stage.gaze(0, -1, 900)
     this.ledgeAt = this.options.clock.now()
   }
 
@@ -302,7 +338,7 @@ export class Director {
    * for osu!, which keeps her calm for everything else.
    */
   accompany(performance: Performance, inGame: boolean): boolean {
-    return this.perform(performance, inGame ? PRIORITY.desktop : PRIORITY.idle, false, inGame)
+    return this.perform(this.paced(performance), inGame ? PRIORITY.desktop : PRIORITY.idle, false, inGame)
   }
 
   /** `evenQuiet` and `inGame` are two openings of their own. Neither one widens the other. */
@@ -316,7 +352,7 @@ export class Director {
     const idle = priority === PRIORITY.idle
     if (performance.face !== undefined) {
       this.lastFace = performance.face
-      this.options.stage.face(performance.face, {
+      this.stage.face(performance.face, {
         ...(performance.intensity === undefined ? {} : { intensity: performance.intensity }),
         ...(performance.holdMs === undefined ? {} : { holdMs: performance.holdMs }),
         ...(idle ? { idle } : {}),
@@ -324,9 +360,9 @@ export class Director {
       })
     }
     if (performance.action !== undefined)
-      this.options.stage.action(performance.action, idle)
+      this.stage.action(performance.action, idle)
     if (performance.mark !== undefined)
-      this.options.stage.mark(performance.mark)
+      this.stage.mark(performance.mark)
     const faceMs = performance.face === undefined ? 0 : Math.min(performance.holdMs ?? FACE_HOLD_DEFAULT_MS, FACE_BLOCK_MS)
     const actionMs = performance.action === undefined ? 0 : ACTION_MS[performance.action]
     this.current = { priority, until: now + Math.max(faceMs, actionMs) }
@@ -362,7 +398,9 @@ export class Director {
       return true
     }
     const index = this.pick(name)
-    if (!this.play(candidates[index]!, priority))
+    // The first greeting of a morning: she is still rubbing her eyes.
+    const sleepy = name === 'greet' && this.options.meeting?.() !== true && this.cute.morningDue(this.wall(), this.options.hour())
+    if (!this.play(sleepy ? MORNING_GREETING : this.paced(candidates[index]!), priority))
       return false
     this.lastPick.set(name, index)
     this.lastRun.set(name, now)
@@ -379,7 +417,7 @@ export class Director {
     }
     if (this.options.calm() || this.aloft || this.reacting)
       return false
-    this.options.stage.gaze(this.options.random() < 0.5 ? -0.7 : 0.7, -0.2, 900, true)
+    this.stage.gaze(this.options.random() < 0.5 ? -0.7 : 0.7, -0.2, 900, true)
     return true
   }
 
@@ -454,11 +492,11 @@ export class Director {
       if (this.trigger('stillDizzy'))
         this.dizzyUntil = this.options.clock.now() + 4000
       else
-        this.options.stage.face('neutral')
+        this.stage.face('neutral')
       return
     }
     if (this.options.clock.now() >= this.dizzyUntil && !this.options.calm())
-      this.options.stage.face('neutral')
+      this.stage.face('neutral')
   }
 
   /**
@@ -587,7 +625,7 @@ export class Director {
       // The window went from under her: she looks up at where it was.
       if (ledge) {
         if (this.play({ face: 'puzzled', action: 'lookUp' }, PRIORITY.body))
-          this.options.stage.gaze(0, 1, 1500)
+          this.stage.gaze(0, 1, 1500)
         return
       }
       const tooMany = this.throws.filter(at => now - at < THROW_WINDOW_MS).length >= THROWS_TOO_MANY
@@ -633,7 +671,7 @@ export class Director {
     const picked = IDLE_BLINKS[index]!
     const blink = picked === 'blinkDouble' && this.lastBlink === 'blinkDouble' ? 'blink' : picked
     this.lastBlink = blink
-    this.options.stage.action(blink, true)
+    this.stage.action(blink, true)
   }
 
   /** Now and then she looks away for a moment: toward the pointer, to a side, or down and back. */
@@ -652,13 +690,13 @@ export class Director {
     this.glanced.push(kind)
     this.glanced.splice(0, this.glanced.length - 2)
     if (kind === 'pointer') {
-      this.options.stage.gaze(place.x, place.y, Math.round(1200 + share * 1800))
+      this.stage.gaze(place.x, place.y, Math.round(1200 + share * 1800))
       return
     }
     this.shortGlances += 1
     const { minMs, spreadMs, reach, reachSpread, down, headEvery } = SHORT_GLANCE
     const far = reach + share * reachSpread
     const [x, y] = kind === 'left' ? [-far, 0] : kind === 'right' ? [far, 0] : [0, down]
-    this.options.stage.gaze(x, y, Math.round(minMs + share * spreadMs), this.shortGlances % headEvery !== 0)
+    this.stage.gaze(x, y, Math.round(minMs + share * spreadMs), this.shortGlances % headEvery !== 0)
   }
 }

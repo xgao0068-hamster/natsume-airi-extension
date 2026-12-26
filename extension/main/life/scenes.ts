@@ -53,6 +53,8 @@ export interface DailyScene extends Scene {
   sitting?: boolean
   /** The most times in one day. */
   perDay?: number
+  /** It comes in this part of the day only. */
+  only?: DayPart
 }
 
 const MINUTE = 60_000
@@ -362,6 +364,32 @@ export const DAILY_SCENES: readonly DailyScene[] = Object.freeze([
     ],
   },
   {
+    name: 'cupCheeks',
+    label: '捧着脸看你',
+    weight: 0.5,
+    cooldownMs: 45 * MINUTE,
+    perDay: 3,
+    steps: [
+      { ms: 600, look: 'pointer', eyesOnly: true },
+      { ms: ACTION_MS.cheeks + 600, action: 'cheeks', look: 'pointer' },
+      { ms: 1800, face: 'smile', look: 'pointer', eyesOnly: true },
+    ],
+  },
+  {
+    name: 'sleepyEyes',
+    label: '困得揉眼睛',
+    weight: 1,
+    cooldownMs: 40 * MINUTE,
+    energy: 'sleepy',
+    only: 'night',
+    perDay: 4,
+    steps: [
+      { ms: 900, face: 'sleepy' },
+      { ms: ACTION_MS.rubEye + 400, action: 'rubEye' },
+      { ms: 2500, face: 'sleepy', action: 'blinkSlow' },
+    ],
+  },
+  {
     name: 'teaBreak',
     label: '自己捧杯茶',
     weight: 0.3,
@@ -441,6 +469,13 @@ export const WAKE_SCENE: Scene = {
     // You are back: it shows before she can stop it.
     { ms: ACTION_MS.hopTwice, action: 'hopTwice' },
   ],
+}
+
+/** The first wake of a morning: she rubs her eyes before she looks round. */
+export const MORNING_WAKE_SCENE: Scene = {
+  name: 'wake',
+  label: '早上惊醒',
+  steps: WAKE_SCENE.steps.map((step): Step => step.action === 'lookAround' ? { ms: ACTION_MS.rubEye + 300, face: 'sleepy', action: 'rubEye' } : step),
 }
 
 /** After the full one has played enough for a day, she only lifts her head. */

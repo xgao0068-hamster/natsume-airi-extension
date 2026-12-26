@@ -48,7 +48,7 @@ export const COMEBACK_LINES = ['终于过了——！', '我就知道你能过�
 export const FAIL_LINE = '啊……'
 export const AGAIN_LINE = '再来。'
 export const CARE_LINE = '手先歇一下。这张不急。'
-const PASS_ACTIONS: readonly ActionName[] = ['hop', 'starryEyes', 'spin']
+const PASS_ACTIONS: readonly ActionName[] = ['cheer', 'hop', 'starryEyes', 'spin']
 
 export interface GrooveState {
   move: GrooveMove | 'none'
@@ -414,7 +414,8 @@ export class Accompany {
     }
     switch (cue) {
       case 'pass': {
-        const action = this.one(PASS_ACTIONS.filter(item => item !== this.lastPass))
+        // A cheer for a pass, and another way the time after it.
+        const action = this.lastPass === 'cheer' ? this.one(PASS_ACTIONS.filter(item => item !== 'cheer')) : 'cheer'
         this.lastPass = action
         perform({ face: 'expectant', action })
         say(this.line(PASS_LINES))
@@ -426,7 +427,7 @@ export class Accompany {
       case 'comeback':
         perform({ face: 'surprised', action: 'spin' })
         say(this.line(COMEBACK_LINES))
-        this.later(this.osuSteps, 2500, () => perform({ face: 'expectant', action: 'hopTwice' }))
+        this.later(this.osuSteps, 2500, () => perform({ face: 'expectant', action: 'cheer' }))
         this.later(this.osuSteps, 4800, () => perform({ face: 'bliss', holdMs: long ? 6000 : 4000, action: 'starryEyes' }))
         return
       case 'fail':

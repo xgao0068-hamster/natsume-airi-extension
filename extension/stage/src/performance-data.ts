@@ -713,7 +713,16 @@ const SAVOURING: ChannelValues = { eyeOpenL: -0.9, eyeOpenR: -0.9, eyeSmile: HAP
 const STRETCHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: HAPPY.eyeSmile, mouthForm: DAILY.mouthForm * 0.8 }
 const SIGHING: ChannelValues = { eyeOpenL: -1, eyeOpenR: -1, eyeSmile: HAPPY.eyeSmile, mouthForm: DAILY.mouthForm, mouthOpen: HAPPY.mouthOpen, mouthO: 0.2 }
 
-type HandName = 'wave' | 'chin' | 'hips' | 'giggle' | 'shush' | 'readPaper' | 'holdTea' | 'bigStretch'
+/** Shy over her own hands on her cheeks. */
+const BASHFUL: ChannelValues = { eyeOpenL: -DAILY.eyeShut, eyeOpenR: -DAILY.eyeShut, eyeSmile: DAILY.eyeSmile, browY: 0.25, browAngle: 0.25, ...smiling(HAPPY.mouthForm), cheek: HAPPY.cheek }
+/** Heavy with sleep: brows up, mouth small and a little open. Her eyes are those of the art. */
+const BLEARY: ChannelValues = { browY: 0.25, browAngle: 0.35, mouthForm: -0.15, mouthOpen: 0.1, mouthO: 0.25 }
+/** Looking at you from below: nothing but a small smile and lifted brows. */
+const LOOKING_UP: ChannelValues = { browY: 0.3, browAngle: 0.15, ...smiling(DAILY.mouthForm), eyeSmile: DAILY.eyeSmile * 0.6 }
+/** Glad with her mouth shut: the smile of the art is shut too. */
+const CHEERING: ChannelValues = { eyeSmile: HAPPY.eyeSmile, browY: 0.4, browAngle: 0.1, ...smiling(HAPPY.mouthForm), cheek: HAPPY.cheek }
+
+type HandName = 'wave' | 'chin' | 'hips' | 'giggle' | 'shush' | 'readPaper' | 'holdTea' | 'bigStretch' | 'cheeks' | 'rubEye' | 'crouchWatch' | 'cheer'
 
 /**
  * The gestures of the hands, each with a move of its own. The hand is in the art of its pose and in the curves
@@ -844,6 +853,12 @@ const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
     dip: keys([0.14, 0.01], [0.42, -0.015], [0.62, -0.013], [0.86, 0.02], [0.94, -0.002]),
     lift: keys([0.18, 0], [0.42, 0.012], [0.62, 0.01], [0.82, 0]),
   }),
+  // The cute poses of PRO-1351. Their heads and bodies are in the curves of `GESTURES`, so these have faces
+  // only: a track of the head or the body here would move her a second time.
+  cheeks: action('cheeks', GESTURES.cheeks.label, acting('cheeks', [0.08, BASHFUL], [0.78, 'smile'])),
+  rubEye: action('rubEye', GESTURES.rubEye.label, acting('rubEye', [0.08, BLEARY], [0.78, 'sleepy'])),
+  crouchWatch: action('crouchWatch', GESTURES.crouchWatch.label, acting('crouchWatch', [0.05, LOOKING_UP], [0.9, 'smile'])),
+  cheer: action('cheer', GESTURES.cheer.label, acting('cheer', [0.1, CHEERING], [0.75, 'smile'])),
 }
 
 /**
