@@ -167,6 +167,9 @@ export function partOfMesh(id: string, pose: string): BodyPart | undefined {
   // The three models of a throw name their arms by the side alone.
   if (/^ArtMesh(?:Handwear|_left_|_right_)/.test(id))
     return 'arm'
+  // Jointed sleeves, the resting palms and both sides of each articulated hand.
+  if (/^ArtMesh(?:(?:Upper|Forearm|Cuff)[LR]|[LR](?:RestPalm|(?:Front|Back)(?:Palm|(?:Thumb|Index|Middle|Ring|Pinky)(?:Base|Tip))))$/.test(id))
+    return 'arm'
   if (/^ArtMeshLayer/.test(id))
     return pose === 'standing' ? 'leg' : 'arm'
   return undefined
