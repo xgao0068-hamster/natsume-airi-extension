@@ -165,9 +165,12 @@ export type BodyPart = 'torso' | 'arm' | 'leg' | 'shoe'
  * Which part a mesh of a model is, by its id. In the standing art a layer mesh is a heel of the side
  * directions, and in the other poses it is a hand or what the hand holds.
  */
-export function partOfMesh(id: string, pose: string): BodyPart | undefined {
+export function partOfMesh(id: string, pose: string, front = true): BodyPart | undefined {
+  // Only the front standing model has a separate belt. In the other views
+  // Topwear includes the apron and Bottomwear can be the hem itself. Use
+  // the common field (rigid above the belt) even on these mixed meshes.
   if (/^ArtMesh(?:Topwear|Bottomwear$)/.test(id))
-    return 'torso'
+    return pose === 'standing' && !front ? undefined : 'torso'
   if (/^ArtMeshFootwear/.test(id))
     return 'shoe'
   if (/^ArtMesh(?:Legwear|_leg)/.test(id))
