@@ -12,6 +12,7 @@ import type { BuildOptions as EsbuildOptions } from 'esbuild'
 import { MANIFEST_FILE_NAME } from '../../extension/shared/identity'
 import { formatDiagnostics, parseManifestText, resolveEntrypoint } from './manifest'
 import { buildSpeechHelpers } from './speech-build'
+import { capabilitiesFile, checkSpeechFiles } from './speech-package'
 import type { ExtensionManifest } from './manifest'
 
 /** The files of the stage folder that the build copies as they are. */
@@ -25,6 +26,8 @@ export interface BuildOptions {
   outDir: string
   /** The entry source file. The default is `extension/main/index.ts`. Tests use it. */
   entry?: string
+  /** Explicitly build without dictation, even when the cache is available. */
+  withoutSpeech?: boolean
   /** Tests can replace the native compiler on hosts without the macOS SDK. */
   compileWindowHelper?: typeof compileWindowHelper
   /** Tests can replace `codesign`, which only macOS has. */
@@ -198,7 +201,8 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   if (unresolved.length > 0)
     throw new Error(`The output has imports that the host cannot resolve: ${unresolved.join(', ')}`)
 
-  if (!options.compileWindowHelper)
+  const speech = !options.withoutSpeech
+  if (speech)
     await buildSpeechHelpers(options.repoRoot, dirname(entryFile))
   const compile = options.compileWindowHelper ?? compileWindowHelper
   const windowHelper = join(dirname(entryFile), 'natsume-windows')
@@ -238,6 +242,8 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   })
   await buildStageScript(options.repoRoot, join(outDir, 'stage', 'stage.js'))
   await buildSettingsPage(options.repoRoot, join(outDir, 'settings'))
+  await checkSpeechFiles(dirname(entryFile), speech)
+  await writeFile(join(outDir, capabilitiesFile), JSON.stringify({ speech }))
   await copyFile(manifestPath, join(outDir, MANIFEST_FILE_NAME))
   return { outDir, manifest, entryFile, externalImports: [...externalImports].sort() }
 }
