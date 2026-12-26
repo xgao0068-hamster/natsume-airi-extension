@@ -270,3 +270,13 @@ describe('the size and the frames of an official window', () => {
     }
   })
 })
+
+describe('the names of her background processes (PRO-1470)', () => {
+  it('passes on her own processes only', () => {
+    const electron = {
+      app: { getAppMetrics: () => [{ pid: 5, name: 'natsume-body' }, { pid: 6, name: 'Network Service' }, { pid: 7 }] },
+    } as unknown as Electron
+    const deps = createElectronDeps(electron, { extensionDir: '/home/user/extension' })
+    expect(deps.backgroundProcesses?.()).toEqual([{ pid: 5, name: 'natsume-body' }])
+  })
+})

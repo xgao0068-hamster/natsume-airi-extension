@@ -1,0 +1,13 @@
+  100   1:00.60 /Applications/AIRI.app/Contents/MacOS/AIRI
+  101   2:03.00 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper (GPU).app/Contents/MacOS/AIRI Helper (GPU) --type=gpu-process
+  102   0:56.00 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper (Renderer).app/Contents/MacOS/AIRI Helper (Renderer) --type=renderer
+  103   0:10.30 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper (Renderer).app/Contents/MacOS/AIRI Helper (Renderer) --type=renderer
+  104   0:05.90 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper.app/Contents/MacOS/AIRI Helper --type=utility --utility-sub-type=node.mojom.NodeService
+  105   0:01.00 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper.app/Contents/MacOS/AIRI Helper --type=utility --utility-sub-type=node.mojom.NodeService
+  106   0:02.30 /Applications/AIRI.app/Contents/Frameworks/AIRI Helper.app/Contents/MacOS/AIRI Helper --type=utility --utility-sub-type=network.mojom.NetworkService
+  107   0:03.15 /home/user/Library/Application Support/ai.moeru.airi/extensions/natsume/natsume-sense
+  200  10:04.50 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon
+  201   1:00.30 /usr/sbin/coreaudiod
+  202   0:00.60 /usr/libexec/replayd
+  300   0:20.30 /Applications/Hammerspoon.app/Contents/MacOS/Hammerspoon
+  400   3:03.00 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (GPU).app/Contents/MacOS/Google Chrome Helper (GPU) --type=gpu-process

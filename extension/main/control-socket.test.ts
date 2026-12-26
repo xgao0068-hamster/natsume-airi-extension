@@ -229,6 +229,27 @@ describe('the question for the process that draws her (PRO-1275)', () => {
     expect(await ask()).toEqual({ v: 1, ok: false, reason: 'not-ready' })
     expect(f.commands).toEqual([])
   })
+
+  it('goes with the names of her background processes, with a page or without (PRO-1470)', async () => {
+    const f = await setup()
+    let pid: number | undefined = 4321
+    const processes = [{ pid: 5, name: 'natsume-body' }]
+    const result = await openControlSocket({
+      path: f.path,
+      logger: f.logger,
+      guard: createGuard({ clock: new FakeClock(), logger: f.logger }),
+      onCommand: command => f.commands.push(command),
+      readStageProcess: () => pid,
+      readProcesses: () => processes,
+    })
+    if (result.ok)
+      cleanups.push(() => result.socket.close())
+    const ask = async () => JSON.parse((await talk(f.path, `${JSON.stringify({ v: 1, type: 'stage-process' })}\n`, 1))[0] ?? '{}')
+
+    expect(await ask()).toEqual({ v: 1, ok: true, pid: 4321, processes })
+    pid = undefined
+    expect(await ask()).toEqual({ v: 1, ok: false, reason: 'not-ready', processes })
+  })
 })
 
 describe('the question for the account of the stage (PRO-1275)', () => {

@@ -550,6 +550,8 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       body: await exists(bodyScript),
     }),
     createStageWindow,
+    // The names that `utilityProcess.fork` got as `serviceName`. Nothing else of the app is passed on.
+    backgroundProcesses: () => app.getAppMetrics().flatMap(({ pid, name }) => name?.startsWith('natsume-') ? [{ pid, name }] : []),
     display: {
       getCursor: () => screen.getCursorScreenPoint(),
       getWorkArea: () => screen.getPrimaryDisplay().workArea,

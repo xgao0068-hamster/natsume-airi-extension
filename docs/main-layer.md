@@ -154,7 +154,9 @@ values in it: Hammerspoon sends both once the extension has the item `settings`
 (`airi-chat-state.ts`). Only the word leaves the page, and it is not logged.
 
 `stage-process` changes nothing and answers `{"v":1,"ok":true,"pid":...}`, the process id of the stage page, or
-`not-ready` when there is none. `npm run measure:cpu` asks it, to read the right renderer process.
+`not-ready` when there is none. Both answers also have `"processes":[{"pid":...,"name":"natsume-body"}]`, the
+background processes of the extension, because `ps` does not show their names. `npm run measure:cpu` asks it,
+to read the right renderer process and to name the others ([measuring](measure.md)).
 
 `stage-stats` changes nothing that she shows. The stage counts for 10 seconds, and then the answer is
 `{"v":1,"ok":true,"stats":{...}}`, or `not-ready` when her page is not ready, another count runs, or no answer

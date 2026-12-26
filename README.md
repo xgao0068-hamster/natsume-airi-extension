@@ -45,6 +45,7 @@ It does not put it in this repository. If it cannot find the Core, it says so an
 Use `--app <path to AIRI.app>` when the app is not in `/Applications`.
 
 The check commands are `npm run typecheck` and `npm test`.
+Before a release, [measure what she costs](docs/measure.md) and compare it with the last release.
 
 ### Speech helpers
 

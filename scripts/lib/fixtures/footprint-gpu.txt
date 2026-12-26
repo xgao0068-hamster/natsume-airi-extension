@@ -1,0 +1,14 @@
+======================================================================
+AIRI Helper (GPU) [101]: 64-bit    Footprint: 512 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+ 400 MB        0 B          0 B          8    IOAccelerator
+ 112 MB        0 B          0 B         40    MALLOC_SMALL
+    ---        ---          ---        ---    ---
+ 512 MB        0 B          0 B         48    TOTAL
+
+Auxiliary data:
+    phys_footprint: 512 MB
+    phys_footprint_peak: 640 MB

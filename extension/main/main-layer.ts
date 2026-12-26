@@ -83,6 +83,8 @@ export interface MainLayerDeps {
    */
   checkAssets: () => Promise<{ stage: boolean, body: boolean }>
   createStageWindow: (bounds: Rect) => StageWindowPort
+  /** The background processes of the extension, for `measure:cpu`: `ps` does not show their names. */
+  backgroundProcesses?: () => readonly { pid: number, name: string }[]
   display: DisplayPort
   listOfficialWindows: () => readonly OfficialWindow[]
   openOfficialChat?: (current: () => boolean, activateHost: () => void) => Promise<boolean>
@@ -1850,6 +1852,7 @@ export class MainLayer {
       readFalls: () => [...this.falls],
       readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
       readStageStats: () => this.readStageStats(),
+      readProcesses: () => this.deps.backgroundProcesses?.() ?? [],
       readMoved: () => {
         const desk = this.desk?.taken() ?? []
         return [

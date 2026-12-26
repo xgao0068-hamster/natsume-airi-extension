@@ -5,21 +5,22 @@
 
 import type { StageInbound, StageStats } from '../../extension/shared/messages'
 
-import { execFile } from 'node:child_process'
+import type { Section } from './measure-report'
+
+import { writeFileSync } from 'node:fs'
 import process from 'node:process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { promisify } from 'node:util'
 
 import { app, BrowserWindow, screen } from 'electron'
 
 import { systemClock } from '../../extension/main/ports'
 import { STAGE_WINDOW_OPTIONS } from '../../extension/main/stage-window'
 import { windowSizeFor } from '../../extension/shared/stage-frame'
-import { cpuShares, parsePs, PS_ARGS } from './cpu-sample'
+import { cpuShares } from './cpu-sample'
+import { footprintsOf, lookTable, lookTimes } from './measure-host'
+import { BREATHING, frameFacts, GPU, HER, rowLines, rowsOf, USUAL } from './measure-report'
 import { stageStatsLines } from './stage-stats-text'
 import { startUsualTime } from './usual-time'
-
-const run = promisify(execFile)
 
 /**
  * The models of every pose and direction load after the page is there. They are taken to be loaded when no
@@ -45,7 +46,7 @@ const ACCOUNT_CODE = `new Promise((resolve) => {
 })`
 
 async function main(): Promise<void> {
-  const { url, seconds, scale, budgetMs } = JSON.parse(process.argv.at(-1)!) as { url: string, seconds: number, scale: number, budgetMs: number }
+  const { url, seconds, scale, budgetMs, resultPath } = JSON.parse(process.argv.at(-1)!) as { url: string, seconds: number, scale: number, budgetMs: number, resultPath: string }
   await app.whenReady()
   setTimeout(() => {
     console.error('\n时间到了还没量完，停在这里。上面印出来的结果有效。')
@@ -89,7 +90,7 @@ async function main(): Promise<void> {
   if (loading())
     console.info(`等了 ${LOAD_MAX_MS / 1000} 秒模型还在装，先量；第一段可能偏高。`)
 
-  const look = async () => parsePs((await run('ps', PS_ARGS, { maxBuffer: 16 * 1024 * 1024 })).stdout)
+  const sections: Section[] = []
   const renderer = window.webContents.getOSProcessId()
   const gpu = app.getAppMetrics().find(metric => metric.type === 'GPU')?.pid
   /** False once a part got no account: an older stage, which is not asked again. */
@@ -109,16 +110,27 @@ async function main(): Promise<void> {
     const end = usual
       ? startUsualTime({ clock: systemClock, send: message => void send(message).catch((error: unknown) => console.error(String(error))) })
       : undefined
-    const before = await look()
+    const before = await lookTimes()
     const from = performance.now()
     await sleep(seconds * 1000)
-    const after = await look()
-    const shares = cpuShares(before, after, performance.now() - from)
+    const after = await lookTimes()
+    const wallMs = performance.now() - from
+    const shares = cpuShares(before, after, wallMs)
     end?.()
     const share = (pid: number | undefined): string => shares.find(sample => sample.pid === pid)?.share.toFixed(1) ?? '?'
     console.info(`【${title}】渲染进程 ${share(renderer)}%　GPU 进程 ${share(gpu)}%`)
 
     const stats = await account
+    const rows = rowsOf({
+      before,
+      after,
+      wallMs,
+      table: await lookTable(),
+      footprints: await footprintsOf(gpu === undefined ? [] : [gpu]),
+      nameOf: pid => pid === renderer ? HER : pid === gpu ? GPU : undefined,
+    })
+    console.info(rowLines(rows).join('\n'))
+    sections.push({ name: title, ...frameFacts(stats), processes: rows })
     if (stats) {
       console.info(stageStatsLines(stats).join('\n'))
       return
@@ -128,8 +140,9 @@ async function main(): Promise<void> {
   }
 
   console.info(`主屏 ${screen.getPrimaryDisplay().displayFrequency} Hz，缩放 ${scale}，每段量 ${seconds} 秒。百分比按单核算。`)
-  await measure('站着只呼吸', false)
-  await measure('平常待着', true)
+  await measure(BREATHING, false)
+  await measure(USUAL, true)
+  writeFileSync(resultPath, JSON.stringify({ hertz: screen.getPrimaryDisplay().displayFrequency, sections }))
   console.info('\n量完了。')
   app.exit(0)
 }
