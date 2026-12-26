@@ -26,7 +26,8 @@ compiles `natsume-windows`, `natsume-play`, `natsume-sense`, and `natsume-beats`
 
 ```sh
 npm ci
-npm run build                 # makes dist/natsume, one self-contained folder
+export NATSUME_SPEECH_CACHE="$HOME/.cache/natsume-speech"
+NATSUME_SPEECH_DOWNLOAD=1 npm run build  # first build, see Speech helpers below
 npm run install:extension     # copies it into AIRI and enables it
 npm run uninstall:extension   # removes it and its entries, and nothing else
 ```
@@ -46,8 +47,9 @@ The check commands are `npm run typecheck` and `npm test`.
 
 Set `NATSUME_SPEECH_CACHE` to an external cache directory. On the first build, set
 `NATSUME_SPEECH_DOWNLOAD=1` to fetch the pinned sherpa-onnx and whisper.cpp build
-inputs. Subsequent builds can use the cache offline. The build reports which helpers
-need dependencies and can still build the rest of the extension.
+inputs. Subsequent builds can use the cache offline. A missing cache or incomplete
+dependencies stop the default build before it publishes the extension manifest.
+To build without dictation, even with a populated cache, run `npm run build -- --without-speech`.
 
 ```sh
 NATSUME_SPEECH_CACHE="$HOME/.cache/natsume-speech" NATSUME_SPEECH_DOWNLOAD=1 npm run build
@@ -56,7 +58,25 @@ NATSUME_SPEECH_CACHE="$HOME/.cache/natsume-speech" NATSUME_SPEECH_DOWNLOAD=1 npm
 The build puts `natsume-speech` and `natsume-whisper` in `dist/natsume`. The speech
 helper needs macOS 13 or later and expects `speech-libs` beside it. The Whisper
 helper needs macOS 13.3 or later and expects `whisper.framework` beside it.
+The build records `speech` in `capabilities.json` alongside the AIRI manifest.
 Use `npm run install:extension` to install this build with its framework links.
+The installer checks the listen bundle, six executables, both dynamic libraries and
+the framework binary before replacing any files. Rebuild old source packages that
+lack the capabilities file. A speech-free build can install from scratch or replace
+another speech-free build. It cannot replace an installation declaring speech or
+containing either native speech helper, including older installations.
+
+Before release on a Mac with the build inputs cached, run:
+
+```sh
+NATSUME_SPEECH_CACHE="$HOME/.cache/natsume-speech" npm test -- scripts/lib/build.test.ts -t 'loads both native speech helpers'
+```
+
+Require one passing test. A skipped test or the Linux packaging checks do not verify
+native loading. This test builds and installs in a temporary directory, removes a
+helper from the candidate upgrade, and checks that both installed helpers still
+load. It uses no microphone, model, or running AIRI instance.
+
 Use existing model files by passing their paths to the helpers. The optional
 `NATSUME_WHISPER_MODEL_DOWNLOAD=1` downloads the pinned 574 MB Whisper model to
 the same cache. See [the speech helper notes](docs/speech-helpers.md) for commands
