@@ -45,11 +45,17 @@ the extension at a checkout of a test repository, or put the files back before y
 ## What is synced
 
 `settings.json`, `voice-vocabulary.json`, `context-menu.json`, and `private-vocab.json`, and the copies of the first
-three under their old Chinese names. Only these are committed. Other files of the branch are pulled, and the
-extension does not change them. Her size, place, voice switch, and whether she is shown are kept on each Mac.
+three under their old Chinese names. The extension commits only these files. Other files follow the remote
+branch on pull. If any local commit missing from the remote changed a file outside this list, sync stops before
+merging or pushing. This includes a commit that also changed settings and a change undone in a later commit.
+Review and handle those commits manually before trying again. Settings will wait too.
+
+Her size, place, voice switch, and whether she is shown are kept on each Mac.
 Keys of the keychain, the voiceprint, and the permissions of the system are not synced.
 
-A file that is removed on one Mac is not removed on the others.
+Sync skips a missing local file. If the remote removed a synced file since the common version, even as part of
+a rename, sync stops before updating the checkout or its held items. Check the intended names and reconcile
+the change manually. Sync will neither delete the local copy nor recreate a retired file on the remote.
 
 ## When
 
@@ -60,16 +66,19 @@ each call has a time limit.
 ## One run
 
 1. Look at the checkout. During a merge, a rebase, another operation of git, or with `index.lock`, it stops.
-2. Commit the synced files that changed.
-3. Fetch `prefs`.
-4. Merge item by item, with the rules of `hammerspoon/plugins/natsume-settings/merge_settings.py`. The merge commit
-   is made in an index of its own, so the checkout is never in a merge. A file that is not synced and was changed on
-   both sides is merged by lines; where that fails, the run stops.
+2. Fetch `prefs`. Check for remote removals and inspect each outgoing commit. For a sync merge, changes already
+   present in its upstream parent are incoming. The local parent commits are checked separately.
+3. Check the staged settings and commit local edits. If you staged a version, finish handling it manually first.
+   After an interruption, sync repairs the index only if both the branch tip and the staged settings match
+   the intermediate state recorded in `natsume-sync.json`. An older version left no such record.
+4. Merge item by item, with the rules of `hammerspoon/plugins/natsume-settings/merge_settings.py`. The merge
+   commit is made in an index of its own, so the checkout is never in a merge.
 5. Bring the folder up to date. git refuses this when another file has a change here that would be lost.
-6. Push `prefs` only. A refused push is fetched and merged once more. Nothing is forced, reset, or stashed.
+6. Push the checked commit to `prefs` only. A refused push repeats the fetch, checks and merge once.
+   Nothing is forced, reset, or stashed.
 
-Without the network or a login, the commit stays and the next run does the rest. The window shows when it last
-worked.
+Without the network or a login, local edits are still committed and the next run does the rest. The window
+shows when it last worked.
 
 ## The same item changed on two Macs
 
@@ -80,6 +89,8 @@ The row has the names and the wording of the settings window. An item without a 
 
 - "保留这台的": the next run commits and pushes the value of this Mac.
 - "用另一台的": the value of the other Mac is written here.
+- If either value changed since the row was shown, both buttons leave the file alone and refresh the row.
+  Edits to other items do not invalidate the choice.
 - When the two values become equal, the question goes away.
 
 The held items are in `natsume-sync.json` in the git folder of the checkout. That file is never committed. While an
