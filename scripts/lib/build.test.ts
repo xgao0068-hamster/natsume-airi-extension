@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { readdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -13,6 +14,7 @@ import { buildExtension } from './build'
 import { installExtension } from './install'
 import { parseManifestText } from './manifest'
 import { closed, tempDir, writeText } from './test-support'
+import type { BuildReport } from './build'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const run = promisify(execFile)
@@ -25,10 +27,25 @@ const buildOptions = {
   signApp: async () => {},
 }
 
+// Only read from this build. tempDir() would remove it after the first test.
+const itWithBuild = it.extend<{ report: BuildReport }>({
+  report: [async ({}, use) => {
+    const work = await mkdtemp(join(tmpdir(), 'natsume-build-'))
+    try {
+      const outDir = join(work, 'natsume')
+      const report = await buildExtension({ ...buildOptions, outDir })
+      expect(report.outDir).toBe(outDir)
+      await use(report)
+    }
+    finally {
+      await rm(work, { recursive: true, force: true })
+    }
+  }, { scope: 'file' }],
+})
+
 describe('the build', { timeout: 30_000 }, () => {
-  it('packages the body bundle and executable next to the main entry', async () => {
-    const outDir = join(await tempDir(), 'natsume')
-    const report = await buildExtension({ ...buildOptions, outDir })
+  itWithBuild('packages the body bundle and executable next to the main entry', async ({ report }) => {
+    const { outDir } = report
     expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'capabilities.json', 'extension.airi.json', 'listen.mjs', 'main.mjs', 'natsume-bar', 'natsume-beats', 'natsume-events.app', 'natsume-input', 'natsume-keys', 'natsume-ocr', 'natsume-out-probe', 'natsume-permission', 'natsume-play', 'natsume-sense', 'natsume-tip', 'natsume-windows', 'nowplaying.js', 'settings', 'stage', 'voice.mjs', 'watch.mjs'])
     expect((await readdir(join(outDir, 'stage'))).sort()).toEqual(['index.html', 'models', 'preload.cjs', 'stage.css', 'stage.js'])
     expect(JSON.parse(await readFile(join(outDir, 'capabilities.json'), 'utf8'))).toEqual({ speech: false })
@@ -42,9 +59,8 @@ describe('the build', { timeout: 30_000 }, () => {
     expect(manifest).toMatchObject({ success: true })
   })
 
-  it('builds the settings page with the style sheet inside it, next to its preload script', async () => {
-    const outDir = join(await tempDir(), 'natsume')
-    await buildExtension({ ...buildOptions, outDir })
+  itWithBuild('builds the settings page with the style sheet inside it, next to its preload script', async ({ report }) => {
+    const { outDir } = report
     expect((await readdir(join(outDir, 'settings'))).sort()).toEqual(['preload.cjs', 'settings.html'])
     const page = await readFile(join(outDir, 'settings', 'settings.html'), 'utf8')
     expect(page).toContain('<style>')
@@ -52,18 +68,14 @@ describe('the build', { timeout: 30_000 }, () => {
     expect(page).toContain('window.settings = {')
   })
 
-  it('puts the poses next to the stage page, with every file of the suite', async () => {
-    const outDir = join(await tempDir(), 'natsume')
-    await buildExtension({ ...buildOptions, outDir })
-    const suite = join(outDir, 'stage', 'models', 'natsume', 'standing')
+  itWithBuild('puts the poses next to the stage page, with every file of the suite', async ({ report }) => {
+    const suite = join(report.outDir, 'stage', 'models', 'natsume', 'standing')
     expect((await readdir(suite)).sort()).toEqual(['00_front', '01_left_34', '02_left_side', '03_back', '04_right_side', '05_right_34', 'multi-angle-switch.json'])
     expect((await readdir(join(suite, '00_front'))).length).toBeGreaterThan(10)
   })
 
-  it('puts the carried pose, the sit pose, and the anchors next to the standing pose, with the model files of each', async () => {
-    const outDir = join(await tempDir(), 'natsume')
-    await buildExtension({ ...buildOptions, outDir })
-    const models = join(outDir, 'stage', 'models', 'natsume')
+  itWithBuild('puts the carried pose, the sit pose, and the anchors next to the standing pose, with the model files of each', async ({ report }) => {
+    const models = join(report.outDir, 'stage', 'models', 'natsume')
     expect((await readdir(models)).sort()).toEqual(['bigStretch', 'carry', 'cheeks', 'cheer', 'chin', 'crouch', 'curtsy', 'fall_flail', 'giggle', 'hips', 'holdTea', 'land_cushion', 'pose-anchors.json', 'readPaper', 'rubEye', 'shush', 'sit', 'standing', 'toss_up', 'wave'])
     for (const [pose, prefix] of [['carry', 'natsume_carry'], ['sit', 'natsume_sit'], ['toss_up', 'natsume_toss_up'], ['fall_flail', 'natsume_fall_flail'], ['land_cushion', 'natsume_land_cushion']] as const) {
       expect((await readdir(join(models, pose))).sort()).toEqual(['00_front', 'multi-angle-switch.json'])
@@ -79,10 +91,8 @@ describe('the build', { timeout: 30_000 }, () => {
 
   // The stage page loads the Cubism Core with its own script tag, before the bundle. The repository
   // does not hold the Core, so the bundle must not carry one, and it must not fail when it is absent.
-  it('makes a stage script that reports a missing Cubism Core instead of throwing', async () => {
-    const outDir = join(await tempDir(), 'natsume')
-    await buildExtension({ ...buildOptions, outDir })
-    const script = await readFile(join(outDir, 'stage', 'stage.js'), 'utf8')
+  itWithBuild('makes a stage script that reports a missing Cubism Core instead of throwing', async ({ report }) => {
+    const script = await readFile(join(report.outDir, 'stage', 'stage.js'), 'utf8')
 
     const sent: unknown[] = []
     const sandbox: Record<string, unknown> = { TextEncoder }
@@ -95,10 +105,8 @@ describe('the build', { timeout: 30_000 }, () => {
     expect(sent).toEqual([{ v: 1, type: 'stage.fault', message: 'cubism-core-missing' }])
   })
 
-  it('has no path of this machine, no source map link, and no copy of the Cubism Core in the stage script', async () => {
-    const outDir = join(await tempDir(), 'natsume')
-    await buildExtension({ ...buildOptions, outDir })
-    const script = await readFile(join(outDir, 'stage', 'stage.js'), 'utf8')
+  itWithBuild('has no path of this machine, no source map link, and no copy of the Cubism Core in the stage script', async ({ report }) => {
+    const script = await readFile(join(report.outDir, 'stage', 'stage.js'), 'utf8')
 
     expect(script).not.toContain(repoRoot)
     expect(script).not.toContain('sourceMappingURL')
@@ -172,9 +180,7 @@ describe('the build', { timeout: 30_000 }, () => {
     expect(stderr).toBe('')
   })
 
-  it('leaves no import that the host cannot resolve', async () => {
-    const outDir = join(await tempDir(), 'natsume')
-    const report = await buildExtension({ ...buildOptions, outDir })
+  itWithBuild('leaves no import that the host cannot resolve', async ({ report }) => {
     const allowed = (name: string) => name === 'electron' || name.startsWith('node:')
     expect(report.externalImports.filter(name => !allowed(name))).toEqual([])
   })
@@ -195,18 +201,14 @@ describe('the build', { timeout: 30_000 }, () => {
     expect(report.externalImports.filter(name => name === 'semver')).toEqual([])
   })
 
-  it('makes an entry that the host loader accepts', async () => {
-    const outDir = join(await tempDir(), 'natsume')
-    const report = await buildExtension({ ...buildOptions, outDir })
+  itWithBuild('makes an entry that the host loader accepts', async ({ report }) => {
     // The host takes the default export and checks for an id string and a setup function.
     const loaded = await import(pathToFileURL(report.entryFile).href) as { default?: { id?: unknown, setup?: unknown } }
     expect(loaded.default?.id).toBe('natsume')
     expect(typeof loaded.default?.setup).toBe('function')
   })
 
-  it('has no path of this machine, no source map link, and no Cubism Core in the output', async () => {
-    const outDir = join(await tempDir(), 'natsume')
-    const report = await buildExtension({ ...buildOptions, outDir })
+  itWithBuild('has no path of this machine, no source map link, and no Cubism Core in the output', async ({ report }) => {
     const output = await readFile(report.entryFile, 'utf8')
     expect(output).not.toContain(repoRoot)
     expect(output).not.toContain('sourceMappingURL')

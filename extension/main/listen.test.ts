@@ -1,4 +1,4 @@
-import type { ListenInbound } from '../listen/messages'
+import type { ListenFiles, ListenInbound } from '../listen/messages'
 import type { ListenEvent } from '../shared'
 import type { ProcessHandle } from './process-child'
 
@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Listen, LISTEN_ARM_MS } from './listen'
 import { FakeClock, MemoryLogger } from './test-support'
 
-async function rig(options: { subscribed?: boolean } = {}) {
+async function rig(options: { subscribed?: boolean, discoverFiles?: () => Promise<ListenFiles | undefined> } = {}) {
   const clock = new FakeClock()
   const logger = new MemoryLogger()
   const children: { sent: ListenInbound[], killed: boolean, say: (message: unknown) => void, exit: () => void }[] = []
@@ -35,6 +35,7 @@ async function rig(options: { subscribed?: boolean } = {}) {
         },
       }
     },
+    discoverFiles: options.discoverFiles,
     files: {
       read: async () => {
         throw new Error('no file')
@@ -182,6 +183,19 @@ describe('what the process says', () => {
     r.child().say({ v: 1, type: 'listen.calendar' })
     expect(r.calendarChanged).toHaveBeenCalledTimes(1)
     expect(r.published).toEqual([])
+  })
+
+  it('never replaces an explicit handoff with a late lookup (PRO-1410)', async () => {
+    const discoverFiles = vi.fn(async () => ({ vocabulary: '/home/user/voice-vocabulary.json' }))
+    const r = await rig({ discoverFiles })
+    const pending = r.listen.settings({})
+    expect(discoverFiles).toHaveBeenCalledOnce()
+    const vocabulary = '/home/user/explicit.json'
+    expect(r.listen.setFiles(vocabulary)).toBe(true)
+    await pending
+    await r.listen.settings({})
+    expect(discoverFiles).toHaveBeenCalledOnce()
+    expect(r.child().sent.filter(message => message.type === 'listen.configure').map(message => message.files)).toEqual([{ vocabulary }, { vocabulary }])
   })
 
   it('keeps the places of the vocabulary, and takes no other file', async () => {

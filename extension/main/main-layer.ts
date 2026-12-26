@@ -664,6 +664,7 @@ export class MainLayer {
           onExit: this.guard('listen-exit', events.onExit),
         }),
         files: deps.files,
+        discoverFiles: async () => this.settings?.listenFiles(),
         others: () => this.speech?.taken().includes('voice') === true && this.settings?.available === true,
         subscribed: () => this.control?.subscribed() ?? false,
         locked: () => this.deps.readIdle?.().locked === true,
@@ -689,7 +690,7 @@ export class MainLayer {
       if (this.disposed)
         this.listen.stop()
       else if (this.listenValues)
-        this.listen.settings(this.listenValues)
+        await this.listen.settings(this.listenValues)
     }
     catch (error) {
       this.deps.logger.warn(logLine('listen-start-failed', { error: errorName(error) }))
@@ -758,7 +759,7 @@ export class MainLayer {
       listening: () => this.control?.subscribed() ?? false,
       listen: (values) => {
         this.listenValues = values
-        this.listen?.settings(values)
+        void this.listen?.settings(values)
       },
       listenRows: () => this.listen?.rows(),
       listenPage: message => this.listen?.onPage(message),

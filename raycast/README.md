@@ -72,12 +72,14 @@ the process and never goes through a shell. Nothing is given to the shortcut as 
 
 ```sh
 cd raycast
-npm install
+npm ci
 npm run dev        # Raycast loads the extension from this folder
 npm run typecheck
 ```
 
 No author name or contact is in `package.json`: the `author` field is a placeholder, and Raycast says that it is not
 a known user (`ray lint` fails on it; there is no lint script). Replace it if the extension is ever published.
-`raycast/package-lock.json` is not committed: the private-word scan of the publishing check flags the names of
-public npm packages in it.
+
+CI uses the separate lockfile in this directory. When updating dependencies, run `npm install` here and
+commit `package-lock.json` alongside `package.json`. Review any publishing scan matches against the public
+npm package names in the lockfile.
