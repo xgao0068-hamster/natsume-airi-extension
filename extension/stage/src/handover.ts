@@ -1,14 +1,8 @@
 /**
- * The change between her standing front and the pose of a gesture. The one model fades into the other, so
- * their heads and bodies must stand at the same angles while both are on the screen, or she shows double
- * (PRO-1235, PRO-1258). Two things pull them apart: each model has an idle motion of its own, at its own
- * time, and the art of a gesture holds its head inside limits that the standing art does not have.
- *
- * Nor is that all of it: each model also runs its own physics, which swings her bangs.
- *
- * So the standing head comes into the limits before the change starts, the model on top takes what the one
- * below shows while they fade, and afterwards it goes softly back to its own. It does not touch Live2D, so a
- * test can run it.
+ * A solid cut takes the last drawn frame, including matching locks of hair and simulated clothes.
+ * The standing front and gestures share a skeleton but have different idle motions and head limits.
+ * Bring the head inside those limits before the change, then ease the new pose back to its own motion.
+ * With a nonzero fade, take the values from the drawing below while both are on screen.
  */
 
 import type { PoseId } from './pose'
@@ -56,7 +50,7 @@ const SHARED_PLACES: readonly Place[] = Object.freeze(SHARED_PARAMETERS.map(id =
  * What two models have to agree on, from the parameter ids of one of them in its own order. A lock of hair
  * has its place in that order. Models with another number of them do not share their places.
  */
-export function placesOf(ids: readonly string[]): readonly Place[] {
+export function placesOf(ids: readonly string[], shared = true): readonly Place[] {
   const hair = HAIR_GROUPS.flatMap((group) => {
     const own = ids.filter(id => id.startsWith(group))
     return own.map((id, index) => ({ slot: `${group}${index}/${own.length}`, id }))
@@ -65,7 +59,7 @@ export function placesOf(ids: readonly string[]): readonly Place[] {
     const preset = SIMULATION.exec(id)?.[1]
     return preset ? [{ slot: preset, id }] : []
   })
-  return [...SHARED_PLACES, ...hair, ...simulated]
+  return shared ? [...SHARED_PLACES, ...hair, ...simulated] : [...hair, ...simulated]
 }
 
 const HEAD: readonly string[] = SHARED_PARAMETERS.slice(0, 3)
@@ -112,7 +106,10 @@ export function createHandover<Key extends object>() {
   const rests = new WeakMap<Key, { offset: number[], sinceMs: number }>()
   /** What the solid model of the change showed last, by slot. */
   let under: Map<string, number> | undefined
-  /** The head that was written last, by any model. */
+  // Keep only the most recent parameter arrays, never the old model or a texture.
+  let drawn: { places: readonly Place[], values: number[] } | undefined
+  let cut: typeof drawn
+  /** The last head angles on the shared skeleton. */
   let last: number[] | undefined
 
   const bounded = (value: number, id: string): number => {
@@ -127,8 +124,9 @@ export function createHandover<Key extends object>() {
   return {
     fits,
 
-    /** A new change starts: what was below the one before counts no more. */
-    begin(): void {
+    /** A cut starts with the last visible frame. A fade reads the model below as it draws. */
+    begin(solid = false): void {
+      cut = solid ? drawn : undefined
       under = undefined
     },
 
@@ -156,12 +154,22 @@ export function createHandover<Key extends object>() {
 
     /**
      * The last word on the head, the body, and the hair of one model that shares the place, in each frame that
-     * it is drawn. The model below is drawn first. `places` comes from `placesOf`, and starts with the head.
+     * it is drawn. The model below is drawn first. Only a shared skeleton starts with the head.
      */
     write(core: HandoverCore, key: Key, role: ChangeRole, nowMs: number, places: readonly Place[] = SHARED_PLACES): void {
       let values = places.map(({ id }) => bounded(core.getParameterValueById(id), id))
-      const below = under
-      if (role === 'over' && below) {
+      let below = role === 'over' ? under : undefined
+      if (cut) {
+        // The old model is already hidden. Copy matched physics outputs in every view.
+        // Only front gestures also share a skeleton. The current blink owns the lids.
+        below = new Map()
+        for (const [index, { slot }] of cut.places.entries()) {
+          if (!slot.startsWith('ParamEye'))
+            below.set(slot, cut.values[index]!)
+        }
+        cut = undefined
+      }
+      if (below) {
         const taken = places.map(({ slot }, index) => below.get(slot) ?? values[index]!)
         rests.set(key, { offset: taken.map((value, index) => value - values[index]!), sinceMs: nowMs })
         values = taken
@@ -181,7 +189,9 @@ export function createHandover<Key extends object>() {
         core.setParameterValueById(id, values[index]!)
       if (role === 'under')
         under = new Map(places.map(({ slot }, index) => [slot, values[index]!]))
-      last = values.slice(0, HEAD.length)
+      drawn = { places, values }
+      if (places[0]?.id === HEAD[0])
+        last = values.slice(0, HEAD.length)
     },
   }
 }

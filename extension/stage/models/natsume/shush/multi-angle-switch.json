@@ -2,7 +2,7 @@
   "format": "natsume-live2d-multi-angle-v1",
   "switch_parameter": "ParamBodyTurn",
   "hysteresis_deg": 4.0,
-  "crossfade_ms": 150,
+  "crossfade_ms": 0,
   "angles": [
     {
       "switch_id": 0,

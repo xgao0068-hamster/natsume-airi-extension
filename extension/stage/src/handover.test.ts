@@ -15,7 +15,7 @@ const HANDS: readonly GestureName[] = ['giggle', 'shush', 'readPaper', 'holdTea'
 const HEAD = ['ParamAngleX', 'ParamAngleY', 'ParamAngleZ']
 /** The frame of 60 Hz. */
 const FRAME_MS = 1000 / 60
-/** The crossfade of the manifests of the gestures. */
+/** Exercise the nonzero fade path as well as the shipped cuts. */
 const FADE_MS = 150
 /** Two angles this near to each other show as one head, in degrees. */
 const SAME = 0.01
@@ -207,6 +207,30 @@ function idsOf(pose: PoseId): string[] {
   const file = readdirSync(folder).find(name => name.endsWith('.cdi3.json'))!
   return (JSON.parse(readFileSync(`${folder}${file}`, 'utf8')) as { Parameters: Array<{ Id: string }> }).Parameters.map(item => item.Id)
 }
+
+describe('a solid handover (PRO-1435)', () => {
+  it('takes the last drawn head and matched physics without opening the new lids or carrying a stale pose', () => {
+    const handover = createHandover<object>()
+    const from = {}
+    const to = {}
+    const write = (key: object, now: number, shared: boolean, hair: string, value: number) => {
+      const skirt = 'm36_simulation_ParamSimpresetskirt_1_3f721d413b'
+      const shown: Record<string, number> = { [skirt]: value, [hair]: value, ParamAngleX: value, ParamEyeLOpen: value }
+      handover.write({
+        getParameterValueById: id => shown[id] ?? 0,
+        setParameterValueById: (id, next) => { shown[id] = next },
+      }, key, 'alone', now, placesOf([hair, skirt], shared))
+      return [shown.ParamAngleX, shown.ParamEyeLOpen, shown[hair], shown[skirt]]
+    }
+    write(from, 0, true, 'ParamFront_a', 1)
+    handover.begin(true)
+    expect(write(to, 16, true, 'ParamFront_b', 0)).toEqual([1, 0, 1, 1])
+    expect(write(to, 16 + RELEASE_MS / 2, true, 'ParamFront_b', 0)).toEqual([0.5, 0, 0.5, 0.5])
+    handover.begin(true)
+    expect(write(from, 240, false, 'ParamFront_c', 0)).toEqual([0, 0, 0.5, 0.5])
+    expect(write(from, 240 + RELEASE_MS, false, 'ParamFront_c', 0)).toEqual([0, 0, 0, 0])
+  })
+})
 
 describe('the hair at a change into and out of a gesture (PRO-1258)', () => {
   const standing = placesOf(idsOf('standing'))

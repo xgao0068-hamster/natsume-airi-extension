@@ -1,6 +1,7 @@
 /**
  * The change from one model of her to another: a direction or a pose.
  *
+ * The shipped poses cut at zero duration, without a filter pass. For a nonzero manifest:
  * At most two models are on the screen. The one below is solid from the first frame to the last, and the new
  * one fades in over it. So the desktop never shows through where the old one covered it. It does not touch
  * Pixi, so a test can run it. The scene gives it the fade filter and puts the new model on top.
@@ -23,6 +24,30 @@ export function isThrowSwitch(from: MotionState, to: MotionState): boolean {
 /** How long a change takes: the usual time of the art, or less in a throw. */
 export function crossfadeDuration(usualMs: number, quick: boolean): number {
   return quick ? Math.min(usualMs, QUICK_CROSSFADE_MS) : usualMs
+}
+
+// Leave a frame at the bottom before the cut. A throw or catch cannot wait for a full turn.
+export const TURN_LEAD_MS = 66
+export const QUICK_LEAD_MS = 24
+export const TURN_RISE_MS = 80
+
+/** The dip and blink before a solid cut, followed by the rise. The eyelids handle reopening. */
+export function swapWeight(sinceMs: number, leadMs: number): number {
+  const progress = sinceMs < 0 ? 0 : sinceMs < leadMs
+    ? Math.min(1, sinceMs / (leadMs * 0.7))
+    : Math.max(0, 1 - (sinceMs - leadMs) / TURN_RISE_MS)
+  return progress * progress * (3 - 2 * progress)
+}
+
+/**
+ * Offsets of the shoe midpoint and the upper body in the standing art, in canvas pixels.
+ * The side shoes point forward while the crown trails them. Move the old drawing into
+ * the new stance before the cut, keeping the soles at ground level.
+ */
+export function turnAlignment(from: number, to: number): { feet: number, upper: number } {
+  const stance = (yaw: number) => Math.sin(yaw * Math.PI / 180)
+  const change = stance(to) - stance(from)
+  return { feet: 80 * change, upper: -60 * change }
 }
 
 /** What the change needs of a model. */
@@ -71,6 +96,20 @@ export class Crossfader<Layer extends FadeLayer> {
     if (running?.top === incoming)
       return
 
+    // Make the incoming drawing solid before retiring the old one, even on a reversal.
+    if (durationMs <= 0) {
+      if (!incoming.visible)
+        incoming.deltaTime = 0
+      incoming.filters = null
+      incoming.visible = true
+      for (const layer of visible) {
+        if (layer !== incoming)
+          this.hide(layer)
+      }
+      this.running = undefined
+      return
+    }
+
     let below = visible.findLast(layer => layer !== incoming)
     let fromOpacity = 0
     if (running) {
@@ -105,8 +144,6 @@ export class Crossfader<Layer extends FadeLayer> {
     this.filter.resolution = resolution
     incoming.filters = [this.filter]
     this.running = { below, top: incoming, fromOpacity, elapsedMs: 0, durationMs }
-    if (durationMs <= 0)
-      this.finish()
   }
 
   /** One frame. It returns `true` when the change ended in it. */

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { parseMultiAngleManifest } from './multi-angle'
 import type { PoseId } from './pose'
 
-import { folderOf, GESTURE_NAMES, GESTURES, isGesture } from '../../shared/performances'
+import { folderOf, GESTURE_NAMES, GESTURES } from '../../shared/performances'
 import { gestureValues } from './gesture'
 import { anchorsUrl, DEFAULT_POSE_ID, isAirPose, POSE_IDS, PRELOAD_POSE_IDS, poseOfMotion, POSES, poseManifestUrl } from './pose'
 import { parsePoseAnchors } from './pose-anchors'
@@ -102,10 +102,9 @@ describe.each(POSE_IDS)('the suite of the %s pose', (id) => {
     expect(manifest.angles.map(angle => angle.key)).toEqual(directions)
   })
 
-  it('uses the switch rules of the design: 4 degrees of hysteresis, and a 90 ms crossfade or 150 ms for a gesture', () => {
+  it('uses the switch rules of the design: 4 degrees of hysteresis and a solid cut', () => {
     expect(manifest.hysteresisDeg).toBe(4)
-    // The squat is far lower than the standing body: the two must not show long (PRO-1351).
-    expect(manifest.crossfadeMs).toBe(id === 'crouchWatch' ? 50 : isGesture(id) ? 150 : 90)
+    expect(manifest.crossfadeMs).toBe(0)
   })
 
   it('has every file that each direction refers to', () => {

@@ -211,7 +211,8 @@ describe('the turn of a walk', () => {
 
   it('goes through the three-quarter model when it is there', async () => {
     const turn = await turnToRight(() => Promise.resolve())
-    expect(turn.changes).toEqual([{ from: 0, to: 45, fadeMs: 50 }, { from: 45, to: 90, fadeMs: 50 }])
+    expect(turn.changes).toEqual([{ from: 0, to: 45, fadeMs: 0 }, { from: 45, to: 90, fadeMs: 0 }])
+    expect(turn.twoMs).toBe(0)
   })
 
   it('cuts from the front to the side when the three-quarter model is late', async () => {

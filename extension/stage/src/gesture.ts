@@ -69,16 +69,14 @@ export function gestureValues(name: GestureName, elapsedMs: number | undefined, 
  */
 export const GESTURE_SETTLE_MS = 100
 /**
- * A change of the pose of a gesture is hidden (PRO-1285): she presses down and blinks, the two models fade
- * into each other while she is down with her eyes shut, and she springs back up. Without it the two hands of
- * the two models show through each other.
+ * She presses down and blinks, changes pose with her eyes shut, then springs back up.
  */
 export const SWAP_DOWN_MS = GESTURE_SETTLE_MS
-/** The fade of such a change, which starts when she is down. */
-export const SWAP_FADE_MS = 90
+/** A solid cut at the bottom of the dip. */
+export const SWAP_FADE_MS = 0
 /** How far down her upper body goes, as a share of her height. */
 export const SWAP_SINK = 0.03
-/** She stays down this long: the fade, and a slow frame or two before it starts. */
+/** Leave time for a slow frame and for the head to settle inside the limits of a gesture. */
 const SWAP_HOLD_MS = 120
 /** Then she comes up in this time, and hops a little past her height. */
 const SWAP_UP_MS = 140

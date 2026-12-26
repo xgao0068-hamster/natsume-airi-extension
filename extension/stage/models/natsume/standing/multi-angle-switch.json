@@ -8,7 +8,7 @@
   },
   "switch_parameter": "ParamBodyTurn",
   "hysteresis_deg": 4.0,
-  "crossfade_ms": 90,
+  "crossfade_ms": 0,
   "tool_boundary_note": "PSD2Live 3.15.0 导出时部分四轴网格会近似为三轴。由宿主按 ParamBodyTurn 选择模型。正面支持九轴转头和独立眉，其他朝向保留小幅跟随，背面不显示五官。",
   "angles": [
     {
