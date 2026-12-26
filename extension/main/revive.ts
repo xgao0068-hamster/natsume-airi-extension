@@ -2,8 +2,8 @@
  * Keeps one main layer, and the way back to it when it stopped itself.
  *
  * A layer that gives up closes all that it has, the control socket too, so nothing can ask it to come back.
- * This file then listens on a socket of its own, which takes `show` only, and says so with a notification of
- * the system. `show` starts a new layer, with its failure counts at zero.
+ * This file then listens on a socket of its own and says so with a notification of the system. `show` is the
+ * only command that does something there: it starts a new layer, with its failure counts at zero.
  *
  * The socket is not `natsume.sock`: Hammerspoon takes back what was moved here as long as nothing answers
  * there.
@@ -19,7 +19,7 @@ import { errorName, logLine } from './ports'
 import { STOPPED_NO_WAKE_NOTICE, STOPPED_NOTICE } from './stop-notices'
 
 export type HostDeps = MainLayerDeps & {
-  /** The socket that takes `show` while the layer is stopped. */
+  /** The socket for `show` while the layer is stopped. */
   wakeSocketPath: string
 }
 
@@ -102,7 +102,10 @@ export class LayerHost {
     if (this.disposed)
       return
     this.deps.logger.info(logLine('extension-revived'))
-    await this.start()
+    const result = await this.start()
+    // She was asked to show. A setting that hid her before she stopped must not stand against that.
+    if (result.started)
+      this.layer?.show()
   }
 
   private async closeWake(): Promise<void> {

@@ -3734,7 +3734,7 @@ describe('main layer: when she stops by herself (PRO-1469)', () => {
     await expect(stat(t.socketPath)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('takes only `show` while stopped, and comes back with its failure count at zero', async () => {
+  it('does only `show` while stopped, and comes back with its failure count at zero', async () => {
     const t = await hostedReady()
     t.crash(4)
     await t.standing()
@@ -3750,6 +3750,34 @@ describe('main layer: when she stops by herself (PRO-1469)', () => {
     expect(t.notices).toHaveLength(1)
     t.crash(1)
     await vi.waitFor(() => expect(t.notices).toEqual([STOPPED_NOTICE, STOPPED_NOTICE]))
+  })
+
+  it('shows her after `show`, also when a kept setting had hidden her', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-revive-'))
+    cleanups.push(() => rm(folder, { recursive: true, force: true }))
+    const statePath = join(folder, 'state.json')
+    await writeFile(statePath, JSON.stringify({ file: { path: join(folder, 'settings.json') }, hidden: true }))
+    const t = await hostedReady({
+      moved: 'settings\n',
+      settings: {
+        movedPath: '/home/user/natsume/moved',
+        statePath,
+        checkAssets: async () => true,
+        createWindow: () => ({ push: () => {}, focus: () => {}, close: () => {} }),
+        run: async () => ({ code: 44, stdout: '' }),
+        get: async () => 200,
+        cacheDir: join(folder, 'tts'),
+        logsDir: join(folder, 'logs'),
+        pickApp: async () => undefined,
+      },
+    })
+    expect(t.win().visible).toBe(false)
+    t.crash(4)
+    await t.standing()
+    await t.show()
+    await vi.waitFor(() => expect(t.windows).toHaveLength(5))
+    t.ready()
+    await vi.waitFor(() => expect(t.win().visible).toBe(true))
   })
 
   it('tells once when the body process failed three times', async () => {

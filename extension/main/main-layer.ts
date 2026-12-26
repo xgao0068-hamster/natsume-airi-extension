@@ -637,7 +637,7 @@ export class MainLayer {
       this.deps.notify?.(notice)
   }
 
-  /** By the application, not the sender: the sender may not show what it does not know of. */
+  /** The application shows it itself, also when a sender is subscribed. */
   private partStopped(part: keyof typeof PART_STOPPED_NOTICES): void {
     if (!this.disposed)
       this.deps.notify?.(PART_STOPPED_NOTICES[part])
@@ -967,6 +967,11 @@ export class MainLayer {
     catch (error) {
       logger.warn(logLine('session-guard', { reason: errorName(error) }))
     }
+  }
+
+  /** The same as the `show` command. It is for a layer that `show` started: a kept setting may hide her. */
+  show(): void {
+    this.handleCommand({ v: 1, type: 'show' })
   }
 
   /**
