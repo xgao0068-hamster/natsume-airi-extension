@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
@@ -7,18 +7,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 import { promisify } from 'node:util'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { windowSnapshotChannel } from '../../extension/body/window-scanner'
 import { buildExtension } from './build'
+import { installExtension } from './install'
 import { parseManifestText } from './manifest'
-import { tempDir, writeText } from './test-support'
+import { closed, tempDir, writeText } from './test-support'
 import type { BuildReport } from './build'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const run = promisify(execFile)
 const buildOptions = {
   repoRoot,
+  withoutSpeech: true,
   compileWindowHelper: async (_source: string, output: string) => {
     await writeFile(output, '', { mode: 0o755 })
   },
@@ -44,8 +46,9 @@ const itWithBuild = it.extend<{ report: BuildReport }>({
 describe('the build', { timeout: 30_000 }, () => {
   itWithBuild('packages the body bundle and executable next to the main entry', async ({ report }) => {
     const { outDir } = report
-    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'extension.airi.json', 'listen.mjs', 'main.mjs', 'natsume-bar', 'natsume-beats', 'natsume-events.app', 'natsume-input', 'natsume-keys', 'natsume-ocr', 'natsume-out-probe', 'natsume-permission', 'natsume-play', 'natsume-sense', 'natsume-tip', 'natsume-windows', 'nowplaying.js', 'settings', 'stage', 'voice.mjs', 'watch.mjs'])
+    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'capabilities.json', 'extension.airi.json', 'listen.mjs', 'main.mjs', 'natsume-bar', 'natsume-beats', 'natsume-events.app', 'natsume-input', 'natsume-keys', 'natsume-ocr', 'natsume-out-probe', 'natsume-permission', 'natsume-play', 'natsume-sense', 'natsume-tip', 'natsume-windows', 'nowplaying.js', 'settings', 'stage', 'voice.mjs', 'watch.mjs'])
     expect((await readdir(join(outDir, 'stage'))).sort()).toEqual(['index.html', 'models', 'preload.cjs', 'stage.css', 'stage.js'])
+    expect(JSON.parse(await readFile(join(outDir, 'capabilities.json'), 'utf8'))).toEqual({ speech: false })
     const eventsApp = join(outDir, 'natsume-events.app', 'Contents')
     expect(await readdir(join(eventsApp, 'MacOS'))).toEqual(['natsume-events'])
     const plist = await readFile(join(eventsApp, 'Info.plist'), 'utf8')
@@ -115,13 +118,63 @@ describe('the build', { timeout: 30_000 }, () => {
   it('fails without publishing a manifest if the window helper cannot be built', async () => {
     const outDir = join(await tempDir(), 'natsume')
     const compileWindowHelper = async () => { throw new Error('swiftc missing') }
-    await expect(buildExtension({ repoRoot, outDir, compileWindowHelper })).rejects.toThrow('swiftc missing')
+    await expect(buildExtension({ ...buildOptions, outDir, compileWindowHelper })).rejects.toThrow('swiftc missing')
     await expect(readFile(join(outDir, 'extension.airi.json'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('does not publish a default build without speech dependencies', async () => {
+    const outDir = join(await tempDir(), 'natsume')
+    vi.stubEnv('NATSUME_SPEECH_CACHE', undefined)
+    try {
+      await expect(buildExtension({ ...buildOptions, outDir, withoutSpeech: false })).rejects.toThrow('NATSUME_SPEECH_CACHE')
+      await expect(readFile(join(outDir, 'extension.airi.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.skipIf(process.platform !== 'darwin')('rejects an empty speech cache offline', async () => {
+    const work = await tempDir()
+    vi.stubEnv('NATSUME_SPEECH_CACHE', work)
+    vi.stubEnv('NATSUME_SPEECH_DOWNLOAD', '0')
+    vi.stubEnv('NATSUME_WHISPER_MODEL_DOWNLOAD', '0')
+    try {
+      await expect(buildExtension({ ...buildOptions, outDir: join(work, 'out'), withoutSpeech: false }))
+        .rejects.toThrow('NATSUME_SPEECH_DOWNLOAD')
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.skipIf(process.platform !== 'darwin' || !process.env.NATSUME_SPEECH_CACHE)(
+    'loads both native speech helpers after an isolated install and refuses an incomplete upgrade',
+    { timeout: 180_000 },
+    async () => {
+      const work = await tempDir()
+      const outDir = join(work, 'natsume')
+      await buildExtension({ repoRoot, outDir })
+      expect(JSON.parse(await readFile(join(outDir, 'capabilities.json'), 'utf8'))).toEqual({ speech: true })
+      const options = {
+        userData: join(work, 'data'), createUserData: true, sourceDir: outDir,
+        appBundle: join(work, 'unused'), coreMode: 'skip' as const, probe: closed,
+      }
+      const { installPath } = await installExtension(options)
+      await unlink(join(outDir, 'natsume-whisper'))
+      await expect(installExtension(options)).rejects.toThrow('natsume-whisper')
+      // Missing arguments exercise the dynamic loader without a microphone or model.
+      for (const [name, args] of [['natsume-speech', ['--sensevoice']], ['natsume-whisper', []]] as const) {
+        await expect(run(join(installPath, name), args)).rejects.toMatchObject({
+          code: 1, stdout: '{"error":"arguments"}\\n',
+        })
+      }
+    },
+  )
+
   it.skipIf(process.platform !== 'darwin')('compiles an executable that only emits window geometry', async () => {
     const outDir = join(await tempDir(), 'natsume')
-    await buildExtension({ repoRoot, outDir })
+    await buildExtension({ repoRoot, outDir, withoutSpeech: true })
     const { stdout, stderr } = await run(join(outDir, 'natsume-windows'))
     expect(windowSnapshotChannel.parse(stdout)).toMatchObject({ ok: true })
     expect(stderr).toBe('')

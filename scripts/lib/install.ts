@@ -8,6 +8,7 @@ import { isMissing, lstatOrUndefined } from './fs-util'
 import { HostConfigError, readHostConfig, withExtensionEnabled, withoutExtension, writeHostConfig } from './host-config'
 import { formatDiagnostics, parseManifestText, resolveEntrypoint } from './manifest'
 import { detectAiriRunning } from './running'
+import { capabilitiesFile, checkSpeechFiles, declaredSpeech, hasSpeechHelper } from './speech-package'
 import type { RunningState } from './running'
 
 /** The error messages of this module are shown to the user as they are, so they are in Chinese. */
@@ -183,7 +184,11 @@ export async function inspectExtensionFolder(sourceDir: string) {
   if (!resolveEntrypoint(manifest, 'electron'))
     throw new InstallError('清单没有 electron 入口。')
 
-  return { manifest, base }
+  const speech = await declaredSpeech(base)
+  if (speech === undefined)
+    throw new InstallError(`缺少语音能力清单 ${capabilitiesFile}，请重新构建。`)
+  await checkSpeechFiles(base, speech)
+  return { manifest, base, speech }
 }
 
 /** Reads the id of an installed folder. It returns `undefined` when the folder has no valid manifest. */
@@ -221,7 +226,7 @@ export async function installExtension(options: InstallOptions): Promise<Install
   const paths = hostPaths(options.userData)
 
   await assertAiriClosed(options.userData, options.probe)
-  const { manifest, base } = await inspectExtensionFolder(options.sourceDir)
+  const { manifest, base, speech } = await inspectExtensionFolder(options.sourceDir)
   await assertUserDataDirectory(options.userData, options.createUserData ?? false)
 
   // Read the config first: a file that is not valid stops the install before any file is written.
@@ -233,6 +238,9 @@ export async function installExtension(options: InstallOptions): Promise<Install
       throw new InstallError(`${paths.installPath} 已经存在，而且不是普通目录。请先运行卸载命令。`)
     if (await readInstalledId(paths.installPath) !== EXTENSION_ID)
       throw new InstallError(`${paths.installPath} 里不是 ${EXTENSION_ID} 的安装，脚本不会动它。`)
+    // Legacy packages have no declaration. Protect them without reading personal settings.
+    if (!speech && (await hasSpeechHelper(paths.installPath) || await declaredSpeech(paths.installPath)))
+      throw new InstallError('当前安装含听写组件，不能用无语音包覆盖。请构建完整语音包。')
   }
 
   let core: CoreStatus = { status: 'skipped' }
@@ -269,6 +277,9 @@ export async function installExtension(options: InstallOptions): Promise<Install
   let placed = false
   try {
     await cp(base, staging, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true })
+    // Verify the actual copy before moving the old install, including framework links and modes.
+    if ((await inspectExtensionFolder(staging)).speech !== speech)
+      throw new InstallError('复制过程中语音能力清单发生变化，请重新安装。')
     if (coreBytes) {
       const vendor = join(staging, 'vendor')
       await mkdir(vendor)
