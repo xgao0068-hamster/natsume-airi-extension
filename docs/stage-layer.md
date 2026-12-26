@@ -466,7 +466,8 @@ one idle gesture for up to 60 seconds. The three poses used in flight load on pi
 out of use. The stage requests 160 MiB from Cubism. The buffer backing the Core's vertex counts measured
 256 MiB at stage readiness with both sets of textures. This is the buffer capacity, separate from GPU memory.
 
-In one headless Chrome run per set, the offline preview used a 384 by 312 stage at device pixel ratio 2.
+The texture comparison below predates the seam padding and the reduced standing front. It used the same
+geometry for both sets, with one headless Chrome run per set at 384 by 312 and device pixel ratio 2.
 The table shows the whole GPU process as reported by `footprint` in MB, including browser overhead.
 The same run played all 13 gestures in sequence, sat down, picked her up, then used the high throw.
 
