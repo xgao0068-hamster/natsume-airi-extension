@@ -296,8 +296,9 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
 - After 5 minutes of system idle time she naps on her feet. When you are back she starts awake, in full four
   times a day and then only with a lift of her head. A greeting at the unlock is a part of this. When she does
   not get to stand in time, the wake does not count and the greeting plays by itself.
-- After a throw, once she has reacted, she turns her back for 10 seconds, glances, and turns round. A hand on
-  her head turns her round at once.
+- After the landing reaction she pauses, puffs her cheeks and turns 45 degrees away from the pointer.
+  She glances back with just her eyes, faces front and puts her hands on her hips without shifting her weight.
+  The scene lasts 6.55 seconds. A pat on the head or another pickup interrupts it.
 - When the window under her closes, she looks down before she falls, and up at where it was after.
 - From 17 to 19, after 10 minutes with nobody with her, she looks at the sky with her back to you, once a day.
 - A desktop event of the same kind within 3 hours is full the first time, then a nod or a glance twice, then

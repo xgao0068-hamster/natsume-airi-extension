@@ -733,3 +733,27 @@ describe('no two plays alike (PRO-1235)', () => {
       expect(ACTIONS[name].mirror, name).toBeUndefined()
   })
 })
+
+it('keeps her waist still for the idle hands-on-hips pose after a throw', () => {
+  const performer = createPerformer(FIXED)
+  performer.play('hips', 0, true)
+  for (let at = 0; at < 2000; at += 32) {
+    const { values, body } = performer.step(at)
+    expect([body.sway ?? 0, body.bend ?? 0, values.bodyZ ?? 0]).toEqual([0, 0, 0])
+  }
+})
+
+it.each([-1, 1])('holds her weight and follows the glance on side %i instead of the default pout gaze', (side) => {
+  const performer = createPerformer(FIXED)
+  performer.setFace('puffed', 0, { idle: true, holdMs: 3000 })
+  performer.look(-side, 0, 0, 1500, true)
+  expect(performer.holdsWeight(500)).toBe(true)
+  for (let at = 0; at < 1500; at += 32)
+    performer.step(at)
+  expect(performer.step(1499).values.gazeX! * side).toBeCloseTo(-0.9, 1)
+  performer.look(side, 0, 1500, 1500, true)
+  for (let at = 1500; at < 2900; at += 32)
+    performer.step(at)
+  expect(performer.step(2900).values.gazeX! * side).toBeCloseTo(0.9, 1)
+  expect(performer.holdsWeight(3100)).toBe(false)
+})
