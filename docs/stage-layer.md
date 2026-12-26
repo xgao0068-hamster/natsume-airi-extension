@@ -260,8 +260,8 @@ for.
   shut, and the two never show together.
 - **The models of the turn.** After the first frame the two three-quarter directions and the two sides load before
   the other poses, and only then does the stage tell the body her step, so her window does not set off while the
-  front still shows. The three-quarter ones stay on the graphics card: two textures of 4096 by 4096, about 128 MiB,
-  or about 170 MiB with mipmaps. The sides are released after a rest, as before, and go up again while the
+  front still shows. The three-quarter ones stay on the graphics card: two 2048 by 2048 RGBA textures, 32 MiB,
+  or about 43 MiB with mipmaps. The sides are released after a rest, as before, and go up again while the
   three-quarter one shows.
 - **The step.** The frame (`ParamWalkPhase`) comes from the body with each move of the window, and the stage does
   not go on with it by itself: the planted foot goes back in the art by 400 canvas pixels in a cycle, and the window
@@ -460,13 +460,34 @@ arms and the older face for now.
 
 ### What the poses cost
 
-A texture of 4096 by 4096 is about 64 MB (RGBA, no mipmaps) on the graphics card. The carried pose and the sit pose
-have one texture each and stay, so they add about 128 MB there, and about 20 MB of `moc3` in the renderer. A gesture
-has two textures and a `moc3` of 11 MB: about 128 MB on the graphics card, once in use and for 60 seconds after. Two
-are loaded only while one fades into the next. The curtsy stays, so it adds that much all the time: about 128 MB, or
-about 170 MB with the mipmaps that Pixi makes for such a texture by default. Its textures are marked as used in each
-frame, or Pixi would take them off the graphics card after a while. The Cubism heap is reserved at 128 MB. These numbers are estimates from
-the sizes. The real figures, from the activity monitor of the renderer before and after, are on the black-box list.
+Each 2048 by 2048 RGBA texture takes 16 MiB before mipmaps, about 21.3 MiB with a full mip chain.
+The carried and seated poses keep one each. Curtsy keeps two. Other gestures load on demand and keep at most
+one idle gesture for up to 60 seconds. The three poses used in flight load on pickup and expire after 30 seconds
+out of use. The stage requests 160 MiB from Cubism. The buffer backing the Core's vertex counts measured
+256 MiB at stage readiness with both sets of textures. This is the buffer capacity, separate from GPU memory.
+
+The texture comparison below predates the seam padding and the reduced standing front. It used the same
+geometry for both sets, with one headless Chrome run per set at 384 by 312 and device pixel ratio 2.
+The table shows the whole GPU process as reported by `footprint` in MB, including browser overhead.
+The same run played all 13 gestures in sequence, sat down, picked her up, then used the high throw.
+
+| Sample | 4096 px | 2048 px |
+| --- | ---: | ---: |
+| Stage ready | 518 | 350 |
+| After 10 seconds of preloading | 1234 | 424 |
+| After the gestures | 1407 | 470 |
+| Sitting | 1409 | 471 |
+| Held | 1669 | 536 |
+| After the throw | 1720 | 569 |
+| Two minutes later | 852 | 350 |
+
+Across the 12 gestures loaded on demand, the median first load took 292.5 ms with the original textures and
+214.5 ms with the smaller ones. This measures entry to completion of `loadGesture`, including upload and
+frame waits. Curtsy loads in the background and is excluded.
+
+Idle frame time averaged 6.718 ms with the originals and 6.725 ms with the smaller atlases. Each set had
+13 seven-second samples (2,732 frames) from the stage frame meter after preloading. The first comparison
+and the repeated runs in reverse order differed in direction, with both sets drawing about 30 frames per second.
 
 ### The cute poses
 

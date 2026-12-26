@@ -1,0 +1,29 @@
+{
+  "texture": { "width": 2048, "height": 2048 },
+  "models": {
+    "bigStretch/00_front": { "meshes": 140, "vertices": 41218 },
+    "carry/00_front": { "meshes": 109, "vertices": 23776 },
+    "cheeks/00_front": { "meshes": 153, "vertices": 39772 },
+    "cheer/00_front": { "meshes": 153, "vertices": 40242 },
+    "chin/00_front": { "meshes": 109, "vertices": 23682 },
+    "crouch/00_front": { "meshes": 153, "vertices": 27698 },
+    "curtsy/00_front": { "meshes": 142, "vertices": 41690 },
+    "fall_flail/00_front": { "meshes": 109, "vertices": 27233 },
+    "giggle/00_front": { "meshes": 140, "vertices": 40032 },
+    "hips/00_front": { "meshes": 109, "vertices": 24335 },
+    "holdTea/00_front": { "meshes": 142, "vertices": 39436 },
+    "land_cushion/00_front": { "meshes": 109, "vertices": 26217 },
+    "readPaper/00_front": { "meshes": 141, "vertices": 40497 },
+    "rubEye/00_front": { "meshes": 153, "vertices": 41431 },
+    "shush/00_front": { "meshes": 140, "vertices": 40823 },
+    "sit/00_front": { "meshes": 109, "vertices": 24376 },
+    "standing/00_front": { "meshes": 209, "vertices": 20925 },
+    "standing/01_left_34": { "meshes": 23, "vertices": 20344 },
+    "standing/02_left_side": { "meshes": 25, "vertices": 19122 },
+    "standing/03_back": { "meshes": 23, "vertices": 16773 },
+    "standing/04_right_side": { "meshes": 25, "vertices": 18091 },
+    "standing/05_right_34": { "meshes": 23, "vertices": 19327 },
+    "toss_up/00_front": { "meshes": 109, "vertices": 25762 },
+    "wave/00_front": { "meshes": 157, "vertices": 23327 }
+  }
+}

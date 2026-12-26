@@ -104,6 +104,7 @@ function load(pose: string): Model {
     const values = positions.slice(point, point += mesh.points * 2)
     return Float32Array.from(values, value => (value > 0x7FFF ? value - 0x10000 : value) / 2048)
   })
+  // The fixture stores normalized UVs in fixed point (12 fractional bits), independent of atlas size.
   const uvs = meshes.map(mesh => Float32Array.from(mesh.indices > 0 ? textureAt.slice(uv, uv += mesh.points * 2) : [], value => value / 4096))
   const indices = meshes.map(mesh => Uint16Array.from(triangles.slice(index, index += mesh.indices)))
   const vertices = rest.map(values => Float32Array.from(values))

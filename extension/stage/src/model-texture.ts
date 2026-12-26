@@ -1,9 +1,8 @@
 /**
- * The pictures of one texture of a model (PRO-1293). A texture of 4096 by 4096 that the page decodes when it is
- * first drawn or read stops her for a tenth of a second or more. So it is decoded as an `ImageBitmap`, away from
- * the thread that draws: one whole, for the graphics card, and a small one that the clothes in the hair are
- * measured on. The whole one takes 64 MB and is closed as soon as it is on the card. When the card loses it, it is
- * decoded again. Where a bitmap cannot be had, the texture loads as an image, as before.
+ * The pictures of one texture of a model (PRO-1293). Decoding a texture at its first draw or read can stall the
+ * frame. Decode two `ImageBitmap`s off the drawing thread. The small one measures clothes in the hair.
+ * The full one (16 MiB for a 2048 by 2048 RGBA atlas) closes after upload and is decoded again if the
+ * graphics card loses it. Where bitmaps are unavailable, the texture loads as an image.
  *
  * It does not touch Pixi or the page, so a test can run it. `model-texture-resource.ts` gives it both.
  */

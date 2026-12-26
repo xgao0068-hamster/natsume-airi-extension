@@ -91,6 +91,32 @@ The tests of the hair read the meshes of a model from `src/fixtures/hair/<pose>.
 the model of a pose changes, with a copy of the Cubism Core:
 `npx tsx scripts/hair-fixture.ts <pose> <path of live2dcubismcore.min.js>`.
 
+## Runtime textures and budgets
+
+Keep the 4096 px originals in a separate art tree alongside the corresponding `.model3.json` and
+`.moc3` files. Match the relative paths in the runtime tree. Use Node, Python with Pillow and NumPy,
+and an external copy of the Cubism Core. From the repository root run
+
+```sh
+python3 scripts/half-textures.py <art-tree> extension/stage/models/natsume <path-to-live2dcubismcore.min.js>
+python3 scripts/half-textures-spec.py
+```
+
+Only the referenced PNGs are written. Regenerate them when the UVs change. `texture-edges.cjs` reads
+the mesh outlines from the Core. Before filtering, the converter fills four source texels outside mesh
+edges with the nearest covered RGBA, splitting narrow gaps at the midpoint. An edge in transparent
+art stays transparent. For cuts inside overlapping meshes, it backs the lower piece with the upper
+piece at matching canvas pixels. This requires opposing alpha steps and agreement on the canvas
+offset to within a quarter texel at every vertex. Check the result at maximum scale after each export.
+
+The converter filters premultiplied colors and alpha with Lanczos and extends RGB under transparent
+pixels. The original folder names (including `.4096`) stay as referenced by the manifests and fixtures.
+UVs in the fixtures use 12 fractional bits regardless of texture dimensions.
+
+Run `npx vitest run extension/stage/src/{model-budget,texture-seams}.test.ts` after importing art. The limits in
+`src/fixtures/model-budget.json` allow 5% growth (rounded up) in vertex counts per model and approximately 5% in mesh counts. The reduced standing front has 19,928 vertices and a limit of 20,925.
+Each atlas is capped at 2048 by 2048. Explain any budget increase in the PR.
+
 ## The Cubism Core
 
 The Core is not in this repository. The page loads it from `../vendor/live2dcubismcore.min.js`, which the

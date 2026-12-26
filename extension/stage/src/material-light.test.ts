@@ -17,6 +17,8 @@ import type { MaterialCore, Rgb, SheenState } from './material-light'
 import { SHEEN } from './softness'
 
 const MODELS = new URL('../models/natsume/', import.meta.url)
+const front = new URL('standing/00_front/natsume_front.model3.json', MODELS)
+const frontTextures: string[] = JSON.parse(readFileSync(front, 'utf8')).FileReferences.Textures
 
 /** The ids and the names that the artist gave the meshes, of every model. */
 const DRAWABLES = (readdirSync(MODELS, { recursive: true }) as string[])
@@ -176,8 +178,8 @@ describe('which colors get light', () => {
   })
 
   it('takes no texel of her own textures that the hair rule calls cloth', { timeout: 60_000 }, () => {
-    for (const name of ['texture_00', 'texture_01']) {
-      const image = readTexture(new URL(`standing/00_front/natsume_front.4096/${name}.png`, MODELS))
+    for (const path of frontTextures) {
+      const image = readTexture(new URL(path, front))
       let cloth = 0
       let lit = 0
       for (let at = 0; at < image.data.length; at += 4) {
@@ -298,8 +300,8 @@ describe('the lines of the art stay sharp', () => {
       const add = lightAt(frame, 'hair', color, BAND.x, BAND.y)
       return luma([0, 1, 2].map(i => Math.min(1, color[i]! + add[i]!)) as unknown as Rgb)
     }
-    for (const name of ['texture_00', 'texture_01']) {
-      const image = readTexture(new URL(`standing/00_front/natsume_front.4096/${name}.png`, MODELS))
+    for (const path of frontTextures) {
+      const image = readTexture(new URL(path, front))
       const all = { before: 0, after: 0 }
       const lines = { before: 0, after: 0, count: 0 }
       for (let at = 0; at + 7 < image.data.length; at += 8) {
@@ -319,9 +321,9 @@ describe('the lines of the art stay sharp', () => {
           lines.count += 1
         }
       }
-      expect(lines.count, name).toBeGreaterThan(100)
-      expect(lines.after, name).toBeGreaterThanOrEqual(lines.before)
-      expect(all.after, name).toBeGreaterThanOrEqual(all.before)
+      expect(lines.count, path).toBeGreaterThan(100)
+      expect(lines.after, path).toBeGreaterThanOrEqual(lines.before)
+      expect(all.after, path).toBeGreaterThanOrEqual(all.before)
     }
   })
 

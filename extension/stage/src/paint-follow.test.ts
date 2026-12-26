@@ -46,6 +46,7 @@ function load(direction: string) {
   const uvs = read(meshes.reduce((sum, mesh) => sum + (mesh.indices > 0 ? mesh.points : 0), 0) * 2, 2)
   const indices = read(meshes.reduce((sum, mesh) => sum + mesh.indices, 0), 1)
 
+  // Both positions and normalized UVs use 12 fractional bits, independent of atlas size.
   const split = (values: number[]) => {
     let from = 0
     return meshes.map(mesh => Float32Array.from(values.slice(from, from += mesh.points * 2), value => value / 4096))
