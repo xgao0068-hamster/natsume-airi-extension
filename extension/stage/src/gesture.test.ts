@@ -78,9 +78,9 @@ describe('what a gesture moves (PRO-1237)', () => {
   it('waves once, each way less than the one before, and less with reduced motion (PRO-1285)', () => {
     const wave = (at: number, reduced = false) => gestureValues('wave', at, reduced)[0]!.value
     // The draw back comes first.
-    expect(wave(110)).toBeCloseTo(-0.1, 6)
-    const toOne = [340, 960, 1610, 2280].map(at => wave(at))
-    const toOther = [640, 1280, 1950, 2570].map(at => wave(at))
+    expect(wave(180)).toBeCloseTo(-0.1, 6)
+    const toOne = [520, 1060, 1640, 2280].map(at => wave(at))
+    const toOther = [790, 1350, 1950, 2570].map(at => wave(at))
     for (const [index, value] of toOne.entries()) {
       expect(value).toBeGreaterThan(0.3)
       expect(toOther[index]!).toBeLessThan(-0.1)
@@ -93,7 +93,7 @@ describe('what a gesture moves (PRO-1237)', () => {
     // Smooth: no step of a frame moves the hand far.
     for (let at = 16; at <= GESTURES.wave.ms; at += 16)
       expect(Math.abs(wave(at) - wave(at - 16)), `at ${at}`).toBeLessThan(0.15)
-    expect(wave(340, true)).toBeCloseTo(0.86 * 0.35, 6)
+    expect(wave(520, true)).toBeCloseTo(0.86 * 0.35, 6)
     expect(gestureValues('hips', 100)).toEqual([])
   })
 

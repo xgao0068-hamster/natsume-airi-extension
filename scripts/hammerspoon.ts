@@ -9,54 +9,21 @@
  */
 import type { SwitchDeps } from './lib/hammerspoon'
 
-import { readFile, rm, writeFile } from 'node:fs/promises'
-import { createConnection } from 'node:net'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 
-import { check, off, on, runProgram } from './lib/hammerspoon'
+import { askMoved, check, off, on, runProgram } from './lib/hammerspoon'
 
 const dir = join(homedir(), 'Library', 'Application Support', 'natsume')
-const ASK_MS = 5000
-const MAX_REPLY = 64 * 1024
-
-function askMoved(): Promise<readonly string[] | undefined> {
-  return new Promise((resolve) => {
-    const socket = createConnection(join(dir, 'natsume.sock'))
-    let text = ''
-    const done = (moved?: readonly string[]): void => {
-      socket.destroy()
-      resolve(moved)
-    }
-    socket.setTimeout(ASK_MS, () => done())
-    socket.on('error', () => done())
-    socket.on('close', () => done())
-    socket.on('connect', () => socket.write('{"v":1,"type":"moved"}\n'))
-    socket.on('data', (chunk) => {
-      text += chunk.toString('utf8')
-      const end = text.indexOf('\n')
-      if (end < 0) {
-        if (text.length > MAX_REPLY)
-          done()
-        return
-      }
-      try {
-        const reply = JSON.parse(text.slice(0, end)) as { ok?: unknown, moved?: unknown }
-        done(reply.ok === true && Array.isArray(reply.moved) ? reply.moved.filter((item): item is string => typeof item === 'string') : undefined)
-      }
-      catch {
-        done()
-      }
-    })
-  })
-}
 
 const deps: SwitchDeps = {
   dir,
-  askMoved,
+  askMoved: () => askMoved(join(dir, 'natsume.sock')),
   readText: path => readFile(path, 'utf8'),
-  writeText: (path, text) => writeFile(path, text, 'utf8'),
+  writeText: (path, text) => writeFile(path, text, { flag: 'wx' }),
+  rename,
   remove: path => rm(path, { force: true }),
   run: runProgram,
   sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -77,4 +44,12 @@ async function main(command: string | undefined): Promise<boolean> {
   return false
 }
 
-process.exitCode = await main(process.argv[2]) ? 0 : 1
+try {
+  process.exitCode = await main(process.argv[2]) ? 0 : 1
+}
+catch (error) {
+  if (!(error instanceof Error) || !('code' in error))
+    throw error
+  console.error(`操作未完成，无法读写停用记录（${error.code}）。请检查目录权限，保留记录后重试。`)
+  process.exitCode = 1
+}

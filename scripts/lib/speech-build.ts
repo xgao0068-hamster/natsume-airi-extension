@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 
+import { speechLibraries } from './speech-package'
+
 const run = promisify(execFile)
 const sherpaVersion = '2.0.3'
 const whisperVersion = '1.8.3'
@@ -83,55 +85,47 @@ async function cached(directory: string, asset: Artifact, download: boolean): Pr
 }
 
 export async function buildSpeechHelpers(repoRoot: string, output: string): Promise<void> {
-  if (process.platform !== 'darwin')
-    return
   const cache = process.env.NATSUME_SPEECH_CACHE
-  if (!cache) {
-    console.warn('跳过语音小程序：请设置 NATSUME_SPEECH_CACHE，详见 README。')
-    return
-  }
+  if (!cache)
+    throw new Error('请设置 NATSUME_SPEECH_CACHE。若不需要听写，请运行 npm run build -- --without-speech。')
+  if (process.platform !== 'darwin')
+    throw new Error('构建语音小程序需要 macOS。')
   const download = process.env.NATSUME_SPEECH_DOWNLOAD === '1'
   const archive = sherpaArchive(process.arch === 'arm64' ? 'arm64' : 'x64')
   const sherpa = await cached(cache, archive, download)
   const header = await cached(cache, sherpaHeader, download)
   const whisper = await cached(cache, whisperArchive, download)
+  if (!sherpa || !header || !whisper)
+    throw new Error('语音小程序缺少预编译依赖。设置 NATSUME_SPEECH_DOWNLOAD=1 后重新构建可下载并校验。')
   if (process.env.NATSUME_WHISPER_MODEL_DOWNLOAD === '1')
     await cached(cache, whisperModel, true)
-  if (!sherpa || !header || !whisper)
-    console.warn('语音小程序缺少预编译依赖。设置 NATSUME_SPEECH_DOWNLOAD=1 后重新构建可下载并校验。')
-  if ((!sherpa || !header) && !whisper)
-    return
   const work = await mkdtemp(join(cache, 'build-'))
   const native = join(repoRoot, 'extension', 'listen', 'native')
   const common = join(native, 'Audio.swift')
   const architecture = process.arch === 'arm64' ? 'arm64' : 'x86_64'
   try {
-    if (sherpa && header) {
-      await run('tar', ['-xjf', sherpa, '-C', work])
-      const lib = join(work, archive.name.replace('.tar.bz2', ''), 'lib')
-      const libraries = ['libsherpa-onnx-c-api.dylib', 'libonnxruntime.dylib']
-      await run('swiftc', ['-O', '-target', `${architecture}-apple-macosx13.0`, '-import-objc-header', header, common,
-        join(native, 'KeywordTokens.swift'), join(native, 'Sherpa.swift'), join(native, 'Speech.swift'),
-        ...libraries.map(name => join(lib, name)),
-        '-Xlinker', '-rpath', '-Xlinker', '@executable_path/speech-libs',
-        '-o', join(output, 'natsume-speech')])
-      const speechLibs = join(output, 'speech-libs')
-      await mkdir(speechLibs, { recursive: true })
-      for (const library of libraries)
-        await copyFile(join(lib, library), join(speechLibs, library))
-    }
-    if (whisper) {
-      await run('unzip', ['-q', whisper, '*/macos-arm64_x86_64/whisper.framework/*', '-d', work])
-      const framework = join(work, 'build-apple', 'whisper.xcframework', 'macos-arm64_x86_64')
-      await run('swiftc', ['-O', '-target', `${architecture}-apple-macosx13.3`, '-F', framework, '-import-objc-header',
-        join(framework, 'whisper.framework', 'Headers', 'whisper.h'), common, join(native, 'Whisper.swift'),
-        '-framework', 'whisper', '-lz', '-Xlinker', '-rpath', '-Xlinker', '@executable_path',
-        '-o', join(output, 'natsume-whisper')])
-      await cp(join(framework, 'whisper.framework'), join(output, 'whisper.framework'), {
-        recursive: true,
-        verbatimSymlinks: true,
-      })
-    }
+    await run('tar', ['-xjf', sherpa, '-C', work])
+    const lib = join(work, archive.name.replace('.tar.bz2', ''), 'lib')
+    await run('swiftc', ['-O', '-target', `${architecture}-apple-macosx13.0`, '-import-objc-header', header, common,
+      join(native, 'KeywordTokens.swift'), join(native, 'Sherpa.swift'), join(native, 'Speech.swift'),
+      ...speechLibraries.map(name => join(lib, name)),
+      '-Xlinker', '-rpath', '-Xlinker', '@executable_path/speech-libs',
+      '-o', join(output, 'natsume-speech')])
+    const speechLibs = join(output, 'speech-libs')
+    await mkdir(speechLibs, { recursive: true })
+    for (const library of speechLibraries)
+      await copyFile(join(lib, library), join(speechLibs, library))
+
+    await run('unzip', ['-q', whisper, '*/macos-arm64_x86_64/whisper.framework/*', '-d', work])
+    const framework = join(work, 'build-apple', 'whisper.xcframework', 'macos-arm64_x86_64')
+    await run('swiftc', ['-O', '-target', `${architecture}-apple-macosx13.3`, '-F', framework, '-import-objc-header',
+      join(framework, 'whisper.framework', 'Headers', 'whisper.h'), common, join(native, 'Whisper.swift'),
+      '-framework', 'whisper', '-lz', '-Xlinker', '-rpath', '-Xlinker', '@executable_path',
+      '-o', join(output, 'natsume-whisper')])
+    await cp(join(framework, 'whisper.framework'), join(output, 'whisper.framework'), {
+      recursive: true,
+      verbatimSymlinks: true,
+    })
   }
   finally {
     await rm(work, { force: true, recursive: true })

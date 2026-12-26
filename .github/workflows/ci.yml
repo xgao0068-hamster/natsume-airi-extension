@@ -17,6 +17,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            raycast/package-lock.json
       - run: npm ci
         env:
           # The `electron` package is here for its types only. The binary is not needed.
@@ -29,7 +32,7 @@ jobs:
       - name: Raycast extension, type check
         if: ${{ !cancelled() }}
         run: |
-          npm install --prefix raycast --no-audit --no-fund
+          npm ci --prefix raycast --no-audit --no-fund
           npm run typecheck --prefix raycast
       - name: Scan for secrets
         if: ${{ !cancelled() }}

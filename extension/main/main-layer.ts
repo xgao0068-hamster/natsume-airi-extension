@@ -664,6 +664,7 @@ export class MainLayer {
           onExit: this.guard('listen-exit', events.onExit),
         }),
         files: deps.files,
+        discoverFiles: async () => this.settings?.listenFiles(),
         others: () => this.speech?.taken().includes('voice') === true && this.settings?.available === true,
         subscribed: () => this.control?.subscribed() ?? false,
         locked: () => this.deps.readIdle?.().locked === true,
@@ -689,7 +690,7 @@ export class MainLayer {
       if (this.disposed)
         this.listen.stop()
       else if (this.listenValues)
-        this.listen.settings(this.listenValues)
+        await this.listen.settings(this.listenValues)
     }
     catch (error) {
       this.deps.logger.warn(logLine('listen-start-failed', { error: errorName(error) }))
@@ -758,7 +759,7 @@ export class MainLayer {
       listening: () => this.control?.subscribed() ?? false,
       listen: (values) => {
         this.listenValues = values
-        this.listen?.settings(values)
+        void this.listen?.settings(values)
       },
       listenRows: () => this.listen?.rows(),
       listenPage: message => this.listen?.onPage(message),
@@ -1818,12 +1819,19 @@ export class MainLayer {
       readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
       readStageStats: () => this.readStageStats(),
       readMoved: () => {
-        const moved: MovedItem[] = [...this.speech?.taken() ?? [], ...(this.choiceTaken ? ['choice' as const] : []), ...this.desk?.taken() ?? []]
-        this.desk?.told(moved)
-        const listening = this.listen?.taken() ?? []
-        this.listen?.told(listening)
-        const menu = this.menuOwned(this.desk?.taken() ?? []) ? ['menu-own' as const] : []
-        return [...moved, ...this.settings?.taken() ?? [], ...listening, ...menu]
+        const desk = this.desk?.taken() ?? []
+        return [
+          ...this.speech?.taken() ?? [],
+          ...(this.choiceTaken ? ['choice'] : []),
+          ...desk,
+          ...this.settings?.taken() ?? [],
+          ...this.listen?.taken() ?? [],
+          ...(this.menuOwned(desk) ? ['menu-own'] : []),
+        ]
+      },
+      onMoved: (items) => {
+        this.desk?.told(items)
+        this.listen?.told(items)
       },
       readPlaces: () => this.roaming?.status() ?? { places: [], stay: false },
       readBeats: () => ({

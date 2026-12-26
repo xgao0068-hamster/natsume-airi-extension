@@ -6,6 +6,8 @@
  * not turn by it. It does not touch Live2D, so a test can run it.
  */
 
+import { headForPhysics } from './head-limits'
+
 /** The head speeds in the window, in points per second, that give the full push. */
 const FULL_HEAD_SPEED = 160
 /** The speeds of a flight, in points per second, that give the full push. */
@@ -87,15 +89,19 @@ export interface InertiaCore {
  */
 export function pushPhysics(core: InertiaCore, inertia: Readonly<Inertia>): () => void {
   const before: Array<[string, number]> = []
-  if (inertia.side !== 0 || inertia.up !== 0) {
+  const head = headForPhysics(core)
+  if (head || inertia.side !== 0 || inertia.up !== 0) {
     for (const { id, axis, share } of INERTIA_PARAMETERS) {
       const push = inertia[axis] * share
       const index = core.getParameterIndex(id)
-      if (push === 0 || index < 0 || index >= core.getParameterCount())
+      const angle = head?.[id]
+      if ((push === 0 && angle === undefined) || index < 0 || index >= core.getParameterCount())
         continue
       const value = core.getParameterValueById(id)
       before.push([id, value])
-      core.setParameterValueById(id, value + push * core.getParameterMaximumValue(index))
+      // Keep the kick of the whole figure, scaled to the smaller turn of the head.
+      const range = core.getParameterMaximumValue(index)
+      core.setParameterValueById(id, (angle ?? value) + push * (angle === undefined ? range : range * 0.45))
     }
   }
   return () => {

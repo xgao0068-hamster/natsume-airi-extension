@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, readFile, readlink, rename, stat, symlink } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, readlink, rename, stat, symlink, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -30,6 +30,7 @@ async function fixture(): Promise<Fixture> {
   await mkdir(join(appBundle, 'Contents', 'Resources'), { recursive: true })
   await writeText(join(sourceDir, 'extension.airi.json'), await readFile(join(repoRoot, 'extension', 'extension.airi.json')))
   await writeText(join(sourceDir, 'main.mjs'), 'export default { id: \'natsume\', setup() {} }\n')
+  await writeText(join(sourceDir, 'capabilities.json'), '{"speech":false}')
   const warnings: string[] = []
   const log: Logger = { info: () => {}, warn: message => warnings.push(message) }
   return {
@@ -87,12 +88,94 @@ async function writeOtherExtension(userData: string) {
   await writeText(join(userData, 'extensions-v1.json'), JSON.stringify(otherConfig))
 }
 
+const helpers = ['natsume-speech', 'natsume-whisper', 'natsume-keys', 'natsume-tip', 'natsume-permission', 'natsume-sense']
+const libraries = ['speech-libs/libsherpa-onnx-c-api.dylib', 'speech-libs/libonnxruntime.dylib']
+
+async function withSpeech(dir: string) {
+  await writeText(join(dir, 'capabilities.json'), '{"speech":true}')
+  for (const name of [...helpers, ...libraries, 'listen.mjs']) {
+    await writeText(join(dir, name), 'test file')
+    if (helpers.includes(name))
+      await chmod(join(dir, name), 0o755)
+  }
+  const versions = join(dir, 'whisper.framework', 'Versions')
+  await writeText(join(versions, 'A', 'whisper'), 'framework binary')
+  await symlink('A', join(versions, 'Current'))
+  await symlink('Versions/Current/whisper', join(dir, 'whisper.framework', 'whisper'))
+}
+
+describe('speech upgrades', () => {
+  it.each([...helpers, ...libraries, 'listen.mjs', 'whisper.framework/whisper', 'capabilities.json'])(
+    'keeps the installed speech package and config when %s is missing',
+    async (name) => {
+      const f = await fixture()
+      await withSpeech(f.sourceDir)
+      const { installPath, configPath } = await installExtension(f.options())
+      const before = await readFile(configPath)
+      await writeText(join(f.sourceDir, 'main.mjs'), 'new version')
+      await unlink(join(f.sourceDir, name))
+      await expect(installExtension(f.options())).rejects.toThrow(name)
+      expect(await readFile(join(installPath, 'main.mjs'), 'utf8')).not.toBe('new version')
+      expect(await readFile(join(installPath, name), 'utf8')).toBeTruthy()
+      expect(await readFile(configPath)).toEqual(before)
+      expect(await readdir(join(f.userData, 'extensions', 'v1', '.imports'))).toEqual([])
+    },
+  )
+
+  it.each([true, false])('refuses a speech-free upgrade over an installation with legacy=%s', async (legacy) => {
+    const f = await fixture()
+    const { installPath } = await installExtension(f.options())
+    if (legacy) {
+      await withSpeech(installPath)
+      await unlink(join(installPath, 'capabilities.json'))
+    }
+    else {
+      // A declared installation stays protected even if its helpers are already missing.
+      await writeText(join(installPath, 'capabilities.json'), '{"speech":true}')
+    }
+    await writeText(join(f.sourceDir, 'main.mjs'), 'new version')
+    await expect(installExtension(f.options())).rejects.toThrow('听写')
+    expect(await readFile(join(installPath, 'main.mjs'), 'utf8')).not.toBe('new version')
+  })
+
+  it('allows a complete speech upgrade over a legacy package', async () => {
+    const f = await fixture()
+    await withSpeech(f.sourceDir)
+    const { installPath } = await installExtension(f.options())
+    await unlink(join(installPath, 'capabilities.json'))
+    await writeText(join(f.sourceDir, 'main.mjs'), 'new version')
+    await expect(installExtension(f.options())).resolves.toMatchObject({ replacedPrevious: true })
+    expect(await readFile(join(installPath, 'main.mjs'), 'utf8')).toBe('new version')
+  })
+
+  it('rejects non-executable helpers and empty libraries before first install', async () => {
+    const f = await fixture()
+    await withSpeech(f.sourceDir)
+    const helper = join(f.sourceDir, 'natsume-speech')
+    await chmod(helper, 0o644)
+    await expect(installExtension(f.options())).rejects.toThrow('natsume-speech')
+    await chmod(helper, 0o755)
+    await writeText(join(f.sourceDir, 'speech-libs/libonnxruntime.dylib'), '')
+    await expect(installExtension(f.options())).rejects.toThrow('libonnxruntime.dylib')
+    expect(await readdir(f.userData)).toEqual([])
+  })
+
+  it('rejects malformed or contradictory speech declarations', async () => {
+    const f = await fixture()
+    await withSpeech(f.sourceDir)
+    for (const text of ['{', '{"speech":"false"}', '{"speech":false}']) {
+      await writeText(join(f.sourceDir, 'capabilities.json'), text)
+      await expect(installExtension(f.options())).rejects.toThrow('capabilities.json')
+    }
+  })
+})
+
 describe('install', () => {
   it('puts the folder in extensions/v1 and enables it in extensions-v1.json', async () => {
     const f = await fixture()
     const report = await installExtension(f.options())
     expect(report.installPath).toBe(join(f.userData, 'extensions', 'v1', 'natsume'))
-    expect((await readdir(report.installPath)).sort()).toEqual(['extension.airi.json', 'main.mjs'])
+    expect((await readdir(report.installPath)).sort()).toEqual(['capabilities.json', 'extension.airi.json', 'main.mjs'])
     expect(JSON.parse(await readFile(join(f.userData, 'extensions-v1.json'), 'utf8'))).toEqual({
       enabled: ['natsume'],
       autoReload: [],
@@ -103,10 +186,7 @@ describe('install', () => {
   it('keeps relative framework links inside the installed copy', async () => {
     const f = await fixture()
     const framework = 'whisper.framework'
-    const versions = join(f.sourceDir, framework, 'Versions')
-    await writeText(join(versions, 'A', 'whisper'), 'framework binary')
-    await symlink('A', join(versions, 'Current'))
-    await symlink('Versions/Current/whisper', join(f.sourceDir, framework, 'whisper'))
+    await withSpeech(f.sourceDir)
     const { installPath } = await installExtension(f.options())
     await rename(f.sourceDir, `${f.sourceDir}-moved`)
     const installed = join(installPath, framework)

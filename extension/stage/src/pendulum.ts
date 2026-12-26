@@ -230,17 +230,11 @@ export type Balance = ReturnType<typeof createBalance>
 // ---------------------------------------------------------------------------
 
 export const SEAT_SWING = Object.freeze({
-  /** One swing to and fro, in milliseconds. */
-  periodMs: 620,
-  /** It is over after this long. */
-  durationMs: 1600,
-  /** The angle that it starts at when she sits down, and when she gets up, in degrees. It is never more than 5. */
+  periodMs: 2400,
   sitDegrees: 5,
-  leaveDegrees: 4,
-  /** Once in a while, while she sits, it moves a little. */
-  idleDegrees: 1.2,
-  idleEveryMs: 14_000,
-  idleSpreadMs: 9_000,
+  idleDegrees: 2.6,
+  leaveDegrees: 3,
+  durationMs: 1600,
 })
 
 /** The measures of `SEAT` in `body/window-seat.ts` that place the edge of the window over the seat. */
@@ -255,69 +249,49 @@ export function seatHang(body: Rect, seatY: number): { x: number, y: number } {
   return { x: body.x + body.width / 2, y: seatY - SEAT_HANG.boardDepth * scale }
 }
 
-/**
- * The swing under her. It is pushed when she sits down and when she gets up, and after it is still it moves a
- * little once in a while. While she is calm, and with reduced motion, it does not move.
- */
-export function createSeatSwing(options: { reducedMotion?: boolean, random?: () => number } = {}) {
-  const random = options.random ?? Math.random
+/** One wide arc as she sits, a gentle continuous swing, then a single return when she leaves. */
+export function createSeatSwing(options: { reducedMotion?: boolean } = {}) {
   let seated = false
-  let quiet = false
-  let swing: { at: number, degrees: number } | undefined
-  let nextAt: number | undefined
-  let degrees = 0
+  let since: number | undefined
+  let start = 0
 
-  function push(nowMs: number, amplitude: number): void {
-    swing = { at: nowMs, degrees: amplitude }
-  }
-
-  function wait(nowMs: number): number {
-    return nowMs + SEAT_SWING.idleEveryMs + random() * SEAT_SWING.idleSpreadMs
+  function step(nowMs: number): number {
+    if (since === undefined)
+      return 0
+    const elapsed = Math.max(0, nowMs - since)
+    const { periodMs, sitDegrees, idleDegrees, leaveDegrees, durationMs } = SEAT_SWING
+    if (seated) {
+      const angle = 2 * Math.PI * elapsed / periodMs + Math.asin(start / sitDegrees)
+      const first = Math.max(0, 1 - elapsed / periodMs)
+      return (idleDegrees + (sitDegrees - idleDegrees) * first ** 2) * Math.sin(angle)
+    }
+    if (elapsed >= durationMs) {
+      since = undefined
+      return 0
+    }
+    // Continue from the actual displacement. The release impulse follows its sign.
+    const t = elapsed / durationMs
+    const push = (Math.sign(start) || 1) * Math.min(leaveDegrees, sitDegrees - Math.abs(start))
+    return (start * Math.cos(Math.PI * t) + push * Math.sin(2 * Math.PI * t)) * (1 - t) ** 2
   }
 
   return {
     get active() {
-      return swing !== undefined
+      return since !== undefined
     },
-    /** She sits on the board (`on`), or she does not any more. */
     set(on: boolean, calm: boolean, nowMs: number): void {
-      quiet = calm || options.reducedMotion === true
-      if (quiet) {
-        swing = undefined
-        nextAt = undefined
-        degrees = 0
-      }
-      if (on === seated) {
-        if (on && !quiet)
-          nextAt ??= wait(nowMs)
+      if (calm || options.reducedMotion) {
+        since = undefined
+        seated = false
         return
       }
+      if (on === seated)
+        return
+      start = step(nowMs)
       seated = on
-      nextAt = undefined
-      if (quiet)
-        return
-      push(nowMs, on ? SEAT_SWING.sitDegrees : SEAT_SWING.leaveDegrees)
-      if (on)
-        nextAt = wait(nowMs)
+      since = nowMs
     },
-    /** The angle at the time `nowMs`, in degrees. */
-    step(nowMs: number): number {
-      if (!swing && seated && !quiet && nextAt !== undefined && nowMs >= nextAt) {
-        push(nowMs, SEAT_SWING.idleDegrees)
-        nextAt = wait(nowMs)
-      }
-      if (!swing)
-        return 0
-      const t = (nowMs - swing.at) / SEAT_SWING.durationMs
-      if (t >= 1 || t < 0) {
-        swing = undefined
-        degrees = 0
-        return 0
-      }
-      // It dies away to nothing at the end, with no last jump.
-      degrees = swing.degrees * (1 - t) ** 2 * Math.sin(2 * Math.PI * (nowMs - swing.at) / SEAT_SWING.periodMs)
-      return degrees
-    },
+    step,
   }
 }
 

@@ -17,9 +17,13 @@ It refuses, and changes nothing, while one of these is not true. It lists all th
 
 - `~/Library/Application Support/natsume/body-owner` says `extension`.
 - `launcher-owner` in the same folder says `raycast`.
-- AIRI runs, and the extension answers `moved` over its socket with every item: all of `MOVED_ITEMS`
+- AIRI runs, and the extension answers `moved-status` over its socket with every item: all of `MOVED_ITEMS`
   (`extension/main/moved.ts`) and `listen`. The file `moved` is not read: only the answer counts.
 - Hammerspoon runs. Its "launch at login" can be turned off only from inside.
+
+Both `check` and the preflight for `off` use the read-only snapshot. Only Hammerspoon's original `moved`
+request confirms the handoff to the desktop watchers and listening process. If the extension rejects the new
+query, upgrade it and restart AIRI before trying again. The script never falls back to `moved`.
 
 The extension reports an item only when it can do it: `reminders` and `calendar` need their permission, `voice`
 needs its process, and `listen` needs the helpers, the models, the microphone, and Input Monitoring. `keys` and
@@ -33,13 +37,21 @@ Settings, and `off` says so while one of the two is missing.
 3. It quits Hammerspoon.
 
 While the file is there, `hammerspoon/init.lua` starts no plugin (`core/retired.lua`), also when somebody opens
-Hammerspoon by hand. When a step fails, `off` puts back what it changed and says so.
+Hammerspoon by hand. If disabling launch at login or quitting fails on the first `off`, the script tries to
+restore the previous state. It reports a rollback only after verification. Retry `off` after a rollback.
+If recovery is still pending, finish it with `on` first. A repeated `off` with an existing retirement marker
+keeps that marker and its original value on failure.
 
 ## The way back
 
-`on` deletes the file, starts Hammerspoon (or reloads an inert one), and turns "launch at login" on again if it
-was on before. It needs neither AIRI nor the extension. Without the script: delete `hammerspoon-off`, open
-Hammerspoon, and turn on "Launch Hammerspoon at login" in its preferences.
+`on` renames `hammerspoon-off` to `hammerspoon-restore` in the same folder. This lets Hammerspoon start
+normally and keeps the original launch-at-login value. The script starts Hammerspoon or reloads an inert
+instance. It removes the recovery record only after the core is running and the preference reads back as
+recorded. A setting that was off stays off. If startup or restoration fails, run `on` again. A running core
+does not need another reload. Neither AIRI nor the extension is required.
+
+For manual recovery, note the recorded value first, move the retirement marker aside if present, start
+or reload Hammerspoon and restore the recorded preference. Keep the recovery record until verified.
 
 The extension goes on as `moved` says, so after `on` Hammerspoon is the thin shell again, as before `off`.
 
@@ -62,7 +74,7 @@ These are not moved. "In use" is by the default of the setting; the owner knows 
 | Brightness gesture | Gone. Not moved: reading the brightness needs a private interface of macOS (`hammerspoon-move-typing.md`). | With a built-in screen as the main one, and `desktop.screen` |
 | Plugin manager, focus grid, motion preview, radial-menu editor of the old panel | Gone. The records of the focus rounds stay in `focus.json`. | If you use them |
 | Editing the voice shortcuts and application aliases in tables | Edit `voice-vocabulary.json`: the button "语音词表" of the settings window opens it. | If you use it |
-| The buttons that ask for Calendar and Reminders permission (old panel) | Grant it in System Settings. `off` refuses until both are granted. After a refused event by voice the extension says where, opens that page, and asks macOS itself when it never asked. Her line after a refused reminder still names the button. | Only after a permission is taken away |
+| The buttons that ask for Calendar and Reminders permission (old panel) | `off` requires both permissions. When you ask by voice to add an event, check today's reminders, or add a reminder, the extension requests the relevant permission if macOS has never asked. After a refusal it opens the corresponding page in System Settings. Repeat the command after granting access. | When permission is missing |
 | The small `listen` service that tells the other plugins that you talk | Gone with what asked it. The extension says this itself: see "What part 7 of batch 6 does". | With Hammerspoon only |
 | An event from the chat | Gone already: the chat card is not in this repository. | No |
 | `studyQuick`, the test entry that makes the rest and "ten more" short | Gone. | Tests only |
@@ -88,7 +100,7 @@ voice page of AIRI (part 7 of batch 6).
 
 ## What part 7 of batch 6 does
 
-`off` refuses until `moved` answers with `listen` (PRO-1331).
+`off` refuses until `moved-status` answers with `listen` (PRO-1331).
 
 - While she records, or holds the microphone for "always listening", the watch process knows it (`micSelf`),
   also without Hammerspoon: her own microphone does not look like a meeting.
