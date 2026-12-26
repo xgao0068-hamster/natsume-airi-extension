@@ -24,7 +24,6 @@ function setup(options: { hour?: number, random?: () => number, guard?: (name: s
   const state = {
     hour: options.hour ?? 10,
     calm: false,
-    fullscreen: false,
     /** From her head, in points. Far away unless a test moves it. */
     pointer: { x: 2000, y: 0 },
     idle: { seconds: 0, locked: false },
@@ -49,7 +48,6 @@ function setup(options: { hour?: number, random?: () => number, guard?: (name: s
     wall: () => start + clock.now() + state.slept,
     pointer: () => state.pointer,
     idle: () => state.idle,
-    fullscreen: () => state.fullscreen,
     ...(options.guard ? { guard: options.guard } : {}),
   })
   const take = () => sent.splice(0)
@@ -306,18 +304,6 @@ describe('the daily scenes', () => {
     expect(facings(t.take())).toEqual([0])
     expect(t.run(20 * 60_000)).toEqual([])
   })
-
-  it('and no turn come with a full-screen window in front: she only blinks and looks', () => {
-    const t = setup({ random: seeded() })
-    t.state.fullscreen = true
-    t.state.pointer = { x: 200, y: 0 }
-    t.director.start()
-    const seen = t.run(20 * 60_000)
-    expect(t.director.scene).toBeUndefined()
-    expect(facings(seen)).toEqual([])
-    expect(actions(seen)).toEqual([])
-    expect(seen.some(item => item.gaze !== undefined)).toBe(true)
-  })
 })
 
 describe('the watch of the pointer', () => {
@@ -504,22 +490,6 @@ describe('away and back', () => {
     t.state.slept = 20 * 60_000
     t.director.unlocked()
     expect(faces(t.run(1000))).toContain('startled')
-  })
-
-  it('does not nap or start awake with a full-screen window in front', () => {
-    const t = setup()
-    t.state.fullscreen = true
-    t.director.start()
-    t.state.idle = { seconds: 600, locked: false }
-    t.run(2000)
-    expect(t.director.scene).toBeUndefined()
-    expect(faces(back(t))).toEqual([])
-
-    const film = napping()
-    film.state.fullscreen = true
-    film.run(1000)
-    expect(film.director.scene).toBeUndefined()
-    expect(faces(back(film))).toEqual([])
   })
 
   it('wakes from your hand, and does not wake after she was picked up', () => {
@@ -759,10 +729,9 @@ describe('a direction set by hand', () => {
     expect(facings(t.run(1400))).toEqual([0])
   })
 
-  it('ends with its time also while she speaks, under a full screen, and while you are away', () => {
+  it('ends with its time also while she speaks and while you are away', () => {
     for (const keep of [
       (t: Fixture) => t.director.setSpeaking(true),
-      (t: Fixture) => { t.state.fullscreen = true },
       (t: Fixture) => { t.state.idle = { seconds: 600, locked: false } },
     ]) {
       const t = held()

@@ -288,7 +288,7 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
   or its scene waits. None comes while she is quiet or in a meeting.
 - The squat: after 90 seconds without input, and before 5 minutes, she takes a chance of 0.3, once in such a
   stretch. It stays for 12 seconds. She stands up as you give input (the idle seconds are read at each tick while she
-  squats), and for a tap, a reaction, a full-screen window, a quiet time, a turn, or a trip.
+  squats), and for a tap, a reaction, a quiet time, a turn, or a trip.
 - A pointer within 400 points that stays for half a second gets her eyes, then her head, and after a while her
   body turns 45 degrees. She blinks before she turns back, and does not turn to the same side again within 30
   seconds. When it goes to the other side, she comes to the front and blinks first. A pointer that moves fast
@@ -302,7 +302,8 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
 - From 17 to 19, after 10 minutes with nobody with her, she looks at the sky with her back to you, once a day.
 - A desktop event of the same kind within 3 hours is full the first time, then a nod or a glance twice, then
   only her eyes (`life/fading.ts`). Your hand and the answers of a talk do not fade.
-- With a full-screen window on her display she only breathes, blinks, and looks.
+- With a full-screen window on her display she does all of this and moves to a song as without one. She only
+  does not go anywhere by herself (below), so that she does not cross the picture.
 
 The pointer and the idle seconds are used when they are read. They are not kept and not logged. The counts
 of the day are in memory only, so they start over with AIRI.

@@ -60,9 +60,9 @@ export interface AccompanyHost {
   clock: Clock
   guard: (name: string, callback: () => void) => () => void
   random: () => number
-  /** Quiet, hidden, a recording, a full-screen window, the lock, held, in the air, or on a trip. */
+  /** Quiet, hidden, a recording, the lock, held, in the air, or on a trip. A full screen does not count. */
   still: () => boolean
-  /** The same for osu!, where the game itself and its full screen do not count. */
+  /** The same for osu!, where the game itself does not count. */
   osuStill: () => boolean
   sitting: () => boolean
   /** To which side the middle of the screen is from her: -1 is left. */
