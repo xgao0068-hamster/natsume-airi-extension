@@ -151,13 +151,15 @@ export class Director {
 
   constructor(private readonly options: DirectorOptions) {
     this.attendedAt = options.clock.now()
-    this.stage = {
-      ...options.stage,
-      action: (name, idle) => {
-        this.cute.count(name, this.wall(), options.hour())
-        options.stage.action(name, idle)
+    // Everything but `action` is looked up on the given object at the time of the call.
+    this.stage = Object.create(options.stage, {
+      action: {
+        value: (name: ActionName, idle: boolean) => {
+          this.cute.count(name, this.wall(), options.hour())
+          options.stage.action(name, idle)
+        },
       },
-    }
+    }) as DirectorStage
     this.life = new Life({
       clock: options.clock,
       guard: (name, callback) => options.guard?.(name, callback) ?? callback,
