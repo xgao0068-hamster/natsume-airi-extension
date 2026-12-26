@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { parseMultiAngleManifest } from './multi-angle'
 import type { PoseId } from './pose'
 
-import { folderOf, GESTURE_NAMES, GESTURES } from '../../shared/performances'
+import { folderOf, GESTURE_NAMES, GESTURES, HAND_PARAMETERS } from '../../shared/performances'
 import { gestureValues } from './gesture'
 import { anchorsUrl, DEFAULT_POSE_ID, isAirPose, POSE_IDS, PRELOAD_POSE_IDS, poseOfMotion, POSES, poseManifestUrl } from './pose'
 import { parsePoseAnchors } from './pose-anchors'
@@ -203,17 +203,28 @@ describe('the models of the gestures (PRO-1237)', () => {
     }
   })
 
-  it('waves within the range that the motion file of the art uses', () => {
+  it('has all eight joint parameters on each hand of the wave', () => {
+    const display = readJson(join(front('wave'), 'natsume_wave.cdi3.json'))
+    const hands = display.Parameters.map(({ Id }: { Id: string }) => Id).filter((id: string) => id.startsWith('ParamHand'))
+    expect(hands.sort()).toEqual([...HAND_PARAMETERS.L, ...HAND_PARAMETERS.R].sort())
+  })
+
+  it('plays all ten wave tracks once, at every sample and linearly between samples (PRO-1451)', () => {
     const motion = readJson(join(front('wave'), 'wave.motion3.json'))
-    const segments: number[] = motion.Curves.find((curve: any) => curve.Id === 'ParamWave').Segments
-    // The first point, and then `[0, t, value]` for each straight segment.
-    const values = [segments[1]!]
-    for (let i = 2; i < segments.length; i += 3)
-      values.push(segments[i + 2]!)
-    for (let at = 0; at <= GESTURES.wave.ms; at += 16) {
-      const value = gestureValues('wave', at)[0]!.value
-      expect(value, `at ${at}`).toBeGreaterThanOrEqual(Math.min(...values))
-      expect(value, `at ${at}`).toBeLessThanOrEqual(Math.max(...values))
+    expect(motion.Curves).toHaveLength(10)
+    expect(GESTURES.wave.ms).toBe(motion.Meta.Duration * 1000)
+    const at = (ms: number) => Object.fromEntries(gestureValues('wave', ms).map(({ parameter, value }) => [parameter, value]))
+    expect(gestureValues('wave', 0)).toHaveLength(10)
+    for (const { Id, Segments } of motion.Curves) {
+      expect(at(0)[Id]).toBe(0)
+      expect(at(3400)[Id]).toBe(0)
+      for (let i = 2; i < Segments.length; i += 3) {
+        const end = Segments[i + 1] * 1000
+        expect(Segments[i]).toBe(0)
+        expect(at(end)[Id]).toBeCloseTo(Segments[i + 2], 9)
+        const quarter = (Segments[i - 2] * 3000 + end) / 4
+        expect(at(quarter)[Id]).toBeCloseTo((3 * Segments[i - 1] + Segments[i + 2]) / 4, 9)
+      }
     }
   })
 })

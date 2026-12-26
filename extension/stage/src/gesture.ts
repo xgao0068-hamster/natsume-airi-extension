@@ -3,7 +3,7 @@
  * its model is released. It does not touch Live2D, so a test can run it.
  */
 
-import type { ActionName, GestureDefinition, GestureName } from '../../shared/performances'
+import type { ActionName, GestureCurve, GestureDefinition, GestureName } from '../../shared/performances'
 import type { PoseId } from './pose'
 import type { MotionState } from './pose-motion'
 
@@ -35,13 +35,13 @@ export function isLateGesture(askedAtMs: number, nowMs: number): boolean {
   return nowMs - askedAtMs > GESTURE_LATE_MS
 }
 
-/** The value of a curve at a share of its time. It comes to each of its points softly, so that she stops there. */
-function curveAt(keys: ReadonlyArray<readonly [number, number]>, t: number): number {
+/** The value of a curve at a share of its time. Sparse keys ease to a stop. Samples of the art keep their timing. */
+function curveAt({ keys, linear }: GestureCurve, t: number): number {
   const next = Math.max(1, keys.findIndex(([at]) => at >= t))
   const [fromAt, from] = keys[next - 1]!
   const [toAt, to] = keys[next]!
   const u = Math.max(0, Math.min(1, (t - fromAt) / (toAt - fromAt)))
-  return from + (to - from) * u * u * (3 - 2 * u)
+  return from + (to - from) * (linear ? u : u * u * (3 - 2 * u))
 }
 
 /**
@@ -58,7 +58,7 @@ export function gestureValues(name: GestureName, elapsedMs: number | undefined, 
     return [...curves.flatMap(({ parameter, rest }) => rest === undefined ? [] : [{ parameter, value: rest }]), ...followed]
   const t = Math.max(0, Math.min(1, elapsedMs / ms))
   return [
-    ...curves.map(({ parameter, keys, still }) => ({ parameter, value: curveAt(keys, t) * (still ? 1 : scale * Math.min(1, size)) })),
+    ...curves.map(curve => ({ parameter: curve.parameter, value: curveAt(curve, t) * (curve.still ? 1 : scale * Math.min(1, size)) })),
     ...followed,
   ]
 }
@@ -105,7 +105,7 @@ const SETTLED_HAND = 0.05
 export function handIsOut(name: GestureName, elapsedMs: number): boolean {
   const { curves = [], ms } = GESTURES[name] as GestureDefinition
   const t = Math.max(0, Math.min(1, elapsedMs / ms))
-  return curves.some(({ keys, still }) => !still && Math.abs(curveAt(keys, t)) > SETTLED_HAND)
+  return curves.some(curve => !curve.still && Math.abs(curveAt(curve, t)) > SETTLED_HAND)
 }
 
 /**

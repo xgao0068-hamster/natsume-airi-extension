@@ -123,6 +123,14 @@ describe('which meshes get light', () => {
     }
   })
 
+  it('leaves the sleeves, palms and fingers of the wave unlit', () => {
+    const { drawables } = DRAWABLES.find(model => model.path.startsWith('wave/'))!
+    const ids = drawables.map(mesh => mesh.Id).filter(id => /^ArtMesh(?:Upper|Forearm|Cuff|[LR](?:Front|Back|Rest))/.test(id))
+    expect(ids).toHaveLength(52)
+    for (const color of [GOLD, NAVY])
+      expect(materialsOf(coreOf(ids), [paint(color)]).every(material => material === undefined)).toBe(true)
+  })
+
   it('finds the bow by its gold, so that the apron and the collar of the same names get none', () => {
     const ids = ['ArtMeshNeckwear', 'ArtMeshNeckwearL2', 'ArtMeshTopwear', 'ArtMeshTopwearL']
     expect(materialsOf(coreOf(ids), [paint(GOLD)])).toEqual(['bow', 'bow', 'bow', 'bow'])
