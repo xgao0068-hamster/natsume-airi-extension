@@ -768,8 +768,18 @@ export function startHost(system: ListenSystem) {
         config = listenConfigs(message.values, cache)
         if (before.recognition.asr !== config.recognition.asr)
           engines.modeChanged()
-        if (message.files)
+        if (message.files) {
           setFiles(message.files)
+        }
+        else if (stopWatchFiles) {
+          // The current settings no longer have a word list. Never keep listening with the old one.
+          stopWatchFiles()
+          stopWatchFiles = undefined
+          vocabulary.path = ''
+          vocabularyOptions.privatePath = undefined
+          vocabularyLoaded = false
+          apply()
+        }
         ears.settingsChanged()
         void check()
         return

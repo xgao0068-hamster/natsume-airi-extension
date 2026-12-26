@@ -9,6 +9,7 @@
  * are synced with the other Macs (`sync/schedule.ts`). No value of a setting is logged, and the place of the
  * file is not logged.
  */
+import type { ListenFiles } from '../listen/messages'
 import type { SettingsEvent } from '../shared'
 import type { KeyName, KeyState, PanelState } from '../settings/panel'
 import type { Get, Run } from '../settings/keys'
@@ -19,7 +20,7 @@ import type { DeskConfigPatch } from '../watch/settings'
 import type { Clock, Logger } from './ports'
 
 import { watch as watchFolder } from 'node:fs'
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 
 import { deskConfig, TIERS, tierChange, voiceChoice } from '../settings/apply'
@@ -133,7 +134,8 @@ function parseKept(text: string): Kept {
 }
 
 /** The names of the words of the voice commands: the one of now, and the one before the rename. */
-const VOCABULARY = ['voice-vocabulary.json', '语音词表.json'] // rename:keep-legacy
+const VOCABULARY = ['voice-vocabulary.json', LEGACY_NAMES['voice-vocabulary.json']!]
+const PRIVATE_VOCABULARY = 'private-vocab.json'
 
 async function menuTextOf(settings: string): Promise<string | undefined> {
   for (const name of MENU_FILES) {
@@ -145,10 +147,10 @@ async function menuTextOf(settings: string): Promise<string | undefined> {
 }
 
 /** They are beside the settings, as `core/paths.lua` keeps them. `undefined`: there is no file. */
-async function vocabularyOf(settings: string): Promise<string | undefined> {
-  for (const name of VOCABULARY) {
+async function vocabularyOf(settings: string, names = VOCABULARY, inspect = stat): Promise<string | undefined> {
+  for (const name of names) {
     const path = join(dirname(settings), name)
-    if (await stat(path).then(info => info.isFile(), () => false))
+    if (path.length <= MAX_PATH && await inspect(path).then(info => info.isFile(), () => false))
       return path
   }
   return undefined
@@ -250,6 +252,23 @@ export class Settings {
 
   taken(): string[] {
     return this.available ? ['settings'] : []
+  }
+
+  /** Without a handoff, only regular files beside the current settings count. Do not follow links out. */
+  async listenFiles(): Promise<ListenFiles | undefined> {
+    const file = this.kept.file
+    if (!file || this.disposed)
+      return undefined
+    const [vocabulary, own] = await Promise.all([
+      vocabularyOf(file.path, VOCABULARY, lstat),
+      vocabularyOf(file.path, [PRIVATE_VOCABULARY], lstat),
+    ])
+    if (this.disposed || file !== this.kept.file)
+      return undefined
+    const missing = [...(vocabulary ? [] : VOCABULARY), ...(own ? [] : [PRIVATE_VOCABULARY])]
+    if (missing.length)
+      this.logger.info(logLine('listen-files-missing', { names: missing.join(',') }))
+    return vocabulary ? { vocabulary, ...(own ? { private: own } : {}) } : undefined
   }
 
   /** Hammerspoon says where the file is. */

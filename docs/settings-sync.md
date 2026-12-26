@@ -18,8 +18,11 @@ Then restart AIRI. The extension does not clone by itself. The third line is for
 the other items of `MOVED_ITEMS` (`extension/main/moved.ts`) to the same file, one on each line. Where nobody has
 said another place for `settings.json`, the one of this folder is used.
 
-The place of the word lists for listening still comes from Hammerspoon (`listen-files.json`). A Mac that never had
-it does not get them from this folder yet.
+For listening, paths supplied by Hammerspoon (including those saved in `listen-files.json`) take priority.
+Without them, the extension looks beside the active settings file for `voice-vocabulary.json`, then its old
+name `语音词表.json`. It uses `private-vocab.json` from the same folder if present. Only regular files qualify.
+The extension neither creates word lists nor saves these inferred paths. The log entry `listen-files-missing`
+lists missing names. Listening requires the main list and can work without the private one.
 
 ## Switching it off
 
