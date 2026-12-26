@@ -133,33 +133,33 @@ describe('the swing under a window (PRO-1246)', () => {
   function run(swing: ReturnType<typeof createSeatSwing>, from: number, ms: number): number[] {
     return Array.from({ length: Math.ceil(ms / 40) }, (_, i) => swing.step(from + i * 40))
   }
-  const turns = (angles: number[]) => angles.slice(1).filter((angle, i) => angle * angles[i]! < 0).length
 
-  it('swings two or three times when she sits down, at most five degrees, and stops', () => {
-    const swing = createSeatSwing({ random: () => 0 })
+  it('starts wider than the idle swing and stays within five degrees even on a quick return', () => {
+    const swing = createSeatSwing()
     swing.set(true, false, 0)
-    const angles = run(swing, 0, 2000)
-    expect(Math.max(...angles.map(Math.abs))).toBeGreaterThan(2)
-    expect(Math.max(...angles.map(Math.abs))).toBeLessThanOrEqual(5)
-    expect(turns(angles)).toBeGreaterThanOrEqual(3)
-    expect(turns(angles)).toBeLessThanOrEqual(6)
-    expect(angles.at(-1)).toBe(0)
+    const first = run(swing, 0, 600)
+    expect(Math.max(...first)).toBeGreaterThan(SEAT_SWING.idleDegrees)
+    swing.set(false, false, 600)
+    swing.set(true, false, 680)
+    expect(Math.max(...run(swing, 680, 3000).map(Math.abs))).toBeLessThanOrEqual(5)
   })
 
-  it('swings when she gets up, and moves a little once in a while as long as she sits', () => {
-    const swing = createSeatSwing({ random: () => 0 })
+  it('keeps the board moving and leaves it from its current position', () => {
+    const swing = createSeatSwing()
     swing.set(true, false, 0)
-    run(swing, 0, 2000)
-    const later = run(swing, SEAT_SWING.idleEveryMs, 2000)
+    const later = run(swing, 14_000, SEAT_SWING.periodMs)
     expect(Math.max(...later.map(Math.abs))).toBeGreaterThan(0.4)
     expect(Math.max(...later.map(Math.abs))).toBeLessThanOrEqual(SEAT_SWING.idleDegrees)
+    const before = swing.step(40_000)
     swing.set(false, false, 40_000)
+    expect(swing.step(40_000)).toBeCloseTo(before, 6)
     expect(Math.max(...run(swing, 40_000, 1000).map(Math.abs))).toBeGreaterThan(1)
+    expect(swing.step(42_000)).toBe(0)
   })
 
   it('does not move while she is calm, or with reduced motion', () => {
     for (const [options, calm] of [[{}, true], [{ reducedMotion: true }, false]] as const) {
-      const swing = createSeatSwing({ ...options, random: () => 0 })
+      const swing = createSeatSwing(options)
       swing.set(true, calm, 0)
       expect(run(swing, 0, 40_000).every(angle => angle === 0)).toBe(true)
     }

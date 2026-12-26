@@ -221,7 +221,7 @@ describe('the start, the end, and the feet', () => {
   })
 
   /** Only these leave the ground: by a hop, up on her toes, or by going down behind the edge. */
-  const OFF_GROUND: readonly ActionName[] = ['hop', 'hopTwice', 'spin', 'stepDance', 'fidget', 'huffStomp', 'sneeze', 'hiccup', 'popUp', 'halfHide', 'nodOff', 'starryEyes', 'puffChest', 'jumpBack', 'lookUp', 'yawning', 'tiptoe', 'stretch', 'bigStretch']
+  const OFF_GROUND: readonly ActionName[] = ['hop', 'hopTwice', 'spin', 'fidget', 'huffStomp', 'sneeze', 'hiccup', 'popUp', 'halfHide', 'starryEyes', 'jumpBack', 'lookUp', 'yawning', 'tiptoe']
 
   it('lets only the hops and the hiding leave the ground', () => {
     const leaving = ACTION_NAMES.filter(name => ACTIONS[name].body?.lift || ACTIONS[name].body?.sink)

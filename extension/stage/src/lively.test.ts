@@ -284,7 +284,7 @@ describe('the body takes part, far enough to be seen (PRO-1285)', () => {
   it('goes down and draws up into the wave, and sways with its beats, each less than the one before', () => {
     expect(span('wave', 'dip', 0, 260)[1]).toBeGreaterThanOrEqual(0.02)
     expect(span('wave', 'dip', 260, 700)[0]).toBeLessThanOrEqual(-0.015)
-    const beats = [span('wave', 'bend', 300, 650)[1], -span('wave', 'bend', 650, 1000)[0], span('wave', 'bend', 1000, 1350)[1]]
+    const beats = [span('wave', 'sway', 300, 650)[1], -span('wave', 'sway', 650, 1000)[0], span('wave', 'sway', 1000, 1350)[1]]
     expect(beats[0]).toBeGreaterThanOrEqual(5)
     expect(beats[0]).toBeLessThanOrEqual(6.2)
     expect(beats[1]).toBeLessThan(beats[0]!)
