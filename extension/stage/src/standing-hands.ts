@@ -69,7 +69,7 @@ export function coverLimits({ name, phase }: StandingHands) {
     return undefined
   const free = 1 - smooth(unit(Math.min(phase, 3 - phase) / 0.65))
   return {
-    ParamAngleX: 3 + 12 * free, ParamAngleY: 3 + 9 * free, ParamAngleZ: 3 + 9 * free,
+    ParamAngleX: 6 + 9 * free, ParamAngleY: 6 + 6 * free, ParamAngleZ: 6 + 6 * free,
     ParamBodyAngleX: 30 * free, ParamBodyAngleY: 30 * free, ParamBodyAngleZ: 30 * free, ParamBodyLean: free,
   }
 }

@@ -53,7 +53,7 @@ describe('standing hands', () => {
       expect(values.ParamArmLSwing).toBe(-0.7)
       expect(values.ParamHandLShape).toBeUndefined()
       expect(values.ParamArmRShoulder).toBeLessThan(-0.6)
-      expect(coverLimits(hands!)).toMatchObject({ ParamAngleX: 3, ParamAngleY: 3, ParamAngleZ: 3 })
+      expect(coverLimits(hands!)).toMatchObject({ ParamAngleX: 6, ParamAngleY: 6, ParamAngleZ: 6 })
     }
     expect(player.step(ACTION_MS[name]).hands).toBeUndefined()
   })

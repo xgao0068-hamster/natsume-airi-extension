@@ -1855,8 +1855,8 @@
       "Name": "CuffR"
     },
     {
-      "Id": "ArtMeshAcrossR",
-      "Name": "AcrossR"
+      "Id": "ArtMeshContactR",
+      "Name": "ContactR"
     },
     {
       "Id": "ArtMeshRBackThumbBase",
