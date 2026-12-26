@@ -9,7 +9,7 @@ import { DAILY_SCENES, sulkScene, WAKE_SCENE } from '../../main/life/scenes'
 import { TRIGGERS } from '../../main/triggers'
 import { ACT_NAMES, ACTION_MS, folderOf, GESTURE_NAMES, GESTURES } from '../../shared/performances'
 import { SMILE_CAPS } from '../../shared/smile'
-import { clampPose, GESTURE_KEEP_MS, GESTURE_LATE_MS, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, wantedPoseOf } from './gesture'
+import { clampPose, GESTURE_KEEP_MS, GESTURE_LATE_MS, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, sipMouthLimit, wantedPoseOf } from './gesture'
 import { createPerformer, sampleAction } from './performer'
 import { POSES, PRELOAD_POSE_IDS } from './pose'
 import { headOffsetOf, parsePoseAnchors, poseChinInWindow } from './pose-anchors'
@@ -168,7 +168,7 @@ describe('the five gestures of the hands (PRO-1258)', () => {
   })
 
   it('keeps the parts of the picture within what the art can show', () => {
-    expect(Math.max(...walk('holdTea', 'ParamTeaSip'))).toBeCloseTo(0.35, 6)
+    expect(Math.max(...walk('holdTea', 'ParamTeaSip'))).toBe(1)
     const values: Record<string, number> = { ParamAngleX: 28, ParamAngleY: -28, ParamAngleZ: -28, ParamTeaSip: 1, ParamEyeBallX: 1 }
     const core = {
       getParameterValueById: (id: string) => values[id] ?? 0,
@@ -183,7 +183,7 @@ describe('the five gestures of the hands (PRO-1258)', () => {
     expect(after('giggle')).toEqual([6, -6, -6, 1, 1])
     expect(after('shush')).toEqual([6, -6, -6, 1, 1])
     expect(after('readPaper')).toEqual([12, -28, -12, 1, 1])
-    expect(after('holdTea')).toEqual([28, -28, -28, 0.35, 1])
+    expect(after('holdTea')).toEqual([6, -8, -6, 1, 1])
     expect(after('bigStretch')).toEqual([10, -10, -8, 1, 1])
   })
 
@@ -205,6 +205,8 @@ describe('the five gestures of the hands (PRO-1258)', () => {
     expect(Math.max(...walk('bigStretch', 'ParamStretch', true))).toBeCloseTo(0.35, 6)
     expect(Math.max(...walk('bigStretch', 'ParamBreath', true))).toBeCloseTo(1, 6)
     expect(Math.max(...walk('holdTea', 'ParamTeaSteam', true))).toBeGreaterThan(0.95)
+    expect(Math.max(...walk('holdTea', 'ParamTeaSip', true))).toBeCloseTo(0.35)
+    expect(Math.max(...walk('giggle', 'ParamGiggleRaise', true))).toBeCloseTo(0.35)
   })
 
   it('gives way to an older action while she sits or faces aside', () => {
@@ -238,7 +240,34 @@ describe('the five gestures of the hands (PRO-1258)', () => {
     expect(at('giggle', 0.5)).toMatchObject({ eyeSmile: SMILE_CAPS.happy.eyeSmile, cheek: SMILE_CAPS.happy.cheek })
     expect(at('bigStretch', 0.3)).toMatchObject({ eyeOpenL: -1, eyeOpenR: -1 })
     expect(at('readPaper', 0.5).headY).toBeLessThan(-0.25)
-    expect(at('holdTea', 0.45).mouthO).toBeGreaterThan(0.4)
+    expect(at('holdTea', 0.36).mouthO).toBeGreaterThan(0)
+  })
+
+  it('blows before the sip, closes her lips at contact and brings back the steam', () => {
+    const tea = (ms: number) => Object.fromEntries(gestureValues('holdTea', ms).map(({ parameter, value }) => [parameter, value]))
+    expect(tea(1872).ParamTeaSip).toBeCloseTo(0.87)
+    expect(sampleAction('holdTea', 1872).mouthOpen).toBeGreaterThan(0)
+    for (const ms of [2410, 2700, 3040]) {
+      expect(tea(ms).ParamTeaSip).toBe(1)
+      expect(tea(ms).ParamTeaSteam).toBeLessThanOrEqual(0.081)
+      expect(sampleAction('holdTea', ms)).toMatchObject({ mouthOpen: 0, mouthO: 0, eyeOpenL: -0.5, eyeOpenR: -0.5 })
+    }
+    expect(tea(3980)).toMatchObject({ ParamTeaSip: 0, ParamTeaSteam: 1 })
+  })
+
+  it('limits speech as the cup approaches without muting it during a reduced lift', () => {
+    expect(sipMouthLimit(0.35)).toBe(1)
+    expect(sipMouthLimit(0.87)).toBeCloseTo(0.055)
+    expect(sipMouthLimit(1)).toBe(0)
+  })
+
+  it('shakes the hand only while it covers the mouth', () => {
+    for (let ms = 0; ms <= 3200; ms += 20) {
+      const hand = Object.fromEntries(gestureValues('giggle', ms).map(({ parameter, value }) => [parameter, value]))
+      if (hand.ParamGiggleHand !== 0)
+        expect(hand.ParamGiggleRaise).toBe(1)
+    }
+    expect(Math.min(...walk('giggle', 'ParamGiggleHand'))).toBeLessThan(-0.3)
   })
 
   it('takes their part in what she does', () => {
