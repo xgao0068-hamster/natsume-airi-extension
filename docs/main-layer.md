@@ -53,6 +53,20 @@ the host stopping or reloading the extension (the cleanup in `ctx.subscriptions`
 quitting, a closed window, three failures of the body process, and three crashes of the renderer
 in a row.
 
+## When she stops by herself
+
+The last three of that list, a window that cannot be made, and a start that fails close the whole layer,
+the control socket too. `revive.ts` then listens on `natsume-wake.sock` (mode 0600), which takes `show` only.
+`show` starts a new layer, with all failure counts at zero. Raycast `show` tries that socket when nothing
+answers on `natsume.sock`. `natsume.sock` itself stays gone, so Hammerspoon takes back what was moved.
+
+A system notification says how to bring her back, once for each stop. A closed window makes none, because
+you may have closed it, but `show` still brings her back. A stop from the host or the quit of the app makes
+none and leaves no socket.
+
+The voice, listen, and watch processes stop for good after three failures in a row. Each then makes one
+notification that says what is missing. She stays.
+
 ## The official windows
 
 While she is seen, the layer looks every 500 ms, and at each `show` event of a window of the app,

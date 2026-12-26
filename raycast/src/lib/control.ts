@@ -17,6 +17,8 @@ export const MAX_LINE_BYTES = 16 * 1024
 export const MAX_SAY_CHARS = 2000
 export const SOCKET_FOLDER = 'natsume'
 export const SOCKET_FILE = 'natsume.sock'
+/** Open only while she is stopped by herself. It takes `show` and nothing else. */
+export const WAKE_SOCKET_FILE = 'natsume-wake.sock'
 
 export type ControlCommand
   = | { v: 1, type: 'show' }
@@ -98,6 +100,25 @@ export function checkReply(line: string): void {
 
 /** Writes one line and gives back the answer line. The real one is in `control-net.ts`. */
 export type ControlTransport = (line: string) => Promise<string>
+
+/**
+ * When nothing answers on the control socket, the line goes to the wake socket. When that is not there
+ * either, the first error stands.
+ */
+export function withWake(control: ControlTransport, wake: ControlTransport): ControlTransport {
+  return async (line) => {
+    try {
+      return await control(line)
+    }
+    catch (error) {
+      if (!(error instanceof ControlError) || error.code !== 'not-running')
+        throw error
+      return await wake(line).catch(() => {
+        throw error
+      })
+    }
+  }
+}
 
 export async function sendControl(command: ControlCommand, transport: ControlTransport): Promise<void> {
   const reply = await transport(encodeLine(command))

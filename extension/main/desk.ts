@@ -117,6 +117,8 @@ export interface DeskOptions {
   card?: (ticket: number, offer: CardOffer) => void
   /** A notification in place of a line. */
   notify?: (notice: Notice) => void
+  /** Its process failed for good. */
+  gaveUp?: () => void
   /** A gesture without a line. */
   act: (trigger: TriggerName) => void
   /** You clicked after a line that offers to ask: this goes into the chat box, and is not sent. */
@@ -193,6 +195,7 @@ export class Desk {
         this.toldItems.clear()
         this.release()
       },
+      onGaveUp: this.options.gaveUp,
     })
     this.supervisor.start()
     this.stopPower = this.options.watchPower?.(event => this.send({ v: 1, type: 'desk.system', event }))

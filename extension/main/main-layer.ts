@@ -46,6 +46,7 @@ import { RaycastGreeting } from './raycast-greet'
 import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall, QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { Settings } from './settings'
 import { Speech } from './speech'
+import { PART_STOPPED_NOTICES } from './stop-notices'
 import { BodySupervisor } from './supervisor'
 import { PRIORITY } from './triggers'
 
@@ -166,6 +167,11 @@ export interface MainLayerDeps {
   notify?: (notice: Notice) => void
   /** How long the system has been idle, and whether the screen is locked. It reads nothing else. */
   readIdle?: () => { seconds: number, locked: boolean }
+  /**
+   * The layer stopped itself, and all of it is closed. `tell`: you did not do it, so you have to be told.
+   * It is not called for `dispose`.
+   */
+  onGaveUp?: (tell: boolean) => void
 }
 
 export type StartResult
@@ -233,7 +239,8 @@ const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'cubism-cor
  * `start` never throws. A step that fails is logged and the others go on. A page that crashes, reports that it
  * has no body, or is not ready in time gets a new window. Too many of these in a row, a window that cannot be
  * made, or three failures of the body process disable the whole extension, and the official character window
- * is shown again.
+ * is shown again. `onGaveUp` hears of it. A voice, listen, or watch process that fails for good is told with a
+ * notification, and the rest goes on.
  */
 export class MainLayer {
   private readonly guard
@@ -529,8 +536,10 @@ export class MainLayer {
         logger.info(logLine('body-script-missing'))
       if (this.disposed)
         return { started: false, reason: 'window-failed' }
-      if (!this.openWindow())
+      if (!this.openWindow()) {
+        this.giveUp()
         return { started: false, reason: 'window-failed' }
+      }
       this.started = true
       this.stopQuitWatch = this.deps.onQuit?.(() => {
         void this.dispose()
@@ -551,6 +560,7 @@ export class MainLayer {
     }
     catch (error) {
       logger.warn(logLine('start-failed', { error: errorName(error) }))
+      this.giveUp()
       await this.dispose()
       return { started: false, reason: 'window-failed' }
     }
@@ -589,6 +599,7 @@ export class MainLayer {
           this.stopControlSpeech()
         },
         publish: event => this.control?.publishVoice(event),
+        gaveUp: () => this.partStopped('voice'),
       })
       this.menuMoved = moved.has('menu-own')
       this.earsMoved = moved.has('listen')
@@ -624,6 +635,19 @@ export class MainLayer {
   private notify(notice: Notice): void {
     if (!this.control?.publishDesk({ event: 'notify', ...notice }))
       this.deps.notify?.(notice)
+  }
+
+  /** By the application, not the sender: the sender may not show what it does not know of. */
+  private partStopped(part: keyof typeof PART_STOPPED_NOTICES): void {
+    if (!this.disposed)
+      this.deps.notify?.(PART_STOPPED_NOTICES[part])
+  }
+
+  /** The layer stops itself. A `dispose` that runs already came from outside, and nothing is told of it. */
+  private giveUp(tell = true): void {
+    if (this.disposed)
+      return
+    void this.dispose().then(() => this.deps.onGaveUp?.(tell))
   }
 
   private get choiceTaken(): boolean {
@@ -685,6 +709,7 @@ export class MainLayer {
         },
         pageChanged: () => this.settings?.redraw(),
         calendarChanged: () => this.desk?.calendarChanged(),
+        gaveUp: () => this.partStopped('listen'),
       })
       await this.listen.start()
       if (this.disposed)
@@ -895,6 +920,7 @@ export class MainLayer {
             this.roaming?.halt()
         },
         notify: notice => this.notify(notice),
+        gaveUp: () => this.partStopped('desk'),
         question: text => void this.askInChat(text),
         watchPower: deps.watchPower && (callback => deps.watchPower!(this.guard('desk-power', callback))),
         watchScreens: deps.watchScreens && (callback => deps.watchScreens!(this.guard('desk-screens', callback))),
@@ -1094,13 +1120,13 @@ export class MainLayer {
     const event = cause === 'renderer-gone' ? 'renderer-gone' : 'stage-failed'
     this.deps.logger.warn(logLine(event, { ...(cause === 'renderer-gone' ? {} : { cause }), restarts: this.stageFailures, action }))
     if (action === 'disable') {
-      void this.dispose()
+      this.giveUp()
       return
     }
     this.lastSentVisible = undefined
     // Off the ground, the new window opens on the Dock below the old one. Else it stays where it was.
     if (!this.openWindow(aloft && bounds ? this.dockBelow(bounds) : bounds)) {
-      void this.dispose()
+      this.giveUp()
       return
     }
     if (aloft) {
@@ -1144,7 +1170,8 @@ export class MainLayer {
       return
     // Somebody closed the window. The extension has no body now, so the official one comes back.
     this.deps.logger.warn(logLine('stage-window-closed'))
-    void this.dispose()
+    // It may have been you, so nothing is told. `show` still brings her back.
+    this.giveUp(false)
   }
 
   // ---------------------------------------------------------------------------
@@ -2199,7 +2226,7 @@ export class MainLayer {
       },
       onDisabled: () => {
         this.deps.logger.warn(logLine('extension-disabled', { reason: 'body-failed' }))
-        void this.dispose()
+        this.giveUp()
       },
     })
     this.supervisor.start()
