@@ -130,7 +130,7 @@ const GAZE_HEAD_LAG_MS = HEAD_LEAD_MS
 
 /** The channels that change sides in a mirrored play. */
 const MIRRORED: ReadonlySet<Channel> = new Set<Channel>(['headX', 'headZ', 'bodyX', 'bodyZ', 'gazeX', 'mouthX'])
-const MIRRORED_BODY: ReadonlySet<BodyKey> = new Set<BodyKey>(['x', 'sway', 'tilt', 'bend'])
+const MIRRORED_BODY: ReadonlySet<BodyKey> = new Set<BodyKey>(['x', 'shift', 'sway', 'tilt', 'bend'])
 
 function clamp(value: number, low = -1, high = 1): number {
   return Math.max(low, Math.min(high, Number.isFinite(value) ? value : 0))
@@ -485,13 +485,13 @@ function addDrift(current: Playing, nowMs: number, values: ChannelValues, body: 
   const step = Math.floor(nowMs / SACCADE_MS)
   addInto(values, {
     headX: 0.05 * Math.sin(nowMs / 380),
-    headZ: 0.06 * Math.sin(nowMs / 470 + 1),
+    headZ: tracks.body?.shift ? 0 : 0.06 * Math.sin(nowMs / 470 + 1),
     bodyX: 0.04 * Math.sin(nowMs / 610 + 2),
     gazeX: 0.13 * scatter(step),
     gazeY: 0.08 * scatter(step + 7),
   }, weight)
   // Less where the action bends her itself: its beats have to keep their sizes.
-  if (!current.noBody)
+  if (!current.noBody && !tracks.body?.shift)
     body.bend = (body.bend ?? 0) + (tracks.body?.bend ? 0.25 : 0.6) * Math.sin(nowMs / 640) * weight
 }
 
@@ -660,6 +660,10 @@ export function createPerformer(options: PerformerOptions = {}) {
 
   return {
     limitPose: createHeadLimits(),
+    get deepDip(): boolean {
+      return playing?.name === 'deepCrouch' || playing?.name === 'crouch' || playing?.name === 'bow'
+        || playing?.name === 'curtsy' || playing?.name === 'curtsyLight'
+    },
     /** A full dance or jump already has its own weight transfer. */
     get dancing(): boolean {
       return playing?.name === 'stepDance' || playing?.name === 'hopTwice'
@@ -1042,6 +1046,11 @@ export function createPerformer(options: PerformerOptions = {}) {
       addInto(values, residual)
 
       const body = limitBody(moved)
+      // A face in the action can carry a roll of its own (for example a wink).
+      if (body.shift !== undefined) {
+        delete values.headZ
+        delete values.bodyZ
+      }
       const shake = lively() && stance === 'standing' ? startleShake(faces, nowMs) : 0
       if (shake !== 0) {
         body.x = (body.x ?? 0) + shake
