@@ -935,6 +935,106 @@
       "Id": "ParamWeightShift",
       "GroupId": "",
       "Name": "重心"
+    },
+    {
+      "Id": "ParamHandLWrist",
+      "GroupId": "",
+      "Name": "HandLWrist"
+    },
+    {
+      "Id": "ParamHandLPinky",
+      "GroupId": "",
+      "Name": "HandLPinky"
+    },
+    {
+      "Id": "ParamHandLRing",
+      "GroupId": "",
+      "Name": "HandLRing"
+    },
+    {
+      "Id": "ParamHandLMiddle",
+      "GroupId": "",
+      "Name": "HandLMiddle"
+    },
+    {
+      "Id": "ParamHandLIndex",
+      "GroupId": "",
+      "Name": "HandLIndex"
+    },
+    {
+      "Id": "ParamHandLThumb",
+      "GroupId": "",
+      "Name": "HandLThumb"
+    },
+    {
+      "Id": "ParamHandLSpread",
+      "GroupId": "",
+      "Name": "HandLSpread"
+    },
+    {
+      "Id": "ParamHandLShape",
+      "GroupId": "",
+      "Name": "HandLShape"
+    },
+    {
+      "Id": "ParamHandRWrist",
+      "GroupId": "",
+      "Name": "HandRWrist"
+    },
+    {
+      "Id": "ParamHandRPinky",
+      "GroupId": "",
+      "Name": "HandRPinky"
+    },
+    {
+      "Id": "ParamHandRRing",
+      "GroupId": "",
+      "Name": "HandRRing"
+    },
+    {
+      "Id": "ParamHandRMiddle",
+      "GroupId": "",
+      "Name": "HandRMiddle"
+    },
+    {
+      "Id": "ParamHandRIndex",
+      "GroupId": "",
+      "Name": "HandRIndex"
+    },
+    {
+      "Id": "ParamHandRThumb",
+      "GroupId": "",
+      "Name": "HandRThumb"
+    },
+    {
+      "Id": "ParamHandRSpread",
+      "GroupId": "",
+      "Name": "HandRSpread"
+    },
+    {
+      "Id": "ParamHandRShape",
+      "GroupId": "",
+      "Name": "HandRShape"
+    },
+    {
+      "Id": "ParamArmLShoulder",
+      "GroupId": "",
+      "Name": "ArmLShoulder"
+    },
+    {
+      "Id": "ParamArmLElbow",
+      "GroupId": "",
+      "Name": "ArmLElbow"
+    },
+    {
+      "Id": "ParamArmRShoulder",
+      "GroupId": "",
+      "Name": "ArmRShoulder"
+    },
+    {
+      "Id": "ParamArmRElbow",
+      "GroupId": "",
+      "Name": "ArmRElbow"
     }
   ],
   "ParameterGroups": [
@@ -1637,6 +1737,222 @@
     {
       "Id": "ArtMeshHeadwear3",
       "Name": "headwear rear"
+    },
+    {
+      "Id": "ArtMeshUpperL",
+      "Name": "UpperL"
+    },
+    {
+      "Id": "ArtMeshForearmL",
+      "Name": "ForearmL"
+    },
+    {
+      "Id": "ArtMeshCuffL",
+      "Name": "CuffL"
+    },
+    {
+      "Id": "ArtMeshAcrossL",
+      "Name": "AcrossL"
+    },
+    {
+      "Id": "ArtMeshLBackThumbBase",
+      "Name": "LBackThumbBase"
+    },
+    {
+      "Id": "ArtMeshLBackThumbTip",
+      "Name": "LBackThumbTip"
+    },
+    {
+      "Id": "ArtMeshLBackPalm",
+      "Name": "LBackPalm"
+    },
+    {
+      "Id": "ArtMeshLBackPinkyBase",
+      "Name": "LBackPinkyBase"
+    },
+    {
+      "Id": "ArtMeshLBackPinkyTip",
+      "Name": "LBackPinkyTip"
+    },
+    {
+      "Id": "ArtMeshLBackRingBase",
+      "Name": "LBackRingBase"
+    },
+    {
+      "Id": "ArtMeshLBackRingTip",
+      "Name": "LBackRingTip"
+    },
+    {
+      "Id": "ArtMeshLBackMiddleBase",
+      "Name": "LBackMiddleBase"
+    },
+    {
+      "Id": "ArtMeshLBackMiddleTip",
+      "Name": "LBackMiddleTip"
+    },
+    {
+      "Id": "ArtMeshLBackIndexBase",
+      "Name": "LBackIndexBase"
+    },
+    {
+      "Id": "ArtMeshLBackIndexTip",
+      "Name": "LBackIndexTip"
+    },
+    {
+      "Id": "ArtMeshLFrontPalm",
+      "Name": "LFrontPalm"
+    },
+    {
+      "Id": "ArtMeshLFrontPinkyBase",
+      "Name": "LFrontPinkyBase"
+    },
+    {
+      "Id": "ArtMeshLFrontPinkyTip",
+      "Name": "LFrontPinkyTip"
+    },
+    {
+      "Id": "ArtMeshLFrontRingBase",
+      "Name": "LFrontRingBase"
+    },
+    {
+      "Id": "ArtMeshLFrontRingTip",
+      "Name": "LFrontRingTip"
+    },
+    {
+      "Id": "ArtMeshLFrontMiddleBase",
+      "Name": "LFrontMiddleBase"
+    },
+    {
+      "Id": "ArtMeshLFrontMiddleTip",
+      "Name": "LFrontMiddleTip"
+    },
+    {
+      "Id": "ArtMeshLFrontIndexBase",
+      "Name": "LFrontIndexBase"
+    },
+    {
+      "Id": "ArtMeshLFrontIndexTip",
+      "Name": "LFrontIndexTip"
+    },
+    {
+      "Id": "ArtMeshLFrontThumbBase",
+      "Name": "LFrontThumbBase"
+    },
+    {
+      "Id": "ArtMeshLFrontThumbTip",
+      "Name": "LFrontThumbTip"
+    },
+    {
+      "Id": "ArtMeshUpperR",
+      "Name": "UpperR"
+    },
+    {
+      "Id": "ArtMeshForearmR",
+      "Name": "ForearmR"
+    },
+    {
+      "Id": "ArtMeshCuffR",
+      "Name": "CuffR"
+    },
+    {
+      "Id": "ArtMeshAcrossR",
+      "Name": "AcrossR"
+    },
+    {
+      "Id": "ArtMeshRBackThumbBase",
+      "Name": "RBackThumbBase"
+    },
+    {
+      "Id": "ArtMeshRBackThumbTip",
+      "Name": "RBackThumbTip"
+    },
+    {
+      "Id": "ArtMeshRBackPalm",
+      "Name": "RBackPalm"
+    },
+    {
+      "Id": "ArtMeshRBackPinkyBase",
+      "Name": "RBackPinkyBase"
+    },
+    {
+      "Id": "ArtMeshRBackPinkyTip",
+      "Name": "RBackPinkyTip"
+    },
+    {
+      "Id": "ArtMeshRBackRingBase",
+      "Name": "RBackRingBase"
+    },
+    {
+      "Id": "ArtMeshRBackRingTip",
+      "Name": "RBackRingTip"
+    },
+    {
+      "Id": "ArtMeshRBackMiddleBase",
+      "Name": "RBackMiddleBase"
+    },
+    {
+      "Id": "ArtMeshRBackMiddleTip",
+      "Name": "RBackMiddleTip"
+    },
+    {
+      "Id": "ArtMeshRBackIndexBase",
+      "Name": "RBackIndexBase"
+    },
+    {
+      "Id": "ArtMeshRBackIndexTip",
+      "Name": "RBackIndexTip"
+    },
+    {
+      "Id": "ArtMeshRFrontPalm",
+      "Name": "RFrontPalm"
+    },
+    {
+      "Id": "ArtMeshRFrontPinkyBase",
+      "Name": "RFrontPinkyBase"
+    },
+    {
+      "Id": "ArtMeshRFrontPinkyTip",
+      "Name": "RFrontPinkyTip"
+    },
+    {
+      "Id": "ArtMeshRFrontRingBase",
+      "Name": "RFrontRingBase"
+    },
+    {
+      "Id": "ArtMeshRFrontRingTip",
+      "Name": "RFrontRingTip"
+    },
+    {
+      "Id": "ArtMeshRFrontMiddleBase",
+      "Name": "RFrontMiddleBase"
+    },
+    {
+      "Id": "ArtMeshRFrontMiddleTip",
+      "Name": "RFrontMiddleTip"
+    },
+    {
+      "Id": "ArtMeshRFrontIndexBase",
+      "Name": "RFrontIndexBase"
+    },
+    {
+      "Id": "ArtMeshRFrontIndexTip",
+      "Name": "RFrontIndexTip"
+    },
+    {
+      "Id": "ArtMeshRFrontThumbBase",
+      "Name": "RFrontThumbBase"
+    },
+    {
+      "Id": "ArtMeshRFrontThumbTip",
+      "Name": "RFrontThumbTip"
+    },
+    {
+      "Id": "ArtMeshLRestPalm",
+      "Name": "LRestPalm"
+    },
+    {
+      "Id": "ArtMeshRRestPalm",
+      "Name": "RRestPalm"
     }
   ]
 }

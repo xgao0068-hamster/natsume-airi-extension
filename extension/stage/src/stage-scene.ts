@@ -106,6 +106,7 @@ import { AIR_POSE_IDS, anchorsUrl, isAirPose, POSES, PRELOAD_POSE_IDS, poseManif
 import { canvasPointInWindow, headDropOf, headOffsetOf, parsePoseAnchors, poseChinInWindow, poseFit, poseGeometry } from './pose-anchors'
 import { createPoseMotion, writePose } from './pose-motion'
 import { applyResolution } from './resolution'
+import { canRaiseHands, coverLimits, writeStandingHands } from './standing-hands'
 import { SymbolView } from './symbol-view'
 import { tapZone } from './tap-zones'
 import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from './symbols'
@@ -354,6 +355,7 @@ export class StageScene {
   private readonly bodyTurn = createBodyTurn(0)
   /** She is turned from a side to speak. */
   private turnedToSpeak = false
+  private turnAfterHands = false
   /** The suite of the standing pose. It owns the yaw. */
   private suite: Suite | undefined
   /** The suites of the poses that are not standing, by pose, once their manifests are read. */
@@ -958,10 +960,16 @@ export class StageScene {
       for (const [index, id] of EYE_OPEN.entries())
         core.setParameterValueById(id, loaded.lids[index]!.step(core.getParameterValueById(id) * open, this.frameTime))
       // Last, so that nothing goes past what the art of the pose can show.
-      air ? clampPose(core, AIR_LIMITS) : this.performer.limitPose(core, this.frameTime, limitsOf(loaded.pose))
+      const hands = loaded.pose === 'standing' && loaded.angle.switchId === 0 && this.motion.state === 'standing' ? this.frame.hands : undefined
+      const limits = hands ? coverLimits(hands) : limitsOf(loaded.pose)
+      air ? clampPose(core, AIR_LIMITS) : this.performer.limitPose(core, this.frameTime, limits)
       const change = this.crossfader.layers
       const role = change?.top === loaded.model ? 'over' : change?.below === loaded.model ? 'under' : 'alone'
       this.handover.write(core, loaded.model, role, this.frameTime, places)
+      if (hands) {
+        writeStandingHands(core, hands)
+        clampPose(core, limits)
+      }
       // The library puts the parameters back after the update, so the tilt is read here: the one of the meshes.
       if (loaded.hair?.perUnit)
         loaded.tilt = core.getParameterValueById('ParamAngleZ')
@@ -2000,6 +2008,8 @@ export class StageScene {
     this.poseValues = this.motion.step(this.frameTime)
     this.performer.setSpeaking(this.speech !== undefined)
     this.frame = this.performer.step(this.frameTime)
+    if (this.turnAfterHands && !this.frame.hands)
+      this.turnToYaw()
     this.thrown = this.flight.step(this.frameTime)
     this.airWrites = this.airMotion.step(this.frameTime, this.thrown)
     const move = this.alignment.step(this.frameTime)
@@ -2220,6 +2230,9 @@ export class StageScene {
       this.performer.dropGesture(performance.now())
       this.actionTicket += 1
     }
+    this.turnAfterHands = angle.switchId !== 0 && !!this.frame.hands && this.motion.state === 'standing'
+    if (this.turnAfterHands)
+      return
     if (this.wantedPose === 'standing' && angle !== this.shown?.angle)
       void this.showAngle(suite, angle)
   }
@@ -2550,6 +2563,7 @@ export class StageScene {
       return
     if (!BLINK_ACTIONS.includes(name))
       this.actionTicket += 1
+    const turning = this.walkView.walking || this.walkView.turning || this.crossfader.fading || !!this.awaiting
     // An answer to you does not wait for the turn back from a walk: a gesture has the front only.
     if (!idle && !BLINK_ACTIONS.includes(name) && !this.walkView.walking && this.walkView.turning) {
       const now = performance.now()
@@ -2571,7 +2585,7 @@ export class StageScene {
     }
     if (!isGesture(played) || wantedPoseOf(state, played, front) !== played) {
       // A gesture whose pose cannot show here moves her head and body only.
-      this.startAction(played, idle, !isGesture(played))
+      this.startAction(played, idle, !isGesture(played) && canRaiseHands(state, this.standingYaw(), front, turning))
       return
     }
     // Its pose and its time start together, once the model is there.
@@ -2647,10 +2661,10 @@ export class StageScene {
       this.quickFadeUntil = now + THROW_SWITCH_MS
     // A change of the body ends a gesture, so that she can be picked up at any time.
     if (state !== this.motion.state) {
-      this.performer.dropGesture(now)
+      this.performer.dropGesture(now, true)
       this.actionTicket += 1
       // The frame still holds the gesture that was just dropped.
-      this.frame = { ...this.frame, gesture: undefined }
+      this.frame = { ...this.frame, gesture: undefined, hands: undefined }
     }
     // Caught in the air, the rest of her goes on the way that she flew.
     if (state === 'held' && !calm)
