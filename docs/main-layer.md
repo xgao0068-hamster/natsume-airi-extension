@@ -17,6 +17,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `extension-setup.ts` | Registers the cleanup in `ctx.subscriptions`, loads Electron, and starts `MainLayer`. It never throws into the host. |
 | `electron-adapter.ts` | The only file that calls Electron. It makes the small interfaces of `ports.ts` and `stage-window.ts` from Electron objects. |
 | `main-layer.ts` | The start order, the commands, the stage messages, and the stop. |
+| `revive.ts`, `stop-notices.ts` | The way back when the layer stopped itself, and the texts of the notifications. |
 | `body-owner.ts` | Reads the "who is the body" file. |
 | `control-socket.ts`, `line-buffer.ts` | The control socket and its line limit. |
 | `channel-client.ts` | The client of the official channel. |
@@ -52,6 +53,21 @@ Every way to stop shows the official character window again before it closes any
 the host stopping or reloading the extension (the cleanup in `ctx.subscriptions`), the app
 quitting, a closed window, three failures of the body process, and three crashes of the renderer
 in a row.
+
+## When she stops by herself
+
+The last three of that list, a window that cannot be made, and a start that fails close the whole layer,
+the control socket too. `revive.ts` then listens on `natsume-wake.sock` (mode 0600). It is the
+control socket code with one command that does something: `show` starts a new layer, with all failure
+counts at zero, and shows her. Raycast `show` tries that socket when nothing
+answers on `natsume.sock`. `natsume.sock` itself stays gone, so Hammerspoon takes back what was moved.
+
+A system notification says how to bring her back, once for each stop. A closed window makes none, because
+you may have closed it, but `show` still brings her back. A stop from the host or the quit of the app makes
+none and leaves no socket.
+
+The voice, listen, and watch processes stop for good after three failures in a row. Each then makes one
+notification that says what is missing. She stays.
 
 ## The official windows
 
@@ -138,7 +154,9 @@ values in it: Hammerspoon sends both once the extension has the item `settings`
 (`airi-chat-state.ts`). Only the word leaves the page, and it is not logged.
 
 `stage-process` changes nothing and answers `{"v":1,"ok":true,"pid":...}`, the process id of the stage page, or
-`not-ready` when there is none. `npm run measure:cpu` asks it, to read the right renderer process.
+`not-ready` when there is none. Both answers also have `"processes":[{"pid":...,"name":"natsume-body"}]`, the
+background processes of the extension, because `ps` does not show their names. `npm run measure:cpu` asks it,
+to read the right renderer process and to name the others ([measuring](measure.md)).
 
 `stage-stats` changes nothing that she shows. The stage counts for 10 seconds, and then the answer is
 `{"v":1,"ok":true,"stats":{...}}`, or `not-ready` when her page is not ready, another count runs, or no answer

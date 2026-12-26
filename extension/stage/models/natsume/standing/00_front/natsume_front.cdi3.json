@@ -1035,6 +1035,26 @@
       "Id": "ParamArmRElbow",
       "GroupId": "",
       "Name": "ArmRElbow"
+    },
+    {
+      "Id": "ParamArmLReach",
+      "GroupId": "",
+      "Name": "ArmLReach"
+    },
+    {
+      "Id": "ParamHandLBank",
+      "GroupId": "",
+      "Name": "HandLBank"
+    },
+    {
+      "Id": "ParamArmRReach",
+      "GroupId": "",
+      "Name": "ArmRReach"
+    },
+    {
+      "Id": "ParamHandRBank",
+      "GroupId": "",
+      "Name": "HandRBank"
     }
   ],
   "ParameterGroups": [
@@ -1953,6 +1973,14 @@
     {
       "Id": "ArtMeshRRestPalm",
       "Name": "RRestPalm"
+    },
+    {
+      "Id": "ArtMeshForearmRReach",
+      "Name": "ForearmRReach"
+    },
+    {
+      "Id": "ArtMeshForearmLReach",
+      "Name": "ForearmLReach"
     }
   ]
 }

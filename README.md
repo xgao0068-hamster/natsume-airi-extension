@@ -3,9 +3,12 @@
 An extension for [AIRI](https://github.com/moeru-ai/airi) on macOS. It puts the Live2D character Natsume on the desktop.
 You can pick her up, throw her, and put her on the edge of a window. She reacts to the chat of the official AIRI app.
 
-This repository is at an early stage. The extension can be built and installed. The stage draws Natsume in
-six directions with a speech bubble, and the main layer already has the window, the supervisor, and the
-messages between the layers. The physics and the chat are not wired in yet.
+The extension can be built and installed. She is drawn in six directions with a speech bubble, walks, sits on
+windows, falls and lands, and reacts to the chat of the official AIRI app. She can also speak and listen, and
+watch the desktop for reminders.
+
+If she keeps failing, she stops and a system notification says so. Run 「显示夏目」 in Raycast, or quit AIRI and
+open it again, to bring her back.
 
 | Directory | Content |
 | --- | --- |
@@ -42,6 +45,7 @@ It does not put it in this repository. If it cannot find the Core, it says so an
 Use `--app <path to AIRI.app>` when the app is not in `/Applications`.
 
 The check commands are `npm run typecheck` and `npm test`.
+Before a release, [measure what she costs](docs/measure.md) and compare it with the last release.
 
 ### Speech helpers
 

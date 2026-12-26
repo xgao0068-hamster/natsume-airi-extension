@@ -687,7 +687,8 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('beats') }),
   /**
    * A question for measuring: the answer is `{"v":1,"ok":true,"pid":123}`, the process that draws her, so that
-   * `npm run measure:cpu` reads the right one of the renderer processes.
+   * `npm run measure:cpu` reads the right one of the renderer processes. The answer also has
+   * `"processes":[{"pid":124,"name":"natsume-body"}]`, her background processes, also when she has no page.
    */
   strictObject({ v: version, type: literal('stage-process') }),
   /**

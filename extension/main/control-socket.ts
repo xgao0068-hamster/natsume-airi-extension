@@ -33,6 +33,8 @@ export interface ControlSocketOptions {
   onMoved?: (items: readonly string[]) => void
   /** Answers `stage-process`: the process id of her page, when she has one. */
   readStageProcess?: () => number | undefined
+  /** Goes with the answer of `stage-process`: her background processes, by id and name. */
+  readProcesses?: () => readonly { pid: number, name: string }[]
   /** Answers `stage-stats`, after the time that the stage counts for. `undefined` when it cannot. */
   readStageStats?: () => Promise<StageStats | undefined>
   /** The places that you put her at, for the question `places`. */
@@ -157,7 +159,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   const turnedAway = new Set<Socket>()
   let subscriber: Socket | undefined
   const usable = (socket: Socket): boolean => !socket.destroyed && socket.writable
-  function reply(socket: Socket, body: Record<string, string | number | boolean | readonly FallEntry[] | readonly string[] | RoamingStatus['places'] | NonNullable<RoamingStatus['last']> | StageStats>): void {
+  function reply(socket: Socket, body: Record<string, string | number | boolean | readonly FallEntry[] | readonly string[] | RoamingStatus['places'] | NonNullable<RoamingStatus['last']> | StageStats | readonly { pid: number, name: string }[]>): void {
     if (usable(socket))
       socket.write(`${JSON.stringify({ v: 1, ...body })}\n`)
   }
@@ -261,7 +263,11 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
         }
         if (parsed.value.type === 'stage-process') {
           const pid = options.readStageProcess?.()
-          reply(socket, pid === undefined ? { ok: false, reason: 'not-ready' } : { ok: true, pid })
+          const processes = options.readProcesses?.()
+          const body: Parameters<typeof reply>[1] = pid === undefined ? { ok: false, reason: 'not-ready' } : { ok: true, pid }
+          if (processes)
+            body.processes = processes
+          reply(socket, body)
           continue
         }
         if (parsed.value.type === 'stage-stats') {
