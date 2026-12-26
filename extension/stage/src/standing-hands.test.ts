@@ -187,7 +187,7 @@ describe('standing hands', () => {
           else {
             const side = (mirror ? -1 : 1) * (index % 2 ? -1 : 1)
             expect((values.ParamArmLShoulder - values.ParamArmRShoulder) * side).toBeGreaterThan(0.07)
-            expect(frame.body.sway! * side).toBeLessThan(-12)
+            expect(frame.body.shift! * side).toBeLessThan(-2)
           }
         }
       }
@@ -199,7 +199,7 @@ describe('standing hands', () => {
       const player = createPerformer({ random: () => 0 })
       player.play(name, 0)
       const frames = Array.from({ length: 320 }, (_, i) => player.step(i * 16))
-      const shifts = frames.map(frame => frame.body.sway ?? 0)
+      const shifts = frames.map(frame => frame.body.shift ?? 0)
       if (name === 'nodOff') {
         // The last nod comes from the neck, with only a small knee dip.
         expect(Math.min(...frames.map(frame => frame.values.headY ?? 0))).toBeLessThan(-0.8)
@@ -208,7 +208,7 @@ describe('standing hands', () => {
         expect(depth).toBeLessThan(0.035)
       }
       else
-        expect(Math.max(...shifts) - Math.min(...shifts)).toBeGreaterThan(name === 'stepDance' ? 26 : 20)
+        expect(Math.max(...shifts) - Math.min(...shifts)).toBeGreaterThan(name === 'stepDance' ? 4.4 : 3.5)
     }
   })
 

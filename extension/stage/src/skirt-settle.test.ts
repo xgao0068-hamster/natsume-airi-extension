@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { ACTION_MS } from '../../shared/performances'
 import { createClothDeform } from './cloth-field'
 import { createClothSwing, createSkirtBlend } from './cloth-swing'
-import { DESIGN_SIZE, figureTransform } from './figure-motion'
+import { BELT, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform } from './figure-motion'
 import { createGroove } from './groove'
 import { createPerformer } from './performer'
 import { createSoftBody } from './soft'
@@ -118,15 +118,18 @@ describe.each(Object.entries(KICKS))('the skirt and the small cloth after %s (PR
 
 /**
  * Her skirt while her body moves as `body` says for `ms`, at 60 frames a second: how far the hem goes to the
- * side. Her upper body turns about the belt, so the belt itself stays where it is.
+ * side. Measure the waist as the stage does, including its travel over the ankles.
  */
 function follow(body: (atMs: number) => BodyValues, ms: number): Array<{ at: number, hem: number }> {
   const swing = createClothSwing()
   const soft = createSoftBody()
   return Array.from({ length: Math.round(ms * 60 / 1000) + 1 }, (_, i) => {
     const at = i * 1000 / 60
-    const turn = figureTransform(body(at), DESIGN_SIZE.height, 'feet', 129.6, 261).bend
-    swing.step({ nowMs: at, moved: NONE, speed: NONE, turn })
+    const { bend, dip, sway, shift } = figureTransform(body(at), DESIGN_SIZE.height, 'feet', 129.6, 261)
+    const spec = deformSpecOf('feet', { x: 43.2, y: 49, width: 129.6, height: 261 }, undefined)
+    const waist = { x: spec.x, y: spec.y - BELT * spec.length }
+    const now = createDeform(spec, bend, dip, sway, shift)?.(waist) ?? waist
+    swing.step({ nowMs: at, moved: { x: now.x - waist.x, y: now.y - waist.y }, speed: NONE, turn: bend + (shift ?? 0) })
     soft.step({ nowMs: at, swing: { long: 0, short: 0, lift: 0 }, skirt: swing.value, calm: false, allow: { segments: true, breeze: false } })
     const deform = createClothDeform(LINES, { ...swing.value, hair: 0, soft: soft.cloth }, 1)
     const hem = deform ? deform({ ...PLACES.hemLeft! }).x - PLACES.hemLeft!.x : 0

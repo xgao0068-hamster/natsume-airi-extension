@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 import { ACTION_MS, ACTION_NAMES, BLINK_ACTIONS, FACE_NAMES, isCute } from '../../shared/performances'
 import { MAX_BEND, MAX_DIP, MAX_RISE } from './figure-motion'
 import { ACTIONS, CHANNEL_PARAMETERS, FACES, SPEECH_CHANNELS } from './performance-data'
-import { createPerformer, resolveChannels, sampleAction, writePerformance } from './performer'
+import { createPerformer, resolveChannels, sampleAction, sampleBody, writePerformance } from './performer'
 
 /** The middle of the variation: each play is as large and as fast as the table says, and not mirrored. */
 const FIXED = { random: () => 0.5 }
@@ -303,25 +303,36 @@ describe('the actions', () => {
     }
     expect(size(sampleAction(name, 0))).toBe(0)
     expect(size(sampleAction(name, ACTION_MS[name]))).toBe(0)
+    expect(sampleBody(name, 0).shift ?? 0).toBe(0)
+    expect(sampleBody(name, ACTION_MS[name]).shift ?? 0).toBe(0)
     let moved = 0
     const range = rangeCheck()
     for (const at of walkTimes(name)) {
       const values = sampleAction(name, at)
-      moved = Math.max(moved, size(values))
+      moved = Math.max(moved, size(values), Math.abs(sampleBody(name, at).shift ?? 0) / 6.5)
       range.write(values, `${name} at ${Math.round(at)}`)
     }
     expect(range.wrong).toEqual([])
     expect(moved).toBeGreaterThan(0.3)
   })
 
-  it('writes something on every direction, apart from the blinks on the back', () => {
+  it('moves on every direction, apart from the blinks on the back', () => {
     for (const direction of DIRECTIONS) {
       // A cute pose is a face only, and its art has the front: elsewhere its older action plays.
       for (const name of moving.filter(item => !isCute(item))) {
         const { core, writes } = fakeCore(direction.parameters)
         for (let at = 0; at <= ACTION_MS[name]; at += 100)
           writePerformance(core, sampleAction(name, at), false)
-        expect(writes.length, `${direction.name} ${name}`).toBeGreaterThan(0)
+        if (name === 'sway') {
+          // The figure moves on every view, including art with no roll parameter.
+          const shifts = walkTimes(name).map(at => sampleBody(name, at).shift ?? 0)
+          expect(Math.max(...shifts)).toBeGreaterThan(2)
+          expect(Math.min(...shifts)).toBeLessThan(-2)
+          expect(writes).toHaveLength(0)
+        }
+        else {
+          expect(writes.length, `${direction.name} ${name}`).toBeGreaterThan(0)
+        }
       }
     }
   })

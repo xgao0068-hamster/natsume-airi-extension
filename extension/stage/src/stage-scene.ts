@@ -2063,7 +2063,9 @@ export class StageScene {
     // While she walks, and until she stands firm again, a song does not move her: the two do not add up.
     const offGround = this.motion.state !== 'standing' && this.motion.state !== 'sitting'
     const onHerWay = this.walkLook.walking || this.walkView.turning || this.walkView.wobbling
-    this.grooveFrame = this.groove.step(this.frameTime, offGround || onHerWay || this.frame.gesture !== undefined || this.performer.dancing)
+    this.grooveFrame = this.groove.step(
+      this.frameTime, offGround || onHerWay || this.frame.gesture !== undefined || this.performer.dancing, this.motion.state === 'sitting',
+    )
     for (const [channel, value] of Object.entries(this.grooveFrame.values) as Array<[keyof ChannelValues, number]>)
       this.values[channel] = Math.max(-1, Math.min(1, (this.values[channel] ?? 0) + value))
     this.breathFrame = this.breath.step(this.frameTime, {
@@ -2075,7 +2077,7 @@ export class StageScene {
     const action = this.frame.body.shift
     const beat = this.grooveFrame.body.shift
     this.counterRoll = undefined
-    if (!offGround && !onHerWay && (action !== undefined || (this.frame.busy === 'none' && (beat !== undefined || this.groove.awake || this.breathFrame?.shift))))
+    if (!offGround && !onHerWay && (action !== undefined || beat !== undefined || this.breathFrame?.shift))
       this.counterRoll = this.motion.state === 'sitting' ? shiftAngle((action ?? 0) + (beat ?? 0), true) : 0
     this.drawn = this.drawnFace.step({
       nowMs: this.frameTime,

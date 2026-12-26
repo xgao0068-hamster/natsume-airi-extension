@@ -68,7 +68,7 @@ describe('what an action shows at 216 by 312', () => {
     const name = shownAs(action)
     let moved = 0
     for (const transform of transforms(name, 'feet')) {
-      const deform = createDeform(spec, transform.bend, transform.dip, transform.sway)
+      const deform = createDeform(spec, transform.bend, transform.dip, transform.sway, transform.shift)
       const now = transformPoint(transform, pivot, deform ? deform(head) : head)
       moved = Math.max(moved, Math.hypot(now.x - head.x, now.y - head.y))
     }

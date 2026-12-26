@@ -50,7 +50,7 @@ const PARTS: ReadonlyArray<{ name: string, part: BodyPart | undefined, points: P
   { name: 'left arm', part: 'arm', points: points(-32, -16, 0.32, 0.565) },
   { name: 'right arm', part: 'arm', points: points(16, 32, 0.32, 0.565) },
   { name: 'legs', part: 'leg', points: points(-16, 16, 0.07, 0.25) },
-  { name: 'shoes', part: 'leg', points: points(-17, 17, 0, 0.065) },
+  { name: 'shoes', part: 'shoe', points: points(-17, 17, 0, 0.065) },
 ]
 
 /** The most that a part of her changes its shape in one frame of the body `offsets`, composed as the scene does it. */
@@ -60,7 +60,7 @@ function stretch(offsets: BodyValues, support: Support): { share: number, part: 
   const spec = deformSpecOf(support, rect, POSES)
   const wanted = figureTransform(offsets, DESIGN_SIZE.height, support, rect.width, rect.height)
   const transform = isStill(wanted) ? IDENTITY : keepInWindow(wanted, pivot, rect, DESIGN_SIZE, { spec, free: support === 'air', pinned: support === 'grip' })
-  const deform = createDeform(spec, transform.bend, transform.dip, transform.sway)
+  const deform = createDeform(spec, transform.bend, transform.dip, transform.sway, transform.shift)
   let worst = { share: 0, part: '' }
   for (const { name, part, points: rest } of PARTS) {
     const move = deform && partDeform(deform, part)
@@ -143,7 +143,7 @@ describe('her bones do not give (PRO-1345)', () => {
   })
 
   it('knows the arms and the legs by their meshes', () => {
-    for (const id of ['ArtMeshFootwearL', 'ArtMeshLegwearR2', 'ArtMesh_leg_front'])
+    for (const id of ['ArtMeshLegwearR2', 'ArtMesh_leg_front'])
       expect(partOfMesh(id, 'standing'), id).toBe('leg')
     for (const id of ['ArtMeshUpperL', 'ArtMeshForearmR', 'ArtMeshCuffL', 'ArtMeshRRestPalm', 'ArtMeshLFrontPalm', 'ArtMeshRBackIndexTip'])
       expect(partOfMesh(id, 'wave'), id).toBe('arm')
@@ -157,10 +157,12 @@ describe('her bones do not give (PRO-1345)', () => {
         expect(partOfMesh(id, pose), id).toBeUndefined()
     }
     // The extra layers are heels while she stands, and hands and what they hold in the other poses.
-    expect(partOfMesh('ArtMeshLayer1', 'standing')).toBe('leg')
+    expect(partOfMesh('ArtMeshFootwearL', 'standing')).toBe('shoe')
+    expect(partOfMesh('ArtMeshLayer1', 'standing')).toBe('shoe')
     expect(partOfMesh('ArtMeshLayer1', 'sit')).toBe('arm')
-    for (const id of ['ArtMeshFace', 'ArtMeshTopwear', 'ArtMeshBottomwear'])
-      expect(partOfMesh(id, 'standing'), id).toBeUndefined()
+    expect(partOfMesh('ArtMeshFace', 'standing')).toBeUndefined()
+    for (const id of ['ArtMeshTopwear', 'ArtMeshBottomwear'])
+      expect(partOfMesh(id, 'standing'), id).toBe('torso')
   })
 
   it('moves an arm with her upper body, and no leg', () => {

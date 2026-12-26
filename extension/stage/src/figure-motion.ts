@@ -279,7 +279,7 @@ export function createDeform(spec: DeformSpec, bend: number, dip = 0, sway = 0, 
 // A seat supports the pelvis directly. Only the small seated tilt needs a
 // counter-rotation at the neck. A standing transfer leaves the head level.
 export function shiftAngle(degrees: number, seated: boolean): number {
-  const limit = seated ? 1.7 : 2.85
+  const limit = seated ? 4.5 : 6.35
   return Math.max(-limit, Math.min(limit, degrees))
 }
 
