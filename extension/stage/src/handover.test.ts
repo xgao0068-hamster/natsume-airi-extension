@@ -195,8 +195,7 @@ describe('the change into and out of a gesture (PRO-1258)', () => {
       expect(sharesPlace(pose, direction)).toBe(false)
     expect(headLimits('standing', 'standing')).toBeUndefined()
     expect(headLimits('bigStretch', 'standing', 'shush')).toEqual({ ParamAngleX: 6, ParamAngleY: 6, ParamAngleZ: 6 })
-    // The cup limits its own parameter, which the standing art does not have.
-    expect(headLimits('holdTea')).toBeUndefined()
+    expect(headLimits('holdTea')).toEqual({ ParamAngleX: 6, ParamAngleY: 8, ParamAngleZ: 6 })
     expect(RELEASE_MS).toBeGreaterThan(FADE_MS)
   })
 })

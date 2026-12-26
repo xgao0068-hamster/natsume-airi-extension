@@ -47,9 +47,10 @@ function curveAt(keys: ReadonlyArray<readonly [number, number]>, t: number): num
 /**
  * The parameters that the pose of a gesture writes now. Without `elapsedMs` the gesture does not play: the
  * pose is fading in or out, and only what must not show at the start of its model is written. `knees` is the
- * value of the parameter that goes with her knees, for a gesture that has one.
+ * value of the parameter that goes with her knees, for a gesture that has one. A lift to the mouth ignores
+ * random size, but still follows the hand back to rest on interruption (`remaining`).
  */
-export function gestureValues(name: GestureName, elapsedMs: number | undefined, reducedMotion = false, knees = 0, size = 1): Array<{ parameter: string, value: number }> {
+export function gestureValues(name: GestureName, elapsedMs: number | undefined, reducedMotion = false, knees = 0, size = 1, remaining = 1): Array<{ parameter: string, value: number }> {
   const { curves = [], ms } = GESTURES[name] as GestureDefinition
   const follows = kneesOf(name)
   const scale = reducedMotion ? REDUCED_CURVE_SCALE : 1
@@ -58,9 +59,17 @@ export function gestureValues(name: GestureName, elapsedMs: number | undefined, 
     return [...curves.flatMap(({ parameter, rest }) => rest === undefined ? [] : [{ parameter, value: rest }]), ...followed]
   const t = Math.max(0, Math.min(1, elapsedMs / ms))
   return [
-    ...curves.map(({ parameter, keys, still }) => ({ parameter, value: curveAt(keys, t) * (still ? 1 : scale * Math.min(1, size)) })),
+    ...curves.map(({ parameter, keys, still, contact }) => {
+      const reach = contact ? 1 : Math.min(1, size)
+      return { parameter, value: curveAt(keys, t) * (still ? 1 : scale * reach * remaining) }
+    }),
     ...followed,
   ]
+}
+
+/** Limit even a speaking mouth as the rim approaches. A reduced lift never reaches the lips. */
+export function sipMouthLimit(lift: number): number {
+  return curveAt([[0, 1], [0.65, 1], [0.87, 0.055], [1, 0]], lift)
 }
 
 /**

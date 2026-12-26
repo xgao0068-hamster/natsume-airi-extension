@@ -433,8 +433,11 @@ arms and the older face for now.
   no farther than 15 degrees to a side, 12 up or down, and 10 of tilt: beyond it the collar opens.
 - The hands of PRO-1258 move their parameter once in the time of the action (`curves`), with a rest at both ends.
   Their limits keep out what breaks in the art: 6 degrees of the head with the hand at the mouth, 12 to a side and of
-  tilt with the paper, 10, 10, and 8 in the stretch, and 0.35 of the lift of the cup. The steam of the tea comes and
-  goes with the cup, and is off while the pose only fades, because the model starts with it on.
+  tilt with the paper, 10, 10, and 8 in the stretch, and 6, 8, and 6 with the cup.
+- The cup and the hand of the giggle reach her mouth even in a smaller play. They still move less with reduced
+  motion and come back to rest before a change of gesture. The hand shakes only while it covers her mouth.
+  She blows before the sip, closes her lips against the rim, then lowers the cup as the steam returns.
+  The steam is off while the pose only fades, because the model starts with it on.
 - Where they come: a giggle takes turns after praise, a thing done, and a pat on the head; a finger to her lips for
   the quiet of her menu and for a mute; the paper for the calendar, the list, and a scene beside your work; tea for
   the tea reminder and a scene of the afternoon; the stretch for a long sitting, a long time alone, and a wake.

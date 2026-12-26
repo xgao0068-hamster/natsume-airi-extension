@@ -60,6 +60,8 @@ export interface GestureCurve {
   keys: ReadonlyArray<readonly [number, number]>
   /** A part of the picture and no move, such as the steam of a cup: reduced motion leaves it as it is. */
   still?: boolean
+  /** A lift that must reach the mouth even in a randomly smaller play. */
+  contact?: boolean
   /** The value while the pose is on the screen and the gesture does not play, when the model starts with another. */
   rest?: number
 }
@@ -130,7 +132,10 @@ export const GESTURES = Object.freeze({
     label: '捂嘴笑',
     ms: 3200,
     limits: { ParamAngleX: 6, ParamAngleY: 6, ParamAngleZ: 6 },
-    curves: [{ parameter: 'ParamGiggleHand', keys: [[0, 0], [0.1, 0], [0.22, 0.85], [0.36, -0.55], [0.5, 0.8], [0.64, -0.45], [0.76, 0.35], [0.88, 0], [1, 0]] }],
+    curves: [
+      { ...curve(3200, 'ParamGiggleRaise', [0, 0], [240, 0], [800, 1], [2320, 1], [2920, 0], [3200, 0]), contact: true },
+      curve(3200, 'ParamGiggleHand', [0, 0], [800, 0], [980, 0.65], [1250, -0.55], [1600, 0.8], [1980, -0.45], [2180, 0.35], [2320, 0], [3200, 0]),
+    ],
   },
   shush: {
     label: '手指放唇前',
@@ -150,12 +155,10 @@ export const GESTURES = Object.freeze({
   holdTea: {
     label: '捧茶',
     ms: 5200,
-    // Higher than this, skin shows beside the cuffs.
-    limits: { ParamTeaSip: 0.35 },
+    limits: { ParamAngleX: 6, ParamAngleY: 8, ParamAngleZ: 6 },
     curves: [
-      // Up, down a little, up once more, and down.
-      { parameter: 'ParamTeaSip', keys: ([[0, 0], [930, 0], [1830, 0.33], [2260, 0.31], [2739, 0.35], [3080, 0.32], [3980, 0], [5200, 0]] as const).map(([ms, value]) => [ms / 5200, value] as const) },
-      { parameter: 'ParamTeaSteam', keys: [[0, 0], [0.16, 1], [0.34, 0.35], [0.58, 0.25], [0.76, 1], [0.86, 1], [1, 0]], still: true, rest: 0 },
+      { ...curve(5200, 'ParamTeaSip', [0, 0], [930, 0], [1872, 0.87], [2410, 1], [3040, 1], [3980, 0], [5200, 0]), contact: true },
+      { ...curve(5200, 'ParamTeaSteam', [0, 0], [832, 1], [1872, 0.35], [2410, 0.08], [3040, 0.05], [3980, 1], [4472, 1], [5200, 0]), still: true, rest: 0 },
     ],
     fallback: 'deepBreath',
   },

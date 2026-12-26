@@ -74,7 +74,7 @@ import { crossfadeDuration, Crossfader, isThrowSwitch, THROW_SWITCH_MS } from '.
 import { BELT, BODY_KEYS, createDeform, deformSpecOf, DESIGN_SIZE, figureTransform, IDENTITY, isStill, keepInWindow, partOfMesh, pivotOf, REDUCED_FIGURE_SCALE, transformPoint, turnAbout } from './figure-motion'
 import { createFlight } from './flight'
 import { createBalance, createPendulum, createSeatSwing, seatHang } from './pendulum'
-import { afterLoad, artGoesWith, clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, SWAP_FADE_MS, wantedPoseOf } from './gesture'
+import { afterLoad, artGoesWith, clampPose, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, sipMouthLimit, SWAP_FADE_MS, wantedPoseOf } from './gesture'
 import { createHandover, headLimits, placesOf, sharesPlace } from './handover'
 import { bendTurnAt, hairRuleOf } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
@@ -938,8 +938,11 @@ export class StageScene {
         const gesture = this.frame.gesture?.name === loaded.pose ? this.frame.gesture : undefined
         // While its pose fades out, a hand that has ended stays at its end, and does not go by its motion.
         const elapsedMs = gesture?.elapsedMs ?? (this.frame.swapping && !kneesOf(loaded.pose) ? GESTURES[loaded.pose].ms : undefined)
-        for (const { parameter, value } of gestureValues(loaded.pose, elapsedMs, this.reducedMotion, gesture?.knees, gesture?.size))
+        for (const { parameter, value } of gestureValues(loaded.pose, elapsedMs, this.reducedMotion, gesture?.knees, gesture?.size, gesture?.remaining)) {
           core.setParameterValueById(parameter, value)
+          if (parameter === 'ParamTeaSip' && value > 0)
+            clampPose(core, { ParamMouthOpenY: sipMouthLimit(value) })
+        }
       }
       const write = air && this.airWrites[air]
       if (write) {

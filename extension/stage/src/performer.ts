@@ -265,9 +265,9 @@ function yawOf(name: ActionName, elapsedMs: number): number | undefined {
 export interface PerformanceFrame {
   /**
    * The gesture that plays now, and how far into it she is. `knees` is what goes with her knees. `size` is
-   * there for a play that moves its hand less than the art does.
+   * the random amplitude. `remaining` brings the hand back to rest before another gesture.
    */
-  gesture?: { name: GestureName, elapsedMs: number, knees?: number, size?: number }
+  gesture?: { name: GestureName, elapsedMs: number, knees?: number, size?: number, remaining?: number }
   values: ChannelValues
   /** The direction that an action asks for, or `undefined` for the direction she has. */
   yaw: number | undefined
@@ -575,7 +575,7 @@ export function createPerformer(options: PerformerOptions = {}) {
     held = undefined
     if (hide && !knees && before?.name !== handOf(name, art)) {
       // The hand of the old one is at its rest by now, or has none that shows.
-      held = { gesture: before && { ...before, size: 0 }, until: (swapSince !== undefined && nowMs - swapSince < SWAP_DOWN_MS ? swapSince : nowMs) + SWAP_DOWN_MS }
+      held = { gesture: before && { ...before, remaining: 0 }, until: (swapSince !== undefined && nowMs - swapSince < SWAP_DOWN_MS ? swapSince : nowMs) + SWAP_DOWN_MS }
       startSwap(nowMs, Math.max(sinkOf(before?.name), sinkOf(handOf(name, art))))
     }
     release(playing, nowMs)
@@ -620,7 +620,7 @@ export function createPerformer(options: PerformerOptions = {}) {
     if (!follows && waiting) {
       // The hand stays where it was in its own time, and goes back to its rest from there.
       const u = clamp((nowMs - waiting.since) / GESTURE_SETTLE_MS, 0, 1)
-      return { name, elapsedMs: waiting.elapsedMs, size: Math.min(1, current.amplitude) * (1 - u * u * (3 - 2 * u)) }
+      return { name, elapsedMs: waiting.elapsedMs, size: Math.min(1, current.amplitude), remaining: 1 - u * u * (3 - 2 * u) }
     }
     // The hand only goes less far than the art, and never farther: some parts are on their limit already.
     if (!follows)

@@ -110,8 +110,32 @@ describe('no two plays of a hand alike (PRO-1285)', () => {
     expect(sizeAt(0.999)).toBeUndefined()
     const value = (size: number) => gestureValues('wave', 340, false, 0, size)[0]!.value
     expect(value(0.9)).toBeCloseTo(value(1) * 0.9, 6)
-    const sip = (size: number) => gestureValues('holdTea', 2400, false, 0, size).find(item => item.parameter === 'ParamTeaSip')!.value
-    expect(sip(1.1)).toBeLessThanOrEqual(0.35)
+  })
+
+  it.each([
+    ['holdTea', 'ParamTeaSip', 2700],
+    ['giggle', 'ParamGiggleRaise', 1600],
+  ] as const)('%s reaches the mouth at every size and settles before the next gesture', (name, axis, at) => {
+    const lift = (ms: number, size: number, remaining = 1) =>
+      gestureValues(name, ms, false, 0, size, remaining).find(item => item.parameter === axis)?.value
+    for (const size of [0.9, 1, 1.1]) {
+      const values = Array.from({ length: GESTURES[name].ms / 10 + 1 }, (_, i) => lift(i * 10, size)!)
+      expect(Math.max(...values)).toBe(1)
+      expect(lift(at, size)).toBe(1)
+    }
+    expect(handIsOut(name, at)).toBe(true)
+    const performer = createPerformer({ random: () => 0 })
+    performer.step(0)
+    performer.play(name, 0)
+    const now = at / 0.9
+    performer.step(now)
+    performer.play('chin', now)
+    for (const [fraction, expected] of [[0, 1], [0.5, 0.5], [0.99, 0]] as const) {
+      const gesture = performer.step(now + fraction * GESTURE_SETTLE_MS).gesture!
+      expect(gesture.name).toBe(name)
+      expect(lift(gesture.elapsedMs, gesture.size ?? 1, gesture.remaining)).toBeCloseTo(expected, 3)
+    }
+    expect(performer.step(now + GESTURE_SETTLE_MS).gesture?.name).toBe('chin')
   })
 })
 
@@ -126,7 +150,7 @@ describe('one gesture changes into another (PRO-1285)', () => {
     return performer
   }
 
-  const hand = (gesture: { elapsedMs: number, size?: number }) => gestureValues('wave', gesture.elapsedMs, false, 0, gesture.size)[0]!.value
+  const hand = (gesture: { elapsedMs: number, size?: number, remaining?: number }) => gestureValues('wave', gesture.elapsedMs, false, 0, gesture.size, gesture.remaining)[0]!.value
 
   it('lets the hand of the old one come back first, and then changes', () => {
     expect(handIsOut('wave', 960)).toBe(true)
@@ -377,12 +401,11 @@ describe('the reactions of the report (PRO-1285)', () => {
     expect(Math.sign(early[channel]!)).toBe(-Math.sign(gaze))
   })
 
-  it('takes the finger of the hush as far as before, and the cup no farther than its limit', () => {
+  it('takes the finger of the hush as far as before, and the cup all the way to her lips', () => {
     const walk = (name: 'shush' | 'holdTea', parameter: string) => Array.from({ length: GESTURES[name].ms / 4 + 1 }, (_, i) =>
       gestureValues(name, i * 4).find(item => item.parameter === parameter)!.value)
     expect(Math.max(...walk('shush', 'ParamShushFinger'))).toBeGreaterThanOrEqual(0.81)
-    expect(Math.max(...walk('holdTea', 'ParamTeaSip'))).toBeGreaterThanOrEqual(0.34)
-    expect(Math.max(...walk('holdTea', 'ParamTeaSip'))).toBeLessThanOrEqual(GESTURES.holdTea.limits.ParamTeaSip)
+    expect(Math.max(...walk('holdTea', 'ParamTeaSip'))).toBe(1)
   })
 })
 
