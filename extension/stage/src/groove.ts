@@ -102,6 +102,14 @@ const SHAPES: Readonly<Record<GrooveMove, Shape>> = Object.freeze({
       body: { sway: 2.4 * side, dip: -0.008 * side * side },
     }
   },
+  step: (beat: number, lag: number) => {
+    // Transfer weight over planted shoes. The knees give on each landing.
+    const side = wave(beat, 2)
+    return {
+      values: { bodyZ: 0.16 * side, headZ: -0.08 * wave(beat - lag, 2), armL: -0.28 * side, armR: 0.28 * side },
+      body: { sway: 5 * side, dip: 0.018 * side * side - 0.003 },
+    }
+  },
   seat: (beat: number, lag: number) => {
     const side = wave(beat, 4)
     // The tilt is about the seat, so what hangs below it swings the other way.
@@ -113,7 +121,7 @@ const SHAPES: Readonly<Record<GrooveMove, Shape>> = Object.freeze({
  * How long before the beat each move is at rest, in beats. A move comes in over that time, so that its first
  * landing is whole and on the beat, with nothing before it.
  */
-const RISE_BEATS: Readonly<Record<GrooveMove, number>> = Object.freeze({ nod: 0.25, tap: 0.25, sway: 1, seat: 1, shoulder: 0.5 })
+const RISE_BEATS: Readonly<Record<GrooveMove, number>> = Object.freeze({ nod: 0.25, tap: 0.25, sway: 1, seat: 1, shoulder: 0.5, step: 0.5 })
 /** A move goes over one beat, from the top of its last landing. */
 const FALL_BEATS = 1
 
@@ -214,7 +222,10 @@ export function createGroove(options: { reducedMotion?: boolean } = {}) {
         if (turns && target !== (state?.to ?? 0) && !(goes && target > 0)) {
           const strong = 2 * Math.floor((beat + 1) / 2)
           const from = state?.now ?? 0
-          const beats = target === 0 ? FALL_BEATS : RISE_BEATS[move]
+          // Alternating moves cross center halfway to the next beat. Finish
+          // there so the fading opposite side cannot look like another hit.
+          const fall = move === 'step' || move === 'shoulder' ? 0.5 : FALL_BEATS
+          const beats = target === 0 ? fall : RISE_BEATS[move]
           state = { now: from, from, to: target, start: target === 0 ? strong : strong - beats, beats }
           weights.set(move, state)
         }

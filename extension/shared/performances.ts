@@ -431,7 +431,7 @@ export type TriggerName = typeof TRIGGER_NAMES[number]
  * The ways in which she moves to a song or during a play, for as long as it lasts. The stage draws them
  * (`stage/src/groove.ts`). `seat` is the one of her seat: her body and legs swing.
  */
-export const GROOVE_MOVES = ['nod', 'sway', 'tap', 'shoulder', 'seat'] as const
+export const GROOVE_MOVES = ['nod', 'sway', 'tap', 'shoulder', 'seat', 'step'] as const
 export type GrooveMove = typeof GROOVE_MOVES[number]
 
 /** What she does with a song and with osu! (`main/life/accompany.ts`), each one by itself, for a look at it. */

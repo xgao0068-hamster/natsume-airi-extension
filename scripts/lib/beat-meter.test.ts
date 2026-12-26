@@ -67,3 +67,34 @@ describe('the files that the gauge reads', () => {
     expect(sections).toEqual([[0.5, 2], [9, 10]])
   })
 })
+
+describe('energy heard through the watch process', () => {
+  const part = (bpm: number, style: 'drums' | 'floor', drums: number, gain: number) =>
+    makeSong([{ seconds: 24, bpm, style }], { drums }).samples.map(value => gain * value)
+
+  function changes(samples: Float32Array) {
+    const levels = runSound(samples).told.filter(item => item.beat).map(item => item.beat!.energy)
+    return levels.filter((level, i) => i === 0 || levels[i - 1] !== level)
+  }
+
+  it('keeps a soft slow song quiet, a steady song normal and dense heavy drums lively', () => {
+    expect(changes(part(72, 'drums', 0.4, 0.18))).toEqual(['quiet'])
+    expect(changes(part(100, 'drums', 1, 1))).toEqual(['normal'])
+    expect(changes(part(160, 'floor', 1.5, 1))).toEqual(['lively'])
+  }, SONG_TIMEOUT_MS)
+
+  it('changes twice for verse, chorus and verse at the same tempo', () => {
+    const verse = part(120, 'drums', 0.5, 0.9)
+    const chorus = part(120, 'floor', 1.6, 1)
+    const song = new Float32Array(3 * verse.length)
+    song.set(verse)
+    song.set(chorus, verse.length)
+    song.set(verse, 2 * verse.length)
+    expect(changes(song)).toEqual(['normal', 'lively', 'normal'])
+  }, SONG_TIMEOUT_MS)
+
+  it('ignores volume jumps every second over the same drums', () => {
+    const song = part(100, 'drums', 1, 1).map((value, i) => value * (Math.floor(i / 48_000) % 2 ? 0.25 : 1.65))
+    expect(changes(song)).toEqual(['normal'])
+  }, SONG_TIMEOUT_MS)
+})

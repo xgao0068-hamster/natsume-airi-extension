@@ -9,7 +9,7 @@
  * A game is a reason to be quiet for everything else, and this is the one thing that goes on in it: only for
  * osu!, without a voice, and during a play without a bubble, a step, or a jump.
  */
-import type { BeatEstimate, MusicEvent, OsuCue, OsuScreen } from '../../shared/desk'
+import type { BeatEstimate, MusicEnergy, MusicEvent, OsuCue, OsuScreen } from '../../shared/desk'
 import type { AccompanyAct, ActionName, GrooveMove } from '../../shared/performances'
 import type { Clock, TimerHandle } from '../ports'
 import type { Performance } from '../triggers'
@@ -36,7 +36,10 @@ export const STEP_MS = 500
 export const QUIET_MIN_MS = 7000
 export const QUIET_MAX_MS = 16_000
 
-const MUSIC_LEVEL = 1
+const BIG_GAP_MS = 45_000
+const LIVELY_MS = 90_000
+const LIVELY_MOVES: readonly GrooveMove[] = ['step', 'nod', 'shoulder']
+const LIVELY_SEATED: readonly GrooveMove[] = ['nod', 'shoulder']
 const PLAY_LEVEL = 0.3
 const STANDING_MOVES: readonly GrooveMove[] = ['nod', 'sway', 'tap', 'shoulder']
 const SITTING_MOVES: readonly GrooveMove[] = ['seat', 'sway', 'nod']
@@ -107,6 +110,11 @@ export class Accompany {
   private trackAt = 0
   private bigAt = 0
   private lastBig: Big | undefined
+  private lastBigAt = -Infinity
+  private energy: MusicEnergy | undefined
+  private pendingEnergy: { energy: MusicEnergy, timer: TimerHandle } | undefined
+  private easeAt = Infinity
+  private seated = false
   private faceAt = 0
 
   private osu: { screen: OsuScreen, move: boolean } = { screen: 'none', move: true }
@@ -149,6 +157,10 @@ export class Accompany {
     const changed = (next === undefined) !== (this.kept === undefined)
     this.kept = next && { estimate: next, at: this.host.clock.now() }
     this.host.keepBeat(next)
+    if (!next)
+      this.clearEnergy()
+    else if (next.energy)
+      this.followEnergy(next.energy, next.in)
     if (!changed)
       return
     // The quiet things start anew after a beat, and do not follow close on it.
@@ -157,7 +169,50 @@ export class Accompany {
     this.apply()
   }
 
+  private followEnergy(energy: MusicEnergy, delay: number): void {
+    // Keep the announced landing. A slow output device can place it several
+    // reports ahead, so re-arming on each report would postpone it forever.
+    if (this.pendingEnergy?.energy === energy)
+      return
+    this.cancelChange()
+    if (this.energy === energy)
+      return
+    if (this.energy === undefined) {
+      // The first move already enters on a strong beat. No chorus on acquisition.
+      this.energy = energy
+      this.easeAt = energy === 'lively' ? this.host.clock.now() + LIVELY_MS : Infinity
+      return
+    }
+    const timer = this.host.clock.setTimeout(this.host.guard('music-energy', () => {
+      this.pendingEnergy = undefined
+      if (this.kept?.estimate.energy !== energy)
+        return
+      const now = this.host.clock.now()
+      this.energy = energy
+      this.easeAt = energy === 'lively' ? now + LIVELY_MS : Infinity
+      this.segment = undefined
+      if (energy === 'lively' && this.listening && !this.inOsu && now >= this.movesAt)
+        this.highlight()
+      this.apply()
+    }), Math.max(0, delay))
+    this.pendingEnergy = { energy, timer }
+  }
+
+  private cancelChange(): void {
+    if (this.pendingEnergy)
+      this.host.clock.clearTimeout(this.pendingEnergy.timer)
+    this.pendingEnergy = undefined
+  }
+
+  private clearEnergy(): void {
+    this.cancelChange()
+    this.energy = undefined
+    this.easeAt = Infinity
+    this.segment = undefined
+  }
+
   dispose(): void {
+    this.clearEnergy()
     this.stopSteps()
     this.clear(this.musicSteps)
     this.clear(this.osuSteps)
@@ -175,6 +230,7 @@ export class Accompany {
 
   /** A new page of the stage knows nothing of what was sent. */
   reset(): void {
+    this.clearEnergy()
     this.kept = undefined
     this.sent = NO_GROOVE
     this.sentPlaying = false
@@ -232,6 +288,7 @@ export class Accompany {
   }
 
   private newTrack(now: number): void {
+    this.clearEnergy()
     this.trackAt = now
   }
 
@@ -273,7 +330,7 @@ export class Accompany {
       this.step()
       const now = this.host.clock.now()
       if (now >= this.movesAt && this.osu.screen === 'none' && !this.host.still()) {
-        if (now >= this.bigAt) {
+        if (now >= this.bigAt && now - this.lastBigAt >= BIG_GAP_MS) {
           this.big()
         }
         else if (!this.kept && now >= this.quietAt) {
@@ -294,32 +351,42 @@ export class Accompany {
     this.stepTimer = undefined
   }
 
-  /**
-   * The move of now: each for 8 to 16 beats, never the same twice in a row, with a rest between. Without a
-   * beat there is none.
-   */
+  /** The stage times the entrance and exit of each move to the strong beats. */
   private current(): GrooveState {
     const now = this.host.clock.now()
     if (!this.kept) {
       this.segment = undefined
       return NO_GROOVE
     }
+    const beat = this.kept.estimate.period
+    const seated = this.host.sitting()
+    const quiet = this.energy === 'quiet'
+    const lively = this.energy === 'lively'
+    if (this.seated !== seated) {
+      this.seated = seated
+      this.segment = undefined
+    }
+    if (now >= this.easeAt) {
+      this.segment = { move: 'none', until: now + 8 * beat }
+      this.easeAt = this.segment.until + LIVELY_MS
+    }
     if (!this.segment || now >= this.segment.until) {
-      const beat = this.kept.estimate.period
       if (this.segment && this.segment.move !== 'none') {
-        this.segment = { move: 'none', until: now + beat * Math.round(this.between(REST_MIN_BEATS, REST_MAX_BEATS)) }
+        const rest = quiet ? this.between(6, 10) : lively ? 1 : this.between(REST_MIN_BEATS, REST_MAX_BEATS)
+        this.segment = { move: 'none', until: now + beat * Math.round(rest) }
       }
       else {
-        const moves = (this.host.sitting() ? SITTING_MOVES : STANDING_MOVES).filter(move => move !== this.lastMove)
-        const move = this.one(moves)
+        const pool = lively ? (seated ? LIVELY_SEATED : LIVELY_MOVES) : (seated ? SITTING_MOVES : STANDING_MOVES)
+        const move = quiet ? (seated ? 'seat' : 'sway') : this.one(pool.filter(move => move !== this.lastMove))
+        const length = quiet ? 8 : this.between(SEGMENT_MIN_BEATS, SEGMENT_MAX_BEATS)
         this.lastMove = move
-        this.segment = { move, until: now + beat * Math.round(this.between(SEGMENT_MIN_BEATS, SEGMENT_MAX_BEATS)) }
+        this.segment = { move, until: now + beat * Math.round(length) }
       }
     }
     // In steps of a tenth, so that a new message is not needed all the time.
     const relax = Math.floor(Math.min(1, (now - this.trackAt) / RELAX_MS) * 10) / 10
     const { move } = this.segment
-    return move === 'none' ? NO_GROOVE : { move, level: MUSIC_LEVEL, relax }
+    return move === 'none' ? NO_GROOVE : { move, level: quiet ? 0.5 : 1, relax }
   }
 
   /** She listens: her head to one side and then to the other, or a smile, with no pace of its own. */
@@ -353,8 +420,12 @@ export class Accompany {
       bliss: { face: 'bliss', holdMs: 6000 },
     }
     const run = (): void => {
-      if (!this.host.still())
-        this.host.perform(performances[big], false)
+      if (this.host.still() || this.inOsu || this.host.clock.now() - this.lastBigAt < BIG_GAP_MS)
+        return
+      if (big === 'spin' && (!this.kept || this.host.sitting()))
+        return
+      this.lastBigAt = this.host.clock.now()
+      this.host.perform(performances[big], false)
     }
     if (!this.kept) {
       run()
@@ -363,6 +434,19 @@ export class Accompany {
     const round = this.kept.estimate.period * 2
     const toStrong = this.kept.estimate.in - (this.host.clock.now() - this.kept.at)
     this.later(this.musicSteps, ((toStrong % round) + round) % round, run)
+  }
+
+  /** Already on a strong beat. Leave the independent three-to-six-minute timer alone. */
+  private highlight(): void {
+    const now = this.host.clock.now()
+    if (now - this.lastBigAt < BIG_GAP_MS)
+      return
+    this.lastBigAt = now
+    this.faceAt = now + FACE_RENEW_MS
+    if (this.host.sitting())
+      this.host.perform({ face: 'bliss', holdMs: 5000, plain: true, mark: 'note' }, false)
+    else
+      this.host.perform({ face: 'smile', action: this.host.random() < 0.5 ? 'spin' : 'hopTwice' }, false)
   }
 
   // ---------------------------------------------------------------------------
@@ -512,6 +596,7 @@ export class Accompany {
       this.host.listenBeats(listen)
       // Not by `beat`, which would come back here.
       if (!listen && this.kept) {
+        this.clearEnergy()
         this.kept = undefined
         this.quietAt = this.host.clock.now() + this.between(QUIET_MIN_MS, QUIET_MAX_MS)
         this.host.keepBeat(undefined)
@@ -519,7 +604,7 @@ export class Accompany {
     }
     let groove = NO_GROOVE
     if (joins)
-      groove = { move: 'nod', level: PLAY_LEVEL, relax: 0 }
+      groove = { move: 'nod', level: this.energy === 'quiet' ? 0.22 : this.energy === 'normal' ? 0.26 : PLAY_LEVEL, relax: 0 }
     else if (this.osu.screen === 'none' && this.music === 'playing' && this.host.clock.now() >= this.movesAt && !this.host.still())
       groove = this.current()
     // After a break she starts with a new move, and not with the rest of the old one.

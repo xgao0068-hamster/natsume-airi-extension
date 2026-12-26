@@ -219,6 +219,20 @@ describe('when the sound is listened to', () => {
     expect(t.beats.at(-1)).toBeUndefined()
   })
 
+  it('does not count speech or a brief loud passage toward two bars of new energy', () => {
+    const t = world()
+    t.listener.want(true)
+    t.granted()
+    t.play(10, 0.55)
+    expect(t.beats.at(-1)?.energy).toBe('quiet')
+    t.listener.hold(8000)
+    t.play(8, 3)
+    t.play(3, 3)
+    expect(t.beats.at(-1)?.energy).toBe('quiet')
+    t.play(9, 3)
+    expect(t.beats.at(-1)?.energy).toBe('normal')
+  })
+
   it('gives up after a few failures, until it is asked anew', () => {
     const t = world()
     t.listener.want(true)
