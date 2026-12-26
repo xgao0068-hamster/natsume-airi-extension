@@ -55,6 +55,36 @@ const cloth = createClothDeform({
 }, { puff: 0.4, sway: 2, hair: 0 }, 1)
 
 describe('standing turn seams (PRO-1495)', () => {
+  it('keeps the side bodice rigid, the apron attached and the heel planted during a dip', () => {
+    const ids = ['ArtMeshTopwear', 'ArtMeshBottomwear3', 'ArtMeshLayer']
+    const vertices = [
+      new Float32Array([0, 0.06, 0, -0.03, 0.12, -0.15]),
+      new Float32Array([0.12, -0.15, 0.22, -0.46]),
+      new Float32Array([-0.05, -0.61]),
+    ]
+    const core = {
+      getDrawableCount: () => ids.length,
+      getDrawableId: (i: number) => ids[i],
+      getDrawableVertices: (i: number) => vertices[i],
+    }
+    const skeleton = measureSkeleton(core, 'standing', false)
+    const parts = ids.map(id => partOfMesh(id, 'standing', false))
+    // A model parameter turns the shoulder while the shared edge stays put.
+    vertices[0][0] += 0.015
+    const figure = createDeform(spec, 0.03, 12, 10)
+    const heel = vertices[2].slice()
+    const at = (i: number, j: number) => apply(matrix, vertices[i][j * 2], vertices[i][j * 2 + 1])
+    const hem = at(1, 1)
+    createMeshBender()(core, matrix, dressDeform(parts, figure, undefined), () => {
+      const shoulder = at(0, 0)
+      const chest = at(0, 1)
+      expect(Math.hypot(shoulder.x - chest.x, shoulder.y - chest.y)).toBeCloseTo(0.09 * matrix.a, 4)
+      expect(at(0, 2)).toEqual(at(1, 0))
+      expect(at(1, 1).y - hem.y).toBeCloseTo(12, 4)
+      expect(vertices[2]).toEqual(heel)
+    }, skeleton(matrix, undefined))
+  })
+
   it.each(standing.angles)('keeps adjacent skirt edges within 0.3 px throughout a turn from $key', ({ key, yaw_deg: yaw }) => {
     const edges = seams[key as keyof typeof seams]
     const ids = edges.flatMap(([a, b]) => ['ArtMesh' + a, 'ArtMesh' + b])

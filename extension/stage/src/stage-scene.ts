@@ -888,7 +888,8 @@ export class StageScene {
     this.prepareSheen(loaded, images)
     await pause()
     const drawables = core as unknown as ClothCore
-    loaded.bodyParts = Array.from({ length: drawables.getDrawableCount() }, (_, drawable) => partOfMesh(String(drawables.getDrawableId(drawable)), loaded.pose))
+    const front = loaded.angle.yawDeg === 0
+    loaded.bodyParts = Array.from({ length: drawables.getDrawableCount() }, (_, drawable) => partOfMesh(String(drawables.getDrawableId(drawable)), loaded.pose, front))
     const clothes = clothRuleOf(loaded.pose)
     if (clothes) {
       ;(core as unknown as { update: () => void }).update()
@@ -985,7 +986,7 @@ export class StageScene {
     })
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     ;(core as unknown as { update: () => void }).update()
-    const skeleton = measureSkeleton(drawables, loaded.pose, loaded.angle.yawDeg === 0)
+    const skeleton = measureSkeleton(drawables, loaded.pose, front)
     const draw = internalModel.draw.bind(internalModel)
     const memory = createBendMemory()
     /** Whether the last bend was left out. */

@@ -43,6 +43,11 @@ export function measureSkeleton(core: Core, pose: string, front: boolean) {
     else if (front && /^ArtMesh(?:Bottomwear|Neckwear\w*)$/.test(id)) {
       torso.set(i, core.getDrawableVertices(i).slice())
     }
+    else if (!front && pose === 'standing' && /^ArtMeshBottomwear/.test(id)) {
+      // Apron and sash overlap Topwear. Blend out the same correction on
+      // both sides of the seam, but only use the bodice to measure it.
+      torso.set(i, core.getDrawableVertices(i).slice())
+    }
     else if (front && pose !== 'carry' && pose !== 'sit' && /^ArtMesh(?:Legwear|Footwear)/.test(id)) {
       planted.set(i, core.getDrawableVertices(i).slice())
     }
