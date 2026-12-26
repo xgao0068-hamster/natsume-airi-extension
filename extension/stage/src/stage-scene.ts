@@ -956,7 +956,7 @@ export class StageScene {
       for (const [index, id] of EYE_OPEN.entries())
         core.setParameterValueById(id, loaded.lids[index]!.step(core.getParameterValueById(id), this.frameTime))
       // Last, so that nothing goes past what the art of the pose can show.
-      clampPose(core, air ? AIR_LIMITS : limitsOf(loaded.pose))
+      air ? clampPose(core, AIR_LIMITS) : this.performer.limitPose(core, this.frameTime, limitsOf(loaded.pose))
       // Then the two models of a change into or out of a gesture stand at the same angles.
       if (sharesPlace(loaded.pose, loaded.angle.switchId)) {
         const change = this.crossfader.layers
