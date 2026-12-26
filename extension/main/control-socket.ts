@@ -27,8 +27,10 @@ export interface ControlSocketOptions {
   readAiriState?: () => Promise<AiriChatState>
   /** Answers `falls`. Without it the list is empty. */
   readFalls?: () => readonly FallEntry[]
-  /** Answers `moved`. Without it the list is empty. */
+  /** Read-only snapshot shared by both queries. */
   readMoved?: () => readonly string[]
+  /** Only the original Hammerspoon request confirms the handoff. */
+  onMoved?: (items: readonly string[]) => void
   /** Answers `stage-process`: the process id of her page, when she has one. */
   readStageProcess?: () => number | undefined
   /** Answers `stage-stats`, after the time that the stage counts for. `undefined` when it cannot. */
@@ -268,8 +270,11 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
             .then(stats => reply(socket, stats ? { ok: true, stats } : { ok: false, reason: 'not-ready' }))
           continue
         }
-        if (parsed.value.type === 'moved') {
-          reply(socket, { ok: true, moved: options.readMoved?.() ?? [] })
+        if (parsed.value.type === 'moved' || parsed.value.type === 'moved-status') {
+          const moved = options.readMoved?.() ?? []
+          if (parsed.value.type === 'moved')
+            options.onMoved?.(moved)
+          reply(socket, { ok: true, moved })
           continue
         }
         const done = options.onCommand(parsed.value)

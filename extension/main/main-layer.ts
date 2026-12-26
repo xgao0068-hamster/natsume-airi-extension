@@ -1818,12 +1818,19 @@ export class MainLayer {
       readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
       readStageStats: () => this.readStageStats(),
       readMoved: () => {
-        const moved: MovedItem[] = [...this.speech?.taken() ?? [], ...(this.choiceTaken ? ['choice' as const] : []), ...this.desk?.taken() ?? []]
-        this.desk?.told(moved)
-        const listening = this.listen?.taken() ?? []
-        this.listen?.told(listening)
-        const menu = this.menuOwned(this.desk?.taken() ?? []) ? ['menu-own' as const] : []
-        return [...moved, ...this.settings?.taken() ?? [], ...listening, ...menu]
+        const desk = this.desk?.taken() ?? []
+        return [
+          ...this.speech?.taken() ?? [],
+          ...(this.choiceTaken ? ['choice'] : []),
+          ...desk,
+          ...this.settings?.taken() ?? [],
+          ...this.listen?.taken() ?? [],
+          ...(this.menuOwned(desk) ? ['menu-own'] : []),
+        ]
+      },
+      onMoved: (items) => {
+        this.desk?.told(items)
+        this.listen?.told(items)
       },
       readPlaces: () => this.roaming?.status() ?? { places: [], stay: false },
       readBeats: () => ({

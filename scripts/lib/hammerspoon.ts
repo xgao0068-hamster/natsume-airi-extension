@@ -7,9 +7,11 @@
  * `on` needs neither AIRI nor the extension.
  */
 import { execFile } from 'node:child_process'
+import { createConnection } from 'node:net'
 
 import { resolveBodyOwner } from '../../extension/main/body-owner'
 import { MOVED_ITEMS } from '../../extension/main/moved'
+import { errorCode } from '../../extension/main/ports'
 
 /**
  * Everything that must be taken over. `listen` is named here by itself, so that nothing is retired while
@@ -19,6 +21,8 @@ export const REQUIRED_ITEMS: readonly string[] = [...new Set<string>([...MOVED_I
 
 /** `core/retired.lua` looks for the same name. */
 export const OFF_FILE = 'hammerspoon-off'
+// Only OFF_FILE suppresses startup. Renaming it keeps the original value across retries.
+const RESTORE_FILE = 'hammerspoon-restore'
 /** The command line tool inside the application, for a Mac whose PATH has no `hs`. */
 export const BUNDLED_HS = '/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs'
 /** `hs.application:kill()` on itself: it quits as from its menu, and no permission prompt comes. */
@@ -27,6 +31,44 @@ const RELOAD_LUA = 'hs.timer.doAfter(0.3, hs.reload)'
 const RUN_MS = 15_000
 const WAIT_MS = 500
 const TRIES = 30
+
+const ASK_MS = 5000
+const MAX_REPLY = 64 * 1024
+
+type MovedReply = readonly string[] | 'unsupported' | undefined
+
+export function askMoved(socketPath: string): Promise<MovedReply> {
+  return new Promise((resolve) => {
+    const socket = createConnection(socketPath)
+    let text = ''
+    const done = (moved?: MovedReply): void => {
+      socket.destroy()
+      resolve(moved)
+    }
+    socket.setTimeout(ASK_MS, () => done())
+    socket.on('error', () => done())
+    socket.on('close', () => done())
+    socket.on('connect', () => socket.write('{"v":1,"type":"moved-status"}\n'))
+    socket.on('data', (chunk) => {
+      text += chunk.toString('utf8')
+      const end = text.indexOf('\n')
+      if (end < 0) {
+        if (text.length > MAX_REPLY)
+          done()
+        return
+      }
+      try {
+        const reply = JSON.parse(text.slice(0, end)) as { ok?: unknown, reason?: unknown, moved?: unknown }
+        if (reply.ok === false && reply.reason === 'invalid')
+          return done('unsupported')
+        done(reply.ok === true && Array.isArray(reply.moved) ? reply.moved.filter((item): item is string => typeof item === 'string') : undefined)
+      }
+      catch {
+        done()
+      }
+    })
+  })
+}
 
 export interface Ran {
   /** The exit code. `undefined`: the program could not be started. */
@@ -37,10 +79,11 @@ export interface Ran {
 export interface SwitchDeps {
   /** `~/Library/Application Support/natsume`. */
   dir: string
-  /** The answer to `moved` of the running extension. `undefined`: nobody answered. */
-  askMoved: () => Promise<readonly string[] | undefined>
+  /** The answer to `moved-status` of the running extension. `undefined`: nobody answered. */
+  askMoved: () => Promise<MovedReply>
   readText: (path: string) => Promise<string>
   writeText: (path: string, text: string) => Promise<void>
+  rename: (from: string, to: string) => Promise<void>
   remove: (path: string) => Promise<void>
   run: (program: string, args: readonly string[]) => Promise<Ran>
   sleep: (ms: number) => Promise<void>
@@ -60,27 +103,33 @@ export function runProgram(program: string, args: readonly string[], timeoutMs =
   })
 }
 
-const path = (deps: SwitchDeps, name: string): string => `${deps.dir}/${name}`
+const path = (deps: Pick<SwitchDeps, 'dir'>, name: string): string => `${deps.dir}/${name}`
 
-async function read(deps: SwitchDeps, name: string): Promise<string | undefined> {
+async function readMarker(deps: SwitchDeps, name: typeof OFF_FILE | typeof RESTORE_FILE): Promise<string | undefined> {
   try {
     return await deps.readText(path(deps, name))
   }
-  catch {
+  catch (error) {
+    if (errorCode(error) !== 'ENOENT')
+      throw error
     return undefined
   }
 }
 
 /** What still keeps Hammerspoon in use, in words. Empty: it can be retired. */
-export async function check(deps: SwitchDeps): Promise<string[]> {
+export async function check(deps: Pick<SwitchDeps, 'dir' | 'readText' | 'askMoved'>): Promise<string[]> {
   const out: string[] = []
   const body = await resolveBodyOwner(path(deps, 'body-owner'), deps.readText)
   if (!body.openWindow)
     out.push('桌面上的她还归 Hammerspoon（body-owner 不是 extension）')
-  const launcher = await read(deps, 'launcher-owner')
+  const launcher = await deps.readText(path(deps, 'launcher-owner')).catch(() => undefined)
   if (!launcher || launcher.length > 64 || launcher.trim() !== 'raycast')
     out.push('启动器还归 Hammerspoon（launcher-owner 不是 raycast）')
   const moved = await deps.askMoved()
+  if (moved === 'unsupported') {
+    out.push('当前夏目扩展不支持只读检查，请先升级扩展并重启 AIRI。')
+    return out
+  }
   if (!moved) {
     out.push('扩展没有回答：先打开 AIRI，确认夏目扩展已经启用')
     return out
@@ -104,8 +153,9 @@ async function hs(deps: SwitchDeps, code: string): Promise<string | undefined> {
   return ran.code === 0 ? ran.stdout.trim() : undefined
 }
 
-async function running(deps: SwitchDeps): Promise<boolean> {
-  return (await deps.run('/usr/bin/pgrep', ['-x', 'Hammerspoon'])).code === 0
+async function running(deps: SwitchDeps): Promise<boolean | undefined> {
+  const { code } = await deps.run('/usr/bin/pgrep', ['-x', 'Hammerspoon'])
+  return code === 0 ? true : code === 1 ? false : undefined
 }
 
 async function until(deps: SwitchDeps, done: () => Promise<boolean>): Promise<boolean> {
@@ -122,9 +172,35 @@ async function autoLaunch(deps: SwitchDeps, set?: boolean): Promise<boolean | un
   return answer === 'true' ? true : answer === 'false' ? false : undefined
 }
 
-/** Retires Hammerspoon. `false`: nothing was changed, or what was changed was put back. */
+async function setAutoLaunch(deps: SwitchDeps, value: boolean): Promise<boolean> {
+  await autoLaunch(deps, value)
+  return await autoLaunch(deps) === value
+}
+
+function validRecord(record: string): boolean {
+  return /^autoLaunch=(true|false)$/.test(record.trim())
+}
+
+/** Roll back only a new retirement. A previous one belongs to the earlier caller. */
+async function failedOff(deps: SwitchDeps, reason: string, fresh: boolean): Promise<false> {
+  deps.say(reason)
+  if (!fresh)
+    deps.say('停用未完成，已保留原停用标记。请重试 off，或用 on 恢复。')
+  else if (await on(deps))
+    deps.say('本次停用已回滚，可以重试 off。')
+  return false
+}
+
 export async function off(deps: SwitchDeps): Promise<boolean> {
-  const kept = await read(deps, OFF_FILE)
+  if (await readMarker(deps, RESTORE_FILE) !== undefined) {
+    deps.say('上次恢复未完成，请先重试 on。')
+    return false
+  }
+  const kept = await readMarker(deps, OFF_FILE)
+  if (kept !== undefined && !validRecord(kept)) {
+    deps.say('停用标记损坏，无法确认原开机设置。什么都没改。')
+    return false
+  }
   if (kept === undefined) {
     const reasons = await check(deps)
     if (reasons.length > 0) {
@@ -134,7 +210,12 @@ export async function off(deps: SwitchDeps): Promise<boolean> {
       return false
     }
   }
-  if (!await running(deps)) {
+  const live = await running(deps)
+  if (live === undefined) {
+    deps.say('无法确认 Hammerspoon 是否在运行，什么都没改。')
+    return false
+  }
+  if (!live) {
     if (kept !== undefined) {
       deps.say('已经停用了，Hammerspoon 没在运行。')
       return true
@@ -150,23 +231,16 @@ export async function off(deps: SwitchDeps): Promise<boolean> {
   // The first `off` knows what to put back. A second one must not write over it.
   if (kept === undefined)
     await deps.writeText(path(deps, OFF_FILE), `autoLaunch=${before}\n`)
-  if (await autoLaunch(deps, false) !== false) {
-    if (kept === undefined) {
-      await deps.remove(path(deps, OFF_FILE))
-      await autoLaunch(deps, before)
-    }
-    deps.say('关不掉开机启动，已经改回原样。')
-    return false
-  }
+  if (!await setAutoLaunch(deps, false))
+    return failedOff(deps, '无法确认开机启动已关闭。', kept === undefined)
   deps.say('开机启动：已关。')
   await hs(deps, QUIT_LUA)
-  const gone = async (): Promise<boolean> => !await running(deps)
+  const gone = async (): Promise<boolean> => await running(deps) === false
   if (!await until(deps, gone)) {
-    await deps.run('/usr/bin/killall', ['Hammerspoon'])
-    if (!await until(deps, gone)) {
-      deps.say('Hammerspoon 退不掉。停用标记已经写好，手动退出它即可；再打开也不会起任何插件。')
-      return false
-    }
+    if (await running(deps) === true)
+      await deps.run('/usr/bin/killall', ['Hammerspoon'])
+    if (!await until(deps, gone))
+      return failedOff(deps, '无法确认 Hammerspoon 已退出。', kept === undefined)
   }
   deps.say('Hammerspoon：已退出。文件和设置都没删。退回：npx tsx scripts/hammerspoon.ts on')
   return true
@@ -174,31 +248,37 @@ export async function off(deps: SwitchDeps): Promise<boolean> {
 
 /** Starts Hammerspoon again, as it was before `off`. */
 export async function on(deps: SwitchDeps): Promise<boolean> {
-  const kept = await read(deps, OFF_FILE)
-  if (kept === undefined) {
+  const pending = await readMarker(deps, RESTORE_FILE)
+  const kept = await readMarker(deps, OFF_FILE)
+  const record = pending ?? kept
+  if (record === undefined) {
     deps.say('没有停用过（没有停用标记），什么都没改。')
     return true
   }
-  await deps.remove(path(deps, OFF_FILE))
-  if (await running(deps)) {
-    await hs(deps, RELOAD_LUA)
-    await deps.sleep(2 * WAIT_MS)
+  if ((pending !== undefined && kept !== undefined) || !validRecord(record)) {
+    deps.say('停用记录冲突或损坏，无法确认原开机设置。已保留记录，什么都没改。')
+    return false
   }
-  else {
+  const before = record.trim() === 'autoLaunch=true'
+  if (pending === undefined)
+    await deps.rename(path(deps, OFF_FILE), path(deps, RESTORE_FILE))
+
+  // init.lua makes IPC available even when retired. Only a normal startup loads core.
+  const ready = async () => await hs(deps, 'return core and "ready" or "waiting"') === 'ready'
+  const live = await running(deps)
+  if (live === false)
     await deps.run('/usr/bin/open', ['-g', '-a', 'Hammerspoon'])
-  }
-  if (!await until(deps, async () => await hs(deps, 'return "ready"') === 'ready')) {
-    deps.say('停用标记已经删掉，但 Hammerspoon 没起来：手动打开它，再在它的设置里打开开机启动。')
+  else if (live && !await ready())
+    await hs(deps, RELOAD_LUA)
+  if (!await until(deps, ready)) {
+    deps.say('恢复未完成，Hammerspoon 尚未就绪。已保留原开机设置，请重试 on。')
     return false
   }
-  if (kept.trim() === 'autoLaunch=false') {
-    deps.say('Hammerspoon：已起来。停用前没开开机启动，保持关着。')
-    return true
-  }
-  if (await autoLaunch(deps, true) !== true) {
-    deps.say('Hammerspoon 已起来，但开机启动没打开：在它的设置里手动打开。')
+  if (await autoLaunch(deps) !== before && !await setAutoLaunch(deps, before)) {
+    deps.say('恢复未完成，Hammerspoon 已起来，但无法确认开机设置已恢复。请重试 on。')
     return false
   }
-  deps.say('Hammerspoon：已起来，开机启动已开。')
+  await deps.remove(path(deps, RESTORE_FILE))
+  deps.say(before ? 'Hammerspoon：已起来，开机启动已开。' : 'Hammerspoon：已起来。停用前没开开机启动，保持关着。')
   return true
 }
