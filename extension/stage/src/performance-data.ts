@@ -555,12 +555,11 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
   }),
   stepDance: action('stepDance', '左右小碎步', {
     ...acting('stepDance', [0, 'smile'], [0.24, 'bliss'], [0.62, 'wink'], [0.82, 'serious']),
-    headZ: keys([0.23, 0.1], [0.35, -0.1], [0.47, 0.1], [0.59, -0.1], [0.71, 0.12], [0.83, 0]),
     bodyX: keys([0.19, -0.48], [0.31, 0.48], [0.43, -0.48], [0.55, 0.48], [0.67, -0.55], [0.79, 0.1]),
     armL: keys([0.19, 0.7], [0.31, -0.5], [0.43, 0.7], [0.55, -0.5], [0.67, 0.9]),
     armR: keys([0.19, -0.5], [0.31, 0.7], [0.43, -0.5], [0.55, 0.7], [0.67, -0.3]),
   }, {
-    sway: keys([0.08, 2], [0.19, -15], [0.31, 15], [0.43, -15], [0.55, 15], [0.67, -17], [0.78, 1]),
+    shift: keys([0.08, 0.34], [0.19, -2.55], [0.31, 2.55], [0.43, -2.55], [0.55, 2.55], [0.67, -2.89], [0.78, 0.17]),
     dip: keys([0.13, -0.006], [0.19, 0.043], [0.25, -0.006], [0.31, 0.043], [0.37, -0.006], [0.43, 0.043], [0.49, -0.006], [0.55, 0.043], [0.61, -0.007], [0.67, 0.051], [0.77, -0.003]),
   }, { mirror: true, bodyFirst: true, stiffness: 2, lively: true, cues: [[0.2, { mark: 'note' }]] }),
   fidget: action('fidget', '踮脚小跺步', {
@@ -602,11 +601,11 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
   hiccup: action('hiccup', '打嗝', {
     ...acting('hiccup', [0, 'blank'], [0.14, 'surprised'], [0.34, 'puzzled'], [0.64, 'aggrieved'], [0.82, 'serious']),
     headY: keys([0.1, -0.15], [0.15, 0.55], [0.24, -0.1], [0.38, -0.15], [0.43, 0.6], [0.52, -0.1], [0.66, -0.15], [0.71, 0.75], [0.8, -0.2]),
-    headZ: keys([0.34, 0.3], [0.56, -0.35], [0.82, 0.2], [0.92, 0.2]),
     bust: keys([0.15, 0.9], [0.24, -0.2], [0.43, 0.9], [0.52, -0.2], [0.71, 1], [0.8, -0.3]),
     armL: keys([0.15, 0.5], [0.24, 0], [0.43, 0.6], [0.52, 0], [0.71, 0.8]),
     armR: keys([0.15, 0.5], [0.24, 0], [0.43, 0.6], [0.52, 0], [0.71, 0.8]),
   }, {
+    shift: keys([0.34, 1.3], [0.56, -1.5], [0.82, 0.9], [0.92, 0.9]),
     lift: keys([0.11, 0], [0.15, 0.035], [0.2, 0], [0.39, 0], [0.43, 0.04], [0.48, 0], [0.67, 0], [0.71, 0.055], [0.77, 0]),
     dip: keys([0.11, 0.016], [0.15, -0.015], [0.21, 0.029], [0.27, 0], [0.39, 0.016], [0.43, -0.016], [0.49, 0.033], [0.55, 0], [0.67, 0.019], [0.71, -0.019], [0.78, 0.039], [0.86, -0.003]),
   }, { stiffness: 2.8, lively: true, cues: [[0.14, { say: '嗝' }], [0.42, { say: '嗝' }], [0.7, { say: '嗝！' }]] }),
@@ -670,14 +669,13 @@ const ACTS: Readonly<Record<ActName, ActionDefinition>> = {
   squirm: action('squirm', '害羞扭来扭去', {
     ...acting('squirm', [0, 'surprised'], [0.14, 'shy'], [0.48, 'bliss'], [0.68, 'pout'], [0.84, 'serious']),
     headY: keys([0.16, -0.6], [0.66, -0.5], [0.8, 0.2], [0.9, 0]),
-    headZ: keys([0.18, 0.12], [0.34, 0.18], [0.58, 0.1], [0.77, -0.06]),
     headX: keys([0.23, -0.45], [0.45, -0.32], [0.57, 0.52], [0.71, 0.4], [0.87, 0]),
     bodyX: keys([0.26, 0.8], [0.4, -0.8], [0.54, 0.8], [0.68, -0.7], [0.8, 0.15]),
     armL: keys([0.26, 0.6], [0.4, -0.4], [0.54, 0.6], [0.68, -0.4]),
     armR: keys([0.26, -0.4], [0.4, 0.6], [0.54, -0.4], [0.68, 0.6]),
     gazeX: keys([0.2, -0.7], [0.44, -0.6], [0.5, 0.2], [0.68, 0.8], [0.82, 0]),
   }, {
-    sway: keys([0.12, 1], [0.26, -13], [0.4, 12], [0.54, -12], [0.68, 10], [0.84, 0]),
+    shift: keys([0.12, 0.17], [0.26, -2.27], [0.4, 2.1], [0.54, -2.1], [0.68, 1.75], [0.84, 0]),
     dip: keys([0.13, 0.037], [0.36, 0.023], [0.55, 0.04], [0.7, 0.029], [0.82, -0.007], [0.91, 0.005]),
   }, { mirror: true, bodyFirst: true, stiffness: 1.4, lively: true, cues: [[0.3, { mark: 'blush' }]] }),
   jumpBack: action('jumpBack', '吃惊往后蹦半步', {
@@ -732,13 +730,11 @@ type HandName = 'wave' | 'chin' | 'hips' | 'giggle' | 'shush' | 'readPaper' | 'h
 const HANDS: Readonly<Record<HandName, ActionDefinition>> = {
   wave: action('wave', GESTURES.wave.label, {
     gazeX: timed('wave', [75, 0.12], [440, 0]),
-    headZ: timed('wave', [560, 0.26], [1150, 0.21], [1750, 0.25], [2450, 0.13]),
     headY: timed('wave', [180, -0.05], [520, 0.1], [1400, 0.02], [1900, 0.08], [2600, 0]),
-    bodyZ: timed('wave', [420, -0.09], [1200, -0.05], [1900, -0.08], [2600, -0.02]),
   }, {
     // She presses down, springs up into the wave, and sways with its beats, each less than the one before.
     dip: timed('wave', [60, 0.03], [100, 0.03], [300, -0.012], [430, -0.01], [720, 0.004], [1050, -0.004], [1400, 0.005], [1800, -0.002], [2600, 0], [2760, 0.009], [2890, -0.002]),
-    sway: timed('wave', [160, -1.1], [480, 5.6], [800, -4.8], [1130, 4], [1470, -3.2], [1800, 2.3], [2190, -1.5], [2550, 0.8], [2810, -0.3]),
+    shift: timed('wave', [160, -0.35], [480, 2], [800, -1.7], [1130, 1.4], [1470, -1.1], [1800, 0.8], [2190, -0.5], [2550, 0.28], [2810, -0.1]),
   }, {
     // Happy, with her eyes shut in a smile for a moment in the middle.
     ownFace: {
@@ -966,7 +962,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     headX: keys([0.06, 0], [0.24, -1], [0.39, -0.95], [0.64, 1], [0.8, 0.95]),
     headY: keys([0.24, 0.24], [0.49, -0.18], [0.65, 0.28], [0.8, 0.22]),
   }, {
-    sway: keys([0.19, -14], [0.36, -13], [0.59, 14], [0.78, 13]),
+    shift: keys([0.19, -2.24], [0.36, -2.08], [0.59, 2.24], [0.78, 2.08]),
     dip: keys([0.07, 0.016], [0.22, -0.01], [0.48, 0.018], [0.62, -0.01], [0.9, 0.005]),
   }, { mirror: true, bodyFirst: true }),
   peek: action('peek', '偷看', { headX: hold(0.4, 0.3, 0.75), gazeX: hold(0.95, 0.2, 0.75), headZ: hold(0.55, 0.3, 0.75), bodyZ: hold(0.2, 0.3, 0.75), ...both('eyeOpen', hold(-0.2, 0.2, 0.75)) }, {
@@ -1012,6 +1008,7 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
     ...both('eyeOpen', hold(-0.95, 0.3, 0.7)),
   }, {
     // She draws a breath and grows, and then she lets go and sinks a little.
+    shift: keys([0.17, -0.4], [0.46, 1.1], [0.64, 0.8], [0.85, -0.3]),
     dip: keys([0.1, 0.016], [0.36, -0.02], [0.62, -0.018], [0.8, 0.026], [0.9, -0.003]),
     lift: keys([0.18, 0], [0.36, 0.02], [0.62, 0.016], [0.76, 0]),
   }),
@@ -1028,12 +1025,9 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
   }, {
     dip: timed('deepBreath', [1250, -0.02], [1650, -0.019], [2300, 0.034], [2580, 0.024], [2830, -0.004]),
   }),
-  sway: action('sway', '轻轻左右晃', {
-    bodyZ: keys([0.16, 0.62], [0.39, -0.62], [0.61, 0.52], [0.82, -0.36]),
-    headZ: keys([0.2, -0.17], [0.43, 0.17], [0.65, -0.14], [0.86, 0.1]),
-  }, {
-    sway: keys([0.15, 11], [0.38, -11], [0.6, 9], [0.81, -6]),
-    dip: keys([0.05, 0.012], [0.16, -0.006], [0.27, 0.014], [0.39, -0.006], [0.5, 0.012], [0.61, -0.005], [0.72, 0.009], [0.82, -0.004]),
+  sway: action('sway', '轻轻左右晃', {}, {
+    shift: keys([0.15, 2.81], [0.38, -2.81], [0.6, 2.29], [0.81, -1.53]),
+    dip: keys([0.05, 0.012], [0.16, -0.014], [0.27, 0.014], [0.39, -0.014], [0.5, 0.012], [0.61, -0.005], [0.72, 0.009], [0.82, -0.004]),
   }, { mirror: true, bodyFirst: true }),
   tiptoe: action('tiptoe', '踮一下', { bodyY: [[0, 0], [0.35, 0.95], [0.55, 0.8], [0.8, -0.2], [1, 0]], headY: peak(0.35, 0.4), armL: peak(0.6, 0.4), armR: peak(0.6, 0.4) }, {
     dip: keys([0.14, 0.03], [0.38, -0.02], [0.55, -0.018], [0.72, 0.023], [0.86, -0.003]),
@@ -1041,10 +1035,10 @@ export const ACTIONS: Readonly<Record<ActionName, ActionDefinition>> = Object.fr
   }),
   turnLeft: turn('turnLeft', '转身看左边', -1),
   turnRight: turn('turnRight', '转身看右边', 1),
-  dizzySway: action('dizzySway', '眩晕摇晃', { bodyZ: through(0.7, -0.7, 0.55, -0.4, 0.2), headZ: through(-0.65, 0.7, -0.55, 0.4, -0.2), headX: through(0.4, -0.4, 0.3, -0.25) }, {
-    // The bend and the height run a quarter apart, so the head draws circles.
-    bend: keys([0.12, 6], [0.37, -6], [0.62, 5], [0.85, -3.5]),
-    dip: keys([0.25, 0.023], [0.5, -0.007], [0.75, 0.016]),
+  dizzySway: action('dizzySway', '眩晕摇晃', { headX: through(0.4, -0.4, 0.3, -0.25) }, {
+    // The shift and the height run a quarter apart, so the head draws circles.
+    shift: keys([0.12, 2.61], [0.37, -2.61], [0.62, 2.17], [0.85, -1.52]),
+    dip: keys([0.25, 0.025], [0.5, -0.007], [0.75, 0.016]),
   }, { mirror: true }),
   stretch: action('stretch', '伸展身子', {
     // The standing art has no separate heels. Rise out of a knee dip with the toes still on the floor.

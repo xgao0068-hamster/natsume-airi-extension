@@ -41,7 +41,7 @@ function tops(frames: Array<GrooveFrame & { at: number }>, signal: (frame: Groov
 const off = (at: number, period: number): number => Math.abs((((at - STRONG_AT) % period) + period * 1.5) % period - period / 2)
 
 const headDown = (frame: GrooveFrame): number => -(frame.values.headY ?? 0)
-const bodyAside = (frame: GrooveFrame): number => Math.abs(frame.values.bodyZ ?? 0)
+const bodyAside = (frame: GrooveFrame): number => Math.abs(frame.body.shift ?? 0)
 
 describe('a move to a song', () => {
   it('is nothing until it is asked for', () => {
@@ -92,9 +92,9 @@ describe('a move to music (PRO-1272)', () => {
   }
   const most = (values: number[]) => Math.max(...values.map(Math.abs))
 
-  it('takes her head and body 1.7 times as far as before, and leaves a play and her arms as they were', () => {
-    expect(most(frames('sway', 1).map(frame => frame.values.bodyZ!))).toBeCloseTo(0.3 * 1.7, 2)
-    expect(most(frames('sway', 1).map(frame => frame.body.bend!))).toBeCloseTo(3 * 1.7, 1)
+  it('scales the weight transfer by 1.7 while preserving the arm and game amplitudes', () => {
+    expect(most(frames('sway', 1).map(frame => frame.body.shift!))).toBeCloseTo(1.4 * 1.7, 2)
+    expect(most(frames('sway', 1).map(frame => frame.body.bend ?? 0))).toBe(0)
     expect(most(frames('sway', 1).map(frame => frame.values.armL!))).toBeCloseTo(0.2, 2)
     expect(most(frames('nod', 0.3).map(frame => frame.values.headY!))).toBeCloseTo(0.35 * 0.3, 2)
     for (const move of ['tap', 'shoulder'] as const) {
@@ -104,21 +104,20 @@ describe('a move to music (PRO-1272)', () => {
   })
 
   it('gets a little softer as she relaxes, and stays well over what it was', () => {
-    const fresh = most(frames('sway', 1).map(frame => frame.body.bend!))
-    const relaxed = most(frames('sway', 1, 1).map(frame => frame.body.bend!))
+    const fresh = most(frames('sway', 1).map(frame => frame.body.shift!))
+    const relaxed = most(frames('sway', 1, 1).map(frame => frame.body.shift!))
     expect(relaxed).toBeLessThan(fresh)
-    expect(relaxed).toBeGreaterThan(3 * 1.35)
+    expect(relaxed).toBeGreaterThan(1.4 * 1.35)
   })
 
   it('keeps her head so close to her body from side to side that both land as one (PRO-1346)', () => {
     for (const move of ['sway', 'seat'] as const) {
       const found = frames(move, 1)
       const body = tops(found, bodyAside, 0.2)
-      const head = tops(found, frame => Math.abs(frame.values.headZ ?? 0), 0.1)
       expect(body.length, move).toBeGreaterThan(5)
-      for (const at of body) {
-        const late = Math.min(...head.map(other => Math.abs(other - at)))
-        expect(late, move).toBeLessThanOrEqual(40)
+      for (const frame of found) {
+        expect(frame.values.headZ ?? 0).toBe(0)
+        expect(frame.values.bodyZ ?? 0).toBe(0)
       }
     }
   })
@@ -156,7 +155,12 @@ describe('a move on the beat of the song', () => {
     }
   })
 
-  it('sways over eight beats at normal size without bouncing on the accents', () => {
+  it('sways over eight beats at 55 percent without bouncing on the accents', () => {
+    function runNormal(move: GrooveMove) {
+      const groove = createGroove()
+      groove.set({ move, level: 1, relax: 0 })
+      return run(groove, 0, 14_000, { period: 500 })
+    }
     for (const move of ['sway', 'seat'] as const) {
       const groove = createGroove()
       groove.set({ move, level: 1, relax: 0, energy: 'quiet' })
@@ -165,7 +169,7 @@ describe('a move on the beat of the song', () => {
       expect(peaks.length).toBeGreaterThan(5)
       for (let i = 1; i < peaks.length; i++)
         expect(peaks[i]! - peaks[i - 1]!).toBe(2000)
-      expect(Math.max(...frames.map(bodyAside))).toBeGreaterThan(0.5)
+      expect(Math.max(...frames.map(bodyAside))).toBeCloseTo(Math.max(...runNormal(move).map(bodyAside)) * 0.55, 2)
     }
   })
 
@@ -187,10 +191,10 @@ describe('a move on the beat of the song', () => {
     const frames = run(groove, 0, 3990, { period: 500 })
     groove.set({ move: 'none', level: 0, relax: 0 })
     frames.push(...run(groove, 4000, 3000, { period: 500 }))
-    const weight = frames.map(frame => frame.body.sway ?? 0)
-    expect(Math.max(...weight)).toBeCloseTo(10.5, 1)
+    const weight = frames.map(frame => frame.body.shift ?? 0)
+    expect(Math.max(...weight)).toBeCloseTo(2.5, 1)
     expect(Math.max(...frames.map(frame => frame.body.dip ?? 0))).toBeCloseTo(0.03, 3)
-    expect(Math.min(...weight)).toBeLessThan(-5)
+    expect(Math.min(...weight)).toBeLessThan(-2)
     for (const frame of frames)
       expect([frame.body.x, frame.body.lift, frame.body.tilt].every(value => !value)).toBe(true)
     const landings = tops(frames, bodyAside, 0.04)

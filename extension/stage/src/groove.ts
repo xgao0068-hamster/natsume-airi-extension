@@ -47,8 +47,6 @@ const QUIET_LEVEL = 0.3
 /** How much larger her head and body go to music (PRO-1272), and how much of that leaves as she relaxes. */
 const MUSIC_MORE = 0.7
 const MUSIC_SOFTER = 0.3
-/** How late her head comes after her body in a move from side to side, to music. Both still land as one. */
-const HEAD_LAG_MS = 30
 /** From the step of a frame until it is seen: the moves are drawn this far ahead. */
 export const DISPLAY_LEAD_MS = 20
 /** What music does not make larger: her arms, and what would take her feet off their place. */
@@ -65,9 +63,8 @@ const PHASE_TAU_MS = 250
 
 /**
  * `beat` is a whole number on each beat, an even one on a strong one, and there each move is farthest out.
- * `lag`: how late the head is, in beats.
  */
-type Shape = (beat: number, lag: number) => GrooveFrame
+type Shape = (beat: number) => GrooveFrame
 
 /** 0 to 1 and back within each beat, down quickly and up slowly, and 1 on the beat. */
 function pulse(beat: number): number {
@@ -83,39 +80,39 @@ const SHAPES: Readonly<Record<GrooveMove, Shape>> = Object.freeze({
     const down = pulse(beat)
     return { values: { headY: -0.35 * down, bodyY: -0.08 * down }, body: { dip: 0.007 * down } }
   },
-  sway: (beat: number, lag: number) => {
+  sway: (beat: number) => {
     const side = wave(beat, 4)
     return {
-      values: { bodyZ: 0.3 * side, headZ: 0.2 * wave(beat - lag, 4), armL: 0.2 * side, armR: -0.2 * side },
-      body: { bend: 3 * side },
+      values: { armL: 0.2 * side, armR: -0.2 * side },
+      body: { shift: 1.4 * side },
     }
   },
   tap: (beat: number) => {
     const up = pulse(beat)
     return {
       values: { headY: 0.32 * up, bodyY: 0.16 * up },
-      body: { dip: -0.01 * up, sway: 1.5 * wave(beat + 1, 4) },
+      body: { dip: -0.01 * up, shift: 0.8 * wave(beat + 1, 4) },
     }
   },
   shoulder: (beat: number) => {
     const side = wave(beat, 2)
     return {
-      values: { armL: 0.4 * Math.max(0, side), armR: 0.4 * Math.max(0, -side), bodyZ: 0.31 * side },
-      body: { sway: 2.4 * side, dip: -0.008 * side * side },
+      values: { armL: 0.4 * Math.max(0, side), armR: 0.4 * Math.max(0, -side) },
+      body: { shift: 1.2 * side, dip: -0.008 * side * side },
     }
   },
-  step: (beat: number, lag: number) => {
+  step: (beat: number) => {
     // Transfer weight over planted shoes. The knees give on each landing.
     const side = wave(beat, 2)
     return {
-      values: { bodyZ: 0.16 * side, headZ: -0.08 * wave(beat - lag, 2), armL: -0.28 * side, armR: 0.28 * side },
-      body: { sway: 10.5 * side, dip: 0.034 * side * side - 0.004 },
+      values: { armL: -0.28 * side, armR: 0.28 * side },
+      body: { shift: 2.5 * side, dip: 0.034 * side * side - 0.004 },
     }
   },
-  seat: (beat: number, lag: number) => {
+  seat: (beat: number) => {
     const side = wave(beat, 4)
     // The tilt is about the seat, so what hangs below it swings the other way.
-    return { values: { bodyZ: 0.34 * side, headZ: -0.12 * wave(beat - lag, 4) }, body: { tilt: 3.1 * side } }
+    return { values: {}, body: { shift: 0.9 * side } }
   },
 })
 
@@ -260,13 +257,13 @@ export function createGroove(options: { reducedMotion?: boolean } = {}) {
           continue
         }
         // Anchor the eight-beat wave to its first landing. Beat accents would
-        // put a faster pulse on top of it. Keep the head lag in milliseconds.
+        // put a faster pulse on top of it.
         const pace = state.slowAt === undefined ? 1 : 0.5
-        const shape = SHAPES[move]((beat - (state.slowAt ?? 0)) * pace, HEAD_LAG_MS * music / period * pace)
-        const amount = weight * scale * (state.slowAt === undefined ? strength : 1)
+        const shape = SHAPES[move]((beat - (state.slowAt ?? 0)) * pace)
+        const amount = weight * scale * (state.slowAt === undefined ? strength : 0.55)
         for (const [key, value] of Object.entries(shape.values) as Array<[keyof ChannelValues, number]>)
           frame.values[key] = (frame.values[key] ?? 0) + value * amount * (AS_THEY_ARE.has(key) ? relaxed : larger)
-        // The step already uses design points at 70% of the full dance.
+        // Leave room for the accent on each landing.
         const bodySize = move === 'step' ? Math.min(amount, 1.14) : amount * larger
         for (const [key, value] of Object.entries(shape.body) as Array<[keyof BodyValues, number]>)
           frame.body[key] = (frame.body[key] ?? 0) + value * (AS_THEY_ARE.has(key) ? amount * relaxed : bodySize)

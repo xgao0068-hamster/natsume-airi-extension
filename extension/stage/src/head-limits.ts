@@ -29,7 +29,7 @@ export function createHeadLimits() {
   let last: number | undefined
   let follow = 0
 
-  return (core: HandoverCore, nowMs: number, limits: Limits | undefined): void => {
+  return (core: HandoverCore, nowMs: number, limits: Limits | undefined, balance?: number): void => {
     // Two models in a fade share one head. Only the first advances the clock.
     const dt = last === undefined ? 1 / 60 : Math.max(0, Math.min(0.1, (nowMs - last) / 1000))
     last = nowMs
@@ -38,7 +38,12 @@ export function createHeadLimits() {
       const { id, speed, target } = axis
       const limit = Math.min(axis.limit, limits?.[id] ?? Infinity)
       if (dt > 0) {
-        const goal = softAngle(core.getParameterValueById(id), limit)
+        // A seated weight transfer rotates the whole model. Counter that
+        // rotation at the neck, through the usual limits. In the front mesh
+        // a ten-degree yaw also rolls the cheeks by about -2.3 degrees.
+        const goal = balance !== undefined && id === 'ParamAngleZ'
+          ? -balance + 0.23 * core.getParameterValueById('ParamBodyAngleX')
+          : softAngle(core.getParameterValueById(id), limit)
         const velocity = Math.max(-speed, Math.min(speed, (goal - target) / dt))
         // Exact exponential follower of a linear ramp. Its velocity averages the bounded ramp
         // velocities, so speed stays bounded and acceleration is at most 2 * speed / EASE_S.
@@ -54,7 +59,7 @@ export function createHeadLimits() {
     shown.set(core, angles)
     follow += (angles.ParamAngleZ - follow) * (1 - Math.exp(-dt / FOLLOW_S))
     const body = core.getParameterValueById('ParamBodyAngleZ')
-    core.setParameterValueById('ParamBodyAngleZ', body + 0.09 * follow)
+    core.setParameterValueById('ParamBodyAngleZ', balance === undefined ? body + 0.09 * follow : 0)
     clampPose(core, limits)
   }
 }

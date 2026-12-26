@@ -55,7 +55,7 @@ describe('the final head angles (PRO-1434)', () => {
           // As in the stage, add the beat before writing the front model (+/-30 degrees), then the breath.
           for (const [key, id] of AXES) {
             const sum = (frame[key] ?? 0) + (track[i][key] ?? 0)
-            values[id] = 30 * (Math.min(1, Math.max(-1, sum)) + (key === 'headX' ? 0 : air[key]))
+            values[id] = 30 * (Math.min(1, Math.max(-1, sum)) + (key === 'headY' ? air.headY : 0))
           }
           values.ParamBodyAngleZ = 0
           performer.limitPose(core, now, undefined)
@@ -152,6 +152,20 @@ describe('the final head angles (PRO-1434)', () => {
     }
     return { min: Math.min(...angles), max: Math.max(...angles) }
   }
+
+  it('counters the seat and model yaw without stacking body and head rolls', () => {
+    const { performer, core, values } = model()
+    for (let at = 0; at < 6000; at += DT) {
+      const tilt = 1.7 * Math.sin(at * Math.PI / 1000)
+      values.ParamBodyAngleX = 8 * Math.cos(at * Math.PI / 1000)
+      values.ParamAngleZ = 12
+      values.ParamBodyAngleZ = 10
+      performer.limitPose(core, at, undefined, tilt)
+      expect(values.ParamBodyAngleZ).toBe(0)
+      if (at > 200)
+        expect(Math.abs(tilt + values.ParamAngleZ - 0.23 * values.ParamBodyAngleX)).toBeLessThan(0.5)
+    }
+  })
 
   it('keeps the two tilts distinct, the nod deep and the shake two-sided', () => {
     expect(range('tiltLeft', 'ParamAngleZ').min).toBeLessThanOrEqual(-8)
