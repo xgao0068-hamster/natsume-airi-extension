@@ -97,9 +97,10 @@ describe('a move to music (PRO-1272)', () => {
     expect(most(frames('sway', 1).map(frame => frame.body.bend!))).toBeCloseTo(3 * 1.7, 1)
     expect(most(frames('sway', 1).map(frame => frame.values.armL!))).toBeCloseTo(0.2, 2)
     expect(most(frames('nod', 0.3).map(frame => frame.values.headY!))).toBeCloseTo(0.35 * 0.3, 2)
-    // Her feet go no farther up or to a side than before.
-    expect(most(frames('tap', 1).map(frame => frame.body.lift!))).toBeLessThanOrEqual(0.006)
-    expect(most(frames('tap', 1).map(frame => frame.body.x!))).toBeLessThanOrEqual(1.5)
+    for (const move of ['tap', 'shoulder'] as const) {
+      expect(most(frames(move, 1).map(frame => frame.body.lift ?? 0))).toBe(0)
+      expect(most(frames(move, 1).map(frame => frame.body.x ?? 0))).toBe(0)
+    }
   })
 
   it('gets a little softer as she relaxes, and stays well over what it was', () => {

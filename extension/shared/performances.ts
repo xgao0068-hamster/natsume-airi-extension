@@ -120,7 +120,7 @@ export const GESTURES = Object.freeze({
     ms: 3000,
     // Beyond these her back hair comes out from under the headband. The chin and the hips have the same.
     limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 },
-    curves: [{ parameter: 'ParamWave', keys: ([[0, 0], [110, -0.1], [340, 0.86], [640, -0.74], [960, 0.78], [1280, -0.58], [1610, 0.62], [1950, -0.43], [2280, 0.38], [2570, -0.18], [2810, 0.07], [3000, 0]] as const).map(([ms, value]) => [ms / 3000, value] as const) }],
+    curves: [{ parameter: 'ParamWave', keys: ([[0, 0], [180, -0.1], [520, 0.86], [790, -0.74], [1060, 0.78], [1350, -0.58], [1640, 0.62], [1950, -0.43], [2280, 0.38], [2570, -0.18], [2810, 0.07], [3000, 0]] as const).map(([ms, value]) => [ms / 3000, value] as const) }],
   },
   chin: { label: '托腮', ms: 8000, limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 } },
   hips: { label: '叉腰', ms: 4000, limits: { ParamAngleX: 15, ParamAngleY: 12, ParamAngleZ: 10 } },
@@ -161,10 +161,10 @@ export const GESTURES = Object.freeze({
   },
   bigStretch: {
     label: '伸懒腰',
-    ms: 3800,
+    ms: 4200,
     limits: { ParamAngleX: 10, ParamAngleY: 10, ParamAngleZ: 8 },
     curves: [
-      { parameter: 'ParamStretch', keys: [[0, 0], [0.4, 1], [0.62, 1], [0.92, 0], [1, 0]] },
+      { parameter: 'ParamStretch', keys: [[0, 0], [0.12, 0], [0.48, 1], [0.56, 1], [0.98, 0], [1, 0]] },
       // A breath in as the arms go up, and out before they come down.
       { parameter: 'ParamBreath', keys: [[0, 0], [0.42, 1], [0.56, 1], [0.8, 0], [1, 0]], still: true },
     ],
@@ -287,8 +287,8 @@ export const ACTION_MS = Object.freeze({
   leanIn: 1600,
   lookAround: 2800,
   peek: 2200,
-  hairFlick: 900,
-  shiver: 900,
+  hairFlick: 1800,
+  shiver: 1300,
   doze: 3800,
   yawning: 2800,
   deepBreath: 3000,
@@ -300,7 +300,7 @@ export const ACTION_MS = Object.freeze({
   stretch: 3000,
   crouch: 500,
   deepCrouch: 1500,
-  bow: 1800,
+  bow: 2300,
   glanceLeft: 900,
   glanceRight: 900,
   // The cute ones (PRO-1247). Each has its own faces in its tracks.

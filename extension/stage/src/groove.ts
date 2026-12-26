@@ -91,21 +91,21 @@ const SHAPES: Readonly<Record<GrooveMove, Shape>> = Object.freeze({
   tap: (beat: number) => {
     const up = pulse(beat)
     return {
-      values: { headY: 0.14 * up, headZ: 0.12 * wave(beat + 1, 4) },
-      body: { dip: -0.004 * up, lift: 0.006 * up, x: 1.5 * wave(beat + 1, 4) },
+      values: { headY: 0.32 * up, bodyY: 0.16 * up },
+      body: { dip: -0.01 * up, sway: 1.5 * wave(beat + 1, 4) },
     }
   },
   shoulder: (beat: number) => {
     const side = wave(beat, 2)
     return {
-      values: { armL: 0.4 * Math.max(0, side), armR: 0.4 * Math.max(0, -side), bodyZ: 0.12 * side },
-      body: { bend: 1.2 * side },
+      values: { armL: 0.4 * Math.max(0, side), armR: 0.4 * Math.max(0, -side), bodyZ: 0.31 * side },
+      body: { sway: 2.4 * side, dip: -0.008 * side * side },
     }
   },
   seat: (beat: number, lag: number) => {
     const side = wave(beat, 4)
     // The tilt is about the seat, so what hangs below it swings the other way.
-    return { values: { bodyZ: 0.3 * side, headZ: -0.2 * wave(beat - lag, 4) }, body: { tilt: 2.2 * side, bend: 1.5 * side } }
+    return { values: { bodyZ: 0.34 * side, headZ: -0.12 * wave(beat - lag, 4) }, body: { tilt: 3.1 * side } }
   },
 })
 
