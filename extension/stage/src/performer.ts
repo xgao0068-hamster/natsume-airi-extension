@@ -13,6 +13,7 @@
 import type { ActionName, FaceName, GestureName } from '../../shared/performances'
 import type { FaceWeights } from './face-life'
 import type { BodyKey, BodyValues } from './figure-motion'
+import type { HandoverCore, Limits } from './handover'
 import type { ActionCue, ActionTracks, Channel, ChannelValues, MotionGroup, Track } from './performance-data'
 import type { PoseId } from './pose'
 import type { Spring } from './spring'
@@ -39,7 +40,7 @@ import {
   SPEECH_CHANNELS,
 } from './performance-data'
 import { hasSettled, restingSpring, stepSpring } from './spring'
-import { handsAt, lowerHands, standingTrack } from './standing-hands'
+import { coverLimits, handsAt, lowerHands, standingTrack } from './standing-hands'
 import { ACTION_TEMPO, liftProgress, stepProgress, TEMPOS } from './tempo'
 
 /** The time constant of the fade of a face. It is 95 % in three times this. */
@@ -658,8 +659,18 @@ export function createPerformer(options: PerformerOptions = {}) {
       || faces.some(layer => nowMs < layer.until && (FACES[layer.name].channels.eyeOpenL ?? 0) * layer.target <= -0.5)
   }
 
+  const limitHead = createHeadLimits()
   return {
-    limitPose: createHeadLimits(),
+    limitPose(core: HandoverCore, nowMs: number, limits: Limits | undefined, balance?: number, turned = false): void {
+      limitHead(core, nowMs, limits, balance)
+      // The turned models have no covering hand. Ease out the same lean
+      // during the sneeze: it lifts the hem a second time, on top of dip.
+      if (turned && playing?.name === 'sneeze') {
+        const cover = handsAt('sneeze', timeOf(playing, nowMs) / ACTIONS.sneeze.durationMs)
+        if (cover)
+          core.setParameterValueById('ParamBodyLean', core.getParameterValueById('ParamBodyLean') * (coverLimits(cover)?.ParamBodyLean ?? 1))
+      }
+    },
     get deepDip(): boolean {
       return playing?.name === 'deepCrouch' || playing?.name === 'crouch' || playing?.name === 'bow'
         || playing?.name === 'curtsy' || playing?.name === 'curtsyLight'

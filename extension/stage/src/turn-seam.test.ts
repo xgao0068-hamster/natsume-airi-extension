@@ -4,6 +4,8 @@ import standing from '../models/natsume/standing/multi-angle-switch.json'
 import { createClothDeform } from './cloth-field'
 import { swapWeight, TURN_LEAD_MS, TURN_RISE_MS, turnAlignment } from './crossfade'
 import { createDeform, deformSpecOf, figureTransform, partOfMesh } from './figure-motion'
+import { hairRuleOf } from './hair-field'
+import { tipWeights } from './hair-paint'
 import { apply, createMeshBender } from './mesh-deform'
 import { dressDeform, measureSkeleton } from './skeleton'
 
@@ -49,10 +51,6 @@ const seams = {
 const matrix = { a: 211, b: 0, c: 0, d: -211, tx: 108, ty: 179 }
 const body = { x: 43, y: 49, width: 130, height: 261 }
 const spec = deformSpecOf('feet', body, undefined)
-const cloth = createClothDeform({
-  x: 108, half: 68, waist: 208, hem: 279, sole: 310, legs: 16,
-  chin: undefined, hairSide: 0, bow: undefined,
-}, { puff: 0.4, sway: 2, hair: 0 }, 1)
 
 describe('standing turn seams (PRO-1495)', () => {
   it('keeps the side bodice rigid, the apron attached and the heel planted during a dip', () => {
@@ -96,6 +94,11 @@ describe('standing turn seams (PRO-1495)', () => {
     }
     const parts = ids.map(id => partOfMesh(id, 'standing', yaw === 0))
     const skeleton = measureSkeleton(core, 'standing', yaw === 0)
+    const lines = {
+      x: 108, half: 68, waist: 208, hem: 279, sole: 310, legs: 16,
+      chin: yaw === 0 ? undefined : 145, hairSide: 0, bow: undefined,
+    } as const
+    const free = tipWeights(core, hairRuleOf('standing').back)
     const bend = createMeshBender()
     const rest = vertices.map(v => apply(matrix, v[0], v[1]))
     let worst = 0
@@ -110,14 +113,18 @@ describe('standing turn seams (PRO-1495)', () => {
         const f = figureTransform({ sway, dip: 0.012 * weight, bend: bendDeg }, 312, 'feet', body.width, body.height)
         const figure = createDeform(spec, f.bend, f.dip, f.sway)
         const transfer = !f.sway && !f.bend ? figure?.arm?.({ x: 0, y: 0 }) : undefined
+        const hair = 0.5 * Math.cos(ms / 40)
+        const cloth = createClothDeform(lines, { puff: 0.4, sway: 2, hair }, 1, free)
         // A common translation of the container cancels in the difference.
         bend(core, matrix, dressDeform(parts, figure, cloth, transfer), () => {
-          const delta = vertices.map((v, i) => {
-            const p = apply(matrix, v[0], v[1])
+          const drawn = vertices.map(v => apply(matrix, v[0], v[1]))
+          const delta = drawn.map((p, i) => {
             return { x: p.x - rest[i].x, y: p.y - rest[i].y }
           })
-          for (let i = 0; i < delta.length; i += 2)
+          for (let i = 0; i < delta.length; i += 2) {
+            worst = Math.max(worst, Math.hypot(drawn[i].x - drawn[i + 1].x, drawn[i].y - drawn[i + 1].y))
             worst = Math.max(worst, Math.hypot(delta[i].x - delta[i + 1].x, delta[i].y - delta[i + 1].y))
+          }
         }, skeleton(matrix, undefined))
       }
     }
