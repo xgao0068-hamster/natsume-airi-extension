@@ -838,7 +838,7 @@ export class StageScene {
           return undefined
         }
 
-        const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0, lids: EYE_OPEN.map(() => createEyelid()), eyeOpen: { eyeR: 1, eyeL: 1 } }
+        const loaded: Loaded = { model, angle, pose: suite.pose, tilt: 0, lids: EYE_OPEN.map(() => createEyelid(angle.yawDeg)), eyeOpen: { eyeR: 1, eyeL: 1 } }
         const pause = atOnce ? () => Promise.resolve() : nextFrame
         await pause()
         await this.prepare(loaded, suite.manifest.switchParameter, pause)
