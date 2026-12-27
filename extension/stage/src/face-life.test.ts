@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { BRIDGE_MS, bridgeLook, bridgeWeight, createEyelid, createFaceWeights, createGazeJump, facePartOf, SHIMMER_MS, shimmerAt } from './face-life'
 import { FACES } from './performance-data'
-import { createPerformer } from './performer'
+import { createPerformer, sampleAction } from './performer'
 
 const FIXED = { random: () => 0.5 }
 
@@ -100,6 +100,37 @@ describe('the eyes (PRO-1256)', () => {
     expect(FACES.surprised.channels.ballForm).toBeLessThan(0)
     expect(FACES.startled.channels.ballForm).toBeLessThan(0)
     expect(FACES.expectant.channels.ballForm).toBeGreaterThan(0)
+  })
+})
+
+describe('the lashes of turned eyes (PRO-1498)', () => {
+  it.each([-90, -45, 45, 90])('keeps the shut lash through a yawn and a blink at %i degrees', (yaw) => {
+    const lid = createEyelid(yaw)
+    const yawn = 1 + sampleAction('yawning', 1400).eyeOpenL!
+    expect(yawn).toBeCloseTo(0.05)
+    expect(lid.step(1, 0)).toBe(1)
+    expect(lid.step(yawn, 16)).toBe(0)
+    for (const [i, open] of [0, 0.02, 0.06, 0.1, yawn, 0].entries())
+      expect(lid.step(open, 32 + i * 16)).toBe(0)
+    // Opening still advances during the shut frames, even at high frame rates.
+    for (let ms = 4; ms <= 140; ms += 4) {
+      const open = lid.step(1, 112 + ms)
+      expect(open === 0 || open >= 0.12).toBe(true)
+      if (ms >= 24)
+        expect(open).toBeCloseTo(ms / 140)
+    }
+  })
+
+  it('does not flicker when the opening drifts around the change of lashes', () => {
+    const lid = createEyelid(45)
+    const openings = [0.2, 0.13, 0.11, 0.13, 0.12, 0.15, 0.13]
+    expect(openings.map((value, i) => lid.step(value, i * 16))).toEqual([0.2, 0.13, 0, 0, 0, 0.15, 0.13])
+  })
+
+  it('keeps the independent front lashes on the original curve', () => {
+    const lid = createEyelid(0)
+    const openings = [1, 0.12, 0.05, 0, 0.06, 0.1]
+    expect(openings.map((value, i) => lid.step(value, i * 16))).toEqual(openings)
   })
 })
 
