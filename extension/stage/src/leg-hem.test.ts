@@ -33,6 +33,8 @@ describe('stockings under the turned hem (PRO-1497)', () => {
       const shoe = order.map(name => /^(?:Footwear|Layer(?:3|$))/.test(name))
       const vertices = ids.map((_, i) => new Float32Array(leg[i] ? [0.04, top, 0.04, -0.546]
         : shoe[i] ? [0.04, -0.54, 0.04, -0.617] : [0, -0.05, 0.04, -0.47]))
+      if (order === quarter)
+        vertices[hem] = new Float32Array([0, -0.38, 0.04, -0.47, 0.04, -0.4834])
       const orders = Int32Array.from(ids, (_, i) => i)
       const core = {
         getDrawableCount: () => ids.length,
@@ -43,6 +45,8 @@ describe('stockings under the turned hem (PRO-1497)', () => {
       const skeleton = measureSkeleton(core, 'standing', false)
       const parts = ids.map(id => partOfMesh(id, 'standing', false))
       vertices[hem][3] += lean
+      if (order === quarter)
+        vertices[hem][5] += lean
       const figure = createDeform(spec, lean, dip)
       const transfer = !lean ? figure?.arm?.({ x: 0, y: 0 }) : undefined
       const at = (i: number, j: number) => apply(matrix, vertices[i][2 * j], vertices[i][2 * j + 1]).y + (transfer?.y ?? 0)
@@ -50,13 +54,19 @@ describe('stockings under the turned hem (PRO-1497)', () => {
         const drawn = core.getDrawableRenderOrders()
         expect([...drawn].sort((a, b) => a - b)).toEqual([...orders])
         expect(at(hem, 1)).toBeCloseTo(apply(matrix, 0.04, -0.47 + lean).y + dip, 4)
+        // The quarter frill includes two short stocking stubs. Even when
+        // she moves sideways these must end at the lace, not below it.
+        if (order === quarter)
+          expect(at(hem, 2)).toBeCloseTo(at(hem, 1), 4)
         for (let i = 0; i < ids.length; i++) {
           if (leg[i]) {
             expect.soft(drawn[i]).toBeLessThan(drawn[hem])
             expect.soft(at(hem, 1) - at(i, 0)).toBeGreaterThan(3)
           }
-          if (shoe[i])
+          if (shoe[i]) {
+            expect(drawn[i]).toBeLessThan(drawn[hem])
             expect(at(i, 1)).toBeCloseTo(apply(matrix, 0.04, -0.617).y, 4)
+          }
         }
       }, skeleton(matrix, undefined))
     })

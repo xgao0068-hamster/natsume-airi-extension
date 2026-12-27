@@ -75,9 +75,11 @@ const MOST_HELD = 0.25
 const ANCHORS = 8
 /**
  * Where the painted clothes follow, a point of a hair mesh this near to a point of the clothes, in model units,
- * follows too when its triangles show some cloth or no hair: it is the rim of their outline.
+ * belongs to the rim even if the shading there has the colors of hair.
  */
 const RIM = 0.02
+/** Fade from the held rim to free hair over the same distance for both pose and swing. */
+const REACH = RIM * 5
 /** A held point this near to its place is left where the model put it, in model units. */
 const STILL = 1e-4
 
@@ -114,7 +116,6 @@ export function tipWeights(
   back: RegExp,
   held?: HairPins['held'],
 ): Map<number, Float32Array> {
-  const reach = RIM * 5
   // A cell is as wide as the fade. Only the eight neighboring cells
   // can contribute besides the one containing the vertex.
   const rows = new Map<number, Map<number, Point[]>>()
@@ -132,8 +133,8 @@ export function tipWeights(
       if (lock && !pins?.has(v))
         continue
       const point = pointAt(vertices, v)
-      const row = Math.floor(point.y / reach)
-      const col = Math.floor(point.x / reach)
+      const row = Math.floor(point.y / REACH)
+      const col = Math.floor(point.x / REACH)
       let cells = rows.get(row)
       if (!cells)
         rows.set(row, cells = new Map())
@@ -149,9 +150,9 @@ export function tipWeights(
     const free = new Float32Array(vertices.length / 2)
     for (let v = 0; v < free.length; v++) {
       const { x, y } = pointAt(vertices, v)
-      const row = Math.floor(y / reach)
-      const col = Math.floor(x / reach)
-      let d2 = reach * reach
+      const row = Math.floor(y / REACH)
+      const col = Math.floor(x / REACH)
+      let d2 = REACH * REACH
       for (let r = row - 1; r <= row + 1 && d2 > RIM * RIM; r++) {
         const cells = rows.get(r)
         if (!cells)
@@ -161,7 +162,7 @@ export function tipWeights(
             d2 = Math.min(d2, (p.x - x) ** 2 + (p.y - y) ** 2)
         }
       }
-      const t = Math.max(0, (Math.sqrt(d2) - RIM) / (reach - RIM))
+      const t = Math.max(0, (Math.sqrt(d2) - RIM) / (REACH - RIM))
       free[v] = t * t * (3 - 2 * t)
     }
     weights.set(i, free)
@@ -194,9 +195,6 @@ interface Cloth {
   solid: number
   /** The triangles with no hair in them that join a held point to a free one, by their place in the indices. */
   seams: number[]
-  /** The points of the triangles that show hair, and of those that show cloth, in a patch or not. */
-  hairy: ReadonlySet<number>
-  clothy: ReadonlySet<number>
 }
 
 /** The patches that the points make where the triangles join them. */
@@ -277,7 +275,7 @@ function clothOf(core: PaintCore, drawable: number, image: Pixels, count: { hair
     const inside = triangle.filter(vertex => patchAt.has(vertex)).length
     return inside > 0 && inside < 3 && !locks.has(at) ? [at * 3] : []
   })
-  return { patches, solid: patches.length > 0 ? found.size : 0, seams, hairy, clothy: found }
+  return { patches, solid: patches.length > 0 ? found.size : 0, seams }
 }
 
 interface Candidate { drawable: number, vertex: number, point: Point }
@@ -320,21 +318,26 @@ export function paintLayer(core: Pick<PaintCore, 'getDrawableVertices'>, pins: H
 /** Holds each point of the patches under the chin where it rests by the nearest point of the other meshes. */
 function followPins(core: PaintCore, cloths: ReadonlyMap<number, Cloth>, others: readonly Candidate[], chin: number): HairPins {
   const held = new Map<number, Set<number>>()
-  const links: Array<{ drawable: number, vertex: number, rest: Point, by: Candidate }> = []
+  const links: Array<{ drawable: number, vertex: number, rest: Point, by: Candidate, share: number }> = []
   for (const [drawable, cloth] of cloths) {
     const vertices = core.getDrawableVertices(drawable)
     const points = new Set<number>()
     const painted = new Set(cloth.patches.flat())
     for (let vertex = 0; vertex < vertices.length / 2; vertex += 1) {
       const rest = pointAt(vertices, vertex)
-      // A piece on the head stays with the head.
-      if (rest.y > chin || others.length === 0 || (!painted.has(vertex) && cloth.hairy.has(vertex) && !cloth.clothy.has(vertex)))
+      if (rest.y > chin || others.length === 0)
         continue
       const by = nearest(others, rest)
-      if (!painted.has(vertex) && Math.hypot(by.point.x - rest.x, by.point.y - rest.y) > RIM)
+      // Brown shading also runs along the cut edge of the bow and frill.
+      // Pin the entire rim and ease the correction into the adjacent hair
+      // so no single triangle stretches out into a spike during a bow.
+      const distance = Math.hypot(by.point.x - rest.x, by.point.y - rest.y)
+      const share = painted.has(vertex) ? 1 : Math.min(1, (REACH - distance) / (REACH - RIM))
+      if (share <= 0)
         continue
-      points.add(vertex)
-      links.push({ drawable, vertex, rest, by })
+      if (share === 1)
+        points.add(vertex)
+      links.push({ drawable, vertex, rest, by, share })
     }
     if (points.size > 0)
       held.set(drawable, points)
@@ -342,10 +345,14 @@ function followPins(core: PaintCore, cloths: ReadonlyMap<number, Cloth>, others:
   const move: HairPins['move'] = (now) => {
     const points = new Map<number, Map<number, Point>>()
     const off = new Set<number>()
-    for (const { drawable, vertex, rest, by } of links) {
+    for (const { drawable, vertex, rest, by, share } of links) {
       const at = pointAt(now.getDrawableVertices(by.drawable), by.vertex)
       const to = { x: rest.x + at.x - by.point.x, y: rest.y + at.y - by.point.y }
       const vertices = now.getDrawableVertices(drawable)
+      if (share < 1) {
+        to.x += (vertices[vertex * 2] - to.x) * (1 - share)
+        to.y += (vertices[vertex * 2 + 1] - to.y) * (1 - share)
+      }
       if (Math.abs(to.x - vertices[vertex * 2]!) > STILL || Math.abs(to.y - vertices[vertex * 2 + 1]!) > STILL)
         off.add(drawable)
       const mesh = points.get(drawable)

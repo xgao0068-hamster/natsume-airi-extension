@@ -19,7 +19,47 @@ export function supportBody(body: BodyValues, support: Support, deep: boolean): 
   return rest
 }
 
-type Core = MeshCore & { getDrawableId: (index: number) => unknown }
+type Core = MeshCore & {
+  getDrawableId: (index: number) => unknown
+  getDrawableRenderOrders?: () => Int32Array
+}
+
+/** The quarter views put both stockings and shoes in front of the dress.
+ * Insert the pair just behind the skirt, keeping the live order of all
+ * other layers and leaving Cubism's own buffer alone. */
+function behindSkirt(core: Core, leg: number, shoe: number, skirt: number) {
+  if (!core.getDrawableRenderOrders || leg < 0 || shoe < 0 || skirt < 0)
+    return
+  const read = core.getDrawableRenderOrders.bind(core)
+  const order = new Int32Array(core.getDrawableCount())
+  core.getDrawableRenderOrders = () => {
+    const live = read()
+    const at = live[skirt]
+    if (live[leg] < at || live[shoe] < at)
+      return live
+    for (let i = 0; i < live.length; i++) {
+      const rank = live[i]
+      order[i] = rank < at ? rank : rank + Number(rank < live[leg]) + Number(rank < live[shoe])
+    }
+    order[leg] = at
+    order[shoe] = at + 1
+    return order
+  }
+}
+
+/** Match the hidden overlap of the profile stockings. The other turned
+ * models end just at the hem. Stretch only above the ankle, so walking and
+ * shoe contact are unchanged even while the skirt rises independently. */
+function stockingLift(vertices: Float32Array) {
+  const ankle = -0.538
+  const top = Math.max(...vertices.filter((_, i) => i % 2 === 1))
+  const lift = new Float32Array(vertices.length / 2)
+  if (top > ankle && top < -0.39) {
+    for (let i = 0; i < lift.length; i++)
+      lift[i] = Math.max(0, vertices[2 * i + 1] - ankle) * (-0.39 - top) / (top - ankle)
+  }
+  return lift
+}
 
 /**
  * Cubism has already applied the pose, turn, breath and pitch when we draw.
@@ -30,12 +70,13 @@ type Core = MeshCore & { getDrawableId: (index: number) => unknown }
 export function measureSkeleton(core: Core, pose: string, front: boolean) {
   const torso = new Map<number, Float32Array>()
   const planted = new Map<number, Float32Array>()
+  const stockings = new Map<number, Float32Array>()
   const anchors: number[] = []
   const legs = new Map<number, { x: number, y: number, cos: number, sin: number }>()
   const swings: Array<() => void> = []
+  const ids = Array.from({ length: core.getDrawableCount() }, (_, i) => String(core.getDrawableId(i)))
   const air = pose === 'toss_up' || pose === 'fall_flail' || pose === 'land_cushion'
-  for (let i = 0; i < core.getDrawableCount(); i++) {
-    const id = String(core.getDrawableId(i))
+  for (const [i, id] of ids.entries()) {
     if (/^ArtMeshTopwear/.test(id) || (air && /^ArtMesh_dress_[012]_/.test(id))) {
       torso.set(i, core.getDrawableVertices(i).slice())
       anchors.push(i)
@@ -51,7 +92,14 @@ export function measureSkeleton(core: Core, pose: string, front: boolean) {
     else if (front && pose !== 'carry' && pose !== 'sit' && /^ArtMesh(?:Legwear|Footwear)/.test(id)) {
       planted.set(i, core.getDrawableVertices(i).slice())
     }
+    else if (!front && pose === 'standing' && /^ArtMeshLegwear[LR]?$/.test(id)) {
+      stockings.set(i, stockingLift(core.getDrawableVertices(i)))
+    }
   }
+  const pair = ids.indexOf('ArtMeshLegwear')
+  const frill = stockings.has(pair) ? ids.indexOf('ArtMeshBottomwear') : -1
+  if (frill >= 0)
+    behindSkirt(core, pair, ids.indexOf('ArtMeshFootwear'), ids.indexOf('ArtMeshBottomwear2'))
 
   // One pivot for each hanging leg, shared by all its tiles and the shoe.
   // Keep the animated ankle direction, never a bend within the shin.
@@ -62,8 +110,8 @@ export function measureSkeleton(core: Core, pose: string, front: boolean) {
       let ankle = 0
       let index = 0
       let low = Infinity
-      for (let i = 0; i < core.getDrawableCount(); i++) {
-        if (!match.test(String(core.getDrawableId(i))))
+      for (const [i, id] of ids.entries()) {
+        if (!match.test(id))
           continue
         legs.set(i, joint)
         const rest = core.getDrawableVertices(i).slice()
@@ -91,7 +139,7 @@ export function measureSkeleton(core: Core, pose: string, front: boolean) {
   }
 
   return (matrix: Affine, layer: MeshLayer | undefined): MeshLayer | undefined => {
-    if (!anchors.length)
+    if (!anchors.length && !stockings.size)
       return layer
     let dx = 0
     let dy = 0
@@ -107,9 +155,16 @@ export function measureSkeleton(core: Core, pose: string, front: boolean) {
     }
     for (const swing of swings)
       swing()
-    dx /= count
-    dy /= count
+    if (count) {
+      dx /= count
+      dy /= count
+    }
     return (i) => {
+      const lift = stockings.get(i)
+      if (lift)
+        return (p, v) => ({ x: p.x + matrix.c * lift[v], y: p.y + matrix.d * lift[v] })
+      if (!anchors.length)
+        return layer?.(i)
       const rest = torso.get(i)
       const vertices = rest ?? planted.get(i)
       if (!vertices)
@@ -128,6 +183,12 @@ export function measureSkeleton(core: Core, pose: string, front: boolean) {
       return (point, vertex) => {
         const u = vertices[2 * vertex]
         const v = vertices[2 * vertex + 1]
+        // Two short pieces of stocking are painted below the quarter-view
+        // frill. Fold their lower edge up to the lace, following the hem.
+        if (i === frill && v < -0.47 && Math.abs(u) < 0.09) {
+          const trim = -0.47 - v
+          return { x: point.x + matrix.c * trim, y: point.y + matrix.d * trim }
+        }
         // Side models and flight tiles include skirt fabric on the same mesh.
         // Ease out below the waist instead of opening a seam at the tile edge.
         if ((!front || air) && v < -0.10) {

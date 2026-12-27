@@ -155,25 +155,40 @@ describe('the clothes painted into the hair of a turned direction (PRO-1272)', (
       model.put(pose)
       const layer = paintLayer(model.core, found.pins, TO_WINDOW)!
       const frill = model.rest.filter((_, i) => model.getDrawableId(i).startsWith('ArtMeshBottomwear'))
+      let excess = 0
       let checked = 0
       let worst = 0
       for (const [i, values] of model.rest.entries()) {
         if (model.kinds[i] !== 'back')
           continue
         const draw = layer(i)
+        const offset = (vertex: number) => {
+          const p = inWindow(pose[i], vertex)
+          return (draw?.(p, vertex) ?? p).y - inWindow(values, vertex).y
+        }
+        // A hard boundary between held and free points would still pull
+        // thin triangles out of the bow and the sides of the skirt.
+        const triangles = model.indices[i]
+        for (let k = 0; k < triangles.length; k++) {
+          const a = triangles[k]
+          const b = triangles[k % 3 === 2 ? k - 2 : k + 1]
+          if (Math.min(values[a * 2 + 1], values[b * 2 + 1]) < -0.28) {
+            const length = Math.hypot(values[a * 2] - values[b * 2], values[a * 2 + 1] - values[b * 2 + 1]) * SCALE
+            excess = Math.max(excess, Math.abs(offset(a) - offset(b)) - length)
+          }
+        }
         for (let j = 0; j < values.length; j += 2) {
           const x = values[j]
           const y = values[j + 1]
           if (y > -0.35 || !frill.some(edge => edge.some((u, k) => k % 2 === 0 && (u - x) ** 2 + (edge[k + 1] - y) ** 2 < 0.01 ** 2)))
             continue
-          const p = inWindow(pose[i], j / 2)
-          const moved = draw?.(p, j / 2) ?? p
-          worst = Math.max(worst, Math.abs(moved.y - inWindow(values, j / 2).y + 0.025 * SCALE))
+          worst = Math.max(worst, Math.abs(offset(j / 2) + 0.025 * SCALE))
           checked++
         }
       }
       expect(checked).toBeGreaterThan(0)
       expect(worst).toBeLessThan(0.3)
+      expect(excess).toBeLessThan(0.3)
     })
 
     it(`stay on the clothes while her head and body turn: ${direction}`, { timeout: 60_000 }, () => {
