@@ -22,7 +22,7 @@ import type { Point } from './figure-motion'
 import { turnOf } from './hair-field'
 import type { HairKind } from './hair-field'
 import { apply } from './mesh-deform'
-import type { Affine, MeshLayer } from './mesh-deform'
+import type { Affine, MeshCore, MeshLayer } from './mesh-deform'
 
 /** The texture of a model as plain pixels, four bytes for each, from the top row down. */
 export interface Pixels {
@@ -101,6 +101,72 @@ export interface HairPins {
 
 function pointAt(vertices: Float32Array, vertex: number): Point {
   return { x: vertices[vertex * 2]!, y: vertices[vertex * 2 + 1]! }
+}
+
+/**
+ * How much each point of the long hair can swing, measured once after refinement.
+ * Fade out across the lock towards both the held paint and the cut edge of the
+ * clothes. Use rest positions across mesh boundaries: adjacent tiles get the
+ * same weight, even on the back where there is no bodice to follow.
+ */
+export function tipWeights(
+  core: MeshCore & { getDrawableId: (i: number) => unknown },
+  back: RegExp,
+  held?: HairPins['held'],
+): Map<number, Float32Array> {
+  const reach = RIM * 5
+  // A cell is as wide as the fade. Only the eight neighboring cells
+  // can contribute besides the one containing the vertex.
+  const rows = new Map<number, Map<number, Point[]>>()
+  const locks = new Map<number, Float32Array>()
+  for (let i = 0; i < core.getDrawableCount(); i++) {
+    const id = String(core.getDrawableId(i))
+    const lock = back.test(id)
+    if (!lock && !/^ArtMesh(?:Topwear|Bottomwear|Neckwear|Handwear)/.test(id))
+      continue
+    const vertices = core.getDrawableVertices(i)
+    if (lock)
+      locks.set(i, vertices)
+    const pins = held?.get(i)
+    for (let v = 0; v < vertices.length / 2; v++) {
+      if (lock && !pins?.has(v))
+        continue
+      const point = pointAt(vertices, v)
+      const row = Math.floor(point.y / reach)
+      const col = Math.floor(point.x / reach)
+      let cells = rows.get(row)
+      if (!cells)
+        rows.set(row, cells = new Map())
+      const cell = cells.get(col)
+      if (cell)
+        cell.push(point)
+      else
+        cells.set(col, [point])
+    }
+  }
+  const weights = new Map<number, Float32Array>()
+  for (const [i, vertices] of locks) {
+    const free = new Float32Array(vertices.length / 2)
+    for (let v = 0; v < free.length; v++) {
+      const { x, y } = pointAt(vertices, v)
+      const row = Math.floor(y / reach)
+      const col = Math.floor(x / reach)
+      let d2 = reach * reach
+      for (let r = row - 1; r <= row + 1 && d2 > RIM * RIM; r++) {
+        const cells = rows.get(r)
+        if (!cells)
+          continue
+        for (let c = col - 1; c <= col + 1 && d2 > RIM * RIM; c++) {
+          for (const p of cells.get(c) ?? [])
+            d2 = Math.min(d2, (p.x - x) ** 2 + (p.y - y) ** 2)
+        }
+      }
+      const t = Math.max(0, (Math.sqrt(d2) - RIM) / (reach - RIM))
+      free[v] = t * t * (3 - 2 * t)
+    }
+    weights.set(i, free)
+  }
+  return weights
 }
 
 function kindAt(image: Pixels, x: number, y: number): TexelKind {

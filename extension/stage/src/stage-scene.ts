@@ -79,7 +79,7 @@ import { afterLoad, artGoesWith, clampPose, gesturesToRelease, gestureValues, is
 import { createHandover, headLimits, placesOf, sharesPlace } from './handover'
 import { bendTurnAt, hairRuleOf } from './hair-field'
 import { chinOf, hairHangsAt, measureHair, shapeHair } from './hair-layer'
-import { findPins, paintFollowsAt, paintLayer } from './hair-paint'
+import { findPins, paintFollowsAt, paintLayer, tipWeights } from './hair-paint'
 import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-preview'
 import { createHairSwing, turnKick } from './hair-swing'
 import { createInertia, LOOSE_END, pushPhysics, SKIRT_OUTPUT, writeLift, writeSkirtShare } from './inertia'
@@ -149,6 +149,7 @@ interface Loaded {
   hair?: HairModel
   /** The clothes painted into the hair of a 3/4 or side direction, which follow the clothes. */
   painted?: HairPins
+  tips?: ReadonlyMap<number, Float32Array>
   /** The tilt of the head that the meshes of the last frame were worked out with. */
   tilt: number
   /** The eyelids of this model, which shut fast and open slowly. */
@@ -901,6 +902,8 @@ export class StageScene {
     }
     await pause()
     this.refine(loaded)
+    if (loaded.cloth?.chin !== undefined)
+      loaded.tips = tipWeights(drawables, hairRuleOf(loaded.pose).back, loaded.painted?.held)
     await pause()
     // A model of the air draws its own arms, waist, and float: see `air-pose.ts`.
     const air = isAirPose(loaded.pose) ? loaded.pose : undefined
@@ -966,7 +969,7 @@ export class StageScene {
       // Last, so that nothing goes past what the art of the pose can show.
       const hands = loaded.pose === 'standing' && loaded.angle.switchId === 0 && this.motion.state === 'standing' ? this.frame.hands : undefined
       const limits = hands ? coverLimits(hands) : limitsOf(loaded.pose)
-      air ? clampPose(core, AIR_LIMITS) : this.performer.limitPose(core, this.frameTime, limits, this.counterRoll)
+      air ? clampPose(core, AIR_LIMITS) : this.performer.limitPose(core, this.frameTime, limits, this.counterRoll, !front && loaded.pose === 'standing')
       const change = this.crossfader.layers
       const role = change?.top === loaded.model ? 'over' : change?.below === loaded.model ? 'under' : 'alone'
       this.handover.write(core, loaded.model, role, this.frameTime, places)
@@ -1249,7 +1252,7 @@ export class StageScene {
     let cloth: Deform | undefined
     if (loaded.cloth && this.skirtBlend.share > 0) {
       const state = this.skirtBlend.show({ ...this.clothSwing.value, hair: this.soft.tail(this.hairSwing.value.long), soft: this.soft.cloth })
-      cloth = createClothDeform(clothLines(loaded.cloth, this.toFigure(loaded.model)), state, this.size.height / DESIGN_SIZE.height)
+      cloth = createClothDeform(clothLines(loaded.cloth, this.toFigure(loaded.model)), state, this.size.height / DESIGN_SIZE.height, loaded.tips)
     }
     else if (loaded.seatCloth && this.skirtOn && this.soft.seat !== 0) {
       cloth = createClothDeform(clothLines(loaded.seatCloth, this.toFigure(loaded.model)), { puff: this.soft.seat, sway: 0, hair: 0 }, this.size.height / DESIGN_SIZE.height)

@@ -44,9 +44,12 @@ describe.each(standing.angles)('standing skirt at $key (PRO-1496)', ({ key, yaw_
     // Coincident samples on the hem, a painted patch, and a free lock.
     const x = lines.x + side * half
     const vertices = ids.map(() => new Float32Array([x, lines.hem]))
+    // Another patch shares a tile with a lock. Its second point is free.
+    vertices[3] = new Float32Array([x, lines.hem, x, lines.hem])
     const core = { getDrawableCount: () => ids.length, getDrawableVertices: (i: number) => vertices[i] }
-    const weights = new Map([[2, Float32Array.of(0)], [3, Float32Array.of(1)]])
+    const weights = new Map([[2, Float32Array.of(0)], [3, Float32Array.of(0, 1)]])
     const tracks = ids.map(() => [] as number[])
+    const lock: number[] = []
     for (let frame = -1; frame <= 180; frame++) {
       const nowMs = (frame + 1) * 1000 / 60
       if (frame === 0) {
@@ -59,20 +62,29 @@ describe.each(standing.angles)('standing skirt at $key (PRO-1496)', ({ key, yaw_
       const state = { ...skirt.value, soft: soft.cloth, hair: soft.tail(hair.value.long) }
       const cloth = createClothDeform(lines, state, 1, weights)
       const figure = createDeform(spec, 0, 3)
-      const draw = dressDeform(parts, figure, cloth, figure?.arm?.(still))
+      // Exercise both the container transfer and the per-mesh composition.
+      const transfer = frame % 2 ? figure?.arm?.(still) : undefined
+      const draw = dressDeform(parts, figure, cloth, transfer)
       if (frame >= 0)
-        bend(core, matrix, draw, () => vertices.forEach((v, i) => tracks[i].push(v[0] - x)))
+        bend(core, matrix, draw, () => {
+          vertices.forEach((v, i) => tracks[i].push(v[0] - x))
+          lock.push(vertices[3][2] - x)
+        })
       hair.step({ nowMs, moved: still, speed: still, headHeight: 90, lift: 0 })
     }
-    const [hem, apron, painted, lock] = tracks
+    const [hem, apron, painted, patch] = tracks
     const span = (values: number[]) => Math.max(...values) - Math.min(...values)
     expect(Math.max(...hem.slice(2).map((value, i) => Math.abs(value - hem[i])))).toBeLessThanOrEqual(0.6)
     expect(span(hem)).toBeLessThanOrEqual(3)
     expect(span(hem)).toBeGreaterThan(0.4)
     expect(painted).toEqual(hem)
+    expect(patch).toEqual(hem)
     if (!front) {
       expect(apron).toEqual(hem)
-      expect(span(lock.map((value, i) => value - hem[i]))).toBeGreaterThan(3)
+      const swing = lock.map((value, i) => value - hem[i])
+      expect(span(swing)).toBeGreaterThan(3)
+      expect(Math.max(...swing.map(Math.abs))).toBeLessThan(5)
+      expect(Math.max(...swing.slice(1).map((value, i) => Math.abs(value - swing[i])))).toBeLessThan(1)
     }
   })
 

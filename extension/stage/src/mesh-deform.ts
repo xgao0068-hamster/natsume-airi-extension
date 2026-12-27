@@ -192,7 +192,7 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
           if (own)
             moved = own(moved, i / 2)
           if (move)
-            moved = move(moved)
+            moved = move(moved, i / 2)
           // The point object itself came back: the point stays, and is not written through the two matrices.
           if (moved === point)
             continue

@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest'
 
 import { readTexture } from './fixtures/read-png'
 import { hairKindOf, hairRuleOf } from './hair-field'
-import { findPins, paintFollowsAt, paintLayer, texelKind } from './hair-paint'
+import { findPins, paintFollowsAt, paintLayer, texelKind, tipWeights } from './hair-paint'
 
 const MODELS = new URL('../models/natsume/', import.meta.url)
 /** Window points for one unit of the model. */
@@ -70,6 +70,7 @@ function load(direction: string) {
   const chin = Math.min(...face.filter((_, i) => i % 2 === 1))
   return {
     core,
+    getDrawableId: (i: number) => meshes[i].id,
     kinds,
     chin,
     images: textures.map(path => readTexture(new URL(path, MODELS))),
@@ -155,6 +156,10 @@ describe('the clothes painted into the hair of a turned direction (PRO-1272)', (
 
       const points = scraps(model)
       expect(points.length).toBeGreaterThan(30)
+      const weights = tipWeights({ ...model.core, getDrawableId: model.getDrawableId }, hairRuleOf('standing').back, found.pins.held)
+      expect(points.every(({ drawable, vertex }) => weights.get(drawable)![vertex] === 0)).toBe(true)
+      // The exposed tips beside the skirt still swing, even on a mixed tile.
+      expect([...weights].some(([i, free]) => free.some((w, v) => w > 0.9 && model.rest[i][2 * v + 1] < -0.2))).toBe(true)
       for (const pose of model.poses) {
         model.put(pose)
         const layer = paintLayer(model.core, found.pins, TO_WINDOW)!

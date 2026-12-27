@@ -2,13 +2,13 @@
  * Lets the skirt follow her a little late: a move of the drawn picture, below the waist, on top of the pose.
  *
  * The art does not keep the skirt in meshes of its own. In the side directions the apron is painted into the
- * meshes of the bodice, and pieces of the clothes are painted into the meshes of the hair. So no mesh is
- * picked out here. Every point is moved by one smooth function of its place in the window: meshes that lie on
+ * meshes of the bodice, and pieces of the clothes are painted into the meshes of the hair. For the skirt
+ * every point is moved by one smooth function of its place in the window: meshes that lie on
  * each other move as one, no seam can open, and nothing is carried away. The function is zero above the waist
  * and under the soles, and it grows from the legs out, so her feet and her legs stand still.
  *
  * The long hair of the side and back directions swings by the same kind of move: from the chin down, on the
- * side that the hair is on.
+ * side that the hair is on. Only the free points of a lock get this extra move.
  *
  * A soft skirt (PRO-1261) does not move as one: five places along the hem each have their own puff and sway, so
  * that a wave runs along the edge, the frill and the apron come a beat later, and the air moves the hem. All of
@@ -211,7 +211,7 @@ export interface ClothSoft {
 /** Below these, a move is not seen, and no mesh is touched. */
 const DEAD_PUFF = 0.02
 const DEAD_SWAY = 0.12
-const DEAD_HAIR = 0.01
+const DEAD_HAIR = 0.001
 /** The air moves the hem by little, and less than this is not seen. */
 const DEAD_BREEZE = 0.05
 /** No place of the hem is farther from the middle one than this, or the skirt would fold. */
@@ -249,8 +249,10 @@ function across(values: readonly number[], u: number): number {
  * The move of each point of the resting picture, or `undefined` when nothing moves.
  *
  * @param scale - Window points for one point of the design window.
+ * @param free - Per-vertex shares for long hair. A direct sample shows a free tip.
+ * The renderer selects the actual share with forMesh, defaulting to fabric.
  */
-export function createClothDeform(lines: ClothLines, state: Readonly<ClothState>, scale: number): Deform | undefined {
+export function createClothDeform(lines: ClothLines, state: Readonly<ClothState>, scale: number, free?: ReadonlyMap<number, Float32Array>): Deform | undefined {
   const length = lines.hem - lines.waist
   const spread = lines.half - lines.legs
   if (!(length > 0 && spread > 0 && scale > 0))
@@ -272,8 +274,11 @@ export function createClothDeform(lines: ClothLines, state: Readonly<ClothState>
     : puff !== 0 || sway !== 0
 
   const fromChin = lines.chin === undefined ? 0 : lines.hem - lines.chin
-  const tips = fromChin > 0 && Math.abs(state.hair) >= DEAD_HAIR
-    ? clamp(-Math.sin(state.hair) * fromChin * 0.25, CLOTH_LIMITS.tips * scale)
+  // Reach the limit gradually and keep the slope low through the middle
+  // of a swing too, where the last spring of the lock moves fastest.
+  const limit = CLOTH_LIMITS.tips * scale
+  const tips = fromChin > 0 && Number.isFinite(state.hair) && Math.abs(state.hair) >= DEAD_HAIR
+    ? limit * Math.tanh(-Math.sin(state.hair) * fromChin * 0.09 / limit)
     : 0
 
   // The bow lags behind her, and the skirt does too. A soft bow has a spring of its own.
@@ -317,7 +322,7 @@ export function createClothDeform(lines: ClothLines, state: Readonly<ClothState>
     }
   }
 
-  const deform: Deform = (point: Point): Point => {
+  const move = (point: Point, swing: number): Point => {
     let { x, y } = point
     const dx = point.x - lines.x
     if (bow) {
@@ -343,13 +348,24 @@ export function createClothDeform(lines: ClothLines, state: Readonly<ClothState>
         y += softY
       }
     }
-    if (tips !== 0) {
+    if (swing !== 0) {
       const down = point.y <= lines.hem ? smooth((point.y - lines.chin!) / fromChin) : depth
       // On one side only, the face, the arms, and the body stay where they are.
       const side = lines.hairSide === 0 ? 1 : smooth((lines.hairSide * dx - lines.legs) / spread)
-      x += tips * down * side
+      x += swing * down * side
     }
     return x === point.x && y === point.y ? point : { x, y }
+  }
+  const deform: Deform = point => move(point, tips)
+  if (tips !== 0) {
+    const fabric: Deform = point => move(point, 0)
+    fabric.top = Math.min(lines.waist, bow ? bow.y - bow.reach : lines.waist)
+    deform.forMesh = (drawable) => {
+      const weights = free?.get(drawable)
+      if (!weights)
+        return skirt || bow ? fabric : undefined
+      return (point, vertex = 0) => move(point, tips * weights[vertex]!)
+    }
   }
   // The highest point that this move reaches.
   deform.top = Math.min(lines.waist, bow ? bow.y - bow.reach : lines.waist, tips !== 0 ? lines.chin! : lines.waist)

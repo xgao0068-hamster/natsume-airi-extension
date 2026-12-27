@@ -146,6 +146,7 @@ export function measureSkeleton(core: Core, pose: string, front: boolean) {
 /** Apply fabric motion only to the hanging pieces. The torso and arms
  * travel together, even when the bow or skirt moves across them. */
 export function dressDeform(parts: readonly (BodyPart | undefined)[] | undefined, figure: Deform | undefined, cloth: Deform | undefined, transfer?: Point): Deform | undefined {
+  const fabric = (i: number) => cloth?.forMesh ? cloth.forMesh(i) : cloth
   if (transfer && parts) {
     // The container already took every mesh with the hips. Undo that
     // translation only on the legs and shoes, before the common rotation.
@@ -154,16 +155,21 @@ export function dressDeform(parts: readonly (BodyPart | undefined)[] | undefined
     const turn = figure?.leg
     const leg = turn ? (p: Point) => shoe(turn(p)) : shoe
     return Object.assign((p: Point) => p, {
-      forMesh: (i: number) => parts[i] === 'leg' ? leg : parts[i] === 'shoe' ? shoe : parts[i] ? undefined : cloth,
+      forMesh: (i: number) => parts[i] === 'leg' ? leg : parts[i] === 'shoe' ? shoe : parts[i] ? undefined : fabric(i),
     })
   }
   const both: Deform | undefined = cloth && figure ? (point: Point) => figure(cloth(point)) : cloth ?? figure
-  if (!both || !parts)
+  if (!both || (!parts && !cloth?.forMesh))
     return both
   return Object.assign((point: Point) => both(point), {
     forMesh: (drawable: number) => {
-      const part = parts[drawable]
-      return part ? figure && partDeform(figure, part) : both
+      const part = parts?.[drawable]
+      if (part)
+        return figure && partDeform(figure, part)
+      if (!cloth?.forMesh)
+        return both
+      const own = fabric(drawable)
+      return own && figure ? (point: Point, vertex?: number) => figure(own(point, vertex)) : own ?? figure
     },
   })
 }

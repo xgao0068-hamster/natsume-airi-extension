@@ -145,9 +145,9 @@ export function deformSpecOf(support: Support, body: Rect, poses: PoseGeometry |
 
 /**
  * Moves a point of the resting figure. A move with a `top` moves no point above that height of the window, so a
- * mesh that is all above it needs no work.
+ * mesh that is all above it needs no work. The renderer passes the vertex index for mixed-material meshes.
  */
-export type Deform = ((point: Point) => Point) & {
+export type Deform = ((point: Point, vertex?: number) => Point) & {
   top?: number
   /** The move of an arm and of what a hand holds: all of it goes with the upper body, also what hangs below the belt. */
   arm?: Deform
