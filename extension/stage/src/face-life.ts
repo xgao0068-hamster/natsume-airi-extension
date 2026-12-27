@@ -250,10 +250,20 @@ export function createGazeJump() {
 export const EYE_OPEN_MS = 140
 
 /**
+ * On the three-quarter and side models the shut lash fades out by 0.06, but the lash painted on the
+ * opening eye is still too thin until about 0.12. Reopen a little later to keep small changes around
+ * that point from switching the two pictures back and forth. The front has separate moving lashes.
+ */
+const TURNED_SHUT = 0.12
+const TURNED_REOPEN = 0.14
+
+/**
  * Lets an eye shut as fast as it is asked to, and open slowly. It takes the opening that the motions, the face,
  * and the actions gave, so the blink of the idle motion opens slowly too.
  */
-export function createEyelid() {
+export function createEyelid(yawDeg = 0) {
+  const turned = Math.abs(yawDeg) === 45 || Math.abs(yawDeg) === 90
+  let shut = false
   let shown: number | undefined
   let lastAt = 0
   return {
@@ -261,7 +271,9 @@ export function createEyelid() {
       const dt = Math.max(0, nowMs - lastAt)
       lastAt = nowMs
       shown = shown === undefined || value <= shown ? value : Math.min(value, shown + dt / EYE_OPEN_MS)
-      return shown
+      // Only change the picture. The opening must keep advancing even on short frames.
+      shut = turned && shown < (shut ? TURNED_REOPEN : TURNED_SHUT)
+      return shut ? 0 : shown
     },
   }
 }
