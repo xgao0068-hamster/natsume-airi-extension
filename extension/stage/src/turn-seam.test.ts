@@ -49,10 +49,6 @@ const seams = {
 const matrix = { a: 211, b: 0, c: 0, d: -211, tx: 108, ty: 179 }
 const body = { x: 43, y: 49, width: 130, height: 261 }
 const spec = deformSpecOf('feet', body, undefined)
-const cloth = createClothDeform({
-  x: 108, half: 68, waist: 208, hem: 279, sole: 310, legs: 16,
-  chin: undefined, hairSide: 0, bow: undefined,
-}, { puff: 0.4, sway: 2, hair: 0 }, 1)
 
 describe('standing turn seams (PRO-1495)', () => {
   it('keeps the side bodice rigid, the apron attached and the heel planted during a dip', () => {
@@ -96,6 +92,10 @@ describe('standing turn seams (PRO-1495)', () => {
     }
     const parts = ids.map(id => partOfMesh(id, 'standing', yaw === 0))
     const skeleton = measureSkeleton(core, 'standing', yaw === 0)
+    const lines = {
+      x: 108, half: 68, waist: 208, hem: 279, sole: 310, legs: 16,
+      chin: yaw === 0 ? undefined : 145, hairSide: 0, bow: undefined,
+    } as const
     const bend = createMeshBender()
     const rest = vertices.map(v => apply(matrix, v[0], v[1]))
     let worst = 0
@@ -110,6 +110,8 @@ describe('standing turn seams (PRO-1495)', () => {
         const f = figureTransform({ sway, dip: 0.012 * weight, bend: bendDeg }, 312, 'feet', body.width, body.height)
         const figure = createDeform(spec, f.bend, f.dip, f.sway)
         const transfer = !f.sway && !f.bend ? figure?.arm?.({ x: 0, y: 0 }) : undefined
+        const hair = 0.5 * Math.cos(ms / 40)
+        const cloth = createClothDeform(lines, { puff: 0.4, sway: 2, hair }, 1)
         // A common translation of the container cancels in the difference.
         bend(core, matrix, dressDeform(parts, figure, cloth, transfer), () => {
           const delta = vertices.map((v, i) => {
