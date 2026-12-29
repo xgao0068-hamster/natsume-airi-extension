@@ -30,7 +30,7 @@ import { openControlSocket } from './control-socket'
 import { Desk, isDeskCommand, POSE_TRIGGERS } from './desk'
 import { Director } from './director'
 import { DragTracker, withSway } from './drag-tracker'
-import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, sizeForScale, workAreaFor, workAreaForDockX } from './geometry'
+import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, sizeForScale, workAreaFor, workAreaForDock } from './geometry'
 import { createGuard, guardClock } from './guard'
 import { Accompany } from './life/accompany'
 import { loadSpots, encodeSpots } from './life/spot-store'
@@ -316,6 +316,7 @@ export class MainLayer {
   private lastDragReportAt = Number.NEGATIVE_INFINITY
   private lastHeldMotionAt = Number.NEGATIVE_INFINITY
   private savedDockX: number | undefined
+  private savedDockY: number | undefined
   private writtenPlacement: string | undefined
   private placementTimer: TimerHandle | undefined
   private stopSystemWatch: (() => void) | undefined
@@ -1801,9 +1802,6 @@ export class MainLayer {
   private handleAssistantMessage(text: string): void {
     if (this.disposed || this.quiet || !this.window)
       return
-    this.director.attend()
-    // The later faces of the answer before this one are not shown over this one.
-    this.clearFaceTimers()
     // Only counts and names go to the log. The text does not.
     const steps = planAnswer(this.reaction, text, this.deps.clock.now())
     this.deps.logger.info(logLine('chat-message', {
@@ -1811,6 +1809,10 @@ export class MainLayer {
       repeated: steps.length === 0,
       face: steps.find(step => step.kind === 'expression')?.name ?? 'none',
     }))
+    if (steps.length === 0)
+      return
+    this.director.attend()
+    this.clearFaceTimers()
     this.runReaction(steps)
   }
 
@@ -2060,6 +2062,10 @@ export class MainLayer {
       case 'hide':
         this.roaming?.cancel()
         this.wantVisible = false
+        if (this.speech?.speaking) {
+          this.speech.interrupt()
+          this.postToStage({ v: 1, type: 'bubble.hide' })
+        }
         this.applyVisibility(window)
         return
       case 'quiet': {
@@ -2077,6 +2083,13 @@ export class MainLayer {
         return
       }
       case 'size':
+        // Keep the last Dock center even if she is now sitting on a window.
+        // The saved left edge must describe the frame at the new scale.
+        if (this.savedDockX !== undefined) {
+          const oldWidth = frameIn(sizeForScale(this.scale)).width
+          const newWidth = frameIn(sizeForScale(command.scale)).width
+          this.savedDockX += (oldWidth - newWidth) / 2
+        }
         this.scale = command.scale
         window.setBounds(resizeAroundFeet(window.getBounds(), this.scale))
         // A drag that runs reads the new size.
@@ -2134,6 +2147,7 @@ export class MainLayer {
     this.syncGameMouse()
     this.syncGame()
     if (this.quiet) {
+      this.speech?.interrupt([...this.quietReasons, ...this.deskQuiet].every(reason => reason === 'meeting'))
       this.resetReaction()
       this.postToStage({ v: 1, type: 'bubble.hide' })
       // The menu switch keeps the face that she said goodbye with. It fades by itself.
@@ -2308,10 +2322,15 @@ export class MainLayer {
     this.reactToFall(frame)
     this.showLines(frame.events)
     // The left side of the frame is kept, so that the file means the same for a window with any room at its sides.
-    const left = frame.x + frameIn(sizeForScale(this.scale)).x
-    if (frame.standingOn.kind === 'dock' && left !== this.savedDockX) {
-      this.savedDockX = left
-      this.queuePlacementSave()
+    if (frame.standingOn.kind === 'dock') {
+      const size = sizeForScale(this.scale)
+      const left = frame.x + frameIn(size).x
+      const centerY = frame.y + size.height / 2
+      if (left !== this.savedDockX || centerY !== this.savedDockY) {
+        this.savedDockX = left
+        this.savedDockY = centerY
+        this.queuePlacementSave()
+      }
     }
   }
 
@@ -2539,7 +2558,7 @@ export class MainLayer {
     const primary = this.deps.display.getWorkArea()
     if (this.savedDockX === undefined)
       return homeBounds(primary, this.scale)
-    const area = workAreaForDockX(this.deps.display.getWorkAreas(), primary, this.scale, this.savedDockX)
+    const area = workAreaForDock(this.deps.display.getWorkAreas(), primary, this.scale, this.savedDockX, this.savedDockY)
     return dockBounds(area, this.scale, this.savedDockX)
   }
 
@@ -2552,6 +2571,7 @@ export class MainLayer {
       return
     this.scale = saved.scale
     this.savedDockX = saved.dockX
+    this.savedDockY = saved.dockY
     this.writtenPlacement = encodePlacement(saved)
   }
 
@@ -2579,7 +2599,7 @@ export class MainLayer {
     if (!this.placementDirty)
       return
     this.placementDirty = false
-    const text = encodePlacement(this.savedDockX === undefined ? { scale: this.scale } : { scale: this.scale, dockX: this.savedDockX })
+    const text = encodePlacement({ scale: this.scale, dockX: this.savedDockX, dockY: this.savedDockY })
     if (text === this.writtenPlacement)
       return
     this.writtenPlacement = text

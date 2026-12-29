@@ -50,14 +50,32 @@ async function openAiri(): Promise<void> {
   await sendControl(openChatCommand(), controlTransport()).catch(() => undefined)
 }
 
-function AnswerScreen(props: { initial: AskSession }) {
+// Navigation owns the current attempt, even before React renders a manual retry.
+class AnswerPage {
+  constructor(public current: AskSession) {}
+
+  cancel() {
+    if (this.current.getState().status === 'running')
+      this.current.cancel()
+  }
+}
+
+function AnswerScreen({ page }: { page: AnswerPage }) {
   const { pop } = useNavigation()
   // A new session is made only by an action of the user ("ask again by hand").
-  const [session, setSession] = useState(props.initial)
+  const [session, setSession] = useState(page.current)
   const state = useSyncExternalStore(session.subscribe, session.getState)
 
   const askAgainByHand = () => {
-    setSession(new AskSession(state.question, askDeps()))
+    if (page.current !== session)
+      return
+    page.current = new AskSession(state.question, askDeps())
+    setSession(page.current)
+  }
+
+  const leave = () => {
+    page.cancel()
+    pop()
   }
 
   return (
@@ -71,13 +89,7 @@ function AnswerScreen(props: { initial: AskSession }) {
             <Action.CopyToClipboard title={ASK_TEXTS.copy} content={state.text} />
           )}
           {state.status === 'running' && (
-            <Action
-              title={ASK_TEXTS.cancel}
-              onAction={() => {
-                session.cancel()
-                pop()
-              }}
-            />
+            <Action title={ASK_TEXTS.cancel} onAction={leave} />
           )}
           {state.status === 'failed' && OPEN_AIRI_CODES.includes(state.code) && (
             <Action title={ASK_TEXTS.openAiri} onAction={openAiri} />
@@ -88,7 +100,7 @@ function AnswerScreen(props: { initial: AskSession }) {
           {state.status === 'failed' && (OPEN_AIRI_CODES.includes(state.code) || ASK_AGAIN_CODES.includes(state.code)) && (
             <Action title={ASK_TEXTS.resend} onAction={askAgainByHand} />
           )}
-          <Action title={ASK_TEXTS.askAgain} onAction={pop} />
+          <Action title={ASK_TEXTS.askAgain} onAction={leave} />
         </ActionPanel>
       )}
     />
@@ -111,8 +123,9 @@ export default function Command() {
       return
     sending.current = true
     // The question is sent here, once, when the user presses Return. The screen below only shows the state.
-    const session = new AskSession(question, askDeps())
-    push(<AnswerScreen initial={session} />, () => {
+    const page = new AnswerPage(new AskSession(question, askDeps()))
+    push(<AnswerScreen page={page} />, () => {
+      page.cancel()
       sending.current = false
       setText('')
     })

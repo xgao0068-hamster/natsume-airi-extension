@@ -181,13 +181,13 @@ describe('the buttons of the panel', () => {
 
   it('says on the panel itself that it cannot copy, and lets you try again', async () => {
     const rig = setup()
-    const first = await rig.show('写不进去')
+    const first = await rig.show('写不进去\n再试一次')
     rig.state.writable = false
     await rig.click('copy')
     expect(rig.drawn.at(-1)).toMatchObject({ panel: first.panel, buttons: true, footer: { text: '暂时写不了剪贴板，可以再点复制', tone: 'error' } })
     rig.state.writable = true
     await rig.click('copy')
-    expect(rig.copied).toEqual(['写不进去'])
+    expect(rig.copied).toEqual(['写不进去\n再试一次'])
     rig.time.advance(1.6)
     expect(rig.closed).toEqual([true])
   })

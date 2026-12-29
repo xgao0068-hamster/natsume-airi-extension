@@ -499,11 +499,20 @@ come from the events `say-close` and `say-shake`; the body process picks the one
 
 ### What is kept
 
-`~/Library/Application Support/natsume/placement.json` holds `{"v":1,"scale":2,"dockX":340}`: the size
-and the left side of the window while she stands on the Dock. This file keeps nothing else: not a window
-number, not a place on a window. The layer reads it when it starts, writes it one second after the last
-change, and writes what is left when it stops. A file that is missing, longer than 1 KB, or wrong is
-no place. The file is written with the mode `0600` and without a synchronous call.
+`~/Library/Application Support/natsume/placement.json` keeps the size and the last place she stood on
+the Dock, for example `{"v":1,"scale":1,"dockX":1080,"dockY":-260}`. The optional `dockX` is the left
+edge of the frame at the saved scale, excluding the extra room on each side. The optional `dockY` is
+the vertical center of the frame when she last stood on the Dock. A resize adjusts `dockX` to keep
+the horizontal center fixed and leaves `dockY` unchanged until she stands on the Dock again. The
+local file stores no display identifier, window number, or position on a window.
+
+At startup the frame center selects the display, including when displays are stacked. If an older file
+has only `dockX` or the center no longer falls in a work area, the layer matches horizontally, preferring
+the main display in a tie. With no match it uses the main display. It then clamps the frame horizontally
+to the chosen work area and places it on the Dock edge. Without `dockX` she starts at home.
+
+The layer writes the file one second after the last change and flushes pending changes when it stops.
+It ignores missing, invalid, or oversized files (over 1 KB). Writes are asynchronous with mode `0600`.
 
 `~/Library/Application Support/natsume/places.json` holds the places of her trips, at most 30, and until when she
 stays. A place is the number of the display from the left, `floor` or `window`, a distance from the left of the

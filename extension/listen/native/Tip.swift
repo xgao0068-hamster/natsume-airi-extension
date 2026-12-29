@@ -566,6 +566,7 @@ private final class Desk {
     private var targets: [Int: Target] = [:]
     private var lastTarget: Int = 0
     private var snapshots: [Int: [[(NSPasteboard.PasteboardType, Data)]]] = [:]
+    private var ownedChanges: [Int: Int] = [:]
     private var lastSnapshot: Int = 0
 
     func remember() -> Int? {
@@ -593,7 +594,8 @@ private final class Desk {
         let board: NSPasteboard = NSPasteboard.general
         let before: Int = board.changeCount
         var items: [[(NSPasteboard.PasteboardType, Data)]] = []
-        for item in board.pasteboardItems ?? [] {
+        guard let contents = board.pasteboardItems else { return nil }
+        for item in contents {
             var copy: [(NSPasteboard.PasteboardType, Data)] = []
             for kind in item.types {
                 guard let data: Data = item.data(forType: kind) else { return nil }
@@ -608,29 +610,51 @@ private final class Desk {
     }
 
     // With `expected`: a text for one paste, marked so that a clipboard history leaves it out.
-    func write(_ text: String, expected: Int?) -> Int? {
-        let board: NSPasteboard = NSPasteboard.general
-        if let wanted: Int = expected, board.changeCount != wanted { return nil }
+    func write(_ text: String, expected: Int?, snapshot: Int?) -> Int? {
+        let board = NSPasteboard.general
         let item = NSPasteboardItem()
-        item.setString(text, forType: .string)
-        if expected != nil { item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")) }
-        board.clearContents()
-        return board.writeObjects([item]) ? board.changeCount : nil
+        guard item.setString(text, forType: .string) else { return nil }
+        if let wanted = expected, let number = snapshot {
+            guard item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")),
+                  snapshots[number] != nil, board.changeCount == wanted else { return nil }
+            return replace(item, number: number)
+        }
+        // An explicit copy may replace unreadable data, but never a new copy made during save().
+        guard expected == nil, snapshot == nil else { return nil }
+        let before = board.changeCount
+        let saved = save()
+        defer { if let saved = saved { drop(saved.number) } }
+        guard board.changeCount == before else { return nil }
+        let result = replace(item, number: saved?.number)
+        if result == nil, let saved = saved { _ = restore(saved.number) }
+        return result
     }
 
-    func restore(_ number: Int, expected: Int) -> Bool {
-        let board: NSPasteboard = NSPasteboard.general
-        guard let saved: [[(NSPasteboard.PasteboardType, Data)]] = snapshots[number], board.changeCount == expected else { return false }
+    private func replace(_ item: NSPasteboardItem, number: Int?) -> Int? {
+        let board = NSPasteboard.general
+        let cleared = board.clearContents()
+        if let number = number { ownedChanges[number] = cleared }
+        guard board.changeCount == cleared, board.writeObjects([item]),
+              board.changeCount == cleared else { return nil }
+        return cleared
+    }
+
+    func restore(_ number: Int) -> Bool {
+        let board = NSPasteboard.general
+        guard let saved = snapshots[number], let expected = ownedChanges[number],
+              board.changeCount == expected else { return false }
         let items: [NSPasteboardItem] = saved.map { parts in
             let item = NSPasteboardItem()
             for (kind, data) in parts { item.setData(data, forType: kind) }
             return item
         }
-        board.clearContents()
-        return items.isEmpty || board.writeObjects(items)
+        guard board.changeCount == expected else { return false }
+        let cleared = board.clearContents()
+        return items.isEmpty || (board.changeCount == cleared && board.writeObjects(items))
     }
 
     func drop(_ number: Int) {
+        ownedChanges[number] = nil
         snapshots[number] = nil
     }
 
@@ -709,13 +733,13 @@ private final class Screen {
                 answer(command.id, [:])
             }
         case "write":
-            if let count: Int = desk.write(command.text ?? "", expected: command.expected) {
+            if let count: Int = desk.write(command.text ?? "", expected: command.expected, snapshot: command.snapshot) {
                 answer(command.id, ["count": count])
             } else {
                 answer(command.id, [:])
             }
         case "restore":
-            answer(command.id, ["ok": desk.restore(command.snapshot ?? 0, expected: command.expected ?? -1)])
+            answer(command.id, ["ok": desk.restore(command.snapshot ?? 0)])
         case "drop":
             desk.drop(command.snapshot ?? 0)
             answer(command.id, [:])

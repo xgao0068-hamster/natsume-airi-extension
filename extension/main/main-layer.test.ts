@@ -24,6 +24,9 @@ import { openControlSocket } from './control-socket'
 import { Director } from './director'
 import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
 import { Japanese } from '../voice/ja'
+import { Player } from '../voice/player'
+import { Synth } from '../voice/synth'
+import { Voice } from '../voice/voice'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { MainLayer } from './main-layer'
@@ -901,6 +904,14 @@ const airFrame = (seq: number, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 const dockFrame = (seq: number, x: number, events: string[] = []) => ({ v: 1, type: 'body.frame', seq, x, y: 380, standingOn: { kind: 'dock' }, events })
+
+// The body watchdog and the placement save both fire after one second.
+function waitForPlacement(t: Fixture, seq: number) {
+  t.clock.advance(500)
+  t.children[0]?.events.onMessage({ v: 1, type: 'body.heartbeat', seq })
+  t.clock.advance(500)
+}
+
 const motions = (t: Fixture) => t.win().toStage.filter(message => message.type === 'motion.set')
 
 const sitFrame = (seq: number, below: boolean, extra: Record<string, unknown> = {}) => ({
@@ -1197,7 +1208,7 @@ describe('main layer: a game, a meeting, and do-not-disturb', () => {
 })
 
 describe('main layer: what is kept between two runs', () => {
-  it('writes the size, and the left side of the window on the Dock, a second after the last change', async () => {
+  it('writes the size and Dock position a second after the last change', async () => {
     const t = await startReady({ body: true, placement: true })
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
     expect(t.writes).toEqual([])
@@ -1205,13 +1216,14 @@ describe('main layer: what is kept between two runs', () => {
     expect(t.writes).toEqual([{ path: '/home/user/natsume/placement.json', text: '{"v":1,"scale":2}\n' }])
     t.children[0]?.events.onMessage(dockFrame(1, 300))
     t.children[0]?.events.onMessage(dockFrame(2, 340))
-    t.clock.advance(1000)
+    waitForPlacement(t, 3)
     // The left side of the frame is kept, not that of the window.
-    expect(t.writes.at(-1)?.text).toBe(`{"v":1,"scale":2,"dockX":${340 + 2 * SIDE_ROOM}}\n`)
+    expect(t.writes.at(-1)?.text).toBe(`{"v":1,"scale":2,"dockX":${340 + 2 * SIDE_ROOM},"dockY":${380 + FRAME_SIZE.height}}\n`)
     expect(t.writes).toHaveLength(2)
     // Nothing changed: nothing is written again.
-    t.children[0]?.events.onMessage(dockFrame(3, 340))
-    t.clock.advance(2000)
+    t.children[0]?.events.onMessage(dockFrame(4, 340))
+    waitForPlacement(t, 5)
+    waitForPlacement(t, 6)
     expect(t.writes).toHaveLength(2)
   })
 
@@ -1349,6 +1361,50 @@ describe('main layer: the reaction to an answer', () => {
     answer(socket, '一样的话')
     answer(socket, '一样的话')
     expect(t.win().toStage.filter(message => message.type === 'bubble.show')).toHaveLength(1)
+  })
+
+  it('waits once at the original speech deadline after a repeated question', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    const question = '要现在开始吗？'
+    answer(socket, question)
+    const speech = t.win().toStage.find(message => message.type === 'speech.start') as { durationMs: number }
+    const waits = () => t.win().toStage.filter(message => message.type === 'expression.set' && message.name === 'thinking')
+    t.clock.advance(100)
+    answer(socket, question)
+    expect(types(t).filter(type => type === 'bubble.show' || type === 'speech.start')).toEqual(['bubble.show', 'speech.start'])
+    t.clock.advance(speech.durationMs - 101)
+    expect(waits()).toHaveLength(0)
+    t.clock.advance(1)
+    expect(waits()).toHaveLength(1)
+    t.clock.advance(100)
+    expect(waits()).toHaveLength(1)
+  })
+
+  it.each([false, true])('keeps both later faces of a long answer (repeat: %s)', async (repeat) => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    const text = '文件已经整理好了，这一次搞定了。后面那一步却失败了，只好晚一点再试一次。不过让我想想还有什么别的办法可以用。最后提醒你注意身体，早点休息。'
+    answer(socket, text)
+    t.clock.advance(100)
+    if (repeat)
+      answer(socket, text)
+    t.clock.advance(30_000)
+    expect(t.win().toStage.filter(message => message.type === 'expression.set').map(message => message.name))
+      .toEqual(['smile', 'sad', 'thinking'])
+  })
+
+  it.each(['new answer', 'quiet'])('cancels the pending wait on %s', async (change) => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    answer(socket, '要现在开始吗？')
+    t.clock.advance(100)
+    if (change === 'quiet')
+      await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'meeting' })
+    else
+      answer(socket, '现在开始。')
+    t.clock.advance(10_000)
+    expect(t.win().toStage.filter(message => message.type === 'expression.set' && message.name === 'thinking')).toHaveLength(0)
   })
 
   it('does not read the complete event, and does not show a message that is not from the assistant', async () => {
@@ -1693,6 +1749,93 @@ describe('main layer: more than one display', () => {
   it('starts on the display of the kept place on the Dock', async () => {
     const t = await startReady({ screens: [WORK_AREA, SECOND], placement: true, placementText: '{"v":1,"scale":1,"dockX":1800}' })
     expect(t.windows[0]?.bounds).toEqual(dockBounds(SECOND, 1, 1800))
+  })
+
+  it.each([-900, 900])('restores the same Dock position on a stacked display at y=%i', async (y) => {
+    const other = { ...WORK_AREA, y }
+    const screens = [WORK_AREA, other]
+    const t = await startReady({ body: true, placement: true, screens })
+    const placed = dockBounds(other, 1, 540)
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), y: placed.y })
+    waitForPlacement(t, 2)
+    const placementText = t.writes.at(-1)?.text
+    const restarted = await startReady({ screens, placement: true, placementText })
+    expect(restarted.win().bounds).toEqual(placed)
+
+    const unplugged = await startReady({ screens: [WORK_AREA], placement: true, placementText })
+    expect(unplugged.win().bounds).toEqual(dockBounds(WORK_AREA, 1, 540))
+  })
+
+  it('saves a move between stacked displays even when the left side stays put', async () => {
+    const upper = { ...WORK_AREA, y: -900 }
+    const screens = [WORK_AREA, upper]
+    const t = await startReady({ body: true, placement: true, screens })
+    const placed = dockBounds(upper, 1, 540)
+    t.children[0]?.events.onMessage(dockFrame(1, placed.x))
+    waitForPlacement(t, 2)
+    t.children[0]?.events.onMessage({ ...dockFrame(3, placed.x), y: placed.y })
+    expect(t.win().bounds).toEqual(placed)
+    waitForPlacement(t, 4)
+    expect(t.writes).toHaveLength(2)
+    const restarted = await startReady({ screens, placement: true, placementText: t.writes[1]?.text })
+    expect(restarted.win().bounds).toEqual(placed)
+  })
+
+  it('starts on the primary display for a legacy tie and keeps the new display across a resize', async () => {
+    const upper = { ...WORK_AREA, y: -900 }
+    const screens = [WORK_AREA, upper]
+    const t = await startReady({ screens, body: true, placement: true, placementText: '{"v":1,"scale":1,"dockX":1080}' })
+    expect(t.win().bounds).toEqual(dockBounds(WORK_AREA, 1, 1080))
+    const placed = dockBounds(upper, 1, 1080)
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), y: placed.y })
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
+    waitForPlacement(t, 2)
+    const restarted = await startReady({ screens, placement: true, placementText: t.writes.at(-1)?.text })
+    expect(restarted.win().bounds).toEqual(dockBounds(upper, 1.5, 900))
+  })
+
+  it.each([false, true])('keeps the last Dock center when doubling the size before another Dock frame (seated: %s)', async (seated) => {
+    const upper = { ...WORK_AREA, y: -900 }
+    const screens = [WORK_AREA, upper]
+    const t = await startReady({ screens, body: true, placement: true })
+    const placed = dockBounds(upper, 1, 1080)
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), y: placed.y })
+    waitForPlacement(t, 2)
+    expect(t.writes).toHaveLength(1)
+    if (seated) {
+      t.children[0]?.events.onMessage(sitFrame(3, false))
+      expect(t.win().bounds).toMatchObject({ x: 300, y: 100 })
+    }
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    waitForPlacement(t, 4)
+    expect(t.writes).toHaveLength(2)
+    const placementText = t.writes[1]!.text
+    const restarted = await startReady({ screens, placement: true, placementText })
+    // The old center is 1260. At twice the width the right edge needs clamping.
+    expect(restarted.win().bounds).toEqual(dockBounds(upper, 2, 720))
+    expect(JSON.parse(placementText)).toEqual({ v: 1, scale: 2, dockX: 900, dockY: -260 })
+    const unplugged = await startReady({ screens: [WORK_AREA], placement: true, placementText })
+    expect(unplugged.win().bounds).toEqual(dockBounds(WORK_AREA, 2, 720))
+  })
+
+  it('keeps a legacy Dock center on the left display across a resize without inventing a height', async () => {
+    const left = { ...WORK_AREA, x: -1440 }
+    const screens = [WORK_AREA, left]
+    const t = await startReady({ screens, placement: true, placementText: '{"v":1,"scale":1,"dockX":-360}' })
+    expect(t.win().bounds).toEqual(dockBounds(left, 1, -360))
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    await t.layer.dispose()
+    const placementText = t.writes.at(-1)!.text
+    const restarted = await startReady({ screens, placement: true, placementText })
+    expect(restarted.win().bounds).toEqual(dockBounds(left, 2, -720))
+    expect(JSON.parse(placementText)).toEqual({ v: 1, scale: 2, dockX: -540 })
+  })
+
+  it.each([640, -300])('finds the display on the left with a current or stale dockY of %i', async (dockY) => {
+    const left = { ...WORK_AREA, x: -1440 }
+    const placementText = JSON.stringify({ v: 1, scale: 1, dockX: -900, dockY })
+    const t = await startReady({ screens: [WORK_AREA, left], placement: true, placementText })
+    expect(t.win().bounds).toEqual(dockBounds(left, 1, -900))
   })
 
   it('puts the window on the Dock edge of its display after the body restarted', async () => {
@@ -2520,6 +2663,78 @@ describe('her voice', () => {
     expect(shushes()).toBe(1)
   })
 
+  describe.each(['hide', 'menu', 'dnd'])('stopping a prompt on %s', (mode) => {
+    it.each(['waiting', 'playing', 'finished'])('interrupts only unfinished audio (%s)', async (phase) => {
+      const t = await voiced('voice\napp-open\nmeeting\n', { body: true })
+      const body = t.children[0]!
+      const child = t.voices[0]!
+      const toggle = async (on: boolean) => {
+        if (mode === 'hide')
+          await t.send({ type: on ? 'hide' : 'show' })
+        else if (mode === 'dnd')
+          t.desks[0]!.events.onMessage({ v: 1, type: 'desk.quiet', reason: 'dnd', on })
+        else {
+          t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
+          const menu = body.sent.filter(message => message.type === 'body.menu-open').at(-1)!
+          body.events.onMessage({ v: 1, type: 'body.menu-result', request: menu.request, windowId: 4242, action: { type: 'quiet' } })
+        }
+      }
+      let release!: (ok: boolean) => void
+      const sound = new Promise<boolean>(resolve => (release = resolve))
+      const fish = vi.fn((_text: string) => sound)
+      const synth = new Synth({ cacheDir: 'cache', engine: () => 'fish', exists: async () => false, fish, sovits: async () => false })
+      const kill = vi.fn()
+      let finish!: () => void
+      const spawn = vi.fn(() => ({
+        onLine: (send: (s: string) => void) => send('started 3 builtin'),
+        onExit: (exit: (code: number) => void) => (finish = () => exit(0)),
+        kill,
+      }))
+      const replies: string[] = []
+      const voice = new Voice({
+        japanese: new Japanese({ vary: () => false }), synth, player: new Player(spawn, t.clock), clock: t.clock,
+        send: (event) => {
+          replies.push(event.type)
+          child.events.onMessage(event)
+        },
+      })
+      const open = () => {
+        body.events.onMessage({ v: 1, type: 'body.app-opened', name: 'Safari' })
+        const line = t.said().at(-1)!
+        return voice.say(line.id, line.text, line.japanese)
+      }
+      body.events.onMessage({ v: 1, type: 'body.app-watch', running: true })
+      const pending = open()
+      await flush()
+      expect(fish.mock.calls[0]?.[0]).toContain('開いたよ')
+      if (phase !== 'waiting') {
+        release(true)
+        await pending
+        if (phase === 'finished')
+          finish()
+      }
+      await toggle(true)
+      for (const message of child.sent) {
+        if (message.type === 'voice.stop')
+          voice.stop()
+      }
+      expect(kill).toHaveBeenCalledTimes(phase === 'playing' ? 1 : 0)
+      if (phase !== 'waiting')
+        finish()
+      await toggle(false)
+      release(true)
+      await pending
+      expect(spawn).toHaveBeenCalledTimes(phase === 'waiting' ? 0 : 1)
+      expect(replies).toEqual(phase === 'waiting' ? ['voice.silent'] : ['voice.started', 'voice.ended'])
+      await open()
+      expect(t.said()).toHaveLength(2)
+      expect(t.bubbles().at(-1)).toBe('打开 Safari 了。')
+      expect(replies.at(-1)).toBe('voice.started')
+      finish()
+      expect(replies.at(-1)).toBe('voice.ended')
+    })
+  })
+
   it('refuses a `line` while she is hidden or quiet', async () => {
     const t = await voiced('voice\n')
     await t.send({ type: 'hide' })
@@ -2889,6 +3104,10 @@ describe('the desktop watchers (PRO-1251)', () => {
     expect(t.voiceSays()).toMatchObject([{ text: '……我先躲开。' }])
     t.fromWatch({ type: 'desk.say', kind: 'event', text: '到点了。', voiced: true })
     expect(t.voiceSays()).toHaveLength(1)
+    t.fromWatch({ type: 'desk.quiet', reason: 'meeting', on: true })
+    expect(t.voices[0]!.sent.at(-1)?.type).toBe('voice.say')
+    t.fromWatch({ type: 'desk.quiet', reason: 'dnd', on: true })
+    expect(t.voices[0]!.sent.at(-1)?.type).toBe('voice.stop')
   })
 
   it('tells the subscriber the states that the watchers own', async () => {

@@ -4,6 +4,7 @@
  */
 
 import type { StageStats } from '../../extension/shared/messages'
+import type { ActionReport } from './action-frames'
 import type { ProcessSample } from './cpu-sample'
 
 import { strideOf } from '../../extension/stage/src/frame-rate'
@@ -206,6 +207,7 @@ export interface Meta {
   time: string
   seconds: number
   scale: number | null
+  hidden?: boolean
 }
 
 export interface Result {
@@ -213,6 +215,8 @@ export interface Result {
   tool: 'measure:cpu' | 'measure:stage'
   meta: Meta
   sections: Section[]
+  /** Optional diagnostics, kept out of the baseline sections and their gates. */
+  actions?: ActionReport
 }
 
 /** Reads a saved result. It throws on anything else, so that a wrong file never passes. */
@@ -264,6 +268,8 @@ export function totalOf(rows: readonly Row[]): { cpu: number, memoryMb: number }
 /** How much each item changed. Call it only when `refusal` says nothing. */
 export function compareLines(old: Result, now: Result): string[] {
   const lines = [`和上次比（上次：提交 ${old.meta.commit ?? '不明'}，${old.meta.time}）：`]
+  if (!!old.meta.hidden !== !!now.meta.hidden)
+    lines.push('  注意：窗口显示方式不同，数字不完全可比。')
   for (const key of ['power', 'seconds', 'scale'] as const) {
     if (old.meta[key] !== now.meta[key])
       lines.push(`  注意：${key} 不同（${old.meta[key]} 和 ${now.meta[key]}），数字不完全可比。`)
@@ -292,6 +298,20 @@ export function compareLines(old: Result, now: Result): string[] {
     const a = totalOf(before.processes)
     const b = totalOf(section.processes)
     lines.push(change('合计处理器', a.cpu, b.cpu, '%'), change('合计内存', a.memoryMb, b.memoryMb, ' MB'))
+  }
+  if (now.actions) {
+    if (!old.actions) {
+      lines.push('【固定动作】上次没有固定动作记录。')
+    }
+    else {
+      lines.push('【固定动作】仅供诊断。')
+      for (const key of ['p95', 'p99', 'max'] as const) {
+        const label = key === 'max' ? '最长' : key.toUpperCase()
+        lines.push(change(`出帧间隔 ${label}`, old.actions.overall.intervalMs[key], now.actions.overall.intervalMs[key], ' ms'))
+        lines.push(change(`绘制耗时 ${label}`, old.actions.overall.renderMs[key], now.actions.overall.renderMs[key], ' ms'))
+      }
+      lines.push(`  最长间隔对应动作：${old.actions.overall.longest.action} → ${now.actions.overall.longest.action}`)
+    }
   }
   return lines
 }

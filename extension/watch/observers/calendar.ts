@@ -21,6 +21,8 @@ const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps',
 const mark = (event: AgendaEvent): string => fingerprint('e', event.id, event.start)
 const expiration = (event: AgendaEvent): number => event.end ?? event.start - 60
 
+const cardDeadline = (event: AgendaEvent): number => Math.min(expiration(event), event.start + LATE_SECONDS)
+
 export function createCalendar(ctx: WatchContext): Watcher {
   const { ledger } = ctx.agenda
   const armed = new Set<string>()
@@ -38,51 +40,72 @@ export function createCalendar(ctx: WatchContext): Watcher {
   const find = (h: string): AgendaEvent | undefined => feed.items?.find(event => mark(event) === h)
 
   /** "Later" holds only while the event has not started. */
-  const canSnooze = (event: AgendaEvent, now: number): boolean => now < event.start && now + SNOOZE_SECONDS < event.start + LATE_SECONDS
+  const canSnooze = (event: AgendaEvent, now: number): boolean => now < event.start && now + SNOOZE_SECONDS < cardDeadline(event)
 
-  const choose = (h: string, id: string): void => {
+  const choose = (h: string, id: string, clicked: number): void => {
     const event = find(h)
-    const now = ctx.time.now()
+    if (!event || event.allDay || ctx.time.now() >= cardDeadline(event))
+      return
     if (id === 'join') {
       // Checked again at the click: the link may have changed.
-      const link = event && joinLink(event.link)
+      const link = joinLink(event.link)
       if (link)
         ctx.agenda.openLink(link)
       ctx.agenda.log('event-choice', { why: link ? 'join' : 'join-gone' })
     }
     else if (id === 'later') {
-      if (!event || ledger.get(h)?.again !== undefined)
+      if (ledger.get(h)?.again !== undefined || ledger.get(h)?.snoozed)
         return
-      if (!canSnooze(event, now))
-        return ctx.agenda.log('event-choice', { why: 'started' })
-      ledger.later(h, now, now + SNOOZE_SECONDS)
+      if (!canSnooze(event, clicked) || ctx.time.now() >= clicked + SNOOZE_SECONDS)
+        return ctx.agenda.log('event-choice', { why: 'too-late' })
+      ledger.later(h, clicked, clicked + SNOOZE_SECONDS)
       armed.add(h)
-    }
-    else if (id === 'skip') {
-      ledger.done(h, now)
     }
   }
 
   const cardFor = (h: string, second: boolean, mine: number): (CardOffer & { pick: (id: string) => void }) | undefined => {
     const event = find(h)
     const now = ctx.time.now()
-    if (!event || now >= event.start + LATE_SECONDS)
+    if (!event || event.allDay)
+      return undefined
+    const until = Math.min(now + CARD_SECONDS, cardDeadline(event))
+    if (until - now < 0.5)
       return undefined
     const items: CardOffer['items'] = []
     if (joinLink(event.link))
       items.push({ id: 'join', label: '入会' })
     if (!second && !ledger.get(h)?.snoozed && canSnooze(event, now))
-      items.push({ id: 'later', label: '稍后' })
+      items.push({ id: 'later', label: '5 分钟后提醒' })
     // With "skip" alone there is nothing to choose.
     if (items.length === 0)
       return undefined
     items.push({ id: 'skip', label: '略过' })
     return {
       items,
-      ttlMs: Math.round(Math.min(CARD_SECONDS, event.start + LATE_SECONDS - now) * 1000),
+      ttlMs: Math.round((until - now) * 1000),
       pick: (id) => {
-        if (mine === generation)
-          choose(h, id)
+        const clicked = ctx.time.now()
+        if (mine !== generation || clicked >= until || !items.some(item => item.id === id))
+          return
+        if (id === 'skip')
+          return ledger.done(h, clicked)
+        // The card deadline governs the click. The refreshed event governs the action.
+        const refresh = (retry: boolean): void => {
+          if (mine !== generation || !feed.ready)
+            return
+          feed.read((fresh) => {
+            // Loss of permission cancels this generation, including a pending retry.
+            if (mine !== generation)
+              return
+            if (fresh)
+              choose(h, id, clicked)
+            else if (retry)
+              ctx.time.after(1, () => refresh(false))
+            else
+              ctx.agenda.log('event-choice', { why: 'read-failed' })
+          })
+        }
+        refresh(true)
       },
     }
   }

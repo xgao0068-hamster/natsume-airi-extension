@@ -135,8 +135,8 @@ export function createTipHelper(
         const count = integer(answer.count)
         return id === undefined || count === undefined ? undefined : { id, count }
       },
-      write: async (text, expected) => integer((await ask({ do: 'write', text, expected })).count),
-      restore: async (snapshot, expected) => (await ask({ do: 'restore', snapshot, expected })).ok === true,
+      write: async (text, expected, snapshot) => integer((await ask({ do: 'write', text, expected, snapshot })).count),
+      restore: async snapshot => (await ask({ do: 'restore', snapshot })).ok === true,
       drop: async (snapshot) => {
         await ask({ do: 'drop', snapshot })
       },

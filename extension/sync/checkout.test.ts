@@ -13,6 +13,7 @@ import { promisify } from 'node:util'
 
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 
+import { conflictRows } from './schedule'
 import { PrefsCheckout } from './checkout'
 import { createGit, gitEnvironment } from './git'
 
@@ -178,6 +179,25 @@ describe('the sync of two Macs', SLOW, () => {
     expect(await w.pushed('settings.json')).toMatchObject({ 'desktop.sitMinutes': 90, 'desktop.net': false })
     expect(await b.value('settings.json')).toMatchObject({ 'desktop.sitMinutes': 45 })
     expect(await b.conflicts()).toHaveLength(1)
+  })
+
+  it.each(['mine', 'theirs'] as const)('keeps the full %s vocabulary entry selected from the preview', SLOW, async (choice) => {
+    const w = await world()
+    const [a, b] = [await w.mac('a'), await w.mac('b')]
+    const file = 'voice-vocabulary.json'
+    const value = (end: string) => ({ apps: { 'Example Editor': ['共'.repeat(80) + end] }, words: ['one'] })
+    await a.write(file, value('乙'))
+    await b.write(file, value('甲'))
+    await a.sync()
+    await b.sync()
+    const [row] = conflictRows(await b.conflicts())
+    expect(row!.mine).not.toBe(row!.theirs)
+    expect(await b.checkout.choose(row!.id, choice)).toBe(true)
+    await b.sync()
+    const expected = value(choice === 'mine' ? '甲' : '乙')
+    expect(await b.value(file)).toEqual(expected)
+    expect(await w.pushed(file)).toEqual(expected)
+    expect(await b.conflicts()).toEqual([])
   })
 
   it('gives the value of this Mac to the others when you keep it', async () => {

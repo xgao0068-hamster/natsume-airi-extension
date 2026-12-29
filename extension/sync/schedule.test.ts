@@ -151,9 +151,50 @@ describe('what the window is told', () => {
       { id: 'b', file: 'voice-vocabulary.json', path: ['apps', 'Example'], mine: ['x'.repeat(80)] },
     ])).toEqual([
       { id: 'a', file: '设置', item: '久坐提醒', mine: '（回到默认）', theirs: '90 分钟' },
-      { id: 'b', file: '语音词表', item: 'apps › Example', mine: expect.stringMatching(/^\["x+…$/), theirs: '（删掉了）' },
+      { id: 'b', file: '语音词表', item: 'apps › Example', mine: expect.stringMatching(/^\["x+…$/), theirs: '（删掉了）', comparison: expect.anything() },
     ])
     expect(timeText(new Date(2026, 0, 2, 3, 4).getTime())).toBe('1 月 2 日 03:04')
+  })
+
+  it('shows the first differing grapheme after a long shared prefix without logging the text', async () => {
+    const t = setup()
+    const prefix = '共'.repeat(56) + '👩‍💻'.repeat(30)
+    const mine = [prefix + '甲']
+    const theirs = [prefix + '乙']
+    t.view.conflicts = [{ id: 'a', file: 'voice-vocabulary.json', path: ['apps', 'Example'], mine, theirs }]
+    await t.schedule.refresh()
+    const [row] = t.schedule.panel().conflicts
+    expect(row!.mine).toContain('甲')
+    expect(row!.theirs).toContain('乙')
+    expect(row!.mine).toBe('…' + '👩‍💻'.repeat(20) + '甲"]')
+    expect(row!.comparison).toEqual({
+      position: 89,
+      mine: ['["' + prefix, '甲', '"]'],
+      theirs: ['["' + prefix, '乙', '"]'],
+    })
+    expect(t.logger.lines.join('')).not.toContain('共')
+  })
+
+  it('counts complete emoji at the limit and preserves both ends around a middle change', () => {
+    const row = (length: number) => conflictRows([{
+      id: 'a', file: 'voice-vocabulary.json', path: ['apps', 'Example'],
+      mine: 'x'.repeat(length) + '👩‍💻' + 'y'.repeat(length),
+      theirs: 'x'.repeat(length) + '👨‍💻' + 'y'.repeat(length),
+    }])[0]!
+    expect(row(28).comparison).toBeUndefined()
+    const long = row(80)
+    expect(long.mine).toBe('…' + 'x'.repeat(20) + '👩‍💻' + 'y'.repeat(37) + '…')
+    expect(long.theirs).toBe('…' + 'x'.repeat(20) + '👨‍💻' + 'y'.repeat(37) + '…')
+    expect(long.comparison?.mine.join('')).toBe(JSON.stringify('x'.repeat(80) + '👩‍💻' + 'y'.repeat(80)))
+  })
+
+  it('keeps empty strings distinct from a deleted entry or a reset', () => {
+    const [entry, setting] = conflictRows([
+      { id: 'a', file: 'voice-vocabulary.json', path: ['apps', 'Example'], mine: '' },
+      { id: 'b', file: 'settings.json', path: ['listen.asr'], mine: '' },
+    ])
+    expect(entry).toMatchObject({ mine: '""', theirs: '（删掉了）' })
+    expect(setting).toMatchObject({ mine: '（空）', theirs: '（回到默认）' })
   })
 
   it('names a held setting and its values as the window does', () => {

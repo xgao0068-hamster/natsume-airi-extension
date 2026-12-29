@@ -74,11 +74,16 @@ export function workAreaFor(areas: readonly Rect[], primary: Rect, window: Rect)
 }
 
 /**
- * The work area for a kept place on the Dock edge. Only the left side of the frame is kept, so the display
- * is the one that has the middle of the frame from left to right. The main display wins a tie.
+ * Find the display containing the saved frame center. For an old file or a changed layout,
+ * fall back to the horizontal match, preferring the main display in a tie.
  */
-export function workAreaForDockX(areas: readonly Rect[], primary: Rect, scale: number, dockX: number): Rect {
+export function workAreaForDock(areas: readonly Rect[], primary: Rect, scale: number, dockX: number, dockY?: number): Rect {
   const middle = dockX + frameIn(sizeForScale(scale)).width / 2
   const has = (area: Rect): boolean => middle >= area.x && middle < area.x + area.width
+  if (dockY !== undefined) {
+    const match = areas.find(area => has(area) && dockY >= area.y && dockY < area.y + area.height)
+    if (match)
+      return match
+  }
   return has(primary) ? primary : (areas.find(has) ?? primary)
 }

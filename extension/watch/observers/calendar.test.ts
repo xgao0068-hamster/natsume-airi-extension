@@ -2,7 +2,7 @@ import type { RigOptions } from '../test-support'
 
 import { describe, expect, it } from 'vitest'
 
-import { agendaRig } from '../agenda-test-support'
+import { agendaRig, flush } from '../agenda-test-support'
 import { at } from '../test-support'
 
 const LINK = 'https://zoom.us/j/123?pwd=abc'
@@ -55,15 +55,153 @@ describe('the line before an event', () => {
     const r = await setup()
     await r.step(10 * 60)
     r.agenda.events = [meeting({ link: 'https://example.com/x' })]
-    await r.step(320)
     await r.pick('join')
     expect(r.agenda.links).toEqual([])
+  })
+
+  const short = (end: number) => setup({ start: at(10), end }, { now: at(9, 57), config: { eventLead: 2 } })
+
+  // The helper replies one tick after the reminder becomes due.
+  const offered = at(9, 58) + 1
+  it.each([at(10, 2), offered + 300])('keeps join but hides later when five minutes reaches or passes %i', async (end) => {
+    const r = await short(end)
+    await r.step(56)
+    expect(r.said()[0]?.time).toBe(offered)
+    expect(r.ids()).toBe('join,skip')
+    await r.pick('join')
+    expect(r.agenda.links).toEqual([LINK])
+  })
+
+  it('rechecks the remaining five minutes when the card has been open', async () => {
+    const r = await short(offered + 330)
+    await r.step(56)
+    expect(r.said()[0]?.time).toBe(offered)
+    expect(r.ids()).toBe('join,later,skip')
+    await r.step(30)
+    await r.pick('later')
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+    expect(r.card()!.items[1]?.label).toBe('5 分钟后提醒')
+  })
+
+  it.each(['join', 'later'])('ignores %s from an expired card', async (id) => {
+    const r = await setup()
+    await r.step(11 * 60)
+    await r.pick(id)
+    expect(r.agenda.links).toEqual([])
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+  })
+
+  it.each(['join', 'later'])('honors %s at second 59 when the read takes two seconds', async (id) => {
+    const r = await setup()
+    await r.step(10 * 60)
+    const clicked = r.said()[0]!.time + 59
+    await r.step(clicked - r.time.now())
+    const result = r.pick(id)
+    // Advance before the helper promise settles.
+    r.time.advance(2)
+    await result
+    expect(r.agenda.links).toEqual(id === 'join' ? [LINK] : [])
+    expect(r.stored.ledger!.entries[0]?.again).toBe(id === 'later' ? clicked + 300 : undefined)
+  })
+
+  it('retries a timeout once and uses the new link', async () => {
+    const r = await setup()
+    await r.step(10 * 60)
+    r.agenda.fails.events = 'timeout'
+    await r.pick('join')
+    expect(r.agenda.links).toEqual([])
+    delete r.agenda.fails.events
+    const link = 'https://zoom.us/j/456'
+    r.agenda.events = [meeting({ link })]
+    await r.step(3)
+    expect(r.agenda.links).toEqual([link])
+  })
+
+  it.each(['timeout', 'denied'])('bounds reads after %s without using cached data', async (error) => {
+    for (const id of ['join', 'later']) {
+      const r = await setup()
+      await r.step(10 * 60)
+      const reads = () => r.agenda.calls.filter(([command]) => command === 'events').length
+      const before = reads()
+      if (error === 'denied')
+        r.agenda.access = 'denied'
+      r.agenda.fails.events = error
+      await r.pick(id)
+      await r.step(35)
+      expect(reads() - before).toBe(error === 'denied' ? 1 : 2)
+      expect(r.agenda.links).toEqual([])
+      expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+      expect(r.texts()).toHaveLength(1)
+      for (const secret of ['组会', 'zoom', 'pwd'])
+        expect(r.logs()).not.toContain(secret)
+    }
+  })
+
+  it('cancels a pending retry when calendar access is revoked', async () => {
+    const r = await setup()
+    await r.step(10 * 60)
+    r.agenda.fails.events = 'timeout'
+    await r.pick('join')
+    delete r.agenda.fails.events
+    r.agenda.access = 'denied'
+    r.handle({ v: 1, type: 'desk.calendar' })
+    const reads = () => r.agenda.calls.filter(([command]) => command === 'events').length
+    const before = reads()
+    await flush()
+    await r.step(3)
+    expect(r.host.running).toEqual([])
+    expect(reads()).toBe(before)
+    expect(r.agenda.links).toEqual([])
+  })
+
+  it('rejects later when only the end moves to the requested reminder time', async () => {
+    const r = await short(at(11))
+    await r.step(56)
+    expect(r.ids()).toContain('later')
+    r.agenda.events = [meeting({ start: at(10), end: r.time.now() + 300 })]
+    await r.pick('later')
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+  })
+
+  it('rejects join if the updated end is reached while reading', async () => {
+    const r = await setup({ start: at(10, 2) }, { config: { eventLead: 1 } })
+    r.hs({ chatOpen: true })
+    await r.step(120)
+    r.hs({ chatOpen: false })
+    await r.step(10)
+    expect(r.ids()).toBe('join,skip')
+    expect(r.time.now() + 2 - r.said()[0]!.time).toBeLessThan(60)
+    r.agenda.events = [meeting({ start: at(10, 2), end: r.time.now() + 2 })]
+    const result = r.pick('join')
+    r.time.advance(2)
+    await result
+    expect(r.agenda.links).toEqual([])
+  })
+
+  it.each(['moved', 'deleted', 'denied'])('checks for a %s event before opening a link or repeating', async (change) => {
+    for (const id of ['join', 'later']) {
+      const r = await setup()
+      await r.step(10 * 60)
+      if (id === 'later')
+        await r.pick(id)
+      if (change === 'denied')
+        r.agenda.fails.events = 'denied'
+      else
+        r.agenda.events = change === 'deleted' ? [] : [meeting({ start: at(11) })]
+      if (id === 'join')
+        await r.pick(id)
+      await r.step(320)
+      expect(r.agenda.links).toEqual([])
+      expect(r.texts()).toHaveLength(1)
+    }
   })
 
   it('"later" says it once more after five minutes, without a second "later"', async () => {
     const r = await setup()
     await r.step(10 * 60)
+    const clicked = r.time.now()
     await r.pick('later')
+    expect(r.stored.ledger!.entries[0]?.again).toBe(clicked + 300)
     await r.step(4 * 60)
     expect(r.texts()).toHaveLength(1)
     await r.step(90)
@@ -74,10 +212,8 @@ describe('the line before an event', () => {
   })
 
   it('says that it started when "later" comes after the start', async () => {
-    const r = await setup({ start: at(10, 14) })
-    // Said at 10:04, "later" at about 10:10: the second time is after the start.
-    await r.step(4 * 60)
-    await r.step(5 * 60)
+    const r = await setup({ start: at(10, 14) }, { config: { eventLead: 4 } })
+    await r.step(10 * 60)
     await r.pick('later')
     await r.step(6 * 60)
     expect(r.texts().at(-1)).toContain('已经开始了')
@@ -122,11 +258,15 @@ describe('the line before an event', () => {
     expect(over.card()).toBeUndefined()
   })
 
-  it('takes a "later" after the start as "skip"', async () => {
-    const r = await setup({ start: at(10, 10) })
-    expect(r.ids()).toContain('later')
-    await r.step(11 * 60)
-    await r.pick('later')
+  it.each(['join', 'later'])('allows only join after the start while the card is live (%s)', async (id) => {
+    const r = await setup({ start: at(10, 2) }, { config: { eventLead: 1 } })
+    await r.step(115)
+    expect(r.ids()).toBe('join,later,skip')
+    expect(r.time.now()).toBe(at(10, 2))
+    expect(r.time.now() - r.said()[0]!.time).toBeLessThan(60)
+    await r.pick(id)
+    expect(r.agenda.links).toEqual(id === 'join' ? [LINK] : [])
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
     await r.step(900)
     expect(r.texts()).toHaveLength(1)
   })
