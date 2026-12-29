@@ -144,10 +144,52 @@ for readable in [true, false] {
     check(!(await manual()) && board.text == "new", "copy during snapshot, readable \(readable)")
 }
 
-board.copy("old")
-board.pasteboardItems?.first?.values[.init("large")] = Data(count: BoardSnapshot.limit + 1)
+func oversizedBoard() {
+    board.copy("old")
+    board.pasteboardItems?.first?.values[.init("large")] = Data(count: BoardSnapshot.limit + 1)
+}
+
+oversizedBoard()
 let oversized = board.changeCount
-check(!(await manual()) && board.changeCount == oversized && board.text == "old", "oversized snapshot")
+check(await manual() && board.changeCount == oversized + 1 && board.text == words, "oversized snapshot")
+
+board.pasteboardItems = Array(repeating: FakeBoardItem(), count: 4097)
+check(await manual() && board.text == words, "too many items")
+let many = FakeBoardItem()
+for index in 0...4096 { many.values[.init("test.\(index)")] = Data() }
+board.pasteboardItems = [many]
+check(await manual() && board.text == words, "too many types")
+
+// Exercise the encoder independently of the earlier raw byte limit.
+private let wire = try BoardSnapshot.saved([[.init(type: "test", bytes: Data(count: BoardSnapshot.wireLimit))]]).packet()
+check(wire.count < 256, "only a compact limit marker goes through the pipe")
+if case .overLimit = try PropertyListDecoder().decode(BoardSnapshot.self, from: wire) {} else {
+    failures.append("missing encoded size marker")
+}
+
+oversizedBoard()
+let protectedCount = board.changeCount
+let expiredLarge = begin(seconds: -1)
+check(await desk.copy(expiredLarge) == nil && board.changeCount == protectedCount, "expired large copy")
+sequence += 1
+receive(["do": "copy", "panel": -1, "id": sequence, "text": words,
+         "deadline": Date().timeIntervalSince1970 + 3])
+check(await desk.copy(sequence) == nil && board.changeCount == protectedCount, "wrong panel with large item")
+let cancelledLarge = begin()
+let unchanged = board.changeCount
+board.pasteboardItems?.first?.onRead = { copies.close(cancelledLarge) }
+check(await desk.copy(cancelledLarge) == nil && board.changeCount == unchanged && board.text == "old",
+      "cancel while reading oversized item")
+oversizedBoard()
+board.pasteboardItems?.first?.onRead = { board.copy("new") }
+check(!(await manual()) && board.text == "new", "competing copy during oversized read")
+
+oversizedBoard()
+board.rejectNext = true
+let rejectedLarge = begin()
+check(await desk.copy(rejectedLarge) == nil && board.pasteboardItems?.isEmpty == true,
+      "a failed write cannot restore an oversized snapshot")
+check(await desk.copy(begin(panel: rejectedLarge)) != nil && board.text == words, "retry without snapshot")
 
 board.copy("old")
 board.rejectNext = true

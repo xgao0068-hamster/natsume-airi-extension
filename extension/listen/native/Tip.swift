@@ -626,6 +626,7 @@ private enum BoardSnapshot: Codable, Sendable {
         let bytes: Data
     }
     case unreadable
+    case overLimit
     case saved([[Part]])
 
     static let limit = 16 * 1024 * 1024
@@ -636,7 +637,7 @@ private enum BoardSnapshot: Codable, Sendable {
         let board = NSPasteboard.general
         guard board.changeCount == before else { return nil }
         guard let contents = board.pasteboardItems else { return .unreadable }
-        guard contents.count <= 4096 else { return nil }
+        guard contents.count <= 4096 else { return .overLimit }
         var remaining = limit
         var parts = 4096
         var result: [[Part]] = []
@@ -645,15 +646,24 @@ private enum BoardSnapshot: Codable, Sendable {
             for type in item.types {
                 parts -= 1
                 remaining -= type.rawValue.utf8.count
-                guard parts >= 0, remaining >= 0 else { return nil }
+                guard parts >= 0, remaining >= 0 else { return .overLimit }
                 guard let bytes = item.data(forType: type) else { return .unreadable }
-                guard bytes.count <= remaining else { return nil }
+                guard bytes.count <= remaining else { return .overLimit }
                 remaining -= bytes.count
                 row.append(Part(type: type.rawValue, bytes: bytes))
             }
             result.append(row)
         }
         return .saved(result)
+    }
+
+    // Only a successfully encoded snapshot can be classified by its wire size.
+    func packet() throws -> Data {
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let data = try encoder.encode(self)
+        if data.count > Self.wireLimit { return try encoder.encode(BoardSnapshot.overLimit) }
+        return data
     }
 
     static func serve(parent: pid_t, before: Int) -> Never {
@@ -672,11 +682,9 @@ private enum BoardSnapshot: Codable, Sendable {
             watch.cancel()
             _exit(1)
         }
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .binary
         guard getppid() == parent, let value = capture(before: before),
               NSPasteboard.general.changeCount == before,
-              let data = try? encoder.encode(value), data.count <= wireLimit else { _exit(1) }
+              let data = try? value.packet(), data.count <= wireLimit else { _exit(1) }
         do {
             try FileHandle.standardOutput.write(contentsOf: data)
             _exit(0)
@@ -846,12 +854,14 @@ private final class Desk {
               copies.current(id)?.panel == panel else { return nil }
         let saved: Int?
         switch snapshot {
-        case .unreadable: saved = nil
+        // Only a manual copy can proceed without a backup. A rejected write after
+        // clearing cannot restore the previous contents in these two cases.
+        case .unreadable, .overLimit: saved = nil
         case .saved(let rows):
             saved = store(rows.map { $0.map { (NSPasteboard.PasteboardType($0.type), $0.bytes) } })
         }
         defer { if let saved = saved { drop(saved) } }
-        // An explicit copy may replace unreadable data, but never a new copy made during save().
+        // Never replace a new copy made during preparation.
         let item = NSPasteboardItem()
         guard let text = copies.current(id)?.text, item.setString(text, forType: .string),
               count == before, copies.current(id, consume: true) != nil else { return nil }

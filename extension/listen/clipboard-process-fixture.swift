@@ -8,6 +8,9 @@ func simulate(_ board: NSPasteboard) {
     case "slow": Thread.sleep(forTimeInterval: 2)
     case "stall": Thread.sleep(forTimeInterval: 6)
     case "failed": _exit(1)
+    case "failed-limit":
+        try! FileHandle.standardOutput.write(contentsOf: BoardSnapshot.overLimit.packet())
+        _exit(1)
     case "truncated":
         try! FileHandle.standardOutput.write(contentsOf: Data([1, 2]))
         _exit(0)
@@ -66,7 +69,18 @@ for _ in 0..<5 {
 }
 print(Int(baseline * 200), Int(elapsed * 200))
 
-for marker in ["failed", "truncated", "failed", "truncated"] {
+board.clearContents()
+let largeType = NSPasteboard.PasteboardType("test.large")
+let size = BoardSnapshot.limit + 1
+check(board.setData(Data(count: size), forType: largeType), "provide large item")
+check(board.data(forType: largeType)?.count == size, "large item size")
+let largeCount = board.changeCount
+let largeID = begin()
+check(await desk.copy(largeID) != nil && board.changeCount == largeCount + 1
+      && board.string(forType: .string) == words, "manual copy over large item")
+check(await desk.copy(largeID) == nil && board.changeCount == largeCount + 1, "large item duplicate")
+
+for marker in ["failed", "truncated", "failed-limit", "failed", "truncated"] {
     put(marker)
     let before = board.changeCount
     check(await desk.copy(begin()) == nil && board.changeCount == before, "reader failure")
