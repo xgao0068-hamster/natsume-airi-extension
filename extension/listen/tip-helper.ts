@@ -8,7 +8,7 @@
 import type { Helper } from '../watch/helpers'
 import type { Scheduler } from '../watch/say'
 import type { TypingDesk } from './dictation'
-import type { PendingView } from './pending'
+import type { PendingDeps, PendingView } from './pending'
 import type { TipCommand } from './tip'
 
 import process from 'node:process'
@@ -21,7 +21,7 @@ export interface TipHelperEvents {
   /** Escape or Return while a preview waits. */
   key: (key: 'escape' | 'return') => void
   press: (panel: number, button: 'copy' | 'cancel') => void
-  /** It was started again: what it showed and remembered is gone. */
+  /** It restarted or gave up: what it showed and remembered is gone. */
   restarted: () => void
 }
 
@@ -45,6 +45,7 @@ interface Waiting {
 }
 
 export interface TipHelper {
+  copy: PendingDeps['copy']
   desk: TypingDesk
   view: PendingView
   send: (command: TipCommand) => void
@@ -60,6 +61,7 @@ export function createTipHelper(
   events: TipHelperEvents,
 ): TipHelper {
   const waiting = new Map<number, Waiting>()
+  let copying: number | undefined
   let last = 0
   let ready = false
 
@@ -100,12 +102,19 @@ export function createTipHelper(
       waiting.get(id)?.answer(value)
   }
 
-  const helper = spawn(receive, () => failAll('helper-gone'))
+  const helper = spawn(receive, () => {
+    failAll('helper-gone')
+    events.restarted()
+  })
   const post = (message: object): void => helper.send(JSON.stringify(message))
 
   const ask = (request: Record<string, unknown>): Promise<Answer> => new Promise((resolve, reject) => {
     const id = ++last
+    if (request.do === 'copy')
+      copying = id
     const done = (): void => {
+      if (copying === id)
+        copying = undefined
       waiting.get(id)?.stop()
       waiting.delete(id)
     }
@@ -115,6 +124,8 @@ export function createTipHelper(
         resolve(value)
       },
       fail: (error) => {
+        if (copying === id && error.message === 'helper-timeout')
+          post({ do: 'cancelCopy', id })
         done()
         reject(error)
       },
@@ -125,6 +136,13 @@ export function createTipHelper(
 
   return {
     send: post,
+    copy: async (text, panel, expires) => {
+      const deadline = Math.min(expires, time.now() + REQUEST_SECONDS)
+      if (copying !== undefined || deadline <= time.now())
+        return false
+      const answer = await ask({ do: 'copy', text, panel, deadline })
+      return time.now() < deadline && integer(answer.count) !== undefined
+    },
     desk: {
       target: async () => integer((await ask({ do: 'target' })).target),
       same: async target => (await ask({ do: 'same', target })).ok === true,
@@ -149,7 +167,11 @@ export function createTipHelper(
         return Array.isArray(widths) ? widths.map(width => (typeof width === 'number' ? width / 100 : 0)) : []
       },
       draw: drawing => post({ do: 'pending', ...drawing }),
-      close: fade => post({ do: 'pendingClose', fade }),
+      close: (fade) => {
+        if (copying !== undefined)
+          waiting.get(copying)?.fail(new Error('panel-closed'))
+        post({ do: 'pendingClose', fade })
+      },
     },
     stop: () => {
       helper.stop()

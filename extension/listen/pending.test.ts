@@ -166,6 +166,13 @@ describe('the buttons of the panel', () => {
     expect(rig.time.pending).toBe(0)
   })
 
+  it('ignores a second press while the first copy is in flight', async () => {
+    const rig = setup()
+    await rig.show('只写一次')
+    await Promise.all([rig.click('copy'), rig.click('copy')])
+    expect(rig.copied).toHaveLength(1)
+  })
+
   it('takes the buttons away after a copy, and a second click writes nothing', async () => {
     const rig = setup()
     await rig.show('只写一次')

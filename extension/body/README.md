@@ -29,9 +29,13 @@ windows with fully transparent or empty bounds.
 
 The body starts scanning at 5 Hz. `body.configure` sets the rate between 5 and 60 Hz for the scanner,
 and `body.stop` returns it to 5 Hz. Each poll sends an empty line and waits for a snapshot or an empty
-acknowledgement. A failed or stalled helper is replaced, and `windows` is undefined until a fresh
-snapshot arrives. The main process receives heartbeats and fault codes. The geometry stays available
-to the body process until the next changed snapshot or a failure.
+acknowledgement. A failure clears the published windows immediately. A replacement must answer twice
+before the body uses its latest snapshot. The second answer can confirm unchanged geometry.
+Retries start at 200 ms and double up to 5 seconds. Only valid replies spanning at least one second
+on the same helper (measured with a monotonic clock) reset the delay. This keeps short-lived helpers
+from restarting rapidly while allowing docking to resume before the delay resets.
+The main process receives heartbeats and fault codes. The geometry stays available to the body
+process until the next changed snapshot or a failure.
 
 ## The character
 
@@ -85,8 +89,8 @@ These are on when `body.world` has `displayRates`.
 - A full-screen window can be sat on, on the board below its top edge, when she is put there by hand. A throw
   never lands on its top edge. The toolbar that the window slides out does not hide the edge.
 - When the scanner fails, she forgets the windows and goes from a window to the Dock edge (from the board only
-  when no new list came after 0.8 seconds). She stands and sits on a window again only after the new scanner sent a
-  list.
+  when no new list came after 0.8 seconds). She stands and sits on a window again only after the new scanner confirmed a
+  fresh list with a second reply.
 
 ### On the board
 

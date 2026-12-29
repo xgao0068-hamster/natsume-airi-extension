@@ -287,7 +287,7 @@ export function startHost(system: ListenSystem) {
     },
     time,
     config: () => config.talk,
-    copy: async text => await desk.write(text) !== undefined,
+    copy: async (text, panel, expires) => helperNow().copy(text, panel, expires),
     log,
   })
   const dictation = new Dictation({ desk, time, tip, pending, log })

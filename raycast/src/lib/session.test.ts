@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest'
 
 import { AskSession } from './ask-session'
 import { AskError } from './errors'
-import { runAsk } from './session'
-import { FakeChannel, ManualClock, MemoryLockFs, counterIds } from './test-support'
+import { BLOCKED_RECHECK_MS, runAsk } from './session'
+import { FakeChannel, ManualClock, MemoryLockFs, counterIds, flushPromises } from './test-support'
 
 const TOKEN = 'secret-token-0123'
 
@@ -45,6 +45,59 @@ describe('runAsk: one question at a time', () => {
     expect(done).toEqual(['sent:问题一', 'answer:答：问题一', 'sent:问题二', 'answer:答：问题二'])
     expect(phases[0]).toBe('queued')
     expect(fs.files.size).toBe(0)
+  })
+
+  it.each(['first read', 'recheck delay', 'second read'])('releases the turn on cancellation during the %s', async (stage) => {
+    const clock = new ManualClock()
+    const channel = new FakeChannel(clock, TOKEN)
+    const fs = new MemoryLockFs()
+    const controller = new AbortController()
+    let resolveRead!: (state: 'idle') => void
+    let rejectRead!: (error: Error) => void
+    const pending = new Promise<'idle'>((resolve, reject) => {
+      resolveRead = resolve
+      rejectRead = reject
+    })
+    let reads = 0
+    const old = makeDeps(clock, channel, fs, 1)
+    old.airiState = async () => {
+      reads++
+      return reads === 1 && stage !== 'first read' ? 'no-session' : pending
+    }
+    const first = runAsk('旧', old, {}, controller.signal).catch(error => error)
+    await clock.advanceAsync(stage === 'second read' ? BLOCKED_RECHECK_MS : 0)
+    expect(reads).toBe(stage === 'second read' ? 2 : 1)
+    expect(clock.pendingTimers).toBe(stage === 'recheck delay' ? 1 : 0)
+
+    const phases: string[] = []
+    const next = runAsk('新', makeDeps(clock, channel, fs, 2), { onPhase: phase => phases.push(phase) })
+    await flushPromises()
+    expect(phases).toEqual(['queued'])
+    controller.abort()
+    await flushPromises()
+    expect(fs.files.size).toBe(0)
+    expect(clock.pendingTimers).toBe(1) // Only the lock poll remains.
+    expect(await first).toMatchObject({ code: 'aborted', afterSend: false })
+
+    await clock.advanceAsync(250)
+    clock.advance(0)
+    expect(channel.accepted.map(q => q.text)).toEqual(['新'])
+    const owner = await fs.read(old.lock.path)
+    expect(owner).toBeDefined()
+    if (stage === 'first read')
+      rejectRead(new Error('late failure'))
+    else
+      resolveRead('idle')
+    await clock.advanceAsync(BLOCKED_RECHECK_MS)
+    expect(await fs.read(old.lock.path)).toBe(owner)
+    expect(reads).toBe(stage === 'second read' ? 2 : 1)
+    expect(channel.accepted).toHaveLength(1)
+    const { socket, id, text } = channel.accepted[0]!
+    channel.answer(socket, { text: '答', parentId: id, echo: text, complete: true })
+    await clock.advanceAsync(1000)
+    expect((await next).text).toBe('答')
+    expect(fs.files.size).toBe(0)
+    expect(clock.pendingTimers).toBe(0)
   })
 
   it('gives the lock back when the question fails', async () => {
