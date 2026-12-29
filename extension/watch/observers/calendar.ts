@@ -42,7 +42,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
   /** "Later" holds only while the event has not started. */
   const canSnooze = (event: AgendaEvent, now: number): boolean => now < event.start && now + SNOOZE_SECONDS < cardDeadline(event)
 
-  const choose = (h: string, id: string, now: number): void => {
+  const choose = (h: string, id: string, clicked: number): void => {
     const event = find(h)
     if (!event || event.allDay || ctx.time.now() >= cardDeadline(event))
       return
@@ -56,9 +56,9 @@ export function createCalendar(ctx: WatchContext): Watcher {
     else if (id === 'later') {
       if (ledger.get(h)?.again !== undefined || ledger.get(h)?.snoozed)
         return
-      if (!canSnooze(event, now))
+      if (!canSnooze(event, clicked) || ctx.time.now() >= clicked + SNOOZE_SECONDS)
         return ctx.agenda.log('event-choice', { why: 'too-late' })
-      ledger.later(h, now, now + SNOOZE_SECONDS)
+      ledger.later(h, clicked, clicked + SNOOZE_SECONDS)
       armed.add(h)
     }
   }
@@ -89,11 +89,23 @@ export function createCalendar(ctx: WatchContext): Watcher {
           return
         if (id === 'skip')
           return ledger.done(h, clicked)
-        // Refresh before acting, but count five minutes from the click.
-        feed.read((fresh) => {
-          if (fresh && mine === generation && ctx.time.now() < until)
-            choose(h, id, clicked)
-        })
+        // The card deadline governs the click. The refreshed event governs the action.
+        const refresh = (retry: boolean): void => {
+          if (mine !== generation || !feed.ready)
+            return
+          feed.read((fresh) => {
+            // Loss of permission cancels this generation, including a pending retry.
+            if (mine !== generation)
+              return
+            if (fresh)
+              choose(h, id, clicked)
+            else if (retry)
+              ctx.time.after(1, () => refresh(false))
+            else
+              ctx.agenda.log('event-choice', { why: 'read-failed' })
+          })
+        }
+        refresh(true)
       },
     }
   }
