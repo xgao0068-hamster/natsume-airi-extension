@@ -5,6 +5,7 @@
 import type { CardOffer } from '../../shared/choices'
 import type { AgendaEvent } from '../agenda'
 import type { WatchContext, Watcher } from '../context'
+import type { MissedEvent } from '../say'
 
 import { joinLink, parseEvents } from '../agenda'
 import { MAX_FACT_EVENTS } from '../../shared/desk'
@@ -32,7 +33,10 @@ export function createCalendar(ctx: WatchContext): Watcher {
   let generation = 0
   let ownedAt: number | undefined
 
+  // The queue or session owns each candidate. A dropped line leaves no calendar history.
+  const candidates = new Set<WeakRef<{ observe: (events: AgendaEvent[]) => boolean }>>()
   const cancel = (): void => {
+    candidates.clear()
     generation += 1
     armed.clear()
     busy.clear()
@@ -59,7 +63,37 @@ export function createCalendar(ctx: WatchContext): Watcher {
     else
       startupRefused = true
   }
-  const feed = createFeed<AgendaEvent>(ctx, 'events', 'events', parseEvents, revoked)
+  const feed = createFeed<AgendaEvent>(ctx, 'events', 'events', (data) => {
+    const events = parseEvents(data)
+    for (const ref of candidates) {
+      if (!ref.deref()?.observe(events))
+        candidates.delete(ref)
+    }
+    return events
+  }, revoked)
+
+  const missedEvent = ({ id, start, end, title }: AgendaEvent): MissedEvent => {
+    const mine = generation
+    // A recurring event can already have another occurrence in the same list.
+    const siblings = feed.items?.filter(item => item.id === id && item.start !== start).map(item => item.start)
+    let valid = id.length > 0
+    const candidate = {
+      observe(events: AgendaEvent[]) {
+        const same = events.find(item => item.id === id && item.start === start)
+        // The helper filters ended occurrences. Absence alone then proves nothing.
+        valid = valid && (same
+          ? !same.allDay && same.end === end && same.title === title
+          : end !== undefined && ctx.time.now() >= end && !events.some(item => item.id === id && !siblings?.includes(item.start)))
+        return valid
+      },
+      title: () => valid && mine === generation && feed.ready && !feed.changedSinceRead
+        && ctx.agenda.owned() && ctx.config().eventLead > 0 && ctx.lines.overrides.event !== '-'
+        ? title ?? '日程' : undefined,
+      check: feed.confirmAccess,
+    }
+    candidates.add(new WeakRef(candidate))
+    return candidate
+  }
   const find = (h: string): AgendaEvent | undefined => feed.items?.find(event => mark(event) === h)
 
   /** "Later" holds only while the event has not started. */
@@ -164,7 +198,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
       key: h,
       expire: expiration(event),
       // Held during a game and over before you left it: the summary of osu! names it.
-      title: event.title ?? '日程',
+      title: missedEvent(event),
       retext: text,
       // The list of five minutes ago does not know of an event that was deleted or moved since.
       requireFresh: true,

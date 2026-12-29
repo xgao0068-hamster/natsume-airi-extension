@@ -18,6 +18,7 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
   let readAt: number | undefined
   let checkedAt: number | undefined
   let generation = 0
+  let changed = false
 
   const answer = (now: T[] | undefined): void => {
     const all = waiting ?? []
@@ -47,6 +48,7 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
       if (mine !== generation)
         return
       if (result.ok) {
+        changed = false
         items = parse(result.data)
         return answer(items)
       }
@@ -97,6 +99,18 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
     get ready() {
       return ready
     },
+    get changedSinceRead() {
+      return changed
+    },
+    /** A summary needs only the permission. Never request access or start a list read. */
+    confirmAccess(done: (allowed: boolean) => void): void {
+      ctx.agenda.run(['auth', '--entity', entity], 1000, (result) => {
+        const access = result.ok ? accessOf(result.data, entity) : result.error
+        if (['denied', 'restricted', 'write', 'undetermined'].includes(access))
+          setReady(false)
+        done(result.ok && access === 'full')
+      })
+    },
     get items() {
       return items
     },
@@ -113,6 +127,7 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
      * it, and a list that may still be read is read now.
      */
     changed(): void {
+      changed = true
       // A pending read predates this change. Keep its callers for the reload,
       // including clicks that arrive while the permission check is in flight.
       if (ready) {

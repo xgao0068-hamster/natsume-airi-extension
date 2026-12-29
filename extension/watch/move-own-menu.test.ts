@@ -187,6 +187,7 @@ describe('an event that was missed during a game', () => {
     w.time.advance(3)
     await settle()
     w.facts({})
+    await settle()
     w.time.advance(30)
     expect(w.said().map(line => line.kind)).toEqual(['osuDone'])
     expect(w.texts()[0]).toContain('错过了：组会。')

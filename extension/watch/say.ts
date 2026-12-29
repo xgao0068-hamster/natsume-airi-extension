@@ -20,6 +20,12 @@ export interface Scheduler {
   after: (seconds: number, callback: () => void) => () => void
 }
 
+/** A local event stays subject to its calendar until the summary is spoken. */
+export interface MissedEvent {
+  title: () => string | undefined
+  check: (done: (allowed: boolean) => void) => void
+}
+
 export interface SayOptions {
   /** It is said aloud, whatever `speak` is set to. It also does not wait for the gap. */
   voiced?: boolean
@@ -39,13 +45,15 @@ export interface SayOptions {
   /** Its words go into the record of the chat, so Hammerspoon is told them. */
   chatRecord?: boolean
   /** The name of the event of a line of the calendar. It is never logged. */
-  title?: string
+  title?: string | MissedEvent
   /** Two lines of one kind with two keys wait apart, and neither takes the place of the other. */
   key?: string
   /** Looks at the newest state right before the line is said. `undefined`: it is over. */
   recheck?: (done: (text: string | undefined) => void) => void
   /** Recheck after a gap too, and never substitute cached text on timeout. */
   requireFresh?: boolean
+  /** Start the check only once the preceding line has had its gap. */
+  checkAtTurn?: boolean
   /** The card under the bubble, made at the moment the line is said. */
   card?: () => (CardOffer & { pick: (id: Choice['id']) => void }) | undefined
   /** The answer to your own click: no gate and no gap. */
@@ -158,7 +166,8 @@ export class Speaker {
         log('skip', { kind, why: patient ? 'too-long' : why })
         return options.done?.(false, why)
       }
-      if (options.recheck && (!checked || (checked === 'turn' && options.requireFresh)))
+      const waitForTurn = !options.voiced && !options.force && time.now() < this.nextAt
+      if (options.recheck && !(options.checkAtTurn && waitForTurn) && (!checked || (checked === 'turn' && options.requireFresh)))
         return lookAgain()
       if (options.retext && checked !== true) {
         const fresh = options.retext()
@@ -168,7 +177,7 @@ export class Speaker {
         }
         text = fresh
       }
-      if (!options.voiced && !options.force && time.now() < this.nextAt) {
+      if (waitForTurn) {
         this.waiting.set(slot, mine)
         log('turn', { kind })
         time.after(this.nextAt - time.now(), () => {
@@ -256,10 +265,10 @@ export class Speaker {
    * "stand up", and goes first when she does not sum up; a bedtime line goes into the summary; an event that
    * is over by now is missed, and only its name goes on.
    */
-  sortAfterOsu(options: { wrist: boolean, summary: boolean }): { bed?: (said: boolean) => void, missed?: string[] } {
+  sortAfterOsu(options: { wrist: boolean, summary: boolean }): { bed?: (said: boolean) => void, missed?: Array<string | MissedEvent> } {
     const now = this.deps.time.now()
     let bed: ((said: boolean) => void) | undefined
-    const missed: string[] = []
+    const missed: Array<string | MissedEvent> = []
     for (let i = this.backlog.length - 1; i >= 0; i--) {
       const item = this.backlog[i]!
       if (item.kind === 'event' && (item.expire ?? 0) <= now) {
