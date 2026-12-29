@@ -13,7 +13,7 @@ import type { ListenFiles } from '../listen/messages'
 import type { SettingsEvent } from '../shared'
 import type { KeyName, KeyState, PanelState } from '../settings/panel'
 import type { Get, Run } from '../settings/keys'
-import type { SettingsPath, Values } from '../settings/store'
+import type { SettingsPath, SettingsSource, Values } from '../settings/store'
 import type { Choice } from '../sync/checkout'
 import type { Git } from '../sync/git'
 import type { DeskConfigPatch } from '../watch/settings'
@@ -183,6 +183,8 @@ export class Settings {
   private window: SettingsWindow | undefined
   private watch?: SettingsWatch
   private applied?: Values
+  private source: SettingsSource = {}
+  private pendingLine?: { line: string, value: string | undefined }
   /** The reads and writes of the files run one after another, in the order they were asked for. */
   private queue: Promise<unknown> = Promise.resolve()
   private keys: Partial<Record<KeyName, KeyState>> = {}
@@ -294,6 +296,13 @@ export class Settings {
       this.reread()
       return true
     }
+    if (path !== this.kept.file?.path) {
+      this.applied = undefined
+      this.source = {}
+      this.pendingLine = undefined
+      this.lineWrites.saved.clear()
+      this.errors = {}
+    }
     this.kept.file = { path, ...(read === undefined ? {} : { read }) }
     this.kept.hidden ??= this.actions.local().hidden
     this.save()
@@ -314,7 +323,9 @@ export class Settings {
     if (!file || this.disposed || !fits)
       return false
     this.enqueue(async () => {
-      const done = await changeSettings(file, set, remove, true)
+      if (file !== this.kept.file || this.disposed)
+        return
+      const done = await changeSettings(file, set, remove, true, this.source)
       if (!done.ok) {
         this.logger.warn(logLine('settings-refused'))
         return
@@ -354,6 +365,7 @@ export class Settings {
       return false
     if (!this.window) {
       this.errors = {}
+      this.pendingLine = undefined
       this.lineWrites = { ack: 0, saved: new Map() }
       this.window = this.deps.createWindow({
         message: message => void this.onPage(message).catch(error => this.logger.warn(logLine('settings-page-failed', { error: errorName(error) }))),
@@ -374,14 +386,15 @@ export class Settings {
     switch (type) {
       case 'ready':
         this.watch?.resume()
-        this.push()
+        this.reread()
         void this.sync?.refresh()
         // The listen process looks at its permissions and models only while a window shows them.
         this.actions.listenPage?.({ type: 'listenPage' })
         await this.lookAround()
         return
       case 'checkBeats':
-        this.actions.checkBeats?.()
+        if (this.applied && effective(this.applied, 'motion.followBeat'))
+          this.actions.checkBeats?.()
         return
       case 'close':
         this.window?.close()
@@ -462,8 +475,8 @@ export class Settings {
       case 'pickApp': {
         const bundle = await this.deps.pickApp()
         const file = this.kept.file
-        const all = bundle && file ? await readSettings(file) : undefined
-        if (bundle && all) {
+        const all = bundle && file ? await readSettings(file, this.source) : undefined
+        if (bundle && all && file === this.kept.file) {
           const modes = effective(all, 'desktop.appModes') as Record<string, string>
           this.set('desktop.appModes', { [bundle]: 'quiet', ...modes })
         }
@@ -506,6 +519,8 @@ export class Settings {
       ? tierChange(value as Tier)
       : { [key]: value }
     this.enqueue(async () => {
+      if (file !== this.kept.file || this.disposed)
+        return
       const done = await changeSettings(file, edit ? (current) => {
         // A matching value alone cannot prove that our preceding write succeeded.
         if (edit.after !== undefined && writes.saved.get(edit.line) !== edit.after)
@@ -522,7 +537,7 @@ export class Settings {
         else
           return undefined
         return { [key]: map }
-      } : set)
+      } : set, [], false, this.source)
       if (file !== this.kept.file || this.disposed)
         return
       // Failed comparisons also retire the optimistic value in this window.
@@ -538,8 +553,11 @@ export class Settings {
         this.apply(done.values)
       else
         errors[key] = done.why
-      if (writes === this.lineWrites)
-        await this.draw(edit && done.ok ? { line: edit.line, values: done.values } : undefined)
+      if (writes === this.lineWrites) {
+        if (edit)
+          this.pendingLine = done.ok ? { line: edit.line, value: lineValue(done.values, edit.line) } : undefined
+        await this.draw()
+      }
     })
   }
 
@@ -596,8 +614,10 @@ export class Settings {
       logger: this.logger,
       off: deps.off,
       redraw: () => this.redraw(),
-      // As a change on the window: the files are read again and given to the parts.
-      applied: () => this.reread(),
+      // Choosing a side may also change a word list without naming it.
+      applied: files => this.reread({
+        refreshListen: !files.length || files.some(name => VOCABULARY.includes(name) || name === PRIVATE_VOCABULARY),
+      }),
     })
     this.sync.start()
   }
@@ -608,7 +628,6 @@ export class Settings {
     if (!file || this.disposed)
       return
     this.watch?.stop()
-    this.applied = undefined
     this.watch = new SettingsWatch(file, () => this.reread(), () => this.sync?.touched(), this.logger)
     this.syncWith(dirname(file.path))
     this.reread()
@@ -617,17 +636,10 @@ export class Settings {
   /** The sender went: the watchers had its config, and take the one of the file again. */
   senderGone(): void {
     if (this.available)
-      this.reread(true)
+      this.reread({ force: true })
   }
 
-  private async snapshot(): Promise<Values | undefined> {
-    // A first run in an empty folder has defaults. A gap during replacement
-    // must not undo an opt-out. An explicit empty object still resets it.
-    const allowMissing = !this.applied || Object.keys(this.applied).length === 0
-    return this.watch?.read(allowMissing)
-  }
-
-  private reread(force = false): void {
+  private reread(options: { force?: boolean, refreshListen?: boolean } = {}): void {
     const file = this.kept.file
     this.enqueue(async () => {
       if (!file || !this.available || file !== this.kept.file)
@@ -635,13 +647,15 @@ export class Settings {
       const menu = await menuTextOf(file.path)
       if (file !== this.kept.file)
         return
-      const all = await this.snapshot()
-      if (!all || !this.available || file !== this.kept.file)
+      const all = await this.watch?.read(this.source)
+      if (!this.available || file !== this.kept.file)
         return
       this.actions.menuFile?.(menu)
-      if (force || !isDeepStrictEqual(all, this.applied))
+      if (all && (options.force || !isDeepStrictEqual(all, this.applied)))
         this.apply(all)
-      await this.draw(undefined, all)
+      else if (options.refreshListen && this.applied)
+        this.actions.listen?.(listenValues(this.applied))
+      await this.draw({ values: all })
     })
   }
 
@@ -650,12 +664,16 @@ export class Settings {
     this.enqueue(() => this.draw())
   }
 
-  private async draw(saved?: { line: string, values: Values }, snapshot?: Values): Promise<void> {
+  private async draw(snapshot?: { values: Values | undefined }): Promise<void> {
     const owner = this.window
     const file = this.kept.file
     if (!owner || !file)
       return
-    const all = snapshot ?? await this.snapshot()
+    const fresh = snapshot ? snapshot.values : await this.watch?.read(this.source)
+    // A burst has a queued reread. Never acknowledge an edit from a stale copy.
+    if (!fresh && this.pendingLine)
+      return
+    const all = fresh ?? this.applied
     if (!all || owner !== this.window || file !== this.kept.file)
       return
     // A page refresh may be the first observation of a missed external edit.
@@ -669,8 +687,8 @@ export class Settings {
       return
     // Only identify this acknowledgement when the reread still reflects
     // our write. Never label a later sync of the same key as our edit.
-    const override = (values: Values, line: string) =>
-      (effective(values, 'desktop.lineOverrides') as Record<string, string>)[line]
+    const saved = this.pendingLine
+    this.pendingLine = undefined
     owner.push(panelState(all, {
       ...local,
       muted: local.muted ?? false,
@@ -682,7 +700,7 @@ export class Settings {
       oldPanel: this.actions.listening(),
       beatStatus: this.actions.beatStatus?.(),
       lineAck: this.lineWrites.ack,
-      lineSaved: saved && override(all, saved.line) === override(saved.values, saved.line) ? saved.line : undefined,
+      lineSaved: saved && lineValue(all, saved.line) === saved.value ? saved.line : undefined,
       listen: this.actions.listenRows?.(),
       sync: this.sync?.panel(),
     }))
@@ -704,6 +722,10 @@ export class Settings {
       await writeFile(this.deps.statePath, text, { mode: 0o600 })
     })
   }
+}
+
+function lineValue(values: Values, line: string): string | undefined {
+  return (effective(values, 'desktop.lineOverrides') as Record<string, string>)[line]
 }
 
 function isKeyName(name: unknown): name is KeyName {

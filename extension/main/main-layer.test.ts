@@ -38,6 +38,7 @@ import { GREETING_JAPANESE, GREETING_TIMES } from '../shared/greetings'
 import { ACTION_MS } from '../shared/performances'
 import { rig } from '../watch/test-support'
 import { listenInboundChannel } from '../listen/messages'
+import { PrefsCheckout } from '../sync/checkout'
 import { LEGACY_NAMES } from '../sync/merge'
 import { watchInboundChannel } from '../watch/messages'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
@@ -3968,7 +3969,7 @@ describe('main layer: the settings', () => {
 })
 
 describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
-  async function listening(watchers: string, prefs?: { names: string[], saved?: string }) {
+  async function listening(watchers: string, prefs?: { names: string[], saved?: string, sync?: boolean }) {
     const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-listen-'))
     cleanups.push(() => rm(folder, { recursive: true, force: true }))
     const prefsDir = join(folder, 'prefs')
@@ -3986,6 +3987,7 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
       settings: {
         movedPath: '/home/user/natsume/moved',
         statePath: join(folder, 'state.json'),
+        sync: prefs?.sync ? { clock: new FakeClock(), git: () => vi.fn() } : undefined,
         prefsDir,
         checkAssets: async () => true,
         createWindow: () => ({ push: () => {}, beatStatus: () => {}, focus: () => {}, close: () => {} }),
@@ -4054,6 +4056,28 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
       expect(await send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: items })
     expect(told()).toEqual([{ v: 1, type: 'desk.told', items: ['battery'] }])
     expect(active()).toEqual([{ v: 1, type: 'listen.active', on: true }])
+  })
+
+  it('sends new vocabulary paths to listen after a vocabulary-only sync without a handoff', async () => {
+    const t = await listening('', { names: ['settings.json'], sync: true })
+    expect(t.config()?.files).toBeUndefined()
+    const sync = vi.spyOn(PrefsCheckout.prototype, 'sync')
+    try {
+      const vocabulary = join(t.prefsDir, 'voice-vocabulary.json')
+      const own = join(t.prefsDir, 'private-vocab.json')
+      for (const path of [vocabulary, own]) {
+        sync.mockImplementationOnce(async () => {
+          await writeFile(path, '{}')
+          return { state: 'ok', changed: [path === vocabulary ? 'voice-vocabulary.json' : 'private-vocab.json'] }
+        })
+        await t.layer['settings']!.onPage({ type: 'syncNow' })
+        await vi.waitFor(() => expect(t.config()?.files).toEqual(path === vocabulary ? { vocabulary } : { vocabulary, private: own }))
+      }
+      expect(t.writes.some(write => write.path === 'listen-files.json')).toBe(false)
+    }
+    finally {
+      sync.mockRestore()
+    }
   })
 
   it('finds both word lists beside the settings on a new Mac without a handoff (PRO-1410)', async () => {

@@ -1,5 +1,5 @@
 import type { FSWatcher } from 'node:fs'
-import type { SettingsPath, Values } from '../settings/store'
+import type { SettingsPath, SettingsSource, Values } from '../settings/store'
 import type { Logger } from './ports'
 
 import { watch } from 'node:fs'
@@ -65,14 +65,14 @@ export class SettingsWatch {
     }, delay)
   }
 
-  async read(allowMissing: boolean): Promise<Values | undefined> {
+  async read(source: SettingsSource): Promise<Values | undefined> {
     if (!await this.ensure())
       return
     // A notification during a read invalidates its result. Try once more
     // for the waiting panel, then leave a burst to the debounced callback.
     for (let pass = 0; pass < 2; pass++) {
       const revision = this.revision
-      const all = await readSettings(this.file, allowMissing)
+      const all = await readSettings(this.file, source)
       if (this.stopped)
         return
       if (revision !== this.revision)

@@ -1,3 +1,4 @@
+import type { PanelState } from '../settings/panel'
 import type { SettingsDeps } from './settings'
 
 import { EventEmitter } from 'node:events'
@@ -47,6 +48,11 @@ async function setup() {
     return watcher
   })
   const applied: boolean[] = []
+  const panels: PanelState[] = []
+  const menu = vi.fn()
+  const listen = vi.fn()
+  const check = vi.fn()
+  const onApply = vi.fn()
   const shown: unknown[] = []
   const running: boolean[] = []
   const deps: SettingsDeps = {
@@ -57,6 +63,7 @@ async function setup() {
     createWindow: handlers => ({
       focus: vi.fn(), close: handlers.closed, beatStatus: vi.fn(),
       push: (state) => {
+        panels.push(state)
         shown.push(state.pages.flatMap(p => p.groups.flatMap(g => g.items))
           .find(item => item.key === 'motion.followBeat')?.value)
         running.push(applied.at(-1)!)
@@ -65,7 +72,11 @@ async function setup() {
   }
   const logger = new MemoryLogger()
   const make = () => new Settings(deps, {
-    values: all => applied.push(motionChoice(all).followBeat),
+    values: (all) => {
+      applied.push(motionChoice(all).followBeat)
+      onApply()
+    },
+    menuFile: menu, listen, checkBeats: check,
     desk: vi.fn(), voice: vi.fn(), size: vi.fn(), hidden: vi.fn(), muted: vi.fn(),
     local: () => ({ scale: 1, hidden: false }), listening: () => false, publish: () => false,
   }, logger)
@@ -80,7 +91,7 @@ async function setup() {
     await settings.onPage({ type: 'ready' })
     await settings.idle()
   }
-  return { path, folder, watchers, settings, applied, shown, running, open, advance, logger, make }
+  return { panels, menu, listen, check, onApply, path, folder, watchers, settings, applied, shown, running, open, advance, logger, make }
 }
 
 function denied(): never {
@@ -116,9 +127,10 @@ it.each(['registration', 'error', 'missed event'])('applies an external opt-out 
 
 it('recovers without a window and coalesces changes to the old and current names', async () => {
   const t = await setup()
+  // The legacy name is eligible only until a primary file has been seen.
+  await rm(t.path)
   await t.settings.start()
   t.watchers[0]!.emit('error', new Error())
-  await rename(t.path, join(t.folder, LEGACY_NAMES['settings.json']!))
   await writeFile(join(t.folder, LEGACY_NAMES['settings.json']!), off)
   await t.advance(1000)
   expect(t.applied).toEqual([true, false])
@@ -299,4 +311,192 @@ it('retrieves a valid snapshot after a transient read failure without replacing 
   expect(t.applied).toEqual([true, false])
   expect(t.watchers).toHaveLength(1)
   expect(vi.getTimerCount()).toBe(0)
+})
+
+it('refreshes the wheel on ready without reapplying unchanged preferences', async () => {
+  const t = await setup()
+  await t.settings.start()
+  await writeFile(join(t.folder, 'context-menu.json'), '["tea"]')
+  await t.open()
+  expect(t.menu).toHaveBeenLastCalledWith('["tea"]')
+  t.settings.redraw()
+  t.settings.redraw()
+  await t.settings.idle()
+  expect(t.listen).toHaveBeenCalledOnce()
+  expect(t.applied).toEqual([true])
+})
+
+for (const via of ['panel', 'menu', 'sender']) {
+  it.each(['missing', 'away', 'replacement', 'legacy on', 'legacy empty', 'invalid'])(
+    `protects the current file and shows the last opt-out on a ${via} edit during %s`, async (gap) => {
+      const t = await setup()
+      await writeFile(t.path, off)
+      await t.settings.start()
+      await t.open()
+      await t.settings.onPage({ type: 'close' })
+      t.shown.length = 0
+      const old = join(t.folder, LEGACY_NAMES['settings.json']!)
+      const legacy = gap === 'legacy on' ? '{"motion.followBeat":true}' : '{}'
+      if (gap === 'away' || gap === 'replacement') {
+        await rename(t.folder, join(root, 'away'))
+        if (gap === 'replacement')
+          await mkdir(t.folder)
+      }
+      else {
+        await rm(t.path)
+        if (gap.startsWith('legacy'))
+          await writeFile(old, legacy)
+        if (gap === 'invalid')
+          await writeFile(t.path, '{')
+      }
+      await t.open()
+      expect.soft(t.shown.at(-1)).toBe(false)
+      const key = 'desktop.tea'
+      if (via === 'sender')
+        expect(t.settings.change({ [key]: false })).toBe(true)
+      else if (via === 'menu')
+        t.settings.choose(key, false)
+      else
+        await t.settings.onPage({ type: 'set', key, value: false })
+      await t.settings.idle()
+      await t.settings.onPage({ type: 'checkBeats' })
+      expect.soft(t.applied).toEqual([false])
+      expect.soft(t.check).not.toHaveBeenCalled()
+      expect.soft(t.shown.every(value => value === false)).toBe(true)
+      if (via === 'sender')
+        expect.soft(t.logger.text).toContain('settings-refused')
+      else
+        expect.soft(t.panels.at(-1)?.errors[key]).toBeTruthy()
+      if (gap.startsWith('legacy'))
+        expect(await readFile(old, 'utf8')).toBe(legacy)
+      if (gap === 'invalid')
+        expect(await readFile(t.path, 'utf8')).toBe('{')
+      else
+        await expect(readFile(t.path)).rejects.toMatchObject({ code: 'ENOENT' })
+      if (gap === 'away')
+        await mkdir(t.folder)
+      await writeFile(t.path, '{}')
+      t.settings.redraw()
+      await t.settings.idle()
+      expect(t.applied.at(-1)).toBe(true)
+      expect(t.shown.at(-1)).toBe(true)
+      t.settings.choose(key, false)
+      await t.settings.idle()
+      expect(JSON.parse(await readFile(t.path, 'utf8'))[key]).toBe(false)
+      expect(t.panels.at(-1)?.errors[key]).toBeUndefined()
+    })
+}
+
+it('does not offer defaults or start checking beats before a first trustworthy snapshot', async () => {
+  const t = await setup()
+  await writeFile(t.path, '{')
+  await t.settings.start()
+  await t.open()
+  await t.settings.onPage({ type: 'checkBeats' })
+  expect(t.applied).toEqual([])
+  expect(t.shown).toEqual([])
+  expect(t.check).not.toHaveBeenCalled()
+})
+
+it.each(['success', 'external'])('acknowledges A and B across two invalidated reads and a queued refresh (%s)', async (mode) => {
+  const t = await setup()
+  const key = 'desktop.lineOverrides'
+  const line = 'greet.hello'
+  const text = (value: string) => JSON.stringify({ [key]: { [line]: value } })
+  await writeFile(t.path, text('原句'))
+  await t.settings.start()
+  await t.open()
+  t.panels.length = 0
+  t.onApply.mockImplementationOnce(() => {
+    for (let pass = 0; pass < 2; pass++) {
+      vi.mocked(readFile).mockImplementationOnce(async () => {
+        t.watchers[0]!.emit('change', 'rename', 'settings.json')
+        if (pass === 1 && mode === 'external')
+          await writeFile(t.path, text('外部'))
+        return text('甲')
+      })
+    }
+  })
+  const edit = (lineEdit: number, previous: string, value: string) =>
+    t.settings.onPage({ type: 'set', key, line, previous, value: { [line]: value }, lineEdit, afterLineEdit: lineEdit === 2 ? 1 : undefined })
+  await edit(1, '原句', '甲')
+  t.settings.redraw()
+  await edit(2, '甲', '乙')
+  await t.settings.idle()
+  const first = t.panels.find(panel => panel.lineAck === 1)!
+  expect(first.desktop.lines.find(row => row.key === line)?.text).toBe(mode === 'success' ? '甲' : '外部')
+  expect(first.lineSaved).toBe(mode === 'success' ? line : undefined)
+  const last = t.panels.at(-1)!
+  expect(last.lineAck).toBe(2)
+  expect(last.lineSaved).toBe(mode === 'success' ? line : undefined)
+  expect(Boolean(last.errors[key])).toBe(mode === 'external')
+  expect(JSON.parse(await readFile(t.path, 'utf8'))[key][line]).toBe(mode === 'success' ? '乙' : '外部')
+})
+
+it.each(['panel', 'sender'])('rechecks the file before a %s replacement if it disappears during the edit', async (via) => {
+  const t = await setup()
+  await writeFile(t.path, off)
+  await t.settings.start()
+  await t.open()
+  vi.mocked(readFile).mockImplementationOnce(async () => {
+    await rm(t.path)
+    return off
+  })
+  if (via === 'sender')
+    t.settings.change({ 'desktop.tea': false })
+  else
+    await t.settings.onPage({ type: 'set', key: 'desktop.tea', value: false })
+  await t.settings.idle()
+  await expect(readFile(t.path)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(t.applied).toEqual([false])
+  if (via === 'sender')
+    expect(t.logger.text).toContain('settings-refused')
+  else
+    expect(t.panels.at(-1)?.errors['desktop.tea']).toBeTruthy()
+})
+
+it('keeps the primary name after an explicit reset, then accepts a different legacy-only profile', async () => {
+  const t = await setup()
+  await t.settings.start()
+  await rm(t.path)
+  await writeFile(join(t.folder, LEGACY_NAMES['settings.json']!), off)
+  await t.open()
+  expect(t.applied).toEqual([true])
+  expect(t.shown.at(-1)).toBe(true)
+  const next = join(root, 'other')
+  await mkdir(next)
+  const legacy = join(next, 'old.json')
+  await writeFile(legacy, off)
+  t.settings.setFile(join(next, 'settings.json'), legacy)
+  await t.settings.idle()
+  expect(t.applied).toEqual([true, false])
+  expect(t.shown.at(-1)).toBe(false)
+  t.settings.change({ 'desktop.tea': false })
+  await t.settings.idle()
+  expect(JSON.parse(await readFile(join(next, 'settings.json'), 'utf8'))).toMatchObject({
+    'motion.followBeat': false, 'desktop.tea': false,
+  })
+  expect(await readFile(legacy, 'utf8')).toBe(off)
+})
+
+it('does not carry a successful line predecessor to a different settings path', async () => {
+  const t = await setup()
+  const key = 'desktop.lineOverrides'
+  const line = 'greet.hello'
+  await writeFile(t.path, JSON.stringify({ [key]: { [line]: '原句' } }))
+  await t.settings.start()
+  await t.open()
+  const edit = (lineEdit: number, previous: string, value: string, afterLineEdit?: number) =>
+    t.settings.onPage({ type: 'set', key, line, previous, value: { [line]: value }, lineEdit, afterLineEdit })
+  await edit(1, '原句', '甲')
+  await t.settings.idle()
+  expect(t.panels.at(-1)?.lineSaved).toBe(line)
+  const next = join(root, 'settings.json')
+  const original = JSON.stringify({ [key]: { [line]: '甲' } })
+  await writeFile(next, original)
+  t.settings.setFile(next)
+  await edit(2, '甲', '乙', 1)
+  await t.settings.idle()
+  expect(await readFile(next, 'utf8')).toBe(original)
+  expect(t.panels.at(-1)?.errors[key]).toBeTruthy()
 })

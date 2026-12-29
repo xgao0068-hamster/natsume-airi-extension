@@ -29,8 +29,10 @@ lists missing names. Listening requires the main list and can work without the p
 The main process watches the settings directory even with sync off or the panel closed. It checks the
 directory identity on reads. If a watch fails, the directory disappears, or a snapshot cannot be read,
 it retries after 1, 2, 4 and 8 seconds, then pauses. Recovery neither creates the directory nor writes
-preferences. A fresh empty directory uses defaults. During replacement, losing both file names does
-not reset previously loaded choices. Save a valid empty JSON object to explicitly restore defaults.
+preferences. A fresh empty directory uses defaults. The legacy name is eligible until the primary file
+is seen on the active path. If that file disappears or cannot be read, the panel keeps the last valid
+settings and edits are refused. Save a valid empty JSON object under the primary name to reset defaults.
+This history lives in memory only and starts over on a different path or a new process.
 
 There is no idle poll. If the system silently drops a notification, the next panel refresh or settings
 handoff reads the current file and applies changes. Reopening the panel or repeating the handoff can
