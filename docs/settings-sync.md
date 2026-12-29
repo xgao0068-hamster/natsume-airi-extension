@@ -24,6 +24,22 @@ name `语音词表.json`. It uses `private-vocab.json` from the same folder if p
 The extension neither creates word lists nor saves these inferred paths. The log entry `listen-files-missing`
 lists missing names. Listening requires the main list and can work without the private one.
 
+## Local changes and recovery
+
+The main process watches the settings directory even with sync off or the panel closed. It checks the
+directory identity on reads. If a watch fails, the directory disappears, or a snapshot cannot be read,
+it retries after 1, 2, 4 and 8 seconds, then pauses. Recovery neither creates the directory nor writes
+preferences. A fresh empty directory uses defaults. During replacement, losing both file names does
+not reset previously loaded choices. Save a valid empty JSON object to explicitly restore defaults.
+
+There is no idle poll. If the system silently drops a notification, the next panel refresh or settings
+handoff reads the current file and applies changes. Reopening the panel or repeating the handoff can
+restart a paused watch. Without a notification or another read, a silent change can remain undetected.
+
+For an offline check, run `node_modules/.bin/vitest run extension/main/settings-watch.test.ts extension/main/settings.test.ts`.
+The first suite controls watch failures and timing. The second uses real directory watches and temporary
+files, including atomic replacement, deletion, recreation and a change of directory identity.
+
 ## Switching it off
 
 With the environment variable `NATSUME_NO_SETTINGS_SYNC` set to any value in the environment of AIRI, nothing is

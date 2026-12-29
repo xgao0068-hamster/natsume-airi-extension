@@ -3834,6 +3834,23 @@ describe('main layer: the settings', () => {
     expect(child.sent.filter(m => m.type === 'desk.beats-allowed')).toHaveLength(1)
   })
 
+  it('withdraws live beat demand when the panel finds an opt-out after a watch error', async () => {
+    const t = await withSettings('voice\nsettings\nmusic\n', {}, '{}')
+    const child = t.desks[0]!
+    child.events.onMessage({ v: 1, type: 'desk.music', event: 'start' })
+    expect(child.sent.filter(m => m.type === 'desk.beats')).toHaveLength(1)
+    const settings = t.layer['settings']!
+    settings['watch']!['current']!.handle.emit('error', new Error())
+    await writeFile(t.path, '{"motion.followBeat":false}')
+    await sendCommand(t.socketPath, { v: 1, type: 'open-settings' })
+    await settings.onPage({ type: 'ready' })
+    await settings.idle()
+    expect(t.opened.loads).toBeGreaterThan(0)
+    expect(child.sent.filter(m => m.type === 'desk.beats-allowed').at(-1)).toMatchObject({ allowed: false })
+    t.opened.message({ type: 'checkBeats' })
+    expect(child.sent.filter(m => m.type === 'desk.beats-check')).toHaveLength(0)
+  })
+
   it('sends only beat text to open settings and forwards an explicit check to the watcher', async () => {
     const t = await withMenu('voice\nsettings\nmusic\n')
     t.fromWatch({ type: 'desk.heartbeat' })

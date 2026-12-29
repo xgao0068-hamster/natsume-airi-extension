@@ -19,9 +19,9 @@ import type { Git } from '../sync/git'
 import type { DeskConfigPatch } from '../watch/settings'
 import type { Clock, Logger } from './ports'
 
-import { watch as watchFolder } from 'node:fs'
 import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { deskConfig, TIERS, tierChange, voiceChoice } from '../settings/apply'
 import type { Tier, VoiceChoice } from '../settings/apply'
@@ -31,10 +31,11 @@ import { KEY_SERVICES, lineList, panelState } from '../settings/panel'
 import { settingItem, SETTINGS } from '../settings/schema'
 import { changeSettings, effective, readSettings } from '../settings/store'
 import { PrefsCheckout } from '../sync/checkout'
-import { ALL_SYNC_FILES, LEGACY_NAMES } from '../sync/merge'
+import { LEGACY_NAMES } from '../sync/merge'
 import { SyncSchedule } from '../sync/schedule'
 import { MENU_FILES } from './menu-items'
 import { errorName, logLine } from './ports'
+import { SettingsWatch } from './settings-watch'
 
 /** The window of the settings, as `electron-adapter.ts` makes it. */
 export interface SettingsWindow {
@@ -96,7 +97,6 @@ interface Kept {
   page?: string
 }
 
-const WATCH_WAIT_MS = 100
 /** The messages of the voice page that the listen process answers. */
 const LISTEN_MESSAGES: ReadonlySet<string> = new Set(['listenPermission', 'listenDownload', 'listenPage', 'downloadWhisper', 'vpEnroll', 'vpDownload', 'vpCancel', 'vpForget'])
 /** The settings that the listen process reads. */
@@ -181,8 +181,8 @@ async function folderSize(dir: string): Promise<string> {
 export class Settings {
   private kept: Kept = {}
   private window: SettingsWindow | undefined
-  private stopWatch: (() => void) | undefined
-  private waiting: ReturnType<typeof setTimeout> | undefined
+  private watch?: SettingsWatch
+  private applied?: Values
   /** The reads and writes of the files run one after another, in the order they were asked for. */
   private queue: Promise<unknown> = Promise.resolve()
   private keys: Partial<Record<KeyName, KeyState>> = {}
@@ -249,12 +249,11 @@ export class Settings {
 
   stop(): void {
     this.disposed = true
-    this.stopWatch?.()
-    this.stopWatch = undefined
+    this.watch?.stop()
+    this.watch = undefined
     this.sync?.stop()
     this.sync = undefined
     this.syncFolder = undefined
-    clearTimeout(this.waiting)
     this.window?.close()
     this.window = undefined
   }
@@ -288,10 +287,13 @@ export class Settings {
   /** Hammerspoon says where the file is. */
   setFile(path: string, read?: string): boolean {
     read ??= this.legacyPath(path)
-    if (!validSettingsPath(path, read))
+    if (this.disposed || !validSettingsPath(path, read))
       return false
-    if (this.kept.file?.path === path && this.kept.file.read === read)
+    if (this.kept.file?.path === path && this.kept.file.read === read) {
+      this.watch?.resume()
+      this.reread()
       return true
+    }
     this.kept.file = { path, ...(read === undefined ? {} : { read }) }
     this.kept.hidden ??= this.actions.local().hidden
     this.save()
@@ -317,8 +319,10 @@ export class Settings {
         this.logger.warn(logLine('settings-refused'))
         return
       }
-      this.apply(done.values)
-      await this.draw()
+      if (file === this.kept.file && !this.disposed) {
+        this.apply(done.values)
+        await this.draw()
+      }
     })
     return true
   }
@@ -369,6 +373,7 @@ export class Settings {
     const { type, key, value, name, id, what, line, previous, lineEdit, afterLineEdit } = message as Record<string, unknown>
     switch (type) {
       case 'ready':
+        this.watch?.resume()
         this.push()
         void this.sync?.refresh()
         // The listen process looks at its permissions and models only while a window shows them.
@@ -518,6 +523,8 @@ export class Settings {
           return undefined
         return { [key]: map }
       } : set)
+      if (file !== this.kept.file || this.disposed)
+        return
       // Failed comparisons also retire the optimistic value in this window.
       if (edit?.id !== undefined) {
         writes.ack = edit.id
@@ -573,6 +580,7 @@ export class Settings {
     this.actions.values?.(all)
     this.actions.desk(deskConfig(all))
     this.actions.voice(voiceChoice(all))
+    this.applied = all
   }
 
   /** The sync of the folder of the file. It says by itself when that folder is not a checkout to sync. */
@@ -599,44 +607,41 @@ export class Settings {
     const file = this.kept.file
     if (!file || this.disposed)
       return
-    this.stopWatch?.()
-    this.stopWatch = undefined
+    this.watch?.stop()
+    this.applied = undefined
+    this.watch = new SettingsWatch(file, () => this.reread(), () => this.sync?.touched(), this.logger)
     this.syncWith(dirname(file.path))
-    // In the queue: whoever waits for it finds the watch in place.
-    this.enqueue(async () => {
-      await mkdir(dirname(file.path), { recursive: true })
-      if (this.disposed || file !== this.kept.file || this.stopWatch)
-        return
-      const watcher = watchFolder(dirname(file.path), (_event, name) => {
-        if (name === null || ALL_SYNC_FILES.includes(name))
-          this.sync?.touched()
-        const legacy = name === LEGACY_NAMES['settings.json'] && file.read === join(dirname(file.path), name)
-        if (name !== null && name !== basename(file.path) && !legacy && !MENU_FILES.includes(name))
-          return
-        clearTimeout(this.waiting)
-        this.waiting = setTimeout(() => this.reread(), WATCH_WAIT_MS)
-      })
-      watcher.on('error', () => watcher.close())
-      this.stopWatch = () => watcher.close()
-    })
     this.reread()
   }
 
   /** The sender went: the watchers had its config, and take the one of the file again. */
   senderGone(): void {
-    if (this.kept.file && !this.disposed)
-      this.reread()
+    if (this.available)
+      this.reread(true)
   }
 
-  private reread(): void {
+  private async snapshot(): Promise<Values | undefined> {
+    // A first run in an empty folder has defaults. A gap during replacement
+    // must not undo an opt-out. An explicit empty object still resets it.
+    const allowMissing = !this.applied || Object.keys(this.applied).length === 0
+    return this.watch?.read(allowMissing)
+  }
+
+  private reread(force = false): void {
+    const file = this.kept.file
     this.enqueue(async () => {
-      const file = this.kept.file
-      const all = file && !this.disposed ? await readSettings(file) : undefined
-      if (!all || this.disposed)
+      if (!file || !this.available || file !== this.kept.file)
         return
-      this.actions.menuFile?.(await menuTextOf(file!.path))
-      this.apply(all)
-      await this.draw()
+      const menu = await menuTextOf(file.path)
+      if (file !== this.kept.file)
+        return
+      const all = await this.snapshot()
+      if (!all || !this.available || file !== this.kept.file)
+        return
+      this.actions.menuFile?.(menu)
+      if (force || !isDeepStrictEqual(all, this.applied))
+        this.apply(all)
+      await this.draw(undefined, all)
     })
   }
 
@@ -645,19 +650,22 @@ export class Settings {
     this.enqueue(() => this.draw())
   }
 
-  private async draw(saved?: { line: string, values: Values }): Promise<void> {
+  private async draw(saved?: { line: string, values: Values }, snapshot?: Values): Promise<void> {
     const owner = this.window
     const file = this.kept.file
     if (!owner || !file)
       return
-    const all = await readSettings(file)
-    if (!all || owner !== this.window)
+    const all = snapshot ?? await this.snapshot()
+    if (!all || owner !== this.window || file !== this.kept.file)
       return
+    // A page refresh may be the first observation of a missed external edit.
+    if (!isDeepStrictEqual(all, this.applied))
+      this.apply(all)
     const home = dirname(dirname(this.deps.statePath)).replace(/\/Library\/Application Support$/, '')
     const short = (path: string): string => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
     const local = this.actions.local()
     const vocab = await vocabularyOf(file.path)
-    if (owner !== this.window)
+    if (owner !== this.window || file !== this.kept.file)
       return
     // Only identify this acknowledgement when the reread still reflects
     // our write. Never label a later sync of the same key as our edit.

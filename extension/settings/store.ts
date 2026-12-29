@@ -40,11 +40,11 @@ async function readText(path: string): Promise<string | undefined> {
 }
 
 /** The whole file as it is. `undefined`: it cannot be read, so it must not be written either. */
-export async function readSettings(file: SettingsPath): Promise<Record<string, unknown> | undefined> {
+export async function readSettings(file: SettingsPath, allowMissing = true): Promise<Record<string, unknown> | undefined> {
   try {
     const text = await readText(file.path) ?? (file.read === undefined ? undefined : await readText(file.read))
     if (text === undefined)
-      return {}
+      return allowMissing ? {} : undefined
     const value: unknown = JSON.parse(text)
     return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
   }
