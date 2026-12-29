@@ -1852,9 +1852,13 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       const active = lineEditor();
       const key = active?.dataset?.line;
       const pending = pendingLines.get(key);
+      const before = key && S?.desktop?.lines?.find(l => l.key === key);
       if (state.lineAck === null && S) {
         state.lineAck = S.lineAck;
-        state.desktop = { ...state.desktop, lines: S.desktop?.lines };
+        // Keep the active draft's comparison base until a fresh read.
+        // Other rows can already show the writer's last applied values.
+        if (before && state.desktop?.lines)
+          state.desktop = { ...state.desktop, lines: state.desktop.lines.map(l => l.key === key ? before : l) };
       }
       if (state.lineAck != null) {
         if (state.lineAck < S?.lineAck) {
@@ -1868,7 +1872,6 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       }
       let field;
       if (key) {
-        const before = S.desktop?.lines?.find(l => l.key === key);
         const after = state.desktop?.lines?.find(l => l.key === key);
         // A changed or removed line wins over a stale draft, even if it
         // changes back before the end of composition.

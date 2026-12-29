@@ -3155,18 +3155,36 @@ it('keeps a newer draft when the previous edit is acknowledged', () => {
   eq(P.posted[1].previous, '已提交');
 });
 
+it('keeps a submitted line visible after blur without acknowledging a deferred read', () => {
+  const { P, st, field, input } = editingLine('one');
+  const first = st.desktop.lines[0];
+  field.value = 'alpha';
+  field.blur();
+  first.text = 'alpha';
+  P.load({ ...st, lineAck: null, errors: { 'motion.followBeat': '保存失败' } });
+  eq(input().value, 'alpha');
+  eq(P.posted.length, 1);
+  P.click({ v: 'off' }, 'line:' + first.key);
+  eq(P.posted[1].previous, 'alpha');
+  eq(P.posted[1].afterLineEdit, P.posted[0].lineEdit);
+});
+
 it('keeps the first draft through a shared receipt or a deferred read with a save error', () => {
-  for (const missing of [false, true]) {
+  for (const result of ['both saved', 'second failed', 'missing file']) {
     const { P, st, field, fire, input } = editingLine();
     const [first, second] = st.desktop.lines;
     field.value = 'alpha';
     fire('change');
-    if (!missing) {
+    const lineReceipts = { [first.key]: P.posted[0].lineEdit };
+    if (result !== 'missing file') {
       const next = rowAt(P, '[data-line="greet.noEvent"]').querySelector('input[data-line]');
       Object.assign(next, { classList: classes(), value: 'beta' });
       fire('change', { target: next });
       eq(P.posted[1].line, second.key);
-      second.text = 'beta';
+      if (result === 'both saved') {
+        second.text = 'beta';
+        lineReceipts[second.key] = P.posted[1].lineEdit;
+      }
     }
     fire('focusin');
     Object.assign(field, { value: 'gamma', selectionStart: 1, selectionEnd: 4 });
@@ -3176,12 +3194,12 @@ it('keeps the first draft through a shared receipt or a deferred read with a sav
       ok(input() === field && P.document.activeElement === field);
       same([field.selectionStart, field.selectionEnd], [1, 4]);
     };
-    if (missing) {
+    if (result === 'missing file') {
       P.load({ ...st, lineAck: null, errors: { 'motion.followBeat': '保存失败' } });
       check();
     }
-    P.load({ ...st, lineAck: P.posted.at(-1).lineEdit,
-      lineReceipts: Object.fromEntries(P.posted.map(m => [m.line, m.lineEdit])) });
+    P.load({ ...st, lineAck: P.posted.at(-1).lineEdit, lineReceipts,
+      errors: result === 'second failed' ? { 'desktop.lineOverrides': '保存失败' } : {} });
     check();
     fire('change');
     eq(P.posted.at(-1).previous, 'alpha');
