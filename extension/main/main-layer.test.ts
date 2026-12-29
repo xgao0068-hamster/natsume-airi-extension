@@ -24,6 +24,9 @@ import { openControlSocket } from './control-socket'
 import { Director } from './director'
 import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
 import { Japanese } from '../voice/ja'
+import { Player } from '../voice/player'
+import { Synth } from '../voice/synth'
+import { Voice } from '../voice/voice'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { MainLayer } from './main-layer'
@@ -2520,6 +2523,78 @@ describe('her voice', () => {
     expect(shushes()).toBe(1)
   })
 
+  describe.each(['hide', 'menu', 'dnd'])('stopping a prompt on %s', (mode) => {
+    it.each(['waiting', 'playing', 'finished'])('interrupts only unfinished audio (%s)', async (phase) => {
+      const t = await voiced('voice\napp-open\nmeeting\n', { body: true })
+      const body = t.children[0]!
+      const child = t.voices[0]!
+      const toggle = async (on: boolean) => {
+        if (mode === 'hide')
+          await t.send({ type: on ? 'hide' : 'show' })
+        else if (mode === 'dnd')
+          t.desks[0]!.events.onMessage({ v: 1, type: 'desk.quiet', reason: 'dnd', on })
+        else {
+          t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
+          const menu = body.sent.filter(message => message.type === 'body.menu-open').at(-1)!
+          body.events.onMessage({ v: 1, type: 'body.menu-result', request: menu.request, windowId: 4242, action: { type: 'quiet' } })
+        }
+      }
+      let release!: (ok: boolean) => void
+      const sound = new Promise<boolean>(resolve => (release = resolve))
+      const fish = vi.fn((_text: string) => sound)
+      const synth = new Synth({ cacheDir: 'cache', engine: () => 'fish', exists: async () => false, fish, sovits: async () => false })
+      const kill = vi.fn()
+      let finish!: () => void
+      const spawn = vi.fn(() => ({
+        onLine: (send: (s: string) => void) => send('started 3 builtin'),
+        onExit: (exit: (code: number) => void) => (finish = () => exit(0)),
+        kill,
+      }))
+      const replies: string[] = []
+      const voice = new Voice({
+        japanese: new Japanese({ vary: () => false }), synth, player: new Player(spawn, t.clock), clock: t.clock,
+        send: (event) => {
+          replies.push(event.type)
+          child.events.onMessage(event)
+        },
+      })
+      const open = () => {
+        body.events.onMessage({ v: 1, type: 'body.app-opened', name: 'Safari' })
+        const line = t.said().at(-1)!
+        return voice.say(line.id, line.text, line.japanese)
+      }
+      body.events.onMessage({ v: 1, type: 'body.app-watch', running: true })
+      const pending = open()
+      await flush()
+      expect(fish.mock.calls[0]?.[0]).toContain('開いたよ')
+      if (phase !== 'waiting') {
+        release(true)
+        await pending
+        if (phase === 'finished')
+          finish()
+      }
+      await toggle(true)
+      for (const message of child.sent) {
+        if (message.type === 'voice.stop')
+          voice.stop()
+      }
+      expect(kill).toHaveBeenCalledTimes(phase === 'playing' ? 1 : 0)
+      if (phase !== 'waiting')
+        finish()
+      await toggle(false)
+      release(true)
+      await pending
+      expect(spawn).toHaveBeenCalledTimes(phase === 'waiting' ? 0 : 1)
+      expect(replies).toEqual(phase === 'waiting' ? ['voice.silent'] : ['voice.started', 'voice.ended'])
+      await open()
+      expect(t.said()).toHaveLength(2)
+      expect(t.bubbles().at(-1)).toBe('打开 Safari 了。')
+      expect(replies.at(-1)).toBe('voice.started')
+      finish()
+      expect(replies.at(-1)).toBe('voice.ended')
+    })
+  })
+
   it('refuses a `line` while she is hidden or quiet', async () => {
     const t = await voiced('voice\n')
     await t.send({ type: 'hide' })
@@ -2889,6 +2964,10 @@ describe('the desktop watchers (PRO-1251)', () => {
     expect(t.voiceSays()).toMatchObject([{ text: '……我先躲开。' }])
     t.fromWatch({ type: 'desk.say', kind: 'event', text: '到点了。', voiced: true })
     expect(t.voiceSays()).toHaveLength(1)
+    t.fromWatch({ type: 'desk.quiet', reason: 'meeting', on: true })
+    expect(t.voices[0]!.sent.at(-1)?.type).toBe('voice.say')
+    t.fromWatch({ type: 'desk.quiet', reason: 'dnd', on: true })
+    expect(t.voices[0]!.sent.at(-1)?.type).toBe('voice.stop')
   })
 
   it('tells the subscriber the states that the watchers own', async () => {
