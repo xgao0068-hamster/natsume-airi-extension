@@ -3496,6 +3496,30 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     expect(asked()).toEqual([true, false])
   })
 
+  it('requests beats only for the current player after a delayed NetEase answer', async () => {
+    const { rig } = await import('../watch/test-support')
+    const t = await watched()
+    const w = rig({ items: ['music'] })
+    const open = (...apps: string[]) => w.sense({ kind: 'music', apps })
+    const forward = async () => {
+      await new Promise<void>(resolve => setImmediate(resolve))
+      for (const { event } of w.of('desk.music').slice(sent))
+        t.fromWatch({ type: 'desk.music', event })
+      sent = w.of('desk.music').length
+      return t.desks.at(-1)!.sent.filter(message => message.type === 'desk.beats')
+    }
+    let sent = 0
+    w.player.now = { playing: false, netease: true }
+    open('com.netease.163music')
+    w.player.now = { playing: false }
+    open('com.apple.Music')
+    expect.soft(await forward()).toEqual([])
+    w.player.now = { playing: true, music: true, track: 1 }
+    w.time.advance(3)
+    expect(await forward()).toEqual([{ v: 1, type: 'desk.beats', on: true }])
+    expect(w.of('desk.music').map(message => message.event)).toEqual(['start'])
+  })
+
   it('asks for the beat while a song plays, hands it to the stage, and says when the permission is missing', async () => {
     const t = await watched()
     const asked = () => t.desks.at(-1)!.sent.filter(message => message.type === 'desk.beats').map(message => (message as { on: boolean }).on)

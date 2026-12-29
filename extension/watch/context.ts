@@ -80,6 +80,8 @@ export interface WatchContext {
   /** Whether the network has a link, and whether a page on the Internet answers. */
   online: () => boolean
   probe: () => Promise<boolean>
+  /** Drop the stream and its last line before the next player session. */
+  forgetSong: () => void
   /** The system "now playing". `netease`: also ask whether NetEase plays. `undefined` when it cannot be read. */
   nowPlaying: (netease: boolean, callback: (now: NowPlaying | undefined) => void) => void
   /** The facts of the files in the followed folders. */
