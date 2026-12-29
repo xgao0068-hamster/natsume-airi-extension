@@ -45,10 +45,11 @@ export interface AttentionHost {
 
 const clamp = (value: number): number => Math.max(-1, Math.min(1, value))
 
-function direction(x: number): number | undefined {
+function direction(x: number, yaw: number): number | undefined {
   if (Math.abs(x) > TURN_MIN_SIDE)
     return Math.sign(x)
-  return Math.abs(x) <= FRONT_RADIUS ? 0 : undefined
+  // The buffer only protects a turn toward the pointer, never one away from it.
+  return Math.abs(x) <= FRONT_RADIUS || x * yaw < 0 ? 0 : undefined
 }
 
 export class Attention {
@@ -107,11 +108,13 @@ export class Attention {
       this.look(now, pointer, true)
       return
     }
-    const side = direction(pointer.x)
+    const side = direction(pointer.x, this.yaw)
+    // After facing front, a brief step past 90 must not inherit the time spent just inside it.
+    const turning = this.yaw !== 0 || (this.crossedAt !== undefined && this.since !== undefined)
     // A return blink belongs to this stay. Do not carry it across the buffer or a pause in watching.
     const interrupted = this.anchor?.returnBlinkAt !== undefined && (!canTurn || (last && now - last.at > LOOK_MS))
     if (!this.anchor || interrupted || Math.hypot(pointer.x - this.anchor.x, pointer.y - this.anchor.y) > STILL_RADIUS
-      || (this.yaw !== 0 && side !== direction(this.anchor.x)))
+      || (turning && side !== direction(this.anchor.x, this.yaw)))
       this.anchor = { ...pointer, since: now }
     const still = now - this.anchor.since
     if (still >= STILL_MS)
