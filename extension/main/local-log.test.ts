@@ -1,0 +1,187 @@
+import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { localLog, logsDirectory } from './local-log'
+import { logLine } from './ports'
+import { FakeClock, MemoryLogger } from './test-support'
+import { VoiceSupervisor } from './voice-child'
+
+let home: string
+let dir: string
+let path: string
+let archive: string
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), 'extension-events-'))
+  dir = join(home, 'Library', 'Logs', 'zhimo-natsume')
+  path = join(dir, 'extension.log')
+  archive = join(dir, 'extension.previous.log')
+})
+afterEach(async () => {
+  vi.useRealTimers()
+  await rm(home, { recursive: true, force: true })
+})
+
+describe('local extension log', () => {
+  it('writes only known diagnostics, with no raw child fields, paths, text or injected lines', async () => {
+    expect(logsDirectory(home)).toBe(dir)
+    const output = new MemoryLogger()
+    const log = localLog(home, output)
+    const secret = 'chat-EXAMPLE song-EXAMPLE title-EXAMPLE reminder-EXAMPLE /home/user/private'
+    const lines = [
+      logLine('chat-message', { text: secret }),
+      logLine('stage-fault', { name: 'pose-failed', detail: secret }),
+      logLine('settings-sync', { state: 'offline', why: 'network', files: secret }),
+      logLine('body-restarting', { failures: 2, cause: 'exit:9' }),
+      logLine('voice-disabled', { failures: 9999999, cause: secret }),
+      logLine('desk-beat-state', { listening: true, permission: 'granted', failed: false }),
+      logLine('setup-failed', { error: secret }),
+      logLine('setup-failed', { error: '\n[natsume] extension-stop' }),
+      logLine('unknown', { data: secret }),
+      '[natsume] __proto__',
+      '[natsume] constructor',
+    ]
+    for (const line of lines)
+      log.logger.warn(line)
+    expect(output.lines).toEqual(lines)
+    for (const event of ['listen-mic.fail', 'desk-watcher-failed', 'listen-reminder.launch-failed', 'listen-recognized', 'desk-disabled', 'desk-watcher-failed extra', 'listen-mic.exit\n']) {
+      log.logger.info(logLine(event, { error: secret }), event)
+    }
+    for (let i = 0; i < 500; i++) {
+      log.logger.warn(logLine('body-frame-dropped', { seq: i }))
+      log.logger.info(logLine('listen-mic.fail'), 'listen-mic.fail')
+    }
+    await log.flush()
+    expect((await stat(path)).mode & 0o777).toBe(0o600)
+    const data = await readFile(path, 'utf8')
+    expect(data.replace(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z /gm, '')).toBe([
+      '# natsume extension events v1',
+      '[stage] stage-fault name=pose-failed',
+      '[settings] settings-sync state=offline why=network',
+      '[body] body-restarting failures=2 cause=exit:9',
+      '[voice] voice-disabled',
+      '[desk] desk-beat-state listening=true permission=granted failed=false',
+      '[main] setup-failed',
+      '[listen] listen-mic.fail',
+      '[desk] desk-watcher-failed',
+      '[listen] listen-reminder.launch-failed',
+      '',
+    ].join('\n'))
+  })
+
+  it('records a supervised exit and restart without retaining the raw exit reason', async () => {
+    const log = localLog(home, new MemoryLogger())
+    const clock = new FakeClock()
+    let exit!: (reason: string) => void
+    const voice = new VoiceSupervisor({
+      clock, logger: log.logger,
+      spawn: (events) => {
+        exit = events.onExit
+        return { send: vi.fn(), kill: vi.fn() }
+      },
+      onSpawn: vi.fn(), onLost: vi.fn(), onMessage: vi.fn(),
+    })
+    voice.start()
+    exit('9')
+    clock.advance(500)
+    exit('EXAMPLE-private')
+    voice.stop()
+    await log.flush()
+    const data = await readFile(path, 'utf8')
+    expect(data).toContain('[voice] voice-restarting failures=1 cause=exit:9\n')
+    expect(data).toContain('[voice] voice-restarting failures=2\n')
+    expect(data).not.toContain('EXAMPLE-private')
+  })
+
+  it('rotates only its two files across starts and stays within ten million bytes', async () => {
+    await mkdir(dir, { recursive: true })
+    const old = join(dir, 'reminders.log')
+    await writeFile(old, 'old')
+    for (let index = 0; index < 3; index++) {
+      const log = localLog(home, new MemoryLogger())
+      log.save(logLine('extension-start'))
+      await log.flush()
+      expect(await readFile(path, 'utf8')).toContain('extension-start')
+      await truncate(path, 5_000_000)
+    }
+    expect((await stat(path)).size + (await stat(archive)).size).toBe(10_000_000)
+    expect(await readFile(old, 'utf8')).toBe('old')
+    expect(await readdir(dir)).toHaveLength(3)
+  })
+
+  it.each(['directory', 'parent', 'file', 'hardlink', 'existing', 'archive'])('leaves a foreign %s alone', async (kind) => {
+    const outside = join(home, 'outside')
+    await mkdir(outside)
+    const target = join(outside, 'example')
+    await writeFile(target, 'old', { mode: 0o600 })
+    const log = localLog(home, new MemoryLogger())
+    if (kind === 'parent')
+      await symlink(outside, join(home, 'Library'))
+    else if (kind === 'directory') {
+      await mkdir(join(home, 'Library', 'Logs'), { recursive: true })
+      await symlink(outside, dir)
+    }
+    else {
+      await mkdir(dir, { recursive: true })
+      if (kind === 'archive') {
+        log.save(logLine('extension-start'))
+        await log.flush()
+        await truncate(path, 5_000_000)
+        await symlink(target, archive)
+      }
+      else if (kind === 'existing')
+        await writeFile(path, 'old', { mode: 0o600 })
+      else if (kind === 'hardlink')
+        await link(target, path)
+      else
+        await symlink(target, path)
+    }
+    log.save(logLine('extension-stop'))
+    await log.flush()
+    expect(await readdir(outside)).toEqual(['example'])
+    expect(await readFile(target, 'utf8')).toBe('old')
+    if (kind === 'existing')
+      expect(await readFile(path, 'utf8')).toBe('old')
+    if (kind === 'archive')
+      expect(await readFile(archive, 'utf8')).toBe('old')
+  })
+
+  it('recovers after permissions change while running', async () => {
+    const log = localLog(home, new MemoryLogger())
+    log.save(logLine('extension-start'))
+    await log.flush()
+    await chmod(path, 0o400)
+    log.save(logLine('stage-fault'))
+    await log.flush()
+    await chmod(path, 0o600)
+    log.save(logLine('extension-stop'))
+    await log.flush()
+    const text = await readFile(path, 'utf8')
+    expect(text).not.toContain('stage-fault')
+    expect(text).toMatch(/extension-stop\n$/)
+  })
+
+  it('bounds the queue behind a stalled write, limits shutdown and keeps the latest event', async () => {
+    vi.useFakeTimers()
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    const write = vi.fn(async (_home: string, _batch: string) => blocked)
+    const log = localLog(home, new MemoryLogger(), write)
+    log.save(logLine('extension-start'))
+    await Promise.resolve()
+    for (let i = 0; i < 1000; i++)
+      log.save(logLine('body-restarting', { failures: i, cause: 'heartbeat' }))
+    log.save(logLine('extension-stop'))
+    const done = log.flush()
+    await vi.advanceTimersByTimeAsync(250)
+    await done
+    expect(write).toHaveBeenCalledTimes(1)
+    release()
+    await log.flush()
+    const batch = write.mock.calls[1]![1]
+    expect(batch.trim().split('\n')).toHaveLength(64)
+    expect(batch).toMatch(/failures=999 cause=heartbeat\n.*extension-stop\n$/)
+  })
+})

@@ -22,7 +22,7 @@ export const systemClock: Clock = {
 }
 
 export interface Logger {
-  info: (line: string) => void
+  info: (line: string, childEvent?: string) => void
   warn: (line: string) => void
 }
 

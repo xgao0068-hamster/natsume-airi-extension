@@ -99,6 +99,12 @@ async function setup(options: { text?: string } = {}) {
 }
 
 describe('the settings in the main layer', () => {
+  it('opens the log directory without passing any settings to the command', async () => {
+    const t = await setup()
+    await t.page({ type: 'open', what: 'logs' })
+    expect(t.runs.at(-1)).toMatchObject({ file: '/usr/bin/open', args: [t.deps.logsDir] })
+  })
+
   it('has nothing to do until it knows where the file is', async () => {
     const t = await setup()
     expect(t.settings.taken()).toEqual([])

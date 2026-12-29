@@ -3507,6 +3507,10 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     expect(t.stage('groove.beat').at(-1)).toEqual({ v: 1, type: 'groove.beat' })
     t.fromWatch({ type: 'desk.beat-state', listening: false, permission: 'missing', failed: false })
     expect(await t.send({ type: 'beats' })).toMatchObject({ listening: false, permission: 'missing' })
+    expect(t.logger.lines.filter(line => line.includes('desk-beat-state'))).toEqual([
+      '[natsume] desk-beat-state listening=true permission=granted failed=false',
+      '[natsume] desk-beat-state listening=false permission=missing failed=false',
+    ])
   })
 
   it('shows one of them by its name from the control socket', async () => {

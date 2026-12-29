@@ -1,8 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import extension from './index'
 import { startMainLayer } from './extension-setup'
@@ -31,6 +32,33 @@ const fakeElectron = () => ({
 }) as never
 
 describe('the entry', () => {
+  it.each(['dispose', 'quit'])('persists the final event on %s', async (action) => {
+    const logHome = await emptyDir()
+    const added: Array<{ dispose: () => Promise<void> }> = []
+    const app = Object.assign(new EventEmitter(), { getPath: () => logHome, quit: vi.fn() })
+    await startMainLayer({
+      context: { subscriptions: { add: (item: typeof added[number]) => added.push(item) } },
+      loadElectron: async () => ({ app }) as never,
+      extensionDir: logHome,
+      logHome,
+      logger: new MemoryLogger(),
+    })
+    if (action === 'quit') {
+      const preventDefault = vi.fn()
+      app.emit('before-quit')
+      app.emit('will-quit', { preventDefault })
+      expect(preventDefault).toHaveBeenCalledOnce()
+      await vi.waitFor(() => expect(app.quit).toHaveBeenCalledOnce())
+    }
+    else {
+      await added[0]!.dispose()
+      expect(app.listenerCount('will-quit')).toBe(0)
+    }
+    const data = await readFile(join(logHome, 'Library', 'Logs', 'zhimo-natsume', 'extension.log'), 'utf8')
+    expect(data).toContain('[main] extension-start')
+    expect(data).toMatch(/\[main\] extension-stop\n$/)
+  })
+
   it('has the shape that the host checks', () => {
     expect(extension.id).toBe('natsume')
     expect(typeof extension.setup).toBe('function')

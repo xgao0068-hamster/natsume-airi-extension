@@ -294,6 +294,7 @@ export function startHost(system: ListenSystem) {
 
   const reminders = createReminderService({
     run: system.eventsHelper,
+    log,
     now: system.date,
     config: () => config.reminders,
     calendarChanged: () => send({ v: 1, type: 'listen.calendar' }),

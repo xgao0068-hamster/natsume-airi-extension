@@ -906,7 +906,11 @@ export class MainLayer {
           this.accompany.beat(beat)
         },
         beatState: (state) => {
-          this.beats = state ?? { ...this.beats, listening: false, failed: false, period: undefined }
+          const previous = this.beats
+          this.beats = state ?? { ...previous, listening: false, failed: false, period: undefined }
+          const { listening, permission, failed } = this.beats
+          if (listening !== previous.listening || permission !== previous.permission || failed !== previous.failed)
+            this.deps.logger.info(logLine('desk-beat-state', { listening, permission, failed }))
           this.settings?.updateBeatStatus()
         },
         act: (trigger) => {

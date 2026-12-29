@@ -24,6 +24,7 @@ import { AIRI_CHAT_STATES } from '../shared'
 import { runProgram } from '../settings/run'
 import { createGit } from '../sync/git'
 import { switchedOff } from '../sync/schedule'
+import { logsDirectory } from './local-log'
 import { systemClock } from './ports'
 import { fillAiriChatComposer, focusAiriChatComposer, prepareAiriChat } from './airi-chat'
 import { readAiriChatState } from './airi-chat-state'
@@ -643,7 +644,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       // `net.fetch` goes through the proxy of the system, as her voice does. The global `fetch` does not.
       get: async (url, headers) => (await electron.net.fetch(url, { headers, signal: AbortSignal.timeout(20_000) })).status,
       cacheDir: join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'tts'),
-      logsDir: join(homedir(), 'Library', 'Logs', 'zhimo-natsume'),
+      logsDir: logsDirectory(homedir()),
       pickApp,
       // The same folder as the one of the old update script and of `core/paths.lua`.
       prefsDir: join(homedir(), '.local', 'state', '纸墨', '偏好'),

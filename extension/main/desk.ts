@@ -584,7 +584,7 @@ export class Desk {
           ...(message.why === undefined ? {} : { why: message.why }),
           ...(message.watcher === undefined ? {} : { watcher: message.watcher }),
           ...(message.error === undefined ? {} : { error: message.error }),
-        }))
+        }), `desk-${message.event}`)
     }
   }
 
