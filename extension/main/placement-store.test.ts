@@ -29,6 +29,8 @@ describe('the kept place', () => {
       '{"v":1,"scale":"2"}',
       '{"v":1,"scale":1,"dockX":1e9}',
       '{"v":1,"scale":1,"dockX":null}',
+      '{"v":1,"scale":1,"dockX":40,"dockY":-1e9}',
+      '{"v":1,"scale":1,"dockX":40,"dockY":null}',
       '{"v":1,"scale":1,"title":"x"}',
       '[]',
       'null',
@@ -41,5 +43,7 @@ describe('the kept place', () => {
     expect(text).toBe('{"v":1,"scale":2,"dockX":40}\n')
     expect(await loadPlacement('/p', read(text))).toEqual({ scale: 2, dockX: 40 })
     expect(encodePlacement({ scale: 1 })).toBe('{"v":1,"scale":1}\n')
+    const stacked = { scale: 1.5, dockX: 40, dockY: -390 }
+    expect(await loadPlacement('/p', read(encodePlacement(stacked)))).toEqual(stacked)
   })
 })
