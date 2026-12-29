@@ -1,6 +1,39 @@
-import { describe, expect, it } from 'vitest'
+import { spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 
-import { parseFail } from './system'
+import { describe, expect, it, vi } from 'vitest'
+
+import { parseFail, streamLines } from './system'
+
+vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
+
+it('closes stdin first and waits for close even after the capture deadline', () => {
+  vi.useFakeTimers()
+  try {
+    for (const stuck of [false, true]) {
+      const stdin = Object.assign(new EventEmitter(), { end: vi.fn() })
+      const child = Object.assign(new EventEmitter(), { stdin, stdout: new EventEmitter(), kill: vi.fn() })
+      vi.mocked(spawn).mockReturnValueOnce(child as unknown as ReturnType<typeof spawn>)
+      const ended = vi.fn()
+      const stop = streamLines('natsume-beats', [], vi.fn(), ended, 5000)
+      stop()
+      expect(stdin.end).toHaveBeenCalledOnce()
+      vi.advanceTimersByTime(4999)
+      expect(child.kill).not.toHaveBeenCalled()
+      if (stuck) {
+        vi.advanceTimersByTime(1)
+        expect(child.kill).toHaveBeenCalledWith('SIGKILL')
+      }
+      expect(ended).not.toHaveBeenCalled()
+      child.emit('close')
+      expect(ended).toHaveBeenCalledOnce()
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  }
+  finally {
+    vi.useRealTimers()
+  }
+})
 
 describe('the log of failed commands', () => {
   it('reads a line of the hook, and no other', () => {

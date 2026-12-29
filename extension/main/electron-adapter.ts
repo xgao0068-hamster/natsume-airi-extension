@@ -586,7 +586,22 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     },
     desk: {
       checkAssets: async () => await exists(watchScript) && await exists(windowHelper) && await exists(senseHelper),
-      spawn: events => utilityChildHandle<WatchInbound>(utilityProcess.fork(watchScript, [], { serviceName: 'natsume-watch', stdio: 'ignore' }), events),
+      spawn: (events) => {
+        const child = utilityProcess.fork(watchScript, [], { serviceName: 'natsume-watch', stdio: 'ignore' })
+        const handle = utilityChildHandle<WatchInbound>(child, events)
+        return {
+          ...handle,
+          stop: () => {
+            // Let the watcher close its capture stream before its parent-exit guard fires.
+            const pid = child.pid
+            if (!pid || pid <= 0)
+              return handle.kill()
+            const fallback = setTimeout(handle.kill, 6000)
+            child.once('exit', () => clearTimeout(fallback))
+            process.kill(pid, 'SIGTERM')
+          },
+        }
+      },
       watchPower,
       watchScreens: (callback) => {
         const report = (): void => callback(screen.getAllDisplays().map(display => display.id))

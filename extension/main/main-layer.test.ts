@@ -519,6 +519,26 @@ describe('main layer: start', () => {
 })
 
 describe('main layer: the mouse', () => {
+  it('interrupts a hold without throwing and rejects late input in a game', async () => {
+    const t = await startReady({ body: true, chatWindows: 1 })
+    const drag = { v: 1, type: 'drag', x: HOME.x + 40, y: HOME.y + 100 }
+    t.win().fromStage({ ...drag, phase: 'start' })
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'game' })
+    expect(t.win().ignoring.at(-1)).toBe(true)
+    expect(motions(t).at(-1)).toMatchObject({ state: 'standing' })
+    const child = t.children[0]!
+    expect(child.sent.some(message => message.type === 'body.home')).toBe(true)
+    const count = child.sent.length
+    child.events.onMessage({ v: 1, type: 'body.pointer', windowId: 4242, phase: 'down', x: 1, y: 1, localX: 1, localY: 1, t: 10, double: false })
+    t.win().fromStage({ ...drag, phase: 'end' })
+    t.win().fromStage({ ...drag, phase: 'start' })
+    t.win().fromStage({ v: 1, type: 'menu.open', x: 1, y: 1 })
+    t.win().fromStage({ v: 1, type: 'chat.open' })
+    expect(child.sent).toHaveLength(count)
+    expect(t.chats[0]!.state.shows).toBe(0)
+    expect(t.win().toStage.some(message => message.type === 'pointer.native')).toBe(false)
+  })
+
   it('lets clicks through, until the pointer is on the body', async () => {
     const t = await startReady()
     expect(t.win().ignoring).toEqual([true])
@@ -2180,13 +2200,21 @@ describe('main layer: body interactions', () => {
     expect(t.win().posted).toHaveLength(before)
     await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'game' })
     choose(t, quiet.request, { type: 'quiet' })
-    const after = menu(t)
-    expect(after.quiet).toBe(false)
-    choose(t, after.request)
+    // The game closed the menu. Neither its late action nor another right click is accepted.
+    t.win().fromStage(open)
+    expect(t.children[0]!.sent.filter(m => m.type === 'body.menu-open').at(-1)?.request).toBe(quiet.request)
+    expect(t.children[0]!.sent).toContainEqual({ v: 1, type: 'body.input-panel', windowId: 4242, ignore: true })
     const count = t.win().posted.length
     t.win().fromStage(tap('body'))
     expect(t.win().posted).toHaveLength(count)
     await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false, reason: 'game' })
+    t.clock.advance(500)
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.heartbeat', seq: 1 })
+    t.clock.advance(500)
+    const after = menu(t)
+    expect(after.request).toBeGreaterThan(quiet.request)
+    expect(after.quiet).toBe(true)
+    choose(t, after.request, { type: 'quiet' })
     t.win().fromStage(tap('body'))
     // The second tap on the body: another candidate than the first time.
     expect(t.win().toStage.slice(-2)).toEqual([
@@ -3095,6 +3123,33 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     fromWatch({ type: 'desk.heartbeat' })
     return { ...t, send, fromWatch, stage, voiceSays, pass }
   }
+
+  it('keeps passing through across focus changes and stage replacement until all games leave', async () => {
+    const t = await watched()
+    const hit = { v: 1, type: 'hit.region', rects: [{ x: 0, y: 0, width: 300, height: 300 }] }
+    t.cursor.x = HOME.x + 50
+    t.cursor.y = HOME.y + 50
+    t.win().fromStage(hit)
+    expect(t.win().ignoring.at(-1)).toBe(false)
+    t.fromWatch({ type: 'desk.osu', screen: 'select', move: false })
+    expect(t.win().ignoring.at(-1)).toBe(true)
+    t.fromWatch({ type: 'desk.quiet', reason: 'game', on: true })
+    t.fromWatch({ type: 'desk.osu', screen: 'none', move: false })
+    t.pass(1100)
+    expect(t.win().ignoring.at(-1)).toBe(true)
+    t.win().rendererGone()
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    t.win().fromStage(hit)
+    for (let i = 0; i < 60; i++) {
+      t.fromWatch({ type: 'desk.quiet', reason: 'game', on: i % 2 === 1 })
+      t.pass(150)
+    }
+    t.fromWatch({ type: 'desk.quiet', reason: 'game', on: false })
+    t.pass(999)
+    expect(t.win().ignoring).toEqual([true])
+    t.pass(1)
+    expect(t.win().ignoring).toEqual([true, false])
+  })
 
   it('takes both over once the watch process runs them', async () => {
     const t = await watched()

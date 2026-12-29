@@ -34,6 +34,7 @@ export interface MouseGateOptions {
 export class MouseGate {
   private rects: readonly Rect[] = []
   private dragging = false
+  private game = false
   /** Every click goes through until the pointer was on her once and has left. */
   private pass: { seen: boolean } | undefined
   private ignoring: boolean | undefined
@@ -53,6 +54,17 @@ export class MouseGate {
     return this.ignoring
   }
 
+  /** Game input belongs to the game even over a new hit region or during a hold. */
+  setGame(on: boolean): void {
+    if (this.game === on)
+      return
+    this.game = on
+    this.dragging = false
+    this.pass = undefined
+    if (this.running)
+      this.guardedCheck()
+  }
+
   setRects(rects: readonly Rect[]): void {
     this.rects = rects
     if (this.running)
@@ -60,7 +72,7 @@ export class MouseGate {
   }
 
   setDragging(dragging: boolean): void {
-    this.dragging = dragging
+    this.dragging = dragging && !this.game
     if (this.running)
       this.guardedCheck()
   }
@@ -70,6 +82,8 @@ export class MouseGate {
    * been on her and left.
    */
   passUntilLeft(): void {
+    if (this.game)
+      return
     this.pass = { seen: false }
     if (this.running) {
       this.apply(true)
@@ -101,6 +115,10 @@ export class MouseGate {
   }
 
   private check(): number {
+    if (this.game) {
+      this.apply(true)
+      return this.options.farIntervalMs ?? 100
+    }
     const bounds = this.options.getBounds()
     const cursor = this.options.getCursor()
     const local = { x: cursor.x - bounds.x, y: cursor.y - bounds.y }

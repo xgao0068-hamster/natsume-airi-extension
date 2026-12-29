@@ -48,6 +48,33 @@ describe('ending the body process', () => {
   })
 })
 
+describe('ending the watch process', () => {
+  it('requests shutdown first and only forces a stuck watcher', () => {
+    vi.useFakeTimers()
+    try {
+      const signal = vi.spyOn(process, 'kill').mockImplementation(() => true)
+      for (const stuck of [false, true]) {
+        signal.mockClear()
+        const child = { pid: 4321, postMessage: vi.fn(), on: vi.fn(), once: vi.fn() }
+        const electron = { utilityProcess: { fork: () => child } } as unknown as Electron
+        const deps = createElectronDeps(electron, { extensionDir: '/home/user/extension' })
+        const watch = deps.desk!.spawn({ onMessage: vi.fn(), onExit: vi.fn() })
+        watch.stop!()
+        expect(signal.mock.calls).toEqual([[4321, 'SIGTERM']])
+        if (!stuck)
+          child.once.mock.calls.find(([event]) => event === 'exit')![1]()
+        vi.advanceTimersByTime(7000)
+        expect(signal).toHaveBeenCalledTimes(stuck ? 2 : 1)
+        if (stuck)
+          expect(signal).toHaveBeenLastCalledWith(4321, 'SIGKILL')
+      }
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('closing the stage window', () => {
   // `close()` of Electron asks the page first. A page whose renderer is gone does not answer, and the window stays
   // on the screen where she was.

@@ -181,7 +181,17 @@ private final class Marks {
 
 private final class Listener: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "natsume.beats")
+    // Only the main queue changes these. EOF can arrive before startCapture returns.
     private var running: SCStream?
+    private var stopping = false
+
+    func stop() {
+        guard !stopping else { return }
+        stopping = true
+        // Bound a stalled start or stop even if the main queue is blocked.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 4) { _exit(1) }
+        running?.stopCapture { _ in exit(0) }
+    }
 
     private var sumFull = 0.0
     private var count = 0
@@ -285,9 +295,18 @@ private final class Listener: NSObject, SCStreamOutput, SCStreamDelegate {
             } catch {
                 fail()
             }
-            self.running = stream
-            stream.startCapture { error in
-                if error != nil { fail() }
+            DispatchQueue.main.async {
+                if self.stopping { exit(0) }
+                stream.startCapture { error in
+                    DispatchQueue.main.async {
+                        if error != nil { fail() }
+                        if self.stopping {
+                            stream.stopCapture { _ in exit(0) }
+                        } else {
+                            self.running = stream
+                        }
+                    }
+                }
             }
         }
     }
@@ -320,6 +339,6 @@ listener.start(applicationPid: application)
 
 Thread.detachNewThread {
     while readLine() != nil {}
-    _exit(0)
+    DispatchQueue.main.async { listener.stop() }
 }
 dispatchMain()

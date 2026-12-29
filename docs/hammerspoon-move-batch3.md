@@ -150,7 +150,7 @@ that her moves land on the beat. It is new: Hammerspoon never had it.
   sound is heard, as CoreAudio tells it (0 when it cannot), and the beat is told that much later.
 - **The gauge.** `npx tsx scripts/measure-beat.ts song.wav --beats song.beats.txt` runs a sound through the
   same parts and tells how far her moves land from the beats; `--synthetic` runs the made-up songs of
-  `scripts/lib/beat-meter.test.ts`.
+  `scripts/lib/beat-meter.test.ts`. The gauge requests the listener one second before the first sample.
 - **Sound only.** It uses ScreenCaptureKit (macOS 13 or later). A stream of ScreenCaptureKit always has a
   picture: here it is 2 by 2 points, at most one in a minute, and no output takes it. Only seven numbers for
   each 21 ms leave the program: the loudness, and six that say where something begins. The sound of AIRI itself is left out of the capture, and nothing is counted
@@ -162,7 +162,10 @@ that her moves land on the beat. It is new: Hammerspoon never had it.
   name that the list shows.
 - **Without it** she listens to a song with no move of a beat, and the control socket says so:
   `{"v":1,"type":"beats"}` answers `{"v":1,"ok":true,"listening":false,"permission":"missing","failed":false}`.
-- **Only while it is needed:** while a song plays or osu! is in front, and she may move. It ends when that ends,
-  and after 4 seconds with no sound.
+- **When to listen.** A song playing or osu! in front must call for movement for one second before capture
+  starts. She stops moving to the beat immediately when the request ends. The listener stays available for
+  three seconds in case focus returns. Four seconds of silence still stop it. On shutdown the helper waits
+  for capture startup to finish, then stops the stream and exits. A timeout bounds the wait. Losing the
+  parent process ends the helper immediately.
 - **To compare what it costs:** `act` with `beats.off` and `beats.on`.
 

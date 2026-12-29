@@ -83,7 +83,7 @@ describe('the tracker of the beat', () => {
   })
 })
 
-function world() {
+function world(autoClose = true) {
   const time = new FakeTime()
   const runs: Array<{ line: (value: object) => void, ended: () => void, killed: boolean }> = []
   const beats: Array<BeatEstimate | undefined> = []
@@ -94,7 +94,11 @@ function world() {
     listen: (onLine, ended) => {
       const run = { line: (value: object) => onLine(JSON.stringify(value)), ended, killed: false }
       runs.push(run)
-      return () => run.killed = true
+      return () => {
+        run.killed = true
+        if (autoClose)
+          ended()
+      }
     },
     check: async () => checks.answer,
     beat: beat => beats.push(beat),
@@ -114,15 +118,77 @@ function world() {
 }
 
 describe('when the sound is listened to', () => {
+  it('does not restart for 60 focus changes 150 ms apart', () => {
+    const t = world()
+    for (let i = 0; i < 60; i++) {
+      t.listener.want(i % 2 === 0)
+      t.time.advance(0.15)
+    }
+    t.time.advance(5)
+    expect(t.runs).toHaveLength(0)
+    expect(t.time.pending).toBe(0)
+  })
+
+  it('withdraws the beat at once and reuses the stream during grace', () => {
+    const t = world()
+    t.listener.want(true)
+    t.time.advance(1)
+    t.granted()
+    t.play(8)
+    expect(t.beats.at(-1)).toBeDefined()
+    t.listener.want(false)
+    expect(t.beats.at(-1)).toBeUndefined()
+    const count = t.beats.length
+    t.play(2.5)
+    expect(t.beats).toHaveLength(count)
+    t.listener.want(true)
+    t.play(1)
+    expect(t.beats.at(-1)).toBeDefined()
+    expect(t.runs).toHaveLength(1)
+    expect(t.runs[0]!.killed).toBe(false)
+    t.listener.stop()
+    expect(t.runs[0]!.killed).toBe(true)
+    expect(t.time.pending).toBe(0)
+  })
+
+  it('waits for close before replacing a stopping stream', async () => {
+    const t = world(false)
+    t.listener.want(true)
+    t.time.advance(1)
+    t.listener.want(false)
+    t.time.advance(3)
+    expect(t.runs[0]!.killed).toBe(true)
+    t.listener.want(true)
+    t.time.advance(1)
+    expect(t.runs).toHaveLength(1)
+    t.runs[0]!.line({ kind: 'failed' })
+    t.runs[0]!.ended()
+    expect(t.runs).toHaveLength(2)
+    expect(t.states.at(-1)?.failed).toBe(false)
+    let stopped = false
+    const closed = t.listener.stop().then(() => { stopped = true })
+    await Promise.resolve()
+    expect(stopped).toBe(false)
+    t.runs[1]!.ended()
+    await closed
+    expect(t.time.pending).toBe(0)
+  })
+
   it('only while it is asked for', () => {
     const t = world()
     expect(t.runs).toHaveLength(0)
     t.listener.want(true)
     t.listener.want(true)
+    t.time.advance(0.9)
+    expect(t.runs).toHaveLength(0)
+    t.time.advance(0.1)
     expect(t.runs).toHaveLength(1)
     t.granted()
     expect(t.states.at(-1)).toEqual({ listening: true, permission: 'granted', failed: false })
     t.listener.want(false)
+    t.time.advance(2.9)
+    expect(t.runs[0]!.killed).toBe(false)
+    t.time.advance(0.1)
     expect(t.runs[0]!.killed).toBe(true)
     expect(t.states.at(-1)).toEqual({ listening: false, permission: 'granted', failed: false })
     expect(t.time.pending).toBe(0)
@@ -131,6 +197,7 @@ describe('when the sound is listened to', () => {
   it('tells the next beat as a time from now, and takes it back when it ends', () => {
     const t = world()
     t.listener.want(true)
+    t.time.advance(1)
     t.granted()
     t.play(8)
     const beat = t.beats.at(-1)!
@@ -144,6 +211,7 @@ describe('when the sound is listened to', () => {
   it('says that the permission is missing, and does not start it over and over', () => {
     const t = world()
     t.listener.want(true)
+    t.time.advance(1)
     t.runs[0]!.line({ kind: 'permission', granted: false })
     t.runs[0]!.ended()
     expect(t.states.at(-1)).toEqual({ listening: false, permission: 'missing', failed: false })
@@ -152,6 +220,7 @@ describe('when the sound is listened to', () => {
     // Asked anew, it looks again: the permission may be there now.
     t.listener.want(false)
     t.listener.want(true)
+    t.time.advance(1)
     expect(t.runs).toHaveLength(2)
   })
 
@@ -166,6 +235,7 @@ describe('when the sound is listened to', () => {
     for (const silent of [true, false]) {
       const t = world()
       t.listener.want(true)
+      t.time.advance(1)
       t.granted()
       t.play(2)
       if (silent)
@@ -187,6 +257,7 @@ describe('when the sound is listened to', () => {
   it('does not count what comes while she speaks', () => {
     const t = world()
     t.listener.want(true)
+    t.time.advance(1)
     t.granted()
     t.listener.hold(60_000)
     t.play(20)
@@ -198,6 +269,7 @@ describe('when the sound is listened to', () => {
     const said = (latency?: number): number => {
       const t = world()
       t.listener.want(true)
+      t.time.advance(1)
       t.granted()
       t.play(8, 1, latency)
       return t.beats.at(-1)!.in
@@ -209,6 +281,7 @@ describe('when the sound is listened to', () => {
   it('carries the beat on while she speaks, and not for long (PRO-1346)', () => {
     const t = world()
     t.listener.want(true)
+    t.time.advance(1)
     t.granted()
     t.play(8)
     const before = t.beats.length
@@ -223,6 +296,7 @@ describe('when the sound is listened to', () => {
   it('does not count speech or a brief loud passage toward two bars of new energy', () => {
     const t = world()
     t.listener.want(true)
+    t.time.advance(1)
     t.granted()
     t.play(10, 0.55)
     expect(t.beats.at(-1)?.energy).toBe('quiet')
@@ -237,6 +311,7 @@ describe('when the sound is listened to', () => {
   it('gives up after a few failures, until it is asked anew', () => {
     const t = world()
     t.listener.want(true)
+    t.time.advance(1)
     for (let i = 0; i < MAX_FAILURES; i++) {
       t.runs.at(-1)!.ended()
       t.time.advance(RETRY_SECONDS)

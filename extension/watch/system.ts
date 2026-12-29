@@ -192,27 +192,40 @@ export function parseNowPlaying(output: string | undefined): NowPlaying | undefi
   }
 }
 
-/** Runs a program once and reads its lines. It calls `ended` when it ends, unless it was ended here. */
-export function streamLines(executable: string, args: string[], onLine: (line: string) => void, ended: () => void): () => void {
+/** With a shutdown timeout, request EOF and report close even for a requested stop. */
+export function streamLines(executable: string, args: string[], onLine: (line: string) => void, ended: () => void, shutdownMs?: number): () => void {
   const child = spawn(executable, args, { stdio: ['pipe', 'pipe', 'ignore'] })
   const lines = new LineBuffer(4096)
   let done = false
+  let fallback: ReturnType<typeof setTimeout> | undefined
   const over = (): void => {
+    clearTimeout(fallback)
     if (!done) {
       done = true
       ended()
     }
   }
-  child.on('error', over)
-  child.stdin.on('error', () => child.kill('SIGKILL'))
+  // A spawn error is followed by close. A pipe error alone does not prove exit.
+  child.on('error', shutdownMs ? () => {} : over)
+  child.stdin.on('error', () => {
+    if (!shutdownMs)
+      child.kill('SIGKILL')
+  })
   child.stdout.on('data', (chunk: Buffer) => {
     for (const line of lines.push(chunk)) {
-      if (!done && line.kind === 'line')
+      if (!done && !fallback && line.kind === 'line')
         onLine(line.text)
     }
   })
   child.once('close', over)
   return () => {
+    if (done || fallback)
+      return
+    if (shutdownMs) {
+      fallback = setTimeout(() => child.kill('SIGKILL'), shutdownMs)
+      child.stdin.end()
+      return
+    }
     done = true
     child.kill('SIGKILL')
   }
