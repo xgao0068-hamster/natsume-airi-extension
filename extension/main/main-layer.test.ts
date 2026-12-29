@@ -904,6 +904,14 @@ const airFrame = (seq: number, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 const dockFrame = (seq: number, x: number, events: string[] = []) => ({ v: 1, type: 'body.frame', seq, x, y: 380, standingOn: { kind: 'dock' }, events })
+
+// The body watchdog and the placement save both fire after one second.
+function waitForPlacement(t: Fixture, seq: number) {
+  t.clock.advance(500)
+  t.children[0]?.events.onMessage({ v: 1, type: 'body.heartbeat', seq })
+  t.clock.advance(500)
+}
+
 const motions = (t: Fixture) => t.win().toStage.filter(message => message.type === 'motion.set')
 
 const sitFrame = (seq: number, below: boolean, extra: Record<string, unknown> = {}) => ({
@@ -1200,7 +1208,7 @@ describe('main layer: a game, a meeting, and do-not-disturb', () => {
 })
 
 describe('main layer: what is kept between two runs', () => {
-  it('writes the size, and the left side of the window on the Dock, a second after the last change', async () => {
+  it('writes the size and Dock position a second after the last change', async () => {
     const t = await startReady({ body: true, placement: true })
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
     expect(t.writes).toEqual([])
@@ -1208,13 +1216,14 @@ describe('main layer: what is kept between two runs', () => {
     expect(t.writes).toEqual([{ path: '/home/user/natsume/placement.json', text: '{"v":1,"scale":2}\n' }])
     t.children[0]?.events.onMessage(dockFrame(1, 300))
     t.children[0]?.events.onMessage(dockFrame(2, 340))
-    t.clock.advance(1000)
+    waitForPlacement(t, 3)
     // The left side of the frame is kept, not that of the window.
-    expect(t.writes.at(-1)?.text).toBe(`{"v":1,"scale":2,"dockX":${340 + 2 * SIDE_ROOM}}\n`)
+    expect(t.writes.at(-1)?.text).toBe(`{"v":1,"scale":2,"dockX":${340 + 2 * SIDE_ROOM},"dockY":${380 + FRAME_SIZE.height}}\n`)
     expect(t.writes).toHaveLength(2)
     // Nothing changed: nothing is written again.
-    t.children[0]?.events.onMessage(dockFrame(3, 340))
-    t.clock.advance(2000)
+    t.children[0]?.events.onMessage(dockFrame(4, 340))
+    waitForPlacement(t, 5)
+    waitForPlacement(t, 6)
     expect(t.writes).toHaveLength(2)
   })
 
@@ -1740,6 +1749,93 @@ describe('main layer: more than one display', () => {
   it('starts on the display of the kept place on the Dock', async () => {
     const t = await startReady({ screens: [WORK_AREA, SECOND], placement: true, placementText: '{"v":1,"scale":1,"dockX":1800}' })
     expect(t.windows[0]?.bounds).toEqual(dockBounds(SECOND, 1, 1800))
+  })
+
+  it.each([-900, 900])('restores the same Dock position on a stacked display at y=%i', async (y) => {
+    const other = { ...WORK_AREA, y }
+    const screens = [WORK_AREA, other]
+    const t = await startReady({ body: true, placement: true, screens })
+    const placed = dockBounds(other, 1, 540)
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), y: placed.y })
+    waitForPlacement(t, 2)
+    const placementText = t.writes.at(-1)?.text
+    const restarted = await startReady({ screens, placement: true, placementText })
+    expect(restarted.win().bounds).toEqual(placed)
+
+    const unplugged = await startReady({ screens: [WORK_AREA], placement: true, placementText })
+    expect(unplugged.win().bounds).toEqual(dockBounds(WORK_AREA, 1, 540))
+  })
+
+  it('saves a move between stacked displays even when the left side stays put', async () => {
+    const upper = { ...WORK_AREA, y: -900 }
+    const screens = [WORK_AREA, upper]
+    const t = await startReady({ body: true, placement: true, screens })
+    const placed = dockBounds(upper, 1, 540)
+    t.children[0]?.events.onMessage(dockFrame(1, placed.x))
+    waitForPlacement(t, 2)
+    t.children[0]?.events.onMessage({ ...dockFrame(3, placed.x), y: placed.y })
+    expect(t.win().bounds).toEqual(placed)
+    waitForPlacement(t, 4)
+    expect(t.writes).toHaveLength(2)
+    const restarted = await startReady({ screens, placement: true, placementText: t.writes[1]?.text })
+    expect(restarted.win().bounds).toEqual(placed)
+  })
+
+  it('starts on the primary display for a legacy tie and keeps the new display across a resize', async () => {
+    const upper = { ...WORK_AREA, y: -900 }
+    const screens = [WORK_AREA, upper]
+    const t = await startReady({ screens, body: true, placement: true, placementText: '{"v":1,"scale":1,"dockX":1080}' })
+    expect(t.win().bounds).toEqual(dockBounds(WORK_AREA, 1, 1080))
+    const placed = dockBounds(upper, 1, 1080)
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), y: placed.y })
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
+    waitForPlacement(t, 2)
+    const restarted = await startReady({ screens, placement: true, placementText: t.writes.at(-1)?.text })
+    expect(restarted.win().bounds).toEqual(dockBounds(upper, 1.5, 900))
+  })
+
+  it.each([false, true])('keeps the last Dock center when doubling the size before another Dock frame (seated: %s)', async (seated) => {
+    const upper = { ...WORK_AREA, y: -900 }
+    const screens = [WORK_AREA, upper]
+    const t = await startReady({ screens, body: true, placement: true })
+    const placed = dockBounds(upper, 1, 1080)
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), y: placed.y })
+    waitForPlacement(t, 2)
+    expect(t.writes).toHaveLength(1)
+    if (seated) {
+      t.children[0]?.events.onMessage(sitFrame(3, false))
+      expect(t.win().bounds).toMatchObject({ x: 300, y: 100 })
+    }
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    waitForPlacement(t, 4)
+    expect(t.writes).toHaveLength(2)
+    const placementText = t.writes[1]!.text
+    const restarted = await startReady({ screens, placement: true, placementText })
+    // The old center is 1260. At twice the width the right edge needs clamping.
+    expect(restarted.win().bounds).toEqual(dockBounds(upper, 2, 720))
+    expect(JSON.parse(placementText)).toEqual({ v: 1, scale: 2, dockX: 900, dockY: -260 })
+    const unplugged = await startReady({ screens: [WORK_AREA], placement: true, placementText })
+    expect(unplugged.win().bounds).toEqual(dockBounds(WORK_AREA, 2, 720))
+  })
+
+  it('keeps a legacy Dock center on the left display across a resize without inventing a height', async () => {
+    const left = { ...WORK_AREA, x: -1440 }
+    const screens = [WORK_AREA, left]
+    const t = await startReady({ screens, placement: true, placementText: '{"v":1,"scale":1,"dockX":-360}' })
+    expect(t.win().bounds).toEqual(dockBounds(left, 1, -360))
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    await t.layer.dispose()
+    const placementText = t.writes.at(-1)!.text
+    const restarted = await startReady({ screens, placement: true, placementText })
+    expect(restarted.win().bounds).toEqual(dockBounds(left, 2, -720))
+    expect(JSON.parse(placementText)).toEqual({ v: 1, scale: 2, dockX: -540 })
+  })
+
+  it.each([640, -300])('finds the display on the left with a current or stale dockY of %i', async (dockY) => {
+    const left = { ...WORK_AREA, x: -1440 }
+    const placementText = JSON.stringify({ v: 1, scale: 1, dockX: -900, dockY })
+    const t = await startReady({ screens: [WORK_AREA, left], placement: true, placementText })
+    expect(t.win().bounds).toEqual(dockBounds(left, 1, -900))
   })
 
   it('puts the window on the Dock edge of its display after the body restarted', async () => {
