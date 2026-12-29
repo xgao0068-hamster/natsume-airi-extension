@@ -59,11 +59,62 @@ final class FakeBoard {
 private let desk = Desk()
 let board = FakeBoard.general
 let words = "first\nsecond"
-func manual() -> Bool { desk.write(words, expected: nil, snapshot: nil) != nil }
+private func receive(_ fields: [String: Any]) {
+    let line = try! JSONSerialization.data(withJSONObject: fields)
+    copies.receive(try! JSONDecoder().decode(Command.self, from: line))
+}
+
+var sequence = 0
+func begin(panel: Int? = nil, seconds: Double = 3) -> Int {
+    sequence += 1
+    let number = panel ?? sequence
+    receive(["do": "pending", "panel": number, "buttons": true])
+    receive(["do": "copy", "panel": number, "id": sequence, "text": words,
+             "deadline": Date().timeIntervalSince1970 + seconds])
+    return sequence
+}
+
+func manual() -> Bool { desk.copy(begin()) != nil }
 var failures: [String] = []
 func check(_ result: Bool, _ name: String) {
     if !result { failures.append(name) }
 }
+
+board.copy("old")
+board.pasteboardItems?.first?.onRead = { Thread.sleep(forTimeInterval: 5) }
+check(!manual() && board.text == "old", "slow read past the three-second deadline")
+
+let queued = begin(seconds: -1)
+check(desk.copy(queued) == nil && board.text == "old", "expired before dispatch")
+check(desk.write(words, expected: nil, snapshot: nil) == nil, "unscoped manual write")
+
+let cancelled = begin()
+receive(["do": "pendingClose"])
+check(desk.copy(cancelled) == nil && board.text == "old", "closed before dispatch")
+
+for action in ["pendingClose", "pending", "cancelCopy", "click"] {
+    board.copy("old")
+    let id = begin()
+    let before = board.changeCount
+    board.pasteboardItems?.first?.onRead = {
+        if action == "click" { copies.close(id) }
+        else { receive(["do": action, "panel": 999, "buttons": true, "id": id]) }
+    }
+    check(desk.copy(id) == nil && board.changeCount == before, "revoked during read: \(action)")
+    check(copies.current(id) == nil, "request released")
+}
+
+board.copy("old")
+let stale = begin()
+let retry = begin(panel: stale)
+receive(["do": "cancelCopy", "id": stale])
+check(desk.copy(stale) == nil && desk.copy(retry) != nil && board.text == words, "only latest attempt")
+let written = board.changeCount
+check(desk.copy(begin(panel: stale)) == written && board.changeCount == written, "lost reply, no second write")
+board.copy("new")
+check(desk.copy(retry) == nil && board.text == "new", "duplicate dispatch")
+let late = begin(panel: stale)
+check(desk.copy(late) == nil && board.text == "new", "retry after lost success cannot overwrite")
 
 board.pasteboardItems = nil
 check(desk.save() == nil, "automatic copy requires readable items")
@@ -84,8 +135,9 @@ for readable in [true, false] {
 
 board.copy("old")
 board.rejectNext = true
-check(!manual() && board.text == "old", "restore after rejected manual copy")
-check(manual() && board.text == words, "retry manual copy")
+let rejected = begin()
+check(desk.copy(rejected) == nil && board.text == "old", "restore after rejected manual copy")
+check(desk.copy(begin(panel: rejected)) != nil && board.text == words, "retry manual copy")
 
 board.copy("original")
 let original = desk.save()!

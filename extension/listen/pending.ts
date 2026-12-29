@@ -44,13 +44,15 @@ export interface PendingDeps {
   time: Scheduler
   config: () => TalkConfig
   /** A normal copy, which the clipboard history keeps. `false`: it could not be written. */
-  copy: (text: string) => Promise<boolean>
+  copy: (text: string, panel: number, expires: number) => Promise<boolean>
   log: (event: string, fields: Record<string, unknown>) => void
 }
 
 interface Panel {
   text: string
   drawing: PendingDrawing
+  expires: number
+  copying: boolean
   copied: boolean
   stop?: () => void
 }
@@ -84,9 +86,10 @@ export class PendingPanel {
     const measure = (line: string): number => Math.ceil([...line].reduce((sum, char) => sum + (widthOf.get(char) ?? 0), 0))
     const rows = layoutLines(flat.join(''), PENDING_ROOM, PENDING_LINES, measure)
     const drawing: PendingDrawing = { panel: id, target: options.target, rows, height: pendingHeight(rows.length), footer: { text: options.reason, tone: 'muted' }, buttons: true }
-    const panel: Panel = { text, drawing, copied: false }
+    const hold = this.deps.config().pendingHold
+    const panel: Panel = { text, drawing, copied: false, copying: false, expires: this.deps.time.now() + hold }
     this.panel = panel
-    this.closeAfter(panel, this.deps.config().pendingHold)
+    this.closeAfter(panel, hold)
     this.deps.view.draw(drawing)
   }
 
@@ -99,8 +102,12 @@ export class PendingPanel {
       this.close(true)
       return
     }
-    const done = await this.deps.copy(panel.text).catch(() => false)
-    if (this.panel !== panel || panel.copied)
+    if (panel.copying || this.deps.time.now() >= panel.expires)
+      return
+    panel.copying = true
+    const done = await this.deps.copy(panel.text, id, panel.expires).catch(() => false)
+    panel.copying = false
+    if (this.panel !== panel || this.deps.time.now() >= panel.expires)
       return
     if (!done) {
       // It stays, and its time runs on.

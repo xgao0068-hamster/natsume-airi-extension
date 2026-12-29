@@ -67,6 +67,7 @@ private struct Command: Decodable {
     let footer: Footer?
     let buttons: Bool?
     let fade: Bool?
+    let deadline: Double?
     let expected: Int?
     let snapshot: Int?
     let chars: String?
@@ -75,7 +76,7 @@ private struct Command: Decodable {
         case action = "do"
         case settled = "final"
         case id, kind, text, pending, heard, label, seconds, still, source
-        case panel, target, rows, height, footer, buttons, fade, expected, snapshot, chars
+        case panel, target, rows, height, footer, buttons, fade, deadline, expected, snapshot, chars
     }
 }
 
@@ -507,7 +508,10 @@ private final class Pending {
         let (made, view) = makePanel(besidePointer(width, height), clicks: true)
         view.buttons = buttons
         view.marks = marks
-        view.chosen = { name in emit(["panel": number, "press": name]) }
+        view.chosen = { name in
+            if name == "cancel" { copies.close(number) }
+            emit(["panel": number, "press": name])
+        }
         panel = made
         canvas = view
         shown = number
@@ -562,6 +566,58 @@ private func focused() -> Target? {
     return Target(pid: pid, window: window, field: field, application: application.localizedName ?? "")
 }
 
+// The input reader can revoke a copy even while the main thread is inside a data provider.
+// Never hold this lock across a pasteboard call. Only the request number goes on the main queue.
+private final class CopyRequests {
+    private let lock = NSLock()
+    private var panel: Int?
+    private var request: Command?
+    private var last = 0
+
+    func receive(_ command: Command) {
+        lock.lock()
+        defer { lock.unlock() }
+        switch command.action {
+        case "pending":
+            if panel != command.panel || command.buttons != true { request = nil }
+            panel = command.buttons == true ? command.panel : nil
+        case "pendingClose":
+            panel = nil
+            request = nil
+        case "cancelCopy":
+            if request?.id == command.id { request = nil }
+        case "copy":
+            guard let id = command.id, id > last, let current = panel, command.panel == current else { return }
+            last = id
+            request = command
+        default: break
+        }
+    }
+
+    func close(_ number: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        if panel == number {
+            panel = nil
+            request = nil
+        }
+    }
+
+    func current(_ id: Int, consume: Bool = false) -> Command? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let value = request, value.id == id else { return nil }
+        if consume { request = nil }
+        guard let deadline = value.deadline, Date().timeIntervalSince1970 < deadline else {
+            request = nil
+            return nil
+        }
+        return value
+    }
+}
+
+private let copies = CopyRequests()
+
 private final class Desk {
     private var targets: [Int: Target] = [:]
     private var lastTarget: Int = 0
@@ -590,7 +646,7 @@ private final class Desk {
     var count: Int { return NSPasteboard.general.changeCount }
 
     // Every item with every type. `nil` when one cannot be read or the clipboard changed meanwhile.
-    func save() -> (number: Int, count: Int)? {
+    func save(whileValid: () -> Bool = { true }) -> (number: Int, count: Int)? {
         let board: NSPasteboard = NSPasteboard.general
         let before: Int = board.changeCount
         var items: [[(NSPasteboard.PasteboardType, Data)]] = []
@@ -598,7 +654,7 @@ private final class Desk {
         for item in contents {
             var copy: [(NSPasteboard.PasteboardType, Data)] = []
             for kind in item.types {
-                guard let data: Data = item.data(forType: kind) else { return nil }
+                guard whileValid(), let data: Data = item.data(forType: kind) else { return nil }
                 copy.append((kind, data))
             }
             items.append(copy)
@@ -609,24 +665,39 @@ private final class Desk {
         return (number: lastSnapshot, count: before)
     }
 
-    // With `expected`: a text for one paste, marked so that a clipboard history leaves it out.
+    // Only automatic paste may use the temporary write path.
     func write(_ text: String, expected: Int?, snapshot: Int?) -> Int? {
-        let board = NSPasteboard.general
         let item = NSPasteboardItem()
-        guard item.setString(text, forType: .string) else { return nil }
-        if let wanted = expected, let number = snapshot {
-            guard item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")),
-                  snapshots[number] != nil, board.changeCount == wanted else { return nil }
-            return replace(item, number: number)
+        guard let wanted = expected, let number = snapshot,
+              item.setString(text, forType: .string),
+              item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")),
+              snapshots[number] != nil, count == wanted else { return nil }
+        return replace(item, number: number)
+    }
+
+    // A lost reply must not turn a retry into another write over a subsequent user copy.
+    private var copied: (panel: Int, count: Int)?
+
+    func copy(_ id: Int) -> Int? {
+        guard let panel = copies.current(id)?.panel else { return nil }
+        defer { _ = copies.current(id, consume: true) }
+        if let prior = copied, prior.panel == panel {
+            if count == prior.count { return prior.count }
+            // Do not tell the user to paste someone else's text. A fresh click can try again.
+            copied = nil
+            return nil
         }
-        // An explicit copy may replace unreadable data, but never a new copy made during save().
-        guard expected == nil, snapshot == nil else { return nil }
-        let before = board.changeCount
-        let saved = save()
+        let before = count
+        let saved = save { copies.current(id) != nil }
         defer { if let saved = saved { drop(saved.number) } }
-        guard board.changeCount == before else { return nil }
+        // An explicit copy may replace unreadable data, but never a new copy made during save().
+        let item = NSPasteboardItem()
+        guard let text = copies.current(id)?.text, item.setString(text, forType: .string),
+              count == before, copies.current(id, consume: true) != nil else { return nil }
+        // Consuming the request commits the replacement. A later cancel cannot undo it.
         let result = replace(item, number: saved?.number)
-        if result == nil, let saved = saved { _ = restore(saved.number) }
+        if let result = result { copied = (panel, result) }
+        else if let saved = saved { _ = restore(saved.number) }
         return result
     }
 
@@ -690,6 +761,14 @@ private final class Screen {
         var packet: [String: Any] = fields
         packet["id"] = number
         emit(packet)
+    }
+
+    func copy(_ id: Int) {
+        if let count = desk.copy(id) {
+            answer(id, ["count": count])
+        } else {
+            answer(id, [:])
+        }
     }
 
     func handle(_ command: Command) {
@@ -773,7 +852,12 @@ DispatchQueue.global().async {
     let decoder = JSONDecoder()
     while let line = readLine() {
         guard let command: Command = try? decoder.decode(Command.self, from: Data(line.utf8)) else { continue }
-        DispatchQueue.main.async { screen?.handle(command) }
+        copies.receive(command)
+        if command.action == "copy", let id = command.id {
+            DispatchQueue.main.async { screen?.copy(id) }
+        } else if command.action != "cancelCopy" {
+            DispatchQueue.main.async { screen?.handle(command) }
+        }
     }
     _exit(0)
 }
