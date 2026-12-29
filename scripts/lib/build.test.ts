@@ -166,7 +166,7 @@ describe('the build', { timeout: 30_000 }, () => {
       // Missing arguments exercise the dynamic loader without a microphone or model.
       for (const [name, args] of [['natsume-speech', ['--sensevoice']], ['natsume-whisper', []]] as const) {
         await expect(run(join(installPath, name), args)).rejects.toMatchObject({
-          code: 1, stdout: '{"error":"arguments"}\\n',
+          code: 1, stdout: '{"error":"arguments"}\n',
         })
       }
     },
