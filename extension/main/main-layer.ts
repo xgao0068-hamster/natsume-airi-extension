@@ -43,7 +43,7 @@ import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
 import { OwnMenu } from './own-menu'
 import { RaycastGreeting } from './raycast-greet'
-import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall, QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
+import { canStartFace, CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall, QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { motionChoice } from '../settings/apply'
 import { beatStatus } from '../settings/beat-status'
 import { Settings } from './settings'
@@ -1772,8 +1772,18 @@ export class MainLayer {
   }
 
   /** The face of an answer. A later one of the same answer comes after `afterMs`. */
-  private answerFace(name: FaceName, afterMs: number | undefined): void {
-    const show = () => this.director.play({ face: name }, PRIORITY.desktop)
+  private answerFace(name: FaceName, afterMs: number | undefined, deferredFirst = false): void {
+    const show = () => {
+      // A cancelled timer or a face declined by the director must not start a gap.
+      const now = this.deps.clock.now()
+      if (deferredFirst && !canStartFace(this.reaction, name, now))
+        return
+      const played = this.director.play({ face: name }, PRIORITY.desktop)
+      if (played && deferredFirst) {
+        this.reaction.lastFaceAt = now
+        this.reaction.lastFace = name
+      }
+    }
     if (afterMs === undefined)
       show()
     else
@@ -1798,7 +1808,7 @@ export class MainLayer {
     for (const step of steps) {
       switch (step.kind) {
         case 'expression':
-          this.answerFace(step.name, step.afterMs)
+          this.answerFace(step.name, step.afterMs, step.deferredFirst)
           break
         case 'trigger':
           if (step.afterMs === undefined)

@@ -159,13 +159,26 @@ describe('code in an answer', () => {
     ])
   })
 
+  it.each([
+    '- ```ts\n  error\n  ```\n',
+    '> ```ts\n> error\n> ```\n',
+    '代码如下：```ts\nerror\n```\n',
+    '示例：```error```',
+    '好啦~~~',
+  ])('keeps the reaction and question after %s', (example) => {
+    const text = example + '搞定了。继续吗？'
+    const steps = plan(text)
+    expect(steps.filter(step => step.kind === 'expression')).toEqual([{ kind: 'expression', name: 'smile' }])
+    expect(steps.at(-1)).toEqual({ kind: 'trigger', name: 'waiting', afterMs: speechDurationMs(text) })
+  })
+
   it.each(['', '搞定了。'])('counts the original sentences and emoji after "%s"', (start) => {
     const prefix = start + '这里列出返回值和字段说明，代码如下。\n```ts\nerror!? 😢\n```\n'
     const text = prefix + '让我想想。'
     const afterMs = Math.round(speechDurationMs(text) * Array.from(prefix).length / Array.from(text).length)
     expect(plan(text).filter(step => step.kind === 'expression')).toEqual([
       ...(start ? [{ kind: 'expression', name: 'smile' }] : []),
-      { kind: 'expression', name: 'thinking', afterMs },
+      { kind: 'expression', name: 'thinking', afterMs, ...(!start ? { deferredFirst: true } : {}) },
     ])
   })
 

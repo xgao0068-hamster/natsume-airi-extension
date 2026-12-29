@@ -1356,6 +1356,33 @@ describe('main layer: the reaction to an answer', () => {
     expect(t.win().toStage.filter(message => message.type === 'expression.set').at(-1)).toEqual({ v: 1, type: 'expression.set', name: 'sad' })
   })
 
+  it.each([false, true])('starts the gap only when the first face after code plays (cancel: %s)', async (cancel) => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    const faces = () => t.win().toStage.filter(message => message.type === 'expression.set').map(message => message.name)
+    // The last sentence starts 36 characters into a 40-character answer (6120 ms).
+    answer(socket, '字段是 `id`。' + '字'.repeat(26) + '。搞定了。')
+    t.clock.advance(6119)
+    expect(faces()).toEqual([])
+    if (cancel) {
+      answer(socket, '失败了。')
+      t.clock.advance(1)
+      expect(faces()).toEqual(['sad'])
+      return
+    }
+    t.clock.block(101)
+    t.clock.advance(0)
+    expect(faces()).toEqual(['smile'])
+    t.clock.advance(5999)
+    answer(socket, '失败了。')
+    t.clock.advance(2000)
+    answer(socket, '成功了。')
+    expect(faces()).toEqual(['smile'])
+    t.clock.advance(1)
+    answer(socket, '已经搞定了。')
+    expect(faces()).toEqual(['smile', 'smile'])
+  })
+
   it('shows an answer that comes twice only once', async () => {
     const t = await startReady({ channel: true })
     const socket = await readyChannel(t)

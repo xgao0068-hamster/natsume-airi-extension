@@ -69,7 +69,9 @@ function hasWord(text: string, word: RegExp): boolean {
   return false
 }
 
-const fenceLine = new RegExp('^[ \\t]*(`{3,}|~{3,})(.*)$')
+const fenceLine = new RegExp('^([^`~]*)(`{3,}|~{3,})(.*)$')
+const fenceMargin = /^(?:\s*>)*\s*(?:(?:[-+*]|\d+[.)])\s+)?$/
+const introEnd = new RegExp('[:：]\\s*$')
 // Match equal runs of ticks on the same line. A lone tick stays literal.
 const inlineCode = new RegExp('(?<!`)(`+)(?!`).+?(?<!`)\\1(?!`)', 'g')
 
@@ -80,16 +82,19 @@ function maskCode(text: string): string {
     return text
   const blank = (code: string) => ' '.repeat(code.length)
   let fence = ''
-  return text.replace(/[^\r\n]+/g, (line) => {
-    const [, marker = '', info = ''] = line.match(fenceLine) ?? []
+  return text.replace(/[^\r\n]+/g, (line, offset: number) => {
+    const [, prefix = '', marker = '', info = ''] = line.match(fenceLine) ?? []
     if (fence) {
-      if (marker.startsWith(fence) && !info.trim())
+      if (marker.startsWith(fence) && !info.trim() && fenceMargin.test(prefix))
         fence = ''
       return blank(line)
     }
-    if (marker && (marker.startsWith('~') || !info.includes('`'))) {
+    // Keep introductory prose. A pair on the same line is inline code.
+    // In ordinary prose a run of tildes alone is not enough to open a block.
+    if (marker && !info.includes(marker.charAt(0))
+      && (fenceMargin.test(prefix) || introEnd.test(prefix) || text.includes(marker, offset + line.length))) {
       fence = marker
-      return blank(line)
+      return prefix + blank(marker + info)
     }
     return line.replace(inlineCode, blank)
   })
@@ -183,7 +188,7 @@ export const SENTENCE_FACE_GAP_MS = 2500
  * `afterMs` comes that long after the answer.
  */
 export type ReactionStep
-  = | { kind: 'expression', name: FaceName, afterMs?: number }
+  = | { kind: 'expression', name: FaceName, afterMs?: number, deferredFirst?: true }
     | { kind: 'bubble', text: string, ttlMs: number }
     | { kind: 'speech', durationMs: number }
     | { kind: 'trigger', name: TriggerName, afterMs?: number }
@@ -199,6 +204,14 @@ export interface ReactionState {
 /** The state of a new connection or a new quiet time: nothing is remembered. */
 export function freshReactionState(): ReactionState {
   return {}
+}
+
+/** Only the first face of an answer observes the gap between answers. */
+export function canStartFace(state: ReactionState, face: FaceName, now: number): boolean {
+  if (state.lastFaceAt === undefined)
+    return true
+  const elapsed = now - state.lastFaceAt
+  return elapsed >= FACE_MIN_GAP_MS && (state.lastFace !== face || elapsed >= FACE_HOLD_MS)
 }
 
 /**
@@ -225,15 +238,11 @@ export function planAnswer(state: ReactionState, text: string, now: number): Rea
   const afterCode = visible.slice(0, start) !== shown.slice(0, start)
   const face = afterCode ? undefined : faceForProse(reply, reply) ?? (later[0]?.afterMs === 0 ? later[0].face : undefined)
   let shownFace: FaceName | undefined
-  if (face !== undefined) {
-    const gapPassed = state.lastFaceAt === undefined || now - state.lastFaceAt >= FACE_MIN_GAP_MS
-    const sameStillOn = state.lastFace === face && state.lastFaceAt !== undefined && now - state.lastFaceAt < FACE_HOLD_MS
-    if (gapPassed && !sameStillOn) {
-      state.lastFaceAt = now
-      state.lastFace = face
-      shownFace = face
-      steps.push({ kind: 'expression', name: face })
-    }
+  if (face !== undefined && canStartFace(state, face, now)) {
+    state.lastFaceAt = now
+    state.lastFace = face
+    shownFace = face
+    steps.push({ kind: 'expression', name: face })
   }
   steps.push({ kind: 'bubble', text: shown, ttlMs: bubbleTtlMs(speechMs) })
   steps.push({ kind: 'speech', durationMs: speechMs })
@@ -244,7 +253,10 @@ export function planAnswer(state: ReactionState, text: string, now: number): Rea
   for (const next of later) {
     if (changes >= MAX_FACE_CHANGES || next.afterMs === 0 || next.face === lastShown || next.afterMs - lastMs < SENTENCE_FACE_GAP_MS)
       continue
-    steps.push({ kind: 'expression', name: next.face, afterMs: next.afterMs })
+    steps.push({
+      kind: 'expression', name: next.face, afterMs: next.afterMs,
+      ...(afterCode && changes === 0 ? { deferredFirst: true } : {}),
+    })
     lastShown = next.face
     lastMs = next.afterMs
     changes += 1

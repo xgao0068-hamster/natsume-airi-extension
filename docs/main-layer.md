@@ -210,6 +210,8 @@ Of a tool call only the fact is passed on, never its name or arguments.
 
 `reactions.ts` holds the rules, as pure functions. The text itself goes only to the stage; the log has
 its length, whether it was a repeat, and the name of the face.
+Inline code and fenced examples stay in the bubble and count toward timing, but their words and
+punctuation do not choose a face or trigger a wait.
 
 | Event | What the stage gets |
 | --- | --- |
