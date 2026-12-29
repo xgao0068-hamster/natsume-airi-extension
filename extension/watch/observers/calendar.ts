@@ -329,7 +329,8 @@ export function createCalendar(ctx: WatchContext): Watcher {
       // Start a new read or join the one still in flight. Neither uses a completed snapshot.
       feed.read()
     },
-    events(done, requireCurrent) {
+    events(done, what) {
+      const requireCurrent = what !== 'back'
       // As `R.events` of `remote.lua`: the link is only whether there is one.
       const answer = (items: AgendaEvent[] | undefined): void => {
         const mine = generation
@@ -344,6 +345,14 @@ export function createCalendar(ctx: WatchContext): Watcher {
           return done(undefined)
         done(items?.slice(0, MAX_FACT_EVENTS).map(({ id: _id, link, ...event }) => ({ ...event, ...(link ? { link: true } : {}) })),
           requireCurrent ? current : undefined)
+      }
+      // At midnight the last successful read can still be within the refresh interval.
+      // A pending read has no confirmedAt, so latest joins it under the original deadline.
+      if (what === 'bed' && complete && ctx.agenda.owned() && !ctx.flags().game) {
+        const started = feed.confirmedAt
+        const now = ctx.time.now()
+        if (started !== undefined && now >= started && now - started < REFRESH_SECONDS && dayKey(started) !== dayKey(now))
+          return feed.read(answer)
       }
       if (requireCurrent)
         return feed.latest(answer)

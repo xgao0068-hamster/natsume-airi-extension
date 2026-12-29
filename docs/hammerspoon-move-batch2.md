@@ -83,7 +83,8 @@ answers the command `moved` with what it really does. Hammerspoon goes by that a
 - [x] A tap on her head within 10 minutes doubles the time for the day. Stored: `sitDouble`. `:75-81`
 - [x] The tea of the menu and "move your wrist" of osu! start the time anew. `:101-103,126`
 - [x] Bedtime: after `bedtime` (00:30) until 05:00, you use the Mac (input in the last 60 seconds):
-  `……都 {时间} 了。` + the numbers of today + the first event of the next 20 hours + `去睡。`
+  `……都 {时间} 了。` + today's tally + the first upcoming event within 20 hours + `早点休息吧。`
+  Say `今天` or `明天` by local date. Omit the event if the calendar is no longer current.
   Once a night (stored: `bedDay`, the night turns at noon). Waits 30 seconds when busy; said after a
   game with the time of that moment. `:36-59`
 - [x] WeChat in front late at night does not stop the bedtime line (`desktop.wechatNight`).

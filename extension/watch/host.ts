@@ -752,7 +752,9 @@ export class Host {
    * whether WeChat is in front. The numbers of the day come by `tally`. There is nothing for osu!.
    */
   private askHere(what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void): void {
-    const calendar = what === 'osu' ? undefined : this.watchers.get('calendar')
+    if (what === 'osu')
+      return callback(undefined)
+    const calendar = this.watchers.get('calendar')
     const chat: Facts = what === 'bed' && this.watchers.get('wechat')?.chatting?.() ? { wechatChat: true } : {}
     if (!calendar?.events)
       return callback(chat.wechatChat ? chat : undefined)
@@ -769,7 +771,7 @@ export class Host {
       callback({ ...chat, events, eventsCurrent })
     }
     const stop = this.deps.time.after(timeoutSeconds, () => answer())
-    calendar.events(answer, what === 'greet' || what === 'bed')
+    calendar.events(answer, what)
   }
 
   /** Hammerspoon went away: nobody answers what was asked. */

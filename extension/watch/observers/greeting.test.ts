@@ -123,6 +123,45 @@ describe('the calendar in the morning greeting', () => {
     expect(bed.said()).toMatchObject([{ kind: 'bedtime', text: '……都 00:40 了。今天 10 点有示例甲。早点休息吧。' }])
   })
 
+  it.each(['success', 'failed', 'denied', 'late', 'not owned', 'incomplete', 'game'])('refreshes a confirmed 23:57 list once for local bedtime at midnight: %s', async (mode) => {
+    const r = await local({
+      now: at(23, 57, 1), items: ['sitting', 'calendar'], config: { bedtime: '00:00' },
+      told: mode !== 'not owned', agenda: { events: mode === 'incomplete' ? [{ id: 'bad' }, first] : [first] },
+    })
+    await r.step(at(0) - r.time.now() - 1)
+    expect(r.texts()).toEqual([])
+    expect(r.agenda.calls.filter(([cmd]) => cmd === 'events')).toHaveLength(1)
+    r.agenda.events = [{ ...first, title: '组会' }]
+    if (mode === 'failed' || mode === 'denied')
+      r.agenda.fails.events = mode === 'failed' ? 'timeout' : 'denied'
+    if (mode === 'game')
+      r.main({ game: true })
+    if (mode === 'late') {
+      // Hold the helper callback until the original five-second deadline.
+      r.time.advance(5)
+      expect(r.said()).toEqual([])
+      r.time.advance(1)
+      expect(r.texts()).toEqual(['……都 00:00 了。早点休息吧。'])
+    }
+    await r.step(70)
+    const expected = mode === 'success' ? '……都 00:00 了。今天 10 点有组会。早点休息吧。' : '……都 00:00 了。早点休息吧。'
+    expect(r.texts()).toEqual(mode === 'game' ? [] : [expected])
+    expect(r.agenda.calls.filter(([cmd]) => cmd === 'events')).toHaveLength(['game', 'not owned', 'incomplete'].includes(mode) ? 1 : 2)
+    expect(r.agenda.calls.flat()).not.toContain('--request')
+    expect(r.of('desk.ask')).toEqual([])
+  })
+
+  it.each([0, 1])('joins the local read started %i seconds before midnight without retrying it', async (seconds) => {
+    const r = await local({ now: at(23, 57, 1, 1), items: ['sitting', 'calendar'], config: { bedtime: '00:00' } })
+    // The first tick after midnight is at 00:00:01. Unlock starts a read before it.
+    r.away(at(0) - seconds - r.time.now())
+    r.time.advance(seconds + 1)
+    expect(r.said()).toEqual([])
+    await flush()
+    expect(r.texts()).toEqual([seconds === 0 ? '……都 00:00 了。今天 10 点有示例甲。早点休息吧。' : '……都 00:00 了。早点休息吧。'])
+    expect(r.agenda.calls.filter(([cmd]) => cmd === 'events')).toHaveLength(2)
+  })
+
   it('does not carry a replacement read into a bedtime request already in flight', async () => {
     const r = await local({ now: at(0, 40), items: ['sitting', 'calendar'] })
     r.handle({ v: 1, type: 'desk.calendar' })
