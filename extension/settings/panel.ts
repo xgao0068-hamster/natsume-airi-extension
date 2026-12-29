@@ -38,6 +38,8 @@ export interface KeyState {
 
 /** What is not in `settings.json`. */
 export interface PanelFacts {
+  lineAck?: number
+  lineSaved?: string
   beatStatus?: string
   scale: number
   muted: boolean
@@ -117,6 +119,8 @@ export function panelState(all: Values, facts: PanelFacts) {
   return {
     /** The page leaves out what is true only of the window of Hammerspoon. */
     airi: true,
+    lineAck: facts.lineAck,
+    lineSaved: facts.lineSaved,
     natsume: { beatStatus: facts.beatStatus, scale: facts.scale, muted: facts.muted, hidden: facts.hidden },
     voice: { cache: facts.cache },
     desktop: {

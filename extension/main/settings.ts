@@ -27,7 +27,7 @@ import { deskConfig, TIERS, tierChange, voiceChoice } from '../settings/apply'
 import type { Tier, VoiceChoice } from '../settings/apply'
 import { checkSetting } from '../settings/check'
 import { keyStored, promptKey, testKey } from '../settings/keys'
-import { KEY_SERVICES, panelState } from '../settings/panel'
+import { KEY_SERVICES, lineList, panelState } from '../settings/panel'
 import { settingItem, SETTINGS } from '../settings/schema'
 import { changeSettings, effective, readSettings } from '../settings/store'
 import { PrefsCheckout } from '../sync/checkout'
@@ -187,6 +187,7 @@ export class Settings {
   private queue: Promise<unknown> = Promise.resolve()
   private keys: Partial<Record<KeyName, KeyState>> = {}
   private cache = ''
+  private lineWrites = { ack: 0, saved: new Map<string, number>() }
   private errors: Record<string, string> = {}
   private disposed = false
   private sync: SyncSchedule | undefined
@@ -338,6 +339,7 @@ export class Settings {
       return false
     if (!this.window) {
       this.errors = {}
+      this.lineWrites = { ack: 0, saved: new Map() }
       this.window = this.deps.createWindow({
         message: message => void this.onPage(message).catch(error => this.logger.warn(logLine('settings-page-failed', { error: errorName(error) }))),
         closed: () => {
@@ -353,7 +355,7 @@ export class Settings {
   async onPage(message: unknown): Promise<void> {
     if (typeof message !== 'object' || message === null || this.disposed)
       return
-    const { type, key, value, name, id, what } = message as Record<string, unknown>
+    const { type, key, value, name, id, what, line, previous, lineEdit, afterLineEdit } = message as Record<string, unknown>
     switch (type) {
       case 'ready':
         this.push()
@@ -375,7 +377,13 @@ export class Settings {
         }
         return
       case 'set':
-        if (typeof key === 'string')
+        if (key === 'desktop.lineOverrides' && typeof line === 'string' && typeof previous === 'string')
+          this.set(key, value, {
+            line, previous,
+            id: typeof lineEdit === 'number' ? lineEdit : undefined,
+            after: typeof afterLineEdit === 'number' ? afterLineEdit : undefined,
+          })
+        else if (typeof key === 'string')
           this.set(key, value)
         return
       case 'bad': {
@@ -470,21 +478,50 @@ export class Settings {
   }
 
   /** A change on the window. The step of "how much she says" changes its switches with it. */
-  private set(key: string, value: unknown): void {
+  private set(key: string, value: unknown, edit?: { line: string, previous: string, id?: number, after?: number }): void {
     const file = this.kept.file
     if (!file || !settingItem(key))
       return
+    // The queue outlives the window. Its submitted edits must still see
+    // their own predecessors, even after a new window reuses the numbers.
+    const writes = this.lineWrites
+    const errors = this.errors
     const set = key === 'desktop.mode' && typeof value === 'string' && Object.hasOwn(TIERS, value)
       ? tierChange(value as Tier)
       : { [key]: value }
     this.enqueue(async () => {
-      const done = await changeSettings(file, set)
-      delete this.errors[key]
+      const done = await changeSettings(file, edit ? (current) => {
+        // A matching value alone cannot prove that our preceding write succeeded.
+        if (edit.after !== undefined && writes.saved.get(edit.line) !== edit.after)
+          return undefined
+        const map = { ...effective(current, key) as Record<string, string> }
+        const row = lineList(map).find(l => l.key === edit.line)
+        if (!row || (row.off ? '-' : row.text) !== edit.previous || !value || typeof value !== 'object')
+          return undefined
+        const text = (value as Record<string, unknown>)[edit.line]
+        if (typeof text === 'string')
+          map[edit.line] = text
+        else if (text === undefined)
+          delete map[edit.line]
+        else
+          return undefined
+        return { [key]: map }
+      } : set)
+      // Failed comparisons also retire the optimistic value in this window.
+      if (edit?.id !== undefined) {
+        writes.ack = edit.id
+        if (done.ok)
+          writes.saved.set(edit.line, edit.id)
+        else
+          writes.saved.delete(edit.line)
+      }
+      delete errors[key]
       if (done.ok)
         this.apply(done.values)
       else
-        this.errors[key] = done.why
-      await this.draw()
+        errors[key] = done.why
+      if (writes === this.lineWrites)
+        await this.draw(edit && done.ok ? { line: edit.line, values: done.values } : undefined)
     })
   }
 
@@ -596,20 +633,25 @@ export class Settings {
     this.enqueue(() => this.draw())
   }
 
-  private async draw(): Promise<void> {
+  private async draw(saved?: { line: string, values: Values }): Promise<void> {
+    const owner = this.window
     const file = this.kept.file
-    if (!this.window || !file)
+    if (!owner || !file)
       return
     const all = await readSettings(file)
-    if (!all || !this.window)
+    if (!all || owner !== this.window)
       return
     const home = dirname(dirname(this.deps.statePath)).replace(/\/Library\/Application Support$/, '')
     const short = (path: string): string => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
     const local = this.actions.local()
     const vocab = await vocabularyOf(file.path)
-    if (!this.window)
+    if (owner !== this.window)
       return
-    this.window.push(panelState(all, {
+    // Only identify this acknowledgement when the reread still reflects
+    // our write. Never label a later sync of the same key as our edit.
+    const override = (values: Values, line: string) =>
+      (effective(values, 'desktop.lineOverrides') as Record<string, string>)[line]
+    owner.push(panelState(all, {
       ...local,
       muted: local.muted ?? false,
       cache: this.cache,
@@ -619,6 +661,8 @@ export class Settings {
       page: this.kept.page,
       oldPanel: this.actions.listening(),
       beatStatus: this.actions.beatStatus?.(),
+      lineAck: this.lineWrites.ack,
+      lineSaved: saved && override(all, saved.line) === override(saved.values, saved.line) ? saved.line : undefined,
       listen: this.actions.listenRows?.(),
       sync: this.sync?.panel(),
     }))

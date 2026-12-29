@@ -98,12 +98,16 @@ export function effective(all: Readonly<Record<string, unknown>>, key: string): 
  * `foreign`: a key that is not in the schema is written as it is. Hammerspoon sends such a key for a plugin of
  * its own, and it has checked the value.
  */
-export async function changeSettings(file: SettingsPath, set: Values, remove: readonly string[] = [], foreign = false): Promise<Changed> {
+export async function changeSettings(file: SettingsPath, set: Values | ((current: Values) => Values | undefined), remove: readonly string[] = [], foreign = false): Promise<Changed> {
   const all = await readSettings(file)
   if (!all)
     return { ok: false, why: '读不了最新的 settings.json，请检查文件后再保存。' }
   const before = formatSettings(all)
-  for (const [key, value] of Object.entries(set)) {
+  // Derive partial edits from the same snapshot that will be written.
+  const changes = typeof set === 'function' ? set(all) : set
+  if (!changes)
+    return { ok: false, why: '这项设置已更新，请核对后再修改。' }
+  for (const [key, value] of Object.entries(changes)) {
     const item = settingItem(key)
     if (!item) {
       if (!foreign || key === 'description')

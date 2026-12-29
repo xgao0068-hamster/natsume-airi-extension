@@ -150,6 +150,7 @@ function boot() {
   main.getBoundingClientRect = () => ({ top: 0, bottom: P.viewH });
   let comparisons = [];
   Object.defineProperty(main, 'innerHTML', { get: () => mainHtml, set(h) {
+    if (document.activeElement?.dataset?.line) document.activeElement = null;
     mainHtml = h; cache = null;
     comparisons = [...h.matchAll(/<div class="sync-compare"[^>]*>[\s\S]*?<details>/g)].map(([markup]) => {
       const panes = [0, 1].map(() => ({ scrollTop: 0, clientHeight: 100 }));
@@ -2949,6 +2950,283 @@ it('keeps the latest beat through a late load, page switches and missing nodes',
   P.main.querySelector = () => null;
   P.settings.beatStatus('已关闭', 4);
   has(P.page('外观与位置'), '已关闭');
+});
+
+// Model the main list and the input in each row. Moving a sibling detaches
+// it from its old list, just as it does in a template fragment.
+function lineTree(parent, nodes) {
+  const insert = (node, first) => {
+    node.remove();
+    node.parentNode = parent;
+    if (first) nodes.unshift(node); else nodes.push(node);
+  };
+  parent.prepend = node => insert(node, true);
+  parent.append = node => insert(node, false);
+  parent.children = nodes;
+  for (const node of nodes) {
+    node.parentNode = parent;
+    node.remove = () => {
+      const list = node.parentNode.children;
+      list.splice(list.indexOf(node), 1);
+    };
+    Object.defineProperties(node, {
+      previousSibling: { get() { const list = this.parentNode.children; return list[list.indexOf(this) - 1]; } },
+      nextSibling: { get() { const list = this.parentNode.children; return list[list.indexOf(this) + 1]; } },
+    });
+    const field = node.querySelector?.('input[data-line]');
+    if (field) lineTree(node, [field]);
+  }
+}
+
+function editingLine(initial) {
+  const P = boot(), st = JSON.parse(JSON.stringify(STATE));
+  if (initial) st.desktop.lines[0].text = initial;
+  st.airi = true;
+  P.load(st);
+  P.page('桌面陪伴');
+  P.click({ act: 'linesToggle' });
+  pickRow(P, 'data-find="line:greet.hello"');
+  const input = () => rowAt(P, '[data-line="greet.hello"]')?.querySelector('input[data-line]');
+  const field = input();
+  lineTree(P.main, P.main.querySelectorAll('*'));
+  const create = P.document.createElement;
+  P.document.createElement = (...args) => {
+    const t = create(...args);
+    t.content.querySelector = sel => {
+      const rows = rowsOf(t.innerHTML, null, P.main, P);
+      lineTree(t.content, rows);
+      return rows.find(r => r.querySelector(sel.replace(/^input/, '')))?.querySelector('input[data-line]');
+    };
+    return t;
+  };
+  const fire = (type, extra = {}) => (P.main.on[type] || []).forEach(f => f({ target: field, preventDefault() {}, ...extra }));
+  Object.assign(field, { type: 'text', classList: classes(), blur() {
+    fire('change');
+    P.document.activeElement = null;
+    fire('focusout');
+  } });
+  P.document.activeElement = field;
+  fire('focusin');
+  field.value = '你好🌙pin';
+  P.main.scrollTop = 341;
+  P.posted.length = 0;
+  return { P, st, input, field, fire };
+}
+
+for (const source of ['sync', 'listen']) {
+  it('keeps the active line through repeated ' + source + ' loads and IME input', () => {
+    const { P, st, input, field, fire } = editingLine();
+    fire('compositionstart');
+    for (const direction of ['backward', 'forward']) {
+      Object.assign(field, { selectionStart: 1, selectionEnd: 4, selectionDirection: direction });
+      if (source === 'sync') st.sync = { on: true, last: direction, note: '同步中' };
+      else st.listen.wakeState = direction;
+      P.load(st);
+      P.page('桌面陪伴');
+      eq(input().value, '你好🌙pin');
+      ok(input() === field && P.document.activeElement === field);
+      same([field.selectionStart, field.selectionEnd, field.selectionDirection], [1, 4, direction]);
+      eq(P.main.scrollTop, 341);
+      has(P.sel(), 'data-line="greet.hello"');
+      fire('keydown', { key: 'Enter', isComposing: true });
+      same(P.posted, []);
+    }
+    fire('compositionend');
+    field.selectionStart = field.selectionEnd = 4;
+    st.desktop.lines[1].text = '另一句';
+    st.desktop.lines.reverse();
+    P.load(st);
+    ok(input() === field);
+    same([input().selectionStart, input().selectionEnd], [4, 4]);
+    has(P.sel(), 'data-line="greet.hello"');
+    eq(P.main.scrollTop, 341);
+    eq(rowAt(P, '[data-line="greet.noEvent"]').querySelector('input[data-line]').value, '另一句');
+    field.value = '你好🌙拼音';
+    if (source === 'sync') fire('keydown', { key: 'Enter' });
+    else field.blur();
+    eq(P.posted.length, 1);
+    eq(P.posted[0].line, 'greet.hello');
+    eq(P.posted[0].previous, STATE.desktop.lines[0].text);
+    eq(P.posted[0].value['greet.hello'], '你好🌙拼音');
+    eq(P.posted[0].value['greet.noEvent'], '另一句');
+  });
+}
+
+it('waits for composition to finish and then shows only the latest external line', () => {
+  const { P, st, input, field, fire } = editingLine();
+  fire('compositionstart');
+  st.desktop.lines[0].text = '第一次更新';
+  P.load(st);
+  st.desktop.lines[0].text = '第二次更新';
+  P.load(st);
+  ok(input() === field);
+  fire('change');
+  fire('compositionend');
+  eq(input().value, '第二次更新');
+  fire('change');
+  same(P.posted, []);
+});
+
+it('never revives a cancelled or abandoned line', () => {
+  for (const action of ['escape', 'opened', 'navigate', 'replace', 'remove']) {
+    const { P, st, input, field } = editingLine();
+    P.load(st);
+    if (action === 'escape') P.key('Escape', field);
+    if (action === 'opened') P.settings.opened();
+    if (action === 'navigate') { P.page('外观与位置'); P.page('桌面陪伴'); }
+    if (action === 'replace') st.desktop.lines[0].text = '新句子';
+    if (action === 'remove') st.desktop.lines.shift();
+    P.load(st);
+    eq(input()?.value, action === 'remove' ? undefined : st.desktop.lines[0].text);
+    same(P.posted.filter(m => m.type === 'set'), []);
+  }
+});
+
+it('chains line changes, toggles and resets across delayed acknowledgements', () => {
+  const { P, st, field, fire } = editingLine();
+  const key = 'greet.hello', line = st.desktop.lines[0];
+  const click = v => P.click({ v }, 'line:' + key);
+  field.value = '改写';
+  fire('change');
+  click('off');
+  eq(P.posted[1].previous, '改写');
+  eq(P.posted[1].afterLineEdit, P.posted[0].lineEdit);
+  line.text = '改写';
+  P.load({ ...st, lineAck: P.posted[0].lineEdit });
+  click('on');
+  eq(P.posted[2].previous, '-');
+  eq(P.posted[2].value[key], undefined);
+  line.text = '外部修改';
+  P.load({ ...st, lineAck: P.posted[2].lineEdit, errors: { 'desktop.lineOverrides': '已更新' } });
+  P.load({ ...st, lineAck: P.posted[1].lineEdit, desktop: { lines: [{ ...line, off: true }] } });
+  has(P.main.innerHTML, '已更新');
+  click('off');
+  eq(P.posted[3].previous, '外部修改');
+  for (const value of ['', line.default]) {
+    const edit = editingLine('旧句');
+    edit.field.value = value;
+    edit.fire('change');
+    edit.P.click({ v: 'off' }, 'line:' + key);
+    eq(edit.P.posted[0].value[key], undefined);
+    eq(edit.P.posted[1].previous, line.default);
+  }
+});
+
+it('commits the final composition once in either change event order', () => {
+  for (const early of [true, false]) {
+    const { P, st, field, fire } = editingLine();
+    fire('compositionstart');
+    if (early) { fire('change'); fire('change'); P.document.activeElement = null; }
+    P.load(st);
+    same(P.posted, []);
+    field.value = '拼完🌙';
+    fire('compositionend');
+    eq(P.posted.length, early ? 1 : 0);
+    fire('change'); fire('change');
+    eq(P.posted.length, 1);
+    eq(P.posted[0].value['greet.hello'], '拼完🌙');
+  }
+});
+
+it('does not submit a cancelled composition or a late change after Escape', () => {
+  const { P, st, field, fire } = editingLine();
+  fire('compositionstart');
+  fire('change');
+  field.value = st.desktop.lines[0].text;
+  fire('compositionend');
+  fire('change');
+  field.value = '放弃';
+  P.key('Escape', field);
+  fire('change');
+  same(P.posted, []);
+});
+
+it('keeps a newer draft when the previous edit is acknowledged', () => {
+  const { P, st, field, fire, input } = editingLine();
+  field.value = '已提交';
+  fire('change');
+  fire('focusin');
+  field.value = '新草稿';
+  st.desktop.lines[0].text = '已提交';
+  P.load({ ...st, lineAck: P.posted[0].lineEdit });
+  ok(input() === field);
+  eq(input().value, '新草稿');
+  fire('change');
+  eq(P.posted[1].previous, '已提交');
+});
+
+it('keeps draft C through acknowledgements A and B only for the same successful writes', () => {
+  for (const result of ['success', 'external', 'failed', 'other']) {
+    const { P, st, field, fire, input } = editingLine();
+    for (const value of ['甲', '乙']) {
+      field.value = value;
+      fire('change');
+      fire('focusin');
+    }
+    field.value = '丙🌙';
+    const key = field.dataset.line;
+    st.desktop.lines[0].text = result === 'external' ? '外部' : '甲';
+    P.load({ ...st, lineAck: P.posted[0].lineEdit,
+      lineSaved: result === 'other' ? 'back' : result === 'external' ? undefined : key,
+      errors: result === 'failed' ? { 'desktop.lineOverrides': '拒绝' } : {} });
+    eq(P.posted.length, 2);
+    if (result !== 'success') {
+      ok(input() !== field);
+      eq(input().value, st.desktop.lines[0].text);
+      continue;
+    }
+    ok(input() === field);
+    eq(input().value, '丙🌙');
+    st.desktop.lines[0].text = '乙';
+    P.load({ ...st, lineAck: P.posted[1].lineEdit, lineSaved: key });
+    ok(input() === field);
+    eq(input().value, '丙🌙');
+    eq(P.posted.length, 2);
+    fire('change');
+    eq(P.posted[2].previous, '乙');
+  }
+});
+
+it('drops pending composition on navigation, hiding, reopening or an external change', () => {
+  for (const action of ['navigate', 'hide', 'opened', 'replace', 'remove']) {
+    const { P, st, field, fire } = editingLine();
+    fire('compositionstart');
+    fire('change');
+    if (action === 'navigate') P.page('外观与位置');
+    if (action === 'hide') P.click({ act: 'linesToggle' });
+    if (action === 'opened') P.settings.opened();
+    if (action === 'replace') st.desktop.lines[0].text = '新句子';
+    if (action === 'remove') st.desktop.lines.shift();
+    P.settings.patch({ desktop: st.desktop });
+    fire('compositionend');
+    fire('change');
+    same(P.posted.filter(m => m.type === 'set'), []);
+  }
+});
+
+it('prevents native focus transfer only on the current page and keeps the line on redraw', () => {
+  const { P, field, input } = editingLine();
+  const side = P.document.getElementById('side');
+  P.side.querySelector = () => ({ focus: () => field.blur() });
+  function press(page) {
+    let prevented = false;
+    const target = { closest: sel => sel === 'a[data-page]' ? { dataset: { page: PAGE[page] } } : null };
+    for (const type of ['pointerdown', 'mousedown']) {
+      for (const handler of side.on[type] || []) handler({ target, preventDefault() { prevented = true; } });
+      if (prevented) break;
+    }
+    if (!prevented) field.blur();
+    return prevented;
+  }
+  ok(press('桌面陪伴'));
+  P.page('桌面陪伴');
+  P.settings.patch({ listen: {} });
+  P.click({ act: 'focusHelp' });
+  ok(input() === field && P.document.activeElement === field);
+  eq(P.main.scrollTop, 341);
+  same(P.posted, []);
+  ok(!press('外观与位置'));
+  eq(P.posted.length, 1);
 });
 
 T.done();
