@@ -394,3 +394,260 @@ describe('after a command by voice added to the calendar, or was refused', () =>
     expect(r.texts()).toHaveLength(1)
   })
 })
+
+describe('calendar repeats through the speaker', () => {
+  const scheduled = async () => {
+    const r = await setup()
+    await r.step(600)
+    const origin = r.said()[0]!.time
+    await r.step(origin + 59 - r.time.now())
+    await r.pick('later')
+    expect(r.stored.ledger!.entries[0]?.again).toBe(origin + 359)
+    return r
+  }
+
+  const silent = (r: Awaited<ReturnType<typeof setup>>) => {
+    expect(r.said().length).toBe(1)
+    expect(r.of('desk.notify').length).toBe(0)
+    expect(r.agenda.links.length).toBe(0)
+  }
+
+  it.each(['failed', 'late', 'deleted', 'moved', 'ended', 'all-day', 'gap'])('drops the %s repeat including its card and fallback', async (change) => {
+    const r = await scheduled()
+    await r.step(300)
+    const reads = () => r.agenda.calls.filter(([command]) => command === 'events').length
+    const before = reads()
+    if (change === 'failed') {
+      r.agenda.events = []
+      r.agenda.fails.events = 'timeout'
+    }
+    if (change === 'deleted')
+      r.agenda.events = []
+    if (change === 'moved')
+      r.agenda.events = [meeting({ start: at(11) })]
+    if (change === 'ended')
+      r.agenda.events = [meeting({ end: r.time.now() + 1 })]
+    if (change === 'all-day')
+      r.agenda.events = [meeting({ allDay: true })]
+    if (change === 'gap')
+      r.handle({ v: 1, type: 'desk.spent', kind: 'download' })
+    if (change === 'late') {
+      // Run the speaker's timeout before delivering the helper's successful promise.
+      r.idle(5)
+      r.time.advance(6)
+      expect(r.logs()).toContain('late')
+      await flush()
+    }
+    else {
+      await r.step(1)
+    }
+    if (change === 'gap') {
+      expect(r.logs()).toContain('turn')
+      r.agenda.events = []
+    }
+    await r.step(40)
+    expect(reads() - before).toBe(change === 'gap' ? 2 : 1)
+    silent(r)
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+  })
+
+  it('retires a repeat on revocation across a new grant and restart', async () => {
+    const r = await scheduled()
+    await r.step(31)
+    r.agenda.access = 'denied'
+    r.handle({ v: 1, type: 'desk.calendar' })
+    await r.step(10)
+    expect(r.of('desk.log').some(item => item.event === 'events-access' && item.why === 'denied')).toBe(true)
+    r.agenda.access = 'full'
+    r.handle({ v: 1, type: 'desk.calendar' })
+    await flush()
+    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
+    const restarted = await setup({}, { now: r.time.now(), ledger: structuredClone(r.stored.ledger) })
+    await r.step(280)
+    await restarted.step(280)
+    expect([r.said().length, restarted.said().length]).toEqual([1, 0])
+  })
+
+  it.each(['join', 'later'])('discards a pending %s read when permission changes', async (id) => {
+    const r = await setup()
+    await r.step(600)
+    const picking = r.pick(id)
+    r.agenda.access = 'denied'
+    r.handle({ v: 1, type: 'desk.calendar' })
+    await picking
+    await r.step(310)
+    silent(r)
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+  })
+
+  it('retires only calendar snoozes when starting without permission', async () => {
+    const r = await scheduled()
+    const ledger = structuredClone(r.stored.ledger!)
+    const t = r.time.now()
+    const other = [
+      { h: '00000001', t, again: t + 600, snoozed: true },
+      { h: '00000002', t, again: t },
+    ]
+    ledger.entries.push(...other)
+    const denied = await agendaRig({ items: ['calendar'], now: t, ledger, agenda: { access: 'denied' } })
+    await denied.step(310)
+    expect(denied.said().length).toBe(0)
+    expect(ledger.entries.filter(entry => entry.again !== undefined)).toEqual(other)
+  })
+
+  it('does not replay a held repeat when the post-game read fails', async () => {
+    const r = await scheduled()
+    r.main({ game: true })
+    await r.step(310)
+    expect(r.logs()).toContain('hold')
+    r.agenda.fails.events = 'timeout'
+    r.main({ game: false })
+    await r.step(80)
+    silent(r)
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+  })
+
+  it('keeps a valid repeat across ordinary restart', async () => {
+    const r = await scheduled()
+    const restarted = await setup({}, { now: r.time.now(), ledger: structuredClone(r.stored.ledger) })
+    await restarted.step(294)
+    expect(restarted.said().length).toBe(0)
+    await restarted.step(40)
+    expect(restarted.said().length).toBe(1)
+    expect(restarted.ids()).toBe('join,skip')
+  })
+
+  it.each([300.501, 301, 301.5, 302])('leaves a full polling interval before the end at +%f', async (duration) => {
+    const end = at(9, 58) + 1 + duration
+    const r = await setup({ start: at(10), end }, { now: at(9, 57), config: { eventLead: 2 } })
+    await r.step(56)
+    expect(r.ids()).toBe(duration > 301 ? 'join,later,skip' : 'join,skip')
+    r.time.advance(0.5)
+    await r.pick('later')
+    expect(r.stored.ledger!.entries[0]?.again).toBe(duration > 301.5 ? r.time.now() + 300 : undefined)
+    if (duration === 302) {
+      r.time.advance(0.5)
+      await r.step(300)
+      silent(r)
+      r.idle(5)
+      await flush()
+      expect(r.said().length).toBe(2)
+      expect(r.said()[1]!.time).toBe(end - 1)
+    }
+  })
+})
+
+describe('bounded recovery for the first calendar alert', () => {
+  it.each(['timeout', 'late', 'twice', 'deleted', 'moved', 'expired', 'denied'])('checks fresh data once more after %s', async (mode) => {
+    const r = await setup()
+    await r.step(595)
+    const reads = () => r.agenda.calls.filter(([command]) => command === 'events').length
+    const before = reads()
+    if (mode !== 'late')
+      r.agenda.fails.events = 'timeout'
+    r.idle(5)
+    if (mode === 'late') {
+      r.time.advance(5.5)
+      expect(r.logs()).toContain('late')
+    }
+    await flush()
+    expect(r.said().length).toBe(0)
+    if (mode !== 'twice')
+      delete r.agenda.fails.events
+    r.agenda.events = [meeting({ link: undefined })]
+    if (mode === 'deleted')
+      r.agenda.events = []
+    if (mode === 'moved')
+      r.agenda.events = [meeting({ start: at(11) })]
+    if (mode === 'expired')
+      r.agenda.events = [meeting({ end: r.time.now() + 1 })]
+    if (mode === 'denied') {
+      r.agenda.access = 'denied'
+      r.agenda.fails.events = 'denied'
+    }
+    await r.step(60)
+    expect(reads() - before).toBe(2)
+    const valid = mode === 'timeout' || mode === 'late'
+    expect(r.said().length).toBe(valid ? 1 : 0)
+    expect(r.ids()).toBe(valid ? 'later,skip' : undefined)
+    expect(r.of('desk.notify').length).toBe(0)
+    expect(r.agenda.links.length).toBe(0)
+  })
+
+  it('replaces a stuck first read and ignores its reply after recovery', async () => {
+    const r = await setup()
+    await r.step(595)
+    r.idle(5)
+    r.agenda.events = [meeting({ link: undefined })]
+    // Both promises settle after the second request has started.
+    r.time.advance(6)
+    await flush()
+    await r.step(30)
+    expect(r.said().length).toBe(1)
+    expect(r.ids()).toBe('later,skip')
+  })
+
+  it('stops after two speaker deadlines even if both answers arrive later', async () => {
+    const r = await setup()
+    await r.step(595)
+    r.idle(5)
+    r.time.advance(12)
+    await flush()
+    await r.step(60)
+    expect(r.of('desk.log').filter(item => item.why === 'late').length).toBe(2)
+    expect(r.said().length).toBe(0)
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+  })
+
+  it('retires a restored repeat when the new owner observes a denial', async () => {
+    const r = await setup()
+    await r.step(600)
+    await r.pick('later')
+    const next = await setup({}, { now: r.time.now(), ledger: structuredClone(r.stored.ledger) })
+    next.agenda.access = 'denied'
+    next.handle({ v: 1, type: 'desk.calendar' })
+    await flush()
+    expect(next.of('desk.log').some(item => item.event === 'events-access' && item.why === 'denied')).toBe(true)
+    expect(next.stored.ledger!.entries[0]?.again).toBeUndefined()
+    await next.step(320)
+    expect(next.said().length).toBe(0)
+  })
+
+  it.each(['launch', 'timeout'])('preserves a pending repeat after an auth helper %s failure', async (error) => {
+    const r = await setup()
+    await r.step(600)
+    await r.pick('later')
+    r.agenda.fails.auth = error
+    r.handle({ v: 1, type: 'desk.auth', entity: 'events' })
+    await flush()
+    delete r.agenda.fails.auth
+    expect(r.host.running).toEqual(['calendar'])
+    await r.step(320)
+    expect(r.said().length).toBe(2)
+    expect(r.ids()).toBe('join,skip')
+  })
+
+  it('does not apply a pre-handover denial to a different owner’s incoming snooze', async () => {
+    const r = await agendaRig({ items: ['calendar'], told: false, agenda: { access: 'denied' } })
+    const t = at(10)
+    const entry = { h: '00000004', t, again: t + 300, snoozed: true }
+    r.handle({ v: 1, type: 'desk.reminded', entries: [entry] })
+    r.agenda.access = 'full'
+    r.handle({ v: 1, type: 'desk.calendar' })
+    await flush()
+    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
+    await r.step(10)
+    expect(r.stored.ledger!.entries).toEqual([entry])
+  })
+
+  it.each(['full', 'denied'])('leaves the shared ledger alone before handover (%s)', async (access) => {
+    const t = at(10)
+    const entry = { h: '00000003', t, again: t + 300, snoozed: true }
+    const r = await agendaRig({ items: ['calendar'], told: false, agenda: { access }, ledger: { since: t, entries: [entry] } })
+    r.agenda.access = 'denied'
+    r.handle({ v: 1, type: 'desk.calendar' })
+    await r.step(10)
+    expect(r.stored.ledger!.entries).toEqual([entry])
+    expect(r.of('desk.reminded').length).toBe(0)
+  })
+})
