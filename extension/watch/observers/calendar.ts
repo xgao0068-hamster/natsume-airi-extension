@@ -37,15 +37,27 @@ export function createCalendar(ctx: WatchContext): Watcher {
     armed.clear()
     busy.clear()
   }
-  const revoked = (): void => {
-    cancel()
+  // A denial can arrive before the first handover. Only entries restored at
+  // startup can be retired later in that case, never incoming ledger updates.
+  const restored = new Set(ledger.all())
+  let startupRefused = false
+  const retireSnoozes = (restoredOnly: boolean): void => {
     // The shared ledger stores no entity. Only calendar snoozes last five minutes
     // (reminders use ten). This also covers a restart with no readable event list.
     const now = ctx.time.now()
     for (const entry of ledger.all()) {
+      if (restoredOnly && !restored.has(entry))
+        continue
       if (entry.snoozed && entry.again === entry.t + SNOOZE_SECONDS)
         ledger.done(entry.h, now)
     }
+  }
+  const revoked = (): void => {
+    cancel()
+    if (ctx.agenda.owned())
+      retireSnoozes(false)
+    else
+      startupRefused = true
   }
   const feed = createFeed<AgendaEvent>(ctx, 'events', 'events', parseEvents, revoked)
   const find = (h: string): AgendaEvent | undefined => feed.items?.find(event => mark(event) === h)
@@ -121,7 +133,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
     }
   }
 
-  const speak = (h: string, second: boolean): void => {
+  const speak = (h: string, second: boolean, retryAfter?: number): void => {
     const mine = generation
     const event = find(h)
     if (!event)
@@ -146,6 +158,8 @@ export function createCalendar(ctx: WatchContext): Watcher {
       return
     busy.set(h, expiration(event))
     ledger.wait(h, ctx.time.now())
+    let unconfirmed = false
+    let started = 0
     ctx.say('event', 'agenda', line, {
       key: h,
       expire: expiration(event),
@@ -154,15 +168,35 @@ export function createCalendar(ctx: WatchContext): Watcher {
       retext: text,
       // The list of five minutes ago does not know of an event that was deleted or moved since.
       requireFresh: true,
-      recheck: done => feed.read(fresh => done(fresh ? text() : undefined)),
+      recheck: (done) => {
+        started = ctx.time.now()
+        unconfirmed = true
+        feed.read((fresh) => {
+          unconfirmed = fresh === undefined
+          done(fresh ? text() : undefined)
+        }, retryAfter)
+      },
       card: () => cardFor(h, second, mine),
       fallback: () => {
         const body = text()
         return body === undefined ? undefined : { title: '日程提醒', body }
       },
       done: (said, why) => {
-        if (mine === generation && (said || !HELD.has(why ?? '')))
-          finish()
+        if (mine !== generation || (!said && HELD.has(why ?? '')))
+          return
+        // A missing answer (including the speaker timeout) gets one more
+        // attempt for a first alert. A confirmed deletion never retries.
+        if (!second && retryAfter === undefined && why === 'expired' && unconfirmed) {
+          ctx.time.after(POLL_SECONDS, () => {
+            if (mine !== generation || !busy.has(h))
+              return
+            if (text() === undefined)
+              return finish()
+            speak(h, false, started)
+          })
+          return
+        }
+        finish()
       },
     })
   }
@@ -201,8 +235,14 @@ export function createCalendar(ctx: WatchContext): Watcher {
   return {
     pulse() {
       const now = ctx.time.now()
-      if (ctx.agenda.owned())
+      if (ctx.agenda.owned()) {
         ownedAt ??= now
+        if (startupRefused) {
+          retireSnoozes(true)
+          startupRefused = false
+        }
+        restored.clear()
+      }
       else
         ownedAt = undefined
       // During a game the calendar is not read.

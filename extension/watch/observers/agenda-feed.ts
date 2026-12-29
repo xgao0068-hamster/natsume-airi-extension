@@ -58,20 +58,24 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
   }
 
   /** Reads now. `done` gets `undefined` when the read failed, and the old list stays. */
-  const read = (done?: (items: T[] | undefined) => void): void => {
+  const read = (done?: (items: T[] | undefined) => void, staleBefore?: number): void => {
     if (!ready)
       return done?.(undefined)
     const busy = waiting !== undefined
     waiting ??= []
     if (done)
       waiting.push(done)
-    if (!busy)
+    // A recovery must not wait on the very request that timed out.
+    if (!busy || (staleBefore !== undefined && readAt !== undefined && readAt <= staleBefore))
       start()
   }
 
   const heard = (result: HelperResult): void => {
     const access = result.ok ? accessOf(result.data, entity) : result.error
     ctx.agenda.log('events-access', { kind: entity, why: access })
+    // A failed permission probe is not evidence that calendar access was revoked.
+    if (entity === 'events' && !['full', 'denied', 'restricted', 'write', 'undetermined'].includes(access))
+      return
     // On startup an explicit refusal also invalidates persisted calendar snoozes.
     if (!ready && entity === 'events' && ['denied', 'restricted', 'write'].includes(access))
       lost()
@@ -113,13 +117,14 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
       // including clicks that arrive while the permission check is in flight.
       if (ready) {
         generation += 1
+        readAt = undefined
         waiting ??= []
       }
       checkedAt = ctx.time.now()
       ctx.agenda.run(['auth', '--entity', entity], READ_TIMEOUT_MS, (result) => {
         const before = ready
         // A helper that did not answer tells nothing about the permission.
-        if (result.ok)
+        if (result.ok || result.error === 'denied')
           heard(result)
         // `heard` reads by itself when the permission is new.
         if (before && ready)

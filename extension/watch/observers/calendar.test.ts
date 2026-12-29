@@ -457,6 +457,7 @@ describe('calendar repeats through the speaker', () => {
     r.agenda.access = 'denied'
     r.handle({ v: 1, type: 'desk.calendar' })
     await r.step(10)
+    expect(r.of('desk.log').some(item => item.event === 'events-access' && item.why === 'denied')).toBe(true)
     r.agenda.access = 'full'
     r.handle({ v: 1, type: 'desk.calendar' })
     await flush()
@@ -533,5 +534,120 @@ describe('calendar repeats through the speaker', () => {
       expect(r.said().length).toBe(2)
       expect(r.said()[1]!.time).toBe(end - 1)
     }
+  })
+})
+
+describe('bounded recovery for the first calendar alert', () => {
+  it.each(['timeout', 'late', 'twice', 'deleted', 'moved', 'expired', 'denied'])('checks fresh data once more after %s', async (mode) => {
+    const r = await setup()
+    await r.step(595)
+    const reads = () => r.agenda.calls.filter(([command]) => command === 'events').length
+    const before = reads()
+    if (mode !== 'late')
+      r.agenda.fails.events = 'timeout'
+    r.idle(5)
+    if (mode === 'late') {
+      r.time.advance(5.5)
+      expect(r.logs()).toContain('late')
+    }
+    await flush()
+    expect(r.said().length).toBe(0)
+    if (mode !== 'twice')
+      delete r.agenda.fails.events
+    r.agenda.events = [meeting({ link: undefined })]
+    if (mode === 'deleted')
+      r.agenda.events = []
+    if (mode === 'moved')
+      r.agenda.events = [meeting({ start: at(11) })]
+    if (mode === 'expired')
+      r.agenda.events = [meeting({ end: r.time.now() + 1 })]
+    if (mode === 'denied') {
+      r.agenda.access = 'denied'
+      r.agenda.fails.events = 'denied'
+    }
+    await r.step(60)
+    expect(reads() - before).toBe(2)
+    const valid = mode === 'timeout' || mode === 'late'
+    expect(r.said().length).toBe(valid ? 1 : 0)
+    expect(r.ids()).toBe(valid ? 'later,skip' : undefined)
+    expect(r.of('desk.notify').length).toBe(0)
+    expect(r.agenda.links.length).toBe(0)
+  })
+
+  it('replaces a stuck first read and ignores its reply after recovery', async () => {
+    const r = await setup()
+    await r.step(595)
+    r.idle(5)
+    r.agenda.events = [meeting({ link: undefined })]
+    // Both promises settle after the second request has started.
+    r.time.advance(6)
+    await flush()
+    await r.step(30)
+    expect(r.said().length).toBe(1)
+    expect(r.ids()).toBe('later,skip')
+  })
+
+  it('stops after two speaker deadlines even if both answers arrive later', async () => {
+    const r = await setup()
+    await r.step(595)
+    r.idle(5)
+    r.time.advance(12)
+    await flush()
+    await r.step(60)
+    expect(r.of('desk.log').filter(item => item.why === 'late').length).toBe(2)
+    expect(r.said().length).toBe(0)
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+  })
+
+  it('retires a restored repeat when the new owner observes a denial', async () => {
+    const r = await setup()
+    await r.step(600)
+    await r.pick('later')
+    const next = await setup({}, { now: r.time.now(), ledger: structuredClone(r.stored.ledger) })
+    next.agenda.access = 'denied'
+    next.handle({ v: 1, type: 'desk.calendar' })
+    await flush()
+    expect(next.of('desk.log').some(item => item.event === 'events-access' && item.why === 'denied')).toBe(true)
+    expect(next.stored.ledger!.entries[0]?.again).toBeUndefined()
+    await next.step(320)
+    expect(next.said().length).toBe(0)
+  })
+
+  it.each(['launch', 'timeout'])('preserves a pending repeat after an auth helper %s failure', async (error) => {
+    const r = await setup()
+    await r.step(600)
+    await r.pick('later')
+    r.agenda.fails.auth = error
+    r.handle({ v: 1, type: 'desk.auth', entity: 'events' })
+    await flush()
+    delete r.agenda.fails.auth
+    expect(r.host.running).toEqual(['calendar'])
+    await r.step(320)
+    expect(r.said().length).toBe(2)
+    expect(r.ids()).toBe('join,skip')
+  })
+
+  it('does not apply a pre-handover denial to a different owner’s incoming snooze', async () => {
+    const r = await agendaRig({ items: ['calendar'], told: false, agenda: { access: 'denied' } })
+    const t = at(10)
+    const entry = { h: '00000004', t, again: t + 300, snoozed: true }
+    r.handle({ v: 1, type: 'desk.reminded', entries: [entry] })
+    r.agenda.access = 'full'
+    r.handle({ v: 1, type: 'desk.calendar' })
+    await flush()
+    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
+    await r.step(10)
+    expect(r.stored.ledger!.entries).toEqual([entry])
+  })
+
+  it.each(['full', 'denied'])('leaves the shared ledger alone before handover (%s)', async (access) => {
+    const t = at(10)
+    const entry = { h: '00000003', t, again: t + 300, snoozed: true }
+    const r = await agendaRig({ items: ['calendar'], told: false, agenda: { access }, ledger: { since: t, entries: [entry] } })
+    r.agenda.access = 'denied'
+    r.handle({ v: 1, type: 'desk.calendar' })
+    await r.step(10)
+    expect(r.stored.ledger!.entries).toEqual([entry])
+    expect(r.of('desk.reminded').length).toBe(0)
   })
 })
