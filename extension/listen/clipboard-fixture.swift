@@ -1,5 +1,7 @@
 import AppKit
 
+let offMain = DispatchSemaphore(value: 0)
+
 final class FakeBoardItem {
     var values: [FakeBoard.PasteboardType: Data] = [:]
     var types: [FakeBoard.PasteboardType] { Array(values.keys) }
@@ -7,6 +9,7 @@ final class FakeBoardItem {
     var readable = true
 
     func data(forType kind: FakeBoard.PasteboardType) -> Data? {
+        if !Thread.isMainThread { offMain.signal() }
         onRead?()
         return readable ? values[kind] : nil
     }
@@ -56,7 +59,13 @@ final class FakeBoard {
 
 // Insert Desk here
 
-private let desk = Desk()
+var delay: () async -> Void = {}
+private let desk = Desk { _, before in
+    await delay()
+    let snapshot = BoardSnapshot.capture(before: before)
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    return snapshot
+}
 let board = FakeBoard.general
 let words = "first\nsecond"
 private func receive(_ fields: [String: Any]) {
@@ -81,9 +90,10 @@ func check(_ result: Bool, _ name: String) {
 }
 
 board.copy("old")
-board.pasteboardItems?.first?.onRead = { Thread.sleep(forTimeInterval: 5) }
+delay = { try? await Task.sleep(nanoseconds: 5_000_000_000) }
 check(!(await manual()) && board.text == "old", "slow read past the three-second deadline")
 
+delay = {}
 let queued = begin(seconds: -1)
 check(await desk.copy(queued) == nil && board.text == "old", "expired before dispatch")
 check(desk.write(words, expected: nil, snapshot: nil) == nil, "unscoped manual write")
@@ -135,6 +145,11 @@ for readable in [true, false] {
 }
 
 board.copy("old")
+board.pasteboardItems?.first?.values[.init("large")] = Data(count: BoardSnapshot.limit + 1)
+let oversized = board.changeCount
+check(!(await manual()) && board.changeCount == oversized && board.text == "old", "oversized snapshot")
+
+board.copy("old")
 board.rejectNext = true
 let rejected = begin()
 check(await desk.copy(rejected) == nil && board.text == "old", "restore after rejected manual copy")
@@ -169,16 +184,14 @@ for cancel in [true, false] {
     board.copy("old")
     let before = board.changeCount
     let id = begin()
-    let release = DispatchSemaphore(value: 0)
     var responsive = false
-    board.pasteboardItems?.first?.onRead = {
+    delay = {
         let start = DispatchTime.now()
         DispatchQueue.main.asyncAfter(deadline: start + 0.5) {
             responsive = DispatchTime.now() < start + 1
             if cancel { copies.close(id) }
         }
-        DispatchQueue.global().asyncAfter(deadline: start + 2) { release.signal() }
-        release.wait()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
     }
     let result = await desk.copy(id)
     check(responsive, "main queue responsive during provider read")
@@ -193,13 +206,17 @@ for cancel in [true, false] {
 board.copy("old")
 let gate = DispatchSemaphore(value: 0)
 let stalled = begin()
-let originalItem = board.pasteboardItems!.first!
 var active: Task<Int?, Never>!
 await withCheckedContinuation { started in
-    originalItem.onRead = {
-        originalItem.onRead = nil
+    delay = {
+        delay = {}
         started.resume()
-        _ = gate.wait(timeout: .now() + 2)
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                _ = gate.wait(timeout: .now() + 2)
+                done.resume()
+            }
+        }
     }
     active = Task { @MainActor in await desk.copy(stalled) }
 }
@@ -215,4 +232,5 @@ gate.signal()
 check(await active.value == nil, "stalled request revoked")
 check(await latest.value != nil && board.text == words, "latest retry completes")
 
+check(offMain.wait(timeout: .now()) == .timedOut, "clipboard read outside main thread")
 print(failures.isEmpty ? "ok" : failures.joined(separator: ", "))
