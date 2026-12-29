@@ -407,7 +407,7 @@ export class MainLayer {
       sitting: () => this.motion === 'sitting',
       inward: () => this.inward(),
       groove: state => this.postToStage({ v: 1, type: 'groove.set', ...state }),
-      beatModeChanged: () => this.settings?.redraw(),
+      beatModeChanged: () => this.settings?.updateBeatStatus(),
       listenBeats: on => this.desk?.listenBeats(on),
       keepBeat: beat => this.postToStage({ v: 1, type: 'groove.beat', ...(beat ? { beat } : {}) }),
       playing: on => this.postToStage({ v: 1, type: 'stage.mode', game: on }),
@@ -902,12 +902,12 @@ export class MainLayer {
           const changed = !!this.beats.period !== !!beat
           this.beats = { ...this.beats, period: beat?.period }
           if (changed)
-            this.settings?.redraw()
+            this.settings?.updateBeatStatus()
           this.accompany.beat(beat)
         },
         beatState: (state) => {
           this.beats = state ?? { ...this.beats, listening: false, failed: false, period: undefined }
-          this.settings?.redraw()
+          this.settings?.updateBeatStatus()
         },
         act: (trigger) => {
           if (!this.disposed && this.window && !this.quiet && this.effectiveVisible())

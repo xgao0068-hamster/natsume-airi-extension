@@ -8,7 +8,7 @@ export function beatStatus(mode: BeatMode, state?: { listening: boolean, permiss
   if (!state)
     return '状态未知'
   if (mode === 'paused')
-    return '暂时避让，听写或需要安静时暂停跟拍'
+    return '暂时避让，恢复活动后会继续找拍'
   if (state.permission === 'missing')
     return '缺少屏幕与系统录音权限，允许后请重新检查'
   if (mode === 'waiting')

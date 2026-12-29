@@ -10,6 +10,7 @@ it('only reports missing permission on an explicit denial', () => {
   expect(beatStatus('wanted', { ...state, listening: false, permission: 'missing' })).toContain('缺少')
   expect(beatStatus('wanted', { ...state, listening: false, permission: 'unknown' })).toBe('状态未知')
   expect(beatStatus('paused', state)).toContain('暂时避让')
+  expect(beatStatus('paused', state)).not.toContain('听写')
   expect(beatStatus('off', state)).toBe('已关闭')
   expect(beatStatus('waiting', state)).toBe('等待音乐')
 })

@@ -46,7 +46,10 @@ function rowsOf(html, fire, main, P) {
     // 和真 DOM 一样把属性值里的转义还原（data-rec 里全是引号，页面拿它和自己手上的原文比，PRO-394）
     const unesc = (v) => v.replace(/&(amp|lt|gt|quot);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"' })[e]);
     for (const a of tag.matchAll(/data-([a-z-]+)="([^"]*)"/g)) row.dataset[a[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = unesc(a[2]);
+    const line = /<input class="txt" data-line="([^"]+)" value="([^"]*)"/.exec(h);
+    const editor = line && { tagName: 'INPUT', dataset: { line: line[1] }, value: line[2] };
     row.querySelector = (sel) => {
+      if (sel === 'input[data-line]') return editor;
       if (sel === '[data-key]') { const km = /data-key="([^"]+)"/.exec(h); return km ? { dataset: { key: km[1] } } : null; }
       const k = /^\[(data-[a-z-]+)="(.+)"\]$/.exec(sel);
       if (k) return h.includes(`${k[1]}="${k[2]}"`) ? {} : null;
@@ -2906,6 +2909,46 @@ it('shows the beat status without requesting access and forwards an explicit che
   eq(P.posted.filter(m => m.type === 'checkBeats').length, 0);
   P.click({ act: 'checkBeats' });
   same(P.posted.pop(), { type: 'checkBeats' });
+});
+
+it('leaves unsaved lines, their input nodes and scroll position alone on a beat update', () => {
+  const P = boot();
+  const st = JSON.parse(JSON.stringify(STATE));
+  st.airi = true;
+  P.load(st);
+  P.page('桌面陪伴');
+  P.click({ act: 'linesToggle' });
+  const input = () => rowAt(P, '[data-line="greet.hello"]').querySelector('input[data-line]');
+  const original = input();
+  P.document.activeElement = original;
+  original.value = '未提交';
+  P.main.scrollTop = 341;
+  if (P.settings.beatStatus) P.settings.beatStatus('已跟拍', 2);
+  else P.load({ ...st, natsume: { ...st.natsume, beatStatus: '已跟拍' } });
+  eq(input().value, '未提交');
+  ok(input() === original);
+  eq(P.main.scrollTop, 341);
+});
+
+it('keeps the latest beat through a late load, page switches and missing nodes', () => {
+  const P = boot();
+  const st = JSON.parse(JSON.stringify(STATE));
+  st.airi = true;
+  st.natsume.beatStatus = '等待音乐';
+  st.pages.find(p => p.id === 'look').groups.find(g => g.id === 'look.basic').entries.push({ block: 'natsume.beats' });
+  P.main.querySelector = () => null;
+  P.settings.beatStatus('已跟拍', 2);
+  P.settings.load(st, 1);
+  has(P.page('外观与位置'), '已跟拍');
+  const label = {};
+  P.main.querySelector = sel => sel === '[data-find="natsume.beats"] .nm small' ? label : null;
+  P.settings.beatStatus('正在找拍', 3);
+  P.settings.beatStatus('已跟拍', 2);
+  eq(label.textContent, '正在找拍');
+  P.page('桌面陪伴');
+  P.main.querySelector = () => null;
+  P.settings.beatStatus('已关闭', 4);
+  has(P.page('外观与位置'), '已关闭');
 });
 
 T.done();

@@ -39,6 +39,7 @@ import { errorName, logLine } from './ports'
 /** The window of the settings, as `electron-adapter.ts` makes it. */
 export interface SettingsWindow {
   push: (state: PanelState) => void
+  beatStatus: (status: string) => void
   focus: () => void
   close: () => void
 }
@@ -505,6 +506,12 @@ export class Settings {
       last = this.queue
       await last
     }
+  }
+
+  /** Never reload the settings or replace an editor for a change in the music. */
+  updateBeatStatus(): void {
+    if (this.window && this.actions.beatStatus)
+      this.window.beatStatus(this.actions.beatStatus())
   }
 
   /** The rows of another part changed. */

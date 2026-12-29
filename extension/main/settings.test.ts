@@ -43,7 +43,7 @@ async function setup(options: { text?: string } = {}) {
     return { code: 0, stdout: '' }
   }
   let handlers: Parameters<SettingsDeps['createWindow']>[0] | undefined
-  const window = { focused: 0, closed: 0 }
+  const window = { focused: 0, closed: 0, beats: [] as string[] }
   const deps: SettingsDeps = {
     movedPath: join(folder, 'moved'),
     statePath: join(folder, 'state', 'settings-state.json'),
@@ -52,6 +52,7 @@ async function setup(options: { text?: string } = {}) {
       handlers = given
       return {
         push: state => states.push(state),
+        beatStatus: status => window.beats.push(status),
         focus: () => window.focused++,
         close: () => {
           window.closed++
@@ -331,4 +332,33 @@ it('shows the beat in Appearance and checks only on request', async () => {
   expect(t.last().pages.find(p => p.id === 'look')?.groups.flatMap(g => g.entries)).toContainEqual(expect.objectContaining({ block: 'natsume.beats' }))
   await t.page({ type: 'checkBeats' })
   expect(check).toHaveBeenCalledOnce()
+})
+
+it('keeps beat updates out of the draw queue and samples current state on reopen', async () => {
+  const t = await setup()
+  let status = '等待音乐'
+  t.actions.beatStatus = () => status
+  t.settings.setFile(t.path)
+  await t.settings.idle()
+  t.settings.open()
+  await t.page({ type: 'ready' })
+  expect(t.last().natsume.beatStatus).toBe(status)
+  const loads = t.states.length
+  status = '正在找拍'
+  t.settings.updateBeatStatus()
+  await t.settings.idle()
+  expect(t.states).toHaveLength(loads)
+  expect(t.window.beats).toEqual([status])
+  t.settings.redraw()
+  status = '已跟拍'
+  t.settings.updateBeatStatus()
+  await t.settings.idle()
+  expect(t.last().natsume.beatStatus).toBe(status)
+  await t.page({ type: 'close' })
+  status = '已关闭'
+  t.settings.updateBeatStatus()
+  expect(t.window.beats).toEqual(['正在找拍', '已跟拍'])
+  t.settings.open()
+  await t.page({ type: 'ready' })
+  expect(t.last().natsume.beatStatus).toBe(status)
 })

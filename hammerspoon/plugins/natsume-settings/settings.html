@@ -44,6 +44,7 @@ h1{margin:20px 0 var(--zm-space-1);font-size:var(--zm-size-display);line-height:
 .sync-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--zm-space-4);margin:var(--zm-space-1) 0}
 .sync-pair div{white-space:pre-wrap;max-height:28vh;overflow:auto;overscroll-behavior:contain;position:relative}
 .item .nm{padding-top:var(--zm-space-1)}
+.item[data-find="natsume.beats"] .nm small{min-height:2lh}
 .item .nm small{display:block;color:var(--zm-muted);font-size:var(--zm-size-small);line-height:var(--zm-line-small)}
 .ctl{display:flex;align-items:center;gap:var(--zm-space-3);min-height:28px;flex-wrap:wrap}
 /* 文件路径：等宽 12 号，放在控件列，只在「/」后面折行（第五轮批评第 11 条） */
@@ -1752,8 +1753,24 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
   // 本来整行在眼前、重画后被挤出去的，滚到刚好看得见（见 kbKeep 里的 seen）。
   // 自己接着设 kb.i 的（goPage、kbGo、endSearch）照旧直接 render()
   function redraw() { kbKeep(render, true, sentRow); }
+  let beatRevision = 0, lastBeatStatus;
   window.settings = {
-    load(state) {
+    beatStatus(status, revision) {
+      if (revision < beatRevision) return;
+      beatRevision = revision;
+      lastBeatStatus = status;
+      if (S?.natsume) S.natsume.beatStatus = status;
+      const label = $.querySelector('[data-find="natsume.beats"] .nm small');
+      if (label) label.textContent = status;
+    },
+    load(state, revision) {
+      if (revision != null && state.natsume) {
+        if (revision < beatRevision) state.natsume.beatStatus = lastBeatStatus;
+        else {
+          beatRevision = revision;
+          lastBeatStatus = state.natsume.beatStatus;
+        }
+      }
       const y = $.scrollTop, f = grabFocus();
       const sent = sentRow; sentRow = null;   // 只在这里用掉；页面自己重画（redraw）只看不清
       kbKeep(() => { S = state; S.errors = S.errors || {}; render(); putFocus(f); $.scrollTop = y; kbRefresh(); }, false, sent);

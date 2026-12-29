@@ -19,6 +19,7 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     sources.set(name, { fact, gaveUp })
     return () => void sources.delete(name)
   }
+  const checkBeats = vi.fn(async (): Promise<string | undefined> => undefined)
   const system: WatchSystem = {
     time,
     readStored: async () => {
@@ -43,7 +44,7 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     probe: async () => true,
     nowPlaying: async () => undefined,
     listenBeats: () => () => {},
-    checkBeats: async () => undefined,
+    checkBeats,
     watchLog: (name, line, gaveUp) => source(`${name}-log`, line as (fact: never) => void, gaveUp),
     watchFolders: (ready, _changed, gaveUp) => source('folders', ready as (fact: never) => void, gaveUp),
     files: fakeFiles().reader,
@@ -66,10 +67,26 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     },
   }
   const running = startWatch({ postMessage: message => sent.push(message), on: (_event, on) => listener = on }, system)
-  return { sent, written, activation, time, running, sources, batteryReads: () => batteryReads, send: (data: unknown) => listener({ data }) }
+  return { sent, written, activation, time, running, sources, checkBeats, batteryReads: () => batteryReads, send: (data: unknown) => listener({ data }) }
 }
 
 describe('the watch process', () => {
+  it('routes a beat check through the watch channel without enabling listening', async () => {
+    const w = world()
+    try {
+      await w.running.ready
+      w.checkBeats.mockResolvedValue('{"kind":"permission","granted":true}')
+      w.send({ v: 1, type: 'desk.beats-check' })
+      expect(w.checkBeats).toHaveBeenCalledOnce()
+      await vi.waitFor(() => expect(w.sent).toContainEqual({
+        v: 1, type: 'desk.beat-state', listening: false, permission: 'granted', failed: false,
+      }))
+    }
+    finally {
+      await w.running.stop()
+    }
+  })
+
   it('beats, and holds what comes before the kept days are read', async () => {
     vi.useFakeTimers()
     const w = world({ legacy: { greetDay: '2026-11-02' } })
