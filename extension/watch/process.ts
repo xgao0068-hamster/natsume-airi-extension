@@ -234,10 +234,11 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
     stop() {
       clearInterval(heartbeat)
       clearInterval(batteryTimer)
-      beats.stop()
+      const closed = beats.stop()
       stopActivation?.()
       stopSources?.forEach(stop => stop())
       host?.stop()
+      return closed
     },
   }
 }
@@ -323,7 +324,7 @@ if (process.parentPort) {
     openLink: link => void execFile('/usr/bin/open', [link], () => {}),
     copy,
     // The parent of this process is the application, whose own sound is left out.
-    listenBeats: (line, ended) => streamLines(beatsHelper, ['--listen', String(process.pid), String(process.ppid)], line, ended),
+    listenBeats: (line, ended) => streamLines(beatsHelper, ['--listen', String(process.pid), String(process.ppid)], line, ended, 5000),
     checkBeats: () => run(beatsHelper, ['--check']),
     watchLog: (name, line, gaveUp) => watchLog(join(caches, `${name}.log`), line, gaveUp),
     watchFolders: (ready, changed, gaveUp) => {
@@ -353,8 +354,13 @@ if (process.parentPort) {
       }
     },
   })
-  process.on('exit', () => {
+  const stop = () => {
     song.stop()
-    running.stop()
+    return running.stop()
+  }
+  process.once('SIGTERM', () => {
+    process.off('exit', stop)
+    void stop().then(() => process.exit(0))
   })
+  process.once('exit', stop)
 }

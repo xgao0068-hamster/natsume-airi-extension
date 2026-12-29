@@ -1,8 +1,7 @@
 /**
  * The beat of the sound that the Mac plays. `natsume-beats` gives the loudness of each short piece of it (see
  * `beats.swift`); `beat-tracker.ts` finds the beat in them, and here it is decided when the program runs at
- * all, and what of the beat is told. It runs only while the main layer asks for it, and it ends after a few
- * seconds of silence, so that the mark of a recording does not stay.
+ * all, and what of the beat is told. Short gaps in demand keep the same stream. Silence ends it after a few seconds.
  *
  * Without a permission, or without a beat that is clear enough, nothing is told, and she listens quietly: she
  * moves to no beat of her own.
@@ -14,6 +13,9 @@ import type { Scheduler } from './say'
 import { MARKS } from './beat-side'
 import { BeatTracker } from './beat-tracker'
 import { MusicDynamics } from './music-dynamics'
+
+const START_DELAY_SECONDS = 1
+const STOP_DELAY_SECONDS = 3
 
 /** The loudness below which a piece is silence. */
 export const SILENCE = 0.001
@@ -75,7 +77,7 @@ export interface BeatState {
 export interface BeatsDeps {
   /** In seconds, as the watchers have it. */
   time: Scheduler
-  /** Runs `natsume-beats --listen`. The answer ends it. */
+  /** Runs `natsume-beats --listen`. The returned function asks it to stop. `ended` always reports close. */
   listen: (onLine: (line: string) => void, ended: () => void) => () => void
   /** Runs `natsume-beats --check`. `undefined` when it cannot say. */
   check: () => Promise<string | undefined>
@@ -87,7 +89,10 @@ export function createBeats(deps: BeatsDeps) {
   const tracker = new BeatTracker()
   const dynamics = new MusicDynamics()
   let wanted = false
-  let kill: (() => void) | undefined
+  let running: { stop: () => void, closing: boolean } | undefined
+  let startPending = false
+  let closed = Promise.resolve()
+  let cancelGrace: (() => void) | undefined
   let cancelRetry: (() => void) | undefined
   let retrySeconds = RETRY_SECONDS
   let failures = 0
@@ -103,7 +108,7 @@ export function createBeats(deps: BeatsDeps) {
   let last = ''
 
   const report = (): void => {
-    const state: BeatState = { listening: kill !== undefined && permission === 'granted', permission, failed }
+    const state: BeatState = { listening: wanted && !!running && !running.closing && permission === 'granted', permission, failed }
     const key = JSON.stringify(state)
     if (key === last)
       return
@@ -152,9 +157,12 @@ export function createBeats(deps: BeatsDeps) {
   const halt = (): void => {
     cancelQuiet?.()
     cancelQuiet = undefined
-    const running = kill
-    kill = undefined
-    running?.()
+    cancelGrace?.()
+    cancelGrace = undefined
+    if (running && !running.closing) {
+      running.closing = true
+      running.stop()
+    }
     forget()
   }
 
@@ -173,7 +181,8 @@ export function createBeats(deps: BeatsDeps) {
       cancelQuiet = undefined
       halt()
       report()
-      retry(retrySeconds)
+      if (wanted)
+        retry(retrySeconds)
       retrySeconds = Math.min(RETRY_MAX_SECONDS, retrySeconds * 2)
     })
   }
@@ -208,7 +217,7 @@ export function createBeats(deps: BeatsDeps) {
     dynamics.push(line.hop, line.full, line.marks, found)
     if (found === 'none')
       untell()
-    else if (found !== undefined)
+    else if (wanted && found !== undefined)
       tell({ ...found, heardAt: found.at + (line.latency ?? 0) })
   }
 
@@ -222,33 +231,41 @@ export function createBeats(deps: BeatsDeps) {
   }
 
   function start(): void {
-    if (!wanted || kill !== undefined)
+    if (!wanted)
       return
-    // A line or an end of a program that was ended is not heard.
-    let current = true
-    const end = deps.listen(
+    if (running) {
+      startPending = running.closing
+      return
+    }
+    startPending = false
+    let finish!: () => void
+    closed = new Promise<void>((resolve) => { finish = resolve })
+    const stop = deps.listen(
       (text) => {
-        const line = current ? parseBeatLine(text) : undefined
+        const line = running?.stop === stop && !running.closing ? parseBeatLine(text) : undefined
         if (line)
           heard(line)
       },
       () => {
-        if (!current)
+        finish()
+        if (running?.stop !== stop)
           return
-        // It ended by itself: without the permission it has said so, and else it failed.
-        current = false
-        if (permission === 'missing') {
-          kill = undefined
-          report()
-          return
+        const { closing } = running
+        running = undefined
+        if (closing) {
+          if (startPending)
+            start()
         }
-        broke()
+        else if (permission === 'missing') {
+          halt()
+          report()
+        }
+        else {
+          broke()
+        }
       },
     )
-    kill = () => {
-      current = false
-      end()
-    }
+    running = { stop, closing: false }
     failed = false
     awaitSound(START_MS + SILENT_MS)
     report()
@@ -264,11 +281,18 @@ export function createBeats(deps: BeatsDeps) {
       cancelRetry = undefined
       retrySeconds = RETRY_SECONDS
       failures = 0
+      startPending = false
+      cancelGrace?.()
+      cancelGrace = undefined
       if (on) {
-        start()
-        return
+        if (!running || running.closing)
+          retry(START_DELAY_SECONDS)
       }
-      halt()
+      else {
+        untell()
+        if (running && !running.closing)
+          cancelGrace = deps.time.after(STOP_DELAY_SECONDS, halt)
+      }
       report()
     },
     /** She speaks for this long. 0: she stopped. */
@@ -291,11 +315,13 @@ export function createBeats(deps: BeatsDeps) {
       last = ''
       report()
     },
-    stop(): void {
+    stop(): Promise<void> {
       wanted = false
+      startPending = false
       cancelRetry?.()
       cancelRetry = undefined
       halt()
+      return closed
     },
   }
 }

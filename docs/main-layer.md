@@ -254,6 +254,11 @@ double-click interval. It sends a right-button release or a Control-click as a r
 The stage checks the body mask and bubble before it asks for a menu, reports a single tap, or
 sends the existing drag and chat messages. The panel process exits if its body process exits.
 
+When either quiet source reports a game, or osu! is in front, the mouse gate passes all clicks through
+and stops reporting pointer positions. The main layer cancels a hold without throwing her, dismisses an
+open menu and ignores pending input. This also applies to a replacement stage. Hit testing resumes
+one second after all three signals clear.
+
 The main layer allows a menu on the standing or sitting body. It sends the click's screen
 point, the size, and the menu quiet state to the input helper. The helper tracks an AppKit
 menu on its own run loop while the AIRI main process, renderer, and body heartbeat continue.
@@ -541,7 +546,10 @@ The observers that need macOS notifications get them from `natsume-sense` (`exte
 which the watch process starts once for each source. The system "now playing" is read by `nowplaying.js`
 with one `osascript` that stays, and the log of osu! by `osu-log.ts`. The beat of the sound comes from
 `natsume-beats` (`beats.swift`, `beats.ts`, `beat-tracker.ts`, `beat-side.ts`): the layer asks for it with `desk.beats` while a
-song plays or osu! is in front, and hands it to the stage as `groove.beat`. With no beat the stage draws no
+song plays or osu! is in front, and hands it to the stage as `groove.beat`. A new listener starts after one
+second of steady demand. Beat delivery stops immediately when demand ends. For three seconds the same
+listener can resume. After that it finishes starting and stops capture before another can run.
+With no beat the stage draws no
 move of `groove.set`. A watcher can also ask the layer to hide or silence her
 (`desk.quiet`: meeting, do-not-disturb, game). The layer keeps those reasons apart from the ones of the
 `quiet` command, so one does not clear the other, and drops them when the watch process is gone.

@@ -290,6 +290,8 @@ export class MainLayer {
   /** What the watch process said last about the beat, for the question `beats`. */
   private beats: { listening: boolean, permission: BeatPermission, failed: boolean, period?: number } = { listening: false, permission: 'unknown', failed: false }
   private game = false
+  private mouseBlockedByGame = false
+  private resumeMouseTimer: TimerHandle | undefined
   /** Whether Hammerspoon has her own voice muted, as it told last. */
   private ownMuted: boolean | undefined
   private lastSentVisible: boolean | undefined
@@ -455,7 +457,7 @@ export class MainLayer {
     return {
       hidden: !this.stageReady || !this.effectiveVisible(),
       // osu! is a game, whether or not a watcher says so: no curtsy in it.
-      game: this.quietReasons.has('game') || this.deskQuiet.has('game') || this.accompany.inOsu,
+      game: this.inGame,
       quiet: this.quiet,
       silenced: this.speech?.silenced ?? false,
       voice: this.speech?.taken().includes('voice') === true,
@@ -884,8 +886,10 @@ export class MainLayer {
             this.accompany.song(event)
         },
         osu: (state) => {
-          if (!this.disposed)
+          if (!this.disposed) {
             this.accompany.game(state)
+            this.syncGameMouse()
+          }
         },
         beat: (beat) => {
           if (this.disposed)
@@ -1010,6 +1014,7 @@ export class MainLayer {
     this.stopSystemWatch?.()
     this.stopSystemWatch = undefined
     this.flushPlacement()
+    this.clearTimer(this.resumeMouseTimer)
     this.gate?.stop()
     this.stopDrag()
     this.listen?.stop()
@@ -1069,6 +1074,7 @@ export class MainLayer {
         setIgnoreMouse: ignore => window.setIgnoreMouse(ignore),
         onPointer: local => this.handlePointer(local),
       })
+      this.gate.setGame(this.mouseBlockedByGame)
       if (this.stageReadyTimer !== undefined)
         clock.clearTimeout(this.stageReadyTimer)
       this.stageReadyTimer = clock.setTimeout(this.guard('stage-timeout', () => {
@@ -1197,6 +1203,10 @@ export class MainLayer {
     const message = parsed.value
     // Only the type goes to the log, and the phase of a drag.
     this.stageMessageType = message.type === 'drag' ? `drag.${message.phase}` : message.type
+    // A click, including the delayed single tap, can be in flight when a game takes focus.
+    if (this.mouseBlockedByGame && (message.type === 'drag' || message.type === 'menu.open' || message.type === 'body.tap'
+      || message.type === 'chat.open' || message.type === 'choice.pick'))
+      return
     switch (message.type) {
       case 'stage.ready':
         // A page that loaded again has lost what it was counting.
@@ -2113,6 +2123,7 @@ export class MainLayer {
   private changeQuiet(window: StageWindowPort, change: () => void, keepFace = false): void {
     const wasVisible = this.effectiveVisible()
     change()
+    this.syncGameMouse()
     this.syncGame()
     if (this.quiet) {
       this.resetReaction()
@@ -2148,10 +2159,13 @@ export class MainLayer {
       else
         this.deskQuiet.delete(reason)
     }
-    if (!window || window.isDestroyed())
+    if (!window || window.isDestroyed()) {
       change()
-    else
+      this.syncGameMouse()
+    }
+    else {
       this.changeQuiet(window, change)
+    }
   }
 
   /** The face of a `react` command, as the adapter of the old body sends it. A name that is no face does nothing. */
@@ -2183,8 +2197,10 @@ export class MainLayer {
     if (face !== undefined || action !== undefined)
       this.director.play({ face, action }, PRIORITY.user)
     const accompany = ACCOMPANY_ACTS.find(item => item === name)
-    if (accompany !== undefined)
+    if (accompany !== undefined) {
       this.accompany.demo(accompany satisfies AccompanyAct)
+      this.syncGameMouse()
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -2208,7 +2224,7 @@ export class MainLayer {
       onFrame: frame => this.handleFrame(frame),
       onHint: hint => this.handleHint(hint),
       onPointer: ({ windowId, type: _type, v, ...pointer }) => {
-        if (!this.stageReady || !this.effectiveVisible() || this.window?.nativeId?.() !== windowId)
+        if (this.mouseBlockedByGame || !this.stageReady || !this.effectiveVisible() || this.window?.nativeId?.() !== windowId)
           return
         // A press on her ends a walk at once, before it is known what kind of click it is.
         if (pointer.phase === 'down')
@@ -2377,6 +2393,40 @@ export class MainLayer {
       return
     this.lastWorldKey = key
     this.supervisor.send(message)
+  }
+
+  private get inGame(): boolean {
+    return this.quietReasons.has('game') || this.deskQuiet.has('game') || this.accompany.inOsu
+  }
+
+  /** Keep the delay here so replacing a stage cannot shorten it. */
+  private syncGameMouse(): void {
+    if (!this.inGame) {
+      if (this.mouseBlockedByGame && this.resumeMouseTimer === undefined) {
+        this.resumeMouseTimer = this.deps.clock.setTimeout(this.guard('resume-mouse', () => {
+          this.resumeMouseTimer = undefined
+          this.mouseBlockedByGame = false
+          this.gate?.setGame(false)
+        }), 1000)
+      }
+      return
+    }
+    this.clearTimer(this.resumeMouseTimer)
+    this.resumeMouseTimer = undefined
+    if (this.mouseBlockedByGame)
+      return
+    this.mouseBlockedByGame = true
+    this.gate?.setGame(true)
+    const held = this.cancelDrag()
+    if (held)
+      this.sendHome()
+    if (held || this.activeMenu !== undefined) {
+      this.activeMenu = undefined
+      // No bounds resets the native press and cancels AppKit menu tracking.
+      const windowId = this.window?.nativeId?.()
+      if (windowId)
+        this.supervisor?.send({ v: 1, type: 'body.input-panel', windowId, ignore: true })
+    }
   }
 
   /** Tells the body process whether a game is in front. `force` sends it again, for a new process. */

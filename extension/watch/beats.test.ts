@@ -151,7 +151,7 @@ describe('when the sound is listened to', () => {
     expect(t.time.pending).toBe(0)
   })
 
-  it('waits for close before replacing a stopping stream', () => {
+  it('waits for close before replacing a stopping stream', async () => {
     const t = world(false)
     t.listener.want(true)
     t.time.advance(1)
@@ -165,8 +165,12 @@ describe('when the sound is listened to', () => {
     t.runs[0]!.ended()
     expect(t.runs).toHaveLength(2)
     expect(t.states.at(-1)?.failed).toBe(false)
-    t.listener.stop()
+    let stopped = false
+    const closed = t.listener.stop().then(() => { stopped = true })
+    await Promise.resolve()
+    expect(stopped).toBe(false)
     t.runs[1]!.ended()
+    await closed
     expect(t.time.pending).toBe(0)
   })
 

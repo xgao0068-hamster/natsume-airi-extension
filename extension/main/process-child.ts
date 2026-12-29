@@ -10,6 +10,8 @@ import { errorName, logLine } from './ports'
 export interface ProcessHandle<Inbound> {
   send: (message: Inbound) => void
   kill: () => void
+  /** Normal shutdown only. A failed child is still killed immediately. */
+  stop?: () => void
 }
 
 export type SpawnProcess<Inbound> = (events: { onMessage: (raw: unknown) => void, onExit: (reason: string) => void }) => ProcessHandle<Inbound>
@@ -62,7 +64,7 @@ export class ProcessSupervisor<Inbound extends { type: string }, Raw extends { t
 
   stop(): void {
     this.off = true
-    this.end()
+    this.end(true)
   }
 
   send(message: Inbound): boolean {
@@ -131,14 +133,17 @@ export class ProcessSupervisor<Inbound extends { type: string }, Raw extends { t
       this.restart = this.options.clock.setTimeout(() => this.spawn(), RESTART_DELAY_MS)
   }
 
-  private end(): void {
+  private end(stopping = false): void {
     this.generation += 1
     for (const timer of [this.watchdog, this.stable, this.restart])
       this.clear(timer)
     const child = this.child
     this.child = undefined
     try {
-      child?.kill()
+      if (stopping && child?.stop)
+        child.stop()
+      else
+        child?.kill()
     }
     catch {
       // It is gone already.

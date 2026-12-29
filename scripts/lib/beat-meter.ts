@@ -149,7 +149,8 @@ interface Timer { at: number, order: number, run: () => void }
 
 /** Plays the sound to her and notes what she does. */
 export function runSound(samples: Float32Array, options: RunOptions = {}): Run {
-  let now = START_MS
+  // Start the request one second before the first sample. The gauge measures time from audible input.
+  let now = START_MS - 1000
   let order = 0
   const timers = new Set<Timer>()
   const after = (ms: number, run: () => void): Timer => {
@@ -200,12 +201,13 @@ export function runSound(samples: Float32Array, options: RunOptions = {}): Run {
   })
   const beats = createBeats({
     time,
-    listen: (onLine) => {
+    listen: (onLine, ended) => {
       listener = onLine
       after(0, () => onLine('{"kind":"permission","granted":true}'))
       return () => {
         if (listener === onLine)
           listener = undefined
+        ended()
       }
     },
     check: async () => undefined,
@@ -217,6 +219,8 @@ export function runSound(samples: Float32Array, options: RunOptions = {}): Run {
     state: () => {},
   })
 
+  accompany.song('start')
+  now = START_MS
   for (const line of sliceSound(samples)) {
     const end = line.t + line.full.length * line.hop
     const t = START_MS + line.t + chance() * (options.jitterMs ?? 0)
@@ -226,7 +230,6 @@ export function runSound(samples: Float32Array, options: RunOptions = {}): Run {
     const [from, length] = options.hold
     after(from * 1000, () => beats.hold(length * 1000))
   }
-  accompany.song('start')
 
   const landings: Landing[] = []
   const heads: number[] = []
