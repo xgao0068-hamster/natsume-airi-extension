@@ -1,11 +1,10 @@
 import type { AskOptions, AskPhase, AskResult } from './ask'
-import type { Clock } from './clock'
+import type { Clock, TimerId } from './clock'
 import type { AiriState } from './control'
 import type { LockOptions } from './lock'
 import type { TokenSource } from './token'
 
 import { askNatsume } from './ask'
-import { sleep } from './clock'
 import { AskError } from './errors'
 import { acquireLock } from './lock'
 
@@ -35,16 +34,38 @@ const BLOCKED_STATES = ['no-model', 'no-session'] as const
 export const BLOCKED_RECHECK_MS = 2000
 
 /** The state right before the question goes. It fails when the question would be dropped for sure. */
-async function checkBeforeSend(clock: Clock, airiState: () => Promise<AiriState>): Promise<AiriState> {
-  const first = await airiState()
-  if (!BLOCKED_STATES.some(state => state === first))
-    return first
-  await sleep(clock, BLOCKED_RECHECK_MS)
-  const second = await airiState()
-  const blocked = BLOCKED_STATES.find(state => state === second)
-  if (blocked)
-    throw new AskError(blocked)
-  return second
+async function checkBeforeSend(clock: Clock, airiState: () => Promise<AiriState>, signal?: AbortSignal): Promise<AiriState> {
+  if (signal?.aborted)
+    throw new AskError('aborted')
+
+  let onAbort!: () => void
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new AskError('aborted'))
+  })
+  signal?.addEventListener('abort', onAbort, { once: true })
+  let timer: TimerId
+  try {
+    // The state reader cannot be stopped. A race also observes a late rejection.
+    const first = await Promise.race([airiState(), cancelled])
+    if (!BLOCKED_STATES.some(state => state === first))
+      return first
+    const delay = new Promise<void>((resolve) => {
+      timer = clock.setTimeout(resolve, BLOCKED_RECHECK_MS)
+    })
+    await Promise.race([delay, cancelled])
+    if (signal?.aborted)
+      throw new AskError('aborted')
+    const second = await Promise.race([airiState(), cancelled])
+    const blocked = BLOCKED_STATES.find(state => state === second)
+    if (blocked)
+      throw new AskError(blocked)
+    return second
+  }
+  finally {
+    if (timer !== undefined)
+      clock.clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
 }
 
 export interface RunAskHandlers {
@@ -70,7 +91,9 @@ export async function runAsk(
   try {
     // After the lock, so that a question that waited for its turn sees the state of now.
     const airiState = deps.airiState
-    const before = airiState && await checkBeforeSend(deps.clock, airiState)
+    const before = airiState && await checkBeforeSend(deps.clock, airiState, signal)
+    if (signal?.aborted)
+      throw new AskError('aborted')
     return await (deps.ask ?? askNatsume)({
       ...deps.channel,
       airi: airiState && { state: airiState, wasIdle: before === 'idle' },
