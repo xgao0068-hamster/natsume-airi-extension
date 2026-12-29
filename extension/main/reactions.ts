@@ -52,7 +52,7 @@ export const FACE_RULES: readonly FaceRule[] = Object.freeze([
 ])
 
 const thanks = new RegExp('谢谢|多谢|\\bthank', 'i')
-const negatedCompletion = new RegExp('(?:没有?|未能?|不)(?:成功|完成|搞定)')
+const negatedCompletion = new RegExp('(?:没[有能法]?|未能?|不太?)(?:成功|完成|搞定)')
 const negationBefore = new RegExp('(?:不|没|未|别)(?:有|会|能|太|是|再|要|用)?$')
 
 /** True when the word at `index` has a word of negation right before it, as in "not failed". */
@@ -73,14 +73,14 @@ function hasWord(text: string, word: RegExp): boolean {
  * The face for a text, or `undefined` when no rule matches, when the rules point to more than one face,
  * or when the only words that match are negated.
  */
-export function faceForText(text: string): FaceName | undefined {
+export function faceForText(text: string, reply = text): FaceName | undefined {
   const hits = new Set<FaceName>()
   for (const rule of FACE_RULES) {
     if (rule.words.some(word => hasWord(text, word)))
       hits.add(rule.face)
   }
-  // Thanks alone suggest a smile, unless the same reply says the task did not succeed.
-  if (hits.size === 0 && hasWord(text, thanks) && !negatedCompletion.test(text))
+  // Only the polite fallback needs context from outside the current sentence.
+  if (hits.size === 0 && hasWord(text, thanks) && !negatedCompletion.test(reply))
     return 'smile'
   if (hits.size !== 1)
     return undefined
@@ -185,7 +185,7 @@ export function planAnswer(state: ReactionState, text: string, now: number): Rea
 
   const steps: ReactionStep[] = []
   const speechMs = speechDurationMs(shown)
-  const later = sentenceFaces(shown, speechMs)
+  const later = sentenceFaces(shown, speechMs, text)
   const face = faceForText(text) ?? (later[0]?.afterMs === 0 ? later[0].face : undefined)
   let shownFace: FaceName | undefined
   if (face !== undefined) {
@@ -219,14 +219,14 @@ export function planAnswer(state: ReactionState, text: string, now: number): Rea
 }
 
 /** The faces of the sentences of a long answer, each with the time at which its sentence is spoken. */
-function sentenceFaces(shown: string, speechMs: number): Array<{ face: FaceName, afterMs: number }> {
+function sentenceFaces(shown: string, speechMs: number, reply: string): Array<{ face: FaceName, afterMs: number }> {
   const total = Array.from(shown).length
   if (total < LONG_ANSWER_CHARS)
     return []
   const faces: Array<{ face: FaceName, afterMs: number }> = []
   let spoken = 0
   for (const sentence of shown.match(sentences) ?? []) {
-    const face = faceForText(sentence)
+    const face = faceForText(sentence, reply)
     if (face !== undefined)
       faces.push({ face, afterMs: Math.round(speechMs * spoken / total) })
     spoken += Array.from(sentence).length

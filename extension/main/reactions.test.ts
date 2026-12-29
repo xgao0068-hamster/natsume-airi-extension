@@ -45,6 +45,8 @@ describe('the face for a text', () => {
     expect(faceForText('没有成功')).toBeUndefined()
     expect(faceForText('谢谢你等我，这次没有成功。')).toBeUndefined()
     expect(faceForText('多谢帮忙，不过还没完成。')).toBeUndefined()
+    expect(faceForText('谢谢，这次不太成功。')).toBeUndefined()
+    expect(faceForText('多谢，这次没法完成。')).toBeUndefined()
     expect(faceForText('这次没有出错')).toBeUndefined()
     expect(faceForText('不会失败的')).toBeUndefined()
     expect(faceForText('不要生气')).toBeUndefined()
@@ -141,6 +143,15 @@ describe('the faces of PRO-1159', () => {
 
   it('does not take a negated new word', () => {
     expect(faceForText('不用担心')).toBeUndefined()
+  })
+
+  it('checks the whole answer before smiling at a sentence of thanks', () => {
+    const detail = '文件还是原来的那一份，我留下了改好的部分，你先看看要不要再试。'
+    const plan = (text: string) => planAnswer(freshReactionState(), text, 0)
+    expect(plan(`谢谢你等我。这次没有成功。${detail}`).map(step => step.kind)).toEqual(['bubble', 'speech'])
+    expect(plan(`这次没有成功。${detail}谢谢你等我。`).map(step => step.kind)).toEqual(['bubble', 'speech'])
+    const mixed = plan(`这次没有成功。${detail}不过备份搞定了，这下你可以先去休息了。别太累了。`)
+    expect(mixed.flatMap(step => step.kind === 'expression' ? [step.name] : [])).toEqual(['smile', 'worried'])
   })
 
   it('changes the face in the middle of a long answer, at most two times', () => {
