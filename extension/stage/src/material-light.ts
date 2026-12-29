@@ -11,6 +11,7 @@
  * in place of the other. It does not touch Pixi, WebGL, or the Cubism Core.
  */
 
+import type { PoseId } from './pose'
 import type { Tint } from './light'
 import { LIMITS } from '../../shared/limits'
 import { EVENING_TINT, NIGHT_TINT } from './light'
@@ -239,10 +240,15 @@ export function createGlint() {
   }
 }
 
-/** The color of the light from behind, times its strength, for the color of the hour. */
-export function backLight(tint: Readonly<Tint>): [number, number, number] {
+function lightShares(tint: Readonly<Tint>) {
   const evening = Math.max(0, Math.min(1, (tint.r - tint.b) / (EVENING_TINT.r - EVENING_TINT.b)))
   const night = Math.max(0, Math.min(1, (tint.b - tint.r) / (NIGHT_TINT.b - NIGHT_TINT.r)))
+  return { evening, night }
+}
+
+/** The color of the light from behind, times its strength, for the color of the hour. */
+export function backLight(tint: Readonly<Tint>): [number, number, number] {
+  const { evening, night } = lightShares(tint)
   const { day, warm, cool } = SHEEN.back
   const strength = day + (SHEEN.back.evening - day) * evening + (SHEEN.back.night - day) * night
   return [0, 1, 2].map(i => (warm[i]! + (cool[i]! - warm[i]!) * night) * strength) as [number, number, number]
@@ -257,6 +263,7 @@ export interface SheenFrame {
   slide: readonly [number, number]
   /** The share of the band, of the rim, and of the light from behind. 0 is off. */
   hair: number
+  fill: Rgb
   skirt: number
   back: Rgb
   glint: Glint
@@ -266,6 +273,10 @@ export interface SheenFrame {
 }
 
 export interface SheenState {
+  /** Share of all the lights left by the governor, and the yaw of the drawing itself. */
+  strength: number
+  direction: number
+  pose: PoseId
   head: SheenHead
   angles: SheenAngles
   tint: Readonly<Tint>
@@ -283,8 +294,22 @@ function share(degrees: number, full: number): number {
   return Math.max(-1, Math.min(1, (Number.isFinite(degrees) ? degrees : 0) / full))
 }
 
+/** Match the hair of the drawing to the front, including between the colors of the hour. */
+function hairFill({ direction, pose, tint, strength }: SheenState): Rgb {
+  const fill = SHEEN.hair.fill[Math.abs(direction)]
+  const fixed = SHEEN.hair.poseFill[pose]
+  if (fixed)
+    return [fixed[0] * strength, fixed[1] * strength, fixed[2] * strength]
+  if (!fill)
+    return [0, 0, 0]
+  const { evening, night } = lightShares(tint)
+  const channel = (i: number) => (fill.day[i] * (1 - evening - night) + fill.evening[i] * evening + fill.night[i] * night) * strength
+  return [channel(0), channel(1), channel(2)]
+}
+
 export function sheenFrame(state: SheenState): SheenFrame {
-  const { angles, on, still } = state
+  const { angles, on, still, strength } = state
+  const back = backLight(state.tint)
   const x = still ? 0 : share(angles.x + angles.yaw, 30)
   const y = still ? 0 : share(angles.y, 30)
   // The head tilts clockwise on the screen for a turn of `z` above 0. With `y` up, the band goes against it.
@@ -294,10 +319,11 @@ export function sheenFrame(state: SheenState): SheenFrame {
     tilt: [Math.cos(tilt), Math.sin(tilt)],
     // The light stays where it is in the room, so it goes against the turn of the head.
     slide: [-x * SHEEN.hair.slideX, y * SHEEN.hair.slideY],
-    hair: on.hair ? 1 : 0,
-    skirt: on.skirt ? 1 : 0,
-    back: on.back ? backLight(state.tint) : [0, 0, 0],
-    glint: on.bow && !still ? state.glint : { amount: 0, sweep: 0 },
+    hair: on.hair ? strength : 0,
+    fill: on.hair ? hairFill(state) : [0, 0, 0],
+    skirt: on.skirt ? strength : 0,
+    back: on.back ? [back[0] * strength, back[1] * strength, back[2] * strength] : [0, 0, 0],
+    glint: on.bow && !still ? { amount: state.glint.amount * strength, sweep: state.glint.sweep } : { amount: 0, sweep: 0 },
     bowBox: state.bowBox,
     skirtBox: state.skirtBox,
   }
@@ -333,7 +359,7 @@ export function lightAt(frame: SheenFrame, material: Material, color: Rgb, x: nu
     const band = frame.hair * h.gain * Math.exp(-off * off - long * long * long * long) * strand
     const tips = Math.max(smooth(SHEEN.back.below, SHEEN.back.below + 2, -q.y), 0.8 * smooth(SHEEN.back.outside, SHEEN.back.outside + 1.2, Math.abs(q.x)))
     for (const i of [0, 1, 2] as const)
-      add[i] = color[i] * dark * gate * (band * h.color[i] + tips * frame.back[i])
+      add[i] = color[i] * dark * gate * (band * h.color[i] + tips * frame.back[i] + frame.fill[i])
   }
   else if (material === 'bow' && frame.bowBox) {
     const b = SHEEN.bow
@@ -416,6 +442,7 @@ uniform vec4 u_turn;
 uniform vec4 u_box;
 uniform vec4 u_amount;
 uniform vec3 u_back;
+uniform vec3 u_fill;
 void main() {
   vec4 texel = texture2D(u_texture, v_uv);
   vec4 texColor = texel;
@@ -437,7 +464,7 @@ void main() {
     float strand = ${number(SHEEN.hair.gap)} + ${number(1 - SHEEN.hair.gap)} * smoothstep(-0.3, 0.7, 0.6 * sin(q.x * 11.0 + 1.3) + 0.4 * sin(q.x * 23.0 + 4.1));
     float band = u_amount.x * ${number(SHEEN.hair.gain)} * exp(-off * off - far * far * far * far) * strand;
     float tips = max(smoothstep(${number(SHEEN.back.below)}, ${number(SHEEN.back.below + 2)}, -q.y), 0.8 * smoothstep(${number(SHEEN.back.outside)}, ${number(SHEEN.back.outside + 1.2)}, abs(q.x)));
-    add = color * (1.0 - luma) * gate * (band * ${vector(SHEEN.hair.color)} + tips * u_back);
+    add = color * (1.0 - luma) * gate * (band * ${vector(SHEEN.hair.color)} + tips * u_back + u_fill);
   } else if (u_kind < 2.5) {
     float gate = ${step(SHEEN_COLORS.goldWarmth, 'warmth')} * ${step(SHEEN_COLORS.goldHue, 'hue')};
     vec2 b = (v_at - u_box.xy) * u_box.zw;

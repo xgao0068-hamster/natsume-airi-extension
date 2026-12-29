@@ -118,8 +118,8 @@ import { createWalkView, WALK_VIEW, walkFadeMs, writeWalkBody, writeWalkStep } f
  * directions, the faces and actions, the motion of the whole character, the comic marks, the mouth,
  * and the hit mask.
  *
- * This file is the thin layer over Pixi and the Live2D library. It has no unit test, because it needs
- * WebGL and the Cubism Core. What it does is on the black-box list. Every rule that can be tested
+ * This file is the thin layer over Pixi and the Live2D library. The draw itself needs WebGL and
+ * the Cubism Core. The light can be tested with a stand-in renderer. Each other rule that can be tested
  * without them is in its own file, with a test: `multi-angle.ts` (the turn), `placement.ts` (where she
  * stands), `pose-anchors.ts` (where the poses are), `hit-mask.ts` (the mask), `performer.ts` (faces and actions),
  * `figure-motion.ts` (the whole character and its bend), `flight.ts` (the throw), `mesh-deform.ts` (the bend on
@@ -250,6 +250,8 @@ const restShapeIntervalMs = 1000
 const BEND_HELD_MS = 150
 /** The most frames a second while osu! is played. */
 const GAME_FPS = 30
+/** Time to lose or regain all the material light after a change of tier. */
+const SHEEN_FADE_MS = 1000
 /** The side of one cell of the hit mask, in CSS pixels. */
 const maskCellPx = 6
 /** The outputs of the physics for the locks of hair. The hair that hangs takes their float over. */
@@ -683,6 +685,8 @@ export class StageScene {
   private readonly governor = createGovernor()
   /** The light on her hair and cloth. See `material-light.ts`. */
   private readonly sheenOn: Record<SheenPart, boolean> = { hair: true, bow: true, skirt: true, back: true }
+  /** One clock for the whole scene, including both models in a turn. */
+  private sheenMs = SHEEN_FADE_MS
   private readonly glint = createGlint()
   private glintNow = { amount: 0, sweep: 0 }
   /** The light of the model that is drawn now. */
@@ -1161,15 +1165,21 @@ export class StageScene {
   /** The light of a model for this draw, or `undefined` while she has none. */
   private sheenOf(loaded: Loaded): SheenFrame | undefined {
     const { sheen } = loaded
-    if (!sheen || this.calm || !this.rates.sheen)
+    if (!sheen || this.sheenMs === 0)
       return undefined
     const core = loaded.model.internalModel.coreModel as unknown as MaterialCore
     const head = sheenHead(sheenBoxOf(core, sheen.face), sheenBoxOf(core, sheen.headband))
     if (!head)
       return undefined
+    // A turn requests the new yaw before the old drawing leaves. Do not swing the band
+    // across the old head in the few frames before the cut.
+    const yaw = this.suite?.selector.current === loaded.angle ? this.yawPast(loaded) : 0
     return sheenFrame({
       head,
-      angles: { x: sheen.angles.x, y: sheen.angles.y, z: sheen.angles.z, yaw: this.yawPast(loaded), lean: this.figureNow.angle * 180 / Math.PI },
+      strength: this.sheenMs / SHEEN_FADE_MS,
+      direction: loaded.angle.yawDeg,
+      pose: loaded.pose,
+      angles: { x: sheen.angles.x, y: sheen.angles.y, z: sheen.angles.z, yaw, lean: this.figureNow.angle * 180 / Math.PI },
       tint: this.tint,
       glint: this.glintNow,
       on: this.sheenOn,
@@ -2017,8 +2027,13 @@ export class StageScene {
     this.frameTime = now
     if (now - this.lightAt >= lightEveryMs) {
       this.lightAt = now
-      this.tint = this.lightOn && !this.gameMode ? tintAt(this.lightHour ?? hourOf(new Date())) : DAY_TINT
+      this.tint = this.lightOn ? tintAt(this.lightHour ?? hourOf(new Date())) : DAY_TINT
     }
+    // A long pause counts as at most one slow frame.
+    const elapsed = Math.min(50, Math.max(0, deltaMS))
+    this.sheenMs = this.rates.sheen
+      ? Math.min(SHEEN_FADE_MS, this.sheenMs + elapsed)
+      : Math.max(0, this.sheenMs - elapsed)
     this.poseValues = this.motion.step(this.frameTime)
     this.performer.setSpeaking(this.speech !== undefined)
     const side = this.groove.armSide(now)
@@ -2194,9 +2209,9 @@ export class StageScene {
   /** How often she may draw now, and whether the extras are on. */
   private get rates(): Readonly<Rates> {
     const rates = RATES[this.governor.tier]
-    // During a play: no more frames than the game needs, and nothing that is only for the eye.
+    // During a play, limit movement and frame rate. Only the governor changes the light.
     return this.gameMode
-      ? { rest: Math.min(rates.rest, GAME_FPS), moving: GAME_FPS, fast: rates.fast, extras: false, segments: false, breeze: false, sheen: false }
+      ? { rest: Math.min(rates.rest, GAME_FPS), moving: GAME_FPS, fast: rates.fast, extras: false, segments: false, breeze: false, sheen: rates.sheen }
       : rates
   }
 

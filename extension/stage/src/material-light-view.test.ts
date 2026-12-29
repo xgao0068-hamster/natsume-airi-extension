@@ -21,7 +21,7 @@ const MATERIALS: ReadonlyArray<Material | undefined> = ['hair', 'hair', undefine
 const BOX = { x: 0, y: 0, halfW: 0.5, halfH: 0.5 }
 
 function frameOf(part: Partial<SheenFrame> = {}): SheenFrame {
-  return { head: { x: 0, y: 0.2, unit: 0.2 }, tilt: [1, 0], slide: [0, 0], hair: 1, skirt: 1, back: [0, 0, 0], glint: { amount: 1, sweep: 0 }, bowBox: BOX, skirtBox: BOX, ...part }
+  return { head: { x: 0, y: 0.2, unit: 0.2 }, tilt: [1, 0], slide: [0, 0], hair: 1, fill: [0, 0, 0], skirt: 1, back: [0, 0, 0], glint: { amount: 1, sweep: 0 }, bowBox: BOX, skirtBox: BOX, ...part }
 }
 
 function setup(options: FakeGlOptions & { patched?: boolean, started?: boolean, unlit?: ReadonlyMap<number, ReadonlySet<number>> } = {}) {
@@ -135,6 +135,17 @@ describe('where the shader of the light cannot be built', () => {
 })
 
 describe('the draw of a mesh with light', () => {
+  it('passes the hair fill to the shader and returns to the library after the fade', () => {
+    const { draw, of, scene, library } = setup()
+    scene.frame = frameOf({ fill: [0.06, 0.04, 0.02] })
+    draw(HAIR)
+    expect(of('uniform3f')).toContainEqual(['u_fill', 0.06, 0.04, 0.02])
+    scene.frame = undefined
+    draw(HAIR)
+    expect(library).toEqual([HAIR])
+    expect(of('drawElements')).toHaveLength(1)
+  })
+
   it('is the only draw of that mesh, in its colors, and leaves no clip', () => {
     const { library, of, draw, scene } = setup()
     draw(MORE_HAIR)

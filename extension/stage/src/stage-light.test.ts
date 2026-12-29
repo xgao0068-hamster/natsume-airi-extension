@@ -8,7 +8,7 @@ vi.mock('./opacity-filter', () => ({ OpacityFilter: class {} }))
 
 // Run the scene clock without a canvas. Supply just the vertices the light reads at draw time.
 function sceneOf() {
-  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { requestAnimationFrame: vi.fn() }))
   vi.stubGlobal('navigator', {})
   const options = { size: { width: 300, height: 500 }, marks: { style: {} }, onShadow: vi.fn(), onShape: vi.fn() }
   const app = { renderer: { textureGC: { count: 0 } }, stage: { addChild: vi.fn() }, render: vi.fn() }
@@ -19,6 +19,7 @@ function modelOf(yawDeg = 0) {
   const coreModel = { getDrawableVertices: vi.fn(() => Float32Array.of(-1, -1, 1, 1)) }
   return {
     angle: { yawDeg },
+    pose: 'standing',
     model: { internalModel: { coreModel } },
     sheen: { face: [0], headband: [], bow: [1], skirt: [2], angles: { x: 0, y: 0, z: 0, body: 0 } },
   } as unknown as Parameters<StageScene['sheenOf']>[0]
@@ -36,7 +37,7 @@ describe('stage light', () => {
     expect(full?.hair).toBe(1)
     for (const [game, calm] of [[true, false], [true, true], [false, true], [false, false]]) {
       scene.setGameMode(game)
-      scene['calm'] = calm
+      scene.setMotion('standing', 0, 0, undefined, calm)
       scene['lightAt'] = -Infinity
       scene['drawFrame'](33)
       expect(scene['tint']).toEqual(tintAt(hour))
@@ -44,6 +45,14 @@ describe('stage light', () => {
       if (game)
         expect(scene['rates'].moving).toBe(30)
     }
+  })
+
+  it('does not move the band on the outgoing model when the new direction is requested', () => {
+    const scene = sceneOf()
+    const model = modelOf()
+    const front = scene['sheenOf'](model)
+    scene.setYaw(90)
+    expect(scene['sheenOf'](model)?.slide).toEqual(front?.slide)
   })
 
   it('fades in both directions over one second and skips the light draw at zero', () => {
@@ -72,6 +81,7 @@ describe('stage light', () => {
 
   it('shares one fade across models, pauses and a mid-fade reversal', () => {
     const scene = sceneOf()
+    scene.setGameMode(true)
     scene['governor'].setBattery({ charging: false, level: 0.1 })
     for (let i = 0; i < 10; i++)
       scene['drawFrame'](40)
@@ -79,6 +89,8 @@ describe('stage light', () => {
     const side = scene['sheenOf'](modelOf(90))
     expect(front?.skirt).toBeCloseTo(0.6)
     expect(side?.skirt).toBe(front?.skirt)
+    expect(side?.hair).toBe(front?.hair)
+    scene.setGameMode(false)
     scene['drawFrame'](60_000)
     const resumed = scene['sheenOf'](modelOf())
     expect(resumed!.skirt).toBeGreaterThanOrEqual(0.5)

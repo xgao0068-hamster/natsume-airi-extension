@@ -7,6 +7,8 @@
  * its target before it stops: a lower one stops later.
  */
 
+import type { PoseId } from './pose'
+
 const DEGREE = Math.PI / 180
 
 /** The pendulum of the hair (see `hair-swing.ts`). */
@@ -184,6 +186,22 @@ export const REFINE = Object.freeze({
   share: 0.1,
 })
 
+// Relative RGB light on the hair alone, measured against the standing front. The back
+// shows more dark hair and the sides catch more of the warm light in the outer locks.
+type HairLight = readonly [number, number, number]
+const directionFill: Partial<Record<number, { day: HairLight, evening: HairLight, night: HairLight }>> = {
+  45: { day: [0.002, 0.006, -0.013], evening: [0.017, 0.02, -0.004], night: [-0.016, -0.005, -0.02] },
+  90: { day: [0.003, 0.012, 0.015], evening: [-0.032, -0.008, 0.002], night: [0.028, 0.03, 0.015] },
+  180: { day: [0.060, 0.045, 0.017], evening: [0.073, 0.059, 0.03], night: [0.061, 0.052, 0.031] },
+}
+
+// The shorter or partly covered locks of these poses show more of the bright crown.
+const poseFill: Partial<Record<PoseId, HairLight>> = {
+  fall_flail: [-0.027, -0.025, -0.023],
+  bigStretch: [-0.016, -0.024, -0.026],
+  crouchWatch: [-0.093, -0.084, -0.085],
+}
+
 /**
  * The light on her hair and cloth (see `material-light.ts`). Every strength, width, and color of it is here.
  *
@@ -195,6 +213,8 @@ export const SHEEN = Object.freeze({
   /** The soft band that slides over her hair. */
   hair: Object.freeze({
     gain: 0.95,
+    fill: Object.freeze(directionFill),
+    poseFill: Object.freeze(poseFill),
     color: Object.freeze([1, 0.86, 0.74]) as readonly [number, number, number],
     /** The middle of the band: its height at its brightest place, and how far to a side of the middle that is. */
     height: 1.02,
