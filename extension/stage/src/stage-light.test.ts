@@ -7,12 +7,14 @@ vi.mock('pixi-live2d-display/cubism4', () => ({}))
 vi.mock('./opacity-filter', () => ({ OpacityFilter: class {} }))
 
 // Run the scene clock without a canvas. Supply just the vertices the light reads at draw time.
-function sceneOf() {
+function sceneOf(hour = 12) {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { requestAnimationFrame: vi.fn() }))
   vi.stubGlobal('navigator', {})
   const options = { size: { width: 300, height: 500 }, marks: { style: {} }, onShadow: vi.fn(), onShape: vi.fn() }
   const app = { renderer: { textureGC: { count: 0 } }, stage: { addChild: vi.fn() }, render: vi.fn() }
-  return Reflect.construct(StageScene, [options, app]) as StageScene
+  const scene = Reflect.construct(StageScene, [options, app]) as StageScene
+  scene['lightHour'] = hour
+  return scene
 }
 
 function modelOf(yawDeg = 0) {
@@ -29,9 +31,8 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('stage light', () => {
   it.each([12, 20, 1])('keeps the light and tint entering and leaving game and calm at hour %i', (hour) => {
-    const scene = sceneOf()
+    const scene = sceneOf(hour)
     const model = modelOf()
-    scene['lightHour'] = hour
     scene['drawFrame'](33)
     const full = scene['sheenOf'](model)
     expect(full?.hair).toBe(1)
@@ -58,6 +59,7 @@ describe('stage light', () => {
   it('fades in both directions over one second and skips the light draw at zero', () => {
     const scene = sceneOf()
     const model = modelOf()
+    scene['drawFrame'](33)
     const full = scene['sheenOf'](model)!
     scene['governor'].setBattery({ charging: false, level: 0.5 })
     for (let i = 1; i <= 20; i++) {
