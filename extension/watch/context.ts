@@ -23,6 +23,8 @@ export type CacheName = 'osu-history.json' | 'focus.json' | 'cmd.log' | 'claude.
 /** What only Hammerspoon knows. */
 export interface Facts {
   events?: CalendarEvent[]
+  /** Internal only: the list can change while the greeting waits to speak. */
+  eventsCurrent?: () => boolean
   /** The words about today that a bedtime line may take. */
   tally?: string
   /** WeChat is in front late at night. */
@@ -191,7 +193,7 @@ export interface Watcher {
   sender?: () => void
   menu?: (menu: DrawnMenu | undefined) => void
   /** The events of the calendar, for what Hammerspoon is asked while it runs. */
-  events?: (done: (events: CalendarEvent[] | undefined) => void) => void
+  events?: (done: (events: CalendarEvent[] | undefined, current?: () => boolean) => void, greeting: boolean) => void
   /** WeChat is in front, and the line at bedtime may say so. */
   chatting?: () => boolean
   /** The displays that there are now. */

@@ -127,6 +127,7 @@ export class Host {
   private cancelTick: (() => void) | undefined
   private readonly asks = new Map<number, (facts: Facts | undefined) => void>()
   private askCount = 0
+  private remoteCalendarRevision = 0
   private readonly acted = new Map<string, number>()
   private nag = { sit: false, meal: false }
   /** What a click does after the newest line that asks for one. */
@@ -260,6 +261,7 @@ export class Host {
         this.each(watcher => watcher.auth?.(message.entity))
         return
       case 'desk.calendar':
+        this.remoteCalendarRevision++
         this.each(watcher => watcher.calendarChanged?.())
         return
       case 'desk.choose': {
@@ -291,8 +293,10 @@ export class Host {
           this.each(watcher => watcher.mic?.(this.hs.micSelf === true))
         if (!connected)
           this.answerAll()
-        if (connected !== was)
+        if (connected !== was) {
+          this.remoteCalendarRevision++
           this.each(watcher => watcher.sender?.())
+        }
         return
       }
       case 'desk.menu':
@@ -541,8 +545,11 @@ export class Host {
           else
             this.ready.delete(item)
           // It is told anew when it comes back.
-          if (!on)
+          if (!on) {
             this.told.delete(item)
+            if (item === 'calendar')
+              this.remoteCalendarRevision++
+          }
           if (alive())
             this.report()
         },
@@ -721,8 +728,15 @@ export class Host {
       if (this.asks.delete(id))
         callback(undefined)
     })
+    const revision = this.remoteCalendarRevision
     this.asks.set(id, (facts) => {
       stop()
+      if (what === 'greet' && facts?.events) {
+        // A reply cannot undo a loss of access already seen here.
+        const calendar = this.watchers.get('calendar')
+        const eventsCurrent = () => revision === this.remoteCalendarRevision && (!calendar || this.ready.has('calendar'))
+        return callback({ ...facts, eventsCurrent })
+      }
       callback(facts)
     })
     this.deps.send({ v: 1, type: 'desk.ask', id, what, ...after })
@@ -738,15 +752,15 @@ export class Host {
     if (!calendar?.events)
       return callback(chat.wechatChat ? chat : undefined)
     let answered = false
-    const answer = (events?: Facts['events']): void => {
+    const answer = (events?: Facts['events'], eventsCurrent?: () => boolean): void => {
       if (answered)
         return
       answered = true
       stop()
-      callback({ ...chat, ...(events?.length ? { events } : {}) })
+      callback({ ...chat, events, eventsCurrent })
     }
     const stop = this.deps.time.after(timeoutSeconds, () => answer())
-    calendar.events(answer)
+    calendar.events(answer, what === 'greet')
   }
 
   /** Hammerspoon went away: nobody answers what was asked. */

@@ -6,8 +6,10 @@
  */
 import type { Japanese } from '../../voice/ja'
 import type { WatchContext, Watcher } from '../context'
+import type { GreetingSchedule } from '../lines'
 import type { MealWatcher } from './meal'
 
+import { MAX_FACT_EVENTS } from '../../shared/desk'
 import { greetJapanese } from '../greet-ja'
 import { dayKey, firstEvent, outEvent, season } from '../lines'
 
@@ -20,22 +22,41 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
   let idleSince: number | undefined
 
   const greet = (): void => {
+    const day = dayKey(ctx.time.now())
     ctx.state.set('greetDay', dayKey(ctx.time.now(), 4))
     ctx.time.after(1.5, () => {
       ctx.ask('greet', 5, (facts) => {
         const now = ctx.time.now()
         const midnight = new Date(now * 1000)
         midnight.setHours(24, 0, 0, 0)
-        const event = firstEvent(facts?.events, now, midnight.getTime() / 1000)
-        const tail = ctx.config().season ? season(dayKey(now)) : undefined
-        const text = ctx.lines.greet(undefined, event, tail)
-        let voiced = ctx.config().speakGreet
-        const spoken = voiced ? greetJapanese(japanese, event, now) : undefined
-        if (spoken === undefined)
-          voiced = false
-        ctx.say('greet', 'wave', text, {
-          voiced,
-          ...(spoken === undefined ? {} : { japanese: spoken }),
+        const until = midnight.getTime() / 1000
+        const events = facts?.events
+        const event = firstEvent(events, now, until)
+        const tomorrowEnd = midnight.setDate(midnight.getDate() + 1) / 1000
+        const empty = events && events.length < MAX_FACT_EVENTS && events.every(item =>
+          item.start >= until && item.start < tomorrowEnd && (item.end === undefined || item.end > item.start))
+        // Both languages use the same decision at the moment the gate opens.
+        let schedule: GreetingSchedule
+        const text = (): string | undefined => {
+          const at = ctx.time.now()
+          const today = dayKey(at)
+          if (!ctx.config().greet)
+            return undefined
+          schedule = undefined
+          if (today === day && facts?.eventsCurrent?.()) {
+            if (event && event.start > at && (event.end === undefined || event.end > event.start))
+              schedule = event
+            else if (empty && ctx.lines.t('greet.noEvent'))
+              schedule = 'empty'
+          }
+          const tail = ctx.config().season ? season(today) : undefined
+          return ctx.lines.greet(undefined, schedule, tail) || undefined
+        }
+        ctx.say('greet', 'wave', text(), {
+          retext: text,
+          voiced: ctx.config().speakGreet,
+          japanese: () => ctx.config().speakGreet
+            ? greetJapanese(japanese, schedule, ctx.time.now(), !!ctx.lines.t('greet.hello')) : undefined,
           done: (said) => {
             if (said)
               ctx.emit('greeted')

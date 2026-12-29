@@ -6,14 +6,15 @@ import { at, rig } from './test-support'
 /** You work at the desk: a key every few seconds, so a line waits until you rest your hands. */
 const WORK = 5
 const REST = 40
+const HELLO = new RegExp('^(おはよう。|……おはよう。|おはよ。……眠そうだね。)$')
 
 describe('the greeting and the return', () => {
   it('greets once after a lock and an unlock, with a wave and in Japanese', () => {
     const t = rig({ now: at(8, 30), items: ['unlock', 'meal'] })
     t.away(120)
     t.pass(5, WORK)
-    expect(t.said()).toMatchObject([{ kind: 'greet', pose: 'wave', text: '……早。今天没排日程，别睡回去。', voiced: true }])
-    expect(t.said()[0]!.japanese).toBeTruthy()
+    expect(t.said()).toMatchObject([{ kind: 'greet', pose: 'wave', text: '……早。', voiced: true }])
+    expect(t.said()[0]!.japanese).toMatch(HELLO)
     expect(t.stored.state.greetDay).toBe('2026-11-02')
     expect(t.of('desk.mark')).toMatchObject([{ key: 'greetDay', value: '2026-11-02' }])
     t.away(120)
@@ -37,6 +38,7 @@ describe('the greeting and the return', () => {
     t.facts({ events: [{ title: '组会', start: at(10) }, { title: '明天', start: at(9, 0, 3) }] })
     t.pass(2, WORK)
     expect(t.said()).toMatchObject([{ text: '……早。第一件事是 10:00 的组会。', voiced: false }])
+    expect(t.said()[0]!.japanese).toBeUndefined()
   })
 
   it('greets without events when Hammerspoon does not answer', () => {
@@ -44,7 +46,9 @@ describe('the greeting and the return', () => {
     t.hs()
     t.away(60)
     t.pass(12, WORK)
-    expect(t.texts()).toEqual(['……早。今天没排日程，别睡回去。'])
+    t.facts({ events: [{ start: at(10) }] })
+    expect(t.said()).toMatchObject([{ text: '……早。', japanese: expect.stringMatching(HELLO) }])
+    expect(t.of('desk.ask')).toHaveLength(1)
   })
 
   it('says "you are back" after 10 minutes, the long one after an hour, and nothing before', () => {

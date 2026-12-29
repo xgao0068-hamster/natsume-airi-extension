@@ -10,7 +10,8 @@ import type { MissedEvent } from '../say'
 import { joinLink, parseEvents } from '../agenda'
 import { MAX_FACT_EVENTS } from '../../shared/desk'
 import { fingerprint } from '../ledger'
-import { createFeed } from './agenda-feed'
+import { dayKey } from '../lines'
+import { createFeed, REFRESH_SECONDS } from './agenda-feed'
 import { SWEEP_DELAY_SECONDS } from './reminders'
 
 export const SNOOZE_SECONDS = 5 * 60
@@ -45,6 +46,8 @@ export function createCalendar(ctx: WatchContext): Watcher {
   let ownedAt: number | undefined
 
   let listedUntil = 0
+  let wokeAt = 0
+  let complete = false
   // The queue or session owns each candidate. A dropped line leaves no calendar history.
   const candidates = new Set<WeakRef<{ observe: (events: AgendaEvent[], started: number) => boolean }>>()
   const cancel = (): void => {
@@ -78,6 +81,10 @@ export function createCalendar(ctx: WatchContext): Watcher {
   const feed = createFeed<AgendaEvent>(ctx, 'events', 'events', (data, started) => {
     listedUntil = windowEnd(started)
     const events = parseEvents(data)
+    // A missing or partially parsed list is not evidence of a free day.
+    complete = Array.isArray(data.items) && data.items.length === events.length
+      && data.items.every(item => item.allDay === undefined || typeof item.allDay === 'boolean')
+      && events.every(event => event.end !== undefined && event.end > event.start)
     for (const ref of candidates) {
       if (!ref.deref()?.observe(events, started))
         candidates.delete(ref)
@@ -320,12 +327,27 @@ export function createCalendar(ctx: WatchContext): Watcher {
       }
     },
     woke() {
+      wokeAt = ctx.time.now()
       feed.read()
     },
-    events(done) {
+    events(done, greeting) {
       // As `R.events` of `remote.lua`: the link is only whether there is one.
-      const answer = (items: AgendaEvent[] | undefined): void =>
-        done(items?.slice(0, MAX_FACT_EVENTS).map(({ id: _id, link, ...event }) => ({ ...event, ...(link ? { link: true } : {}) })))
+      const answer = (items: AgendaEvent[] | undefined): void => {
+        const mine = generation
+        const current = (): boolean => {
+          const started = feed.confirmedAt
+          const now = ctx.time.now()
+          return mine === generation && ctx.agenda.owned() && complete && feed.items === items
+            && started !== undefined && started >= wokeAt && dayKey(started) === dayKey(now)
+            && now >= started && now - started < REFRESH_SECONDS
+        }
+        if (greeting && !current())
+          return done(undefined)
+        done(items?.slice(0, MAX_FACT_EVENTS).map(({ id: _id, link, ...event }) => ({ ...event, ...(link ? { link: true } : {}) })),
+          greeting ? current : undefined)
+      }
+      if (greeting)
+        return feed.latest(answer)
       // The list of the last read, as Hammerspoon answers from its own: a new one has no event that ended,
       // and the line for your way back is about one that did.
       if (feed.items)

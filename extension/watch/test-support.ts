@@ -110,6 +110,8 @@ export interface FakeAgenda {
   access: string
   reminders: Array<Record<string, unknown>>
   events: Array<Record<string, unknown>>
+  /** A raw reply, including a malformed list. */
+  eventData?: Record<string, unknown>
   /** A command that fails, with its error. */
   fails: Record<string, string>
   calls: string[][]
@@ -127,7 +129,7 @@ function answer(agenda: FakeAgenda, args: string[]): HelperResult {
   if (command === 'today')
     return { ok: true, data: { items: agenda.reminders.map(item => ({ ...item })) } }
   if (command === 'events')
-    return { ok: true, data: { items: agenda.events.map(item => ({ ...item })) } }
+    return { ok: true, data: agenda.eventData ?? { items: agenda.events.map(item => ({ ...item })) } }
   return { ok: true, data: {} }
 }
 

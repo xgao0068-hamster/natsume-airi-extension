@@ -73,6 +73,9 @@ export interface CalendarEvent {
   loc?: string
 }
 
+/** Only an explicitly empty day gets the no-schedule line. */
+export type GreetingSchedule = CalendarEvent | 'empty' | undefined
+
 export interface Weather {
   text?: string
   min?: number
@@ -236,12 +239,14 @@ export class Lines {
     return key === undefined ? text : this.t(key)
   }
 
-  greet(weather: Weather | undefined, event: CalendarEvent | undefined, tail?: string): string {
+  greet(weather: Weather | undefined, event: GreetingSchedule, tail?: string): string {
     const degree = (value: number | undefined): number => Math.floor((value ?? 0) + 0.5)
     let out = this.t('greet.hello') ?? ''
     if (weather?.text)
       out += `今天${weather.text}，${degree(weather.min)}–${degree(weather.max)} 度${rainy(weather) ? '，带伞' : ''}。`
-    if (event)
+    if (event === undefined)
+      return out + (tail ?? '')
+    if (event !== 'empty')
       return `${out}第一件事是 ${hm(event.start)} 的${event.title ?? '日程'}。${tail ?? ''}`
     return out + (this.t('greet.noEvent') ?? '') + (tail ?? '')
   }

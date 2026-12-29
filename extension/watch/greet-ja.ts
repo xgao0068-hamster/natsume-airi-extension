@@ -3,7 +3,7 @@
  * morning, then the time of the first event, or that there is none. The name of an event is not said.
  */
 import type { Japanese } from '../voice/ja'
-import type { CalendarEvent } from './lines'
+import type { GreetingSchedule } from './lines'
 
 import data from '../../hammerspoon/plugins/natsume/japanese-lines.json'
 
@@ -21,10 +21,12 @@ export function japaneseClock(time: number): string {
   return minute === 0 ? `${date.getHours()}時` : minute === 30 ? `${date.getHours()}時半` : `${date.getHours()}時${minute}分`
 }
 
-export function greetJapanese(japanese: Japanese, event: CalendarEvent | undefined, now: number): string | undefined {
+export function greetJapanese(japanese: Japanese, event: GreetingSchedule, now: number, hello = true): string | undefined {
   const at = new Date(now * 1000)
-  const morning = japanese.pickWay(PARTS.goodMorning, '天气.goodMorning', at)
-  const rest = event
+  const morning = hello ? japanese.pickWay(PARTS.goodMorning, '天气.goodMorning', at) : undefined
+  if (event === undefined)
+    return morning
+  const rest = event !== 'empty'
     ? japanese.pickWay(PARTS.firstThing.map(item => item.japanese), '天气.firstThing', at)?.replaceAll('{时间}', japaneseClock(event.start))
     : japanese.pickWay(PARTS.noSchedule.map(item => item.japanese), '天气.noSchedule', at)
   const out = [morning, rest].filter(Boolean).join('')
