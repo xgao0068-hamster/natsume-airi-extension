@@ -26,7 +26,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...actual, spawn: vi.fn(actual.spawn) }
 })
 
-function simulate(failure: 'throw' | 'spawn' | 'exit' | 'stall' | 'invalid' | 'one frame' | 'no pipes' | number) {
+function simulateHelper(failure: 'throw' | 'spawn' | 'exit' | 'stall' | 'invalid' | 'one frame' | 'no pipes' | number) {
   vi.useFakeTimers({ now: 0 })
   vi.spyOn(performance, 'now').mockImplementation(Date.now)
   cleanup.push(() => {
@@ -98,16 +98,21 @@ function simulate(failure: 'throw' | 'spawn' | 'exit' | 'stall' | 'invalid' | 'o
     return child
   }
   vi.mocked(spawn).mockImplementation(launch as unknown as typeof spawn)
-  const publish = vi.fn((_windows: WindowSnapshot) => Date.now())
-  const fault = vi.fn(() => Date.now())
-  const scanner = startWindowScanner('window-helper', publish, fault)
-  cleanup.push(scanner.stop)
   return {
-    starts, requests, scanner, publish, fault,
+    starts, requests,
     recover() { healthy = true },
     child: () => current,
     count: () => ({ live, peak }),
   }
+}
+
+function simulate(failure: Parameters<typeof simulateHelper>[0]) {
+  const helper = simulateHelper(failure)
+  const publish = vi.fn((_windows: WindowSnapshot) => Date.now())
+  const fault = vi.fn(() => Date.now())
+  const scanner = startWindowScanner('window-helper', publish, fault)
+  cleanup.push(scanner.stop)
+  return { ...helper, scanner, publish, fault }
 }
 
 describe('scanner retry timing', () => {
@@ -133,6 +138,27 @@ describe('scanner retry timing', () => {
     vi.advanceTimersByTime(200)
     expect(sim.starts.at(-1)).toBe(35_400)
     expect(sim.fault).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([5, 60])('reports one restart to the parent until stable recovery at %i Hz', (hz) => {
+    const sim = simulateHelper(2)
+    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() })
+    const body = startBody(port, 'window-helper')
+    cleanup.push(body.stop)
+    port.emit('message', { data: { v: 1, type: 'body.configure', tickHz: hz } })
+    const faults = () => port.postMessage.mock.calls.filter(([message]) =>
+      message.type === 'body.fault' && message.message === 'window-scan-restarting')
+
+    vi.advanceTimersByTime(30_000)
+    expect(sim.starts).toHaveLength(10)
+    expect(body.windows).toBeUndefined()
+    expect(faults()).toHaveLength(1)
+    sim.recover()
+    vi.advanceTimersByTime(6200)
+    expect(body.windows).toEqual([front])
+    sim.child().close()
+    expect(body.windows).toBeUndefined()
+    expect(faults()).toHaveLength(2)
   })
 
   it.each([[5, 2], [60, 2], [60, 12]])('backs off at %i Hz when each helper exits after %i replies', (hz, frames) => {
@@ -164,11 +190,13 @@ describe('scanner retry timing', () => {
     sim.child().close()
     vi.advanceTimersByTime(400)
     expect(sim.starts).toEqual([0, 200, 1599])
+    expect(sim.fault).toHaveBeenLastCalledWith(false)
     vi.advanceTimersByTime(1000)
     sim.scanner.poke()
     sim.child().close()
     vi.advanceTimersByTime(200)
     expect(sim.starts.at(-1)).toBe(2799)
+    expect(sim.fault).toHaveBeenLastCalledWith(true)
   })
 
   it('ignores a failed spawn without pipes if stopped before its error', () => {
@@ -386,7 +414,7 @@ describe('window snapshots', () => {
       })
     `, { mode: 0o755 })
     let publish: (windows: WindowSnapshot) => void = () => {}
-    let fail = () => {}
+    let fail: (reportRestart: boolean) => void = () => {}
     const scan: typeof startWindowScanner = (_executable, onChange, onFault) => {
       publish = onChange
       fail = onFault
@@ -419,7 +447,7 @@ describe('window snapshots', () => {
     send({ bounds: moved })
     publish([front])
     await expectUpdates(hidden, shown, hidden, hidden, { ...shown, bounds: moved })
-    fail()
+    fail(false)
     publish([front])
     await expectUpdates(hidden, shown, hidden, hidden, { ...shown, bounds: moved }, hidden, { ...shown, bounds: moved })
 
@@ -437,7 +465,7 @@ describe('window snapshots', () => {
 
   it('forgets the windows when the scanner fails, and takes her from a window to the Dock edge', () => {
     let publish: (windows: WindowSnapshot) => void = () => {}
-    let fail: () => void = () => {}
+    let fail: (reportRestart: boolean) => void = () => {}
     const scan: typeof startWindowScanner = (_executable, onChange, onFault) => {
       publish = onChange
       fail = onFault
@@ -462,12 +490,15 @@ describe('window snapshots', () => {
     send({ type: 'body.grab', x: 700, y: 300 })
     send({ type: 'body.release', vx: 0, vy: 0, windowX: 600, windowY: 202 })
     expect(lastFrame()).toMatchObject({ standingOn: { kind: 'window', windowId: 4 } })
-    fail()
+    fail(true)
     expect(body.windows).toBeUndefined()
     expect(lastFrame()).toMatchObject({ standingOn: { kind: 'dock' }, y: 602 })
     publish([ledge])
     send({ type: 'body.grab', x: 700, y: 300 })
     send({ type: 'body.release', vx: 0, vy: 0, windowX: 600, windowY: 202 })
     expect(lastFrame()).toMatchObject({ standingOn: { kind: 'window', windowId: 4 } })
+    fail(false)
+    expect(body.windows).toBeUndefined()
+    expect(lastFrame()).toMatchObject({ standingOn: { kind: 'dock' }, y: 602 })
   })
 })
