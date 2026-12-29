@@ -16,7 +16,7 @@ export const IDLE_SECONDS = 10
 const APPLE_MUSIC = 'com.apple.Music'
 const NETEASE = 'com.netease.163music'
 
-export function createMusic(ctx: WatchContext): Watcher {
+export function createMusic(ctx: WatchContext, changedTrack?: () => void): Watcher {
   /** The music applications that run. */
   let apps: readonly string[] = []
   /** The last message of Apple Music said that it plays. */
@@ -64,11 +64,16 @@ export function createMusic(ctx: WatchContext): Watcher {
     }
     misses = 0
     const next = reported ? now.track : undefined
+    // A different song after a pause is a start, while reopening the player
+    // can also be a start with no evidence of a different song.
+    const changed = next !== undefined && track !== undefined && next !== track
+    if (changed)
+      changedTrack?.()
     if (!playing) {
       playing = true
       tell(next !== undefined && next === track ? 'resume' : 'start')
     }
-    else if (next !== undefined && track !== undefined && next !== track) {
+    else if (changed) {
       tell('change')
     }
     track = next ?? track

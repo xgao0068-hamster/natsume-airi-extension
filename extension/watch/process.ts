@@ -106,7 +106,12 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
   let batteryTimer: ReturnType<typeof setInterval> | undefined
   let stopActivation: (() => void) | undefined
   let stopSources: (() => void)[] | undefined
-  const send = (message: WatchOutbound): void => port.postMessage(message)
+  let osuInFront = false
+  const send = (message: WatchOutbound): void => {
+    if (message.type === 'desk.osu')
+      osuInFront = message.screen !== 'none'
+    port.postMessage(message)
+  }
 
   let beatEpoch = 0
   let canFollow = false
@@ -117,6 +122,12 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
     beat: beat => send({ v: 1, type: 'desk.beat', epoch: beatEpoch, ...(beat ? { beat } : {}) }),
     state: state => send({ v: 1, type: 'desk.beat-state', epoch: beatEpoch, ...state }),
   })
+
+  const changedTrack = (): void => {
+    // Clear the stage beat before the music event can start another move.
+    if (!osuInFront)
+      beats.forget()
+  }
 
   const battery = (): void => {
     void system.readBattery().then((text) => {
@@ -240,7 +251,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       const text = JSON.stringify(stored)
       writing = writing.then(() => system.writeStored(text)).catch(() => send({ v: 1, type: 'desk.log', event: 'state-not-written' }))
     }
-    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, forgetSong: system.forgetSong, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, eventsHelper: system.eventsHelper, openLink: system.openLink, copy: system.copy })
+    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, changedTrack, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, forgetSong: system.forgetSong, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, eventsHelper: system.eventsHelper, openLink: system.openLink, copy: system.copy })
     save()
     for (const message of early.splice(0))
       handle(message)

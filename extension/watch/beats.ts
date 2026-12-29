@@ -329,6 +329,8 @@ export function createBeats(deps: BeatsDeps) {
   }
 
   return {
+    /** Drop the old grid and energy without interrupting the stream. */
+    forget,
     /** Explicit revocation bypasses the grace period, even during a pause. */
     allow(on: boolean): void {
       if (allowed === on)
