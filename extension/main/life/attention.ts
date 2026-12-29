@@ -18,6 +18,8 @@ export const FLICK_SPEED = 700
 export const TURN_AFTER_MS = 2500
 export const TURN_MIN_SIDE = 90
 export const TURN_YAW = 45
+/** Leave a band between facing front and turning to a side. */
+const FRONT_RADIUS = TURN_MIN_SIDE - STILL_RADIUS
 /** She does not turn to the same side again within this time. */
 export const SAME_SIDE_MS = 30_000
 /** How long the pointer is away before she turns back, and then from the blink to the turn. */
@@ -43,9 +45,15 @@ export interface AttentionHost {
 
 const clamp = (value: number): number => Math.max(-1, Math.min(1, value))
 
+function direction(x: number): number | undefined {
+  if (Math.abs(x) > TURN_MIN_SIDE)
+    return Math.sign(x)
+  return Math.abs(x) <= FRONT_RADIUS ? 0 : undefined
+}
+
 export class Attention {
   private last: (Offset & { at: number }) | undefined
-  private anchor: (Offset & { since: number }) | undefined
+  private anchor: (Offset & { since: number, returnBlinkAt?: number }) | undefined
   /** When she began to watch. */
   private since: number | undefined
   private yaw = 0
@@ -63,13 +71,17 @@ export class Attention {
     return this.since === undefined ? undefined : now - this.since
   }
 
-  /** She faces the front and forgets the pointer. */
-  release(now: number): void {
+  private faceFront(now: number): void {
     if (this.yaw !== 0) {
       this.turnedAt.set(Math.sign(this.yaw), now)
       this.yaw = 0
       this.host.turn(0)
     }
+  }
+
+  /** She faces the front and forgets the pointer. */
+  release(now: number): void {
+    this.faceFront(now)
     this.last = undefined
     this.anchor = undefined
     this.since = undefined
@@ -95,7 +107,11 @@ export class Attention {
       this.look(now, pointer, true)
       return
     }
-    if (!this.anchor || Math.hypot(pointer.x - this.anchor.x, pointer.y - this.anchor.y) > STILL_RADIUS)
+    const side = direction(pointer.x)
+    // A return blink belongs to this stay. Do not carry it across the buffer or a pause in watching.
+    const interrupted = this.anchor?.returnBlinkAt !== undefined && (!canTurn || (last && now - last.at > LOOK_MS))
+    if (!this.anchor || interrupted || Math.hypot(pointer.x - this.anchor.x, pointer.y - this.anchor.y) > STILL_RADIUS
+      || (this.yaw !== 0 && side !== direction(this.anchor.x)))
       this.anchor = { ...pointer, since: now }
     const still = now - this.anchor.since
     if (still >= STILL_MS)
@@ -105,18 +121,29 @@ export class Attention {
     this.look(now, pointer, false)
     if (!canTurn || still < TURN_AFTER_MS)
       return
-    const side = Math.abs(pointer.x) > TURN_MIN_SIDE ? Math.sign(pointer.x) : 0
-    if (side === 0 || side * TURN_YAW === this.yaw)
+    if (side === undefined || side * TURN_YAW === this.yaw)
       return
+    // Finish a return even if the other side becomes available during the blink.
+    if (this.anchor.returnBlinkAt !== undefined) {
+      if (now - this.anchor.returnBlinkAt < BLINK_LEAD_MS)
+        return
+      this.anchor.returnBlinkAt = undefined
+      this.faceFront(now)
+      this.crossedAt = now
+      return
+    }
     const before = this.turnedAt.get(side)
-    if (before !== undefined && now - before < SAME_SIDE_MS)
+    if (side === 0 || (before !== undefined && now - before < SAME_SIDE_MS)) {
+      if (this.yaw !== 0) {
+        this.anchor.returnBlinkAt = now
+        this.host.blink()
+      }
       return
+    }
     // From one side to the other: first to the front and a blink, then on.
     if (this.yaw !== 0) {
-      this.turnedAt.set(Math.sign(this.yaw), now)
-      this.yaw = 0
+      this.faceFront(now)
       this.crossedAt = now
-      this.host.turn(0)
       this.host.blink()
       return
     }
