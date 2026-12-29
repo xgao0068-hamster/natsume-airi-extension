@@ -38,12 +38,10 @@ export function stillDue(items: readonly Reminder[] | undefined, list: readonly 
   const out: Reminder[] = []
   const seen = new Set<string>()
   for (const item of list) {
-    let current: Reminder | undefined = item
-    if (items) {
-      current = items.find(other => other.id === item.id)
-      if (current?.due !== undefined && current.due > now)
-        current = undefined
-    }
+    const current = items
+      ? items.find(other => other.id === item.id && other.due !== undefined && !other.allDay
+        && other.due === item.due && other.due <= now)
+      : item
     if (current && !seen.has(current.id)) {
       seen.add(current.id)
       out.push(current)
@@ -80,6 +78,24 @@ export function createReminders(ctx: WatchContext): Watcher {
     replaying = false
   }
   const feed = createFeed<Reminder>(ctx, 'reminders', 'today', parseReminders, cancel)
+
+  // Retire stale waits under their original time, never under a replacement time.
+  const resume = (items: Reminder[] | undefined, list: Reminder[]): Reminder[] => {
+    const now = ctx.time.now()
+    const left = stillDue(items, list, now)
+    if (items) {
+      const kept = new Set(left.map(mark))
+      for (const item of list) {
+        const h = mark(item)
+        if (!kept.has(h)) {
+          busy.delete(h)
+          if (!ledger.isDone(h))
+            ledger.done(h, now)
+        }
+      }
+    }
+    return left
+  }
 
   const away = (): boolean => ctx.locked() || ctx.idle() > AWAY_SECONDS
   const gaming = (): boolean => ctx.flags().game === true
@@ -168,7 +184,7 @@ export function createReminders(ctx: WatchContext): Watcher {
       return mine !== generation || notified || gone ? undefined : `到点了：${bodyOf(group)}`
     }
     const narrow = (items: Reminder[] | undefined): boolean => {
-      const left = stillDue(items, group, ctx.time.now())
+      const left = resume(items, group)
       if (left.length === 0)
         return false
       group = left
@@ -272,7 +288,7 @@ export function createReminders(ctx: WatchContext): Watcher {
         replaying = false
         if (away() || gaming())
           return
-        const list = stillDue(items, missed, ctx.time.now()).filter(item => !ledger.isDone(mark(item)))
+        const list = resume(items, missed).filter(item => !ledger.isDone(mark(item)))
         for (const item of missed)
           busy.delete(mark(item))
         missed = []
@@ -302,11 +318,10 @@ export function createReminders(ctx: WatchContext): Watcher {
     feed.read((items) => {
       if (mine !== generation)
         return
-      const [current] = stillDue(items, [item], ctx.time.now())
+      const [current] = resume(items, [item])
       busy.delete(h)
-      if (!current)
-        return ledger.done(h, ctx.time.now())
-      fire(current)
+      if (current)
+        fire(current)
     })
   }
 
