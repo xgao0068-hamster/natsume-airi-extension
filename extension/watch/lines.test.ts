@@ -43,7 +43,7 @@ describe('her lines', () => {
   })
 
   it('has the lines of sitting, the battery, and the network', () => {
-    expect(lines.sit(50)).toBe('坐了 50 分钟了。站起来走两步。')
+    expect(lines.sit(50)).toBe('都坐了 50 分钟了。起来走走？')
     expect(lines.battery(20)).toBe('电量 20%。去插电。')
     expect(lines.battery(10)).toBe('10% 了，再不插就关机了。')
     expect(lines.battery('ac')).toBe('……接上了。')
@@ -72,7 +72,7 @@ describe('her lines', () => {
     expect(teaTime(16 * 60 + 29)).toBe(true)
     expect(teaTime(16 * 60 + 30)).toBe(false)
     expect(teaTime(10 * 60)).toBe(false)
-    expect(lines.t('tea.sit')).toBe('……泡了红茶。站起来，过来喝。')
+    expect(lines.t('tea.sit')).toBe('红茶好了。起来陪我喝一杯？')
   })
 
   it('takes the last event outside, with a place, that ended while you were away', () => {
@@ -104,7 +104,7 @@ describe('her lines', () => {
     expect(changed.fix('……开始了。我在旁边看书。')).toBe('开始吧。')
     expect(changed.fix('不是任何一句')).toBe('不是任何一句')
     changed.overrides = {}
-    expect(changed.sit(50)).toBe('坐了 50 分钟了。站起来走两步。')
+    expect(changed.sit(50)).toBe('都坐了 50 分钟了。起来走走？')
   })
 })
 

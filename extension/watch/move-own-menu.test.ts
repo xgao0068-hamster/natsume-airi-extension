@@ -40,7 +40,7 @@ describe('the tea of the menu', () => {
   it('has her word and a card to clink cups, and she smiles at it', () => {
     const r = rig({ items: ['sitting'] })
     r.handle({ v: 1, type: 'desk.event', name: 'tea-menu' })
-    expect(r.said()).toMatchObject([{ kind: 'tea', text: '……泡好了。喝吧，不苦。', voiced: true }])
+    expect(r.said()).toMatchObject([{ kind: 'tea', text: '给，红茶。尝尝？', voiced: true }])
     // As `natsume-desktop_spec.lua:541`: no pour.
     expect(r.said()[0]!.pose).toBeUndefined()
     const card = r.said()[0]!.card!

@@ -121,7 +121,7 @@ describe('sitting and bedtime', () => {
     expect(t.said()).toEqual([])
     t.pass(10, REST)
     expect(t.said()).toMatchObject([{ kind: 'sit', pose: 'stretch' }])
-    expect(t.texts()[0]).toMatch(new RegExp('^坐了 5\\d 分钟了。站起来走两步。$'))
+    expect(t.texts()[0]).toMatch(new RegExp('^都坐了 5\\d 分钟了。起来走走？$'))
   })
 
   it('says it at a change of application too', () => {
@@ -160,7 +160,7 @@ describe('sitting and bedtime', () => {
     const t = rig({ now: at(14), items: ['sitting'] })
     t.pass(51 * 60, WORK)
     t.pass(10, REST)
-    expect(t.said()).toMatchObject([{ pose: 'pourTea', text: '……泡了红茶。站起来，过来喝。' }])
+    expect(t.said()).toMatchObject([{ pose: 'pourTea', text: '红茶好了。起来陪我喝一杯？' }])
     expect(t.stored.state.teaDay).toBe('2026-11-02')
     t.pass(51 * 60, WORK)
     t.pass(10, REST)
