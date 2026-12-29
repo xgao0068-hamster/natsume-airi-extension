@@ -125,7 +125,7 @@ it("催睡：带不带明天的日程", function()
 end)
 
 it("久坐、电量、网络", function()
-  eq(L.sit(50), "坐了 50 分钟了。站起来走两步。")
+  eq(L.sit(50), "都坐了 50 分钟了。起来走走？")
   eq(L.battery(20), "电量 20%。去插电。")
   eq(L.battery(10), "10% 了，再不插就关机了。")
   eq(L.battery("ac"), "……接上了。")
@@ -256,7 +256,7 @@ end)
 T.section("第四批：陪你专注、脸朝鼠标、下雨")
 
 it("专注：台词、口令里的分钟数", function()
-  eq(L.studyStart, "……开始了。我在旁边看书。"); eq(L.studyDone(25), "25 分钟到了。推进了多少？"); eq(L.studyStop, "嗯。")
+  eq(L.studyStart, "……开始了。我在旁边看书。"); eq(L.studyDone(25), "25 分钟到了。做到哪儿了？"); eq(L.studyStop, "嗯。")
   eq(L.studyMinutes("专注半小时"), 30); eq(L.studyMinutes("专注二十五分钟"), 25); eq(L.studyMinutes("专注 50"), 50)
   eq(L.studyMinutes("专注一小时"), 60); eq(L.studyMinutes("专注十分钟"), 10); eq(L.studyMinutes("专注一下"), 25)
 end)
@@ -399,7 +399,7 @@ T.section("第七批后五条：红茶、出门回来、相处天数、节气、
 
 it("红茶：14:30–16:30 才换", function()
   ok(L.teaTime(14 * 60 + 30)); ok(L.teaTime(16 * 60 + 29)); ok(not L.teaTime(16 * 60 + 30)); ok(not L.teaTime(10 * 60))
-  eq(L.teaSit, "……泡了红茶。站起来，过来喝。")
+  eq(L.teaSit, "红茶好了。起来陪我喝一杯？")
 end)
 
 it("出门回来：离开时结束的、有地点、不是线上会议的日程，取最后结束的", function()
@@ -440,7 +440,7 @@ it("改台词：改字、关掉、占位符照填；固定那几句经 fix 也�
   for _, l in ipairs(list) do if l.key == "net.down" then found = l end end
   ok(found.off)
   L.overrides = {}
-  eq(L.sit(50), "坐了 50 分钟了。站起来走两步。")
+  eq(L.sit(50), "都坐了 50 分钟了。起来走走？")
 end)
 
 T.section("下载、截图")

@@ -1,12 +1,32 @@
 /** The cases of `hammerspoon/plugins/natsume/ja_spec.lua`, so one Chinese line gets the same Japanese. */
 import { describe, expect, it } from 'vitest'
 
+import { Lines } from '../watch/lines'
 import { Japanese, LINES, luaPattern } from './ja'
 
 const at = (hour: number, minute = 0) => () => new Date(2026, 10, 7, hour, minute)
 const fixed = (hour = 12) => new Japanese({ vary: () => false, now: at(hour) })
 
 describe('whole sentences', () => {
+  it('voices only the two tea lines and the timed focus question among break reminders', () => {
+    const ja = fixed()
+    const lines = new Lines()
+    expect(ja.say(lines.t('tea.sit')!)).toBe('紅茶、淹れたよ。ちょっと立って、一緒に飲まない？')
+    expect(ja.say(lines.t('tea.menu')!)).toBe('はい、紅茶。飲んでみて？')
+    expect(ja.say(lines.t('study.done', { minutes: 25 })!)).toBe('25分たったよ。どこまで進んだ？')
+    expect(ja.say(lines.sit(50)!)).toBeUndefined()
+    expect(ja.say(lines.t('notice.rough')!)).toBeUndefined()
+
+    // Saved overrides can still contain the previous defaults.
+    lines.overrides = {
+      'tea.sit': '……泡了红茶。站起来，过来喝。',
+      'tea.menu': '……泡好了。喝吧，不苦。',
+      'study.done': '{分钟} 分钟到了。推进了多少？',
+    }
+    for (const key of Object.keys(lines.overrides))
+      expect(ja.say(lines.t(key, { minutes: 25 })!), key).toBeUndefined()
+  })
+
   it('says the line of the table, and ignores ASCII white space around it', () => {
     const ja = fixed()
     expect(ja.say('好了。')).toBe('できたよ。')
