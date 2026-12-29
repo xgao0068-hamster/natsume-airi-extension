@@ -12,6 +12,8 @@ export const IDLE_SCAN_HZ = 5
 const MAX_SCAN_HZ = 60
 const SCAN_TIMEOUT_MS = 750
 const RETRY_MS = 200
+const MAX_RETRY_MS = 5000
+const STABLE_MS = 1000
 const MAX_SNAPSHOT_BYTES = 128 * 1024
 
 function coordinate(min: number) {
@@ -36,7 +38,11 @@ export const windowSnapshotChannel = defineChannel(
   MAX_SNAPSHOT_BYTES,
 )
 
-/** The callback runs in the body process on the first sample and when geometry or order changes. */
+/**
+ * Publish the first sample and changes in geometry or order in the body process.
+ * A fault invalidates published windows until a replacement answers twice.
+ * Only sustained replies reset the retry delay, regardless of the polling rate.
+ */
 export function startWindowScanner(
   executable: string,
   onChange: (windows: WindowSnapshot) => void,
@@ -50,7 +56,8 @@ export function startWindowScanner(
   let nextAt = 0
   let previousLine: string | undefined
   let stopped = false
-  let failed = false
+  let retryMs = RETRY_MS
+  let unavailable = false
   // A look was asked for while one was on the way.
   let again = false
 
@@ -58,9 +65,11 @@ export function startWindowScanner(
     return spawn(executable, ['--stream', String(process.pid)], { stdio: ['pipe', 'pipe', 'ignore'] })
   }
 
-  function reportFault() {
-    if (!failed) {
-      failed = true
+  function retry() {
+    timer = setTimeout(start, retryMs)
+    retryMs = Math.min(retryMs * 2, MAX_RETRY_MS)
+    if (!unavailable) {
+      unavailable = true
       onFault()
     }
   }
@@ -68,7 +77,7 @@ export function startWindowScanner(
   function request() {
     timer = undefined
     const current = child
-    if (!current)
+    if (!current?.stdin || !current.stdout || current.killed)
       return
     requestedAt = performance.now()
     nextAt += 1000 / hz
@@ -98,13 +107,42 @@ export function startWindowScanner(
     if (stopped)
       return
 
-    const current = launch()
+    let current: ReturnType<typeof launch>
+    try {
+      current = launch()
+    }
+    catch {
+      retry()
+      return
+    }
+    let firstReplyAt: number | undefined
+    let pending: WindowSnapshot | undefined
     const lines = new LineBuffer(MAX_SNAPSHOT_BYTES, true)
     child = current
+    const finish = () => {
+      if (child !== current)
+        return
+      child = undefined
+      clearTimeout(timer)
+      clearTimeout(timeout)
+      timeout = undefined
+      previousLine = undefined
+      again = false
+      retry()
+    }
+    current.once('close', finish)
     current.on('error', () => {
-      // Spawn failures also emit close. Retry after the old streams are gone.
+      // A failed spawn may have neither pipes nor a process to wait for.
+      // Ignore its eventual close once the retry has been scheduled.
+      if (current.pid === undefined)
+        finish()
     })
-    current.stdin.on('error', () => current.kill('SIGKILL'))
+    current.stdin?.on('error', () => current.kill('SIGKILL'))
+    if (!current.stdin || !current.stdout) {
+      if (current.pid !== undefined)
+        current.kill('SIGKILL')
+      return
+    }
     current.stdout.on('data', (chunk: Buffer) => {
       if (child !== current || current.killed)
         return
@@ -122,9 +160,20 @@ export function startWindowScanner(
             return
           }
           previousLine = event.text
-          onChange(parsed.value)
+          pending = parsed.value
         }
-        failed = false
+        const now = performance.now()
+        const first = firstReplyAt === undefined
+        firstReplyAt ??= now
+        if (now - firstReplyAt >= STABLE_MS)
+          retryMs = RETRY_MS
+        // After a fault, wait for a second response before restoring docking.
+        // An empty acknowledgement confirms the first snapshot is still current.
+        if (pending && (!first || !unavailable)) {
+          unavailable = false
+          onChange(pending)
+          pending = undefined
+        }
         if (stopped)
           return
         if (again)
@@ -132,18 +181,6 @@ export function startWindowScanner(
         else
           scheduleRequest()
       }
-    })
-    current.once('close', () => {
-      if (child !== current)
-        return
-      child = undefined
-      clearTimeout(timer)
-      clearTimeout(timeout)
-      timeout = undefined
-      previousLine = undefined
-      again = false
-      timer = setTimeout(start, RETRY_MS)
-      reportFault()
     })
     nextAt = performance.now()
     request()
