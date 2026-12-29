@@ -769,16 +769,43 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     const name = `${c.file} · ${c.item}`, d = c.comparison;
     if (!d || searching) return item(name, `两台改了这一项 · 这台 ${c.mine} · 另一台 ${c.theirs}`, buttons);
     const first = value => esc(value || '（已结束）');
-    const label = value => first(({ ' ': '空格', '\n': '换行', '\t': '制表符' })[value] || value);
-    const full = ([before, change, after]) => `<div>${esc(before)}<mark>${first(change)}</mark>${esc(after)}</div>`;
-    const hint = `<div class="sync-compare"><div class="sync-pair"><div>这台 · ${esc(c.mine)}</div><div>另一台 · ${esc(c.theirs)}</div></div>` +
-      `<details><summary>对照全文 · 首处不同是第 ${esc(d.position)} 个字符（这台 <mark>${label(d.mine[1])}</mark>，另一台 <mark>${label(d.theirs[1])}</mark>）</summary>` +
-      `<div class="sync-pair">${full(d.mine)}${full(d.theirs)}</div></details></div>`;
+    const placeholder = text => ['（空）', '（删掉了）', '（回到默认）', '""'].includes(text);
+    const label = (text, value) => {
+      if (placeholder(text)) return text === '""' ? '空字符串' : esc(text);
+      return first(({ ' ': '空格', '\n': '换行', '\t': '制表符' })[value] || value);
+    };
+    const full = (text, [before, change, after]) => {
+      const content = placeholder(text) ? `<mark>${esc(text)}</mark>` : `${esc(before)}<mark>${first(change)}</mark>${esc(after)}`;
+      return `<div class="sync-pane" tabindex="0">${content}</div>`;
+    };
+    const hint = `<div class="sync-compare" data-sync-id="${esc(c.id)}"><div class="sync-pair"><div>这台 · ${esc(c.mine)}</div><div>另一台 · ${esc(c.theirs)}</div></div>` +
+      `<details><summary>对照全文 · 首处不同是第 ${esc(d.position)} 个字符（这台 <mark>${label(c.mine, d.mine[1])}</mark>，另一台 <mark>${label(c.theirs, d.theirs[1])}</mark>）</summary>` +
+      `<div class="sync-pair">${full(c.mine, d.mine)}${full(c.theirs, d.theirs)}</div></details></div>`;
     return item(name, '两台改了这一项', buttons, null, null, null, { hint });
+  }
+  // Conflict ids cover the path and both complete values. Keep offsets only across
+  // consecutive renders of the same comparison, never in the saved settings.
+  const comparisons = () => $.querySelectorAll('.sync-compare details');
+  const restored = new WeakSet();
+  function drawPage(html) {
+    const offsets = new Map();
+    for (const details of comparisons()) {
+      if (details.open)
+        offsets.set(details.parentElement.dataset.syncId, [...details.querySelectorAll('.sync-pane')].map(p => p.scrollTop));
+    }
+    $.innerHTML = html;
+    for (const details of comparisons()) {
+      const saved = offsets.get(details.parentElement.dataset.syncId);
+      if (!saved) continue;
+      restored.add(details);
+      details.open = true;
+      details.querySelectorAll('.sync-pane').forEach((pane, i) => { pane.scrollTop = saved[i]; });
+    }
   }
   // Scroll only the two text panes, leaving the choice buttons in place.
   $.addEventListener('toggle', e => {
-    if (!e.target.open || !e.target.matches('.sync-compare details')) return;
+    // Setting open during a redraw queues a toggle after the offsets are restored.
+    if (restored.delete(e.target) || !e.target.open || !e.target.matches('.sync-compare details')) return;
     for (const mark of e.target.querySelectorAll('.sync-pair mark')) {
       const pane = mark.parentElement;
       pane.scrollTop = mark.offsetTop - pane.clientHeight / 2;
@@ -1109,7 +1136,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     const back = from ? `<div class="items"><div class="item" data-find="jumpBack"><div class="nm">从「${esc(there)}」跳过来<small>Esc 也能回去</small></div>` +
       `<div class="ctl"><button class="btn" data-act="jumpBack">回到「${esc(there)}」</button></div></div></div>` : '';
     const body = arr(cur.groups).map(g => groupHtml(g, here)).join('');   // 先画各组：记下画了哪些行，冲突落不到行上的才放页顶
-    $.innerHTML = pageHtml(cur.title, cur.note, back + settingConflicts() + body);
+    drawPage(pageHtml(cur.title, cur.note, back + settingConflicts() + body));
   }
   // 切页：右边换成那一页、回到顶；告诉 Lua 记下来，下次打开回到这页
   document.getElementById('side').addEventListener('click', e => {
@@ -1505,6 +1532,8 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
   // 这一行「做一下」：开关、选项轮着换；数字、文字框进去改；不然按第一个按钮 / 链接。
   // 开关和按钮在同一行（插件页的「改一改」）：␣ 切开关、↩ 按按钮
   function kbAct(row, back, enter) {
+    // A row shortcut must never choose a side. Focused buttons activate natively.
+    if (row.querySelector('[data-sync]')) return;
     if (row.classList.contains('wkb')) { const g = $.querySelector(`[data-w="${wSel.ring}:${wSel.i}"]`); if (g && g.focus) g.focus(); return; }   // 快捷轮盘那行：焦点进选中的格子
     // 行内提示里有按钮（PRO-663：去打开、去配密钥、保留哪边）：↩ 按它，␣ 照旧切开关、进框。数字框那行 ↩ 本来是进框，有提示时让给按钮
     if (enter) { const h = row.querySelector('.hint button.btn:not([disabled])'); if (h) return h.click(); }
@@ -1584,6 +1613,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       return;
     }
     if (e.metaKey && (e.key === 'w' || e.key === 'W')) { post({ type: 'close' }); e.preventDefault(); return; }
+    if (e.target?.closest?.('.sync-pane') && [' ', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     let control = e.target?.closest?.('button, a[href], input[type=range], .sync-compare summary');
     // 焦点还留在目录链接上，键盘却在右栏：这一下归右栏选着的行，先把目录链接的焦点放掉（PRO-662 黑盒退回第 10 步）。
     // 鼠标点过的搜索结果（a[data-hit]）不在这里改：↩ ␣ 照旧再跳一次那条结果
@@ -1740,7 +1770,9 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     patch(part) { Object.assign(S, part); redraw(); },
     // 关了再开（PRO-662 验收退回）：关面板只是把窗口藏起来，页面还是这一个。这次打开里展开的「高级」、跳转的「回到」只算这一次，
     // 重开时 Lua 先调这里清掉（「高级」又收着，Esc 不再跳回原页、直接关面板）；停在哪页照旧，接着送来的整份状态再画
-    opened() { advOpen.clear(); advShut.clear(); jumpBack = null; if (S) redraw(); },   // 先在窗口亮出来之前画掉展开的「高级」和「回到」
+    opened() {
+      for (const details of comparisons()) details.open = false;
+      advOpen.clear(); advShut.clear(); jumpBack = null; if (S) redraw(); },   // 先在窗口亮出来之前画掉展开的「高级」和「回到」
   };
   post({ type: 'ready' });
 })();
