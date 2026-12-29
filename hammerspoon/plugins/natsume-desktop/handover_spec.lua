@@ -490,6 +490,36 @@ it("设置：原样给扩展，默认和这边一样", function()
   same(c.lineOverrides, { sit = "起来。" })
 end)
 
+it("only the greeting skips a cached answer and waits for the calendar", function()
+  local w = fakeD(at(8))
+  local remote, reply, reads = R.new(w.D), nil, 0
+  local answers = {}
+  w.services.calendar = { events = function(cb, fresh)
+    reads = reads + 1
+    if not fresh then cb({ { start = at(9) } }) end
+    reply = cb
+  end }
+  local function ask(what)
+    answers = {}
+    remote.facts(what, function(f) answers[#answers + 1] = f.events and f.events[1].start or false end)
+  end
+  ask("greet")
+  same(answers, {})
+  reply({ { start = at(10) } })
+  same(answers, { at(10) })
+  ask("greet")
+  reply(nil, "timeout")
+  same(answers, { false })
+  ask("greet")
+  reply({})
+  same(answers, { false })
+  for _, what in ipairs({ "back", "bed" }) do
+    ask(what)
+    same(answers, { at(9) })
+  end
+  eq(reads, 5)
+end)
+
 it("问到时给：打招呼和回来给日程；催睡还给今天的账、微信是不是在前台", function()
   local w = fakeD(at(0, 40, 3), nil, {})
   w.D.tally = function() return "今天专注了 75 分钟。" end

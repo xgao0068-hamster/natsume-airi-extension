@@ -129,6 +129,7 @@ export class Host {
   private readonly asks = new Map<number, (facts: Facts | undefined) => void>()
   private askCount = 0
   private remoteCalendarRevision = 0
+  private calendarRevoked = false
   private readonly acted = new Map<string, number>()
   private nag = { sit: false, meal: false }
   /** What a click does after the newest line that asks for one. */
@@ -546,9 +547,12 @@ export class Host {
           else
             this.ready.delete(item)
           // It is told anew when it comes back.
-          if (!on) {
+          if (!on)
             this.told.delete(item)
-            if (item === 'calendar')
+          // A calendar that never took over says nothing about the sender's access.
+          if (item === 'calendar') {
+            this.calendarRevoked = !on
+            if (!on)
               this.remoteCalendarRevision++
           }
           if (alive())
@@ -729,13 +733,12 @@ export class Host {
       if (this.asks.delete(id))
         callback(undefined)
     })
-    const revision = this.remoteCalendarRevision
+    const revision = this.calendarRevoked ? undefined : this.remoteCalendarRevision
     this.asks.set(id, (facts) => {
       stop()
       if (what === 'greet' && facts?.events) {
         // A reply cannot undo a loss of access already seen here.
-        const calendar = this.watchers.get('calendar')
-        const eventsCurrent = () => revision === this.remoteCalendarRevision && (!calendar || this.ready.has('calendar'))
+        const eventsCurrent = () => revision === this.remoteCalendarRevision
         return callback({ ...facts, eventsCurrent })
       }
       callback(facts)

@@ -34,7 +34,7 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
         const event = firstEvent(events, now, until)
         const tomorrowEnd = midnight.setDate(midnight.getDate() + 1) / 1000
         const empty = events && events.length < MAX_FACT_EVENTS && events.every(item =>
-          item.start >= until && item.start < tomorrowEnd && (item.end === undefined || item.end > item.start))
+          item.start >= until && item.start < tomorrowEnd && (item.end === undefined || item.end >= item.start))
         // Both languages use the same decision at the moment the gate opens.
         let schedule: GreetingSchedule
         const text = (): string | undefined => {
@@ -44,7 +44,7 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
             return undefined
           schedule = undefined
           if (today === day && facts?.eventsCurrent?.()) {
-            if (event && event.start > at && (event.end === undefined || event.end > event.start))
+            if (event && event.start > at && (event.end === undefined || event.end >= event.start))
               schedule = event
             else if (empty && ctx.lines.t('greet.noEvent'))
               schedule = 'empty'

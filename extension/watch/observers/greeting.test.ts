@@ -1,8 +1,9 @@
 import type { RigOptions } from '../test-support'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { MAX_FACT_EVENTS } from '../../shared/desk'
+import { Japanese } from '../../voice/ja'
 import { agendaRig, flush } from '../agenda-test-support'
 import { at, rig } from '../test-support'
 
@@ -183,6 +184,70 @@ describe('the calendar in the morning greeting', () => {
     r.hs()
     await r.step(5)
     check(r)
+  })
+
+  it('accepts a fresh remote result before local handover', async () => {
+    const r = await local({ agenda: { access: 'denied' }, told: false })
+    r.hs()
+    r.away(60)
+    await r.step(2)
+    r.facts({ events: [first] })
+    expect(r.of('desk.ask')).toHaveLength(1)
+    check(r, 0, '……早。第一件事是 10:00 的示例甲。', new RegExp('10時'))
+  })
+
+  it.each([1, 14])('shares a read started %i seconds before unlock only within its deadline', async (age) => {
+    const r = await local({ agenda: { events: [] } })
+    r.system('lock')
+    r.time.advance(300)
+    r.agenda.events = [first]
+    r.idle(5, true)
+    r.time.advance(age)
+    r.system('unlock')
+    r.time.advance(2)
+    await flush()
+    if (age === 1)
+      check(r, 2, '……早。第一件事是 10:00 的示例甲。', new RegExp('10時'))
+    else
+      check(r)
+  })
+
+  it.each(['local', 'remote'])('allows a zero duration but not a reversed interval: %s', async (source) => {
+    for (const end of [first.start, first.start - 1]) {
+      const event = { ...first, end }
+      const r = await local({ agenda: { events: [event] } })
+      if (source === 'remote')
+        r.hs()
+      r.away(60)
+      await r.step(2)
+      if (source === 'remote')
+        r.facts({ events: [event] })
+      if (end === first.start)
+        check(r, 2, '……早。第一件事是 10:00 的示例甲。', new RegExp('10時'))
+      else
+        check(r)
+    }
+  })
+
+  it('keeps the greeting and its follow-up if delayed Japanese fails', async () => {
+    const r = await local({ items: ['unlock', 'calendar', 'reminders', 'morning'], state: { firstDay: '2026-10-27' }, config: { speak: true } })
+    r.agenda.fails.events = 'timeout'
+    r.away(60)
+    await r.step(2, 0)
+    expect(r.said()).toEqual([])
+    const voice = vi.spyOn(Japanese.prototype, 'pickWay').mockImplementationOnce(() => { throw new Error(first.title) })
+    try {
+      await r.step(15)
+      expect(voice).toHaveBeenCalledOnce()
+      expect(r.said()).toMatchObject([{ kind: 'greet', pose: 'wave', text: '……早。', voiced: false }, { kind: 'days' }])
+      expect(r.said()[0]!.japanese).toBeUndefined()
+      expect(r.logs()).not.toContain(first.title)
+      expect(r.running()).toContain('unlock')
+      expect(r.of('desk.mark').filter(m => m.key === 'greetDay')).toHaveLength(1)
+    }
+    finally {
+      voice.mockRestore()
+    }
   })
 
   it('respects overrides, including a muted part and a completely disabled bubble', async () => {

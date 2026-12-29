@@ -46,7 +46,6 @@ export function createCalendar(ctx: WatchContext): Watcher {
   let ownedAt: number | undefined
 
   let listedUntil = 0
-  let wokeAt = 0
   let complete = false
   // The queue or session owns each candidate. A dropped line leaves no calendar history.
   const candidates = new Set<WeakRef<{ observe: (events: AgendaEvent[], started: number) => boolean }>>()
@@ -84,7 +83,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
     // A missing or partially parsed list is not evidence of a free day.
     complete = Array.isArray(data.items) && data.items.length === events.length
       && data.items.every(item => item.allDay === undefined || typeof item.allDay === 'boolean')
-      && events.every(event => event.end !== undefined && event.end > event.start)
+      && events.every(event => event.end !== undefined && event.end >= event.start)
     for (const ref of candidates) {
       if (!ref.deref()?.observe(events, started))
         candidates.delete(ref)
@@ -327,7 +326,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
       }
     },
     woke() {
-      wokeAt = ctx.time.now()
+      // Start a new read or join the one still in flight. Neither uses a completed snapshot.
       feed.read()
     },
     events(done, greeting) {
@@ -338,7 +337,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
           const started = feed.confirmedAt
           const now = ctx.time.now()
           return mine === generation && ctx.agenda.owned() && complete && feed.items === items
-            && started !== undefined && started >= wokeAt && dayKey(started) === dayKey(now)
+            && started !== undefined && dayKey(started) === dayKey(now)
             && now >= started && now - started < REFRESH_SECONDS
         }
         if (greeting && !current())

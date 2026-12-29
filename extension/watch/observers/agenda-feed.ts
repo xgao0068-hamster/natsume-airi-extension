@@ -19,7 +19,7 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
   let checkedAt: number | undefined
   let generation = 0
   let changed = false
-  let succeeded = false
+  let confirmedInTime = false
 
   const answer = (now: T[] | undefined): void => {
     const all = waiting ?? []
@@ -46,12 +46,12 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
     const mine = ++generation
     const started = ctx.time.now()
     readAt = started
-    succeeded = false
+    confirmedInTime = false
     ctx.agenda.run([command], READ_TIMEOUT_MS, (result) => {
       if (mine !== generation)
         return
       if (result.ok) {
-        succeeded = true
+        confirmedInTime = ctx.time.now() - started < READ_TIMEOUT_MS / 1000
         changed = false
         items = parse(result.data, started)
         return answer(items)
@@ -105,7 +105,7 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
     },
     /** A failed refresh leaves items for other uses, but cannot confirm a greeting. */
     get confirmedAt() {
-      return ready && succeeded && !changed && !waiting ? readAt : undefined
+      return ready && confirmedInTime && !changed && !waiting ? readAt : undefined
     },
     /** Join a refresh without starting one or retrying a failure. */
     latest(done: (items: T[] | undefined) => void): void {
