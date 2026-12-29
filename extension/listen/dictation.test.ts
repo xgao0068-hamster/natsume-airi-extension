@@ -18,6 +18,8 @@ function setup() {
     board: { text: '原来的剪贴板', temporary: false } as Board,
     count: 1,
     readable: true,
+    rejectWrite: false,
+    afterClear: undefined as (() => void) | undefined,
     /** The request that gets no answer. The work behind it is done all the same. */
     failing: undefined as 'same' | 'write' | 'paste' | undefined,
     /** Runs while the copy of the clipboard is made. */
@@ -25,6 +27,7 @@ function setup() {
   }
   const targets = new Map<number, string>()
   const snapshots = new Map<number, Board>()
+  const owned = new Map<number, number>()
   let last = 0
   const copy = (text: string, temporary = false): void => {
     state.board = { text, temporary }
@@ -53,16 +56,22 @@ function setup() {
       snapshots.set(++last, { ...state.board })
       return { id: last, count: state.count }
     },
-    write: async (text, expected) => {
+    write: async (text, expected, snapshot) => {
       if (expected !== undefined && expected !== state.count)
         return undefined
-      copy(text, expected !== undefined)
+      copy(state.rejectWrite ? '' : text, expected !== undefined)
+      if (snapshot !== undefined)
+        owned.set(snapshot, state.count)
+      if (state.rejectWrite) {
+        state.afterClear?.()
+        return undefined
+      }
       fail('write')
       return state.count
     },
-    restore: async (snapshot, expected) => {
+    restore: async (snapshot) => {
       const saved = snapshots.get(snapshot)
-      if (!saved || state.count !== expected)
+      if (!saved || state.count !== owned.get(snapshot))
         return false
       state.board = { ...saved }
       state.count += 1
@@ -85,6 +94,7 @@ function setup() {
     log: (event, fields) => logs.push({ event, fields }),
   })
   const rig = {
+    desk,
     time,
     calls,
     logs,
@@ -191,12 +201,42 @@ describe('dictation', () => {
     expect(rig.offered()).toEqual(['pending 自己选去向 no field 没认出输入框，没有自动贴'])
   })
 
-  it('says so when the clipboard cannot be kept', async () => {
+  it.each(['unreadable', 'changed', 'rejected', 'interrupted'])('offers multiline text when the clipboard is %s', async (failure) => {
     const rig = setup()
-    rig.state.readable = false
-    await rig.type('写不了')
-    expect(rig.calls).toEqual(['note 暂时写不了剪贴板'])
-    expect(rig.state.board.text).toBe('原来的剪贴板')
+    const text = '第一行\n第二行'
+    rig.state.readable = failure !== 'unreadable'
+    rig.state.rejectWrite = failure === 'rejected' || failure === 'interrupted'
+    if (failure === 'changed') {
+      const write = rig.desk.write
+      rig.desk.write = async (...args) => {
+        rig.copy('新内容')
+        return write(...args)
+      }
+    }
+    if (failure === 'interrupted')
+      rig.state.afterClear = () => rig.copy('新内容')
+    await rig.type(text)
+    await rig.later()
+    expect(rig.pastes()).toEqual([])
+    expect(rig.state.board.text).toBe(['changed', 'interrupted'].includes(failure) ? '新内容' : '原来的剪贴板')
+    expect(rig.snapshots.size).toBe(0)
+    expect(rig.offered()).toEqual([`pending ${text} field 剪贴板暂时不可用，没有自动贴`])
+    expect(rig.logs).toEqual([])
+  })
+
+  it('never treats a competing copy as a timed-out write', async () => {
+    const rig = setup()
+    const write = rig.desk.write
+    rig.desk.write = async (...args) => {
+      rig.copy('新内容')
+      await write(...args)
+      // Lose the reply after the helper rejected the write.
+      throw new Error('helper-timeout')
+    }
+    await rig.type('明天开会')
+    await rig.later()
+    expect(rig.state.board.text).toBe('新内容')
+    expect(rig.snapshots.size).toBe(0)
   })
 
   it('logs the number of characters and never the words', async () => {

@@ -274,8 +274,8 @@ export function startHost(system: ListenSystem) {
     same: async target => helperNow().desk.same(target),
     count: async () => helperNow().desk.count(),
     save: async () => helperNow().desk.save(),
-    write: async (text, expected) => helperNow().desk.write(text, expected),
-    restore: async (snapshot, expected) => helperNow().desk.restore(snapshot, expected),
+    write: async (text, expected, snapshot) => helperNow().desk.write(text, expected, snapshot),
+    restore: async snapshot => helperNow().desk.restore(snapshot),
     drop: async snapshot => helperNow().desk.drop(snapshot),
     paste: async target => helperNow().desk.paste(target),
   }

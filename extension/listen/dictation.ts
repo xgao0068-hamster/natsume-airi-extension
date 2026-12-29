@@ -38,9 +38,9 @@ export interface TypingDesk {
    * Writes text and returns the new change counter. With `expected` it writes only while the counter is that,
    * and marks the text as temporary for the clipboard history.
    */
-  write: (text: string, expected?: number) => Promise<number | undefined>
-  /** Puts a copy back, only while the counter is `expected`. */
-  restore: (snapshot: number, expected: number) => Promise<boolean>
+  write: (text: string, expected?: number, snapshot?: number) => Promise<number | undefined>
+  /** Restores only if the helper still owns the change made with this snapshot. */
+  restore: (snapshot: number) => Promise<boolean>
   drop: (snapshot: number) => Promise<void>
   /** ⌘V to the application of the field, only while the focus is still on it. */
   paste: (target: number) => Promise<boolean>
@@ -123,10 +123,8 @@ export class Dictation {
     if (target === undefined || !await desk.same(target))
       return this.offer(text, target)
     const mine = await this.borrow(text)
-    if (!mine) {
-      tip.show('note', '暂时写不了剪贴板', 2)
-      return
-    }
+    if (!mine)
+      return this.offer(text, target, '剪贴板暂时不可用，没有自动贴')
     // Keeping a copy can take a while: the helper looks at the focus once more before the keys.
     if (!await desk.paste(target)) {
       await this.giveBack(mine)
@@ -149,8 +147,16 @@ export class Dictation {
     if (this.borrowed !== mine)
       return
     this.borrowed = undefined
-    await this.deps.desk.restore(mine.saved.id, mine.count)
-    await this.deps.desk.drop(mine.saved.id)
+    await this.release(mine.saved)
+  }
+
+  private async release(saved: Snapshot): Promise<void> {
+    try {
+      await this.deps.desk.restore(saved.id)
+    }
+    finally {
+      await this.deps.desk.drop(saved.id)
+    }
   }
 
   /**
@@ -174,19 +180,20 @@ export class Dictation {
     }
     if (!saved)
       return undefined
+    if (previous?.saved === saved)
+      this.borrowed = undefined
     let count: number | undefined
     try {
-      count = await desk.write(text, before)
+      count = await desk.write(text, before, saved.id)
     }
     catch (error) {
-      // No answer: it may have been written all the same, and then the counter is one higher.
+      // The helper processes requests in order. Only it knows whether the write took ownership.
       if (timedOut(error))
-        this.borrowed = { saved, count: before + 1 }
+        await this.release(saved)
       throw error
     }
     if (count === undefined) {
-      if (previous?.saved !== saved)
-        await desk.drop(saved.id)
+      await this.release(saved)
       return undefined
     }
     const mine: Borrowed = { saved, count }

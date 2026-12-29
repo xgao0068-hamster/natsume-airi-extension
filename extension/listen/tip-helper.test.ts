@@ -36,6 +36,18 @@ describe('the lines of natsume-tip', () => {
     expect(sent.map(request => request.do)).toEqual(['target', 'count'])
   })
 
+  it('uses the same snapshot for a temporary write and its recovery', async () => {
+    const { sent, helper, answer } = setup()
+    const write = helper.desk.write('第一行\n第二行', 12, 7)
+    expect(sent[0]).toMatchObject({ do: 'write', expected: 12, snapshot: 7 })
+    answer({ id: sent[0]!.id })
+    expect(await write).toBeUndefined()
+    const restore = helper.desk.restore(7)
+    expect(sent[1]).toMatchObject({ do: 'restore', snapshot: 7 })
+    answer({ id: sent[1]!.id, ok: true })
+    expect(await restore).toBe(true)
+  })
+
   it('reads widths in hundredths of a point', async () => {
     const { sent, helper, answer } = setup()
     const widths = helper.view.measure(['夏', 'a'])
