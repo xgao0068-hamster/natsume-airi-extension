@@ -90,6 +90,7 @@ export class Life {
   private activity: Activity = 'normal'
   private scenePlan?: { from: number, roll: number }
   private nextSceneAt = 0
+  private retryAt = 0
   private idleReadAt = Number.NEGATIVE_INFINITY
   /** How long you have given no input, at the last look. */
   private stillMs = 0
@@ -529,7 +530,7 @@ export class Life {
   }
 
   private startDaily(now: number, posture: Posture): void {
-    if (now < this.nextSceneAt)
+    if (now < this.nextSceneAt || now < this.retryAt)
       return
     // Extra activity must not compete with input. Reuse the idle sample.
     if (this.activity === 'lively' && (this.activeInput || this.host.meeting?.() || this.host.fullscreen?.()))
@@ -556,8 +557,9 @@ export class Life {
       random: this.host.random,
     })
     if (!scene) {
-      this.scenePlan = undefined
-      this.nextSceneAt = now + SCENE_RETRY_MS
+      // Keep the original plan for a later activity change. A faster setting
+      // must still respect the minimum wait after an unsuccessful pick.
+      this.retryAt = now + SCENE_RETRY_MS
       return
     }
     this.recent.push(scene.name)

@@ -162,7 +162,10 @@ the light and dark colours, the search, and the keyboard are the same. `extensio
 
 `schema.json`, `pages.json`, and `line-labels.json` of `extension/settings/` were made once from the files of
 Hammerspoon. From now on they are kept by hand: a new setting gets its own entry, and `settings.test.ts` compares
-the keys with `settings-manifest.json`.
+the inherited keys with `settings-manifest.json`. Two synced keys belong to the extension alone:
+`motion.activity` (quiet, normal by default, or lively) and `motion.followBeat` (on by default).
+Neither changes speech frequency. In the shared preferences folder the current file takes priority.
+The old name remains a fallback even if it arrives by sync after an empty start.
 
 There is no entry in the menu of the AIRI tray. The entries are her right-click menu ("设置…"), the item "设置" of
 the menu in the menu bar (batch 5, PRO-1330), and Raycast ("夏目设置").
@@ -182,7 +185,7 @@ file as they are.
 | `bubble.*` (2 keys) | the bubble of the old body |
 | `ask.*` (7 keys) | the answer card is not in this repository |
 | `launcher.*` (6 keys) | the old launcher |
-| `roam.*` (17 keys) | the old body walked by them; the extension has no switch for it |
+| `roam.*` (17 keys) | kept for older clients and rollback; the extension uses the independent motion settings |
 | `look.*` (2 keys) | small actions of the old body |
 | `chat.*` (14 keys) | the chat card is not in this repository |
 | `clipboard.*` (3 keys) | a plugin of the old launcher |

@@ -836,3 +836,30 @@ it('defers extra scenes through typing, meetings and full screen', () => {
   }
   expect(scenes(t, 2000)).toHaveLength(1)
 })
+
+it('retimes an unsuccessful scene pick even during its retry without extending the original plan', () => {
+  const t = setup({ random: () => 0 })
+  vi.mocked(pickScene).mockClear().mockReturnValueOnce(undefined)
+  t.director.start()
+  t.clock.advance(125_000)
+  expect(pickScene).toHaveBeenCalledOnce()
+  for (let i = 0; i < 23; i++) {
+    t.director.setActivity('normal')
+    t.director.setActivity('quiet')
+    t.clock.advance(10_000)
+  }
+  expect(pickScene).toHaveBeenCalledOnce()
+  expect(scenes(t, 6000)).toHaveLength(1)
+})
+
+it('keeps the retry floor when a faster plan would already be due', () => {
+  const t = setup({ random: () => 0 })
+  t.state.idle.seconds = 3
+  vi.mocked(pickScene).mockClear().mockReturnValueOnce(undefined)
+  t.director.start()
+  t.clock.advance(125_000)
+  t.director.setActivity('lively')
+  expect(scenes(t, 24_000)).toEqual([])
+  expect(pickScene).toHaveBeenCalledOnce()
+  expect(scenes(t, 2000)).toHaveLength(1)
+})

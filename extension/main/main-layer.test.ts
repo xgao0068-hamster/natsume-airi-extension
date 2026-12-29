@@ -3662,14 +3662,14 @@ describe('main layer: the card of choices (PRO-1329)', () => {
 })
 
 describe('main layer: the settings', () => {
-  async function withSettings(moved: string, options: SetupOptions = {}, saved?: string) {
+  async function withSettings(moved: string, options: SetupOptions = {}, saved?: string, prepare?: (deps: MainLayerDeps, folder: string) => Promise<void>) {
     const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-settings-'))
     cleanups.push(() => rm(folder, { recursive: true, force: true }))
     const path = join(folder, 'settings.json')
     if (saved !== undefined)
       await writeFile(path, saved)
     const windows = { opened: 0, loads: 0, updates: [] as string[], message: (_message: unknown) => {} }
-    const t = await startReady({
+    const t = await setup({
       ...options,
       moved,
       settings: {
@@ -3694,6 +3694,9 @@ describe('main layer: the settings', () => {
         pickApp: async () => undefined,
       },
     })
+    await prepare?.(t.deps, folder)
+    expect(await t.layer.start()).toEqual({ started: true })
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
     return { ...t, path, opened: windows }
   }
 
@@ -3711,6 +3714,83 @@ describe('main layer: the settings', () => {
     fromWatch({ type: 'desk.running', items: ['menu', 'sitting', 'study'] })
     return { ...t, send, fromWatch, toWatch, menu, ids, links: opened }
   }
+
+  it.each(['moved', 'missing page', 'page error', 'directory error', 'broken file'])('keeps beats gated after a settings failure: %s', async (failure) => {
+    const t = await withSettings('voice\nsettings\nmusic\nosu\n', {}, '{"motion.followBeat":false}', async (deps, folder) => {
+      const settings = deps.settings!
+      if (failure === 'moved') {
+        const read = deps.readText
+        let reads = 0
+        deps.readText = async (path) => {
+          if (path === settings.movedPath && ++reads === 2)
+            throw new Error('unavailable')
+          return read(path)
+        }
+      }
+      if (failure === 'missing page')
+        settings.checkAssets = async () => false
+      if (failure === 'page error')
+        settings.checkAssets = async () => { throw new Error('unavailable') }
+      if (failure === 'directory error')
+        settings.prefsDir = join(folder, 'settings.json', 'prefs')
+      if (failure === 'broken file')
+        await writeFile(join(folder, 'settings.json'), '{')
+    })
+    const child = t.desks[0]!
+    child.events.onMessage({ v: 1, type: 'desk.music', event: 'start' })
+    child.events.onMessage({ v: 1, type: 'desk.osu', screen: 'play', move: true })
+    expect(child.sent.find(m => m.type === 'desk.start')).toMatchObject({ beatsAllowed: false })
+    expect.soft(child.sent.filter(m => m.type === 'desk.beats-allowed' || m.type === 'desk.beats' || m.type === 'desk.beats-check')).toEqual([])
+    expect(t.win().toStage.filter(m => m.type === 'groove.set' && m.move === 'nod')).toEqual([])
+  })
+
+  it('waits for a delayed settings path instead of treating it as an empty file', async () => {
+    const t = await withSettings('voice\nsettings\nmusic\n', {}, '{"motion.followBeat":false}', async (deps) => {
+      delete deps.settings!.prefsDir
+    })
+    const child = t.desks[0]!
+    child.events.onMessage({ v: 1, type: 'desk.music', event: 'start' })
+    const requests = () => child.sent.filter(m => m.type === 'desk.beats-allowed' || m.type === 'desk.beats')
+    expect(requests()).toEqual([])
+    await sendCommand(t.socketPath, { v: 1, type: 'settings-file', path: t.path })
+    await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'desktop.tea': false } })
+    await vi.waitFor(async () => expect(await readFile(t.path, 'utf8')).toContain('"desktop.tea": false'))
+    expect(requests()).toEqual([])
+    await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'motion.followBeat': true } })
+    await vi.waitFor(() => expect(requests().map(m => m.type)).toEqual(['desk.beats-allowed', 'desk.beats']))
+  })
+
+  it.each(['legacy', 'missing directory', 'empty directory'])('keeps the default beat demand for %s', async (mode) => {
+    const t = await withSettings(mode === 'legacy' ? 'voice\nmusic\n' : 'voice\nmusic\nsettings\n', {}, undefined, async (deps, folder) => {
+      deps.settings!.prefsDir = mode === 'missing directory' ? join(folder, 'missing') : folder
+    })
+    const child = t.desks[0]!
+    child.events.onMessage({ v: 1, type: 'desk.music', event: 'start' })
+    expect(child.sent.filter(m => m.type === 'desk.beats')).toEqual([{ v: 1, type: 'desk.beats', on: true }])
+  })
+
+  it.each(['quiet', 'normal'])('wires saved %s activity to both daily scenes and autonomous trips on startup', async (activity) => {
+    const place = { screen: 0, on: 'floor', x: 300, sit: false, puts: 3, takes: 0, back: 0, times: [3, 0, 0], at: 1 }
+    const t = await withSettings('settings\n', {
+      idle: true, body: true, spotsText: JSON.stringify({ v: 1, places: [place] }),
+    }, JSON.stringify({ 'motion.activity': activity }))
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.children[0]!.events.onMessage(dockFrame(1, HOME.x))
+    const faces = () => t.win().toStage.filter(m => m.type === 'expression.set' && 'idle' in m)
+    let seq = 1
+    const run = (minutes: number) => {
+      for (let i = 0; i < minutes * 120; i++) {
+        t.clock.advance(500)
+        t.children[0]!.events.onMessage({ v: 1, type: 'body.heartbeat', seq: ++seq })
+      }
+    }
+    run(3)
+    expect(faces().length > 0).toBe(activity === 'normal')
+    run(4)
+    expect(faces().length).toBeGreaterThan(0)
+    run(15)
+    expect(t.children[0]!.sent.some(m => m.type === 'body.go')).toBe(activity === 'normal')
+  })
 
   it('starts the desk gated with a saved opt-out and rejects a window recheck', async () => {
     const t = await withSettings('voice\nsettings\nmusic\n', {}, '{"motion.followBeat":false}')
@@ -3759,6 +3839,8 @@ describe('main layer: the settings', () => {
     t.fromWatch({ type: 'desk.heartbeat' })
     t.fromWatch({ type: 'desk.running', items: ['music'] })
     await t.send({ type: 'settings-file', path: t.path })
+    // The handoff acknowledges the path before the asynchronous read.
+    await vi.waitFor(() => expect(t.toWatch('desk.beats-allowed')).toMatchObject([{ allowed: true }]))
     await t.send({ type: 'open-settings' })
     const initialLoads = t.opened.loads
     expect(t.toWatch('desk.beats-check')).toEqual([])

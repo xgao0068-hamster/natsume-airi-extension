@@ -199,19 +199,21 @@ export class Settings {
     private readonly logger: Logger,
   ) {}
 
-  async start(): Promise<void> {
+  /** Only a known absence permits the main layer to use the beat default. */
+  async start(): Promise<'absent' | void> {
     try {
       this.kept = parseKept(await readFile(this.deps.statePath, 'utf8'))
     }
-    catch {
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        throw error
       this.kept = {}
     }
     if (this.disposed)
       return
-    if (!this.kept.file) {
-      await this.takePrefs()
-      return
-    }
+    if (!this.kept.file)
+      return this.takePrefs()
+    this.kept.file.read ??= this.legacyPath(this.kept.file.path)
     if (this.kept.hidden)
       this.actions.hidden(true)
     this.follow()
@@ -219,23 +221,30 @@ export class Settings {
   }
 
   /** A Mac without Hammerspoon: nobody says where the file is, so the one of the shared preferences is used. */
-  private async takePrefs(): Promise<void> {
+  private async takePrefs(): Promise<'absent' | void> {
     const folder = this.deps.prefsDir
     if (folder === undefined)
-      return
-    const path = join(folder, 'settings.json')
-    const old = join(folder, LEGACY_NAMES['settings.json']!)
-    const isFile = (file: string): Promise<boolean> => stat(file).then(info => info.isFile(), () => false)
-    // An existing, empty preferences folder can take its first non-default edit.
-    const found = !await isFile(path) && await isFile(old) ? { path, read: old } : { path }
-    if (!await stat(folder).then(info => info.isDirectory(), () => false)) {
+      return // The sender has not supplied a path yet.
+    try {
+      if (!(await stat(folder)).isDirectory())
+        throw new Error('Invalid preferences folder')
+    }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        throw error
       this.logger.info(logLine('settings-no-file', { see: 'docs/settings-sync.md' }))
-      return
+      return 'absent'
     }
     if (this.disposed || this.kept.file)
       return
-    this.setFile(found.path, found.read)
+    this.setFile(join(folder, 'settings.json'))
     await this.idle()
+  }
+
+  /** Sync can deliver the old name after startup. Infer it only in the shared folder. */
+  private legacyPath(path: string): string | undefined {
+    const folder = this.deps.prefsDir
+    return folder !== undefined && path === join(folder, 'settings.json') ? join(folder, LEGACY_NAMES['settings.json']!) : undefined
   }
 
   stop(): void {
@@ -278,6 +287,7 @@ export class Settings {
 
   /** Hammerspoon says where the file is. */
   setFile(path: string, read?: string): boolean {
+    read ??= this.legacyPath(path)
     if (!validSettingsPath(path, read))
       return false
     if (this.kept.file?.path === path && this.kept.file.read === read)
@@ -600,7 +610,8 @@ export class Settings {
       const watcher = watchFolder(dirname(file.path), (_event, name) => {
         if (name === null || ALL_SYNC_FILES.includes(name))
           this.sync?.touched()
-        if (name !== null && name !== basename(file.path) && !MENU_FILES.includes(name))
+        const legacy = name === LEGACY_NAMES['settings.json'] && file.read === join(dirname(file.path), name)
+        if (name !== null && name !== basename(file.path) && !legacy && !MENU_FILES.includes(name))
           return
         clearTimeout(this.waiting)
         this.waiting = setTimeout(() => this.reread(), WATCH_WAIT_MS)

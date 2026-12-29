@@ -296,7 +296,9 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
 ## Her own life
 
 - A scene (`life/scenes.ts`) is a chain of faces and actions with pauses, 5 to 10 seconds long. One comes
-  every 2 to 4 minutes. `life/selector.ts` picks it by weight: the part of the day, her energy (0 to 100; it
+  every 2 to 4 minutes by default. `motion.activity` changes that interval to 6 to 12 minutes for quiet
+  or 90 to 180 seconds for lively. Switching reuses the original start and random draw, including during
+  the 30-second retry after an unsuccessful pick. `life/selector.ts` picks it by weight: the part of the day, her energy (0 to 100; it
   falls while she stands, faster late at night, and rises while she sits), how long nobody has been with her,
   a cooldown of its own, and none of the last four. While she sits only the scenes that keep her front come.
 - Someone is with her when your hand is on her, a talk goes on, she speaks or her words are shown, or a
@@ -342,12 +344,13 @@ how far from the left of the work area, stand or sit, and the part of the day. P
 place. Three puts make it a place of hers. When you take her away twice from a place that she went to by herself,
 she leaves it alone until you put her there three times again. The menu item 「忘掉记住的位子」 drops all of them.
 
-**Why and when.** She goes only to places of hers. With none, she only goes down to the Dock edge from a window.
+**Why and when.** Quiet activity skips autonomous trips, but she still yields and goes when asked.
+A trip already sent to the body can finish. She goes only to places of hers. With none, she only goes down to the Dock edge from a window.
 
 | Why | Where |
 |---|---|
 | Her energy is under 30. | A place where she sits. She stays until the energy is 80. |
-| She has been at one place for 20 to 35 minutes. | Another place of hers. |
+| She has been at one place for 20 to 35 minutes (15 to 26 when lively). | Another place of hers. |
 | The part of the day changes. | The place that you put her at most then. |
 | You leave (5 minutes of idle time). | A place to nap, on her feet first. |
 | The window that she is on comes to the front, and nobody touches her for 3 seconds. | Another place of hers, else the Dock edge. |
@@ -558,6 +561,9 @@ with one `osascript` that stays, and the log of osu! by `osu-log.ts`. The beat o
 song plays or osu! is in front, and hands it to the stage as `groove.beat`. A new listener starts after one
 second of steady demand. Beat delivery stops immediately when demand ends. For three seconds the same
 listener can resume. After that it finishes starting and stops capture before another can run.
+The synced `motion.followBeat` switch defaults to on. When settings own the choice, the desk waits for
+valid settings or confirmed absence before checking permission or starting capture. An explicit opt-out
+stops capture without the grace period, cancels pending beat actions and suppresses osu! nods.
 With no beat the stage draws no
 move of `groove.set`. A watcher can also ask the layer to hide or silence her
 (`desk.quiet`: meeting, do-not-disturb, game). The layer keeps those reasons apart from the ones of the

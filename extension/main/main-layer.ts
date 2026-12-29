@@ -558,10 +558,6 @@ export class MainLayer {
       this.startSessionGuard()
       await this.startSpeech()
       await this.startSettings()
-      // No settings owner or path yet: keep the legacy defaults. An unreadable
-      // known file, in contrast, stays gated until a valid snapshot arrives.
-      if (!this.settings?.available && !this.disposed)
-        this.allowBeats(true)
       await this.startListen()
       await this.greeting?.load()
       if (assets.body)
@@ -678,7 +674,10 @@ export class MainLayer {
       if (!moved.has('settings') || !await deps.checkAssets() || this.disposed)
         return
       this.settings = new Settings(deps, this.settingsActions(), this.deps.logger)
-      await this.settings.start()
+      // Only a confirmed absence permits defaults. A failed handoff or read
+      // leaves the desk gated until settings supply a valid snapshot.
+      if (await this.settings.start() === 'absent' && !this.disposed)
+        this.allowBeats(true)
     }
     catch (error) {
       this.deps.logger.warn(logLine('settings-start-failed', { error: errorName(error) }))
@@ -965,7 +964,7 @@ export class MainLayer {
         watchScreens: deps.watchScreens && (callback => deps.watchScreens!(this.guard('desk-screens', callback))),
       })
       // No preflight or game nod before the first effective settings snapshot.
-      const pending = !!this.deps.settings && moved.has('settings')
+      const pending = moved.has('settings')
       this.accompany.allowBeats(!pending)
       this.desk.start(!pending)
     }
