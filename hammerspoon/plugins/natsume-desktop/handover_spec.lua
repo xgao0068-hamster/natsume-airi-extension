@@ -490,7 +490,7 @@ it("设置：原样给扩展，默认和这边一样", function()
   same(c.lineOverrides, { sit = "起来。" })
 end)
 
-it("only the greeting skips a cached answer and waits for the calendar", function()
+it("greeting and bedtime skip cached answers while a return keeps them", function()
   local w = fakeD(at(8))
   local remote, reply, reads = R.new(w.D), nil, 0
   local answers = {}
@@ -501,7 +501,10 @@ it("only the greeting skips a cached answer and waits for the calendar", functio
   end }
   local function ask(what)
     answers = {}
-    remote.facts(what, function(f) answers[#answers + 1] = f.events and f.events[1].start or false end)
+    remote.facts(what, function(f)
+      if what == "bed" and f.events then eq(f.freshBed, true) end
+      answers[#answers + 1] = f.events and f.events[1].start or false
+    end, { freshBed = what == "bed" })
   end
   ask("greet")
   same(answers, {})
@@ -513,11 +516,27 @@ it("only the greeting skips a cached answer and waits for the calendar", functio
   ask("greet")
   reply({})
   same(answers, { false })
-  for _, what in ipairs({ "back", "bed" }) do
-    ask(what)
-    same(answers, { at(9) })
-  end
-  eq(reads, 5)
+  ask("bed")
+  same(answers, {})
+  reply({ { start = at(10) } })
+  same(answers, { at(10) })
+  ask("bed")
+  reply(nil, "timeout")
+  same(answers, { false })
+  ask("bed")
+  reply({ { start = at(9) } }, "timeout")
+  same(answers, { false })
+  ask("bed")
+  reply({ {}, { start = at(10) } })
+  same(answers, { false })
+  ask("back")
+  same(answers, { at(9) })
+  eq(reads, 8)
+  local legacy
+  remote.facts("bed", function(f) legacy = f end)
+  reply({ { start = at(10) } })
+  eq(legacy.freshBed, nil)
+  eq(legacy.events[1].start, at(10))
 end)
 
 it("问到时给：打招呼和回来给日程；催睡还给今天的账、微信是不是在前台", function()

@@ -46,7 +46,7 @@ export const windowSnapshotChannel = defineChannel(
 export function startWindowScanner(
   executable: string,
   onChange: (windows: WindowSnapshot) => void,
-  onFault: () => void,
+  onFault: (reportRestart: boolean) => void,
 ) {
   let hz = IDLE_SCAN_HZ
   let child: ReturnType<typeof launch> | undefined
@@ -58,6 +58,7 @@ export function startWindowScanner(
   let stopped = false
   let retryMs = RETRY_MS
   let unavailable = false
+  let restartReported = false
   // A look was asked for while one was on the way.
   let again = false
 
@@ -70,7 +71,10 @@ export function startWindowScanner(
     retryMs = Math.min(retryMs * 2, MAX_RETRY_MS)
     if (!unavailable) {
       unavailable = true
-      onFault()
+      // A brief recovery restores docking, but belongs to the same retry episode.
+      const reportRestart = !restartReported
+      restartReported = true
+      onFault(reportRestart)
     }
   }
 
@@ -165,8 +169,10 @@ export function startWindowScanner(
         const now = performance.now()
         const first = firstReplyAt === undefined
         firstReplyAt ??= now
-        if (now - firstReplyAt >= STABLE_MS)
+        if (now - firstReplyAt >= STABLE_MS) {
           retryMs = RETRY_MS
+          restartReported = false
+        }
         // After a fault, wait for a second response before restoring docking.
         // An empty acknowledgement confirms the first snapshot is still current.
         if (pending && (!first || !unavailable)) {

@@ -34,12 +34,26 @@ describe('her lines', () => {
     expect(lines.back(61 * 60)).toBe('去了一个多小时。')
   })
 
-  it('tells you to sleep, with or without the event of tomorrow', () => {
-    expect(lines.bedtime(at(0, 40, 3), { title: '组会', start: at(10, 0, 3) })).toBe('……都 00:40 了。明天 10 点有组会，去睡。')
-    expect(lines.bedtime(at(0, 40, 3), { title: '组会', start: at(10, 30, 3) })).toBe('……都 00:40 了。明天 10:30 有组会，去睡。')
-    expect(lines.bedtime(at(0, 40, 3), undefined)).toBe('……都 00:40 了。去睡。')
+  it('tells you to sleep, with or without the next event', () => {
+    expect(lines.bedtime(at(0, 40, 3), { title: '组会', start: at(10, 0, 3) })).toBe('……都 00:40 了。今天 10 点有组会。早点休息吧。')
+    expect(lines.bedtime(at(0, 40, 3), { title: '组会', start: at(10, 30, 3) })).toBe('……都 00:40 了。今天 10:30 有组会。早点休息吧。')
+    expect(lines.bedtime(at(0, 40, 3), undefined)).toBe('……都 00:40 了。早点休息吧。')
     expect(lines.bedtimeChat(at(0, 40, 3))).toBe('……都 00:40 了。还在聊？')
-    expect(lines.bedtime(at(0, 40, 3), undefined, '今天专注了 75 分钟。')).toBe('……都 00:40 了。今天专注了 75 分钟。去睡。')
+    expect(lines.bedtime(at(0, 40, 3), undefined, '今天专注了 75 分钟。')).toBe('……都 00:40 了。今天专注了 75 分钟。早点休息吧。')
+  })
+
+  it('uses the local date across month and year boundaries and respects the prefix', () => {
+    const custom = new Lines()
+    custom.overrides = { bedtime: '已经 {时间} 了。' }
+    for (const month of [10, 11]) {
+      const event = { start: new Date(2027, month + 1, 1, 10).getTime() / 1000, title: '组会' }
+      const before = new Date(2027, month + 1, 0, 23, 40).getTime() / 1000
+      const after = new Date(2027, month + 1, 1, 0, 40).getTime() / 1000
+      expect(custom.bedtime(before, event)).toBe('已经 23:40 了。明天 10 点有组会。早点休息吧。')
+      expect(custom.bedtime(after, event)).toBe('已经 00:40 了。今天 10 点有组会。早点休息吧。')
+    }
+    custom.overrides = { bedtime: '-' }
+    expect(custom.bedtime(at(0, 40), undefined)).toBeUndefined()
   })
 
   it('has the lines of sitting, the battery, and the network', () => {

@@ -732,7 +732,7 @@
    }
   },
   {
-   "label": "desk-facts with all three",
+   "label": "desk-facts with a fresh bedtime response",
    "command": {
     "type": "desk-facts",
     "id": 3,
@@ -746,10 +746,11 @@
       }
      ],
      "tally": "今天专注了 75 分钟。",
-     "wechatChat": false
+     "wechatChat": false,
+     "freshBed": true
     }
    },
-   "line": "{\"v\":1,\"type\":\"desk-facts\",\"id\":3,\"events\":[{\"end\":1794003600,\"loc\":\"教室\",\"start\":1794000000,\"title\":\"组会\"}],\"tally\":\"今天专注了 75 分钟。\",\"wechatChat\":false}",
+   "line": "{\"v\":1,\"type\":\"desk-facts\",\"id\":3,\"events\":[{\"end\":1794003600,\"loc\":\"教室\",\"start\":1794000000,\"title\":\"组会\"}],\"tally\":\"今天专注了 75 分钟。\",\"wechatChat\":false,\"freshBed\":true}",
    "message": {
     "v": 1,
     "type": "desk-facts",
@@ -763,7 +764,8 @@
      }
     ],
     "tally": "今天专注了 75 分钟。",
-    "wechatChat": false
+    "wechatChat": false,
+    "freshBed": true
    }
   },
   {

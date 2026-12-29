@@ -152,6 +152,7 @@ export const calendarEventSchema = strictObject({
 
 export const MAX_FACT_EVENTS = 20
 export const deskFactsEntries = {
+  freshBed: optional(boolean()),
   events: optional(pipe(array(calendarEventSchema), maxLength(MAX_FACT_EVENTS))),
   tally: optional(pipe(string(), maxLength(200))),
   wechatChat: optional(boolean()),

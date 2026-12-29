@@ -137,11 +137,12 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
       syncPanel()
       character.onSnapshot(next)
     },
-    () => {
+    (reportRestart) => {
       windows = undefined
       syncPanel()
       character.windowsLost()
-      send({ v: PROTOCOL_VERSION, type: 'body.fault', message: 'window-scan-restarting' })
+      if (reportRestart)
+        send({ v: PROTOCOL_VERSION, type: 'body.fault', message: 'window-scan-restarting' })
     },
   )
 

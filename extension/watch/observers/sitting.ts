@@ -7,6 +7,7 @@
 import type { WatchContext, Watcher } from '../context'
 
 import { dayKey, firstEvent, inBedWindow, minuteOfDay, parseHM, teaTime } from '../lines'
+import { REFRESH_SECONDS } from './agenda-feed'
 
 /** How long the card of the cup of tea stays, as `W.TEA_TTL` of `sitting.lua`. */
 export const TEA_TTL = 30
@@ -16,6 +17,7 @@ export function createSitting(ctx: WatchContext): Watcher {
   let saidAt: number | undefined
   let nextTry = 0
   let bedTry = 0
+  let bedRevision = 0
   let idleNow = 0
 
   const interval = (): number | undefined => {
@@ -46,9 +48,12 @@ export function createSitting(ctx: WatchContext): Watcher {
     })
   }
 
+  const bedtimeEnabled = (at: number): boolean => ctx.lines.overrides.bedtime !== '-'
+    && inBedWindow(minuteOfDay(at), parseHM(ctx.config().bedtime))
+
   const tryBed = (idle: number): void => {
     const now = ctx.time.now()
-    if (!inBedWindow(minuteOfDay(now), parseHM(ctx.config().bedtime)))
+    if (!bedtimeEnabled(now))
       return
     if (idle >= 60 || ctx.locked() || now < bedTry)
       return
@@ -56,10 +61,18 @@ export function createSitting(ctx: WatchContext): Watcher {
     if (ctx.state.get('bedDay') === day)
       return
     bedTry = now + 60
+    const revision = bedRevision
+    const today = dayKey(now)
     ctx.ask('bed', 5, (facts) => {
+      // Keep the original candidate. If it starts during the wait, do not promote the next one.
+      const event = firstEvent(facts?.events, now, now + 20 * 3600)
       const text = (): string | undefined => {
         const at = ctx.time.now()
-        return ctx.lines.bedtime(at, firstEvent(facts?.events, at, at + 20 * 3600), ctx.tally(facts?.tally))
+        if (revision !== bedRevision || !bedtimeEnabled(at) || dayKey(at, 12) !== day || ctx.state.get('bedDay') === day)
+          return undefined
+        const current = event && event.start > at && (event.end === undefined || event.end >= event.start)
+          && at >= now && at - now < REFRESH_SECONDS && dayKey(at) === today && facts?.eventsCurrent?.()
+        return ctx.lines.bedtime(at, current ? event : undefined, ctx.tally(facts?.tally))
       }
       // As in `sitting.lua`: `retext` makes the words again before they are said, so `bedtime.chat` is not heard.
       const first = (facts?.wechatChat ? ctx.lines.bedtimeChat(ctx.time.now()) : undefined) ?? text()
@@ -69,7 +82,7 @@ export function createSitting(ctx: WatchContext): Watcher {
           if (said)
             ctx.state.set('bedDay', day)
         },
-        retext: () => ctx.state.get('bedDay') === day ? undefined : text(),
+        retext: text,
       })
     })
   }
@@ -100,6 +113,11 @@ export function createSitting(ctx: WatchContext): Watcher {
       if (useStart !== undefined && idle >= 30)
         trySit()
       tryBed(idleNow)
+    },
+    configured() {
+      // Turning it back on must not revive a line that was already waiting.
+      if (!bedtimeEnabled(ctx.time.now()))
+        bedRevision++
     },
     activated: () => trySit(),
     event(name) {
