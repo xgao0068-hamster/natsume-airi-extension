@@ -22,6 +22,11 @@ export interface SettingsPath {
   read?: string
 }
 
+/** In memory only, scoped to one active settings path. */
+export interface SettingsSource {
+  name?: 'current' | 'legacy'
+}
+
 export type Values = Readonly<Record<string, unknown>>
 
 export type Changed = { ok: true, values: Values } | { ok: false, why: string }
@@ -40,11 +45,20 @@ async function readText(path: string): Promise<string | undefined> {
 }
 
 /** The whole file as it is. `undefined`: it cannot be read, so it must not be written either. */
-export async function readSettings(file: SettingsPath): Promise<Record<string, unknown> | undefined> {
+export async function readSettings(file: SettingsPath, source: SettingsSource = {}): Promise<Record<string, unknown> | undefined> {
   try {
-    const text = await readText(file.path) ?? (file.read === undefined ? undefined : await readText(file.read))
+    // Once seen, the primary name cannot fall back to a stale legacy copy,
+    // even if the primary was empty or its latest contents were invalid.
+    let text = await readText(file.path)
+    if (text !== undefined)
+      source.name = 'current'
+    else if (source.name !== 'current' && file.read) {
+      text = await readText(file.read)
+      if (text !== undefined)
+        source.name = 'legacy'
+    }
     if (text === undefined)
-      return {}
+      return source.name ? undefined : {}
     const value: unknown = JSON.parse(text)
     return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
   }
@@ -68,11 +82,15 @@ export function formatSettings(all: Readonly<Record<string, unknown>>): string {
   return `{\n${lines.join(',\n')}\n}\n`
 }
 
-async function writeAtomic(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true })
+async function writeAtomic(path: string, text: string, unchanged?: () => Promise<boolean>): Promise<void> {
+  // A guarded edit must never recreate a missing preferences directory.
+  if (!unchanged)
+    await mkdir(dirname(path), { recursive: true })
   const temporary = `${path}.${process.pid}.tmp`
   try {
     await writeFile(temporary, text)
+    if (unchanged && !await unchanged())
+      throw new Error('Settings changed before replacement')
     await rename(temporary, path)
   }
   finally {
@@ -98,8 +116,8 @@ export function effective(all: Readonly<Record<string, unknown>>, key: string): 
  * `foreign`: a key that is not in the schema is written as it is. Hammerspoon sends such a key for a plugin of
  * its own, and it has checked the value.
  */
-export async function changeSettings(file: SettingsPath, set: Values | ((current: Values) => Values | undefined), remove: readonly string[] = [], foreign = false): Promise<Changed> {
-  const all = await readSettings(file)
+export async function changeSettings(file: SettingsPath, set: Values | ((current: Values) => Values | undefined), remove: readonly string[] = [], foreign = false, source?: SettingsSource): Promise<Changed> {
+  const all = await readSettings(file, source)
   if (!all)
     return { ok: false, why: '读不了最新的 settings.json，请检查文件后再保存。' }
   const before = formatSettings(all)
@@ -129,7 +147,14 @@ export async function changeSettings(file: SettingsPath, set: Values | ((current
   }
   if (formatSettings(all) !== before) {
     try {
-      await writeAtomic(file.path, formatSettings(all))
+      // The directory or file can change while the temporary file is written.
+      const name = source?.name
+      await writeAtomic(file.path, formatSettings(all), source && (async () => {
+        const latest = await readSettings(file, source)
+        return latest !== undefined && name === source.name && formatSettings(latest) === before
+      }))
+      if (source)
+        source.name = 'current'
     }
     catch {
       return { ok: false, why: '保存设置失败' }
