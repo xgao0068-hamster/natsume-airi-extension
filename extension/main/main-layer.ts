@@ -2075,6 +2075,13 @@ export class MainLayer {
         return
       }
       case 'size':
+        // Keep the last Dock center even if she is now sitting on a window.
+        // The saved left edge must describe the frame at the new scale.
+        if (this.savedDockX !== undefined) {
+          const oldWidth = frameIn(sizeForScale(this.scale)).width
+          const newWidth = frameIn(sizeForScale(command.scale)).width
+          this.savedDockX += (oldWidth - newWidth) / 2
+        }
         this.scale = command.scale
         window.setBounds(resizeAroundFeet(window.getBounds(), this.scale))
         // A drag that runs reads the new size.

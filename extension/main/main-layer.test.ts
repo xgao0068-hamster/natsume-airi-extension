@@ -1794,6 +1794,43 @@ describe('main layer: more than one display', () => {
     expect(restarted.win().bounds).toEqual(dockBounds(upper, 1.5, 900))
   })
 
+  it.each([false, true])('keeps the last Dock center when doubling the size before another Dock frame (seated: %s)', async (seated) => {
+    const upper = { ...WORK_AREA, y: -900 }
+    const screens = [WORK_AREA, upper]
+    const t = await startReady({ screens, body: true, placement: true })
+    const placed = dockBounds(upper, 1, 1080)
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), y: placed.y })
+    waitForPlacement(t, 2)
+    expect(t.writes).toHaveLength(1)
+    if (seated) {
+      t.children[0]?.events.onMessage(sitFrame(3, false))
+      expect(t.win().bounds).toMatchObject({ x: 300, y: 100 })
+    }
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    waitForPlacement(t, 4)
+    expect(t.writes).toHaveLength(2)
+    const placementText = t.writes[1]!.text
+    const restarted = await startReady({ screens, placement: true, placementText })
+    // The old center is 1260. At twice the width the right edge needs clamping.
+    expect(restarted.win().bounds).toEqual(dockBounds(upper, 2, 720))
+    expect(JSON.parse(placementText)).toEqual({ v: 1, scale: 2, dockX: 900, dockY: -260 })
+    const unplugged = await startReady({ screens: [WORK_AREA], placement: true, placementText })
+    expect(unplugged.win().bounds).toEqual(dockBounds(WORK_AREA, 2, 720))
+  })
+
+  it('keeps a legacy Dock center on the left display across a resize without inventing a height', async () => {
+    const left = { ...WORK_AREA, x: -1440 }
+    const screens = [WORK_AREA, left]
+    const t = await startReady({ screens, placement: true, placementText: '{"v":1,"scale":1,"dockX":-360}' })
+    expect(t.win().bounds).toEqual(dockBounds(left, 1, -360))
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    await t.layer.dispose()
+    const placementText = t.writes.at(-1)!.text
+    const restarted = await startReady({ screens, placement: true, placementText })
+    expect(restarted.win().bounds).toEqual(dockBounds(left, 2, -720))
+    expect(JSON.parse(placementText)).toEqual({ v: 1, scale: 2, dockX: -540 })
+  })
+
   it.each([640, -300])('finds the display on the left with a current or stale dockY of %i', async (dockY) => {
     const left = { ...WORK_AREA, x: -1440 }
     const placementText = JSON.stringify({ v: 1, scale: 1, dockX: -900, dockY })
