@@ -8,6 +8,7 @@
  */
 import type { WatchContext, Watcher } from '../context'
 import type { OsuNamedLine } from '../osu-log'
+import type { MissedEvent, SayOptions } from '../say'
 
 import { dayKey } from '../lines'
 import { bedWords, DAY_TURNS, dayOf, HISTORY_FILE, parseHistory, prune, recordPlay, summaryLine } from '../records'
@@ -21,6 +22,8 @@ export const AFTER_SUMMARY_SECONDS = 6
 const ASK_SECONDS = 2
 /** What was held waits at most this long for the sorting of it. */
 const HOLD_SECONDS = 10
+/** A slow helper must not hold the rest of the summary. */
+const ACCESS_WAIT_SECONDS = 0.5
 
 interface Play {
   id: string
@@ -34,13 +37,14 @@ interface Session {
   plays: number
   wrist: boolean
   /** The events of the calendar that ended meanwhile, by name. */
-  missed: string[]
+  missed: Array<string | MissedEvent>
 }
 
 const newSession = (): Session => ({ front: 0, plays: 0, wrist: false, missed: [] })
 
 export function createOsuDay(ctx: WatchContext): Watcher {
   let inOsu = false
+  let visit = 0
   let frontAt = 0
   let session = newSession()
   let map: string | undefined
@@ -114,9 +118,40 @@ export function createOsuDay(ctx: WatchContext): Watcher {
     if (!ctx.config().osuSummary || (done.front < 60 && done.plays === 0))
       return
     const bed = extra.bed !== undefined || extra.senderBed === true ? bedWords(ctx.time.now()) : undefined
-    const text = summaryLine(day, { missed: done.missed, wrist: extra.wrist === true, ...(bed === undefined ? {} : { bed }) })
+    const summary = (allowed: boolean): string => {
+      const missed = done.missed.flatMap(item => typeof item === 'string' ? item : allowed ? item.title() ?? [] : [])
+      return summaryLine(day, { missed, wrist: extra.wrist === true, ...(bed === undefined ? {} : { bed }) })
+    }
+    const text = summary(false)
+    const options: SayOptions = { wait: 30, done: said => extra.bed?.(said) }
+    if (done.missed.some(item => typeof item !== 'string')) {
+      const ended = visit
+      const cancelled = () => ended !== visit || inOsu || !ctx.config().osuSummary
+      let checked = false
+      options.checkAtTurn = true
+      options.requireFresh = true
+      options.recheck = (answer) => {
+        if (cancelled())
+          return answer(undefined)
+        const local = done.missed.find((item): item is MissedEvent => typeof item !== 'string' && item.title() !== undefined)
+        // A new interruption after the check gets only the safe part of the line.
+        if (!local || checked)
+          return answer(text)
+        checked = true
+        let settled = false
+        const finishCheck = (allowed: boolean): void => {
+          if (settled)
+            return
+          settled = true
+          cancel()
+          answer(cancelled() ? undefined : summary(allowed))
+        }
+        const cancel = ctx.time.after(ACCESS_WAIT_SECONDS, () => finishCheck(false))
+        local.check(finishCheck)
+      }
+    }
     // With "wrist" she stretches, and bows else.
-    ctx.say('osuDone', extra.wrist ? 'stretch' : 'bow', text, { wait: 30, done: said => extra.bed?.(said) })
+    ctx.say('osuDone', extra.wrist ? 'stretch' : 'bow', text, options)
   }
 
   /** You left osu! a moment ago: is it closed, and what of the held lines goes into the summary? */
@@ -164,6 +199,7 @@ export function createOsuDay(ctx: WatchContext): Watcher {
   }
 
   const enter = (): void => {
+    visit += 1
     inOsu = true
     frontAt = ctx.time.now()
     cancelLeave?.()
@@ -204,7 +240,10 @@ export function createOsuDay(ctx: WatchContext): Watcher {
           if (running || inOsu || !cancelOut)
             return
           stopOut()
+          const left = visit
           ctx.time.after(2, () => {
+            if (left !== visit)
+              return
             readLog()
             finish()
           })
@@ -217,6 +256,7 @@ export function createOsuDay(ctx: WatchContext): Watcher {
         ctx.catchUp.pause(HOLD_SECONDS)
     },
     stop() {
+      visit += 1
       cancelLeave?.()
       stopOut()
     },

@@ -11,13 +11,14 @@ export const READ_TIMEOUT_MS = 15_000
 /** The first prompt of macOS waits for you. */
 export const AUTH_TIMEOUT_MS = 95_000
 
-export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: string, parse: (data: Record<string, unknown>) => T[], lost: () => void) {
+export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: string, parse: (data: Record<string, unknown>, started: number) => T[], lost: () => void) {
   let ready = false
   let items: T[] | undefined
   let waiting: Array<(items: T[] | undefined) => void> | undefined
   let readAt: number | undefined
   let checkedAt: number | undefined
   let generation = 0
+  let changed = false
 
   const answer = (now: T[] | undefined): void => {
     const all = waiting ?? []
@@ -42,12 +43,14 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
 
   const start = (): void => {
     const mine = ++generation
-    readAt = ctx.time.now()
+    const started = ctx.time.now()
+    readAt = started
     ctx.agenda.run([command], READ_TIMEOUT_MS, (result) => {
       if (mine !== generation)
         return
       if (result.ok) {
-        items = parse(result.data)
+        changed = false
+        items = parse(result.data, started)
         return answer(items)
       }
       ctx.agenda.log('events-read', { kind: entity, why: result.error })
@@ -97,6 +100,18 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
     get ready() {
       return ready
     },
+    get changedSinceRead() {
+      return changed
+    },
+    /** A summary needs only the permission. Never request access or start a list read. */
+    confirmAccess(done: (allowed: boolean) => void): void {
+      ctx.agenda.run(['auth', '--entity', entity], 1000, (result) => {
+        const access = result.ok ? accessOf(result.data, entity) : result.error
+        if (['denied', 'restricted', 'write', 'undetermined'].includes(access))
+          setReady(false)
+        done(result.ok && access === 'full')
+      })
+    },
     get items() {
       return items
     },
@@ -113,6 +128,7 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
      * it, and a list that may still be read is read now.
      */
     changed(): void {
+      changed = true
       // A pending read predates this change. Keep its callers for the reload,
       // including clicks that arrive while the permission check is in flight.
       if (ready) {

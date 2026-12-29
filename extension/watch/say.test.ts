@@ -273,3 +273,20 @@ it('still uses refreshed local text on a non-calendar recheck timeout', () => {
   t.time.advance(5)
   expect(t.said.map(line => line.text)).toEqual(['updated'])
 })
+
+it('runs a turn-only check after the gap even without requireFresh', () => {
+  const t = speaker()
+  t.way.spent('download')
+  let checks = 0
+  t.way.say('osuDone', undefined, '原文', {
+    checkAtTurn: true,
+    recheck: (done) => {
+      checks++
+      done('更新')
+    },
+  })
+  expect(checks).toBe(0)
+  t.time.advance(6)
+  expect(checks).toBe(1)
+  expect(t.said.map(line => line.text)).toEqual(['更新'])
+})
