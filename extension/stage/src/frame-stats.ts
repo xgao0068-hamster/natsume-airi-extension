@@ -6,6 +6,8 @@
 
 /** A window event whose detail is `true` or `false` turns the numbers on or off. */
 export const STATS_EVENT = 'natsume:stats'
+/** Only the offline 'frames' mode asks for a sample at the end of every draw. */
+export const FRAME_EVENT = 'natsume:frame'
 /** While they are on, the stage sends this event about once a second, with a `StatsReport`. */
 export const STATS_REPORT_EVENT = 'natsume:stats-report'
 

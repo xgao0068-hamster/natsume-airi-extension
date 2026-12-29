@@ -1,10 +1,11 @@
 /**
  * What the stage costs, off line: it opens the stage page alone in Electron, in a window like hers, and
  * measures its renderer while she only breathes and while she passes her usual time (`lib/usual-time.ts`),
- * with the account of the stage for each. It is done within 50 seconds. It needs the installed official app
+ * with the account of the stage for each. The default run is done within 50 seconds. It needs the installed official app
  * for the Cubism Core. It is a tool for development and no part of the extension.
  *
  *   npm run measure:stage
+ *   npm run measure:stage -- --actions --hidden --json <new file>
  *   npm run measure:stage -- --seconds 30 --scale 0.6 --app <AIRI.app>
  *   npm run measure:stage -- --repo <another checkout>     (the stage of an older version, to compare)
  *   npm run measure:stage -- --json <new file> --compare <older file>   (see docs/measure.md)
@@ -23,8 +24,9 @@ import { parseArgs } from 'node:util'
 
 import { build } from 'esbuild'
 
-import type { Section } from './lib/measure-report'
+import type { Result } from './lib/measure-report'
 
+import { ACTION_MS } from './lib/action-steps'
 import { buildStageScript } from './lib/build'
 import { locateCubismCore } from './lib/cubism-core'
 import { commitOf, finish, machineModel, powerSource, readOld } from './lib/measure-host'
@@ -39,7 +41,11 @@ const OTHER_SECONDS = 20
 
 async function main(): Promise<void> {
   const startedAt = performance.now()
-  const { values } = parseArgs({ options: { app: { type: 'string' }, repo: { type: 'string' }, seconds: { type: 'string' }, scale: { type: 'string' }, json: { type: 'string' }, compare: { type: 'string' }, machine: { type: 'string' } } })
+  const { values } = parseArgs({ options: {
+    actions: { type: 'boolean' }, hidden: { type: 'boolean' },
+    app: { type: 'string' }, repo: { type: 'string' }, seconds: { type: 'string' }, scale: { type: 'string' },
+    json: { type: 'string' }, compare: { type: 'string' }, machine: { type: 'string' },
+  } })
   const expand = (path: string): string => resolve(path.replace(/^~(?=\/)/, homedir()))
   const app = expand(values.app ?? '/Applications/AIRI.app')
   const target = values.repo ? expand(values.repo) : repoRoot
@@ -75,16 +81,19 @@ async function main(): Promise<void> {
       const electron = createRequire(import.meta.url)('electron') as string
       const seconds = Math.max(1, Math.min(MOST_SECONDS, Number(values.seconds ?? SECONDS) || SECONDS))
       // The end comes at this time, whatever hangs: Electron stops itself first, and is killed if it does not.
-      const leftMs = (2 * seconds + OTHER_SECONDS) * 1000 - (performance.now() - startedAt)
+      const leftMs = (2 * seconds + OTHER_SECONDS) * 1000 + (values.actions ? ACTION_MS + 5000 : 0) - (performance.now() - startedAt)
       const scale = Number(values.scale ?? 0.6)
-      const options = JSON.stringify({ url: `http://127.0.0.1:${port}/stage/index.html`, seconds, scale, budgetMs: leftMs - 1000, resultPath })
+      const options = JSON.stringify({
+        url: `http://127.0.0.1:${port}/stage/index.html`, seconds, scale, budgetMs: leftMs - 1000, resultPath,
+        actions: values.actions, hidden: values.hidden,
+      })
       const child = spawn(electron, [mainScript, options], { stdio: 'inherit' })
       const kill = setTimeout(() => child.kill('SIGKILL'), leftMs)
       process.exitCode = await new Promise<number>(done => child.on('exit', code => done(code ?? 1)))
       clearTimeout(kill)
       // A run that failed has no result to save or to compare.
       if (process.exitCode === 0) {
-        const measured = JSON.parse(await readFile(resultPath, 'utf8')) as { hertz: number, sections: Section[] }
+        const measured = JSON.parse(await readFile(resultPath, 'utf8')) as { hertz: number } & Pick<Result, 'sections' | 'actions'>
         await finish({
           version: 1,
           tool: 'measure:stage',
@@ -97,8 +106,10 @@ async function main(): Promise<void> {
             time: new Date().toISOString(),
             seconds,
             scale,
+            ...(values.hidden ? { hidden: true } : {}),
           },
           sections: measured.sections,
+          actions: measured.actions,
         }, old, values.json)
       }
     }
