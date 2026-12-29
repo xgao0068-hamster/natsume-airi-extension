@@ -9,6 +9,8 @@ export interface Owner {
   pid: number
   nonce: string
   legacy?: boolean
+  /** The owning worker closed its private marker while its host stayed alive. */
+  abandoned?: boolean
 }
 
 export interface LockFs {
@@ -33,8 +35,8 @@ export interface LockOptions {
   onQueued?: () => void
 }
 
-// A live PID can host multiple commands. Only a failed release proves that a
-// turn in this process has ended. Absence from a module-local set proves nothing.
+// A failed release is positive evidence that this command ended. Absence
+// from a module-local set is not evidence about other workers in the host.
 const failedRelease = new Map<string, string>()
 
 function releaseOnce(fs: LockFs, path: string, owner: Owner) {
@@ -47,7 +49,7 @@ function releaseOnce(fs: LockFs, path: string, owner: Owner) {
 
 function canReclaim(current: Owner, options: LockOptions) {
   if (current.pid === options.pid)
-    return !current.legacy && failedRelease.get(options.path) === current.nonce
+    return !current.legacy && (current.abandoned || failedRelease.get(options.path) === current.nonce)
   return !options.isAlive(current.pid)
 }
 
