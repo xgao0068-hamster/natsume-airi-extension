@@ -108,7 +108,7 @@ describe('the calendar in the morning greeting', () => {
     check(r, 3)
   })
 
-  it('keeps the previous list for a return from an event and tomorrow for bedtime', async () => {
+  it('keeps the previous list for a return from an event but uses the current day for bedtime', async () => {
     const r = await local({
       state: { greetDay: '2026-11-02' },
       agenda: { events: [{ ...first, start: at(7), end: at(8, 5), loc: '示例地点' }] },
@@ -119,7 +119,40 @@ describe('the calendar in the morning greeting', () => {
     expect(r.said()).toMatchObject([{ kind: 'outBack', text: '回来了。示例甲顺利吗？' }])
     const bed = await local({ now: at(0, 40), items: ['sitting', 'calendar'] })
     await bed.step(15)
-    expect(bed.said()).toMatchObject([{ kind: 'bedtime', text: '……都 00:40 了。明天 10 点有示例甲，去睡。' }])
+    expect(bed.agenda.calls.filter(([cmd]) => cmd === 'events')).toHaveLength(1)
+    expect(bed.said()).toMatchObject([{ kind: 'bedtime', text: '……都 00:40 了。今天 10 点有示例甲。早点休息吧。' }])
+  })
+
+  it('does not carry a replacement read into a bedtime request already in flight', async () => {
+    const r = await local({ now: at(0, 40), items: ['sitting', 'calendar'] })
+    r.handle({ v: 1, type: 'desk.calendar' })
+    r.time.advance(5)
+    expect(r.said()).toEqual([])
+    r.handle({ v: 1, type: 'desk.calendar' })
+    await r.step(2)
+    expect(r.texts()).toEqual(['……都 00:40 了。早点休息吧。'])
+  })
+
+  it.each(['revoked', 'failed', 'incomplete', 'not owned'])('keeps only the bedtime reminder when the local calendar is %s', async (mode) => {
+    const r = await local({ now: at(0, 40), items: ['sitting', 'calendar'], told: mode !== 'not owned' })
+    if (mode === 'failed' || mode === 'incomplete') {
+      if (mode === 'failed')
+        r.agenda.fails.events = 'timeout'
+      else
+        r.agenda.events = [{ id: 'bad' }, first]
+      r.handle({ v: 1, type: 'desk.calendar' })
+    }
+    await r.step(6, 0)
+    expect(r.said()).toEqual([])
+    if (mode === 'revoked') {
+      r.agenda.access = 'denied'
+      r.handle({ v: 1, type: 'desk.calendar' })
+    }
+    await r.step(3, 0)
+    await r.step(5)
+    expect(r.texts()).toEqual(['……都 00:40 了。早点休息吧。'])
+    expect(r.agenda.calls.flat()).not.toContain('--request')
+    expect(r.logs()).not.toContain(first.title)
   })
 
   it.each(['revoked', 'changed', 'started', 'empty changed'])('drops stale facts in both languages while typing: %s', async (mode) => {

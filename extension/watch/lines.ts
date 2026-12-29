@@ -266,11 +266,12 @@ export class Lines {
       return undefined
     const out = start + (tally ?? '')
     if (!event)
-      return `${out}去睡。`
+      return `${out}早点休息吧。`
     let clock = clockWord(event.start)
     if (!clock.endsWith('点'))
       clock += ' '
-    return `${out}明天 ${clock}有${event.title ?? '事'}，去睡。`
+    const day = dayKey(now) === dayKey(event.start) ? '今天' : '明天'
+    return `${out}${day} ${clock}有${event.title ?? '事'}。早点休息吧。`
   }
 
   bedtimeChat(now: number): string | undefined {

@@ -128,7 +128,7 @@ export class Host {
   private cancelTick: (() => void) | undefined
   private readonly asks = new Map<number, (facts: Facts | undefined) => void>()
   private askCount = 0
-  private remoteCalendarRevision = 0
+  private calendarRevision = 0
   private calendarRevoked = false
   private readonly acted = new Map<string, number>()
   private nag = { sit: false, meal: false }
@@ -263,7 +263,7 @@ export class Host {
         this.each(watcher => watcher.auth?.(message.entity))
         return
       case 'desk.calendar':
-        this.remoteCalendarRevision++
+        this.calendarRevision++
         this.each(watcher => watcher.calendarChanged?.())
         return
       case 'desk.choose': {
@@ -296,7 +296,7 @@ export class Host {
         if (!connected)
           this.answerAll()
         if (connected !== was) {
-          this.remoteCalendarRevision++
+          this.calendarRevision++
           this.each(watcher => watcher.sender?.())
         }
         return
@@ -553,7 +553,7 @@ export class Host {
           if (item === 'calendar') {
             this.calendarRevoked = !on
             if (!on)
-              this.remoteCalendarRevision++
+              this.calendarRevision++
           }
           if (alive())
             this.report()
@@ -733,17 +733,18 @@ export class Host {
       if (this.asks.delete(id))
         callback(undefined)
     })
-    const revision = this.calendarRevoked ? undefined : this.remoteCalendarRevision
+    const revision = this.calendarRevoked ? undefined : this.calendarRevision
     this.asks.set(id, (facts) => {
       stop()
-      if (what === 'greet' && facts?.events) {
+      if ((what === 'greet' || what === 'bed') && facts?.events) {
         // A reply cannot undo a loss of access already seen here.
-        const eventsCurrent = () => revision === this.remoteCalendarRevision
+        const eventsCurrent = () => revision === this.calendarRevision
+          && (what !== 'bed' || facts.freshBed === true)
         return callback({ ...facts, eventsCurrent })
       }
       callback(facts)
     })
-    this.deps.send({ v: 1, type: 'desk.ask', id, what, ...after })
+    this.deps.send({ v: 1, type: 'desk.ask', id, what, ...(what === 'bed' ? { freshBed: true } : {}), ...after })
   }
 
   /**
@@ -755,16 +756,20 @@ export class Host {
     const chat: Facts = what === 'bed' && this.watchers.get('wechat')?.chatting?.() ? { wechatChat: true } : {}
     if (!calendar?.events)
       return callback(chat.wechatChat ? chat : undefined)
+    // A change can replace the read we joined before its callback runs.
+    const revision = this.calendarRevision
     let answered = false
     const answer = (events?: Facts['events'], eventsCurrent?: () => boolean): void => {
       if (answered)
         return
       answered = true
       stop()
+      if (what === 'bed' && eventsCurrent)
+        return callback({ ...chat, events, eventsCurrent: () => revision === this.calendarRevision && eventsCurrent() })
       callback({ ...chat, events, eventsCurrent })
     }
     const stop = this.deps.time.after(timeoutSeconds, () => answer())
-    calendar.events(answer, what === 'greet')
+    calendar.events(answer, what === 'greet' || what === 'bed')
   }
 
   /** Hammerspoon went away: nobody answers what was asked. */

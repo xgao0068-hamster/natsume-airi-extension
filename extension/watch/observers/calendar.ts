@@ -329,7 +329,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
       // Start a new read or join the one still in flight. Neither uses a completed snapshot.
       feed.read()
     },
-    events(done, greeting) {
+    events(done, requireCurrent) {
       // As `R.events` of `remote.lua`: the link is only whether there is one.
       const answer = (items: AgendaEvent[] | undefined): void => {
         const mine = generation
@@ -340,12 +340,12 @@ export function createCalendar(ctx: WatchContext): Watcher {
             && started !== undefined && dayKey(started) === dayKey(now)
             && now >= started && now - started < REFRESH_SECONDS
         }
-        if (greeting && !current())
+        if (requireCurrent && !current())
           return done(undefined)
         done(items?.slice(0, MAX_FACT_EVENTS).map(({ id: _id, link, ...event }) => ({ ...event, ...(link ? { link: true } : {}) })),
-          greeting ? current : undefined)
+          requireCurrent ? current : undefined)
       }
-      if (greeting)
+      if (requireCurrent)
         return feed.latest(answer)
       // The list of the last read, as Hammerspoon answers from its own: a new one has no event that ended,
       // and the line for your way back is about one that did.
