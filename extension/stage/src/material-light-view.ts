@@ -55,7 +55,7 @@ export interface SheenSource {
 /** The attribute that says how much of the light a point takes. It is 1 where nothing says otherwise. */
 const LIT = 2
 
-const UNIFORMS = ['u_matrix', 'u_texture', 'u_kind', 'u_baseColor', 'u_multiplyColor', 'u_screenColor', 'u_head', 'u_turn', 'u_box', 'u_amount', 'u_back'] as const
+const UNIFORMS = ['u_matrix', 'u_texture', 'u_kind', 'u_baseColor', 'u_multiplyColor', 'u_screenColor', 'u_head', 'u_turn', 'u_box', 'u_amount', 'u_back', 'u_fill'] as const
 
 interface Program {
   program: WebGLProgram
@@ -223,6 +223,7 @@ export function attachSheen(renderer: SheenRenderer, source: SheenSource): void 
     gl.uniform4f(at.u_turn, frame.tilt[0], frame.tilt[1], frame.slide[0], frame.slide[1])
     gl.uniform4f(at.u_amount, frame.hair, frame.glint.amount, frame.glint.sweep, frame.skirt)
     gl.uniform3f(at.u_back, frame.back[0], frame.back[1], frame.back[2])
+    gl.uniform3f(at.u_fill, frame.fill[0], frame.fill[1], frame.fill[2])
     const box = material === 'bow' ? frame.bowBox : material === 'skirt' ? frame.skirtBox : undefined
     gl.uniform1f(at.u_kind, MATERIAL_CODES[material])
     if (box)

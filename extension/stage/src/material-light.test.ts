@@ -71,6 +71,9 @@ const ALL_ON = { hair: true, bow: true, skirt: true, back: true }
 function frameOf(state: Partial<SheenState> = {}) {
   return sheenFrame({
     head: HEAD,
+    strength: 1,
+    direction: 0,
+    pose: 'standing',
     angles: { x: 0, y: 0, z: 0, yaw: 0, lean: 0 },
     tint: DAY_TINT,
     glint: { amount: 1, sweep: 0 },
@@ -207,6 +210,19 @@ describe('which colors get light', () => {
 })
 
 describe('where the light falls', () => {
+  it.each([DAY_TINT, EVENING_TINT, NIGHT_TINT])('balances only hair and fades every light with the scene', (tint) => {
+    const front = frameOf({ tint })
+    const rear = frameOf({ tint, direction: 180 })
+    const half = frameOf({ tint, direction: 180, strength: 0.5 })
+    const at = (frame: typeof front) => lightAt(frame, 'hair', unit(HAIR), BAND.x, BAND.y)
+    expect(at(rear)[0]).toBeGreaterThan(at(front)[0])
+    expect(at(half)).toEqual(at(rear).map(value => value / 2))
+    expect(half.glint.amount).toBe(rear.glint.amount / 2)
+    expect(lightAt(rear, 'hair', unit(NAVY), BAND.x, BAND.y)).toEqual([0, 0, 0])
+    expect(lightAt(rear, 'skirt', unit(NAVY), 0.33, SKIRT_BOX.y)).toEqual(lightAt(front, 'skirt', unit(NAVY), 0.33, SKIRT_BOX.y))
+    expect(frameOf({ pose: 'fall_flail' }).fill[0]).toBeLessThan(0)
+  })
+
   it('slides over the hair as the head turns, against the turn', () => {
     const still = frameOf()
     const turned = frameOf({ angles: { x: 30, y: 0, z: 0, yaw: 0, lean: 0 } })

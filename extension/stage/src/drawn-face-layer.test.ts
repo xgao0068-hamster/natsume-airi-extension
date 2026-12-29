@@ -208,7 +208,7 @@ describe('the drawn frame on the model', () => {
     const hair = at('ArtMeshFrontHair')
     attachSheen(lit, {
       materials: IDS.map(id => id === 'ArtMeshFrontHair' ? 'hair' : undefined),
-      frame: () => ({ head: { x: 0, y: 0.2, unit: 0.2 }, tilt: [1, 0], slide: [0, 0], hair: 1, skirt: 0, back: [0, 0, 0], glint: { amount: 0, sweep: 0 }, bowBox: undefined, skirtBox: undefined }),
+      frame: () => ({ head: { x: 0, y: 0.2, unit: 0.2 }, tilt: [1, 0], slide: [0, 0], hair: 1, fill: [0, 0, 0], skirt: 0, back: [0, 0, 0], glint: { amount: 0, sweep: 0 }, bowBox: undefined, skirtBox: undefined }),
       onFault: (error) => { throw error },
     })
     const layer = createFaceLayer(core, lit, measureFace(core)!)!
