@@ -35,10 +35,9 @@ export interface TypingDesk {
   /** `undefined`: the clipboard cannot be read, or changed while it was read. */
   save: () => Promise<Snapshot | undefined>
   /**
-   * Writes text and returns the new change counter. With `expected` it writes only while the counter is that,
-   * and marks the text as temporary for the clipboard history.
+   * Writes temporary text only while the counter matches and returns the new change counter.
    */
-  write: (text: string, expected?: number, snapshot?: number) => Promise<number | undefined>
+  write: (text: string, expected: number, snapshot: number) => Promise<number | undefined>
   /** Restores only if the helper still owns the change made with this snapshot. */
   restore: (snapshot: number) => Promise<boolean>
   drop: (snapshot: number) => Promise<void>
