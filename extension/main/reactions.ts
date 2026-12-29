@@ -75,6 +75,11 @@ const introEnd = new RegExp('[:：]\\s*$')
 // Match equal runs of ticks on the same line. A lone tick stays literal.
 const inlineCode = new RegExp('(?<!`)(`+)(?!`).+?(?<!`)\\1(?!`)', 'g')
 
+function closesFence(line: string, opening: string): boolean {
+  const [, prefix = '', marker = '', info = ''] = line.match(fenceLine) ?? []
+  return marker.startsWith(opening) && !info.trim() && fenceMargin.test(prefix)
+}
+
 // Keep UTF-16 offsets aligned with the original sentences, even for emoji. Pair the
 // delimiters before clipping the bubble: the closing tick can be past its end.
 function maskCode(text: string): string {
@@ -83,20 +88,24 @@ function maskCode(text: string): string {
   const blank = (code: string) => ' '.repeat(code.length)
   let fence = ''
   return text.replace(/[^\r\n]+/g, (line, offset: number) => {
-    const [, prefix = '', marker = '', info = ''] = line.match(fenceLine) ?? []
     if (fence) {
-      if (marker.startsWith(fence) && !info.trim() && fenceMargin.test(prefix))
+      if (closesFence(line, fence))
         fence = ''
       return blank(line)
     }
-    // Keep introductory prose. A pair on the same line is inline code.
-    // In ordinary prose a run of tildes alone is not enough to open a block.
-    if (marker && !info.includes(marker.charAt(0))
-      && (fenceMargin.test(prefix) || introEnd.test(prefix) || text.includes(marker, offset + line.length))) {
+    // Find the marker past inline code, but never mistake masked text for indentation.
+    const prose = line.replace(inlineCode, blank)
+    const [, prefix = '', marker = '', info = ''] = prose.match(fenceLine) ?? []
+    if (!marker || info.includes(marker.charAt(0)))
+      return prose
+    const before = line.slice(0, prefix.length)
+    // After ordinary prose, require a real closing line, not another mention.
+    if (fenceMargin.test(before) || introEnd.test(before)
+      || text.slice(offset + line.length).split(/[\r\n]/).some(next => closesFence(next, marker))) {
       fence = marker
       return prefix + blank(marker + info)
     }
-    return line.replace(inlineCode, blank)
+    return prose
   })
 }
 

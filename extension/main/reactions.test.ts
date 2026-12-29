@@ -149,6 +149,9 @@ describe('code in an answer', () => {
   it.each([
     ['示例：\n```ts\nerror?', false],
     ['示例：\r\n~~~js\r\n😢？', false],
+    ['> ```ts\n> error?', false],
+    ['- ~~~ts\n  error?', false],
+    ['看 `foo`：```ts\nerror?', false],
     ['示例：\n```\nerror?\n```\n~~~js\nsuccess!\n~~~\n继续吗？', true],
   ] as const)('waits only for a question outside the example in %s', (text, wait) => {
     const durationMs = speechDurationMs(text)
@@ -160,9 +163,25 @@ describe('code in an answer', () => {
   })
 
   it.each([
+    '好啦~~~\n搞定了~~~\n继续吗？',
+    '`id`~~~\n搞定了~~~\n继续吗？',
+    'Markdown 用 ``` 开头。\n结尾也写 ```。\n搞定了，继续吗？',
+  ])('does not treat a second mention of a fence as a closing line in %s', (text) => {
+    const durationMs = speechDurationMs(text)
+    expect(plan(text)).toEqual([
+      { kind: 'expression', name: 'smile' },
+      { kind: 'bubble', text, ttlMs: bubbleTtlMs(durationMs) },
+      { kind: 'speech', durationMs },
+      { kind: 'trigger', name: 'waiting', afterMs: durationMs },
+    ])
+  })
+
+  it.each([
     '- ```ts\n  error\n  ```\n',
     '> ```ts\n> error\n> ```\n',
     '代码如下：```ts\nerror\n```\n',
+    '看 `foo`：```ts\nerror\n```\n',
+    '看这个```ts\nerror\n````\n',
     '示例：```error```',
     '好啦~~~',
   ])('keeps the reaction and question after %s', (example) => {
