@@ -63,7 +63,7 @@ describe('the lines that the adapter writes to the control socket', () => {
 
   it('carry no field of a window title, a clipboard text, or an app name', async () => {
     const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
-    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting', 'focus', 'game', 'wechat', 'wechatNight', 'studying', 'appQuiet', 'appMore', 'busy', 'chatOpen', 'config', 'kind', 'events', 'tally', 'wechatChat', 'micSelf', 'stuck', 'minutes', 'cursor', 'study', 'use', 'missed', 'bed', 'items', 'ttlMs', 'entries', 'entity', 'shown', 'tip', 'icon'])
+    const allowed = new Set(['v', 'type', 'scale', 'text', 'name', 'on', 'reason', 'durationMs', 'id', 'japanese', 'engine', 'vary', 'timeoutS', 'sovitsRoot', 'muted', 'listening', 'meeting', 'focus', 'game', 'wechat', 'wechatNight', 'studying', 'appQuiet', 'appMore', 'busy', 'chatOpen', 'config', 'kind', 'events', 'freshBed', 'tally', 'wechatChat', 'micSelf', 'stuck', 'minutes', 'cursor', 'study', 'use', 'missed', 'bed', 'items', 'ttlMs', 'entries', 'entity', 'shown', 'tip', 'icon'])
     // Only the commands about files carry their places, and only `setting-set` carries values of settings.
     const own: Record<string, readonly string[]> = { 'settings-file': ['path', 'read'], 'setting-set': ['values', 'remove'], 'listen-files': ['vocabulary', 'private'] }
     for (const { label, line } of lines) {

@@ -105,7 +105,7 @@ function L.dayKey(t, cut) return os.date("%Y-%m-%d", t - (cut or 0) * 3600) end
 
 function L.hm(t) return os.date("%H:%M", t) end
 
--- 「10 点」「10:30」：催睡里说明天几点有事
+-- Use the hour alone for events on the hour.
 function L.clockWord(t)
   local d = os.date("*t", t)
   if d.min == 0 then return d.hour .. " 点" end
@@ -199,9 +199,10 @@ function L.bedtime(now, ev, tally)
   if ev then
     local c = L.clockWord(ev.start)
     if not c:find("点$") then c = c .. " " end            -- 「10 点有」「10:30 有」
-    return s .. "明天 " .. c .. "有" .. (ev.title or "事") .. "，去睡。"
+    local day = L.dayKey(now) == L.dayKey(ev.start) and "今天 " or "明天 "
+    return s .. day .. c .. "有" .. (ev.title or "事") .. "。早点休息吧。"
   end
-  return s .. "去睡。"
+  return s .. "早点休息吧。"
 end
 
 -- 甲5 久坐

@@ -155,12 +155,23 @@ function R.new(D)
     end
     local cal = C.use("calendar")
     if not (cal and cal.events) then return cb(out) end
-    -- A cached first reply would settle the greeting before the refresh arrives.
-    cal.events(function(items)
+    -- Only the return line needs the previous list, including events that have ended.
+    cal.events(function(items, err)
+      if what == "bed" then
+        if err or type(items) ~= "table" then return cb(out) end
+        for _, item in ipairs(items) do
+          if type(item) ~= "table" or type(item.start) ~= "number" or item.start < 0
+            or (item["end"] ~= nil and (type(item["end"]) ~= "number" or item["end"] < item.start))
+            or (item.allDay ~= nil and type(item.allDay) ~= "boolean")
+            or (item.declined ~= nil and type(item.declined) ~= "boolean") then return cb(out) end
+        end
+        -- Older extensions reject unknown fields. Only confirm freshness when asked.
+        if ask and ask.freshBed then out.freshBed = true end
+      end
       local events = R.events(items, D.now())
       out.events = #events > 0 and events or nil
       cb(out)
-    end, what == "greet" or nil)
+    end, what == "greet" or what == "bed" or nil)
   end
 
   -- The extension showed a line of this kind.

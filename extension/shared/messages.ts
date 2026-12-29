@@ -802,7 +802,7 @@ export type VoiceEvent
 export type DeskEvent
   = | { event: 'said', kind: string, text?: string }
     | { event: 'mark', key: string, value: string }
-    | { event: 'ask', id: number, what: 'greet' | 'bed' | 'back' | 'osu', quit?: boolean, wrist?: boolean }
+    | { event: 'ask', id: number, what: 'greet' | 'bed' | 'back' | 'osu', freshBed?: boolean, quit?: boolean, wrist?: boolean }
     | ({ event: 'cursor' } & OsuCursor)
     | ({ event: 'study' } & StudyKept)
     | ({ event: 'use' } & UseDay)

@@ -23,7 +23,9 @@ export type CacheName = 'osu-history.json' | 'focus.json' | 'cmd.log' | 'claude.
 /** What only Hammerspoon knows. */
 export interface Facts {
   events?: CalendarEvent[]
-  /** Internal only: the list can change while the greeting waits to speak. */
+  /** Only a sender that bypassed its cache for this bedtime request sets this. */
+  freshBed?: boolean
+  /** Internal only: the list can change while the greeting or bedtime reminder waits to speak. */
   eventsCurrent?: () => boolean
   /** The words about today that a bedtime line may take. */
   tally?: string
@@ -193,7 +195,7 @@ export interface Watcher {
   sender?: () => void
   menu?: (menu: DrawnMenu | undefined) => void
   /** The events of the calendar, for what Hammerspoon is asked while it runs. */
-  events?: (done: (events: CalendarEvent[] | undefined, current?: () => boolean) => void, greeting: boolean) => void
+  events?: (done: (events: CalendarEvent[] | undefined, current?: () => boolean) => void, what: Exclude<AskWhat, 'osu'>) => void
   /** WeChat is in front, and the line at bedtime may say so. */
   chatting?: () => boolean
   /** The displays that there are now. */

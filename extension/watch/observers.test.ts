@@ -192,15 +192,15 @@ describe('sitting and bedtime', () => {
     expect(t.said()).toEqual([])
   })
 
-  it('tells you once to go to bed, with the event of tomorrow and the tally of today', () => {
+  it('tells you once to go to bed, with the next event and the tally of today', () => {
     const t = rig({ now: at(0, 40, 3), items: ['sitting'], config: { sitMinutes: 0 } })
     t.hs()
     t.pass(12, WORK)
-    expect(t.of('desk.ask')).toMatchObject([{ what: 'bed' }])
-    t.facts({ events: [{ title: '组会', start: at(10, 0, 3) }], tally: '今天专注了 75 分钟。' })
+    expect(t.of('desk.ask')).toMatchObject([{ what: 'bed', freshBed: true }])
+    t.facts({ freshBed: true, events: [{ title: '组会', start: at(10, 0, 3) }], tally: '今天专注了 75 分钟。' })
     t.pass(5, WORK)
     expect(t.said()).toMatchObject([{ kind: 'bedtime', pose: 'watch' }])
-    expect(t.texts()[0]).toBe('……都 00:40 了。今天专注了 75 分钟。明天 10 点有组会，去睡。')
+    expect(t.texts()[0]).toBe('……都 00:40 了。今天专注了 75 分钟。今天 10 点有组会。早点休息吧。')
     expect(t.stored.state.bedDay).toBe('2026-11-02')
     t.pass(3600, WORK)
     expect(t.said()).toHaveLength(1)
@@ -212,7 +212,7 @@ describe('sitting and bedtime', () => {
     t.pass(12, WORK)
     t.facts({ wechatChat: true })
     t.pass(5, WORK)
-    expect(t.texts()).toEqual(['……都 00:40 了。去睡。'])
+    expect(t.texts()).toEqual(['……都 00:40 了。早点休息吧。'])
   })
 
   it('tells you to sleep without Hammerspoon too, and not before the bedtime', () => {
@@ -220,7 +220,7 @@ describe('sitting and bedtime', () => {
     t.pass(15 * 60, WORK)
     expect(t.said()).toEqual([])
     t.pass(10 * 60, WORK)
-    expect(t.texts()).toEqual(['……都 00:30 了。去睡。'])
+    expect(t.texts()).toEqual(['……都 00:30 了。早点休息吧。'])
   })
 
   it('goes by wechat.night of its own settings while Hammerspoon does not run', () => {
@@ -234,15 +234,84 @@ describe('sitting and bedtime', () => {
     expect(chatting(false)).toEqual([])
   })
 
-  it('takes the event of tomorrow from its own calendar while Hammerspoon does not run', async () => {
+  it('takes the next event from its own calendar while Hammerspoon does not run', async () => {
     const t = rig({ now: at(0, 40, 3), items: ['sitting', 'calendar'], config: { sitMinutes: 0, eventLead: 0 }, agenda: { events: [{ id: 'e', title: '组会', start: at(10, 0, 3), end: at(11, 0, 3) }] } })
+    t.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     const settle = () => new Promise<void>(resolve => setImmediate(resolve))
     for (let i = 0; i < 20; i++) {
       t.pass(1, WORK)
       await settle()
     }
     expect(t.of('desk.ask')).toEqual([])
-    expect(t.texts()).toEqual(['……都 00:40 了。明天 10 点有组会，去睡。'])
+    expect(t.texts()).toEqual(['……都 00:40 了。今天 10 点有组会。早点休息吧。'])
+  })
+
+  it('keeps the first eligible event within twenty hours before midnight', () => {
+    const t = rig({ now: at(23, 40), items: ['sitting'], config: { bedtime: '23:30' } })
+    t.hs()
+    t.pass(10, WORK)
+    t.facts({ freshBed: true, events: [
+      { start: at(23, 30) }, { start: at(0, 0, 3), allDay: true }, { start: at(8, 0, 3), declined: true },
+      { start: at(10, 0, 3), title: '组会' }, { start: at(12, 0, 3) },
+    ] })
+    expect(t.texts()).toEqual(['……都 23:40 了。明天 10 点有组会。早点休息吧。'])
+    t.pass(3600, WORK)
+    expect(t.of('desk.ask')).toHaveLength(1)
+  })
+
+  it.each(['valid', 'changed before reply', 'late'])('checks the remote result against the original request: %s', (mode) => {
+    const t = rig({ now: at(0, 40), items: ['sitting'] })
+    t.hs()
+    t.pass(10, 0)
+    if (mode === 'changed before reply')
+      t.handle({ v: 1, type: 'desk.calendar' })
+    t.pass(mode === 'late' ? 6 : 4, 0)
+    t.facts({ freshBed: true, events: [{ title: '组会', start: at(10) }] })
+    expect(t.said()).toEqual([])
+    t.pass(5, WORK)
+    expect(t.texts()).toEqual([mode === 'valid' ? '……都 00:40 了。今天 10 点有组会。早点休息吧。' : '……都 00:40 了。早点休息吧。'])
+  })
+
+  it.each(['legacy', 'changed', 'disconnected', 'started', 'reversed', 'midnight', 'stale', 'outside'])('drops the schedule while waiting: %s', (mode) => {
+    const now = mode === 'midnight' ? at(23, 59, 1, 48) : at(0, 40)
+    const t = rig({ now, items: ['sitting'], config: { bedtime: '23:30' } })
+    t.hs()
+    t.pass(10, 0)
+    const start = mode === 'started' ? now + 12 : at(10)
+    t.facts({ freshBed: mode === 'legacy' ? undefined : true, events: mode === 'outside' ? [{ start: at(21) }] : [
+      { title: '组会', start, end: mode === 'reversed' ? start - 1 : start },
+      { title: '午餐', start: at(12) },
+    ] })
+    expect(t.said()).toEqual([])
+    if (mode === 'changed')
+      t.handle({ v: 1, type: 'desk.calendar' })
+    if (mode === 'disconnected')
+      t.gone()
+    if (mode === 'stale') {
+      t.main({ game: true })
+      t.pass(300, WORK)
+      t.main()
+      expect(t.of('desk.ask')).toHaveLength(1)
+    }
+    else {
+      t.pass(3, 0)
+    }
+    t.pass(6, WORK)
+    const clock = mode === 'midnight' ? '00:00' : mode === 'stale' ? '00:45' : '00:40'
+    expect(t.texts()).toEqual([`……都 ${clock} 了。早点休息吧。`])
+  })
+
+  it.each(['off', 'muted', 'window', 're-enabled'])('does not spend a waiting bedtime reminder after %s', (mode) => {
+    const t = rig({ now: mode === 'window' ? at(4, 59, 2, 48) : at(0, 40), items: ['sitting'] })
+    t.pass(13, 0)
+    expect(t.of('desk.log')).toContainEqual(expect.objectContaining({ event: 'wait', kind: 'bedtime' }))
+    if (mode !== 'window')
+      t.handle({ v: 1, type: 'desk.config', config: mode === 'muted' ? { lineOverrides: { bedtime: '-' } } : { bedtime: '' } })
+    if (mode === 're-enabled')
+      t.handle({ v: 1, type: 'desk.config', config: { bedtime: '00:30' } })
+    t.pass(5, WORK)
+    expect(t.said()).toEqual([])
+    expect(t.stored.state.bedDay).toBeUndefined()
   })
 })
 

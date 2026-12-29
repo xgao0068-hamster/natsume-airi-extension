@@ -86,7 +86,7 @@ export const watchOutboundSchema = variant('type', [
   /** What is done with here, for the sender. */
   strictObject({ v: version, type: literal('desk.reminded'), entries: doneListSchema }),
   strictObject({ v: version, type: literal('desk.mark'), key: picklist(STATE_KEYS), value: word }),
-  strictObject({ v: version, type: literal('desk.ask'), id, what: picklist(['greet', 'bed', 'back', 'osu']), quit: optional(boolean()), wrist: optional(boolean()) }),
+  strictObject({ v: version, type: literal('desk.ask'), id, what: picklist(['greet', 'bed', 'back', 'osu']), freshBed: optional(boolean()), quit: optional(boolean()), wrist: optional(boolean()) }),
   /** A store of Hammerspoon that changed here. */
   strictObject({ v: version, type: literal('desk.keep'), ...deskKeepEntries }),
   strictObject({ v: version, type: literal('desk.request'), what: picklist(deskRequests) }),

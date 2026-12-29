@@ -238,7 +238,7 @@ function C.encode(command)
     local id = math.tointeger(command.id)
     if not id or id < 1 or type(command.facts) ~= "table" then return nil, "invalid" end
     line = head .. ',"id":' .. string.format("%d", id)
-    for _, key in ipairs({ "events", "tally", "wechatChat", "missed", "bed" }) do
+    for _, key in ipairs({ "events", "tally", "wechatChat", "missed", "bed", "freshBed" }) do
       local value = command.facts[key]
       if value ~= nil then
         local made = json(value)
