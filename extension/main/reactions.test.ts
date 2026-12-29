@@ -22,7 +22,11 @@ describe('the face for a text', () => {
     ['Sorry, it failed.', 'sad'],
     ['居然是这样', 'surprised'],
     ['真的吗?!', 'surprised'],
-    ['谢谢你', 'shy'],
+    ['谢谢你', 'smile'],
+    ['多谢帮忙。', 'smile'],
+    ['Thanks for the help.', 'smile'],
+    ['谢谢，你夸得我都不好意思了。', 'shy'],
+    ['谢谢提醒，别太累了。', 'worried'],
     ['气死我了', 'angry'],
     ['好困，晚安', 'sleepy'],
   ])('takes %s as %s', (text, face) => {
@@ -39,11 +43,13 @@ describe('the face for a text', () => {
     expect(faceForText('这次没有出错')).toBeUndefined()
     expect(faceForText('不会失败的')).toBeUndefined()
     expect(faceForText('不要生气')).toBeUndefined()
+    expect(faceForText('不用多谢')).toBeUndefined()
     expect(faceForText('没能完成，失败了')).toBe('sad')
   })
 
   it('has no face when the words point two ways', () => {
     expect(faceForText('虽然失败了一次，但最后搞定了')).toBeUndefined()
+    expect(faceForText('谢谢，虽然失败了一次，但最后搞定了')).toBeUndefined()
   })
 })
 

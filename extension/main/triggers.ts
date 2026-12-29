@@ -40,6 +40,11 @@ function desktop(...candidates: Trigger['candidates']): Trigger {
   return { priority: PRIORITY.desktop, candidates }
 }
 
+/** A short pause over what went wrong, without a comic mark. */
+function setback(face: FaceName, action?: ActionName): Performance {
+  return { face, action, plain: true, holdMs: 2500 }
+}
+
 /** A face of a held or thrown body stays until the body is down. The director ends it then. */
 const WHILE_ALOFT_MS = 60_000
 /** A rub keeps the face for this long after its last stroke, and then it fades. */
@@ -75,8 +80,8 @@ const ROWS: Record<TriggerName, Trigger> = {
   shakenOff: body({ face: 'angry', action: 'shake' }, { face: 'puffed' }, { face: 'angry', action: 'hips' }),
 
   // What happens on the desktop.
-  success: desktop({ face: 'smile', action: 'nod' }, { face: 'smile' }, { action: 'hop' }, { action: 'giggle' }),
-  failure: desktop({ face: 'aggrieved', action: 'lookDown' }, { face: 'sad', action: 'lookDown' }, { face: 'aggrieved', action: 'hips' }, { action: 'huffStomp' }),
+  success: desktop({ face: 'smile', action: 'nod' }, { face: 'smile' }, { face: 'smile', action: 'tiltRight' }, { face: 'serious', action: 'nod', plain: true }, { action: 'giggle' }),
+  failure: desktop(setback('worried', 'lookDown'), setback('puzzled', 'tiltRight'), setback('serious')),
   unclear: desktop({ face: 'puzzled', action: 'tiltLeft' }, { face: 'puzzled', action: 'tiltRight' }),
   praise: desktop({ face: 'shy' }, { face: 'smile', action: 'tiltRight' }, { face: 'smile', action: 'tiptoe' }, { face: 'smile' }, { action: 'squirm' }, { action: 'puffChest' }, { action: 'giggle' }),
   listen: desktop({ face: 'serious', action: 'leanIn' }, { face: 'expectant', action: 'leanIn' }),
@@ -86,7 +91,7 @@ const ROWS: Record<TriggerName, Trigger> = {
   pasted: desktop({ action: 'nod' }, { action: 'glanceRight' }, { action: 'glanceLeft' }),
   saved: desktop({ face: 'smile', holdMs: 2500 }, { action: 'nod' }),
   undo: desktop({ face: 'awkward', holdMs: 3000 }, { face: 'mischief', action: 'peek', holdMs: 3000 }, { face: 'smile', holdMs: 3000 }),
-  greet: desktop({ face: 'smile', action: 'leanIn' }, { face: 'smile', action: 'tiptoe' }, { face: 'wink', action: 'tiltRight' }, { face: 'smile', action: 'wave' }, { action: 'hopTwice' }),
+  greet: desktop({ face: 'smile', action: 'leanIn' }, { face: 'smile', action: 'nod' }, { face: 'wink', action: 'tiltRight' }, { face: 'smile', action: 'wave' }),
   // Reading is gentle: a faint smile without its flower, or her own face of the reading.
   schedule: desktop({ face: 'smile', intensity: 0.6, plain: true, action: 'readPaper' }, { action: 'readPaper' }),
   meeting: desktop({ face: 'serious', action: 'bow' }, { face: 'smile', action: 'bow' }),
@@ -104,8 +109,8 @@ const ROWS: Record<TriggerName, Trigger> = {
   download: desktop({ face: 'smile', action: 'peek' }, { face: 'smile', action: 'nod' }, { action: 'starryEyes' }),
   screenshot: desktop({ face: 'wink', action: 'tiltRight' }, { face: 'surprised', action: 'flinch', holdMs: 2000 }),
   readPaper: desktop({ face: 'smile', intensity: 0.6, plain: true, action: 'readPaper' }, { action: 'readPaper' }),
-  commandSucceeded: desktop({ face: 'smug' }, { face: 'smile', action: 'nodTwice' }, { face: 'smile' }, { action: 'hop' }, { action: 'giggle' }),
-  commandFailed: desktop({ face: 'disgust' }, { face: 'speechless', action: 'shake' }, { face: 'puffed' }, { face: 'puffed', action: 'hips' }, { action: 'huffStomp' }),
+  commandSucceeded: desktop({ face: 'smile', action: 'nod' }, { face: 'smile', action: 'nodTwice' }, { face: 'smile' }, { face: 'serious', action: 'nod', plain: true }, { action: 'giggle' }),
+  commandFailed: desktop(setback('serious', 'lookDown'), setback('puzzled', 'tiltLeft'), setback('awkward')),
   volume: desktop({ action: 'nod' }, { action: 'tiltRight' }),
   unmute: desktop({ face: 'smile' }, { face: 'expectant', action: 'leanIn' }),
   music: desktop({ face: 'bliss', action: 'sway' }, { face: 'smile', action: 'nodTwice' }, { action: 'stepDance' }),

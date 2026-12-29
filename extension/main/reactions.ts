@@ -26,7 +26,7 @@ export const FACE_RULES: readonly FaceRule[] = Object.freeze([
   { face: 'smile', words: [new RegExp('哈哈|开心|太好了|搞定|成功|完成了|已完成|没问题|\\bdone\\b|\\bsuccess', 'i'), new RegExp('[😀😄😊🙂]', 'u')] },
   { face: 'sad', words: [new RegExp('失败|出错|报错|无法|做不到|没能|抱歉|对不起|遗憾|\\bfailed\\b|\\berror\\b|\\bsorry\\b|\\bunable\\b', 'i'), new RegExp('[😢😭😞]', 'u')] },
   { face: 'surprised', words: [new RegExp('没想到|居然|竟然|真的假的|\\bwow\\b|\\bsurpris', 'i'), new RegExp('[!！][?？]|[?？][!！]'), new RegExp('[😮😲]', 'u')] },
-  { face: 'shy', words: [new RegExp('谢谢|多谢|不好意思|害羞|夸奖|\\bthank', 'i')] },
+  { face: 'shy', words: [new RegExp('不好意思|害羞|夸奖')] },
   { face: 'angry', words: [new RegExp('生气|气死|岂有此理|\\bangry\\b|\\bfurious\\b', 'i')] },
   { face: 'sleepy', words: [new RegExp('好困|困了|晚安|睡觉|睡吧|\\bsleepy\\b|\\bgood night\\b', 'i')] },
   { face: 'smug', words: [new RegExp('得意|厉害吧|看我的|难不倒|小菜一碟|当然啦')] },
@@ -51,6 +51,7 @@ export const FACE_RULES: readonly FaceRule[] = Object.freeze([
   { face: 'dizzy', words: [new RegExp('头晕|晕了|转晕')] },
 ])
 
+const thanks = new RegExp('谢谢|多谢|\\bthank', 'i')
 const negationBefore = new RegExp('(?:不|没|未|别)(?:有|会|能|太|是|再|要|用)?$')
 
 /** True when the word at `index` has a word of negation right before it, as in "not failed". */
@@ -77,6 +78,9 @@ export function faceForText(text: string): FaceName | undefined {
     if (rule.words.some(word => hasWord(text, word)))
       hits.add(rule.face)
   }
+  // A polite thank-you gives way to a clearer feeling, and never breaks a tie.
+  if (hits.size === 0 && hasWord(text, thanks))
+    return 'smile'
   if (hits.size !== 1)
     return undefined
   return hits.values().next().value
