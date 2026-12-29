@@ -56,7 +56,6 @@ export async function startMainLayer(options: SetupOptions): Promise<void> {
   const logger = log?.logger ?? options.logger
   let host: LayerHost | undefined
   let stopped = false
-  let removeQuitHook: (() => void) | undefined
   const cleanup = {
     dispose: async () => {
       if (!stopped)
@@ -67,7 +66,6 @@ export async function startMainLayer(options: SetupOptions): Promise<void> {
       }
       finally {
         await log?.flush()
-        removeQuitHook?.()
       }
     },
   }
@@ -84,26 +82,8 @@ export async function startMainLayer(options: SetupOptions): Promise<void> {
     if (stopped)
       return
 
-    if (log) {
-      log.save(logLine('extension-start'))
-      // Start writing while Electron closes its windows. It does not await listeners.
-      const stopping = () => log.save(logLine('extension-stop'))
-      const quit = (event: ElectronModule.Event) => {
-        if (event.defaultPrevented)
-          return
-        // A normal drain has already finished. Never hold up quit indefinitely.
-        if (log.busy()) {
-          event.preventDefault()
-          void log.flush().then(() => electron.app.quit())
-        }
-      }
-      electron.app.once('before-quit', stopping)
-      electron.app.once('will-quit', quit)
-      removeQuitHook = () => {
-        electron.app.removeListener('before-quit', stopping)
-        electron.app.removeListener('will-quit', quit)
-      }
-    }
+    // The host awaits subscription disposal. Never cancel or retry an Electron quit.
+    log?.save(logLine('extension-start'))
     const deps = createElectronDeps(electron, { extensionDir: options.extensionDir })
     host = new LayerHost({ ...deps, clock: systemClock, logger })
     registry[REGISTRY_KEY] = cleanup

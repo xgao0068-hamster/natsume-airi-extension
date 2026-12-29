@@ -1705,6 +1705,13 @@ describe('main layer: a page that does not work', () => {
     expect(t.win().closed).toBe(false)
   })
 
+  it.each(['pose-failed', 'turn-failed', 'texture-decode-failed', 'gesture-failed'])('keeps only the fixed stage code %s', async (name) => {
+    const t = await startReady()
+    t.win().fromStage({ v: 1, type: 'stage.fault', message: name + ':EXAMPLE-private' })
+    expect(t.logger.lines).toContain('[natsume] stage-fault name=' + name)
+    expect(t.logger.text).not.toContain('EXAMPLE-private')
+  })
+
   it('writes the name of a known fault to the log', async () => {
     const t = await setup()
     await t.layer.start()

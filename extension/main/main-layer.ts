@@ -230,7 +230,7 @@ const MINOR_STAGE_FAULTS: readonly string[] = [
   'textures-unread',
 ]
 /** The fault names that may be written to the log. A fault with another name is logged by its size only. */
-const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'cubism-core-missing', 'stage-start-failed', 'webgl-context-lost']
+const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'texture-decode-failed', 'gesture-failed', 'cubism-core-missing', 'stage-start-failed', 'webgl-context-lost']
 
 /**
  * The thin main layer of the extension: it opens the window, passes messages, watches the

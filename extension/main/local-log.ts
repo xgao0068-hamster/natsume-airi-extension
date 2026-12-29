@@ -1,8 +1,9 @@
 import type { FileHandle } from 'node:fs/promises'
 import type { Logger } from './ports'
 
+import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, rename } from 'node:fs/promises'
+import { link, lstat, mkdir, open, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { errorCode } from './ports'
@@ -69,12 +70,21 @@ async function append(home: string, batch: string): Promise<void> {
     await (await ownedFile(archive))?.close()
     await rename(path, archive)
   }
-  const fresh = await open(path, FLAGS | constants.O_CREAT | constants.O_EXCL, 0o600)
+  // A failed first write must never leave a partial header under the live name.
+  // link publishes the complete inode only if the destination is still absent.
+  const temporary = join(dir, `.extension-${randomUUID()}.tmp`)
+  const fresh = await open(temporary, FLAGS | constants.O_CREAT | constants.O_EXCL, 0o600)
   try {
-    await fresh.writeFile(HEADER.toString() + batch)
+    try {
+      await fresh.writeFile(HEADER.toString() + batch)
+    }
+    finally {
+      await fresh.close()
+    }
+    await link(temporary, path)
   }
   finally {
-    await fresh.close()
+    await unlink(temporary)
   }
 }
 
@@ -102,8 +112,18 @@ for (const name of ['watcher-failed', 'state-not-written', 'copy-failed'])
 for (const name of ['listen.start', 'listen.stop', 'listen.giveup', 'listen.state.failed', 'mic.exit', 'mic.fail', 'mic.error', 'wake.error', 'wake.fail', 'recognize.failed', 'model.failed', 'live.failed', 'whisper.failed', 'soniox.failed', 'reminder.build-failed', 'reminder.launch-failed'])
   childEvents.set(`listen-${name}`, 'listen')
 
+// Opposite transitions share a key so recovery immediately re-arms the old state.
+const transitions = new Map([
+  ['channel-ready', 'channel'], ['channel-disconnected', 'channel'],
+  ['body-restarting', 'body'], ['body-stable', 'body'], ['body-disabled', 'body'],
+  ['listen-taken', 'ownership'], ['listen-handed-back', 'ownership'],
+  ['listen-listen.start', 'listening'], ['listen-listen.stop', 'listening'],
+  ['extension-start', 'extension'], ['extension-stop', 'extension'],
+  ['extension-disabled', 'extension'], ['extension-revived', 'extension'],
+])
+
 const syncReasons = new Set('merging rebasing busy unknown-state broken-file broken-remote not-a-file outside-settings remote-removal staged local-changes unrelated state-file identity git network login timeout rejected no-remote-branch'.split(' '))
-const faults = new Set('page-error page-rejection pose-preload-failed preload-failed warm-up-failed anchors-failed pose-failed turn-failed sheen-failed textures-unread cubism-core-missing stage-start-failed webgl-context-lost'.split(' '))
+const faults = new Set('page-error page-rejection pose-preload-failed preload-failed warm-up-failed anchors-failed pose-failed turn-failed sheen-failed textures-unread texture-decode-failed gesture-failed cubism-core-missing stage-start-failed webgl-context-lost'.split(' '))
 
 /** Reconstruct a record from constants and bounded numbers. Never copy a console line. */
 function record(line: string, childEvent?: string): { key: string, text: string } | undefined {
@@ -159,6 +179,7 @@ export function localLog(home: string, output: Logger, write = append) {
   const pending: string[] = []
   const last = new Map<string, { text: string, at: number }>()
   let writing: Promise<void> | undefined
+  let warnedAt = -Infinity
 
   async function drain(): Promise<void> {
     while (pending.length) {
@@ -167,7 +188,18 @@ export function localLog(home: string, output: Logger, write = append) {
         await write(home, batch)
       }
       catch {
-        // Logging must not affect the host. Try again on the next event.
+        const now = Date.now()
+        if (now - warnedAt >= 30_000) {
+          // Permit one immediate retry without letting persistent failures bypass throttling.
+          last.clear()
+          warnedAt = now
+          try {
+            output.warn('[natsume] local-log-write-failed')
+          }
+          catch {
+            // The console may already be closed.
+          }
+        }
       }
     }
     writing = undefined
@@ -178,10 +210,11 @@ export function localLog(home: string, output: Logger, write = append) {
     if (!item)
       return
     const now = Date.now()
-    const previous = last.get(item.key)
+    const key = transitions.get(item.key) ?? item.key
+    const previous = last.get(key)
     if (previous?.text === item.text && now >= previous.at && now - previous.at < 30_000)
       return
-    last.set(item.key, { text: item.text, at: now })
+    last.set(key, { text: item.text, at: now })
     if (pending.length === QUEUE_SIZE)
       pending.shift()
     pending.push(`${new Date(now).toISOString()} ${item.text}\n`)
@@ -201,7 +234,6 @@ export function localLog(home: string, output: Logger, write = append) {
   return {
     logger,
     save,
-    busy: () => writing !== undefined,
     async flush() {
       if (!writing)
         return

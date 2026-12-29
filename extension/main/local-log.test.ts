@@ -1,4 +1,4 @@
-import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, mkdtemp, open, readFile, readdir, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -20,11 +20,94 @@ beforeEach(async () => {
   archive = join(dir, 'extension.previous.log')
 })
 afterEach(async () => {
+  vi.restoreAllMocks()
   vi.useRealTimers()
   await rm(home, { recursive: true, force: true })
 })
 
 describe('local extension log', () => {
+  it('keeps state changes across a quick recovery while suppressing repeated errors', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const log = localLog(home, new MemoryLogger())
+    const restart = logLine('body-restarting', { failures: 1, cause: 'heartbeat' })
+    vi.setSystemTime(0)
+    log.save(logLine('channel-ready'))
+    log.save(restart)
+    vi.setSystemTime(5000)
+    log.save(logLine('channel-disconnected', { cause: 'closed' }))
+    vi.setSystemTime(6000)
+    log.save(logLine('channel-ready'))
+    vi.setSystemTime(11000)
+    log.save(logLine('body-stable'))
+    vi.setSystemTime(15000)
+    log.save(restart)
+    for (const event of ['listen-taken', 'listen-handed-back', 'listen-taken'])
+      log.save(logLine(event))
+    for (const event of ['listen-listen.start', 'listen-listen.stop', 'listen-listen.start'])
+      log.logger.info(logLine(event), event)
+    for (let i = 0; i < 30; i++)
+      log.save(logLine('stage-fault', { name: 'gesture-failed' }))
+    await log.flush()
+    const lines = (await readFile(path, 'utf8')).trim().split('\n').slice(1)
+    expect(lines.map(line => line.split('] ')[1])).toEqual([
+      'channel-ready', 'body-restarting failures=1 cause=heartbeat',
+      'channel-disconnected cause=closed', 'channel-ready',
+      'body-stable', 'body-restarting failures=1 cause=heartbeat',
+      'listen-taken', 'listen-handed-back', 'listen-taken',
+      'listen-listen.start', 'listen-listen.stop', 'listen-listen.start',
+      'stage-fault name=gesture-failed',
+    ])
+  })
+
+  it.each(['', '# natsu'])('recovers after an interrupted first write of "%s"', async (partial) => {
+    const probe = await open(join(home, 'probe'), 'w')
+    const prototype = Object.getPrototypeOf(probe) as typeof probe
+    await probe.close()
+    vi.spyOn(prototype, 'writeFile').mockImplementationOnce(async function (this: typeof probe) {
+      await this.write(partial)
+      throw new Error('EXAMPLE-private')
+    })
+    const output = new MemoryLogger()
+    const log = localLog(home, output)
+    log.save(logLine('extension-start'))
+    await log.flush()
+    expect(await readdir(dir)).toEqual([])
+    log.save(logLine('extension-start'))
+    await log.flush()
+    expect(await readFile(path, 'utf8')).toMatch(/^# natsume extension events v1\n.*extension-start\n$/)
+    expect(output.lines).toEqual(['[natsume] local-log-write-failed'])
+  })
+
+  it('does not replace a link created during initialization', async () => {
+    const probe = await open(join(home, 'probe'), 'w')
+    const prototype = Object.getPrototypeOf(probe) as typeof probe
+    await probe.close()
+    const target = join(home, 'target')
+    await writeFile(target, 'old')
+    const original = prototype.writeFile
+    vi.spyOn(prototype, 'writeFile').mockImplementationOnce(async function (this: typeof probe, data) {
+      await original.call(this, data)
+      await symlink(target, path)
+    })
+    const log = localLog(home, new MemoryLogger())
+    log.save(logLine('extension-start'))
+    await log.flush()
+    expect(await readFile(path, 'utf8')).toBe('old')
+    expect(await readdir(dir)).toEqual(['extension.log'])
+  })
+
+  it('bounds both failed writes and fixed console warnings during a fault storm', async () => {
+    const output = new MemoryLogger()
+    const write = vi.fn(async () => { throw new Error('EXAMPLE-private') })
+    const log = localLog(home, output, write)
+    for (let i = 0; i < 100; i++) {
+      log.save(logLine('stage-fault', { name: 'texture-decode-failed' }))
+      await log.flush()
+    }
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(output.lines).toEqual(['[natsume] local-log-write-failed'])
+  })
+
   it('writes only known diagnostics, with no raw child fields, paths, text or injected lines', async () => {
     expect(logsDirectory(home)).toBe(dir)
     const output = new MemoryLogger()
