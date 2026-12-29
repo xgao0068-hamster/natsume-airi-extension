@@ -94,3 +94,62 @@ it('keeps the landing sleeves within a fifth of the standing front', () => {
   expect(landing[0]).toHaveLength(4)
   checkRange(landing)
 })
+
+function rig(pose: string, ids: string[], points: number[][], front = true) {
+  const vertices = [...points, [1024, 1400]].map(row => Float32Array.from(row,
+    (c, i) => (i % 2 ? 1400 - c : c - 1024) / 2048))
+  return measureSkeleton({
+    getDrawableCount: () => vertices.length,
+    getDrawableId: i => ids[i] ?? 'ArtMeshTopwear',
+    getDrawableVertices: i => vertices[i],
+  }, pose, front)
+}
+
+it('matches the landing tile edges and leaves the white ends alone', () => {
+  const seam = [620.667, 1268, 620.667, 1384]
+  const draw = rig('land_cushion', ['ArtMesh_left_0_1', 'ArtMesh_left_0_2', 'ArtMesh_left_0_0'],
+    [seam, seam, [300, 1260, 300, 1380]])
+  const layer = draw(canvas, undefined)!
+  const top = { x: seam[0], y: seam[1] }
+  const bottom = { x: seam[2], y: seam[3] }
+  expect(layer(0)!(top, 0).y).toBeLessThan(top.y)
+  expect(layer(0)!(top, 0)).toEqual(layer(1)!(top, 0))
+  expect(layer(0)!(bottom, 1)).toEqual(layer(1)!(bottom, 1))
+  expect(layer(2)!(top, 0)).toBe(top)
+  expect(layer(2)!(bottom, 1)).toBe(bottom)
+})
+
+it('rounds the carried shoulders outward without moving the frill or folded hands', () => {
+  const draw = rig('carry', ['ArtMeshHandwearR2', 'ArtMeshHandwearL2', 'ArtMeshHandwearR'],
+    [[740, 1352, 844, 1352], [1344, 1352, 1252, 1352], [864, 1424]])
+  const layer = draw(canvas, undefined)!
+  const point = { x: 0, y: 0 }
+  expect(104 - layer(0)!(point, 0).x).toBeGreaterThan(standing.upper * 0.8)
+  expect(92 + layer(1)!(point, 0).x).toBeGreaterThan(standing.upper * 0.8)
+  expect(layer(0)!(point, 1)).toBe(point)
+  expect(layer(1)!(point, 1)).toBe(point)
+  expect(layer(2)).toBeUndefined()
+})
+
+it('only adjusts the four front tracks, pinning the cuff and contact button', () => {
+  const ids = ['ArtMeshForearmR', 'ArtMeshContactR', 'ArtMeshCuffR']
+  const points = [
+    [770, 1534, 986, 1534, 770, 1839, 986, 1839],
+    [929, 1095, 1091, 1163, 894, 1178, 1057, 1246, 724, 1585, 887, 1653, 929, 1255, 955, 1266, 916, 1287, 942, 1297],
+    [888, 1696],
+  ]
+  const draw = rig('standing', ids, points)
+  const point = { x: 0, y: 0 }
+  for (const action of ['lookAround', 'hairFlick', 'sneeze', 'yawning'] as const) {
+    const layer = draw(canvas, undefined, action)!
+    const delta = layer(0)!(point, 0)
+    expect(Math.hypot(delta.x, delta.y)).toBeGreaterThan(0)
+    expect(delta.x * 100 + delta.y * 130).toBeCloseTo(0)
+    expect(layer(2)).toBeUndefined()
+    for (const v of [0, 1, 2, 3, 6, 7, 8, 9])
+      expect(layer(1)!(point, v)).toBe(point)
+  }
+  expect(draw(canvas, undefined)!(0)).toBeUndefined()
+  expect(draw(canvas, undefined, 'stepDance')!(0)).toBeUndefined()
+  expect(rig('standing', ids, points, false)(canvas, undefined, 'sneeze')!(0)).toBeUndefined()
+})

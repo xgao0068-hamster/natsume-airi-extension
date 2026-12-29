@@ -1,8 +1,10 @@
 import type { BodyPart, BodyValues, Deform, Point, Support } from './figure-motion'
 import type { Affine, MeshCore, MeshLayer } from './mesh-deform'
+import type { StandingHands } from './standing-hands'
 
 import { partDeform } from './figure-motion'
 import { apply } from './mesh-deform'
+import { measureSleeves } from './sleeves'
 
 /** Convert the lateral accents of older tracks before adding turn alignment
  * or walking. Keep a deliberate squat or bow, but soften incidental dips. */
@@ -75,6 +77,7 @@ export function measureSkeleton(core: Core, pose: string, front: boolean) {
   const legs = new Map<number, { x: number, y: number, cos: number, sin: number }>()
   const swings: Array<() => void> = []
   const ids = Array.from({ length: core.getDrawableCount() }, (_, i) => String(core.getDrawableId(i)))
+  const sleeves = front ? measureSleeves(core, ids, pose) : undefined
   const air = pose === 'toss_up' || pose === 'fall_flail' || pose === 'land_cushion'
   for (const [i, id] of ids.entries()) {
     if (/^ArtMeshTopwear/.test(id) || (air && /^ArtMesh_dress_[012]_/.test(id))) {
@@ -138,7 +141,7 @@ export function measureSkeleton(core: Core, pose: string, front: boolean) {
     }
   }
 
-  return (matrix: Affine, layer: MeshLayer | undefined): MeshLayer | undefined => {
+  return (matrix: Affine, layer: MeshLayer | undefined, action?: StandingHands['name']): MeshLayer | undefined => {
     if (!anchors.length && !stockings.size)
       return layer
     let dx = 0
@@ -159,7 +162,11 @@ export function measureSkeleton(core: Core, pose: string, front: boolean) {
       dx /= count
       dy /= count
     }
+    const arms = sleeves?.(matrix, action)
     return (i) => {
+      const sleeve = arms?.(i)
+      if (sleeve)
+        return sleeve
       const lift = stockings.get(i)
       if (lift)
         return (p, v) => ({ x: p.x + matrix.c * lift[v], y: p.y + matrix.d * lift[v] })
