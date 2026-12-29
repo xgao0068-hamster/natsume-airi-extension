@@ -74,6 +74,7 @@ export interface HostDeps {
   send: (message: WatchOutbound) => void
   online: () => boolean
   probe: () => Promise<boolean>
+  forgetSong: () => void
   nowPlaying: (netease: boolean) => Promise<NowPlaying | undefined>
   files: FileReader
   open: (args: string[]) => void
@@ -634,6 +635,7 @@ export class Host {
       unlockedQuiet: () => this.each(watcher => watcher.unlockedQuiet?.()),
       online: this.deps.online,
       probe: () => this.deps.probe(),
+      forgetSong: this.deps.forgetSong,
       nowPlaying: (netease, callback) => {
         void this.deps.nowPlaying(netease).catch(() => undefined).then(now => void guarded(() => callback(now)))
       },

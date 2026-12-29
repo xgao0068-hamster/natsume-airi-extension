@@ -24,6 +24,7 @@ export function createMusic(ctx: WatchContext): Watcher {
   let playing = false
   let track: number | undefined
   let misses = 0
+  let session = 0
   let asking = false
   /** A change came while a look was on its way: look again at once. */
   let again = false
@@ -41,6 +42,13 @@ export function createMusic(ctx: WatchContext): Watcher {
   const schedule = (seconds: number): void => {
     cancel?.()
     cancel = ctx.time.after(seconds, look)
+  }
+
+  // A new read of the same stream would immediately return its previous line.
+  function invalidate(): void {
+    session += 1
+    again = false
+    ctx.forgetSong()
   }
 
   function seen(now: NowPlaying | undefined): void {
@@ -81,12 +89,18 @@ export function createMusic(ctx: WatchContext): Watcher {
       again = true
       return
     }
+    const current = session
     asking = true
     ctx.nowPlaying(apps.includes(NETEASE), (now) => {
       asking = false
       if (apps.length === 0)
         return
-      seen(now)
+      if (ctx.locked() || ctx.flags().game) {
+        look()
+        return
+      }
+      if (current === session)
+        seen(now)
       if (again) {
         again = false
         look()
@@ -96,16 +110,31 @@ export function createMusic(ctx: WatchContext): Watcher {
     })
   }
 
+  function returnToDesk(): void {
+    if (apps.length > 0) {
+      invalidate()
+      misses = 0
+      look()
+    }
+  }
+
   return {
     sense(fact) {
       if (fact.kind === 'musicNote') {
+        if (!fact.playing && apps.includes(APPLE_MUSIC))
+          invalidate()
         apple = fact.playing
         look()
         return
       }
       if (fact.kind !== 'music')
         return
-      apps = fact.apps
+      const next = [...new Set(fact.apps)]
+      if (next.length === apps.length && next.every(app => apps.includes(app)))
+        return
+      invalidate()
+      misses = 0
+      apps = next
       if (!apps.includes(APPLE_MUSIC))
         apple = false
       if (apps.length === 0) {
@@ -114,12 +143,14 @@ export function createMusic(ctx: WatchContext): Watcher {
         track = undefined
         end('stop')
       }
-      else if (cancel === undefined && !asking) {
+      else {
         look()
       }
     },
-    gameEnded: () => look(),
+    gameEnded: returnToDesk,
+    woke: returnToDesk,
     stop() {
+      invalidate()
       cancel?.()
       cancel = undefined
       apps = []

@@ -90,6 +90,8 @@ export function fakeFiles() {
 }
 
 export interface RigOptions {
+  nowPlaying?: (netease: boolean) => Promise<NowPlaying | undefined>
+  forgetSong?: () => void
   now?: number
   items?: DeskItem[]
   state?: Stored['state']
@@ -161,7 +163,10 @@ export function rig(options: RigOptions = {}) {
       net.probes += 1
       return net.up
     },
+    forgetSong: options.forgetSong ?? (() => {}),
     nowPlaying: async (netease) => {
+      if (options.nowPlaying)
+        return options.nowPlaying(netease)
       player.asks.push(netease)
       return player.now
     },

@@ -42,6 +42,7 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     watchFocus: (changed, gaveUp) => source('focus', changed as (fact: never) => void, gaveUp),
     online: () => true,
     probe: async () => true,
+    forgetSong: () => {},
     nowPlaying: async () => undefined,
     listenBeats: () => () => {},
     checkBeats,
