@@ -2053,6 +2053,10 @@ export class MainLayer {
       case 'hide':
         this.roaming?.cancel()
         this.wantVisible = false
+        if (this.speech?.speaking) {
+          this.speech.interrupt()
+          this.postToStage({ v: 1, type: 'bubble.hide' })
+        }
         this.applyVisibility(window)
         return
       case 'quiet': {
@@ -2127,6 +2131,7 @@ export class MainLayer {
     this.syncGameMouse()
     this.syncGame()
     if (this.quiet) {
+      this.speech?.interrupt([...this.quietReasons, ...this.deskQuiet].every(reason => reason === 'meeting'))
       this.resetReaction()
       this.postToStage({ v: 1, type: 'bubble.hide' })
       // The menu switch keeps the face that she said goodbye with. It fades by itself.
