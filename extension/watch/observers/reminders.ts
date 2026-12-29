@@ -6,6 +6,7 @@
  * times with the clock, so a sleep of the Mac cannot make a line late. What is done with is in the ledger.
  */
 import type { CardOffer } from '../../shared/choices'
+import type { DoneEntry } from '../../shared/desk'
 import type { Reminder } from '../agenda'
 import type { WatchContext, Watcher } from '../context'
 
@@ -58,6 +59,9 @@ export function createReminders(ctx: WatchContext): Watcher {
   const armed = new Set<string>()
   /** Being said, held, or waiting for you. */
   const busy = new Set<string>()
+  // Ledger merges replace entries. Only the exact snooze created here belongs to us.
+  const localSnoozes = new Map<DoneEntry, Reminder>()
+  let checkedAt: number | undefined
   let missed: Reminder[] = []
   let holds: Array<{ until: number, over: () => void }> = []
   /** A line of an old generation says and does nothing any more. */
@@ -71,6 +75,7 @@ export function createReminders(ctx: WatchContext): Watcher {
 
   const cancel = (): void => {
     generation += 1
+    localSnoozes.clear()
     armed.clear()
     busy.clear()
     missed = []
@@ -127,6 +132,9 @@ export function createReminders(ctx: WatchContext): Watcher {
         return
       const now = ctx.time.now()
       ledger.later(h, now, now + SNOOZE_SECONDS)
+      const entry = ledger.get(h)
+      if (entry && ctx.agenda.owned())
+        localSnoozes.set(entry, item)
       armed.add(h)
     }
   }
@@ -328,7 +336,21 @@ export function createReminders(ctx: WatchContext): Watcher {
   const scan = (now: number): void => {
     if (!alert || !feed.ready)
       return
-    const owned = ctx.agenda.owned()
+    const canAct = ctx.agenda.owned() && ownedAt !== undefined && now >= ownedAt + SWEEP_DELAY_SECONDS
+    // A refresh can remove the old time before scan gets to call again().
+    const readAt = feed.confirmedAt
+    if (canAct && readAt !== undefined && ownedAt !== undefined && readAt >= ownedAt && readAt !== checkedAt) {
+      checkedAt = readAt
+      for (const [entry, item] of localSnoozes) {
+        if (ledger.get(entry.h) !== entry)
+          localSnoozes.delete(entry)
+        else if (readAt > entry.t && !busy.has(entry.h)) {
+          const remaining = resume(feed.items, [item])
+          if (!remaining.length)
+            localSnoozes.delete(entry)
+        }
+      }
+    }
     for (const item of feed.items ?? []) {
       if (item.due === undefined || item.allDay)
         continue
@@ -340,7 +362,7 @@ export function createReminders(ctx: WatchContext): Watcher {
         continue
       }
       // Nothing is said before the sender heard that it is no longer its to say.
-      if (!owned || ownedAt === undefined || now < ownedAt + SWEEP_DELAY_SECONDS || busy.has(h) || (entry && entry.again === undefined))
+      if (!canAct || busy.has(h) || (entry && entry.again === undefined))
         continue
       if (!entry && !armed.has(h) && at <= Math.max(ledger.since, floor, now - SWEEP_SECONDS))
         continue
@@ -356,8 +378,10 @@ export function createReminders(ctx: WatchContext): Watcher {
       const now = ctx.time.now()
       if (ctx.agenda.owned())
         ownedAt ??= now
-      else
+      else {
         ownedAt = undefined
+        localSnoozes.clear()
+      }
       feed.pulse()
       scan(now)
       for (const hold of holds.filter(item => now >= item.until)) {

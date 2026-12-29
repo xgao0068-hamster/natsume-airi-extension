@@ -229,6 +229,48 @@ describe('the buttons', () => {
     expect(r.stored.ledger?.entries[0]?.again).toBeUndefined()
   })
 
+  it('retires a local snooze at the first refresh that sees its time removed', async () => {
+    const r = await due()
+    await r.step(60)
+    await r.pick('later')
+    r.agenda.reminders = [todo({ due: undefined })]
+    await r.step(250)
+    expect.soft(r.stored.ledger?.entries.find(entry => entry.h === h)?.again).toBeUndefined()
+    r.agenda.reminders = [todo()]
+    await r.step(370)
+    expect(r.texts()).toEqual([LINE])
+    expect(r.of('desk.notify')).toEqual([])
+  })
+
+  it('keeps a snooze on a failed refresh and leaves a replacement from the sender alone', async () => {
+    const r = await due()
+    await r.step(60)
+    await r.pick('later')
+    r.agenda.reminders = []
+    r.agenda.fails.today = 'timeout'
+    await r.step(250)
+    expect(r.stored.ledger?.entries.find(entry => entry.h === h)?.again).toBe(at(10, 11) + 5)
+    delete r.agenda.fails.today
+    const replacement = { h, t: at(10, 5), again: at(10, 15), snoozed: true }
+    r.handle({ v: 1, type: 'desk.reminded', entries: [replacement] })
+    await r.step(300)
+    expect(r.stored.ledger?.entries).toContainEqual(replacement)
+    expect(r.texts()).toEqual([LINE])
+  })
+
+  it('allows a new first alert inside the sweep window of an older ledger', async () => {
+    const r = await agendaRig({ ledger: { since: at(9), entries: [] }, agenda: { reminders: [todo()] } })
+    await r.step(60)
+    await r.pick('later')
+    r.agenda.reminders = [todo({ due: at(9, 45), title: '交新稿' })]
+    await r.step(250)
+    expect(r.texts()).toEqual([LINE, '到点了：交新稿'])
+    expect(r.ids()).toBe('done,later,dismiss')
+    expect(r.stored.ledger?.entries.find(entry => entry.h === h)?.again).toBeUndefined()
+    await r.step(370)
+    expect(r.texts()).toHaveLength(2)
+  })
+
   it('offers "later" again when the time of the reminder was changed', async () => {
     const r = await due()
     await r.step(60)
