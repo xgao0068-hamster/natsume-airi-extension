@@ -38,8 +38,9 @@ export interface KeyState {
 
 /** What is not in `settings.json`. */
 export interface PanelFacts {
-  lineAck?: number
-  lineSaved?: string
+  /** Null defers line updates while other settings and errors can still be shown. */
+  lineAck?: number | null
+  lineReceipts?: Record<string, number>
   beatStatus?: string
   scale: number
   muted: boolean
@@ -120,7 +121,7 @@ export function panelState(all: Values, facts: PanelFacts) {
     /** The page leaves out what is true only of the window of Hammerspoon. */
     airi: true,
     lineAck: facts.lineAck,
-    lineSaved: facts.lineSaved,
+    lineReceipts: facts.lineReceipts,
     natsume: { beatStatus: facts.beatStatus, scale: facts.scale, muted: facts.muted, hidden: facts.hidden },
     voice: { cache: facts.cache },
     desktop: {

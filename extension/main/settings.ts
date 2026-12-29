@@ -184,7 +184,7 @@ export class Settings {
   private watch?: SettingsWatch
   private applied?: Values
   private source: SettingsSource = {}
-  private pendingLine?: { line: string, value: string | undefined }
+  private readonly pendingLines = new Map<string, { id: number, value: string | undefined }>()
   /** The reads and writes of the files run one after another, in the order they were asked for. */
   private queue: Promise<unknown> = Promise.resolve()
   private keys: Partial<Record<KeyName, KeyState>> = {}
@@ -299,7 +299,7 @@ export class Settings {
     if (path !== this.kept.file?.path) {
       this.applied = undefined
       this.source = {}
-      this.pendingLine = undefined
+      this.pendingLines.clear()
       this.lineWrites.saved.clear()
       this.errors = {}
     }
@@ -365,12 +365,13 @@ export class Settings {
       return false
     if (!this.window) {
       this.errors = {}
-      this.pendingLine = undefined
+      this.pendingLines.clear()
       this.lineWrites = { ack: 0, saved: new Map() }
       this.window = this.deps.createWindow({
         message: message => void this.onPage(message).catch(error => this.logger.warn(logLine('settings-page-failed', { error: errorName(error) }))),
         closed: () => {
           this.window = undefined
+          this.pendingLines.clear()
           this.keys = {}
         },
       })
@@ -553,9 +554,13 @@ export class Settings {
         this.apply(done.values)
       else
         errors[key] = done.why
-      if (writes === this.lineWrites) {
-        if (edit)
-          this.pendingLine = done.ok ? { line: edit.line, value: lineValue(done.values, edit.line) } : undefined
+      if (writes === this.lineWrites && this.window) {
+        if (edit) {
+          if (done.ok && edit.id !== undefined)
+            this.pendingLines.set(edit.line, { id: edit.id, value: lineValue(done.values, edit.line) })
+          else
+            this.pendingLines.delete(edit.line)
+        }
         await this.draw()
       }
     })
@@ -670,8 +675,7 @@ export class Settings {
     if (!owner || !file)
       return
     const fresh = snapshot ? snapshot.values : await this.watch?.read(this.source)
-    // A burst has a queued reread. Never acknowledge an edit from a stale copy.
-    if (!fresh && this.pendingLine)
+    if (!fresh && this.pendingLines.size && !Object.keys(this.errors).length)
       return
     const all = fresh ?? this.applied
     if (!all || owner !== this.window || file !== this.kept.file)
@@ -685,10 +689,16 @@ export class Settings {
     const vocab = await vocabularyOf(file.path)
     if (owner !== this.window || file !== this.kept.file)
       return
-    // Only identify this acknowledgement when the reread still reflects
-    // our write. Never label a later sync of the same key as our edit.
-    const saved = this.pendingLine
-    this.pendingLine = undefined
+    // Several writes can share one trustworthy read. A stale snapshot can
+    // deliver errors, but must not advance the page's lines or edit numbers.
+    const lineReceipts: Record<string, number> = {}
+    if (fresh) {
+      for (const [line, edit] of this.pendingLines) {
+        if (lineValue(fresh, line) === edit.value)
+          lineReceipts[line] = edit.id
+      }
+      this.pendingLines.clear()
+    }
     owner.push(panelState(all, {
       ...local,
       muted: local.muted ?? false,
@@ -699,8 +709,8 @@ export class Settings {
       page: this.kept.page,
       oldPanel: this.actions.listening(),
       beatStatus: this.actions.beatStatus?.(),
-      lineAck: this.lineWrites.ack,
-      lineSaved: saved && lineValue(all, saved.line) === saved.value ? saved.line : undefined,
+      lineAck: this.pendingLines.size ? null : this.lineWrites.ack,
+      lineReceipts,
       listen: this.actions.listenRows?.(),
       sync: this.sync?.panel(),
     }))

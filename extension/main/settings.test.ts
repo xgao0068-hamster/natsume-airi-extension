@@ -148,10 +148,10 @@ describe('the settings in the main layer', () => {
     const edit = (lineEdit: number, previous: string, back: string) =>
       t.page({ type: 'set', key, line: 'back', lineEdit, previous, value: { back } })
     await edit(1, '原句', '甲')
-    expect(t.last()).toMatchObject({ lineAck: 1, lineSaved: 'back' })
+    expect(t.last()).toMatchObject({ lineAck: 1, lineReceipts: { back: 1 } })
     t.settings.redraw()
     await t.settings.idle()
-    expect(t.last().lineSaved).toBeUndefined()
+    expect(t.last().lineReceipts).toEqual({})
     // An outside change lands between applying the write and reading the file for the page.
     t.actions.values = () => {
       t.actions.values = undefined
@@ -159,7 +159,7 @@ describe('the settings in the main layer', () => {
     }
     await edit(2, '甲', '乙')
     expect(t.last().lineAck).toBe(2)
-    expect(t.last().lineSaved).toBeUndefined()
+    expect(t.last().lineReceipts).toEqual({})
     expect(t.last().desktop.lines.find(row => row.key === 'back')?.text).toBe('外部')
   })
 
