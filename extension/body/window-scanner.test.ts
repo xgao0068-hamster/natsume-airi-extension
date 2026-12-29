@@ -1,9 +1,11 @@
 import type { WindowSnapshot } from './window-scanner'
 
+import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { performance } from 'node:perf_hooks'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -17,6 +19,160 @@ const cleanup: Array<() => void | Promise<void>> = []
 afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse())
     await dispose()
+})
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  return { ...actual, spawn: vi.fn(actual.spawn) }
+})
+
+function simulate(failure: 'throw' | 'spawn' | 'exit' | 'stall' | 'invalid' | 'one frame') {
+  vi.useFakeTimers({ now: 0 })
+  vi.spyOn(performance, 'now').mockImplementation(Date.now)
+  cleanup.push(() => {
+    vi.mocked(spawn).mockReset()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+  const starts: number[] = []
+  const requests: number[] = []
+  let live = 0
+  let peak = 0
+  let healthy = false
+  let current: ReturnType<typeof launch>
+  function launch() {
+    starts.push(Date.now())
+    if (!healthy && failure === 'throw')
+      throw new Error('spawn failed')
+    peak = Math.max(peak, ++live)
+    const stdout = new EventEmitter()
+    const reply = (line: string) => stdout.emit('data', Buffer.from(line + '\n'))
+    let first = true
+    const stdin = Object.assign(new EventEmitter(), {
+      write() {
+        requests.push(Date.now())
+        if (healthy) {
+          reply(first ? JSON.stringify([front]) : '')
+          first = false
+        }
+        else if (failure === 'invalid') {
+          reply('invalid')
+        }
+        else if (failure !== 'stall') {
+          if (failure === 'spawn')
+            child.emit('error', new Error('spawn failed'))
+          if (failure === 'one frame')
+            reply(JSON.stringify([back]))
+          close()
+        }
+      },
+    })
+    function close() {
+      live--
+      child.emit('close')
+    }
+    const child = Object.assign(new EventEmitter(), {
+      stdin, stdout, close, reply, killed: false,
+      kill() {
+        child.killed = true
+        close()
+        return true
+      },
+    })
+    current = child
+    return child
+  }
+  vi.mocked(spawn).mockImplementation(launch as unknown as typeof spawn)
+  const publish = vi.fn((_windows: WindowSnapshot) => Date.now())
+  const fault = vi.fn()
+  const scanner = startWindowScanner('window-helper', publish, fault)
+  cleanup.push(scanner.stop)
+  return {
+    starts, requests, scanner, publish, fault,
+    recover() { healthy = true },
+    child: () => current,
+    count: () => ({ live, peak }),
+  }
+}
+
+describe('scanner retry timing', () => {
+  it.each(['throw', 'spawn', 'exit', 'stall', 'invalid', 'one frame'] as const)('bounds retries after %s and recovers automatically', (failure) => {
+    const sim = simulate(failure)
+    const duration = failure === 'stall' ? 750 : 0
+    vi.advanceTimersByTime(30_000)
+    const attempts = sim.starts.length
+    sim.recover()
+    vi.advanceTimersByTime(5_200)
+    const recoveredAt = sim.starts[attempts]!
+    expect(attempts).toBe(failure === 'stall' ? 9 : 10)
+    expect(attempts).toBeLessThanOrEqual(12)
+    const waits = sim.starts.slice(1, attempts + 1).map((at, i) => at - sim.starts[i]! - duration)
+    expect(waits).toEqual(waits.map((_, i) => Math.min(200 * 2 ** i, 5000)))
+    expect(recoveredAt - 30_000).toBeLessThanOrEqual(5000)
+    expect(sim.count()).toEqual({ live: 1, peak: 1 })
+    expect(sim.fault).toHaveBeenCalledTimes(1)
+    // The initial process may publish before its first failure.
+    expect(sim.publish.mock.calls).toEqual(failure === 'one frame' ? [[[back]], [[front]]] : [[[front]]])
+    expect(sim.publish.mock.results.at(-1)?.value).toBe(recoveredAt + 200)
+    sim.child().close()
+    vi.advanceTimersByTime(200)
+    expect(sim.starts.at(-1)).toBe(35_400)
+    expect(sim.fault).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores stale events during recovery and after stop', () => {
+    const sim = simulate('exit')
+    const old = sim.child()
+    sim.recover()
+    vi.advanceTimersByTime(200)
+    old.reply(JSON.stringify([back]))
+    old.emit('close')
+    vi.advanceTimersByTime(200)
+    expect(sim.publish).toHaveBeenCalledExactlyOnceWith([front])
+    sim.scanner.stop()
+    sim.child().reply('[]')
+    sim.child().emit('close')
+    vi.advanceTimersByTime(10_000)
+    expect(sim.starts).toEqual([0, 200])
+    expect(sim.publish).toHaveBeenCalledTimes(1)
+    expect(sim.fault).toHaveBeenCalledTimes(1)
+    expect(sim.count().live).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stops during an unanswered request without reporting the resulting close', () => {
+    const sim = simulate('stall')
+    vi.advanceTimersByTime(749)
+    sim.scanner.stop()
+    sim.child().reply('[]')
+    vi.advanceTimersByTime(30_000)
+    expect(sim.starts).toEqual([0])
+    expect(sim.count().live).toBe(0)
+    expect(sim.fault).not.toHaveBeenCalled()
+    expect(sim.publish).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('cancels a pending retry even when poked or reconfigured', () => {
+    const sim = simulate('exit')
+    vi.advanceTimersByTime(10_000)
+    const attempts = sim.starts.length
+    sim.scanner.poke()
+    sim.scanner.setRate(60)
+    sim.scanner.stop()
+    vi.advanceTimersByTime(30_000)
+    expect(sim.starts).toHaveLength(attempts)
+    expect(sim.count().live).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([5, 60])('keeps sampling at %i Hz after recovery', (hz) => {
+    const sim = simulate('exit')
+    sim.scanner.setRate(hz)
+    sim.recover()
+    vi.advanceTimersByTime(1199)
+    expect(sim.requests.filter(at => at >= 200)).toHaveLength(hz)
+  })
 })
 
 async function fixture(behavior: string) {
@@ -226,12 +382,17 @@ describe('window snapshots', () => {
       windowY: 380,
       figure: { x: 40, y: 60, width: 120, height: 238 },
     })
-    publish([{ id: 4, pid: 40, layer: 0, x: 400, y: 500, w: 600, h: 300 }])
+    const ledge = { id: 4, pid: 40, layer: 0, x: 400, y: 500, w: 600, h: 300 }
+    publish([ledge])
     send({ type: 'body.grab', x: 700, y: 300 })
     send({ type: 'body.release', vx: 0, vy: 0, windowX: 600, windowY: 202 })
     expect(lastFrame()).toMatchObject({ standingOn: { kind: 'window', windowId: 4 } })
     fail()
     expect(body.windows).toBeUndefined()
     expect(lastFrame()).toMatchObject({ standingOn: { kind: 'dock' }, y: 602 })
+    publish([ledge])
+    send({ type: 'body.grab', x: 700, y: 300 })
+    send({ type: 'body.release', vx: 0, vy: 0, windowX: 600, windowY: 202 })
+    expect(lastFrame()).toMatchObject({ standingOn: { kind: 'window', windowId: 4 } })
   })
 })

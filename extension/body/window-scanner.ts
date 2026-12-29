@@ -12,6 +12,7 @@ export const IDLE_SCAN_HZ = 5
 const MAX_SCAN_HZ = 60
 const SCAN_TIMEOUT_MS = 750
 const RETRY_MS = 200
+const MAX_RETRY_MS = 5000
 const MAX_SNAPSHOT_BYTES = 128 * 1024
 
 function coordinate(min: number) {
@@ -50,7 +51,7 @@ export function startWindowScanner(
   let nextAt = 0
   let previousLine: string | undefined
   let stopped = false
-  let failed = false
+  let retryMs = RETRY_MS
   // A look was asked for while one was on the way.
   let again = false
 
@@ -58,11 +59,12 @@ export function startWindowScanner(
     return spawn(executable, ['--stream', String(process.pid)], { stdio: ['pipe', 'pipe', 'ignore'] })
   }
 
-  function reportFault() {
-    if (!failed) {
-      failed = true
+  function retry() {
+    const first = retryMs === RETRY_MS
+    timer = setTimeout(start, retryMs)
+    retryMs = Math.min(retryMs * 2, MAX_RETRY_MS)
+    if (first)
       onFault()
-    }
   }
 
   function request() {
@@ -98,7 +100,15 @@ export function startWindowScanner(
     if (stopped)
       return
 
-    const current = launch()
+    let current: ReturnType<typeof launch>
+    try {
+      current = launch()
+    }
+    catch {
+      retry()
+      return
+    }
+    let pending: WindowSnapshot | undefined
     const lines = new LineBuffer(MAX_SNAPSHOT_BYTES, true)
     child = current
     current.on('error', () => {
@@ -115,6 +125,7 @@ export function startWindowScanner(
         }
         clearTimeout(timeout)
         timeout = undefined
+        const first = previousLine === undefined
         if (event.text && event.text !== previousLine) {
           const parsed = windowSnapshotChannel.parse(event.text)
           if (!parsed.ok) {
@@ -122,9 +133,15 @@ export function startWindowScanner(
             return
           }
           previousLine = event.text
-          onChange(parsed.value)
+          pending = parsed.value
         }
-        failed = false
+        // After a fault, wait for a second response before restoring docking.
+        // An empty acknowledgement confirms the first snapshot is still current.
+        if (pending && (!first || retryMs === RETRY_MS)) {
+          retryMs = RETRY_MS
+          onChange(pending)
+          pending = undefined
+        }
         if (stopped)
           return
         if (again)
@@ -142,8 +159,7 @@ export function startWindowScanner(
       timeout = undefined
       previousLine = undefined
       again = false
-      timer = setTimeout(start, RETRY_MS)
-      reportFault()
+      retry()
     })
     nextAt = performance.now()
     request()
