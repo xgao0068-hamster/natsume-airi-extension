@@ -144,6 +144,11 @@ describe('the trigger table', () => {
     }
   })
 
+  it.each(['success', 'commandSucceeded'] as const)('%s keeps the serious nod brief', (name) => {
+    const nod = TRIGGERS[name].candidates.find(item => item.face === 'serious')
+    expect(nod).toMatchObject({ action: 'nod', plain: true, holdMs: 2500 })
+  })
+
   it.each(['failure', 'commandFailed'] as const)('%s shows a brief face without comic marks', (name) => {
     for (const item of TRIGGERS[name].candidates) {
       expect(item.face).toBeDefined()

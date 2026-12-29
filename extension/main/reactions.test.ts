@@ -27,6 +27,9 @@ describe('the face for a text', () => {
     ['Thanks for the help.', 'smile'],
     ['谢谢，你夸得我都不好意思了。', 'shy'],
     ['谢谢提醒，别太累了。', 'worried'],
+    ['不用担心，谢谢。', 'smile'],
+    ['谢谢，我没能完成。', 'sad'],
+    ['谢谢，这次成功了。', 'smile'],
     ['气死我了', 'angry'],
     ['好困，晚安', 'sleepy'],
   ])('takes %s as %s', (text, face) => {
@@ -40,6 +43,8 @@ describe('the face for a text', () => {
 
   it('has no face when the matching word is negated', () => {
     expect(faceForText('没有成功')).toBeUndefined()
+    expect(faceForText('谢谢你等我，这次没有成功。')).toBeUndefined()
+    expect(faceForText('多谢帮忙，不过还没完成。')).toBeUndefined()
     expect(faceForText('这次没有出错')).toBeUndefined()
     expect(faceForText('不会失败的')).toBeUndefined()
     expect(faceForText('不要生气')).toBeUndefined()

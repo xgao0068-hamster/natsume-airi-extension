@@ -52,6 +52,7 @@ export const FACE_RULES: readonly FaceRule[] = Object.freeze([
 ])
 
 const thanks = new RegExp('谢谢|多谢|\\bthank', 'i')
+const negatedCompletion = new RegExp('(?:没有?|未能?|不)(?:成功|完成|搞定)')
 const negationBefore = new RegExp('(?:不|没|未|别)(?:有|会|能|太|是|再|要|用)?$')
 
 /** True when the word at `index` has a word of negation right before it, as in "not failed". */
@@ -78,8 +79,8 @@ export function faceForText(text: string): FaceName | undefined {
     if (rule.words.some(word => hasWord(text, word)))
       hits.add(rule.face)
   }
-  // A polite thank-you gives way to a clearer feeling, and never breaks a tie.
-  if (hits.size === 0 && hasWord(text, thanks))
+  // Thanks alone suggest a smile, unless the same reply says the task did not succeed.
+  if (hits.size === 0 && hasWord(text, thanks) && !negatedCompletion.test(text))
     return 'smile'
   if (hits.size !== 1)
     return undefined
