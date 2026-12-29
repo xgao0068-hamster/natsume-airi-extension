@@ -115,13 +115,13 @@ function AnswerScreen({ page }: { page: AnswerPage }) {
           {state.status === 'failed' && PREFERENCE_CODES.includes(state.code) && (
             <Action title={ASK_TEXTS.openPreferences} onAction={openExtensionPreferences} />
           )}
-          {state.status === 'failed' && !state.afterSend && (
-            <Action title={ASK_TEXTS.edit} onAction={() => leave(true)} />
-          )}
           {state.status === 'failed' && (OPEN_AIRI_CODES.includes(state.code) || ASK_AGAIN_CODES.includes(state.code)) && (
             <Action title={ASK_TEXTS.resend} onAction={askAgainByHand} />
           )}
           <Action title={ASK_TEXTS.askAgain} onAction={() => leave()} />
+          {state.status === 'failed' && !state.afterSend && (
+            <Action title={ASK_TEXTS.edit} onAction={() => leave(true)} />
+          )}
         </ActionPanel>
       )}
     />
