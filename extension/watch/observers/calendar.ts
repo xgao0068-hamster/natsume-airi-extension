@@ -16,6 +16,7 @@ export const SNOOZE_SECONDS = 5 * 60
 /** This long after the start there is no button any more. */
 export const LATE_SECONDS = 10 * 60
 export const CARD_SECONDS = 60
+const POLL_SECONDS = 1
 const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'chat'])
 
 const mark = (event: AgendaEvent): string => fingerprint('e', event.id, event.start)
@@ -36,11 +37,21 @@ export function createCalendar(ctx: WatchContext): Watcher {
     armed.clear()
     busy.clear()
   }
-  const feed = createFeed<AgendaEvent>(ctx, 'events', 'events', parseEvents, cancel)
+  const revoked = (): void => {
+    cancel()
+    // The shared ledger stores no entity. Only calendar snoozes last five minutes
+    // (reminders use ten). This also covers a restart with no readable event list.
+    const now = ctx.time.now()
+    for (const entry of ledger.all()) {
+      if (entry.snoozed && entry.again === entry.t + SNOOZE_SECONDS)
+        ledger.done(entry.h, now)
+    }
+  }
+  const feed = createFeed<AgendaEvent>(ctx, 'events', 'events', parseEvents, revoked)
   const find = (h: string): AgendaEvent | undefined => feed.items?.find(event => mark(event) === h)
 
   /** "Later" holds only while the event has not started. */
-  const canSnooze = (event: AgendaEvent, now: number): boolean => now < event.start && now + SNOOZE_SECONDS < cardDeadline(event)
+  const canSnooze = (event: AgendaEvent, now: number): boolean => now < event.start && now + SNOOZE_SECONDS + POLL_SECONDS < cardDeadline(event)
 
   const choose = (h: string, id: string, clicked: number): void => {
     const event = find(h)
@@ -117,13 +128,13 @@ export function createCalendar(ctx: WatchContext): Watcher {
       return
     const text = (): string | undefined => {
       const current = find(h)
-      if (mine !== generation || !current || ledger.isDone(h))
+      if (mine !== generation || !current || current.allDay || ctx.time.now() >= expiration(current) || ledger.isDone(h))
         return undefined
       const left = Math.ceil((current.start - ctx.time.now()) / 60)
       const link = joinLink(current.link) !== undefined
       if (left >= 1)
         return ctx.lines.event(left, { title: current.title, link })
-      return ctx.time.now() < expiration(current) ? ctx.lines.eventOn({ title: current.title, link }) : undefined
+      return ctx.lines.eventOn({ title: current.title, link })
     }
     const finish = (): void => {
       busy.delete(h)
@@ -142,7 +153,8 @@ export function createCalendar(ctx: WatchContext): Watcher {
       title: event.title ?? '日程',
       retext: text,
       // The list of five minutes ago does not know of an event that was deleted or moved since.
-      recheck: done => feed.read(() => done(text())),
+      requireFresh: true,
+      recheck: done => feed.read(fresh => done(fresh ? text() : undefined)),
       card: () => cardFor(h, second, mine),
       fallback: () => {
         const body = text()

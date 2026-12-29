@@ -44,6 +44,8 @@ export interface SayOptions {
   key?: string
   /** Looks at the newest state right before the line is said. `undefined`: it is over. */
   recheck?: (done: (text: string | undefined) => void) => void
+  /** Recheck after a gap too, and never substitute cached text on timeout. */
+  requireFresh?: boolean
   /** The card under the bubble, made at the moment the line is said. */
   card?: () => (CardOffer & { pick: (id: Choice['id']) => void }) | undefined
   /** The answer to your own click: no gate and no gap. */
@@ -156,7 +158,7 @@ export class Speaker {
         log('skip', { kind, why: patient ? 'too-long' : why })
         return options.done?.(false, why)
       }
-      if (options.recheck && !checked)
+      if (options.recheck && (!checked || (checked === 'turn' && options.requireFresh)))
         return lookAgain()
       if (options.retext && checked !== true) {
         const fresh = options.retext()
@@ -217,8 +219,13 @@ export class Speaker {
         attempt(true)
       }
       options.recheck!(fresh => back(fresh, false))
-      if (!settled)
-        stop = time.after(RECHECK_SECONDS, () => back(options.retext ? options.retext() : text, true))
+      if (!settled) {
+        stop = time.after(RECHECK_SECONDS, () => {
+          if (options.requireFresh)
+            return back(undefined, true)
+          back(options.retext ? options.retext() : text, true)
+        })
+      }
     }
     attempt()
   }

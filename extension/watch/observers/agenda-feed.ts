@@ -72,6 +72,9 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
   const heard = (result: HelperResult): void => {
     const access = result.ok ? accessOf(result.data, entity) : result.error
     ctx.agenda.log('events-access', { kind: entity, why: access })
+    // On startup an explicit refusal also invalidates persisted calendar snoozes.
+    if (!ready && entity === 'events' && ['denied', 'restricted', 'write'].includes(access))
+      lost()
     const before = ready
     setReady(access === 'full')
     if (ready && !before)
@@ -106,6 +109,12 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
      * it, and a list that may still be read is read now.
      */
     changed(): void {
+      // A pending read predates this change. Keep its callers for the reload,
+      // including clicks that arrive while the permission check is in flight.
+      if (ready) {
+        generation += 1
+        waiting ??= []
+      }
       checkedAt = ctx.time.now()
       ctx.agenda.run(['auth', '--entity', entity], READ_TIMEOUT_MS, (result) => {
         const before = ready

@@ -264,3 +264,12 @@ describe('the gap between two lines', () => {
     expect(t.log).toEqual(['say outBack', 'skip meal fullscreen'])
   })
 })
+
+it('still uses refreshed local text on a non-calendar recheck timeout', () => {
+  const t = speaker()
+  let text = 'first'
+  t.way.say('todo', undefined, text, { recheck: () => {}, retext: () => text })
+  text = 'updated'
+  t.time.advance(5)
+  expect(t.said.map(line => line.text)).toEqual(['updated'])
+})
