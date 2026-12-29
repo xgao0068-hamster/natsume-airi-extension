@@ -26,7 +26,7 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...actual, spawn: vi.fn(actual.spawn) }
 })
 
-function simulate(failure: 'throw' | 'spawn' | 'exit' | 'stall' | 'invalid' | 'one frame') {
+function simulate(failure: 'throw' | 'spawn' | 'exit' | 'stall' | 'invalid' | 'one frame' | 'no pipes' | number) {
   vi.useFakeTimers({ now: 0 })
   vi.spyOn(performance, 'now').mockImplementation(Date.now)
   cleanup.push(() => {
@@ -44,9 +44,12 @@ function simulate(failure: 'throw' | 'spawn' | 'exit' | 'stall' | 'invalid' | 'o
     starts.push(Date.now())
     if (!healthy && failure === 'throw')
       throw new Error('spawn failed')
-    peak = Math.max(peak, ++live)
+    const missing = !healthy && failure === 'no pipes'
+    if (!missing)
+      peak = Math.max(peak, ++live)
     const stdout = new EventEmitter()
     const reply = (line: string) => stdout.emit('data', Buffer.from(line + '\n'))
+    let frames = 0
     let first = true
     const stdin = Object.assign(new EventEmitter(), {
       write() {
@@ -54,6 +57,11 @@ function simulate(failure: 'throw' | 'spawn' | 'exit' | 'stall' | 'invalid' | 'o
         if (healthy) {
           reply(first ? JSON.stringify([front]) : '')
           first = false
+        }
+        else if (typeof failure === 'number') {
+          reply(frames++ ? '' : JSON.stringify([back]))
+          if (frames === failure)
+            close()
         }
         else if (failure === 'invalid') {
           reply('invalid')
@@ -74,17 +82,24 @@ function simulate(failure: 'throw' | 'spawn' | 'exit' | 'stall' | 'invalid' | 'o
     const child = Object.assign(new EventEmitter(), {
       stdin, stdout, close, reply, killed: false,
       kill() {
+        if (missing)
+          return false
         child.killed = true
         close()
         return true
       },
     })
+    if (missing) {
+      Object.assign(child, { stdin: undefined, stdout: undefined })
+      setTimeout(() => child.emit('error', new Error('spawn failed')), 1)
+      setTimeout(() => child.emit('close'), 500)
+    }
     current = child
     return child
   }
   vi.mocked(spawn).mockImplementation(launch as unknown as typeof spawn)
   const publish = vi.fn((_windows: WindowSnapshot) => Date.now())
-  const fault = vi.fn()
+  const fault = vi.fn(() => Date.now())
   const scanner = startWindowScanner('window-helper', publish, fault)
   cleanup.push(scanner.stop)
   return {
@@ -118,6 +133,66 @@ describe('scanner retry timing', () => {
     vi.advanceTimersByTime(200)
     expect(sim.starts.at(-1)).toBe(35_400)
     expect(sim.fault).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([[5, 2], [60, 2], [60, 12]])('backs off at %i Hz when each helper exits after %i replies', (hz, frames) => {
+    const sim = simulate(frames)
+    sim.scanner.setRate(hz)
+    vi.advanceTimersByTime(30_000)
+    expect(sim.starts).toHaveLength(10)
+    expect(sim.starts.length).toBeLessThanOrEqual(12)
+    expect(sim.count()).toEqual({ live: 0, peak: 1 })
+    expect(sim.publish).toHaveBeenCalledTimes(sim.starts.length)
+    expect(sim.fault).toHaveBeenCalledTimes(sim.starts.length)
+    for (const [i, at] of sim.starts.entries()) {
+      expect(sim.publish.mock.results[i]?.value).toBe(at + (i ? Math.ceil(1000 / hz) : 0))
+      expect(sim.fault.mock.results[i]?.value).toBe(at + Math.ceil((frames - 1) * 1000 / hz))
+      expect(sim.fault.mock.invocationCallOrder[i]).toBeGreaterThan(sim.publish.mock.invocationCallOrder[i]!)
+    }
+    sim.recover()
+    vi.advanceTimersByTime(6200)
+    sim.child().close()
+    vi.advanceTimersByTime(200)
+    expect(sim.starts.at(-1)).toBe(36_400)
+  })
+
+  it.each([5, 60])('resets only after a full second of replies at %i Hz', (hz) => {
+    const sim = simulate('exit')
+    sim.scanner.setRate(hz)
+    sim.recover()
+    vi.advanceTimersByTime(200 + 999)
+    sim.child().close()
+    vi.advanceTimersByTime(400)
+    expect(sim.starts).toEqual([0, 200, 1599])
+    vi.advanceTimersByTime(1000)
+    sim.scanner.poke()
+    sim.child().close()
+    vi.advanceTimersByTime(200)
+    expect(sim.starts.at(-1)).toBe(2799)
+  })
+
+  it('ignores a failed spawn without pipes if stopped before its error', () => {
+    const sim = simulate('no pipes')
+    sim.scanner.stop()
+    vi.advanceTimersByTime(1000)
+    expect(sim.starts).toEqual([0])
+    expect(sim.fault).not.toHaveBeenCalled()
+    expect(sim.count().live).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('handles missing pipes and a late close after a failed spawn', () => {
+    const sim = simulate('no pipes')
+    sim.scanner.poke()
+    sim.scanner.setRate(60)
+    sim.recover()
+    vi.advanceTimersByTime(1000)
+    expect(sim.starts).toEqual([0, 201])
+    expect(sim.fault).toHaveBeenCalledTimes(1)
+    expect(sim.publish).toHaveBeenCalledExactlyOnceWith([front])
+    sim.scanner.stop()
+    expect(sim.count().live).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('ignores stale events during recovery and after stop', () => {
