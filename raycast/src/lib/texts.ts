@@ -43,8 +43,8 @@ export const PHASE_TEXTS: Record<AskPhase, string> = {
   'connecting': '正在连接 AIRI…',
   'authenticating': '正在认证…',
   'waiting-ready': '等 AIRI 准备好（冷启动时要几秒）…',
-  'waiting-answer': '问题已发出，正在等夏目回答…',
-  'receiving': '正在收回答…',
+  'waiting-answer': '问题已发出，正在等夏目回答…离开只能停止等待，不能撤回问题。',
+  'receiving': '正在收回答…离开只能停止等待，不能撤回问题。',
 }
 
 export const QUEUED_TEXT = '上一句还在等回答，排队中…'
