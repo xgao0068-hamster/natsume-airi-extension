@@ -187,8 +187,7 @@ export class Settings {
   private queue: Promise<unknown> = Promise.resolve()
   private keys: Partial<Record<KeyName, KeyState>> = {}
   private cache = ''
-  private lineAck = 0
-  private readonly savedLines = new Map<string, number>()
+  private lineWrites = { ack: 0, saved: new Map<string, number>() }
   private errors: Record<string, string> = {}
   private disposed = false
   private sync: SyncSchedule | undefined
@@ -340,8 +339,7 @@ export class Settings {
       return false
     if (!this.window) {
       this.errors = {}
-      this.lineAck = 0
-      this.savedLines.clear()
+      this.lineWrites = { ack: 0, saved: new Map() }
       this.window = this.deps.createWindow({
         message: message => void this.onPage(message).catch(error => this.logger.warn(logLine('settings-page-failed', { error: errorName(error) }))),
         closed: () => {
@@ -484,14 +482,17 @@ export class Settings {
     const file = this.kept.file
     if (!file || !settingItem(key))
       return
-    const owner = this.window
+    // The queue outlives the window. Its submitted edits must still see
+    // their own predecessors, even after a new window reuses the numbers.
+    const writes = this.lineWrites
+    const errors = this.errors
     const set = key === 'desktop.mode' && typeof value === 'string' && Object.hasOwn(TIERS, value)
       ? tierChange(value as Tier)
       : { [key]: value }
     this.enqueue(async () => {
       const done = await changeSettings(file, edit ? (current) => {
         // A matching value alone cannot prove that our preceding write succeeded.
-        if (edit.after !== undefined && this.savedLines.get(edit.line) !== edit.after)
+        if (edit.after !== undefined && writes.saved.get(edit.line) !== edit.after)
           return undefined
         const map = { ...effective(current, key) as Record<string, string> }
         const row = lineList(map).find(l => l.key === edit.line)
@@ -507,19 +508,20 @@ export class Settings {
         return { [key]: map }
       } : set)
       // Failed comparisons also retire the optimistic value in this window.
-      if (edit?.id !== undefined && owner === this.window) {
-        this.lineAck = edit.id
+      if (edit?.id !== undefined) {
+        writes.ack = edit.id
         if (done.ok)
-          this.savedLines.set(edit.line, edit.id)
+          writes.saved.set(edit.line, edit.id)
         else
-          this.savedLines.delete(edit.line)
+          writes.saved.delete(edit.line)
       }
-      delete this.errors[key]
+      delete errors[key]
       if (done.ok)
         this.apply(done.values)
       else
-        this.errors[key] = done.why
-      await this.draw()
+        errors[key] = done.why
+      if (writes === this.lineWrites)
+        await this.draw(edit && done.ok ? { line: edit.line, values: done.values } : undefined)
     })
   }
 
@@ -631,20 +633,25 @@ export class Settings {
     this.enqueue(() => this.draw())
   }
 
-  private async draw(): Promise<void> {
+  private async draw(saved?: { line: string, values: Values }): Promise<void> {
+    const owner = this.window
     const file = this.kept.file
-    if (!this.window || !file)
+    if (!owner || !file)
       return
     const all = await readSettings(file)
-    if (!all || !this.window)
+    if (!all || owner !== this.window)
       return
     const home = dirname(dirname(this.deps.statePath)).replace(/\/Library\/Application Support$/, '')
     const short = (path: string): string => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
     const local = this.actions.local()
     const vocab = await vocabularyOf(file.path)
-    if (!this.window)
+    if (owner !== this.window)
       return
-    this.window.push(panelState(all, {
+    // Only identify this acknowledgement when the reread still reflects
+    // our write. Never label a later sync of the same key as our edit.
+    const override = (values: Values, line: string) =>
+      (effective(values, 'desktop.lineOverrides') as Record<string, string>)[line]
+    owner.push(panelState(all, {
       ...local,
       muted: local.muted ?? false,
       cache: this.cache,
@@ -654,7 +661,8 @@ export class Settings {
       page: this.kept.page,
       oldPanel: this.actions.listening(),
       beatStatus: this.actions.beatStatus?.(),
-      lineAck: this.lineAck,
+      lineAck: this.lineWrites.ack,
+      lineSaved: saved && override(all, saved.line) === override(saved.values, saved.line) ? saved.line : undefined,
       listen: this.actions.listenRows?.(),
       sync: this.sync?.panel(),
     }))

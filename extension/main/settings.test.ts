@@ -2,6 +2,7 @@ import type { Run } from '../settings/keys'
 import type { PanelState } from '../settings/panel'
 import type { SettingsActions, SettingsDeps, SettingsWindow } from './settings'
 
+import { writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -135,6 +136,79 @@ describe('the settings in the main layer', () => {
     expect(t.last().lineAck).toBe(5)
     expect(t.last().errors[key]).toBeTruthy()
     expect((await t.written())[key]).toEqual({ back: '外部修改' })
+  })
+
+  it('confirms only the saved line still present when drawing its reply', async () => {
+    const key = 'desktop.lineOverrides'
+    const t = await setup({ text: JSON.stringify({ [key]: { back: '原句' } }) })
+    t.settings.setFile(t.path)
+    t.settings.open()
+    await t.settings.idle()
+    const edit = (lineEdit: number, previous: string, back: string) =>
+      t.page({ type: 'set', key, line: 'back', lineEdit, previous, value: { back } })
+    await edit(1, '原句', '甲')
+    expect(t.last()).toMatchObject({ lineAck: 1, lineSaved: 'back' })
+    t.settings.redraw()
+    await t.settings.idle()
+    expect(t.last().lineSaved).toBeUndefined()
+    // An outside change lands between applying the write and reading the file for the page.
+    t.actions.values = () => {
+      t.actions.values = undefined
+      writeFileSync(t.path, JSON.stringify({ [key]: { back: '外部' } }))
+    }
+    await edit(2, '甲', '乙')
+    expect(t.last().lineAck).toBe(2)
+    expect(t.last().lineSaved).toBeUndefined()
+    expect(t.last().desktop.lines.find(row => row.key === 'back')?.text).toBe('外部')
+  })
+
+  it.each(['closed', 'reopened', 'external'])('finishes submitted line edits in their original window queue (%s)', async (mode) => {
+    const key = 'desktop.lineOverrides'
+    const t = await setup({ text: JSON.stringify({ [key]: { back: '原句', event: '别句' } }) })
+    t.settings.setFile(t.path)
+    t.settings.open()
+    await t.settings.idle()
+    t.states.length = 0
+    const edit = (lineEdit: number, previous: string, back: string, afterLineEdit?: number) =>
+      t.settings.onPage({ type: 'set', key, line: 'back', lineEdit, previous, afterLineEdit, value: { back } })
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    // Occupy the same queue as a running sync without timing filesystem operations.
+    void t.settings['exclusive'](() => held)
+    await edit(1, '原句', '改写')
+    if (mode === 'external') {
+      void t.settings['exclusive'](() => writeFile(t.path, JSON.stringify({ [key]: { back: '外部', event: '同步' } })))
+    }
+    await edit(2, '改写', '-', 1)
+    await t.settings.onPage({ type: 'close' })
+    if (mode !== 'closed') {
+      t.settings.open()
+      t.settings.redraw()
+    }
+    release()
+    await t.settings.idle()
+    const external = mode === 'external'
+    const expected = external ? { back: '外部', event: '同步' } : { back: '-', event: '别句' }
+    expect((await t.written())[key]).toEqual(expected)
+    if (mode === 'closed') {
+      expect(t.states).toEqual([])
+      return
+    }
+    expect(t.states.length).toBeGreaterThan(0)
+    for (const state of t.states) {
+      expect(state.lineAck).toBe(0)
+      expect(state.errors[key]).toBeUndefined()
+    }
+    // The new window starts at one and cannot depend on a previous window's two.
+    await edit(1, expected.back, '旧编号', 2)
+    await t.settings.idle()
+    expect((await t.written())[key]).toEqual(expected)
+    await edit(2, expected.back, '新句')
+    await edit(3, '新句', '再改', 2)
+    await t.settings.idle()
+    expect((await t.written())[key]).toEqual({ ...expected, back: '再改' })
+    expect(t.last().errors[key]).toBeUndefined()
+    expect(t.last().lineAck).toBe(3)
   })
 
   it('has nothing to do until it knows where the file is', async () => {

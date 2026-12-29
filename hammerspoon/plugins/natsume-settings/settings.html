@@ -1864,8 +1864,12 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
         const after = state.desktop?.lines?.find(l => l.key === key);
         // A changed or removed line wins over a stale draft, even if it
         // changes back before the end of composition.
-        const own = pending && pending.id <= state.lineAck && !state.errors?.['desktop.lineOverrides'] &&
-          after && pending.value === (after.off ? '-' : after.text);
+        // Only the newest request keeps a value here. For an earlier reply
+        // use the writer's confirmation instead of keeping a history of text.
+        const own = pending && after && !state.errors?.['desktop.lineOverrides'] &&
+          state.lineAck > (S.lineAck ?? 0) && (pending.id === state.lineAck
+            ? pending.value === (after.off ? '-' : after.text)
+            : pending.id > state.lineAck && state.lineSaved === key);
         if (before && after && (own || (before.text === after.text && before.off === after.off)) && !cancelling.has(active))
           field = active;
         else cancelling.add(active);

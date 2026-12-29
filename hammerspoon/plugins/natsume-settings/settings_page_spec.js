@@ -3155,6 +3155,38 @@ it('keeps a newer draft when the previous edit is acknowledged', () => {
   eq(P.posted[1].previous, '已提交');
 });
 
+it('keeps draft C through acknowledgements A and B only for the same successful writes', () => {
+  for (const result of ['success', 'external', 'failed', 'other']) {
+    const { P, st, field, fire, input } = editingLine();
+    for (const value of ['甲', '乙']) {
+      field.value = value;
+      fire('change');
+      fire('focusin');
+    }
+    field.value = '丙🌙';
+    const key = field.dataset.line;
+    st.desktop.lines[0].text = result === 'external' ? '外部' : '甲';
+    P.load({ ...st, lineAck: P.posted[0].lineEdit,
+      lineSaved: result === 'other' ? 'back' : result === 'external' ? undefined : key,
+      errors: result === 'failed' ? { 'desktop.lineOverrides': '拒绝' } : {} });
+    eq(P.posted.length, 2);
+    if (result !== 'success') {
+      ok(input() !== field);
+      eq(input().value, st.desktop.lines[0].text);
+      continue;
+    }
+    ok(input() === field);
+    eq(input().value, '丙🌙');
+    st.desktop.lines[0].text = '乙';
+    P.load({ ...st, lineAck: P.posted[1].lineEdit, lineSaved: key });
+    ok(input() === field);
+    eq(input().value, '丙🌙');
+    eq(P.posted.length, 2);
+    fire('change');
+    eq(P.posted[2].previous, '乙');
+  }
+});
+
 it('drops pending composition on navigation, hiding, reopening or an external change', () => {
   for (const action of ['navigate', 'hide', 'opened', 'replace', 'remove']) {
     const { P, st, field, fire } = editingLine();
