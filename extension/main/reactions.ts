@@ -69,11 +69,42 @@ function hasWord(text: string, word: RegExp): boolean {
   return false
 }
 
+const fenceLine = new RegExp('^[ \\t]*(`{3,}|~{3,})(.*)$')
+// Match equal runs of ticks on the same line. A lone tick stays literal.
+const inlineCode = new RegExp('(?<!`)(`+)(?!`).+?(?<!`)\\1(?!`)', 'g')
+
+// Keep UTF-16 offsets aligned with the original sentences, even for emoji. Pair the
+// delimiters before clipping the bubble: the closing tick can be past its end.
+function maskCode(text: string): string {
+  if (!text.includes('`') && !text.includes('~~~'))
+    return text
+  const blank = (code: string) => ' '.repeat(code.length)
+  let fence = ''
+  return text.replace(/[^\r\n]+/g, (line) => {
+    const [, marker = '', info = ''] = line.match(fenceLine) ?? []
+    if (fence) {
+      if (marker.startsWith(fence) && !info.trim())
+        fence = ''
+      return blank(line)
+    }
+    if (marker && (marker.startsWith('~') || !info.includes('`'))) {
+      fence = marker
+      return blank(line)
+    }
+    return line.replace(inlineCode, blank)
+  })
+}
+
 /**
  * The face for a text, or `undefined` when no rule matches, when the rules point to more than one face,
  * or when the only words that match are negated.
  */
 export function faceForText(text: string, reply = text): FaceName | undefined {
+  const prose = maskCode(text)
+  return faceForProse(prose, reply === text ? prose : maskCode(reply))
+}
+
+function faceForProse(text: string, reply: string): FaceName | undefined {
   const hits = new Set<FaceName>()
   for (const rule of FACE_RULES) {
     if (rule.words.some(word => hasWord(text, word)))
@@ -185,8 +216,14 @@ export function planAnswer(state: ReactionState, text: string, now: number): Rea
 
   const steps: ReactionStep[] = []
   const speechMs = speechDurationMs(shown)
-  const later = sentenceFaces(shown, speechMs, text)
-  const face = faceForText(text) ?? (later[0]?.afterMs === 0 ? later[0].face : undefined)
+  const trimmed = text.trim()
+  const reply = maskCode(trimmed)
+  const visible = shown.length < trimmed.length ? reply.slice(0, shown.length - 1) + '…' : reply
+  const later = sentenceFaces(shown, speechMs, visible, reply)
+  // A single cue after a code example belongs to its sentence, not the start of the example.
+  const start = later[0]?.start ?? 0
+  const afterCode = visible.slice(0, start) !== shown.slice(0, start)
+  const face = afterCode ? undefined : faceForProse(reply, reply) ?? (later[0]?.afterMs === 0 ? later[0].face : undefined)
   let shownFace: FaceName | undefined
   if (face !== undefined) {
     const gapPassed = state.lastFaceAt === undefined || now - state.lastFaceAt >= FACE_MIN_GAP_MS
@@ -213,22 +250,29 @@ export function planAnswer(state: ReactionState, text: string, now: number): Rea
     changes += 1
   }
   // She asked you something: after the last word she waits for the answer.
-  if (endsWithQuestion.test(shown))
+  if (endsWithQuestion.test(visible))
     steps.push({ kind: 'trigger', name: 'waiting', afterMs: speechMs })
   return steps
 }
 
+interface SentenceFace {
+  face: FaceName
+  start: number
+  afterMs: number
+}
+
 /** The faces of the sentences of a long answer, each with the time at which its sentence is spoken. */
-function sentenceFaces(shown: string, speechMs: number, reply: string): Array<{ face: FaceName, afterMs: number }> {
+function sentenceFaces(shown: string, speechMs: number, visible: string, reply: string): SentenceFace[] {
   const total = Array.from(shown).length
   if (total < LONG_ANSWER_CHARS)
     return []
-  const faces: Array<{ face: FaceName, afterMs: number }> = []
+  const faces: SentenceFace[] = []
   let spoken = 0
-  for (const sentence of shown.match(sentences) ?? []) {
-    const face = faceForText(sentence, reply)
+  for (const match of shown.matchAll(sentences)) {
+    const sentence = match[0]
+    const face = faceForProse(visible.slice(match.index, match.index + sentence.length), reply)
     if (face !== undefined)
-      faces.push({ face, afterMs: Math.round(speechMs * spoken / total) })
+      faces.push({ face, start: match.index, afterMs: Math.round(speechMs * spoken / total) })
     spoken += Array.from(sentence).length
   }
   return faces
