@@ -15,10 +15,12 @@ const added = (extra: Record<string, unknown> = {}): HelperResult =>
 
 function rig(answer: HelperResult = added()) {
   const run = vi.fn(async (_args: string[]) => answer)
+  const log = vi.fn()
   const calendarChanged = vi.fn()
   const openSettings = vi.fn()
   const { skills, service, refresh } = createReminderService({
     run,
+    log,
     now: () => new Date(2026, 10, 7, 12),
     config: () => ({ voiceAdd: true, eventMinutes: 60, eventAlert: 10 }),
     calendarChanged,
@@ -38,7 +40,7 @@ function rig(answer: HelperResult = added()) {
     else
       service.add({ title: '交报告' }, done)
   })
-  return { run, calendarChanged, openSettings, add, minutes, skills, reminder, refresh, service }
+  return { run, log, calendarChanged, openSettings, add, minutes, skills, reminder, refresh, service }
 }
 
 const unasked: HelperResult = { ok: false, error: 'denied', detail: 'undetermined' }
@@ -46,6 +48,12 @@ const request = ['auth', '--request', '--entity', 'reminders']
 const flush = () => new Promise<void>(resolve => setImmediate(resolve))
 
 describe('reminder permissions', () => {
+  it('points to the current log when adding a reminder fails', async () => {
+    const r = rig({ ok: false, error: 'launch' })
+    expect(await r.reminder('add')).toContain('打开日志')
+    expect(r.log.mock.calls).toEqual([['reminder.launch-failed']])
+  })
+
   for (const action of ['today', 'add'] as const) {
     const args = action === 'today' ? ['today'] : ['add', '--title', '交报告']
 

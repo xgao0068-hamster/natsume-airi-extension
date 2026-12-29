@@ -230,7 +230,7 @@ const MINOR_STAGE_FAULTS: readonly string[] = [
   'textures-unread',
 ]
 /** The fault names that may be written to the log. A fault with another name is logged by its size only. */
-const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'cubism-core-missing', 'stage-start-failed', 'webgl-context-lost']
+const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'texture-decode-failed', 'gesture-failed', 'drawn-face-failed', 'hair-paint-failed', 'hair-paint-unread', 'hair-paint-unfit', 'refine-failed', 'air-failed', 'cubism-core-missing', 'stage-start-failed', 'webgl-context-lost']
 
 /**
  * The thin main layer of the extension: it opens the window, passes messages, watches the
@@ -906,7 +906,11 @@ export class MainLayer {
           this.accompany.beat(beat)
         },
         beatState: (state) => {
-          this.beats = state ?? { ...this.beats, listening: false, failed: false, period: undefined }
+          const previous = this.beats
+          this.beats = state ?? { ...previous, listening: false, failed: false, period: undefined }
+          const { listening, permission, failed } = this.beats
+          if (listening !== previous.listening || permission !== previous.permission || failed !== previous.failed)
+            this.deps.logger.info(logLine('desk-beat-state', { listening, permission, failed }))
           this.settings?.updateBeatStatus()
         },
         act: (trigger) => {

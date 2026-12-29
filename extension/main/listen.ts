@@ -299,7 +299,7 @@ export class Listen {
         this.options.calendarChanged()
         return
       case 'listen.log':
-        this.options.logger.info(logLine(`listen-${message.event}`, message.fields ?? {}))
+        this.options.logger.info(logLine(`listen-${message.event}`, message.fields ?? {}), `listen-${message.event}`)
     }
   }
 

@@ -41,8 +41,8 @@ export function errorText(error: unknown): string {
     case 'denied': return '请在系统设置的「隐私与安全性」→「提醒事项」里允许「夏目提醒（AIRI）」访问提醒事项。'
     case 'undetermined': return '请在系统弹出的框里允许「夏目提醒（AIRI）」访问提醒事项，再说一遍。'
     case 'timeout': return '提醒事项没有回话（超时）。'
-    case 'build': return '提醒事项的小程序没编出来，看 reminders.log。'
-    case 'launch': return '提醒事项的小程序没能启动，看 reminders.log。'
+    case 'build': return '提醒事项的小程序没编出来，在设置里点「打开日志」查看 extension.log。'
+    case 'launch': return '提醒事项的小程序没能启动，在设置里点「打开日志」查看 extension.log。'
     case 'nolist': return '没找到可以放的列表。'
     case 'bad': return '这条提醒看不懂。'
     default: return `提醒事项出错了（${String(error)}）。`
@@ -51,6 +51,7 @@ export function errorText(error: unknown): string {
 
 export interface ReminderServiceOptions {
   run: RunHelper
+  log?: (event: string) => void
   now: () => Date
   config: () => { voiceAdd: boolean, eventMinutes: number, eventAlert: number }
   /** An event was added, or the calendar refused: the watcher of the calendar looks at it again. */
@@ -59,7 +60,19 @@ export interface ReminderServiceOptions {
   openSettings: (pane: string) => void
 }
 
-export function createReminderService({ run, now, config, calendarChanged, openSettings }: ReminderServiceOptions) {
+export function createReminderService({ run: helper, log, now, config, calendarChanged, openSettings }: ReminderServiceOptions) {
+  const run: RunHelper = async (args, timeout) => {
+    try {
+      const result = await helper(args, timeout)
+      if (!result.ok && (result.error === 'build' || result.error === 'launch'))
+        log?.(`reminder.${result.error}-failed`)
+      return result
+    }
+    catch (error) {
+      log?.('reminder.launch-failed')
+      throw error
+    }
+  }
   let lists: string[] = []
   let defaultList = ''
   let requestingReminders = false

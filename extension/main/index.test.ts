@@ -1,9 +1,11 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import * as diagnostics from './local-log'
 import extension from './index'
 import { startMainLayer } from './extension-setup'
 import { MemoryLogger } from './test-support'
@@ -14,6 +16,7 @@ import { MemoryLogger } from './test-support'
 const cleanups: Array<() => Promise<void>> = []
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const cleanup of cleanups.splice(0))
     await cleanup()
   delete (globalThis as Record<symbol, unknown>)[Symbol.for('natsume.main-layer')]
@@ -31,6 +34,38 @@ const fakeElectron = () => ({
 }) as never
 
 describe('the entry', () => {
+  it.each(['dispose', 'quit'])('persists the final event on %s', async (action) => {
+    const logHome = await emptyDir()
+    const created = vi.spyOn(diagnostics, 'localLog')
+    const added: Array<{ dispose: () => Promise<void> }> = []
+    const app = Object.assign(new EventEmitter(), { getPath: () => logHome, quit: vi.fn() })
+    await startMainLayer({
+      context: { subscriptions: { add: (item: typeof added[number]) => added.push(item) } },
+      loadElectron: async () => ({ app }) as never,
+      extensionDir: logHome,
+      logHome,
+      logger: new MemoryLogger(),
+    })
+    const preventDefault = vi.fn()
+    if (action === 'quit') {
+      app.emit('before-quit')
+      // A host listener cancels quit. Only that listener can call preventDefault.
+      app.once('will-quit', event => event.preventDefault())
+      app.emit('will-quit', { preventDefault, defaultPrevented: false })
+      expect(preventDefault).toHaveBeenCalledOnce()
+      created.mock.results[0]!.value.logger.info('[natsume] channel-ready')
+    }
+    await added[0]!.dispose()
+    expect(app.quit).not.toHaveBeenCalled()
+    expect(app.listenerCount('before-quit')).toBe(0)
+    expect(app.listenerCount('will-quit')).toBe(0)
+    const data = await readFile(join(logHome, 'Library', 'Logs', 'zhimo-natsume', 'extension.log'), 'utf8')
+    if (action === 'quit')
+      expect(data).toContain('[main] channel-ready')
+    expect(data).toContain('[main] extension-start')
+    expect(data).toMatch(/\[main\] extension-stop\n$/)
+  })
+
   it('has the shape that the host checks', () => {
     expect(extension.id).toBe('natsume')
     expect(typeof extension.setup).toBe('function')

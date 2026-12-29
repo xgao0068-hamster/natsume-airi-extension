@@ -1705,6 +1705,13 @@ describe('main layer: a page that does not work', () => {
     expect(t.win().closed).toBe(false)
   })
 
+  it.each(['pose-failed', 'turn-failed', 'texture-decode-failed', 'gesture-failed', 'drawn-face-failed', 'hair-paint-failed', 'hair-paint-unread', 'hair-paint-unfit', 'refine-failed', 'air-failed'])('keeps only the fixed stage code %s', async (name) => {
+    const t = await startReady()
+    t.win().fromStage({ v: 1, type: 'stage.fault', message: name + ':EXAMPLE-private' })
+    expect(t.logger.lines).toContain('[natsume] stage-fault name=' + name)
+    expect(t.logger.text).not.toContain('EXAMPLE-private')
+  })
+
   it('writes the name of a known fault to the log', async () => {
     const t = await setup()
     await t.layer.start()
@@ -3507,6 +3514,10 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     expect(t.stage('groove.beat').at(-1)).toEqual({ v: 1, type: 'groove.beat' })
     t.fromWatch({ type: 'desk.beat-state', listening: false, permission: 'missing', failed: false })
     expect(await t.send({ type: 'beats' })).toMatchObject({ listening: false, permission: 'missing' })
+    expect(t.logger.lines.filter(line => line.includes('desk-beat-state'))).toEqual([
+      '[natsume] desk-beat-state listening=true permission=granted failed=false',
+      '[natsume] desk-beat-state listening=false permission=missing failed=false',
+    ])
   })
 
   it('shows one of them by its name from the control socket', async () => {

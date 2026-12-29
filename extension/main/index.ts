@@ -1,3 +1,4 @@
+import { homedir } from 'node:os'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -24,6 +25,7 @@ const extension: ExtensionDefinition = {
     // `setup` returns at once. The layer starts in the background, and does not throw into the host.
     void startMainLayer({
       context,
+      logHome: homedir(),
       // A dynamic import: a plain Node process can load this file without Electron.
       loadElectron: () => import('electron'),
       extensionDir: dirname(fileURLToPath(import.meta.url)),

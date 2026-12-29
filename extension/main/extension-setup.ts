@@ -3,6 +3,7 @@ import type * as ElectronModule from 'electron'
 import type { Logger } from './ports'
 import { createElectronDeps } from './electron-adapter'
 import { logLine, errorName, systemClock } from './ports'
+import { localLog } from './local-log'
 import { LayerHost } from './revive'
 
 type Electron = typeof ElectronModule
@@ -15,6 +16,7 @@ export interface SetupOptions {
   /** The folder of the built entry file. */
   extensionDir: string
   logger: Logger
+  logHome?: string
 }
 
 /**
@@ -50,16 +52,25 @@ function subscriptionsOf(context: unknown): { add: (disposable: Disposable) => u
  * layer is still starting is not lost.
  */
 export async function startMainLayer(options: SetupOptions): Promise<void> {
-  const { logger } = options
+  const log = options.logHome ? localLog(options.logHome, options.logger) : undefined
+  const logger = log?.logger ?? options.logger
   let host: LayerHost | undefined
   let stopped = false
-  try {
-    subscriptionsOf(options.context)?.add({
-      dispose: async () => {
-        stopped = true
+  const cleanup = {
+    dispose: async () => {
+      if (!stopped)
+        log?.save(logLine('extension-stop'))
+      stopped = true
+      try {
         await host?.dispose()
-      },
-    })
+      }
+      finally {
+        await log?.flush()
+      }
+    },
+  }
+  try {
+    subscriptionsOf(options.context)?.add(cleanup)
 
     const electron = await options.loadElectron()
     if (!electron?.app || typeof electron.app.getPath !== 'function') {
@@ -71,9 +82,11 @@ export async function startMainLayer(options: SetupOptions): Promise<void> {
     if (stopped)
       return
 
+    // The host awaits subscription disposal. Never cancel or retry an Electron quit.
+    log?.save(logLine('extension-start'))
     const deps = createElectronDeps(electron, { extensionDir: options.extensionDir })
     host = new LayerHost({ ...deps, clock: systemClock, logger })
-    registry[REGISTRY_KEY] = host
+    registry[REGISTRY_KEY] = cleanup
     await host.start()
     if (stopped)
       await host.dispose()

@@ -4,6 +4,7 @@ import type { ProcessHandle } from './process-child'
 
 import { describe, expect, it, vi } from 'vitest'
 
+import { localLog } from './local-log'
 import { Listen, LISTEN_ARM_MS } from './listen'
 import { FakeClock, MemoryLogger } from './test-support'
 
@@ -135,6 +136,26 @@ describe('giving `listen` back', () => {
     expect(r.active()).toBe(false)
     r.listen.told(['listen'])
     expect(r.active()).toBe(true)
+  })
+
+  it('records real readiness after a quick restart, never a heartbeat alone', async () => {
+    const r = await rig()
+    const batches: string[] = []
+    const log = localLog('', new MemoryLogger(), async (_, batch) => { batches.push(batch) })
+    r.logger.info = log.logger.info
+    r.logger.warn = log.logger.warn
+    r.ready()
+    r.listen.told(['listen'])
+    r.child().exit()
+    r.clock.advance(1000)
+    r.child().say({ v: 1, type: 'listen.heartbeat' })
+    await log.flush()
+    expect(batches.join('').trim().split('\n').at(-1)).toContain('listen-restarting')
+    r.ready()
+    r.listen.told(['listen'])
+    await log.flush()
+    expect(batches.join('').match(/listen-state ready=true/g)).toHaveLength(2)
+    expect(batches.join('').match(/listen-taken/g)).toHaveLength(2)
   })
 
   it('lets go when the process is gone, and waits for the new one', async () => {
