@@ -26,6 +26,61 @@ afterEach(async () => {
 })
 
 describe('local extension log', () => {
+  it('keeps a stable connection idle and records a short outage in full', async () => {
+    vi.useFakeTimers()
+    const batches: string[] = []
+    const log = localLog(home, new MemoryLogger(), async (_, batch) => { batches.push(batch) })
+    log.save(logLine('channel-ready'))
+    await vi.advanceTimersByTimeAsync(5000)
+    log.save(logLine('channel-disconnected', { cause: 'closed' }))
+    await vi.advanceTimersByTimeAsync(1000)
+    log.save(logLine('channel-ready'))
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(batches.join('').trim().split('\n').map(line => line.split('] ')[1])).toEqual([
+      'channel-ready', 'channel-disconnected cause=closed', 'channel-ready',
+    ])
+  })
+
+  it('keeps fixed rendering faults without native error text', async () => {
+    const log = localLog(home, new MemoryLogger())
+    const names = ['drawn-face-failed', 'hair-paint-failed', 'hair-paint-unread', 'hair-paint-unfit', 'refine-failed', 'air-failed']
+    for (const name of names)
+      log.save(logLine('stage-fault', { name, detail: 'EXAMPLE-private' }))
+    await log.flush()
+    const lines = (await readFile(path, 'utf8')).trim().split('\n').slice(1)
+    expect(lines.map(line => line.split('] ')[1])).toEqual(names.map(name => 'stage-fault name=' + name))
+  })
+
+  it.each(['settled', 'shutdown'])('bounds two minutes of channel flapping and keeps the last recovery (%s)', async (end) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(0)
+    const batches: string[] = []
+    const log = localLog(home, new MemoryLogger(), async (_, batch) => { batches.push(batch) })
+    for (let i = 0; i < 240; i++) {
+      log.save(i % 2 ? logLine('channel-ready') : logLine('channel-disconnected', { cause: 'closed', detail: 'EXAMPLE-private' }))
+      await vi.advanceTimersByTimeAsync(500)
+    }
+    if (end === 'shutdown')
+      log.save(logLine('extension-stop'))
+    else {
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(batches.at(-1)).toContain('channel-summary count=57 state=ready')
+    }
+    await log.flush()
+    const lines = batches.join('').trim().split('\n').map(line => line.split('] ')[1])
+    if (end === 'shutdown')
+      expect(lines.pop()).toBe('extension-stop')
+    expect(lines).toHaveLength(7)
+    expect(lines.slice(0, 3)).toEqual(['channel-disconnected cause=closed', 'channel-ready', 'channel-disconnected cause=closed'])
+    expect(lines.at(-1)).toBe('channel-summary count=57 state=ready')
+    expect(lines.slice(3).reduce((sum, line) => sum + Number(line?.match(/count=(\d+)/)?.[1]), 0)).toBe(237)
+    expect(batches.join('')).not.toContain('EXAMPLE-private')
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(batches.join('').trim().split('\n')).toHaveLength(end === 'shutdown' ? 8 : 7)
+  })
+
   it('keeps state changes across a quick recovery while suppressing repeated errors', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const log = localLog(home, new MemoryLogger())

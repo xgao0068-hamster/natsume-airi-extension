@@ -14,6 +14,7 @@ export const logsDirectory = (home: string) => join(home, ...segments)
 const HEADER = Buffer.from('# natsume extension events v1\n')
 const FILE_BYTES = 5_000_000
 const QUEUE_SIZE = 64
+const WINDOW_MS = 30_000
 const FLAGS = constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_RDWR | constants.O_APPEND
 
 /** Refuse old files, links, devices and files that someone else can read. */
@@ -123,7 +124,7 @@ const transitions = new Map([
 ])
 
 const syncReasons = new Set('merging rebasing busy unknown-state broken-file broken-remote not-a-file outside-settings remote-removal staged local-changes unrelated state-file identity git network login timeout rejected no-remote-branch'.split(' '))
-const faults = new Set('page-error page-rejection pose-preload-failed preload-failed warm-up-failed anchors-failed pose-failed turn-failed sheen-failed textures-unread texture-decode-failed gesture-failed cubism-core-missing stage-start-failed webgl-context-lost'.split(' '))
+const faults = new Set('page-error page-rejection pose-preload-failed preload-failed warm-up-failed anchors-failed pose-failed turn-failed sheen-failed textures-unread texture-decode-failed gesture-failed drawn-face-failed hair-paint-failed hair-paint-unread hair-paint-unfit refine-failed air-failed cubism-core-missing stage-start-failed webgl-context-lost'.split(' '))
 
 /** Reconstruct a record from constants and bounded numbers. Never copy a console line. */
 function record(line: string, childEvent?: string): { key: string, text: string } | undefined {
@@ -189,7 +190,7 @@ export function localLog(home: string, output: Logger, write = append) {
       }
       catch {
         const now = Date.now()
-        if (now - warnedAt >= 30_000) {
+        if (now - warnedAt >= WINDOW_MS) {
           // Permit one immediate retry without letting persistent failures bypass throttling.
           last.clear()
           warnedAt = now
@@ -205,6 +206,46 @@ export function localLog(home: string, output: Logger, write = append) {
     writing = undefined
   }
 
+  function enqueue(now: number, text: string): void {
+    if (pending.length === QUEUE_SIZE)
+      pending.shift()
+    pending.push(`${new Date(now).toISOString()} ${text}\n`)
+    writing ??= Promise.resolve().then(drain)
+  }
+
+  // Keep short outages in full. During a sustained burst only one trailing
+  // timer exists, started by the first event that needs a summary.
+  let channelAt = -Infinity
+  let remaining = 3
+  let count = 0
+  let state: 'ready' | 'disconnected' = 'disconnected'
+  let summaryTimer: ReturnType<typeof setTimeout> | undefined
+
+  function summarize(): void {
+    if (!count)
+      return
+    clearTimeout(summaryTimer)
+    summaryTimer = undefined
+    enqueue(channelAt, `[main] channel-summary count=${count} state=${state}`)
+    count = 0
+  }
+
+  function channel(now: number, ready: boolean): boolean {
+    if (now - channelAt >= WINDOW_MS || now < channelAt) {
+      summarize()
+      remaining = 3
+    }
+    channelAt = now
+    if (remaining > 0) {
+      remaining--
+      return false
+    }
+    state = ready ? 'ready' : 'disconnected'
+    count = Math.min(999_999, count + 1)
+    summaryTimer ??= setTimeout(summarize, WINDOW_MS)
+    return true
+  }
+
   function save(line: string, childEvent?: string): void {
     const item = record(line, childEvent)
     if (!item)
@@ -212,13 +253,20 @@ export function localLog(home: string, output: Logger, write = append) {
     const now = Date.now()
     const key = transitions.get(item.key) ?? item.key
     const previous = last.get(key)
-    if (previous?.text === item.text && now >= previous.at && now - previous.at < 30_000)
+    if (previous?.text === item.text && now >= previous.at && now - previous.at < WINDOW_MS)
       return
     last.set(key, { text: item.text, at: now })
-    if (pending.length === QUEUE_SIZE)
-      pending.shift()
-    pending.push(`${new Date(now).toISOString()} ${item.text}\n`)
-    writing ??= Promise.resolve().then(drain)
+    if (key === 'channel' && channel(now, item.key === 'channel-ready'))
+      return
+    if (item.key === 'listen-restarting') {
+      // The new process must report readiness and ownership for itself.
+      last.delete('listen-state')
+      last.delete('ownership')
+      last.delete('listening')
+    }
+    if (item.key === 'extension-stop')
+      summarize()
+    enqueue(now, item.text)
   }
 
   const logger: Logger = {
@@ -235,6 +283,7 @@ export function localLog(home: string, output: Logger, write = append) {
     logger,
     save,
     async flush() {
+      summarize()
       if (!writing)
         return
       let timer: ReturnType<typeof setTimeout> | undefined
