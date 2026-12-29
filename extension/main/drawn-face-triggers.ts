@@ -44,8 +44,6 @@ export const DRAWN_TRIGGERS: Readonly<Partial<Record<TriggerName, readonly Perfo
   tapBody: [{ face: 'scrunch' }, { face: 'tongueOut', action: 'tiltRight' }],
   rub: [{ face: 'catSmile' }],
   thrownLight: [{ face: 'catSmug', holdMs: 2500 }],
-  success: [{ face: 'catSmug', action: 'nod' }],
-  failure: [{ face: 'teary', action: 'lookDown' }],
   unclear: [{ face: 'beanStare', action: 'tiltLeft' }],
   praise: [{ face: 'catSmile' }, { face: 'heartEyes' }],
   waiting: [{ face: 'catPlead', holdMs: 20_000 }, { face: 'beanStare', holdMs: 20_000 }],
@@ -56,8 +54,6 @@ export const DRAWN_TRIGGERS: Readonly<Partial<Record<TriggerName, readonly Perfo
   chargingLow: [{ face: 'catPlead' }],
   netDown: [{ face: 'flustered', action: 'lookAround' }],
   download: [{ face: 'starEyes' }],
-  commandSucceeded: [{ face: 'starEyes' }],
-  commandFailed: [{ face: 'flustered' }],
 })
 
 export const DRAWN_PETTING: Readonly<Partial<Record<PetPart, Partial<Record<0 | 1 | 2, readonly Performance[]>>>>> = Object.freeze({

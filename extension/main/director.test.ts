@@ -64,8 +64,8 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['sitDown', ['relieved', 'smile', 'deepBreath']],
   ['windowClosed', ['surprised', 'startled', 'flinch', 'recoil', 'jumpBack']],
   ['shakenOff', ['angry', 'puffed', 'shake', 'hips']],
-  ['success', ['smile', 'nod', 'hop', 'giggle']],
-  ['failure', ['aggrieved', 'sad', 'lookDown', 'hips', 'huffStomp']],
+  ['success', ['smile', 'serious', 'nod', 'tiltRight', 'giggle']],
+  ['failure', ['worried', 'puzzled', 'serious', 'lookDown', 'tiltRight']],
   ['unclear', ['puzzled', 'tiltLeft', 'tiltRight']],
   ['praise', ['shy', 'smile', 'tiltRight', 'tiptoe', 'squirm', 'puffChest', 'giggle']],
   ['listen', ['serious', 'expectant', 'leanIn']],
@@ -75,7 +75,7 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['pasted', ['glanceLeft', 'glanceRight', 'nod']],
   ['saved', ['smile', 'nod']],
   ['undo', ['awkward', 'mischief', 'smile', 'peek']],
-  ['greet', ['smile', 'wink', 'leanIn', 'tiptoe', 'tiltRight', 'wave', 'hopTwice']],
+  ['greet', ['smile', 'wink', 'leanIn', 'nod', 'tiltRight', 'wave']],
   ['schedule', ['smile', 'readPaper']],
   ['meeting', ['serious', 'smile', 'bow']],
   ['meal', ['smile', 'sway', 'leanIn', 'starryEyes']],
@@ -91,8 +91,8 @@ const ROWS: Array<[TriggerName, string[]]> = [
   ['download', ['smile', 'peek', 'nod', 'starryEyes']],
   ['screenshot', ['wink', 'surprised', 'tiltRight', 'flinch']],
   ['readPaper', ['smile', 'readPaper']],
-  ['commandSucceeded', ['smug', 'smile', 'nodTwice', 'hop', 'giggle']],
-  ['commandFailed', ['disgust', 'speechless', 'puffed', 'shake', 'hips', 'huffStomp']],
+  ['commandSucceeded', ['smile', 'serious', 'nod', 'nodTwice', 'giggle']],
+  ['commandFailed', ['serious', 'puzzled', 'awkward', 'lookDown', 'tiltLeft']],
   ['volume', ['nod', 'tiltRight']],
   ['unmute', ['smile', 'expectant', 'leanIn']],
   ['music', ['bliss', 'smile', 'sway', 'nodTwice', 'stepDance']],
@@ -111,8 +111,6 @@ const DRAWN_ROWS: Partial<Record<TriggerName, string[]>> = {
   tapBody: ['scrunch', 'tongueOut', 'tiltRight'],
   rub: ['catSmile'],
   thrownLight: ['catSmug'],
-  success: ['catSmug'],
-  failure: ['teary'],
   unclear: ['beanStare'],
   praise: ['catSmile', 'heartEyes'],
   waiting: ['catPlead', 'beanStare'],
@@ -123,8 +121,6 @@ const DRAWN_ROWS: Partial<Record<TriggerName, string[]>> = {
   chargingLow: ['catPlead'],
   netDown: ['flustered'],
   download: ['starEyes'],
-  commandSucceeded: ['starEyes'],
-  commandFailed: ['flustered'],
 }
 
 describe('the trigger table', () => {
@@ -145,6 +141,20 @@ describe('the trigger table', () => {
         expect(FACE_NAMES).toContain(face)
       if (action)
         expect(ACTION_NAMES).toContain(action)
+    }
+  })
+
+  it.each(['success', 'commandSucceeded'] as const)('%s keeps the serious nod brief', (name) => {
+    const nod = TRIGGERS[name].candidates.find(item => item.face === 'serious')
+    expect(nod).toMatchObject({ action: 'nod', plain: true, holdMs: 2500 })
+  })
+
+  it.each(['failure', 'commandFailed'] as const)('%s shows a brief face without comic marks', (name) => {
+    for (const item of TRIGGERS[name].candidates) {
+      expect(item.face).toBeDefined()
+      expect(item.plain).toBe(true)
+      expect(item.mark).toBeUndefined()
+      expect(item.holdMs).toBeLessThanOrEqual(3000)
     }
   })
 
