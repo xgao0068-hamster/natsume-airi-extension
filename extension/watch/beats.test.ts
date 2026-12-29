@@ -88,7 +88,7 @@ function world(autoClose = true) {
   const runs: Array<{ line: (value: object) => void, ended: () => void, killed: boolean }> = []
   const beats: Array<BeatEstimate | undefined> = []
   const states: BeatState[] = []
-  const checks = { answer: '{"kind":"permission","granted":false}' }
+  const checks = { count: 0, answer: '{"kind":"permission","granted":false}' }
   const listener = createBeats({
     time,
     listen: (onLine, ended) => {
@@ -100,7 +100,10 @@ function world(autoClose = true) {
           ended()
       }
     },
-    check: async () => checks.answer,
+    check: async () => {
+      checks.count++
+      return checks.answer
+    },
     beat: beat => beats.push(beat),
     state: state => states.push(state),
   })
@@ -365,5 +368,58 @@ describe('normalized drum energy', () => {
     const dynamics = new MusicDynamics()
     expect(section(dynamics, 0.09, 1.6, 0.015)).toBe('quiet')
     expect(section(dynamics, 0.18, 3, 0.015)).toBe('lively')
+  })
+})
+
+describe('checking the beat from settings', () => {
+  it('retries once after repeated exits, even with concurrent clicks', async () => {
+    const t = world()
+    t.listener.want(true)
+    t.time.advance(1)
+    for (let i = 0; i < MAX_FAILURES; i++) {
+      t.runs.at(-1)!.ended()
+      t.time.advance(RETRY_SECONDS)
+    }
+    t.checks.answer = '{"kind":"permission","granted":true}'
+    await Promise.all([t.listener.recheck(), t.listener.recheck()])
+    expect(t.checks.count).toBe(1)
+    expect(t.runs).toHaveLength(MAX_FAILURES + 1)
+    t.runs.at(-1)!.ended()
+    t.time.advance(600)
+    expect(t.runs).toHaveLength(MAX_FAILURES + 1)
+  })
+
+  it('waits for the denied listener to close before resuming', async () => {
+    const t = world(false)
+    t.listener.want(true)
+    t.time.advance(1)
+    await t.listener.recheck()
+    expect(t.runs[0]!.killed).toBe(true)
+    t.checks.answer = '{"kind":"permission","granted":true}'
+    await t.listener.recheck()
+    await t.listener.recheck()
+    expect(t.runs).toHaveLength(1)
+    t.runs[0]!.ended()
+    expect(t.runs).toHaveLength(2)
+    expect(t.states.at(-1)).toMatchObject({ listening: true, permission: 'granted' })
+  })
+
+  it('cancels pending starts on denial and respects demand lost during the check', async () => {
+    const t = world()
+    t.listener.want(true)
+    await t.listener.recheck()
+    t.time.advance(600)
+    expect(t.runs).toHaveLength(0)
+    t.checks.answer = '{"kind":"permission","granted":true}'
+    const pending = t.listener.recheck()
+    t.listener.want(false)
+    await pending
+    await t.listener.recheck()
+    t.time.advance(600)
+    expect(t.runs).toHaveLength(0)
+    t.listener.want(true)
+    t.time.advance(1)
+    await t.listener.recheck()
+    expect(t.runs).toHaveLength(1)
   })
 })

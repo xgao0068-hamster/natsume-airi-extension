@@ -180,6 +180,10 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       early.push(message)
       return
     }
+    if (message.type === 'desk.beats-check') {
+      void beats.recheck()
+      return
+    }
     if (message.type === 'desk.beats') {
       beats.want(message.on)
       return

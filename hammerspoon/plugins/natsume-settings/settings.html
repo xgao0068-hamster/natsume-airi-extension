@@ -44,6 +44,7 @@ h1{margin:20px 0 var(--zm-space-1);font-size:var(--zm-size-display);line-height:
 .sync-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--zm-space-4);margin:var(--zm-space-1) 0}
 .sync-pair div{white-space:pre-wrap;max-height:28vh;overflow:auto;overscroll-behavior:contain;position:relative}
 .item .nm{padding-top:var(--zm-space-1)}
+.item[data-find="natsume.beats"] .nm small{min-height:2lh}
 .item .nm small{display:block;color:var(--zm-muted);font-size:var(--zm-size-small);line-height:var(--zm-line-small)}
 .ctl{display:flex;align-items:center;gap:var(--zm-space-3);min-height:28px;flex-wrap:wrap}
 /* 文件路径：等宽 12 号，放在控件列，只在「/」后面折行（第五轮批评第 11 条） */
@@ -837,6 +838,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     };
     switch (id) {
       // 本机的外观开关（PRO-663 方案 6）：没存上的原因（Lua 改完读回来比）写在各自那一行，键和页面发的消息一样
+      case 'natsume.beats': return item('跟拍状态', n.beatStatus || '状态未知', '<button class="btn" data-act="checkBeats">重新检查</button>', null, id, null, lo);
       case 'natsume.scale': return item('大小', s.airi ? '' : '也可以按住 ⌥ 在她身上滚滚轮', `<input type="range" data-key="natsume.scale" min="0.75" max="3" step="0.25" value="${n.scale}"><span class="val">${Number(n.scale).toFixed(2)} 倍</span>`, null, null, null, lo);
       case 'natsume.mode': return item('位置', '桌面层：在所有窗口后面，说话时浮上来', seg('natsume.mode', n.mode, [['desktop', '桌面层'], ['top', '一直在最前']]), 'natsume.mode', null, null, lo);
       case 'natsume.muted': return item('出声', '全局：她所有说话都管（聊天、提醒、主动开口）；关掉后只出气泡、动嘴', seg('natsume.muted', n.muted ? 'off' : 'on', [['on', '开'], ['off', '关']]), 'natsume.muted', null, null, lo);
@@ -1186,6 +1188,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     const act = t.dataset.act;
     if (act === 'authorizeRefresh') return post({ type: act, entity: t.dataset.entity });
     if (act === 'syncNow') return post({ type: act });
+    if (act === 'checkBeats') return post({ type: act });
     if (act === 'listenPermission') return post({ type: act, name: t.dataset.name, what: t.dataset.what });
     if (act === 'listenDownload') return post({ type: act, kind: t.dataset.kind });
     if (act === 'focusHelp') { focusHelp = !focusHelp; return redraw(); }
@@ -1750,8 +1753,24 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
   // 本来整行在眼前、重画后被挤出去的，滚到刚好看得见（见 kbKeep 里的 seen）。
   // 自己接着设 kb.i 的（goPage、kbGo、endSearch）照旧直接 render()
   function redraw() { kbKeep(render, true, sentRow); }
+  let beatRevision = 0, lastBeatStatus;
   window.settings = {
-    load(state) {
+    beatStatus(status, revision) {
+      if (revision < beatRevision) return;
+      beatRevision = revision;
+      lastBeatStatus = status;
+      if (S?.natsume) S.natsume.beatStatus = status;
+      const label = $.querySelector('[data-find="natsume.beats"] .nm small');
+      if (label) label.textContent = status;
+    },
+    load(state, revision) {
+      if (revision != null && state.natsume) {
+        if (revision < beatRevision) state.natsume.beatStatus = lastBeatStatus;
+        else {
+          beatRevision = revision;
+          lastBeatStatus = state.natsume.beatStatus;
+        }
+      }
       const y = $.scrollTop, f = grabFocus();
       const sent = sentRow; sentRow = null;   // 只在这里用掉；页面自己重画（redraw）只看不清
       kbKeep(() => { S = state; S.errors = S.errors || {}; render(); putFocus(f); $.scrollTop = y; kbRefresh(); }, false, sent);

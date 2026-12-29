@@ -307,3 +307,29 @@ describe('the names of her background processes (PRO-1470)', () => {
     expect(deps.backgroundProcesses?.()).toEqual([{ pid: 5, name: 'natsume-body' }])
   })
 })
+
+it('delivers beat text separately from page loads and stops at window destruction', () => {
+  let destroyed = false
+  const executeJavaScript = vi.fn(async (_code: string) => {})
+  const electron = {
+    BrowserWindow: class {
+      id = 1
+      webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn(), executeJavaScript }
+      once = vi.fn()
+      on = vi.fn()
+      loadFile = async () => {}
+      isDestroyed = () => destroyed
+    },
+    ipcMain: { on: vi.fn() },
+    session: { fromPartition: () => ({ setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() }) },
+  } as unknown as Electron
+  const port = createElectronDeps(electron, { extensionDir: '/home/user/extension' }).settings!.createWindow({ message: vi.fn(), closed: vi.fn() })
+  port.beatStatus('已跟拍')
+  port.beatStatus('等待音乐')
+  destroyed = true
+  port.beatStatus('已关闭')
+  expect(executeJavaScript.mock.calls).toEqual([
+    ['window.settings && window.settings.beatStatus("已跟拍", 1)'],
+    ['window.settings && window.settings.beatStatus("等待音乐", 2)'],
+  ])
+})

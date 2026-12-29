@@ -12,6 +12,9 @@
           },
           {
             "block": "natsume.scale"
+          },
+          {
+            "block": "natsume.beats"
           }
         ],
         "name": "显示和大小"

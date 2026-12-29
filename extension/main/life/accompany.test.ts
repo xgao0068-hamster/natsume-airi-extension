@@ -491,3 +491,18 @@ describe('moving with the energy of the song', () => {
     expect(t.actions()).toEqual(['lookUp'])
   })
 })
+
+it('distinguishes waiting, recording and disabled beat tracking', () => {
+  const t = world()
+  expect(t.accompany.beatMode).toBe('waiting')
+  t.accompany.song('start')
+  expect(t.accompany.beatMode).toBe('wanted')
+  t.state.still = true
+  t.accompany.refresh()
+  expect(t.accompany.beatMode).toBe('paused')
+  t.accompany.demo('beats.off')
+  t.state.still = false
+  t.accompany.refresh()
+  expect(t.accompany.beatMode).toBe('off')
+  expect(t.listens).toEqual([true, false])
+})

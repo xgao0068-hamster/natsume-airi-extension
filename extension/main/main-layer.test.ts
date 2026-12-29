@@ -3631,7 +3631,7 @@ describe('main layer: the settings', () => {
     const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-settings-'))
     cleanups.push(() => rm(folder, { recursive: true, force: true }))
     const path = join(folder, 'settings.json')
-    const windows = { opened: 0 }
+    const windows = { opened: 0, loads: 0, updates: [] as string[], message: (_message: unknown) => {} }
     const t = await startReady({
       ...options,
       moved,
@@ -3639,9 +3639,15 @@ describe('main layer: the settings', () => {
         movedPath: '/home/user/natsume/moved',
         statePath: join(folder, 'state.json'),
         checkAssets: async () => true,
-        createWindow: () => {
+        createWindow: (handlers) => {
           windows.opened++
-          return { push: () => {}, focus: () => {}, close: () => {} }
+          windows.message = handlers.message
+          return {
+            push: () => { windows.loads++ },
+            beatStatus: (status: string) => windows.updates.push(status),
+            focus: () => {},
+            close: () => {},
+          }
         },
         run: async () => ({ code: 44, stdout: '' }),
         get: async () => 200,
@@ -3667,6 +3673,25 @@ describe('main layer: the settings', () => {
     fromWatch({ type: 'desk.running', items: ['menu', 'sitting', 'study'] })
     return { ...t, send, fromWatch, toWatch, menu, ids, links: opened }
   }
+
+  it('sends only beat text to open settings and forwards an explicit check to the watcher', async () => {
+    const t = await withMenu('voice\nsettings\nmusic\n')
+    t.fromWatch({ type: 'desk.heartbeat' })
+    t.fromWatch({ type: 'desk.running', items: ['music'] })
+    await t.send({ type: 'settings-file', path: t.path })
+    await t.send({ type: 'open-settings' })
+    const initialLoads = t.opened.loads
+    expect(t.toWatch('desk.beats-check')).toEqual([])
+    t.fromWatch({ type: 'desk.music', event: 'start' })
+    expect(t.opened.updates).toEqual(['状态未知'])
+    t.fromWatch({ type: 'desk.beat-state', listening: true, permission: 'granted', failed: false })
+    expect(t.opened.updates.at(-1)).toContain('正在找拍')
+    t.fromWatch({ type: 'desk.beat', beat: { in: 200, period: 600, accent: 0.1, size: 1 } })
+    expect(t.opened.updates.at(-1)).toBe('已跟拍')
+    t.opened.message({ type: 'checkBeats' })
+    expect(t.toWatch('desk.beats-check')).toEqual([{ v: 1, type: 'desk.beats-check' }])
+    expect(t.opened.loads).toBe(initialLoads)
+  })
 
   it('owns the menu only with the item, and only once it read the settings', async () => {
     const t = await withMenu()
@@ -3784,7 +3809,7 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
         statePath: join(folder, 'state.json'),
         prefsDir,
         checkAssets: async () => true,
-        createWindow: () => ({ push: () => {}, focus: () => {}, close: () => {} }),
+        createWindow: () => ({ push: () => {}, beatStatus: () => {}, focus: () => {}, close: () => {} }),
         run: async () => ({ code: 44, stdout: '' }),
         get: async () => 200,
         cacheDir: join(folder, 'tts'),
@@ -4046,7 +4071,7 @@ describe('main layer: when she stops by herself (PRO-1469)', () => {
         movedPath: '/home/user/natsume/moved',
         statePath,
         checkAssets: async () => true,
-        createWindow: () => ({ push: () => {}, focus: () => {}, close: () => {} }),
+        createWindow: () => ({ push: () => {}, beatStatus: () => {}, focus: () => {}, close: () => {} }),
         run: async () => ({ code: 44, stdout: '' }),
         get: async () => 200,
         cacheDir: join(folder, 'tts'),

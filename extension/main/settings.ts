@@ -39,6 +39,7 @@ import { errorName, logLine } from './ports'
 /** The window of the settings, as `electron-adapter.ts` makes it. */
 export interface SettingsWindow {
   push: (state: PanelState) => void
+  beatStatus: (status: string) => void
   focus: () => void
   close: () => void
 }
@@ -81,6 +82,8 @@ export interface SettingsActions {
   listening: () => boolean
   /** The settings that listening reads, at each read of the file. */
   listen?: (values: Record<string, boolean | number | string>) => void
+  beatStatus?: () => string
+  checkBeats?: () => void
   /** The rows of the voice page that the listen process gives. */
   listenRows?: () => Record<string, unknown> | undefined
   /** A message of the voice page for the listen process. */
@@ -359,6 +362,9 @@ export class Settings {
         this.actions.listenPage?.({ type: 'listenPage' })
         await this.lookAround()
         return
+      case 'checkBeats':
+        this.actions.checkBeats?.()
+        return
       case 'close':
         this.window?.close()
         return
@@ -502,6 +508,12 @@ export class Settings {
     }
   }
 
+  /** Never reload the settings or replace an editor for a change in the music. */
+  updateBeatStatus(): void {
+    if (this.window && this.actions.beatStatus)
+      this.window.beatStatus(this.actions.beatStatus())
+  }
+
   /** The rows of another part changed. */
   redraw(): void {
     if (this.window)
@@ -606,6 +618,7 @@ export class Settings {
       errors: this.errors,
       page: this.kept.page,
       oldPanel: this.actions.listening(),
+      beatStatus: this.actions.beatStatus?.(),
       listen: this.actions.listenRows?.(),
       sync: this.sync?.panel(),
     }))

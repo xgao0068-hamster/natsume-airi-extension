@@ -89,6 +89,9 @@ export function createBeats(deps: BeatsDeps) {
   const tracker = new BeatTracker()
   const dynamics = new MusicDynamics()
   let wanted = false
+  let checking: Promise<void> | undefined
+  let manual = false
+  let retryWanted = false
   let running: { stop: () => void, closing: boolean } | undefined
   let startPending = false
   let closed = Promise.resolve()
@@ -271,12 +274,47 @@ export function createBeats(deps: BeatsDeps) {
     report()
   }
 
+  function check(recheck = false): Promise<void> {
+    if (recheck) {
+      manual = true
+      retryWanted = wanted
+    }
+    checking ??= deps.check().catch(() => undefined).then((text) => {
+      const line = parseBeatLine(text?.trim() ?? '')
+      if (line?.kind === 'permission') {
+        permission = line.granted ? 'granted' : 'missing'
+        if (manual && (!line.granted || (retryWanted && wanted && (!running || running.closing)))) {
+          cancelRetry?.()
+          cancelRetry = undefined
+          if (!line.granted) {
+            startPending = false
+            halt()
+          }
+          else {
+            // Keep the failure budget exhausted until actual sound arrives.
+            failures = MAX_FAILURES
+            start()
+          }
+        }
+      }
+      else if (manual && !running) {
+        permission = 'unknown'
+        failed = false
+      }
+      manual = false
+      checking = undefined
+      report()
+    })
+    return checking
+  }
+
   return {
     /** The main layer asks for the beat, or not. */
     want(on: boolean): void {
       if (on === wanted)
         return
       wanted = on
+      retryWanted = false
       cancelRetry?.()
       cancelRetry = undefined
       retrySeconds = RETRY_SECONDS
@@ -303,13 +341,9 @@ export function createBeats(deps: BeatsDeps) {
       heldUntil = ms > 0 ? now + ms : 0
     },
     /** Whether the permission is there, without asking for it. */
-    async check(): Promise<void> {
-      const line = parseBeatLine((await deps.check().catch(() => undefined))?.trim() ?? '')
-      if (line?.kind === 'permission') {
-        permission = line.granted ? 'granted' : 'missing'
-        report()
-      }
-    },
+    check: () => check(),
+    /** Only an explicit request may resume a stopped listener. */
+    recheck: () => check(true),
     /** Says the state again, for a new listener. */
     sync(): void {
       last = ''

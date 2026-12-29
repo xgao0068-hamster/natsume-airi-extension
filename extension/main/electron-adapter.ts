@@ -254,10 +254,16 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     })
     window.once('ready-to-show', () => window.show())
     void window.loadFile(settingsPage).catch(() => window.destroy())
+    // A delayed page load must not roll back a newer beat update.
+    let beatRevision = 0
     return {
       push: (state) => {
         if (!window.isDestroyed())
-          void contents.executeJavaScript(`window.settings && window.settings.load(${JSON.stringify(state)})`).catch(() => undefined)
+          void contents.executeJavaScript(`window.settings && window.settings.load(${JSON.stringify(state)}, ${++beatRevision})`).catch(() => undefined)
+      },
+      beatStatus: (status) => {
+        if (!window.isDestroyed())
+          void contents.executeJavaScript(`window.settings && window.settings.beatStatus(${JSON.stringify(status)}, ${++beatRevision})`).catch(() => undefined)
       },
       focus: () => {
         if (window.isDestroyed())
