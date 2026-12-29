@@ -31,6 +31,7 @@ export const watchInboundSchema = variant('type', [
   /** What Hammerspoon hands over. */
   strictObject({ v: version, type: literal('desk.keep'), ...deskKeepEntries }),
   strictObject({ v: version, type: literal('desk.facts'), id, ...deskFactsEntries }),
+  strictObject({ v: version, type: literal('desk.beats-check') }),
   /** Whether the beat of the sound of the Mac is wanted now: a song plays, or osu! is in front. */
   strictObject({ v: version, type: literal('desk.beats'), on: boolean() }),
   /** She speaks for this long, and what is heard then is not the song. 0: she stopped. */

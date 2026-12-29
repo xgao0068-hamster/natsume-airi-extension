@@ -318,6 +318,10 @@ export class Desk {
     }
   }
 
+  checkBeats(): void {
+    this.send({ v: 1, type: 'desk.beats-check' })
+  }
+
   /** Asks the watch process for the beat, or no more. */
   listenBeats(on: boolean): void {
     if (on === this.beatsWanted)

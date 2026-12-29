@@ -9,6 +9,7 @@
  * A game is a reason to be quiet for everything else, and this is the one thing that goes on in it: only for
  * osu!, without a voice, and during a play without a bubble, a step, or a jump.
  */
+import type { BeatMode } from '../../settings/beat-status'
 import type { BeatEstimate, MusicEnergy, MusicEvent, OsuCue, OsuScreen } from '../../shared/desk'
 import type { AccompanyAct, ActionName, GrooveMove } from '../../shared/performances'
 import type { Clock, TimerHandle } from '../ports'
@@ -73,6 +74,7 @@ export interface AccompanyHost {
   /** To which side the middle of the screen is from her: -1 is left. */
   inward: () => -1 | 1
   groove: (state: GrooveState) => void
+  beatModeChanged?: () => void
   /** Asks for the beat of the sound, or no more. */
   listenBeats: (on: boolean) => void
   /** The beat that her moves keep. `undefined`: none. */
@@ -137,6 +139,11 @@ export class Accompany {
   private sentFacing = 0
   private beatsOn = true
   private sentBeats = false
+  private mode: BeatMode = 'waiting'
+
+  get beatMode(): BeatMode {
+    return this.mode
+  }
   /** The beat that her moves keep, and when it was heard. */
   private kept: { estimate: BeatEstimate, at: number } | undefined
 
@@ -600,6 +607,12 @@ export class Accompany {
     const listen = this.beatsOn && (this.osu.screen === 'none'
       ? this.music === 'playing' && !this.host.still()
       : this.osu.move && !this.host.osuStill())
+    const mode = !this.beatsOn ? 'off' : listen ? 'wanted'
+      : this.music === 'playing' || this.osu.screen !== 'none' ? 'paused' : 'waiting'
+    if (mode !== this.mode) {
+      this.mode = mode
+      this.host.beatModeChanged?.()
+    }
     if (listen !== this.sentBeats) {
       this.sentBeats = listen
       this.host.listenBeats(listen)

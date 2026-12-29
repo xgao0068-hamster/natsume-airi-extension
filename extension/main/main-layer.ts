@@ -44,6 +44,7 @@ import { errorName, logLine } from './ports'
 import { OwnMenu } from './own-menu'
 import { RaycastGreeting } from './raycast-greet'
 import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall, QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
+import { beatStatus } from '../settings/beat-status'
 import { Settings } from './settings'
 import { Speech } from './speech'
 import { PART_STOPPED_NOTICES } from './stop-notices'
@@ -405,6 +406,7 @@ export class MainLayer {
       sitting: () => this.motion === 'sitting',
       inward: () => this.inward(),
       groove: state => this.postToStage({ v: 1, type: 'groove.set', ...state }),
+      beatModeChanged: () => this.settings?.redraw(),
       listenBeats: on => this.desk?.listenBeats(on),
       keepBeat: beat => this.postToStage({ v: 1, type: 'groove.beat', ...(beat ? { beat } : {}) }),
       playing: on => this.postToStage({ v: 1, type: 'stage.mode', game: on }),
@@ -790,6 +792,8 @@ export class MainLayer {
         this.listenValues = values
         void this.listen?.settings(values)
       },
+      beatStatus: () => beatStatus(this.accompany.beatMode, this.desk?.taken().some(item => item === 'music' || item === 'osu') ? this.beats : undefined),
+      checkBeats: () => this.desk?.checkBeats(),
       listenRows: () => this.listen?.rows(),
       listenPage: message => this.listen?.onPage(message),
     }
@@ -894,11 +898,15 @@ export class MainLayer {
         beat: (beat) => {
           if (this.disposed)
             return
+          const changed = !!this.beats.period !== !!beat
           this.beats = { ...this.beats, period: beat?.period }
+          if (changed)
+            this.settings?.redraw()
           this.accompany.beat(beat)
         },
         beatState: (state) => {
           this.beats = state ?? { ...this.beats, listening: false, failed: false, period: undefined }
+          this.settings?.redraw()
         },
         act: (trigger) => {
           if (!this.disposed && this.window && !this.quiet && this.effectiveVisible())

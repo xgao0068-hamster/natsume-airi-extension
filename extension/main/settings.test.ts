@@ -317,3 +317,18 @@ describe('the settings in the main layer', () => {
     expect(t.last().sync).toMatchObject({ on: false, note: expect.stringContaining('NATSUME_NO_SETTINGS_SYNC') })
   })
 })
+
+it('shows the beat in Appearance and checks only on request', async () => {
+  const t = await setup()
+  const check = vi.fn()
+  t.actions.beatStatus = () => '正在找拍'
+  t.actions.checkBeats = check
+  t.settings.setFile(t.path)
+  t.settings.open()
+  await t.page({ type: 'ready' })
+  expect(check).not.toHaveBeenCalled()
+  expect(t.last().natsume.beatStatus).toBe('正在找拍')
+  expect(t.last().pages.find(p => p.id === 'look')?.groups.flatMap(g => g.entries)).toContainEqual(expect.objectContaining({ block: 'natsume.beats' }))
+  await t.page({ type: 'checkBeats' })
+  expect(check).toHaveBeenCalledOnce()
+})

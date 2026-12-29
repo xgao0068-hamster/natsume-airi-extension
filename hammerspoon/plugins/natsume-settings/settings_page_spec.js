@@ -2778,4 +2778,19 @@ it('没给权限那一行键盘 ↩ 打开系统设置（PRO-663 方案 5 / 画�
   same(P.posted.slice(n0), [{ type: 'openPrivacy', what: 'reminders' }], '↩ 打开系统设置，不发 authorizeRefresh');
 });
 
+it('shows the beat status without requesting access and forwards an explicit check', () => {
+  const P = boot();
+  const st = JSON.parse(JSON.stringify(STATE));
+  st.airi = true;
+  st.natsume.beatStatus = '正在找拍';
+  st.pages.find(p => p.id === 'look').groups.find(g => g.id === 'look.basic').entries.push({ block: 'natsume.beats' });
+  P.load(st);
+  const h = P.page('外观与位置');
+  has(h, '正在找拍');
+  has(h, 'data-act="checkBeats">重新检查');
+  eq(P.posted.filter(m => m.type === 'checkBeats').length, 0);
+  P.click({ act: 'checkBeats' });
+  same(P.posted.pop(), { type: 'checkBeats' });
+});
+
 T.done();

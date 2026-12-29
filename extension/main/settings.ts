@@ -81,6 +81,8 @@ export interface SettingsActions {
   listening: () => boolean
   /** The settings that listening reads, at each read of the file. */
   listen?: (values: Record<string, boolean | number | string>) => void
+  beatStatus?: () => string
+  checkBeats?: () => void
   /** The rows of the voice page that the listen process gives. */
   listenRows?: () => Record<string, unknown> | undefined
   /** A message of the voice page for the listen process. */
@@ -359,6 +361,9 @@ export class Settings {
         this.actions.listenPage?.({ type: 'listenPage' })
         await this.lookAround()
         return
+      case 'checkBeats':
+        this.actions.checkBeats?.()
+        return
       case 'close':
         this.window?.close()
         return
@@ -606,6 +611,7 @@ export class Settings {
       errors: this.errors,
       page: this.kept.page,
       oldPanel: this.actions.listening(),
+      beatStatus: this.actions.beatStatus?.(),
       listen: this.actions.listenRows?.(),
       sync: this.sync?.panel(),
     }))

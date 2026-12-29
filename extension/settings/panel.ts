@@ -23,7 +23,7 @@ interface PageSource {
 }
 
 /** The blocks that are about this Mac only: the window marks them so. */
-const LOCAL_BLOCKS: ReadonlySet<string> = new Set(['natsume.scale', 'natsume.muted', 'natsume.hidden', 'voice.cache', 'keys'])
+const LOCAL_BLOCKS: ReadonlySet<string> = new Set(['natsume.beats', 'natsume.scale', 'natsume.muted', 'natsume.hidden', 'voice.cache', 'keys'])
 
 export const KEY_SERVICES = Object.freeze({ fish: 'fish-audio', deepseek: 'deepseek-api', soniox: 'soniox-api' })
 export type KeyName = keyof typeof KEY_SERVICES
@@ -38,6 +38,7 @@ export interface KeyState {
 
 /** What is not in `settings.json`. */
 export interface PanelFacts {
+  beatStatus?: string
   scale: number
   muted: boolean
   hidden: boolean
@@ -116,7 +117,7 @@ export function panelState(all: Values, facts: PanelFacts) {
   return {
     /** The page leaves out what is true only of the window of Hammerspoon. */
     airi: true,
-    natsume: { scale: facts.scale, muted: facts.muted, hidden: facts.hidden },
+    natsume: { beatStatus: facts.beatStatus, scale: facts.scale, muted: facts.muted, hidden: facts.hidden },
     voice: { cache: facts.cache },
     desktop: {
       tier: tierOf(all),
