@@ -1,3 +1,6 @@
+import { Accompany } from '../main/life/accompany'
+import { FakeClock } from '../main/test-support'
+import type { BeatEstimate } from '../shared/desk'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { WatchOutbound } from './messages'
@@ -69,7 +72,7 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     },
   }
   const running = startWatch({ postMessage: message => sent.push(message), on: (_event, on) => listener = on }, system)
-  return { sent, written, activation, time, running, sources, checkBeats, listenBeats, batteryReads: () => batteryReads, send: (data: unknown) => listener({ data }) }
+  return { system, sent, written, activation, time, running, sources, checkBeats, listenBeats, batteryReads: () => batteryReads, send: (data: unknown) => listener({ data }) }
 }
 
 describe('the watch process', () => {
@@ -206,4 +209,146 @@ it('gates startup, manual checks and listening until the settings allow beats', 
   finally {
     await w.running.stop()
   }
+})
+
+describe('song boundaries on a continuous beat stream', () => {
+  it.each(['flat', 'slow', 'shift', 'rapid', 'pause-change', 'pause-same', 'gap', 'missing', 'reopen', 'osu'])('%s', async (scenario) => {
+    const w = world()
+    const clock = new FakeClock()
+    // Use the same millisecond origin for sound timestamps and stage deadlines.
+    w.time.time = 0
+    const beats: Array<{ at: number, beat?: BeatEstimate }> = []
+    const moves: string[] = []
+    const actions: string[] = []
+    const music: string[] = []
+    const stage = new Accompany({
+      clock, guard: (_, callback) => callback, random: () => 0.4,
+      still: () => false, osuStill: () => false, sitting: () => false, inward: () => 1,
+      groove: state => moves.push(state.move),
+      keepBeat: beat => beats.push({ at: clock.now(), beat }),
+      listenBeats: on => w.send({ v: 1, type: 'desk.beats', on }),
+      perform: item => actions.push(item.action ?? ''),
+      playing: vi.fn(), facing: vi.fn(), glance: vi.fn(), bubble: vi.fn(), hideBubble: vi.fn(), goHome: vi.fn(),
+    })
+    const flush = async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      for (const message of w.sent.splice(0)) {
+        if (message.type === 'desk.music') {
+          music.push(message.event)
+          stage.song(message.event)
+        }
+        if (message.type === 'desk.osu')
+          stage.game(message)
+        if (message.type === 'desk.beat')
+          stage.beat(message.beat)
+      }
+    }
+    let track: number | undefined = 1
+    let playing = true
+    w.system.nowPlaying = async () => ({ playing, music: true, track })
+    const stop = vi.fn()
+    w.listenBeats.mockImplementation((_, ended) => () => {
+      stop()
+      ended()
+    })
+    try {
+      await w.running.ready
+      w.send({ v: 1, type: 'desk.start', items: ['music', 'osu'] })
+      const sense = (fact: object) => w.sources.get('music')!.fact(fact as never)
+      const player = (open: boolean) => sense({ kind: 'music', apps: open ? ['example.player'] : [] })
+      const poll = async () => {
+        sense({ kind: 'musicNote', playing })
+        await flush()
+      }
+      player(true)
+      await flush()
+      w.time.advance(1)
+      clock.advance(1000)
+      const line = w.listenBeats.mock.calls[0]![0]
+      line('{"kind":"permission","granted":true}')
+      const feed = async (frames: number, period = 0, shift = 0, gain = 1) => {
+        for (let i = 0; i < frames; i++) {
+          const t = clock.now()
+          const hits = [0, 20, 40, 60].map(offset => {
+            const age = t + offset - shift
+            return period && age % period === 0 ? gain * (age % (period * 2) ? 0.25 : 0.35) : 0
+          })
+          clock.advance(80)
+          w.time.advance(0.08)
+          line(JSON.stringify({ kind: 'sound', t, hop: 20, full: hits.map(h => 0.02 + h),
+            marks: hits.map(h => [3 * h, h, 0, 0, h, 0]) }))
+          await flush()
+        }
+      }
+      await feed(150, 500, 0, 6)
+      expect(beats.at(-1)?.beat?.energy).toBe('lively')
+      if (scenario.startsWith('pause')) {
+        playing = false
+        await poll()
+        await poll()
+        playing = true
+        expect(music.at(-1)).toBe('pause')
+      }
+      if (scenario === 'reopen') {
+        player(false)
+        await flush()
+        player(true)
+      }
+      if (scenario === 'osu') {
+        w.sources.get('front')!.fact({ kind: 'front', bundle: 'sh.ppy.osu' } as never)
+        await flush()
+        expect(stage.inOsu).toBe(true)
+      }
+      const boundary = clock.now()
+      const before = beats.length
+      moves.length = actions.length = 0
+      const same = ['gap', 'pause-same', 'missing', 'reopen'].includes(scenario)
+      track = scenario === 'missing' ? undefined : same ? 1 : 2
+      await poll()
+      if (scenario === 'rapid') {
+        await feed(5, 760)
+        track = 3
+        await poll()
+      }
+      const preserve = same || scenario === 'osu'
+      if (!preserve) {
+        expect(beats.at(-1)?.beat).toBeUndefined()
+        expect(moves.filter(move => move !== 'none')).toEqual([])
+        expect(actions).toContain(scenario === 'pause-change' ? 'lookUp' : 'tiltLeft')
+      }
+      const period = scenario === 'slow' ? 760 : scenario === 'shift' ? 500 : 0
+      await feed(period ? 125 : 60, period, 240)
+      const reports = beats.slice(before).filter(b => b.beat)
+      if (preserve) {
+        // A short break still coasts on the previous pulse.
+        expect(reports[0]?.beat?.period).toBeCloseTo(500, -1)
+        expect(reports[0]!.at - boundary).toBeLessThan(1500)
+      }
+      else {
+        expect(actions.filter(action => ['spin', 'hopTwice', 'cheer', 'stepDance'].includes(action))).toEqual([])
+        if (period) {
+          const first = reports[0]!
+          expect(first.at - boundary).toBeGreaterThanOrEqual(2500)
+          expect(first.at - boundary).toBeLessThanOrEqual(5000)
+          expect(first.beat?.period).toBeCloseTo(period, -1)
+          expect(first.beat?.energy).toBe('quiet')
+          if (scenario === 'shift')
+            expect(Math.abs((first.at + first.beat!.in) % 1000 - 240)).toBeLessThan(60)
+          expect(moves.some(move => move !== 'none')).toBe(true)
+        }
+        else {
+          expect(reports).toEqual([])
+          expect(moves.filter(move => move !== 'none')).toEqual([])
+        }
+      }
+      expect(w.listenBeats).toHaveBeenCalledOnce()
+      expect(stop).not.toHaveBeenCalled()
+      expect(w.checkBeats).toHaveBeenCalledOnce()
+    }
+    finally {
+      stage.dispose()
+      await w.running.stop()
+    }
+  })
 })
