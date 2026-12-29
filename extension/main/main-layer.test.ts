@@ -1351,6 +1351,50 @@ describe('main layer: the reaction to an answer', () => {
     expect(t.win().toStage.filter(message => message.type === 'bubble.show')).toHaveLength(1)
   })
 
+  it('waits once at the original speech deadline after a repeated question', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    const question = '要现在开始吗？'
+    answer(socket, question)
+    const speech = t.win().toStage.find(message => message.type === 'speech.start') as { durationMs: number }
+    const waits = () => t.win().toStage.filter(message => message.type === 'expression.set' && message.name === 'thinking')
+    t.clock.advance(100)
+    answer(socket, question)
+    expect(types(t).filter(type => type === 'bubble.show' || type === 'speech.start')).toEqual(['bubble.show', 'speech.start'])
+    t.clock.advance(speech.durationMs - 101)
+    expect(waits()).toHaveLength(0)
+    t.clock.advance(1)
+    expect(waits()).toHaveLength(1)
+    t.clock.advance(100)
+    expect(waits()).toHaveLength(1)
+  })
+
+  it.each([false, true])('keeps both later faces of a long answer (repeat: %s)', async (repeat) => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    const text = '文件已经整理好了，这一次搞定了。后面那一步却失败了，只好晚一点再试一次。不过让我想想还有什么别的办法可以用。最后提醒你注意身体，早点休息。'
+    answer(socket, text)
+    t.clock.advance(100)
+    if (repeat)
+      answer(socket, text)
+    t.clock.advance(30_000)
+    expect(t.win().toStage.filter(message => message.type === 'expression.set').map(message => message.name))
+      .toEqual(['smile', 'sad', 'thinking'])
+  })
+
+  it.each(['new answer', 'quiet'])('cancels the pending wait on %s', async (change) => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    answer(socket, '要现在开始吗？')
+    t.clock.advance(100)
+    if (change === 'quiet')
+      await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'meeting' })
+    else
+      answer(socket, '现在开始。')
+    t.clock.advance(10_000)
+    expect(t.win().toStage.filter(message => message.type === 'expression.set' && message.name === 'thinking')).toHaveLength(0)
+  })
+
   it('does not read the complete event, and does not show a message that is not from the assistant', async () => {
     const t = await startReady({ channel: true })
     const socket = await readyChannel(t)
