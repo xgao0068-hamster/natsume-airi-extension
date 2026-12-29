@@ -124,6 +124,113 @@ describe('planning the reaction to an answer', () => {
   })
 })
 
+describe('code in an answer', () => {
+  const plan = (text: string) => planAnswer(freshReactionState(), text, 0)
+
+  it.each([
+    ['返回值叫 `error`。', undefined],
+    ['这次失败了，`success` 是字段名。', 'sad'],
+    ['搞定了，`error` 是空的。', 'smile'],
+    ['谢谢，`没有成功` 是示例。', 'smile'],
+    ['`谢谢` 和 `😢!?`。别太累了。', 'worried'],
+    ['这次成功了，但下一步失败了。`error`。', undefined],
+    ['这里有个 `，这次成功了。', 'smile'],
+    ['结果是 error。', 'sad'],
+  ] as const)('reacts to the prose in %s', (text, face) => {
+    expect(faceForText(text)).toBe(face)
+    const durationMs = speechDurationMs(text)
+    expect(plan(text)).toEqual([
+      ...(face ? [{ kind: 'expression', name: face }] : []),
+      { kind: 'bubble', text, ttlMs: bubbleTtlMs(durationMs) },
+      { kind: 'speech', durationMs },
+    ])
+  })
+
+  it.each([
+    ['示例：\n```ts\nerror?', false],
+    ['示例：\r\n~~~js\r\n😢？', false],
+    ['> ```ts\n> error?', false],
+    ['- ~~~ts\n  error?', false],
+    ['看 `foo`：```ts\nerror?', false],
+    ['示例：\n```\nerror?\n```\n~~~js\nsuccess!\n~~~\n继续吗？', true],
+  ] as const)('waits only for a question outside the example in %s', (text, wait) => {
+    const durationMs = speechDurationMs(text)
+    expect(plan(text)).toEqual([
+      { kind: 'bubble', text, ttlMs: bubbleTtlMs(durationMs) },
+      { kind: 'speech', durationMs },
+      ...(wait ? [{ kind: 'trigger', name: 'waiting', afterMs: durationMs }] : []),
+    ])
+  })
+
+  it.each([
+    '好啦~~~\n搞定了~~~\n继续吗？',
+    '`id`~~~\n搞定了~~~\n继续吗？',
+    'Markdown 用 ``` 开头。\n结尾也写 ```。\n搞定了，继续吗？',
+  ])('does not treat a second mention of a fence as a closing line in %s', (text) => {
+    const durationMs = speechDurationMs(text)
+    expect(plan(text)).toEqual([
+      { kind: 'expression', name: 'smile' },
+      { kind: 'bubble', text, ttlMs: bubbleTtlMs(durationMs) },
+      { kind: 'speech', durationMs },
+      { kind: 'trigger', name: 'waiting', afterMs: durationMs },
+    ])
+  })
+
+  it.each([
+    '- ```ts\n  error\n  ```\n',
+    '> ```ts\n> error\n> ```\n',
+    '代码如下：```ts\nerror\n```\n',
+    '看 `foo`：```ts\nerror\n```\n',
+    '看这个```ts\nerror\n````\n',
+    '用 ``` 包起来就行。\n```\nerror\n```\n',
+    '示例：```error```',
+    '好啦~~~',
+  ])('keeps the reaction and question after %s', (example) => {
+    const text = example + '搞定了。继续吗？'
+    const steps = plan(text)
+    expect(steps.filter(step => step.kind === 'expression')).toEqual([{ kind: 'expression', name: 'smile' }])
+    expect(steps.at(-1)).toEqual({ kind: 'trigger', name: 'waiting', afterMs: speechDurationMs(text) })
+  })
+
+  it.each(['', '搞定了。'])('counts the original sentences and emoji after "%s"', (start) => {
+    const prefix = start + '这里列出返回值和字段说明，代码如下。\n```ts\nerror!? 😢\n```\n'
+    const text = prefix + '让我想想。'
+    const afterMs = Math.round(speechDurationMs(text) * Array.from(prefix).length / Array.from(text).length)
+    expect(plan(text).filter(step => step.kind === 'expression')).toEqual([
+      ...(start ? [{ kind: 'expression', name: 'smile' }] : []),
+      { kind: 'expression', name: 'thinking', afterMs, ...(!start ? { deferredFirst: true } : {}) },
+    ])
+  })
+
+  it('uses the original inline punctuation and the visible character count for timing', () => {
+    const prefix = '搞定了。' + '字'.repeat(120) + '`error😢!?'
+    const text = prefix + '示例`，让我想想。' + '字'.repeat(100)
+    const shown = bubbleText(text)
+    const afterMs = Math.round(20_000 * Array.from(prefix).length / BUBBLE_MAX_CHARS)
+    expect(plan(text)).toEqual([
+      { kind: 'expression', name: 'smile' },
+      { kind: 'bubble', text: shown, ttlMs: bubbleTtlMs(20_000) },
+      { kind: 'speech', durationMs: 20_000 },
+      { kind: 'expression', name: 'thinking', afterMs },
+    ])
+  })
+
+  it('does not retime earlier prose for code outside the bubble', () => {
+    const text = '这段是说明。搞定了。' + '字'.repeat(BUBBLE_MAX_CHARS)
+    expect(plan(text + '`error`')).toEqual(plan(text))
+  })
+
+  it('pairs ticks beyond the bubble and keeps the full reply for thanks', () => {
+    const prefix = '谢谢你。' + '字'.repeat(176) + '。'
+    const text = prefix + '`error😢' + '字'.repeat(30) + '`。这次没有成功。'
+    const shown = bubbleText(text)
+    expect(plan(text)).toEqual([
+      { kind: 'bubble', text: shown, ttlMs: bubbleTtlMs(20_000) },
+      { kind: 'speech', durationMs: 20_000 },
+    ])
+  })
+})
+
 describe('the faces of PRO-1159', () => {
   it.each([
     ['看我的，小菜一碟', 'smug'],

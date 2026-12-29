@@ -69,11 +69,73 @@ function hasWord(text: string, word: RegExp): boolean {
   return false
 }
 
+const fenceLine = new RegExp('^([^`~]*)(`{3,}|~{3,})(.*)$')
+const fenceMargin = /^(?:\s*>)*\s*(?:(?:[-+*]|\d+[.)])\s+)?$/
+const introEnd = new RegExp('[:：]\\s*$')
+// Restrict nonempty tags only when inferring a fence after ordinary prose.
+const fenceLanguages = new Set([
+  'js', 'jsx', 'javascript', 'ts', 'tsx', 'typescript', 'html', 'css', 'json', 'yaml', 'yml', 'sql',
+  'sh', 'bash', 'zsh', 'shell', 'py', 'python', 'lua', 'go', 'rust', 'java', 'c', 'cpp', 'c++', 'c#', 'swift',
+])
+// Match equal runs of ticks on the same line. A lone tick stays literal.
+const inlineCode = new RegExp('(?<!`)(`+)(?!`).+?(?<!`)\\1(?!`)', 'g')
+
+function closingMarker(line: string): string {
+  const [, prefix = '', marker = '', info = ''] = line.match(fenceLine) ?? []
+  return !info.trim() && fenceMargin.test(prefix) ? marker : ''
+}
+
+// Keep UTF-16 offsets aligned with the original sentences, even for emoji. Pair the
+// delimiters before clipping the bubble: the closing tick can be past its end.
+function maskCode(text: string): string {
+  if (!text.includes('`') && !text.includes('~~~'))
+    return text
+  const blank = (code: string) => ' '.repeat(code.length)
+  // Index each possible closing line once. A longer run also closes shorter fences.
+  const ticks: number[] = []
+  const tildes: number[] = []
+  const closingOffsets = (marker: string) => marker.startsWith('`') ? ticks : tildes
+  for (const match of text.matchAll(/[^\r\n]+/g)) {
+    const marker = closingMarker(match[0])
+    const offsets = closingOffsets(marker)
+    for (let width = 3; width <= marker.length; width++)
+      offsets[width] = match.index
+  }
+
+  let fence = ''
+  return text.replace(/[^\r\n]+/g, (line, offset: number) => {
+    if (fence) {
+      if (closingMarker(line).startsWith(fence))
+        fence = ''
+      return blank(line)
+    }
+    // Find the marker past inline code, but never mistake masked text for indentation.
+    const prose = line.replace(inlineCode, blank)
+    const [, prefix = '', marker = '', info = ''] = prose.match(fenceLine) ?? []
+    if (!marker || info.includes(marker.charAt(0)))
+      return prose
+    const before = line.slice(0, prefix.length)
+    // A sentence describing a marker can precede a separate code block.
+    const tag = line.slice(prefix.length + marker.length).trim().toLowerCase()
+    const hasCloser = (closingOffsets(marker)[marker.length] ?? -1) > offset
+    if (fenceMargin.test(before) || introEnd.test(before) || (hasCloser && (!tag || fenceLanguages.has(tag)))) {
+      fence = marker
+      return prefix + blank(marker + info)
+    }
+    return prose
+  })
+}
+
 /**
  * The face for a text, or `undefined` when no rule matches, when the rules point to more than one face,
  * or when the only words that match are negated.
  */
 export function faceForText(text: string, reply = text): FaceName | undefined {
+  const prose = maskCode(text)
+  return faceForProse(prose, reply === text ? prose : maskCode(reply))
+}
+
+function faceForProse(text: string, reply: string): FaceName | undefined {
   const hits = new Set<FaceName>()
   for (const rule of FACE_RULES) {
     if (rule.words.some(word => hasWord(text, word)))
@@ -152,7 +214,7 @@ export const SENTENCE_FACE_GAP_MS = 2500
  * `afterMs` comes that long after the answer.
  */
 export type ReactionStep
-  = | { kind: 'expression', name: FaceName, afterMs?: number }
+  = | { kind: 'expression', name: FaceName, afterMs?: number, deferredFirst?: true }
     | { kind: 'bubble', text: string, ttlMs: number }
     | { kind: 'speech', durationMs: number }
     | { kind: 'trigger', name: TriggerName, afterMs?: number }
@@ -170,6 +232,14 @@ export function freshReactionState(): ReactionState {
   return {}
 }
 
+/** Only the first face of an answer observes the gap between answers. */
+export function canStartFace(state: ReactionState, face: FaceName, now: number): boolean {
+  if (state.lastFaceAt === undefined)
+    return true
+  const elapsed = now - state.lastFaceAt
+  return elapsed >= FACE_MIN_GAP_MS && (state.lastFace !== face || elapsed >= FACE_HOLD_MS)
+}
+
 /**
  * Plans the reaction to one answer. It changes `state`. It returns no step for a repeat of the last
  * answer. The face is left out while the least gap has not passed, or when the same face is on already.
@@ -185,18 +255,20 @@ export function planAnswer(state: ReactionState, text: string, now: number): Rea
 
   const steps: ReactionStep[] = []
   const speechMs = speechDurationMs(shown)
-  const later = sentenceFaces(shown, speechMs, text)
-  const face = faceForText(text) ?? (later[0]?.afterMs === 0 ? later[0].face : undefined)
+  const trimmed = text.trim()
+  const reply = maskCode(trimmed)
+  const visible = shown.length < trimmed.length ? reply.slice(0, shown.length - 1) + '…' : reply
+  const later = sentenceFaces(shown, speechMs, visible, reply)
+  // A single cue after a code example belongs to its sentence, not the start of the example.
+  const start = later[0]?.start ?? 0
+  const afterCode = visible.slice(0, start) !== shown.slice(0, start)
+  const face = afterCode ? undefined : faceForProse(reply, reply) ?? (later[0]?.afterMs === 0 ? later[0].face : undefined)
   let shownFace: FaceName | undefined
-  if (face !== undefined) {
-    const gapPassed = state.lastFaceAt === undefined || now - state.lastFaceAt >= FACE_MIN_GAP_MS
-    const sameStillOn = state.lastFace === face && state.lastFaceAt !== undefined && now - state.lastFaceAt < FACE_HOLD_MS
-    if (gapPassed && !sameStillOn) {
-      state.lastFaceAt = now
-      state.lastFace = face
-      shownFace = face
-      steps.push({ kind: 'expression', name: face })
-    }
+  if (face !== undefined && canStartFace(state, face, now)) {
+    state.lastFaceAt = now
+    state.lastFace = face
+    shownFace = face
+    steps.push({ kind: 'expression', name: face })
   }
   steps.push({ kind: 'bubble', text: shown, ttlMs: bubbleTtlMs(speechMs) })
   steps.push({ kind: 'speech', durationMs: speechMs })
@@ -207,28 +279,38 @@ export function planAnswer(state: ReactionState, text: string, now: number): Rea
   for (const next of later) {
     if (changes >= MAX_FACE_CHANGES || next.afterMs === 0 || next.face === lastShown || next.afterMs - lastMs < SENTENCE_FACE_GAP_MS)
       continue
-    steps.push({ kind: 'expression', name: next.face, afterMs: next.afterMs })
+    steps.push({
+      kind: 'expression', name: next.face, afterMs: next.afterMs,
+      ...(afterCode && changes === 0 ? { deferredFirst: true } : {}),
+    })
     lastShown = next.face
     lastMs = next.afterMs
     changes += 1
   }
   // She asked you something: after the last word she waits for the answer.
-  if (endsWithQuestion.test(shown))
+  if (endsWithQuestion.test(visible))
     steps.push({ kind: 'trigger', name: 'waiting', afterMs: speechMs })
   return steps
 }
 
+interface SentenceFace {
+  face: FaceName
+  start: number
+  afterMs: number
+}
+
 /** The faces of the sentences of a long answer, each with the time at which its sentence is spoken. */
-function sentenceFaces(shown: string, speechMs: number, reply: string): Array<{ face: FaceName, afterMs: number }> {
+function sentenceFaces(shown: string, speechMs: number, visible: string, reply: string): SentenceFace[] {
   const total = Array.from(shown).length
   if (total < LONG_ANSWER_CHARS)
     return []
-  const faces: Array<{ face: FaceName, afterMs: number }> = []
+  const faces: SentenceFace[] = []
   let spoken = 0
-  for (const sentence of shown.match(sentences) ?? []) {
-    const face = faceForText(sentence, reply)
+  for (const match of shown.matchAll(sentences)) {
+    const sentence = match[0]
+    const face = faceForProse(visible.slice(match.index, match.index + sentence.length), reply)
     if (face !== undefined)
-      faces.push({ face, afterMs: Math.round(speechMs * spoken / total) })
+      faces.push({ face, start: match.index, afterMs: Math.round(speechMs * spoken / total) })
     spoken += Array.from(sentence).length
   }
   return faces
