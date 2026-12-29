@@ -187,6 +187,8 @@ export class Settings {
   private queue: Promise<unknown> = Promise.resolve()
   private keys: Partial<Record<KeyName, KeyState>> = {}
   private cache = ''
+  private lineAck = 0
+  private readonly savedLines = new Map<string, number>()
   private errors: Record<string, string> = {}
   private disposed = false
   private sync: SyncSchedule | undefined
@@ -338,6 +340,8 @@ export class Settings {
       return false
     if (!this.window) {
       this.errors = {}
+      this.lineAck = 0
+      this.savedLines.clear()
       this.window = this.deps.createWindow({
         message: message => void this.onPage(message).catch(error => this.logger.warn(logLine('settings-page-failed', { error: errorName(error) }))),
         closed: () => {
@@ -353,7 +357,7 @@ export class Settings {
   async onPage(message: unknown): Promise<void> {
     if (typeof message !== 'object' || message === null || this.disposed)
       return
-    const { type, key, value, name, id, what, line, previous } = message as Record<string, unknown>
+    const { type, key, value, name, id, what, line, previous, lineEdit, afterLineEdit } = message as Record<string, unknown>
     switch (type) {
       case 'ready':
         this.push()
@@ -376,7 +380,11 @@ export class Settings {
         return
       case 'set':
         if (key === 'desktop.lineOverrides' && typeof line === 'string' && typeof previous === 'string')
-          this.set(key, value, { line, previous })
+          this.set(key, value, {
+            line, previous,
+            id: typeof lineEdit === 'number' ? lineEdit : undefined,
+            after: typeof afterLineEdit === 'number' ? afterLineEdit : undefined,
+          })
         else if (typeof key === 'string')
           this.set(key, value)
         return
@@ -472,15 +480,19 @@ export class Settings {
   }
 
   /** A change on the window. The step of "how much she says" changes its switches with it. */
-  private set(key: string, value: unknown, edit?: { line: string, previous: string }): void {
+  private set(key: string, value: unknown, edit?: { line: string, previous: string, id?: number, after?: number }): void {
     const file = this.kept.file
     if (!file || !settingItem(key))
       return
+    const owner = this.window
     const set = key === 'desktop.mode' && typeof value === 'string' && Object.hasOwn(TIERS, value)
       ? tierChange(value as Tier)
       : { [key]: value }
     this.enqueue(async () => {
       const done = await changeSettings(file, edit ? (current) => {
+        // A matching value alone cannot prove that our preceding write succeeded.
+        if (edit.after !== undefined && this.savedLines.get(edit.line) !== edit.after)
+          return undefined
         const map = { ...effective(current, key) as Record<string, string> }
         const row = lineList(map).find(l => l.key === edit.line)
         if (!row || (row.off ? '-' : row.text) !== edit.previous || !value || typeof value !== 'object')
@@ -494,6 +506,14 @@ export class Settings {
           return undefined
         return { [key]: map }
       } : set)
+      // Failed comparisons also retire the optimistic value in this window.
+      if (edit?.id !== undefined && owner === this.window) {
+        this.lineAck = edit.id
+        if (done.ok)
+          this.savedLines.set(edit.line, edit.id)
+        else
+          this.savedLines.delete(edit.line)
+      }
       delete this.errors[key]
       if (done.ok)
         this.apply(done.values)
@@ -634,6 +654,7 @@ export class Settings {
       page: this.kept.page,
       oldPanel: this.actions.listening(),
       beatStatus: this.actions.beatStatus?.(),
+      lineAck: this.lineAck,
       listen: this.actions.listenRows?.(),
       sync: this.sync?.panel(),
     }))

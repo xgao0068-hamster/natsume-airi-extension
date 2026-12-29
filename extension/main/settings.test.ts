@@ -112,6 +112,31 @@ describe('the settings in the main layer', () => {
     expect((await t.written())[key]).toEqual({ event: '同步的新句' })
   })
 
+  it('acknowledges queued line edits in order, including failed comparisons', async () => {
+    const key = 'desktop.lineOverrides'
+    const t = await setup({ text: JSON.stringify({ [key]: { back: '原句' } }) })
+    t.settings.setFile(t.path)
+    t.settings.open()
+    const edit = (lineEdit: number, previous: string, value: Record<string, string>, afterLineEdit?: number) =>
+      t.settings.onPage({ type: 'set', key, line: 'back', lineEdit, afterLineEdit, previous, value })
+    await edit(1, '原句', { back: '改写' })
+    await edit(2, '改写', { back: '-' }, 1)
+    await t.settings.idle()
+    expect((await t.written())[key]).toEqual({ back: '-' })
+    expect(t.last().lineAck).toBe(2)
+    await edit(3, '-', {})
+    await t.settings.idle()
+    expect((await t.written())[key]).toBeUndefined()
+    await writeFile(t.path, JSON.stringify({ [key]: { back: '外部修改' } }))
+    // An outside writer chose the same text as our failed first request.
+    await edit(4, '改写', { back: '外部修改' })
+    await edit(5, '外部修改', { back: '-' }, 4)
+    await t.settings.idle()
+    expect(t.last().lineAck).toBe(5)
+    expect(t.last().errors[key]).toBeTruthy()
+    expect((await t.written())[key]).toEqual({ back: '外部修改' })
+  })
+
   it('has nothing to do until it knows where the file is', async () => {
     const t = await setup()
     expect(t.settings.taken()).toEqual([])
