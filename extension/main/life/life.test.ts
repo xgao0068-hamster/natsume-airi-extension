@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { AFTER_LIGHT_MS, Director } from '../director'
 import { FakeClock } from '../test-support'
+import { PRIORITY } from '../triggers'
 import { FACING_HOLD_MS } from './life'
 import { Petting, PETTING } from './petting'
 import { SceneRunner } from './runner'
@@ -26,6 +27,7 @@ function setup(options: { hour?: number, random?: () => number, guard?: (name: s
     calm: false,
     meeting: false,
     fullscreen: false,
+    listening: false,
     /** From her head, in points. Far away unless a test moves it. */
     pointer: { x: 2000, y: 0 },
     idle: { seconds: 0, locked: false },
@@ -48,6 +50,7 @@ function setup(options: { hour?: number, random?: () => number, guard?: (name: s
     calm: () => state.calm,
     meeting: () => state.meeting,
     fullscreen: () => state.fullscreen,
+    listening: () => state.listening,
     random: options.random ?? (() => 0.5),
     hour: () => state.hour,
     wall: () => start + clock.now() + state.slept,
@@ -319,6 +322,198 @@ describe('the watch of the pointer', () => {
     return t
   }
   const looks = (sent: Sent[]) => sent.filter(item => item.gaze !== undefined)
+  const blinks = (sent: Sent[]) => sent.filter(item => item.action === 'blink')
+
+  function turned(side: number) {
+    const t = watching()
+    t.state.pointer.x = side * 300
+    expect(facings(t.run(2600))).toEqual([])
+    expect(facings(t.run(200))).toEqual([side * 45])
+    expect(facings(t.run(1200))).toEqual([])
+    return t
+  }
+
+  // Each move starts with an eyes-only tick. At 200 ms per tick the blink
+  // falls 3 s after the move, and the first tick past its lead is at 3.4 s.
+  function expectReturn(t: Fixture, x: number) {
+    t.state.pointer.x = x
+    const gaze = [x / 350, 0]
+    expect(t.run(200)).toEqual([{ gaze, eyesOnly: true }])
+    expect(t.run(200)).toEqual([{ gaze }])
+    expect(facings(t.run(2400))).toEqual([])
+    expect(t.run(200)).toEqual([{ action: 'blink' }])
+    expect(facings(t.run(200))).toEqual([])
+    expect(facings(t.run(200))).toEqual([0])
+    expect(facings(t.run(1600))).toEqual([])
+  }
+
+  it.each([-1, 1])('looks back, blinks and faces front once from side %i', (side) => {
+    const t = turned(side)
+    expectReturn(t, 0)
+    const stay = t.run(60_000)
+    expect(facings(stay)).toEqual([])
+    expect(blinks(stay)).toHaveLength(12)
+    expect(looks(stay)).toHaveLength(100)
+  })
+
+  it.each([-1, 1])('faces front while side %i is still on cooldown, without extending it', (side) => {
+    const t = turned(side)
+    t.state.pointer.x = -side * 300
+    expect(facings(t.run(4000))).toEqual([0, -side * 45])
+    expectReturn(t, side * 300)
+    // She left the first side at 7 s, and the pointer has stayed near for 13 s.
+    expect(facings(t.run(23_800))).toEqual([])
+    expect(facings(t.run(200))).toEqual([side * 45])
+  })
+
+  it.each([-90, -70, -51, 51, 70, 90])('keeps the buffer only on the side she faces at x=%i', (x) => {
+    const side = Math.sign(x)
+    const same = turned(side)
+    same.state.pointer.x = x
+    const stay = same.run(4000)
+    expect(facings(stay)).toEqual([])
+    expect(blinks(stay)).toEqual([])
+    expect(same.director.facing).toBe(side * 45)
+    expectReturn(turned(-side), x)
+  })
+
+  it.each([-91, 91])('still crosses through front to a settled pointer at x=%i', (x) => {
+    const side = Math.sign(x)
+    const same = turned(side)
+    same.state.pointer.x = x
+    expect(facings(same.run(4000))).toEqual([])
+    const t = turned(-side)
+    t.state.pointer.x = x
+    expect(facings(t.run(2800))).toEqual([])
+    expect(t.run(200)).toEqual([{ facing: 0 }, { action: 'blink' }])
+    expect(facings(t.run(200))).toEqual([])
+    expect(facings(t.run(200))).toEqual([side * 45])
+  })
+
+  it.each([-1, 1])('waits for a steady target across the 90-point boundary from side %i', (side) => {
+    const t = turned(side)
+    const wobble = () => {
+      for (const distance of [91, 90, 91, 90]) {
+        t.state.pointer.x = -side * distance
+        expect(facings(t.run(1000))).toEqual([])
+      }
+    }
+    t.state.pointer.x = -side * 90
+    expect(blinks(t.run(3000))).toHaveLength(1)
+    wobble() // The first step cancels the blink.
+    expect(facings(t.run(2200))).toEqual([0])
+    wobble() // Time spent at 90 must not qualify a brief visit to 91.
+    t.state.pointer.x = -side * 91
+    expect(facings(t.run(2600))).toEqual([])
+    expect(facings(t.run(200))).toEqual([-side * 45])
+  })
+
+  it('keeps watching across the center during a song without starting a nap', () => {
+    const t = turned(1)
+    t.state.listening = true
+    t.state.idle.seconds = 300
+    expectReturn(t, -70)
+    expect(t.director.scene).toBeUndefined()
+  })
+
+  it('faces front without displacing a higher priority reaction', () => {
+    const t = turned(-1)
+    t.state.pointer.x = 70
+    expect(facings(t.run(2400))).toEqual([])
+    expect(t.director.play({ face: 'smile', holdMs: 2000 }, PRIORITY.user)).toBe(true)
+    const back = t.run(1000)
+    expect(blinks(back)).toHaveLength(1)
+    expect(facings(back)).toEqual([0])
+    expect(t.director.accompany({ face: 'shy' }, false)).toBe(false)
+    t.run(1000)
+    expect(t.director.accompany({ face: 'shy' }, false)).toBe(true)
+  })
+
+  it('ignores repeated passes and a brief absence, then waits inside the front band', () => {
+    const t = turned(1)
+    const passes: Sent[] = []
+    for (let i = 0; i < 25; i++) {
+      for (const x of [0, -300, 0, 300]) {
+        t.state.pointer.x = x
+        passes.push(...t.run(200))
+      }
+    }
+    expect(facings(passes)).toEqual([])
+    expect(blinks(passes)).toHaveLength(4) // Only the regular idle blinks.
+    expect(looks(passes).filter(item => item.eyesOnly)).toHaveLength(100)
+    for (const [x, ms] of [[2000, 600], [0, 800], [90, 4000], [51, 4000]] as const) {
+      t.state.pointer.x = x
+      expect(facings(t.run(ms))).toEqual([])
+    }
+    t.state.pointer.x = 50
+    const waiting = t.run(2800)
+    expect(facings(waiting)).toEqual([])
+    expect(waiting.at(-1)).toEqual({ action: 'blink' })
+    t.state.pointer.x = 51 // Just outside the band after the blink.
+    expect(facings(t.run(800))).toEqual([])
+    const jitter: Sent[] = []
+    for (const x of [12, -12, 10, -10]) {
+      t.state.pointer.x = x
+      jitter.push(...t.run(1000))
+    }
+    expect(facings(jitter)).toEqual([0])
+  })
+
+  it('drops a pending return when the pointer leaves, without borrowing the blink for a later turn', () => {
+    const t = turned(-1)
+    t.state.pointer.x = 0
+    expect(blinks(t.run(3000))).toHaveLength(1)
+    t.state.pointer.x = 2000
+    expect(facings(t.run(600))).toEqual([])
+    t.state.pointer.x = -300
+    expect(facings(t.run(4000))).toEqual([])
+    t.state.pointer.x = 0
+    expect(facings(t.run(3000))).toEqual([])
+    expect(facings(t.run(400))).toEqual([0])
+  })
+
+  it('lets a change of pose, a trip, quiet or a stop end the watch during the blink', () => {
+    for (const interrupt of [
+      (t: Fixture) => t.director.motion('held'),
+      (t: Fixture) => t.director.motion('sitting'),
+      (t: Fixture) => t.director.depart(),
+      (t: Fixture) => { t.state.calm = true },
+      (t: Fixture) => t.director.stop(),
+    ]) {
+      const t = turned(1)
+      t.state.pointer.x = 0
+      expect(blinks(t.run(3000))).toHaveLength(1)
+      interrupt(t)
+      expect(facings(t.run(200))).toEqual([0])
+      t.state.calm = false
+      t.director.motion('standing')
+      expect(facings(t.run(4000))).toEqual([])
+    }
+  })
+
+  it('waits for a fresh stay after speech interrupts the return blink', () => {
+    const t = turned(-1)
+    t.state.pointer.x = 0
+    expect(blinks(t.run(3000))).toHaveLength(1)
+    t.director.setSpeaking(true)
+    expect(facings(t.run(2000))).toEqual([])
+    t.director.setSpeaking(false)
+    expect(facings(t.run(2800))).toEqual([])
+    expect(facings(t.run(400))).toEqual([0])
+  })
+
+  it('counts the same watch toward the next scene even after facing front', () => {
+    const t = watching()
+    t.run(164_000)
+    t.state.pointer.x = 300
+    expect(facings(t.run(4000))).toEqual([45])
+    t.state.pointer.x = 0
+    expect(facings(t.run(4000))).toEqual([0])
+    t.run(12_600)
+    expect(t.director.scene).toBeUndefined()
+    t.run(200)
+    expect(t.director.scene).toBeDefined()
+  })
 
   it('looks at a pointer that stays for half a second, and later turns to it', () => {
     const t = watching()

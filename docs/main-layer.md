@@ -314,10 +314,12 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
 - The squat: after 90 seconds without input, and before 5 minutes, she takes a chance of 0.3, once in such a
   stretch. It stays for 12 seconds. She stands up as you give input (the idle seconds are read at each tick while she
   squats), and for a tap, a reaction, a quiet time, a turn, or a trip.
-- A pointer within 400 points that stays for half a second gets her eyes, then her head, and after a while her
-  body turns 45 degrees. She blinks before she turns back, and does not turn to the same side again within 30
-  seconds. When it goes to the other side, she comes to the front and blinks first. A pointer that moves fast
-  gets only her eyes.
+- A pointer within 400 points that stays for half a second gets her eyes, then her head. If it stays more
+  than 90 points to one side for 2.5 seconds, she turns 45 degrees. To change sides she faces front and blinks first.
+  She waits 30 seconds before turning to a side she just left. If the pointer settles there during that wait,
+  within 50 points of the center line on the side she faces, or within 90 points on the opposite side, she
+  blinks and faces front while she keeps watching, but she holds her pose at 51–90 points on the side she faces.
+  She also blinks before turning back when the pointer leaves. A pointer that moves fast gets only her eyes.
 - After 5 minutes of system idle time she naps on her feet. When you are back she starts awake, in full four
   times a day and then only with a lift of her head. A greeting at the unlock is a part of this. When she does
   not get to stand in time, the wake does not count and the greeting plays by itself.
