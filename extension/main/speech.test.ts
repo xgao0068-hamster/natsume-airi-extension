@@ -101,6 +101,26 @@ describe('a line', () => {
     expect(s.events).toEqual([{ event: 'speaking', id: 7, ms: 4000 }, { event: 'spoke', id: 7 }])
   })
 
+  it('reports an interruption once and ignores late replies even after the next line starts', async () => {
+    const s = await setup()
+    s.speech.line('一', undefined, 7)
+    const first = s.said()[0]!.id
+    s.speech.interrupt()
+    s.answer({ v: 1, type: 'voice.started', id: first, durationMs: 1000 })
+    expect(s.bubbles).toEqual([['一']])
+    expect(s.mouth).toEqual([])
+    s.speech.line('二', undefined, 8)
+    const second = s.said()[1]!.id
+    s.answer({ v: 1, type: 'voice.started', id: second, durationMs: 2000 })
+    s.answer({ v: 1, type: 'voice.ended', id: first })
+    expect(s.mouth).toEqual([2000])
+    s.speech.interrupt()
+    s.speech.interrupt()
+    s.answer({ v: 1, type: 'voice.ended', id: second })
+    expect(s.mouth).toEqual([2000, 'stop'])
+    expect(s.events).toEqual([{ event: 'silent', id: 7 }, { event: 'speaking', id: 8, ms: 2000 }, { event: 'spoke', id: 8 }])
+  })
+
   it('does not bring its text back over a newer bubble', async () => {
     const s = await setup()
     s.speech.line('到点了', undefined, 1)
