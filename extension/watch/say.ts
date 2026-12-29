@@ -30,7 +30,7 @@ export interface SayOptions {
   /** It is said aloud, whatever `speak` is set to. It also does not wait for the gap. */
   voiced?: boolean
   /** The Japanese of a sentence that is put together and is in no table. */
-  japanese?: string
+  japanese?: string | (() => string | undefined)
   /** How long it waits while you are busy, in seconds. The default is 60. */
   wait?: number
   /** Said or not, one time. */
@@ -194,12 +194,22 @@ export class Speaker {
       this.drop(kind, options.key)
       const card = options.card?.()
       const fallback = options.fallback?.()
+      let japanese: string | undefined
+      let voiceFailed = false
+      try {
+        japanese = typeof options.japanese === 'function' ? options.japanese() : options.japanese
+      }
+      catch {
+        // A delayed voice failure must not lose the bubble or expose the failed line.
+        voiceFailed = true
+      }
+      const voiced = options.voiced === true && (typeof options.japanese !== 'function' || japanese !== undefined)
       this.deps.emit({
         kind,
         ...(pose === undefined ? {} : { pose }),
         text: text!,
-        ...(options.japanese === undefined ? {} : { japanese: options.japanese }),
-        voiced: options.voiced === true || this.deps.speak(),
+        ...(japanese === undefined ? {} : { japanese }),
+        voiced: !voiceFailed && (voiced || this.deps.speak()),
         ...(options.click === undefined ? {} : { click: options.click }),
         ...(options.claimSeconds === undefined ? {} : { claimSeconds: options.claimSeconds }),
         ...(options.chatRecord ? { chatRecord: true } : {}),

@@ -25,8 +25,8 @@ describe('her lines', () => {
   })
 
   it('greets without an event or weather, and takes no umbrella on a clear day', () => {
-    expect(lines.greet(undefined, undefined)).toBe('……早。今天没排日程，别睡回去。')
-    expect(lines.greet({ text: '晴', min: 20, max: 28, rain: 10 }, undefined)).toBe('……早。今天晴，20–28 度。今天没排日程，别睡回去。')
+    expect(lines.greet(undefined, 'empty')).toBe('……早。今天没排日程，别睡回去。')
+    expect(lines.greet({ text: '晴', min: 20, max: 28, rain: 10 }, 'empty')).toBe('……早。今天晴，20–28 度。今天没排日程，别睡回去。')
   })
 
   it('says another line for more than an hour away', () => {
@@ -92,7 +92,7 @@ describe('her lines', () => {
   it('adds the solar term of today to the greeting', () => {
     expect(season('2026-11-07')).toBe('今天立冬。')
     expect(season('2026-11-20')).toBeUndefined()
-    expect(lines.greet(undefined, undefined, '今天立冬。')).toBe('……早。今天没排日程，别睡回去。今天立冬。')
+    expect(lines.greet(undefined, 'empty', '今天立冬。')).toBe('……早。今天没排日程，别睡回去。今天立冬。')
   })
 
   it('can be changed or switched off, with the variables filled', () => {

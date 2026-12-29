@@ -155,11 +155,12 @@ function R.new(D)
     end
     local cal = C.use("calendar")
     if not (cal and cal.events) then return cb(out) end
+    -- A cached first reply would settle the greeting before the refresh arrives.
     cal.events(function(items)
       local events = R.events(items, D.now())
       out.events = #events > 0 and events or nil
       cb(out)
-    end)
+    end, what == "greet" or nil)
   end
 
   -- The extension showed a line of this kind.
