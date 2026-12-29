@@ -52,8 +52,12 @@ The answer shows in Raycast and also stays in the chat record of AIRI, once.
   the parent id matches its event or, without a parent id, the input echoes its question.
   If text arrives without a matching end event, the screen marks completion as unconfirmed.
   You can copy the received text or open AIRI to check the conversation.
-- Two questions do not mix: a lock file in the support folder of the extension lets one question wait at a time. A lock
-  of a process that is gone, a lock of the same process that it does not hold, and a lock older than 2 minutes are taken over.
+- One question at a time holds the channel, from connection setup through the answer. Other commands poll every
+  250 ms for up to 90 s. A live turn never expires by age.
+  The command publishes a private, nonempty `ask.lock` directory with one empty file named for the process ID and a
+  random turn ID. Cleanup removes only that marker. A later command can recover a dead process's turn or retry
+  its own failed cleanup. Legacy lock files with a live process and unrecognized records (including incomplete
+  writes) keep the command waiting until the lock clears or the queue times out.
 - What goes up is fixed: the login, the heartbeat, and `input:text` with the one field `text`.
   The command reads no clipboard, no selected text, and no window or app name (a test checks the source).
   It does not announce itself as a module: the server sends the chat output to every logged in peer.

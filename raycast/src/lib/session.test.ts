@@ -235,3 +235,57 @@ it('still propagates lock acquisition errors before sending', async () => {
   await expect(runAsk('问', makeDeps(clock, channel, fs, 1))).rejects.toBe(failure)
   expect(channel.sockets).toHaveLength(0)
 })
+
+it('keeps a live turn across a connection retry, cold start and a late answer', async () => {
+  const clock = new ManualClock()
+  const channel = new FakeChannel(clock, TOKEN)
+  const fs = new MemoryLockFs()
+  channel.mode = 'hang'
+  channel.consumers = false
+  const first = runAsk('first', makeDeps(clock, channel, fs, 1))
+  await clock.advanceAsync(3100, 100)
+  channel.mode = 'open'
+  await clock.advanceAsync(30_000, 100)
+  channel.consumers = true
+  await clock.advanceAsync(87_150, 250)
+  expect(channel.refused).toHaveLength(30)
+  expect(channel.accepted.map(q => q.text)).toEqual(['first'])
+
+  const phases: string[] = []
+  const second = runAsk('second', makeDeps(clock, channel, fs, 2), { onPhase: phase => phases.push(phase) })
+  await clock.advanceAsync(500, 250)
+  expect(channel.accepted.map(q => q.text)).toEqual(['first'])
+  expect(phases).toEqual(['queued'])
+  const question = channel.accepted[0]!
+  channel.answer(question.socket, { text: 'one', echo: question.text, complete: true })
+  await clock.advanceAsync(249)
+  expect((await first).text).toBe('one')
+  expect(channel.accepted).toHaveLength(1)
+  await clock.advanceAsync(1)
+  clock.advance(0)
+  expect(channel.accepted.map(q => q.text)).toEqual(['first', 'second'])
+  channel.answer(channel.accepted[1]!.socket, { text: 'two', echo: 'second', complete: true })
+  await clock.advanceAsync(100)
+  expect((await second).text).toBe('two')
+  expect(clock.pendingTimers).toBe(0)
+  expect(fs.files.size).toBe(0)
+})
+
+it.each(['busy', 'aborted'])('never opens the channel after a queue ends with %s', async (code) => {
+  const clock = new ManualClock()
+  const channel = new FakeChannel(clock, TOKEN)
+  const fs = new MemoryLockFs()
+  const deps = makeDeps(clock, channel, fs, 2)
+  fs.files.set(deps.lock.path, { pid: 1, nonce: 'active' })
+  const controller = new AbortController()
+  const phases: string[] = []
+  const next = runAsk('next', deps, { onPhase: phase => phases.push(phase) }, controller.signal).catch(error => error)
+  await clock.advanceAsync(code === 'busy' ? 90_000 : 501, 250)
+  if (code === 'aborted')
+    controller.abort()
+  expect(await next).toMatchObject({ code, afterSend: false })
+  expect(phases).toEqual(['queued'])
+  expect(channel.sockets).toHaveLength(0)
+  expect(clock.pendingTimers).toBe(0)
+  expect(fs.files.get(deps.lock.path)?.nonce).toBe('active')
+})

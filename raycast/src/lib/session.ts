@@ -110,8 +110,7 @@ export async function runAsk(
       await release()
     }
     catch {
-      // Cleanup must not replace a reply or its delivery status. The lock owner
-      // was already dropped in memory, so the next acquisition can reclaim it.
+      // Cleanup must not replace a reply or its delivery status.
     }
   }
 }
