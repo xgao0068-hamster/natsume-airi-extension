@@ -72,12 +72,17 @@ function hasWord(text: string, word: RegExp): boolean {
 const fenceLine = new RegExp('^([^`~]*)(`{3,}|~{3,})(.*)$')
 const fenceMargin = /^(?:\s*>)*\s*(?:(?:[-+*]|\d+[.)])\s+)?$/
 const introEnd = new RegExp('[:：]\\s*$')
+// Restrict nonempty tags only when inferring a fence after ordinary prose.
+const fenceLanguages = new Set([
+  'js', 'jsx', 'javascript', 'ts', 'tsx', 'typescript', 'html', 'css', 'json', 'yaml', 'yml', 'sql',
+  'sh', 'bash', 'zsh', 'shell', 'py', 'python', 'lua', 'go', 'rust', 'java', 'c', 'cpp', 'c++', 'c#', 'swift',
+])
 // Match equal runs of ticks on the same line. A lone tick stays literal.
 const inlineCode = new RegExp('(?<!`)(`+)(?!`).+?(?<!`)\\1(?!`)', 'g')
 
-function closesFence(line: string, opening: string): boolean {
+function closingMarker(line: string): string {
   const [, prefix = '', marker = '', info = ''] = line.match(fenceLine) ?? []
-  return marker.startsWith(opening) && !info.trim() && fenceMargin.test(prefix)
+  return !info.trim() && fenceMargin.test(prefix) ? marker : ''
 }
 
 // Keep UTF-16 offsets aligned with the original sentences, even for emoji. Pair the
@@ -86,10 +91,21 @@ function maskCode(text: string): string {
   if (!text.includes('`') && !text.includes('~~~'))
     return text
   const blank = (code: string) => ' '.repeat(code.length)
+  // Index each possible closing line once. A longer run also closes shorter fences.
+  const ticks: number[] = []
+  const tildes: number[] = []
+  const closingOffsets = (marker: string) => marker.startsWith('`') ? ticks : tildes
+  for (const match of text.matchAll(/[^\r\n]+/g)) {
+    const marker = closingMarker(match[0])
+    const offsets = closingOffsets(marker)
+    for (let width = 3; width <= marker.length; width++)
+      offsets[width] = match.index
+  }
+
   let fence = ''
   return text.replace(/[^\r\n]+/g, (line, offset: number) => {
     if (fence) {
-      if (closesFence(line, fence))
+      if (closingMarker(line).startsWith(fence))
         fence = ''
       return blank(line)
     }
@@ -99,9 +115,10 @@ function maskCode(text: string): string {
     if (!marker || info.includes(marker.charAt(0)))
       return prose
     const before = line.slice(0, prefix.length)
-    // After ordinary prose, require a real closing line, not another mention.
-    if (fenceMargin.test(before) || introEnd.test(before)
-      || text.slice(offset + line.length).split(/[\r\n]/).some(next => closesFence(next, marker))) {
+    // A sentence describing a marker can precede a separate code block.
+    const tag = line.slice(prefix.length + marker.length).trim().toLowerCase()
+    const hasCloser = (closingOffsets(marker)[marker.length] ?? -1) > offset
+    if (fenceMargin.test(before) || introEnd.test(before) || (hasCloser && (!tag || fenceLanguages.has(tag)))) {
       fence = marker
       return prefix + blank(marker + info)
     }

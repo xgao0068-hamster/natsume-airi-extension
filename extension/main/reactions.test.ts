@@ -182,6 +182,7 @@ describe('code in an answer', () => {
     '代码如下：```ts\nerror\n```\n',
     '看 `foo`：```ts\nerror\n```\n',
     '看这个```ts\nerror\n````\n',
+    '用 ``` 包起来就行。\n```\nerror\n```\n',
     '示例：```error```',
     '好啦~~~',
   ])('keeps the reaction and question after %s', (example) => {
