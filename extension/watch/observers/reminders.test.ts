@@ -213,6 +213,64 @@ describe('the buttons', () => {
     expect(r.texts()).toEqual([LINE])
   })
 
+  it('does not transfer a snooze to a different overdue time', async () => {
+    const r = await due()
+    await r.step(60)
+    const original = r.card()
+    await r.pick('later')
+    await r.step(590)
+    const earlier = at(9, 45)
+    r.agenda.reminders = [todo({ due: earlier })]
+    await r.step(20)
+    expect(r.texts()).toEqual([LINE])
+    expect(r.card()).toBe(original)
+    expect(r.of('desk.notify')).toEqual([])
+    expect(r.stored.ledger?.entries.map(entry => entry.h)).toEqual([h])
+    expect(r.stored.ledger?.entries[0]?.again).toBeUndefined()
+  })
+
+  it('retires a local snooze at the first refresh that sees its time removed', async () => {
+    const r = await due()
+    await r.step(60)
+    await r.pick('later')
+    r.agenda.reminders = [todo({ due: undefined })]
+    await r.step(250)
+    expect.soft(r.stored.ledger?.entries.find(entry => entry.h === h)?.again).toBeUndefined()
+    r.agenda.reminders = [todo()]
+    await r.step(370)
+    expect(r.texts()).toEqual([LINE])
+    expect(r.of('desk.notify')).toEqual([])
+  })
+
+  it('keeps a snooze on a failed refresh and leaves a replacement from the sender alone', async () => {
+    const r = await due()
+    await r.step(60)
+    await r.pick('later')
+    r.agenda.reminders = []
+    r.agenda.fails.today = 'timeout'
+    await r.step(250)
+    expect(r.stored.ledger?.entries.find(entry => entry.h === h)?.again).toBe(at(10, 11) + 5)
+    delete r.agenda.fails.today
+    const replacement = { h, t: at(10, 5), again: at(10, 15), snoozed: true }
+    r.handle({ v: 1, type: 'desk.reminded', entries: [replacement] })
+    await r.step(300)
+    expect(r.stored.ledger?.entries).toContainEqual(replacement)
+    expect(r.texts()).toEqual([LINE])
+  })
+
+  it('allows a new first alert inside the sweep window of an older ledger', async () => {
+    const r = await agendaRig({ ledger: { since: at(9), entries: [] }, agenda: { reminders: [todo()] } })
+    await r.step(60)
+    await r.pick('later')
+    r.agenda.reminders = [todo({ due: at(9, 45), title: '交新稿' })]
+    await r.step(250)
+    expect(r.texts()).toEqual([LINE, '到点了：交新稿'])
+    expect(r.ids()).toBe('done,later,dismiss')
+    expect(r.stored.ledger?.entries.find(entry => entry.h === h)?.again).toBeUndefined()
+    await r.step(370)
+    expect(r.texts()).toHaveLength(2)
+  })
+
   it('offers "later" again when the time of the reminder was changed', async () => {
     const r = await due()
     await r.step(60)
@@ -384,6 +442,35 @@ describe('a reminder that cannot be said at once', () => {
     const r = await due()
     await r.step(60)
     expect(r.said()[0]!.fallback).toEqual({ title: '到点了', body: '交报告', reminders: true })
+  })
+
+  it('keeps only the original timed occurrences on a fresh read', () => {
+    const item = { id: 'A', title: '交报告', due: at(10, 1) }
+    const renamed = { ...item, title: '交最终稿' }
+    const other = { ...item, id: 'B' }
+    for (const items of [[], [{ ...item, due: undefined }], [{ ...item, allDay: true }],
+      [{ ...item, due: at(10, 2) }], [{ ...item, due: at(12) }]]) {
+      expect.soft(stillDue([...items, other], [item, other], at(11))).toEqual([other])
+    }
+    expect(stillDue([renamed], [item], at(11))).toEqual([renamed])
+    expect(stillDue([item], [item], at(11))).toEqual([item])
+  })
+
+  it('retires an untimed occurrence on unlock without blocking a new time', async () => {
+    const r = await due()
+    r.system('lock')
+    await r.step(90)
+    r.agenda.reminders = [todo({ due: undefined })]
+    r.system('unlock')
+    await r.step(15)
+    expect(r.texts()).toEqual([])
+    expect(r.card()).toBeUndefined()
+    expect(r.of('desk.notify')).toEqual([])
+    expect(r.stored.ledger?.entries.find(entry => entry.h === h)?.again).toBeUndefined()
+    r.agenda.reminders = [todo({ due: at(10, 8) })]
+    await r.step(380)
+    expect(r.texts()).toEqual([LINE])
+    expect(r.ids()).toBe('done,later,dismiss')
   })
 
   it('is said when the screen is unlocked, with words only and what the app says now', async () => {
