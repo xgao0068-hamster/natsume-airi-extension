@@ -75,6 +75,7 @@ interface Line {
   /** The number that the sender gave. 0: a line of the extension itself. */
   sender: number
   text: string
+  aboutMeeting: boolean
 }
 
 /** The line that she says when Raycast opened an application, as `raycast-open.lua` had it. */
@@ -132,6 +133,15 @@ export class Speech {
     this.lines.clear()
   }
 
+  /** A meeting may finish its own farewell while she steps aside. */
+  interrupt(allowMeeting = false): void {
+    if (!this.speaking || (allowMeeting && this.lines.get(this.count)?.aboutMeeting))
+      return
+    this.command({ v: 1, type: 'voice-stop' })
+    // Retire the lines now: a start already in transit must not revive the bubble or mouth.
+    this.loseLines()
+  }
+
   /** Whether the applications that Raycast opens are to be watched. It needs the voice to be moved too. */
   get wantsAppWatch(): boolean {
     return this.options.moved.has('app-open') && this.supervisor !== undefined
@@ -179,10 +189,10 @@ export class Speech {
    * Shows the line and says it. The caller has checked that she may be heard. With `waitMs`, the sound is
    * dropped when it is not there in that time.
    */
-  line(text: string, japanese: string | undefined, sender: number, waitMs?: number): void {
+  line(text: string, japanese: string | undefined, sender: number, waitMs?: number, aboutMeeting = false): void {
     const id = ++this.count
     this.options.bubble(text)
-    this.lines.set(id, { sender, text })
+    this.lines.set(id, { sender, text, aboutMeeting })
     this.bubbleOf = id
     const sent = this.supervisor?.send({
       v: 1,
@@ -216,7 +226,7 @@ export class Speech {
    */
   own(text: string, japanese: string | undefined, voiced: boolean, aboutMeeting = false): void {
     if (voiced && !this.settings.muted && !this.recording && (aboutMeeting || !this.inMeeting))
-      this.line(text, japanese, 0)
+      this.line(text, japanese, 0, undefined, aboutMeeting)
     else
       this.options.bubble(text)
   }

@@ -4,6 +4,7 @@ import type { Result, Section } from './measure-report'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
+import { actionReport } from './action-frames'
 import { cpuShares, parsePs } from './cpu-sample'
 import {
   BREATHING,
@@ -177,4 +178,17 @@ describe('the gates and the comparison (PRO-1470)', () => {
     expect(() => parseResult('{"version":2}')).toThrow('不是')
     expect(() => parseResult('null')).toThrow('不是')
   })
+})
+
+it('keeps legacy stage comparisons and gates independent of optional action timings', () => {
+  const old: Result = { ...result(), tool: 'measure:stage' }
+  const now = { ...old, actions: actionReport([0, 150].map(end => ({
+    action: '接住', end, renderMs: 1, pace: 'fast', budgetMs: 16,
+  }))) }
+  expect(parseResult(JSON.stringify(now))).toEqual(now)
+  expect(compareLines(now, now).join('\n')).toContain('最长间隔对应动作：接住 → 接住')
+  expect(parseResult(JSON.stringify(old))).toEqual(old)
+  expect(gateFailures(now, old)).toEqual([])
+  expect(gateFailures(old, now)).toEqual([])
+  expect(compareLines(old, now).join('\n')).toContain('上次没有固定动作记录')
 })

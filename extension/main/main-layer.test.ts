@@ -24,6 +24,9 @@ import { openControlSocket } from './control-socket'
 import { Director } from './director'
 import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
 import { Japanese } from '../voice/ja'
+import { Player } from '../voice/player'
+import { Synth } from '../voice/synth'
+import { Voice } from '../voice/voice'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { MainLayer } from './main-layer'
@@ -1360,6 +1363,50 @@ describe('main layer: the reaction to an answer', () => {
     expect(t.win().toStage.filter(message => message.type === 'bubble.show')).toHaveLength(1)
   })
 
+  it('waits once at the original speech deadline after a repeated question', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    const question = '要现在开始吗？'
+    answer(socket, question)
+    const speech = t.win().toStage.find(message => message.type === 'speech.start') as { durationMs: number }
+    const waits = () => t.win().toStage.filter(message => message.type === 'expression.set' && message.name === 'thinking')
+    t.clock.advance(100)
+    answer(socket, question)
+    expect(types(t).filter(type => type === 'bubble.show' || type === 'speech.start')).toEqual(['bubble.show', 'speech.start'])
+    t.clock.advance(speech.durationMs - 101)
+    expect(waits()).toHaveLength(0)
+    t.clock.advance(1)
+    expect(waits()).toHaveLength(1)
+    t.clock.advance(100)
+    expect(waits()).toHaveLength(1)
+  })
+
+  it.each([false, true])('keeps both later faces of a long answer (repeat: %s)', async (repeat) => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    const text = '文件已经整理好了，这一次搞定了。后面那一步却失败了，只好晚一点再试一次。不过让我想想还有什么别的办法可以用。最后提醒你注意身体，早点休息。'
+    answer(socket, text)
+    t.clock.advance(100)
+    if (repeat)
+      answer(socket, text)
+    t.clock.advance(30_000)
+    expect(t.win().toStage.filter(message => message.type === 'expression.set').map(message => message.name))
+      .toEqual(['smile', 'sad', 'thinking'])
+  })
+
+  it.each(['new answer', 'quiet'])('cancels the pending wait on %s', async (change) => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    answer(socket, '要现在开始吗？')
+    t.clock.advance(100)
+    if (change === 'quiet')
+      await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'meeting' })
+    else
+      answer(socket, '现在开始。')
+    t.clock.advance(10_000)
+    expect(t.win().toStage.filter(message => message.type === 'expression.set' && message.name === 'thinking')).toHaveLength(0)
+  })
+
   it('does not read the complete event, and does not show a message that is not from the assistant', async () => {
     const t = await startReady({ channel: true })
     const socket = await readyChannel(t)
@@ -2579,6 +2626,78 @@ describe('her voice', () => {
     expect(shushes()).toBe(1)
   })
 
+  describe.each(['hide', 'menu', 'dnd'])('stopping a prompt on %s', (mode) => {
+    it.each(['waiting', 'playing', 'finished'])('interrupts only unfinished audio (%s)', async (phase) => {
+      const t = await voiced('voice\napp-open\nmeeting\n', { body: true })
+      const body = t.children[0]!
+      const child = t.voices[0]!
+      const toggle = async (on: boolean) => {
+        if (mode === 'hide')
+          await t.send({ type: on ? 'hide' : 'show' })
+        else if (mode === 'dnd')
+          t.desks[0]!.events.onMessage({ v: 1, type: 'desk.quiet', reason: 'dnd', on })
+        else {
+          t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
+          const menu = body.sent.filter(message => message.type === 'body.menu-open').at(-1)!
+          body.events.onMessage({ v: 1, type: 'body.menu-result', request: menu.request, windowId: 4242, action: { type: 'quiet' } })
+        }
+      }
+      let release!: (ok: boolean) => void
+      const sound = new Promise<boolean>(resolve => (release = resolve))
+      const fish = vi.fn((_text: string) => sound)
+      const synth = new Synth({ cacheDir: 'cache', engine: () => 'fish', exists: async () => false, fish, sovits: async () => false })
+      const kill = vi.fn()
+      let finish!: () => void
+      const spawn = vi.fn(() => ({
+        onLine: (send: (s: string) => void) => send('started 3 builtin'),
+        onExit: (exit: (code: number) => void) => (finish = () => exit(0)),
+        kill,
+      }))
+      const replies: string[] = []
+      const voice = new Voice({
+        japanese: new Japanese({ vary: () => false }), synth, player: new Player(spawn, t.clock), clock: t.clock,
+        send: (event) => {
+          replies.push(event.type)
+          child.events.onMessage(event)
+        },
+      })
+      const open = () => {
+        body.events.onMessage({ v: 1, type: 'body.app-opened', name: 'Safari' })
+        const line = t.said().at(-1)!
+        return voice.say(line.id, line.text, line.japanese)
+      }
+      body.events.onMessage({ v: 1, type: 'body.app-watch', running: true })
+      const pending = open()
+      await flush()
+      expect(fish.mock.calls[0]?.[0]).toContain('開いたよ')
+      if (phase !== 'waiting') {
+        release(true)
+        await pending
+        if (phase === 'finished')
+          finish()
+      }
+      await toggle(true)
+      for (const message of child.sent) {
+        if (message.type === 'voice.stop')
+          voice.stop()
+      }
+      expect(kill).toHaveBeenCalledTimes(phase === 'playing' ? 1 : 0)
+      if (phase !== 'waiting')
+        finish()
+      await toggle(false)
+      release(true)
+      await pending
+      expect(spawn).toHaveBeenCalledTimes(phase === 'waiting' ? 0 : 1)
+      expect(replies).toEqual(phase === 'waiting' ? ['voice.silent'] : ['voice.started', 'voice.ended'])
+      await open()
+      expect(t.said()).toHaveLength(2)
+      expect(t.bubbles().at(-1)).toBe('打开 Safari 了。')
+      expect(replies.at(-1)).toBe('voice.started')
+      finish()
+      expect(replies.at(-1)).toBe('voice.ended')
+    })
+  })
+
   it('refuses a `line` while she is hidden or quiet', async () => {
     const t = await voiced('voice\n')
     await t.send({ type: 'hide' })
@@ -2948,6 +3067,10 @@ describe('the desktop watchers (PRO-1251)', () => {
     expect(t.voiceSays()).toMatchObject([{ text: '……我先躲开。' }])
     t.fromWatch({ type: 'desk.say', kind: 'event', text: '到点了。', voiced: true })
     expect(t.voiceSays()).toHaveLength(1)
+    t.fromWatch({ type: 'desk.quiet', reason: 'meeting', on: true })
+    expect(t.voices[0]!.sent.at(-1)?.type).toBe('voice.say')
+    t.fromWatch({ type: 'desk.quiet', reason: 'dnd', on: true })
+    expect(t.voices[0]!.sent.at(-1)?.type).toBe('voice.stop')
   })
 
   it('tells the subscriber the states that the watchers own', async () => {
