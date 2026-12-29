@@ -2778,4 +2778,22 @@ it('没给权限那一行键盘 ↩ 打开系统设置（PRO-663 方案 5 / 画�
   same(P.posted.slice(n0), [{ type: 'openPrivacy', what: 'reminders' }], '↩ 打开系统设置，不发 authorizeRefresh');
 });
 
+it('compares escaped sync values locally and sends only the selected side and id', () => {
+  const P = boot();
+  const pages = [{ id: 't', title: '同步', groups: [{ id: 't.a', items: [], entries: [{ block: 'airi.sync' }] }] }];
+  const comparison = { position: 81, mine: ['<example>', '甲', '&'], theirs: ['<example>', '乙', '&'] };
+  const row = { id: 'a', file: '语音词表', item: 'Example', mine: '…甲', theirs: '…乙', comparison };
+  P.load({ ...STATE, pages, sync: { on: true, conflicts: [row] } });
+  const h = P.page('t');
+  ok(h.includes('<details>') && !h.includes('<details open'));
+  ok(h.includes('第 81 个字符') && h.includes('…甲') && h.includes('…乙'));
+  for (const end of ['甲', '乙']) ok(h.includes('&lt;example&gt;<mark>' + end + '</mark>&amp;'));
+  ok(!h.includes('<example>'));
+  for (const choice of ['mine', 'theirs']) {
+    ok(h.includes('data-sync="' + choice + '" data-id="a"'));
+    P.click({ sync: choice, id: 'a' });
+    same(P.posted.at(-1), { type: 'syncChoose', id: 'a', choice });
+  }
+});
+
 T.done();

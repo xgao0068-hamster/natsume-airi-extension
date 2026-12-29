@@ -37,6 +37,12 @@ h1{margin:20px 0 var(--zm-space-1);font-size:var(--zm-size-display);line-height:
 .item{display:grid;grid-template-columns:240px minmax(0,1fr);column-gap:var(--zm-space-4);align-items:start;
   padding:var(--zm-space-2) 0;border-bottom:var(--zm-stroke-hair) solid var(--zm-line);min-height:var(--zm-grid-row)}
 .items{margin-top:var(--zm-space-3);border-top:var(--zm-stroke-hair) solid var(--zm-line)}
+.item:has(.sync-compare) .nm{overflow-wrap:anywhere}
+.sync-compare{grid-column:1/-1;overflow-wrap:anywhere;margin-top:var(--zm-space-2)}
+.sync-compare summary{cursor:pointer;color:var(--zm-accent)}
+.sync-compare mark{background:var(--zm-accent);color:var(--zm-bg)}
+.sync-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--zm-space-4);margin:var(--zm-space-1) 0}
+.sync-pair div{white-space:pre-wrap;max-height:28vh;overflow:auto;overscroll-behavior:contain;position:relative}
 .item .nm{padding-top:var(--zm-space-1)}
 .item .nm small{display:block;color:var(--zm-muted);font-size:var(--zm-size-small);line-height:var(--zm-line-small)}
 .ctl{display:flex;align-items:center;gap:var(--zm-space-3);min-height:28px;flex-wrap:wrap}
@@ -758,6 +764,26 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
   const RAW_BLOCK = new Set(['preview', 'shortcuts', 'apps', 'launcher.alias', 'plugins', 'chat.memory', 'presets', 'desktop.menu']);
   // blk：groupHtml 正在画的这一块的 entry（Lua 给的 localOnly 在上面）；只给单独画的行打「仅本机」，搜索时（customRows）是 null
   let blk = null;
+  function syncRow(c) {
+    const buttons = `<button class="btn" data-sync="mine" data-id="${esc(c.id)}">保留这台的</button><button class="btn" data-sync="theirs" data-id="${esc(c.id)}">用另一台的</button>`;
+    const name = `${c.file} · ${c.item}`, d = c.comparison;
+    if (!d || searching) return item(name, `两台改了这一项 · 这台 ${c.mine} · 另一台 ${c.theirs}`, buttons);
+    const first = value => esc(value || '（已结束）');
+    const label = value => first(({ ' ': '空格', '\n': '换行', '\t': '制表符' })[value] || value);
+    const full = ([before, change, after]) => `<div>${esc(before)}<mark>${first(change)}</mark>${esc(after)}</div>`;
+    const hint = `<div class="sync-compare"><div class="sync-pair"><div>这台 · ${esc(c.mine)}</div><div>另一台 · ${esc(c.theirs)}</div></div>` +
+      `<details><summary>对照全文 · 首处不同是第 ${esc(d.position)} 个字符（这台 <mark>${label(d.mine[1])}</mark>，另一台 <mark>${label(d.theirs[1])}</mark>）</summary>` +
+      `<div class="sync-pair">${full(d.mine)}${full(d.theirs)}</div></details></div>`;
+    return item(name, '两台改了这一项', buttons, null, null, null, { hint });
+  }
+  // Scroll only the two text panes, leaving the choice buttons in place.
+  $.addEventListener('toggle', e => {
+    if (!e.target.open || !e.target.matches('.sync-compare details')) return;
+    for (const mark of e.target.querySelectorAll('.sync-pair mark')) {
+      const pane = mark.parentElement;
+      pane.scrollTop = mark.offsetTop - pane.clientHeight / 2;
+    }
+  }, true);
   function blockHtml(id) {
     const s = S, n = s.natsume || {}, v = s.voice || {}, l = s.listen || {}, m = s.llm || { presets: [] }, c = s.chat || { items: [] }, ln = s.launcher || { alias: [] }, d = s.desktop;
     const lo = { local: !!(blk && blk.localOnly) };
@@ -854,8 +880,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       case 'airi.sync': { const y = s.sync; if (!y) return '';
           const now = y.on ? `<button class="btn" data-act="syncNow"${y.busy ? ' disabled' : ''}>${y.busy ? '在同步…' : '现在同步'}</button>` : '';
           return item('同步', y.note, (y.on ? `<span class="unit">上次成功：${esc(y.last)}</span>` : '') + now, null, 'airi.sync') +
-            arr(y.conflicts).map(c => item(`${c.file} · ${c.item}`, `两台改了这一项 · 这台 ${c.mine} · 另一台 ${c.theirs}`,
-              `<button class="btn" data-sync="mine" data-id="${esc(c.id)}">保留这台的</button><button class="btn" data-sync="theirs" data-id="${esc(c.id)}">用另一台的</button>`)).join(''); }
+            arr(y.conflicts).map(syncRow).join(''); }
       case 'hs.panel': return item('Hammerspoon 的设置面板', '声纹、本机语音环境这些还在那里改；停用 Hammerspoon 后这一项就没有了', '<button class="btn" data-act="hsPanel">打开旧面板</button>', null, 'hs.panel');
       case 'files': return s.files ? (
         item('设置', '', `<button class="btn" data-open="settings">用文本编辑器打开</button><span class="path">${pathHtml(s.files.settings)}</span>`) +
@@ -1559,7 +1584,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       return;
     }
     if (e.metaKey && (e.key === 'w' || e.key === 'W')) { post({ type: 'close' }); e.preventDefault(); return; }
-    let control = e.target?.closest?.('button, a[href], input[type=range]');
+    let control = e.target?.closest?.('button, a[href], input[type=range], .sync-compare summary');
     // 焦点还留在目录链接上，键盘却在右栏：这一下归右栏选着的行，先把目录链接的焦点放掉（PRO-662 黑盒退回第 10 步）。
     // 鼠标点过的搜索结果（a[data-hit]）不在这里改：↩ ␣ 照旧再跳一次那条结果
     if (control && kb.pane === 'main' && control.matches('a[data-page]')) { sideBlur(); control = null; }
