@@ -143,7 +143,7 @@ describe('AskSession: the state of a question', () => {
     let calls = 0
     const session = new AskSession('问', deps(async () => {
       calls += 1
-      return { text: '答', parts: 1 }
+      return { text: '答', parts: 1, confirmed: true }
     }))
     // A screen that draws again, or twice, only reads and listens.
     for (let i = 0; i < 5; i += 1) {
@@ -160,7 +160,7 @@ describe('AskSession: the state of a question', () => {
     const session = new AskSession('问', deps(async (options) => {
       options.onPhase?.('authenticating')
       options.onUpdate?.('半')
-      return { text: '半句', parts: 1 }
+      return { text: '半句', parts: 1, confirmed: true }
     }))
     session.subscribe(() => {
       const state = session.getState()
@@ -196,4 +196,42 @@ describe('AskSession: the state of a question', () => {
     await new Promise(resolve => setTimeout(resolve, 5))
     expect(session.getState().status).toBe('failed')
   })
+})
+
+it.each(['connection-lost', 'no-answer', 'no-session', 'complete'] as const)('keeps the original %s result across a release failure', async (end) => {
+  const clock = new ManualClock()
+  const channel = new FakeChannel(clock, TOKEN)
+  const fs = new MemoryLockFs()
+  let removals = 0
+  fs.remove = async () => {
+    removals++
+    throw new Error('cleanup failed')
+  }
+  const deps = makeDeps(clock, channel, fs, 1)
+  if (end === 'no-session')
+    deps.airiState = async () => 'no-session'
+  channel.onAccepted = (socket, question) => {
+    if (end === 'complete')
+      channel.answer(socket, { text: '答', parentId: question.id, complete: true })
+    if (end === 'connection-lost')
+      clock.setTimeout(() => socket.dropConnection(), 1)
+  }
+  const result = runAsk('问', deps).catch(error => error)
+  await clock.advanceAsync(91_000, 250)
+  expect(removals).toBe(1)
+  expect(channel.accepted).toHaveLength(end === 'no-session' ? 0 : 1)
+  if (end === 'complete')
+    expect(await result).toEqual({ text: '答', parts: 1, confirmed: true })
+  else
+    expect(await result).toMatchObject({ code: end, afterSend: end !== 'no-session' })
+})
+
+it('still propagates lock acquisition errors before sending', async () => {
+  const clock = new ManualClock()
+  const channel = new FakeChannel(clock, TOKEN)
+  const fs = new MemoryLockFs()
+  const failure = new Error('cannot acquire')
+  fs.createExclusive = async () => { throw failure }
+  await expect(runAsk('问', makeDeps(clock, channel, fs, 1))).rejects.toBe(failure)
+  expect(channel.sockets).toHaveLength(0)
 })
