@@ -128,6 +128,34 @@ describe('mouse gate', () => {
 })
 
 describe('mouse gate: where the pointer is', () => {
+  it('passes through in games despite new rectangles, a pass or a late drag', () => {
+    const seen: Point[] = []
+    const clock = new FakeClock()
+    const gate = new MouseGate({
+      clock,
+      guard: createGuard({ clock, logger: new MemoryLogger() }),
+      getCursor: () => ({ x: 1150, y: 800 }),
+      getBounds: () => ({ x: 1000, y: 500, width: 360, height: 520 }),
+      setIgnoreMouse: () => {},
+      onPointer: point => seen.push(point),
+    })
+    gate.start()
+    gate.setRects([body])
+    expect(gate.ignoringMouse).toBe(false)
+    gate.setGame(true)
+    const count = seen.length
+    gate.passUntilLeft()
+    gate.setRects([body])
+    gate.setDragging(true)
+    clock.advance(2000)
+    expect(seen).toHaveLength(count)
+    expect(gate.ignoringMouse).toBe(true)
+    gate.setGame(false)
+    expect(gate.ignoringMouse).toBe(false)
+    gate.setRects([])
+    expect(gate.ignoringMouse).toBe(true)
+  })
+
   it('tells it in window coordinates, and not while a drag runs', () => {
     const clock = new FakeClock()
     const seen: Point[] = []
