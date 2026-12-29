@@ -13,9 +13,17 @@ export const systemClock: Clock = {
   clearTimeout: id => globalThis.clearTimeout(id as ReturnType<typeof globalThis.setTimeout>),
 }
 
-/** Waits for a time on the given clock. */
-export function sleep(clock: Clock, ms: number): Promise<void> {
+/** Wake on cancellation without leaving a timer or an abort listener behind. */
+export function sleep(clock: Clock, ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    clock.setTimeout(resolve, ms)
+    function wake() {
+      clock.clearTimeout(timer)
+      signal?.removeEventListener('abort', wake)
+      resolve()
+    }
+    const timer = clock.setTimeout(wake, ms)
+    signal?.addEventListener('abort', wake, { once: true })
+    if (signal?.aborted)
+      wake()
   })
 }

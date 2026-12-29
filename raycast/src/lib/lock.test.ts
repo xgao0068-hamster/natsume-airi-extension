@@ -55,33 +55,47 @@ describe('acquireLock', () => {
   it('takes over the lock of a process that is gone', async () => {
     const clock = new ManualClock()
     const fs = new MemoryLockFs()
-    fs.files.set(PATH, JSON.stringify({ pid: 999, at: 0, nonce: 'old' }))
+    fs.files.set(PATH, { pid: 999, nonce: 'old' })
     const release = await acquireLock(options(clock, fs, { pid: 101, isAlive: pid => pid !== 999 }))
-    expect(JSON.parse(fs.files.get(PATH) ?? '{}').pid).toBe(101)
+    expect(fs.files.get(PATH)?.pid).toBe(101)
     await release()
   })
 
-  it('takes over a lock that is older than the stale time, and a file that is not ours', async () => {
+  it.each([100, 101])('never steals a live turn from PID %i, even after two minutes', async (pid) => {
     const clock = new ManualClock()
     const fs = new MemoryLockFs()
-    fs.files.set(PATH, JSON.stringify({ pid: 100, at: 0, nonce: 'old' }))
+    fs.files.set(PATH, { pid, nonce: 'other-command' })
     clock.advance(130_000)
-    const release = await acquireLock(options(clock, fs, { pid: 101, staleMs: 120_000 }))
-    expect(JSON.parse(fs.files.get(PATH) ?? '{}').pid).toBe(101)
-    await release()
-    fs.files.set(PATH, 'garbage')
-    const again = await acquireLock(options(clock, fs, { pid: 102 }))
-    expect(JSON.parse(fs.files.get(PATH) ?? '{}').pid).toBe(102)
-    await again()
+    let queued = 0
+    const waiting = acquireLock(options(clock, fs, { onQueued: () => queued++ })).catch(error => error)
+    await clock.advanceAsync(89_999, 250)
+    expect(clock.pendingTimers).toBe(1)
+    expect(queued).toBe(1)
+    clock.advance(1)
+    expect(await waiting).toMatchObject({ code: 'busy' })
+    expect(fs.files.get(PATH)?.nonce).toBe('other-command')
+    expect(clock.pendingTimers).toBe(0)
   })
 
-  it('takes over a lock of this process that it does not hold (a command closed in the middle)', async () => {
-    const clock = new ManualClock()
-    const fs = new MemoryLockFs()
-    fs.files.set(PATH, JSON.stringify({ pid: 100, at: clock.now(), nonce: 'ghost' }))
-    const release = await acquireLock(options(clock, fs, { pid: 100 }))
-    expect(JSON.parse(fs.files.get(PATH) ?? '{}').nonce).not.toBe('ghost')
-    await release()
+  it('drops a turn if publication finishes after cancellation or the queue deadline', async () => {
+    for (const cancel of [true, false]) {
+      const clock = new ManualClock()
+      const fs = new MemoryLockFs()
+      const controller = new AbortController()
+      const publish = fs.createExclusive.bind(fs)
+      fs.createExclusive = async (...args) => {
+        const created = await publish(...args)
+        if (cancel)
+          controller.abort()
+        else
+          clock.advance(90_000)
+        return created
+      }
+      await expect(acquireLock(options(clock, fs, { signal: controller.signal })))
+        .rejects.toMatchObject({ code: cancel ? 'aborted' : 'busy' })
+      expect(fs.files.size).toBe(0)
+      expect(clock.pendingTimers).toBe(0)
+    }
   })
 
   it('makes a second question of the same process wait for the first one that it holds', async () => {
@@ -104,8 +118,8 @@ describe('acquireLock', () => {
   it('does not remove a lock that another question took over in the meantime', async () => {
     const clock = new ManualClock()
     const fs = new MemoryLockFs()
-    const release = await acquireLock(options(clock, fs, { pid: 100, makeNonce: () => 'mine' }))
-    fs.files.set(PATH, JSON.stringify({ pid: 101, at: clock.now(), nonce: 'theirs' }))
+    const release = await acquireLock(options(clock, fs, { pid: 100 }))
+    fs.files.set(PATH, { pid: 101, nonce: 'theirs' })
     await release()
     expect(fs.files.has(PATH)).toBe(true)
   })
@@ -121,7 +135,7 @@ describe('acquireLock', () => {
     })
     await clock.advanceAsync(300, 50)
     controller.abort()
-    await clock.advanceAsync(300, 50)
+    expect(clock.pendingTimers).toBe(0)
     await waiting
     await flushPromises()
     expect((error as { code?: string }).code).toBe('aborted')

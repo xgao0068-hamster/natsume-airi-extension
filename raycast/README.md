@@ -52,11 +52,23 @@ The answer shows in Raycast and also stays in the chat record of AIRI, once.
   the parent id matches its event or, without a parent id, the input echoes its question.
   If text arrives without a matching end event, the screen marks completion as unconfirmed.
   You can copy the received text or open AIRI to check the conversation.
-- Two questions do not mix: a lock file in the support folder of the extension lets one question wait at a time. A lock
-  of a process that is gone, a lock of the same process that it does not hold, and a lock older than 2 minutes are taken over.
+- One question at a time holds the channel, from connection setup through the answer. Other commands poll every
+  250 ms for up to 90 s. A live turn never expires by age.
+  The command publishes a private, nonempty `ask.lock` directory. Its empty marker carries a process ID, a random
+  turn ID and a file descriptor. The command keeps the file open until release. When Node terminates a worker,
+  it closes that worker's handles even if the host stays alive. Only a command in the same process can check
+  whether the descriptor is closed or now points to a different file. Other processes wait for release or host exit.
 - What goes up is fixed: the login, the heartbeat, and `input:text` with the one field `text`.
   The command reads no clipboard, no selected text, and no window or app name (a test checks the source).
   It does not announce itself as a module: the server sends the chat output to every logged in peer.
+
+### If the queue stays busy
+
+A live process with an older marker, an incomplete legacy file or an inconclusive check can keep a command
+waiting. Let active questions finish. If necessary, quit Raycast completely and restart it to let the next
+command recover a dead process's lock. If the problem persists, quit Raycast again and verify that no command
+or extension host is running before moving only `ask.lock` in this extension's support folder aside for inspection.
+If you cannot verify that, leave it alone. Never remove a lock based on its age.
 
 ## Control
 

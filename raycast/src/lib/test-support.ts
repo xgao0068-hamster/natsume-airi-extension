@@ -1,6 +1,6 @@
 import type { Clock } from './clock'
 import type { SocketLike } from './ask'
-import type { LockFs } from './lock'
+import type { LockFs, Owner } from './lock'
 
 import { NO_CONSUMER_MESSAGE, INVALID_TOKEN_MESSAGE } from './ask'
 
@@ -248,20 +248,21 @@ export function counterIds(prefix = 'id'): () => string {
 
 /** A lock file system in memory. */
 export class MemoryLockFs implements LockFs {
-  readonly files = new Map<string, string>()
+  readonly files = new Map<string, Owner>()
 
-  async createExclusive(path: string, content: string): Promise<boolean> {
+  async createExclusive(path: string, owner: Owner): Promise<boolean> {
     if (this.files.has(path))
       return false
-    this.files.set(path, content)
+    this.files.set(path, owner)
     return true
   }
 
-  async read(path: string): Promise<string | undefined> {
+  async read(path: string): Promise<Owner | undefined> {
     return this.files.get(path)
   }
 
-  async remove(path: string): Promise<void> {
-    this.files.delete(path)
+  async remove(path: string, owner: Owner): Promise<void> {
+    if (this.files.get(path)?.nonce === owner.nonce)
+      this.files.delete(path)
   }
 }
