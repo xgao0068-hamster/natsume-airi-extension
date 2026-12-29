@@ -75,6 +75,7 @@ export interface HostDeps {
   online: () => boolean
   probe: () => Promise<boolean>
   forgetSong: () => void
+  changedTrack?: () => void
   nowPlaying: (netease: boolean) => Promise<NowPlaying | undefined>
   files: FileReader
   open: (args: string[]) => void
@@ -188,7 +189,7 @@ export class Host {
       volume: createVolume,
       screen: createScreen,
       focus: createFocus,
-      music: createMusic,
+      music: ctx => createMusic(ctx, this.deps.changedTrack),
       osu: createOsu,
       shell: createShell,
       claude: createClaude,

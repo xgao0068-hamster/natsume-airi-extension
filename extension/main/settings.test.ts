@@ -3,7 +3,7 @@ import type { PanelState } from '../settings/panel'
 import type { SettingsActions, SettingsDeps, SettingsWindow } from './settings'
 
 import { writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -535,4 +535,47 @@ it('does not infer legacy settings for an unrelated handoff folder', async () =>
   t.settings.setFile(join(other, 'settings.json'))
   await t.settings.idle()
   expect(seen).toEqual([{}])
+})
+
+it('follows atomic replacements, recreation and a new directory at the same path on disk', async () => {
+  const t = await setup()
+  const folder = join(t.folder, 'prefs')
+  const path = join(folder, 'settings.json')
+  const old = join(folder, LEGACY_NAMES['settings.json']!)
+  const off = '{"motion.followBeat":false}'
+  const seen: unknown[] = []
+  t.actions.values = all => seen.push(all['motion.followBeat'])
+  await mkdir(folder)
+  await writeFile(old, off)
+  t.settings.setFile(path, old)
+  await t.settings.idle()
+  expect(seen).toEqual([false])
+
+  const replace = async (text: string) => {
+    const next = join(t.folder, 'next')
+    await writeFile(next, text)
+    await rename(next, path)
+  }
+  await replace('{"motion.followBeat":true}')
+  await vi.waitFor(() => expect(seen.at(-1)).toBe(true), { timeout: 3000 })
+  await replace(off)
+  await vi.waitFor(() => expect(seen.at(-1)).toBe(false), { timeout: 3000 })
+  await rm(old)
+  await rm(path)
+  t.settings.senderGone()
+  await t.settings.idle()
+  expect(seen).not.toContain(undefined)
+  await writeFile(path, '{"motion.followBeat":true}')
+  await vi.waitFor(() => expect(seen.at(-1)).toBe(true), { timeout: 3000 })
+
+  await rename(folder, join(t.folder, 'away'))
+  await mkdir(folder)
+  await writeFile(path, off)
+  // Some systems do not signal that the watched folder itself moved.
+  t.settings.setFile(path, old)
+  await t.settings.idle()
+  expect(seen.at(-1)).toBe(false)
+  await replace('{"motion.followBeat":true}')
+  await vi.waitFor(() => expect(seen.at(-1)).toBe(true), { timeout: 3000 })
+  expect(await readFile(path, 'utf8')).toBe('{"motion.followBeat":true}')
 })
