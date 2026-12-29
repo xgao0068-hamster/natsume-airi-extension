@@ -78,11 +78,21 @@ function row(key: string, item: SettingItem, value: unknown) {
   return { key, kind, label, help, min, max, unit, values, labels, dim, placeholder, value }
 }
 
+const retiredLines = new Set([
+  'notice.rough',
+  'notice.care.tired',
+  'notice.care.upset',
+  'notice.care.unwell',
+  'notice.care.stress',
+  'notice.care.sleep',
+])
+
 export function lineList(overrides: Readonly<Record<string, string>>) {
   const labels = lineLabels as Record<string, string>
   return LINE_TABLE.map(([key, text]) => {
     const own = overrides[key]
-    return { key, label: labels[key] ?? key, default: text, text: own !== undefined && own !== '-' ? own : text, off: own === '-' }
+    const label = (labels[key] ?? key) + (retiredLines.has(key) ? '（旧版，当前不触发）' : '')
+    return { key, label, default: text, text: own !== undefined && own !== '-' ? own : text, off: own === '-' }
   })
 }
 
