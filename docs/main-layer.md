@@ -317,8 +317,9 @@ then the idle time: a higher one stops a lower one, and while she is held or in 
 - A pointer within 400 points that stays for half a second gets her eyes, then her head. If it stays more
   than 90 points to one side for 2.5 seconds, she turns 45 degrees. To change sides she faces front and blinks first.
   She waits 30 seconds before turning to a side she just left. If the pointer settles there during that wait,
-  or within 50 points of the center line, she blinks and faces front while she keeps watching. She also blinks
-  before turning back when the pointer leaves. A pointer that moves fast gets only her eyes.
+  within 50 points of the center line on the side she faces, or within 90 points on the opposite side, she
+  blinks and faces front while she keeps watching, but she holds her pose at 51–90 points on the side she faces.
+  She also blinks before turning back when the pointer leaves. A pointer that moves fast gets only her eyes.
 - After 5 minutes of system idle time she naps on her feet. When you are back she starts awake, in full four
   times a day and then only with a lift of her head. A greeting at the unlock is a part of this. When she does
   not get to stand in time, the wake does not count and the greeting plays by itself.
