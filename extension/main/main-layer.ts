@@ -1793,9 +1793,6 @@ export class MainLayer {
   private handleAssistantMessage(text: string): void {
     if (this.disposed || this.quiet || !this.window)
       return
-    this.director.attend()
-    // The later faces of the answer before this one are not shown over this one.
-    this.clearFaceTimers()
     // Only counts and names go to the log. The text does not.
     const steps = planAnswer(this.reaction, text, this.deps.clock.now())
     this.deps.logger.info(logLine('chat-message', {
@@ -1803,6 +1800,10 @@ export class MainLayer {
       repeated: steps.length === 0,
       face: steps.find(step => step.kind === 'expression')?.name ?? 'none',
     }))
+    if (steps.length === 0)
+      return
+    this.director.attend()
+    this.clearFaceTimers()
     this.runReaction(steps)
   }
 
