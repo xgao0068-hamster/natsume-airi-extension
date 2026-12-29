@@ -1,1 +1,2 @@
-# Specs that need a Mac session or a built renderer. None are copied into this repository.
+# Specs that require macOS, a Mac session or a built renderer.
+extension/listen/clipboard.test.ts

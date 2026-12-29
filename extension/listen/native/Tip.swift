@@ -619,19 +619,21 @@ private final class Desk {
                   snapshots[number] != nil, board.changeCount == wanted else { return nil }
             return replace(item, number: number)
         }
-        // A manual copy can fail after clearing the board, too.
-        guard expected == nil, let saved = save() else { return nil }
-        defer { drop(saved.number) }
-        guard board.changeCount == saved.count else { return nil }
-        let result = replace(item, number: saved.number)
-        if result == nil { _ = restore(saved.number) }
+        // An explicit copy may replace unreadable data, but never a new copy made during save().
+        guard expected == nil, snapshot == nil else { return nil }
+        let before = board.changeCount
+        let saved = save()
+        defer { if let saved = saved { drop(saved.number) } }
+        guard board.changeCount == before else { return nil }
+        let result = replace(item, number: saved?.number)
+        if result == nil, let saved = saved { _ = restore(saved.number) }
         return result
     }
 
-    private func replace(_ item: NSPasteboardItem, number: Int) -> Int? {
+    private func replace(_ item: NSPasteboardItem, number: Int?) -> Int? {
         let board = NSPasteboard.general
         let cleared = board.clearContents()
-        ownedChanges[number] = cleared
+        if let number = number { ownedChanges[number] = cleared }
         guard board.changeCount == cleared, board.writeObjects([item]),
               board.changeCount == cleared else { return nil }
         return cleared

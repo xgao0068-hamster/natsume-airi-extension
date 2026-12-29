@@ -20,7 +20,6 @@ function setup() {
     readable: true,
     rejectWrite: false,
     afterClear: undefined as (() => void) | undefined,
-    beforeWrite: undefined as (() => void) | undefined,
     /** The request that gets no answer. The work behind it is done all the same. */
     failing: undefined as 'same' | 'write' | 'paste' | undefined,
     /** Runs while the copy of the clipboard is made. */
@@ -58,11 +57,8 @@ function setup() {
       return { id: last, count: state.count }
     },
     write: async (text, expected, snapshot) => {
-      state.beforeWrite?.()
-      if (expected !== undefined && expected !== state.count) {
-        fail('write')
+      if (expected !== undefined && expected !== state.count)
         return undefined
-      }
       copy(state.rejectWrite ? '' : text, expected !== undefined)
       if (snapshot !== undefined)
         owned.set(snapshot, state.count)
@@ -98,6 +94,7 @@ function setup() {
     log: (event, fields) => logs.push({ event, fields }),
   })
   const rig = {
+    desk,
     time,
     calls,
     logs,
@@ -209,8 +206,13 @@ describe('dictation', () => {
     const text = '第一行\n第二行'
     rig.state.readable = failure !== 'unreadable'
     rig.state.rejectWrite = failure === 'rejected' || failure === 'interrupted'
-    if (failure === 'changed')
-      rig.state.beforeWrite = () => rig.copy('新内容')
+    if (failure === 'changed') {
+      const write = rig.desk.write
+      rig.desk.write = async (...args) => {
+        rig.copy('新内容')
+        return write(...args)
+      }
+    }
     if (failure === 'interrupted')
       rig.state.afterClear = () => rig.copy('新内容')
     await rig.type(text)
@@ -224,8 +226,13 @@ describe('dictation', () => {
 
   it('never treats a competing copy as a timed-out write', async () => {
     const rig = setup()
-    rig.state.beforeWrite = () => rig.copy('新内容')
-    rig.state.failing = 'write'
+    const write = rig.desk.write
+    rig.desk.write = async (...args) => {
+      rig.copy('新内容')
+      await write(...args)
+      // Lose the reply after the helper rejected the write.
+      throw new Error('helper-timeout')
+    }
     await rig.type('明天开会')
     await rig.later()
     expect(rig.state.board.text).toBe('新内容')
