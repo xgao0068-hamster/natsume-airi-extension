@@ -150,6 +150,7 @@ function boot() {
   main.getBoundingClientRect = () => ({ top: 0, bottom: P.viewH });
   let comparisons = [];
   Object.defineProperty(main, 'innerHTML', { get: () => mainHtml, set(h) {
+    if (document.activeElement?.dataset?.line) document.activeElement = null;
     mainHtml = h; cache = null;
     comparisons = [...h.matchAll(/<div class="sync-compare"[^>]*>[\s\S]*?<details>/g)].map(([markup]) => {
       const panes = [0, 1].map(() => ({ scrollTop: 0, clientHeight: 100 }));
@@ -2949,6 +2950,135 @@ it('keeps the latest beat through a late load, page switches and missing nodes',
   P.main.querySelector = () => null;
   P.settings.beatStatus('已关闭', 4);
   has(P.page('外观与位置'), '已关闭');
+});
+
+// Model the main list and the input in each row. Moving a sibling detaches
+// it from its old list, just as it does in a template fragment.
+function lineTree(parent, nodes) {
+  const insert = (node, first) => {
+    node.remove();
+    node.parentNode = parent;
+    if (first) nodes.unshift(node); else nodes.push(node);
+  };
+  parent.prepend = node => insert(node, true);
+  parent.append = node => insert(node, false);
+  parent.children = nodes;
+  for (const node of nodes) {
+    node.parentNode = parent;
+    node.remove = () => {
+      const list = node.parentNode.children;
+      list.splice(list.indexOf(node), 1);
+    };
+    Object.defineProperties(node, {
+      previousSibling: { get() { const list = this.parentNode.children; return list[list.indexOf(this) - 1]; } },
+      nextSibling: { get() { const list = this.parentNode.children; return list[list.indexOf(this) + 1]; } },
+    });
+    const field = node.querySelector?.('input[data-line]');
+    if (field) lineTree(node, [field]);
+  }
+}
+
+function editingLine() {
+  const P = boot(), st = JSON.parse(JSON.stringify(STATE));
+  st.airi = true;
+  P.load(st);
+  P.page('桌面陪伴');
+  P.click({ act: 'linesToggle' });
+  pickRow(P, 'data-find="line:greet.hello"');
+  const input = () => rowAt(P, '[data-line="greet.hello"]')?.querySelector('input[data-line]');
+  const field = input();
+  lineTree(P.main, P.main.querySelectorAll('*'));
+  const create = P.document.createElement;
+  P.document.createElement = (...args) => {
+    const t = create(...args);
+    t.content.querySelector = sel => {
+      const rows = rowsOf(t.innerHTML, null, P.main, P);
+      lineTree(t.content, rows);
+      return rows.find(r => r.querySelector(sel.replace(/^input/, '')))?.querySelector('input[data-line]');
+    };
+    return t;
+  };
+  const fire = (type, extra = {}) => (P.main.on[type] || []).forEach(f => f({ target: field, preventDefault() {}, ...extra }));
+  Object.assign(field, { type: 'text', classList: classes(), blur() {
+    fire('change');
+    P.document.activeElement = null;
+    fire('focusout');
+  } });
+  P.document.activeElement = field;
+  fire('focusin');
+  field.value = '你好🌙pin';
+  P.main.scrollTop = 341;
+  P.posted.length = 0;
+  return { P, st, input, field, fire };
+}
+
+for (const source of ['sync', 'listen']) {
+  it('keeps the active line through repeated ' + source + ' loads and IME input', () => {
+    const { P, st, input, field, fire } = editingLine();
+    fire('compositionstart');
+    for (const direction of ['backward', 'forward']) {
+      Object.assign(field, { selectionStart: 1, selectionEnd: 4, selectionDirection: direction });
+      if (source === 'sync') st.sync = { on: true, last: direction, note: '同步中' };
+      else st.listen.wakeState = direction;
+      P.load(st);
+      P.page('桌面陪伴');
+      eq(input().value, '你好🌙pin');
+      ok(input() === field && P.document.activeElement === field);
+      same([field.selectionStart, field.selectionEnd, field.selectionDirection], [1, 4, direction]);
+      eq(P.main.scrollTop, 341);
+      has(P.sel(), 'data-line="greet.hello"');
+      fire('keydown', { key: 'Enter', isComposing: true });
+      same(P.posted, []);
+    }
+    fire('compositionend');
+    field.selectionStart = field.selectionEnd = 4;
+    st.desktop.lines[1].text = '另一句';
+    st.desktop.lines.reverse();
+    P.load(st);
+    ok(input() === field);
+    same([input().selectionStart, input().selectionEnd], [4, 4]);
+    has(P.sel(), 'data-line="greet.hello"');
+    eq(P.main.scrollTop, 341);
+    eq(rowAt(P, '[data-line="greet.noEvent"]').querySelector('input[data-line]').value, '另一句');
+    field.value = '你好🌙拼音';
+    if (source === 'sync') fire('keydown', { key: 'Enter' });
+    else field.blur();
+    eq(P.posted.length, 1);
+    eq(P.posted[0].line, 'greet.hello');
+    eq(P.posted[0].previous, STATE.desktop.lines[0].text);
+    eq(P.posted[0].value['greet.hello'], '你好🌙拼音');
+    eq(P.posted[0].value['greet.noEvent'], '另一句');
+  });
+}
+
+it('waits for composition to finish and then shows only the latest external line', () => {
+  const { P, st, input, field, fire } = editingLine();
+  fire('compositionstart');
+  st.desktop.lines[0].text = '第一次更新';
+  P.load(st);
+  st.desktop.lines[0].text = '第二次更新';
+  P.load(st);
+  ok(input() === field);
+  fire('change');
+  fire('compositionend');
+  eq(input().value, '第二次更新');
+  fire('change');
+  same(P.posted, []);
+});
+
+it('never revives a cancelled or abandoned line', () => {
+  for (const action of ['escape', 'opened', 'navigate', 'replace', 'remove']) {
+    const { P, st, input, field } = editingLine();
+    P.load(st);
+    if (action === 'escape') P.key('Escape', field);
+    if (action === 'opened') P.settings.opened();
+    if (action === 'navigate') { P.page('外观与位置'); P.page('桌面陪伴'); }
+    if (action === 'replace') st.desktop.lines[0].text = '新句子';
+    if (action === 'remove') st.desktop.lines.shift();
+    P.load(st);
+    eq(input()?.value, action === 'remove' ? undefined : st.desktop.lines[0].text);
+    same(P.posted.filter(m => m.type === 'set'), []);
+  }
 });
 
 T.done();

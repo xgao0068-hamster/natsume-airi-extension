@@ -27,7 +27,7 @@ import { deskConfig, TIERS, tierChange, voiceChoice } from '../settings/apply'
 import type { Tier, VoiceChoice } from '../settings/apply'
 import { checkSetting } from '../settings/check'
 import { keyStored, promptKey, testKey } from '../settings/keys'
-import { KEY_SERVICES, panelState } from '../settings/panel'
+import { KEY_SERVICES, lineList, panelState } from '../settings/panel'
 import { settingItem, SETTINGS } from '../settings/schema'
 import { changeSettings, effective, readSettings } from '../settings/store'
 import { PrefsCheckout } from '../sync/checkout'
@@ -353,7 +353,7 @@ export class Settings {
   async onPage(message: unknown): Promise<void> {
     if (typeof message !== 'object' || message === null || this.disposed)
       return
-    const { type, key, value, name, id, what } = message as Record<string, unknown>
+    const { type, key, value, name, id, what, line, previous } = message as Record<string, unknown>
     switch (type) {
       case 'ready':
         this.push()
@@ -375,7 +375,9 @@ export class Settings {
         }
         return
       case 'set':
-        if (typeof key === 'string')
+        if (key === 'desktop.lineOverrides' && typeof line === 'string' && typeof previous === 'string')
+          this.set(key, value, { line, previous })
+        else if (typeof key === 'string')
           this.set(key, value)
         return
       case 'bad': {
@@ -470,7 +472,7 @@ export class Settings {
   }
 
   /** A change on the window. The step of "how much she says" changes its switches with it. */
-  private set(key: string, value: unknown): void {
+  private set(key: string, value: unknown, edit?: { line: string, previous: string }): void {
     const file = this.kept.file
     if (!file || !settingItem(key))
       return
@@ -478,7 +480,20 @@ export class Settings {
       ? tierChange(value as Tier)
       : { [key]: value }
     this.enqueue(async () => {
-      const done = await changeSettings(file, set)
+      const done = await changeSettings(file, edit ? (current) => {
+        const map = { ...effective(current, key) as Record<string, string> }
+        const row = lineList(map).find(l => l.key === edit.line)
+        if (!row || (row.off ? '-' : row.text) !== edit.previous || !value || typeof value !== 'object')
+          return undefined
+        const text = (value as Record<string, unknown>)[edit.line]
+        if (typeof text === 'string')
+          map[edit.line] = text
+        else if (text === undefined)
+          delete map[edit.line]
+        else
+          return undefined
+        return { [key]: map }
+      } : set)
       delete this.errors[key]
       if (done.ok)
         this.apply(done.values)

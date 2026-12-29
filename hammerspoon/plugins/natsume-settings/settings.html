@@ -396,17 +396,20 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
   let linesOpen = false;
   let searching = false;              // 搜索在拿各页单独画的行：收着的组（她说的话）也画出来，好让里面的行搜得到（#157）
   function postLine(key, text, off) {
+    const lines = S.desktop?.lines || [];
+    const line = lines.find(l => l.key === key);
+    if (!line) return;
     const map = {};
-    for (const l of (S.desktop && S.desktop.lines) || []) {
+    for (const l of lines) {
       if (l.off) map[l.key] = '-'; else if (l.text !== l.default) map[l.key] = l.text;
     }
     if (off === true) map[key] = '-';
     else {
-      const l = ((S.desktop && S.desktop.lines) || []).find(x => x.key === key);
-      const t = text != null ? text : (l ? l.text : '');
-      if (!t || (l && t === l.default)) delete map[key]; else map[key] = t;
+      const t = text ?? line.text;
+      if (!t || t === line.default) delete map[key]; else map[key] = t;
     }
-    post({ type: 'set', key: 'desktop.lineOverrides', value: map });
+    const edit = S.airi ? { line: key, previous: line.off ? '-' : line.text } : {};
+    post({ type: 'set', key: 'desktop.lineOverrides', value: map, ...edit });
   }
   function postApps(id, mode) {
     const map = {};
@@ -788,13 +791,28 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
   // consecutive renders of the same comparison, never in the saved settings.
   const comparisons = () => $.querySelectorAll('.sync-compare details');
   const restored = new WeakSet();
-  function drawPage(html) {
+  // Update the siblings along the path to the editor. Moving even the original
+  // input out of the document would end the native selection and IME session.
+  function drawAroundLine(html, field) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    let next = template.content.querySelector(`input[data-line="${CSS.escape(field.dataset.line)}"]`);
+    if (!next) return false;
+    for (let live = field; live !== $; live = live.parentNode, next = next.parentNode) {
+      while (live.previousSibling) live.previousSibling.remove();
+      while (live.nextSibling) live.nextSibling.remove();
+      while (next.previousSibling) live.parentNode.prepend(next.previousSibling);
+      while (next.nextSibling) live.parentNode.append(next.nextSibling);
+    }
+    return true;
+  }
+  function drawPage(html, field) {
     const offsets = new Map();
     for (const details of comparisons()) {
       if (details.open)
         offsets.set(details.parentElement.dataset.syncId, [...details.querySelectorAll('.sync-pane')].map(p => p.scrollTop));
     }
-    $.innerHTML = html;
+    if (!field || !drawAroundLine(html, field)) $.innerHTML = html;
     for (const details of comparisons()) {
       const saved = offsets.get(details.parentElement.dataset.syncId);
       if (!saved) continue;
@@ -1109,7 +1127,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       item(key + ' · 设置冲突', '本次修改 ' + showV(c.mine) + ' · 磁盘上的值 ' + showV(c.disk), choiceBtns(key, c))).join('');
   }
 
-  function render() {
+  function render(field) {
     const pages = S.pages || [];
     IDX = {};
     for (const pg of pages) for (const g of arr(pg.groups)) for (const m of arr(g.items)) {
@@ -1138,7 +1156,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     const back = from ? `<div class="items"><div class="item" data-find="jumpBack"><div class="nm">从「${esc(there)}」跳过来<small>Esc 也能回去</small></div>` +
       `<div class="ctl"><button class="btn" data-act="jumpBack">回到「${esc(there)}」</button></div></div></div>` : '';
     const body = arr(cur.groups).map(g => groupHtml(g, here)).join('');   // 先画各组：记下画了哪些行，冲突落不到行上的才放页顶
-    drawPage(pageHtml(cur.title, cur.note, back + settingConflicts() + body));
+    drawPage(pageHtml(cur.title, cur.note, back + settingConflicts() + body), field);
   }
   // 切页：右边换成那一页、回到顶；告诉 Lua 记下来，下次打开回到这页
   document.getElementById('side').addEventListener('click', e => {
@@ -1276,13 +1294,20 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
   // 文字框：离开或回车时才生效
   const editStart = new WeakMap();
   const cancelling = new WeakSet();
+  const composing = new WeakSet();
+  $.addEventListener('compositionstart', e => {
+    if (e.target.dataset.line) composing.add(e.target);
+  });
+  $.addEventListener('compositionend', e => {
+    if (composing.delete(e.target) && cancelling.has(e.target)) window.settings.load(S);
+  });
   const textField = t => t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && /^(text|number|password|search|email|tel|url)$/.test(t.type));
   $.addEventListener('focusin', e => {
     if (textField(e.target)) editStart.set(e.target, e.target.value);
   });
   $.addEventListener('change', e => {
     const t = e.target;
-    if (cancelling.has(t)) return;
+    if (cancelling.has(t) || composing.has(t)) return;
     if (t.classList.contains('num')) { const x = vnum(t); return post(x == null ? { type: 'bad', key: t.dataset.key, value: t.value } : { type: 'set', key: t.dataset.key, value: x }); }
     if (t.tagName === 'SELECT' && t.dataset.appAdd) return t.value ? postApps(t.value, 'quiet') : undefined;   // 新加的先给「安静」
     if (t.dataset.wf) return t.dataset.wf === 'kind' ? wKind(t.value) : wField(t.dataset.wf, t.value);   // 快捷轮盘右边：做什么、哪个动作 / 应用、网址、命令、名字
@@ -1312,7 +1337,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     if (t.dataset.app) return post({ type: 'vocab', section: 'apps', app: t.dataset.app, value: t.value.split(/[,，、]\s*/).map(x => x.trim()).filter(Boolean) });
   });
   $.addEventListener('keydown', e => {
-    if (e.isComposing || e.keyCode === 229 || !textField(e.target)) return;
+    if (e.isComposing || e.keyCode === 229 || composing.has(e.target) || !textField(e.target)) return;
     if (e.key === 'Enter' && (e.target.tagName === 'INPUT' || !e.shiftKey)) {
       e.preventDefault();
       e.target.blur();
@@ -1575,7 +1600,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     if (i >= 0) { kb.pane = 'main'; kb.i = i; sideBlur(); kbPaint(true); }
   });
   document.addEventListener('keydown', e => {
-    if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || composing.has(e.target)) return;
     // 搜索框里：↑ ↓ 选、↩ 跳到选着的（没选就第一个）、Esc 收起并回搜索前那页，别的照常打字
     if (e.target && e.target.id === 'kbq') {
       if (e.isComposing || e.keyCode === 229) return;   // 输入法还在选字
@@ -1771,9 +1796,24 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
           lastBeatStatus = state.natsume.beatStatus;
         }
       }
+      const active = document.activeElement;
+      const key = active?.dataset?.line;
+      let field;
+      if (key) {
+        const before = S.desktop?.lines?.find(l => l.key === key);
+        const after = state.desktop?.lines?.find(l => l.key === key);
+        // A changed or removed line wins over a stale draft, even if it
+        // changes back before the end of composition.
+        if (before && after && before.text === after.text && before.off === after.off && !cancelling.has(active))
+          field = active;
+        else cancelling.add(active);
+      }
       const y = $.scrollTop, f = grabFocus();
       const sent = sentRow; sentRow = null;   // 只在这里用掉；页面自己重画（redraw）只看不清
-      kbKeep(() => { S = state; S.errors = S.errors || {}; render(); putFocus(f); $.scrollTop = y; kbRefresh(); }, false, sent);
+      S = state;
+      S.errors = S.errors || {};
+      if (key && !field && composing.has(active)) return;
+      kbKeep(() => { render(field); putFocus(f); $.scrollTop = y; kbRefresh(); }, false, sent, !!field);
     },
     syncConflict({ key, previous, conflict, error, value }) {
       if (!S || (S.settingConflicts?.[key]?.id || '') !== previous) return;

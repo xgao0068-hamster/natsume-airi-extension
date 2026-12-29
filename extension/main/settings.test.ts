@@ -99,6 +99,19 @@ async function setup(options: { text?: string } = {}) {
 }
 
 describe('the settings in the main layer', () => {
+  it('merges a line against the latest file and rejects a stale edit of that line', async () => {
+    const key = 'desktop.lineOverrides'
+    const t = await setup({ text: JSON.stringify({ [key]: { back: '原句', event: '同步的新句' } }) })
+    t.settings.setFile(t.path)
+    const edit = { type: 'set', key, line: 'back', previous: '原句' }
+    await t.page({ ...edit, value: { back: '改写', event: '旧句' } })
+    expect((await t.written())[key]).toEqual({ back: '改写', event: '同步的新句' })
+    await t.page({ ...edit, value: { back: '过时的改写' } })
+    expect((await t.written())[key]).toEqual({ back: '改写', event: '同步的新句' })
+    await t.page({ ...edit, previous: '改写', value: {} })
+    expect((await t.written())[key]).toEqual({ event: '同步的新句' })
+  })
+
   it('has nothing to do until it knows where the file is', async () => {
     const t = await setup()
     expect(t.settings.taken()).toEqual([])
