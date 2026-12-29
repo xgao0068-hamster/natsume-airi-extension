@@ -143,7 +143,7 @@ describe('AskSession: the state of a question', () => {
     let calls = 0
     const session = new AskSession('问', deps(async () => {
       calls += 1
-      return { text: '答', parts: 1 }
+      return { text: '答', parts: 1, confirmed: true }
     }))
     // A screen that draws again, or twice, only reads and listens.
     for (let i = 0; i < 5; i += 1) {
@@ -160,7 +160,7 @@ describe('AskSession: the state of a question', () => {
     const session = new AskSession('问', deps(async (options) => {
       options.onPhase?.('authenticating')
       options.onUpdate?.('半')
-      return { text: '半句', parts: 1 }
+      return { text: '半句', parts: 1, confirmed: true }
     }))
     session.subscribe(() => {
       const state = session.getState()

@@ -44,11 +44,14 @@ The answer shows in Raycast and also stays in the chat record of AIRI, once.
     A failure that is over within one poll, such as a rejected key, is in the second case.
   - With `unknown`, without the extension, or with an older one, the command waits 90 s as before.
 - A question that was sent and not refused is never sent again by the command. If the answer does not
-  come in 90 s, or the connection breaks, the screen says so and offers a manual "ask again".
+  arrive in 90 s or the connection breaks before any text arrives, the screen offers a manual retry.
+  For unsent questions, the edit action restores the exact input without sending it. Ordinary navigation clears the input.
+  Oversized questions stay in the search bar for editing.
 - The answer is the `output:gen-ai:chat:message` events of the turn, and `output:gen-ai:chat:complete` ends it. The stage puts the
   input that it answered in every answer of a turn that came from the channel. The command takes an answer only when
-  that input is its own question (or the parent id is its own event). A turn that somebody typed in the chat
-  of AIRI has no such input, so it is not taken as an answer.
+  the parent id matches its event or, without a parent id, the input echoes its question.
+  If text arrives without a matching end event, the screen marks completion as unconfirmed.
+  You can copy the received text or open AIRI to check the conversation.
 - Two questions do not mix: a lock file in the support folder of the extension lets one question wait at a time. A lock
   of a process that is gone, a lock of the same process that it does not hold, and a lock older than 2 minutes are taken over.
 - What goes up is fixed: the login, the heartbeat, and `input:text` with the one field `text`.

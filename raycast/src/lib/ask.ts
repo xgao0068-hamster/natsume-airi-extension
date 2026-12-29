@@ -106,10 +106,12 @@ export interface AskOptions {
     /** The state right before the question was sent was `idle`, so a later `answering` is likely ours. */
     wasIdle: boolean
   }
-  limits?: Partial<typeof ASK_LIMITS>
+  limits?: Partial<Omit<typeof ASK_LIMITS, 'maxQuestionChars'>> & { maxQuestionChars?: number }
 }
 
 export interface AskResult {
+  /** Only a matching complete frame confirms the end of the turn. */
+  confirmed: boolean
   text: string
   /** How many messages the answer had. */
   parts: number
@@ -154,6 +156,10 @@ function errorMessageOf(data: unknown): string | undefined {
   return undefined
 }
 
+export function exceedsQuestionLimit(question: string, limits?: AskOptions['limits']): boolean {
+  return question.length > (limits?.maxQuestionChars ?? ASK_LIMITS.maxQuestionChars)
+}
+
 export function askNatsume(options: AskOptions): Promise<AskResult> {
   const limits = { ...ASK_LIMITS, ...options.limits }
   const { clock } = options
@@ -167,7 +173,7 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
       reject(new AskError('empty'))
       return
     }
-    if (question.length > limits.maxQuestionChars) {
+    if (exceedsQuestionLimit(question, limits)) {
       reject(new AskError('too-long'))
       return
     }
@@ -294,13 +300,13 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
       reject(error)
     }
 
-    function succeed(): void {
+    function finish(confirmed: boolean): void {
       if (settled)
         return
       const text = parts.join('\n\n')
       log('ask-done', { parts: parts.length })
       cleanup()
-      resolve({ text, parts: parts.length })
+      resolve({ text, parts: parts.length, confirmed })
     }
 
     function onAbort(): void {
@@ -416,7 +422,7 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
       }
       if (maybeDelivered) {
         if (parts.length > 0) {
-          succeed()
+          finish(false)
           return
         }
         fail(new AskError('connection-lost', { afterSend: true }))
@@ -468,7 +474,7 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
         answerTimer = undefined
         // A turn that began to answer but did not send `complete` ends with what it has.
         if (parts.length > 0)
-          succeed()
+          finish(false)
         else
           fail(new AskError('no-answer', { afterSend: true }))
       }, limits.answerTimeoutMs)
@@ -511,11 +517,11 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
      * The stage puts the input that it answered into every answer of a turn that came in from the
      * channel (`gen-ai:chat.input`), and the fields of the input are spread over the data. A turn
      * that the user typed in the chat of AIRI has no such input. So an answer is ours only when it
-     * says that it answers our text (or its parent is our event). An answer with no mark is not ours.
+     * has our event as parent, or echoes our text when the parent is absent.
      */
     function isOurs(frame: Frame): boolean {
-      if (frame.parentId !== undefined && frame.parentId === sentId)
-        return true
+      if (frame.parentId !== undefined)
+        return frame.parentId === sentId
       const echoed = echoedQuestion(frame.data)
       return echoed !== undefined && echoed.trim() === question.trim()
     }
@@ -552,7 +558,7 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
             return
           }
           if (frame.parentId !== undefined && frame.parentId === sentId && maybeDelivered) {
-            if (message === NO_CONSUMER_MESSAGE) {
+            if (message === NO_CONSUMER_MESSAGE && parts.length === 0) {
               handleRefused()
               return
             }
@@ -585,7 +591,7 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
           tailTimer = clear(tailTimer)
           tailTimer = clock.setTimeout(() => {
             tailTimer = undefined
-            succeed()
+            finish(false)
           }, limits.tailMs)
           return
         }
@@ -599,7 +605,7 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
             parts.push(text)
             options.onUpdate?.(text)
           }
-          succeed()
+          finish(true)
           return
         }
         default:

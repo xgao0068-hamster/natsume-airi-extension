@@ -77,7 +77,7 @@ describe('ask: the way of a question', () => {
   it('logs in, sends the question once, and returns the answer', async () => {
     const t = start(QUESTION, {}, channel => answerWith(channel, '天气很好。'))
     await t.tick(10)
-    expect(t.outcome.result).toEqual({ text: '天气很好。', parts: 1 })
+    expect(t.outcome.result).toEqual({ text: '天气很好。', parts: 1, confirmed: true })
     expect(t.channel.accepted).toHaveLength(1)
     expect(t.channel.accepted[0]?.text).toBe(QUESTION)
     expect(t.channel.sockets).toHaveLength(1)
@@ -112,7 +112,7 @@ describe('ask: the way of a question', () => {
     expect(t.outcome.settled).toBe(false)
     // No `complete`: a quiet time ends the turn.
     await t.tick(ASK_LIMITS.tailMs + 5)
-    expect(t.outcome.result).toEqual({ text: 'first', parts: 1 })
+    expect(t.outcome.result).toEqual({ text: 'first', parts: 1, confirmed: false })
   })
 
   it('joins the messages of a turn that has more than one (after a tool call)', async () => {
@@ -123,7 +123,7 @@ describe('ask: the way of a question', () => {
       }
     })
     await t.tick(10)
-    expect(t.outcome.result).toEqual({ text: '我查一下。\n\n晴，22 度。', parts: 2 })
+    expect(t.outcome.result).toEqual({ text: '我查一下。\n\n晴，22 度。', parts: 2, confirmed: true })
   })
 
   it('does not cut a long answer', async () => {
@@ -406,6 +406,7 @@ describe('ask: a question that is out is never sent again', () => {
     t.channel.sockets[0]?.dropConnection()
     await t.tick(10)
     expect(t.outcome.result?.text).toBe('半句')
+    expect(t.outcome.result?.confirmed).toBe(false)
     expect(t.channel.uplinksOfType('input:text')).toHaveLength(1)
   })
 
@@ -555,7 +556,7 @@ describe('ask: the answers of the stage', () => {
     expect(t.outcome.settled).toBe(false)
     expect(t.updates).toEqual(['迟到的一段'])
     await t.tick(5000)
-    expect(t.outcome.result).toEqual({ text: '迟到的一段', parts: 1 })
+    expect(t.outcome.result).toEqual({ text: '迟到的一段', parts: 1, confirmed: false })
   })
 
   it('waits for `complete` after a pause between two messages of one turn (a tool call)', async () => {
@@ -566,7 +567,7 @@ describe('ask: the answers of the stage', () => {
       }
     })
     await t.tick(7000)
-    expect(t.outcome.result).toEqual({ text: '我去查一下。\n\n查到了：晴。', parts: 2 })
+    expect(t.outcome.result).toEqual({ text: '我去查一下。\n\n查到了：晴。', parts: 2, confirmed: true })
   })
 })
 

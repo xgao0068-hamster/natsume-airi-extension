@@ -15,6 +15,7 @@ import { runAsk } from './session'
 export type AskViewState
   = | { status: 'running', question: string, phase: SessionPhase, text: string }
     | { status: 'done', question: string, text: string }
+    | { status: 'unconfirmed', question: string, text: string }
     | { status: 'failed', question: string, code: AskErrorCode, afterSend: boolean, partial: string }
 
 export class AskSession {
@@ -64,7 +65,7 @@ export class AskSession {
             this.set({ status: 'running', question: this.question, phase: 'receiving', text })
         },
       }, this.controller.signal)
-      this.set({ status: 'done', question: this.question, text: result.text })
+      this.set({ status: result.confirmed ? 'done' : 'unconfirmed', question: this.question, text: result.text })
     }
     catch (error) {
       const known = error instanceof AskError ? error : new AskError('server-error')

@@ -5,6 +5,7 @@ import { Action, ActionPanel, Detail, List, Toast, openExtensionPreferences, sho
 import { useRef, useState, useSyncExternalStore } from 'react'
 
 import { askDeps, controlTransport } from './env'
+import { exceedsQuestionLimit } from './lib/ask'
 import { AskSession } from './lib/ask-session'
 import { openChatCommand, sendControl } from './lib/control'
 import { nodeExec } from './lib/exec-node'
@@ -14,7 +15,7 @@ import { AFTER_SEND_NOTE, ASK_ERROR_TEXTS, ASK_TEXTS, PHASE_TEXTS, QUEUED_TEXT }
 const OPEN_AIRI_CODES: readonly AskErrorCode[] = ['not-running', 'auth-timeout', 'not-ready', 'no-model', 'no-session', 'airi-failed']
 const PREFERENCE_CODES: readonly AskErrorCode[] = ['no-token', 'bad-token']
 /** The errors after which the user may want to ask again by hand. */
-const ASK_AGAIN_CODES: readonly AskErrorCode[] = ['no-answer', 'connection-lost', 'server-error', 'frame-too-large', 'aborted', 'busy', 'too-long']
+const ASK_AGAIN_CODES: readonly AskErrorCode[] = ['no-answer', 'connection-lost', 'server-error', 'frame-too-large', 'aborted', 'busy']
 
 function quote(text: string): string {
   return text.split('\n').map(line => `> ${line}`).join('\n')
@@ -22,6 +23,8 @@ function quote(text: string): string {
 
 function renderMarkdown(state: AskViewState): string {
   const head = `## ${ASK_TEXTS.youHeading}\n\n${quote(state.question)}\n\n`
+  if (state.status === 'unconfirmed')
+    return `${head}## ${ASK_TEXTS.natsumeHeading}\n\n${ASK_TEXTS.unconfirmed}\n\n${state.text}`
   if (state.status === 'done')
     return `${head}## ${ASK_TEXTS.natsumeHeading}\n\n${state.text}`
   if (state.status === 'running') {
@@ -32,8 +35,7 @@ function renderMarkdown(state: AskViewState): string {
   }
   const message = ASK_ERROR_TEXTS[state.code]
   const note = state.afterSend ? `\n\n${AFTER_SEND_NOTE}` : ''
-  const partial = state.partial === '' ? '' : `\n\n## ${ASK_TEXTS.natsumeHeading}\n\n${state.partial}`
-  return `${head}### ${message.title}\n\n${message.detail}${note}${partial}`
+  return `${head}### ${message.title}\n\n${message.detail}${note}`
 }
 
 /**
@@ -52,6 +54,9 @@ async function openAiri(): Promise<void> {
 
 // Navigation owns the current attempt, even before React renders a manual retry.
 class AnswerPage {
+  leaving = false
+  edit = false
+
   constructor(public current: AskSession) {}
 
   cancel() {
@@ -64,16 +69,23 @@ function AnswerScreen({ page }: { page: AnswerPage }) {
   const { pop } = useNavigation()
   // A new session is made only by an action of the user ("ask again by hand").
   const [session, setSession] = useState(page.current)
-  const state = useSyncExternalStore(session.subscribe, session.getState)
+  const snapshot = useSyncExternalStore(session.subscribe, session.getState)
+  const state: AskViewState = snapshot.status === 'failed' && snapshot.partial !== ''
+    ? { status: 'unconfirmed', question: snapshot.question, text: snapshot.partial }
+    : snapshot
 
   const askAgainByHand = () => {
-    if (page.current !== session)
+    if (page.leaving || page.current !== session)
       return
     page.current = new AskSession(state.question, askDeps())
     setSession(page.current)
   }
 
-  const leave = () => {
+  const leave = (edit = false) => {
+    if (page.leaving || page.current !== session)
+      return
+    page.leaving = true
+    page.edit = edit
     page.cancel()
     pop()
   }
@@ -88,8 +100,14 @@ function AnswerScreen({ page }: { page: AnswerPage }) {
           {state.status === 'done' && (
             <Action.CopyToClipboard title={ASK_TEXTS.copy} content={state.text} />
           )}
+          {state.status === 'unconfirmed' && (
+            <Action.CopyToClipboard title={ASK_TEXTS.copyReceived} content={state.text} />
+          )}
+          {state.status === 'unconfirmed' && (
+            <Action title={ASK_TEXTS.openAiri} onAction={openAiri} />
+          )}
           {state.status === 'running' && (
-            <Action title={ASK_TEXTS.cancel} onAction={leave} />
+            <Action title={ASK_TEXTS.cancel} onAction={() => leave()} />
           )}
           {state.status === 'failed' && OPEN_AIRI_CODES.includes(state.code) && (
             <Action title={ASK_TEXTS.openAiri} onAction={openAiri} />
@@ -97,10 +115,13 @@ function AnswerScreen({ page }: { page: AnswerPage }) {
           {state.status === 'failed' && PREFERENCE_CODES.includes(state.code) && (
             <Action title={ASK_TEXTS.openPreferences} onAction={openExtensionPreferences} />
           )}
+          {state.status === 'failed' && !state.afterSend && (
+            <Action title={ASK_TEXTS.edit} onAction={() => leave(true)} />
+          )}
           {state.status === 'failed' && (OPEN_AIRI_CODES.includes(state.code) || ASK_AGAIN_CODES.includes(state.code)) && (
             <Action title={ASK_TEXTS.resend} onAction={askAgainByHand} />
           )}
-          <Action title={ASK_TEXTS.askAgain} onAction={leave} />
+          <Action title={ASK_TEXTS.askAgain} onAction={() => leave()} />
         </ActionPanel>
       )}
     />
@@ -113,34 +134,53 @@ function AnswerScreen({ page }: { page: AnswerPage }) {
  */
 export default function Command() {
   const { push } = useNavigation()
-  const [text, setText] = useState('')
+  const [draft, setDraft] = useState({ text: '', tooLong: false })
+  const { text } = draft
   // A second Return before the screen opens must not send a second question.
-  const sending = useRef(false)
+  const active = useRef<AnswerPage | undefined>(undefined)
+  // Restoring identical text for editing must also invalidate the old Return action.
+  const input = useRef(draft)
+  function changeText(value: string, tooLong = exceedsQuestionLimit(value)) {
+    input.current = { text: value, tooLong }
+    setDraft(input.current)
+  }
 
   function submit() {
     const question = text
-    if (question.trim() === '' || sending.current)
+    if (draft !== input.current || question.trim() === '' || draft.tooLong || active.current)
       return
-    sending.current = true
     // The question is sent here, once, when the user presses Return. The screen below only shows the state.
-    const page = new AnswerPage(new AskSession(question, askDeps()))
+    const deps = askDeps()
+    if (exceedsQuestionLimit(question, deps.channel.limits)) {
+      changeText(question, true)
+      return
+    }
+    const page = new AnswerPage(new AskSession(question, deps))
+    active.current = page
     push(<AnswerScreen page={page} />, () => {
+      if (active.current !== page)
+        return
+      page.leaving = true
       page.cancel()
-      sending.current = false
-      setText('')
+      active.current = undefined
+      changeText(page.edit ? question : '')
     })
   }
+
+  const hint = draft.tooLong
+    ? ASK_ERROR_TEXTS['too-long']
+    : text.trim() === '' ? { title: ASK_TEXTS.hintTitle, detail: ASK_TEXTS.hintDetail } : undefined
 
   return (
     <List
       filtering={false}
       searchText={text}
-      onSearchTextChange={setText}
+      onSearchTextChange={value => changeText(value)}
       navigationTitle={ASK_TEXTS.screenTitle}
       searchBarPlaceholder={ASK_TEXTS.hintTitle}
     >
-      {text.trim() === ''
-        ? <List.EmptyView title={ASK_TEXTS.hintTitle} description={ASK_TEXTS.hintDetail} />
+      {hint
+        ? <List.EmptyView title={hint.title} description={hint.detail} />
         : (
             <List.Item
               title={text}
