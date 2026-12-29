@@ -320,6 +320,24 @@ export function createNowPlayingSource(
   }
 }
 
+/** Stopping a stream also resolves its pending first read. Do not start a probe for that old read. */
+export function createMusicReader(song: ReturnType<typeof createNowPlayingSource>, assertions: () => Promise<string | undefined>) {
+  let session = 0
+  return {
+    forgetSong() {
+      session += 1
+      song.stop()
+    },
+    async nowPlaying(netease: boolean): Promise<NowPlaying | undefined> {
+      const current = session
+      const now = await song.read()
+      if (current !== session || !netease || !neteasePlays(await assertions()))
+        return now
+      return { playing: now?.playing ?? false, ...now, netease: true }
+    },
+  }
+}
+
 /** The answer of `pmset -g assertions`: NetEase has its own line while it plays. */
 export const neteasePlays = (output: string | undefined): boolean => output?.includes('NetEase CloudMusic is playing music') === true
 
