@@ -46,6 +46,15 @@ export function deskConfig(all: Values): DeskConfigPatch {
   return out as DeskConfigPatch
 }
 
+export type Activity = 'quiet' | 'normal' | 'lively'
+
+export function motionChoice(all: Values) {
+  return {
+    activity: effective(all, 'motion.activity') as Activity,
+    followBeat: effective(all, 'motion.followBeat') as boolean,
+  }
+}
+
 export interface VoiceChoice { engine: 'fish' | 'sovits', vary: boolean, timeoutS: number }
 
 export function voiceChoice(all: Values): VoiceChoice {

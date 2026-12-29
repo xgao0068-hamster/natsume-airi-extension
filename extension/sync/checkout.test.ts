@@ -13,6 +13,8 @@ import { promisify } from 'node:util'
 
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 
+import { changeSettings } from '../settings/store'
+import { LEGACY_NAMES } from './merge'
 import { conflictRows } from './schedule'
 import { PrefsCheckout } from './checkout'
 import { createGit, gitEnvironment } from './git'
@@ -650,4 +652,24 @@ describe('a checkout that is not synced or not in order', SLOW, () => {
     for (const command of seen)
       expect(command).toContain('-o BatchMode=yes')
   })
+})
+
+it('syncs motion both ways from a legacy file and keeps an opt-out across unrelated edits', SLOW, async () => {
+  const name = 'settings.json'
+  const old = LEGACY_NAMES[name]!
+  const w = await world({ [old]: json({ 'roam.wander': false }) })
+  const [a, b] = [await w.mac('a'), await w.mac('b')]
+  const file = (folder: string) => ({ path: join(folder, name), read: join(folder, old) })
+  expect((await changeSettings(file(a.folder), { 'motion.followBeat': false })).ok).toBe(true)
+  expect((await changeSettings(file(b.folder), { 'motion.activity': 'lively' })).ok).toBe(true)
+  for (const side of [a, b, a])
+    expect(await side.sync()).toMatchObject(OK)
+  const shared = { 'motion.activity': 'lively', 'motion.followBeat': false, 'roam.wander': false }
+  for (const side of [a, b])
+    expect(await side.value(name)).toMatchObject(shared)
+  await changeSettings(file(b.folder), { 'desktop.tea': false, 'motion.activity': 'quiet' })
+  for (const side of [b, a])
+    expect(await side.sync()).toMatchObject(OK)
+  expect(await a.value(name)).toMatchObject({ ...shared, 'motion.activity': 'quiet', 'desktop.tea': false })
+  expect(await w.pushed(old)).toEqual({ 'roam.wander': false })
 })

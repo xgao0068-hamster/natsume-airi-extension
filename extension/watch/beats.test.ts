@@ -423,3 +423,68 @@ describe('checking the beat from settings', () => {
     expect(t.runs).toHaveLength(1)
   })
 })
+
+it('revokes during grace, ignores old permission and waits for close before resuming', async () => {
+  const t = world(false)
+  t.listener.want(true)
+  t.time.advance(1)
+  t.granted()
+  const late = t.listener.recheck()
+  t.listener.want(false)
+  expect(t.runs[0]!.killed).toBe(false)
+  t.listener.allow(false)
+  expect(t.runs[0]!.killed).toBe(true)
+  await t.listener.recheck()
+  expect(t.checks.count).toBe(1)
+  t.listener.allow(true)
+  t.listener.want(true)
+  await late
+  expect(t.states.at(-1)?.permission).toBe('unknown')
+  t.time.advance(2)
+  expect(t.runs).toHaveLength(1)
+  t.runs[0]!.ended()
+  expect(t.runs).toHaveLength(2)
+  t.runs[0]!.line({ kind: 'permission', granted: false })
+  expect(t.runs[1]!.killed).toBe(false)
+})
+
+it('coalesces rapid opt-ins and never overlaps permission helpers', async () => {
+  const t = world()
+  const first = t.listener.check()
+  for (let i = 0; i < 60; i++) {
+    t.listener.allow(false)
+    t.listener.want(true)
+    t.listener.allow(true)
+    void t.listener.check()
+    t.listener.want(true)
+  }
+  expect(t.checks.count).toBe(1)
+  t.checks.answer = '{"kind":"permission","granted":true}'
+  await first
+  await t.listener.check()
+  expect(t.checks.count).toBe(2)
+  expect(t.states.at(-1)?.permission).toBe('granted')
+  t.time.advance(1)
+  expect(t.runs).toHaveLength(1)
+  t.listener.allow(false)
+  expect(t.runs[0]!.killed).toBe(true)
+  t.time.advance(600)
+  expect(t.runs).toHaveLength(1)
+})
+
+it('waits for the closing listener before a new preflight and a single restart', async () => {
+  const t = world(false)
+  t.listener.want(true)
+  t.time.advance(1)
+  t.listener.allow(false)
+  t.listener.allow(true)
+  const checked = t.listener.check()
+  t.listener.want(true)
+  t.time.advance(2)
+  expect(t.checks.count).toBe(0)
+  expect(t.runs).toHaveLength(1)
+  t.runs[0]!.ended()
+  await checked
+  expect(t.checks.count).toBe(1)
+  expect(t.runs).toHaveLength(2)
+})

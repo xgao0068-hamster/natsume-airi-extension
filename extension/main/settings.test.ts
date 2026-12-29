@@ -9,6 +9,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { LEGACY_NAMES } from '../sync/merge'
 import { Settings, validSettingsPath } from './settings'
 import { FakeClock, MemoryLogger } from './test-support'
 
@@ -479,4 +480,59 @@ it('keeps beat updates out of the draw queue and samples current state on reopen
   t.settings.open()
   await t.page({ type: 'ready' })
   expect(t.last().natsume.beatStatus).toBe(status)
+})
+
+it('can save the first choice in an empty preferences folder and restore it', async () => {
+  const t = await setup()
+  await rm(t.path)
+  t.deps.prefsDir = t.folder
+  const seen: unknown[] = []
+  t.actions.values = values => seen.push(values)
+  const settings = await t.make()
+  expect(seen.at(-1)).toEqual({})
+  await settings.onPage({ type: 'set', key: 'motion.followBeat', value: false })
+  await settings.onPage({ type: 'set', key: 'motion.activity', value: 'lively' })
+  await settings.idle()
+  settings.stop()
+  await t.make()
+  expect(seen.at(-1)).toMatchObject({ 'motion.followBeat': false, 'motion.activity': 'lively' })
+})
+
+it('watches a late legacy file in an empty folder, restores it and prefers the current name', async () => {
+  const t = await setup()
+  await rm(t.path)
+  t.deps.prefsDir = t.folder
+  const seen: unknown[] = []
+  t.actions.values = values => seen.push(values)
+  const first = await t.make()
+  const old = join(t.folder, LEGACY_NAMES['settings.json']!)
+  const saved = { 'motion.followBeat': false, 'roam.enabled': true }
+  await writeFile(old, JSON.stringify(saved))
+  await vi.waitFor(() => expect(seen.at(-1)).toEqual(saved), { timeout: 3000 })
+  first.stop()
+  // A previous version may have kept the primary path alone.
+  await writeFile(t.deps.statePath, JSON.stringify({ file: { path: t.path } }))
+  seen.length = 0
+  const next = await t.make()
+  expect(seen.at(-1)).toEqual(saved)
+  next.change({ 'desktop.tea': false })
+  await next.idle()
+  expect(await t.written()).toMatchObject({ ...saved, 'desktop.tea': false })
+  await writeFile(old, '{}')
+  next.senderGone()
+  await next.idle()
+  expect(seen.at(-1)).toMatchObject(saved)
+})
+
+it('does not infer legacy settings for an unrelated handoff folder', async () => {
+  const t = await setup()
+  t.deps.prefsDir = join(t.folder, 'shared')
+  const other = join(t.folder, 'other')
+  await mkdir(other)
+  await writeFile(join(other, LEGACY_NAMES['settings.json']!), '{"motion.activity":"quiet"}')
+  const seen: unknown[] = []
+  t.actions.values = values => seen.push(values)
+  t.settings.setFile(join(other, 'settings.json'))
+  await t.settings.idle()
+  expect(seen).toEqual([{}])
 })

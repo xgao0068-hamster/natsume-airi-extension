@@ -83,7 +83,7 @@ describe('each row of the window', () => {
 describe('the schema', () => {
   it('has the keys, kinds, ranges, and places of the inventory of Hammerspoon', async () => {
     const manifest = JSON.parse(await readFile(join(hammerspoon, 'plugins', 'natsume-settings', 'settings-manifest.json'), 'utf8')) as { unchanged: Record<string, Record<string, unknown>> }
-    expect(Object.keys(SETTINGS).sort()).toEqual(Object.keys(manifest.unchanged).sort())
+    expect(Object.keys(SETTINGS).sort()).toEqual([...Object.keys(manifest.unchanged), 'motion.activity', 'motion.followBeat'].sort())
     for (const [key, known] of Object.entries(manifest.unchanged)) {
       const item = settingItem(key)!
       expect([key, item.kind, item.rank, item.order]).toEqual([key, known.kind, known.rank, known.order])
@@ -218,4 +218,21 @@ describe('what the page is told', () => {
     expect(items.find(item => item.key === 'desktop.sitMinutes')?.value).toBe(90)
     expect(items.find(item => item.key === 'voice.timeout')?.value).toBe(8)
   })
+})
+
+it('keeps motion independent of speech and preserves legacy settings on reload', async () => {
+  const path = await file()
+  expect(effective({}, 'motion.activity')).toBe('normal')
+  expect(effective({}, 'motion.followBeat')).toBe(true)
+  expect((await changeSettings(path, { 'motion.activity': 'fast' })).ok).toBe(false)
+  expect(effective({ 'motion.followBeat': 'false' }, 'motion.followBeat')).toBe(false)
+  const values = { 'motion.activity': 'quiet', 'motion.followBeat': false, 'roam.enabled': true }
+  expect((await changeSettings(path, values)).ok).toBe(true)
+  await changeSettings(path, tierChange('more'))
+  expect(await readSettings(path)).toMatchObject(values)
+  await changeSettings(path, { 'motion.activity': 'normal', 'motion.followBeat': true })
+  const after = (await readSettings(path))!
+  expect(Object.keys(after)).not.toContain('motion.followBeat')
+  expect(Object.keys(after)).not.toContain('motion.activity')
+  expect(tierOf(after)).toBe('more')
 })

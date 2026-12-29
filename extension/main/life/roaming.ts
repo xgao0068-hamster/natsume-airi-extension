@@ -10,6 +10,7 @@
 
 import type { ActionName, BodyInbound, BodyOutbound, FaceName, TripReason } from '../../shared'
 import type { Clock, Point, Rect, TimerHandle } from '../ports'
+import type { Activity } from '../../settings/apply'
 import type { IdleState } from './away'
 import type { Destination, RoamReason } from './roam'
 import type { SpotFile } from './spot-store'
@@ -77,6 +78,7 @@ export interface RoamingHost {
   fullscreen: () => boolean
   /** She speaks, or a reaction runs. */
   engaged: () => boolean
+  meeting?: () => boolean
   /** When someone was with her last, on the clock. */
   attendedAt: () => number
   energy: () => number
@@ -144,7 +146,8 @@ export class Roaming {
   /** You let her go, and she has not landed yet. */
   private putting = false
   private since = 0
-  private boredAfter = BORED_MIN_MS
+  private activity: Activity = 'normal'
+  private boredRoll = 0
   private placedAt = Number.NEGATIVE_INFINITY
   private time = dayTime(0)
   private timeChanged = false
@@ -159,8 +162,7 @@ export class Roaming {
   async start(): Promise<void> {
     if (this.timer !== undefined)
       return
-    this.since = this.host.clock.now()
-    this.boredAfter = this.boredSpan()
+    this.settled()
     this.time = dayTime(this.host.hour())
     this.arm()
     const file = await this.host.read()
@@ -434,6 +436,8 @@ export class Roaming {
       this.leave('yield')
       return
     }
+    if (this.deferTrip(idle))
+      return
     if (now - host.attendedAt() < COMPANY_MS || now - this.placedAt < PLACED_HOLD_MS || !this.pace.may(now))
       return
     const reason = this.reasonNow(now)
@@ -457,6 +461,11 @@ export class Roaming {
     const posture = host.posture()
     return !this.staying && !host.calm() && !host.fullscreen() && !host.engaged()
       && (posture === 'standing' || posture === 'sitting') && this.standingOn !== 'air'
+  }
+
+  private deferTrip(idle: IdleState | undefined): boolean {
+    return this.activity === 'quiet' || (this.activity === 'lively'
+      && (!!this.host.meeting?.() || !!idle && (idle.locked || idle.seconds < 2)))
   }
 
   private reasonNow(now: number): RoamReason | undefined {
@@ -554,7 +563,8 @@ export class Roaming {
     const place = trip.places[trip.index]!
     const area = this.host.screens()[place.screen]
     // In the meantime she may have been taken, or a talk may have begun.
-    if (!area || !this.free()) {
+    const autonomous = trip.reason !== 'asked' && trip.reason !== 'yield'
+    if (!area || !this.free() || (autonomous && this.activity !== 'normal' && this.deferTrip(this.host.idle()))) {
       this.end(trip, 'busy')
       return
     }
@@ -631,11 +641,21 @@ export class Roaming {
   /** The time that she has been where she is starts again. */
   private settled(): void {
     this.since = this.host.clock.now()
-    this.boredAfter = this.boredSpan()
+    this.boredRoll = this.host.random()
   }
 
-  private boredSpan(): number {
-    return BORED_MIN_MS + this.host.random() * BORED_SPREAD_MS
+  setActivity(activity: Activity): void {
+    this.activity = activity
+    // Withdraw a prelude only. Let the body finish a jump or walk already sent.
+    const trip = this.trip
+    if (activity === 'quiet' && trip && this.stepTimer !== undefined && trip.reason !== 'asked' && trip.reason !== 'yield')
+      this.finish(trip, 'stopped')
+  }
+
+  private get boredAfter(): number {
+    return this.activity === 'lively'
+      ? (15 + this.boredRoll * 11) * 60_000
+      : BORED_MIN_MS + this.boredRoll * BORED_SPREAD_MS
   }
 
   private clearSettle(): void {

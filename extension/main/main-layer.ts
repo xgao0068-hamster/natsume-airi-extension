@@ -44,6 +44,7 @@ import { errorName, logLine } from './ports'
 import { OwnMenu } from './own-menu'
 import { RaycastGreeting } from './raycast-greet'
 import { CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall, QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
+import { motionChoice } from '../settings/apply'
 import { beatStatus } from '../settings/beat-status'
 import { Settings } from './settings'
 import { Speech } from './speech'
@@ -368,6 +369,7 @@ export class MainLayer {
       guard: (name, callback) => this.guard(name, callback),
       calm: () => this.disposed || this.quiet || !this.effectiveVisible(),
       meeting: () => this.speech?.inMeeting === true,
+      fullscreen: () => this.fullscreen,
       calmInGame: () => this.disposed || this.quietBesidesGame || !this.effectiveVisible(),
       company: () => this.accompany.company,
       listening: () => this.accompany.listening,
@@ -488,6 +490,7 @@ export class MainLayer {
       calm: () => this.disposed || !this.stageReady || this.quiet || !this.effectiveVisible(),
       fullscreen: () => this.fullscreen,
       engaged: () => this.director.engaged,
+      meeting: () => this.speech?.inMeeting === true,
       attendedAt: () => this.director.lastAttended,
       energy: () => this.director.energy,
       noWalk: () => this.accompany.soundOn,
@@ -671,7 +674,10 @@ export class MainLayer {
       if (!moved.has('settings') || !await deps.checkAssets() || this.disposed)
         return
       this.settings = new Settings(deps, this.settingsActions(), this.deps.logger)
-      await this.settings.start()
+      // Only a confirmed absence permits defaults. A failed handoff or read
+      // leaves the desk gated until settings supply a valid snapshot.
+      if (await this.settings.start() === 'absent' && !this.disposed)
+        this.allowBeats(true)
     }
     catch (error) {
       this.deps.logger.warn(logLine('settings-start-failed', { error: errorName(error) }))
@@ -768,6 +774,13 @@ export class MainLayer {
     }
   }
 
+  private allowBeats(allowed: boolean): void {
+    if (!allowed)
+      this.beats = { listening: false, permission: 'unknown', failed: false }
+    this.desk?.allowBeats(allowed)
+    this.accompany.allowBeats(allowed)
+  }
+
   private settingsActions(): SettingsActions {
     const run = (command: ControlCommand): void => {
       const window = this.window
@@ -776,7 +789,13 @@ export class MainLayer {
     }
     return {
       desk: config => this.desk?.command({ v: 1, type: 'desk-config', config }),
-      values: all => this.ownMenu?.settingsRead(all),
+      values: (all) => {
+        const { activity, followBeat } = motionChoice(all)
+        this.director.setActivity(activity)
+        this.roaming?.setActivity(activity)
+        this.allowBeats(followBeat)
+        this.ownMenu?.settingsRead(all)
+      },
       menuFile: text => this.ownMenu?.fileRead(text),
       voice: choice => this.speech?.choose(choice),
       size: scale => run({ v: 1, type: 'size', scale }),
@@ -944,7 +963,10 @@ export class MainLayer {
         watchPower: deps.watchPower && (callback => deps.watchPower!(this.guard('desk-power', callback))),
         watchScreens: deps.watchScreens && (callback => deps.watchScreens!(this.guard('desk-screens', callback))),
       })
-      this.desk.start()
+      // No preflight or game nod before the first effective settings snapshot.
+      const pending = moved.has('settings')
+      this.accompany.allowBeats(!pending)
+      this.desk.start(!pending)
     }
     catch (error) {
       this.deps.logger.warn(logLine('desk-start-failed', { error: errorName(error) }))
