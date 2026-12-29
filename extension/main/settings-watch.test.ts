@@ -425,12 +425,59 @@ it.each(['success', 'external'])('acknowledges A and B across two invalidated re
   await t.settings.idle()
   const first = t.panels.find(panel => panel.lineAck === 1)!
   expect(first.desktop.lines.find(row => row.key === line)?.text).toBe(mode === 'success' ? '甲' : '外部')
-  expect(first.lineSaved).toBe(mode === 'success' ? line : undefined)
+  expect(first.lineReceipts).toEqual(mode === 'success' ? { [line]: 1 } : {})
   const last = t.panels.at(-1)!
   expect(last.lineAck).toBe(2)
-  expect(last.lineSaved).toBe(mode === 'success' ? line : undefined)
+  expect(last.lineReceipts).toEqual(mode === 'success' ? { [line]: 2 } : {})
   expect(Boolean(last.errors[key])).toBe(mode === 'external')
   expect(JSON.parse(await readFile(t.path, 'utf8'))[key][line]).toBe(mode === 'success' ? '乙' : '外部')
+})
+
+it.each(['second line', 'missing file'])('keeps unverified line edits across a second change (%s)', async (mode) => {
+  const t = await setup()
+  const key = 'desktop.lineOverrides'
+  const first = 'greet.hello'
+  const second = 'greet.noEvent'
+  const moved = join(root, 'moved.json')
+  await writeFile(t.path, JSON.stringify({ 'motion.followBeat': false, [key]: { [first]: 'one', [second]: 'two' } }))
+  await t.settings.start()
+  await t.open()
+  t.panels.length = 0
+  t.onApply.mockImplementationOnce(() => {
+    for (let pass = 0; pass < 2; pass++) {
+      vi.mocked(readFile).mockImplementationOnce(async () => {
+        t.watchers[0]!.emit('change', 'rename', 'settings.json')
+        if (pass === 1 && mode === 'missing file')
+          await rename(t.path, moved)
+        return off
+      })
+    }
+  })
+  await t.settings.onPage({ type: 'set', key, line: first, previous: 'one', lineEdit: 1, value: { [first]: 'alpha' } })
+  if (mode === 'second line') {
+    await t.settings.onPage({ type: 'set', key, line: second, previous: 'two', lineEdit: 2, value: { [second]: 'beta' } })
+    await t.settings.idle()
+    expect(JSON.parse(await readFile(t.path, 'utf8'))[key]).toEqual({ [first]: 'alpha', [second]: 'beta' })
+    expect(t.panels.at(-1)).toMatchObject({ lineAck: 2, lineReceipts: { [first]: 1, [second]: 2 } })
+  }
+  else {
+    await t.settings.idle()
+    expect(t.panels).toHaveLength(0)
+    await t.settings.onPage({ type: 'set', key: 'motion.followBeat', value: true })
+    await t.settings.idle()
+    await expect(readFile(t.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(t.panels).toHaveLength(1)
+    expect(t.panels.at(-1)?.errors['motion.followBeat']).toBeTruthy()
+    expect(t.shown.at(-1)).toBe(false)
+    expect(t.panels.at(-1)?.lineAck).toBeNull()
+    expect(t.panels.at(-1)?.lineReceipts).toEqual({})
+    await rename(moved, t.path)
+    t.settings.setFile(t.path)
+    await t.settings.idle()
+    expect(t.panels.at(-1)).toMatchObject({ lineAck: 1, lineReceipts: { [first]: 1 } })
+  }
+  await t.advance(100)
+  expect(t.panels.at(-1)?.lineReceipts).toEqual({})
 })
 
 it.each(['panel', 'sender'])('rechecks the file before a %s replacement if it disappears during the edit', async (via) => {
@@ -490,7 +537,7 @@ it('does not carry a successful line predecessor to a different settings path', 
     t.settings.onPage({ type: 'set', key, line, previous, value: { [line]: value }, lineEdit, afterLineEdit })
   await edit(1, '原句', '甲')
   await t.settings.idle()
-  expect(t.panels.at(-1)?.lineSaved).toBe(line)
+  expect(t.panels.at(-1)?.lineReceipts).toEqual({ [line]: 1 })
   const next = join(root, 'settings.json')
   const original = JSON.stringify({ [key]: { [line]: '甲' } })
   await writeFile(next, original)

@@ -3092,7 +3092,7 @@ it('chains line changes, toggles and resets across delayed acknowledgements', ()
   eq(P.posted[1].previous, '改写');
   eq(P.posted[1].afterLineEdit, P.posted[0].lineEdit);
   line.text = '改写';
-  P.load({ ...st, lineAck: P.posted[0].lineEdit });
+  P.load({ ...st, lineAck: P.posted[0].lineEdit, lineReceipts: { [key]: P.posted[0].lineEdit } });
   click('on');
   eq(P.posted[2].previous, '-');
   eq(P.posted[2].value[key], undefined);
@@ -3148,11 +3148,45 @@ it('keeps a newer draft when the previous edit is acknowledged', () => {
   fire('focusin');
   field.value = '新草稿';
   st.desktop.lines[0].text = '已提交';
-  P.load({ ...st, lineAck: P.posted[0].lineEdit });
+  P.load({ ...st, lineAck: P.posted[0].lineEdit, lineReceipts: { [field.dataset.line]: P.posted[0].lineEdit } });
   ok(input() === field);
   eq(input().value, '新草稿');
   fire('change');
   eq(P.posted[1].previous, '已提交');
+});
+
+it('keeps the first draft through a shared receipt or a deferred read with a save error', () => {
+  for (const missing of [false, true]) {
+    const { P, st, field, fire, input } = editingLine();
+    const [first, second] = st.desktop.lines;
+    field.value = 'alpha';
+    fire('change');
+    if (!missing) {
+      const next = rowAt(P, '[data-line="greet.noEvent"]').querySelector('input[data-line]');
+      Object.assign(next, { classList: classes(), value: 'beta' });
+      fire('change', { target: next });
+      eq(P.posted[1].line, second.key);
+      second.text = 'beta';
+    }
+    fire('focusin');
+    Object.assign(field, { value: 'gamma', selectionStart: 1, selectionEnd: 4 });
+    first.text = 'alpha';
+    const check = () => {
+      eq(input().value, 'gamma');
+      ok(input() === field && P.document.activeElement === field);
+      same([field.selectionStart, field.selectionEnd], [1, 4]);
+    };
+    if (missing) {
+      P.load({ ...st, lineAck: null, errors: { 'motion.followBeat': '保存失败' } });
+      check();
+    }
+    P.load({ ...st, lineAck: P.posted.at(-1).lineEdit,
+      lineReceipts: Object.fromEntries(P.posted.map(m => [m.line, m.lineEdit])) });
+    check();
+    fire('change');
+    eq(P.posted.at(-1).previous, 'alpha');
+    eq(P.posted.at(-1).afterLineEdit, undefined);
+  }
 });
 
 it('keeps draft C through acknowledgements A and B only for the same successful writes', () => {
@@ -3167,7 +3201,7 @@ it('keeps draft C through acknowledgements A and B only for the same successful 
     const key = field.dataset.line;
     st.desktop.lines[0].text = result === 'external' ? '外部' : '甲';
     P.load({ ...st, lineAck: P.posted[0].lineEdit,
-      lineSaved: result === 'other' ? 'back' : result === 'external' ? undefined : key,
+      lineReceipts: result === 'other' ? { back: 1 } : result === 'success' ? { [key]: 1 } : {},
       errors: result === 'failed' ? { 'desktop.lineOverrides': '拒绝' } : {} });
     eq(P.posted.length, 2);
     if (result !== 'success') {
@@ -3178,7 +3212,7 @@ it('keeps draft C through acknowledgements A and B only for the same successful 
     ok(input() === field);
     eq(input().value, '丙🌙');
     st.desktop.lines[0].text = '乙';
-    P.load({ ...st, lineAck: P.posted[1].lineEdit, lineSaved: key });
+    P.load({ ...st, lineAck: P.posted[1].lineEdit, lineReceipts: { [key]: P.posted[1].lineEdit } });
     ok(input() === field);
     eq(input().value, '丙🌙');
     eq(P.posted.length, 2);
@@ -3260,6 +3294,8 @@ it('sends shared motion settings as typed edits and offers no check while disabl
   P.load(st);
   ok(restored);
   eq(P.main.scrollTop, 123);
+  P.load({ ...st, lineAck: null, errors: { 'motion.followBeat': '保存失败' } });
+  has(P.main.innerHTML, '<div class="err">保存失败</div>');
 });
 
 T.done();
