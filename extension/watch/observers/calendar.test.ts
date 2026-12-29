@@ -55,15 +55,66 @@ describe('the line before an event', () => {
     const r = await setup()
     await r.step(10 * 60)
     r.agenda.events = [meeting({ link: 'https://example.com/x' })]
-    await r.step(320)
     await r.pick('join')
     expect(r.agenda.links).toEqual([])
+  })
+
+  const short = (end: number) => setup({ start: at(10), end }, { now: at(9, 57), config: { eventLead: 2 } })
+
+  // The helper replies one tick after the reminder becomes due.
+  const offered = at(9, 58) + 1
+  it.each([at(10, 2), offered + 300])('keeps join but hides later when five minutes reaches or passes %i', async (end) => {
+    const r = await short(end)
+    await r.step(56)
+    expect(r.said()[0]?.time).toBe(offered)
+    expect(r.ids()).toBe('join,skip')
+    await r.pick('join')
+    expect(r.agenda.links).toEqual([LINK])
+  })
+
+  it('rechecks the remaining five minutes when the card has been open', async () => {
+    const r = await short(offered + 330)
+    await r.step(56)
+    expect(r.said()[0]?.time).toBe(offered)
+    expect(r.ids()).toBe('join,later,skip')
+    await r.step(30)
+    await r.pick('later')
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+    expect(r.card()!.items[1]?.label).toBe('5 分钟后提醒')
+  })
+
+  it.each(['join', 'later'])('ignores %s from an expired card', async (id) => {
+    const r = await setup()
+    await r.step(11 * 60)
+    await r.pick(id)
+    expect(r.agenda.links).toEqual([])
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+  })
+
+  it.each(['moved', 'deleted', 'denied'])('checks for a %s event before opening a link or repeating', async (change) => {
+    for (const id of ['join', 'later']) {
+      const r = await setup()
+      await r.step(10 * 60)
+      if (id === 'later')
+        await r.pick(id)
+      if (change === 'denied')
+        r.agenda.fails.events = 'denied'
+      else
+        r.agenda.events = change === 'deleted' ? [] : [meeting({ start: at(11) })]
+      if (id === 'join')
+        await r.pick(id)
+      await r.step(320)
+      expect(r.agenda.links).toEqual([])
+      expect(r.texts()).toHaveLength(1)
+    }
   })
 
   it('"later" says it once more after five minutes, without a second "later"', async () => {
     const r = await setup()
     await r.step(10 * 60)
+    const clicked = r.time.now()
     await r.pick('later')
+    expect(r.stored.ledger!.entries[0]?.again).toBe(clicked + 300)
     await r.step(4 * 60)
     expect(r.texts()).toHaveLength(1)
     await r.step(90)
@@ -74,10 +125,8 @@ describe('the line before an event', () => {
   })
 
   it('says that it started when "later" comes after the start', async () => {
-    const r = await setup({ start: at(10, 14) })
-    // Said at 10:04, "later" at about 10:10: the second time is after the start.
-    await r.step(4 * 60)
-    await r.step(5 * 60)
+    const r = await setup({ start: at(10, 14) }, { config: { eventLead: 4 } })
+    await r.step(10 * 60)
     await r.pick('later')
     await r.step(6 * 60)
     expect(r.texts().at(-1)).toContain('已经开始了')
