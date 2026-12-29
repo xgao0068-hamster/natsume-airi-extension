@@ -1016,7 +1016,7 @@ export class StageScene {
       let deform: Deform | undefined
       if (!again) {
         let done = this.meter.start('shape')
-        hair = skeleton(toWindow, this.shapeHairOf(loaded) ?? this.paintedOf(loaded))
+        hair = skeleton(toWindow, this.shapeHairOf(loaded) ?? this.paintedOf(loaded), this.frame.hands?.name)
         done()
         done = this.meter.start('deform')
         deform = this.deformOf(loaded)
