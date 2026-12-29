@@ -86,6 +86,10 @@ function rowsOf(html, fire, main, P) {
         for (const a of bm[1].matchAll(/data-([a-z-]+)="([^"]*)"/g)) dataset[a[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = unesc(a[2]);
         return { click() { fire(main, 'click', { dataset, closest: () => null }); } };
       }
+      if (sel === '[data-sync]' || sel.startsWith('button')) {
+        const sync = /<button class="btn" data-sync="([^"]+)" data-id="([^"]+)"/.exec(h);
+        if (sync) return { click() { P.click({ sync: sync[1], id: sync[2] }); } };
+      }
       if (sel.startsWith('button')) {
         const bm = /<button class="btn" data-(act|fix)="([^"]+)"(?! disabled)/.exec(h);
         return bm ? { click() { fire(main, 'click', { dataset: { [bm[1]]: bm[2] }, closest: () => null }); } } : null;
@@ -141,8 +145,22 @@ function boot() {
   document.getElementById('mwheel').getBoundingClientRect = () => ({ left: 0, top: 0, width: 300, height: 300 });
   let mainHtml = main.innerHTML, cache = null;
   main.getBoundingClientRect = () => ({ top: 0, bottom: P.viewH });
-  Object.defineProperty(main, 'innerHTML', { get: () => mainHtml, set(h) { mainHtml = h; cache = null; } });
+  let comparisons = [];
+  Object.defineProperty(main, 'innerHTML', { get: () => mainHtml, set(h) {
+    mainHtml = h; cache = null;
+    comparisons = [...h.matchAll(/<div class="sync-compare"[^>]*>[\s\S]*?<details>/g)].map(([markup]) => {
+      const panes = [0, 1].map(() => ({ scrollTop: 0, clientHeight: 100 }));
+      return {
+        open: false, parentElement: { dataset: { syncId: /data-sync-id="([^"]+)"/.exec(markup)?.[1] } },
+        matches: sel => sel === '.sync-compare details',
+        querySelectorAll: sel => sel === '.sync-pair mark' ? panes.map(parentElement => ({ parentElement, offsetTop: 200 }))
+          : sel === '.sync-pane' ? panes : [],
+        panes,
+      };
+    });
+  } });
   main.querySelectorAll = (sel) => {
+    if (sel === '.sync-compare details') return comparisons;
     if (!cache) {
       cache = rowsOf(mainHtml, fire, main, P);
       // 版面（PRO-436 黑盒退回：长表里「加一条」把选着的行挤出视口）：每行 10 高、从上往下排；右边那块高 P.viewH（默认很大，全都看得见），
@@ -2776,6 +2794,103 @@ it('没给权限那一行键盘 ↩ 打开系统设置（PRO-663 方案 5 / 画�
   const n0 = P.posted.length;
   P.key('Enter');
   same(P.posted.slice(n0), [{ type: 'openPrivacy', what: 'reminders' }], '↩ 打开系统设置，不发 authorizeRefresh');
+});
+
+function syncFixture() {
+  const P = boot();
+  const pages = [{ id: 't', title: '同步', groups: [{ id: 't.a', items: [], entries: [{ block: 'airi.sync' }] }] }];
+  const comparison = { position: 81, mine: ['<example>', '甲', '&'], theirs: ['<example>', '乙', '&'] };
+  const row = { id: 'a', file: '语音词表', item: 'Example', mine: '…甲', theirs: '…乙', comparison };
+  const state = { ...STATE, pages, sync: { on: true, conflicts: [row] } };
+  P.load(state);
+  return { P, state, row };
+}
+
+it('requires explicit sync button activation even when the conflict row is selected', () => {
+  const { P, state, row } = syncFixture();
+  const choices = () => P.posted.filter(m => m.type === 'syncChoose');
+  P.key('l'); P.key('j');
+  ok(P.sel().includes('data-sync'));
+  const selected = P.main.querySelectorAll('.kb')[0];
+  const body = { closest: sel => sel.startsWith('.item,') ? selected : null };
+  P.main.querySelectorAll('.sync-compare details')[0].open = true;
+  P.main.on.mousedown.forEach(f => f({ target: body }));
+  const target = selector => ({ closest(sel) { return sel.split(', ').includes(selector) ? this : null; }, matches: () => false });
+  for (const key of [' ', 'Enter']) {
+    P.key(key);
+    P.key(key, body);
+    ok(!P.key(key, target('.sync-compare summary')).stopped);
+    same(choices(), []);
+    ok(!P.key(key, target('button')).stopped);
+    same(choices(), []);
+  }
+  for (const key of [' ', 'ArrowUp', 'ArrowDown', 'PageDown', 'Enter'])
+    ok(!P.key(key, target('.sync-pane')).stopped);
+  same(choices(), []);
+  P.load({ ...state, sync: { conflicts: [{ ...row, comparison: undefined }] } });
+  ok(P.sel().includes('data-sync'));
+  P.key(' '); P.key('Enter');
+  same(choices(), []);
+  // Simulate the browser default after the keydown handler has returned.
+  if (!P.key('Enter', target('button')).stopped) P.click({ sync: 'theirs', id: 'a' });
+  same(choices(), [{ type: 'syncChoose', id: 'a', choice: 'theirs' }]);
+});
+
+it('keeps both scroll positions through redraw and delayed toggle only for the same open conflict', () => {
+  const { P, state, row } = syncFixture();
+  const current = () => P.main.querySelectorAll('.sync-compare details')[0];
+  const toggle = () => P.main.on.toggle.forEach(f => f({ target: current() }));
+  const open = () => {
+    current().open = true;
+    toggle();
+    current().panes[0].scrollTop = 12;
+    current().panes[1].scrollTop = 87;
+  };
+  open();
+  for (const draw of [() => P.load(state), () => P.settings.patch({})]) {
+    const old = current();
+    draw();
+    ok(current() !== old && current().open);
+    toggle();
+    same(current().panes.map(p => p.scrollTop), [12, 87]);
+  }
+  current().open = false; toggle();
+  current().open = true; toggle();
+  same(current().panes.map(p => p.scrollTop), [150, 150]);
+  P.load({ ...state, sync: { conflicts: [{ ...row, id: 'b' }] } });
+  ok(!current().open);
+  open();
+  P.settings.opened();
+  ok(!current().open);
+  open();
+  P.load({ ...state, sync: { conflicts: [] } });
+  P.load({ ...state, sync: { conflicts: [{ ...row, id: 'b' }] } });
+  ok(!current().open);
+});
+
+it('compares escaped sync values locally and sends only the selected side and id', () => {
+  const { P } = syncFixture();
+  const h = P.page('t');
+  eq(h.split('class="sync-pane" tabindex="0"').length - 1, 2);
+  ok(h.includes('<details>') && !h.includes('<details open'));
+  ok(h.includes('第 81 个字符') && h.includes('…甲') && h.includes('…乙'));
+  for (const end of ['甲', '乙']) ok(h.includes('&lt;example&gt;<mark>' + end + '</mark>&amp;'));
+  ok(!h.includes('<example>'));
+  for (const choice of ['mine', 'theirs']) {
+    ok(h.includes('data-sync="' + choice + '" data-id="a"'));
+    P.click({ sync: choice, id: 'a' });
+    same(P.posted.at(-1), { type: 'syncChoose', id: 'a', choice });
+  }
+});
+
+it('names absent and empty values in the comparison instead of marking just punctuation', () => {
+  const { P, state, row } = syncFixture();
+  for (const text of ['（空）', '（删掉了）', '（回到默认）', '""']) {
+    const comparison = { ...row.comparison, mine: ['', text[0], text.slice(1)] };
+    P.load({ ...state, sync: { conflicts: [{ ...row, mine: text, comparison }] } });
+    const label = text === '""' ? '空字符串' : text;
+    ok(P.main.innerHTML.includes('这台 <mark>' + label + '</mark>'));
+  }
 });
 
 T.done();

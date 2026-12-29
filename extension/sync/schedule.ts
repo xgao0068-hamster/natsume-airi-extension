@@ -25,6 +25,17 @@ const OFF_VARIABLE = 'NATSUME_NO_SETTINGS_SYNC'
 /** Any value switches the sync off, so that a wrong value errs on the side of sending nothing. */
 export const switchedOff = (env: Readonly<Record<string, string | undefined>>): boolean => (env[OFF_VARIABLE] ?? '') !== ''
 
+type Difference = [before: string, first: string, after: string]
+
+interface ConflictRow {
+  id: string
+  file: string
+  item: string
+  mine: string
+  theirs: string
+  comparison?: { position: number, mine: Difference, theirs: Difference }
+}
+
 export interface SyncPanel {
   /** The folder is a checkout that is synced. */
   on: boolean
@@ -33,7 +44,7 @@ export interface SyncPanel {
   note: string
   /** When it last worked. */
   last: string
-  conflicts: Array<{ id: string, file: string, item: string, mine: string, theirs: string }>
+  conflicts: ConflictRow[]
 }
 
 const OFF: Readonly<Record<OffWhy, string>> = {
@@ -92,7 +103,39 @@ function fileName(file: string): string {
   return FILE_NAMES[now] ?? file
 }
 
-const cut = (text: string): string => text.length > 60 ? `${text.slice(0, 59)}…` : text
+const characters = new Intl.Segmenter('zh', { granularity: 'grapheme' })
+
+function compare(mine: string, theirs: string): Pick<ConflictRow, 'mine' | 'theirs' | 'comparison'> {
+  if (mine.length <= 60 && theirs.length <= 60)
+    return { mine, theirs }
+
+  const split = (text: string) => Array.from(characters.segment(text), part => part.segment)
+  const left = split(mine)
+  const right = split(theirs)
+  if (left.length <= 60 && right.length <= 60)
+    return { mine, theirs }
+
+  let at = 0
+  while (at < left.length && left[at] === right[at])
+    at++
+
+  const parts = (value: string[]): Difference => [
+    value.slice(0, at).join(''), value[at] ?? '', value.slice(at + 1).join(''),
+  ]
+  // Keep the first difference in view, including when one side ends here.
+  const preview = (value: string[]) => {
+    if (value.length <= 60)
+      return value.join('')
+    const start = Math.max(0, at - 20)
+    const end = start + (start ? 58 : 59)
+    return (start ? '…' : '') + value.slice(start, end).join('') + (end < value.length ? '…' : '')
+  }
+  return {
+    mine: preview(left),
+    theirs: preview(right),
+    comparison: { position: at + 1, mine: parts(left), theirs: parts(right) },
+  }
+}
 
 /** A value as the row of its setting has it. `undefined`: it is not of the kind of the setting. */
 function worded(setting: SettingItem, value: unknown): string | undefined {
@@ -107,13 +150,13 @@ function worded(setting: SettingItem, value: unknown): string | undefined {
     return undefined
   if (value === '')
     return '（空）'
-  return cut(setting.labels && Object.hasOwn(setting.labels, value) ? setting.labels[value]! : value)
+  return setting.labels && Object.hasOwn(setting.labels, value) ? setting.labels[value]! : value
 }
 
 function shown(file: string, setting: SettingItem | undefined, value: unknown): string {
   if (value === undefined)
     return file === 'settings.json' || file === LEGACY_NAMES['settings.json'] ? '（回到默认）' : '（删掉了）'
-  return (setting && worded(setting, value)) ?? cut(JSON.stringify(value))
+  return (setting && worded(setting, value)) ?? JSON.stringify(value)
 }
 
 export function conflictRows(conflicts: readonly ShownConflict[]): SyncPanel['conflicts'] {
@@ -125,8 +168,7 @@ export function conflictRows(conflicts: readonly ShownConflict[]): SyncPanel['co
       id: item.id,
       file: fileName(item.file),
       item: setting?.label ?? item.path.join(' › '),
-      mine: shown(item.file, setting, item.mine),
-      theirs: shown(item.file, setting, item.theirs),
+      ...compare(shown(item.file, setting, item.mine), shown(item.file, setting, item.theirs)),
     }
   })
 }
