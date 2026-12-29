@@ -39,6 +39,38 @@ Run each command three times and take the run with the middle `每帧毫秒数` 
 A result has the model of the hardware, the refresh rate, the source of power, the commit, and the time. It has
 no host name. `--machine <name>` adds a name for two machines of one model.
 
+## Locate a slow frame
+
+Add `--actions` to draw a fixed sequence after the two baseline sections. It takes about 16 extra
+seconds, independent of `--seconds`. Use `--hidden` to run without showing the window. This keeps
+background throttling off. Compare runs with the same window mode.
+
+```sh
+npm run measure:stage -- --hidden --scale 0.6 --json ~/natsume-measure/baseline.json
+npm run measure:stage -- --hidden --actions --scale 0.6 --json ~/natsume-measure/actions-1.json --compare ~/natsume-measure/baseline.json
+```
+
+Repeat the second command twice with fresh output names. Keep all three reports, the full commit
+from `git rev-parse HEAD`, and the same machine, power source, scale and refresh rate. Check
+`meta` on each run. To compare diagnostics, pass the first action report to `--compare`.
+Older reports without `actions` still work. Omit `--actions` when measuring a checkout that predates
+frame events. The existing sections and release gates are independent of the action run.
+
+The script turns through six views, picks her up, throws and catches her, throws her again through
+landing, sits her down, stands her up, then starts and stops a synthetic beat. It drives stage messages
+without moving the desktop window or capturing audio. The optional `actions` object gives overall and
+per-action counts, nearest-rank P95, P99 and maxima in milliseconds.
+
+- `intervalMs` measures time between completed stage draws. The action is the one requested for the
+  ending frame, including the first frame after a switch. This measures renderer cadence, not hardware
+  presentation time.
+- `renderMs` measures the work of one stage draw, including animation and submission to the renderer.
+  A long gap with a short draw warrants checking scheduling and message handling.
+- `longest` records the action, elapsed time since the first draw, pace, target interval and draw cost.
+  The previous draw sets the target from the actual display stride and governor rates. A gap over
+  1.5 times that target counts toward `late`. Normal rest intervals stay in the distribution.
+  `worstDelay` records the largest excess among late frames, or is null.
+
 ## The gates
 
 The exit code is not 0, and the failed items are named, when:

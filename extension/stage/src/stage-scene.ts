@@ -60,8 +60,8 @@ import { createEyelid } from './face-life'
 import { createFrameLoop } from './frame-loop'
 import type { Ledger, StageFacts } from './stage-ledger'
 import { createLedger } from './stage-ledger'
-import { paceOf } from './frame-rate'
-import { createMeter, STATS_EVENT, STATS_REPORT_EVENT } from './frame-stats'
+import { paceOf, strideOf } from './frame-rate'
+import { createMeter, FRAME_EVENT, STATS_EVENT, STATS_REPORT_EVENT } from './frame-stats'
 import { createGovernor, RATES } from './governor'
 import { createGroove } from './groove'
 import { DAY_TINT, hourOf, tintAt } from './light'
@@ -486,9 +486,17 @@ export class StageScene {
   /** How far her lean has taken her face to the side, in whole points. */
   private faceShift = 0
   /** What a frame is made of, for the preview. It is off in the extension. See `frame-stats.ts`. */
+  private traceFrames = false
   private readonly meter = createMeter({
     now: () => performance.now(),
     mark: (name, start, end) => {
+      if (this.traceFrames && name === 'frame') {
+        const hz = this.loop.hertz
+        const budgetMs = 1000 * strideOf(this.pace, hz, this.rates) / hz
+        window.dispatchEvent(new CustomEvent(FRAME_EVENT, {
+          detail: { end, renderMs: end - start, pace: this.pace, budgetMs },
+        }))
+      }
       performance.measure(`natsume:${name}`, { start, end })
       // A recording of the profiler has it by now. The page does not keep a list that only grows.
       performance.clearMeasures(`natsume:${name}`)
@@ -496,7 +504,9 @@ export class StageScene {
   })
 
   private readonly onStats = (event: Event): void => {
-    this.meter.on = (event as CustomEvent<unknown>).detail === true
+    const detail = (event as CustomEvent<unknown>).detail
+    this.traceFrames = detail === 'frames'
+    this.meter.on = detail === true || this.traceFrames
     this.loop.wake()
   }
 

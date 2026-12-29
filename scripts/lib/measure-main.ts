@@ -5,6 +5,7 @@
 
 import type { StageInbound, StageStats } from '../../extension/shared/messages'
 
+import type { ActionFrame } from './action-frames'
 import type { Section } from './measure-report'
 
 import { writeFileSync } from 'node:fs'
@@ -16,6 +17,8 @@ import { app, BrowserWindow, screen } from 'electron'
 import { systemClock } from '../../extension/main/ports'
 import { STAGE_WINDOW_OPTIONS } from '../../extension/main/stage-window'
 import { windowSizeFor } from '../../extension/shared/stage-frame'
+import { actionLines, actionReport } from './action-frames'
+import { ACTION_CODE, ACTION_MS } from './action-steps'
 import { cpuShares } from './cpu-sample'
 import { footprintsOf, lookTable, lookTimes } from './measure-host'
 import { BREATHING, frameFacts, GPU, HER, rowLines, rowsOf, USUAL } from './measure-report'
@@ -46,7 +49,9 @@ const ACCOUNT_CODE = `new Promise((resolve) => {
 })`
 
 async function main(): Promise<void> {
-  const { url, seconds, scale, budgetMs, resultPath } = JSON.parse(process.argv.at(-1)!) as { url: string, seconds: number, scale: number, budgetMs: number, resultPath: string }
+  const { url, seconds, scale, budgetMs, resultPath, actions, hidden } = JSON.parse(process.argv.at(-1)!) as {
+    url: string, seconds: number, scale: number, budgetMs: number, resultPath: string, actions?: boolean, hidden?: boolean
+  }
   await app.whenReady()
   setTimeout(() => {
     console.error('\n时间到了还没量完，停在这里。上面印出来的结果有效。')
@@ -58,9 +63,9 @@ async function main(): Promise<void> {
     ...windowSizeFor(scale),
     // A plain window of its own: no panel, and no preload, for the page has the stand-in of the preview.
     type: undefined,
-    show: true,
+    show: !hidden,
     alwaysOnTop: true,
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: !hidden },
   })
   let askedAt = performance.now()
   window.webContents.session.webRequest.onCompleted(() => {
@@ -142,7 +147,17 @@ async function main(): Promise<void> {
   console.info(`主屏 ${screen.getPrimaryDisplay().displayFrequency} Hz，缩放 ${scale}，每段量 ${seconds} 秒。百分比按单核算。`)
   await measure(BREATHING, false)
   await measure(USUAL, true)
-  writeFileSync(resultPath, JSON.stringify({ hertz: screen.getPrimaryDisplay().displayFrequency, sections }))
+  let report: ReturnType<typeof actionReport> | undefined
+  if (actions) {
+    console.info(`\n开始量固定动作，约 ${ACTION_MS / 1000} 秒……`)
+    await send({ v: 1, type: 'perform.stop' })
+    await send({ v: 1, type: 'motion.set', state: 'standing' })
+    await send({ v: 1, type: 'facing.set', degrees: 0 })
+    await sleep(SETTLE_MS)
+    report = actionReport(await page<ActionFrame[]>(ACTION_CODE, ACTION_MS + PAGE_MS))
+    console.info(actionLines(report).join('\n'))
+  }
+  writeFileSync(resultPath, JSON.stringify({ hertz: screen.getPrimaryDisplay().displayFrequency, sections, actions: report }))
   console.info('\n量完了。')
   app.exit(0)
 }
