@@ -90,7 +90,7 @@
   "osu.chat": {"kind": "bool", "rank": 45, "order": 23},
   "osu.launcher": {"kind": "bool", "rank": 45, "order": 24},
   "desktop.drag": {"kind": "bool", "rank": 45, "order": 25, "default": true},
-  "desktop.focusMode": {"kind": "bool", "rank": 45, "order": 26, "label": "陪你专注", "help": "口令「专注半小时」开始；专注时她不溜达不开口，到点问你推进了多少", "default": true},
+  "desktop.focusMode": {"kind": "bool", "rank": 45, "order": 26, "label": "陪你专注", "help": "口令「专注半小时」开始；专注时她不溜达不开口，到点问你做到哪儿了", "default": true},
   "desktop.faceMouse": {"kind": "bool", "rank": 45, "order": 27, "default": true},
   "desktop.rain": {"kind": "bool", "rank": 45, "order": 28, "default": true},
   "desktop.perApp": {"kind": "bool", "rank": 45, "order": 29, "label": "按应用换方式", "help": "游戏、微信有自己的规矩，不在这张表里", "default": true},
