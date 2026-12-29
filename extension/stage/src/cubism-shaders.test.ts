@@ -16,6 +16,10 @@ function model() {
   renderer.setIsPremultipliedAlpha(true)
   renderer.getModel = fakeSheenParts().getModel
   renderer.drawModel = () => renderer.drawMesh(0, 3, 3, new Uint16Array([0, 1, 2]), new Float32Array(6), new Float32Array(6), 1, 0, false, 0)
+  return viewOf(renderer)
+}
+
+function viewOf(renderer: InstanceType<typeof Renderer>) {
   const internal = Object.assign(Object.create(cubism.Cubism4InternalModel.prototype), {
     renderer, drawingMatrix: new Matrix(), updateTransform() {},
   })
@@ -30,6 +34,138 @@ function model() {
   }
   return { draw, start, renderer }
 }
+
+// Each pair is an eye mask and its clipped lashes. The second eye in B makes
+// Cubism allocate a different channel for the lashes we switch back from.
+function eyes(gl: WebGLRenderingContext, shapes: Float32Array[]) {
+  const renderer = new Renderer()
+  renderer.setIsPremultipliedAlpha(true)
+  const meshes = [...shapes, ...shapes]
+  const textures = meshes.map(() => gl.createTexture()!)
+  textures.forEach((texture, i) => renderer.bindTexture(i, texture))
+  const masks = meshes.map((_, i) => i < shapes.length ? [] : [i - shapes.length])
+  const indices = meshes.map(points => new Uint16Array(points.length === 6 ? [0, 1, 2] : [0, 1, 2, 0, 2, 3]))
+  renderer.initialize({
+    ...fakeSheenParts().getModel(),
+    isUsingMasking: () => true,
+    getDrawableCount: () => meshes.length,
+    getDrawableMasks: () => masks,
+    getDrawableMaskCounts: () => masks.map(mask => mask.length),
+    getDrawableRenderOrders: () => meshes.map((_, i) => i),
+    getDrawableDynamicFlagVertexPositionsDidChange: () => true,
+    getDrawableDynamicFlagIsVisible: (i: number) => masks[i].length > 0,
+    getDrawableTextureIndices: (i: number) => i,
+    getDrawableVertexCount: (i: number) => meshes[i].length / 2,
+    getDrawableVertices: (i: number) => meshes[i],
+    getDrawableVertexUvs: (i: number) => new Float32Array(meshes[i].length),
+    getDrawableVertexIndexCount: (i: number) => indices[i].length,
+    getDrawableVertexIndices: (i: number) => indices[i],
+    getDrawableCulling: () => false,
+    getDrawableOpacity: () => 1,
+    getDrawableBlendMode: () => 0,
+    getDrawableInvertedMaskBit: (i: number) => shapes.length === 2 && i === shapes.length,
+  })
+  return { ...viewOf(renderer), textures, indices, meshes }
+}
+
+it('shares programs but restores the eye mask and clipped lashes across A, B, A', () => {
+  const { gl, calls, of } = fakeGl()
+  gl.createTexture = () => ({} as WebGLTexture)
+  gl.createFramebuffer = () => ({} as WebGLFramebuffer)
+  gl.getParameter = () => null
+  const attachments = new Map<unknown, unknown>()
+  const a = eyes(gl, [new Float32Array([1, 1, 2, 1, 1, 2])])
+  const b = eyes(gl, [new Float32Array([2, 1, 3, 1, 2, 2]), new Float32Array([4, 2, 6, 2, 6, 4, 4, 4])])
+
+  function draw(view: ReturnType<typeof eyes>) {
+    const from = calls.length
+    view.draw(gl, 1)
+    // Track the texture attached to each mask framebuffer, including on return to A.
+    const frame = calls.slice(from)
+    let framebuffer: unknown = null
+    const draws: { end: number, framebuffer: unknown }[] = []
+    frame.forEach(([name, args], end) => {
+      if (name === 'bindFramebuffer')
+        framebuffer = args[1]
+      if (name === 'framebufferTexture2D')
+        attachments.set(framebuffer, args[3])
+      if (name === 'drawElements')
+        draws.push({ end, framebuffer })
+    })
+    expect(draws).toHaveLength(view.meshes.length)
+    const target = attachments.get(draws[0].framebuffer)
+    expect(target).toBeTruthy()
+    const passes = draws.map(({ end, framebuffer }, i) => {
+      // The draw's program binding separates its texture writes from allocation.
+      const start = frame.slice(0, end).findLastIndex(([name]) => name === 'useProgram')
+      const commands = frame.slice(start, end + 1)
+      const args = (name: string) => commands.filter(([op]) => op === name).map(([, values]) => values)
+      const mask = i < draws.length / 2
+      const channel = i % (draws.length / 2)
+      expect(args('activeTexture').flat()).toEqual(mask ? [gl.TEXTURE0] : [gl.TEXTURE1, gl.TEXTURE0])
+      const binds = args('bindTexture')
+      expect(binds).toHaveLength(mask ? 1 : 2)
+      expect(binds.at(-1)![1]).toBe(view.textures[i])
+      if (mask) {
+        expect(attachments.get(framebuffer)).toBe(target)
+      }
+      else {
+        expect(framebuffer).toBeNull()
+        expect(binds[0]![1]).toBe(target)
+        expect(args('uniform1i')).toContainEqual(['s_texture1', 1])
+      }
+      expect(args('uniform1i')).toContainEqual(['s_texture0', 0])
+      const flag = channel === 0 ? [1, 0, 0, 0] : [0, 1, 0, 0]
+      expect(args('uniform4f')).toContainEqual(['u_channelFlag', ...flag])
+      const clip = args('uniformMatrix4fv').find(([key]) => key === 'u_clipMatrix')!
+      expect(clip[1]).toBe(false)
+      const matrix = (clip[2] as Float32Array).slice()
+      // The center of the clipped bounds maps to the center of the mask
+      // in clip space for the mask pass and in texture space for the lashes.
+      const points = view.meshes[i]
+      for (const axis of [0, 1]) {
+        const coords = points.filter((_, j) => j % 2 === axis)
+        const center = (Math.min(...coords) + Math.max(...coords)) / 2
+        expect(matrix[axis * 5] * center + matrix[12 + axis]).toBeCloseTo(mask ? 0 : 0.5)
+      }
+      expect(args('bufferData')).toContainEqual([gl.ARRAY_BUFFER, points, gl.DYNAMIC_DRAW])
+      expect(args('bufferData')).toContainEqual([gl.ELEMENT_ARRAY_BUFFER, view.indices[i], gl.DYNAMIC_DRAW])
+      expect(args('drawElements')).toEqual([[gl.TRIANGLES, view.indices[i].length, gl.UNSIGNED_SHORT, 0]])
+      const program = args('useProgram')[0][0]
+      const fragment = of('attachShader').find(([p, shader]) =>
+        p === program && (shader as WebGLShader & { type: number }).type === gl.FRAGMENT_SHADER)
+      const source = of('shaderSource').find(([shader]) => shader === fragment?.[1])?.[1]
+      const inverted = view === b && i === 2
+      const shaderName = mask ? 'fragmentShaderSrcsetupMask'
+        : inverted ? 'fragmentShaderSrcMaskInvertedPremultipliedAlpha' : 'fragmentShaderSrcMaskPremultipliedAlpha'
+      expect(source).toEqual(expect.any(String))
+      expect(source).toBe(Reflect.get(cubism, shaderName))
+      return { program, matrix }
+    })
+    return { target, passes }
+  }
+
+  const first = draw(a)
+  const other = draw(b)
+  const back = draw(a)
+  expect(attachments.size).toBe(2)
+  expect(other.target).not.toBe(first.target)
+  expect(back.target).toBe(first.target)
+  expect(back.passes.map(p => p.matrix)).toEqual(first.passes.map(p => p.matrix))
+  expect(other.passes[1].matrix).not.toEqual(first.passes[0].matrix)
+  expect(other.passes[3].matrix).not.toEqual(first.passes[1].matrix)
+
+  // With the previous patch the GL arguments above still match, but a second set is linked.
+  expect(of('linkProgram')).toHaveLength(4)
+  const [mask, lashes] = first.passes
+  expect(mask.program).not.toBe(lashes.program)
+  expect(other.passes[0].program).toBe(mask.program)
+  expect(other.passes[1].program).toBe(mask.program)
+  expect(other.passes[2].program).not.toBe(lashes.program) // inverted mask
+  expect(other.passes[3].program).toBe(lashes.program)
+  expect(back.passes[0].program).toBe(mask.program)
+  expect(back.passes[1].program).toBe(lashes.program)
+})
 
 it('initializes each model but builds the four programs just once for six views', () => {
   const { gl, of } = fakeGl()
@@ -135,12 +271,18 @@ it.each(['compile', 'link'])('retries after a %s failure without using incomplet
   const options = { unlinked: failure === 'link', uncompiled: failure === 'compile' ? 'FRAGMENT_SHADER' as const : undefined }
   const { gl, of } = fakeGl(options)
   const view = model()
-  expect(() => view.draw(gl, 1)).toThrow()
+  expect(() => view.draw(gl, 1)).toThrow('Cubism shader program unavailable')
+  expect(of('getShaderParameter').length).toBeGreaterThan(0)
+  expect(of('linkProgram')).toHaveLength(failure === 'compile' ? 0 : 4)
+  expect(of('useProgram')).toHaveLength(0)
   expect(of('drawElements')).toHaveLength(0)
   expect(of('deleteProgram')).toHaveLength(of('createProgram').length)
   options.unlinked = false
   options.uncompiled = undefined
   view.draw(gl, 1)
   expect(of('drawElements')).toHaveLength(1)
-  expect(of('useProgram')[0]![0]).toBeTruthy()
+  const retried = of('useProgram')[0]![0]
+  expect(retried).toBeTruthy()
+  expect(of('deleteProgram').map(([program]) => program)).not.toContain(retried)
+  expect(of('linkProgram').map(([program]) => program)).toContain(retried)
 })
