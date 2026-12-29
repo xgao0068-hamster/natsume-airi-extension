@@ -566,9 +566,9 @@ private func focused() -> Target? {
     return Target(pid: pid, window: window, field: field, application: application.localizedName ?? "")
 }
 
-// The input reader can revoke a copy even while the main thread is inside a data provider.
+// The input reader and the panel can both revoke a copy during a provider read.
 // Never hold this lock across a pasteboard call. Only the request number goes on the main queue.
-private final class CopyRequests {
+private final class CopyRequests: @unchecked Sendable {
     private let lock = NSLock()
     private var panel: Int?
     private var request: Command?
@@ -621,7 +621,8 @@ private let copies = CopyRequests()
 private final class Desk {
     private var targets: [Int: Target] = [:]
     private var lastTarget: Int = 0
-    private var snapshots: [Int: [[(NSPasteboard.PasteboardType, Data)]]] = [:]
+    private typealias Items = [[(NSPasteboard.PasteboardType, Data)]]
+    private var snapshots: [Int: Items] = [:]
     private var ownedChanges: [Int: Int] = [:]
     private var lastSnapshot: Int = 0
 
@@ -646,10 +647,8 @@ private final class Desk {
     var count: Int { return NSPasteboard.general.changeCount }
 
     // Every item with every type. `nil` when one cannot be read or the clipboard changed meanwhile.
-    func save(whileValid: () -> Bool = { true }) -> (number: Int, count: Int)? {
-        let board: NSPasteboard = NSPasteboard.general
-        let before: Int = board.changeCount
-        var items: [[(NSPasteboard.PasteboardType, Data)]] = []
+    private static func read(_ board: NSPasteboard, whileValid: () -> Bool) -> Items? {
+        var items: Items = []
         guard let contents = board.pasteboardItems else { return nil }
         for item in contents {
             var copy: [(NSPasteboard.PasteboardType, Data)] = []
@@ -659,10 +658,20 @@ private final class Desk {
             }
             items.append(copy)
         }
-        guard board.changeCount == before else { return nil }
+        return items
+    }
+
+    private func store(_ items: Items) -> Int {
         lastSnapshot += 1
         snapshots[lastSnapshot] = items
-        return (number: lastSnapshot, count: before)
+        return lastSnapshot
+    }
+
+    func save() -> (number: Int, count: Int)? {
+        let board = NSPasteboard.general
+        let before = board.changeCount
+        guard let items = Self.read(board, whileValid: { true }), board.changeCount == before else { return nil }
+        return (number: store(items), count: before)
     }
 
     // Only automatic paste may use the temporary write path.
@@ -678,7 +687,39 @@ private final class Desk {
     // A lost reply must not turn a retry into another write over a subsequent user copy.
     private var copied: (panel: Int, count: Int)?
 
-    func copy(_ id: Int) -> Int? {
+    private static let reader = DispatchQueue(label: "dictation.copy")
+    @MainActor private var reading = false
+    @MainActor private var nextRead: CheckedContinuation<Bool, Never>?
+
+    // Keep at most one retry behind a stalled provider. Only value data returns to the UI.
+    @MainActor private func prepare(_ id: Int, before: Int) async -> Items? {
+        if reading {
+            let proceed = await withCheckedContinuation { continuation in
+                nextRead?.resume(returning: false)
+                nextRead = continuation
+            }
+            guard proceed else { return nil }
+        }
+        reading = true
+        defer {
+            reading = nextRead != nil
+            nextRead?.resume(returning: true)
+            nextRead = nil
+        }
+        return await withCheckedContinuation { continuation in
+            Self.reader.async {
+                let items: Items? = autoreleasepool {
+                    guard copies.current(id) != nil else { return nil }
+                    let board = NSPasteboard.general
+                    guard board.changeCount == before else { return nil }
+                    return Desk.read(board) { copies.current(id) != nil }
+                }
+                DispatchQueue.main.async { continuation.resume(returning: items) }
+            }
+        }
+    }
+
+    @MainActor func copy(_ id: Int) async -> Int? {
         guard let panel = copies.current(id)?.panel else { return nil }
         defer { _ = copies.current(id, consume: true) }
         if let prior = copied, prior.panel == panel {
@@ -688,16 +729,18 @@ private final class Desk {
             return nil
         }
         let before = count
-        let saved = save { copies.current(id) != nil }
-        defer { if let saved = saved { drop(saved.number) } }
+        let items = await prepare(id, before: before)
+        guard copies.current(id)?.panel == panel else { return nil }
+        let saved = items.map(store)
+        defer { if let saved = saved { drop(saved) } }
         // An explicit copy may replace unreadable data, but never a new copy made during save().
         let item = NSPasteboardItem()
         guard let text = copies.current(id)?.text, item.setString(text, forType: .string),
               count == before, copies.current(id, consume: true) != nil else { return nil }
         // Consuming the request commits the replacement. A later cancel cannot undo it.
-        let result = replace(item, number: saved?.number)
+        let result = replace(item, number: saved)
         if let result = result { copied = (panel, result) }
-        else if let saved = saved { _ = restore(saved.number) }
+        else if let saved = saved { _ = restore(saved) }
         return result
     }
 
@@ -763,8 +806,8 @@ private final class Screen {
         emit(packet)
     }
 
-    func copy(_ id: Int) {
-        if let count = desk.copy(id) {
+    @MainActor func copy(_ id: Int) async {
+        if let count = await desk.copy(id) {
             answer(id, ["count": count])
         } else {
             answer(id, [:])
@@ -854,7 +897,7 @@ DispatchQueue.global().async {
         guard let command: Command = try? decoder.decode(Command.self, from: Data(line.utf8)) else { continue }
         copies.receive(command)
         if command.action == "copy", let id = command.id {
-            DispatchQueue.main.async { screen?.copy(id) }
+            Task { @MainActor in await screen?.copy(id) }
         } else if command.action != "cancelCopy" {
             DispatchQueue.main.async { screen?.handle(command) }
         }

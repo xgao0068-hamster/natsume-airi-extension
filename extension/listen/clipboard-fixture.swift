@@ -74,7 +74,7 @@ func begin(panel: Int? = nil, seconds: Double = 3) -> Int {
     return sequence
 }
 
-func manual() -> Bool { desk.copy(begin()) != nil }
+@MainActor func manual() async -> Bool { await desk.copy(begin()) != nil }
 var failures: [String] = []
 func check(_ result: Bool, _ name: String) {
     if !result { failures.append(name) }
@@ -82,25 +82,25 @@ func check(_ result: Bool, _ name: String) {
 
 board.copy("old")
 board.pasteboardItems?.first?.onRead = { Thread.sleep(forTimeInterval: 5) }
-check(!manual() && board.text == "old", "slow read past the three-second deadline")
+check(!(await manual()) && board.text == "old", "slow read past the three-second deadline")
 
 let queued = begin(seconds: -1)
-check(desk.copy(queued) == nil && board.text == "old", "expired before dispatch")
+check(await desk.copy(queued) == nil && board.text == "old", "expired before dispatch")
 check(desk.write(words, expected: nil, snapshot: nil) == nil, "unscoped manual write")
 
 let cancelled = begin()
 receive(["do": "pendingClose"])
-check(desk.copy(cancelled) == nil && board.text == "old", "closed before dispatch")
+check(await desk.copy(cancelled) == nil && board.text == "old", "closed before dispatch")
 
 for action in ["pendingClose", "pending", "cancelCopy", "click"] {
     board.copy("old")
     let id = begin()
     let before = board.changeCount
     board.pasteboardItems?.first?.onRead = {
-        if action == "click" { copies.close(id) }
+        if action == "click" { DispatchQueue.main.async { copies.close(id) } }
         else { receive(["do": action, "panel": 999, "buttons": true, "id": id]) }
     }
-    check(desk.copy(id) == nil && board.changeCount == before, "revoked during read: \(action)")
+    check(await desk.copy(id) == nil && board.changeCount == before, "revoked during read: \(action)")
     check(copies.current(id) == nil, "request released")
 }
 
@@ -108,36 +108,37 @@ board.copy("old")
 let stale = begin()
 let retry = begin(panel: stale)
 receive(["do": "cancelCopy", "id": stale])
-check(desk.copy(stale) == nil && desk.copy(retry) != nil && board.text == words, "only latest attempt")
+check(await desk.copy(stale) == nil, "stale attempt")
+check(await desk.copy(retry) != nil && board.text == words, "only latest attempt")
 let written = board.changeCount
-check(desk.copy(begin(panel: stale)) == written && board.changeCount == written, "lost reply, no second write")
+check(await desk.copy(begin(panel: stale)) == written && board.changeCount == written, "lost reply, no second write")
 board.copy("new")
-check(desk.copy(retry) == nil && board.text == "new", "duplicate dispatch")
+check(await desk.copy(retry) == nil && board.text == "new", "duplicate dispatch")
 let late = begin(panel: stale)
-check(desk.copy(late) == nil && board.text == "new", "retry after lost success cannot overwrite")
+check(await desk.copy(late) == nil && board.text == "new", "retry after lost success cannot overwrite")
 
 board.pasteboardItems = nil
 check(desk.save() == nil, "automatic copy requires readable items")
 check(desk.write(words, expected: board.changeCount, snapshot: nil) == nil, "no automatic fallback")
-check(manual() && board.text == words, "manual copy with unavailable items")
+check(await manual() && board.text == words, "manual copy with unavailable items")
 
 board.copy("old")
 board.pasteboardItems?.first?.readable = false
 check(desk.save() == nil, "automatic copy requires every type")
-check(manual() && board.text == words, "manual copy with unreadable data")
+check(await manual() && board.text == words, "manual copy with unreadable data")
 
 for readable in [true, false] {
     board.copy("old")
     board.pasteboardItems?.first?.readable = readable
     board.pasteboardItems?.first?.onRead = { board.copy("new") }
-    check(!manual() && board.text == "new", "copy during snapshot, readable \(readable)")
+    check(!(await manual()) && board.text == "new", "copy during snapshot, readable \(readable)")
 }
 
 board.copy("old")
 board.rejectNext = true
 let rejected = begin()
-check(desk.copy(rejected) == nil && board.text == "old", "restore after rejected manual copy")
-check(desk.copy(begin(panel: rejected)) != nil && board.text == words, "retry manual copy")
+check(await desk.copy(rejected) == nil && board.text == "old", "restore after rejected manual copy")
+check(await desk.copy(begin(panel: rejected)) != nil && board.text == words, "retry manual copy")
 
 board.copy("original")
 let original = desk.save()!
@@ -162,4 +163,56 @@ let empty = desk.save()!
 check(desk.write(words, expected: empty.count, snapshot: empty.number) != nil, "temporary write")
 check(desk.restore(empty.number) && board.pasteboardItems?.isEmpty == true, "restore empty clipboard")
 desk.drop(empty.number)
+
+// Simulate a provider that holds the read for two seconds. Deliver the button on the UI queue.
+for cancel in [true, false] {
+    board.copy("old")
+    let before = board.changeCount
+    let id = begin()
+    let release = DispatchSemaphore(value: 0)
+    var responsive = false
+    board.pasteboardItems?.first?.onRead = {
+        let start = DispatchTime.now()
+        DispatchQueue.main.asyncAfter(deadline: start + 0.5) {
+            responsive = DispatchTime.now() < start + 1
+            if cancel { copies.close(id) }
+        }
+        DispatchQueue.global().asyncAfter(deadline: start + 2) { release.signal() }
+        release.wait()
+    }
+    let result = await desk.copy(id)
+    check(responsive, "main queue responsive during provider read")
+    if cancel {
+        check(result == nil && board.changeCount == before && board.text == "old", "main queue cancellation")
+    } else {
+        check(result != nil && board.changeCount == before + 1 && board.text == words, "slow valid copy")
+    }
+}
+
+// While a provider stalls, superseded retries must finish without waiting for its release.
+board.copy("old")
+let gate = DispatchSemaphore(value: 0)
+let stalled = begin()
+let originalItem = board.pasteboardItems!.first!
+var active: Task<Int?, Never>!
+await withCheckedContinuation { started in
+    originalItem.onRead = {
+        originalItem.onRead = nil
+        started.resume()
+        _ = gate.wait(timeout: .now() + 2)
+    }
+    active = Task { @MainActor in await desk.copy(stalled) }
+}
+let waitStart = DispatchTime.now()
+let replacement = begin()
+let waiting = Task { @MainActor in await desk.copy(replacement) }
+await Task.yield()
+let newest = begin()
+let latest = Task { @MainActor in await desk.copy(newest) }
+check(await waiting.value == nil, "superseded retry")
+check(DispatchTime.now() < waitStart + 1, "retry released before provider")
+gate.signal()
+check(await active.value == nil, "stalled request revoked")
+check(await latest.value != nil && board.text == words, "latest retry completes")
+
 print(failures.isEmpty ? "ok" : failures.joined(separator: ", "))
