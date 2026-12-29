@@ -107,12 +107,14 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
   let stopSources: (() => void)[] | undefined
   const send = (message: WatchOutbound): void => port.postMessage(message)
 
+  let beatEpoch = 0
+  let canFollow = false
   const beats = createBeats({
     time: system.time,
     listen: system.listenBeats,
     check: system.checkBeats,
-    beat: beat => send({ v: 1, type: 'desk.beat', ...(beat ? { beat } : {}) }),
-    state: state => send({ v: 1, type: 'desk.beat-state', ...state }),
+    beat: beat => send({ v: 1, type: 'desk.beat', epoch: beatEpoch, ...(beat ? { beat } : {}) }),
+    state: state => send({ v: 1, type: 'desk.beat-state', epoch: beatEpoch, ...state }),
   })
 
   const battery = (): void => {
@@ -180,6 +182,13 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       early.push(message)
       return
     }
+    if (message.type === 'desk.beats-allowed') {
+      beatEpoch = message.epoch
+      beats.allow(message.allowed)
+      if (message.allowed && canFollow)
+        void beats.check()
+      return
+    }
     if (message.type === 'desk.beats-check') {
       void beats.recheck()
       return
@@ -197,7 +206,10 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       beats.sync()
     if (message.type === 'desk.start') {
       // Said once at the start, so that a missing permission shows before the first song.
-      if (message.items.includes('music') || message.items.includes('osu'))
+      beatEpoch = message.epoch ?? 0
+      beats.allow(message.beatsAllowed ?? true)
+      canFollow = message.items.includes('music') || message.items.includes('osu')
+      if (canFollow)
         void beats.check()
       if (message.items.includes('battery') && batteryTimer === undefined) {
         battery()

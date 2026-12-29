@@ -19,6 +19,7 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     sources.set(name, { fact, gaveUp })
     return () => void sources.delete(name)
   }
+  const listenBeats = vi.fn((_line: (line: string) => void, ended: () => void) => ended)
   const checkBeats = vi.fn(async (): Promise<string | undefined> => undefined)
   const system: WatchSystem = {
     time,
@@ -43,7 +44,7 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     online: () => true,
     probe: async () => true,
     nowPlaying: async () => undefined,
-    listenBeats: () => () => {},
+    listenBeats,
     checkBeats,
     watchLog: (name, line, gaveUp) => source(`${name}-log`, line as (fact: never) => void, gaveUp),
     watchFolders: (ready, _changed, gaveUp) => source('folders', ready as (fact: never) => void, gaveUp),
@@ -67,7 +68,7 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     },
   }
   const running = startWatch({ postMessage: message => sent.push(message), on: (_event, on) => listener = on }, system)
-  return { sent, written, activation, time, running, sources, checkBeats, batteryReads: () => batteryReads, send: (data: unknown) => listener({ data }) }
+  return { sent, written, activation, time, running, sources, checkBeats, listenBeats, batteryReads: () => batteryReads, send: (data: unknown) => listener({ data }) }
 }
 
 describe('the watch process', () => {
@@ -79,7 +80,7 @@ describe('the watch process', () => {
       w.send({ v: 1, type: 'desk.beats-check' })
       expect(w.checkBeats).toHaveBeenCalledOnce()
       await vi.waitFor(() => expect(w.sent).toContainEqual({
-        v: 1, type: 'desk.beat-state', listening: false, permission: 'granted', failed: false,
+        v: 1, type: 'desk.beat-state', epoch: 0, listening: false, permission: 'granted', failed: false,
       }))
     }
     finally {
@@ -186,4 +187,22 @@ describe('the watch process', () => {
     expect(w.sent.filter(message => message.type !== 'desk.heartbeat')).toEqual([])
     w.running.stop()
   })
+})
+
+it('gates startup, manual checks and listening until the settings allow beats', async () => {
+  const w = world()
+  try {
+    await w.running.ready
+    w.send({ v: 1, type: 'desk.start', items: ['music'], beatsAllowed: false })
+    w.send({ v: 1, type: 'desk.beats-check' })
+    w.send({ v: 1, type: 'desk.beats', on: true })
+    w.time.advance(2)
+    expect(w.checkBeats).not.toHaveBeenCalled()
+    expect(w.listenBeats).not.toHaveBeenCalled()
+    w.send({ v: 1, type: 'desk.beats-allowed', allowed: true, epoch: 0 })
+    expect(w.checkBeats).toHaveBeenCalledOnce()
+  }
+  finally {
+    await w.running.stop()
+  }
 })

@@ -3229,4 +3229,37 @@ it('prevents native focus transfer only on the current page and keeps the line o
   eq(P.posted.length, 1);
 });
 
+it('sends shared motion settings as typed edits and offers no check while disabled', () => {
+  const P = boot();
+  const st = JSON.parse(JSON.stringify(STATE));
+  st.airi = true;
+  st.natsume.beatStatus = '已关闭';
+  const items = [
+    { key: 'motion.activity', label: '活跃程度', kind: 'enum', values: ['quiet', 'normal', 'lively'], labels: { quiet: '安静', normal: '普通', lively: '活泼' }, value: 'normal' },
+    { key: 'motion.followBeat', label: '跟着音乐动', kind: 'bool', value: false },
+  ];
+  for (const item of items) st.kinds[item.key] = item.kind;
+  st.pages.find(p => p.id === 'look').groups.push({
+    id: 'look.motion', name: '动作', items, entries: [...items.map(m => ({ key: m.key })), { block: 'natsume.beats' }],
+  });
+  P.load(st);
+  const h = P.page('外观与位置');
+  has(h, 'class="on">普通');
+  has(h, '已关闭');
+  ok(!h.includes('data-act="checkBeats"'));
+  P.click({ v: 'lively' }, 'motion.activity');
+  same(P.posted.pop(), { type: 'set', key: 'motion.activity', value: 'lively' });
+  P.click({ v: 'off' }, 'motion.followBeat');
+  same(P.posted.pop(), { type: 'set', key: 'motion.followBeat', value: false });
+  const button = { tagName: 'BUTTON', dataset: { v: 'off' }, parentElement: { dataset: { key: 'motion.followBeat' } } };
+  P.document.activeElement = button;
+  P.main.scrollTop = 123;
+  let restored = false;
+  P.document.querySelector = sel => sel === '.seg[data-key="motion.followBeat"] button[data-v="off"]'
+    ? { focus: options => { restored = options.preventScroll; } } : null;
+  P.load(st);
+  ok(restored);
+  eq(P.main.scrollTop, 123);
+});
+
 T.done();

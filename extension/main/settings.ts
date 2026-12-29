@@ -226,8 +226,9 @@ export class Settings {
     const path = join(folder, 'settings.json')
     const old = join(folder, LEGACY_NAMES['settings.json']!)
     const isFile = (file: string): Promise<boolean> => stat(file).then(info => info.isFile(), () => false)
-    const found = await isFile(path) ? { path } : await isFile(old) ? { path, read: old } : undefined
-    if (!found) {
+    // An existing, empty preferences folder can take its first non-default edit.
+    const found = !await isFile(path) && await isFile(old) ? { path, read: old } : { path }
+    if (!await stat(folder).then(info => info.isDirectory(), () => false)) {
       this.logger.info(logLine('settings-no-file', { see: 'docs/settings-sync.md' }))
       return
     }

@@ -20,7 +20,7 @@ function spot(x: number, extra: Partial<Place> = {}): Place {
 }
 
 /** She stands on the Dock edge with the middle of her body at 1100. The random numbers are all 0. */
-async function setup(places: Place[] = [spot(300)], stored: Partial<SpotFile> = {}) {
+async function setup(places: Place[] = [spot(300)], stored: Partial<SpotFile> = {}, random = () => 0) {
   const clock = new FakeClock()
   const start = new Date(2030, 0, 1, 10).getTime()
   const state = {
@@ -31,6 +31,7 @@ async function setup(places: Place[] = [spot(300)], stored: Partial<SpotFile> = 
     calm: false,
     fullscreen: false,
     engaged: false,
+    meeting: false,
     noWalk: false,
     attendedAt: Number.NEGATIVE_INFINITY,
     energy: 100,
@@ -44,7 +45,7 @@ async function setup(places: Place[] = [spot(300)], stored: Partial<SpotFile> = 
   const roaming = new Roaming({
     clock,
     guard: (_name, callback) => callback,
-    random: () => 0,
+    random,
     hour: () => state.hour,
     wall: () => start + clock.now(),
     idle: () => ({ ...state.idle }),
@@ -55,6 +56,7 @@ async function setup(places: Place[] = [spot(300)], stored: Partial<SpotFile> = 
     calm: () => state.calm,
     fullscreen: () => state.fullscreen,
     engaged: () => state.engaged,
+    meeting: () => state.meeting,
     noWalk: () => state.noWalk,
     attendedAt: () => state.attendedAt,
     energy: () => state.energy,
@@ -383,6 +385,18 @@ describe('a walk', () => {
     return t
   }
 
+  it('finishes the walk already sent and still yields in quiet mode', async () => {
+    const t = await onTheWay([spot(300), spot(1100)])
+    t.roaming.setActivity('quiet')
+    expect(t.sent.some(message => message.type === 'body.go-stop')).toBe(false)
+    t.state.figure.x = 240
+    t.arrive()
+    expect(t.roaming.status().last).toEqual({ why: 'bored', result: 'arrived' })
+    t.roaming.inTheWay()
+    expect(t.trip(5000)).toBe(true)
+    expect(t.roaming.status().last?.why).toBe('yield')
+  })
+
   it('counts as a trip, has the time that it takes, and ends like any other', async () => {
     const t = await onTheWay()
     expect(t.looks).toEqual([{ x: 300, y: 781 }])
@@ -464,4 +478,63 @@ describe('a walk', () => {
     expect(t.roaming.walk({ x: 200 })).toBe(true)
     expect(t.goes().at(-1)).toMatchObject({ on: 'here', x: 200 })
   })
+})
+
+it('withdraws a pending departure but keeps invited trips in quiet mode', async () => {
+  const t = await setup()
+  t.clock.advance(BORED_MIN_MS)
+  expect(t.count.depart).toBe(1)
+  t.roaming.setActivity('quiet')
+  t.state.energy = 0
+  t.clock.advance(60 * MINUTE)
+  expect(t.goes()).toHaveLength(0)
+  expect(t.roaming.moveNow()).toBe(true)
+  t.clock.advance(5000)
+  expect(t.goes()).toHaveLength(1)
+})
+
+it('counts successful departures between two simulated floor destinations over four hours', async () => {
+  for (const seconds of [3, 100]) {
+    const counts = []
+    for (const activity of ['quiet', 'normal', 'lively'] as const) {
+      let seed = 11
+      const t = await setup([spot(300), spot(1100)], {}, () => (seed = seed * 48_271 % 2_147_483_647) / 2_147_483_647)
+      t.state.idle.seconds = seconds
+      const times: number[] = []
+      const end = 240 * MINUTE
+      while (t.clock.now() < end) {
+        t.roaming.setActivity(activity)
+        if (!t.trip(Math.min(MINUTE, end - t.clock.now())))
+          continue
+        const x = t.goes().at(-1)!.x
+        expect(x).toBe(t.state.figure.x === 1040 ? 300 : 1100)
+        t.state.figure.x = x - 60
+        const now = t.clock.now()
+        expect(now - (times.at(-1) ?? 0)).toBeGreaterThanOrEqual((activity === 'lively' ? 15 : 20) * MINUTE)
+        expect(times.filter(at => now - at < 60 * MINUTE).length).toBeLessThan(seconds === 3 ? 2 : 6)
+        times.push(now)
+      }
+      counts.push(times.length)
+      t.state.calm = true
+      expect(t.tripsIn(30 * MINUTE)).toBe(0)
+    }
+    expect(counts[0]).toBe(0)
+    expect(counts[1]).toBeGreaterThan(0)
+    expect(counts[2]).toBeGreaterThanOrEqual(counts[1]!)
+    if (seconds === 100)
+      expect(counts[2]).toBeGreaterThan(counts[1]!)
+  }
+})
+
+it('defers extra trips until typing, meetings and full screen end', async () => {
+  const t = await setup()
+  t.roaming.setActivity('lively')
+  expect(t.tripsIn(30 * MINUTE)).toBe(0)
+  t.state.idle.seconds = 3
+  for (const key of ['meeting', 'fullscreen', 'engaged'] as const) {
+    t.state[key] = true
+    expect(t.tripsIn(30 * MINUTE)).toBe(0)
+    t.state[key] = false
+  }
+  expect(t.trip(5000)).toBe(true)
 })

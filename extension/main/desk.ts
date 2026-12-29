@@ -150,6 +150,8 @@ export class Desk {
   private readonly items: DeskItem[]
   private running: readonly DeskItem[] = []
   private beatsWanted = false
+  private beatsAllowed = true
+  private beatEpoch = 0
   private armed = false
   private armTimer: TimerHandle | undefined
   private tickTimer: TimerHandle | undefined
@@ -178,7 +180,8 @@ export class Desk {
     this.items = wantedItems(options.moved)
   }
 
-  start(): void {
+  start(beatsAllowed = true): void {
+    this.beatsAllowed = beatsAllowed
     if (this.items.length === 0 || !this.options.moved.has('voice'))
       return
     this.supervisor = new ProcessSupervisor('desk', watchOutboundChannel, 'desk.heartbeat', {
@@ -318,8 +321,22 @@ export class Desk {
     }
   }
 
+  allowBeats(allowed: boolean): void {
+    if (allowed === this.beatsAllowed)
+      return
+    this.beatsAllowed = allowed
+    if (!allowed) {
+      this.beatEpoch++
+      this.options.beatState(undefined)
+    }
+    this.send({ v: 1, type: 'desk.beats-allowed', allowed, epoch: this.beatEpoch })
+    if (allowed && this.beatsWanted)
+      this.send({ v: 1, type: 'desk.beats', on: true })
+  }
+
   checkBeats(): void {
-    this.send({ v: 1, type: 'desk.beats-check' })
+    if (this.beatsAllowed)
+      this.send({ v: 1, type: 'desk.beats-check' })
   }
 
   /** Asks the watch process for the beat, or no more. */
@@ -327,7 +344,8 @@ export class Desk {
     if (on === this.beatsWanted)
       return
     this.beatsWanted = on
-    this.send({ v: 1, type: 'desk.beats', on })
+    if (this.beatsAllowed)
+      this.send({ v: 1, type: 'desk.beats', on })
   }
 
   /** She speaks, or stopped: her own voice is not the song. */
@@ -422,8 +440,12 @@ export class Desk {
 
   private configureChild(): void {
     this.lastMain = ''
-    this.send({ v: 1, type: 'desk.start', items: this.items })
-    if (this.beatsWanted)
+    this.send({
+      v: 1, type: 'desk.start', items: this.items,
+      ...(!this.beatsAllowed ? { beatsAllowed: false } : {}),
+      ...(this.beatEpoch ? { epoch: this.beatEpoch } : {}),
+    })
+    if (this.beatsAllowed && this.beatsWanted)
       this.send({ v: 1, type: 'desk.beats', on: true })
     if (this.config)
       this.send({ v: 1, type: 'desk.config', config: this.config.config })
@@ -559,10 +581,13 @@ export class Desk {
         this.options.music(message.event)
         return
       case 'desk.beat':
-        this.options.beat(message.beat)
+        if (this.beatsAllowed && (message.epoch ?? 0) === this.beatEpoch)
+          this.options.beat(message.beat)
         return
       case 'desk.beat-state': {
-        const { v: _v, type: _type, ...state } = message
+        const { v: _v, type: _type, epoch, ...state } = message
+        if (!this.beatsAllowed || (epoch ?? 0) !== this.beatEpoch)
+          return
         this.options.beatState(state)
         return
       }

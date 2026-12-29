@@ -7,6 +7,7 @@
  */
 
 import type { Clock, Point, TimerHandle } from '../ports'
+import type { Activity } from '../../settings/apply'
 import type { IdleState } from './away'
 import type { CutePacing } from './cute'
 import type { Scene, Side, Step } from './scenes'
@@ -52,6 +53,7 @@ export interface LifeHost {
   wall: () => number
   posture: () => Posture
   calm: () => boolean
+  fullscreen?: () => boolean
   /** A song plays: she moves to it, and starts nothing else of her own. */
   listening?: () => boolean
   speaking: () => boolean
@@ -85,10 +87,13 @@ export class Life {
   private wakeTimer: TimerHandle | undefined
   /** When a greeting was taken in for a wake that has not begun. */
   private heldGreetingAt: number | undefined
+  private activity: Activity = 'normal'
+  private scenePlan?: { from: number, roll: number }
   private nextSceneAt = 0
   private idleReadAt = Number.NEGATIVE_INFINITY
   /** How long you have given no input, at the last look. */
   private stillMs = 0
+  private activeInput = false
   /** Until when she squats, while she does. */
   private squatUntil: number | undefined
   /** Whether she was asked to squat in this stretch without input. */
@@ -185,7 +190,7 @@ export class Life {
   start(): void {
     if (this.timer !== undefined)
       return
-    this.nextSceneAt = this.host.clock.now() + this.gap()
+    this.planScene(this.host.clock.now())
     this.arm()
   }
 
@@ -424,6 +429,7 @@ export class Life {
     const idle = this.host.idle()
     if (!idle)
       return
+    this.activeInput = idle.locked || idle.seconds < 2
     this.stillMs = idle.seconds * 1000
     if (this.stillMs < CROUCH_STILL_MS) {
       this.squatAsked = false
@@ -525,6 +531,9 @@ export class Life {
   private startDaily(now: number, posture: Posture): void {
     if (now < this.nextSceneAt)
       return
+    // Extra activity must not compete with input. Reuse the idle sample.
+    if (this.activity === 'lively' && (this.activeInput || this.host.meeting?.() || this.host.fullscreen?.()))
+      return
     const watched = this.attention.watchedMs(now)
     if (watched !== undefined && watched < WATCH_BEFORE_SCENE_MS)
       return
@@ -547,6 +556,7 @@ export class Life {
       random: this.host.random,
     })
     if (!scene) {
+      this.scenePlan = undefined
       this.nextSceneAt = now + SCENE_RETRY_MS
       return
     }
@@ -556,17 +566,28 @@ export class Life {
     this.counts.of.set(scene.name, (this.counts.of.get(scene.name) ?? 0) + 1)
     this.side = this.host.random() < 0.5 ? -1 : 1
     // A scene that is dropped half way counts too: the next one does not follow at once.
-    this.nextSceneAt = now + this.gap()
+    this.planScene(now)
     this.attention.release(now)
     this.runner.start(scene, { onDone: () => this.restAfterScene() })
   }
 
   private restAfterScene(): void {
-    this.nextSceneAt = this.host.clock.now() + this.gap()
+    this.planScene(this.host.clock.now())
   }
 
-  private gap(): number {
-    return SCENE_MIN_GAP_MS + this.host.random() * SCENE_GAP_SPREAD_MS
+  setActivity(activity: Activity): void {
+    if (this.activity === activity)
+      return
+    this.activity = activity
+    // Keep the same draw and starting time, including across rapid switches.
+    if (this.scenePlan)
+      this.planScene(this.scenePlan.from, this.scenePlan.roll)
+  }
+
+  private planScene(from: number, roll = this.host.random()): void {
+    this.scenePlan = { from, roll }
+    const scale = this.activity === 'quiet' ? 3 : this.activity === 'lively' ? 0.75 : 1
+    this.nextSceneAt = from + (SCENE_MIN_GAP_MS + roll * SCENE_GAP_SPREAD_MS) * scale
   }
 
   private sideOfPointer(): Side {

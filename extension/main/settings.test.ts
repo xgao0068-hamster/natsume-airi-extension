@@ -480,3 +480,18 @@ it('keeps beat updates out of the draw queue and samples current state on reopen
   await t.page({ type: 'ready' })
   expect(t.last().natsume.beatStatus).toBe(status)
 })
+
+it('can save the first choice in an empty preferences folder and restore it', async () => {
+  const t = await setup()
+  t.deps.prefsDir = t.folder
+  const seen: unknown[] = []
+  t.actions.values = values => seen.push(values)
+  const settings = await t.make()
+  expect(seen.at(-1)).toEqual({})
+  await settings.onPage({ type: 'set', key: 'motion.followBeat', value: false })
+  await settings.onPage({ type: 'set', key: 'motion.activity', value: 'lively' })
+  await settings.idle()
+  settings.stop()
+  await t.make()
+  expect(seen.at(-1)).toMatchObject({ 'motion.followBeat': false, 'motion.activity': 'lively' })
+})

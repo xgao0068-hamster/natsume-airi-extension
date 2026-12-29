@@ -18,7 +18,8 @@ const items = pipe(array(picklist(deskItems)), maxLength(deskItems.length))
 
 export const watchInboundSchema = variant('type', [
   /** Which watchers run. It is sent once. */
-  strictObject({ v: version, type: literal('desk.start'), items }),
+  strictObject({ v: version, type: literal('desk.start'), items, beatsAllowed: optional(boolean()), epoch: optional(id) }),
+  strictObject({ v: version, type: literal('desk.beats-allowed'), allowed: boolean(), epoch: id }),
   strictObject({ v: version, type: literal('desk.tick'), idle: pipe(number(), minValue(0)), locked: boolean() }),
   strictObject({ v: version, type: literal('desk.system'), event: picklist(['lock', 'unlock', 'suspend', 'resume', 'power']) }),
   /** What the main layer knows. `held`: the sender may not know yet what was taken over, so she waits. */
@@ -99,9 +100,9 @@ export const watchOutboundSchema = variant('type', [
   /** The screen of osu!, and what happened. `long`: the play took long. `move`: the setting `osuMove`. */
   strictObject({ v: version, type: literal('desk.osu'), screen: picklist(osuScreens), move: boolean(), cue: optional(picklist(osuCues)), long: optional(boolean()) }),
   /** The beat that is heard now. Without `beat` there is none that is clear. */
-  strictObject({ v: version, type: literal('desk.beat'), beat: optional(strictObject(beatEntries)) }),
+  strictObject({ v: version, type: literal('desk.beat'), epoch: optional(id), beat: optional(strictObject(beatEntries)) }),
   /** Whether the sound is listened to, and whether it may be. */
-  strictObject({ v: version, type: literal('desk.beat-state'), listening: boolean(), permission: picklist(beatPermissions), failed: boolean() }),
+  strictObject({ v: version, type: literal('desk.beat-state'), epoch: optional(id), listening: boolean(), permission: picklist(beatPermissions), failed: boolean() }),
   /** You picked an item of the menu bar menu. */
   strictObject({ v: version, type: literal('desk.pick'), id: menuIdSchema }),
   /** A small action without a line, by the name of a feedback of Hammerspoon. */

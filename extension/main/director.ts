@@ -5,6 +5,7 @@
  */
 
 import type { ActionName, FaceName, SymbolName, TriggerName } from '../shared'
+import type { Activity } from '../settings/apply'
 import type { IdleState } from './life/away'
 import type { PetPart } from './life/petting'
 import type { Clock, Point, TimerHandle } from './ports'
@@ -41,6 +42,7 @@ export interface DirectorOptions {
   calm: () => boolean
   /** The same for what she does with osu!: the game itself does not count. */
   calmInGame?: () => boolean
+  fullscreen?: () => boolean
   /** osu! is in front and she keeps you company: she blinks, although a game keeps her calm. */
   company?: () => boolean
   /** A song plays: no scene of her own and no nap. */
@@ -169,6 +171,7 @@ export class Director {
       wall: () => this.wall(),
       posture: () => this.body === 'landing' ? 'standing' : this.body,
       calm: options.calm,
+      fullscreen: options.fullscreen,
       speaking: () => this.speaking,
       reacting: () => this.reacting,
       attendedAt: () => this.attendedAt,
@@ -191,6 +194,10 @@ export class Director {
       || (this.options.meeting?.() !== true && this.cute.ready(action, this.wall())))
       return performance
     return { ...performance, action: olderAction(action) }
+  }
+
+  setActivity(activity: Activity): void {
+    this.life.setActivity(activity)
   }
 
   /** Her energy, from 0 to 100. */

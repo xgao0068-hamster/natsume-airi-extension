@@ -24,6 +24,8 @@ function setup(options: { hour?: number, random?: () => number, guard?: (name: s
   const state = {
     hour: options.hour ?? 10,
     calm: false,
+    meeting: false,
+    fullscreen: false,
     /** From her head, in points. Far away unless a test moves it. */
     pointer: { x: 2000, y: 0 },
     idle: { seconds: 0, locked: false },
@@ -44,6 +46,8 @@ function setup(options: { hour?: number, random?: () => number, guard?: (name: s
     clock,
     stage,
     calm: () => state.calm,
+    meeting: () => state.meeting,
+    fullscreen: () => state.fullscreen,
     random: options.random ?? (() => 0.5),
     hour: () => state.hour,
     wall: () => start + clock.now() + state.slept,
@@ -779,4 +783,56 @@ describe('a direction set by hand', () => {
     expect(t.director.scene).toBeUndefined()
     expect(t.director.facing).toBe(-45)
   })
+})
+
+it('changes a pending scene without rerolling or starving it on refresh', () => {
+  const t = setup({ random: () => 0 })
+  t.director.start()
+  t.state.idle.seconds = 3
+  for (let i = 0; i < 89; i++) {
+    t.director.setActivity('quiet')
+    t.director.setActivity('lively')
+    t.director.setActivity('lively')
+    t.clock.advance(1000)
+    expect(t.director.scene).toBeUndefined()
+  }
+  expect(scenes(t, 2000)).toHaveLength(1)
+})
+
+it('paces real daily scenes over four hours and preserves the default random sequence', () => {
+  const run = (activity?: 'quiet' | 'normal' | 'lively') => {
+    const t = setup({ random: seeded() })
+    t.state.idle.seconds = 3
+    t.director.start()
+    if (activity)
+      t.director.setActivity(activity)
+    const seen = scenes(t, 240 * 60_000)
+    const min = activity === 'quiet' ? 360_000 : activity === 'lively' ? 90_000 : 120_000
+    for (const [i, scene] of seen.entries()) {
+      const gap = scene.at - (seen[i - 1]?.at ?? 0)
+      expect(gap).toBeGreaterThanOrEqual(min)
+      expect(gap).toBeLessThanOrEqual(2 * min + 11_000)
+    }
+    t.state.calm = true
+    expect(scenes(t, 30 * 60_000)).toEqual([])
+    return seen
+  }
+  const normal = run('normal')
+  expect(run()).toEqual(normal)
+  expect(run('quiet').length).toBeLessThan(normal.length / 2)
+  expect(run('lively').length).toBeGreaterThan(normal.length)
+})
+
+it('defers extra scenes through typing, meetings and full screen', () => {
+  const t = setup()
+  t.director.setActivity('lively')
+  t.director.start()
+  expect(scenes(t, 300_000)).toEqual([])
+  t.state.idle.seconds = 3
+  for (const key of ['meeting', 'fullscreen'] as const) {
+    t.state[key] = true
+    expect(scenes(t, 300_000)).toEqual([])
+    t.state[key] = false
+  }
+  expect(scenes(t, 2000)).toHaveLength(1)
 })

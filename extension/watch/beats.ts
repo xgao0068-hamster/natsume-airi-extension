@@ -88,8 +88,10 @@ export interface BeatsDeps {
 export function createBeats(deps: BeatsDeps) {
   const tracker = new BeatTracker()
   const dynamics = new MusicDynamics()
+  let allowed = true
   let wanted = false
   let checking: Promise<void> | undefined
+  let draining: Promise<void> | undefined
   let manual = false
   let retryWanted = false
   let running: { stop: () => void, closing: boolean } | undefined
@@ -240,6 +242,10 @@ export function createBeats(deps: BeatsDeps) {
       startPending = running.closing
       return
     }
+    if (checking) {
+      startPending = true
+      return
+    }
     startPending = false
     let finish!: () => void
     closed = new Promise<void>((resolve) => { finish = resolve })
@@ -275,11 +281,23 @@ export function createBeats(deps: BeatsDeps) {
   }
 
   function check(recheck = false): Promise<void> {
+    if (!allowed)
+      return Promise.resolve()
     if (recheck) {
       manual = true
       retryWanted = wanted
     }
-    checking ??= deps.check().catch(() => undefined).then((text) => {
+    if (checking)
+      return checking
+    // A short-lived preflight from the previous opt-in can still be exiting.
+    const result = draining
+      ? draining.then(() => checking === request ? deps.check() : undefined)
+      : deps.check()
+    const request: Promise<void> = result.catch(() => undefined).then((text) => {
+      // A later opt-in must not revive a check from before revocation.
+      if (checking !== request)
+        return
+      checking = undefined
       const line = parseBeatLine(text?.trim() ?? '')
       if (line?.kind === 'permission') {
         permission = line.granted ? 'granted' : 'missing'
@@ -302,16 +320,42 @@ export function createBeats(deps: BeatsDeps) {
         failed = false
       }
       manual = false
-      checking = undefined
+      if (startPending && !running)
+        start()
       report()
     })
-    return checking
+    checking = request
+    return request
   }
 
   return {
+    /** Explicit revocation bypasses the grace period, even during a pause. */
+    allow(on: boolean): void {
+      if (allowed === on)
+        return
+      allowed = on
+      if (on)
+        return
+      if (checking || running) {
+        // Reopening may race both a permission reply and listener shutdown.
+        const pending = Promise.all([draining, checking, closed]).then(() => {
+          if (draining === pending)
+            draining = undefined
+        })
+        draining = pending
+        checking = undefined
+      }
+      manual = false
+      retryWanted = false
+      permission = 'unknown'
+      failed = false
+      this.want(false)
+      halt()
+      report()
+    },
     /** The main layer asks for the beat, or not. */
     want(on: boolean): void {
-      if (on === wanted)
+      if ((!allowed && on) || on === wanted)
         return
       wanted = on
       retryWanted = false
@@ -350,11 +394,7 @@ export function createBeats(deps: BeatsDeps) {
       report()
     },
     stop(): Promise<void> {
-      wanted = false
-      startPending = false
-      cancelRetry?.()
-      cancelRetry = undefined
-      halt()
+      this.allow(false)
       return closed
     },
   }

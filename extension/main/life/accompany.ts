@@ -137,7 +137,10 @@ export class Accompany {
   private sent: GrooveState = NO_GROOVE
   private sentPlaying = false
   private sentFacing = 0
+  private beatsAllowed = true
   private beatsOn = true
+  private readonly beatSteps: TimerHandle[] = []
+
   private sentBeats = false
   private mode: BeatMode = 'waiting'
 
@@ -148,6 +151,14 @@ export class Accompany {
   private kept: { estimate: BeatEstimate, at: number } | undefined
 
   constructor(private readonly host: AccompanyHost) {}
+
+  /** A demo can pause the beat, but cannot override the saved opt-out. */
+  allowBeats(allowed: boolean): void {
+    if (allowed === this.beatsAllowed)
+      return
+    this.beatsAllowed = allowed
+    this.apply()
+  }
 
   /** A song plays. Her own scenes and her nap stay away then. */
   get listening(): boolean {
@@ -216,6 +227,7 @@ export class Accompany {
   }
 
   private clearEnergy(): void {
+    this.clear(this.beatSteps)
     this.cancelChange()
     this.energy = undefined
     this.easeAt = Infinity
@@ -447,7 +459,7 @@ export class Accompany {
     }
     const round = this.kept.estimate.period * 2
     const toStrong = this.kept.estimate.in - (this.host.clock.now() - this.kept.at)
-    this.later(this.musicSteps, ((toStrong % round) + round) % round, run)
+    this.later(this.beatSteps, ((toStrong % round) + round) % round, run)
   }
 
   /** Already on a strong beat. Leave the independent three-to-six-minute timer alone. */
@@ -604,10 +616,11 @@ export class Accompany {
     const play = this.osu.screen === 'play'
     const joins = play && this.osu.move && !this.host.osuStill()
     // The sound is listened to only while osu! is in front or a song plays, and only while she may move to it.
-    const listen = this.beatsOn && (this.osu.screen === 'none'
+    const enabled = this.beatsAllowed && this.beatsOn
+    const listen = enabled && (this.osu.screen === 'none'
       ? this.music === 'playing' && !this.host.still()
       : this.osu.move && !this.host.osuStill())
-    const mode = !this.beatsOn ? 'off' : listen ? 'wanted'
+    const mode = !enabled ? 'off' : listen ? 'wanted'
       : this.music === 'playing' || this.osu.screen !== 'none' ? 'paused' : 'waiting'
     if (mode !== this.mode) {
       this.mode = mode
@@ -625,7 +638,7 @@ export class Accompany {
       }
     }
     let groove = NO_GROOVE
-    if (joins)
+    if (joins && enabled)
       groove = { move: 'nod', level: this.energy === 'quiet' ? 0.22 : this.energy === 'normal' ? 0.26 : PLAY_LEVEL, relax: 0 }
     else if (this.osu.screen === 'none' && this.music === 'playing' && this.host.clock.now() >= this.movesAt && !this.host.still())
       groove = this.current()

@@ -3638,10 +3638,12 @@ describe('main layer: the card of choices (PRO-1329)', () => {
 })
 
 describe('main layer: the settings', () => {
-  async function withSettings(moved: string, options: SetupOptions = {}) {
+  async function withSettings(moved: string, options: SetupOptions = {}, saved?: string) {
     const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-settings-'))
     cleanups.push(() => rm(folder, { recursive: true, force: true }))
     const path = join(folder, 'settings.json')
+    if (saved !== undefined)
+      await writeFile(path, saved)
     const windows = { opened: 0, loads: 0, updates: [] as string[], message: (_message: unknown) => {} }
     const t = await startReady({
       ...options,
@@ -3649,6 +3651,7 @@ describe('main layer: the settings', () => {
       settings: {
         movedPath: '/home/user/natsume/moved',
         statePath: join(folder, 'state.json'),
+        ...(saved !== undefined ? { prefsDir: folder } : {}),
         checkAssets: async () => true,
         createWindow: (handlers) => {
           windows.opened++
@@ -3684,6 +3687,48 @@ describe('main layer: the settings', () => {
     fromWatch({ type: 'desk.running', items: ['menu', 'sitting', 'study'] })
     return { ...t, send, fromWatch, toWatch, menu, ids, links: opened }
   }
+
+  it('starts the desk gated with a saved opt-out and rejects a window recheck', async () => {
+    const t = await withSettings('voice\nsettings\nmusic\n', {}, '{"motion.followBeat":false}')
+    const sent = t.desks[0]!.sent
+    expect(sent.find(m => m.type === 'desk.start')).toMatchObject({ beatsAllowed: false })
+    await sendCommand(t.socketPath, { v: 1, type: 'open-settings' })
+    t.opened.message({ type: 'checkBeats' })
+    t.desks[0]!.events.onMessage({ v: 1, type: 'desk.music', event: 'start' })
+    expect(sent.some(m => m.type === 'desk.beats-check' || m.type === 'desk.beats' || (m.type === 'desk.beats-allowed' && m.allowed))).toBe(false)
+    t.desks[0]!.events.onExit('1')
+    t.clock.advance(500)
+    expect(t.desks).toHaveLength(2)
+    const child = t.desks[1]!
+    expect(child.sent.find(m => m.type === 'desk.start')).toMatchObject({ beatsAllowed: false })
+    child.events.onMessage({ v: 1, type: 'desk.music', event: 'start' })
+    const set = (value: boolean) => t.opened.message({ type: 'set', key: 'motion.followBeat', value })
+    set(true)
+    await vi.waitFor(() => expect(child.sent.filter(m => m.type === 'desk.beats')).toHaveLength(1))
+    set(false)
+    set(true)
+    await vi.waitFor(() => expect(child.sent.filter(m => m.type === 'desk.beats')).toHaveLength(2))
+    const beat = { in: 200, period: 600, accent: 0.1, size: 1 }
+    const receive = (epoch: number) => child.events.onMessage({ v: 1, type: 'desk.beat', epoch, beat })
+    const kept = () => t.win().toStage.filter(m => m.type === 'groove.beat' && m.beat)
+    receive(0)
+    expect(kept()).toHaveLength(0)
+    receive(1)
+    expect(kept()).toHaveLength(1)
+  })
+
+  it('waits for valid settings and resumes existing demand once on recovery', async () => {
+    const t = await withSettings('voice\nsettings\nmusic\n', {}, '{')
+    const child = t.desks[0]!
+    child.events.onMessage({ v: 1, type: 'desk.music', event: 'start' })
+    expect(child.sent.some(m => m.type === 'desk.beats-allowed' || m.type === 'desk.beats')).toBe(false)
+    await writeFile(t.path, '{}')
+    const refresh = () => sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'desktop.tea': false } })
+    await refresh()
+    await refresh()
+    await vi.waitFor(() => expect(child.sent.filter(m => m.type === 'desk.beats')).toHaveLength(1))
+    expect(child.sent.filter(m => m.type === 'desk.beats-allowed')).toHaveLength(1)
+  })
 
   it('sends only beat text to open settings and forwards an explicit check to the watcher', async () => {
     const t = await withMenu('voice\nsettings\nmusic\n')

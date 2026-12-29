@@ -12,12 +12,20 @@
           },
           {
             "block": "natsume.scale"
-          },
+          }
+        ],
+        "name": "显示和大小"
+      },
+      {
+        "id": "look.motion",
+        "entries": [
+          "motion.activity",
+          "motion.followBeat",
           {
             "block": "natsume.beats"
           }
         ],
-        "name": "显示和大小"
+        "name": "动作"
       }
     ]
   },
