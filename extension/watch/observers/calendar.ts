@@ -25,6 +25,17 @@ const expiration = (event: AgendaEvent): number => event.end ?? event.start - 60
 
 const cardDeadline = (event: AgendaEvent): number => Math.min(expiration(event), event.start + LATE_SECONDS)
 
+/** The helper queries from local midnight through the end of tomorrow. */
+function windowEnd(seconds: number): number {
+  const date = new Date(seconds * 1000)
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 2).getTime() / 1000
+}
+
+function nextDay(seconds: number): number {
+  const date = new Date(seconds * 1000)
+  return date.setDate(date.getDate() + 1) / 1000
+}
+
 export function createCalendar(ctx: WatchContext): Watcher {
   const { ledger } = ctx.agenda
   const armed = new Set<string>()
@@ -33,8 +44,9 @@ export function createCalendar(ctx: WatchContext): Watcher {
   let generation = 0
   let ownedAt: number | undefined
 
+  let listedUntil = 0
   // The queue or session owns each candidate. A dropped line leaves no calendar history.
-  const candidates = new Set<WeakRef<{ observe: (events: AgendaEvent[]) => boolean }>>()
+  const candidates = new Set<WeakRef<{ observe: (events: AgendaEvent[], started: number) => boolean }>>()
   const cancel = (): void => {
     candidates.clear()
     generation += 1
@@ -63,10 +75,11 @@ export function createCalendar(ctx: WatchContext): Watcher {
     else
       startupRefused = true
   }
-  const feed = createFeed<AgendaEvent>(ctx, 'events', 'events', (data) => {
+  const feed = createFeed<AgendaEvent>(ctx, 'events', 'events', (data, started) => {
+    listedUntil = windowEnd(started)
     const events = parseEvents(data)
     for (const ref of candidates) {
-      if (!ref.deref()?.observe(events))
+      if (!ref.deref()?.observe(events, started))
         candidates.delete(ref)
     }
     return events
@@ -76,14 +89,31 @@ export function createCalendar(ctx: WatchContext): Watcher {
     const mine = generation
     // A recurring event can already have another occurrence in the same list.
     const siblings = feed.items?.filter(item => item.id === id && item.start !== start).map(item => item.start)
+    const originalLimit = listedUntil
+    const matchesDay = (item: AgendaEvent, from: number, until: number) =>
+      item.id === id && !item.allDay && item.title === title && item.start === from && item.end === until
+    // Only extend a daily pattern already visible in the original two-day window.
+    const tomorrow = nextDay(start)
+    const tomorrowEnd = end === undefined ? undefined : nextDay(end)
+    const daily = tomorrowEnd !== undefined && feed.items?.some(item => matchesDay(item, tomorrow, tomorrowEnd))
+      ? { start: nextDay(tomorrow), end: nextDay(tomorrowEnd), tomorrowEnd }
+      : undefined
     let valid = id.length > 0
     const candidate = {
-      observe(events: AgendaEvent[]) {
+      observe(events: AgendaEvent[], started: number) {
         const same = events.find(item => item.id === id && item.start === start)
         // The helper filters ended occurrences. Absence alone then proves nothing.
-        valid = valid && (same
-          ? !same.allDay && same.end === end && same.title === title
-          : end !== undefined && ctx.time.now() >= end && !events.some(item => item.id === id && !siblings?.includes(item.start)))
+        if (same)
+          valid = valid && !same.allDay && same.end === end && same.title === title
+        else {
+          valid = valid && end !== undefined && started >= end && events.every((item) => {
+            if (item.id !== id || siblings?.includes(item.start))
+              return true
+            return daily !== undefined && item.start >= originalLimit && item.start < listedUntil
+              && matchesDay(item, daily.start, daily.end)
+              && events.some(other => matchesDay(other, tomorrow, daily.tomorrowEnd))
+          })
+        }
         return valid
       },
       title: () => valid && mine === generation && feed.ready && !feed.changedSinceRead

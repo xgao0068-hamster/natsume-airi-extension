@@ -167,7 +167,10 @@ export class Speaker {
         return options.done?.(false, why)
       }
       const waitForTurn = !options.voiced && !options.force && time.now() < this.nextAt
-      if (options.recheck && !(options.checkAtTurn && waitForTurn) && (!checked || (checked === 'turn' && options.requireFresh)))
+      const needsCheck = options.checkAtTurn
+        ? !waitForTurn && checked !== true
+        : !checked || (checked === 'turn' && options.requireFresh)
+      if (options.recheck && needsCheck)
         return lookAgain()
       if (options.retext && checked !== true) {
         const fresh = options.retext()

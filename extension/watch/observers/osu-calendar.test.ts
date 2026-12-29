@@ -7,8 +7,8 @@ import { OSU_APPS } from './osu'
 const first = { id: 'a', title: '示例甲', start: at(10, 12), end: at(10, 15) }
 const second = { ...first, id: 'b', title: '示例乙' }
 
-async function game(events = [first], osuSummary = true) {
-  const r = await agendaRig({ items: ['osuday', 'calendar'], config: { osuSummary, osuWrist: 1 }, agenda: { events } })
+async function game(events = [first], osuSummary = true, now = at(10)) {
+  const r = await agendaRig({ now, items: ['osuday', 'calendar'], config: { osuSummary, osuWrist: 1 }, agenda: { events } })
   r.hs()
   const enter = () => {
     r.sense({ kind: 'front', bundle: [...OSU_APPS][0]! })
@@ -218,5 +218,52 @@ describe('calendar names in the osu! summary', () => {
     await r.change()
     await r.leave()
     expect((await r.finish()).includes(first.title)).toBe(true)
+  })
+
+  it('rejects a missing event when the list started before its end but arrived later', async () => {
+    const r = await game()
+    r.time.advance(first.end - r.time.now() - 1)
+    r.agenda.events = []
+    const before = r.agenda.calls.length
+    r.handle({ v: 1, type: 'desk.calendar' })
+    // Let auth finish and capture the empty list, but do not deliver it yet.
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(r.agenda.calls.slice(before)).toEqual([['auth', '--entity', 'events'], ['events']])
+    r.time.advance(2)
+    await flush()
+    await r.leave()
+    expect((await r.finish()).includes(first.title)).toBe(false)
+  })
+
+  it('uses the list start even when the permission check began before the end', async () => {
+    const r = await game()
+    r.time.advance(first.end - r.time.now() - 1)
+    r.agenda.events = []
+    const before = r.agenda.calls.length
+    r.handle({ v: 1, type: 'desk.calendar' })
+    expect(r.agenda.calls.slice(before)).toEqual([['auth', '--entity', 'events']])
+    r.time.advance(2)
+    await flush()
+    expect(r.agenda.calls.slice(before + 1)).toEqual([['events']])
+    await r.leave()
+    expect((await r.finish()).includes(first.title)).toBe(true)
+  })
+
+  it.each(['daily', 'no sibling', 'moved', 'renamed'])('handles the rolling two-day window at midnight: %s', async (mode) => {
+    // October 31 to November 2 crosses a clock change in some local zones.
+    const occurrence = (day: number) => ({ ...first, start: at(23, 20, day), end: at(23, 50, day) })
+    const next = occurrence(1)
+    const r = await game(mode === 'no sibling' ? [occurrence(0)] : [occurrence(0), next], true, at(23, 8, 0))
+    r.time.advance(at(0, 5, 1) - r.time.now())
+    const added = occurrence(2)
+    if (mode === 'moved')
+      added.start += 60
+    if (mode === 'renamed')
+      added.title = second.title
+    r.agenda.events = mode === 'no sibling' ? [added] : [next, added]
+    await r.change()
+    await r.leave()
+    expect((await r.finish()).includes(first.title)).toBe(mode === 'daily')
   })
 })

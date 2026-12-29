@@ -11,7 +11,7 @@ export const READ_TIMEOUT_MS = 15_000
 /** The first prompt of macOS waits for you. */
 export const AUTH_TIMEOUT_MS = 95_000
 
-export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: string, parse: (data: Record<string, unknown>) => T[], lost: () => void) {
+export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: string, parse: (data: Record<string, unknown>, started: number) => T[], lost: () => void) {
   let ready = false
   let items: T[] | undefined
   let waiting: Array<(items: T[] | undefined) => void> | undefined
@@ -43,13 +43,14 @@ export function createFeed<T>(ctx: WatchContext, entity: AgendaEntity, command: 
 
   const start = (): void => {
     const mine = ++generation
-    readAt = ctx.time.now()
+    const started = ctx.time.now()
+    readAt = started
     ctx.agenda.run([command], READ_TIMEOUT_MS, (result) => {
       if (mine !== generation)
         return
       if (result.ok) {
         changed = false
-        items = parse(result.data)
+        items = parse(result.data, started)
         return answer(items)
       }
       ctx.agenda.log('events-read', { kind: entity, why: result.error })
