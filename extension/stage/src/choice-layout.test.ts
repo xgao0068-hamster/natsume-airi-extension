@@ -23,6 +23,34 @@ describe('the place of the card of choices', () => {
     expect(placeCard({ visible: narrow, body, bubble, towardCenter: 'right', size })).toEqual({ x: 200, y: 200, ...size })
   })
 
+  // A card with two long buttons, in a window with no room for it beside her or under the bubble.
+  const wide = { width: 404, height: 190 }
+
+  it('leaves a long bubble free when there is room above it, and covers none of her there', () => {
+    const right = { x: 420, y: 200, width: 280, height: 300 }
+    expect(placeCard({ visible, body, bubble: right, towardCenter: 'right', size: wide })).toEqual({ x: 396, y: 4, ...wide })
+    const left = { x: 100, y: 200, width: 280, height: 300 }
+    expect(placeCard({ visible, body, bubble: left, towardCenter: 'left', size: wide })).toEqual({ x: 0, y: 4, ...wide })
+  })
+
+  it('takes the other side of the bubble when the only room is there', () => {
+    const low = { x: 0, y: 0, width: 900, height: 420 }
+    const right = { x: 430, y: 100, width: 280, height: 200 }
+    expect(placeCard({ visible: low, body: { x: 440, y: 150, width: 100, height: 270 }, bubble: right, towardCenter: 'right', size: wide })).toEqual({ x: 20, y: 150, ...wide })
+    const left = { x: 190, y: 100, width: 280, height: 200 }
+    expect(placeCard({ visible: low, body: { x: 360, y: 150, width: 100, height: 270 }, bubble: left, towardCenter: 'left', size: wide })).toEqual({ x: 476, y: 150, ...wide })
+  })
+
+  it('stays over her, inside the window, when no side of the bubble has room', () => {
+    const bubble = { x: 300, y: 150, width: 280, height: 300 }
+    expect(placeCard({ visible, body, bubble, towardCenter: 'right', size: wide })).toEqual({ x: 396, y: 200, ...wide })
+  })
+
+  it('uses room that is free of the bubble but too small for the gap', () => {
+    const bubble = { x: 300, y: 194, width: 280, height: 300 }
+    expect(placeCard({ visible, body, bubble, towardCenter: 'right', size: wide })).toEqual({ x: 396, y: 4, ...wide })
+  })
+
   it('stays inside the visible part', () => {
     const narrow = { x: 0, y: 0, width: 520, height: 220 }
     const card = placeCard({ visible: narrow, body, bubble: undefined, towardCenter: 'right', size })

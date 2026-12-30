@@ -172,7 +172,10 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     marks: required('marks') as HTMLCanvasElement,
     bubbleRect: () => bubble.currentRect,
     onSwing: (radians, hang) => seatView.tilt(radians, hang),
-    onSeatFrame: (deltaMs, moves) => seatView.step(deltaMs, moves),
+    onSeatFrame: (deltaMs, moves) => {
+      seatView.step(deltaMs, moves)
+      choices.follow()
+    },
     onShadow: shadow => shadowView.draw(shadow),
     // Her window ends at the bottom of the work area when she stands there, and higher up on a window.
     surface: () => {
