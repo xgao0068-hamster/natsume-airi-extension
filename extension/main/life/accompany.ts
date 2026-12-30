@@ -15,6 +15,8 @@ import type { AccompanyAct, ActionName, GrooveMove } from '../../shared/performa
 import type { Clock, TimerHandle } from '../ports'
 import type { Performance } from '../triggers'
 
+import { ACTION_MS } from '../../shared/performances'
+
 /** One move goes on for this many beats, and then comes a rest. */
 export const SEGMENT_MIN_BEATS = 8
 export const SEGMENT_MAX_BEATS = 16
@@ -109,6 +111,8 @@ export class Accompany {
   /** When she next does one of the quiet things of a song with no beat. */
   private quietAt = 0
   private tilt: 'tiltLeft' | 'tiltRight' = 'tiltRight'
+  /** When the tilt for a new track was last asked for, while it may still run. */
+  private trackTiltAt = -Infinity
   private segment: { move: GrooveMove | 'none', until: number } | undefined
   private lastMove: GrooveMove | undefined
   private trackAt = 0
@@ -258,13 +262,16 @@ export class Accompany {
     this.sent = NO_GROOVE
     this.sentPlaying = false
     this.sentFacing = 0
+    this.trackTiltAt = -Infinity
     this.apply()
   }
 
   /** Something that may forbid or allow it changed. */
   refresh(): void {
-    if (this.host.still())
+    if (this.host.still()) {
       this.clear(this.musicSteps)
+      this.trackTiltAt = -Infinity
+    }
     if (this.host.osuStill())
       this.clear(this.osuSteps)
     this.apply()
@@ -292,7 +299,7 @@ export class Accompany {
         // Another way to move, after a small nod to the new one.
         this.segment = undefined
         if (!this.host.still())
-          this.host.perform({ face: 'smile', action: 'tiltLeft' }, false)
+          this.greetTrack(now)
         this.apply()
         return
       case 'pause':
@@ -310,6 +317,20 @@ export class Accompany {
     }
   }
 
+  /**
+   * One song may be told twice in a moment, as two tracks. A tilt that still runs is left to end, and not
+   * started over. A skipped one does not make the wait longer, and a clock that went back does not hold.
+   */
+  private greetTrack(now: number): void {
+    const since = now - this.trackTiltAt
+    if (since >= 0 && since < ACTION_MS.tiltLeft) {
+      this.host.perform({ face: 'smile' }, false)
+      return
+    }
+    this.trackTiltAt = now
+    this.host.perform({ face: 'smile', action: 'tiltLeft' }, false)
+  }
+
   private newTrack(now: number): void {
     this.clearEnergy()
     this.trackAt = now
@@ -318,6 +339,8 @@ export class Accompany {
   /** `full`: a song begins, and not one that goes on after a pause. */
   private begin(full: boolean): void {
     this.clear(this.musicSteps)
+    // A start or a resume has moves of its own, and what ran before it does not count.
+    this.trackTiltAt = -Infinity
     this.music = 'playing'
     this.movesAt = this.host.clock.now() + (full ? GROOVE_AT_MS : RESUME_GROOVE_AT_MS)
     this.segment = undefined

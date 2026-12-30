@@ -3,6 +3,7 @@ import type { Performance } from '../triggers'
 
 import { describe, expect, it } from 'vitest'
 
+import { ACTION_MS } from '../../shared/performances'
 import { FakeClock } from '../test-support'
 import { Accompany, AGAIN_LINE, CARE_LINE, COMEBACK_LINES, FAIL_LINE, GROOVE_AT_MS, PASS_LINES, QUIET_MAX_MS, QUIET_MIN_MS } from './accompany'
 
@@ -208,6 +209,102 @@ describe('a song', () => {
     t.accompany.reset()
     t.accompany.beat(BEAT)
     expect(t.grooves).toHaveLength(count + 1)
+  })
+})
+
+describe('a new track', () => {
+  /** A song with a beat plays, and the clock is at `at`. Only what comes after counts. */
+  function playingAt(at = 16_520) {
+    const t = world()
+    t.song()
+    t.clock.advance(at)
+    t.performed.length = 0
+    const tilts = () => t.performed.filter(item => item.action === 'tiltLeft').map(item => item.at)
+    /** As the watch process tells it: the old beat goes, and then the change. */
+    const change = () => {
+      t.accompany.beat(undefined)
+      t.accompany.song('change')
+    }
+    return { ...t, tilts, change }
+  }
+
+  it('lets the tilt end when the same switch is told twice (PRO-1581)', () => {
+    const t = playingAt()
+    t.change()
+    t.clock.advance(400)
+    t.accompany.beat(BEAT)
+    expect(t.groove()!.move).not.toBe('none')
+    const pending = t.clock.pending
+    t.change()
+    // The second change is a real one: the beat goes, and she smiles.
+    expect(t.kept.at(-1)).toBeUndefined()
+    expect(t.groove()!.move).toBe('none')
+    // Without an intensity: not the soft face that is renewed on its own.
+    expect(t.performed.filter(item => item.face === 'smile' && item.intensity === undefined).map(item => item.at)).toEqual([16_520, 16_920])
+    expect(t.clock.pending).toBe(pending)
+    t.clock.advance(5000)
+    expect(t.tilts()).toEqual([16_520])
+    t.accompany.beat(BEAT)
+    expect(t.groove()!.move).not.toBe('none')
+  })
+
+  it.each([
+    [ACTION_MS.tiltLeft - 1, 1],
+    [ACTION_MS.tiltLeft, 2],
+  ])('after %i ms has %i tilt(s)', (gap, count) => {
+    const t = playingAt()
+    t.change()
+    t.clock.advance(gap)
+    t.change()
+    expect(t.tilts()).toHaveLength(count)
+  })
+
+  it('does not wait longer for each change that had no tilt', () => {
+    const t = playingAt()
+    for (let i = 0; i < 6; i++) {
+      t.change()
+      t.clock.advance(400)
+    }
+    // The first at or past one tilt from the first, and nothing late after it.
+    t.clock.advance(5000)
+    expect(t.tilts()).toEqual([16_520, 18_120])
+  })
+
+  it('counts no tilt that was not asked for while she was still', () => {
+    const t = playingAt()
+    t.state.still = true
+    t.change()
+    t.state.still = false
+    t.clock.advance(400)
+    t.change()
+    expect(t.tilts()).toEqual([16_920])
+  })
+
+  it.each<[string, (t: ReturnType<typeof playingAt>) => void]>([
+    ['a pause and a resume', (t) => {
+      t.accompany.song('pause')
+      t.accompany.song('resume')
+    }],
+    ['a stop and a start', (t) => {
+      t.accompany.song('stop')
+      t.accompany.song('start')
+    }],
+    ['a new page of the stage', t => t.accompany.reset()],
+    ['a quiet moment', (t) => {
+      t.state.still = true
+      t.accompany.refresh()
+      t.state.still = false
+      t.accompany.refresh()
+    }],
+    ['a clock that went back', t => t.clock.block(-1000)],
+  ])('tilts again after %s', (_, between) => {
+    const t = playingAt()
+    t.change()
+    t.clock.advance(100)
+    between(t)
+    t.clock.advance(100)
+    t.change()
+    expect(t.tilts()).toHaveLength(2)
   })
 })
 
