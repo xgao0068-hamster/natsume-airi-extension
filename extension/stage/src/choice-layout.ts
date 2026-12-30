@@ -12,6 +12,8 @@ import { clamp, intersectRects, rectBottom, rectRight, rectsOverlap } from './ge
 export const CARD_GAP = 6
 /** A click this close to a button picks it. The buttons are 6 apart, so the middle of a gap picks none. */
 export const NEAR = 2
+/** The widest the card is, as in `stage.css`. */
+export const CARD_MAX_WIDTH = 420
 
 export interface CardLayoutInput {
   /** The part of the window that is on the screen. */
@@ -70,9 +72,10 @@ function clearOfBubble(wanted: Rect, bubble: Rect, body: Rect, visible: Rect, fi
     return part ? part.width * part.height : 0
   }
   const away = (card: Rect): number => Math.hypot(card.x - wanted.x, card.y - wanted.y)
-  return xs
-    .flatMap(x => ys.map(y => fit(x, y)))
-    .filter(card => !rectsOverlap(card, kept))
+  const places = xs.flatMap(x => ys.map(y => fit(x, y)))
+  const spaced = places.filter(card => !rectsOverlap(card, kept))
+  const free = spaced.length > 0 ? spaced : places.filter(card => !rectsOverlap(card, bubble))
+  return free
     .sort((a, b) => covered(a) - covered(b) || away(a) - away(b))[0]
 }
 

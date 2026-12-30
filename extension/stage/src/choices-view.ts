@@ -1,13 +1,12 @@
 /**
  * The card of choices under her bubble: the look of `choice.html`. The main layer decides when it is up. This
- * class puts it on the page. It has no unit test, because it needs a browser to lay the buttons out; the place
- * and the click are in `choice-layout.ts`.
+ * class puts it on the page; the place and the click are in `choice-layout.ts`.
  */
 import type { Choice } from '../../shared/choices'
 import type { CardLayoutInput } from './choice-layout'
 import type { Rect } from './geometry'
 
-import { buttonAt, placeCard } from './choice-layout'
+import { buttonAt, CARD_MAX_WIDTH, placeCard } from './choice-layout'
 
 export interface ChoicesViewOptions {
   element: HTMLElement
@@ -19,6 +18,7 @@ export class ChoicesView {
   private rect: Rect | undefined
   private ticket: number | undefined
   private items: readonly Choice[] = []
+  private maxWidth: number | undefined
 
   constructor(private readonly options: ChoicesViewOptions) {}
 
@@ -79,8 +79,14 @@ export class ChoicesView {
 
   private layout(): void {
     const { element, context } = this.options
+    const input = context()
+    const maxWidth = Math.min(CARD_MAX_WIDTH, Math.floor(input.visible.width))
+    if (maxWidth !== this.maxWidth) {
+      element.style.maxWidth = `${maxWidth}px`
+      this.maxWidth = maxWidth
+    }
     const box = element.getBoundingClientRect()
-    const rect = placeCard({ ...context(), size: { width: Math.ceil(box.width), height: Math.ceil(box.height) } })
+    const rect = placeCard({ ...input, size: { width: Math.ceil(box.width), height: Math.ceil(box.height) } })
     element.style.left = `${rect.x}px`
     element.style.top = `${rect.y}px`
     element.classList.add('shown')

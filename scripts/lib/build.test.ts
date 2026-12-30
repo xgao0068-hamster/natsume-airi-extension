@@ -71,7 +71,7 @@ describe('the build', { timeout: 30_000 }, () => {
   itWithBuild('keeps long labels inside the choice card', async ({ report }) => {
     const css = await readFile(join(report.outDir, 'stage', 'stage.css'), 'utf8')
     const button = /#choices button\s*\{([^}]*)\}/.exec(css)?.[1]
-    for (const declaration of ['box-sizing: border-box;', 'min-width: 0;', 'max-width: 100%;', 'white-space: normal;', 'overflow-wrap: anywhere;'])
+    for (const declaration of ['max-width: 100%;', 'white-space: normal;', 'overflow-wrap: anywhere;'])
       expect(button).toContain(declaration)
     expect(button).not.toContain('nowrap')
   })

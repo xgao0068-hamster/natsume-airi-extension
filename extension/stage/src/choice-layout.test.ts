@@ -46,6 +46,11 @@ describe('the place of the card of choices', () => {
     expect(placeCard({ visible, body, bubble, towardCenter: 'right', size: wide })).toEqual({ x: 396, y: 200, ...wide })
   })
 
+  it('uses room that is free of the bubble but too small for the gap', () => {
+    const bubble = { x: 300, y: 194, width: 280, height: 300 }
+    expect(placeCard({ visible, body, bubble, towardCenter: 'right', size: wide })).toEqual({ x: 396, y: 4, ...wide })
+  })
+
   it('stays inside the visible part', () => {
     const narrow = { x: 0, y: 0, width: 520, height: 220 }
     const card = placeCard({ visible: narrow, body, bubble: undefined, towardCenter: 'right', size })
