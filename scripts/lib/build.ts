@@ -126,7 +126,12 @@ export async function buildSettingsPage(repoRoot: string, outDir: string): Promi
   if (!page.includes(link))
     throw new Error('The settings page does not link the style sheet as expected.')
   await mkdir(outDir, { recursive: true })
-  await writeFile(join(outDir, 'settings.html'), page.replace(link, () => `<style>\n${style}</style>`))
+  // Let the system choose fallback glyphs in Electron without changing the shared design tokens.
+  const fonts = `:root {
+  --zm-font-ui: Archivo, system-ui, sans-serif;
+  --zm-font-mono: "Maple Mono NF CN", ui-monospace, monospace;
+}`
+  await writeFile(join(outDir, 'settings.html'), page.replace(link, () => `<style>\n${style}\n${fonts}</style>`))
   await copyFile(join(repoRoot, 'extension', 'settings', 'preload.cjs'), join(outDir, 'preload.cjs'))
 }
 
