@@ -797,8 +797,9 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       `<div class="sync-pair">${full(c.mine, d.mine)}${full(c.theirs, d.theirs)}</div></details></div>`;
     return item(name, '两台改了这一项', buttons, null, null, null, { hint });
   }
-  // Conflict ids cover the path and both complete values. Keep offsets only across
-  // consecutive renders of the same comparison, never in the saved settings.
+  // Conflict ids cover the path and both complete values. Keep offsets and pane
+  // focus only across consecutive renders of the same comparison, never in the
+  // saved settings.
   const comparisons = () => $.querySelectorAll('.sync-compare details');
   const restored = new WeakSet();
   // Update the siblings along the path to the editor. Moving even the original
@@ -817,22 +818,35 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     return true;
   }
   function drawPage(html, field) {
-    const offsets = new Map();
+    const offsets = new Map(), y = $.scrollTop;
+    let focused, refocused = false;
     for (const details of comparisons()) {
-      if (details.open)
-        offsets.set(details.parentElement.dataset.syncId, [...details.querySelectorAll('.sync-pane')].map(p => p.scrollTop));
+      if (!details.open) continue;
+      const id = details.parentElement.dataset.syncId, panes = [...details.querySelectorAll('.sync-pane')];
+      offsets.set(id, panes.map(p => p.scrollTop));
+      const side = panes.indexOf(document.activeElement);
+      if (side >= 0) focused = { id, side };
     }
     if (!field || !drawAroundLine(html, field)) {
       abandonLine();
       $.innerHTML = html;
     }
     for (const details of comparisons()) {
-      const saved = offsets.get(details.parentElement.dataset.syncId);
+      const id = details.parentElement.dataset.syncId, saved = offsets.get(id);
       if (!saved) continue;
       restored.add(details);
       details.open = true;
-      details.querySelectorAll('.sync-pane').forEach((pane, i) => { pane.scrollTop = saved[i]; });
+      const panes = details.querySelectorAll('.sync-pane');
+      panes.forEach((pane, i) => { pane.scrollTop = saved[i]; });
+      // The old pane is gone, so keys would reach the page. Give focus back to the same side.
+      if (focused?.id === id) {
+        panes[focused.side].focus({ preventScroll: true });
+        refocused = true;
+      }
     }
+    // redraw() does not restore the outer scroll by itself. Wait until every
+    // comparison is open again, so the page is tall enough for the old offset.
+    if (refocused) $.scrollTop = y;
   }
   // Scroll only the two text panes, leaving the choice buttons in place.
   $.addEventListener('toggle', e => {
@@ -1815,7 +1829,8 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       else if (!at || rowId(at) !== null || at.dataset.rec !== rec || at.querySelector('[data-forget]') ||
         JSON.stringify(r.slice(0, kb.i).map(rowMark)) !== above) kb.i = -1;
     }
-    kbPaint(quiet || (still && !seen));
+    // Someone reading a comparison pane keeps their place: do not scroll to the selected row.
+    kbPaint(quiet || (still && !seen) || !!document.activeElement?.classList?.contains('sync-pane'));
   }
   // 这一行整行都在右边那块的可视范围里（差 1 像素以内也算）
   function inView(x) {

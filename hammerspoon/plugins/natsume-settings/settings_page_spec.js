@@ -151,9 +151,17 @@ function boot() {
   let comparisons = [];
   Object.defineProperty(main, 'innerHTML', { get: () => mainHtml, set(h) {
     if (document.activeElement?.dataset?.line) document.activeElement = null;
+    // As in a browser, removing the focused comparison pane leaves no focus.
+    if (comparisons.some(c => c.panes.includes(document.activeElement))) document.activeElement = null;
     mainHtml = h; cache = null;
     comparisons = [...h.matchAll(/<div class="sync-compare"[^>]*>[\s\S]*?<details>/g)].map(([markup]) => {
-      const panes = [0, 1].map(() => ({ scrollTop: 0, clientHeight: 100 }));
+      const panes = [0, 1].map(() => ({
+        scrollTop: 0, clientHeight: 100,
+        classList: { contains: c => c === 'sync-pane' },
+        closest(sel) { return sel.split(', ').includes('.sync-pane') ? this : null; },
+        // focus() without preventScroll also scrolls the page to the pane.
+        focus(o) { document.activeElement = this; if (!o?.preventScroll) main.scrollTop = 7; },
+      }));
       return {
         open: false, parentElement: { dataset: { syncId: /data-sync-id="([^"]+)"/.exec(markup)?.[1] } },
         matches: sel => sel === '.sync-compare details',
@@ -2870,6 +2878,102 @@ it('keeps both scroll positions through redraw and delayed toggle only for the s
   P.load({ ...state, sync: { conflicts: [] } });
   P.load({ ...state, sync: { conflicts: [{ ...row, id: 'b' }] } });
   ok(!current().open);
+});
+
+// Two long conflicts; keys go to whatever has focus, as in a browser.
+function paneFixture() {
+  const f = syncFixture();
+  const rows = [f.row, { ...f.row, id: 'b', item: 'Other' }];
+  const pages = [...f.state.pages, { id: 'u', title: '其他', groups: [] }];
+  const state = { ...f.state, pages, sync: { on: true, conflicts: rows } };
+  f.P.load(state);
+  const details = id => f.P.main.querySelectorAll('.sync-compare details').find(d => d.parentElement.dataset.syncId === id);
+  const toggle = id => f.P.main.on.toggle.forEach(fn => fn({ target: details(id) }));
+  const focusPane = (id, side) => {
+    const d = details(id);
+    d.open = true;
+    toggle(id);
+    d.panes[0].scrollTop = 410;
+    d.panes[1].scrollTop = 520;
+    d.panes[side].focus({ preventScroll: true });
+    return d.panes[side];
+  };
+  const press = key => f.P.key(key, f.P.document.activeElement || {});
+  return { P: f.P, state, rows, details, toggle, focusPane, press };
+}
+const writes = P => P.posted.filter(m => ['syncChoose', 'set', 'natsume', 'page'].includes(m.type));
+
+it('keeps the same comparison pane focused through full redraws so arrows do not move the page', () => {
+  for (const inMain of [false, true]) for (const side of [0, 1]) {
+    for (const draw of ['load', 'patch']) {
+      const { P, state, details, toggle, focusPane, press } = paneFixture();
+      if (inMain) P.key('l');
+      const old = focusPane('a', side);
+      P.main.scrollTop = 345;
+      P.viewH = 5;   // the selected row is out of view
+      const n = P.posted.length, selected = P.sel();
+      if (draw === 'load') P.load(state); else P.settings.patch({});
+      const pane = details('a').panes[side];
+      ok(pane !== old && P.document.activeElement === pane, draw + ' keeps side ' + side);
+      toggle('a');
+      ok(P.document.activeElement === pane);
+      same(details('a').panes.map(p => p.scrollTop), [410, 520]);
+      eq(P.main.scrollTop, 345);
+      for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', ' ', 'Enter'])
+        ok(!press(key).stopped, key + ' stays with the pane');
+      eq(P.main.scrollTop, 345);
+      eq(P.sel(), selected);
+      same(writes(P), []);
+      eq(P.posted.length, n);
+    }
+  }
+});
+
+it('finds the focused comparison by conflict id when conflicts are reordered or another is removed', () => {
+  const { P, state, rows, details, focusPane } = paneFixture();
+  details('a').open = true;
+  focusPane('b', 1);
+  P.load({ ...state, sync: { on: true, conflicts: [rows[1], rows[0]] } });
+  ok(P.document.activeElement === details('b').panes[1]);
+  P.load({ ...state, sync: { on: true, conflicts: [rows[1]] } });
+  ok(P.document.activeElement === details('b').panes[1]);
+  P.load({ ...state, sync: { on: true, conflicts: [rows[0], rows[1]] } });
+  ok(P.document.activeElement === details('b').panes[1]);
+});
+
+it('does not move pane focus to another, removed, collapsed or reopened comparison', () => {
+  for (const change of [
+    ({ P, state, rows }) => P.load({ ...state, sync: { on: true, conflicts: [rows[0]] } }),
+    ({ P, state, rows }) => P.load({ ...state, sync: { on: true, conflicts: [rows[0], { ...rows[1], id: 'c' }] } }),
+    ({ P, state, rows }) => P.load({ ...state, sync: { on: true, conflicts: [rows[0], { ...rows[1], comparison: undefined }] } }),
+    ({ P, state, details }) => { details('b').open = false; P.load(state); },
+    ({ P }) => P.settings.opened(),
+    ({ P }) => P.page('u'),
+  ]) {
+    const f = paneFixture();
+    f.details('a').open = true;
+    f.focusPane('b', 1);
+    change(f);
+    eq(f.P.document.activeElement, null);
+  }
+});
+
+it('leaves other focus and ordinary row scrolling alone when redrawing an open comparison', () => {
+  const { P, state, details } = paneFixture();
+  details('a').open = true;
+  for (const active of [null, { tagName: 'INPUT', id: 'kbq', dataset: {} }, { tagName: 'BUTTON', dataset: {} }]) {
+    P.document.activeElement = active;
+    P.load(state);
+    ok(P.document.activeElement === active);
+    P.settings.patch({});
+    ok(P.document.activeElement === active);
+  }
+  P.document.activeElement = null;
+  P.key('l');
+  P.main.scrollTop = 345;
+  P.viewH = 5;
+  P.load(state);
+  eq(P.main.scrollTop, 0);
 });
 
 it('compares escaped sync values locally and sends only the selected side and id', () => {
