@@ -7,6 +7,7 @@ import type { CardLayoutInput } from './choice-layout'
 import type { Rect } from './geometry'
 
 import { buttonAt, CARD_MAX_WIDTH, placeCard } from './choice-layout'
+import { rectsEqual } from './geometry'
 
 export interface ChoicesViewOptions {
   element: HTMLElement
@@ -19,6 +20,7 @@ export class ChoicesView {
   private ticket: number | undefined
   private items: readonly Choice[] = []
   private maxWidth: number | undefined
+  private placedIn: Rect | undefined
 
   constructor(private readonly options: ChoicesViewOptions) {}
 
@@ -59,6 +61,15 @@ export class ChoicesView {
       this.layout()
   }
 
+  /** Called in each frame of the stage, because a window that moves gets no `resize`. */
+  follow(): void {
+    if (this.ticket === undefined)
+      return
+    const input = this.options.context()
+    if (this.placedIn && !rectsEqual([input.visible], [this.placedIn]))
+      this.layout(input)
+  }
+
   /** A click on the card. A card is used one time. */
   press(x: number, y: number): { ticket: number, id: string } | undefined {
     const { element } = this.options
@@ -77,9 +88,9 @@ export class ChoicesView {
     return { ticket: this.ticket, id: item.id }
   }
 
-  private layout(): void {
-    const { element, context } = this.options
-    const input = context()
+  private layout(input = this.options.context()): void {
+    const { element } = this.options
+    this.placedIn = input.visible
     const maxWidth = Math.min(CARD_MAX_WIDTH, Math.floor(input.visible.width))
     if (maxWidth !== this.maxWidth) {
       element.style.maxWidth = `${maxWidth}px`
