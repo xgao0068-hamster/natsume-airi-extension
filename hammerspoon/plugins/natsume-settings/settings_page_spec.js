@@ -3054,6 +3054,25 @@ it('does not roll the beat check button back on late updates or receipts', () =>
   }
 });
 
+it('keeps an open search in step when the beat row is on another page', () => {
+  const { P } = beatPage('正在找拍');
+  P.page('桌面陪伴');
+  P.main.querySelector = () => null;
+  const html = P.main.innerHTML;
+  const found = () => P.kbres.innerHTML.includes('跟拍状态');
+  P.input({ value: '重新检查' });
+  ok(found(), 'on');
+  P.settings.beatStatus('已关闭', 2);
+  ok(!found(), 'off');
+  P.settings.beatStatus('等待音乐', 1);
+  ok(!found(), 'a late update does not bring the result back');
+  P.settings.beatStatus('等待音乐', 3);
+  ok(found(), 'on again');
+  P.settings.beatStatus('已关闭', 2);
+  ok(found(), 'a late update does not remove the result');
+  eq(P.main.innerHTML, html);
+});
+
 // Model the main list and the input in each row. Moving a sibling detaches
 // it from its old list, just as it does in a template fragment.
 function lineTree(parent, nodes) {

@@ -1840,11 +1840,13 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       if (revision < beatRevision) return;
       beatRevision = revision;
       lastBeatStatus = status;
+      const flipped = !beatCtl(S?.natsume?.beatStatus) !== !beatCtl(status);
       if (S?.natsume) S.natsume.beatStatus = status;
       const label = $.querySelector('[data-find="natsume.beats"] .nm small');
       if (label) label.textContent = status;
       const ctl = $.querySelector('[data-find="natsume.beats"] .ctl');
-      if (!ctl?.querySelector) return;
+      // 行不在当前页：没有节点可改，开着的搜索结果照样要跟着开关重算
+      if (!ctl?.querySelector) { if (flipped) kbRefresh(); return; }
       // 只在按钮该有、该没有变了的时候动节点：重发不换按钮，点着、停着焦点的还是原来那个
       const button = ctl.querySelector('[data-act="checkBeats"]');
       if (!button === !beatCtl(status)) return;
