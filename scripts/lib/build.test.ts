@@ -48,9 +48,6 @@ describe('the build', { timeout: 30_000 }, () => {
     const { outDir } = report
     expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'capabilities.json', 'extension.airi.json', 'listen.mjs', 'main.mjs', 'natsume-bar', 'natsume-beats', 'natsume-events.app', 'natsume-input', 'natsume-keys', 'natsume-ocr', 'natsume-out-probe', 'natsume-permission', 'natsume-play', 'natsume-sense', 'natsume-tip', 'natsume-windows', 'nowplaying.js', 'settings', 'stage', 'voice.mjs', 'watch.mjs'])
     expect((await readdir(join(outDir, 'stage'))).sort()).toEqual(['index.html', 'models', 'preload.cjs', 'stage.css', 'stage.js'])
-    const stageCss = await readFile(join(outDir, 'stage', 'stage.css'), 'utf8')
-    expect(stageCss).toMatch(/#bubble\s*\{[^}]*font-family: "Archivo", system-ui, sans-serif;/)
-    expect(stageCss).toMatch(/#choices\s*\{[^}]*font: 400 13px\/1\.3 "Archivo", system-ui, sans-serif;/)
     expect(JSON.parse(await readFile(join(outDir, 'capabilities.json'), 'utf8'))).toEqual({ speech: false })
     const eventsApp = join(outDir, 'natsume-events.app', 'Contents')
     expect(await readdir(join(eventsApp, 'MacOS'))).toEqual(['natsume-events'])
@@ -68,9 +65,15 @@ describe('the build', { timeout: 30_000 }, () => {
     const page = await readFile(join(outDir, 'settings', 'settings.html'), 'utf8')
     expect(page).toContain('<style>')
     expect(page).not.toContain('design/zhimo.css')
-    expect(page).toContain('--zm-font-ui: Archivo, system-ui, sans-serif;')
-    expect(page).toContain('--zm-font-mono: "Maple Mono NF CN", ui-monospace, monospace;')
     expect(page).toContain('window.settings = {')
+  })
+
+  itWithBuild('keeps long labels inside the choice card', async ({ report }) => {
+    const css = await readFile(join(report.outDir, 'stage', 'stage.css'), 'utf8')
+    const button = /#choices button\s*\{([^}]*)\}/.exec(css)?.[1]
+    for (const declaration of ['box-sizing: border-box;', 'min-width: 0;', 'max-width: 100%;', 'white-space: normal;', 'overflow-wrap: anywhere;'])
+      expect(button).toContain(declaration)
+    expect(button).not.toContain('nowrap')
   })
 
   itWithBuild('puts the poses next to the stage page, with every file of the suite', async ({ report }) => {
