@@ -2952,6 +2952,127 @@ it('keeps the latest beat through a late load, page switches and missing nodes',
   has(P.page('外观与位置'), '已关闭');
 });
 
+// The fake DOM keeps only the last full render. Give the beat row a live label
+// and .ctl, seeded from that render, so that single-row updates can be read back.
+function beatPage(status) {
+  const P = boot();
+  const st = JSON.parse(JSON.stringify(STATE));
+  st.airi = true;
+  st.natsume.beatStatus = status;
+  st.pages.find(p => p.id === 'look').groups.find(g => g.id === 'look.basic').entries.push({ block: 'natsume.beats' });
+  P.load(st);
+  P.page('外观与位置');
+  const row = rowAt(P, '[data-find="natsume.beats"]');
+  const buttons = [];
+  const add = html => {
+    for (const [, act] of html.matchAll(/<button class="btn" data-act="([^"]+)">重新检查<\/button>/g)) {
+      const button = { dataset: { act }, remove() { buttons.splice(buttons.indexOf(button), 1); } };
+      buttons.push(button);
+    }
+  };
+  add(row.html);
+  const label = { textContent: status };
+  const ctl = {
+    querySelector: sel => sel === '[data-act="checkBeats"]' ? buttons[0] || null : null,
+    set innerHTML(h) { buttons.length = 0; add(h); },
+  };
+  P.main.querySelector = sel => sel === '[data-find="natsume.beats"] .nm small' ? label
+    : sel === '[data-find="natsume.beats"] .ctl' ? ctl : null;
+  const query = row.querySelector;
+  row.querySelector = sel => !sel.startsWith('button') ? query(sel)
+    : buttons[0] ? { click: () => P.click(buttons[0].dataset) } : null;
+  // Select the row with the pointer, then use the row keys.
+  (P.main.on.mousedown || []).forEach(f => f({ target: { dataset: {}, closest: () => row } }));
+  const checks = () => P.posted.filter(m => m.type === 'checkBeats').length;
+  return { P, st, row, label, buttons, checks };
+}
+const beatButtons = html => html.split('data-act="checkBeats"').length - 1;
+
+it('adds and removes the beat check button on single-row updates without redrawing', () => {
+  const { P, row, label, buttons, checks } = beatPage('正在找拍');
+  const html = P.main.innerHTML;
+  P.main.scrollTop = 57;
+  P.input({ value: '重新检查' });
+  has(P.kbres.innerHTML, '跟拍状态');
+  eq(buttons.length, 1);
+  P.settings.beatStatus('已关闭', 1);
+  eq(label.textContent, '已关闭');
+  eq(buttons.length, 0, 'closed: no check button');
+  ok(!P.kbres.innerHTML.includes('跟拍状态'), 'closed: the open search drops the button text');
+  P.key('Enter');
+  P.key(' ');
+  eq(checks(), 0);
+  P.settings.beatStatus('等待音乐', 2);
+  eq(buttons.length, 1);
+  has(P.kbres.innerHTML, '跟拍状态');
+  const button = buttons[0];
+  P.settings.beatStatus('等待音乐', 3);
+  P.settings.beatStatus('缺少系统录音权限', 4);
+  eq(buttons.length, 1);
+  ok(buttons[0] === button, 'the same button stays while the row is open');
+  eq(checks(), 0);
+  P.key('Enter');
+  eq(checks(), 1, 'one key press sends one message');
+  P.click(button.dataset);
+  eq(checks(), 2, 'one click sends one message');
+  P.settings.beatStatus('已关闭', 5);
+  P.settings.beatStatus('正在找拍', 6);
+  eq(buttons.length, 1);
+  P.key(' ');
+  eq(checks(), 3, 'repeated switching does not add listeners');
+  eq(P.main.innerHTML, html);
+  ok(rowAt(P, '[data-find="natsume.beats"]') === row);
+  eq(P.main.scrollTop, 57);
+});
+
+it('adds the beat check button when a page drawn closed is updated', () => {
+  const { P, buttons, checks } = beatPage('已关闭');
+  eq(buttons.length, 0);
+  P.settings.beatStatus('等待音乐', 1);
+  eq(buttons.length, 1);
+  P.key('Enter');
+  eq(checks(), 1);
+  P.page('桌面陪伴');
+  P.main.querySelector = () => null;
+  eq(beatButtons(P.page('外观与位置')), 1);
+  P.page('桌面陪伴');
+  P.settings.beatStatus('已关闭', 2);
+  eq(beatButtons(P.page('外观与位置')), 0);
+});
+
+it('does not roll the beat check button back on late updates or receipts', () => {
+  for (const [from, to, count] of [['正在找拍', '已关闭', 0], ['已关闭', '正在找拍', 1]]) {
+    const { P, st, label, buttons } = beatPage(from);
+    const receipt = () => JSON.parse(JSON.stringify(st));
+    P.settings.beatStatus(to, 3);
+    P.settings.beatStatus(from, 2);
+    eq(label.textContent, to);
+    eq(buttons.length, count);
+    P.settings.load(receipt(), 2);
+    has(P.main.innerHTML, to);
+    eq(beatButtons(P.main.innerHTML), count);
+  }
+});
+
+it('keeps an open search in step when the beat row is on another page', () => {
+  const { P } = beatPage('正在找拍');
+  P.page('桌面陪伴');
+  P.main.querySelector = () => null;
+  const html = P.main.innerHTML;
+  const found = () => P.kbres.innerHTML.includes('跟拍状态');
+  P.input({ value: '重新检查' });
+  ok(found(), 'on');
+  P.settings.beatStatus('已关闭', 2);
+  ok(!found(), 'off');
+  P.settings.beatStatus('等待音乐', 1);
+  ok(!found(), 'a late update does not bring the result back');
+  P.settings.beatStatus('等待音乐', 3);
+  ok(found(), 'on again');
+  P.settings.beatStatus('已关闭', 2);
+  ok(found(), 'a late update does not remove the result');
+  eq(P.main.innerHTML, html);
+});
+
 // Model the main list and the input in each row. Moving a sibling detaches
 // it from its old list, just as it does in a template fragment.
 function lineTree(parent, nodes) {

@@ -226,6 +226,9 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
   const hintHtml = (text, btn, cls) => `<div class="hint"><span${cls ? ` class="${cls}"` : ''}>${text}</span>${btn || ''}</div>`;
   // 「去打开」这类按钮：data-act 写去哪（gate:设置键 / goto:块|行的标识），data-from 写从哪一行来（key:设置键 / find:行的标识），那一页顶上给「回到」
   const goBtn = (act, from, label) => `<button class="btn" data-act="${esc(act)}" data-from="${esc(from)}">${label}</button>`;
+  // 跟拍状态行的重查按钮：整页画和单行刷新用同一份标记、同一个条件
+  const BEAT_CHECK = '<button class="btn" data-act="checkBeats">重新检查</button>';
+  const beatCtl = status => status === '已关闭' ? '' : BEAT_CHECK;
   // 按声明画（11-07）：插件声明可调项时写了 label 的，在「更多」那页照类型画，不用来这里加。
   // 按钮上的值按 Lua 给的类型（S.kinds）换成真值：bool 的「on / off」→ true / false，数字 → Number（以前是一串写死的键名）
   const typed = (key, v) => { const k = (S.kinds || {})[key]; return k === 'bool' ? v === 'on' : (k === 'num' || k === 'int') ? Number(v) : v; };
@@ -866,7 +869,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     };
     switch (id) {
       // 本机的外观开关（PRO-663 方案 6）：没存上的原因（Lua 改完读回来比）写在各自那一行，键和页面发的消息一样
-      case 'natsume.beats': return item('跟拍状态', n.beatStatus || '状态未知', n.beatStatus === '已关闭' ? '' : '<button class="btn" data-act="checkBeats">重新检查</button>', null, id, null, lo);
+      case 'natsume.beats': return item('跟拍状态', n.beatStatus || '状态未知', beatCtl(n.beatStatus), null, id, null, lo);
       case 'natsume.scale': return item('大小', s.airi ? '' : '也可以按住 ⌥ 在她身上滚滚轮', `<input type="range" data-key="natsume.scale" min="0.75" max="3" step="0.25" value="${n.scale}"><span class="val">${Number(n.scale).toFixed(2)} 倍</span>`, null, null, null, lo);
       case 'natsume.mode': return item('位置', '桌面层：在所有窗口后面，说话时浮上来', seg('natsume.mode', n.mode, [['desktop', '桌面层'], ['top', '一直在最前']]), 'natsume.mode', null, null, lo);
       case 'natsume.muted': return item('出声', '全局：她所有说话都管（聊天、提醒、主动开口）；关掉后只出气泡、动嘴', seg('natsume.muted', n.muted ? 'off' : 'on', [['on', '开'], ['off', '关']]), 'natsume.muted', null, null, lo);
@@ -1837,9 +1840,18 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       if (revision < beatRevision) return;
       beatRevision = revision;
       lastBeatStatus = status;
+      const flipped = !beatCtl(S?.natsume?.beatStatus) !== !beatCtl(status);
       if (S?.natsume) S.natsume.beatStatus = status;
       const label = $.querySelector('[data-find="natsume.beats"] .nm small');
       if (label) label.textContent = status;
+      const ctl = $.querySelector('[data-find="natsume.beats"] .ctl');
+      // 行不在当前页：没有节点可改，开着的搜索结果照样要跟着开关重算
+      if (!ctl?.querySelector) { if (flipped) kbRefresh(); return; }
+      // 只在按钮该有、该没有变了的时候动节点：重发不换按钮，点着、停着焦点的还是原来那个
+      const button = ctl.querySelector('[data-act="checkBeats"]');
+      if (!button === !beatCtl(status)) return;
+      if (button) button.remove(); else ctl.innerHTML = BEAT_CHECK;
+      kbRefresh();   // 开着的搜索结果里有按钮上的字，跟着重算
     },
     load(state, revision) {
       if (revision != null && state.natsume) {
