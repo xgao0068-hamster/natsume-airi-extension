@@ -2,9 +2,12 @@
  * Reads the reply of an assistant message when the model wrote a control mark wrong.
  *
  * A mark has the form `<|NAME ...|>`. When the model leaves out a part of the closing `|>` of a mark with a
- * JSON payload, the official app (v0.16.2) waits for it and drops all text after the mark: `content` stays
- * empty or ends early. The raw reply is still in `categorization.speech`. A mark with a JSON payload is
- * therefore read by its brackets, and `|>`, `>`, `|`, and nothing all close it.
+ * JSON payload, the official app (v0.16.2) waits for it and drops all text after the mark. The raw reply is
+ * still in `categorization.speech`. A mark with a JSON payload is therefore read by its brackets, and `|>`,
+ * `>`, `|`, and nothing all close it.
+ *
+ * The speech stands in only when `content` has nothing to show. A wrong mark in the middle of a reply leaves
+ * the text before it in `content`, and that text is what is shown.
  *
  * When the app is fixed, `content` has the reply again, and it is read as it is.
  *
@@ -13,7 +16,7 @@
  */
 
 /** The start of a mark that carries JSON, up to the first bracket of the payload. */
-const PAYLOAD_HEAD = /<\|(?:ACT|CALL)[ \t:]*(?=[{[])/y
+const PAYLOAD_HEAD = /<\|[A-Z]+[ \t:]*(?=[{[])/y
 /** Fenced and inline code. A reply may show a mark there. */
 const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g
 /** A reasoning tag in the text, also one that was never closed. */

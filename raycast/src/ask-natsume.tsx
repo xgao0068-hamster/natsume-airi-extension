@@ -15,7 +15,7 @@ import { AFTER_SEND_NOTE, ASK_ERROR_TEXTS, ASK_TEXTS, PHASE_TEXTS, QUEUED_TEXT }
 const OPEN_AIRI_CODES: readonly AskErrorCode[] = ['not-running', 'auth-timeout', 'not-ready', 'no-model', 'no-session', 'airi-failed', 'empty-answer']
 const PREFERENCE_CODES: readonly AskErrorCode[] = ['no-token', 'bad-token']
 /** The errors after which the user may want to ask again by hand. */
-const ASK_AGAIN_CODES: readonly AskErrorCode[] = ['no-answer', 'empty-answer', 'connection-lost', 'server-error', 'frame-too-large', 'aborted', 'busy']
+const ASK_AGAIN_CODES: readonly AskErrorCode[] = ['no-answer', 'connection-lost', 'server-error', 'frame-too-large', 'aborted', 'busy']
 
 function quote(text: string): string {
   return text.split('\n').map(line => `> ${line}`).join('\n')
