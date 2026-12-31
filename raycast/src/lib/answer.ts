@@ -3,17 +3,18 @@
  *
  * The message of the official app is an object with `content`. The content is a string or a
  * list of parts, and only the parts of type `text` are read. The text is not cut here: a long
- * answer is shown whole.
+ * answer is shown whole. When the model wrote a mark wrong and `content` has nothing to show, the reply
+ * is read from `categorization.speech` (see `reply-marks.ts`).
  */
+
+import { recoveredSpeech, stripControlMarks } from '../../../extension/shared/reply-marks'
+
+export { stripControlMarks }
 
 const MAX_ANSWER_CHARS = 1_000_000
 
-/** The marks of the form `<|...|>` are for the stage (for example an action hint). They are not for the reader. */
-export function stripControlMarks(text: string): string {
-  return text.replace(/<\|[\s\S]*?\|>/g, '').trim()
-}
-
-export function answerText(data: unknown): string | undefined {
+/** The assistant message of the data of an answer event. */
+function assistantMessage(data: unknown): object | undefined {
   if (typeof data !== 'object' || data === null || !('message' in data))
     return undefined
   const message = data.message
@@ -21,7 +22,17 @@ export function answerText(data: unknown): string | undefined {
     return undefined
   if ('role' in message && typeof message.role === 'string' && message.role !== 'assistant')
     return undefined
-  if (!('content' in message))
+  return message
+}
+
+/** Whether the event carries an assistant message, with text or without. */
+export function hasAssistantMessage(data: unknown): boolean {
+  return assistantMessage(data) !== undefined
+}
+
+export function answerText(data: unknown): string | undefined {
+  const message = assistantMessage(data)
+  if (!message || !('content' in message))
     return undefined
   const content = message.content
   let text = ''
@@ -36,7 +47,8 @@ export function answerText(data: unknown): string | undefined {
         break
     }
   }
-  const clean = stripControlMarks(text.length > MAX_ANSWER_CHARS ? text.slice(0, MAX_ANSWER_CHARS) : text)
+  const cut = (value: string): string => value.length > MAX_ANSWER_CHARS ? value.slice(0, MAX_ANSWER_CHARS) : value
+  const clean = recoveredSpeech(cut(text), message) ?? stripControlMarks(cut(text))
   return clean.length > 0 ? clean : undefined
 }
 

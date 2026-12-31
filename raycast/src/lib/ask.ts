@@ -1,7 +1,7 @@
 import type { Clock, TimerId } from './clock'
 import type { AiriState } from './control'
 
-import { answerText, echoedQuestion } from './answer'
+import { answerText, echoedQuestion, hasAssistantMessage } from './answer'
 import { AskError } from './errors'
 
 /**
@@ -600,8 +600,12 @@ export function askNatsume(options: AskOptions): Promise<AskResult> {
             return
           if (parts.length === 0) {
             const text = answerText(frame.data)
-            if (text === undefined)
+            if (text === undefined) {
+              // The turn is over and it has nothing to show. No more message comes, so it is said at once.
+              if (hasAssistantMessage(frame.data))
+                fail(new AskError('empty-answer', { afterSend: true }))
               return
+            }
             parts.push(text)
             options.onUpdate?.(text)
           }
