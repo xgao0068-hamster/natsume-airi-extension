@@ -26,6 +26,7 @@ export const ASK_ERROR_TEXTS: Record<AskErrorCode, Message> = {
   'airi-failed': { title: 'AIRI 那边出错了', detail: '问题已经发出，但 AIRI 没有给出回答。到 AIRI 的聊天窗看一眼；不会自动再发。' },
   'busy': { title: '上一句还在等回答', detail: '前一个问题还没有结束，所以这一句没有发出去。等它答完再问。' },
   'no-answer': { title: '没有收到回答', detail: '等了 90 秒，AIRI 没有回答。这句话已经发出，不会自动再发；到 AIRI 的聊天记录里看一眼，需要的话可以手动再问一次。' },
+  'empty-answer': { title: 'AIRI 答完了，但没有内容', detail: '这一轮已经结束，没有可显示的回答。不会自动再发；需要的话可以手动再问一次。' },
   'connection-lost': { title: '连接断了', detail: '问题已经发出，但回答还没收到连接就断了。不会自动再发；到 AIRI 的聊天记录里看一眼，需要的话可以手动再问一次。' },
   'server-error': { title: 'AIRI 返回了错误', detail: '问题没有得到回答。不会自动再发；到 AIRI 的聊天记录里看一眼，需要的话可以手动再问一次。' },
   'frame-too-large': { title: '回答太大了', detail: '回答超过了这个扩展能接收的大小。请到 AIRI 的聊天记录里看完整的回答。' },

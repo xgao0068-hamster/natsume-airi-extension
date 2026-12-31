@@ -4,6 +4,7 @@ import type { Guard } from './guard'
 import { boolean, nullable, object, optional, safeParse, string, unknown } from 'valibot'
 
 import { EXTENSION_ID, LIMITS } from '../shared'
+import { recoveredSpeech } from '../shared/reply-marks'
 import { errorName, logLine } from './ports'
 
 /**
@@ -125,7 +126,10 @@ export function decodeFrame(text: string): { type: string, data: unknown } | und
   return result.success ? { type: result.output.type, data: result.output.data } : undefined
 }
 
-/** Takes the text parts of an assistant message, and cuts the text. It returns nothing for a message without text. */
+/**
+ * Takes the text parts of an assistant message, and cuts the text. It returns nothing for a message without text.
+ * When a wrong mark left the parts without text, the reply is read from `categorization.speech`.
+ */
 export function assistantText(data: unknown): string | undefined {
   if (typeof data !== 'object' || data === null || !('message' in data))
     return undefined
@@ -149,6 +153,7 @@ export function assistantText(data: unknown): string | undefined {
         break
     }
   }
+  text = recoveredSpeech(text, message) ?? text
   return text.length > 0 ? truncateText(text, LIMITS.textChars) : undefined
 }
 

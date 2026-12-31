@@ -571,6 +571,48 @@ describe('ask: the answers of the stage', () => {
   })
 })
 
+describe('ask: a mark that the model wrote wrong', () => {
+  const HEAD = '<|ACT {"emotion":"neutral"}'
+  const REPLY = '纸船顺着小溪漂走了。'
+  const REASONING = '虚构的思考内容'
+
+  /** The message as the official app stores it when the mark took the whole reply. */
+  const broken = (speech: string): Record<string, unknown> => ({ role: 'assistant', content: '', categorization: { speech, reasoning: REASONING } })
+
+  function send(events: Array<'message' | 'complete'>, speech: string): Harness {
+    return start(QUESTION, {}, (channel) => {
+      channel.onAccepted = (socket, question) => {
+        for (const event of events)
+          socket.push(`output:gen-ai:chat:${event}`, { message: broken(speech) }, question.id)
+      }
+    })
+  }
+
+  it.each(['|>', '>', '|', ''])('shows the reply once after a mark that ends with "%s"', async (close) => {
+    const t = send(['message', 'complete'], `${HEAD}${close}${REPLY}`)
+    await t.tick(10)
+    expect(t.outcome.result).toEqual({ text: REPLY, parts: 1, confirmed: true })
+    expect(t.updates).toEqual([REPLY])
+  })
+
+  it.each(['|>', '>', '|', ''])('reads it from `complete` alone, with the mark ending "%s"', async (close) => {
+    const t = send(['complete'], `${HEAD}${close}${REPLY}`)
+    await t.tick(10)
+    expect(t.outcome.result?.text).toBe(REPLY)
+    expect(t.updates).toEqual([REPLY])
+  })
+
+  it('says at once that a finished turn has no content, and shows no reasoning', async () => {
+    const t = send(['message', 'complete'], '')
+    await t.tick(10)
+    expect(t.outcome.error?.code).toBe('empty-answer')
+    expect(t.outcome.error?.afterSend).toBe(true)
+    expect(t.updates).toEqual([])
+    expect(t.logs.join('\n')).not.toContain(REASONING)
+    expect(t.channel.uplinksOfType('input:text')).toHaveLength(1)
+  })
+})
+
 describe('ask: what must not leak', () => {
   it('has no token and no question text in the logs, in the error texts, and in the phases', async () => {
     const outcomes: Harness[] = []

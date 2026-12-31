@@ -18,6 +18,7 @@ export type AskErrorCode
     | 'airi-failed'
     | 'busy'
     | 'no-answer'
+    | 'empty-answer'
     | 'connection-lost'
     | 'server-error'
     | 'frame-too-large'

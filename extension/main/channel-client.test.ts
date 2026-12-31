@@ -403,6 +403,12 @@ describe('channel client: what comes down', () => {
     expect(assistantText(null)).toBeUndefined()
   })
 
+  it('reads the speech when a wrong mark left the content empty', () => {
+    const message = { role: 'assistant', content: '', categorization: { speech: '<|ACT {"emotion":"neutral"}>纸船漂走了。', reasoning: '虚构的思考' } }
+    expect(assistantText({ message })).toBe('纸船漂走了。')
+    expect(assistantText({ message: { ...message, categorization: { reasoning: '虚构的思考' } } })).toBeUndefined()
+  })
+
   it('does not cut a character in two', () => {
     const text = `${'a'.repeat(1999)}\u{1F600}tail`
     const cut = truncateText(text, 2000)
