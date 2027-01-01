@@ -2156,6 +2156,66 @@ describe('main layer: what a stop leaves behind', () => {
     expect(stopGuard).toHaveBeenCalledOnce()
   })
 
+  describe('the self-check of the official app', () => {
+    const probe = (mainId: number | undefined, over: Partial<NonNullable<MainLayerDeps['officialProbe']>> = {}): NonNullable<MainLayerDeps['officialProbe']> => ({
+      mainWindowId: () => mainId,
+      chatStores: async () => 'ok',
+      voice: async () => 'off',
+      chatMode: async () => 'floating',
+      chatWindow: async () => 'ok',
+      ...over,
+    })
+    const mismatches = (lines: readonly string[]) => lines.filter(line => line.includes('airi-check'))
+
+    async function started(over: NonNullable<MainLayerDeps['officialProbe']>, options: SetupOptions = {}) {
+      const t = await setup(options)
+      t.deps.officialProbe = over
+      await t.layer.start()
+      t.win().fromStage({ v: 1, type: 'stage.ready' })
+      return t
+    }
+
+    it('says nothing when the hidden window is the one of the main page', async () => {
+      const t = await started(probe(500))
+      t.clock.advance(1000)
+      expect(t.official.visible).toBe(false)
+      expect(mismatches(t.logger.lines)).toEqual([])
+      await t.layer.dispose()
+    })
+
+    it('reports only the character window when another window was hidden', async () => {
+      const t = await started(probe(501))
+      t.clock.advance(1000)
+      expect(mismatches(t.logger.lines)).toEqual(['[natsume] airi-check item=character-window state=mismatch'])
+      await t.layer.dispose()
+    })
+
+    it('reports the character window when none is found', async () => {
+      const t = await started(probe(500), { officialWindows: false })
+      t.clock.advance(9000)
+      expect(mismatches(t.logger.lines)).toEqual(['[natsume] airi-check item=character-window state=mismatch'])
+      await t.layer.dispose()
+    })
+
+    it('runs after the session guard, and looks at the chat window after an open', async () => {
+      const chatStores = vi.fn(async () => 'ok' as const)
+      const chatWindow = vi.fn(async () => 'ok' as const)
+      const t = await setup()
+      t.deps.officialProbe = probe(500, { chatStores, chatWindow })
+      t.deps.guardOfficialSession = (report) => {
+        report('installed')
+        return () => {}
+      }
+      t.deps.openOfficialChat = async () => true
+      await t.layer.start()
+      t.win().fromStage({ v: 1, type: 'stage.ready' })
+      await vi.waitFor(() => expect(chatStores).toHaveBeenCalled())
+      await sendCommand(t.socketPath, { v: 1, type: 'open-chat' })
+      await vi.waitFor(() => expect(chatWindow).toHaveBeenCalledWith('floating'))
+      await t.layer.dispose()
+    })
+  })
+
   it('opens the official chat on the open-chat command', async () => {
     const t = await setup()
     const openChat = vi.fn(async () => true)

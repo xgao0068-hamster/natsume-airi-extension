@@ -11,7 +11,7 @@
  */
 import type { ListenFiles } from '../listen/messages'
 import type { SettingsEvent } from '../shared'
-import type { KeyName, KeyState, PanelState } from '../settings/panel'
+import type { KeyName, KeyState, PanelFacts, PanelState } from '../settings/panel'
 import type { Get, Run } from '../settings/keys'
 import type { SettingsPath, SettingsSource, Values } from '../settings/store'
 import type { Choice } from '../sync/checkout'
@@ -84,6 +84,8 @@ export interface SettingsActions {
   listening: () => boolean
   /** The settings that listening reads, at each read of the file. */
   listen?: (values: Record<string, boolean | number | string>) => void
+  /** What does not match the official app that runs (see `airi-check.ts`). */
+  airiProblems?: () => NonNullable<PanelFacts['airiCheck']>
   beatStatus?: () => string
   checkBeats?: () => void
   /** The rows of the voice page that the listen process gives. */
@@ -711,6 +713,7 @@ export class Settings {
       page: this.kept.page,
       oldPanel: this.actions.listening(),
       beatStatus: this.actions.beatStatus?.(),
+      airiCheck: this.actions.airiProblems?.(),
       lineAck: this.pendingLines.size ? null : this.lineWrites.ack,
       lineReceipts,
       listen: this.actions.listenRows?.(),

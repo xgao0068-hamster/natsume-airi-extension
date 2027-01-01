@@ -42,6 +42,8 @@ export interface PanelFacts {
   lineAck?: number | null
   lineReceipts?: Record<string, number>
   beatStatus?: string
+  /** What does not match the official app that runs, one line each. */
+  airiCheck?: ReadonlyArray<{ id: string, name: string, effect: string }>
   scale: number
   muted: boolean
   hidden: boolean
@@ -148,6 +150,7 @@ export function panelState(all: Values, facts: PanelFacts) {
     sync: facts.sync,
     files: facts.files,
     errors: facts.errors,
+    airiCheck: facts.airiCheck?.map(({ name, effect }) => ({ name, effect })) ?? [],
     settingConflicts: {},
     page: facts.page,
     kinds,

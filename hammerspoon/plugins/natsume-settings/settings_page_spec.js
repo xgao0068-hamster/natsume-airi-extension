@@ -2808,6 +2808,15 @@ it('没给权限那一行键盘 ↩ 打开系统设置（PRO-663 方案 5 / 画�
   same(P.posted.slice(n0), [{ type: 'openPrivacy', what: 'reminders' }], '↩ 打开系统设置，不发 authorizeRefresh');
 });
 
+it('和官方 AIRI 对不上的项列在每一页的页顶，一项一行；没有就不多一行（PRO-1589）', () => {
+  const P = boot();
+  P.load(copy(STATE));
+  ok(!P.main.innerHTML.includes('和官方 AIRI 对不上'), '对得上时没有这一行');
+  P.load({ ...copy(STATE), airiCheck: [{ name: '<甲>', effect: '乙用不了。' }] });
+  has(P.main.innerHTML, '和官方 AIRI 对不上：&lt;甲&gt;<small>乙用不了。</small>', '写明是哪一项、影响什么');
+  has(P.page('时间与提醒'), '和官方 AIRI 对不上', '换一页也在');
+});
+
 function syncFixture() {
   const P = boot();
   const pages = [{ id: 't', title: '同步', groups: [{ id: 't.a', items: [], entries: [{ block: 'airi.sync' }] }] }];

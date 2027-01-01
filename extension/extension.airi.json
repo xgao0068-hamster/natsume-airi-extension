@@ -4,7 +4,7 @@
   "id": "natsume",
   "version": "0.1.0",
   "engines": {
-    "airi": "0.16.2",
+    "airi": "0.16.2 || 0.17.3",
     "runtimes": [
       "electron"
     ]

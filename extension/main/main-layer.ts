@@ -40,6 +40,8 @@ import { Roaming } from './life/roaming'
 import { Listen } from './listen'
 import { MouseGate } from './mouse-gate'
 import { readMoved } from './moved'
+import type { OfficialProbe } from './airi-check'
+import { AiriCheck, AiriCheckRunner } from './airi-check'
 import { ChatReader } from './chat-reading'
 import { OfficialWindowHider } from './official-windows'
 import { encodePlacement, loadPlacement } from './placement-store'
@@ -97,6 +99,8 @@ export interface MainLayerDeps {
   fillOfficialChat?: (text: string) => Promise<ChatFill>
   /** Whether the official chat can answer now (see `airi-chat-state.ts`). Without it the state is unknown. */
   readOfficialChatState?: () => Promise<AiriChatState>
+  /** What the self-check reads in the official app (see `airi-check.ts`). Without it the pages are not checked. */
+  officialProbe?: OfficialProbe
   /**
    * Keeps the selected chat of the official main window from staying empty (see `airi-session-guard.ts`). It
    * calls `report` with the result of each install, and returns the function that removes the guard.
@@ -254,6 +258,11 @@ const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'texture-de
 export class MainLayer {
   private readonly guard
   private readonly hider: OfficialWindowHider
+  /** What does not match the official app that runs. */
+  private readonly airiCheck: AiriCheck
+  private checkRunner: AiriCheckRunner | undefined
+  /** The hidden official window that was looked at last by the self-check. */
+  private checkedHidden: number | undefined
   private window: StageWindowPort | undefined
   private chatOpening: StageWindowPort | undefined
   private gate: MouseGate | undefined
@@ -370,6 +379,7 @@ export class MainLayer {
     this.guard = createGuard({ clock: deps.clock, logger: deps.logger })
     this.ownMenu = deps.menu && this.createOwnMenu(deps.menu)
     this.hider = new OfficialWindowHider(deps.listOfficialWindows, deps.logger)
+    this.airiCheck = new AiriCheck(deps.logger, () => this.settings?.redraw())
     this.director = new Director({
       clock: deps.clock,
       random: deps.performance?.random ?? Math.random,
@@ -563,6 +573,7 @@ export class MainLayer {
         void this.dispose()
       })
       this.stopOfficialWatch = this.deps.watchOfficialWindows?.(this.guard('official-shown', () => this.enforceOfficial()))
+      this.startCheck()
       this.startSessionGuard()
       await this.startSpeech()
       await this.startSettings()
@@ -866,6 +877,7 @@ export class MainLayer {
         this.listenValues = values
         void this.listen?.settings(values)
       },
+      airiProblems: () => this.airiCheck.problems(),
       beatStatus: () => beatStatus(this.accompany.beatMode, this.desk?.taken().some(item => item === 'music' || item === 'osu') ? this.beats : undefined),
       checkBeats: () => this.desk?.checkBeats(),
       listenRows: () => this.listen?.rows(),
@@ -1053,6 +1065,15 @@ export class MainLayer {
     this.postToStage({ v: 1, type: 'speech.stop' })
   }
 
+  /** The self-check waits for the session guard, which waits for the official stores. Nothing waits for the check. */
+  private startCheck(): void {
+    const probe = this.deps.officialProbe
+    if (!probe)
+      return
+    this.checkRunner = new AiriCheckRunner(probe, this.airiCheck, guardClock(this.deps.clock, this.guard, 'airi-check-timer'))
+    this.checkRunner.startFallback()
+  }
+
   /** A guard that cannot start or install leaves everything else as it is. */
   private startSessionGuard(): void {
     const { logger } = this.deps
@@ -1063,6 +1084,9 @@ export class MainLayer {
           logger.info(line)
         else
           logger.warn(line)
+        this.airiCheck.sessionGuard(state)
+        if (state !== 'stopped')
+          void this.checkRunner?.run()
       })
     }
     catch (error) {
@@ -1103,6 +1127,7 @@ export class MainLayer {
     this.stopOfficialWatch?.()
     this.stopOfficialWatch = undefined
     this.stopSessionGuard?.()
+    this.checkRunner?.stop()
     this.stopSessionGuard = undefined
     this.stopQuitWatch?.()
     this.stopQuitWatch = undefined
@@ -1489,6 +1514,7 @@ export class MainLayer {
         this.chatOpening = undefined
       if (!current())
         return false
+      void this.checkRunner?.chatOpened()
       this.reportChatOpen(opened)
       return opened
     }
@@ -1570,10 +1596,28 @@ export class MainLayer {
     const now = this.deps.clock.now()
     this.officialSince ??= now
     const late = now - this.officialSince >= OFFICIAL_SEARCH_MS
-    if (this.hider.hide({ silent: true, titledOnly: late }) || !late || this.officialMissLogged)
+    if (this.hider.hide({ silent: true, titledOnly: late })) {
+      this.checkHiddenWindow()
+      return
+    }
+    if (!late || this.officialMissLogged)
       return
     this.officialMissLogged = true
     this.deps.logger.warn(logLine('official-window-not-found'))
+    this.airiCheck.set('character-window', 'bad')
+  }
+
+  /** The window that was hidden has to be the one of the official main page. Each hidden window is looked at once. */
+  private checkHiddenWindow(): void {
+    const hidden = this.hider.hiddenId
+    if (hidden === this.checkedHidden)
+      return
+    const main = this.deps.officialProbe?.mainWindowId()
+    // Without a main page there is nothing to compare with. It is looked at again on the next tick.
+    if (this.deps.officialProbe && main === undefined)
+      return
+    this.checkedHidden = hidden
+    this.airiCheck.set('character-window', main === undefined || main === hidden ? 'ok' : 'bad')
   }
 
   private handleDrag(window: StageWindowPort, phase: 'start' | 'move' | 'end', pointer: Point, time?: number, sway?: { vx: number, vy: number }): void {
@@ -2775,7 +2819,11 @@ export class MainLayer {
       onAssistantMessage: message => this.handleAssistantMessage(message),
       onToolCall: () => this.handleToolCall(),
       // A lost connection shows no error. The mouth stops, and the reaction starts clean after the reconnect.
-      onDisconnected: () => this.resetReaction(true),
+      onDisconnected: (cause) => {
+        this.airiCheck.channelFailed(cause)
+        this.resetReaction(true)
+      },
+      onReady: () => this.airiCheck.channelReady(),
     })
     this.channel.start()
   }

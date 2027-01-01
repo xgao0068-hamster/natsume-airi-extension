@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { fillAiriChatComposer, prepareAiriChat } from './airi-chat'
+import { fillAiriChatComposer, hasAiriChatComposer, prepareAiriChat } from './airi-chat'
 
 function bridgeWithState(mode: 'legacy' | 'floating' | 'fullscreen', floatingShown: boolean) {
   type Payload = { id: string, body: { invokeId: string, content?: unknown } }
@@ -36,6 +36,21 @@ describe('the AIRI chat button bridge', () => {
       'eventa:invoke:electron:windows:chat:open-send',
     ])
     expect(bridge.listeners.size).toBe(0)
+  })
+
+  it('only asks, and opens nothing, for the self-check', async () => {
+    for (const mode of ['floating', 'legacy', 'fullscreen'] as const) {
+      const bridge = bridgeWithState(mode, false)
+      expect(await prepareAiriChat(false)).toBe(mode)
+      expect(bridge.calls()).toEqual(['eventa:invoke:electron:windows:chat:get-button-state-send'])
+    }
+  })
+
+  it('looks for the box of the chat page', () => {
+    vi.stubGlobal('document', { querySelector: (selector: string) => (selector === '.chat-composer textarea' ? {} : null) })
+    expect(hasAiriChatComposer()).toBe(true)
+    vi.stubGlobal('document', { querySelector: () => null })
+    expect(hasAiriChatComposer()).toBe(false)
   })
 
   it('leaves an unfolded chat unfolded so it can just be raised', async () => {
