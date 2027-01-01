@@ -154,6 +154,8 @@ async function requireNoSender(machine: Machine, paths: QuietPaths): Promise<num
   const pid = await airiPid(machine, paths)
   if (await processRuns(machine, ['-x', 'Hammerspoon']))
     throw new BusyError('Hammerspoon 开着，订阅口被它占着')
+  // The connection of a question that was just answered may still be closing.
+  await machine.sleep(140)
   const list = await machine.run('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid), '-U', '-Fn'])
   if (list.status !== 0 || list.stdout.split('\n').filter(line => line === `n${paths.socketPath}`).length !== 1)
     throw new BusyError(`控制口上有别的连接，或它不属于这个 AIRI。${askToQuitByHand}`)
