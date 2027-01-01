@@ -46,7 +46,7 @@ const itWithBuild = it.extend<{ report: BuildReport }>({
 describe('the build', { timeout: 30_000 }, () => {
   itWithBuild('packages the body bundle and executable next to the main entry', async ({ report }) => {
     const { outDir } = report
-    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'capabilities.json', 'extension.airi.json', 'listen.mjs', 'main.mjs', 'media.js', 'natsume-bar', 'natsume-beats', 'natsume-events.app', 'natsume-input', 'natsume-keys', 'natsume-ocr', 'natsume-out-probe', 'natsume-permission', 'natsume-play', 'natsume-sense', 'natsume-tip', 'natsume-windows', 'nowplaying.js', 'settings', 'stage', 'voice.mjs', 'watch.mjs'])
+    expect((await readdir(outDir)).sort()).toEqual(['body.mjs', 'capabilities.json', 'extension.airi.json', 'listen.mjs', 'main.mjs', 'media-control.js', 'natsume-bar', 'natsume-beats', 'natsume-events.app', 'natsume-input', 'natsume-keys', 'natsume-ocr', 'natsume-out-probe', 'natsume-permission', 'natsume-play', 'natsume-sense', 'natsume-tip', 'natsume-windows', 'nowplaying.js', 'settings', 'stage', 'voice.mjs', 'watch.mjs'])
     expect((await readdir(join(outDir, 'stage'))).sort()).toEqual(['index.html', 'models', 'preload.cjs', 'stage.css', 'stage.js'])
     expect(JSON.parse(await readFile(join(outDir, 'capabilities.json'), 'utf8'))).toEqual({ speech: false })
     const eventsApp = join(outDir, 'natsume-events.app', 'Contents')

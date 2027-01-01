@@ -16,7 +16,7 @@ run on a Mac yet. File names without a directory are in `natsume-listen/`. The
 ## Changed afterwards (PRO-1591)
 
 The "needs the launcher" answers below are history. Play, pause, next, and previous now go to MediaRemote
-(`extension/listen/media.js`, no permission). Search, quit an application, the weather, "on top", and quit her
+(`extension/listen/media-control.js`, no permission). Search, quit an application, the weather, "on top", and quit her
 are answered with `这个我做不了。` without a model. DeepSeek has no `web_search` and `quit_app`, and its
 `open_app` opens the application. Tests: `media.test.ts`, `no-launcher.test.ts`, `hear.test.ts`.
 
