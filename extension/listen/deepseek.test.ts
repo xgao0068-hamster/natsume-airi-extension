@@ -81,7 +81,7 @@ describe('the request', () => {
     ])
     expect(body.tool_choice).toBe('required')
     expect((body.tools as { function: { name: string } }[]).map(tool => tool.function.name))
-      .toEqual(['open_app', 'media_control', 'web_search', 'quit_app', 'chat', 'add_reminder', 'list_reminders', 'cannot_do'])
+      .toEqual(['open_app', 'media_control', 'chat', 'add_reminder', 'list_reminders', 'cannot_do'])
   })
 
   it('reads the chosen tool and its arguments', () => {
