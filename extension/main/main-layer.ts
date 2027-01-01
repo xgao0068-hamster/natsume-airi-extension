@@ -714,7 +714,6 @@ export class MainLayer {
       // Only a confirmed absence permits defaults. A failed handoff or read
       // leaves the desk gated until settings supply a valid snapshot.
       if (await this.settings.start() === 'absent' && !this.disposed) {
-        this.readAnswers = true
         this.allowBeats(true)
       }
     }

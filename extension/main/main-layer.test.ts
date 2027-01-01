@@ -3969,6 +3969,17 @@ describe('main layer: the settings', () => {
     expect(given.requests).toEqual([])
   })
 
+  it('does not read an answer while the folder of the preferences is not there (PRO-1590)', async () => {
+    const given = reading()
+    const t = await withSettings('voice\nsettings\n', { channel: true, chatReading: given.ports }, undefined, async (deps, folder) => {
+      deps.settings!.prefsDir = join(folder, 'missing')
+    })
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    answer(await readyChannel(t), '今天是晴天。')
+    await flush()
+    expect(given.requests).toEqual([])
+  })
+
   it('reads with the stored switch on, and stops when it is turned off (PRO-1585)', async () => {
     const given = reading()
     const t = await withSettings('voice\nsettings\n', { channel: true, chatReading: given.ports }, '{"voice.readChat":true}')
