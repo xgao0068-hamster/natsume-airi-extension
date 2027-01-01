@@ -12,7 +12,7 @@ L.LINES = {
   { "back", "回来了", "回来了。" },
   { "back.long", "离开一小时以上回来", "去了一个多小时。" },
   { "event", "日程前", "还有 {分钟} 分钟：{日程}。" },
-  { "event.link", "日程有会议链接", "⌘空格 回车就能进会议。" },
+  { "event.link", "日程有会议链接", "日程里有会议链接。" },
   { "bedtime", "催睡", "……都 {时间} 了。" },
   { "bedtime.chat", "深夜还在聊（微信）", "……都 {时间} 了。还在聊？" },
   { "sit", "久坐", "都坐了 {分钟} 分钟了。起来走走？" },
@@ -187,7 +187,7 @@ end
 -- osu! 玩4：打完游戏切出来时日程已经开始、还没结束
 function L.eventOn(ev)
   local s = (ev.title or "日程") .. " 已经开始了。"
-  if ev.link then s = s .. "⌘空格 回车就能进会议。" end
+  if ev.link then s = s .. "日程里有会议链接。" end
   return s
 end
 

@@ -107,9 +107,9 @@ describe('the skills of other parts', () => {
 })
 
 describe('after DeepSeek', () => {
-  const CANNOT = ['react failure 启动器关着，这句我没法照做。', 'tip 启动器关着：这句要在 Raycast 里做']
+  const CANNOT = ['react failure 这个我做不了。', 'tip 这个我做不了。']
 
-  it('says that it cannot do what needs the launcher or the chat card', async () => {
+  it('says that it cannot do what has no way here, and an open without a name', async () => {
     for (const name of ['open_app', 'web_search', 'quit_app', 'chat', 'cannot_do', 'skill_gone', 'list_reminders', 'add_reminder']) {
       const { rig, say } = setup()
       await say('帮我弄一下那个', name)
@@ -128,12 +128,20 @@ describe('after DeepSeek', () => {
     expect(rig.calls.slice(-2)).toEqual(['react success 记下了。', 'tip 没找到「购物」，放进了「生活」'])
   })
 
-  it('previews a media command and then says that it needs the launcher', async () => {
+  it('opens the application that DeepSeek heard, with the action of the local rules', async () => {
+    const { rig, say } = setup()
+    await say('帮我弄一下那个网页', 'open_app', { app: ' Safari ' })
+    expect(rig.calls).toContain('preview 打开 Safari')
+    rig.time.advance(1)
+    expect(rig.calls.slice(-2)).toEqual(['open Safari', 'react success 好了。'])
+  })
+
+  it('previews a media command and then sends it', async () => {
     const { rig, say } = setup()
     await say('把那个停一停好吗', 'media_control', { cmd: 'pause' })
     expect(rig.calls).toContain('preview 暂停')
     rig.time.advance(1)
-    expect(rig.calls.slice(-2)).toEqual(['react failure 启动器关着，这个我做不了，请用 Raycast。', 'tip 启动器关着'])
+    expect(rig.calls.slice(-2)).toEqual(['media pause', 'react success 好了。'])
   })
 
   it('drops the answer for an older segment', async () => {

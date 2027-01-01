@@ -186,7 +186,7 @@ end)
 
 it("玩4：切出来时日程已经开始还没结束", function()
   eq(L.eventOn({ title = "组会" }), "组会 已经开始了。")
-  eq(L.eventOn({ title = "组会", link = "https://x" }), "组会 已经开始了。⌘空格 回车就能进会议。")
+  eq(L.eventOn({ title = "组会", link = "https://x" }), "组会 已经开始了。日程里有会议链接。")
 end)
 
 T.section("osu! 记录（第二批：聊天、启动器）")

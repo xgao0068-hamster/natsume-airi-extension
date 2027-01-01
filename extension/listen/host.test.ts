@@ -67,6 +67,7 @@ function rig(permissions: Record<string, string> = GRANTED) {
     output: { read: () => undefined, set: () => false },
     open: async () => true,
     runShortcut: async () => true,
+    media: async () => 'done',
     eventsHelper: async () => ({ ok: true, data: {} }),
     watchFile: () => () => {},
     keywordModel: () => '/home/user/models/kws',

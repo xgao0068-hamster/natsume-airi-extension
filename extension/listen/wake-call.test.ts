@@ -44,7 +44,7 @@ describe('the call by name', () => {
     expect(r.opened()).toBe(true)
   })
 
-  it('says after 1.5 s of the name alone that the launcher is off, and closes the file', () => {
+  it('says after 1.5 s of the name alone to say the rest too, and closes the file', () => {
     const r = rig()
     const { live } = r.hit()
     live.say('夏目')

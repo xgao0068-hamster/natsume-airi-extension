@@ -1,6 +1,6 @@
 /**
- * After a sentence is recognized (`natsume-listen/hear.lua`), with the launcher and the chat card gone:
- * a preview and then the command, a new reminder, a skill, or DeepSeek.
+ * After a sentence is recognized (`natsume-listen/hear.lua`): a preview and then the command, a new
+ * reminder, a skill, or DeepSeek.
  *
  * The log has the route and the number of characters. It never has the words.
  */
@@ -13,8 +13,8 @@ import type { Judgement } from './rules'
 import type { Skill } from './skills'
 import type { Turn } from './turn'
 
-import { createActions } from './actions'
-import { mediaJudgement } from './rules'
+import { CANNOT, createActions } from './actions'
+import { mediaJudgement, openJudgement } from './rules'
 import { isRecord, trimSpace } from './text'
 
 export type Source = 'wake'
@@ -35,6 +35,8 @@ export interface HearDeps extends Omit<ActionPorts, 'react' | 'note'> {
   time: Scheduler
   config: () => ListenConfig
   reduceMotion: () => boolean
+  /** What the vocabulary means by the name of an application. */
+  alias: (name: string) => string | undefined
   skills: () => readonly Skill[]
   pick: (text: string) => Promise<PickResult>
   log: (event: string, fields: Record<string, unknown>) => void
@@ -76,11 +78,10 @@ export class Hearer {
     this.deps.tip.show('note', text, seconds)
   }
 
-  /** There is no launcher to show a sentence that is not certain. */
   private cannot(): void {
     this.deps.tip.hide()
-    this.react('failure', '启动器关着，这句我没法照做。')
-    this.note('启动器关着：这句要在 Raycast 里做', 3)
+    this.react('failure', CANNOT)
+    this.note(CANNOT, 3)
   }
 
   /** `byUser`: Esc. Otherwise something newer took its place. */
@@ -191,7 +192,12 @@ export class Hearer {
       this.command(text, media, segment, source)
       return
     }
-    // `open_app`, `web_search`, `quit_app`, `chat`, and `cannot_do` need the launcher or the chat card.
+    const app = name === 'open_app' && typeof args.app === 'string' ? trimSpace(args.app) : ''
+    if (app !== '') {
+      this.command(text, openJudgement(this.deps.alias(app) ?? app), segment, source)
+      return
+    }
+    // `chat` has nowhere to go without the chat card, and `cannot_do` says it itself.
     this.cannot()
   }
 
@@ -230,7 +236,7 @@ export class Hearer {
     this.previewThenRun(text, label, false, () => {
       reminders.add({ title, due, list: asked }, (result, error) => {
         if (!result) {
-          this.react('failure', '这个我做不了。')
+          this.react('failure', CANNOT)
           this.note(reminders.errorText(error), 4)
           return
         }

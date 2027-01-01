@@ -26,6 +26,7 @@ import type { TipHelper } from './tip-helper'
 import type { TypingDesk } from './dictation'
 import type { VocabularyFiles } from './vocabulary'
 import type { VoiceprintDeps, VoiceprintFiles } from './voiceprint'
+import type { MediaOutcome } from './media'
 import type { OutputVolume } from './wake-call'
 
 import { join } from 'node:path'
@@ -112,6 +113,8 @@ export interface ListenSystem {
   /** `/usr/bin/open` with these arguments. */
   open: (args: string[]) => Promise<boolean>
   runShortcut: (name: string) => Promise<boolean>
+  /** Play, pause, next, or previous for what plays now (`media.js`). */
+  media: (command: string) => Promise<MediaOutcome>
   eventsHelper: RunHelper
   /** Calls `changed` after a change of the file. Returns how to stop. */
   watchFile: (path: string, changed: () => void) => () => void
@@ -321,6 +324,8 @@ export function startHost(system: ListenSystem) {
     pick: picker.pick,
     command: command => send({ v: 1, type: 'listen.command', command: command.slice(0, 64) }),
     openApp: (name, done) => void system.open(['-a', name]).then(done, () => done(false)),
+    media: (command, done) => void system.media(command).then(done, () => done('failed')),
+    alias: name => vocabulary.alias(name),
     openUrl: url => void system.open(['--', url]),
     openFile: path => void system.open(['--', path]),
     runShortcut: (name, done) => void system.runShortcut(name).then(done, () => done(false)),

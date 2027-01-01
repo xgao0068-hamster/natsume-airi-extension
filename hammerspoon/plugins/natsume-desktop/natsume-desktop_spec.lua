@@ -114,7 +114,7 @@ it("回来：一小时以上换说法", function()
 end)
 
 it("日程前：有会议链接才说后半句", function()
-  eq(L.event(10, { title = "组会", link = "https://meet" }), "还有 10 分钟：组会。⌘空格 回车就能进会议。")
+  eq(L.event(10, { title = "组会", link = "https://meet" }), "还有 10 分钟：组会。日程里有会议链接。")
   eq(L.event(10, { title = "组会" }), "还有 10 分钟：组会。")
 end)
 

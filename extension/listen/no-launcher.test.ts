@@ -1,47 +1,54 @@
-/** The cases of `listen_no_launcher_spec.lua`: a command that needs the launcher says so, or takes another way. */
+/** There is no launcher. Media goes to MediaRemote, what has no way is said so, and no model is asked for it. */
 import { describe, expect, it } from 'vitest'
 
 import { createRig } from './test-support'
 
 const VOCABULARY = JSON.stringify({ '应用': { Safari: [] }, '快捷指令': [{ '说': '打开课表', '做': { '启动器': '课表' } }] })
-const OFF = 'react failure 启动器关着，这个我做不了，请用 Raycast。'
+const CANNOT = ['react failure 这个我做不了。', 'tip 这个我做不了。']
 const rig = createRig(VOCABULARY)
 
-function refuses(text: string): void {
-  expect(rig.judge(text).kind, text).toBe('now')
-  expect(rig.does(text), text).toEqual([OFF, 'tip 启动器关着，这个我做不了，请用 Raycast。'])
-}
-
-describe('the commands that need the launcher say so', () => {
-  it('search, with a word, without one, and in English', () => {
-    for (const text of ['搜索 天气', '搜一下天气', '搜索', 'search for lua patterns'])
-      refuses(text)
-  })
-
-  it('close or quit an application', () => {
-    refuses('关掉 微信')
-    refuses('quit Google Chrome')
-  })
-
-  it('play, pause, and next', () => {
-    for (const text of ['播放', '暂停', '下一首', '上一首']) {
-      expect(rig.judge(text).kind, text).toBe('do')
-      expect(rig.does(text), text).toEqual([OFF, 'tip 启动器关着'])
+describe('the commands that cannot be done', () => {
+  it('all get the same answer, and DeepSeek is not asked', async () => {
+    rig.picked = { picked: { name: 'open_app', args: { app: 'asked-the-model' } } }
+    for (const text of ['搜索 天气', 'search for lua patterns', '关掉 微信', 'quit Google Chrome', '今天天气怎么样', '要带伞吗', '置顶', '夏目，退出夏目']) {
+      rig.calls.length = 0
+      await rig.hearer.handle(text, rig.hearer.begin())
+      expect(rig.calls, text).toEqual(CANNOT)
     }
+    expect(rig.logs.map(entry => entry.event)).not.toContain('deepseek.picked')
   })
 
   it('a shortcut that opens the launcher', () => {
     rig.calls.length = 0
     rig.run({ type: 'shortcut', shortcut: { say: '打开课表', do: { launcher: '课表' } } })
-    expect(rig.calls).toEqual([OFF, 'tip 启动器关着，这个我做不了，请用 Raycast。'])
+    expect(rig.calls).toEqual(CANNOT)
   })
 
-  it('a sentence that only the launcher could show', async () => {
+  it('a sentence that no rule knows, without DeepSeek', async () => {
     rig.config.useDeepseek = false
     rig.calls.length = 0
     await rig.hearer.handle('嗯嗯那个什么东西', rig.hearer.begin())
     rig.config.useDeepseek = true
-    expect(rig.calls).toEqual(['heard 「嗯嗯那个什么东西」', 'react failure 启动器关着，这句我没法照做。', 'tip 启动器关着：这句要在 Raycast 里做'])
+    expect(rig.calls).toEqual(['heard 「嗯嗯那个什么东西」', ...CANNOT])
+  })
+})
+
+describe('play, pause, next, and previous', () => {
+  it('are sent, and she reacts as for a success', () => {
+    for (const [text, command] of [['播放', 'play'], ['暂停', 'pause'], ['下一首', 'next'], ['上一首', 'prev']] as const) {
+      expect(rig.judge(text).kind, text).toBe('do')
+      expect(rig.does(text), text).toEqual([`media ${command}`, 'react success 好了。'])
+    }
+  })
+
+  it('say it when nothing plays, when the state cannot be read, and when the send fails', () => {
+    rig.mediaOutcome = 'idle'
+    expect(rig.does('暂停')).toEqual(['media pause', 'react failure 没有在放的。'])
+    rig.mediaOutcome = 'unknown'
+    expect(rig.does('暂停')).toEqual(['media pause', 'react failure 这个我做不了。', 'tip 读不到现在在放什么，没有动它'])
+    rig.mediaOutcome = 'failed'
+    expect(rig.does('下一首')).toEqual(['media next', 'react failure 没做成。'])
+    rig.mediaOutcome = 'done'
   })
 })
 

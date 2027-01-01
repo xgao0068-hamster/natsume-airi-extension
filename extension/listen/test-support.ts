@@ -1,6 +1,7 @@
 /** The words of the repository, a small pinyin table, and ports that only write down what was asked. */
 import type { ListenConfig } from './config'
 import type { PickResult } from './deepseek'
+import type { MediaOutcome } from './media'
 import type { ReminderService } from './reminders'
 import type { Judgement } from './rules'
 import type { Skill } from './skills'
@@ -111,6 +112,8 @@ export function createRig(vocabularyText: string, options: RigOptions = {}) {
     turn,
     reminders: undefined as ReminderService | undefined,
     picked: { failure: 'none' } as PickResult,
+    /** What `media.js` answers. */
+    mediaOutcome: 'done' as MediaOutcome,
   }
   const ports = {
     command: (command: string) => void calls.push(`command ${command}`),
@@ -125,6 +128,10 @@ export function createRig(vocabularyText: string, options: RigOptions = {}) {
       done(true)
     },
     reload: () => void calls.push('reload'),
+    media: (command: string, done: (outcome: MediaOutcome) => void) => {
+      calls.push(`media ${command}`)
+      done(rig.mediaOutcome)
+    },
     reminders: () => rig.reminders,
     home: '/home/user',
   }
@@ -142,6 +149,7 @@ export function createRig(vocabularyText: string, options: RigOptions = {}) {
     log,
     config: () => config,
     reduceMotion: () => false,
+    alias: name => vocabulary.alias(name),
     skills: () => options.skills ?? [],
     pick: async () => rig.picked,
     tip: {

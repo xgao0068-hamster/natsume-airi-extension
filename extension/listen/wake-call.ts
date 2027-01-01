@@ -3,7 +3,7 @@
  * like holding right ⌥ without a key: the words show while you speak, a pause ends the sentence, the sentence
  * must start with a wake word, and the rest goes the way of a sentence of the key (`hear.ts`).
  *
- * The command screen of the launcher is not ported. With the name alone she says that the launcher is off.
+ * The command screen of the launcher is not ported. With the name alone she asks you to say the rest in one go.
  *
  * The log has the route and the number of characters. It never has the words.
  */
@@ -16,7 +16,7 @@ import type { StreamEnd } from './wake'
 
 import { trimAll } from './text'
 
-export const NAME_ONLY_LINE = '启动器关着，叫了名字请把话接着说完。'
+export const NAME_ONLY_LINE = '叫了名字请把话接着说完。'
 /** Without any word for this long, the whole recording is recognized once, or nothing was said. */
 export const NO_WORDS_SECONDS = 4
 /** A local Whisper takes about a second more after the pause, so the name alone waits longer. */

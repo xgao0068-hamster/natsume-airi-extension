@@ -21,6 +21,7 @@ import { nodeSpawn } from './asr/process'
 import { readFrom } from './asr/wav'
 import { openWebSocket } from './asr/websocket'
 import { startHost } from './host'
+import { createMediaControl } from './media'
 import { listenInboundChannel } from './messages'
 import { runPermissionProgram } from './permissions'
 import { createSpawnRecorder, curlDownload, embedVoices, readDefaultInput, voiceprintFiles } from './speech-helper'
@@ -34,6 +35,7 @@ const WATCH_WAIT_MS = 100
 const COMMAND_TIMEOUT_MS = 60_000
 /** `osascript` runs while the process waits, so well under the heartbeat of the main layer. */
 const VOLUME_TIMEOUT_MS = 2000
+const MEDIA_TIMEOUT_MS = 5000
 
 export interface ListenPort {
   postMessage: (message: ListenOutbound) => void
@@ -128,6 +130,7 @@ function nodeSystem(): Omit<ListenSystem, 'send'> {
     permission: beside('natsume-permission'),
     sense: beside('natsume-sense'),
   }
+  const mediaScript = beside('media.js')
   const theme = JSON.stringify(tipTheme())
   const pid = String(process.pid)
   return {
@@ -187,6 +190,12 @@ function nodeSystem(): Omit<ListenSystem, 'send'> {
     output: outputVolume,
     open: args => succeeds('/usr/bin/open', args),
     runShortcut: name => succeeds('/usr/bin/shortcuts', ['run', name]),
+    media: createMediaControl(command => new Promise(resolve => execFile(
+      '/usr/bin/osascript',
+      ['-l', 'JavaScript', mediaScript, command],
+      { timeout: MEDIA_TIMEOUT_MS },
+      (error, stdout) => resolve(error ? undefined : stdout),
+    ))),
     eventsHelper: createHelper(beside('natsume-events.app')),
     watchFile,
   }

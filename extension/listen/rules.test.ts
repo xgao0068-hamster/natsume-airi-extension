@@ -34,7 +34,7 @@ function opens(text: string, name: string): void {
 }
 
 function refused(text: string): void {
-  expect(judge(text), text).toMatchObject({ kind: 'now', label: '启动器关着', action: { type: 'needs-launcher' } })
+  expect(judge(text), text).toMatchObject({ kind: 'now', label: '做不了', action: { type: 'cannot' } })
 }
 
 function media(text: string, command: string): void {
@@ -59,8 +59,9 @@ describe('the commands of her body', () => {
   it('takes a short command of her body', () => {
     doNatsume('变大', 'bigger', '夏目变大')
     doNatsume('小一点', 'smaller')
-    doNatsume('置顶', 'top')
-    doNatsume('回桌面', 'desktop')
+    refused('置顶')
+    refused('回桌面')
+    refused('夏目，退出夏目')
     doNatsume('静音', 'mute')
     doNatsume('出声', 'unmute')
     doNatsume('躲起来', 'hide')
@@ -154,7 +155,7 @@ describe('what is left to do', () => {
 })
 
 describe('search', () => {
-  it('says that a search needs the launcher', () => {
+  it('knows a search, which cannot be done', () => {
     for (const text of ['搜索 Hammerspoon 文档', '搜一下天气', '查一下 汇率'])
       refused(text)
   })
@@ -197,20 +198,16 @@ describe('open and quit', () => {
     opens('打开编辑样例', 'PyCharm')
   })
 
-  it('says that quitting needs the launcher', () => {
+  it('knows a quit, which cannot be done', () => {
     for (const text of ['关掉 微信', '退出Safari', 'quit Google Chrome', 'close the Warp'])
       refused(text)
   })
 })
 
 describe('the weather', () => {
-  it('asks for the weather of today or tomorrow', () => {
-    doNatsume('今天天气怎么样', 'weather', '今天天气')
-    for (const text of ['夏目，天气如何', '要带伞吗', '今天会下雨吗', '外面多少度'])
-      doNatsume(text, 'weather')
-    doNatsume('明天天气怎么样', 'weather:tomorrow', '明天天气')
-    doNatsume('明天会下雨吗', 'weather:tomorrow')
-    doNatsume('what\'s the weather tomorrow', 'weather:tomorrow')
+  it('knows a question about the weather, which cannot be answered', () => {
+    for (const text of ['今天天气怎么样', '夏目，天气如何', '要带伞吗', '今天会下雨吗', '外面多少度', '明天天气怎么样', 'what\'s the weather tomorrow'])
+      refused(text)
   })
 
   it('turns the name call on and off by voice', () => {
@@ -222,7 +219,7 @@ describe('the weather', () => {
 
   it('is not a weather question when it searches or opens something', () => {
     refused('搜一下天气')
-    expect(action('用 Safari 搜一下明天天气')).not.toEqual({ type: 'natsume', command: 'weather:tomorrow' })
+    expect(judge('用 Safari 搜一下明天天气').kind).toBe('none')
     opens('打开天气', '天气')
   })
 })
@@ -306,7 +303,7 @@ describe('the wake word at the head of a sentence', () => {
     expect(found('夏目，变大')?.rest).toBe('变大')
     doNatsume(found('夏目，变大')!.rest, 'bigger')
     doNatsume(found('夏目同学 静音')!.rest, 'mute')
-    doNatsume(found('natsume, 置顶')!.rest, 'top')
+    refused(found('natsume, 置顶')!.rest)
     doNatsume(found('夏目专注半小时')!.rest, 'study:30')
   })
 
