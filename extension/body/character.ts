@@ -42,6 +42,37 @@ import type { WindowSnapshot } from './window-scanner'
 import type { Pending, SeatTarget, SeatWindow } from './window-seat'
 import type { CharacterPort, GroundState, MoveResult, Timer, WindowLine, WindowTracker } from './window-tracker'
 
+import {
+  SCAN_IDLE_HZ,
+  SCAN_ON_WINDOW_HZ,
+  SCAN_ACTIVE_HZ,
+  MIN_WINDOW_SIDE,
+  MOVE_EPSILON,
+  DRAG_CONFIRM_SECONDS,
+  MISSING_WINDOW_SECONDS,
+  LEDGE_NOTICE_SECONDS,
+  DRAG_END_SECONDS,
+  DRAG_WATCH_SECONDS,
+  SPACE_GONE_SECONDS,
+  FRAME_HOOK_SECONDS,
+  MIN_RATE,
+  MAX_RATE,
+  JOLT_MIN,
+  STEP_BACK_SPEED,
+  STEP_BACK_POINTS,
+  STEP_BACK_EVERY_SECONDS,
+  WINDOW_STILL_SECONDS,
+  WINDOW_GAP_SECONDS,
+  ETA_STEPS,
+  EDGE_STEP,
+  SAME_PLACE,
+  POINTER_ROOM,
+  IN_THE_WAY_SECONDS,
+  MAX_LEGS,
+  AIM_EPSILON,
+  SIT_SHIFT,
+  DOWN_STEP,
+} from './character-constants'
 import { offsetAt, settleSeconds } from './ease'
 import { follow, LEFT, MINW, RIGHT } from './ground'
 import { HOP, ownWorld, planRoute, solveArc, targetSegments } from './hop'
@@ -54,64 +85,18 @@ import { covers, coversMost, ownToolbar, same } from './window-rules'
 import { confirm, SEAT, target as seatTarget, viewport } from './window-seat'
 import { createWindowTracker, SETTLE_SECONDS } from './window-tracker'
 
-/** The scan rates that the character asks for, in Hz. The body process takes the larger of this and the rate that was configured. */
-export const SCAN_IDLE_HZ = 5
-/** While she stands on a window, a drag of that window is seen early. */
-export const SCAN_ON_WINDOW_HZ = 20
-/** While she is held or in the air, or a window moves. */
-export const SCAN_ACTIVE_HZ = 60
-
-/** A window smaller than this in a direction is not a window for her: it neither holds nor covers her. */
-export const MIN_WINDOW_SIDE = 40
-/** A change of a window frame below this many points is no change. */
-const MOVE_EPSILON = 0.5
-/** A window that changed once and does not change in this many seconds was not dragged. */
-const DRAG_CONFIRM_SECONDS = 0.25
-/** Let the Space notification arrive before interpreting a missing window as closed. */
-const MISSING_WINDOW_SECONDS = 0.6
-/**
- * This long after her window is gone she is told to look down. It is a part of the wait before the fall, and it
- * gives a change of desktop the time to be reported.
- */
-export const LEDGE_NOTICE_SECONDS = 0.15
-/** A drag that does not change in this many seconds is over. */
-const DRAG_END_SECONDS = 0.2
-const DRAG_WATCH_SECONDS = 0.05
-/** A missing window this soon after a Space switch is on the desktop that was left. */
-const SPACE_GONE_SECONDS = 2
-/** The tick of the follower in the tracker. It is driven by the snapshots, not by a timer. */
-const FRAME_HOOK_SECONDS = 1 / 30
-/** The rate of the loop is the one of the display, between these two, in Hz. */
-const MIN_RATE = 60
-const MAX_RATE = 240
-/** A change of the speed of the window under her below this, in points per second, moves nothing. */
-export const JOLT_MIN = 200
-/** A change of the sideways speed of her window above this makes her take half a step back. */
-export const STEP_BACK_SPEED = 1800
-const STEP_BACK_POINTS = 14
-const STEP_BACK_EVERY_SECONDS = 0.6
-/** A window that does not move for this long has stopped. */
-const WINDOW_STILL_SECONDS = 0.08
-/** Samples of a window that are farther apart than this are two moves. */
-const WINDOW_GAP_SECONDS = 0.1
-/** How long ahead the landing is looked for, in steps. */
-const ETA_STEPS = 300
-/** A floor that is higher than the last place by more than this is a step up to another display. */
-const EDGE_STEP = 24
-/** A place of a trip is looked for this far to each side of where it was asked for, in points. */
-export const SAME_PLACE = 150
-/** She does not come down nearer to the pointer than this, in points from her figure. */
-export const POINTER_ROOM = 200
-/** Her window came to the front: after this long she says that she is in the way. */
-export const IN_THE_WAY_SECONDS = 3
-/** A trip is at most this many jumps. */
-const MAX_LEGS = 2
-/** A window that she aims at may move this little and still be the same place. */
-const AIM_EPSILON = 4
-/** She sits down where she is when the seat moves her no farther to a side than this. */
-const SIT_SHIFT = 40
-/** She jumps down from the end of a window to this far past where she stands. */
-const DOWN_STEP = 80
+export {
+  SCAN_IDLE_HZ,
+  SCAN_ON_WINDOW_HZ,
+  SCAN_ACTIVE_HZ,
+  MIN_WINDOW_SIDE,
+  LEDGE_NOTICE_SECONDS,
+  JOLT_MIN,
+  STEP_BACK_SPEED,
+  SAME_PLACE,
+  POINTER_ROOM,
+  IN_THE_WAY_SECONDS,
+} from './character-constants'
 
 export interface WorldInfo {
   /** The work area of the main display. */
