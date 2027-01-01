@@ -839,6 +839,13 @@ export type AiriChatState = typeof AIRI_CHAT_STATES[number]
 export const SILENT_REASONS = ['hidden', 'quiet'] as const
 export type SilentReason = typeof SILENT_REASONS[number]
 
+/**
+ * A `show` that was taken while she stays hidden: the answer is ok, and `blocked` names what hides her. She comes
+ * out when it ends.
+ */
+export const SHOW_BLOCKERS = ['dnd', 'meeting'] as const
+export interface ShowBlocked { blocked: typeof SHOW_BLOCKERS[number] }
+
 /** Why `facing` does not turn her now, besides `hidden` and `quiet`. `moving` is a walk or a trip of her own. */
 export const FACING_REFUSALS = ['held', 'air', 'sitting', 'moving'] as const
 export type FacingRefusal = typeof FACING_REFUSALS[number]

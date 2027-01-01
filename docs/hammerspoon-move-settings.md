@@ -164,7 +164,7 @@ the light and dark colours, the search, and the keyboard are the same. `extensio
 Hammerspoon. From now on they are kept by hand: a new setting gets its own entry, and `settings.test.ts` compares
 the inherited keys with `settings-manifest.json`. Two synced keys belong to the extension alone:
 `motion.activity` (quiet, normal by default, or lively) and `motion.followBeat` (on by default).
-Neither changes speech frequency. `voice.readChat` (on by default), which reads the
+Neither changes speech frequency. `voice.readChat` (off by default), which reads the
 answers of the chat aloud in Japanese, is also of the extension alone. In the shared preferences folder the current file takes priority.
 The old name remains a fallback even if it arrives by sync after an empty start.
 

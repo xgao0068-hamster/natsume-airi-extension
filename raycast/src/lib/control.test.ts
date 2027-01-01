@@ -284,7 +284,7 @@ describe('the wake socket (PRO-1469)', () => {
   })
 
   it('takes the line only when nothing answers on the control socket', async () => {
-    await expect(sendControl(showCommand(), withWake(fails('not-running'), ok))).resolves.toBeUndefined()
+    await expect(sendControl(showCommand(), withWake(fails('not-running'), ok))).resolves.toBe('{"v":1,"ok":true}')
     await expect(sendControl(showCommand(), withWake(fails('no-reply'), ok))).rejects.toMatchObject({ code: 'no-reply' })
   })
 

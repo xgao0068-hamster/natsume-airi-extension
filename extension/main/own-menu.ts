@@ -23,18 +23,27 @@ export const MAX_STEP_SCALE = 2
 export const stepScale = (scale: number, step: -1 | 0 | 1): number =>
   step === 0 ? DEFAULT_SCALE : Math.max(MIN_STEP_SCALE, Math.min(MAX_STEP_SCALE, scale + step * SCALE_STEP))
 
-/** `L.TRAY` and `L.trayState`: the word and the colour of the dot, the first state that holds. */
+/** What "quiet" means. The menu bar, the menu of her body, and Raycast say the same; `quiet-text.test.ts` compares. */
+export const QUIET_TEXT = '安静：留在原地，不出声、没反应'
+
+/**
+ * `L.TRAY` and `L.trayState`: the word and the colour of the dot, the first state that holds. `quiet` is the switch
+ * that makes her quiet. An application that she does not disturb is `apps`.
+ */
 export const TRAY = [
   ['meeting', '开会中', 'warn'],
   ['study', '专注中', 'accent'],
   ['hidden', '藏着', 'faint'],
-  ['quiet', '安静', 'muted'],
+  ['quiet', QUIET_TEXT, 'muted'],
+  ['apps', '不打扰', 'muted'],
 ] as const
 /** The dark colours of `design/tokens.json`. `own-menu.test.ts` compares the two. */
 export const DOT_COLOURS = Object.freeze({ warn: '#cfae6e', accent: '#9fb8a4', faint: '#66706a', muted: '#8fa294' })
 
 export interface MenuWorld {
   hidden: boolean
+  /** The switch that makes her quiet is on. */
+  quiet: boolean
   muted: boolean
   studying: boolean
   meeting: boolean
@@ -109,7 +118,7 @@ export class OwnMenu {
       },
       sender: sender?.items ?? [],
     })
-    const holds = { meeting: world.meeting, study: world.studying, hidden: world.hidden, quiet: world.appQuiet }
+    const holds = { meeting: world.meeting, study: world.studying, hidden: world.hidden, quiet: world.quiet, apps: world.appQuiet }
     const state = TRAY.find(([name]) => holds[name])
     return {
       shown: effective(values, 'desktop.menubar') !== false,

@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, ListenEvent, SettingsEvent, StageStats, VoiceEvent } from '../shared'
+import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, ListenEvent, SettingsEvent, ShowBlocked, StageStats, VoiceEvent } from '../shared'
 import type { Guard } from './guard'
 import type { RoamingStatus } from './life/roaming'
 import type { LineEvent } from './line-buffer'
@@ -21,6 +21,7 @@ export interface ControlSocketOptions {
   /**
    * Called for each command that passed the whitelist, except `subscribe`. When it returns `false`, the answer
    * is not ok. When it returns one of `SILENT_REASONS` or `FACING_REFUSALS`, the answer is not ok with that reason.
+   * `{ blocked }` of a `show` makes an ok answer that has it.
    */
   onCommand: (command: ControlCommand) => unknown
   /** Answers `airi-state`. Without it the answer is `unknown`. */
@@ -285,7 +286,8 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
         }
         const done = options.onCommand(parsed.value)
         const refused = [...SILENT_REASONS, ...FACING_REFUSALS].find(reason => reason === done)
-        reply(socket, refused ? { ok: false, reason: refused } : done === false ? { ok: false, reason: 'not-ready' } : { ok: true })
+        const blocked = typeof done === 'object' && done !== null && 'blocked' in done ? (done as ShowBlocked).blocked : undefined
+        reply(socket, refused ? { ok: false, reason: refused } : done === false ? { ok: false, reason: 'not-ready' } : { ok: true, ...(blocked ? { blocked } : {}) })
       }
     })
 

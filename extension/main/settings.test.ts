@@ -370,7 +370,7 @@ describe('the settings in the main layer', () => {
     const t = await setup()
     t.settings.setFile(t.path)
     t.settings.open()
-    await t.page({ type: 'set', key: 'listen.wakeReply', value: 'MARKER-reply' })
+    await t.page({ type: 'set', key: 'desktop.bedtime', value: 'MARKER-reply' })
     t.settings.change({ 'no.such': 'MARKER-value' })
     await t.settings.idle()
     expect(t.logger.text).not.toContain('MARKER')

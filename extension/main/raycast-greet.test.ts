@@ -32,8 +32,11 @@ describe('what a call of Raycast gets (PRO-1262)', () => {
       expect(planSummon({ ...STATE, ...state }, undefined, at(12))).toBeUndefined()
   })
 
-  it('is a light curtsy with no words while she is quiet or may not be heard, as when muted or in a meeting', () => {
-    expect(planSummon({ ...STATE, quiet: true }, undefined, at(12))).toEqual({ move: 'curtsyLight' })
+  it('is nothing while she is quiet', () => {
+    expect(planSummon({ ...STATE, quiet: true }, undefined, at(12))).toBeUndefined()
+  })
+
+  it('is a light curtsy with no words while she may not be heard, as when muted or in a meeting', () => {
     expect(planSummon({ ...STATE, silenced: true }, undefined, at(12))).toEqual({ move: 'curtsyLight' })
   })
 

@@ -1,4 +1,4 @@
-import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FacingRefusal, FallEntry, SilentReason, StageInbound, StageStats, TriggerName } from '../shared'
+import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FacingRefusal, FallEntry, ShowBlocked, SilentReason, StageInbound, StageStats, TriggerName } from '../shared'
 import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
@@ -453,7 +453,6 @@ export class MainLayer {
       random: performance?.random ?? Math.random,
       state: () => this.summonState(),
       attention: () => this.director.summoned(),
-      // Quiet by the switch of her menu, she is still to be seen, and curtsies.
       perform: (performed) => {
         if (this.stageReady && this.effectiveVisible())
           void this.director.play(performed, PRIORITY.desktop, true)
@@ -658,9 +657,9 @@ export class MainLayer {
     })
   }
 
-  /** An answer may be read aloud now. Without settings that were moved here, the switch is on. */
+  /** An answer may be read aloud now. Without settings that were moved here and read, the switch is off. */
   private mayRead(): boolean {
-    return !this.disposed && this.readAnswers !== false && !this.quiet && !this.inGame && this.effectiveVisible()
+    return !this.disposed && this.readAnswers === true && !this.quiet && !this.inGame && this.effectiveVisible()
       && this.speech !== undefined && !this.speech.silenced && this.speech.taken().includes('voice')
   }
 
@@ -715,7 +714,6 @@ export class MainLayer {
       // Only a confirmed absence permits defaults. A failed handoff or read
       // leaves the desk gated until settings supply a valid snapshot.
       if (await this.settings.start() === 'absent' && !this.disposed) {
-        this.readAnswers = true
         this.allowBeats(true)
       }
     }
@@ -911,6 +909,7 @@ export class MainLayer {
         const seen = this.desk?.states()
         return {
           hidden: !this.wantVisible,
+          quiet: this.quietReasons.has(MENU_QUIET),
           muted: actions().local().muted ?? false,
           studying: seen?.studying === true,
           meeting: seen?.meeting === true || this.quietReasons.has('meeting'),
@@ -1796,7 +1795,7 @@ export class MainLayer {
     window.postToStage(encoded.value)
   }
 
-  /** A meeting, do-not-disturb, or unspecified control reason hides her. */
+  /** A meeting or do-not-disturb hides her. A game and the switch of her menu do not. */
   private get hiddenByQuiet(): boolean {
     for (const reason of [...this.quietReasons, ...this.deskQuiet]) {
       if (reason !== 'game' && reason !== MENU_QUIET)
@@ -2042,7 +2041,7 @@ export class MainLayer {
    * Runs one command. It returns `false` when there is no window that can carry it out now. A command for a
    * window that still loads is kept: the page gets it, or its effect, when it is ready.
    */
-  private handleCommand(command: ControlCommand): boolean | SilentReason | FacingRefusal {
+  private handleCommand(command: ControlCommand): boolean | SilentReason | FacingRefusal | ShowBlocked {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return false
@@ -2093,6 +2092,9 @@ export class MainLayer {
     }
     this.runCommand(window, command)
     this.localChanged(command.type)
+    // The command is taken, and she comes out when the reason ends. The sender says so, and not that she is out.
+    if (command.type === 'show' && !this.effectiveVisible())
+      return { blocked: this.quietReasons.has('dnd') || this.deskQuiet.has('dnd') ? 'dnd' : 'meeting' }
     return this.stageReady
   }
 
@@ -2118,8 +2120,13 @@ export class MainLayer {
   }
 
   private runCommand(window: StageWindowPort, command: ControlCommand, quietReason?: string): void {
-    // The switch of the body menu is your hand on her, so she answers it. She says goodbye before she is quiet.
-    const menuSwitch = command.type === 'quiet' && quietReason === MENU_QUIET && command.on !== this.quietReasons.has(MENU_QUIET)
+    // A `quiet on` without a reason, as Raycast sends it, is the switch of her menu. An `off` without one ends all.
+    const reason = command.type === 'quiet'
+      ? quietReason ?? command.reason ?? (command.on ? MENU_QUIET : undefined)
+      : undefined
+    // The switch is your hand on her, so she answers it. She says goodbye before she is quiet.
+    const menuSwitch = command.type === 'quiet' && (reason === MENU_QUIET || reason === undefined)
+      && command.on !== this.quietReasons.has(MENU_QUIET)
     if (menuSwitch && command.on)
       this.director.trigger('hushed')
     // A new line of the sender takes the card of a watcher away.
@@ -2195,10 +2202,9 @@ export class MainLayer {
         this.applyVisibility(window)
         return
       case 'quiet': {
-        const reason = quietReason ?? command.reason
         this.changeQuiet(window, () => {
           if (command.on)
-            this.quietReasons.add(reason ?? 'other')
+            this.quietReasons.add(reason!)
           else if (reason)
             this.quietReasons.delete(reason)
           else

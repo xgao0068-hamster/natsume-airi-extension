@@ -15,7 +15,7 @@ const ui = vi.hoisted(() => {
   return {
     element,
     push: vi.fn(),
-    open: vi.fn(async () => ({ code: 0 })),
+    open: vi.fn(async () => {}),
     preferences: vi.fn(),
     control: vi.fn(async () => 'ok'),
     pop: () => ui.push.mock.lastCall![1](),
@@ -26,8 +26,13 @@ const ui = vi.hoisted(() => {
     deps: vi.fn<() => RunAskDeps>(),
   }
 })
-vi.mock('../env', () => ({ askDeps: ui.deps, controlTransport: () => ui.control }))
-vi.mock('./exec-node', () => ({ nodeExec: ui.open }))
+// AIRI does not run, so "open AIRI" opens it one time, and it is ready at once.
+vi.mock('../env', () => ({
+  askDeps: ui.deps,
+  controlTransport: () => ui.control,
+  openOfficialApp: ui.open,
+  controlLaunch: () => ({ clock: { now: () => 0 }, open: ui.open, running: async () => false, ready: async () => true }),
+}))
 vi.mock('@raycast/api', () => ({
   Action: { CopyToClipboard: 'Copy' }, ActionPanel: 'Panel', Detail: 'Detail', List: { Item: 'Item' },
   useNavigation: () => ui, openExtensionPreferences: ui.preferences,

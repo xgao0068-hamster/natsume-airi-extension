@@ -40,7 +40,8 @@ export function describeAskError(code: AskErrorCode): Message {
   return ASK_ERROR_TEXTS[code]
 }
 
-export const PHASE_TEXTS: Record<AskPhase, string> = {
+export const PHASE_TEXTS: Record<AskPhase | 'opening-airi', string> = {
+  'opening-airi': 'AIRI 没开着，正在打开…',
   'connecting': '正在连接 AIRI…',
   'authenticating': '正在认证…',
   'waiting-ready': '等 AIRI 准备好（冷启动时要几秒）…',
@@ -64,10 +65,16 @@ export const CONTROL_OK_TEXTS = {
   show: '夏目出来了',
   hide: '夏目藏起来了',
   home: '夏目回家了',
-  quietOn: '夏目安静了',
+  quietOn: '夏目安静了：留在原地，不出声、没反应',
   quietOff: '夏目恢复了',
   say: '夏目说了一句',
   settings: '夏目的设置开了',
+} as const
+
+/** A `show` that was taken while something still hides her. */
+export const CONTROL_BLOCKED_TEXTS = {
+  dnd: '勿扰开着，夏目先藏着；关掉勿扰她就出来',
+  meeting: '开会中，夏目先藏着；会开完她就出来',
 } as const
 
 /** A `say` that did nothing because of what the user chose. It is not an error. */
