@@ -60,10 +60,19 @@ describe('rules for the main layer, checked in the source', () => {
     }
   })
 
-  it('has no sender of `context:update` and no tool declaration', async () => {
+  it('sends `context:update` from one place with one fixed text, and declares no tool', async () => {
     for (const file of await sourceFiles()) {
-      const withoutComments = file.text.split('\n').filter(line => !line.trim().startsWith('*') && !line.trim().startsWith('//')).join('\n')
-      expect(withoutComments, file.name).not.toContain('context:update')
+      const withoutComments = file.text.split('\n').filter(line => !line.trim().startsWith('*') && !line.trim().startsWith('//') && !line.trim().startsWith('/**')).join('\n')
+      if (file.name === 'channel-client.ts') {
+        const sends = [...withoutComments.matchAll(/sendUplink\(\w+, 'context:update', \{([^}]*)\}/g)]
+        expect(sends).toHaveLength(1)
+        expect(sends[0]![1]).toMatch(/text: REPLY_LANGUAGE_RULE,/)
+        // A plain literal: nothing is put into it at run time.
+        expect(withoutComments).toMatch(/export const REPLY_LANGUAGE_RULE = '[^'$]*'/)
+      }
+      else {
+        expect(withoutComments, file.name).not.toContain('context:update')
+      }
       expect(withoutComments, file.name).not.toContain('kit:announce')
     }
   })

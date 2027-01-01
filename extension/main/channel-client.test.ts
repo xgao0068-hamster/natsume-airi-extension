@@ -3,13 +3,47 @@ import type { AssistantMessage } from './channel-client'
 import { describe, expect, it } from 'vitest'
 
 import { LIMITS } from '../shared'
-import { ALLOWED_UPLINK, assistantText, createChannelClient, decodeFrame, truncateText } from './channel-client'
+import { ALLOWED_UPLINK, assistantText, createChannelClient, decodeFrame, REPLY_LANGUAGE_CONTEXT_ID, REPLY_LANGUAGE_RULE, truncateText } from './channel-client'
 import { createGuard } from './guard'
 import { FakeClock, FakeSocket, flush, MemoryLogger } from './test-support'
 
 const TOKEN = 'TOKEN-MARKER-9f3a61'
 
-function setup(options: { config?: () => string, port?: number } = {}) {
+/**
+ * What the official app keeps of `context:update`: one bucket for each sender, which `replace-self` overwrites.
+ * The bucket goes when its sender leaves, and all of them go when the chat is cleared or the page reloads.
+ */
+function fakeApp() {
+  const buckets = new Map<string, string[]>()
+  const keyOf = (identity: { id: string, extension: { id: string } }) => `${identity.extension.id}:${identity.id}`
+  return {
+    buckets,
+    texts: () => [...buckets.values()].flat(),
+    clear: () => buckets.clear(),
+    watch(socket: FakeSocket) {
+      const send = socket.send.bind(socket)
+      const close = socket.close.bind(socket)
+      socket.send = (text) => {
+        send(text)
+        const event = socket.uplink[socket.uplink.length - 1]!
+        if (event.type !== 'context:update')
+          return
+        const key = keyOf(event.metadata.source as Parameters<typeof keyOf>[0])
+        const kept = event.data.strategy === 'replace-self' ? [] : buckets.get(key) ?? []
+        buckets.set(key, [...kept, String(event.data.text)])
+      }
+      socket.close = () => {
+        close()
+        const announce = socket.uplink.find(event => event.type === 'extension:module:announce')
+        if (announce)
+          buckets.delete(keyOf(announce.data.identity as Parameters<typeof keyOf>[0]))
+      }
+    },
+  }
+}
+
+function setup(options: { config?: () => string, port?: number, chineseReplies?: boolean } = {}) {
+  const app = fakeApp()
   const clock = new FakeClock()
   const logger = new MemoryLogger()
   const sockets: FakeSocket[] = []
@@ -25,6 +59,7 @@ function setup(options: { config?: () => string, port?: number } = {}) {
     },
     createSocket: (url) => {
       const socket = new FakeSocket(url)
+      app.watch(socket)
       sockets.push(socket)
       return socket
     },
@@ -41,6 +76,7 @@ function setup(options: { config?: () => string, port?: number } = {}) {
     },
     onReady: () => states.push('ready'),
     port: options.port,
+    chineseReplies: options.chineseReplies,
     extensionVersion: '0.1.0',
     makeId: (() => {
       let count = 0
@@ -59,6 +95,7 @@ function setup(options: { config?: () => string, port?: number } = {}) {
     return socket
   }
   return {
+    app,
     clock,
     logger,
     sockets,
@@ -210,6 +247,143 @@ describe('channel client: what goes up', () => {
     socket.receive({ type: 'transport:connection:heartbeat', data: { kind: 'pong' } })
     socket.receive({ type: 'transport:connection:heartbeat', data: {} })
     expect(socket.uplink).toHaveLength(2)
+  })
+})
+
+describe('channel client: the rule about the reply language', () => {
+  const updates = (socket: FakeSocket) => socket.uplink.filter(event => event.type === 'context:update')
+  const pong = { type: 'transport:connection:heartbeat', data: { kind: 'pong' } }
+
+  it('goes up once when the connection is ready, with the fixed text and nothing else', async () => {
+    const t = setup({ chineseReplies: true })
+    t.client.start()
+    const socket = await t.handshake()
+    expect(socket.uplink.map(event => event.type)).toEqual(['module:authenticate', 'extension:module:announce', 'context:update'])
+    expect(updates(socket)[0]?.data).toEqual({ id: expect.any(String), contextId: REPLY_LANGUAGE_CONTEXT_ID, strategy: 'replace-self', text: REPLY_LANGUAGE_RULE })
+    expect(t.app.texts()).toEqual([REPLY_LANGUAGE_RULE])
+  })
+
+  it('says what the model has to do', () => {
+    for (const words of ['简体中文', '口头禅和语气词也用中文', '不写日语', '语气参考', '动作和表情标记'])
+      expect(REPLY_LANGUAGE_RULE).toContain(words)
+  })
+
+  it('carries nothing of the chat, whatever comes down', async () => {
+    const t = setup({ chineseReplies: true })
+    t.client.start()
+    const socket = await t.handshake()
+    socket.receive({ type: 'output:gen-ai:chat:message', data: { message: { role: 'assistant', content: 'PRIVATE-CHAT-TEXT' } } })
+    t.clock.advance(15_000)
+    expect(updates(socket).map(event => event.data.text)).toEqual([REPLY_LANGUAGE_RULE, REPLY_LANGUAGE_RULE])
+    expect(socket.sent.join('')).not.toContain('PRIVATE-CHAT-TEXT')
+  })
+
+  it('is not sent without the request', async () => {
+    const t = setup()
+    t.client.start()
+    const socket = await t.handshake()
+    t.clock.advance(15_000)
+    expect(updates(socket)).toEqual([])
+  })
+
+  it('comes back after the app lost it, and never piles up', async () => {
+    const t = setup({ chineseReplies: true })
+    t.client.start()
+    const socket = await t.handshake()
+    // The chat was cleared, or the page of the app reloaded. The connection stays.
+    t.app.clear()
+    t.clock.advance(15_000)
+    expect(t.app.texts()).toEqual([REPLY_LANGUAGE_RULE])
+    for (let round = 0; round < 10; round += 1) {
+      socket.receive(pong)
+      t.clock.advance(15_000)
+    }
+    expect(t.app.texts()).toEqual([REPLY_LANGUAGE_RULE])
+  })
+
+  it('is there once after a reconnect, and after a restart of the app', async () => {
+    const t = setup({ chineseReplies: true })
+    t.client.start()
+    const first = await t.handshake()
+    first.drop()
+    expect(t.app.texts()).toEqual([])
+    t.clock.advance(500)
+    await flush()
+    await t.handshake()
+    expect(t.app.texts()).toEqual([REPLY_LANGUAGE_RULE])
+    t.app.clear()
+    t.last().drop()
+    t.clock.advance(500)
+    await flush()
+    await t.handshake()
+    expect(t.app.texts()).toEqual([REPLY_LANGUAGE_RULE])
+  })
+
+  it('is taken back by leaving and coming back, which is not a lost connection', async () => {
+    const t = setup({ chineseReplies: true })
+    t.client.start()
+    const first = await t.handshake()
+    t.client.setChineseReplies(false)
+    expect(first.closed).toBe(true)
+    expect(t.app.texts()).toEqual([])
+    await flush()
+    expect(t.sockets).toHaveLength(2)
+    const second = await t.handshake()
+    t.clock.advance(15_000)
+    expect(updates(second)).toEqual([])
+    expect(t.counts.disconnects).toBe(0)
+    expect(t.client.state).toBe('ready')
+  })
+
+  it('goes up at once when it is asked for on a ready connection', async () => {
+    const t = setup()
+    t.client.start()
+    const socket = await t.handshake()
+    t.client.setChineseReplies(true)
+    t.client.setChineseReplies(true)
+    expect(updates(socket)).toHaveLength(1)
+    expect(t.sockets).toHaveLength(1)
+  })
+
+  it('stays one copy when the switch is turned back and forth', async () => {
+    const t = setup({ chineseReplies: true })
+    t.client.start()
+    await t.handshake()
+    for (let round = 0; round < 3; round += 1) {
+      t.client.setChineseReplies(false)
+      await flush()
+      t.client.setChineseReplies(true)
+      await t.handshake()
+      expect(t.app.texts()).toEqual([REPLY_LANGUAGE_RULE])
+    }
+  })
+
+  it('waits for a ready connection, and a switch that went off before it leaves nothing', async () => {
+    const t = setup()
+    t.client.start()
+    await flush()
+    t.client.setChineseReplies(true)
+    t.client.setChineseReplies(false)
+    const socket = await t.handshake()
+    expect(updates(socket)).toEqual([])
+    // Turned off while the connection is gone: there is nothing to take back, and no try before its time.
+    t.client.setChineseReplies(true)
+    socket.drop()
+    t.client.setChineseReplies(false)
+    t.clock.advance(500)
+    await flush()
+    await t.handshake()
+    expect(t.sockets).toHaveLength(2)
+    expect(t.app.texts()).toEqual([])
+  })
+
+  it('is not sent after stop', async () => {
+    const t = setup()
+    t.client.start()
+    const socket = await t.handshake()
+    t.client.stop()
+    t.client.setChineseReplies(true)
+    expect(updates(socket)).toEqual([])
   })
 })
 
