@@ -130,7 +130,7 @@ function nodeSystem(): Omit<ListenSystem, 'send'> {
     permission: beside('natsume-permission'),
     sense: beside('natsume-sense'),
   }
-  const mediaScript = beside('media.js')
+  const mediaScript = beside('media-control.js')
   const theme = JSON.stringify(tipTheme())
   const pid = String(process.pid)
   return {

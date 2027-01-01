@@ -241,7 +241,7 @@ it("等着时名称、入会链接变了：用最新的", function()
   R.st.busy = false
   R.advance(1030)
   eq(R.count("event"), 1)
-  has(R.said[1].text, "新周会"); has(R.said[1].text, "进会议")
+  has(R.said[1].text, "新周会"); has(R.said[1].text, "会议链接")
 end)
 
 it("聊天卡开着时过了开始时间（没写结束时间的会议）：关上后不说", function()
