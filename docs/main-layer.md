@@ -594,7 +594,8 @@ watcher of its own (`observers/morning.ts`): the second line after the greeting.
 The voice runs in a utility process of its own (`extension/voice/`, built as `voice.mjs`), only when the
 file `moved` has `voice` (see `hammerspoon/README.md`). It is supervised apart from the body process
 (`voice-child.ts`): after three failures in a row only the sound is off. The main layer starts no program
-and does no network request for it; `speech.ts` shows the bubble, sends the line, and moves the mouth.
+and does no network request for these lines; `speech.ts` shows the bubble, sends the line, and moves the
+mouth. The one request of the main layer is the Japanese of an answer of the chat (see below).
 
 The voice process makes the Japanese of a line (`ja.ts`), takes the sound from the cache or makes it with
 Fish Audio or the local GPT-SoVITS, and plays it with `natsume-play`. It reads the key from the login
@@ -615,7 +616,9 @@ With her voice here, an answer of the official chat is also said in Japanese (`c
 shows the Chinese answer at once. A Chinese answer goes to DeepSeek, which gives one or two spoken Japanese
 sentences. The request holds the answer, without code and links, and a fixed instruction about the tone. A
 Japanese answer is not sent: one or two of its sentences are said. A result without kana, or with a simplified
-character, is not synthesized. A failure is not tried again.
+character, is not synthesized. A failure is not tried again. A sound that would start more than 16 seconds
+after the answer is dropped. When the sound starts and no other bubble came, the bubble of the answer is shown
+again for as long as the sound.
 
 Nothing is sent and nothing is said with the switch `voice.readChat` off, muted, a recording, a meeting,
 do-not-disturb, a game, when she is hidden, or when the official voice is on or cannot be read. A new answer, a

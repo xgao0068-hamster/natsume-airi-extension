@@ -147,7 +147,7 @@ function record(line: string, childEvent?: string): { key: string, text: string 
     text += ' ' + fields.join(' ')
   }
   else if (event === 'chat-reading') {
-    if (!/^result=(spoken|silent|stopped|superseded|blocked|rejected|failed|official-(?:on|unknown)|failed-(?:nokey|timeout|auth|quota|net|http))$/.test(fields.join(' ')))
+    if (!/^result=(spoken|silent|stopped|superseded|blocked|late|rejected|failed|official-(?:on|unknown)|failed-(?:nokey|timeout|auth|quota|net|http))$/.test(fields.join(' ')))
       return
     text += ' ' + fields.join(' ')
   }

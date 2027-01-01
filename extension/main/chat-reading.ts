@@ -29,6 +29,8 @@ export interface ChatReadingPorts {
 export const TRANSCRIBE_TIMEOUT_S = 6
 /** A sound that is not there in this time is not played any more. */
 export const SOUND_WAIT_MS = 10_000
+/** A sound that would start later than this after the answer is not wanted: the keychain can be slow. */
+export const READING_DEADLINE_MS = 16_000
 /** How often the official chat is looked at for a new question, while a reading is on its way or heard. */
 export const QUESTION_POLL_MS = 500
 
@@ -118,7 +120,7 @@ export interface ReadingHost {
   /** It changes with each line of hers. */
   lineMark: () => number
   /** Says the Japanese for a bubble that is up. `done` is called one time. */
-  say: (bubble: string, japanese: string, bubbleMark: number, done: (end: ReadingEnd) => void) => void
+  say: (bubble: string, japanese: string, bubbleMark: number, waitMs: number, done: (end: ReadingEnd) => void) => void
   /** Stops the sound of a reading, and no other line of hers. */
   stop: () => void
   chatState?: () => Promise<AiriChatState>
@@ -193,6 +195,7 @@ export class ChatReader {
     const { host } = this.options
     const bubbleMark = host.bubbleMark()
     const lineMark = host.lineMark()
+    const deadline = this.options.clock.now() + READING_DEADLINE_MS
     const official = await this.options.officialVoice()
     if (ticket !== this.current)
       return
@@ -225,7 +228,10 @@ export class ChatReader {
     // She began another line in the meantime: this one is old.
     if (host.lineMark() !== lineMark)
       return this.finish(ticket, 'superseded')
-    host.say(bubble, japanese, bubbleMark, end => this.finish(ticket, end))
+    const left = deadline - this.options.clock.now()
+    if (left <= 0)
+      return this.finish(ticket, 'late')
+    host.say(bubble, japanese, bubbleMark, Math.min(SOUND_WAIT_MS, left), end => this.finish(ticket, end))
   }
 
   private finish(ticket: number, result: string): void {

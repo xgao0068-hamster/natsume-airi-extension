@@ -40,7 +40,7 @@ import { Roaming } from './life/roaming'
 import { Listen } from './listen'
 import { MouseGate } from './mouse-gate'
 import { readMoved } from './moved'
-import { ChatReader, SOUND_WAIT_MS } from './chat-reading'
+import { ChatReader } from './chat-reading'
 import { OfficialWindowHider } from './official-windows'
 import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
@@ -651,7 +651,7 @@ export class MainLayer {
         allowed: () => this.mayRead(),
         bubbleMark: () => speech.bubbleMark,
         lineMark: () => speech.lineMark,
-        say: (bubble, japanese, mark, done) => speech.read(bubble, japanese, mark, SOUND_WAIT_MS, done),
+        say: (bubble, japanese, mark, waitMs, done) => speech.read(bubble, japanese, mark, waitMs, done),
         stop: () => speech.stopReading(),
         ...(this.deps.readOfficialChatState ? { chatState: this.deps.readOfficialChatState } : {}),
       },
@@ -1907,10 +1907,15 @@ export class MainLayer {
       repeated: steps.length === 0,
       face: steps.find(step => step.kind === 'expression')?.name ?? 'none',
     }))
-    if (steps.length === 0 || this.reader?.repeated(id))
+    if (steps.length === 0)
       return
     this.director.attend()
     this.clearFaceTimers()
+    // The same answer is read one time. It is shown as before, and the reading that may run is left alone.
+    if (this.reader?.repeated(id)) {
+      this.runReaction(this.speech?.speaking ? steps.filter(step => step.kind !== 'speech') : steps)
+      return
+    }
     // A new answer: the reading of the old one stops.
     this.reader?.cancel()
     const bubble = steps.find(step => step.kind === 'bubble')?.text

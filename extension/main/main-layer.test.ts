@@ -1597,6 +1597,17 @@ describe('main layer: an answer of the chat is read aloud (PRO-1585)', () => {
     expect(t.logger.text).toContain('chat-reading result=failed-http')
   })
 
+  it('keeps only the bubble when the voice cannot make the sound', async () => {
+    const t = await reads()
+    await t.say('今天是晴天。')
+    const { id } = t.said()[0] as { id: number }
+    t.voice().events.onMessage({ v: 1, type: 'voice.silent', id })
+    expect(t.posted('bubble.show')).toHaveLength(1)
+    expect(t.posted('speech.start')).toEqual([])
+    expect(t.said()).toHaveLength(1)
+    expect(t.logger.text).toContain('chat-reading result=silent')
+  })
+
   it('gives up after the timeout', async () => {
     const given = reading()
     given.state.hang = true
@@ -3911,14 +3922,29 @@ describe('main layer: the settings', () => {
     return { ...t, send, fromWatch, toWatch, menu, ids, links: opened }
   }
 
-  it.each([['{"voice.readChat":false}', 0], ['{}', 1]] as const)('reads an answer by the switch, which is on by default: %s (PRO-1585)', async (saved, requests) => {
+  it('does not read an answer with the switch off (PRO-1585)', async () => {
     const given = reading()
-    const t = await withSettings('voice\nsettings\n', { channel: true, chatReading: given.ports }, saved)
+    const t = await withSettings('voice\nsettings\n', { channel: true, chatReading: given.ports }, '{"voice.readChat":false}')
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    answer(await readyChannel(t), '今天是晴天。')
+    await flush()
+    expect(given.requests).toEqual([])
+  })
+
+  it('reads by default, and stops when the switch is turned off (PRO-1585)', async () => {
+    const given = reading()
+    const t = await withSettings('voice\nsettings\n', { channel: true, chatReading: given.ports }, '{}')
     t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
     const socket = await readyChannel(t)
     answer(socket, '今天是晴天。')
     await flush()
-    expect(given.requests).toHaveLength(requests)
+    expect(given.requests).toHaveLength(1)
+    await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'voice.readChat': false } })
+    await vi.waitFor(async () => expect(await readFile(t.path, 'utf8')).toContain('"voice.readChat": false'))
+    await new Promise(resolve => setTimeout(resolve, 50))
+    answer(socket, '明天有雨。')
+    await flush()
+    expect(given.requests).toHaveLength(1)
   })
 
   it.each(['moved', 'missing page', 'page error', 'directory error', 'broken file'])('keeps beats gated after a settings failure: %s', async (failure) => {
