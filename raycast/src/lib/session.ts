@@ -15,7 +15,7 @@ import { acquireLock } from './lock'
  * again never sends a question again.
  */
 
-export type SessionPhase = AskPhase | 'queued'
+export type SessionPhase = AskPhase | 'queued' | 'opening-airi'
 
 export interface RunAskDeps {
   clock: Clock
@@ -26,6 +26,8 @@ export interface RunAskDeps {
   ask?: (options: AskOptions) => Promise<AskResult>
   /** The state of the official chat (see `queryAiriState`). Without it nothing is checked. */
   airiState?: () => Promise<AiriState>
+  /** Opens the official app when it does not run. It gives back `undefined` when it opened nothing. */
+  launch?: (signal?: AbortSignal, onOpening?: () => void) => Promise<number | undefined>
 }
 
 /** The states in which the official app drops a question. */
@@ -89,9 +91,12 @@ export async function runAsk(
     onQueued: () => handlers.onPhase?.('queued'),
   })
   try {
-    // After the lock, so that a question that waited for its turn sees the state of now.
+    // Before the question goes, so that it is sent one time. The channel waits for the app to be ready.
+    const opened = await deps.launch?.(signal, () => handlers.onPhase?.('opening-airi')) !== undefined
+    // After the lock, so that a question that waited for its turn sees the state of now. An app that was just
+    // opened has no chat and no model for a moment, and that does not refuse the question.
     const airiState = deps.airiState
-    const before = airiState && await checkBeforeSend(deps.clock, airiState, signal)
+    const before = airiState && !opened ? await checkBeforeSend(deps.clock, airiState, signal) : undefined
     if (signal?.aborted)
       throw new AskError('aborted')
     return await (deps.ask ?? askNatsume)({

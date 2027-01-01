@@ -813,6 +813,33 @@ describe('main layer: the control socket', () => {
     expect(t.win().visible).toBe(true)
   })
 
+  it('stays and is silent with a quiet that has no reason, also through a show (PRO-1590)', async () => {
+    const t = await startReady()
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true })
+    expect(t.win().visible).toBe(true)
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'say', text: 'hi' })).toEqual([{ v: 1, ok: false, reason: 'quiet' }])
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'show' })).toEqual([{ v: 1, ok: true }])
+    expect(t.win().visible).toBe(true)
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false })
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'say', text: 'hi' })).toEqual([{ v: 1, ok: true }])
+  })
+
+  it('comes out, still silent, with a show after a hide and a quiet (PRO-1590)', async () => {
+    const t = await startReady()
+    await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'show' })
+    expect(t.win().visible).toBe(true)
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'say', text: 'hi' })).toEqual([{ v: 1, ok: false, reason: 'quiet' }])
+  })
+
+  it.each(['dnd', 'meeting'])('says in the answer of a show that %s still hides her (PRO-1590)', async (reason) => {
+    const t = await startReady()
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason })
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'show' })).toEqual([{ v: 1, ok: true, blocked: reason }])
+    expect(t.win().visible).toBe(false)
+  })
+
   it('does not show the window after quiet ends when it was hidden before', async () => {
     const t = await startReady()
     await sendCommand(t.socketPath, { v: 1, type: 'hide' })
@@ -1542,6 +1569,8 @@ describe('main layer: an answer of the chat is read aloud (PRO-1585)', () => {
     await t.layer.start()
     t.win().fromStage({ v: 1, type: 'stage.ready' })
     t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    // The switch is on, as after the settings were read. The tests of the settings check the switch itself.
+    Reflect.set(t.layer, 'readAnswers', true)
     const socket = await readyChannel(t)
     const voice = () => t.voices.at(-1)!
     const say = async (content: string, id?: string) => {
@@ -2166,6 +2195,85 @@ describe('main layer: what a stop leaves behind', () => {
     expect(stopGuard).not.toHaveBeenCalled()
     await t.layer.dispose()
     expect(stopGuard).toHaveBeenCalledOnce()
+  })
+
+  describe('the self-check of the official app', () => {
+    const probe = (mainId: number, over: Partial<NonNullable<MainLayerDeps['officialProbe']>> = {}): NonNullable<MainLayerDeps['officialProbe']> => ({
+      mainWindow: () => ({ id: mainId, visible: true }),
+      chatStores: async () => 'ok',
+      voice: async () => 'off',
+      chatMode: async () => 'floating',
+      chatWindow: async () => 'ok',
+      ...over,
+    })
+    const mismatches = (lines: readonly string[]) => lines.filter(line => line.includes('airi-check'))
+
+    async function started(over: NonNullable<MainLayerDeps['officialProbe']>, options: SetupOptions = {}) {
+      const t = await setup(options)
+      t.deps.officialProbe = over
+      await t.layer.start()
+      t.win().fromStage({ v: 1, type: 'stage.ready' })
+      return t
+    }
+
+    it('says nothing when the hidden window is the one of the main page', async () => {
+      const t = await started(probe(500))
+      t.clock.advance(1000)
+      expect(t.official.visible).toBe(false)
+      expect(mismatches(t.logger.lines)).toEqual([])
+      await t.layer.dispose()
+    })
+
+    it('reports only the character window when another window was hidden', async () => {
+      const t = await started(probe(501))
+      t.clock.advance(1000)
+      expect(mismatches(t.logger.lines)).toEqual(['[natsume] airi-check item=character-window state=mismatch affects=single-natsume'])
+      await t.layer.dispose()
+    })
+
+    it('reports the character window when a main window is shown and none is found to hide', async () => {
+      const t = await started(probe(500), { officialWindows: false })
+      t.clock.advance(8999)
+      expect(mismatches(t.logger.lines)).toEqual([])
+      t.clock.advance(1)
+      t.clock.advance(5000)
+      expect(mismatches(t.logger.lines)).toEqual(['[natsume] airi-check item=character-window state=mismatch affects=single-natsume'])
+      await t.layer.dispose()
+    })
+
+    it('says nothing about the character window while the main window is not shown', async () => {
+      const t = await started(probe(500, { mainWindow: () => ({ id: 500, visible: false }) }), { officialWindows: false })
+      t.clock.advance(20_000)
+      expect(mismatches(t.logger.lines)).toEqual([])
+      await t.layer.dispose()
+    })
+
+    it('reads again when the settings window is asked for', async () => {
+      const voice = vi.fn(async () => 'off' as const)
+      const t = await started(probe(500, { voice }))
+      expect(voice).not.toHaveBeenCalled()
+      await sendCommand(t.socketPath, { v: 1, type: 'open-settings' })
+      await vi.waitFor(() => expect(voice).toHaveBeenCalled())
+      await t.layer.dispose()
+    })
+
+    it('runs after the session guard, and looks at the chat window after an open', async () => {
+      const chatStores = vi.fn(async () => 'ok' as const)
+      const chatWindow = vi.fn(async () => 'ok' as const)
+      const t = await setup()
+      t.deps.officialProbe = probe(500, { chatStores, chatWindow })
+      t.deps.guardOfficialSession = (report) => {
+        report('installed')
+        return () => {}
+      }
+      t.deps.openOfficialChat = async () => true
+      await t.layer.start()
+      t.win().fromStage({ v: 1, type: 'stage.ready' })
+      await vi.waitFor(() => expect(chatStores).toHaveBeenCalled())
+      await sendCommand(t.socketPath, { v: 1, type: 'open-chat' })
+      await vi.waitFor(() => expect(chatWindow).toHaveBeenCalledWith('floating'))
+      await t.layer.dispose()
+    })
   })
 
   it('opens the official chat on the open-chat command', async () => {
@@ -3043,7 +3151,7 @@ describe('her voice', () => {
       expect(t.bubbles().at(-1)).toBe('打开 Safari 了。')
     })
 
-    it('makes a light curtsy in silence while the switch of her menu keeps her quiet', async () => {
+    it('does not react while the switch of her menu keeps her quiet', async () => {
       const t = await greeted('voice\n')
       t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
       const menu = t.children[0]!.sent.filter(message => message.type === 'body.menu-open').at(-1) as Extract<BodyInbound, { type: 'body.menu-open' }>
@@ -3059,7 +3167,7 @@ describe('her voice', () => {
       expect([t.children.length, t.voices.length]).toEqual([1, 1])
       const before = { said: t.said().length, bubbles: t.bubbles().length }
       call(t)
-      expect(played(t)).toEqual(['curtsyLight'])
+      expect(played(t)).toEqual([])
       expect(t.said()).toHaveLength(before.said)
       expect(t.bubbles()).toHaveLength(before.bubbles)
     })
@@ -3943,9 +4051,29 @@ describe('main layer: the settings', () => {
     expect(given.requests).toEqual([])
   })
 
-  it('reads by default, and stops when the switch is turned off (PRO-1585)', async () => {
+  it('does not read an answer, and asks for no Japanese, while no value is stored (PRO-1590)', async () => {
     const given = reading()
     const t = await withSettings('voice\nsettings\n', { channel: true, chatReading: given.ports }, '{}')
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    answer(await readyChannel(t), '今天是晴天。')
+    await flush()
+    expect(given.requests).toEqual([])
+  })
+
+  it('does not read an answer while the folder of the preferences is not there (PRO-1590)', async () => {
+    const given = reading()
+    const t = await withSettings('voice\nsettings\n', { channel: true, chatReading: given.ports }, undefined, async (deps, folder) => {
+      deps.settings!.prefsDir = join(folder, 'missing')
+    })
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    answer(await readyChannel(t), '今天是晴天。')
+    await flush()
+    expect(given.requests).toEqual([])
+  })
+
+  it('reads with the stored switch on, and stops when it is turned off (PRO-1585)', async () => {
+    const given = reading()
+    const t = await withSettings('voice\nsettings\n', { channel: true, chatReading: given.ports }, '{"voice.readChat":true}')
     t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
     const socket = await readyChannel(t)
     answer(socket, '今天是晴天。')

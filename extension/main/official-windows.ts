@@ -32,7 +32,7 @@ export interface OfficialWindow {
 }
 
 /**
- * The routes of the chat windows of the official app (v0.16.2): `#/chat` of the normal chat window and
+ * The routes of the chat windows of the official app (v0.16.2 and v0.17.3): `#/chat` of the normal chat window and
  * `#/chat-floating` of the floating one. Its third chat mode, the full-screen one, is inside the character
  * window and has no window of its own.
  */
@@ -127,6 +127,11 @@ export class OfficialWindowHider {
 
   get isHiding(): boolean {
     return this.hidden !== undefined
+  }
+
+  /** The id of the window that is hidden now. */
+  get hiddenId(): number | undefined {
+    return this.hidden?.id
   }
 
   /**

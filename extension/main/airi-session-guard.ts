@@ -1,5 +1,5 @@
 /**
- * A small guard that runs in the page of the official main window (AIRI 0.16.2).
+ * A small guard that runs in the page of the official main window (AIRI 0.16.2 and 0.17.3).
  *
  * The main window takes the `input:text` of the channel and answers in its own selected chat. After the
  * account is restored, a race in the official session store can leave that selection empty, and then the

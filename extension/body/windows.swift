@@ -303,7 +303,7 @@ private final class InputView: NSView {
         size.submenu = sizes
         popup.addItem(size)
         popup.addItem(item("回家", "home"))
-        let quiet = item("安静", "quiet")
+        let quiet = item("安静：留在原地，不出声、没反应", "quiet")
         quiet.state = update.quiet == true ? .on : .off
         popup.addItem(quiet)
         // Absent when she does not go anywhere by herself.

@@ -123,6 +123,8 @@ answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
 taken, but the stage page is not ready yet, so nothing shows. A `say`, or a `speak` with a length, is answered
 with `hidden` or `quiet` when she is hidden or quiet, and nothing is shown. The sender must not speak the line then.
+A `show` that is taken while do-not-disturb or a meeting still hides her is answered `{"v":1,"ok":true,"blocked":"dnd"}`
+(or `"meeting"`): she comes out when it ends.
 
 At most 32 connections are open at once (`LIMITS.controlConnections`). One more gets
 `{"v":1,"ok":false,"reason":"too-many"}` and is closed. Its line is not run, so the sender can send it again.
@@ -460,8 +462,9 @@ page is ready. So the body process does not go on holding or seating her, and th
 `quiet` carries a reason, and the layer keeps the set of reasons that are on. `on: false` with a
 reason takes that reason out. Without a reason it clears the set.
 
-- A meeting, do-not-disturb, or a command without a reason: she is hidden, as before.
-- The menu's quiet item adds or removes its own reason and keeps her visible.
+- A meeting or do-not-disturb: she is hidden.
+- The menu's quiet item adds or removes its own reason and keeps her visible. A `quiet on` without a reason, as
+  Raycast sends it, is the same switch. An `off` without a reason ends it with all the others.
 - A game: she stays in sight and is told with `body.game`. In a game she goes straight to the Dock
   edge when she is let go or when she falls, and no window pushes her.
 - Under any reason, `say` and `react` show nothing, and the lines of a closed or shaking window are not said.
@@ -629,8 +632,8 @@ sound, and not with the guess from the characters. The log holds only `chat-read
 
 The body process tells that the panel of Raycast came (`body.panel`, with its middle), by the same rule that
 says whether it is on the screen. `raycast-greet.ts` decides what she does: a curtsy and a greeting, only a
-nod within 20 seconds of the call before, a light curtsy with no words while she is quiet or muted or in a
-meeting, and nothing while she is hidden, in a game, held, or in the air. A panel that is there already when
+nod within 20 seconds of the call before, a light curtsy with no words while she is muted or in a
+meeting, and nothing while she is quiet, hidden, in a game, held, or in the air. A panel that is there already when
 the watch begins is not a call. The lines and the times are in `shared/greetings.ts`. The switch is in her
 menu, is on at first, and is kept in `raycast-greet.json` beside her other files.
 

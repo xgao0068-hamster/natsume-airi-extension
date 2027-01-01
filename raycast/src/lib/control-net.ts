@@ -2,8 +2,24 @@ import type { ControlTransport } from './control'
 
 import { createConnection } from 'node:net'
 
+import { CHANNEL_HOST } from './ask'
 import { MAX_LINE_BYTES } from './control'
 import { ControlError } from './errors'
+
+/** Whether something listens there: a Unix socket, or a port of the loopback address. Nothing is written. */
+export function listens(target: { path: string } | { port: number }, timeoutMs = 500): Promise<boolean> {
+  return new Promise((resolve) => {
+    const connection = createConnection('path' in target ? { path: target.path } : { host: CHANNEL_HOST, port: target.port })
+    const finish = (found: boolean): void => {
+      clearTimeout(timer)
+      connection.destroy()
+      resolve(found)
+    }
+    const timer = setTimeout(() => finish(false), timeoutMs)
+    connection.on('connect', () => finish(true))
+    connection.on('error', () => finish(false))
+  })
+}
 
 /** The transport on a Unix socket. It closes the connection after the answer line. */
 export function unixSocketTransport(socketPath: string, timeoutMs = 2000): ControlTransport {

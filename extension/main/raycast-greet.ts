@@ -65,11 +65,12 @@ function slotOf(before: number | undefined, wall: number): GreetingSlot {
  * she does nothing at all, and the call does not count.
  */
 export function planSummon(state: SummonState, before: number | undefined, wall: number): SummonPlan | undefined {
-  if (state.hidden || state.game || state.posture === 'held' || state.posture === 'air')
+  // Quiet, she does not react at all.
+  if (state.hidden || state.game || state.quiet || state.posture === 'held' || state.posture === 'air')
     return undefined
   if (before !== undefined && wall - before < GREETING_TIMES.repeatMs)
     return { move: 'nod' }
-  const soft = state.quiet || state.silenced
+  const soft = state.silenced
   const move: SummonMove = state.travelling || state.turned ? 'nod' : soft ? 'curtsyLight' : 'curtsy'
   if (soft || !state.voice || state.talking)
     return { move }

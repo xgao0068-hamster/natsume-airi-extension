@@ -9,7 +9,8 @@
  * The speech stands in only when `content` has nothing to show. A wrong mark in the middle of a reply leaves
  * the text before it in `content`, and that text is what is shown.
  *
- * When the app is fixed, `content` has the reply again, and it is read as it is.
+ * AIRI v0.17.3 closes such a mark itself: `content` has the reply again, and it is read as it is. When only a `>`
+ * closed the mark, that version leaves the `>` at the start of `content`.
  *
  * This file is shared by the extension and the Raycast extension, so it imports nothing.
  * Only `content` and `categorization.speech` are read. The reasoning of the model is never read.

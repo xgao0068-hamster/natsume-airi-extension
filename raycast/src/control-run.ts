@@ -1,16 +1,22 @@
+import type { LaunchPorts } from './lib/airi-launch'
 import type { ControlCommand, ControlTransport } from './lib/control'
 
 import { Toast, showHUD, showToast } from '@raycast/api'
 
 import { controlTransport } from './env'
-import { sendControl, silentReason } from './lib/control'
+import { sendCalling } from './lib/airi-launch'
+import { sendControl, showBlocked, silentReason } from './lib/control'
 import { ControlError } from './lib/errors'
-import { CONTROL_ERROR_TEXTS, CONTROL_SILENT_TEXTS } from './lib/texts'
+import { CONTROL_BLOCKED_TEXTS, CONTROL_ERROR_TEXTS, CONTROL_SILENT_TEXTS } from './lib/texts'
 
-/** Sends one command to Natsume. It says the result in a HUD, or in a toast that says what went wrong. */
-export async function runControlCommand(command: ControlCommand, okText: string, transport: ControlTransport = controlTransport()): Promise<boolean> {
+/**
+ * Sends one command to Natsume. It says the result in a HUD, or in a toast that says what went wrong. With `launch`,
+ * for the commands that call her, AIRI is opened first when it does not run.
+ */
+export async function runControlCommand(command: ControlCommand, okText: string, transport: ControlTransport = controlTransport(), launch?: LaunchPorts): Promise<boolean> {
+  let reply: string
   try {
-    await sendControl(command, transport)
+    reply = await (launch ? sendCalling(command, transport, launch) : sendControl(command, transport))
   }
   catch (error) {
     const silent = silentReason(error)
@@ -23,6 +29,7 @@ export async function runControlCommand(command: ControlCommand, okText: string,
     await showToast({ style: Toast.Style.Failure, title: message.title, message: message.detail })
     return false
   }
-  await showHUD(okText)
+  const blocked = command.type === 'show' ? showBlocked(reply) : undefined
+  await showHUD(blocked ? CONTROL_BLOCKED_TEXTS[blocked] : okText)
   return true
 }

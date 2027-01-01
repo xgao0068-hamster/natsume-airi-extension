@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { DOT_COLOURS, OwnMenu, stepScale, TRAY } from './own-menu'
+import { DOT_COLOURS, OwnMenu, stepScale, QUIET_TEXT, TRAY } from './own-menu'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
@@ -16,7 +16,7 @@ const RUNNING: DeskItem[] = ['menu', 'sitting', 'study']
 function menu(options: { world?: Partial<MenuWorld>, listens?: boolean, values?: Record<string, unknown>, scale?: number } = {}) {
   const done: unknown[][] = []
   const note = (name: string) => (...args: unknown[]) => void done.push([name, ...args])
-  const world: MenuWorld = { hidden: false, muted: false, studying: false, meeting: false, appQuiet: false, ...options.world }
+  const world: MenuWorld = { hidden: false, muted: false, studying: false, meeting: false, appQuiet: false, quiet: false, ...options.world }
   const ports: OwnMenuPorts = {
     home: '/home/user',
     world: () => world,
@@ -83,7 +83,8 @@ describe('the menu that the extension owns', () => {
       return [drawn.tip, drawn.dot]
     }
     expect(word({})).toEqual(['夏目', undefined])
-    expect(word({ appQuiet: true })).toEqual(['夏目 · 安静', DOT_COLOURS.muted])
+    expect(word({ quiet: true })).toEqual([`夏目 · ${QUIET_TEXT}`, DOT_COLOURS.muted])
+    expect(word({ appQuiet: true })).toEqual(['夏目 · 不打扰', DOT_COLOURS.muted])
     expect(word({ hidden: true, appQuiet: true })).toEqual(['夏目 · 藏着', DOT_COLOURS.faint])
     expect(word({ studying: true, hidden: true })).toEqual(['夏目 · 专注中', DOT_COLOURS.accent])
     expect(word({ meeting: true, studying: true })).toEqual(['夏目 · 开会中', DOT_COLOURS.warn])

@@ -52,6 +52,22 @@ describe('local extension log', () => {
     expect(lines.map(line => line.split('] ')[1])).toEqual(names.map(name => 'stage-fault name=' + name))
   })
 
+  it('keeps the lines of the self-check with what each item affects, and no other words', async () => {
+    const log = localLog(home, new MemoryLogger())
+    log.save(logLine('airi-check', { item: 'chat-state', state: 'mismatch', affects: 'ask-state' }))
+    log.save(logLine('airi-check', { item: 'voice-setting', state: 'mismatch', affects: 'reading' }))
+    log.save(logLine('airi-check', { item: 'chat-state', state: 'ok' }))
+    log.save(logLine('airi-check', { item: 'chat-state', state: 'mismatch', affects: 'EXAMPLE-private' }))
+    log.save(logLine('airi-check', { item: 'EXAMPLE-private', state: 'ok' }))
+    await log.flush()
+    const lines = (await readFile(path, 'utf8')).trim().split('\n').slice(1)
+    expect(lines.map(line => line.split('] ')[1])).toEqual([
+      'airi-check item=chat-state state=mismatch affects=ask-state',
+      'airi-check item=voice-setting state=mismatch affects=reading',
+      'airi-check item=chat-state state=ok',
+    ])
+  })
+
   it.each(['settled', 'shutdown'])('bounds two minutes of channel flapping and keeps the last recovery (%s)', async (end) => {
     vi.useFakeTimers()
     vi.setSystemTime(0)

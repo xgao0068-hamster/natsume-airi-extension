@@ -10,6 +10,8 @@ import { AskError } from './errors'
  */
 
 export const OFFICIAL_USER_DATA_FOLDER = 'ai.moeru.airi'
+/** The bundle id of the official app, to open it. */
+export const OFFICIAL_BUNDLE_ID = 'ai.moeru.airi'
 export const OFFICIAL_CONFIG_FILE = 'server-channel-config.json'
 
 /** The hosts that the official server may listen on and that are reached through `127.0.0.1`. */

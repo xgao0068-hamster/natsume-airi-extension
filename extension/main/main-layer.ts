@@ -1,4 +1,4 @@
-import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FacingRefusal, FallEntry, SilentReason, StageInbound, StageStats, TriggerName } from '../shared'
+import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FacingRefusal, FallEntry, ShowBlocked, SilentReason, StageInbound, StageStats, TriggerName } from '../shared'
 import type { SessionGuardState } from './airi-session-guard'
 import type { CreateSocket } from './channel-client'
 import type { ControlSocket } from './control-socket'
@@ -40,6 +40,8 @@ import { Roaming } from './life/roaming'
 import { Listen } from './listen'
 import { MouseGate } from './mouse-gate'
 import { readMoved } from './moved'
+import type { OfficialProbe } from './airi-check'
+import { AiriCheck, AiriCheckRunner } from './airi-check'
 import { ChatReader } from './chat-reading'
 import { OfficialWindowHider } from './official-windows'
 import { encodePlacement, loadPlacement } from './placement-store'
@@ -97,6 +99,8 @@ export interface MainLayerDeps {
   fillOfficialChat?: (text: string) => Promise<ChatFill>
   /** Whether the official chat can answer now (see `airi-chat-state.ts`). Without it the state is unknown. */
   readOfficialChatState?: () => Promise<AiriChatState>
+  /** What the self-check reads in the official app (see `airi-check.ts`). Without it the pages are not checked. */
+  officialProbe?: OfficialProbe
   /**
    * Keeps the selected chat of the official main window from staying empty (see `airi-session-guard.ts`). It
    * calls `report` with the result of each install, and returns the function that removes the guard.
@@ -254,6 +258,11 @@ const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'texture-de
 export class MainLayer {
   private readonly guard
   private readonly hider: OfficialWindowHider
+  /** What does not match the official app that runs. */
+  private readonly airiCheck: AiriCheck
+  private checkRunner: AiriCheckRunner | undefined
+  /** The hidden official window that was looked at last by the self-check. */
+  private checkedHidden: number | undefined
   private window: StageWindowPort | undefined
   private chatOpening: StageWindowPort | undefined
   private gate: MouseGate | undefined
@@ -370,6 +379,7 @@ export class MainLayer {
     this.guard = createGuard({ clock: deps.clock, logger: deps.logger })
     this.ownMenu = deps.menu && this.createOwnMenu(deps.menu)
     this.hider = new OfficialWindowHider(deps.listOfficialWindows, deps.logger)
+    this.airiCheck = new AiriCheck(deps.logger, () => this.settings?.redraw())
     this.director = new Director({
       clock: deps.clock,
       random: deps.performance?.random ?? Math.random,
@@ -453,7 +463,6 @@ export class MainLayer {
       random: performance?.random ?? Math.random,
       state: () => this.summonState(),
       attention: () => this.director.summoned(),
-      // Quiet by the switch of her menu, she is still to be seen, and curtsies.
       perform: (performed) => {
         if (this.stageReady && this.effectiveVisible())
           void this.director.play(performed, PRIORITY.desktop, true)
@@ -563,6 +572,7 @@ export class MainLayer {
         void this.dispose()
       })
       this.stopOfficialWatch = this.deps.watchOfficialWindows?.(this.guard('official-shown', () => this.enforceOfficial()))
+      this.startCheck()
       this.startSessionGuard()
       await this.startSpeech()
       await this.startSettings()
@@ -658,9 +668,9 @@ export class MainLayer {
     })
   }
 
-  /** An answer may be read aloud now. Without settings that were moved here, the switch is on. */
+  /** An answer may be read aloud now. Without settings that were moved here and read, the switch is off. */
   private mayRead(): boolean {
-    return !this.disposed && this.readAnswers !== false && !this.quiet && !this.inGame && this.effectiveVisible()
+    return !this.disposed && this.readAnswers === true && !this.quiet && !this.inGame && this.effectiveVisible()
       && this.speech !== undefined && !this.speech.silenced && this.speech.taken().includes('voice')
   }
 
@@ -715,7 +725,6 @@ export class MainLayer {
       // Only a confirmed absence permits defaults. A failed handoff or read
       // leaves the desk gated until settings supply a valid snapshot.
       if (await this.settings.start() === 'absent' && !this.disposed) {
-        this.readAnswers = true
         this.allowBeats(true)
       }
     }
@@ -814,7 +823,7 @@ export class MainLayer {
       this.settings?.localChanged()
     }
     else if (command === 'settings') {
-      this.settings?.open()
+      this.openSettings()
     }
     else if (!this.runNatsumeCommand(command)) {
       this.reactAlone('failure', '这个我做不了。', undefined)
@@ -866,6 +875,7 @@ export class MainLayer {
         this.listenValues = values
         void this.listen?.settings(values)
       },
+      airiProblems: () => this.airiCheck.problems(),
       beatStatus: () => beatStatus(this.accompany.beatMode, this.desk?.taken().some(item => item === 'music' || item === 'osu') ? this.beats : undefined),
       checkBeats: () => this.desk?.checkBeats(),
       listenRows: () => this.listen?.rows(),
@@ -911,6 +921,7 @@ export class MainLayer {
         const seen = this.desk?.states()
         return {
           hidden: !this.wantVisible,
+          quiet: this.quietReasons.has(MENU_QUIET),
           muted: actions().local().muted ?? false,
           studying: seen?.studying === true,
           meeting: seen?.meeting === true || this.quietReasons.has('meeting'),
@@ -1053,6 +1064,15 @@ export class MainLayer {
     this.postToStage({ v: 1, type: 'speech.stop' })
   }
 
+  /** The self-check waits for the session guard, which waits for the official stores. Nothing waits for the check. */
+  private startCheck(): void {
+    const probe = this.deps.officialProbe
+    if (!probe)
+      return
+    this.checkRunner = new AiriCheckRunner(probe, this.airiCheck, guardClock(this.deps.clock, this.guard, 'airi-check-timer'))
+    this.checkRunner.startFallback()
+  }
+
   /** A guard that cannot start or install leaves everything else as it is. */
   private startSessionGuard(): void {
     const { logger } = this.deps
@@ -1063,6 +1083,9 @@ export class MainLayer {
           logger.info(line)
         else
           logger.warn(line)
+        this.airiCheck.sessionGuard(state)
+        if (state !== 'stopped')
+          void this.checkRunner?.run()
       })
     }
     catch (error) {
@@ -1103,6 +1126,7 @@ export class MainLayer {
     this.stopOfficialWatch?.()
     this.stopOfficialWatch = undefined
     this.stopSessionGuard?.()
+    this.checkRunner?.stop()
     this.stopSessionGuard = undefined
     this.stopQuitWatch?.()
     this.stopQuitWatch = undefined
@@ -1384,7 +1408,7 @@ export class MainLayer {
     else if (action.type === 'greet')
       this.toggleGreeting()
     else if (action.type === 'settings')
-      this.settings?.open()
+      this.openSettings()
     else if (action.type === 'quiet')
       this.runCommand(window, { v: 1, type: 'quiet', on: !this.quietReasons.has(MENU_QUIET) }, MENU_QUIET)
     else {
@@ -1471,6 +1495,12 @@ export class MainLayer {
       this.handleStageFailure(window, 'stage-fault')
   }
 
+  /** Opens the settings window. The self-check is read again, so that what you see is of now. */
+  private openSettings(): boolean {
+    void this.checkRunner?.run()
+    return this.settings?.open() ?? false
+  }
+
   /** Shows the official chat window. When it is not there, the bubble says how to open it. */
   private async openChat(): Promise<boolean> {
     const open = this.deps.openOfficialChat
@@ -1489,6 +1519,7 @@ export class MainLayer {
         this.chatOpening = undefined
       if (!current())
         return false
+      void this.checkRunner?.chatOpened(opened)
       this.reportChatOpen(opened)
       return opened
     }
@@ -1570,10 +1601,32 @@ export class MainLayer {
     const now = this.deps.clock.now()
     this.officialSince ??= now
     const late = now - this.officialSince >= OFFICIAL_SEARCH_MS
-    if (this.hider.hide({ silent: true, titledOnly: late }) || !late || this.officialMissLogged)
+    if (this.hider.hide({ silent: true, titledOnly: late })) {
+      this.checkHiddenWindow()
+      return
+    }
+    if (!late)
+      return
+    // A main window that is not shown, as with `--start-hidden`, leaves nothing to hide and says nothing.
+    if (this.deps.officialProbe?.mainWindow()?.visible)
+      this.airiCheck.set('character-window', 'bad')
+    if (this.officialMissLogged)
       return
     this.officialMissLogged = true
     this.deps.logger.warn(logLine('official-window-not-found'))
+  }
+
+  /** The window that was hidden has to be the one of the official main page. Each hidden window is looked at once. */
+  private checkHiddenWindow(): void {
+    const hidden = this.hider.hiddenId
+    if (hidden === this.checkedHidden)
+      return
+    const main = this.deps.officialProbe?.mainWindow()?.id
+    // Without a main page there is nothing to compare with. It is looked at again on the next tick.
+    if (this.deps.officialProbe && main === undefined)
+      return
+    this.checkedHidden = hidden
+    this.airiCheck.set('character-window', main === undefined || main === hidden ? 'ok' : 'bad')
   }
 
   private handleDrag(window: StageWindowPort, phase: 'start' | 'move' | 'end', pointer: Point, time?: number, sway?: { vx: number, vy: number }): void {
@@ -1796,7 +1849,7 @@ export class MainLayer {
     window.postToStage(encoded.value)
   }
 
-  /** A meeting, do-not-disturb, or unspecified control reason hides her. */
+  /** A meeting or do-not-disturb hides her. A game and the switch of her menu do not. */
   private get hiddenByQuiet(): boolean {
     for (const reason of [...this.quietReasons, ...this.deskQuiet]) {
       if (reason !== 'game' && reason !== MENU_QUIET)
@@ -2043,7 +2096,7 @@ export class MainLayer {
    * Runs one command. It returns `false` when there is no window that can carry it out now. A command for a
    * window that still loads is kept: the page gets it, or its effect, when it is ready.
    */
-  private handleCommand(command: ControlCommand): boolean | SilentReason | FacingRefusal {
+  private handleCommand(command: ControlCommand): boolean | SilentReason | FacingRefusal | ShowBlocked {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return false
@@ -2053,7 +2106,7 @@ export class MainLayer {
     if (command.type === 'setting-set')
       return this.settings?.change(command.values, command.remove) ?? false
     if (command.type === 'open-settings')
-      return this.settings?.open() ?? false
+      return this.openSettings()
     if (command.type === 'listen-files')
       return this.listen?.setFiles(command.vocabulary, command.private) ?? false
     // A voice that is not taken over takes no command of it: the sender goes by `moved`.
@@ -2094,6 +2147,9 @@ export class MainLayer {
     }
     this.runCommand(window, command)
     this.localChanged(command.type)
+    // The command is taken, and she comes out when the reason ends. The sender says so, and not that she is out.
+    if (command.type === 'show' && !this.effectiveVisible())
+      return { blocked: this.quietReasons.has('dnd') || this.deskQuiet.has('dnd') ? 'dnd' : 'meeting' }
     return this.stageReady
   }
 
@@ -2119,8 +2175,13 @@ export class MainLayer {
   }
 
   private runCommand(window: StageWindowPort, command: ControlCommand, quietReason?: string): void {
-    // The switch of the body menu is your hand on her, so she answers it. She says goodbye before she is quiet.
-    const menuSwitch = command.type === 'quiet' && quietReason === MENU_QUIET && command.on !== this.quietReasons.has(MENU_QUIET)
+    // A `quiet on` without a reason, as Raycast sends it, is the switch of her menu. An `off` without one ends all.
+    const reason = command.type === 'quiet'
+      ? quietReason ?? command.reason ?? (command.on ? MENU_QUIET : undefined)
+      : undefined
+    // The switch is your hand on her, so she answers it. She says goodbye before she is quiet.
+    const menuSwitch = command.type === 'quiet' && (reason === MENU_QUIET || reason === undefined)
+      && command.on !== this.quietReasons.has(MENU_QUIET)
     if (menuSwitch && command.on)
       this.director.trigger('hushed')
     // A new line of the sender takes the card of a watcher away.
@@ -2196,10 +2257,9 @@ export class MainLayer {
         this.applyVisibility(window)
         return
       case 'quiet': {
-        const reason = quietReason ?? command.reason
         this.changeQuiet(window, () => {
           if (command.on)
-            this.quietReasons.add(reason ?? 'other')
+            this.quietReasons.add(reason!)
           else if (reason)
             this.quietReasons.delete(reason)
           else
@@ -2776,7 +2836,11 @@ export class MainLayer {
       onAssistantMessage: message => this.handleAssistantMessage(message),
       onToolCall: () => this.handleToolCall(),
       // A lost connection shows no error. The mouth stops, and the reaction starts clean after the reconnect.
-      onDisconnected: () => this.resetReaction(true),
+      onDisconnected: (cause) => {
+        this.airiCheck.channelFailed(cause)
+        this.resetReaction(true)
+      },
+      onReady: () => this.airiCheck.channelReady(),
     })
     this.channel.start()
   }

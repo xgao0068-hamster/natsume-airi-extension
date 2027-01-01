@@ -7,6 +7,13 @@ The extension can be built and installed. She is drawn in six directions with a 
 windows, falls and lands, and reacts to the chat of the official AIRI app. She can also speak and listen, and
 watch the desktop for reminders.
 
+When AIRI runs, she checks what she relies on in it. What does not match is a line at the top of her settings
+window and a line `airi-check` in the log, with what stops working. The rest goes on.
+
+AIRI v0.17.3 moves its data to a new layout at its first start. v0.16.2 does not see what is changed after that, and
+it no longer finds imported models and chat pictures. To be able to go back, quit AIRI and copy its whole user data
+directory before the update.
+
 If she keeps failing, she stops and a system notification says so. Run 「显示夏目」 in Raycast, or quit AIRI and
 open it again, to bring her back.
 
@@ -23,7 +30,7 @@ open it again, to bring her back.
 
 ## Build, install, and remove
 
-It needs Node.js 22 or later and AIRI v0.16.2 on macOS. Building also needs the Swift
+It needs Node.js 22 or later and AIRI v0.16.2 or v0.17.3 on macOS. Building also needs the Swift
 compiler (`swiftc`) and macOS SDK from Xcode or its Command Line Tools. The build
 compiles `natsume-windows`, `natsume-play`, `natsume-sense`, and `natsume-beats` for the architecture of the Node process running the build.
 

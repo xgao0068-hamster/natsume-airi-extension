@@ -38,7 +38,7 @@ describe('the extension manifest of this repository', () => {
     expect(parsed.success && parsed.manifest.entrypoints.electron).toBe('./main.mjs')
   })
 
-  it('pins AIRI to the tested version, not to a wildcard', () => {
+  it('pins AIRI to the two tested versions, not to a wildcard', () => {
     const parsed = parseManifestText(manifestText)
     expect(parsed.success).toBe(true)
     if (!parsed.success)
@@ -46,8 +46,9 @@ describe('the extension manifest of this repository', () => {
     const range = parsed.manifest.engines.airi
     expect(range).not.toBe('*')
     expect(semver.satisfies('0.16.2', range)).toBe(true)
-    expect(semver.satisfies('0.16.3', range)).toBe(false)
-    expect(semver.satisfies('0.17.0', range)).toBe(false)
+    expect(semver.satisfies('0.17.3', range)).toBe(true)
+    for (const other of ['0.16.1', '0.16.3', '0.17.0', '0.17.2', '0.17.4', '0.18.0'])
+      expect(semver.satisfies(other, range)).toBe(false)
   })
 
   it('asks for no permission before the extension does anything', () => {

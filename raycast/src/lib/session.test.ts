@@ -289,3 +289,25 @@ it.each(['busy', 'aborted'])('never opens the channel after a queue ends with %s
   expect(clock.pendingTimers).toBe(0)
   expect(fs.files.get(deps.lock.path)?.nonce).toBe('active')
 })
+
+it('opens AIRI before the question goes, sends it one time, and does not refuse it for the chat of that moment', async () => {
+  const clock = new ManualClock()
+  const channel = new FakeChannel(clock, TOKEN)
+  const deps = makeDeps(clock, channel, new MemoryLockFs(), 1)
+  // The app was just opened: its chat has no model yet.
+  deps.airiState = async () => 'no-model'
+  let launches = 0
+  deps.launch = async (_signal, onOpening) => {
+    launches++
+    onOpening?.()
+    return clock.now() + 20_000
+  }
+  channel.onAccepted = (socket, question) => channel.answer(socket, { text: '答', parentId: question.id, complete: true })
+  const phases: string[] = []
+  const done = runAsk('问', deps, { onPhase: phase => phases.push(phase) })
+  await clock.advanceAsync(5000)
+  expect((await done).text).toBe('答')
+  expect(launches).toBe(1)
+  expect(phases[0]).toBe('opening-airi')
+  expect(channel.accepted.map(question => question.text)).toEqual(['问'])
+})

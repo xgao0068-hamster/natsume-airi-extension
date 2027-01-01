@@ -120,9 +120,22 @@ export function withWake(control: ControlTransport, wake: ControlTransport): Con
   }
 }
 
-export async function sendControl(command: ControlCommand, transport: ControlTransport): Promise<void> {
+/** It gives back the answer line of a command that was taken. */
+export async function sendControl(command: ControlCommand, transport: ControlTransport): Promise<string> {
   const reply = await transport(encodeLine(command))
   checkReply(reply)
+  return reply
+}
+
+/** What hides her still, in the ok answer of a `show`. */
+export function showBlocked(reply: string): 'dnd' | 'meeting' | undefined {
+  try {
+    const { blocked } = JSON.parse(reply) as { blocked?: unknown }
+    return blocked === 'dnd' || blocked === 'meeting' ? blocked : undefined
+  }
+  catch {
+    return undefined
+  }
 }
 
 /** The words that `airi-state` answers. The same list as `AIRI_CHAT_STATES` of the extension. */
