@@ -609,7 +609,7 @@ export class Settings {
     this.actions.desk(deskConfig(all))
     this.actions.voice(voiceChoice(all))
     this.actions.readAnswers?.(effective(all, 'voice.readChat') === true)
-    this.actions.chineseReplies?.(effective(all, 'chat.chinese') === true)
+    this.actions.chineseReplies?.(effective(all, 'reply.chinese') === true)
     this.applied = all
   }
 

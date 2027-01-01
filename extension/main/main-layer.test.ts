@@ -4038,9 +4038,9 @@ describe('main layer: the settings', () => {
 
   it.each([
     ['no value is stored', 'voice\nsettings\n', '{}', [REPLY_LANGUAGE_RULE]],
-    ['the switch is stored on', 'voice\nsettings\n', '{"chat.chinese":true}', [REPLY_LANGUAGE_RULE]],
-    ['the switch is stored off', 'voice\nsettings\n', '{"chat.chinese":false}', []],
-    ['the settings are not of the extension', 'voice\n', '{"chat.chinese":false}', [REPLY_LANGUAGE_RULE]],
+    ['the switch is stored on', 'voice\nsettings\n', '{"reply.chinese":true}', [REPLY_LANGUAGE_RULE]],
+    ['the switch is stored off', 'voice\nsettings\n', '{"reply.chinese":false}', []],
+    ['the settings are not of the extension', 'voice\n', '{"reply.chinese":false}', [REPLY_LANGUAGE_RULE]],
     ['the file cannot be read', 'voice\nsettings\n', '{', []],
   ])('asks for Chinese replies as the switch says: %s (PRO-1596)', async (_name, moved, saved, expected) => {
     const t = await withSettings(moved, { channel: true }, saved)
@@ -4057,12 +4057,12 @@ describe('main layer: the settings', () => {
   it('takes the rule back when the switch is turned off, and asks again when it is turned on (PRO-1596)', async () => {
     const t = await withSettings('voice\nsettings\n', { channel: true }, '{}')
     const first = await readyChannel(t)
-    await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'chat.chinese': false } })
+    await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'reply.chinese': false } })
     await vi.waitFor(() => expect(t.sockets).toHaveLength(2))
     expect(first.closed).toBe(true)
     const second = await readyChannel(t)
     expect(rules(second)).toEqual([])
-    await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'chat.chinese': true } })
+    await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'reply.chinese': true } })
     await vi.waitFor(() => expect(rules(second)).toEqual([REPLY_LANGUAGE_RULE]))
     expect(t.sockets).toHaveLength(2)
   })

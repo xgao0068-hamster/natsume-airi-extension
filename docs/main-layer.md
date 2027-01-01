@@ -206,7 +206,7 @@ first 2000 characters of the text are read, and a message of another role is ski
 
 `context:update` asks for replies in Chinese, so the character card does not have to change. It carries
 one fixed text (`REPLY_LANGUAGE_RULE`) and nothing of the chat, the screen, or you, and it goes up only
-while the setting `chat.chinese` is on (on by default). In the official app (v0.16.2 and v0.17.3):
+while the setting `reply.chinese` is on (on by default). In the official app (v0.16.2 and v0.17.3):
 
 - Any module that the channel knows may send it. The app keeps one copy for each sender (`replace-self`)
   and adds it under `[Context]` after your latest message in each request. The chat history does not keep it.
