@@ -483,7 +483,10 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   }
 
   const officialProbe: OfficialProbe = {
-    mainWindowId: () => mainPageWindow()?.id,
+    mainWindow: () => {
+      const main = mainPageWindow()
+      return main && { id: main.id, visible: main.isVisible() }
+    },
     chatStores: async () => {
       const main = mainPageWindow()
       const state = main && await readPage(main, `(${probeAiriChatStores.toString()})()`)

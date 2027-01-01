@@ -2157,8 +2157,8 @@ describe('main layer: what a stop leaves behind', () => {
   })
 
   describe('the self-check of the official app', () => {
-    const probe = (mainId: number | undefined, over: Partial<NonNullable<MainLayerDeps['officialProbe']>> = {}): NonNullable<MainLayerDeps['officialProbe']> => ({
-      mainWindowId: () => mainId,
+    const probe = (mainId: number, over: Partial<NonNullable<MainLayerDeps['officialProbe']>> = {}): NonNullable<MainLayerDeps['officialProbe']> => ({
+      mainWindow: () => ({ id: mainId, visible: true }),
       chatStores: async () => 'ok',
       voice: async () => 'off',
       chatMode: async () => 'floating',
@@ -2186,14 +2186,33 @@ describe('main layer: what a stop leaves behind', () => {
     it('reports only the character window when another window was hidden', async () => {
       const t = await started(probe(501))
       t.clock.advance(1000)
-      expect(mismatches(t.logger.lines)).toEqual(['[natsume] airi-check item=character-window state=mismatch'])
+      expect(mismatches(t.logger.lines)).toEqual(['[natsume] airi-check item=character-window state=mismatch affects=single-natsume'])
       await t.layer.dispose()
     })
 
-    it('reports the character window when none is found', async () => {
+    it('reports the character window when a main window is shown and none is found to hide', async () => {
       const t = await started(probe(500), { officialWindows: false })
-      t.clock.advance(9000)
-      expect(mismatches(t.logger.lines)).toEqual(['[natsume] airi-check item=character-window state=mismatch'])
+      t.clock.advance(8999)
+      expect(mismatches(t.logger.lines)).toEqual([])
+      t.clock.advance(1)
+      t.clock.advance(5000)
+      expect(mismatches(t.logger.lines)).toEqual(['[natsume] airi-check item=character-window state=mismatch affects=single-natsume'])
+      await t.layer.dispose()
+    })
+
+    it('says nothing about the character window while the main window is not shown', async () => {
+      const t = await started(probe(500, { mainWindow: () => ({ id: 500, visible: false }) }), { officialWindows: false })
+      t.clock.advance(20_000)
+      expect(mismatches(t.logger.lines)).toEqual([])
+      await t.layer.dispose()
+    })
+
+    it('reads again when the settings window is asked for', async () => {
+      const voice = vi.fn(async () => 'off' as const)
+      const t = await started(probe(500, { voice }))
+      expect(voice).not.toHaveBeenCalled()
+      await sendCommand(t.socketPath, { v: 1, type: 'open-settings' })
+      await vi.waitFor(() => expect(voice).toHaveBeenCalled())
       await t.layer.dispose()
     })
 

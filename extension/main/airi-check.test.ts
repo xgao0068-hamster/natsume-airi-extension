@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { prepareAiriChat } from './airi-chat'
 import { officialVoiceReader, probeAiriChatStores } from './airi-chat-state'
-import { AIRI_CHECKS, AiriCheck, AiriCheckRunner, PROBE_FALLBACK_MS, PROBE_RETRY_MS } from './airi-check'
+import { AIRI_CHECKS, AiriCheck, AiriCheckRunner, CHANNEL_FAILURES, PROBE_FALLBACK_MS, PROBE_RETRY_MS } from './airi-check'
 import { FakeClock, flush, MemoryLogger } from './test-support'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -17,7 +17,7 @@ function setup(over: Partial<OfficialProbe> = {}) {
     changes.count += 1
   })
   const probe: OfficialProbe = {
-    mainWindowId: () => 500,
+    mainWindow: () => ({ id: 500, visible: true }),
     chatStores: async () => 'ok',
     voice: async () => 'off',
     chatMode: async () => 'floating',
@@ -106,7 +106,7 @@ describe.each(['0.16.2', '0.17.3'] as const)('the self-check on an AIRI %s page'
     const t = setup(officialPage(version, { chat: { sending: false, activeChatReady: true } }))
     await t.finish(t.runner.run())
     expect(t.found()).toEqual(['chat-state'])
-    expect(t.logger.lines).toEqual(['[natsume] airi-check item=chat-state state=mismatch'])
+    expect(t.logger.lines).toEqual(['[natsume] airi-check item=chat-state state=mismatch affects=ask-state'])
   })
 
   it('reports only the chat button when its request is refused', async () => {
@@ -126,7 +126,7 @@ describe.each(['0.16.2', '0.17.3'] as const)('the self-check on an AIRI %s page'
 describe('the self-check', () => {
   it('reports only the main page when there is none, and not the items that are read in it', async () => {
     const chatStores = vi.fn(async () => 'ok' as const)
-    const t = setup({ mainWindowId: () => undefined, chatStores })
+    const t = setup({ mainWindow: () => undefined, chatStores })
     await t.finish(t.runner.run())
     expect(t.found()).toEqual(['main-page'])
     expect(chatStores).not.toHaveBeenCalled()
@@ -155,11 +155,11 @@ describe('the self-check', () => {
   })
 
   it('runs by itself when nothing asks for it, and stops with the layer', async () => {
-    const mainWindowId = vi.fn(() => undefined)
-    const t = setup({ mainWindowId })
+    const mainWindow = vi.fn(() => undefined)
+    const t = setup({ mainWindow })
     t.runner.startFallback()
     t.clock.advance(PROBE_FALLBACK_MS - 1)
-    expect(mainWindowId).not.toHaveBeenCalled()
+    expect(mainWindow).not.toHaveBeenCalled()
     t.clock.advance(1)
     await flush()
     expect(t.found()).toEqual(['main-page'])
@@ -176,13 +176,27 @@ describe('the self-check', () => {
   it('looks at the chat window after an open, and not in the full-screen mode', async () => {
     const chatWindow = vi.fn(async () => 'bad' as const)
     const t = setup({ chatWindow })
-    await t.runner.chatOpened()
+    await t.runner.chatOpened(true)
     expect(chatWindow).toHaveBeenCalledWith('floating')
     expect(t.found()).toEqual(['chat-window'])
     const full = vi.fn(async () => 'bad' as const)
     const other = setup({ chatMode: async () => 'fullscreen', chatWindow: full })
-    await other.runner.chatOpened()
+    await other.runner.chatOpened(true)
     expect(full).not.toHaveBeenCalled()
+  })
+
+  it('counts an open that failed only when the next one finds the same', async () => {
+    let state: 'ok' | 'bad' = 'bad'
+    const t = setup({ chatWindow: async () => state })
+    await t.runner.chatOpened(false)
+    expect(t.found()).toEqual([])
+    state = 'ok'
+    await t.runner.chatOpened(false)
+    state = 'bad'
+    await t.runner.chatOpened(false)
+    expect(t.found()).toEqual([])
+    await t.runner.chatOpened(false)
+    expect(t.found()).toEqual(['chat-window'])
   })
 
   it.each([
@@ -194,11 +208,25 @@ describe('the self-check', () => {
     ['closed', []],
     ['connect-timeout', []],
     ['heartbeat-timeout', []],
-  ])('judges the channel failure %s', (cause, expected) => {
+  ])('judges the channel failure %s when it comes again and again', (cause, expected) => {
     const t = setup()
+    for (let time = 1; time < CHANNEL_FAILURES; time += 1)
+      t.check.channelFailed(cause)
+    expect(t.found()).toEqual([])
     t.check.channelFailed(cause)
     expect(t.found()).toEqual(expected)
     t.check.channelReady()
+    expect(t.found()).toEqual([])
+  })
+
+  it('starts the count of channel failures again after another cause or a ready channel', () => {
+    const t = setup()
+    for (const between of [() => t.check.channelFailed('closed'), () => t.check.channelReady()]) {
+      for (let time = 1; time < CHANNEL_FAILURES; time += 1)
+        t.check.channelFailed('auth-rejected')
+      between()
+    }
+    t.check.channelFailed('auth-rejected')
     expect(t.found()).toEqual([])
   })
 

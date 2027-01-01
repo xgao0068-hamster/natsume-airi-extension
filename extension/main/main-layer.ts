@@ -825,7 +825,7 @@ export class MainLayer {
       this.settings?.localChanged()
     }
     else if (command === 'settings') {
-      this.settings?.open()
+      this.openSettings()
     }
     else if (!this.runNatsumeCommand(command)) {
       this.reactAlone('failure', '这个我做不了。', undefined)
@@ -1409,7 +1409,7 @@ export class MainLayer {
     else if (action.type === 'greet')
       this.toggleGreeting()
     else if (action.type === 'settings')
-      this.settings?.open()
+      this.openSettings()
     else if (action.type === 'quiet')
       this.runCommand(window, { v: 1, type: 'quiet', on: !this.quietReasons.has(MENU_QUIET) }, MENU_QUIET)
     else {
@@ -1496,6 +1496,12 @@ export class MainLayer {
       this.handleStageFailure(window, 'stage-fault')
   }
 
+  /** Opens the settings window. The self-check is read again, so that what you see is of now. */
+  private openSettings(): boolean {
+    void this.checkRunner?.run()
+    return this.settings?.open() ?? false
+  }
+
   /** Shows the official chat window. When it is not there, the bubble says how to open it. */
   private async openChat(): Promise<boolean> {
     const open = this.deps.openOfficialChat
@@ -1514,7 +1520,7 @@ export class MainLayer {
         this.chatOpening = undefined
       if (!current())
         return false
-      void this.checkRunner?.chatOpened()
+      void this.checkRunner?.chatOpened(opened)
       this.reportChatOpen(opened)
       return opened
     }
@@ -1600,11 +1606,15 @@ export class MainLayer {
       this.checkHiddenWindow()
       return
     }
-    if (!late || this.officialMissLogged)
+    if (!late)
+      return
+    // A main window that is not shown, as with `--start-hidden`, leaves nothing to hide and says nothing.
+    if (this.deps.officialProbe?.mainWindow()?.visible)
+      this.airiCheck.set('character-window', 'bad')
+    if (this.officialMissLogged)
       return
     this.officialMissLogged = true
     this.deps.logger.warn(logLine('official-window-not-found'))
-    this.airiCheck.set('character-window', 'bad')
   }
 
   /** The window that was hidden has to be the one of the official main page. Each hidden window is looked at once. */
@@ -1612,7 +1622,7 @@ export class MainLayer {
     const hidden = this.hider.hiddenId
     if (hidden === this.checkedHidden)
       return
-    const main = this.deps.officialProbe?.mainWindowId()
+    const main = this.deps.officialProbe?.mainWindow()?.id
     // Without a main page there is nothing to compare with. It is looked at again on the next tick.
     if (this.deps.officialProbe && main === undefined)
       return
@@ -2096,7 +2106,7 @@ export class MainLayer {
     if (command.type === 'setting-set')
       return this.settings?.change(command.values, command.remove) ?? false
     if (command.type === 'open-settings')
-      return this.settings?.open() ?? false
+      return this.openSettings()
     if (command.type === 'listen-files')
       return this.listen?.setFiles(command.vocabulary, command.private) ?? false
     // A voice that is not taken over takes no command of it: the sender goes by `moved`.
