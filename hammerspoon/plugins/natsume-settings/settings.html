@@ -1154,6 +1154,11 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       item(key + ' · 设置冲突', '本次修改 ' + showV(c.mine) + ' · 磁盘上的值 ' + showV(c.disk), choiceBtns(key, c))).join('');
   }
 
+  // 和正在运行的官方 AIRI 对不上的项（PRO-1589，只有 AIRI 的窗口会给）：列在每一页的页顶，一项一行
+  function airiCheck() {
+    return (Array.isArray(S.airiCheck) ? S.airiCheck : []).map(x => item('和官方 AIRI 对不上：' + x.name, x.effect, '')).join('');
+  }
+
   function render(field) {
     const pages = S.pages || [];
     IDX = {};
@@ -1175,7 +1180,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     }
     document.getElementById('navlist').innerHTML = nav;
     const cur = pages.find(x => pid(x) === page);
-    if (!cur) { abandonLine(); $.innerHTML = pageHtml('设置', '还没有能改的项。', settingConflicts()); return; }
+    if (!cur) { abandonLine(); $.innerHTML = pageHtml('设置', '还没有能改的项。', airiCheck() + settingConflicts()); return; }
     const here = pageKeys(cur);
     const from = jumpBack && jumpBack.to === pid(cur) && pages.find(x => pid(x) === jumpBack.page);
     // 同一页里跳的（「去打开」上面的总开关）：「回到」写原来那一行的名字
@@ -1183,7 +1188,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     const back = from ? `<div class="items"><div class="item" data-find="jumpBack"><div class="nm">从「${esc(there)}」跳过来<small>Esc 也能回去</small></div>` +
       `<div class="ctl"><button class="btn" data-act="jumpBack">回到「${esc(there)}」</button></div></div></div>` : '';
     const body = arr(cur.groups).map(g => groupHtml(g, here)).join('');   // 先画各组：记下画了哪些行，冲突落不到行上的才放页顶
-    drawPage(pageHtml(cur.title, cur.note, back + settingConflicts() + body), field);
+    drawPage(pageHtml(cur.title, cur.note, airiCheck() + back + settingConflicts() + body), field);
   }
   // 切页：右边换成那一页、回到顶；告诉 Lua 记下来，下次打开回到这页
   // On a repeated click the link must neither take focus on press nor

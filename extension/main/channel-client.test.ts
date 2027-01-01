@@ -15,6 +15,7 @@ function setup(options: { config?: () => string, port?: number } = {}) {
   const sockets: FakeSocket[] = []
   const messages: AssistantMessage[] = []
   const counts = { toolCalls: 0, disconnects: 0 }
+  const states: string[] = []
   let configText = options.config ?? (() => JSON.stringify({ hostname: '127.0.0.1', authToken: TOKEN, tlsConfig: null }))
   let reads = 0
   const client = createChannelClient({
@@ -34,9 +35,11 @@ function setup(options: { config?: () => string, port?: number } = {}) {
     onToolCall: () => {
       counts.toolCalls += 1
     },
-    onDisconnected: () => {
+    onDisconnected: (cause) => {
       counts.disconnects += 1
+      states.push(cause)
     },
+    onReady: () => states.push('ready'),
     port: options.port,
     extensionVersion: '0.1.0',
     makeId: (() => {
@@ -61,6 +64,7 @@ function setup(options: { config?: () => string, port?: number } = {}) {
     sockets,
     messages,
     counts,
+    states,
     client,
     last,
     handshake,
@@ -74,6 +78,19 @@ function setup(options: { config?: () => string, port?: number } = {}) {
 }
 
 describe('channel client: the handshake', () => {
+  it('tells the self-check that it is ready, and why it is not', async () => {
+    const t = setup()
+    t.client.start()
+    const socket = await t.handshake()
+    socket.receive({ type: 'error', data: {} })
+    expect(t.states).toEqual(['ready'])
+    t.setConfig(() => 'not json')
+    socket.onclose?.({})
+    t.clock.advance(500)
+    await flush()
+    expect(t.states).toEqual(['ready', 'closed', 'config-unreadable:SyntaxError'])
+  })
+
   it('connects to 127.0.0.1:6121, authenticates, announces, and is ready', async () => {
     const t = setup()
     t.client.start()

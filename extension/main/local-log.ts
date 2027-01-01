@@ -6,6 +6,7 @@ import { constants } from 'node:fs'
 import { link, lstat, mkdir, open, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { AIRI_CHECKS } from './airi-check'
 import { errorCode } from './ports'
 
 const segments = ['Library', 'Logs', 'zhimo-natsume']
@@ -94,7 +95,7 @@ function allow(source: string, names: string): void {
   for (const name of names.split(' '))
     events.set(name, source)
 }
-allow('main', 'extension-start extension-stop extension-revived extension-disabled setup-failed start-failed window-failed standby-failed placement-save-failed control-socket-failed control-socket-in-use channel-disconnected channel-ready channel-send-failed callback-error')
+allow('main', 'extension-start extension-stop extension-revived extension-disabled setup-failed start-failed window-failed standby-failed placement-save-failed control-socket-failed control-socket-in-use channel-disconnected channel-ready channel-send-failed callback-error airi-check')
 allow('settings', 'settings-start-failed settings-page-failed settings-failed settings-sync-failed settings-sync')
 allow('stage', 'stage-assets-missing stage-window-closed stage-fault stage-not-ready renderer-gone stage-failed')
 allow('body', 'body-script-missing body-fault body-heartbeat-missed body-stable')
@@ -126,6 +127,9 @@ const transitions = new Map([
 const syncReasons = new Set('merging rebasing busy unknown-state broken-file broken-remote not-a-file outside-settings remote-removal staged local-changes unrelated state-file identity git network login timeout rejected no-remote-branch'.split(' '))
 const faults = new Set('page-error page-rejection pose-preload-failed preload-failed warm-up-failed anchors-failed pose-failed turn-failed sheen-failed textures-unread texture-decode-failed gesture-failed drawn-face-failed hair-paint-failed hair-paint-unread hair-paint-unfit refine-failed air-failed cubism-core-missing stage-start-failed webgl-context-lost'.split(' '))
 
+/** Every line that the self-check of the official app can write. */
+const airiChecks = new Set(AIRI_CHECKS.flatMap(item => [`item=${item.id} state=mismatch affects=${item.affects}`, `item=${item.id} state=ok`]))
+
 /** Reconstruct a record from constants and bounded numbers. Never copy a console line. */
 function record(line: string, childEvent?: string): { key: string, text: string } | undefined {
   if (childEvent !== undefined) {
@@ -141,7 +145,12 @@ function record(line: string, childEvent?: string): { key: string, text: string 
   if (!source)
     return
   let text = `[${source}] ${event}`
-  if (event === 'desk-beat-state') {
+  if (event === 'airi-check') {
+    if (!airiChecks.has(fields.join(' ')))
+      return
+    text += ' ' + fields.join(' ')
+  }
+  else if (event === 'desk-beat-state') {
     if (!/^listening=(true|false) permission=(unknown|granted|missing) failed=(true|false)$/.test(fields.join(' ')))
       return
     text += ' ' + fields.join(' ')
@@ -178,7 +187,8 @@ function record(line: string, childEvent?: string): { key: string, text: string 
     text += ' ' + fields[0]
   }
   // Alternate fault codes can arrive every frame. Keep one timer per known code.
-  return { key: event === 'stage-fault' ? text : event, text }
+  // Each item of the self-check has its own state.
+  return { key: event === 'stage-fault' ? text : event === 'airi-check' ? `${event} ${fields[0]}` : event, text }
 }
 
 export function localLog(home: string, output: Logger, write = append) {

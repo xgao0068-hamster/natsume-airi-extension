@@ -7,7 +7,7 @@ import { AskError } from './errors'
 /**
  * Asks Natsume through the official AIRI channel on the loopback interface.
  *
- * What the code relies on in the official app (v0.16.2):
+ * What the code relies on in the official app (v0.16.2 and v0.17.3):
  * - `module:authenticate` is answered by `module:authenticated`, and then a registry sync.
  * - `input:text` goes to one registered consumer of the group `chat-ingestion`. Without a
  *   consumer the server drops it and says nothing, unless the event asks for a delivery that

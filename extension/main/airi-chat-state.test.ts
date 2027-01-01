@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { readAiriChatState } from './airi-chat-state'
+import { officialVoiceReader, readAiriChatState, readAiriOfficialVoice, readAiriOfficialVoiceFromStores } from './airi-chat-state'
 
 interface Stores {
   chat?: Record<string, unknown>
@@ -73,5 +73,75 @@ describe('the state of the official chat', () => {
     // eslint-disable-next-line no-new-func
     const alone = new Function(`return (${readAiriChatState.toString()})()`) as () => string
     expect(alone()).toBe('idle')
+  })
+})
+
+describe('whether the official voice is on', () => {
+  interface Voice {
+    enabled?: boolean
+    global?: string
+    own?: string
+    members?: string[]
+  }
+
+  /** AIRI 0.17.3: the settings are in the stores, and the key of 0.16.2 is still there with its old value. */
+  function page0173({ enabled = true, global = 'speech-noop', own, members = ['card-1'] }: Voice = {}): { asked: string[] } {
+    const asked: string[] = []
+    const stores = new Map<string, unknown>([
+      ['speech', { enabled, activeSpeechProvider: global }],
+      ['chat-session', { activeSessionId: 'session-1', characterMembersOf: () => members }],
+      ['airi-card', {
+        ready: true,
+        activeCardId: 'card-stage',
+        getModules: (id: string) => {
+          asked.push(id)
+          return { speech: { provider: own ?? global } }
+        },
+      }],
+    ])
+    vi.stubGlobal('document', { querySelector: () => ({ __vue_app__: { config: { globalProperties: { $pinia: { _s: stores } } } } }) })
+    vi.stubGlobal('localStorage', { getItem: () => 'old-provider' })
+    return { asked }
+  }
+
+  it('reads the key of localStorage on 0.16.2, as before', () => {
+    expect(officialVoiceReader('0.16.2')).toBe(readAiriOfficialVoice)
+    vi.stubGlobal('localStorage', { getItem: () => 'some-provider' })
+    expect(readAiriOfficialVoice()).toBe('on')
+    vi.stubGlobal('localStorage', { getItem: () => null })
+    expect(readAiriOfficialVoice()).toBe('off')
+  })
+
+  it('does not take the old key of localStorage on 0.17.3', () => {
+    page0173()
+    expect(officialVoiceReader('0.17.3')).toBe(readAiriOfficialVoiceFromStores)
+    expect(readAiriOfficialVoiceFromStores()).toBe('off')
+  })
+
+  it('is on when the character of the shown chat has a provider, also its own one', () => {
+    page0173({ global: 'some-provider' })
+    expect(readAiriOfficialVoiceFromStores()).toBe('on')
+    const own = page0173({ own: 'card-provider' })
+    expect(readAiriOfficialVoiceFromStores()).toBe('on')
+    expect(own.asked).toEqual(['card-1'])
+    page0173({ global: 'some-provider', own: 'speech-noop' })
+    expect(readAiriOfficialVoiceFromStores()).toBe('off')
+  })
+
+  it('is off with the master switch off, and takes the stage character without a chat', () => {
+    page0173({ enabled: false, global: 'some-provider' })
+    expect(readAiriOfficialVoiceFromStores()).toBe('off')
+    const empty = page0173({ members: [] })
+    readAiriOfficialVoiceFromStores()
+    expect(empty.asked).toEqual(['card-stage'])
+  })
+
+  it('does not know without the stores, and goes to the page as text', () => {
+    vi.stubGlobal('document', { querySelector: () => null })
+    expect(readAiriOfficialVoiceFromStores()).toBe('unknown')
+    page0173({ own: 'card-provider' })
+    // eslint-disable-next-line no-new-func
+    const alone = new Function(`return (${readAiriOfficialVoiceFromStores.toString()})()`) as () => string
+    expect(alone()).toBe('on')
   })
 })

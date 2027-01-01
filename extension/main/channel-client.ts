@@ -64,7 +64,9 @@ export interface ChannelClientOptions {
   /** A tool call happened in the official app. Only the fact is passed on: no name, no arguments. */
   onToolCall?: () => void
   /** A connection that was ready is gone, or an attempt failed. It is called for each failure. */
-  onDisconnected?: () => void
+  onDisconnected?: (cause: string) => void
+  /** The server took the login and the announcement. */
+  onReady?: () => void
   /** The port of the official channel. The default is 6121. */
   port?: number
   /** The version that goes into the announcement. */
@@ -274,7 +276,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
     failures += 1
     state = 'waiting'
     logger.warn(logLine('channel-disconnected', { cause, retryInMs: wait }))
-    options.onDisconnected?.()
+    options.onDisconnected?.(cause)
     retryTimer = clock.setTimeout(() => {
       retryTimer = undefined
       void connect()
@@ -356,6 +358,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
         lastReceivedAt = clock.now()
         scheduleBeat(forAttempt, target)
         logger.info(logLine('channel-ready'))
+        options.onReady?.()
         return
       }
       case 'transport:connection:heartbeat': {

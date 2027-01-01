@@ -7,6 +7,7 @@ import type { ListenInbound } from '../listen/messages'
 import type { VoiceInbound } from '../voice/messages'
 import type { WatchInbound } from '../watch/messages'
 import type { SocketLike } from './channel-client'
+import type { OfficialProbe } from './airi-check'
 import type { MainLayerDeps } from './main-layer'
 import type { HostDeps } from './revive'
 import type { SettingsWindow } from './settings'
@@ -27,8 +28,8 @@ import { createGit } from '../sync/git'
 import { switchedOff } from '../sync/schedule'
 import { logsDirectory } from './local-log'
 import { systemClock } from './ports'
-import { fillAiriChatComposer, focusAiriChatComposer, prepareAiriChat } from './airi-chat'
-import { readAiriChatState, readAiriOfficialVoice } from './airi-chat-state'
+import { fillAiriChatComposer, focusAiriChatComposer, hasAiriChatComposer, prepareAiriChat } from './airi-chat'
+import { officialVoiceReader, probeAiriChatStores, readAiriChatState } from './airi-chat-state'
 import { installSessionGuard, removeSessionGuard } from './airi-session-guard'
 import { utilityChildHandle } from './body-child'
 import { countAnimationFrames, FRAMES_COUNT_MS, FRAMES_SETTLE_MS } from './official-frames'
@@ -447,7 +448,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       const late = new Promise<'unknown'>((resolve) => {
         timer = setTimeout(() => resolve('unknown'), 1200)
       })
-      const word: unknown = await Promise.race([main.webContents.executeJavaScript(`(${readAiriOfficialVoice.toString()})()`), late])
+      const word: unknown = await Promise.race([main.webContents.executeJavaScript(`(${officialVoiceReader(app.getVersion()).toString()})()`), late])
       return word === 'on' || word === 'off' ? word : 'unknown'
     }
     catch {
@@ -456,6 +457,61 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     finally {
       clearTimeout(timer)
     }
+  }
+
+  /** Runs a script in a page for the self-check. Without an answer in time, or with an error, there is none. */
+  async function readPage(window: ElectronModule.BrowserWindow, script: string): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      // The request for the chat button has its own limit of 1.5 s, which ends first.
+      const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), 3000)
+      })
+      return await Promise.race([window.webContents.executeJavaScript(script), late])
+    }
+    catch {
+      return undefined
+    }
+    finally {
+      clearTimeout(timer)
+    }
+  }
+
+  function mainPageWindow(): ElectronModule.BrowserWindow | undefined {
+    const renderer = rendererUrl()
+    return BrowserWindow.getAllWindows().find(window => isMainPage(window, renderer))
+  }
+
+  const officialProbe: OfficialProbe = {
+    mainWindow: () => {
+      const main = mainPageWindow()
+      return main && { id: main.id, visible: main.isVisible() }
+    },
+    chatStores: async () => {
+      const main = mainPageWindow()
+      const state = main && await readPage(main, `(${probeAiriChatStores.toString()})()`)
+      return state === 'ok' || state === 'bad' ? state : 'loading'
+    },
+    voice: readOfficialVoice,
+    chatMode: async () => {
+      const main = mainPageWindow()
+      const mode = main && await readPage(main, `(${prepareAiriChat.toString()})(false)`)
+      return typeof mode === 'string' ? mode : false
+    },
+    chatWindow: async (mode) => {
+      const route = mode === 'floating' ? 'chat-floating' : 'chat'
+      // A chat window that was just made may still load and draw.
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const chat = pickChatWindow(listOfficialWindows(route))
+        const window = chat && BrowserWindow.fromId(chat.id)
+        if (window && await readPage(window, `(${hasAiriChatComposer.toString()})()`) === true)
+          return 'ok'
+        await delay(300)
+      }
+      const chat = pickChatWindow(listOfficialWindows(route))
+      const window = chat && BrowserWindow.fromId(chat.id)
+      return window && window.webContents.isLoading() ? 'unknown' : 'bad'
+    },
   }
 
   async function openOfficialChat(current: () => boolean, activateHost: () => void): Promise<boolean> {
@@ -593,6 +649,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     openOfficialChat,
     fillOfficialChat,
     readOfficialChatState,
+    officialProbe,
     guardOfficialSession,
     watchOfficialWindows,
     onQuit: (callback) => {

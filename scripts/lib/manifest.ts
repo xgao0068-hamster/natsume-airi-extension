@@ -1,9 +1,9 @@
 /**
- * A local mirror of the version-2 extension manifest rules of AIRI v0.16.2.
+ * A local mirror of the version-2 extension manifest rules of AIRI v0.16.2 and v0.17.3.
  *
  * The official schema lives in the private `plugin-sdk` package of the AIRI
  * repository (`packages/plugin-sdk/src/plugin-host/shared/types.ts` at commit
- * `1dc683776`). That package is not published, so this repository keeps its own
+ * `1dc683776`, unchanged in v0.17.3 at `4ae0e614c`). That package is not published, so this repository keeps its own
  * copy of the rules the host applies. The mirror checks the same main rules:
  * unknown fields are rejected, `version` is an exact semantic version,
  * `engines.airi` is a valid range, and each declared runtime has an entrypoint.
