@@ -275,6 +275,28 @@ describe('the question for the account of the stage (PRO-1275)', () => {
   })
 })
 
+describe('the question for a picture of her window (PRO-1592)', () => {
+  it('answers with the PNG, and says so when there is none', async () => {
+    const f = await setup()
+    let png: Uint8Array | undefined = new Uint8Array([137, 80, 78, 71])
+    const result = await openControlSocket({
+      path: f.path,
+      logger: f.logger,
+      guard: createGuard({ clock: new FakeClock(), logger: f.logger }),
+      onCommand: command => f.commands.push(command),
+      readSnapshot: async () => png,
+    })
+    if (result.ok)
+      cleanups.push(() => result.socket.close())
+    const ask = async () => JSON.parse((await talk(f.path, `${JSON.stringify({ v: 1, type: 'snapshot' })}\n`, 1))[0] ?? '{}')
+
+    expect(await ask()).toEqual({ v: 1, ok: true, png: 'iVBORw==' })
+    png = undefined
+    expect(await ask()).toEqual({ v: 1, ok: false, reason: 'not-ready' })
+    expect(f.commands).toEqual([])
+  })
+})
+
 describe('control socket: a subscriber', () => {
   async function opened(idleMs?: number) {
     const dir = await mkdtemp(join(tmpdir(), 'natsume-sub-'))

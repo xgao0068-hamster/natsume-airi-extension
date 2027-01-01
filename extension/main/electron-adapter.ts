@@ -118,6 +118,12 @@ function wrapStageWindow(electron: Electron, window: ElectronModule.BrowserWindo
     id,
     nativeId: () => inputWindowId ?? nativeWindowId(window),
     processId: () => window.isDestroyed() ? undefined : contents.getOSProcessId(),
+    capture: async () => {
+      if (window.isDestroyed() || !window.isVisible())
+        return undefined
+      const image = await contents.capturePage()
+      return image.isEmpty() ? undefined : image.toPNG()
+    },
     isDestroyed: () => window.isDestroyed(),
     isVisible: () => window.isVisible(),
     getBounds: () => window.getBounds(),

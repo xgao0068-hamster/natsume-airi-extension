@@ -66,6 +66,7 @@ class FakeStageWindow implements StageWindowPort {
   }
 
   nativeId = () => 4242
+  capture?: () => Promise<Uint8Array | undefined>
   isDestroyed = () => this.destroyed
   isVisible = () => this.visible
   getBounds = () => ({ ...this.bounds })
@@ -921,6 +922,17 @@ describe('main layer: the account of the stage (PRO-1275)', () => {
     expect(await ask(early)).toEqual([{ v: 1, ok: false, reason: 'not-ready' }])
     early.win().fromStage({ v: 1, type: 'stage.ready' })
     expect(asked(early)).toEqual([])
+  })
+})
+
+describe('the question for a picture of her window (PRO-1592)', () => {
+  it('gives the capture of her window only when the stage is ready', async () => {
+    const early = await setup()
+    await early.layer.start()
+    early.win().capture = async () => new Uint8Array([137, 80, 78, 71])
+    expect(await sendCommand(early.socketPath, { v: 1, type: 'snapshot' })).toEqual([{ v: 1, ok: false, reason: 'not-ready' }])
+    early.win().fromStage({ v: 1, type: 'stage.ready' })
+    expect(await sendCommand(early.socketPath, { v: 1, type: 'snapshot' })).toEqual([{ v: 1, ok: true, png: 'iVBORw==' }])
   })
 })
 
