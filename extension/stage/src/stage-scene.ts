@@ -4,30 +4,27 @@ import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
 import type { BreathFrame } from './breath'
 import type { Rates } from './governor'
 import type { GrooveBeat, GrooveFrame, GrooveInput } from './groove'
-import type { ClothCore, ClothModel } from './cloth-field'
+import type { ClothCore } from './cloth-field'
 import type { DrawnFrame } from './drawn-face'
-import type { FaceCore, FaceLayer, FaceRenderer } from './drawn-face-layer'
-import type { Eyelid } from './face-life'
-import type { BodyPart, Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
+import type { FaceCore, FaceRenderer } from './drawn-face-layer'
+import type { Deform, DeformSpec, FigureTransform, Point, Support } from './figure-motion'
 import type { Pace } from './frame-rate'
 import type { FlightFrame } from './flight'
 import type { Rect, Size } from './geometry'
-import type { HairPins, PaintCore, Pixels } from './hair-paint'
-import type { HairCore, HairModel } from './hair-layer'
+import type { PaintCore, Pixels } from './hair-paint'
+import type { HairCore } from './hair-layer'
 import type { HairPreviewName, HairPreviewPose } from './hair-preview'
 import type { Mask } from './hit-mask'
-import type { MultiAngle, MultiAngleManifest, MultiAngleSelector } from './multi-angle'
+import type { MultiAngle } from './multi-angle'
 import type { PerformanceCore, PerformanceFrame } from './performer'
 import type { PoseDefinition, PoseId } from './pose'
 import type { PoseAnchors, PoseGeometry } from './pose-anchors'
 import type { RefineCore } from './mesh-refine'
-import type { WornPart } from './soft'
-import type { Shadow, Surface } from './shadow'
 import type { Streak } from './speed-lines'
 import type { MotionState } from './pose-motion'
 import type { WalkCore, WalkPace } from './walk-view'
 import type { HeadBox } from './symbols'
-import type { Material, MaterialCore, SheenAngles, SheenFrame, SheenPart } from './material-light'
+import type { Material, MaterialCore, SheenFrame, SheenPart } from './material-light'
 import type { SheenRenderer } from './material-light-view'
 import type { TapZone } from './tap-zones'
 
@@ -45,6 +42,8 @@ import type { MeshCapture, MeshCore, MeshLayer } from './mesh-deform'
 import type { MotionPart } from './motion-speed'
 import type { Picture } from './model-texture'
 import type { ChannelValues } from './performance-data'
+import type { Model, Loaded, ModelSheen, Suite, StageSceneOptions } from './stage-types'
+import { isSide, SHEEN_FADE_MS, maskCellPx, minDrawableOpacity, EYE_OPEN, prefersReducedMotion, errorCode } from './stage-types'
 
 import { BLINK_ACTIONS, FACE_HOLD_DEFAULT_MS, GESTURE_NAMES, gestureOf, GESTURES, isGesture, kneesOf, resolveFaceName } from '../../shared/performances'
 import { frameIn } from '../../shared/stage-frame'
@@ -113,6 +112,8 @@ import { tapZone } from './tap-zones'
 import { createSymbols, followHead, headBox, headViewOf, layoutSymbols } from './symbols'
 import { createWalkView, WALK_VIEW, walkFadeMs, writeWalkBody, writeWalkStep } from './walk-view'
 
+export type { BodyShape, StageSceneOptions } from './stage-types'
+
 /**
  * The Live2D scene of the stage: the Pixi application, the models of one pose, the turn between
  * directions, the faces and actions, the motion of the whole character, the comic marks, the mouth,
@@ -138,110 +139,6 @@ import { createWalkView, WALK_VIEW, walkFadeMs, writeWalkBody, writeWalkStep } f
  * texture on the graphics card at once. So a change of pose is a crossfade between models that are ready.
  */
 
-type Model = Live2DModel<Cubism4InternalModel>
-
-/** One loaded direction of the pose. */
-interface Loaded {
-  model: Model
-  angle: MultiAngle
-  pose: PoseId
-  /** The hair of the model, or `undefined` when none is known. */
-  hair?: HairModel
-  /** The clothes painted into the hair of a 3/4 or side direction, which follow the clothes. */
-  painted?: HairPins
-  tips?: ReadonlyMap<number, Float32Array>
-  /** The tilt of the head that the meshes of the last frame were worked out with. */
-  tilt: number
-  /** The eyelids of this model, which shut fast and open slowly. */
-  lids: readonly Eyelid[]
-  /** Where the skirt of the model is, or `undefined` when it does not follow her. */
-  cloth?: ClothModel
-  /** The drawables that are an arm or a leg, which do not move by their height. */
-  bodyParts?: ReadonlyArray<BodyPart | undefined>
-  /** Puts the drawn features on the model, or `undefined` for one that cannot have them. */
-  face?: FaceLayer
-  /** How far her eyes were open at the last update, which drawn eyes follow. */
-  eyeOpen: { eyeR: number, eyeL: number }
-  /** The skirt of a sitting body, which only falls in and spreads as she sits down. */
-  seatCloth?: ClothModel
-  /** The small cloth of each drawable, for a model whose hair hangs. */
-  worn?: ReadonlyArray<WornPart | undefined>
-  /** What the light on her hair and cloth needs of this model, when it has any. */
-  sheen?: ModelSheen
-}
-
-/** The meshes that the light reads, and the angles of the model in the last frame. */
-interface ModelSheen {
-  face: number[]
-  headband: number[]
-  bow: number[]
-  skirt: number[]
-  angles: Omit<SheenAngles, 'yaw' | 'lean'> & { body: number }
-}
-
-interface Suite {
-  pose: PoseId
-  manifestUrl: string
-  manifest: MultiAngleManifest
-  selector: MultiAngleSelector
-  /** The loaded directions by `switchId`. */
-  loaded: Map<number, Loaded>
-  /** The directions that load now, so that none loads twice. */
-  loading: Map<number, Promise<Loaded | undefined>>
-}
-
-/** Whether a model is one of the two sides of the standing pose, which she walks with. */
-function isSide({ pose, angle }: Loaded): boolean {
-  return pose === 'standing' && Math.abs(angle.yawDeg) === WALK_VIEW.yawDeg
-}
-
-/** What the scene tells the page about the shape of her body. */
-export interface BodyShape {
-  /** The mask at its finest. The page uses it to tell whether a point is on her body. */
-  mask: Mask
-  /** The mask as a short list of rectangles for the main layer. */
-  rects: Rect[]
-}
-
-export interface StageSceneOptions {
-  /** The element that gets the canvas. */
-  host: HTMLElement
-  /** The URL of the stage page. The manifest of the pose is resolved against it. */
-  pageUrl: string
-  pose: PoseDefinition
-  size: Size
-  /** Device pixels for each CSS pixel. */
-  resolution: number
-  /** The most rectangles that the shape gives. */
-  maxRects: number
-  /** Called when the shape of the body is new. It is not called at a rate above `shapeIntervalMs`. */
-  onShape: (shape: BodyShape) => void
-  /** Called with a short code for a fault that the page should report. */
-  onFault: (code: string) => void
-  /**
-   * Called in each frame with the angle of the swing that she sits on, in radians, and the point that it hangs
-   * from, so that the page turns the seat with her.
-   */
-  onSwing?: (radians: number, hang: { x: number, y: number } | undefined) => void
-  /**
-   * Called in each frame with the time since the last one, so that the page moves what is on the seat in the frames
-   * of the stage. `moves` is false while she is calm or in a game. A call asks for no frame of its own.
-   */
-  onSeatFrame?: (deltaMs: number, moves: boolean) => void
-  /** Called when the places of the poses (the seat line, the grip point) are known or changed. */
-  onGeometry: () => void
-  /** A short word of an action, such as a sneeze, for the bubble. */
-  onSay: (text: string) => void
-  /** The canvas of the comic marks. */
-  marks: HTMLCanvasElement
-  /** The bubble while it is shown. The marks stay off it. */
-  bubbleRect: () => Rect | undefined
-  /** Called in each frame with the contact shadow, or with `undefined` when she has none. */
-  onShadow: (shadow: Shadow | undefined) => void
-  /** Whether her window stands on the bottom of the screen or on the top edge of a window. */
-  surface: () => Surface
-}
-
 /** The time between two updates of the hit mask, in milliseconds. */
 const shapeIntervalMs = 250
 /** While nothing swings and she only breathes, her outline as good as stands, so it is resampled less often. */
@@ -250,14 +147,8 @@ const restShapeIntervalMs = 1000
 const BEND_HELD_MS = 150
 /** The most frames a second while osu! is played. */
 const GAME_FPS = 30
-/** Time to lose or regain all the material light after a change of tier. */
-const SHEEN_FADE_MS = 1000
-/** The side of one cell of the hit mask, in CSS pixels. */
-const maskCellPx = 6
 /** The outputs of the physics for the locks of hair. The hair that hangs takes their float over. */
 const HAIR_OUTPUT = /^Param(?:Front|Back)_/
-/** A drawn mesh with less opacity than this is not part of the body. */
-const minDrawableOpacity = 0.05
 
 /**
  * What may be drawn at the rest rate while it moves no point by a pixel of the screen in a frame: the springs
@@ -272,8 +163,6 @@ const BEND_AGAIN_PX = 1
 function reasonsOf(moving: Readonly<Record<string, boolean>>): string[] {
   return Object.keys(moving).filter(name => moving[name])
 }
-/** The parameters of the eye openings. */
-const EYE_OPEN = ['ParamEyeLOpen', 'ParamEyeROpen'] as const
 /**
  * Room for the standing directions, carried pose, seated pose, curtsy, two gestures (one fades into the next), and
  * the three poses of the air in one Cubism heap.
@@ -281,11 +170,6 @@ const EYE_OPEN = ['ParamEyeLOpen', 'ParamEyeROpen'] as const
 const cubismHeapBytes = 160 * 1024 * 1024
 
 let unsafeEvalInstalled = false
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
 
 /** Two turns this near to each other are a fast turn, as in a spin. */
 const fastTurnMs = 350
@@ -309,11 +193,6 @@ function strongestFace(faces: ReadonlyArray<{ name: FaceName, weight: number }>)
       most = face
   }
   return most?.name
-}
-
-function errorCode(prefix: string, error: unknown): string {
-  const name = error instanceof Error ? error.name : 'unknown'
-  return `${prefix}:${name}`.slice(0, 60)
 }
 
 /** Lets a frame be drawn. A window that is hidden gets no frames, so it goes on after a while. */
