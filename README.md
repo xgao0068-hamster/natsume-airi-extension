@@ -47,6 +47,45 @@ Use `--app <path to AIRI.app>` when the app is not in `/Applications`.
 The check commands are `npm run typecheck` and `npm test`.
 Before a release, [measure what she costs](docs/measure.md) and compare it with the last release.
 
+## Install on a Mac, check, and go back
+
+These four commands are the usual way to update a Mac that she lives on. Run them in a checkout of this
+repository after `npm ci`. `<commit>` is the full 40-character id of a commit on `dev`.
+
+```sh
+export NATSUME_SPEECH_CACHE="$HOME/.cache/natsume-speech"   # already filled by a build before
+npm run release:prepare -- --commit <commit>    # export, dependencies, build, hashes; AIRI is not touched
+npm run release:switch -- --commit <commit> --switch voice.readChat=off
+npm run release:status                          # installed commit, time, version before, place of the backup
+npm run release:rollback                        # back to the version before
+```
+
+**Before it changes anything** it checks that the commit is on `origin/dev`, that the official AIRI and Node are
+in the ranges that the commit declares (`engines`), that there is room on the disk, and that the newest finished
+`ci.yml` run of exactly this commit passed. Without such a run it stops. Only when the owner agrees to skip, add
+`--owner-approved-skip-tests`; the install record keeps that.
+
+**Switches that are put aside** are listed in [scripts/held-switches.json](scripts/held-switches.json). `switch`
+asks for `--switch <name>=on|off` for each one and gives the choice to the running extension.
+
+**When AIRI runs,** `switch` and `rollback` wait until she is free: not while osu! runs, while a meeting, Raycast,
+or AIRI itself is in front, while the microphone is in use, or while she talks or answers. Hammerspoon must be
+closed, because the extension has one subscriber. Then they ask AIRI to quit, change the files, open it again,
+compare what the extension took over, and save a picture of her own window (no screen recording permission).
+**When AIRI is closed,** they only change the files and do not open it; there is nothing to compare then. If you
+know she is free and the check cannot tell, quit AIRI yourself and run the command again.
+
+**If a change fails half way,** the extension, the Raycast extension, and `extensions-v1.json` go back as they
+were. If only the comparison after the start fails, nothing goes back by itself: run `release:rollback`.
+
+Candidates, backups, and the record are in `~/.local/state/natsume-install`. The commands delete no backup;
+remove old folders there yourself when the disk fills. They push nothing to GitHub.
+
+For a trial with an isolated profile, give every command the same
+`--state <dir> --user-data <dir> --raycast-dir <dir>`, add `--create-user-data` to the first `switch`, and see
+`npm run release:status -- --help` for the other paths. The socket folder is shared by all profiles, so quit the
+AIRI of the daily profile first.
+
 ### Speech helpers
 
 Set `NATSUME_SPEECH_CACHE` to an external cache directory. On the first build, set

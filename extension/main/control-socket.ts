@@ -37,6 +37,8 @@ export interface ControlSocketOptions {
   readProcesses?: () => readonly { pid: number, name: string }[]
   /** Answers `stage-stats`, after the time that the stage counts for. `undefined` when it cannot. */
   readStageStats?: () => Promise<StageStats | undefined>
+  /** Answers `snapshot`: her window as PNG. `undefined` when it cannot be seen now. */
+  readSnapshot?: () => Promise<Uint8Array | undefined>
   /** The places that you put her at, for the question `places`. */
   readPlaces?: () => RoamingStatus
   /** Answers `beats`: whether the beat of the sound is listened to, and whether it may be. */
@@ -274,6 +276,12 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
           void Promise.resolve(options.readStageStats?.())
             .catch(() => undefined)
             .then(stats => reply(socket, stats ? { ok: true, stats } : { ok: false, reason: 'not-ready' }))
+          continue
+        }
+        if (parsed.value.type === 'snapshot') {
+          void Promise.resolve(options.readSnapshot?.())
+            .catch(() => undefined)
+            .then(png => reply(socket, png ? { ok: true, png: Buffer.from(png).toString('base64') } : { ok: false, reason: 'not-ready' }))
           continue
         }
         if (parsed.value.type === 'moved' || parsed.value.type === 'moved-status') {

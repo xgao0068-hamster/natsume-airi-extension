@@ -697,6 +697,11 @@ export const controlCommandSchema = variant('type', [
    * `{"v":1,"ok":true,"stats":...}`, a `StageStats`. The answer comes after that time.
    */
   strictObject({ v: version, type: literal('stage-stats') }),
+  /**
+   * A question for the installer: the answer is `{"v":1,"ok":true,"png":<base64>}`, a picture of what the page of
+   * her own window draws. It is not a picture of the screen, so it needs no permission.
+   */
+  strictObject({ v: version, type: literal('snapshot') }),
   /** She goes to another place now, as if it were time to. The count of the hour does not hold her back. */
   strictObject({ v: version, type: literal('roam') }),
   /**
