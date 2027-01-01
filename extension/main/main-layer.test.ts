@@ -4117,7 +4117,8 @@ describe('main layer: the settings', () => {
     await flush()
     expect(given.requests).toHaveLength(1)
     await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'voice.readChat': false } })
-    await vi.waitFor(async () => expect(await readFile(t.path, 'utf8')).toContain('"voice.readChat": false'))
+    // Off is the default, and a default value leaves the file.
+    await vi.waitFor(async () => expect(JSON.parse(await readFile(t.path, 'utf8'))).not.toHaveProperty(['voice.readChat']))
     await new Promise(resolve => setTimeout(resolve, 50))
     answer(socket, '明天有雨。')
     await flush()

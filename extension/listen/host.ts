@@ -113,7 +113,7 @@ export interface ListenSystem {
   /** `/usr/bin/open` with these arguments. */
   open: (args: string[]) => Promise<boolean>
   runShortcut: (name: string) => Promise<boolean>
-  /** Play, pause, next, or previous for what plays now (`media.js`). */
+  /** Play, pause, next, or previous for what plays now (`media-control.js`). */
   media: (command: string) => Promise<MediaOutcome>
   eventsHelper: RunHelper
   /** Calls `changed` after a change of the file. Returns how to stop. */
