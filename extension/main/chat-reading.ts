@@ -46,6 +46,10 @@ const REASONING = /<(think|thinking|thought|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1>|
 const FENCE = /(```|~~~)[\s\S]*?(?:\1|$)/g
 const KANA = /[\u3041-\u3096\u30a1-\u30fa]/g
 const HAN = /[\u3400-\u9fff]/g
+/** One sentence with its closing marks. */
+const SENTENCE = new RegExp('[^。！？!?\\n]+[。！？!?]*', 'g')
+const SENTENCE_END = new RegExp('[。！？!?]$')
+const QUOTES = new RegExp('^[「『"“]+|[」』"”]+$', 'g')
 
 /** The answer without reasoning, marks, code, links, and the signs of Markdown. */
 export function cleanAnswer(text: string): string {
@@ -68,10 +72,10 @@ export function isJapanese(text: string): boolean {
 
 /** At most two sentences, and not more than `SPOKEN_MAX_CHARS` characters. */
 export function firstSentences(text: string): string {
-  const parts = text.replaceAll('（代码）', '').match(/[^。！？!?\n]+[。！？!?]*/g)?.map(part => part.trim()).filter(Boolean) ?? []
+  const parts = text.replaceAll('（代码）', '').match(SENTENCE)?.map(part => part.trim()).filter(Boolean) ?? []
   let out = ''
   for (const part of parts.slice(0, 2)) {
-    const joined = out === '' ? part : `${out}${/[。！？!?]$/.test(out) ? '' : '。'}${part}`
+    const joined = out === '' ? part : `${out}${SENTENCE_END.test(out) ? '' : '。'}${part}`
     if (out !== '' && Array.from(joined).length > SPOKEN_MAX_CHARS)
       break
     out = joined
@@ -80,13 +84,13 @@ export function firstSentences(text: string): string {
   if (chars.length <= SPOKEN_MAX_CHARS)
     return out
   const cut = chars.slice(0, SPOKEN_MAX_CHARS).join('')
-  const comma = cut.lastIndexOf('、')
+  const comma = cut.lastIndexOf('\u3001')
   return comma > 0 ? cut.slice(0, comma) : cut
 }
 
 /** What may go to synthesis: Japanese with kana and without a simplified character. */
 export function checkedJapanese(text: string): string | undefined {
-  const line = firstSentences(cleanAnswer(text).replace(/^[「『"“]+|[」』"”]+$/g, ''))
+  const line = firstSentences(cleanAnswer(text).replace(QUOTES, ''))
   return line.match(KANA) && !hasSimplified(line) ? line : undefined
 }
 
