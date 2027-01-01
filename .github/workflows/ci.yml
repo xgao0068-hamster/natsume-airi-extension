@@ -53,14 +53,14 @@ jobs:
       - name: Install zsh
         run: sudo apt-get update && sudo apt-get install -y zsh
       - name: Spec of the zsh hook
-        run: python3 extension/hooks/shell_hook_spec.py
+        run: python3 -I -u extension/hooks/shell_hook_spec.py
       # The page reads the time zone, and its cases are written for this one.
       - name: Spec of the settings page
         if: ${{ !cancelled() }}
         run: TZ=Asia/Shanghai node extension/settings/window/page/settings_page_spec.js
       - name: Spec of the permissions of the reminders helper
         if: ${{ !cancelled() }}
-        run: python3 extension/watch/permissions_spec.py
+        run: python3 -I -u extension/watch/permissions_spec.py
       - name: Tests of the migration tools
         if: ${{ !cancelled() }}
         run: |
