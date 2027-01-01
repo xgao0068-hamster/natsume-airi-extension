@@ -231,7 +231,7 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   // The watch process runs this with `osascript`: the system "now playing".
   await copyFile(join(options.repoRoot, 'extension', 'watch', 'nowplaying.js'), join(dirname(entryFile), 'nowplaying.js'))
   // The listen process runs this one: play, pause, next, and previous.
-  await copyFile(join(options.repoRoot, 'extension', 'listen', 'media.js'), join(dirname(entryFile), 'media.js'))
+  await copyFile(join(options.repoRoot, 'extension', 'listen', 'media-control.js'), join(dirname(entryFile), 'media-control.js'))
   // The stage page and its preload script are loaded by the window as files. The preload
   // script is CommonJS and cannot be bundled into the entry module.
   await mkdir(join(outDir, 'stage'), { recursive: true })

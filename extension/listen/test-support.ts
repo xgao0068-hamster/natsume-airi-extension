@@ -116,7 +116,7 @@ export function createRig(vocabularyText: string, options: RigOptions = {}) {
     turn,
     reminders: undefined as ReminderService | undefined,
     picked: { failure: 'none' } as PickResult,
-    /** What `media.js` answers. */
+    /** What `media-control.js` answers. */
     mediaOutcome: 'done' as MediaOutcome,
   }
   const ports = {

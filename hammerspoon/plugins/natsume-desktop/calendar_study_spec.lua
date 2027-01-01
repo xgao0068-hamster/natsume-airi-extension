@@ -60,7 +60,7 @@ it("刷新后的标题和链接进入到点提醒，排队后再刷新仍会更�
   advance(1101)
   eq(#calls, 1)
   has(calls[1].text, "新现场活动")
-  ok(not calls[1].text:find("进会议", 1, true))
+  ok(not calls[1].text:find("会议链接", 1, true))
   local queued = { opts = calls[1].opts, expire = calls[1].opts.expire }
   D.backlog = { queued }
   K.test.plan({ { id = "x", start = 1700, ["end"] = 2350, title = "最新地点" } })

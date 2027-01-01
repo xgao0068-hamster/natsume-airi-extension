@@ -1,4 +1,4 @@
-/** `media.js` with a system that only writes down what was sent, and the queue around it. */
+/** `media-control.js` with a system that only writes down what was sent, and the queue around it. */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import { createMediaControl, parseMediaOutcome } from './media'
 
-const SOURCE = readFileSync(fileURLToPath(new URL('./media.js', import.meta.url)), 'utf8')
+const SOURCE = readFileSync(fileURLToPath(new URL('./media-control.js', import.meta.url)), 'utf8')
 
 interface System {
   playing: boolean
@@ -52,7 +52,7 @@ function run(system: System, command: string): { out: string, sent: number[] } {
 
 const PLAYER = 'com.example.player'
 
-describe('media.js', () => {
+describe('media-control.js', () => {
   it('sends play, pause, next, and previous as commands of their own', () => {
     expect(run({ playing: true, client: PLAYER }, 'pause')).toEqual({ out: 'done', sent: [1] })
     expect(run({ playing: false, client: PLAYER }, 'play')).toEqual({ out: 'done', sent: [0] })
