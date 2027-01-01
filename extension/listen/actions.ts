@@ -1,10 +1,12 @@
 /** Does what a judgement says. All effects go through ports. */
+import type { MediaOutcome } from './media'
 import type { ReminderService } from './reminders'
 import type { Action } from './rules'
 import type { ReactOptions } from './turn'
 import type { Shortcut } from './vocabulary'
 
-export const NO_LAUNCHER = '启动器关着，这个我做不了，请用 Raycast。'
+export const CANNOT = '这个我做不了。'
+export const NOTHING_PLAYS = '没有在放的。'
 
 export interface ActionPorts {
   react: (kind: string, line?: string, options?: ReactOptions) => void
@@ -18,14 +20,34 @@ export interface ActionPorts {
   /** Reloads Hammerspoon. */
   reload: () => void
   reminders: () => ReminderService | undefined
+  /** Play, pause, next, or previous for what plays now. */
+  media: (command: string, done: (outcome: MediaOutcome) => void) => void
   /** The home folder, for `~` in the path of a shortcut. */
   home: string
 }
 
 export function createActions(ports: ActionPorts): (action: Action) => void {
-  function refuse(tip = NO_LAUNCHER): void {
-    ports.react('failure', NO_LAUNCHER)
-    ports.note(tip, 3)
+  function refuse(): void {
+    ports.react('failure', CANNOT)
+    ports.note(CANNOT, 3)
+  }
+
+  function media(command: string): void {
+    ports.media(command, (outcome) => {
+      if (outcome === 'done') {
+        ports.react('success', '好了。')
+      }
+      else if (outcome === 'idle') {
+        ports.react('failure', NOTHING_PLAYS)
+      }
+      else if (outcome === 'unknown') {
+        ports.react('failure', CANNOT)
+        ports.note('读不到现在在放什么，没有动它', 3)
+      }
+      else {
+        ports.react('failure', '没做成。')
+      }
+    })
   }
 
   function shortcut({ do: does, reply }: Shortcut): void {
@@ -60,7 +82,7 @@ export function createActions(ports: ActionPorts): (action: Action) => void {
     const reminders = ports.reminders()
     reminders?.today((items, error) => {
       if (!items) {
-        ports.react('failure', '这个我做不了。')
+        ports.react('failure', CANNOT)
         ports.note(reminders.errorText(error), 4)
         return
       }
@@ -84,9 +106,9 @@ export function createActions(ports: ActionPorts): (action: Action) => void {
         today()
         return
       case 'media':
-        refuse('启动器关着')
+        media(action.command)
         return
-      case 'needs-launcher':
+      case 'cannot':
         refuse()
         return
       case 'open-app':

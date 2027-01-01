@@ -17,12 +17,12 @@ export interface Tool {
 
 export const SYSTEM_PROMPT = '你把用户对 Mac 桌面助手说的一句话（中文或英文，语音识别出来的，可能有同音错字）变成一个动作。'
   + '只能从给的工具里挑一个。识别常有同音字、英文拼错（Cloud 可能是 Claude，编辑样例可能是 PyCharm）：'
-  + '名字像列表里哪个应用就挑哪个，写成列表里的真实名字——执行前用户会先确认，所以可以大胆猜；'
+  + '打开应用时猜最可能的应用名——执行前会先给用户看一眼（可以按 Esc 取消），所以可以大胆猜；'
   + '只有完全猜不出、或者要做的事不在工具里时才用 cannot_do。'
   + '如果这句不是要电脑做事，而是在跟夏目（桌面上的助手角色）闲聊、说自己的事、心情、问夏目本人，用 chat。'
   + '「播放」「暂停」「继续」「停一下」「下一首」「切歌」这类是控制正在放的音乐或视频，用 media_control，不要用 open_app 去打开「音乐」；'
   + '只有明说「打开 / 启动 / 切到」某个应用才用 open_app。'
-  + '名字以 skill_ 开头的工具是夏目装的插件会的本事（闹钟、天气这类），能用就用它，参数照它的说明填。'
+  + '名字以 skill_ 开头的工具是夏目装的插件会的本事，能用就用它，参数照它的说明填。'
   + 'cannot_do 只用在听不懂、或者要做的事电脑本来就做不到的时候。'
 
 function tool(name: string, description: string, properties: Record<string, unknown>, required?: string[]): Tool {
@@ -32,10 +32,8 @@ function tool(name: string, description: string, properties: Record<string, unkn
 export const TOOLS: readonly Tool[] = [
   tool('open_app', '打开或切到一个应用', { app: { type: 'string', description: '应用名' } }, ['app']),
   tool('media_control', '控制正在放的音乐 / 视频（网易云音乐、音乐、网页应用里的视频）：播放、暂停、下一首、上一首。不会打开应用', { cmd: { type: 'string', enum: ['play', 'pause', 'next', 'prev'] } }, ['cmd']),
-  tool('web_search', '用网页应用搜索', { query: { type: 'string' } }, ['query']),
-  tool('quit_app', '关掉一个正在运行的应用', { app: { type: 'string' } }, ['app']),
   tool('chat', '不是要做事，是跟夏目闲聊、说自己的事或心情、问夏目本人', { topic: { type: 'string', description: '聊的是什么，可不填' } }),
-  tool('add_reminder', '加一条提醒事项 / 待办：要做完的事（「提醒我交报告」「记一下买牛奶」「加到……清单」）。有具体开始时间的活动（开会、约饭、见人）用 skill_add_event 进日历；只要到点叫一下、没说事情的用 skill_set_alarm', {
+  tool('add_reminder', '加一条提醒事项 / 待办：要做完的事（「提醒我交报告」「记一下买牛奶」「加到……清单」）。有具体开始时间的活动（开会、约饭、见人）用 skill_add_event 进日历', {
     title: { type: 'string', description: '要做的事，简短，不带时间' },
     due: { type: 'string', description: '本地时间 YYYY-MM-DD HH:MM；只说了哪天没说几点就只写 YYYY-MM-DD；没说时间就不填' },
     list: { type: 'string', description: '用户点名要放进的列表，没点名就不填' },

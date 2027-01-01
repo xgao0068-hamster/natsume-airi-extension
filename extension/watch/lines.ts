@@ -13,7 +13,7 @@ export const LINE_TABLE: ReadonlyArray<readonly [string, string]> = Object.freez
   ['back', '回来了。'],
   ['back.long', '去了一个多小时。'],
   ['event', '还有 {分钟} 分钟：{日程}。'],
-  ['event.link', '⌘空格 回车就能进会议。'],
+  ['event.link', '日程里有会议链接。'],
   ['bedtime', '……都 {时间} 了。'],
   ['bedtime.chat', '……都 {时间} 了。还在聊？'],
   ['sit', '都坐了 {分钟} 分钟了。起来走走？'],
@@ -292,7 +292,7 @@ export class Lines {
 
   /** It started while she could not say so. */
   eventOn(event: { title?: string, link?: boolean }): string {
-    return `${event.title ?? '日程'} 已经开始了。${event.link ? '⌘空格 回车就能进会议。' : ''}`
+    return `${event.title ?? '日程'} 已经开始了。${event.link ? '日程里有会议链接。' : ''}`
   }
 
   battery(which: 10 | 20 | 'ac'): string | undefined {

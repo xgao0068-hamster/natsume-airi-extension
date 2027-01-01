@@ -23,13 +23,26 @@ function descriptions(value: unknown): string[] {
   return Object.entries(value).flatMap(([key, item]) => key === 'description' && typeof item === 'string' ? [item] : descriptions(item))
 }
 
+/** What the extension leaves out of `deepseek.lua` on purpose: Hammerspoon has a launcher, the extension does not. */
+const DROPPED_TOOLS = ['web_search', 'quit_app']
+const REWORDED: readonly [string, string][] = [
+  ['名字像列表里哪个应用就挑哪个，写成列表里的真实名字——执行前用户会先确认，', '打开应用时猜最可能的应用名——执行前会先给用户看一眼（可以按 Esc 取消），'],
+  ['本事（闹钟、天气这类），', '本事，'],
+  ['；只要到点叫一下、没说事情的用 skill_set_alarm', ''],
+]
+const reword = (text: string): string => REWORDED.reduce((out, [lua, ours]) => out.replace(lua, ours), text)
+
 describe('the port of natsume-listen', () => {
-  it('asks DeepSeek with the words of deepseek.lua', () => {
+  it('asks DeepSeek with the words of deepseek.lua, less what cannot be done here', () => {
     const source = luaFile('deepseek.lua')
-    expect(strings(between(source, 'local SYSTEM = ', 'local TOOLS')).join('')).toBe(SYSTEM_PROMPT)
+    expect(reword(strings(between(source, 'local SYSTEM = ', 'local TOOLS')).join(''))).toBe(SYSTEM_PROMPT)
+    // The tools that are left out go with their whole entry: from its `{ type = "function"` to the next one.
     const tools = between(source, 'local TOOLS = ', 'local WEEK')
+      .split('{ type = "function"')
+      .filter(entry => !DROPPED_TOOLS.some(name => entry.includes(`name = "${name}"`)))
+      .join('{ type = "function"')
     expect([...tools.matchAll(/\bname = "(\w+)"/g)].map(match => match[1])).toEqual(TOOLS.map(tool => tool.function.name))
-    expect([...tools.matchAll(/description = "(.*?)"/g)].map(match => match[1])).toEqual(descriptions(TOOLS))
+    expect([...tools.matchAll(/description = "(.*?)"/g)].map(match => reword(match[1]!))).toEqual(descriptions(TOOLS))
   })
 
   it('has the defaults of listen.lua', () => {

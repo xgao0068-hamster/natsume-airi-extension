@@ -16,7 +16,7 @@ import type { StreamEnd } from './wake'
 
 import { trimAll } from './text'
 
-export const NAME_ONLY_LINE = '启动器关着，叫了名字请把话接着说完。'
+export const NAME_ONLY_LINE = '叫了名字请把话接着说完。'
 /** Without any word for this long, the whole recording is recognized once, or nothing was said. */
 export const NO_WORDS_SECONDS = 4
 /** A local Whisper takes about a second more after the pause, so the name alone waits longer. */

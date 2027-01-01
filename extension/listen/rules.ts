@@ -1,7 +1,7 @@
 /**
- * What a heard sentence means to the local rules (`natsume-listen/rules.lua`), with the launcher off: what
- * needs the launcher says so. A judgement is data; `actions.ts` does it. The words are in
- * `command-phrases.json`.
+ * What a heard sentence means to the local rules (`natsume-listen/rules.lua`). What nothing can do here
+ * (search, quit an application, the weather, "on top", quit her) is still known, so that no model is asked.
+ * A judgement is data; `actions.ts` does it. The words are in `command-phrases.json`.
  */
 import type { Phrases } from './phrases'
 import type { Shortcut, Vocabulary } from './vocabulary'
@@ -16,7 +16,7 @@ export type Action =
   | { type: 'reminders' }
   | { type: 'media', command: string }
   | { type: 'open-app', name: string }
-  | { type: 'needs-launcher' }
+  | { type: 'cannot' }
 
 /** The rule that matched. It says nothing about the words, so it can go to the log. */
 export type Route = 'shortcut' | 'study' | 'media' | 'mute' | 'reload' | 'command' | 'reminders' | 'weather' | 'search' | 'open' | 'quit'
@@ -34,6 +34,8 @@ export interface RuleDeps {
   shortcutFuzz: () => number
 }
 
+type Command = Exclude<Judgement, { kind: 'none' }>
+
 const NONE: Judgement = { kind: 'none' }
 
 const DIGITS: Readonly<Record<string, number>> = { '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9 }
@@ -41,8 +43,11 @@ const MINUTES_IN_CHINESE = '([一二两三四五六七八九十]+)[ \\t\\n\\v\\f
 const PUNCTUATION = ['，', '。', '！', '？', '、', '…', '～', ',', '.', '!', '?', '~', ' ']
 const MEDIA_PUNCTUATION = ['。', '，', '、', '！', '？', '…', '～', '：']
 
-function needsLauncher(route: Route): Judgement {
-  return { kind: 'now', route, label: '启动器关着', action: { type: 'needs-launcher' } }
+/** Commands of hers that only Hammerspoon could carry out. */
+const CANNOT_OF_HERS: ReadonlySet<string> = new Set(['top', 'desktop', 'quit'])
+
+function cannot(route: Route): Judgement {
+  return { kind: 'now', route, label: '做不了', action: { type: 'cannot' } }
 }
 
 function command(route: Route, label: string, natsume: string): Judgement {
@@ -203,9 +208,7 @@ export function createRules({ vocabulary, phrases, splitWakeWord, shortcutFuzz }
     const elsewhere = [...phrases.list('open'), ...phrases.list('turnOff'), ...phrases.list('search'), ...stringsOf(words.notHere)]
     if (elsewhere.some(word => says(sentence, word)) || !stringsOf(words.mentions).some(word => says(sentence, word)))
       return undefined
-    return stringsOf(words.tomorrow).some(word => says(sentence, word))
-      ? command('weather', '明天天气', 'weather:tomorrow')
-      : command('weather', '今天天气', 'weather')
+    return cannot('weather')
   }
 
   return (raw) => {
@@ -248,7 +251,7 @@ export function createRules({ vocabulary, phrases, splitWakeWord, shortcutFuzz }
       }
       for (const [phrase, name] of phrases.pairs('natsumeCommands')) {
         if (sentence.includes(phrase) && toHer(byteLength(sentence) <= byteLength(phrase) + 6) && (name !== 'show' || show(phrase)))
-          return command('command', `夏目${phrase}`, name)
+          return CANNOT_OF_HERS.has(name) ? cannot('command') : command('command', `夏目${phrase}`, name)
       }
     }
 
@@ -260,17 +263,21 @@ export function createRules({ vocabulary, phrases, splitWakeWord, shortcutFuzz }
 
     const search = phrases.list('search')
     if (search.includes(sentence) || objectOf(sentence, search) !== undefined)
-      return needsLauncher('search')
+      return cannot('search')
     const app = objectOf(sentence, phrases.list('open'))
     if (app !== undefined) {
       // There is no list of applications: the system opens what was said, or what the vocabulary means by it.
-      const name = vocabulary.alias(app) ?? app
-      return { kind: 'do', route: 'open', label: `打开 ${name}`, action: { type: 'open-app', name } }
+      return openJudgement(vocabulary.alias(app) ?? app)
     }
     if (objectOf(sentence, phrases.list('turnOff')) !== undefined)
-      return needsLauncher('quit')
+      return cannot('quit')
     return NONE
   }
+}
+
+/** Opens or switches to an application, for the local rules and for DeepSeek. */
+export function openJudgement(name: string): Command {
+  return { kind: 'do', route: 'open', label: `打开 ${name}`, action: { type: 'open-app', name } }
 }
 
 /** A media command. Its label is its name in the table. */
