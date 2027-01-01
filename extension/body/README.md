@@ -18,7 +18,13 @@ The body process: window scanning and physics. It runs in an Electron utility pr
 | `window-scanner.ts` | Polls and supervises the native helper and publishes changed snapshots inside the body process. |
 | `app-open.ts` | The rule that tells which application Raycast opened. |
 | `app-watch.ts` | Runs `natsume-windows --apps` and feeds that rule with its events and the window list. |
-| `character.ts` | The body: held, in the air, or standing on the Dock or a window. It joins the rules above, and turns the changes between two snapshots into the calls of the follower. |
+| `character.ts` | The body: held, in the air, or standing on the Dock or a window. It joins the rules above and the parts below. |
+| `character-sit.ts` | Sitting on a window that she was put on by hand: the seat, its line, and the rules of the board. |
+| `character-trip.ts` | Going somewhere by herself: the jumps and the walk. |
+| `character-watch.ts` | Turns the changes between two snapshots into the calls of the follower. |
+| `character-layout.ts` | The layout of the character from what the world says. |
+| `character-types.ts` | The types of the character, and the state that its parts share. |
+| `character-constants.ts` | The numbers of the character. |
 | `process.ts` | Starts the scan loop and the character, and handles the main process port. The build bundles it as `body.mjs`. |
 
 The built `natsume-windows` prints one snapshot when run without arguments. A snapshot is an array
@@ -39,7 +45,7 @@ process until the next changed snapshot or a failure.
 
 ## The character
 
-`character.ts` does not touch the system. It gets the clock, the timers, and a place to send frames, and the
+The character does not touch the system. `character.ts` gets the clock, the timers, and a place to send frames, and the
 snapshots. The box of the physics is the stage window, and her figure is the drawn body in it, which the stage
 reports. The bottom of the figure is the sole, and the gap below it is the foot gap. The floor is the screen bottom in full screen and the work-area bottom on an ordinary desktop. The numbers of the physics are the ones of `physics.ts`, in points.
 

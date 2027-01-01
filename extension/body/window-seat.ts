@@ -3,7 +3,7 @@
  * hint becomes sure, and how fast she is thrown. Sizes are at size 1 and are multiplied by `k`.
  * Speeds are screen points per second.
  *
- * Only the rules are here. `character.ts` calls them while she is held, and the stage draws the
+ * Only the rules are here. `character-sit.ts` calls them while she is held, and the stage draws the
  * hint line and the board (`stage/src/seat-hint.ts`).
  */
 import type { Rect, WindowRect } from './geometry'

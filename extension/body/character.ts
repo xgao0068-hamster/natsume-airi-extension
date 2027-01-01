@@ -5,7 +5,7 @@
  * This file does not touch the operating system. The host gives it the clock, timers, and a place to
  * send frames, and feeds it the window snapshots. It uses the rules of `physics.ts`, `ground.ts`, and
  * `window-tracker.ts`. The tracker was made for a host that has the pointer and the notifications of the
- * system. The body process has only the snapshots, so `snapshot-watch` below turns the changes between
+ * system. The body process has only the snapshots, so `character-watch.ts` turns the changes between
  * two snapshots into the same calls: a window that changes in two snapshots in a row is dragged, one that
  * changes once was moved by something else, and one that is gone was closed or hidden.
  *
@@ -29,6 +29,12 @@
  * it is drawn is on when the world names the refresh rates of the displays: the flight is read between two
  * steps at the rate of the display, the window goes to a new place in a moment (`ease.ts`), and a frame
  * tells the stage how the window under her changed its speed.
+ *
+ * The character is in several files. This one has the displays, the frames, the ground, the slide, the flight,
+ * what the tracker needs, and the API. `character-sit.ts` has the seat and the board, `character-trip.ts` has
+ * going somewhere by herself, and `character-watch.ts` reads the snapshots. What more than one of them uses is
+ * in `her`, one object for each character (`Her` in `character-types.ts`). The others get from this file what
+ * they call, and do not import it.
  */
 import type { Rect, WindowRect } from './geometry'
 import type { FallReason } from '../shared/messages'
