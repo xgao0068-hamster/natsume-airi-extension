@@ -51,6 +51,11 @@ export type { BodyShape, StageSceneOptions } from './stage-types'
  * directions, the faces and actions, the motion of the whole character, the comic marks, the mouth,
  * and the hit mask.
  *
+ * `StageScene` is one class in layers, each in its own file and extending the one before it: `stage-state.ts` (the
+ * state that the layers share), `stage-placement.ts`, `stage-model-hooks.ts`, `stage-figure.ts`, `stage-mask.ts`,
+ * `stage-turn.ts`, `stage-loading.ts`, and this file, which starts and ends the scene, draws the frame, and takes
+ * what the page tells it. A layer uses only what is in it or below it, apart from `loop` and `loadAngle`.
+ *
  * This file is the thin layer over Pixi and the Live2D library. The draw itself needs WebGL and
  * the Cubism Core. The light can be tested with a stand-in renderer. Each other rule that can be tested
  * without them is in its own file, with a test: `multi-angle.ts` (the turn), `placement.ts` (where she

@@ -13,7 +13,15 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `models/natsume/<pose>/` | One suite of models for each pose. A suite has a folder for each direction and a `multi-angle-switch.json` that lists them. |
 | `src/main.ts` | The entry. It checks the Live2D Cubism Core and then loads the rest of the stage. |
 | `src/stage-app.ts` | Wires the scene, the bubble, the hit region, and the pointer to the messages. |
-| `src/stage-scene.ts` | The Pixi application and the models. The only file that needs WebGL. |
+| `src/stage-scene.ts` | The scene, `StageScene`: its start and end, the frame, and what the page tells it. It is one class in layers; each row below extends the one above it, and `stage-scene.ts` extends the last. With these layers it is the only part that needs WebGL. |
+| `src/stage-types.ts` | The types, constants, and small helpers that more than one of these files uses. |
+| `src/stage-state.ts` | The state that more than one layer reads or writes, and how often she draws. |
+| `src/stage-placement.ts` | Where the models stand, and where the poses and her head are. |
+| `src/stage-model-hooks.ts` | What hooks each model into the frame: the bend, the hair, the cloth, the drawn features, and the light. |
+| `src/stage-figure.ts` | The motion of the whole character, her shadow, the springs of the skirt and the hair, and the comic marks. |
+| `src/stage-mask.ts` | The hit mask from the drawn meshes, and how fast they move. |
+| `src/stage-turn.ts` | The turn between directions, the change of pose, and the fade. |
+| `src/stage-loading.ts` | The preload and the release of the models, and their textures on the graphics card. |
 | `src/bubble.ts` | The bubble on the page. |
 | `src/model-texture.ts`, `src/model-texture-resource.ts` | The textures of the models as bitmaps: decoded away from the thread that draws, closed after their upload, and decoded again when the card lost them. Where that fails they load as images. The second file is the Pixi resource. |
 | `src/multi-angle.ts`, `src/body-turn.ts` | The directions of a suite: which one owns a yaw, the 4 degree hysteresis, and the crossfade. |
@@ -63,7 +71,7 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/pointer.ts` | The drag message for a pointer event, with the time of the event. |
 | `src/bridge.ts`, `src/geometry.ts` | The checked bridge and rectangle helpers. |
 
-Every file with logic has a test next to it. `stage-scene.ts`, `stage-app.ts`, `bubble.ts`, `symbol-view.ts`, `shadow-view.ts`, and `model-texture-resource.ts` have none,
+Every file with logic has a test next to it. `stage-scene.ts` and its layers, `stage-app.ts`, `bubble.ts`, `symbol-view.ts`, `shadow-view.ts`, and `model-texture-resource.ts` have none,
 because they need a browser, WebGL, and the Cubism Core. They are on the black-box list.
 
 ## Poses
