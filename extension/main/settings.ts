@@ -74,6 +74,8 @@ export interface SettingsActions {
   menuFile?: (text: string | undefined) => void
   voice: (choice: VoiceChoice) => void
   readAnswers?: (on: boolean) => void
+  /** Whether the replies of the chat are asked to be Chinese. */
+  chineseReplies?: (on: boolean) => void
   size: (scale: number) => void
   hidden: (hidden: boolean) => void
   muted: (muted: boolean) => void
@@ -607,6 +609,7 @@ export class Settings {
     this.actions.desk(deskConfig(all))
     this.actions.voice(voiceChoice(all))
     this.actions.readAnswers?.(effective(all, 'voice.readChat') === true)
+    this.actions.chineseReplies?.(effective(all, 'chat.chinese') === true)
     this.applied = all
   }
 

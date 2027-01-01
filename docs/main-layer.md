@@ -198,11 +198,25 @@ The client connects to `ws://127.0.0.1:6121/ws`. The port is the one of the `SER
 variable when the official app has it. The token comes from `server-channel-config.json` in the
 user data folder of the official app, and it is read again for each connection.
 
-Only three types go up: `module:authenticate`, `extension:module:announce`, and the heartbeat.
-There is no `context:update` and no tool declaration. The server does not ping its clients; it
+Only four types go up: `module:authenticate`, `extension:module:announce`, the heartbeat, and
+`context:update`. There is no tool declaration. The server does not ping its clients; it
 answers their pings and drops a peer that is silent for too long. So the client sends a ping every
 15 seconds, and connects again when the server sends nothing for 45 seconds. Of an assistant message, only the
 first 2000 characters of the text are read, and a message of another role is skipped.
+
+`context:update` asks for replies in Chinese, so the character card does not have to change. It carries
+one fixed text (`REPLY_LANGUAGE_RULE`) and nothing of the chat, the screen, or you, and it goes up only
+while the setting `chat.chinese` is on (on by default). In the official app (v0.16.2 and v0.17.3):
+
+- Any module that the channel knows may send it. The app keeps one copy for each sender (`replace-self`)
+  and adds it under `[Context]` after your latest message in each request. The chat history does not keep it.
+- The copy is for the whole app, so a new chat and another character still have it. Clearing the messages
+  of a chat, a restart of the app, and a reload of its main page drop it without a word. So it goes up
+  again with each ping.
+- The app has no way to take it back but to drop the sender that leaves. So when the setting goes off, the
+  client closes the connection and connects again at once.
+- The character card is the system prompt, and this text comes with your message. Which of the two the
+  model follows is the model's choice: check it on a Mac.
 
 The client reads three events: `output:gen-ai:chat:message`, `output:gen-ai:chat:tool-call`, and the
 loss of the connection. The `complete` event has the same text as the message before it, so it is not read.

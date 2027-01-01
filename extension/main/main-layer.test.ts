@@ -20,6 +20,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { askMoved, check } from '../../scripts/lib/hammerspoon'
+import { REPLY_LANGUAGE_RULE } from './channel-client'
 import { openControlSocket } from './control-socket'
 import { Director } from './director'
 import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
@@ -1326,7 +1327,10 @@ describe('main layer: the official channel', () => {
     const identity = (socket.uplink[1]?.data as { identity: unknown }).identity
     socket.receive({ type: 'extension:module:announced', data: { name: 'natsume', identity } })
     socket.receive({ type: 'output:gen-ai:chat:message', data: { message: { content: 'PRIVATE-CHAT-TEXT' } } })
-    expect(socket.uplink.map(event => event.type)).toEqual(['module:authenticate', 'extension:module:announce'])
+    // The switch for Chinese replies is on by default, so its fixed rule goes up too, and nothing else.
+    expect(socket.uplink.map(event => event.type)).toEqual(['module:authenticate', 'extension:module:announce', 'context:update'])
+    expect(socket.uplink[2]?.data.text).toBe(REPLY_LANGUAGE_RULE)
+    expect(socket.sent.join('')).not.toContain('PRIVATE-CHAT-TEXT')
     expect(t.logger.text).toContain('chat-message chars=17')
     expect(t.logger.text).not.toContain('PRIVATE-CHAT-TEXT')
     expect(t.logger.text).not.toContain('TOKEN-MARKER-9f3a61')
@@ -4029,6 +4033,39 @@ describe('main layer: the settings', () => {
     fromWatch({ type: 'desk.running', items: ['menu', 'sitting', 'study'] })
     return { ...t, send, fromWatch, toWatch, menu, ids, links: opened }
   }
+
+  const rules = (socket: FakeSocket) => socket.uplink.filter(event => event.type === 'context:update').map(event => event.data.text)
+
+  it.each([
+    ['no value is stored', 'voice\nsettings\n', '{}', [REPLY_LANGUAGE_RULE]],
+    ['the switch is stored on', 'voice\nsettings\n', '{"chat.chinese":true}', [REPLY_LANGUAGE_RULE]],
+    ['the switch is stored off', 'voice\nsettings\n', '{"chat.chinese":false}', []],
+    ['the settings are not of the extension', 'voice\n', '{"chat.chinese":false}', [REPLY_LANGUAGE_RULE]],
+    ['the file cannot be read', 'voice\nsettings\n', '{', []],
+  ])('asks for Chinese replies as the switch says: %s (PRO-1596)', async (_name, moved, saved, expected) => {
+    const t = await withSettings(moved, { channel: true }, saved)
+    expect(rules(await readyChannel(t))).toEqual(expected)
+  })
+
+  it('asks for Chinese replies while the folder of the preferences is not there (PRO-1596)', async () => {
+    const t = await withSettings('voice\nsettings\n', { channel: true }, undefined, async (deps, folder) => {
+      deps.settings!.prefsDir = join(folder, 'missing')
+    })
+    expect(rules(await readyChannel(t))).toEqual([REPLY_LANGUAGE_RULE])
+  })
+
+  it('takes the rule back when the switch is turned off, and asks again when it is turned on (PRO-1596)', async () => {
+    const t = await withSettings('voice\nsettings\n', { channel: true }, '{}')
+    const first = await readyChannel(t)
+    await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'chat.chinese': false } })
+    await vi.waitFor(() => expect(t.sockets).toHaveLength(2))
+    expect(first.closed).toBe(true)
+    const second = await readyChannel(t)
+    expect(rules(second)).toEqual([])
+    await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'chat.chinese': true } })
+    await vi.waitFor(() => expect(rules(second)).toEqual([REPLY_LANGUAGE_RULE]))
+    expect(t.sockets).toHaveLength(2)
+  })
 
   it('does not read an answer with the switch off (PRO-1585)', async () => {
     const given = reading()

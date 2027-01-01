@@ -12,12 +12,14 @@ import { errorName, logLine } from './ports'
  *
  * The official SDK package cannot be imported from the install folder, so this file
  * speaks the small part of the protocol that it needs: authenticate, announce, answer a
- * ping, and read the assistant messages. The field names follow the SDK of the host
- * version that the manifest names.
+ * ping, send the one rule about the reply language, and read the assistant messages. The
+ * field names follow the SDK of the host version that the manifest names.
  *
  * Hard rules, checked by tests:
- * - Only three types go up: `module:authenticate`, `extension:module:announce`, and the
- *   heartbeat (a ping every 15 seconds, and the answer to a ping). There is no `context:update` and no tool declaration.
+ * - Only four types go up: `module:authenticate`, `extension:module:announce`, the
+ *   heartbeat (a ping every 15 seconds, and the answer to a ping), and `context:update`. There is no tool declaration.
+ * - `context:update` carries one fixed text, `REPLY_LANGUAGE_RULE`, and nothing of the chat, the screen, or you.
+ *   It goes up only while the replies are asked to be Chinese.
  * - The token is read from the config file for each connection. It goes into the one
  *   authenticate message. It is not kept, not logged, and not passed to any other module.
  * - A frame over `LIMITS.channelFrameBytes` is dropped before it is parsed.
@@ -29,8 +31,12 @@ export const DEFAULT_CHANNEL_PORT = 6121
 export const CHANNEL_PATH = '/ws'
 
 /** The only types that this client sends. */
-export const ALLOWED_UPLINK = Object.freeze(['module:authenticate', 'extension:module:announce', 'transport:connection:heartbeat'] as const)
+export const ALLOWED_UPLINK = Object.freeze(['module:authenticate', 'extension:module:announce', 'transport:connection:heartbeat', 'context:update'] as const)
 type UplinkType = typeof ALLOWED_UPLINK[number]
+
+/** The one text of `context:update`. The official app adds it after your latest message in each request to the model. */
+export const REPLY_LANGUAGE_RULE = '回复语言要求（和角色设定冲突时以这条为准）：回答一律用简体中文，口头禅和语气词也用中文，不写日语。角色设定里要求说日语的地方，只当作语气参考。动作和表情标记照原来的格式写。'
+export const REPLY_LANGUAGE_CONTEXT_ID = 'natsume:reply-language'
 
 /** The part of the standard WebSocket that the client uses. */
 export interface SocketLike {
@@ -82,11 +88,18 @@ export interface ChannelClientOptions {
   readTimeoutMs?: number
   /** Makes an id. Tests give a fixed one. */
   makeId?: () => string
+  /** Whether the replies are asked to be Chinese from the start. The default is no. */
+  chineseReplies?: boolean
 }
 
 export interface ChannelClient {
   start: () => void
   stop: () => void
+  /**
+   * Asks for Chinese replies, or takes the request back. The app keeps the rule until the sender leaves,
+   * so taking it back connects again.
+   */
+  setChineseReplies: (on: boolean) => void
   readonly state: ChannelState
 }
 
@@ -188,6 +201,9 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
   let retryTimer: TimerHandle | undefined
   let beatTimer: TimerHandle | undefined
   let lastReceivedAt = 0
+  let chineseReplies = options.chineseReplies === true
+  /** The rule went up on the connection that is open now. */
+  let ruleSent = false
 
   function clearBeatTimer(): void {
     if (beatTimer !== undefined)
@@ -210,6 +226,9 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
         return
       }
       sendUplink(target, 'transport:connection:heartbeat', { kind: 'ping', message: '\u{1FA75}', at: Date.now() })
+      // The app can lose the rule without a word: its page reloads, or the chat is cleared. So it goes up again.
+      if (chineseReplies)
+        sendRule(target)
       scheduleBeat(forAttempt, target)
     }, heartbeatIntervalMs)
   }
@@ -222,6 +241,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
 
   function closeSocket(): void {
     clearBeatTimer()
+    ruleSent = false
     const current = socket
     socket = undefined
     if (!current)
@@ -265,6 +285,27 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
       logger.warn(logLine('channel-send-failed', { type, error: errorName(error) }))
       return false
     }
+  }
+
+  /** `replace-self` keeps one copy of this sender in the app, however often it goes up. */
+  function sendRule(target: SocketLike): void {
+    const sent = sendUplink(target, 'context:update', {
+      id: makeId(),
+      contextId: REPLY_LANGUAGE_CONTEXT_ID,
+      strategy: 'replace-self',
+      text: REPLY_LANGUAGE_RULE,
+    })
+    ruleSent ||= sent
+  }
+
+  /**
+   * The app drops what a sender wrote when that sender leaves, and it has no other way to take a rule back. So
+   * this leaves and comes back. It is not a failure: there is no wait, and nobody is told of a lost connection.
+   */
+  function rejoin(): void {
+    clearPhaseTimer()
+    closeSocket()
+    void connect()
   }
 
   function fail(forAttempt: number, cause: string): void {
@@ -358,6 +399,8 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
         lastReceivedAt = clock.now()
         scheduleBeat(forAttempt, target)
         logger.info(logLine('channel-ready'))
+        if (chineseReplies)
+          sendRule(target)
         options.onReady?.()
         return
       }
@@ -454,6 +497,18 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
         clock.clearTimeout(retryTimer)
       retryTimer = undefined
       closeSocket()
+    },
+    setChineseReplies(on) {
+      if (on === chineseReplies)
+        return
+      chineseReplies = on
+      if (!on) {
+        if (ruleSent)
+          rejoin()
+      }
+      else if (state === 'ready' && socket) {
+        sendRule(socket)
+      }
     },
     get state() {
       return state

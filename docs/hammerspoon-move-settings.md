@@ -165,7 +165,8 @@ Hammerspoon. From now on they are kept by hand: a new setting gets its own entry
 the inherited keys with `settings-manifest.json`. Two synced keys belong to the extension alone:
 `motion.activity` (quiet, normal by default, or lively) and `motion.followBeat` (on by default).
 Neither changes speech frequency. `voice.readChat` (off by default), which reads the
-answers of the chat aloud in Japanese, is also of the extension alone. In the shared preferences folder the current file takes priority.
+answers of the chat aloud in Japanese, and `chat.chinese` (on by default), which asks the chat to answer in
+Chinese (see [the official channel](main-layer.md#the-official-channel)), are also of the extension alone. In the shared preferences folder the current file takes priority.
 The old name remains a fallback even if it arrives by sync after an empty start.
 
 There is no entry in the menu of the AIRI tray. The entries are her right-click menu ("设置…"), the item "设置" of

@@ -359,6 +359,8 @@ export class MainLayer {
   private reader: ChatReader | undefined
   /** The switch "read the answers aloud". It is not known while the settings are moved and not yet read. */
   private readAnswers: boolean | undefined
+  /** Whether the replies of the chat are asked to be Chinese. The default of the switch is on. */
+  private chineseReplies = true
   private desk: Desk | undefined
   private listen: Listen | undefined
   /** The `listen.*` settings as last read: the listen process starts after the settings. */
@@ -710,6 +712,11 @@ export class MainLayer {
     return this.cardMoved && this.speech?.taken().includes('voice') === true
   }
 
+  private setChineseReplies(on: boolean): void {
+    this.chineseReplies = on
+    this.channel?.setChineseReplies(on)
+  }
+
   /** The settings, when the file `moved` names them. They do not need her voice. */
   private async startSettings(): Promise<void> {
     const deps = this.deps.settings
@@ -721,11 +728,13 @@ export class MainLayer {
         return
       // A switch that you turned off must not be passed by before the file is read.
       this.readAnswers = false
+      this.chineseReplies = false
       this.settings = new Settings(deps, this.settingsActions(), this.deps.logger)
       // Only a confirmed absence permits defaults. A failed handoff or read
       // leaves the desk gated until settings supply a valid snapshot.
       if (await this.settings.start() === 'absent' && !this.disposed) {
         this.allowBeats(true)
+        this.setChineseReplies(true)
       }
     }
     catch (error) {
@@ -859,6 +868,7 @@ export class MainLayer {
         if (!on)
           this.reader?.cancel()
       },
+      chineseReplies: on => this.setChineseReplies(on),
       size: scale => run({ v: 1, type: 'size', scale }),
       hidden: hidden => run({ v: 1, type: hidden ? 'hide' : 'show' }),
       muted: (muted) => {
@@ -2832,6 +2842,7 @@ export class MainLayer {
       guard: this.guard,
       port: channel.port,
       extensionVersion: channel.extensionVersion,
+      chineseReplies: this.chineseReplies,
       onAssistantMessage: message => this.handleAssistantMessage(message),
       onToolCall: () => this.handleToolCall(),
       // A lost connection shows no error. The mouth stops, and the reaction starts clean after the reconnect.
