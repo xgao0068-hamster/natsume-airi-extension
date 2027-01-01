@@ -51,6 +51,8 @@ export interface StageWindowPort {
   nativeId?: () => number | undefined
   /** The process id of the page in the window, for measuring what it costs. */
   processId?: () => number | undefined
+  /** What the page of the window draws, as PNG. `undefined` when there is nothing to see. */
+  capture?: () => Promise<Uint8Array | undefined>
   isDestroyed: () => boolean
   isVisible: () => boolean
   getBounds: () => Rect

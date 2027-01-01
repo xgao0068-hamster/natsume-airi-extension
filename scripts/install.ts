@@ -1,12 +1,15 @@
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import process from 'node:process'
+import process, { env } from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 import { expandHome } from './lib/fs-util'
 import { InstallError, installExtension, uninstallExtension } from './lib/install'
 import type { CoreMode, InstallReport } from './lib/install'
+import { prepareRelease, releaseStatus, rollbackRelease, switchRelease } from './lib/release'
+import type { SwitchChoice } from './lib/release'
+import { createMacHost } from './lib/release-host'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -23,7 +26,24 @@ const usage = `用法：
   --require-core          取不到 Cubism Core 就算失败（默认只提示）
   -h, --help              显示这段说明
 
-AIRI 开着时脚本会拒绝修改。先在菜单栏退出 AIRI。`
+install 和 uninstall 在 AIRI 开着时会拒绝修改。先在菜单栏退出 AIRI。
+
+给一台 Mac 装机、查版本、退回（说明见 README）：
+  npm run release:prepare -- --commit <完整提交号>   导出、装依赖、打包、验哈希，不碰运行中的 AIRI
+  npm run release:switch -- --commit <完整提交号>    换上准备好的版本；AIRI 开着时会等她闲下来再重开
+  npm run release:status                             现在装的提交、装机时间、上一版、备份在哪
+  npm run release:rollback                           退回上一版
+
+装机命令另有的选项（括号里是环境变量）：
+  --state <目录>          候选、备份和装机记录（NATSUME_INSTALL_STATE）。默认 ~/.local/state/natsume-install
+  --repo <目录>           取候选提交的仓库（NATSUME_INSTALL_REPO）。默认脚本所在的这一份
+  --speech-cache <目录>   已经备好的语音依赖缓存，prepare 用（NATSUME_SPEECH_CACHE）
+  --raycast-dir <目录>    装好的 Raycast 扩展（NATSUME_RAYCAST_DIR）。默认 ~/.config/raycast/extensions/natsume
+  --support-dir <目录>    夏目的控制口所在目录（NATSUME_SUPPORT_DIR）。默认 ~/Library/Application Support/natsume
+  --switch <名>=on|off    决定一个搁置的开关，switch 用，每个开关写一次
+  --owner-approved-skip-tests
+                          主人同意跳过：没有全套通过记录也换，并写进装机记录
+代理照平常的 https_proxy 环境变量。`
 
 function describeCore(core: InstallReport['core']): string {
   switch (core.status) {
@@ -43,11 +63,20 @@ async function main(): Promise<number> {
       'app': { type: 'string' },
       'skip-core': { type: 'boolean' },
       'require-core': { type: 'boolean' },
+      'commit': { type: 'string' },
+      'state': { type: 'string' },
+      'repo': { type: 'string' },
+      'speech-cache': { type: 'string' },
+      'raycast-dir': { type: 'string' },
+      'support-dir': { type: 'string' },
+      'switch': { type: 'string', multiple: true },
+      'owner-approved-skip-tests': { type: 'boolean' },
       'help': { type: 'boolean', short: 'h' },
     },
   })
   const command = positionals[0]
-  if (values.help || (command !== 'install' && command !== 'uninstall') || positionals.length > 1) {
+  const release = command === 'prepare' || command === 'switch' || command === 'status' || command === 'rollback'
+  if (values.help || (command !== 'install' && command !== 'uninstall' && !release) || positionals.length > 1) {
     console.info(usage)
     return values.help ? 0 : 2
   }
@@ -57,10 +86,61 @@ async function main(): Promise<number> {
   }
 
   const home = homedir()
-  const userData = resolve(expandHome(values['user-data'] ?? join(home, 'Library', 'Application Support', 'ai.moeru.airi'), home))
+  const path = (value: string): string => resolve(expandHome(value, home))
+  const userData = path(values['user-data'] ?? join(home, 'Library', 'Application Support', 'ai.moeru.airi'))
   const log = {
     info: (message: string) => console.info(message),
     warn: (message: string) => console.warn(`注意：${message}`),
+  }
+
+  if (release) {
+    const paths = {
+      state: path(values.state ?? env.NATSUME_INSTALL_STATE ?? join(home, '.local', 'state', 'natsume-install')),
+      userData,
+      appBundle: path(values.app ?? '/Applications/AIRI.app'),
+      raycastDir: path(values['raycast-dir'] ?? env.NATSUME_RAYCAST_DIR ?? join(home, '.config', 'raycast', 'extensions', 'natsume')),
+      supportDir: path(values['support-dir'] ?? env.NATSUME_SUPPORT_DIR ?? join(home, 'Library', 'Application Support', 'natsume')),
+    }
+    if (command === 'status') {
+      for (const line of await releaseStatus(paths))
+        console.info(line)
+      return 0
+    }
+    const common = { paths, host: createMacHost(paths, home), log }
+    if (command === 'rollback') {
+      await rollbackRelease(common)
+      return 0
+    }
+    const repo = path(values.repo ?? env.NATSUME_INSTALL_REPO ?? repoRoot)
+    const commit = values.commit ?? ''
+    if (command === 'prepare') {
+      const speechCache = values['speech-cache'] ?? env.NATSUME_SPEECH_CACHE
+      if (!speechCache) {
+        console.error('prepare 要语音依赖缓存：用 --speech-cache 或 NATSUME_SPEECH_CACHE 指定。')
+        return 2
+      }
+      await prepareRelease({ ...common, repo, commit, speechCache: path(speechCache) })
+      console.info(`准备好了。换上运行：npm run release:switch -- --commit ${commit}`)
+      return 0
+    }
+    const switches: Record<string, SwitchChoice> = {}
+    for (const item of values.switch ?? []) {
+      const [key, choice, ...rest] = item.split('=')
+      if (!key || (choice !== 'on' && choice !== 'off') || rest.length > 0) {
+        console.error(`--switch 要写成 名=on 或 名=off，不能是 ${item}`)
+        return 2
+      }
+      switches[key] = choice
+    }
+    await switchRelease({
+      ...common,
+      repo,
+      commit,
+      switches,
+      ownerApprovedSkipTests: values['owner-approved-skip-tests'] ?? false,
+      createUserData: values['create-user-data'] ?? false,
+    })
+    return 0
   }
 
   if (command === 'uninstall') {
@@ -75,8 +155,8 @@ async function main(): Promise<number> {
   const coreMode: CoreMode = values['skip-core'] ? 'skip' : values['require-core'] ? 'require' : 'try'
   const report = await installExtension({
     userData,
-    sourceDir: resolve(expandHome(values.source ?? join(repoRoot, 'dist', 'natsume'), home)),
-    appBundle: resolve(expandHome(values.app ?? '/Applications/AIRI.app', home)),
+    sourceDir: path(values.source ?? join(repoRoot, 'dist', 'natsume')),
+    appBundle: path(values.app ?? '/Applications/AIRI.app'),
     coreMode,
     createUserData: values['create-user-data'] ?? false,
     log,

@@ -2056,6 +2056,7 @@ export class MainLayer {
       readFalls: () => [...this.falls],
       readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
       readStageStats: () => this.readStageStats(),
+      readSnapshot: async () => this.stageReady && this.window && !this.window.isDestroyed() ? this.window.capture?.() : undefined,
       readProcesses: () => this.deps.backgroundProcesses?.() ?? [],
       readMoved: () => {
         const desk = this.desk?.taken() ?? []

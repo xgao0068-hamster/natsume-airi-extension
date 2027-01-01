@@ -1,0 +1,164 @@
+import type { Socket } from 'node:net'
+
+import type { Machine, QuietPaths } from './release-control'
+
+import { chmod, mkdir, symlink } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { join } from 'node:path'
+
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { checkQuiet, quitWhenQuiet } from './release-control'
+import { readTestRuns, repositorySlug } from './release-host'
+import { tempDir, writeText } from './test-support'
+
+const cleanups: Array<() => Promise<void>> = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0))
+    await cleanup()
+})
+
+interface World {
+  chat: string
+  moved: string[]
+  listen: Record<string, unknown>
+  desk: Record<string, unknown>
+  /** The names of the processes that `pgrep` finds, as parts of its pattern. */
+  processes: string[]
+  front: string
+  quits: string[]
+}
+
+/** A control socket that answers like the extension, and the programs of a Mac. */
+async function fixture() {
+  const work = await tempDir()
+  const paths: QuietPaths = {
+    socketPath: join(work, 'natsume.sock'),
+    raycastDir: join(work, 'raycast'),
+    home: join(work, 'home'),
+    appBundle: join(work, 'AIRI.app'),
+    userData: join(work, 'user-data'),
+  }
+  await mkdir(paths.userData, { recursive: true })
+  await symlink('example-host-4321', join(paths.userData, 'SingletonLock'))
+  const world: World = {
+    chat: 'idle',
+    moved: ['listen'],
+    listen: { busy: false, mic: false, phase: 'idle' },
+    desk: { meeting: false, game: false },
+    processes: [],
+    front: 'clear',
+    quits: [],
+  }
+  const connections = new Set<Socket>()
+  const server = createServer((socket) => {
+    connections.add(socket)
+    socket.on('error', () => {})
+    socket.on('data', (data) => {
+      const { type } = JSON.parse(data.toString('utf8')) as { type: string }
+      const send = (body: Record<string, unknown>) => socket.write(`${JSON.stringify({ v: 1, ...body })}\n`)
+      if (type === 'airi-state') {
+        send({ ok: true, state: world.chat })
+      }
+      else if (type === 'moved-status') {
+        send({ ok: true, moved: world.moved })
+      }
+      else if (type === 'subscribe') {
+        send({ ok: true })
+        send({ event: 'listen', ...world.listen })
+        send({ event: 'state', ...world.desk })
+      }
+    })
+  })
+  await new Promise<void>(resolve => server.listen(paths.socketPath, resolve))
+  await chmod(paths.socketPath, 0o600)
+  cleanups.push(async () => {
+    for (const socket of connections)
+      socket.destroy()
+    await new Promise(resolve => server.close(resolve))
+  })
+
+  let clock = 0
+  const machine: Machine = {
+    run: async (command, args) => {
+      if (command.endsWith('pgrep'))
+        return { status: world.processes.some(name => args.at(-1)!.includes(name)) ? 0 : 1, stdout: '' }
+      if (command.endsWith('lsof'))
+        return { status: 0, stdout: `p4321\nn${paths.socketPath}\n` }
+      const script = args.at(-1)!
+      if (script.includes('a.terminate')) {
+        world.quits.push(script)
+        return { status: 0, stdout: 'requested\n' }
+      }
+      return { status: 0, stdout: `${world.front}\n` }
+    },
+    // The clock moves by the asked time, and a short real wait lets the socket deliver.
+    sleep: async (ms) => {
+      clock += ms
+      await new Promise(resolve => setTimeout(resolve, 2))
+    },
+    now: () => clock,
+    isPidAlive: () => true,
+    uid: process.getuid!(),
+  }
+  return { paths, world, machine }
+}
+
+describe('whether now is a time to restart AIRI', () => {
+  it('asks the AIRI of this profile to quit after a quiet while', async () => {
+    const f = await fixture()
+    await quitWhenQuiet(f.machine, f.paths)
+    expect(f.world.quits).toHaveLength(1)
+    expect(f.world.quits[0]).toContain('runningApplicationWithProcessIdentifier(4321)')
+    expect(f.machine.now()).toBeGreaterThanOrEqual(22_500)
+  })
+
+  it.each<[string, Partial<World>]>([
+    ['the microphone is in use', { listen: { busy: false, mic: true, phase: 'idle' } }],
+    ['a dictation runs', { listen: { busy: true, mic: false, phase: 'heard' } }],
+    ['there is a meeting', { desk: { meeting: true, game: false } }],
+    ['there is a game', { desk: { meeting: false, game: true } }],
+    ['the chat answers', { chat: 'answering' }],
+    ['listening is not taken over', { moved: ['voice'] }],
+    ['osu! runs', { processes: ['osu!?'] }],
+    ['she speaks', { processes: ['natsume-play'] }],
+    ['Hammerspoon holds the subscription', { processes: ['Hammerspoon'] }],
+    ['a meeting app is in front', { front: 'hold' }],
+  ])('does not ask when %s', async (_name, change) => {
+    const f = await fixture()
+    Object.assign(f.world, change)
+    await expect(quitWhenQuiet(f.machine, f.paths)).rejects.toThrow('现在不换')
+    expect(f.world.quits).toEqual([])
+  })
+
+  it('still looks for a game and the Raycast development mode when AIRI is closed', async () => {
+    const f = await fixture()
+    await expect(checkQuiet(f.machine, f.paths, false)).resolves.toBeUndefined()
+    await writeText(join(f.paths.raycastDir, 'cli.pid'), '999')
+    await expect(checkQuiet(f.machine, f.paths, false)).rejects.toThrow('开发模式')
+  })
+})
+
+describe('the record of the full checks', () => {
+  const commit = 'a'.repeat(40)
+  const answer = (...runs: Array<[string, string, string]>) => JSON.stringify({
+    workflow_runs: runs.map(([head_sha, conclusion, run_started_at]) => ({ head_sha, conclusion, run_started_at, status: 'completed', html_url: 'https://example.com/run' })),
+  })
+
+  it('goes by the newest finished run of this commit', () => {
+    expect(readTestRuns(answer([commit, 'success', '2030-01-01']), commit)).toEqual({ passed: true, url: 'https://example.com/run' })
+    expect(readTestRuns(answer([commit, 'success', '2030-01-01'], [commit, 'failure', '2030-01-02']), commit)).toMatchObject({ passed: false })
+    expect(readTestRuns(answer([commit, 'success', '2030-01-01'], [commit, 'cancelled', '2030-01-02']), commit)).toMatchObject({ passed: true })
+  })
+
+  it('is not a pass without a run of this commit or with an unreadable answer', () => {
+    expect(readTestRuns(answer(['b'.repeat(40), 'success', '2030-01-01']), commit)).toMatchObject({ passed: false })
+    expect(readTestRuns('not json', commit)).toMatchObject({ passed: false })
+  })
+
+  it('reads the repository from the remote', () => {
+    expect(repositorySlug('https://github.com/example/natsume.git\n')).toBe('example/natsume')
+    expect(repositorySlug('git@github.com:example/natsume')).toBe('example/natsume')
+    expect(repositorySlug('/home/user/natsume')).toBeUndefined()
+  })
+})
