@@ -123,7 +123,8 @@
             "block": "natsume.muted"
           },
           "voice.engine",
-          "voice.vary"
+          "voice.vary",
+          "voice.readChat"
         ],
         "name": "全局声音",
         "note": "出声和主声音管她所有说话：提醒、主动开口、回你的话",

@@ -2,6 +2,7 @@
   "voice.engine": {"kind": "enum", "rank": 10, "order": 1, "values": ["fish", "sovits"], "labels": {"fish": "Fish Audio「角色音色」", "sovits": "只用本机 GPT-SoVITS"}, "label": "主声音", "help": "Fish Audio 连不上时自动换本机", "default": "fish"},
   "voice.timeout": {"kind": "num", "rank": 10, "order": 2, "min": 2, "max": 30, "unit": "秒", "label": "一句最多等", "help": "超过就不念了，字照样出", "default": 8},
   "voice.vary": {"kind": "bool", "rank": 10, "order": 3, "label": "说法换着念", "help": "同一句有几种说法、按时段挑的，轮着念；关掉只念第一种。说法写在 natsume/japanese-lines.json", "default": true},
+  "voice.readChat": {"kind": "bool", "rank": 10, "order": 4, "label": "念出聊天回答", "help": "气泡照旧是中文，声音是日语。每条回答会多一次转写（发给 DeepSeek）和一次语音合成；官方语音开着时不念", "default": true},
   "bubble.hold": {"kind": "num", "rank": 12, "order": 5, "min": 1, "max": 8},
   "bubble.tail": {"kind": "num", "rank": 12, "order": 6, "min": 0, "max": 3},
   "listen.hold": {"kind": "num", "rank": 20, "order": 1, "min": 0.1, "max": 1, "unit": "秒", "label": "按住多久算在听", "help": "短于这个当没按", "default": 0.3},

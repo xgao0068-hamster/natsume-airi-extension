@@ -174,6 +174,10 @@ interface SetupOptions {
   /** Gives the layer the listen process. */
   listen?: boolean
   listenFiles?: string
+  /** What reaches DeepSeek and the official page. With it, answers of the chat are read aloud. */
+  chatReading?: MainLayerDeps['chatReading']
+  /** What the official chat says of itself. */
+  chatState?: MainLayerDeps['readOfficialChatState']
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -252,6 +256,8 @@ async function setup(options: SetupOptions = {}) {
     clock,
     logger,
     settings: options.settings,
+    ...(options.chatReading ? { chatReading: options.chatReading } : {}),
+    ...(options.chatState ? { readOfficialChatState: options.chatState } : {}),
     ...(options.opened ? { menu: { home: '/home/user', open: args => void options.opened!.push(args) } } : {}),
     // No small actions by themselves, and always the first candidate: what a test sees stays fixed.
     performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12, ...(options.idleState ? { wall: () => clock.now() } : {}) },
@@ -1498,6 +1504,168 @@ describe('main layer: the reaction to an answer', () => {
     answer(socket, '一句话')
     await t.layer.dispose()
     expect(t.clock.pending).toBe(0)
+  })
+})
+
+/** DeepSeek and the official page, as the reading of an answer sees them. All words are made up. */
+function reading(reply = 'うん、晴れだよ。', official: 'on' | 'off' | 'unknown' = 'off') {
+  const requests: string[] = []
+  const state = { reply, official, status: 200, hang: false }
+  const ports: NonNullable<MainLayerDeps['chatReading']> = {
+    fetch: async (_url, init) => {
+      requests.push(init.body)
+      if (state.hang)
+        return new Promise<never>(() => {})
+      return { status: state.status, text: async () => JSON.stringify({ choices: [{ message: { content: state.reply } }] }) }
+    },
+    readKey: async () => 'KEY-MARKER',
+    officialVoice: async () => state.official,
+  }
+  return { ports, requests, state }
+}
+
+describe('main layer: an answer of the chat is read aloud (PRO-1585)', () => {
+  async function reads(given = reading(), options: SetupOptions = {}) {
+    const t = await setup({ moved: 'voice\n', channel: true, chatReading: given.ports, ...options })
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    const socket = await readyChannel(t)
+    const voice = () => t.voices.at(-1)!
+    const say = async (content: string, id?: string) => {
+      socket.receive({ type: 'output:gen-ai:chat:message', data: { message: { role: 'assistant', content, ...(id === undefined ? {} : { id }) } } })
+      await flush()
+    }
+    const said = () => t.voices.flatMap(child => child.sent).filter(message => message.type === 'voice.say')
+    const stops = () => voice().sent.filter(message => message.type === 'voice.stop').length
+    const posted = (type: string) => t.win().toStage.filter(message => message.type === type)
+    const send = async (command: object) => sendCommand(t.socketPath, { v: 1, ...command })
+    return { ...t, ...given, socket, voice, say, said, stops, posted, send }
+  }
+
+  it('shows the Chinese bubble at once, says Japanese, and moves the mouth with the real sound only', async () => {
+    const t = await reads()
+    await t.say('今天是晴天。')
+    expect(t.posted('bubble.show')).toMatchObject([{ text: '今天是晴天。' }])
+    expect(t.posted('speech.start')).toEqual([])
+    expect(t.said()).toMatchObject([{ text: '今天是晴天。', japanese: 'うん、晴れだよ。', waitMs: 10_000 }])
+    const { id } = t.said()[0] as { id: number }
+    t.voice().events.onMessage({ v: 1, type: 'voice.started', id, durationMs: 1800 })
+    expect(t.posted('speech.start')).toMatchObject([{ durationMs: 1800 }])
+    t.voice().events.onMessage({ v: 1, type: 'voice.ended', id })
+    expect(t.posted('speech.stop')).toHaveLength(1)
+    expect(t.logger.text).toContain('chat-reading result=spoken')
+    const body = JSON.parse(t.requests[0]!) as { thinking: unknown, messages: Array<{ content: string }> }
+    expect(body.thinking).toEqual({ type: 'disabled' })
+    expect(body.messages[1]!.content).toBe('今天是晴天。')
+    for (const secret of ['今天是晴天', 'うん、晴れ', 'KEY-MARKER'])
+      expect(t.logger.text).not.toContain(secret)
+  })
+
+  it('takes two sentences of a Japanese answer, and asks nothing', async () => {
+    const t = await reads()
+    await t.say('今日はいい天気だね。散歩しようか。傘はいらないよ。')
+    expect(t.requests).toEqual([])
+    expect(t.said()).toMatchObject([{ japanese: '今日はいい天気だね。散歩しようか。' }])
+  })
+
+  it('does not send the code of a long answer', async () => {
+    const t = await reads()
+    await t.say('步骤如下：\n- 先打开文件\n- 再保存\n```js\nconst marker = 1\n```\n就这样。')
+    expect(t.requests[0]).toContain('先打开文件')
+    expect(t.requests[0]).toContain('（代码）')
+    expect(t.requests[0]).not.toContain('const marker')
+  })
+
+  it.each([['no kana', 'OK.'], ['simplified characters', '这个は晴れだ。']])('does not synthesize a reply with %s', async (_name, reply) => {
+    const t = await reads(reading(reply))
+    await t.say('今天是晴天。')
+    expect(t.said()).toEqual([])
+    expect(t.logger.text).toContain('chat-reading result=rejected')
+  })
+
+  it('keeps only the bubble when the request fails, and does not try again', async () => {
+    const given = reading()
+    given.state.status = 500
+    const t = await reads(given)
+    await t.say('今天是晴天。')
+    t.clock.advance(20_000)
+    await flush()
+    expect(t.requests).toHaveLength(1)
+    expect(t.said()).toEqual([])
+    expect(t.posted('speech.start')).toEqual([])
+    expect(t.logger.text).toContain('chat-reading result=failed-http')
+  })
+
+  it('gives up after the timeout', async () => {
+    const given = reading()
+    given.state.hang = true
+    const t = await reads(given)
+    await t.say('今天是晴天。')
+    t.clock.advance(6000)
+    await flush()
+    expect(t.said()).toEqual([])
+    expect(t.logger.text).toContain('chat-reading result=failed-timeout')
+  })
+
+  it.each([
+    ['muted', { type: 'voice-gate', muted: true, listening: false, meeting: false }],
+    ['a recording', { type: 'voice-gate', muted: false, listening: true, meeting: false }],
+    ['a meeting', { type: 'voice-gate', muted: false, listening: false, meeting: true }],
+    ['do not disturb', { type: 'quiet', on: true, reason: 'dnd' }],
+    ['a game', { type: 'quiet', on: true, reason: 'game' }],
+  ])('sends no request and says nothing with %s', async (_name, command) => {
+    const t = await reads()
+    await t.send(command)
+    await t.say('今天是晴天。')
+    expect(t.requests).toEqual([])
+    expect(t.said()).toEqual([])
+  })
+
+  it.each(['on', 'unknown'] as const)('leaves it to the mouth of before when the official voice is %s', async (official) => {
+    const t = await reads(reading(undefined, official))
+    await t.say('今天是晴天。')
+    expect(t.requests).toEqual([])
+    expect(t.said()).toEqual([])
+    expect(t.posted('speech.start')).toHaveLength(1)
+  })
+
+  it('stops the old reading for a new answer', async () => {
+    const t = await reads()
+    await t.say('第一句。', 'a')
+    const { id } = t.said()[0] as { id: number }
+    t.voice().events.onMessage({ v: 1, type: 'voice.started', id, durationMs: 5000 })
+    await t.say('第二句。', 'b')
+    expect(t.stops()).toBe(1)
+    expect(t.posted('speech.stop')).toHaveLength(1)
+    expect(t.said()).toHaveLength(2)
+  })
+
+  it('stops when the official chat answers again after it was at rest: a new question', async () => {
+    let chat: 'idle' | 'answering' = 'answering'
+    const t = await reads(reading(), { chatState: async () => chat })
+    await t.say('今天是晴天。')
+    // The turn of this answer is not over yet.
+    t.clock.advance(500)
+    await flush()
+    expect(t.stops()).toBe(0)
+    chat = 'idle'
+    t.clock.advance(500)
+    await flush()
+    chat = 'answering'
+    t.clock.advance(500)
+    await flush()
+    expect(t.stops()).toBe(1)
+  })
+
+  it('reads the same answer one time, also when the event comes again later', async () => {
+    const t = await reads()
+    await t.say('今天是晴天。', 'same')
+    // Past the time in which the same text counts as one answer.
+    t.clock.advance(3500)
+    await t.say('今天是晴天。', 'same')
+    expect(t.requests).toHaveLength(1)
+    expect(t.said()).toHaveLength(1)
   })
 })
 
@@ -3742,6 +3910,16 @@ describe('main layer: the settings', () => {
     fromWatch({ type: 'desk.running', items: ['menu', 'sitting', 'study'] })
     return { ...t, send, fromWatch, toWatch, menu, ids, links: opened }
   }
+
+  it.each([['{"voice.readChat":false}', 0], ['{}', 1]] as const)('reads an answer by the switch, which is on by default: %s (PRO-1585)', async (saved, requests) => {
+    const given = reading()
+    const t = await withSettings('voice\nsettings\n', { channel: true, chatReading: given.ports }, saved)
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    const socket = await readyChannel(t)
+    answer(socket, '今天是晴天。')
+    await flush()
+    expect(given.requests).toHaveLength(requests)
+  })
 
   it.each(['moved', 'missing page', 'page error', 'directory error', 'broken file'])('keeps beats gated after a settings failure: %s', async (failure) => {
     const t = await withSettings('voice\nsettings\nmusic\nosu\n', {}, '{"motion.followBeat":false}', async (deps, folder) => {

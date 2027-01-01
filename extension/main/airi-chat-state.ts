@@ -44,3 +44,20 @@ export function readAiriChatState(): AiriChatState {
     return 'unknown'
   }
 }
+
+/**
+ * Reads, in the page of the official main window (AIRI 0.16.2), whether the official voice is on. Only one
+ * word leaves the page. `speech-noop`, and no choice at all, mean off.
+ *
+ * The function is sent to the page as its source text, so it uses nothing from outside its own body.
+ */
+export function readAiriOfficialVoice(): 'on' | 'off' | 'unknown' {
+  try {
+    const storage = (globalThis as unknown as { localStorage: { getItem: (key: string) => string | null } }).localStorage
+    const provider = storage.getItem('settings/speech/active-provider')?.replace(/^"|"$/g, '')
+    return !provider || provider === 'speech-noop' ? 'off' : 'on'
+  }
+  catch {
+    return 'unknown'
+  }
+}

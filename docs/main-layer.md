@@ -609,6 +609,19 @@ application that Raycast opened has the name in it. When the cache has no sound 
 goes to the voice service (Fish Audio), as with Hammerspoon. Only the sentence that is spoken goes there,
 with nothing else. The name is not logged and goes nowhere else.
 
+### Reading an answer aloud
+
+With her voice here, an answer of the official chat is also said in Japanese (`chat-reading.ts`). The bubble
+shows the Chinese answer at once. A Chinese answer goes to DeepSeek, which gives one or two spoken Japanese
+sentences. The request holds the answer, without code and links, and a fixed instruction about the tone. A
+Japanese answer is not sent: one or two of its sentences are said. A result without kana, or with a simplified
+character, is not synthesized. A failure is not tried again.
+
+Nothing is sent and nothing is said with the switch `voice.readChat` off, muted, a recording, a meeting,
+do-not-disturb, a game, when she is hidden, or when the official voice is on or cannot be read. A new answer, a
+tool call, a recording, or an official chat that answers again stops the reading. Her mouth moves with the
+sound, and not with the guess from the characters. The log holds only `chat-reading result=…`.
+
 ## When you call Raycast
 
 The body process tells that the panel of Raycast came (`body.panel`, with its middle), by the same rule that

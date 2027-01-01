@@ -72,7 +72,8 @@ describe('each row of the window', () => {
       expect((config as Record<string, unknown>)[desk]).toEqual(value)
       expect(safeParse(deskConfigSchema, config).success, 'the watch process takes it').toBe(true)
     }
-    if (key.startsWith('voice.'))
+    // The switch of reading the answers stays in the main layer: the voice process does not read it.
+    if (key.startsWith('voice.') && key !== 'voice.readChat')
       expect(voiceChoice(written!)[key === 'voice.timeout' ? 'timeoutS' : short.replace('voice.', '') as 'engine']).toEqual(value)
     // Back to the default: the line leaves the file.
     await changeSettings(settings, { [key]: item.default })
@@ -83,7 +84,7 @@ describe('each row of the window', () => {
 describe('the schema', () => {
   it('has the keys, kinds, ranges, and places of the inventory of Hammerspoon', async () => {
     const manifest = JSON.parse(await readFile(join(hammerspoon, 'plugins', 'natsume-settings', 'settings-manifest.json'), 'utf8')) as { unchanged: Record<string, Record<string, unknown>> }
-    expect(Object.keys(SETTINGS).sort()).toEqual([...Object.keys(manifest.unchanged), 'motion.activity', 'motion.followBeat'].sort())
+    expect(Object.keys(SETTINGS).sort()).toEqual([...Object.keys(manifest.unchanged), 'motion.activity', 'motion.followBeat', 'voice.readChat'].sort())
     for (const [key, known] of Object.entries(manifest.unchanged)) {
       const item = settingItem(key)!
       expect([key, item.kind, item.rank, item.order]).toEqual([key, known.kind, known.rank, known.order])

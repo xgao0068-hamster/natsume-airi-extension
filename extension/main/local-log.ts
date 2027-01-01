@@ -99,7 +99,7 @@ allow('settings', 'settings-start-failed settings-page-failed settings-failed se
 allow('stage', 'stage-assets-missing stage-window-closed stage-fault stage-not-ready renderer-gone stage-failed')
 allow('body', 'body-script-missing body-fault body-heartbeat-missed body-stable')
 allow('desk', 'desk-beat-state desk-start-failed')
-allow('voice', 'voice-assets-missing voice-start-failed voice-settings-not-written')
+allow('voice', 'voice-assets-missing voice-start-failed voice-settings-not-written chat-reading')
 allow('listen', 'listen-start-failed listen-state listen-files-not-written listen-taken listen-handed-back')
 for (const source of ['body', 'desk', 'listen', 'voice']) {
   for (const suffix of ['restarting', 'disabled', 'spawn-failed', 'send-failed', 'message-rejected'])
@@ -143,6 +143,11 @@ function record(line: string, childEvent?: string): { key: string, text: string 
   let text = `[${source}] ${event}`
   if (event === 'desk-beat-state') {
     if (!/^listening=(true|false) permission=(unknown|granted|missing) failed=(true|false)$/.test(fields.join(' ')))
+      return
+    text += ' ' + fields.join(' ')
+  }
+  else if (event === 'chat-reading') {
+    if (!/^result=(spoken|silent|stopped|superseded|blocked|rejected|failed|official-(?:on|unknown)|failed-(?:nokey|timeout|auth|quota|net|http))$/.test(fields.join(' ')))
       return
     text += ' ' + fields.join(' ')
   }
