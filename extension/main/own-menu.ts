@@ -37,7 +37,7 @@ export const TRAY = [
   ['quiet', QUIET_TEXT, 'muted'],
   ['apps', '不打扰', 'muted'],
 ] as const
-/** The dark colours of `design/tokens.json`. `own-menu.test.ts` compares the two. */
+/** The dark colours of `extension/design/tokens.json`. `own-menu.test.ts` compares the two. */
 export const DOT_COLOURS = Object.freeze({ warn: '#cfae6e', accent: '#9fb8a4', faint: '#66706a', muted: '#8fa294' })
 
 export interface MenuWorld {

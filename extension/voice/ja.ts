@@ -3,10 +3,10 @@
  * stays Chinese, and the voice says this. A line with no Japanese form is not spoken.
  *
  * The ways to say one sentence, the parts of the day, and the readings of application names come from
- * `japanese-lines.json`, the same file that Hammerspoon reads. The two tables below are a copy of the
- * ones in `ja.lua`, and `lua-contract.test.ts` keeps them the same.
+ * `japanese-lines.json`. The two tables below are a copy of the ones in `ja.lua`, and `lua-contract.test.ts`
+ * compares them with the frozen copy of it.
  */
-import data from '../../hammerspoon/plugins/natsume/japanese-lines.json'
+import data from './japanese-lines.json'
 
 /** Whole sentences. */
 export const LINES: Readonly<Record<string, string>> = Object.freeze({

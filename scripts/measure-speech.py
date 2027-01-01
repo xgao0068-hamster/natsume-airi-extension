@@ -15,13 +15,11 @@ import time
 import unicodedata
 import wave
 
-ROOT = Path(__file__).resolve().parents[1]
-LEGACY = ROOT / "hammerspoon" / "plugins" / "natsume-listen"
 sys.dont_write_bytecode = True
 
 
 def legacy(args):
-    sys.path.insert(0, str(LEGACY))
+    sys.path.insert(0, str(Path(args.legacy_dir).resolve()))
     with contextlib.redirect_stdout(sys.stderr):
         if args.legacy_engine == "sensevoice":
             import local_live
@@ -230,7 +228,7 @@ def measure(engine, args, samples):
 
 
 def make_profile(args, samples, directory):
-    sys.path.insert(0, str(LEGACY))
+    sys.path.insert(0, str(Path(args.legacy_dir).resolve()))
     from voiceprint import Voiceprint, read_wav
     extractor = Voiceprint(args.voice_model)
     for index, sample in enumerate(samples):
@@ -256,6 +254,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bank", required=True)
     parser.add_argument("--bin-dir", required=True)
+    parser.add_argument("--legacy-dir", required=True,
+                        help="hammerspoon/plugins/natsume-listen of a checkout of the tag hammerspoon-last")
     parser.add_argument("--scratch", required=True)
     parser.add_argument("--sensevoice")
     parser.add_argument("--keyword-model")

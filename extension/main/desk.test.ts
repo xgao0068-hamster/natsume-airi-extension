@@ -40,7 +40,7 @@ describe('the actions of her lines', () => {
   })
 
   it('are those that the thin shell of Hammerspoon plays for the same pose', async () => {
-    const shell = await readFile(join(dir, '..', '..', 'hammerspoon', 'plugins', 'natsume', 'thin-shell.lua'), 'utf8')
+    const shell = await readFile(join(dir, '..', 'legacy-fixtures', 'plugins', 'natsume', 'thin-shell.lua'), 'utf8')
     const table = (name: string) => Object.fromEntries([...new RegExp(`S\\.${name} = \\{([^}]*)\\}`).exec(shell)![1]!.matchAll(/(\w+) = "(\w+)"/g)].map(match => [match[1], match[2]]))
     // `say.lua` sends her to bed with the kind "idle", which has a table of its own.
     // Hammerspoon has no gesture for a mute of the volume.

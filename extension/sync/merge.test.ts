@@ -18,7 +18,7 @@ import type { Conflict } from './merge'
 
 const run = promisify(execFile)
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const driver = join(root, 'hammerspoon', 'plugins', 'natsume-settings', 'merge_settings.py')
+const driver = join(root, 'extension', 'legacy-fixtures', 'plugins', 'natsume-settings', 'merge_settings.py')
 
 let folder: string
 beforeAll(async () => {

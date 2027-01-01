@@ -1,0 +1,1073 @@
+{
+ "lines": [
+  {
+   "label": "settings-file",
+   "command": {
+    "type": "settings-file",
+    "path": "/home/user/prefs/settings.json"
+   },
+   "line": "{\"v\":1,\"type\":\"settings-file\",\"path\":\"/home/user/prefs/settings.json\"}",
+   "message": {
+    "v": 1,
+    "type": "settings-file",
+    "path": "/home/user/prefs/settings.json"
+   }
+  },
+  {
+   "label": "settings-file 带旧名字",
+   "command": {
+    "type": "settings-file",
+    "path": "/home/user/prefs/settings.json",
+    "read": "/home/user/prefs/old.json"
+   },
+   "line": "{\"v\":1,\"type\":\"settings-file\",\"path\":\"/home/user/prefs/settings.json\",\"read\":\"/home/user/prefs/old.json\"}",
+   "message": {
+    "v": 1,
+    "type": "settings-file",
+    "path": "/home/user/prefs/settings.json",
+    "read": "/home/user/prefs/old.json"
+   }
+  },
+  {
+   "label": "listen-files",
+   "command": {
+    "type": "listen-files",
+    "vocabulary": "/home/user/prefs/voice-vocabulary.json"
+   },
+   "line": "{\"v\":1,\"type\":\"listen-files\",\"vocabulary\":\"/home/user/prefs/voice-vocabulary.json\"}",
+   "message": {
+    "v": 1,
+    "type": "listen-files",
+    "vocabulary": "/home/user/prefs/voice-vocabulary.json"
+   }
+  },
+  {
+   "label": "listen-files 带私人词表",
+   "command": {
+    "type": "listen-files",
+    "vocabulary": "/home/user/prefs/voice-vocabulary.json",
+    "private": "/home/user/prefs/private-vocab.json"
+   },
+   "line": "{\"v\":1,\"type\":\"listen-files\",\"vocabulary\":\"/home/user/prefs/voice-vocabulary.json\",\"private\":\"/home/user/prefs/private-vocab.json\"}",
+   "message": {
+    "v": 1,
+    "type": "listen-files",
+    "vocabulary": "/home/user/prefs/voice-vocabulary.json",
+    "private": "/home/user/prefs/private-vocab.json"
+   }
+  },
+  {
+   "label": "setting-set",
+   "command": {
+    "type": "setting-set",
+    "values": {
+     "desktop.backAfter": 15,
+     "desktop.greet": false
+    },
+    "remove": [
+     "desktop.bedtime"
+    ]
+   },
+   "line": "{\"v\":1,\"type\":\"setting-set\",\"values\":{\"desktop.backAfter\":15,\"desktop.greet\":false},\"remove\":[\"desktop.bedtime\"]}",
+   "message": {
+    "v": 1,
+    "type": "setting-set",
+    "values": {
+     "desktop.backAfter": 15,
+     "desktop.greet": false
+    },
+    "remove": [
+     "desktop.bedtime"
+    ]
+   }
+  },
+  {
+   "label": "open-settings",
+   "command": {
+    "type": "open-settings"
+   },
+   "line": "{\"v\":1,\"type\":\"open-settings\"}",
+   "message": {
+    "v": 1,
+    "type": "open-settings"
+   }
+  },
+  {
+   "label": "show",
+   "command": {
+    "type": "show"
+   },
+   "line": "{\"v\":1,\"type\":\"show\"}",
+   "message": {
+    "v": 1,
+    "type": "show"
+   }
+  },
+  {
+   "label": "hide",
+   "command": {
+    "type": "hide"
+   },
+   "line": "{\"v\":1,\"type\":\"hide\"}",
+   "message": {
+    "v": 1,
+    "type": "hide"
+   }
+  },
+  {
+   "label": "home",
+   "command": {
+    "type": "home"
+   },
+   "line": "{\"v\":1,\"type\":\"home\"}",
+   "message": {
+    "v": 1,
+    "type": "home"
+   }
+  },
+  {
+   "label": "size 1.5",
+   "command": {
+    "type": "size",
+    "scale": 1.5
+   },
+   "line": "{\"v\":1,\"type\":\"size\",\"scale\":1.5}",
+   "message": {
+    "v": 1,
+    "type": "size",
+    "scale": 1.5
+   }
+  },
+  {
+   "label": "size 2",
+   "command": {
+    "type": "size",
+    "scale": 2
+   },
+   "line": "{\"v\":1,\"type\":\"size\",\"scale\":2}",
+   "message": {
+    "v": 1,
+    "type": "size",
+    "scale": 2
+   }
+  },
+  {
+   "label": "size above the limit is cut to 4",
+   "command": {
+    "type": "size",
+    "scale": 9
+   },
+   "line": "{\"v\":1,\"type\":\"size\",\"scale\":4}",
+   "message": {
+    "v": 1,
+    "type": "size",
+    "scale": 4
+   }
+  },
+  {
+   "label": "size below the limit is raised to 0.1",
+   "command": {
+    "type": "size",
+    "scale": 0.01
+   },
+   "line": "{\"v\":1,\"type\":\"size\",\"scale\":0.1}",
+   "message": {
+    "v": 1,
+    "type": "size",
+    "scale": 0.1
+   }
+  },
+  {
+   "label": "say a Chinese line",
+   "command": {
+    "type": "say",
+    "text": "打开了。"
+   },
+   "line": "{\"v\":1,\"type\":\"say\",\"text\":\"打开了。\"}",
+   "message": {
+    "v": 1,
+    "type": "say",
+    "text": "打开了。"
+   }
+  },
+  {
+   "label": "say with a quote, a backslash, a newline, and a tab",
+   "command": {
+    "type": "say",
+    "text": "a\"b\\c\nd\te"
+   },
+   "line": "{\"v\":1,\"type\":\"say\",\"text\":\"a\\\"b\\\\c\\nd\\te\"}",
+   "message": {
+    "v": 1,
+    "type": "say",
+    "text": "a\"b\\c\nd\te"
+   }
+  },
+  {
+   "label": "say with a control character",
+   "command": {
+    "type": "say",
+    "text": "x\u0001y"
+   },
+   "line": "{\"v\":1,\"type\":\"say\",\"text\":\"x\\u0001y\"}",
+   "message": {
+    "v": 1,
+    "type": "say",
+    "text": "x\u0001y"
+   }
+  },
+  {
+   "label": "act success",
+   "command": {
+    "type": "act",
+    "name": "success"
+   },
+   "line": "{\"v\":1,\"type\":\"act\",\"name\":\"success\"}",
+   "message": {
+    "v": 1,
+    "type": "act",
+    "name": "success"
+   }
+  },
+  {
+   "label": "react smile",
+   "command": {
+    "type": "react",
+    "name": "smile"
+   },
+   "line": "{\"v\":1,\"type\":\"react\",\"name\":\"smile\"}",
+   "message": {
+    "v": 1,
+    "type": "react",
+    "name": "smile"
+   }
+  },
+  {
+   "label": "quiet on for a meeting",
+   "command": {
+    "type": "quiet",
+    "on": true,
+    "reason": "meeting"
+   },
+   "line": "{\"v\":1,\"type\":\"quiet\",\"on\":true,\"reason\":\"meeting\"}",
+   "message": {
+    "v": 1,
+    "type": "quiet",
+    "on": true,
+    "reason": "meeting"
+   }
+  },
+  {
+   "label": "quiet off",
+   "command": {
+    "type": "quiet",
+    "on": false
+   },
+   "line": "{\"v\":1,\"type\":\"quiet\",\"on\":false}",
+   "message": {
+    "v": 1,
+    "type": "quiet",
+    "on": false
+   }
+  },
+  {
+   "label": "quiet with a reason that is not on the list",
+   "command": {
+    "type": "quiet",
+    "on": true,
+    "reason": "other"
+   },
+   "line": "{\"v\":1,\"type\":\"quiet\",\"on\":true}",
+   "message": {
+    "v": 1,
+    "type": "quiet",
+    "on": true
+   }
+  },
+  {
+   "label": "speak 2500 ms",
+   "command": {
+    "type": "speak",
+    "durationMs": 2500
+   },
+   "line": "{\"v\":1,\"type\":\"speak\",\"durationMs\":2500}",
+   "message": {
+    "v": 1,
+    "type": "speak",
+    "durationMs": 2500
+   }
+  },
+  {
+   "label": "speak with a fraction is rounded",
+   "command": {
+    "type": "speak",
+    "durationMs": 1234.6
+   },
+   "line": "{\"v\":1,\"type\":\"speak\",\"durationMs\":1235}",
+   "message": {
+    "v": 1,
+    "type": "speak",
+    "durationMs": 1235
+   }
+  },
+  {
+   "label": "speak above the limit is cut",
+   "command": {
+    "type": "speak",
+    "durationMs": 900000
+   },
+   "line": "{\"v\":1,\"type\":\"speak\",\"durationMs\":600000}",
+   "message": {
+    "v": 1,
+    "type": "speak",
+    "durationMs": 600000
+   }
+  },
+  {
+   "label": "speak stop",
+   "command": {
+    "type": "speak",
+    "durationMs": 0
+   },
+   "line": "{\"v\":1,\"type\":\"speak\",\"durationMs\":0}",
+   "message": {
+    "v": 1,
+    "type": "speak",
+    "durationMs": 0
+   }
+  },
+  {
+   "label": "subscribe",
+   "command": {
+    "type": "subscribe"
+   },
+   "line": "{\"v\":1,\"type\":\"subscribe\"}",
+   "message": {
+    "v": 1,
+    "type": "subscribe"
+   }
+  },
+  {
+   "label": "line",
+   "command": {
+    "type": "line",
+    "id": 1,
+    "text": "到点了"
+   },
+   "line": "{\"v\":1,\"type\":\"line\",\"id\":1,\"text\":\"到点了\"}",
+   "message": {
+    "v": 1,
+    "type": "line",
+    "id": 1,
+    "text": "到点了"
+   }
+  },
+  {
+   "label": "line with Japanese",
+   "command": {
+    "type": "line",
+    "id": 2,
+    "text": "今天有雨。",
+    "japanese": "今日は雨。"
+   },
+   "line": "{\"v\":1,\"type\":\"line\",\"id\":2,\"text\":\"今天有雨。\",\"japanese\":\"今日は雨。\"}",
+   "message": {
+    "v": 1,
+    "type": "line",
+    "id": 2,
+    "text": "今天有雨。",
+    "japanese": "今日は雨。"
+   }
+  },
+  {
+   "label": "voice stop",
+   "command": {
+    "type": "voice-stop"
+   },
+   "line": "{\"v\":1,\"type\":\"voice-stop\"}",
+   "message": {
+    "v": 1,
+    "type": "voice-stop"
+   }
+  },
+  {
+   "label": "voice hold",
+   "command": {
+    "type": "voice-hold",
+    "durationMs": 1600
+   },
+   "line": "{\"v\":1,\"type\":\"voice-hold\",\"durationMs\":1600}",
+   "message": {
+    "v": 1,
+    "type": "voice-hold",
+    "durationMs": 1600
+   }
+  },
+  {
+   "label": "voice config",
+   "command": {
+    "type": "voice-config",
+    "engine": "fish",
+    "vary": true,
+    "timeoutS": 8,
+    "sovitsRoot": "/home/user/natsume"
+   },
+   "line": "{\"v\":1,\"type\":\"voice-config\",\"engine\":\"fish\",\"vary\":true,\"timeoutS\":8,\"sovitsRoot\":\"/home/user/natsume\"}",
+   "message": {
+    "v": 1,
+    "type": "voice-config",
+    "engine": "fish",
+    "vary": true,
+    "timeoutS": 8,
+    "sovitsRoot": "/home/user/natsume"
+   }
+  },
+  {
+   "label": "voice gate",
+   "command": {
+    "type": "voice-gate",
+    "muted": false,
+    "listening": true,
+    "meeting": false
+   },
+   "line": "{\"v\":1,\"type\":\"voice-gate\",\"muted\":false,\"listening\":true,\"meeting\":false}",
+   "message": {
+    "v": 1,
+    "type": "voice-gate",
+    "muted": false,
+    "listening": true,
+    "meeting": false
+   }
+  },
+  {
+   "label": "app open hold",
+   "command": {
+    "type": "app-open-hold"
+   },
+   "line": "{\"v\":1,\"type\":\"app-open-hold\"}",
+   "message": {
+    "v": 1,
+    "type": "app-open-hold"
+   }
+  },
+  {
+   "label": "moved",
+   "command": {
+    "type": "moved"
+   },
+   "line": "{\"v\":1,\"type\":\"moved\"}",
+   "message": {
+    "v": 1,
+    "type": "moved"
+   }
+  },
+  {
+   "label": "desk: the reasons to be quiet",
+   "command": {
+    "type": "desk",
+    "meeting": true,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": false,
+    "chatOpen": false
+   },
+   "line": "{\"v\":1,\"type\":\"desk\",\"meeting\":true,\"focus\":false,\"game\":false,\"wechat\":false,\"wechatNight\":true,\"studying\":false,\"appQuiet\":false,\"appMore\":false,\"busy\":false,\"chatOpen\":false}",
+   "message": {
+    "v": 1,
+    "type": "desk",
+    "meeting": true,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": false,
+    "chatOpen": false
+   }
+  },
+  {
+   "label": "desk-config: the keys go in order",
+   "command": {
+    "type": "desk-config",
+    "config": {
+     "backAfter": 10,
+     "bedtime": "00:30",
+     "greet": false,
+     "lineOverrides": {
+      "net.down": "-",
+      "sit": "起来。"
+     }
+    }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-config\",\"config\":{\"backAfter\":10,\"bedtime\":\"00:30\",\"greet\":false,\"lineOverrides\":{\"net.down\":\"-\",\"sit\":\"起来。\"}}}",
+   "message": {
+    "v": 1,
+    "type": "desk-config",
+    "config": {
+     "backAfter": 10,
+     "bedtime": "00:30",
+     "greet": false,
+     "lineOverrides": {
+      "net.down": "-",
+      "sit": "起来。"
+     }
+    }
+   }
+  },
+  {
+   "label": "desk: with her own use of the microphone",
+   "command": {
+    "type": "desk",
+    "meeting": false,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": true,
+    "chatOpen": false,
+    "micSelf": true
+   },
+   "line": "{\"v\":1,\"type\":\"desk\",\"meeting\":false,\"focus\":false,\"game\":false,\"wechat\":false,\"wechatNight\":true,\"studying\":false,\"appQuiet\":false,\"appMore\":false,\"busy\":true,\"chatOpen\":false,\"micSelf\":true}",
+   "message": {
+    "v": 1,
+    "type": "desk",
+    "meeting": false,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": true,
+    "chatOpen": false,
+    "micSelf": true
+   }
+  },
+  {
+   "label": "desk-event: a focus round with its minutes",
+   "command": {
+    "type": "desk-event",
+    "name": "study-begin",
+    "minutes": 50
+   },
+   "line": "{\"v\":1,\"type\":\"desk-event\",\"name\":\"study-begin\",\"minutes\":50}",
+   "message": {
+    "v": 1,
+    "type": "desk-event",
+    "name": "study-begin",
+    "minutes": 50
+   }
+  },
+  {
+   "label": "desk-keep: the stores of the other side",
+   "command": {
+    "type": "desk-keep",
+    "cursor": {
+     "file": "1.runtime.log",
+     "offset": 12
+    },
+    "study": {
+     "at": 1793600000,
+     "min": 25
+    },
+    "use": {
+     "day": "2026-11-02",
+     "secs": 30
+    }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-keep\",\"cursor\":{\"file\":\"1.runtime.log\",\"offset\":12},\"study\":{\"at\":1793600000,\"min\":25},\"use\":{\"day\":\"2026-11-02\",\"secs\":30}}",
+   "message": {
+    "v": 1,
+    "type": "desk-keep",
+    "cursor": {
+     "file": "1.runtime.log",
+     "offset": 12
+    },
+    "study": {
+     "at": 1793600000,
+     "min": 25
+    },
+    "use": {
+     "day": "2026-11-02",
+     "secs": 30
+    }
+   }
+  },
+  {
+   "label": "desk-keep: no round runs",
+   "command": {
+    "type": "desk-keep",
+    "study": {}
+   },
+   "line": "{\"v\":1,\"type\":\"desk-keep\",\"study\":{}}",
+   "message": {
+    "v": 1,
+    "type": "desk-keep",
+    "study": {}
+   }
+  },
+  {
+   "label": "desk: with the sign that you are stuck",
+   "command": {
+    "type": "desk",
+    "meeting": false,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": true,
+    "chatOpen": false,
+    "micSelf": true,
+    "stuck": true
+   },
+   "line": "{\"v\":1,\"type\":\"desk\",\"meeting\":false,\"focus\":false,\"game\":false,\"wechat\":false,\"wechatNight\":true,\"studying\":false,\"appQuiet\":false,\"appMore\":false,\"busy\":true,\"chatOpen\":false,\"micSelf\":true,\"stuck\":true}",
+   "message": {
+    "v": 1,
+    "type": "desk",
+    "meeting": false,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": true,
+    "chatOpen": false,
+    "micSelf": true,
+    "stuck": true
+   }
+  },
+  {
+   "label": "desk-config: the settings of the second part",
+   "command": {
+    "type": "desk-config",
+    "config": {
+     "appModes": {
+      "com.example.editor": "quiet",
+      "com.example.player": "more"
+     },
+     "meeting": false,
+     "perApp": true
+    }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-config\",\"config\":{\"appModes\":{\"com.example.editor\":\"quiet\",\"com.example.player\":\"more\"},\"meeting\":false,\"perApp\":true}}",
+   "message": {
+    "v": 1,
+    "type": "desk-config",
+    "config": {
+     "appModes": {
+      "com.example.editor": "quiet",
+      "com.example.player": "more"
+     },
+     "meeting": false,
+     "perApp": true
+    }
+   }
+  },
+  {
+   "label": "desk-event: a check of the meeting",
+   "command": {
+    "type": "desk-event",
+    "name": "meeting-test-on"
+   },
+   "line": "{\"v\":1,\"type\":\"desk-event\",\"name\":\"meeting-test-on\"}",
+   "message": {
+    "v": 1,
+    "type": "desk-event",
+    "name": "meeting-test-on"
+   }
+  },
+  {
+   "label": "desk-spent",
+   "command": {
+    "type": "desk-spent",
+    "kind": "download"
+   },
+   "line": "{\"v\":1,\"type\":\"desk-spent\",\"kind\":\"download\"}",
+   "message": {
+    "v": 1,
+    "type": "desk-spent",
+    "kind": "download"
+   }
+  },
+  {
+   "label": "desk-event: tea",
+   "command": {
+    "type": "desk-event",
+    "name": "tea"
+   },
+   "line": "{\"v\":1,\"type\":\"desk-event\",\"name\":\"tea\"}",
+   "message": {
+    "v": 1,
+    "type": "desk-event",
+    "name": "tea"
+   }
+  },
+  {
+   "label": "desk-event: the sit timer starts anew",
+   "command": {
+    "type": "desk-event",
+    "name": "sit-reset"
+   },
+   "line": "{\"v\":1,\"type\":\"desk-event\",\"name\":\"sit-reset\"}",
+   "message": {
+    "v": 1,
+    "type": "desk-event",
+    "name": "sit-reset"
+   }
+  },
+  {
+   "label": "desk-facts with a fresh bedtime response",
+   "command": {
+    "type": "desk-facts",
+    "id": 3,
+    "facts": {
+     "events": [
+      {
+       "end": 1794003600,
+       "loc": "教室",
+       "start": 1794000000,
+       "title": "组会"
+      }
+     ],
+     "tally": "今天专注了 75 分钟。",
+     "wechatChat": false,
+     "freshBed": true
+    }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-facts\",\"id\":3,\"events\":[{\"end\":1794003600,\"loc\":\"教室\",\"start\":1794000000,\"title\":\"组会\"}],\"tally\":\"今天专注了 75 分钟。\",\"wechatChat\":false,\"freshBed\":true}",
+   "message": {
+    "v": 1,
+    "type": "desk-facts",
+    "id": 3,
+    "events": [
+     {
+      "end": 1794003600,
+      "loc": "教室",
+      "start": 1794000000,
+      "title": "组会"
+     }
+    ],
+    "tally": "今天专注了 75 分钟。",
+    "wechatChat": false,
+    "freshBed": true
+   }
+  },
+  {
+   "label": "desk-facts with nothing",
+   "command": {
+    "type": "desk-facts",
+    "id": 1,
+    "facts": {}
+   },
+   "line": "{\"v\":1,\"type\":\"desk-facts\",\"id\":1}",
+   "message": {
+    "v": 1,
+    "type": "desk-facts",
+    "id": 1
+   }
+  },
+  {
+   "label": "choices: a card of the sender",
+   "command": {
+    "type": "choices",
+    "id": 1,
+    "items": [
+     {
+      "id": "done",
+      "label": "完成"
+     },
+     {
+      "id": "later",
+      "label": "稍后"
+     }
+    ],
+    "ttlMs": 60000
+   },
+   "line": "{\"v\":1,\"type\":\"choices\",\"id\":1,\"items\":[{\"id\":\"done\",\"label\":\"完成\"},{\"id\":\"later\",\"label\":\"稍后\"}],\"ttlMs\":60000}",
+   "message": {
+    "v": 1,
+    "type": "choices",
+    "id": 1,
+    "items": [
+     {
+      "id": "done",
+      "label": "完成"
+     },
+     {
+      "id": "later",
+      "label": "稍后"
+     }
+    ],
+    "ttlMs": 60000
+   }
+  },
+  {
+   "label": "choices-close",
+   "command": {
+    "type": "choices-close",
+    "id": 1
+   },
+   "line": "{\"v\":1,\"type\":\"choices-close\",\"id\":1}",
+   "message": {
+    "v": 1,
+    "type": "choices-close",
+    "id": 1
+   }
+  },
+  {
+   "label": "desk-reminded: what the sender is done with",
+   "command": {
+    "type": "desk-reminded",
+    "entries": [
+     {
+      "h": "2b0dee9d",
+      "t": 1800000000
+     },
+     {
+      "again": 1800000400,
+      "h": "0b42f444",
+      "snoozed": true,
+      "t": 1800000100
+     }
+    ]
+   },
+   "line": "{\"v\":1,\"type\":\"desk-reminded\",\"entries\":[{\"h\":\"2b0dee9d\",\"t\":1800000000},{\"again\":1800000400,\"h\":\"0b42f444\",\"snoozed\":true,\"t\":1800000100}]}",
+   "message": {
+    "v": 1,
+    "type": "desk-reminded",
+    "entries": [
+     {
+      "h": "2b0dee9d",
+      "t": 1800000000
+     },
+     {
+      "again": 1800000400,
+      "h": "0b42f444",
+      "snoozed": true,
+      "t": 1800000100
+     }
+    ]
+   }
+  },
+  {
+   "label": "events-auth",
+   "command": {
+    "type": "events-auth",
+    "entity": "reminders"
+   },
+   "line": "{\"v\":1,\"type\":\"events-auth\",\"entity\":\"reminders\"}",
+   "message": {
+    "v": 1,
+    "type": "events-auth",
+    "entity": "reminders"
+   }
+  },
+  {
+   "label": "desk: the typing looks stuck",
+   "command": {
+    "type": "desk",
+    "meeting": true,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": false,
+    "chatOpen": false,
+    "stuck": true
+   },
+   "line": "{\"v\":1,\"type\":\"desk\",\"meeting\":true,\"focus\":false,\"game\":false,\"wechat\":false,\"wechatNight\":true,\"studying\":false,\"appQuiet\":false,\"appMore\":false,\"busy\":false,\"chatOpen\":false,\"stuck\":true}",
+   "message": {
+    "v": 1,
+    "type": "desk",
+    "meeting": true,
+    "focus": false,
+    "game": false,
+    "wechat": false,
+    "wechatNight": true,
+    "studying": false,
+    "appQuiet": false,
+    "appMore": false,
+    "busy": false,
+    "chatOpen": false,
+    "stuck": true
+   }
+  },
+  {
+   "label": "desk-menu: an item, a separator and a ticked item",
+   "command": {
+    "type": "desk-menu",
+    "menu": {
+     "shown": true,
+     "items": [
+      { "id": "hide", "name": "藏起来", "checked": false },
+      { "sep": true },
+      { "id": "wake:off", "name": "一直在听", "checked": true }
+     ],
+     "tip": "夏目",
+     "icon": true
+    }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-menu\",\"shown\":true,\"items\":[{\"checked\":false,\"id\":\"hide\",\"name\":\"藏起来\"},{\"sep\":true},{\"checked\":true,\"id\":\"wake:off\",\"name\":\"一直在听\"}],\"tip\":\"夏目\",\"icon\":true}",
+   "message": {
+    "v": 1,
+    "type": "desk-menu",
+    "shown": true,
+    "items": [
+     { "id": "hide", "name": "藏起来", "checked": false },
+     { "sep": true },
+     { "id": "wake:off", "name": "一直在听", "checked": true }
+    ],
+    "tip": "夏目",
+    "icon": true
+   }
+  },
+  {
+   "label": "desk-menu with no items: the menu bar is not shown",
+   "command": {
+    "type": "desk-menu",
+    "menu": { "shown": false, "items": {}, "tip": "", "icon": false }
+   },
+   "line": "{\"v\":1,\"type\":\"desk-menu\",\"shown\":false,\"items\":[],\"tip\":\"\",\"icon\":false}",
+   "message": {
+    "v": 1,
+    "type": "desk-menu",
+    "shown": false,
+    "items": [],
+    "tip": "",
+    "icon": false
+   }
+  }
+ ],
+ "rejects": [
+  {
+   "label": "say with an empty text",
+   "command": {
+    "type": "say",
+    "text": ""
+   }
+  },
+  {
+   "label": "say with a number",
+   "command": {
+    "type": "say",
+    "text": 5
+   }
+  },
+  {
+   "label": "react with an empty name",
+   "command": {
+    "type": "react",
+    "name": ""
+   }
+  },
+  {
+   "label": "size with a string",
+   "command": {
+    "type": "size",
+    "scale": "2"
+   }
+  },
+  {
+   "label": "quiet without a boolean",
+   "command": {
+    "type": "quiet",
+    "on": "yes"
+   }
+  },
+  {
+   "label": "a type that is not on the list",
+   "command": {
+    "type": "exec",
+    "text": "x"
+   }
+  },
+  {
+   "label": "speak without a number",
+   "command": {
+    "type": "speak",
+    "durationMs": "2"
+   }
+  },
+  {
+   "label": "a command with no type",
+   "command": {}
+  },
+  {
+   "label": "desk without all flags",
+   "command": {
+    "type": "desk",
+    "meeting": true
+   }
+  },
+  {
+   "label": "desk-spent with a kind that is no word",
+   "command": {
+    "type": "desk-spent",
+    "kind": "a b"
+   }
+  },
+  {
+   "label": "desk-event that only the extension has",
+   "command": {
+    "type": "desk-event",
+    "name": "head-tap"
+   }
+  },
+  {
+   "label": "desk-facts without an id",
+   "command": {
+    "type": "desk-facts",
+    "facts": {}
+   }
+  },
+  {
+   "label": "choices without items",
+   "command": {
+    "type": "choices",
+    "id": 1,
+    "items": [],
+    "ttlMs": 60000
+   }
+  },
+  {
+   "label": "choices-close without a number",
+   "command": {
+    "type": "choices-close",
+    "id": "x"
+   }
+  },
+  {
+   "label": "desk-reminded without entries",
+   "command": {
+    "type": "desk-reminded",
+    "entries": []
+   }
+  },
+  {
+   "label": "events-auth for other data",
+   "command": {
+    "type": "events-auth",
+    "entity": "contacts"
+   }
+  }
+ ]
+}

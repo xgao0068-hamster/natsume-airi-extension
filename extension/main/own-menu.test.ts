@@ -91,7 +91,7 @@ describe('the menu that the extension owns', () => {
   })
 
   it('takes its colours from the tokens of the design', async () => {
-    const tokens = JSON.parse(await readFile(join(root, 'design', 'tokens.json'), 'utf8')) as { color: { dark: Record<string, unknown> } }
+    const tokens = JSON.parse(await readFile(join(root, 'extension', 'design', 'tokens.json'), 'utf8')) as { color: { dark: Record<string, unknown> } }
     for (const [, , name] of TRAY) {
       const token = tokens.color.dark[name]
       const value = typeof token === 'string' ? token : (token as Record<string, string>).$value ?? (token as Record<string, string>).value

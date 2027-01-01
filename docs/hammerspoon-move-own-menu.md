@@ -41,7 +41,7 @@ The tea, the focus round, and the missed events need no item of their own: they 
 - [x] "open:" takes an address, an application, or a file, with `/usr/bin/open`. A target that starts with `-`
   is dropped. **(Mac)**
 - [x] The tip and the dot say the first state that holds: a meeting, a focus round, hidden, quiet. The colours
-  are the dark ones of `design/tokens.json`. The helper draws the dot; the picture that Hammerspoon writes is
+  are the dark ones of `extension/design/tokens.json`. The helper draws the dot; the picture that Hammerspoon writes is
   then her plain head, which stays on the disk when Hammerspoon is retired. `watch/tray.lua` `Tr.TRAY` **(Mac)**
 - [x] `desktop.menubar` off: no head in the menu bar.
 - [x] Stored: nothing new. The size, the mute, and "hidden" are where the settings keep them.

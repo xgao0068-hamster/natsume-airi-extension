@@ -49,13 +49,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # zsh runs the shell scripts of the project. Without it some cases skip themselves or fail.
-      - name: Install Lua and zsh
-        run: sudo apt-get update && sudo apt-get install -y lua5.4 zsh
-      # Every *_spec.lua, *_spec.js, and *_spec.py under hammerspoon/. test/known-failures.txt names the files
-      # that are allowed to fail, with the reason for each one.
-      - name: Lua, JavaScript, and Python specs of hammerspoon/
-        run: sh hammerspoon/test/run.sh
+      # zsh runs the zsh hook. Without it the spec of the hook skips itself.
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
+      - name: Spec of the zsh hook
+        run: python3 extension/hooks/shell_hook_spec.py
+      # The page reads the time zone, and its cases are written for this one.
+      - name: Spec of the settings page
+        if: ${{ !cancelled() }}
+        run: TZ=Asia/Shanghai node extension/settings/window/page/settings_page_spec.js
+      - name: Spec of the permissions of the reminders helper
+        if: ${{ !cancelled() }}
+        run: python3 extension/watch/permissions_spec.py
       - name: Tests of the migration tools
         if: ${{ !cancelled() }}
         run: |

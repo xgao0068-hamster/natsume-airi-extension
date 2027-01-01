@@ -35,11 +35,12 @@ describe('the rows of the settings window', () => {
     // The page itself draws a row, and that is no reading. Nor is the table of defaults of the watch process.
     const read = textOf(code.filter(file => file.path !== 'extension/settings/panel.ts'))
     const watch = textOf(code.filter(file => file.path.startsWith('extension/watch/') && file.path !== 'extension/watch/settings.ts'))
-    const lua = textOf(await sources('hammerspoon', path => path.endsWith('.lua') && !path.endsWith('_spec.lua')))
+    // The keys that the Lua side of Hammerspoon names, frozen at the tag `hammerspoon-last`.
+    const lua = JSON.parse(await readFile(join(root, 'extension', 'legacy-fixtures', 'lua-setting-keys.json'), 'utf8')) as string[]
     const unread = rows.filter(({ key, hs }) => {
       // Only Hammerspoon reads the rows of its groups.
       if (hs)
-        return !lua.includes(`"${key}"`)
+        return !lua.includes(key)
       // A key of the watch process is only sent to it: the watch process must use it.
       const name = DESK_CONFIG_KEYS.find(item => settingOf(item) === key)
       if (name !== undefined)

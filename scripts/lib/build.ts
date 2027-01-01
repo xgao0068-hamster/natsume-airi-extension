@@ -116,12 +116,12 @@ export async function buildStageScript(repoRoot: string, outFile: string, nodeMo
 }
 
 /**
- * The page of the settings window. It is the page of the Hammerspoon plugin, with the style sheet put into
- * it, because the install folder has no `design` folder.
+ * The page of the settings window, with the style sheet put into it, because the install folder has no `design`
+ * folder.
  */
 export async function buildSettingsPage(repoRoot: string, outDir: string): Promise<void> {
-  const page = await readFile(join(repoRoot, 'hammerspoon', 'plugins', 'natsume-settings', 'settings.html'), 'utf8')
-  const style = await readFile(join(repoRoot, 'design', 'zhimo.css'), 'utf8')
+  const page = await readFile(join(repoRoot, 'extension', 'settings', 'window', 'page', 'settings.html'), 'utf8')
+  const style = await readFile(join(repoRoot, 'extension', 'design', 'zhimo.css'), 'utf8')
   const link = '<link rel="stylesheet" href="../../../design/zhimo.css">'
   if (!page.includes(link))
     throw new Error('The settings page does not link the style sheet as expected.')
@@ -208,8 +208,8 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   const windowHelper = join(dirname(entryFile), 'natsume-windows')
   await compile(join(bodySourceDir, 'windows.swift'), windowHelper)
   await copyFile(windowHelper, join(dirname(entryFile), 'natsume-input'))
-  // The player of her voice. It is the same source that Hammerspoon compiles on its own.
-  await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume', 'play.swift'), join(dirname(entryFile), 'natsume-play'))
+  // The player of her voice.
+  await compile(join(options.repoRoot, 'extension', 'voice', 'play.swift'), join(dirname(entryFile), 'natsume-play'))
   // The sensors of the desktop watchers: the application in front, camera and microphone in use, volume, theme.
   await compile(join(options.repoRoot, 'extension', 'watch', 'sense.swift'), join(dirname(entryFile), 'natsume-sense'))
   await compile(join(options.repoRoot, 'extension', 'watch', 'bar.swift'), join(dirname(entryFile), 'natsume-bar'))
@@ -217,16 +217,16 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   // Listening: the tip and dictation, and the three permissions. The listen process starts them.
   await compile(join(options.repoRoot, 'extension', 'listen', 'native', 'Tip.swift'), join(dirname(entryFile), 'natsume-tip'))
   await compile(join(options.repoRoot, 'extension', 'listen', 'native', 'Permission.swift'), join(dirname(entryFile), 'natsume-permission'))
-  await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume-desktop', 'out-probe.swift'), join(dirname(entryFile), 'natsume-out-probe'))
+  await compile(join(options.repoRoot, 'extension', 'watch', 'out-probe.swift'), join(dirname(entryFile), 'natsume-out-probe'))
   // The beat of the sound of the Mac. ScreenCaptureKit gives sound from macOS 13 on.
   await compile(join(options.repoRoot, 'extension', 'watch', 'beats.swift'), join(dirname(entryFile), 'natsume-beats'), '13.0')
-  // The words of a screenshot, read on this Mac. It is the same source that Hammerspoon compiles on its own.
-  await compile(join(options.repoRoot, 'hammerspoon', 'core', 'ocr.swift'), join(dirname(entryFile), 'natsume-ocr'))
-  // Reminders and calendar. It is the same source that Hammerspoon compiles on its own.
+  // The words of a screenshot, read on this Mac.
+  await compile(join(options.repoRoot, 'extension', 'watch', 'ocr.swift'), join(dirname(entryFile), 'natsume-ocr'))
+  // Reminders and calendar.
   const eventsApp = join(dirname(entryFile), 'natsume-events.app')
   await mkdir(join(eventsApp, 'Contents', 'MacOS'), { recursive: true })
   await writeFile(join(eventsApp, 'Contents', 'Info.plist'), EVENTS_PLIST)
-  await compile(join(options.repoRoot, 'hammerspoon', 'plugins', 'natsume-reminders', 'reminders.swift'), join(eventsApp, 'Contents', 'MacOS', 'natsume-events'))
+  await compile(join(options.repoRoot, 'extension', 'watch', 'reminders.swift'), join(eventsApp, 'Contents', 'MacOS', 'natsume-events'))
   await (options.signApp ?? signApp)(eventsApp)
   // The watch process runs this with `osascript`: the system "now playing".
   await copyFile(join(options.repoRoot, 'extension', 'watch', 'nowplaying.js'), join(dirname(entryFile), 'nowplaying.js'))

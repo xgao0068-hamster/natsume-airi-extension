@@ -93,7 +93,7 @@ describe('the lines are the same as the lines of the Hammerspoon encoder', () =>
 
   it('gives the bytes of the shared fixture for every command that it can make', async () => {
     const here = dirname(fileURLToPath(import.meta.url))
-    const text = await readFile(join(here, '..', '..', '..', 'hammerspoon', 'test', 'fixtures', 'control-lines.json'), 'utf8')
+    const text = await readFile(join(here, '..', '..', '..', 'extension', 'legacy-fixtures', 'test', 'fixtures', 'control-lines.json'), 'utf8')
     const { lines } = JSON.parse(text) as { lines: LineCase[] }
     const checked: string[] = []
     for (const entry of lines) {

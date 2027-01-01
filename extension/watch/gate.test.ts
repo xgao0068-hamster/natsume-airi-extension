@@ -139,7 +139,7 @@ describe('the gate: when she does not speak', () => {
 describe('the tables of the gate', () => {
   it('are those of gate.lua', async () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-    const source = await readFile(join(root, 'hammerspoon', 'plugins', 'natsume-desktop', 'gate.lua'), 'utf8')
+    const source = await readFile(join(root, 'extension', 'legacy-fixtures', 'plugins', 'natsume-desktop', 'gate.lua'), 'utf8')
     const table = (name: string) => new RegExp(`G\\.${name} = \\{([\\s\\S]*?)\\}`).exec(source)![1]!.replace(/--[^\n]*/g, '')
     const exempt = [...table('EXEMPT').matchAll(/(\w+) = true/g)].map(match => match[1])
     expect([...EXEMPT].sort()).toEqual(exempt.sort())

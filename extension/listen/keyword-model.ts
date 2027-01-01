@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
-import pins from '../../hammerspoon/plugins/natsume-listen/voice-models.json'
+import pins from './voice-models.json'
 
 export interface ModelPins {
   directory: string

@@ -31,7 +31,7 @@ import type { OutputVolume } from './wake-call'
 
 import { join } from 'node:path'
 
-import phrasesFile from '../../hammerspoon/plugins/natsume-listen/command-phrases.json'
+import phrasesFile from './command-phrases.json'
 
 import { createPool } from './asr/pool'
 import { nativeSenseVoice, nativeWhisper } from './asr/engines'

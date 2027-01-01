@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { LEGACY_DOMAIN, LEGACY_PREFIX, mergeLegacy, parseStored, STATE_KEYS } from './state'
 import { isActivation, parseBattery } from './system'
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'hammerspoon')
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'legacy-fixtures')
 
 describe('what the watchers keep', () => {
   it('reads the days where Hammerspoon keeps them', async () => {

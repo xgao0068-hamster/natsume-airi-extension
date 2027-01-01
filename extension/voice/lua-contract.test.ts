@@ -13,7 +13,7 @@ import { LINES, PATTERNS } from './ja'
 import { FISH_VOICE, SOVITS_VOICE } from './synth'
 import { SIMPLIFIED_CHARS } from './text'
 
-const natsume = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'hammerspoon', 'plugins', 'natsume')
+const natsume = join(dirname(fileURLToPath(import.meta.url)), '..', 'legacy-fixtures', 'plugins', 'natsume')
 const lua = (name: string) => readFile(join(natsume, name), 'utf8')
 
 describe('the line tables', () => {

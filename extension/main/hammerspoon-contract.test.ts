@@ -13,12 +13,12 @@ import { ACT_NAMES, resolveFaceName } from '../shared/performances'
 import { resolveBodyOwner } from './body-owner'
 
 /**
- * The Hammerspoon adapter (`hammerspoon/plugins/natsume`) is Lua. These tests keep it and the
- * extension from drifting apart. Each side reads the same fixture file:
- * the Lua specs check what the adapter writes, and this file checks that the extension accepts it.
+ * The Hammerspoon adapter (`hammerspoon/plugins/natsume`) is Lua. These tests keep the extension in line with
+ * it. They read frozen copies in `extension/legacy-fixtures`, taken at the tag `hammerspoon-last`: the fixture
+ * files are what the Lua specs checked the adapter against.
  */
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'hammerspoon')
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'legacy-fixtures')
 const fixtures = join(root, 'test', 'fixtures')
 
 async function readJson<T>(name: string): Promise<T> {

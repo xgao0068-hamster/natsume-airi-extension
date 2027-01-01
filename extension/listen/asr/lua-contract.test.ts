@@ -6,7 +6,7 @@ import { DEFAULT_RECOGNITION_CONFIG } from './config'
 import { whisperHint } from './recognizer'
 import { CONTEXT_CALL, CONTEXT_KEY } from './soniox'
 
-const lua = (name: string): string => readFileSync(new URL(`../../../hammerspoon/plugins/natsume-listen/${name}`, import.meta.url), 'utf8')
+const lua = (name: string): string => readFileSync(new URL(`../../legacy-fixtures/plugins/natsume-listen/${name}`, import.meta.url), 'utf8')
 
 describe('the same as Hammerspoon', () => {
   it('tells Soniox the same context', () => {
