@@ -812,6 +812,33 @@ describe('main layer: the control socket', () => {
     expect(t.win().visible).toBe(true)
   })
 
+  it('stays and is silent with a quiet that has no reason, also through a show (PRO-1590)', async () => {
+    const t = await startReady()
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true })
+    expect(t.win().visible).toBe(true)
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'say', text: 'hi' })).toEqual([{ v: 1, ok: false, reason: 'quiet' }])
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'show' })).toEqual([{ v: 1, ok: true }])
+    expect(t.win().visible).toBe(true)
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false })
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'say', text: 'hi' })).toEqual([{ v: 1, ok: true }])
+  })
+
+  it('comes out, still silent, with a show after a hide and a quiet (PRO-1590)', async () => {
+    const t = await startReady()
+    await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true })
+    await sendCommand(t.socketPath, { v: 1, type: 'show' })
+    expect(t.win().visible).toBe(true)
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'say', text: 'hi' })).toEqual([{ v: 1, ok: false, reason: 'quiet' }])
+  })
+
+  it.each(['dnd', 'meeting'])('says in the answer of a show that %s still hides her (PRO-1590)', async (reason) => {
+    const t = await startReady()
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason })
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'show' })).toEqual([{ v: 1, ok: true, blocked: reason }])
+    expect(t.win().visible).toBe(false)
+  })
+
   it('does not show the window after quiet ends when it was hidden before', async () => {
     const t = await startReady()
     await sendCommand(t.socketPath, { v: 1, type: 'hide' })
@@ -1530,6 +1557,8 @@ describe('main layer: an answer of the chat is read aloud (PRO-1585)', () => {
     await t.layer.start()
     t.win().fromStage({ v: 1, type: 'stage.ready' })
     t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    // The switch is on, as after the settings were read. The tests of the settings check the switch itself.
+    Reflect.set(t.layer, 'readAnswers', true)
     const socket = await readyChannel(t)
     const voice = () => t.voices.at(-1)!
     const say = async (content: string, id?: string) => {
@@ -3031,7 +3060,7 @@ describe('her voice', () => {
       expect(t.bubbles().at(-1)).toBe('打开 Safari 了。')
     })
 
-    it('makes a light curtsy in silence while the switch of her menu keeps her quiet', async () => {
+    it('does not react while the switch of her menu keeps her quiet', async () => {
       const t = await greeted('voice\n')
       t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
       const menu = t.children[0]!.sent.filter(message => message.type === 'body.menu-open').at(-1) as Extract<BodyInbound, { type: 'body.menu-open' }>
@@ -3047,7 +3076,7 @@ describe('her voice', () => {
       expect([t.children.length, t.voices.length]).toEqual([1, 1])
       const before = { said: t.said().length, bubbles: t.bubbles().length }
       call(t)
-      expect(played(t)).toEqual(['curtsyLight'])
+      expect(played(t)).toEqual([])
       expect(t.said()).toHaveLength(before.said)
       expect(t.bubbles()).toHaveLength(before.bubbles)
     })
@@ -3931,9 +3960,18 @@ describe('main layer: the settings', () => {
     expect(given.requests).toEqual([])
   })
 
-  it('reads by default, and stops when the switch is turned off (PRO-1585)', async () => {
+  it('does not read an answer, and asks for no Japanese, while no value is stored (PRO-1590)', async () => {
     const given = reading()
     const t = await withSettings('voice\nsettings\n', { channel: true, chatReading: given.ports }, '{}')
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    answer(await readyChannel(t), '今天是晴天。')
+    await flush()
+    expect(given.requests).toEqual([])
+  })
+
+  it('reads with the stored switch on, and stops when it is turned off (PRO-1585)', async () => {
+    const given = reading()
+    const t = await withSettings('voice\nsettings\n', { channel: true, chatReading: given.ports }, '{"voice.readChat":true}')
     t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
     const socket = await readyChannel(t)
     answer(socket, '今天是晴天。')

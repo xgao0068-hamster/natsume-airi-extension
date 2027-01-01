@@ -76,7 +76,8 @@ If you cannot verify that, leave it alone. Never remove a lock based on its age.
 
 `show`, `hide`, `home`, `size`, `say`, and `quiet` go to `~/Library/Application Support/natsume/natsume.sock`.
 "Open AIRI" on a failed question opens the app and then sends `open-chat`, which brings the chat window to the front.
-When she is not running, the command says so. "Bigger" and "smaller" move one step in the list
+`show`, `open-settings`, a question, and "Open AIRI" open AIRI by its bundle id when it does not run, wait at most
+20 seconds, and then send one time. When she is not running all the same, the command says so. "Bigger" and "smaller" move one step in the list
 0.6, 0.8, 1, 1.25, 1.5, 2. The socket has no query for the size, so the extension remembers the last
 size it sent; `home` does not change the size.
 

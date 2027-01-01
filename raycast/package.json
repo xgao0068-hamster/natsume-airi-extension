@@ -93,14 +93,14 @@
       "name": "quiet-natsume",
       "title": "让夏目安静",
       "subtitle": "夏目",
-      "description": "打开安静模式：夏目不再出气泡、不再有反应。",
+      "description": "安静：留在原地，不出声、没反应。",
       "mode": "no-view"
     },
     {
       "name": "unquiet-natsume",
       "title": "让夏目恢复",
       "subtitle": "夏目",
-      "description": "关掉安静模式，夏目恢复反应。",
+      "description": "关掉安静，夏目恢复反应。",
       "mode": "no-view"
     },
     {

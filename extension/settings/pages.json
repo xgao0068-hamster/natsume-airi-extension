@@ -65,9 +65,7 @@
         "id": "listen.always",
         "entries": [
           "listen.wake",
-          "listen.wakeIdle",
           "listen.wakeSense",
-          "listen.wakeReply",
           "listen.voiceprint",
           {
             "block": "listen.vp"
@@ -174,7 +172,7 @@
           }
         ],
         "name": "应用例外",
-        "note": "安静：不溜达、不主动开口，切走后补说；多陪：一小时多说两句"
+        "note": "不打扰：不溜达、不主动开口，切走后补说；多陪：一小时多说两句"
       },
       {
         "id": "osu",
@@ -192,15 +190,12 @@
         "id": "wechat",
         "entries": [
           "desktop.wechat",
-          "wechat.backlog",
-          "wechat.glance",
-          "wechat.report",
           "wechat.quiet",
           "wechat.night",
           "wechat.call"
         ],
         "name": "微信",
-        "note": "只看 Dock 上的未读数字，不读聊天内容",
+        "note": "只看微信是不是在前台、麦克风有没有在用，不读聊天内容",
         "sub": true
       },
       {

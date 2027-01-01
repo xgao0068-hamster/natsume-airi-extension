@@ -4,11 +4,11 @@ import type { AskErrorCode } from './lib/errors'
 import { Action, ActionPanel, Detail, List, Toast, openExtensionPreferences, showToast, useNavigation } from '@raycast/api'
 import { useRef, useState, useSyncExternalStore } from 'react'
 
-import { askDeps, controlTransport } from './env'
+import { askDeps, controlLaunch, controlTransport, openOfficialApp } from './env'
+import { launchAiri } from './lib/airi-launch'
 import { exceedsQuestionLimit } from './lib/ask'
 import { AskSession } from './lib/ask-session'
 import { openChatCommand, sendControl } from './lib/control'
-import { nodeExec } from './lib/exec-node'
 import { AFTER_SEND_NOTE, ASK_ERROR_TEXTS, ASK_TEXTS, PHASE_TEXTS, QUEUED_TEXT } from './lib/texts'
 
 /** The errors for which the official app is the thing to open. */
@@ -39,12 +39,17 @@ function renderMarkdown(state: AskViewState): string {
 }
 
 /**
- * Opens the official app by its name, and asks Natsume to bring the chat window to the front. It says so when
- * the app did not open.
+ * Opens the official app, and asks Natsume to bring the chat window to the front. It says so when the app did not
+ * open.
  */
 async function openAiri(): Promise<void> {
-  const result = await nodeExec('/usr/bin/open', ['-a', 'AIRI'], { timeoutMs: 10_000, maxBytes: 1000 })
-  if (result.code !== 0) {
+  const ports = controlLaunch()
+  try {
+    // An app that runs is brought to the front. One that does not is waited for, so that the chat can be asked.
+    if (await launchAiri(ports) === undefined)
+      await openOfficialApp()
+  }
+  catch {
     await showToast({ style: Toast.Style.Failure, title: ASK_TEXTS.openAiriFailed, message: ASK_TEXTS.openAiriFailedDetail })
     return
   }

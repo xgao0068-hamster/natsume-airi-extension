@@ -213,16 +213,15 @@ describe('what the page is told', () => {
     expect(keys(false)).toEqual(expect.arrayContaining(['reminders.eventAlert', 'reminders.eventMinutes']))
   })
 
-  it('marks only the six retired lines even after edits or disabling a line', () => {
+  it('leaves the six retired lines out of the table, also after edits or disabling a line', () => {
     const overrides = { 'notice.care.tired': '休息一下', 'notice.rough': '-', 'notice.late': '说过累' }
     const state = panelState({ 'desktop.lineOverrides': overrides }, facts)
     const lines = state.desktop.lines
     const retired = ['notice.rough', 'notice.care.tired', 'notice.care.upset', 'notice.care.unwell', 'notice.care.stress', 'notice.care.sleep']
-    expect(lines.filter(line => line.label.includes('当前不触发')).map(line => line.key)).toEqual(retired)
+    expect(lines.filter(line => retired.includes(line.key))).toEqual([])
     for (const { key, label } of lines)
-      expect(label).toBe(lineLabels[key as keyof typeof lineLabels] + (retired.includes(key) ? '（旧版，当前不触发）' : ''))
-    expect(lines.find(line => line.key === 'notice.care.tired')).toMatchObject({ text: '休息一下', off: false })
-    expect(lines.find(line => line.key === 'notice.rough')?.off).toBe(true)
+      expect(label).toBe(lineLabels[key as keyof typeof lineLabels])
+    expect(lines).toHaveLength(Object.keys(lineLabels).length - retired.length)
     const items = state.pages.flatMap(page => page.groups.flatMap(group => group.items))
     expect(items.find(item => item.key === 'desktop.focusMode')?.help).toContain('到点问你做到哪儿了')
   })

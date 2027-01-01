@@ -44,7 +44,7 @@ const example = (title: string, base: unknown, mine: unknown, theirs: unknown, n
 }
 
 const layout = '{\n  "apps": {"Example Editor": ["editor"], "Example Notes": ["notes"]},\n\n\n  "words": ["one"]\n}\n'
-const lines = '{\n  "description": "x",\n  "listen.wakeIdle": 8,\n  "listen.asr": "soniox"\n}\n'
+const lines = '{\n  "description": "x",\n  "listen.wakeEnd": 2,\n  "listen.asr": "soniox"\n}\n'
 const open = '{\n  "a": 1,\n\n  "b": 1\n'
 
 const EXAMPLES: Example[] = [
@@ -57,8 +57,8 @@ const EXAMPLES: Example[] = [
   example('both added the file, with different keys', '', { a: 1 }, { b: [{ deep: true }, { deep: false }] }),
   example('arrays are whole', { list: [1, 2] }, { list: [1, 2, 3] }, { list: [0, 1, 2] }),
   example('a clean merge of lines keeps the layout', layout, layout.replace('"editor"', '"editor", "code"'), layout.replace('["one"]', '["one", "two"]')),
-  example('settings.json is written one key on a line', lines, lines.replace('8', '12'), lines.replace('"soniox"', '"whisper"'), 'settings.json'),
-  example('settings.json with a conflict', lines, lines.replace('8', '12'), lines.replace('8', '20').replace('"soniox"', '"whisper"'), 'settings.json'),
+  example('settings.json is written one key on a line', lines, lines.replace('2', '1'), lines.replace('"soniox"', '"whisper"'), 'settings.json'),
+  example('settings.json with a conflict', lines, lines.replace('2', '1'), lines.replace('2', '3').replace('"soniox"', '"whisper"'), 'settings.json'),
   example('the old key of the description', { '说明': 'x', 'a.b': 1 }, { '说明': 'x', 'a.b': 2 }, { 'description': 'x', 'a.b': 1, 'c.d': { e: 'f' } }, 'settings.json'), // rename:keep-legacy
   example('a map inside settings.json', { 'desktop.appModes': { 'com.example.a': 'quiet' } }, { 'desktop.appModes': { 'com.example.a': 'more' } }, { 'desktop.appModes': { 'com.example.a': 'quiet', 'com.example.b': 'quiet' } }, 'settings.json'),
   example('not JSON, but the lines merge', open, open.replace('"a": 1', '"a": 2'), open.replace('"b": 1', '"b": 2')),

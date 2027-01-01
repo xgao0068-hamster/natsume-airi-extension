@@ -89,9 +89,10 @@ const retiredLines = new Set([
 
 export function lineList(overrides: Readonly<Record<string, string>>) {
   const labels = lineLabels as Record<string, string>
-  return LINE_TABLE.map(([key, text]) => {
+  // A retired line is not shown. Its text, if you changed it, stays in the file.
+  return LINE_TABLE.filter(([key]) => !retiredLines.has(key)).map(([key, text]) => {
     const own = overrides[key]
-    const label = (labels[key] ?? key) + (retiredLines.has(key) ? '（旧版，当前不触发）' : '')
+    const label = labels[key] ?? key
     return { key, label, default: text, text: own !== undefined && own !== '-' ? own : text, off: own === '-' }
   })
 }

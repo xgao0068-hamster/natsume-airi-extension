@@ -994,7 +994,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       case 'desktop.apps': { const off = VALUES['desktop.perApp'] === false, apps = d.apps || [];
         // 从哪来记的是那一行自己（第一个应用那一行；表空着时是「加一行」），「回到」落回那里（某台 Mac 黑盒 c3048c90 退回：以前都记「加一行」）
         const gate = from => off ? hintHtml('「按应用换方式」关着，这张表现在不起作用', goBtn('gate:desktop.perApp', from, '去打开')) : '';
-        return apps.map((a, i) => item(a.name, a.here ? a.id : a.id + ' · 这台没装', seg('app:' + a.id, a.mode, [['quiet', '安静'], ['normal', '照常'], ['more', '多陪']]) +
+        return apps.map((a, i) => item(a.name, a.here ? a.id : a.id + ' · 这台没装', seg('app:' + a.id, a.mode, [['quiet', '不打扰'], ['normal', '照常'], ['more', '多陪']]) +
             `<button class="btn" data-app-del="${esc(a.id)}">删</button>`, null, null, null, { off, hint: i === 0 ? gate('key:app:' + a.id) : '' })).join('') +
           item('加一行', d.pick ? '从「应用程序」里挑' : '从最近在前台的应用里挑', d.pick ? '<button class="btn" data-act="pickApp">选一个应用…</button>' : `<span class="sel"><select data-app-add="1"><option value="">选一个应用…</option>` +
             (d.recent || []).filter(r => !apps.some(a => a.id === r.id)).map(r => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('') + `</select></span>`,
@@ -1370,7 +1370,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       return;
     }
     if (t.classList.contains('num')) { const x = vnum(t); return post(x == null ? { type: 'bad', key: t.dataset.key, value: t.value } : { type: 'set', key: t.dataset.key, value: x }); }
-    if (t.tagName === 'SELECT' && t.dataset.appAdd) return t.value ? postApps(t.value, 'quiet') : undefined;   // 新加的先给「安静」
+    if (t.tagName === 'SELECT' && t.dataset.appAdd) return t.value ? postApps(t.value, 'quiet') : undefined;   // 新加的先给「不打扰」
     if (t.dataset.wf) return t.dataset.wf === 'kind' ? wKind(t.value) : wField(t.dataset.wf, t.value);   // 快捷轮盘右边：做什么、哪个动作 / 应用、网址、命令、名字
     if (t.tagName === 'SELECT' && t.dataset.key) return post({ type: 'set', key: t.dataset.key, value: t.value });
     if (t.dataset.vocab) return post({ type: 'vocab', section: t.dataset.vocab.split('.')[1], value: t.value });
