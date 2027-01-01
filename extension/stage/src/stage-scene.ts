@@ -355,95 +355,95 @@ function pixelsOf(source: CanvasImageSource & Picture): Pixels {
 }
 
 export class StageScene {
-  private readonly app: Application
-  private readonly bodyTurn = createBodyTurn(0)
+  protected readonly app: Application
+  protected readonly bodyTurn = createBodyTurn(0)
   /** She is turned from a side to speak. */
   private turnedToSpeak = false
-  private turnAfterHands = false
+  protected turnAfterHands = false
   /** The suite of the standing pose. It owns the yaw. */
-  private suite: Suite | undefined
+  protected suite: Suite | undefined
   /** The suites of the poses that are not standing, by pose, once their manifests are read. */
-  private readonly otherSuites = new Map<PoseId, Suite>()
-  private shown: Loaded | undefined
+  protected readonly otherSuites = new Map<PoseId, Suite>()
+  protected shown: Loaded | undefined
   /** The gestures that load now. */
-  private readonly gestureLoads = new Map<GestureName, Promise<void>>()
+  protected readonly gestureLoads = new Map<GestureName, Promise<void>>()
   /** When each loaded gesture was last on the screen or wanted. */
-  private readonly gestureUsedAt = new Map<GestureName, number>()
+  protected readonly gestureUsedAt = new Map<GestureName, number>()
   /** The gesture whose model loads for the action that is to start. */
   private pendingGesture: GestureName | undefined
   /** Counts what ends a gesture that still loads: another action, a stop, and a change of the body. */
-  private actionTicket = 0
+  protected actionTicket = 0
   /** When your hand was on her last. */
   private tappedAt = Number.NEGATIVE_INFINITY
   /** The pose that the body asks for now. The model of it shows as soon as it is loaded. */
-  private wantedPose: PoseId = 'standing'
-  private anchors: PoseAnchors | undefined
-  private geometry: PoseGeometry | undefined
-  private readonly crossfader = new Crossfader<Model>(new OpacityFilter())
+  protected wantedPose: PoseId = 'standing'
+  protected anchors: PoseAnchors | undefined
+  protected geometry: PoseGeometry | undefined
+  protected readonly crossfader = new Crossfader<Model>(new OpacityFilter())
   /** Carries the previous drawing into the next pose. See `handover.ts`. */
-  private readonly handover = createHandover<Model>()
+  protected readonly handover = createHandover<Model>()
   /** Keep drawing the old model until both the head limits and the blink are ready. */
-  private awaiting: { loaded: Loaded, crossfadeMs: number, at: number, lead: number } | undefined
-  private swapAt = Number.NEGATIVE_INFINITY
-  private swapDown = 0
+  protected awaiting: { loaded: Loaded, crossfadeMs: number, at: number, lead: number } | undefined
+  protected swapAt = Number.NEGATIVE_INFINITY
+  protected swapDown = 0
   /** Until then, a change of model belongs to a throw, and is quick. */
-  private quickFadeUntil = Number.NEGATIVE_INFINITY
+  protected quickFadeUntil = Number.NEGATIVE_INFINITY
   /** Counts the loads and the teardowns, so that a load that ends after a teardown knows it is stale. */
-  private generation = 0
-  private destroyed = false
+  protected generation = 0
+  protected destroyed = false
 
   /** The drawn area of the body, in the local space of the model. All directions share it. */
   private art: Rect | undefined
   /** The scale and the position that all directions share. */
-  private currentFit: { scale: number, x: number, y: number } | undefined
+  protected currentFit: { scale: number, x: number, y: number } | undefined
   /** The pivot of the models, in the canvas. All poses share the canvas. */
-  private pivot: { x: number, y: number } | undefined
+  protected pivot: { x: number, y: number } | undefined
   /** The drawn area in the window, and the face in it. */
-  private bodyRect: Rect | undefined
-  private faceRect: Rect | undefined
+  protected bodyRect: Rect | undefined
+  protected faceRect: Rect | undefined
 
-  private size: Size
-  private resolution: number
-  private mask: Mask
-  private lastShapeAt = Number.NEGATIVE_INFINITY
-  private lastMask: Mask | undefined
+  protected size: Size
+  protected resolution: number
+  protected mask: Mask
+  protected lastShapeAt = Number.NEGATIVE_INFINITY
+  protected lastMask: Mask | undefined
 
   /** The faces and the actions. See `performer.ts`. */
-  private readonly performer = createPerformer({ reducedMotion: prefersReducedMotion() })
-  private frame: PerformanceFrame = { values: {}, yaw: undefined, busy: 'none', body: {}, eyesHeld: false }
+  protected readonly performer = createPerformer({ reducedMotion: prefersReducedMotion() })
+  protected frame: PerformanceFrame = { values: {}, yaw: undefined, busy: 'none', body: {}, eyesHeld: false }
   /** The features that are drawn over her face: which of them show, and their pictures. See `drawn-face.ts`. */
-  private readonly drawnFace = createDrawnFace({ reducedMotion: prefersReducedMotion() })
+  protected readonly drawnFace = createDrawnFace({ reducedMotion: prefersReducedMotion() })
   private readonly drawnView = new DrawnFaceView()
-  private drawn: DrawnFrame | undefined
+  protected drawn: DrawnFrame | undefined
   /** The throw: what her body does from the launch to the landing. */
   private readonly flight = createFlight({ reducedMotion: prefersReducedMotion() })
-  private thrown: FlightFrame = { phase: undefined, art: undefined, drawn: false, values: {}, body: {}, yaw: undefined, lift: 0, airborne: false, active: false }
+  protected thrown: FlightFrame = { phase: undefined, art: undefined, drawn: false, values: {}, body: {}, yaw: undefined, lift: 0, airborne: false, active: false }
   /** The face, the action, and the throw together: what the models are written with. */
-  private values: ChannelValues = {}
+  protected values: ChannelValues = {}
   private readonly inertia = createInertia()
-  private push: Readonly<Inertia> = { side: 0, up: 0 }
+  protected push: Readonly<Inertia> = { side: 0, up: 0 }
   /** What the models of the air get in this frame, and the move that keeps her in place as one comes in. */
   private readonly airMotion = createAirMotion()
-  private airWrites: ReturnType<ReturnType<typeof createAirMotion>['step']> = {}
-  private readonly alignment = createAlignment()
+  protected airWrites: ReturnType<ReturnType<typeof createAirMotion>['step']> = {}
+  protected readonly alignment = createAlignment()
   /** How far each model is moved from the place of its pose, in canvas pixels. */
-  private readonly shifts = new WeakMap<Model, { x: number, y: number }>()
+  protected readonly shifts = new WeakMap<Model, { x: number, y: number }>()
   /** Keep the new lids closed even if the first frame arrives late. */
-  private blinkUntil = Number.NEGATIVE_INFINITY
+  protected blinkUntil = Number.NEGATIVE_INFINITY
   private airLoading = false
   private airUsedAt = Number.NEGATIVE_INFINITY
   /** The speed of the body in the air, for what the physics feels. */
-  private airSpeed = { x: 0, y: 0 }
-  private readonly hairSwing = createHairSwing({ reducedMotion: prefersReducedMotion() })
+  protected airSpeed = { x: 0, y: 0 }
+  protected readonly hairSwing = createHairSwing({ reducedMotion: prefersReducedMotion() })
   /** The speed of the window while she flies or is carried, for the hair. */
-  private windowSpeed = { x: 0, y: 0 }
+  protected windowSpeed = { x: 0, y: 0 }
   /** The head of the shown model at the last draw, in the window: now and at rest. */
-  private hairHead: { now: Point, rest: Point } | undefined
+  protected hairHead: { now: Point, rest: Point } | undefined
   /** What the bend of this frame was made of. */
-  private bendOf: { spec: DeformSpec, bend: number } | undefined
+  protected bendOf: { spec: DeformSpec, bend: number } | undefined
   /** The pose of the offline preview that shows the hair. */
   private preview: { name: HairPreviewName, at: number } | undefined
-  private previewPose: HairPreviewPose | undefined
+  protected previewPose: HairPreviewPose | undefined
   private readonly onPreview = (event: Event): void => {
     const name = (event as CustomEvent<unknown>).detail
     if (isHairPreviewName(name))
@@ -452,42 +452,42 @@ export class StageScene {
   }
 
   /** The bend of the figure now. */
-  private deform: Deform | undefined
-  private transfer: Point | undefined
+  protected deform: Deform | undefined
+  protected transfer: Point | undefined
   private readonly bend = createMeshBender()
   /** The points of each model as its last draw moved them. The hit mask follows them. */
-  private readonly captures = new WeakMap<Model, MeshCapture>()
+  protected readonly captures = new WeakMap<Model, MeshCapture>()
   /** Every model is in this container, so that the whole character can move. */
-  private readonly figure = new Container()
-  private figureNow: Readonly<FigureTransform> = IDENTITY
+  protected readonly figure = new Container()
+  protected figureNow: Readonly<FigureTransform> = IDENTITY
   /** The point that she turns and scales about now. */
   private figurePivot: Point = { x: 0, y: 0 }
-  private readonly symbols = createSymbols()
-  private readonly symbolView: SymbolView
-  private readonly reducedMotion = prefersReducedMotion()
+  protected readonly symbols = createSymbols()
+  protected readonly symbolView: SymbolView
+  protected readonly reducedMotion = prefersReducedMotion()
   /** The direction that an action asks for now. It comes before the yaw of the body. */
-  private actionYaw: number | undefined
+  protected actionYaw: number | undefined
   /** The make-do pose for being held, in the air, and landing. See `pose-motion.ts`. */
-  private readonly motion = createPoseMotion({ reducedMotion: prefersReducedMotion() })
+  protected readonly motion = createPoseMotion({ reducedMotion: prefersReducedMotion() })
   /** How she hangs while held, keeps her balance on a moving window, and swings on the seat under a window. */
   private readonly pendulum = createPendulum()
   private readonly balance = createBalance()
   private readonly seatSwing = createSeatSwing({ reducedMotion: prefersReducedMotion() })
-  private onBoard = false
-  private hang: { x: number, y: number } | undefined
-  private weight = { swing: 0, hang: 0, lean: 0, knee: 0 }
+  protected onBoard = false
+  protected hang: { x: number, y: number } | undefined
+  protected weight = { swing: 0, hang: 0, lean: 0, knee: 0 }
 
-  private poseValues = this.motion.step(0)
+  protected poseValues = this.motion.step(0)
   /** Her side and the frame of her step while the body moves her window along an edge. See `walk-view.ts`. */
-  private readonly walkView = createWalkView({ reducedMotion: prefersReducedMotion() })
-  private walkLook = this.walkView.step(0)
+  protected readonly walkView = createWalkView({ reducedMotion: prefersReducedMotion() })
+  protected walkLook = this.walkView.step(0)
   /** The directions of a walk were loaded, or could not be: her step is told from then on. */
-  private walkReady = false
+  protected walkReady = false
   /** How far her lean has taken her face to the side, in whole points. */
-  private faceShift = 0
+  protected faceShift = 0
   /** What a frame is made of, for the preview. It is off in the extension. See `frame-stats.ts`. */
-  private traceFrames = false
-  private readonly meter = createMeter({
+  protected traceFrames = false
+  protected readonly meter = createMeter({
     now: () => performance.now(),
     mark: (name, start, end) => {
       if (this.traceFrames && name === 'frame') {
@@ -514,21 +514,21 @@ export class StageScene {
   private readonly motionMeter = createMotionMeter()
   private readonly bodyGate = createSlowGate()
   private readonly allGate = createSlowGate()
-  private slowBody = false
-  private slowAll = false
+  protected slowBody = false
+  protected slowAll = false
   /** How fast her body went in the frame before, in screen pixels a second. */
-  private bodySpeed = Number.POSITIVE_INFINITY
+  protected bodySpeed = Number.POSITIVE_INFINITY
   /** She goes so slowly that the bend of the frame before serves this one too. */
-  private bendCalm = false
+  protected bendCalm = false
   /** The meshes of each model that are of her eyes and her mouth, by their names. */
   private readonly motionParts = new WeakMap<Model, MotionPart[]>()
   /** Nothing moves but her breath and the air: then the hit mask is looked at less often. */
-  private quiet = false
+  protected quiet = false
   /** The hit mask was looked at since it became quiet. */
   private lookedQuiet = false
   /** The account that is counted now for `stage-stats`, and what was true of the pace in the last frame. */
-  private ledger: Ledger | undefined
-  private moving: Readonly<Record<string, boolean>> = {}
+  protected ledger: Ledger | undefined
+  protected moving: Readonly<Record<string, boolean>> = {}
 
   /**
    * Counts for `ms` what she does, and gives the account of it. It draws nothing and wakes nothing, so that
@@ -581,7 +581,7 @@ export class StageScene {
   }
 
   /** When the stage draws. See `frame-loop.ts`. */
-  private readonly loop = createFrameLoop({
+  protected readonly loop = createFrameLoop({
     host: {
       requestFrame: callback => window.requestAnimationFrame(callback),
       cancelFrame: frame => window.cancelAnimationFrame(frame),
@@ -604,25 +604,25 @@ export class StageScene {
   })
 
   /** The pace that the last frame asked for. A faster one ends a sleep of the loop. */
-  private get pace(): Pace {
+  protected get pace(): Pace {
     return this.loop.pace
   }
 
-  private set pace(next: Pace) {
+  protected set pace(next: Pace) {
     this.loop.pace = next
   }
   private readonly breath = createBreath({ reducedMotion: prefersReducedMotion() })
-  private counterRoll: number | undefined
-  private breathFrame: Readonly<BreathFrame> | undefined
+  protected counterRoll: number | undefined
+  protected breathFrame: Readonly<BreathFrame> | undefined
   /** How she moves to a song or during a play. See `groove.ts`. */
-  private readonly groove = createGroove({ reducedMotion: prefersReducedMotion() })
-  private grooveFrame: GrooveFrame = { values: {}, body: {} }
+  protected readonly groove = createGroove({ reducedMotion: prefersReducedMotion() })
+  protected grooveFrame: GrooveFrame = { values: {}, body: {} }
   /** A play of osu! goes on: she draws less, and no more often than the rest rate. */
-  private gameMode = false
+  protected gameMode = false
   /** She is quiet, in a game, in do-not-disturb, or hidden, as the last message about her body said. */
-  private calm = false
-  private readonly shadowFade = createShadowFade()
-  private shadowOn = true
+  protected calm = false
+  protected readonly shadowFade = createShadowFade()
+  protected shadowOn = true
   private readonly onTexture = (event: Event): void => {
     const change = (event as CustomEvent<unknown>).detail
     if (!isTextureSwitch(change))
@@ -675,37 +675,37 @@ export class StageScene {
   }
 
   /** The skirt follows her late. See `cloth-swing.ts`. */
-  private readonly clothSwing = createClothSwing({ reducedMotion: prefersReducedMotion() })
-  private skirtOn = true
+  protected readonly clothSwing = createClothSwing({ reducedMotion: prefersReducedMotion() })
+  protected skirtOn = true
   /** Goes from the springs of the stage to the physics of the model and back, with no jump. */
-  private readonly skirtBlend = createSkirtBlend()
+  protected readonly skirtBlend = createSkirtBlend()
   /** The soft pieces of the hair and the clothes. See `soft.ts`. */
-  private readonly soft = createSoftBody({ reducedMotion: prefersReducedMotion() })
-  private readonly speedLines = createSpeedLines()
-  private streaksOn = true
-  private streaking = false
+  protected readonly soft = createSoftBody({ reducedMotion: prefersReducedMotion() })
+  protected readonly speedLines = createSpeedLines()
+  protected streaksOn = true
+  protected streaking = false
   /** A sneeze came out in this frame. */
-  private burst = false
+  protected burst = false
   private switchedAt = Number.NEGATIVE_INFINITY
-  private turnedFast = false
-  private tint = DAY_TINT
+  protected turnedFast = false
+  protected tint = DAY_TINT
   private lightOn = true
   private lightHour: number | undefined
   private lightAt = Number.NEGATIVE_INFINITY
-  private readonly governor = createGovernor()
+  protected readonly governor = createGovernor()
   /** The light on her hair and cloth. See `material-light.ts`. */
-  private readonly sheenOn: Record<SheenPart, boolean> = { hair: true, bow: true, skirt: true, back: true }
+  protected readonly sheenOn: Record<SheenPart, boolean> = { hair: true, bow: true, skirt: true, back: true }
   /** One clock for the whole scene, including both models in a turn. */
-  private sheenMs = SHEEN_FADE_MS
+  protected sheenMs = SHEEN_FADE_MS
   private readonly glint = createGlint()
   private glintNow = { amount: 0, sweep: 0 }
   /** The light of the model that is drawn now. */
   private sheenNow: SheenFrame | undefined
 
-  private frameTime = 0
-  private speech: { startedAt: number, durationMs: number } | undefined
+  protected frameTime = 0
+  protected speech: { startedAt: number, durationMs: number } | undefined
 
-  private constructor(private readonly options: StageSceneOptions, app: Application) {
+  private constructor(protected readonly options: StageSceneOptions, app: Application) {
     this.app = app
     this.size = options.size
     this.resolution = options.resolution
@@ -809,7 +809,7 @@ export class StageScene {
     }
   }
 
-  private async open(): Promise<void> {
+  protected async open(): Promise<void> {
     const suite = await this.openSuite(this.options.pose)
     this.suite = suite
 
@@ -834,7 +834,7 @@ export class StageScene {
    * done in steps with a frame between them, so that she does not stop while she is held; `atOnce` does it in one.
    * Its textures are on the graphics card when it is there.
    */
-  private loadAngle(suite: Suite, angle: MultiAngle, generation: number, atOnce = false): Promise<Loaded | undefined> {
+  protected loadAngle(suite: Suite, angle: MultiAngle, generation: number, atOnce = false): Promise<Loaded | undefined> {
     const already = suite.loaded.get(angle.switchId)
     // Pixi takes a texture off the card that was not drawn for long: it is decoded again before the model shows.
     if (already)
@@ -878,7 +878,7 @@ export class StageScene {
   }
 
   /** Times the parts of a model for the preview: its update, the new points of its meshes, and its draw. */
-  private meterModel(loaded: Loaded): void {
+  protected meterModel(loaded: Loaded): void {
     const internalModel = loaded.model.internalModel
     const renderer = internalModel.renderer as unknown as { doDrawModel?: unknown, _clippingManager?: object }
     this.meter.timeCalls(internalModel, 'update', 'model')
@@ -889,7 +889,7 @@ export class StageScene {
   }
 
   /** Hooks one model into the frame: the faces and actions, the switch parameter, the mouth, and the bend. */
-  private async prepare(loaded: Loaded, switchParameter: string, pause: () => Promise<void>): Promise<void> {
+  protected async prepare(loaded: Loaded, switchParameter: string, pause: () => Promise<void>): Promise<void> {
     const internalModel = loaded.model.internalModel
     const core = internalModel.coreModel
     // The ids of the model, for the loose ends of the hair and the skirt. Each direction has its own.
@@ -1200,7 +1200,7 @@ export class StageScene {
   }
 
   /** The glint of the bow goes by how fast the body and the head turn. */
-  private updateGlint(deltaMS: number): void {
+  protected updateGlint(deltaMS: number): void {
     const { shown } = this
     const angles = shown?.sheen?.angles
     const head = angles ? angles.body + angles.x * 0.5 : 0
@@ -1281,7 +1281,7 @@ export class StageScene {
   }
 
   /** Moves the springs of the skirt by what her waist and her window do. */
-  private updateCloth(): void {
+  protected updateCloth(): void {
     const body = this.bodyRect
     // Nothing draws the springs in the low tier, so they rest and ask for no frames.
     if (!body || this.calm || !this.skirtOn || !this.shown?.cloth || !this.rates.extras) {
@@ -1332,7 +1332,7 @@ export class StageScene {
   }
 
   /** Moves the pendulum of the hair by what the head did. It is for the next frame. */
-  private updateHair(): void {
+  protected updateHair(): void {
     const head = this.restHead()
     const seen = this.hairHead
     if (!head || !seen)
@@ -1351,7 +1351,7 @@ export class StageScene {
   }
 
   /** From the points of a model to where they are in the window, before the figure moves. */
-  private toFigure(model: Model): { a: number, b: number, c: number, d: number, tx: number, ty: number } {
+  protected toFigure(model: Model): { a: number, b: number, c: number, d: number, tx: number, ty: number } {
     const internalModel = model.internalModel
     const { CanvasOriginX, CanvasOriginY, PixelsPerUnit } = internalModel.coreModel.getModel().canvasinfo
     // The units of the model grow upward, and the canvas grows downward.
@@ -1443,7 +1443,7 @@ export class StageScene {
   }
 
   /** Whether every texture of a model is on the graphics card. */
-  private onCard(loaded: Loaded): boolean {
+  protected onCard(loaded: Loaded): boolean {
     const { CONTEXT_UID } = this.app.renderer as Renderer
     return loaded.model.textures.every(texture => texture.baseTexture._glTextures[CONTEXT_UID] !== undefined)
   }
@@ -1452,7 +1452,7 @@ export class StageScene {
    * Gives the textures of a model to the graphics card, one in a step. A model that is hidden is not drawn, so its
    * texture would go up at its first frame, and the change of pose would stop for that upload.
    */
-  private async upload(loaded: Loaded, pause: () => Promise<void>): Promise<void> {
+  protected async upload(loaded: Loaded, pause: () => Promise<void>): Promise<void> {
     try {
       for (const texture of loaded.model.textures) {
         await pause()
@@ -1476,7 +1476,7 @@ export class StageScene {
    * Her three-quarter directions stay on the card, so that a walk after a long rest turns through them at once.
    * Her sides go up again while a three-quarter one shows.
    */
-  private keepTurnModels(): void {
+  protected keepTurnModels(): void {
     const { count } = (this.app.renderer as Renderer).textureGC
     for (const { angle, model } of this.suite?.loaded.values() ?? []) {
       if (Math.abs(angle.yawDeg) !== WALK_VIEW.turnStepDeg)
@@ -1487,7 +1487,7 @@ export class StageScene {
   }
 
   /** While she is away from standing, the standing front stays on the card: she comes back to it in a move. */
-  private keepStanding(): void {
+  protected keepStanding(): void {
     const { state } = this.motion
     const front = this.suite?.loaded.get(0)
     if (!front || state === 'standing' || state === 'sitting')
@@ -1548,7 +1548,7 @@ export class StageScene {
   }
 
   /** Measures the first direction and works out one placement for all directions of the standing pose. */
-  private fitAndPlace(): void {
+  protected fitAndPlace(): void {
     const model = this.shown?.model
     if (!model)
       return
@@ -1579,7 +1579,7 @@ export class StageScene {
   }
 
   /** The pose offsets align their heads with the standing art, so they share its keep-clear region. */
-  private updateFaceRegion(): void {
+  protected updateFaceRegion(): void {
     const { bodyRect, currentFit, pivot, anchors } = this
     if (!bodyRect || !currentFit || !pivot)
       return
@@ -1595,7 +1595,7 @@ export class StageScene {
     return poseFit(fit, headOffsetOf(this.anchors, pose))
   }
 
-  private placeModel(loaded: Loaded): void {
+  protected placeModel(loaded: Loaded): void {
     const fit = this.fitOf(loaded.pose)
     if (!fit)
       return
@@ -1604,7 +1604,7 @@ export class StageScene {
     loaded.model.position.set(fit.x + fit.scale * (shift?.x ?? 0), fit.y + fit.scale * (shift?.y ?? 0))
   }
 
-  private placeAll(): void {
+  protected placeAll(): void {
     for (const loaded of this.allLoaded())
       this.placeModel(loaded)
   }
@@ -1620,7 +1620,7 @@ export class StageScene {
   }
 
   /** Works out the seat line and the grip point in the window, and tells the page when they changed. */
-  private updateGeometry(): void {
+  protected updateGeometry(): void {
     const fit = this.currentFit
     const pivot = this.pivot
     if (!this.anchors || !fit || !pivot || !this.art)
@@ -1671,13 +1671,13 @@ export class StageScene {
   }
 
   /** How far down the head of a pose is while it stands on the standing feet, in the window. */
-  private headDrop(pose: PoseId | undefined): number {
+  protected headDrop(pose: PoseId | undefined): number {
     const { anchors, currentFit } = this
     return pose && anchors && currentFit ? headDropOf(anchors, pose) * currentFit.scale : 0
   }
 
   /** The bend that the pose on the screen takes. */
-  private get shownDeform(): Deform | undefined {
+  protected get shownDeform(): Deform | undefined {
     return this.headDrop(this.shown?.pose) ? undefined : this.deform
   }
 
@@ -1713,7 +1713,7 @@ export class StageScene {
    * and the hit mask use. The hit mask reads the meshes where they are drawn, so it moves with her. Her figure, which the
    * main layer stands on the ground, stays as it is.
    */
-  private applyFigure(): void {
+  protected applyFigure(): void {
     const { bodyRect, geometry, size } = this
     const pose = this.shown?.pose ?? 'standing'
     const support: Support = pose === 'sit' ? 'seat' : pose === 'carry' ? 'grip' : this.thrown.airborne ? 'air' : 'feet'
@@ -1835,7 +1835,7 @@ export class StageScene {
   }
 
   /** What the physics of the models feels of the figure and the flight. It is for the next frame. */
-  private updateInertia(): void {
+  protected updateInertia(): void {
     const head = this.restHead()
     if (!head)
       return
@@ -1850,7 +1850,7 @@ export class StageScene {
   }
 
   /** Where her head is at rest. The heads of all poses are at the standing head, apart from that of a squat. */
-  private restHead(pose: PoseId = this.shown?.pose ?? 'standing'): HeadBox | undefined {
+  protected restHead(pose: PoseId = this.shown?.pose ?? 'standing'): HeadBox | undefined {
     const { bodyRect, anchors, currentFit, pivot } = this
     if (!bodyRect)
       return undefined
@@ -1864,7 +1864,7 @@ export class StageScene {
     return headBox(bodyRect, { x: at(top).x, top: at(top).y, eye: at(eye).y, chin: at(chin).y })
   }
 
-  private drawSymbols(): void {
+  protected drawSymbols(): void {
     const active = this.symbols.step(this.frameTime)
     const head = active.length > 0 ? this.restHead() : undefined
     const marks = head
@@ -1907,7 +1907,7 @@ export class StageScene {
     return this.lastMask ? maskContains(this.lastMask, x, y) : false
   }
 
-  private visibleModels(): Model[] {
+  protected visibleModels(): Model[] {
     const models: Model[] = []
     for (const loaded of this.allLoaded()) {
       if (loaded.model.visible)
@@ -1959,7 +1959,7 @@ export class StageScene {
   }
 
   /** Measures how fast the points of her meshes go on the screen, as they were drawn in this frame. */
-  private measureMotion(deltaMS: number, nowMs: number): void {
+  protected measureMotion(deltaMS: number, nowMs: number): void {
     this.motionMeter.begin()
     /** The model that the fastest mesh of each part is of. */
     const of: Partial<Record<MotionPart, Model>> = {}
@@ -2005,7 +2005,7 @@ export class StageScene {
   }
 
   /** Fills the mask from the meshes that are drawn now and tells the page. It runs after the frame is drawn. */
-  private updateShape(force = false): void {
+  protected updateShape(force = false): void {
     const now = performance.now()
     // The first look of a quiet time comes soon: the move before it may have ended after the last one.
     const interval = this.quiet && this.lookedQuiet ? restShapeIntervalMs : shapeIntervalMs
@@ -2174,7 +2174,7 @@ export class StageScene {
    * are a blink and the slow move of her weight, which the rest rate draws well. So is what moves no point by a
    * pixel of the screen in a frame: the springs of `REST_WHEN_BODY_SLOW`, and an idle motion.
    */
-  private updateFrameRate(): void {
+  protected updateFrameRate(): void {
     const still = this.motion.state === 'standing' || this.motion.state === 'sitting'
     // A move to a song is slow and goes on for long, so the rest rate draws it, with what it stirs up.
     const grooving = this.groove.awake
@@ -2217,7 +2217,7 @@ export class StageScene {
   }
 
   /** How often she may draw now, and whether the extras are on. */
-  private get rates(): Readonly<Rates> {
+  protected get rates(): Readonly<Rates> {
     const rates = RATES[this.governor.tier]
     // During a play, limit movement and frame rate. Only the governor changes the light.
     return this.gameMode
@@ -2263,16 +2263,16 @@ export class StageScene {
   }
 
   /** The yaw that her body holds: that of the body, and partly to you while she speaks from a side. */
-  private bodyYaw(): number {
+  protected bodyYaw(): number {
     return speakingYaw(this.bodyTurn.yawDeg, this.speech !== undefined, this.motion.state === 'standing')
   }
 
   /** The yaw that she shows: her side while she walks, else what an action asks for, else that of the body. */
-  private shownYaw(): number {
+  protected shownYaw(): number {
     return this.walkLook.yawDeg ?? this.actionYaw ?? this.bodyYaw()
   }
 
-  private turnToYaw(): void {
+  protected turnToYaw(): void {
     const suite = this.suite
     if (!suite || this.destroyed)
       return
@@ -2290,7 +2290,7 @@ export class StageScene {
   }
 
   /** Shows the model of the pose that the body asks for. A pose that is not loaded yet shows when its load ends. */
-  private async showWantedPose(): Promise<void> {
+  protected async showWantedPose(): Promise<void> {
     const pose = this.wantedPose
     const suite = pose === 'standing' ? this.suite : this.otherSuites.get(pose)
     if (!suite || this.destroyed)
@@ -2336,7 +2336,7 @@ export class StageScene {
   }
 
   /** Keep a full frame at the bottom even when a slow frame crosses the deadline. */
-  private easeHandover(deltaMs: number): void {
+  protected easeHandover(deltaMs: number): void {
     const now = this.frameTime
     this.swapDown = swapWeight(now - this.swapAt, 0)
     const pending = this.awaiting
@@ -2443,7 +2443,7 @@ export class StageScene {
     this.updateFrameRate()
   }
 
-  private updateCrossfade(deltaMs: number): void {
+  protected updateCrossfade(deltaMs: number): void {
     if (this.crossfader.step(deltaMs))
       this.lastShapeAt = Number.NEGATIVE_INFINITY
   }
@@ -2453,7 +2453,7 @@ export class StageScene {
   // ---------------------------------------------------------------------------
 
   /** Loads the suite of a gesture, hidden. A gesture that did not load shows as its move of the head only. */
-  private loadGesture(name: GestureName): Promise<void> {
+  protected loadGesture(name: GestureName): Promise<void> {
     const pending = this.gestureLoads.get(name)
     if (pending)
       return pending
@@ -2483,7 +2483,7 @@ export class StageScene {
   // The poses of the air
   // ---------------------------------------------------------------------------
 
-  private airReady(): boolean {
+  protected airReady(): boolean {
     return AIR_POSE_IDS.every(id => (this.otherSuites.get(id)?.loaded.size ?? 0) > 0)
   }
 
@@ -2491,7 +2491,7 @@ export class StageScene {
    * Loads the three models of the air, hidden, one after another, as she is picked up. A flight that starts before
    * they are all there, or after one failed, goes with the make-do pose. The next time she is picked up tries again.
    */
-  private async loadAir(): Promise<void> {
+  protected async loadAir(): Promise<void> {
     if (this.airLoading || this.airReady())
       return
     this.airLoading = true
@@ -2515,7 +2515,7 @@ export class StageScene {
   }
 
   /** Releases the models of the air a while after she is back on her feet, so that they cost nothing at rest. */
-  private releaseAir(): void {
+  protected releaseAir(): void {
     if (this.airLoading)
       return
     const suites = AIR_POSE_IDS.flatMap(id => this.otherSuites.get(id) ?? [])
@@ -2541,7 +2541,7 @@ export class StageScene {
   }
 
   /** Releases the gestures that were not on the screen for a while, and all but the last one that is off it. */
-  private releaseGestures(): void {
+  protected releaseGestures(): void {
     const now = performance.now()
     const idle: Array<{ name: GestureName, usedAt: number }> = []
     for (const name of GESTURE_NAMES) {
@@ -2580,7 +2580,7 @@ export class StageScene {
   }
 
   /** The pose for the body and the gesture of this moment. */
-  private updateWantedPose(): void {
+  protected updateWantedPose(): void {
     const front = (this.suite?.selector.current.switchId ?? 0) === 0
     const pose = wantedBodyPose(this.motion.state, this.frame.gesture?.name, front, this.thrown)
     if (pose === this.wantedPose)
