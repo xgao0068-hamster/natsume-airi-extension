@@ -73,6 +73,7 @@ export interface SettingsActions {
   values?: (all: Values) => void
   menuFile?: (text: string | undefined) => void
   voice: (choice: VoiceChoice) => void
+  readAnswers?: (on: boolean) => void
   size: (scale: number) => void
   hidden: (hidden: boolean) => void
   muted: (muted: boolean) => void
@@ -603,6 +604,7 @@ export class Settings {
     this.actions.values?.(all)
     this.actions.desk(deskConfig(all))
     this.actions.voice(voiceChoice(all))
+    this.actions.readAnswers?.(effective(all, 'voice.readChat') === true)
     this.applied = all
   }
 

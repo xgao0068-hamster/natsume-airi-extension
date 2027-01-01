@@ -22,12 +22,13 @@ import { pathToFileURL } from 'node:url'
 
 import { AIRI_CHAT_STATES } from '../shared'
 import { runProgram } from '../settings/run'
+import { KEY_SERVICES } from '../settings/panel'
 import { createGit } from '../sync/git'
 import { switchedOff } from '../sync/schedule'
 import { logsDirectory } from './local-log'
 import { systemClock } from './ports'
 import { fillAiriChatComposer, focusAiriChatComposer, prepareAiriChat } from './airi-chat'
-import { readAiriChatState } from './airi-chat-state'
+import { readAiriChatState, readAiriOfficialVoice } from './airi-chat-state'
 import { installSessionGuard, removeSessionGuard } from './airi-session-guard'
 import { utilityChildHandle } from './body-child'
 import { countAnimationFrames, FRAMES_COUNT_MS, FRAMES_SETTLE_MS } from './official-frames'
@@ -435,6 +436,28 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     }
   }
 
+  /** Reads in the official main page whether the official voice is on. Only a fixed word comes back. */
+  async function readOfficialVoice(): Promise<'on' | 'off' | 'unknown'> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const renderer = rendererUrl()
+      const main = BrowserWindow.getAllWindows().find(window => isMainPage(window, renderer))
+      if (!main)
+        return 'unknown'
+      const late = new Promise<'unknown'>((resolve) => {
+        timer = setTimeout(() => resolve('unknown'), 1200)
+      })
+      const word: unknown = await Promise.race([main.webContents.executeJavaScript(`(${readAiriOfficialVoice.toString()})()`), late])
+      return word === 'on' || word === 'off' ? word : 'unknown'
+    }
+    catch {
+      return 'unknown'
+    }
+    finally {
+      clearTimeout(timer)
+    }
+  }
+
   async function openOfficialChat(current: () => boolean, activateHost: () => void): Promise<boolean> {
     const renderer = rendererUrl()
     const character = BrowserWindow.getAllWindows().find(window => isMainPage(window, renderer))
@@ -693,6 +716,15 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
         screen.removeListener('display-removed', screens)
         screen.removeListener('display-metrics-changed', screens)
       }
+    },
+    chatReading: {
+      // `net.fetch` goes through the proxy of the system, as her voice does.
+      fetch: (url, init) => electron.net.fetch(url, init),
+      readKey: async () => {
+        const out = await runProgram('/usr/bin/security', ['find-generic-password', '-s', KEY_SERVICES.deepseek, '-a', 'hammerspoon', '-w'])
+        return out.code === 0 ? out.stdout.trim() || undefined : undefined
+      },
+      officialVoice: readOfficialVoice,
     },
     channel: {
       readConfigText: () => readFile(join(app.getPath('userData'), 'server-channel-config.json'), 'utf8'),

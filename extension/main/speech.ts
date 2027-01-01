@@ -5,6 +5,7 @@
  * The text of a line and the name of an application are never logged.
  */
 import type { ControlCommand, VoiceEvent } from '../shared'
+import type { ReadingEnd } from './chat-reading'
 import type { MovedItem } from './moved'
 import type { Clock, Logger } from './ports'
 import type { SpawnVoice, VoiceEventMessage } from './voice-child'
@@ -76,6 +77,8 @@ interface Line {
   sender: number
   text: string
   aboutMeeting: boolean
+  /** Only for a reading of an answer of the chat. It is told how the line ended. */
+  done?: (end: ReadingEnd) => void
 }
 
 /** The line that she says when Raycast opened an application, as `raycast-open.lua` had it. */
@@ -87,6 +90,7 @@ export class Speech {
   private settings: VoiceSettings = { ...DEFAULT_VOICE_SETTINGS }
   private readonly lines = new Map<number, Line>()
   private count = 0
+  private bubbles = 0
   /** The line whose bubble is up, and the line whose sound moves the mouth. */
   private bubbleOf: number | undefined
   private mouthOf: number | undefined
@@ -174,7 +178,51 @@ export class Speech {
 
   /** A bubble of somebody else: a sound that starts later does not bring the old text back. */
   bubbleChanged(): void {
+    this.bubbles += 1
     this.bubbleOf = undefined
+  }
+
+  /** It changes with each bubble. */
+  get bubbleMark(): number {
+    return this.bubbles
+  }
+
+  /** It changes with each line of hers. */
+  get lineMark(): number {
+    return this.count
+  }
+
+  /**
+   * Says the Japanese of an answer whose bubble is up already. The bubble is not shown again now. When it is
+   * still that bubble (`bubbleMark`), it stays until the sound is over. The caller has checked that she may
+   * be heard.
+   */
+  read(text: string, japanese: string, bubbleMark: number, waitMs: number, done: (end: ReadingEnd) => void): void {
+    const id = ++this.count
+    this.lines.set(id, { sender: 0, text, aboutMeeting: false, done })
+    if (bubbleMark === this.bubbles)
+      this.bubbleOf = id
+    const sent = this.supervisor?.send({ v: 1, type: 'voice.say', id, text, japanese, waitMs })
+    if (!sent) {
+      this.lines.delete(id)
+      done('silent')
+    }
+  }
+
+  /** Stops the reading of an answer. Another line of hers goes on. */
+  stopReading(): void {
+    for (const [id, line] of [...this.lines]) {
+      if (!line.done)
+        continue
+      // A newer line stopped this one in the voice process already.
+      if (id === this.count)
+        this.supervisor?.send({ v: 1, type: 'voice.stop' })
+      this.lines.delete(id)
+      if (this.bubbleOf === id)
+        this.bubbleOf = undefined
+      this.endMouth(id)
+      line.done('stopped')
+    }
   }
 
   /**
@@ -333,16 +381,24 @@ export class Speech {
           this.options.bubble(line.text, Math.max(2500, Math.min(60_000, message.durationMs + 800)))
           this.bubbleOf = message.id
         }
-        this.options.publish({ event: 'speaking', id: line.sender, ms: message.durationMs })
+        // A reading has no sender to tell.
+        if (!line.done)
+          this.options.publish({ event: 'speaking', id: line.sender, ms: message.durationMs })
         return
       case 'voice.ended':
         this.lines.delete(message.id)
         this.endMouth(message.id)
-        this.options.publish({ event: 'spoke', id: line.sender })
+        if (line.done)
+          line.done('spoken')
+        else
+          this.options.publish({ event: 'spoke', id: line.sender })
         return
       case 'voice.silent':
         this.lines.delete(message.id)
-        this.options.publish({ event: 'silent', id: line.sender })
+        if (line.done)
+          line.done('silent')
+        else
+          this.options.publish({ event: 'silent', id: line.sender })
     }
   }
 
@@ -357,8 +413,10 @@ export class Speech {
     const lost = [...this.lines]
     this.lines.clear()
     for (const [id, line] of lost) {
-      this.options.publish({ event: this.mouthOf === id ? 'spoke' : 'silent', id: line.sender })
+      if (!line.done)
+        this.options.publish({ event: this.mouthOf === id ? 'spoke' : 'silent', id: line.sender })
       this.endMouth(id)
+      line.done?.('stopped')
     }
   }
 }

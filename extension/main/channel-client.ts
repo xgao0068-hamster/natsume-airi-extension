@@ -49,6 +49,8 @@ export type ChannelState = 'idle' | 'connecting' | 'authenticating' | 'announcin
 export interface AssistantMessage {
   /** At most `LIMITS.textChars` characters. */
   text: string
+  /** What tells this answer apart from another with the same text, when the app gives it. */
+  id?: string
 }
 
 export interface ChannelClientOptions {
@@ -155,6 +157,13 @@ export function assistantText(data: unknown): string | undefined {
   }
   text = recoveredSpeech(text, message) ?? text
   return text.length > 0 ? truncateText(text, LIMITS.textChars) : undefined
+}
+
+/** The id or the time of the message, when it has one. */
+function answerId(data: unknown): { id?: string } {
+  const message = (data as { message: { id?: unknown, createdAt?: unknown } }).message
+  const id = message.id ?? message.createdAt
+  return typeof id === 'number' || (typeof id === 'string' && id !== '') ? { id: String(id).slice(0, 128) } : {}
 }
 
 export function createChannelClient(options: ChannelClientOptions): ChannelClient {
@@ -360,7 +369,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
           return
         const text = assistantText(frame.data)
         if (text !== undefined)
-          options.onAssistantMessage({ text })
+          options.onAssistantMessage({ text, ...answerId(frame.data) })
         return
       }
       case 'output:gen-ai:chat:tool-call':

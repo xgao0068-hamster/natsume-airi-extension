@@ -12,6 +12,8 @@ import type { MovedItem } from './moved'
 import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
 import type { SummonState } from './raycast-greet'
 import type { ChatFill } from './airi-chat'
+import type { ChatReadingPorts } from './chat-reading'
+import type { AssistantMessage } from './channel-client'
 import type { ReactionState, ReactionStep } from './reactions'
 import type { SettingsActions, SettingsDeps } from './settings'
 import type { DisplayPort, StageWindowPort } from './stage-window'
@@ -38,6 +40,7 @@ import { Roaming } from './life/roaming'
 import { Listen } from './listen'
 import { MouseGate } from './mouse-gate'
 import { readMoved } from './moved'
+import { ChatReader } from './chat-reading'
 import { OfficialWindowHider } from './official-windows'
 import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
@@ -128,6 +131,8 @@ export interface MainLayerDeps {
   }
   /** The settings and their window. Without it they stay with Hammerspoon. */
   settings?: SettingsDeps
+  /** Reading an answer of the chat aloud (PRO-1585). It needs her voice. Without it there is only the bubble. */
+  chatReading?: ChatReadingPorts
   /** Listening (the item `listen`). It needs her voice and the settings. */
   listen?: {
     movedPath: string
@@ -342,6 +347,9 @@ export class MainLayer {
   /** The voice switch that the sender of the control socket told last. */
   private senderMuted: boolean | undefined
   private speech: Speech | undefined
+  private reader: ChatReader | undefined
+  /** The switch "read the answers aloud". It is not known while the settings are moved and not yet read. */
+  private readAnswers: boolean | undefined
   private desk: Desk | undefined
   private listen: Listen | undefined
   /** The `listen.*` settings as last read: the listen process starts after the settings. */
@@ -611,6 +619,7 @@ export class MainLayer {
         publish: event => this.control?.publishVoice(event),
         gaveUp: () => this.partStopped('voice'),
       })
+      this.startReader(this.speech)
       this.menuMoved = moved.has('menu-own')
       this.earsMoved = moved.has('listen')
       await this.speech.start()
@@ -626,6 +635,33 @@ export class MainLayer {
     catch (error) {
       this.deps.logger.warn(logLine('voice-start-failed', { error: errorName(error) }))
     }
+  }
+
+  /** The answers of the chat are read aloud by her voice. */
+  private startReader(speech: Speech): void {
+    const ports = this.deps.chatReading
+    if (!ports)
+      return
+    const clock = guardClock(this.deps.clock, this.guard, 'chat-reading-timer')
+    this.reader = new ChatReader({
+      ...ports,
+      clock,
+      logger: this.deps.logger,
+      host: {
+        allowed: () => this.mayRead(),
+        bubbleMark: () => speech.bubbleMark,
+        lineMark: () => speech.lineMark,
+        say: (bubble, japanese, mark, waitMs, done) => speech.read(bubble, japanese, mark, waitMs, done),
+        stop: () => speech.stopReading(),
+        ...(this.deps.readOfficialChatState ? { chatState: this.deps.readOfficialChatState } : {}),
+      },
+    })
+  }
+
+  /** An answer may be read aloud now. Without settings that were moved here, the switch is on. */
+  private mayRead(): boolean {
+    return !this.disposed && this.readAnswers !== false && !this.quiet && !this.inGame && this.effectiveVisible()
+      && this.speech !== undefined && !this.speech.silenced && this.speech.taken().includes('voice')
   }
 
   /** The card of choices is shown here, for the sender and for the watchers. */
@@ -673,11 +709,15 @@ export class MainLayer {
       const moved = await readMoved(deps.movedPath, this.deps.readText)
       if (!moved.has('settings') || !await deps.checkAssets() || this.disposed)
         return
+      // A switch that you turned off must not be passed by before the file is read.
+      this.readAnswers = false
       this.settings = new Settings(deps, this.settingsActions(), this.deps.logger)
       // Only a confirmed absence permits defaults. A failed handoff or read
       // leaves the desk gated until settings supply a valid snapshot.
-      if (await this.settings.start() === 'absent' && !this.disposed)
+      if (await this.settings.start() === 'absent' && !this.disposed) {
+        this.readAnswers = true
         this.allowBeats(true)
+      }
     }
     catch (error) {
       this.deps.logger.warn(logLine('settings-start-failed', { error: errorName(error) }))
@@ -711,10 +751,15 @@ export class MainLayer {
         publish: event => this.control?.publishListen(event) ?? false,
         recording: (busy, mic) => {
           this.speech?.ownListening(busy)
+          if (busy)
+            this.reader?.cancel()
           this.desk?.ownRecording(busy, mic)
           this.accompany.refresh()
         },
-        quiet: holdMs => this.speech?.command(holdMs === undefined ? { v: 1, type: 'voice-stop' } : { v: 1, type: 'voice-hold', durationMs: holdMs }),
+        quiet: (holdMs) => {
+          this.reader?.cancel()
+          this.speech?.command(holdMs === undefined ? { v: 1, type: 'voice-stop' } : { v: 1, type: 'voice-hold', durationMs: holdMs })
+        },
         alone: {
           turn: name => this.turnAlone(name),
           react: (kind, text, feedback) => this.reactAlone(kind, text, feedback),
@@ -764,6 +809,8 @@ export class MainLayer {
     else if (command === 'mute' || command === 'unmute') {
       this.answerMute(command === 'mute')
       this.speech?.setMuted(command === 'mute')
+      if (command === 'mute')
+        this.reader?.cancel()
       this.settings?.localChanged()
     }
     else if (command === 'settings') {
@@ -798,11 +845,18 @@ export class MainLayer {
       },
       menuFile: text => this.ownMenu?.fileRead(text),
       voice: choice => this.speech?.choose(choice),
+      readAnswers: (on) => {
+        this.readAnswers = on
+        if (!on)
+          this.reader?.cancel()
+      },
       size: scale => run({ v: 1, type: 'size', scale }),
       hidden: hidden => run({ v: 1, type: hidden ? 'hide' : 'show' }),
       muted: (muted) => {
         this.answerMute(muted)
         this.speech?.setMuted(muted)
+        if (muted)
+          this.reader?.cancel()
       },
       // A default is not told: the sender would take it for a choice, and drop its own.
       local: () => ({ scale: this.scale, muted: this.speech?.mutedKnown ? this.speech.muted : this.ownMuted, hidden: !this.wantVisible }),
@@ -904,7 +958,11 @@ export class MainLayer {
           fullscreen: this.fullscreen,
         }),
         quiet: (reason, on) => this.setDeskQuiet(reason, on),
-        meeting: on => this.speech?.ownMeeting(on),
+        meeting: (on) => {
+          this.speech?.ownMeeting(on)
+          if (on)
+            this.reader?.cancel()
+        },
         music: (event) => {
           if (!this.disposed)
             this.accompany.song(event)
@@ -913,6 +971,8 @@ export class MainLayer {
           if (!this.disposed) {
             this.accompany.game(state)
             this.syncGameMouse()
+            if (this.inGame)
+              this.reader?.cancel()
           }
         },
         beat: (beat) => {
@@ -1056,6 +1116,7 @@ export class MainLayer {
     this.desk?.stop()
     this.choices?.stop()
     this.settings?.stop()
+    this.reader?.cancel()
     this.speech?.stop()
     this.supervisor?.stop()
     this.channel?.stop()
@@ -1797,6 +1858,7 @@ export class MainLayer {
   private resetReaction(keepControlSpeech = false): void {
     this.reaction = freshReactionState()
     this.clearFaceTimers()
+    this.reader?.cancel()
     if (keepControlSpeech && this.speechSource === 'control')
       return
     this.clearSpeechTimer()
@@ -1835,7 +1897,7 @@ export class MainLayer {
     }
   }
 
-  private handleAssistantMessage(text: string): void {
+  private handleAssistantMessage({ text, id }: AssistantMessage): void {
     if (this.disposed || this.quiet || !this.window)
       return
     // Only counts and names go to the log. The text does not.
@@ -1849,12 +1911,35 @@ export class MainLayer {
       return
     this.director.attend()
     this.clearFaceTimers()
-    this.runReaction(steps)
+    // The same answer is read one time. It is shown as before, and the reading that may run is left alone.
+    if (this.reader?.repeated(id)) {
+      this.runReaction(this.speech?.speaking ? steps.filter(step => step.kind !== 'speech') : steps)
+      return
+    }
+    // A new answer: the reading of the old one stops.
+    this.reader?.cancel()
+    const bubble = steps.find(step => step.kind === 'bubble')?.text
+    if (!this.reader || bubble === undefined || !this.mayRead()) {
+      this.runReaction(steps)
+      return
+    }
+    // Her mouth goes with the real sound, and not with the guess from the characters.
+    if (this.speechSource === 'answer') {
+      this.clearSpeechTimer()
+      this.postToStage({ v: 1, type: 'speech.stop' })
+    }
+    this.runReaction(steps.filter(step => step.kind !== 'speech'))
+    this.reader.read(bubble, text, () => {
+      if (!this.disposed && !this.quiet)
+        this.runReaction(steps.filter(step => step.kind === 'speech'))
+    })
   }
 
   private handleToolCall(): void {
     if (this.disposed || this.quiet || !this.window)
       return
+    // A tool call is a part of a new turn.
+    this.reader?.cancel()
     this.director.attend()
     const steps = planToolCall(this.reaction, this.deps.clock.now())
     this.deps.logger.info(logLine('chat-tool-call', { shown: steps.length > 0 }))
@@ -2053,6 +2138,8 @@ export class MainLayer {
         const muted = this.gateMuted(command.muted)
         this.answerMute(muted)
         this.speech?.command({ ...command, muted })
+        if (muted || command.listening || command.meeting)
+          this.reader?.cancel()
         // A recording began or ended.
         this.accompany.refresh()
         return
@@ -2061,6 +2148,8 @@ export class MainLayer {
       case 'voice-hold':
       case 'voice-config':
       case 'app-open-hold':
+        if (command.type === 'voice-stop' || command.type === 'voice-hold')
+          this.reader?.cancel()
         this.speech?.command(command)
         return
       // These are handled before this switch, also without a window that is ready.
@@ -2098,6 +2187,7 @@ export class MainLayer {
       case 'hide':
         this.roaming?.cancel()
         this.wantVisible = false
+        this.reader?.cancel()
         if (this.speech?.speaking) {
           this.speech.interrupt()
           this.postToStage({ v: 1, type: 'bubble.hide' })
@@ -2682,7 +2772,7 @@ export class MainLayer {
       guard: this.guard,
       port: channel.port,
       extensionVersion: channel.extensionVersion,
-      onAssistantMessage: message => this.handleAssistantMessage(message.text),
+      onAssistantMessage: message => this.handleAssistantMessage(message),
       onToolCall: () => this.handleToolCall(),
       // A lost connection shows no error. The mouth stops, and the reaction starts clean after the reconnect.
       onDisconnected: () => this.resetReaction(true),
