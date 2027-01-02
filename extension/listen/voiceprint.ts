@@ -325,6 +325,14 @@ export class Voiceprint {
     job.line = undefined
     this.update()
     tip.thinking('在算声纹…')
+    // The recorder goes on through a change of microphone: the last sentence may be of two.
+    const changed = await this.device() !== job.device
+    if (this.job !== job)
+      return
+    if (changed) {
+      this.finish(false, '录到一半换了麦克风，还用原来的，再录一次')
+      return
+    }
     let vectors: (number[] | null)[]
     try {
       vectors = await embed(paths.model, VOICEPRINT_LINES.map((_, index) => join(paths.recordings, `${index + 1}.wav`)))

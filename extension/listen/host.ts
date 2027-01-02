@@ -4,8 +4,8 @@
  *
  * One program owns the key and the microphone. They are used only while the main layer says that the
  * extension has `listen` (`listen.active`), and this process can do all of it: the helpers are built, the
- * models are on disk, and the microphone and Input Monitoring are permitted. When a helper ends three times,
- * or the main layer no longer answers, they are let go of, and Hammerspoon takes them back.
+ * models are on disk, and the microphone and Input Monitoring are permitted. When the main layer no longer
+ * answers, they are let go of. A helper that ends is started again, and the voice page says so.
  *
  * The log never has words, a title, a device name, or an application name.
  */
@@ -16,7 +16,6 @@ import type { Fetch } from './asr/models'
 import type { Spawn } from './asr/process'
 import type { AudioFiles } from './asr/recognizer'
 import type { OpenSocket } from './asr/soniox'
-import type { Engine } from './asr/types'
 import type { BankFs } from './asr/voicebank'
 import type { ClientDeps } from './deepseek'
 import type { SpawnRecorder } from './mic'
@@ -35,7 +34,6 @@ import phrasesFile from './command-phrases.json'
 
 import { createPool } from './asr/pool'
 import { nativeSenseVoice, nativeWhisper } from './asr/engines'
-import { HelperError } from './asr/helper'
 import { createModels } from './asr/models'
 import { createRecognizer } from './asr/recognizer'
 import { createVoiceBank } from './asr/voicebank'
@@ -66,8 +64,10 @@ import { createWakeSplit } from './wake-word'
 export const ALIVE_SECONDS = 4
 /** While it cannot listen, it looks again this often: you may have permitted it in System Settings. */
 export const POLL_SECONDS = 10
-/** A recognition program that ended this often in a row gives `listen` back. */
-export const ENGINE_EXITS = 3
+
+const KEYS = '按键小程序'
+const TIP = '提示小程序'
+const MEETING_APP = '会议软件的小程序'
 
 export interface HelperPaths {
   /** `natsume-speech`. */
@@ -90,10 +90,11 @@ export interface ListenSystem {
   remove: (path: string) => void
   run: Run
   spawnRecorder: SpawnRecorder
-  spawnKeys: (line: (line: string) => void, gaveUp: () => void) => Helper
-  spawnTip: (line: (line: string) => void, gaveUp: () => void) => Helper
+  /** `retrying`: see `keep-helper.ts`. */
+  spawnKeys: (line: (line: string) => void, retrying: (on: boolean) => void) => Helper
+  spawnTip: (line: (line: string) => void, retrying: (on: boolean) => void) => Helper
   /** Whether a meeting application runs, at once and at each change. Returns how to stop. */
-  watchMeetingApp: (on: (open: boolean) => void, gaveUp: () => void) => () => void
+  watchMeetingApp: (on: (open: boolean) => void, retrying: (on: boolean) => void) => () => void
   /** For the recognition programs. */
   spawn: Spawn
   openSocket: OpenSocket
@@ -135,7 +136,8 @@ export function startHost(system: ListenSystem) {
   /** The main layer says that the extension has `listen`. */
   let wanted = false
   let running = false
-  let broken: string | undefined
+  /** The helpers that ended and are not back yet. */
+  const retrying = new Set<string>()
   let modelProblem: string | undefined = '正在查模型'
   let vocabularyLoaded = false
   let reduceMotion = false
@@ -150,6 +152,7 @@ export function startHost(system: ListenSystem) {
   let built = false
   let tipHelper: TipHelper | undefined
   let keys: Helper | undefined
+  let stopKeysRetry: (() => void) | undefined
   let stopMeetingApp: (() => void) | undefined
   let stopWatchFiles: (() => void) | undefined
   let stopPoll: (() => void) | undefined
@@ -320,6 +323,8 @@ export function startHost(system: ListenSystem) {
     log,
     config: () => config.listen,
     reduceMotion: () => reduceMotion,
+    // A command must not run while its card cannot be seen.
+    hidden: () => retrying.has(TIP),
     skills: () => reminders.skills,
     pick: picker.pick,
     command: command => send({ v: 1, type: 'listen.command', command: command.slice(0, 64) }),
@@ -348,54 +353,22 @@ export function startHost(system: ListenSystem) {
     },
   })
 
-  /** An engine that counts how often its program ended. */
-  function watched(engine: Engine): Engine {
-    let exits = 0
-    const ended = (): void => {
-      exits += 1
-      if (exits >= ENGINE_EXITS)
-        giveUp('识别小程序连着退出三次')
-    }
-    return {
-      id: engine.id,
-      mib: engine.mib,
-      get loaded() {
-        return engine.loaded
-      },
-      missing: () => engine.missing(),
-      warm: () => engine.warm().catch((error: unknown) => {
-        if (error instanceof HelperError && error.reason === 'exit')
-          ended()
-        throw error
-      }),
-      recognize: async (path, options) => {
-        const heard = await engine.recognize(path, options)
-        if (heard.detail === 'exit')
-          ended()
-        else if (heard.error === undefined)
-          exits = 0
-        return heard
-      },
-      unload: () => engine.unload(),
-    }
-  }
-
   const pool = createPool({ time, log })
-  const senseVoice = watched(nativeSenseVoice({
+  const senseVoice = nativeSenseVoice({
     spawn: system.spawn,
     time,
     program: system.helpers.speech,
     modelDir: () => models.path('asr'),
     language: () => config.recognition.svLang,
     check: () => models.problem('asr'),
-  }))
-  const whisper = watched(nativeWhisper({
+  })
+  const whisper = nativeWhisper({
     spawn: system.spawn,
     time,
     program: system.helpers.whisper,
     model: () => models.path('whisper'),
     check: () => models.problem('whisper'),
-  }))
+  })
   const bank = createVoiceBank({
     config: () => config.bank,
     now: () => system.time.now(),
@@ -493,15 +466,13 @@ export function startHost(system: ListenSystem) {
     micChanged?.()
     report()
   }
-  ears.mic.onGaveUp = () => giveUp(ears.mic.status().permissionDenied ? '没有麦克风权限' : '录音进程连着退出三次')
+  ears.mic.onDenied = () => void check()
   built = true
 
   // ---- state --------------------------------------------------------------
 
   /** Why it cannot do all of `listen` now. */
   function missing(): string | undefined {
-    if (broken)
-      return broken
     if (Object.values(system.helpers).some(path => !system.exists(path)))
       return '小程序没编出来'
     if (!vocabularyLoaded)
@@ -537,7 +508,7 @@ export function startHost(system: ListenSystem) {
     const asr = await models.problem('asr')
     return {
       permissions: permissions.rows(),
-      status: ears.wake.statusText(),
+      status: running && retrying.size > 0 ? `${[...retrying].join('、')}正在重试` : ears.wake.statusText(),
       why: missing() ?? '',
       active: running,
       error: pageError ?? '',
@@ -574,13 +545,13 @@ export function startHost(system: ListenSystem) {
     void state()
   }
 
-  function giveUp(why: string): void {
-    if (broken)
-      return
-    broken = why
-    log('listen.giveup', { why })
-    // Not inside the call of the part that failed.
-    system.time.after(0, update)
+  function setRetrying(name: string, on: boolean): void {
+    if (on)
+      retrying.add(name)
+    else
+      retrying.delete(name)
+    log('helper.retry', { name, on })
+    void state()
   }
 
   /** Looks at the permissions and the models, and again later while something is missing. */
@@ -600,7 +571,7 @@ export function startHost(system: ListenSystem) {
           return
         apply()
         await state()
-        if (!disposed && !broken && missing() !== undefined && !stopPoll) {
+        if (!disposed && missing() !== undefined && !stopPoll) {
           stopPoll = system.time.after(POLL_SECONDS, () => {
             stopPoll = undefined
             void check()
@@ -617,10 +588,16 @@ export function startHost(system: ListenSystem) {
     if (!event || !running)
       return
     if ('permission' in event) {
-      // A new key program: a release of the old one never comes.
-      talk.stop()
-      if (!event.permission)
-        giveUp('输入监控授权后要重开 AIRI')
+      if (!event.permission) {
+        // It does not look again by itself: a new one does. What you did not give, `check` finds.
+        keys?.stop()
+        setRetrying(KEYS, true)
+        stopKeysRetry = system.time.after(POLL_SECONDS, startKeys)
+        void check()
+      }
+      else if (retrying.has(KEYS)) {
+        setRetrying(KEYS, false)
+      }
     }
     else if (event.talk === 'down') {
       talk.down()
@@ -634,12 +611,24 @@ export function startHost(system: ListenSystem) {
     report()
   }
 
+  function startKeys(): void {
+    keys = system.spawnKeys(onKeyLine, (on) => {
+      // The release of the old one never comes.
+      if (on)
+        talk.stop()
+      setRetrying(KEYS, on)
+    })
+    keys.send(TALK_ON)
+  }
+
   function start(): void {
     running = true
+    retrying.clear()
     const helper: TipHelper = createTipHelper(
-      (line, gaveUp) => system.spawnTip(line, () => {
-        gaveUp()
-        giveUp('提示小程序连着退出三次')
+      (line, ended) => system.spawnTip(line, (on) => {
+        if (on)
+          ended()
+        setRetrying(TIP, on)
       }),
       system.time,
       {
@@ -658,11 +647,15 @@ export function startHost(system: ListenSystem) {
       },
     )
     tipHelper = helper
-    keys = system.spawnKeys(onKeyLine, () => giveUp('按键小程序连着退出三次'))
-    keys.send(TALK_ON)
+    startKeys()
     // Until the first word of the watcher, a meeting application counts as open.
     ears.wake.setMeetingApp(true)
-    stopMeetingApp = system.watchMeetingApp(open => ears.wake.setMeetingApp(open), () => giveUp('会议软件的小程序连着退出三次'))
+    stopMeetingApp = system.watchMeetingApp(open => ears.wake.setMeetingApp(open), (on) => {
+      // Without the watcher one counts as open, as at the start.
+      if (on)
+        ears.wake.setMeetingApp(true)
+      setRetrying(MEETING_APP, on)
+    })
     ears.wake.arm()
     reminders.refresh()
     void engines.warm()
@@ -676,6 +669,7 @@ export function startHost(system: ListenSystem) {
     running = false
     stopMeetingApp?.()
     stopMeetingApp = undefined
+    stopKeysRetry?.()
     keys?.stop()
     keys = undefined
     talk.stop()

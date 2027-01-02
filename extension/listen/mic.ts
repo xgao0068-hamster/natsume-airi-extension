@@ -5,8 +5,9 @@
  * The process runs while the name call needs it, while somebody records, and for `LINGER_SECONDS` after a
  * recording when the name call is off. One segment is written at a time, by priority.
  *
- * After three exits in a row, or when the microphone is not permitted, the process stays off and `gaveUp`
- * tells the owner to hand `listen` back to Hammerspoon. Nothing here runs a timer while it is idle.
+ * The recorder follows the default microphone by itself, and waits while there is none. A process that ended
+ * is started again after `RETRY_SECONDS`, for as long as the name call needs it. Nothing here runs a timer
+ * while it is idle.
  *
  * The log never has a wake word, a device name, or the arguments of the process.
  */
@@ -20,11 +21,8 @@ export const LINGER_SECONDS = 60
 export const SETTLE = { start: 8, ready: 0.3, stop: 2 }
 /** A segment that did not end this long after its limit counts as failed. */
 export const REC_GRACE_SECONDS = 30
-/** A process that cannot start is tried again after these, then after the last one again and again. */
-export const START_RETRY_SECONDS = [5, 15, 60] as const
-/** After an exit of its own, the process is started again after this long. */
-export const EXIT_RETRY_SECONDS = 10
-export const MAX_EXITS = 3
+/** A helper that ended is started again after these, then after the last one again and again. */
+export const RETRY_SECONDS = [5, 15, 60] as const
 export const DEFAULT_MAX_SECONDS = 60
 
 export type MicOwner = 'keys' | 'dictation' | 'ask' | 'voiceprint' | 'callNatsume' | 'confirmation' | 'chat'
@@ -104,7 +102,8 @@ export interface OpenOptions {
 
 export type OpenResult = { ok: true, segment: Segment } | { ok: false, error: string }
 
-export type ProcessState = 'off' | 'starting' | 'up' | 'failed'
+/** `waiting`: there is no microphone. */
+export type ProcessState = 'off' | 'starting' | 'up' | 'waiting' | 'failed'
 export type WakeState = 'off' | 'loading' | 'up' | 'failed'
 
 export interface MicStatus {
@@ -117,8 +116,6 @@ export interface MicStatus {
   permissionDenied: boolean
   linger: boolean
   hard: boolean
-  /** The default microphone, as the recorder reports it. */
-  device?: string
 }
 
 export interface MicDeps {
@@ -155,8 +152,8 @@ export class Microphone {
   onChange: (() => void) | undefined
   /** The process was stopped or ended. */
   onStopped: ((why: string) => void) | undefined
-  /** The process stays off now: `listen` should go back to Hammerspoon. */
-  onGaveUp: (() => void) | undefined
+  /** The recorder says that the microphone is not permitted. */
+  onDenied: (() => void) | undefined
 
   private readonly deps: MicDeps
   private process: RecorderProcess | undefined
@@ -176,11 +173,8 @@ export class Microphone {
   private stopLinger: (() => void) | undefined
   private stopSpeakWait: (() => void) | undefined
   private stopRetry: (() => void) | undefined
-  private stopStartRetry: (() => void) | undefined
-  private startFailures = 0
-  private exits = 0
-  private dead = false
-  private device: string | undefined
+  /** Ends and failed starts since the recorder was last ready. */
+  private failures = 0
   private micOn = false
   private silent = false
   private permissionDenied = false
@@ -208,11 +202,6 @@ export class Microphone {
     return this.stopSpeakWait !== undefined
   }
 
-  /** It stays off until the listen process starts again. */
-  gaveUp(): boolean {
-    return this.dead
-  }
-
   status(): MicStatus {
     return {
       state: this.state,
@@ -223,7 +212,6 @@ export class Microphone {
       permissionDenied: this.permissionDenied,
       linger: this.stopLinger !== undefined,
       hard: this.hard,
-      device: this.device,
     }
   }
 
@@ -274,7 +262,7 @@ export class Microphone {
         this.deps.holdVoice(SETTLE.stop)
     }
     this.micOn = false
-    this.state = this.dead ? 'failed' : 'off'
+    this.state = 'off'
     this.resetProcessState()
     this.dropSegments(endWhy ?? '进程停了')
     this.onStopped?.(why)
@@ -286,56 +274,30 @@ export class Microphone {
     if (this.micOn)
       this.deps.holdVoice(SETTLE.stop)
     this.micOn = false
-    this.state = 'off'
     this.resetProcessState()
     this.deps.log('mic.exit', { code: info.code ?? undefined, started: !info.startFailed })
-    // Counted before the segments are told, so that an owner that asks again at once sees the result.
-    const wasDead = this.dead
-    if (info.startFailed && !this.permissionDenied)
-      this.startFailed()
-    else
-      this.exited()
+    // Before the segments are told, so that an owner that asks again at once starts it at once.
+    this.retryLater()
     this.dropSegments(info.startFailed ? '录音进程起不来' : '录音进程意外退出')
     this.onStopped?.('录音进程退了')
-    if (this.dead && !wasDead)
-      this.onGaveUp?.()
     this.changed()
   }
 
-  private exited(): void {
-    this.exits += 1
-    if (this.permissionDenied || this.exits >= MAX_EXITS) {
-      this.state = 'failed'
-      this.dead = true
-      this.deps.log('mic.fail', { why: this.permissionDenied ? '没有麦克风权限' : '连着退出三次' })
-      return
-    }
+  /** Nobody presses a key for the name call: while it is on, the next start comes by itself. */
+  private retryLater(): void {
+    this.state = 'failed'
+    this.failures += 1
     this.stopRetry?.()
-    this.stopRetry = this.deps.time.after(EXIT_RETRY_SECONDS, () => {
+    this.stopRetry = undefined
+    if (!this.wakeWant || this.hard)
+      return
+    const seconds = RETRY_SECONDS[Math.min(this.failures, RETRY_SECONDS.length) - 1]!
+    this.stopRetry = this.deps.time.after(seconds, () => {
       this.stopRetry = undefined
+      if (this.state === 'failed' && !this.process)
+        this.state = 'off'
       this.sync()
     })
-  }
-
-  /** It never ran, so the microphone was not opened: trying again is cheap. */
-  private startFailed(): void {
-    this.state = 'failed'
-    this.startFailures += 1
-    this.deps.log('mic.fail', { why: '录音进程起不来', n: this.startFailures })
-    // It is tried again all the same, but the owner hears that it does not come.
-    if (this.startFailures === MAX_EXITS)
-      this.onGaveUp?.()
-    this.stopStartRetry?.()
-    this.stopStartRetry = undefined
-    if (this.wakeWant && !this.hard) {
-      const seconds = START_RETRY_SECONDS[Math.min(this.startFailures, START_RETRY_SECONDS.length) - 1]!
-      this.stopStartRetry = this.deps.time.after(seconds, () => {
-        this.stopStartRetry = undefined
-        if (this.state === 'failed' && !this.process)
-          this.state = 'off'
-        this.sync()
-      })
-    }
   }
 
   private handleLine(text: string): void {
@@ -351,20 +313,26 @@ export class Microphone {
 
     if (typeof line.ready === 'number') {
       this.state = 'up'
-      this.exits = 0
-      this.startFailures = 0
+      this.failures = 0
+      this.permissionDenied = false
       if (this.micOn)
         this.deps.holdVoice(SETTLE.ready)
       this.deps.log('mic.ready', { ms: line.ready, aec: this.micOn })
     }
-    else if (typeof line.device === 'string') {
-      const before = this.device
-      this.device = line.device
-      // The recorder opens the default microphone and does not follow a change by itself.
-      if (before !== undefined && before !== line.device) {
-        this.deps.log('mic.device')
-        this.restart('换了麦克风')
-      }
+    else if (typeof line.reopen === 'string') {
+      // Another microphone or format: the speakers are set up again, as at a start.
+      this.state = 'starting'
+      this.silent = false
+      if (this.micOn)
+        this.deps.holdVoice(SETTLE.start)
+      this.deps.log('mic.reopen', { why: line.reopen })
+    }
+    else if (line.waiting === true) {
+      this.state = 'waiting'
+      this.silent = false
+      if (this.micOn)
+        this.deps.holdVoice(SETTLE.ready)
+      this.deps.log('mic.waiting')
     }
     else if (typeof line.wakeReady === 'number') {
       this.wakeState = 'up'
@@ -398,8 +366,10 @@ export class Microphone {
     }
     else if (typeof line.error === 'string') {
       this.deps.log('mic.error', { error: line.error })
-      if (line.error === 'permission')
+      if (line.error === 'permission') {
         this.permissionDenied = true
+        this.onDenied?.()
+      }
     }
     else if (typeof line.warn === 'string') {
       this.deps.log('mic.warn', { warn: line.warn })
@@ -450,7 +420,7 @@ export class Microphone {
   private start(): boolean {
     if (this.process)
       return true
-    if (this.state === 'failed' || this.dead)
+    if (this.state === 'failed')
       return false
     const aec = this.deps.aec()
     const args = ['--clip-dir', this.deps.clipDir, '--wake', 'off', '--aec', aec ? 'on' : 'off', ...this.deps.wakeArgs()]
@@ -467,7 +437,8 @@ export class Microphone {
       },
     })
     if (!process) {
-      this.startFailed()
+      this.deps.log('mic.fail', { why: '录音进程起不来' })
+      this.retryLater()
       this.changed()
       return false
     }
@@ -475,10 +446,9 @@ export class Microphone {
     this.state = 'starting'
     this.silent = false
     this.wakeSent = false
-    this.device = undefined
     this.micOn = aec
-    this.stopStartRetry?.()
-    this.stopStartRetry = undefined
+    this.stopRetry?.()
+    this.stopRetry = undefined
     if (this.micOn)
       this.deps.holdVoice(SETTLE.start)
     this.deps.log('mic.start', { aec })
@@ -489,7 +459,7 @@ export class Microphone {
   /** Opens, closes, or switches the name call of the process, as things stand. */
   sync(): void {
     const need = this.current !== undefined || this.segments.size > 0 || this.stopLinger !== undefined || (this.wakeWant && !this.hard)
-    if (!need || this.dead) {
+    if (!need) {
       this.stopSpeakWait?.()
       this.stopSpeakWait = undefined
       if (this.process)
@@ -514,8 +484,8 @@ export class Microphone {
       }
       this.stopSpeakWait?.()
       this.stopSpeakWait = undefined
-      // A start that failed while nobody waited for the name call has no retry: try once now.
-      if (this.state === 'failed' && this.startFailures > 0 && !this.stopStartRetry && this.wakeWant && !this.hard)
+      // An end while nobody waited for the name call has no retry: try once now.
+      if (this.state === 'failed' && !this.stopRetry && this.wakeWant && !this.hard)
         this.state = 'off'
       this.start()
     }
@@ -556,17 +526,15 @@ export class Microphone {
     this.sync()
   }
 
-  /** The words, the sensitivity, the voiceprint, or the microphone changed. */
+  /** The words, the sensitivity, or the voiceprint changed, or the Mac woke. */
   restart(why = '重开'): void {
-    if (this.dead)
-      return
     if (this.wakeState === 'failed') {
       this.wakeState = 'off'
       this.wakeWhy = undefined
     }
     if (this.state === 'failed') {
       this.state = 'off'
-      this.exits = 0
+      this.failures = 0
     }
     if (this.current || this.segments.size > 0) {
       this.pendingRestart = why
@@ -577,8 +545,8 @@ export class Microphone {
   }
 
   open(owner: MicOwner, options: OpenOptions = {}): OpenResult {
-    if (this.dead)
-      return { ok: false, error: '麦克风进程停用了' }
+    if (this.state === 'waiting')
+      return { ok: false, error: '没有麦克风' }
     const priority = PRIORITY[owner]
     if (this.current && this.current.priority > priority)
       return { ok: false, error: `麦克风正给「${OWNER_LABELS[this.current.owner]}」用` }
@@ -604,10 +572,9 @@ export class Microphone {
     }
     this.stopLinger?.()
     this.stopLinger = undefined
-    if (this.state === 'failed') {
+    // A key press does not wait for the retry.
+    if (this.state === 'failed')
       this.state = 'off'
-      this.exits = 0
-    }
     if (!this.start())
       return { ok: false, error: '麦克风进程起不来' }
     this.segments.set(id, segment)
@@ -640,19 +607,15 @@ export class Microphone {
   dispose(): void {
     this.stopRetry?.()
     this.stopRetry = undefined
-    this.stopStartRetry?.()
-    this.stopStartRetry = undefined
     this.wakeWant = false
     this.wakeDetect = false
     this.hard = false
     this.pendingRestart = undefined
     this.stopProcess('停插件')
-    this.startFailures = 0
-    this.exits = 0
+    this.failures = 0
     this.state = 'off'
     this.wakeState = 'off'
     this.wakeWhy = undefined
     this.permissionDenied = false
-    this.dead = false
   }
 }

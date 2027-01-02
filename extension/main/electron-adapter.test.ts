@@ -271,7 +271,7 @@ describe('the official character window, known by the address of its page', () =
     const state = { url, visible: true, destroyed: false, hides: 0 }
     const window = {
       id,
-      webContents: { getURL: () => state.url, executeJavaScript: async () => 0 },
+      webContents: { getURL: () => state.url, executeJavaScript: vi.fn(async () => 0) },
       getTitle: () => title,
       isAlwaysOnTop: () => floating,
       isDestroyed: () => state.destroyed,
@@ -286,7 +286,7 @@ describe('the official character window, known by the address of its page', () =
       getOpacity: () => 1,
       setOpacity: () => {},
       getBounds: () => ({ x: 0, y: 0, width: 450, height: 600 }),
-      setBounds: () => {},
+      setBounds: vi.fn(),
     }
     return { window, state }
   }
@@ -337,6 +337,15 @@ describe('the official character window, known by the address of its page', () =
     expect(hider.hide()).toBe(true)
   })
 
+  it('hides with hide() alone: it does not change the size and runs nothing in the page (PRO-1699)', () => {
+    const character = officialWindow(1, main)
+    const { hider } = setup(character)
+    expect(hider.hide()).toBe(true)
+    expect(character.state.hides).toBe(1)
+    expect(character.window.setBounds).not.toHaveBeenCalled()
+    expect(character.window.webContents.executeJavaScript).not.toHaveBeenCalled()
+  })
+
   it('knows the window anew after it was closed and opened again', () => {
     const first = officialWindow(1, main)
     const { windows, hider, probe } = setup(first)
@@ -364,48 +373,6 @@ describe('the official character window, known by the address of its page', () =
     const check = new AiriCheck(new MemoryLogger(), () => {})
     await new AiriCheckRunner(probe, check, new FakeClock()).run()
     expect(check.problems().map(problem => problem.name)).toEqual(['官方主页面'])
-  })
-})
-
-describe('the size and the frames of an official window', () => {
-  function official(run: (code: string) => Promise<unknown>) {
-    const window = {
-      id: 1,
-      isDestroyed: () => false,
-      getBounds: () => ({ x: 1, y: 2, width: 450, height: 600 }),
-      setBounds: vi.fn(),
-      webContents: { executeJavaScript: vi.fn(run) },
-    }
-    const electron = { BrowserWindow: { getAllWindows: () => [window] } } as unknown as Electron
-    const [wrapped] = createElectronDeps(electron, { extensionDir: '/home/user/extension' }).listOfficialWindows()
-    return { window, wrapped: wrapped! }
-  }
-
-  it('passes the bounds through', () => {
-    const { window, wrapped } = official(async () => 0)
-    expect(wrapped.getBounds!()).toEqual({ x: 1, y: 2, width: 450, height: 600 })
-    wrapped.setBounds!({ x: 1, y: 2, width: 451, height: 600 })
-    expect(window.setBounds.mock.calls).toEqual([[{ x: 1, y: 2, width: 451, height: 600 }]])
-  })
-
-  it('lets only a number out of the page', async () => {
-    expect(await official(async () => 30).wrapped.countFrames!()).toBe(30)
-    expect(await official(async () => 'private text').wrapped.countFrames!()).toBeUndefined()
-    expect(await official(async () => {
-      throw new Error('private text')
-    }).wrapped.countFrames!()).toBeUndefined()
-  })
-
-  it('gives up on a page that does not answer', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      const result = official(() => new Promise(() => {})).wrapped.countFrames!()
-      await vi.advanceTimersByTimeAsync(5000)
-      expect(await result).toBeUndefined()
-    }
-    finally {
-      vi.useRealTimers()
-    }
   })
 })
 

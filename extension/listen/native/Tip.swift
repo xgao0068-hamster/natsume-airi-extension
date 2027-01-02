@@ -435,6 +435,8 @@ private final class Pending {
     private var panel: NSPanel?
     private var canvas: Canvas?
     private var shown: Int = 0
+    /// A click on 取消, before the extension hears of it.
+    var cancelled: () -> Void = {}
 
     init(type: Lettering) {
         self.type = type
@@ -508,8 +510,8 @@ private final class Pending {
         let (made, view) = makePanel(besidePointer(width, height), clicks: true)
         view.buttons = buttons
         view.marks = marks
-        view.chosen = { name in
-            if name == "cancel" { copies.close(number) }
+        view.chosen = { [weak self] name in
+            if name == "cancel" { self?.cancelled() }
             emit(["panel": number, "press": name])
         }
         panel = made
@@ -564,176 +566,6 @@ private func focused() -> Target? {
         guard result == .success, settable.boolValue else { return nil }
     }
     return Target(pid: pid, window: window, field: field, application: application.localizedName ?? "")
-}
-
-// The input reader and the panel can both revoke a copy during a provider read.
-// Never hold this lock across a pasteboard call. Only the request number goes on the main queue.
-private final class CopyRequests: @unchecked Sendable {
-    private let lock = NSLock()
-    private var panel: Int?
-    private var request: Command?
-    private var last = 0
-
-    func receive(_ command: Command) {
-        lock.lock()
-        defer { lock.unlock() }
-        switch command.action {
-        case "pending":
-            if panel != command.panel || command.buttons != true { request = nil }
-            panel = command.buttons == true ? command.panel : nil
-        case "pendingClose":
-            panel = nil
-            request = nil
-        case "cancelCopy":
-            if request?.id == command.id { request = nil }
-        case "copy":
-            guard let id = command.id, id > last, let current = panel, command.panel == current else { return }
-            last = id
-            request = command
-        default: break
-        }
-    }
-
-    func close(_ number: Int) {
-        lock.lock()
-        defer { lock.unlock() }
-        if panel == number {
-            panel = nil
-            request = nil
-        }
-    }
-
-    func current(_ id: Int, consume: Bool = false) -> Command? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let value = request, value.id == id else { return nil }
-        if consume { request = nil }
-        guard let deadline = value.deadline, Date().timeIntervalSince1970 < deadline else {
-            request = nil
-            return nil
-        }
-        return value
-    }
-}
-
-private let copies = CopyRequests()
-
-// A provider can block AppKit. Run it on the main thread of a disposable copy of this
-// executable. Only the anonymous output pipe carries snapshot bytes, never the dictation.
-private enum BoardSnapshot: Codable, Sendable {
-    struct Part: Codable, Sendable {
-        let type: String
-        let bytes: Data
-    }
-    case unreadable
-    case overLimit
-    case saved([[Part]])
-
-    static let limit = 16 * 1024 * 1024
-    static let wireLimit = limit + 1024 * 1024
-
-    static func capture(before: Int) -> BoardSnapshot? {
-        guard Thread.isMainThread else { return nil }
-        let board = NSPasteboard.general
-        guard board.changeCount == before else { return nil }
-        guard let contents = board.pasteboardItems else { return .unreadable }
-        guard contents.count <= 4096 else { return .overLimit }
-        var remaining = limit
-        var parts = 4096
-        var result: [[Part]] = []
-        for item in contents {
-            var row: [Part] = []
-            for type in item.types {
-                parts -= 1
-                remaining -= type.rawValue.utf8.count
-                guard parts >= 0, remaining >= 0 else { return .overLimit }
-                guard let bytes = item.data(forType: type) else { return .unreadable }
-                guard bytes.count <= remaining else { return .overLimit }
-                remaining -= bytes.count
-                row.append(Part(type: type.rawValue, bytes: bytes))
-            }
-            result.append(row)
-        }
-        return .saved(result)
-    }
-
-    // Only a successfully encoded snapshot can be classified by its wire size.
-    func packet() throws -> Data {
-        let encoder = PropertyListEncoder()
-        encoder.outputFormat = .binary
-        let data = try encoder.encode(self)
-        if data.count > Self.wireLimit { return try encoder.encode(BoardSnapshot.overLimit) }
-        return data
-    }
-
-    static func serve(parent: pid_t, before: Int) -> Never {
-        var path = [CChar](repeating: 0, count: 4096)
-        var info = stat(), own = stat(), caller = stat()
-        guard parent > 1, getppid() == parent,
-              proc_pidpath(parent, &path, UInt32(path.count)) > 0,
-              let url = Bundle.main.executableURL, stat(url.path, &own) == 0,
-              stat(String(cString: path), &caller) == 0,
-              own.st_dev == caller.st_dev, own.st_ino == caller.st_ino,
-              fstat(STDOUT_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else { _exit(2) }
-        let watch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())
-        watch.setEventHandler { _exit(1) }
-        watch.activate()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [watch] in
-            watch.cancel()
-            _exit(1)
-        }
-        guard getppid() == parent, let value = capture(before: before),
-              NSPasteboard.general.changeCount == before,
-              let data = try? value.packet(), data.count <= wireLimit else { _exit(1) }
-        do {
-            try FileHandle.standardOutput.write(contentsOf: data)
-            _exit(0)
-        } catch { _exit(1) }
-    }
-
-    // Called only on the serial reader queue. Polling here also bounds cancellation latency
-    // when the provider never returns. Reap this child before admitting another request.
-    static func fetch(_ id: Int, before: Int) -> BoardSnapshot? {
-        guard copies.current(id) != nil, let url = Bundle.main.executableURL else { return nil }
-        let child = Process()
-        let pipe = Pipe()
-        let ended = DispatchGroup()
-        child.executableURL = url
-        child.arguments = ["--snapshot", String(getpid()), String(before)]
-        child.environment = [:]
-        child.standardInput = FileHandle.nullDevice
-        child.standardOutput = pipe
-        child.standardError = FileHandle.nullDevice
-        child.terminationHandler = { _ in ended.leave() }
-        ended.enter()
-        do { try child.run() } catch {
-            ended.leave()
-            return nil
-        }
-        let input = pipe.fileHandleForReading
-        defer {
-            try? input.close()
-            if child.isRunning { child.terminate() }
-            ended.wait()
-        }
-        var data = Data()
-        var descriptor = pollfd(fd: input.fileDescriptor, events: Int16(POLLIN), revents: 0)
-        while copies.current(id) != nil {
-            let ready = poll(&descriptor, 1, 25)
-            if ready == 0 || (ready < 0 && errno == EINTR) { continue }
-            guard ready > 0 else { return nil }
-            do {
-                guard let chunk = try input.read(upToCount: 65536), !chunk.isEmpty else {
-                    guard ended.wait(timeout: .now() + 0.5) == .success else { return nil }
-                    guard child.terminationReason == .exit, child.terminationStatus == 0 else { return nil }
-                    return try? PropertyListDecoder().decode(BoardSnapshot.self, from: data)
-                }
-                guard data.count + chunk.count <= wireLimit else { return nil }
-                data.append(chunk)
-            } catch { return nil }
-        }
-        return nil
-    }
 }
 
 private final class Desk {
@@ -802,74 +634,22 @@ private final class Desk {
         return replace(item, number: number)
     }
 
-    // A lost reply must not turn a retry into another write over a subsequent user copy.
-    private var copied: (panel: Int, count: Int)?
+    // The panel whose 复制 may write: the last one drawn with its buttons, until it is closed or 取消 is
+    // clicked. The click counts at once, for a copy that was sent before it can still be on its way.
+    private var copyable: Int?
 
-    private static let reader = DispatchQueue(label: "dictation.copy")
-    @MainActor private var reading = false
-    @MainActor private var nextRead: CheckedContinuation<Bool, Never>?
-
-    // Keep at most one retry behind a stalled provider. Only value data returns to the UI.
-    @MainActor private func prepare(_ id: Int, before: Int) async -> BoardSnapshot? {
-        if reading {
-            let proceed = await withCheckedContinuation { continuation in
-                nextRead?.resume(returning: false)
-                nextRead = continuation
-            }
-            guard proceed else { return nil }
-        }
-        reading = true
-        defer {
-            reading = nextRead != nil
-            nextRead?.resume(returning: true)
-            nextRead = nil
-        }
-        return await snapshot(id, before)
+    func follow(_ command: Command?) {
+        copyable = command?.buttons == true ? command?.panel : nil
     }
 
-    private let snapshot: @MainActor (Int, Int) async -> BoardSnapshot?
-
-    init(snapshot: @escaping @MainActor (Int, Int) async -> BoardSnapshot? = { id, before in
-        await withCheckedContinuation { continuation in
-            Desk.reader.async {
-                let result = BoardSnapshot.fetch(id, before: before)
-                DispatchQueue.main.async { continuation.resume(returning: result) }
-            }
-        }
-    }) {
-        self.snapshot = snapshot
-    }
-
-    @MainActor func copy(_ id: Int) async -> Int? {
-        guard let panel = copies.current(id)?.panel else { return nil }
-        defer { _ = copies.current(id, consume: true) }
-        if let prior = copied, prior.panel == panel {
-            if count == prior.count { return prior.count }
-            // Do not tell the user to paste someone else's text. A fresh click can try again.
-            copied = nil
-            return nil
-        }
-        let before = count
-        guard let snapshot = await prepare(id, before: before),
-              copies.current(id)?.panel == panel else { return nil }
-        let saved: Int?
-        switch snapshot {
-        // Only a manual copy can proceed without a backup. A rejected write after
-        // clearing cannot restore the previous contents in these two cases.
-        case .unreadable, .overLimit: saved = nil
-        case .saved(let rows):
-            saved = store(rows.map { $0.map { (NSPasteboard.PasteboardType($0.type), $0.bytes) } })
-        }
-        defer { if let saved = saved { drop(saved) } }
-        // Never replace a new copy made during preparation.
+    // 复制 replaces the clipboard and keeps nothing of it: what was there is not read. The check and the write
+    // are one step on the main thread, so no close and no click can come between them.
+    func copy(_ command: Command) -> Bool {
         let item = NSPasteboardItem()
-        guard let text = copies.current(id)?.text, item.setString(text, forType: .string),
-              count == before, copies.current(id, consume: true) != nil else { return nil }
-        // Consuming the request commits the replacement. A later cancel cannot undo it.
-        let result = replace(item, number: saved)
-        if let result = result { copied = (panel, result) }
-        else if let saved = saved { _ = restore(saved) }
-        return result
+        guard let panel = copyable, command.panel == panel,
+              let deadline = command.deadline, Date().timeIntervalSince1970 < deadline,
+              item.setString(command.text ?? "", forType: .string) else { return false }
+        return replace(item, number: nil) != nil
     }
 
     private func replace(_ item: NSPasteboardItem, number: Int?) -> Int? {
@@ -925,6 +705,8 @@ private final class Screen {
         type = Lettering(theme: theme)
         tips = Tips(type: type)
         panel = Pending(type: type)
+        let desk = self.desk
+        panel.cancelled = { desk.follow(nil) }
     }
 
     private func answer(_ id: Int?, _ fields: [String: Any]) {
@@ -932,14 +714,6 @@ private final class Screen {
         var packet: [String: Any] = fields
         packet["id"] = number
         emit(packet)
-    }
-
-    @MainActor func copy(_ id: Int) async {
-        if let count = await desk.copy(id) {
-            answer(id, ["count": count])
-        } else {
-            answer(id, [:])
-        }
     }
 
     func handle(_ command: Command) {
@@ -956,9 +730,11 @@ private final class Screen {
         case "pending":
             guard let number: Int = command.panel, let rows: [String] = command.rows,
                   let height: Double = command.height, let footer: Footer = command.footer else { return }
+            desk.follow(command)
             panel.draw(number: number, application: desk.application(command.target), rows: rows,
                        height: CGFloat(height), footer: footer, withButtons: command.buttons ?? false)
         case "pendingClose":
+            desk.follow(command)
             panel.close(fade: command.fade ?? false)
         case "measure":
             let widths: [Int] = (command.chars ?? "").unicodeScalars.map { (scalar: Unicode.Scalar) -> Int in
@@ -974,6 +750,8 @@ private final class Screen {
             }
         case "same":
             answer(command.id, ["ok": desk.same(command.target ?? 0)])
+        case "copy":
+            answer(command.id, ["ok": desk.copy(command)])
         case "count":
             answer(command.id, ["count": desk.count])
         case "save":
@@ -1005,10 +783,6 @@ private final class Screen {
 private var screen: Screen?
 
 let arguments = Array(CommandLine.arguments.dropFirst())
-if arguments.count == 3, arguments[0] == "--snapshot",
-   let parent = pid_t(arguments[1]), let before = Int(arguments[2]) {
-    BoardSnapshot.serve(parent: parent, before: before)
-}
 guard arguments.count == 2, let parent = pid_t(arguments[0]), parent > 1, getppid() == parent else { exit(2) }
 
 private let parentWatch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .global())
@@ -1027,12 +801,7 @@ DispatchQueue.global().async {
     let decoder = JSONDecoder()
     while let line = readLine() {
         guard let command: Command = try? decoder.decode(Command.self, from: Data(line.utf8)) else { continue }
-        copies.receive(command)
-        if command.action == "copy", let id = command.id {
-            Task { @MainActor in await screen?.copy(id) }
-        } else if command.action != "cancelCopy" {
-            DispatchQueue.main.async { screen?.handle(command) }
-        }
+        DispatchQueue.main.async { screen?.handle(command) }
     }
     _exit(0)
 }

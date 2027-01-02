@@ -38,7 +38,6 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `screen-fit.ts` | The largest size for a display, and where the window was asked to be. |
 | `scroll-size.ts` | A run of scrolls with ⌥ on her, as sizes. |
 | `official-windows.ts` | Hides and restores the official character window. |
-| `official-frames.ts` | The function that counts the frames in the page of the hidden official window. |
 | `guard.ts` | Times every callback and logs the ones over 5 ms. The line of a stage message also has its type (`drag.move`, `stage.figure`), never its content. |
 
 The chain, from the bottom. A layer calls only its own methods and the ones of the layers below it.
@@ -95,14 +94,12 @@ whether the official character window is visible, and hides it again. This goes 
 extension runs, because the host may show its main window late or a second time. While she is hidden
 by a command, a window that was hidden before stays hidden.
 
-With AIRI 0.16.2 on macOS, the page of a hidden character window can still take itself for visible and go on
-drawing at the rate of the screen. So after each hide the layer makes the window one point wider and sets the
-old bounds again at once. About 1.5 seconds later it counts the animation frames of that page for half a
-second. While the page still draws, or does not answer, the size is changed again, three times in all for one hide; then
-one log line `official-window-still-drawing` says so. A window that stays hidden is not checked again. The
+The layer sets the opacity of the window to 0 and calls `hide()`. Nothing more is done to stop the drawing of the
+page. The oldest supported version of AIRI is 0.17.3: on macOS, its hidden page was measured at 0 frames a second
+after `hide()`. On 0.16.2 such a page may go on drawing at the rate of the screen, and no log line says so. The
 page is not paused, so its chat, voice, and sync go on.
 
-The other official windows that are not on the screen (onboarding, inlay, controls menu, beat sync) also get
+The other official windows that are not on the screen (onboarding, inlay, controls menu, beat sync) get
 frames. They draw nothing and take little time, so they are left as they are.
 
 The character window is the official main window. It is known by its address alone: a local page

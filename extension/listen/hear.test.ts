@@ -5,6 +5,7 @@ import type { Skill } from './skills'
 import { describe, expect, it } from 'vitest'
 
 import { toolList } from './deepseek'
+import { HIDDEN } from './hear'
 import { createRig } from './test-support'
 
 const ran: string[] = []
@@ -95,6 +96,17 @@ describe('the skills of other parts', () => {
     expect(rig.hearer.previewKey('escape')).toBe(true)
     expect(rig.hearer.previewKey('return')).toBe(false)
     expect(ran).toEqual([])
+  })
+
+  it('do not run while their card cannot be shown', async () => {
+    const { rig, say } = setup()
+    rig.hidden = true
+    await say('一小时后提醒我喝水', 'skill_set_alarm', { minutes: 60, text: '喝水' })
+    rig.time.advance(1)
+    expect(ran).toEqual([])
+    expect(rig.calls).not.toContain('preview 设闹钟：60 · 喝水')
+    expect(rig.calls.at(-1)).toBe(`react failure ${HIDDEN}`)
+    expect(rig.hearer.previewKey('return')).toBe(false)
   })
 
   it('that throw do not break the command', async () => {

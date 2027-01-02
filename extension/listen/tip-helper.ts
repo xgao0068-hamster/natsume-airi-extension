@@ -11,17 +11,13 @@ import type { TypingDesk } from './dictation'
 import type { PendingDeps, PendingView } from './pending'
 import type { TipCommand } from './tip'
 
-import process from 'node:process'
-
-import { runHelper } from '../watch/helpers'
-
 export const REQUEST_SECONDS = 3
 
 export interface TipHelperEvents {
   /** Escape or Return while a preview waits. */
   key: (key: 'escape' | 'return') => void
   press: (panel: number, button: 'copy' | 'cancel') => void
-  /** It restarted or gave up: what it showed and remembered is gone. */
+  /** It ended or was started again: what it showed and remembered is gone. */
   restarted: () => void
 }
 
@@ -56,12 +52,11 @@ const integer = (value: unknown): number | undefined => (Number.isSafeInteger(va
 
 /** `spawn` starts the program and gives its lines. */
 export function createTipHelper(
-  spawn: (line: (line: string) => void, gaveUp: () => void) => Helper,
+  spawn: (line: (line: string) => void, ended: () => void) => Helper,
   time: Scheduler,
   events: TipHelperEvents,
 ): TipHelper {
   const waiting = new Map<number, Waiting>()
-  let copying: number | undefined
   let last = 0
   let ready = false
 
@@ -110,11 +105,7 @@ export function createTipHelper(
 
   const ask = (request: Record<string, unknown>): Promise<Answer> => new Promise((resolve, reject) => {
     const id = ++last
-    if (request.do === 'copy')
-      copying = id
     const done = (): void => {
-      if (copying === id)
-        copying = undefined
       waiting.get(id)?.stop()
       waiting.delete(id)
     }
@@ -124,8 +115,6 @@ export function createTipHelper(
         resolve(value)
       },
       fail: (error) => {
-        if (copying === id && error.message === 'helper-timeout')
-          post({ do: 'cancelCopy', id })
         done()
         reject(error)
       },
@@ -137,11 +126,10 @@ export function createTipHelper(
   return {
     send: post,
     copy: async (text, panel, expires) => {
+      // The helper writes nothing after the deadline, or for a panel that it no longer shows.
       const deadline = Math.min(expires, time.now() + REQUEST_SECONDS)
-      if (copying !== undefined || deadline <= time.now())
-        return false
       const answer = await ask({ do: 'copy', text, panel, deadline })
-      return time.now() < deadline && integer(answer.count) !== undefined
+      return time.now() < deadline && answer.ok === true
     },
     desk: {
       target: async () => integer((await ask({ do: 'target' })).target),
@@ -167,20 +155,11 @@ export function createTipHelper(
         return Array.isArray(widths) ? widths.map(width => (typeof width === 'number' ? width / 100 : 0)) : []
       },
       draw: drawing => post({ do: 'pending', ...drawing }),
-      close: (fade) => {
-        if (copying !== undefined)
-          waiting.get(copying)?.fail(new Error('panel-closed'))
-        post({ do: 'pendingClose', fade })
-      },
+      close: fade => post({ do: 'pendingClose', fade }),
     },
     stop: () => {
       helper.stop()
       failAll('helper-stopped')
     },
   }
-}
-
-/** The program as it is built, with the colours of `theme.ts`. */
-export function spawnTipHelper(executable: string, theme: object): (line: (line: string) => void, gaveUp: () => void) => Helper {
-  return (line, gaveUp) => runHelper(executable, [String(process.pid), JSON.stringify(theme)], line, gaveUp, false)
 }

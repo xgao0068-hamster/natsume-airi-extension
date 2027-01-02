@@ -12,16 +12,24 @@ private func systemAddress(_ selector: AudioObjectPropertySelector) -> AudioObje
                                mElement: kAudioObjectPropertyElementMain)
 }
 
+private let noDevice = AudioDeviceID(kAudioObjectUnknown)
+
+private func defaultInput() -> AudioDeviceID {
+    var address: AudioObjectPropertyAddress = systemAddress(kAudioHardwarePropertyDefaultInputDevice)
+    var device: AudioDeviceID = noDevice
+    var size: UInt32 = UInt32(MemoryLayout<AudioDeviceID>.size)
+    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr
+    else { return noDevice }
+    return device
+}
+
 // The name that Hammerspoon keeps with a voiceprint (`hs.audiodevice.defaultInputDevice():name()`).
 private func defaultInputName() -> String {
-    var address: AudioObjectPropertyAddress = systemAddress(kAudioHardwarePropertyDefaultInputDevice)
-    var device: AudioDeviceID = AudioDeviceID(kAudioObjectUnknown)
-    var size: UInt32 = UInt32(MemoryLayout<AudioDeviceID>.size)
-    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
-          device != AudioDeviceID(kAudioObjectUnknown) else { return "default" }
+    let device: AudioDeviceID = defaultInput()
+    guard device != noDevice else { return "default" }
     var nameAddress: AudioObjectPropertyAddress = systemAddress(kAudioObjectPropertyName)
     var name: Unmanaged<CFString>? = nil
-    size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    var size: UInt32 = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
     guard AudioObjectGetPropertyData(device, &nameAddress, 0, nil, &size, &name) == noErr,
           let value: Unmanaged<CFString> = name else { return "default" }
     return value.takeRetainedValue() as String
@@ -114,7 +122,14 @@ private final class Recording {
 private final class Recorder {
     private let args: Arguments
     private var engine: AVAudioEngine?
-    private let startedAt = now()
+    /** The default microphone that the engine was built on. */
+    private var device: AudioDeviceID = noDevice
+    /** There is no microphone: nothing runs until there is one. */
+    private var waiting = false
+    private var reopening = false
+    /** Samples of an engine that was closed count for nothing. */
+    private var generation = 0
+    private var startedAt = now()
     private let clipDir: String
     private let voiceprint: Voiceprint?
     private let voiceThreshold: Double
@@ -127,7 +142,6 @@ private final class Recorder {
     private var chunks = 0
     private var heardAudio = false
     private var silent = false
-    private var device: String?
 
     init(_ args: Arguments) throws {
         self.args = args
@@ -145,7 +159,16 @@ private final class Recorder {
         try FileManager.default.createDirectory(atPath: clipDir, withIntermediateDirectories: true)
     }
 
-    func runMicrophone() throws -> Never {
+    /// Builds an engine on the default microphone of now. It does not follow a change by itself.
+    private func openEngine() throws {
+        device = defaultInput()
+        waiting = device == noDevice
+        if waiting {
+            finish("没有麦克风")
+            emit(["waiting": true])
+            return
+        }
+        startedAt = now()
         let engine = AVAudioEngine()
         self.engine = engine
         let input = engine.inputNode
@@ -162,6 +185,7 @@ private final class Recorder {
               let mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1),
               let target = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1),
               let converter = AVAudioConverter(from: mono, to: target) else { throw SpeechError.mic }
+        let current = generation
         input.installTap(onBus: 0, bufferSize: 1600, format: format) { [weak self] buffer, _ in
             guard let source = buffer.floatChannelData?[0], buffer.frameLength > 0,
                   let channel = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength),
@@ -179,16 +203,61 @@ private final class Recorder {
             }
             guard status != .error, let converted = output.floatChannelData?[0] else { return }
             let samples = Array(UnsafeBufferPointer(start: converted, count: Int(output.frameLength)))
-            DispatchQueue.main.async { self?.accept(samples) }
+            DispatchQueue.main.async {
+                if self?.generation == current { self?.accept(samples) }
+            }
         }
         do { try engine.start() }
         catch { throw SpeechError.mic }
+    }
 
-        // The engine does not follow a new default microphone: the caller starts the helper again.
-        reportDevice()
+    private func closeEngine() {
+        generation += 1
+        engine?.inputNode.removeTap(onBus: 0)
+        engine?.stop()
+        engine = nil
+        // What was heard so far is of the old microphone. A recording goes on in the same file.
+        ring.removeAll(keepingCapacity: true)
+        pending.removeAll(keepingCapacity: true)
+        spotter?.reset()
+        chunks = 0
+        heardAudio = false
+        silent = false
+    }
+
+    /// One switch raises both notifications, and CoreAudio needs a moment to settle on the new device.
+    private func reopenSoon(_ why: String) {
+        if reopening { return }
+        reopening = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            self.reopening = false
+            self.closeEngine()
+            emit(["reopen": why])
+            // A microphone that is there and does not open ends the program: the caller starts it again.
+            do { try self.openEngine() }
+            catch {
+                writeError(error, fallback: .mic)
+                self.finish("麦克风打不开")
+                exit(1)
+            }
+        }
+    }
+
+    func runMicrophone() throws -> Never {
+        try openEngine()
         var inputAddress: AudioObjectPropertyAddress = systemAddress(kAudioHardwarePropertyDefaultInputDevice)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &inputAddress, DispatchQueue.main) { [weak self] _, _ in
-            self?.reportDevice()
+            guard let self, defaultInput() != self.device else { return }
+            self.reopenSoon("device")
+        }
+        // A new sample rate or channel count stops the engine, and this is posted.
+        _ = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] note in
+            let changed = note.object as AnyObject?
+            DispatchQueue.main.async {
+                // One that runs was not stopped: to build again then could go on for ever.
+                guard let self, let engine = self.engine, changed === engine, !engine.isRunning else { return }
+                self.reopenSoon("format")
+            }
         }
 
         // Keep these alive while dispatchMain is running.
@@ -208,13 +277,6 @@ private final class Recorder {
             }
             dispatchMain()
         }
-    }
-
-    private func reportDevice() {
-        let name: String = defaultInputName()
-        if name == device { return }
-        device = name
-        emit(["device": name])
     }
 
     private func quit() -> Never {
@@ -248,6 +310,10 @@ private final class Recorder {
 
     private func start(_ id: String, _ pre: [Float], _ seconds: Double, _ path: String) -> Bool {
         finish("让给 " + id)
+        if waiting {
+            emit(["recEnd": id, "path": path, "secs": 0, "why": "没有麦克风", "cancelled": true])
+            return false
+        }
         do {
             recording = try Recording(id: id, path: path, pre: pre, seconds: seconds)
             return true
