@@ -22,6 +22,9 @@
           "motion.activity",
           "motion.followBeat",
           {
+            "block": "motion.followApps"
+          },
+          {
             "block": "natsume.beats"
           }
         ],

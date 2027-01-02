@@ -636,6 +636,11 @@ listener can resume. After that it finishes starting and stops capture before an
 The synced `motion.followBeat` switch defaults to on. When settings own the choice, the desk waits for
 valid settings or confirmed absence before checking permission or starting capture. An explicit opt-out
 stops capture without the grace period, cancels pending beat actions and suppresses osu! nods.
+A browser or Bilibili that you picked (`motion.followApps`, none by default; the list is `shared/follow-apps.ts`)
+counts as a song only by its beat. While one of them runs, the music watcher looks at "now playing"; while it
+plays, `natsume-beats` listens without telling the layer (`beats.audition`), and `watch/browser-beat.ts` says
+when the beat has held for 8 seconds, and when it is gone. A meeting, a hidden window, or `motion.followBeat`
+off ends this. No title of such an application is read.
 With no beat the stage draws no
 move of `groove.set`. A watcher can also ask the layer to hide or silence her
 (`desk.quiet`: meeting, do-not-disturb, game). The layer keeps those reasons apart from the ones of the

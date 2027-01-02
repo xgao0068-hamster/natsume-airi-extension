@@ -156,6 +156,8 @@ export function rig(options: RigOptions = {}) {
   const osu = { lines: [] as OsuNamedLine[], running: false }
   /** The helpers that were started, with what was written to them. */
   const helpers: Array<{ kind: HelperKind, sent: string[], stopped: boolean, line: (line: string) => void, gaveUp: () => void }> = []
+  /** Who hears whether the beat of a picked application holds, and how often it was asked for or ended. */
+  const trial = { listener: undefined as ((steady: boolean) => void) | undefined, asks: 0, ends: 0 }
   /** What `natsume-out-probe` answers next, and how often it was asked. */
   const output = { answer: undefined as string | undefined, asks: 0 }
   const chance = { value: 0.99 }
@@ -171,6 +173,13 @@ export function rig(options: RigOptions = {}) {
       return net.up
     },
     forgetSong: options.forgetSong ?? (() => {}),
+    audition: (listener) => {
+      if (listener)
+        trial.asks += 1
+      else
+        trial.ends += 1
+      trial.listener = listener
+    },
     nowPlaying: async (netease) => {
       if (options.nowPlaying)
         return options.nowPlaying(netease)
@@ -224,6 +233,7 @@ export function rig(options: RigOptions = {}) {
     sent,
     net,
     player,
+    trial,
     files,
     mac,
     cache,

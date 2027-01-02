@@ -88,6 +88,8 @@ export interface WatchContext {
   probe: () => Promise<boolean>
   /** Drop the stream and its last line before the next player session. */
   forgetSong: () => void
+  /** Listens for a beat that holds, and tells `listener` whether it does. Without one: no more. */
+  audition: (listener: ((steady: boolean) => void) | undefined) => void
   /** The system "now playing". `netease`: also ask whether NetEase plays. `undefined` when it cannot be read. */
   nowPlaying: (netease: boolean, callback: (now: NowPlaying | undefined) => void) => void
   /** The facts of the files in the followed folders. */

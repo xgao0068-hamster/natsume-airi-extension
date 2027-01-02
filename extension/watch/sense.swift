@@ -281,10 +281,17 @@ private let musicBundles: Set<String> = [
     "com.apple.Music", "com.netease.163music", "com.tencent.QQMusicMac", "com.spotify.client",
 ]
 
-// Which music applications run, and the message of Apple Music after each change. Only the state of that
+// The browsers, and Bilibili, that can be picked to be followed (`shared/follow-apps.ts`: change both).
+private let followableBundles: Set<String> = [
+    "com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "org.mozilla.firefox",
+    "company.thebrowser.Browser", "com.brave.Browser", "com.bilibili.bilibiliPC",
+]
+
+// Which music applications run, which of the followable ones, and the message of Apple Music after each
+// change. Only the state of that
 // message is passed on: it also has the title and the artist, which are not read.
 private final class MusicWatch: NSObject {
-    private var last: [String]?
+    private var last: [[String]]?
 
     override init() {
         super.init()
@@ -311,9 +318,11 @@ private final class MusicWatch: NSObject {
             return String(bundle.prefix(200))
         }
         let apps = Array(Set(running)).sorted()
-        if apps == last { return }
-        last = apps
-        emit(["kind": "music", "apps": apps])
+        let open = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+        let followable = followableBundles.intersection(open).sorted()
+        if [apps, followable] == last { return }
+        last = [apps, followable]
+        emit(["kind": "music", "apps": apps, "followable": followable])
     }
 
     @objc private func changed(_ note: Notification) {

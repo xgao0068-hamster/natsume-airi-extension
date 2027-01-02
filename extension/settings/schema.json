@@ -48,6 +48,7 @@
   "launcher.today": {"kind": "bool", "rank": 31, "order": 1},
   "motion.activity": {"kind": "enum", "rank": 39, "order": 1, "values": ["quiet", "normal", "lively"], "labels": {"quiet": "少动", "normal": "普通", "lively": "活泼"}, "label": "活跃程度", "help": "控制走动和小动作。说话多少在『陪伴强度』里调。", "default": "normal"},
   "motion.followBeat": {"kind": "bool", "rank": 39, "order": 2, "label": "跟着音乐动", "help": "听歌和玩 osu! 时跟着节拍动。关闭后不再听取节拍。", "default": true},
+  "motion.followApps": {"kind": "map", "rank": 39, "order": 3, "default": {}},
   "roam.enabled": {"kind": "bool", "rank": 40, "order": 1},
   "roam.toEvent": {"kind": "bool", "rank": 40, "order": 2},
   "roam.dodge": {"kind": "bool", "rank": 40, "order": 3},

@@ -12,6 +12,7 @@ import type { Scheduler } from './say'
 
 import { MARKS } from './beat-side'
 import { BeatTracker } from './beat-tracker'
+import { createSteady } from './browser-beat'
 import { MusicDynamics } from './music-dynamics'
 
 const START_DELAY_SECONDS = 1
@@ -89,7 +90,13 @@ export function createBeats(deps: BeatsDeps) {
   const tracker = new BeatTracker()
   const dynamics = new MusicDynamics()
   let allowed = true
+  /** The sound is listened to: the main layer asks for the beat, or a picked application is on trial. */
   let wanted = false
+  /** The main layer asks. Only then is it told of the beat. */
+  let asked = false
+  /** Who hears whether the beat of a picked application holds. */
+  let trial: ((steady: boolean) => void) | undefined
+  const steady = createSteady(deps.time, now => trial?.(now))
   let checking: Promise<void> | undefined
   let draining: Promise<void> | undefined
   let manual = false
@@ -169,6 +176,7 @@ export function createBeats(deps: BeatsDeps) {
       running.stop()
     }
     forget()
+    steady.reset()
   }
 
   const retry = (seconds: number): void => {
@@ -222,8 +230,10 @@ export function createBeats(deps: BeatsDeps) {
     dynamics.push(line.hop, line.full, line.marks, found)
     if (found === 'none')
       untell()
-    else if (wanted && found !== undefined)
+    else if (asked && found !== undefined)
       tell({ ...found, heardAt: found.at + (line.latency ?? 0) })
+    if (trial && found !== undefined)
+      steady.heard(found !== 'none' && tracker.fresh)
   }
 
   function broke(): void {
@@ -328,6 +338,31 @@ export function createBeats(deps: BeatsDeps) {
     return request
   }
 
+  /** Starts or ends the listening, after one of the two askers changed. */
+  function listenFor(on: boolean): void {
+    if (on === wanted)
+      return
+    wanted = on
+    retryWanted = false
+    cancelRetry?.()
+    cancelRetry = undefined
+    retrySeconds = RETRY_SECONDS
+    failures = 0
+    startPending = false
+    cancelGrace?.()
+    cancelGrace = undefined
+    if (on) {
+      if (!running || running.closing)
+        retry(START_DELAY_SECONDS)
+    }
+    else {
+      untell()
+      if (running && !running.closing)
+        cancelGrace = deps.time.after(STOP_DELAY_SECONDS, halt)
+    }
+    report()
+  }
+
   return {
     /** Drop the old grid and energy without interrupting the stream. */
     forget,
@@ -351,33 +386,34 @@ export function createBeats(deps: BeatsDeps) {
       retryWanted = false
       permission = 'unknown'
       failed = false
-      this.want(false)
+      // The one on trial asks again after a new opt-in.
+      steady.reset()
+      trial = undefined
+      asked = false
+      listenFor(false)
       halt()
       report()
     },
     /** The main layer asks for the beat, or not. */
     want(on: boolean): void {
-      if ((!allowed && on) || on === wanted)
+      if ((!allowed && on) || on === asked)
         return
-      wanted = on
-      retryWanted = false
-      cancelRetry?.()
-      cancelRetry = undefined
-      retrySeconds = RETRY_SECONDS
-      failures = 0
-      startPending = false
-      cancelGrace?.()
-      cancelGrace = undefined
-      if (on) {
-        if (!running || running.closing)
-          retry(START_DELAY_SECONDS)
-      }
-      else {
+      asked = on
+      if (!on)
         untell()
-        if (running && !running.closing)
-          cancelGrace = deps.time.after(STOP_DELAY_SECONDS, halt)
-      }
-      report()
+      listenFor(asked || trial !== undefined)
+    },
+    /**
+     * A picked application plays, or no more. `listener` hears whether its beat holds, and nothing is told to
+     * the main layer for it. Without one the trial ends, and the old listener is not called again.
+     */
+    audition(listener: ((steady: boolean) => void) | undefined): void {
+      if ((!allowed && listener) || listener === trial)
+        return
+      trial = undefined
+      steady.reset()
+      trial = listener
+      listenFor(asked || trial !== undefined)
     },
     /** She speaks for this long. 0: she stopped. */
     hold(ms: number): void {

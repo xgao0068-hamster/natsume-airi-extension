@@ -64,7 +64,7 @@ export type SenseFact
     | { kind: 'volume', volume?: number, muted?: boolean, reset: boolean }
     | { kind: 'theme', dark: boolean }
     /** The music applications that run. */
-    | { kind: 'music', apps: string[] }
+    | { kind: 'music', apps: string[], followable?: string[] }
     /** The message of Apple Music after each change. */
     | { kind: 'musicNote', playing: boolean }
 
@@ -98,7 +98,11 @@ export function parseFact(line: string): SenseFact | undefined {
     case 'theme':
       return { kind: 'theme', dark: value.dark === true }
     case 'music':
-      return { kind: 'music', apps: Array.isArray(value.apps) ? value.apps.filter(text).slice(0, 20) : [] }
+      return {
+        kind: 'music',
+        apps: Array.isArray(value.apps) ? value.apps.filter(text).slice(0, 20) : [],
+        ...(Array.isArray(value.followable) && value.followable.length > 0 ? { followable: value.followable.filter(text).slice(0, 20) } : {}),
+      }
     case 'musicNote':
       return { kind: 'musicNote', playing: value.playing === true }
     default:
@@ -166,6 +170,8 @@ export function watchSense(executable: string, mode: SenseMode, fact: (fact: Sen
 export interface NowPlaying {
   playing: boolean
   client?: string
+  /** The application that a helper process plays for. */
+  parent?: string
   /** The system says that the item is music. */
   music?: boolean
   /** A number for the song. */
@@ -187,6 +193,7 @@ export function parseNowPlaying(output: string | undefined): NowPlaying | undefi
   return {
     playing: value.playing,
     ...(text(value.client) ? { client: value.client } : {}),
+    ...(text(value.parent) ? { parent: value.parent } : {}),
     ...(value.music === true ? { music: true } : {}),
     ...(typeof value.track === 'number' && Number.isFinite(value.track) ? { track: value.track } : {}),
   }

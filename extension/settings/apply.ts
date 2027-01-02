@@ -3,13 +3,14 @@ import type { DeskConfigPatch } from '../watch/settings'
 import type { Values } from './store'
 
 import { deskConfigSchema, MAX_APP_MODES, MAX_BOTS_CHARS } from '../shared/desk'
+import { pickedApps } from '../shared/follow-apps'
 import { effective } from './store'
 
 /** The keys of the config of the watch process. */
 export const DESK_CONFIG_KEYS: readonly string[] = Object.keys(deskConfigSchema.entries)
 
 /** A key of the watch process whose setting is not `desktop.` and the same name. */
-const OTHER_NAMES: Readonly<Record<string, string>> = { wechatQuiet: 'wechat.quiet', wechatCall: 'wechat.call', wechatNight: 'wechat.night', reminderAlert: 'reminders.alert' }
+const OTHER_NAMES: Readonly<Record<string, string>> = { wechatQuiet: 'wechat.quiet', wechatCall: 'wechat.call', wechatNight: 'wechat.night', reminderAlert: 'reminders.alert', followApps: 'motion.followApps' }
 
 export const settingOf = (key: string): string => OTHER_NAMES[key] ?? `desktop.${key}`
 
@@ -20,6 +21,8 @@ const clip = (text: unknown, chars: number): string => Array.from(String(text)).
  * that is too long, and the file can be edited by hand.
  */
 function fit(key: string, value: unknown): unknown {
+  if (key === 'followApps')
+    return Object.fromEntries(pickedApps(value as Record<string, string>).map(id => [id, 'on']))
   if (key === 'bedtime' || key === 'lunch' || key === 'dinner')
     return clip(value, 16)
   // The limit of the schema counts units, not characters.
@@ -46,6 +49,9 @@ export function deskConfig(all: Values): DeskConfigPatch {
     if (Object.hasOwn(all, setting))
       out[key] = fit(key, effective(all, setting))
   }
+  // With "跟着音乐动" off nothing of a browser is looked at.
+  if (out.followApps !== undefined && effective(all, 'motion.followBeat') === false)
+    out.followApps = {}
   return out as DeskConfigPatch
 }
 

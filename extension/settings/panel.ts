@@ -10,6 +10,7 @@ import type { Values } from './store'
 
 import { PREVIEW_GROUPS } from '../main/preview-catalog'
 import { LINE_TABLE } from '../watch/lines'
+import { FOLLOW_APPS, pickedApps } from '../shared/follow-apps'
 import lineLabels from './line-labels.json'
 import pages from './pages.json'
 import { settingItem } from './schema'
@@ -138,6 +139,7 @@ export function panelState(all: Values, facts: PanelFacts) {
   })).filter(page => page.groups.length > 0)
 
   const modes = effective(all, 'desktop.appModes') as Record<string, string>
+  const followed = pickedApps(effective(all, 'motion.followApps') as Record<string, string>)
   const keys = Object.fromEntries((Object.keys(KEY_SERVICES) as KeyName[]).map((name) => {
     const key = facts.keys[name] ?? {}
     return [name, { service: KEY_SERVICES[name], stored: key.stored === true, known: key.stored !== undefined, test: key.test, note: key.note, bad: key.bad }]
@@ -150,6 +152,7 @@ export function panelState(all: Values, facts: PanelFacts) {
     lineReceipts: facts.lineReceipts,
     natsume: { beatStatus: facts.beatStatus, scale: facts.scale, muted: facts.muted, hidden: facts.hidden },
     voice: { cache: facts.cache },
+    motion: { followBeat: effective(all, 'motion.followBeat') !== false, apps: FOLLOW_APPS.map(({ id, name }) => ({ id, name, on: followed.includes(id) })) },
     desktop: {
       tier: tierOf(all),
       perApp: effective(all, 'desktop.perApp'),
