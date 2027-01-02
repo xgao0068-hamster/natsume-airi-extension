@@ -40,23 +40,23 @@ func refused(_ name: String, _ write: () -> Bool) {
 refused("no panel") { desk.copy(request(1)) }
 
 draw(1)
-let beforeClose = request(1)
+private let beforeClose = request(1)
 closePanel()
 refused("closed before the request came") { desk.copy(beforeClose) }
 
 draw(2)
-let beforeCancel = request(2)
+private let beforeCancel = request(2)
 desk.follow(nil)
 refused("取消 clicked before the request came") { desk.copy(beforeCancel) }
 
 draw(3)
-let beforeReplace = request(3)
+private let beforeReplace = request(3)
 draw(4)
 refused("replaced by the next panel") { desk.copy(beforeReplace) }
 refused("another panel's number") { desk.copy(request(-1)) }
 
 // The request waited behind something slow on the main thread.
-let late = request(4, seconds: 0.05)
+private let late = request(4, seconds: 0.05)
 Thread.sleep(forTimeInterval: 0.1)
 refused("expired while it waited") { desk.copy(late) }
 refused("expired when sent") { desk.copy(request(4, seconds: -1)) }
