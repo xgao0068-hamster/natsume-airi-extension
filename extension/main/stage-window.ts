@@ -1,3 +1,4 @@
+import type { ScreenSpot } from './screen-size'
 import type { BodyInbound } from '../shared'
 import type { Point, Rect } from './ports'
 
@@ -85,4 +86,6 @@ export interface DisplayPort {
   getDisplayBounds?: () => Rect[]
   /** How often each display draws, in the order of `getDisplayBounds`. */
   getDisplayRates?: () => number[]
+  /** All displays with a key for each. Without it the size is one for all of them. */
+  getScreens?: () => ScreenSpot[]
 }

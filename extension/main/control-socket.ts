@@ -31,6 +31,8 @@ export interface ControlSocketOptions {
   onCommand: (command: ControlCommand) => unknown
   /** Answers `airi-state`. Without it the answer is `unknown`. */
   readAiriState?: () => Promise<AiriChatState>
+  /** Answers `size-state`. */
+  readScale?: () => number | undefined
   /** Answers `falls`. Without it the list is empty. */
   readFalls?: () => readonly FallEntry[]
   /** Read-only snapshot shared by both queries. */
@@ -300,6 +302,11 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
           void Promise.resolve(options.readAiriState?.() ?? 'unknown')
             .catch(() => 'unknown')
             .then(state => reply(socket, { ok: true, state }))
+          continue
+        }
+        if (parsed.value.type === 'size-state') {
+          const scale = options.readScale?.()
+          reply(socket, scale === undefined ? { ok: false, reason: 'not-ready' } : { ok: true, scale })
           continue
         }
         if (parsed.value.type === 'falls') {

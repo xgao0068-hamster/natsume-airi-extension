@@ -114,7 +114,7 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
           continue
         }
         const parsed = line.kind === 'line' ? bodyOutboundChannel.parse(line.text) : undefined
-        if (parsed?.ok && (parsed.value.type === 'body.pointer' || parsed.value.type === 'body.menu-result'))
+        if (parsed?.ok && (parsed.value.type === 'body.pointer' || parsed.value.type === 'body.menu-result' || parsed.value.type === 'body.scroll'))
           send(parsed.value)
       }
     })

@@ -235,6 +235,7 @@ export class MainLayer extends MainLayerParts {
     this.stopQuitWatch = undefined
     this.stopSystemWatch?.()
     this.stopSystemWatch = undefined
+    this.disposeSize()
     this.flushPlacement()
     this.clearTimer(this.musicSample)
     const counted = this.usage?.dispose()
@@ -623,6 +624,7 @@ export class MainLayer extends MainLayerParts {
         return cancel
       },
       readAiriState: async () => this.deps.readOfficialChatState?.() ?? 'unknown',
+      readScale: () => this.scale,
       readFalls: () => [...this.falls],
       readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
       readStageStats: () => this.readStageStats(),
@@ -701,6 +703,7 @@ export class MainLayer extends MainLayerParts {
         this.postToStage({ v, type: 'pointer.native', ...pointer })
       },
       onMenuResult: message => this.handleMenuResult(message),
+      onScroll: ({ windowId, delta, precise }) => this.scrollOnHer(windowId, delta, precise),
       onTrip: message => this.roaming?.report(message),
       onInTheWay: () => this.roaming?.inTheWay(),
       onSeen: seen => this.unseen = !seen,

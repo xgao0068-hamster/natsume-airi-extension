@@ -566,6 +566,11 @@ export const bodyOutboundSchema = variant('type', [
     request: sequence, action: optional(menuAction),
   }),
   strictObject({ v: version, type: literal('body.pointer'), windowId: nativeWindowId, ...pointerFields }),
+  /**
+   * A scroll on her with ⌥ held. `delta` is positive for a wheel pushed away or fingers that go up, whatever
+   * the direction of scrolling of the system. `precise`: it is in points of a trackpad, not in lines of a wheel.
+   */
+  strictObject({ v: version, type: literal('body.scroll'), windowId: nativeWindowId, delta: bounded(-10_000, 10_000), precise: boolean() }),
   strictObject({ v: version, type: literal('body.heartbeat'), seq: sequence }),
   strictObject({
     v: version,
@@ -687,6 +692,8 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('subscribe') }),
   /** A question: the answer is `{"v":1,"ok":true,"state":<word>}` with one of `AIRI_CHAT_STATES`. It changes nothing. */
   strictObject({ v: version, type: literal('airi-state') }),
+  /** A question: the answer is `{"v":1,"ok":true,"scale":<number>}`, her size of now. It changes nothing. */
+  strictObject({ v: version, type: literal('size-state') }),
   /**
    * One question of yours for the official chat. Only Raycast sends it, when you press Return. `text` goes out as
    * it is. This connection gets the lines of `AskEvent` (see `ask.ts`), and closing it takes the question back.

@@ -35,6 +35,7 @@ import { utilityChildHandle } from './body-child'
 import { countAnimationFrames, FRAMES_COUNT_MS, FRAMES_SETTLE_MS } from './official-frames'
 import { chatRoute, isChatUrl, pickChatWindow } from './official-windows'
 import { STAGE_WINDOW_OPTIONS } from './stage-window'
+import { screenSpots } from './screen-size'
 
 /**
  * The only file that calls Electron. It turns Electron objects into the small interfaces
@@ -651,6 +652,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       getWorkAreas: () => screen.getAllDisplays().map(display => display.workArea),
       getDisplayBounds: () => screen.getAllDisplays().map(display => display.bounds),
       getDisplayRates: () => screen.getAllDisplays().map(display => display.displayFrequency),
+      getScreens: () => screenSpots(screen.getAllDisplays()),
     },
     listOfficialWindows,
     openOfficialChat,

@@ -32,6 +32,8 @@ export interface SupervisorOptions {
   onHint?: (hint: Extract<BodyOutbound, { type: 'body.hint' }>) => void
   onPointer?: (pointer: Extract<BodyOutbound, { type: 'body.pointer' }>) => void
   onMenuResult?: (message: Extract<BodyOutbound, { type: 'body.menu-result' }>) => void
+  /** A scroll on her with ⌥ held. */
+  onScroll?: (message: Extract<BodyOutbound, { type: 'body.scroll' }>) => void
   /** What happens to a trip of her own. */
   onTrip?: (message: Extract<BodyOutbound, { type: 'body.trip' }>) => void
   /** The window that she is on came to the front a while ago. */
@@ -228,6 +230,8 @@ export class BodySupervisor {
       this.options.onPointer?.(message)
     if (message.type === 'body.menu-result')
       this.options.onMenuResult?.(message)
+    if (message.type === 'body.scroll')
+      this.options.onScroll?.(message)
     if (message.type === 'body.trip')
       this.options.onTrip?.(message)
     if (message.type === 'body.in-the-way')

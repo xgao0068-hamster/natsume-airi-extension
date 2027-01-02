@@ -38,7 +38,20 @@ export abstract class MainLayerBody extends MainLayerDrag {
     window.useInputPanel?.(message => this.supervisor?.send(message))
   }
 
-  protected handleFrame(frame: Extract<BodyOutbound, { type: 'body.frame' }>): void {
+  /** A frame for a window of an older size, moved so that the feet of the window of now are where the body has them. */
+  private placeForSize(frame: Extract<BodyOutbound, { type: 'body.frame' }>): Extract<BodyOutbound, { type: 'body.frame' }> {
+    const told = this.toldSize
+    const window = this.window
+    if (!told || !window || window.isDestroyed())
+      return frame
+    const now = window.getBounds()
+    if (told.width === now.width && told.height === now.height)
+      return frame
+    return { ...frame, x: Math.round(frame.x + (told.width - now.width) / 2), y: Math.round(frame.y + told.height - now.height) }
+  }
+
+  protected handleFrame(received: Extract<BodyOutbound, { type: 'body.frame' }>): void {
+    const frame = this.placeForSize(received)
     // The reason is kept even when the frame does not move the window.
     if (frame.fell)
       this.falls = [...this.falls, { at: new Date().toISOString(), reason: frame.fell }].slice(-FALL_LOG_SIZE)
@@ -46,7 +59,7 @@ export abstract class MainLayerBody extends MainLayerDrag {
     const window = this.window
     if (!window || window.isDestroyed() || this.drag.active)
       return
-    // The frame position is the top left corner of the window. The scale is the one of the last `size`.
+    // The frame position is the top left corner of the window, in the size of now.
     this.moveWindow(window, { x: frame.x, y: frame.y })
     // She keeps her balance on a window that moves. A quiet character adds nothing.
     if (frame.jolt && !this.calmFlag().calm)
@@ -72,6 +85,8 @@ export abstract class MainLayerBody extends MainLayerDrag {
         this.queuePlacementSave()
       }
     }
+    if (frame.standingOn.kind !== 'air')
+      this.followScreen()
   }
 
   /** Tells the stage how she walks now, and once that she no longer does. */
@@ -150,6 +165,7 @@ export abstract class MainLayerBody extends MainLayerDrag {
     if (key === this.lastWorldKey)
       return
     this.lastWorldKey = key
+    this.toldSize = { width: bounds.width, height: bounds.height }
     this.supervisor.send(message)
   }
 

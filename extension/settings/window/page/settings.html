@@ -882,7 +882,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     switch (id) {
       // 本机的外观开关（PRO-663 方案 6）：没存上的原因（Lua 改完读回来比）写在各自那一行，键和页面发的消息一样
       case 'natsume.beats': return item('跟拍状态', n.beatStatus || '状态未知', beatCtl(n.beatStatus), null, id, null, lo);
-      case 'natsume.scale': return item('大小', s.airi ? '' : '也可以按住 ⌥ 在她身上滚滚轮', `<input type="range" data-key="natsume.scale" min="0.75" max="3" step="0.25" value="${n.scale}"><span class="val">${Number(n.scale).toFixed(2)} 倍</span>`, null, null, null, lo);
+      case 'natsume.scale': return item('大小', '按住 ⌥ 滚动也能调；每块屏各记一个', `<input type="range" data-key="natsume.scale" min="0.75" max="3" step="0.25" value="${n.scale}"><span class="val">${Number(n.scale).toFixed(2)} 倍</span>`, null, null, null, lo);
       case 'natsume.mode': return item('位置', '桌面层：在所有窗口后面，说话时浮上来', seg('natsume.mode', n.mode, [['desktop', '桌面层'], ['top', '一直在最前']]), 'natsume.mode', null, null, lo);
       case 'natsume.muted': return item('出声', '全局：她所有说话都管（聊天、提醒、主动开口）；关掉后只出气泡、动嘴', seg('natsume.muted', n.muted ? 'off' : 'on', [['on', '开'], ['off', '关']]), 'natsume.muted', null, null, lo);
       case 'natsume.hidden': return item('显示', '', seg('natsume.hidden', n.hidden ? 'hide' : 'show', [['show', '显示'], ['hide', '藏起来']]), 'natsume.hidden', null, null, lo);

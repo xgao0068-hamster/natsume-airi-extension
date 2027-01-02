@@ -16,6 +16,7 @@ import {
   SIZE_STEPS,
   airiStateCommand,
   checkReply,
+  currentScale,
   encodeLine,
   hideCommand,
   homeCommand,
@@ -29,6 +30,7 @@ import {
   showCommand,
   silentReason,
   sizeCommand,
+  sizeStateCommand,
   usedCommand,
   WAKE_SOCKET_FILE,
   withWake,
@@ -58,6 +60,7 @@ describe('the commands match the schema of the extension', () => {
     sayCommand('字'.repeat(MAX_SAY_CHARS)),
     ...SIZE_STEPS.map(step => sizeCommand(step)),
     airiStateCommand(),
+    sizeStateCommand(),
     openChatCommand(),
     openSettingsCommand(),
     ...RAYCAST_COMMANDS.map(name => usedCommand(name)),
@@ -272,6 +275,26 @@ describe('the question for the state of the official chat', () => {
     expect(await queryAiriState(async () => {
       throw new ControlError('not-running')
     })).toBe('unknown')
+  })
+})
+
+describe('her size of now', () => {
+  const answers = (scale: number) => async () => `{"v":1,"ok":true,"scale":${scale}}`
+
+  it('is the start of the next step after a scroll, not the last size that was sent', async () => {
+    const scale = await currentScale(answers(1.7), undefined)
+    expect(nextScale(scale, 'bigger')).toBe(2)
+  })
+
+  it('is the one of the display that she is on after she was taken to another', async () => {
+    const scale = await currentScale(answers(0.75), '1.5')
+    expect(nextScale(scale, 'bigger')).toBe(0.8)
+  })
+
+  it('is the last size that was sent with an older extension that refuses the question', async () => {
+    const refuses = async () => '{"v":1,"ok":false,"reason":"invalid"}'
+    expect(await currentScale(refuses, '1.5')).toBe(1.5)
+    expect(await currentScale(refuses, undefined)).toBe(DEFAULT_SCALE)
   })
 })
 

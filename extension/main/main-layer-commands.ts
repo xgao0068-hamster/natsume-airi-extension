@@ -4,9 +4,8 @@ import type { DeskQuietReason } from '../shared/desk'
 import type { StageWindowPort } from './stage-window'
 import { ACTION_NAMES, FACE_NAMES, resolveFaceName, TRIGGER_NAMES } from '../shared'
 import { ACCOMPANY_ACTS } from '../shared/performances'
-import { frameIn } from '../shared/stage-frame'
 import { isDeskCommand } from './desk'
-import { homeBounds, resizeAroundFeet, sizeForScale } from './geometry'
+import { homeBounds } from './geometry'
 import { logLine } from './ports'
 import { PRIORITY } from './triggers'
 import { raycastUse } from './usage'
@@ -139,16 +138,6 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
     return this.stageReady
   }
 
-  private resizedAt = Number.NEGATIVE_INFINITY
-
-  /** Steps of the size that follow each other closely, as from the wheel or a slider, are one change. */
-  private countResize(): void {
-    const now = this.deps.clock.now()
-    if (now - this.resizedAt >= 5000)
-      this.usage?.count('resize')
-    this.resizedAt = now
-  }
-
   /** The `facing` command. It turns her only while she stands still, and may be seen to do what she likes. */
   private faceByHand(degrees: number): boolean | SilentReason | FacingRefusal {
     if (this.quiet)
@@ -267,21 +256,10 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
         return
       }
       case 'size':
-        // Keep the last Dock center even if she is now sitting on a window.
-        // The saved left edge must describe the frame at the new scale.
-        if (this.savedDockX !== undefined) {
-          const oldWidth = frameIn(sizeForScale(this.scale)).width
-          const newWidth = frameIn(sizeForScale(command.scale)).width
-          this.savedDockX += (oldWidth - newWidth) / 2
-        }
+        this.dropScrolls()
         if (command.scale !== this.scale)
           this.countResize()
-        this.scale = command.scale
-        window.setBounds(resizeAroundFeet(window.getBounds(), this.scale))
-        // A drag that runs reads the new size.
-        this.dragFrame = undefined
-        // The stage fits the body again in the new size and reports it. The body process hears of the new size then.
-        this.queuePlacementSave()
+        this.resizeTo(window, command.scale)
         this.director.trigger('resized')
         return
       case 'home': {

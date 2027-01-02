@@ -23,13 +23,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { REPLY_LANGUAGE_RULE } from './channel-client'
 import { openControlSocket } from './control-socket'
 import { Director } from './director'
-import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
+import { FRAME_SIZE, SIDE_ROOM, windowSizeFor } from '../shared/stage-frame'
 import { Japanese } from '../voice/ja'
 import { Player } from '../voice/player'
 import { Synth } from '../voice/synth'
 import { Voice } from '../voice/voice'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MOVED_ITEMS } from './moved'
+import { loadPlacement } from './placement-store'
 import { RAYCAST_COMMANDS } from '../shared/usage'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { MainLayer } from './main-layer'
@@ -163,6 +164,10 @@ interface SetupOptions {
   /** The full frames of the displays. Without it the display port does not tell them. */
   displayBounds?: Rect[]
   displayRates?: number[]
+  /** A key for each work area. Without it the display port does not tell the displays apart. */
+  screenKeys?: string[]
+  /** What the file of the sizes of the displays holds. */
+  sizesText?: string
   openControl?: typeof openControlSocket
   /** The parts that run, one on each line. A missing value is none, so that a spec tries one part alone. */
   moved?: string
@@ -277,6 +282,8 @@ async function setup(options: SetupOptions = {}) {
           throw Object.assign(new Error('missing'), { code: 'ENOENT' })
         return options.placementText
       }
+      if (path.endsWith('screen-sizes.json') && options.sizesText !== undefined)
+        return options.sizesText
       if (path.endsWith('places.json'))
         return options.spotsText ?? ''
       throw Object.assign(new Error('missing'), { code: 'ENOENT' })
@@ -349,6 +356,7 @@ async function setup(options: SetupOptions = {}) {
       getWorkAreas: () => screens.map(area => ({ ...area })),
       ...(options.displayBounds ? { getDisplayBounds: () => options.displayBounds!.map(area => ({ ...area })) } : {}),
       ...(options.displayRates ? { getDisplayRates: () => [...options.displayRates!] } : {}),
+      ...(options.screenKeys ? { getScreens: () => screens.map((area, i) => ({ key: options.screenKeys![i]!, bounds: { ...area } })) } : {}),
     },
     watchOfficialWindows: (callback) => {
       shownWatchers.add(callback)
@@ -3667,6 +3675,15 @@ describe('main layer: trips of her own', () => {
     expect(t.sent('body.go')).toMatchObject([{ on: 'here' }])
   })
 
+  it('ends a walk for a scroll on her, and takes the new size', async () => {
+    const t = await standing()
+    await sendCommand(t.socketPath, { v: 1, type: 'walk', by: 200 })
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.trip', id: 1, phase: 'walk' })
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.scroll', windowId: 4242, delta: 1, precise: false })
+    expect(t.sent('body.go-stop')).toMatchObject([{ id: 1 }])
+    expect(t.win().bounds.height).toBe(windowSizeFor(1.04).height)
+  })
+
   it('ends the trip when you send her home', async () => {
     const t = await standing()
     await sendCommand(t.socketPath, { v: 1, type: 'roam' })
@@ -4921,6 +4938,135 @@ describe('main layer: when she stops by herself (PRO-1469)', () => {
   })
 })
 
+describe('main layer: her size', () => {
+  const notch = (delta: number) => ({ v: 1, type: 'body.scroll', windowId: 4242, delta, precise: false })
+  const start = (extra: SetupOptions = {}) => startReady({ body: true, placement: true, screens: [WORK_AREA, SECOND], screenKeys: ['a', 'b'], ...extra })
+  /** A frame of her on the Dock of a display, as the body sends it after it moved her there. */
+  const standOn = (t: Fixture, seq: number, area: Rect) => {
+    const bounds = t.win().bounds
+    t.children[0]!.events.onMessage({ ...dockFrame(seq, area.x + 400), y: area.y + area.height - bounds.height })
+    t.clock.advance(200)
+  }
+  const height = (scale: number) => windowSizeFor(scale).height
+  const written = (t: Fixture, name: string) => t.writes.filter(write => write.path.endsWith(name)).at(-1)?.text
+
+  it('changes by a scroll with ⌥ around her feet, and is kept once the scrolls stop', async () => {
+    const t = await start()
+    const before = t.win().bounds
+    t.children[0]!.events.onMessage(notch(1))
+    const after = t.win().bounds
+    expect(after.height).toBe(height(1.04))
+    expect(after.y + after.height).toBe(before.y + before.height)
+    expect(Math.abs(after.x + after.width / 2 - (before.x + before.width / 2))).toBeLessThanOrEqual(0.5)
+    waitForPlacement(t, 1)
+    expect(written(t, 'placement.json')).toBe('{"v":1,"scale":1.04}\n')
+  })
+
+  it('tells the size of now, after a scroll and on another display', async () => {
+    const t = await start({ sizesText: '{"v":1,"current":"a","screens":[{"screen":"b","scale":2}]}\n' })
+    const asked = () => sendCommand(t.socketPath, { v: 1, type: 'size-state' })
+    standOn(t, 1, WORK_AREA)
+    t.children[0]!.events.onMessage(notch(1))
+    expect(await asked()).toEqual([{ v: 1, ok: true, scale: 1.04 }])
+    t.clock.advance(500)
+    standOn(t, 2, SECOND)
+    expect(await asked()).toEqual([{ v: 1, ok: true, scale: 2 }])
+  })
+
+  it('keeps her feet for a frame of the size before two changes', async () => {
+    const t = await start()
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    const told = t.win().bounds
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    // The body still has the window of the size that it was told, and moves it 10 points to the left.
+    t.children[0]!.events.onMessage({ ...dockFrame(1, told.x - 10), y: told.y })
+    const after = t.win().bounds
+    expect(after.height).toBe(height(2))
+    expect(after.y + after.height).toBe(told.y + told.height)
+    expect(Math.abs(after.x + after.width / 2 - (told.x - 10 + told.width / 2))).toBeLessThanOrEqual(0.5)
+  })
+
+  it('does not change for a scroll of another window, in the air, while held, or hidden', async () => {
+    const t = await start()
+    t.children[0]!.events.onMessage({ ...notch(1), windowId: 1 })
+    t.children[0]!.events.onMessage(airFrame(1))
+    t.children[0]!.events.onMessage(notch(1))
+    standOn(t, 2, WORK_AREA)
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: 10, y: 10 })
+    t.children[0]!.events.onMessage(notch(1))
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: 10, y: 10 })
+    standOn(t, 3, WORK_AREA)
+    await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+    t.children[0]!.events.onMessage(notch(1))
+    expect(t.win().bounds.height).toBe(height(1))
+  })
+
+  it('has a size for each display, and an unplugged one leaves the size of the one that she goes to', async () => {
+    const t = await start()
+    standOn(t, 1, WORK_AREA)
+    // A display that she was never on keeps the size of now.
+    standOn(t, 2, SECOND)
+    expect(t.win().bounds.height).toBe(height(1))
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
+    standOn(t, 3, WORK_AREA)
+    expect(t.win().bounds.height).toBe(height(1))
+    standOn(t, 4, SECOND)
+    expect(t.win().bounds.height).toBe(height(1.5))
+    // The second display is unplugged: the body takes her to the main one.
+    t.screens.splice(1)
+    standOn(t, 5, WORK_AREA)
+    expect(t.win().bounds.height).toBe(height(1))
+    waitForPlacement(t, 6)
+    expect(written(t, 'screen-sizes.json')).toContain('{"screen":"b","scale":1.5}')
+    // An older version reads what was written, with the place.
+    const kept = await loadPlacement('/p', async () => written(t, 'placement.json')!)
+    expect(kept).toMatchObject({ scale: 1, dockX: expect.any(Number), dockY: expect.any(Number) })
+  })
+
+  it('changes by a scroll while quiet, and over a full-screen window', async () => {
+    const t = await start()
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true })
+    t.children[0]!.events.onMessage(notch(1))
+    expect(t.win().bounds.height).toBe(height(1.04))
+    t.clock.advance(500)
+    t.children[0]!.events.onMessage({ ...dockFrame(1, 400), fullscreen: true })
+    t.children[0]!.events.onMessage(notch(1))
+    expect(t.win().bounds.height).toBe(height(1.08))
+  })
+
+  it('does not resize her when you pick her up just after she came to a display', async () => {
+    const t = await start({ sizesText: '{"v":1,"current":"a","screens":[{"screen":"b","scale":2}]}\n' })
+    standOn(t, 1, WORK_AREA)
+    t.children[0]!.events.onMessage({ ...dockFrame(2, SECOND.x + 400), y: SECOND.height - height(1) })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: SECOND.x + 500, y: 900 })
+    t.clock.advance(400)
+    expect(t.win().bounds.height).toBe(height(1))
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: SECOND.x + 500, y: 900 })
+    standOn(t, 3, SECOND)
+    expect(t.win().bounds.height).toBe(height(2))
+  })
+
+  it('takes the size of a display only once she rests there', async () => {
+    const t = await start({ sizesText: '{"v":1,"current":"a","screens":[{"screen":"b","scale":2}]}\n' })
+    standOn(t, 1, WORK_AREA)
+    t.children[0]!.events.onMessage({ ...airFrame(2), x: SECOND.x + 400 })
+    t.clock.advance(500)
+    expect(t.win().bounds.height).toBe(height(1))
+    standOn(t, 3, SECOND)
+    expect(t.win().bounds.height).toBe(height(2))
+  })
+
+  it('starts with the size of an old placement.json, and of the file of the displays on another one', async () => {
+    const old = await start({ placementText: '{"v":1,"scale":2,"dockX":200}' })
+    standOn(old, 1, WORK_AREA)
+    expect(old.win().bounds.height).toBe(height(2))
+    const moved = await start({ placementText: '{"v":1,"scale":2,"dockX":200}', sizesText: '{"v":1,"current":"b","screens":[{"screen":"a","scale":0.75}]}\n' })
+    standOn(moved, 1, WORK_AREA)
+    expect(moved.win().bounds.height).toBe(height(0.75))
+  })
+})
+
 describe('main layer: the count of use (PRO-1639)', () => {
   async function counting(options: SetupOptions = {}) {
     const dir = await mkdtemp(join(tmpdir(), 'natsume-layer-usage-'))
@@ -4960,6 +5106,16 @@ describe('main layer: the count of use (PRO-1639)', () => {
     t.pick({ type: 'size', scale: 2 })
     const sums = await t.counted()
     expect(sums).toMatchObject({ 'menu.size': 2, 'resize': 1 })
+  })
+
+  it('counts one run of scrolls with ⌥ as one change of size', async () => {
+    const t = await counting()
+    for (let i = 0; i < 3; i++) {
+      t.body.events.onMessage({ v: 1, type: 'body.scroll', windowId: 4242, delta: 1, precise: false })
+      t.clock.advance(100)
+    }
+    t.clock.advance(500)
+    expect(await t.counted()).toEqual({ resize: 1 })
   })
 
   it('counts a command of Raycast once, and does nothing else for it', async () => {
