@@ -3914,6 +3914,8 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     open('com.netease.163music')
     w.time.advance(1)
     open('com.apple.Music')
+    // NetEase is not among the applications any more: its sound says nothing.
+    w.sense({ kind: 'audio', output: ['com.netease.163music'], input: [] })
     expect.soft(await forward()).toEqual([])
     w.player.says({ playing: true, music: true, track: 1 })
     expect(await forward()).toEqual([{ v: 1, type: 'desk.beats', on: true }])

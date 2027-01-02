@@ -100,6 +100,7 @@ const SENSE_USERS: Readonly<Record<SenseMode, readonly DeskItem[]>> = {
   volume: ['volume', 'output'],
   theme: ['screen'],
   music: ['music'],
+  audio: ['music'],
 }
 
 /** Joins the parts and answers the main layer. A test gives its own system. */

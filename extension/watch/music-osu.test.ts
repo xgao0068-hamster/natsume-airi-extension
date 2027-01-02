@@ -17,6 +17,7 @@ import { FakeTime, rig } from './test-support'
 
 const APPLE_MUSIC = 'com.apple.Music'
 const SPOTIFY = 'com.spotify.client'
+const NETEASE = 'com.netease.163music'
 const BROWSER = 'com.example.browser'
 const OSU = 'sh.ppy.osu.lazer'
 
@@ -140,6 +141,47 @@ describe('a song', () => {
     expect(t.events()).toEqual(['start', 'pause'])
     both(true)
     expect(t.events().slice(2)).toHaveLength(1)
+  })
+
+  /** What `natsume-sense --audio` says. */
+  const sounding = (...output: string[]) => ({ kind: 'audio' as const, output, input: [] })
+
+  it.each([NETEASE, `${NETEASE}.helper`])('takes NetEase by the sound that %s puts out, and pauses three seconds after it ends', (process) => {
+    const t = music()
+    t.open(NETEASE)
+    t.run(1)
+    t.sense(sounding(process))
+    expect(t.events()).toEqual(['start'])
+    t.sense(sounding())
+    t.run(2.5)
+    expect(t.events()).toEqual(['start'])
+    t.run(0.5)
+    expect(t.events()).toEqual(['start', 'pause'])
+    t.sense(sounding(process))
+    t.open()
+    expect(t.events()).toEqual(['start', 'pause', 'start', 'stop'])
+  })
+
+  // Before macOS 14.2 nothing is said of the sound: NetEase is then not known to play.
+  it('does not take sound for NetEase while it does not run, or from another application', () => {
+    const t = music()
+    t.open(SPOTIFY)
+    t.run(1)
+    t.sense(sounding(NETEASE))
+    t.run(10)
+    expect(t.events()).toEqual([])
+    t.open(NETEASE)
+    expect(t.events()).toEqual(['start'])
+    t.sense(sounding(BROWSER, `${NETEASE}fake`))
+    t.run(3)
+    expect(t.events()).toEqual(['start', 'pause'])
+  })
+
+  it('reads who puts out sound and who uses the microphone, and nothing else of it', () => {
+    const line = JSON.stringify({ kind: 'audio', output: [NETEASE, 7, 'x'.repeat(201)], input: Array.from({ length: 30 }, () => BROWSER), name: 'SENTINEL' })
+    const fact = parseFact(line)
+    expect(fact).toEqual({ kind: 'audio', output: [NETEASE], input: Array.from({ length: 20 }, () => BROWSER) })
+    expect(parseFact('{"kind":"audio"}')).toEqual({ kind: 'audio', output: [], input: [] })
   })
 
   it.each(['lock', 'suspend', 'game'])('ends the script at once for a %s, and knows the song again after it', (away) => {

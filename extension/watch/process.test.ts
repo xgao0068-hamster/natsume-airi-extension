@@ -145,6 +145,12 @@ describe('the watch process', () => {
     expect([...all.sources.keys()]).toEqual(['front', 'meeting', 'volume', 'theme', 'focus'])
     all.running.stop()
     expect([...all.sources.keys()]).toEqual([])
+
+    const music = world()
+    await music.running.ready
+    music.send({ v: 1, type: 'desk.start', items: ['music'] })
+    expect([...music.sources.keys()]).toEqual(['music', 'audio'])
+    music.running.stop()
   })
 
   it('gives a watcher back to Hammerspoon when its sensor cannot be kept running', async () => {

@@ -55,7 +55,7 @@ export function fileCache(dir: string): WatchContext['cache'] {
 }
 
 /** The sources of `natsume-sense`. Each runs in a process of its own. */
-export type SenseMode = 'front' | 'meeting' | 'volume' | 'theme' | 'music'
+export type SenseMode = 'front' | 'meeting' | 'volume' | 'theme' | 'music' | 'audio'
 
 /** One line of `natsume-sense`. */
 export type SenseFact
@@ -67,8 +67,11 @@ export type SenseFact
     | { kind: 'music', apps: string[], followable?: string[] }
     /** The message of Apple Music after each change. */
     | { kind: 'musicNote', playing: boolean }
+    /** The processes that put out sound, and those that use the microphone. */
+    | { kind: 'audio', output: string[], input: string[] }
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.length <= 200
+const texts = (value: unknown): string[] => Array.isArray(value) ? value.filter(text).slice(0, 20) : []
 
 /** `undefined` for a line that is not one of the facts. */
 export function parseFact(line: string): SenseFact | undefined {
@@ -100,11 +103,13 @@ export function parseFact(line: string): SenseFact | undefined {
     case 'music':
       return {
         kind: 'music',
-        apps: Array.isArray(value.apps) ? value.apps.filter(text).slice(0, 20) : [],
-        ...(Array.isArray(value.followable) && value.followable.length > 0 ? { followable: value.followable.filter(text).slice(0, 20) } : {}),
+        apps: texts(value.apps),
+        ...(Array.isArray(value.followable) && value.followable.length > 0 ? { followable: texts(value.followable) } : {}),
       }
     case 'musicNote':
       return { kind: 'musicNote', playing: value.playing === true }
+    case 'audio':
+      return { kind: 'audio', output: texts(value.output), input: texts(value.input) }
     default:
       return undefined
   }

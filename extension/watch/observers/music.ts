@@ -1,7 +1,8 @@
 /**
  * Whether a song plays, and when it starts, changes, or pauses. The source of `watch/music.lua`: the message
- * of Apple Music, and the system "now playing" while a music application runs. Each of them says when something
- * changed, and nothing is asked. It tells the event only: no title, artist, or player leaves this file.
+ * of Apple Music, the system "now playing" while a music application runs, and for NetEase whether it puts out
+ * sound. Each of them says when something changed, and nothing is asked. It tells the event only: no title,
+ * artist, or player leaves this file.
  *
  * A browser that you picked (`motion.followApps`) also counts, but only while its sound has a beat that holds
  * (`../browser-beat.ts`): the system does not say whether it plays a song or a talk. A music application that
@@ -15,12 +16,15 @@ import type { NowPlaying } from '../system'
 export const STOP_SECONDS = 3
 
 const APPLE_MUSIC = 'com.apple.Music'
+const NETEASE = 'com.netease.163music'
 
 export function createMusic(ctx: WatchContext, changedTrack?: () => void): Watcher {
   /** The music applications that run. */
   let apps: readonly string[] = []
   /** The last message of Apple Music said that it plays. */
   let apple = false
+  /** NetEase, or a helper of it, puts out sound. */
+  let netease = false
   /** The script of "now playing" runs, and what it said last. */
   let listening = false
   let now: NowPlaying | undefined
@@ -107,7 +111,7 @@ export function createMusic(ctx: WatchContext, changedTrack?: () => void): Watch
     }
     const followed = now?.playing === true && picked.some(app => app === now?.client || app === now?.parent)
     const reported = apps.length > 0 && !followed && now?.playing === true && (now.music === true || (now.client !== undefined && apps.includes(now.client)))
-    if (reported || (apple && apps.includes(APPLE_MUSIC))) {
+    if (reported || (apple && apps.includes(APPLE_MUSIC)) || (netease && apps.includes(NETEASE))) {
       drop()
       play(reported ? now?.track : undefined)
       return
@@ -177,6 +181,11 @@ export function createMusic(ctx: WatchContext, changedTrack?: () => void): Watch
         // The message comes before the line of the script, which may still say that Apple Music plays.
         if (!apple && now?.client === APPLE_MUSIC)
           now = undefined
+        update()
+        return
+      }
+      if (fact.kind === 'audio') {
+        netease = fact.output.some(id => id === NETEASE || id.startsWith(`${NETEASE}.`))
         update()
         return
       }

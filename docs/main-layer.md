@@ -639,7 +639,9 @@ The observers that need macOS notifications get them from `natsume-sense` (`exte
 which the watch process starts once for each source. The system "now playing" is read by `nowplaying.js`
 with one `osascript` that stays while a music application runs, and each line that it says goes to the music
 watcher at once: nothing is asked. A screen lock and a game in front end it. A player that stopped has 3 seconds
-to sound again before it counts as a pause. The log of osu! is read by `osu-log.ts`. The beat of the sound comes from
+to sound again before it counts as a pause. For NetEase `natsume-sense --audio` also says which processes put
+out sound and which use the microphone, from the CoreAudio list of processes (macOS 14.2 or newer; before
+that it says nothing). The log of osu! is read by `osu-log.ts`. The beat of the sound comes from
 `natsume-beats` (`beats.swift`, `beats.ts`, `beat-tracker.ts`, `beat-side.ts`): the layer asks for it with `desk.beats` while a
 song plays or osu! is in front, and hands it to the stage as `groove.beat`. A new listener starts after one
 second of steady demand. Beat delivery stops immediately when demand ends. For three seconds the same
