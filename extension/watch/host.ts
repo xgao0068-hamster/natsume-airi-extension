@@ -3,10 +3,10 @@
  * screen, the flags of the main layer, and the kept days. A watcher that throws is
  * stopped alone, with one log line that has its name and the name of the error.
  */
-import type { DeskItem, DeskQuietReason, DeskState, OsuCursor } from '../shared/desk'
+import type { AgendaEntity, DeskItem, DeskQuietReason, DeskState, OsuCursor } from '../shared/desk'
 import type { Helper, HelperKind } from './helpers'
 import type { Japanese } from '../voice/ja'
-import type { RunHelper } from './agenda'
+import type { AgendaLink, AgendaSnapshot } from './agenda'
 import type { OrcaReply } from '../shared/orca'
 import type { AskWhat, CacheName, Fact, Facts, WatchContext, Watcher } from './context'
 import type { FileReader } from './folders'
@@ -23,6 +23,7 @@ import type { OsuRead } from './osu-log'
 import type { NowPlaying } from './system'
 
 import { deskItems } from '../shared/desk'
+import { READ_TIMEOUT_MS } from './agenda'
 import { PRESENTERS } from './fullscreen'
 import { Gate } from './gate'
 import { Ledger } from './ledger'
@@ -89,8 +90,8 @@ export interface HostDeps {
   helper: (kind: HelperKind, line: (line: string) => void, gaveUp: () => void) => Helper
   probeOutput: () => Promise<string | undefined>
   random?: () => number
-  /** The helper of reminders and calendar. */
-  eventsHelper: RunHelper
+  /** The helper of reminders and calendar, which stays open and says what is new. */
+  connectHelper: (heard: (snapshot: AgendaSnapshot | undefined) => void) => AgendaLink
   openLink: (link: string) => void
   /** Puts a text on the clipboard. `false`: it could not. */
   copy: (text: string) => Promise<boolean>
@@ -104,8 +105,8 @@ const NO_MAIN: Main = { hidden: false, meeting: false, dnd: false, game: false, 
 /** The reason to be quiet that each of these watchers puts on her. */
 const QUIET_OF: Partial<Record<DeskItem, DeskQuietReason>> = { meeting: 'meeting', focus: 'dnd', game: 'game' }
 type Own = Required<DeskState>
-/** These are taken only while the helper has access. */
-const NEEDS_ACCESS: ReadonlySet<DeskItem> = new Set(['reminders', 'calendar'])
+/** These are taken only while the helper has access to this data. */
+const NEEDS_ACCESS: ReadonlyMap<DeskItem, AgendaEntity> = new Map([['reminders', 'reminders'], ['calendar', 'events']])
 const NO_OWN: Own = { meeting: false, focus: false, game: false, appQuiet: false, appMore: false, studying: false, wechat: false, stuck: false }
 
 class SensorLost extends Error {
@@ -131,7 +132,10 @@ export class Host {
   private lockAt: number | undefined
   private cancelWake: (() => void) | undefined
   private cancelTick: (() => void) | undefined
-  private calendarRevision = 0
+  private helper: AgendaLink | undefined
+  private snapshot: AgendaSnapshot | undefined
+  /** The permission of each kind of data, as the last helper said it. */
+  private access: Partial<AgendaSnapshot['access']> = {}
   private readonly acted = new Map<string, number>()
   /** What a click does after the newest line that asks for one. */
   private claim: { id: number, run: () => void } | undefined
@@ -221,6 +225,8 @@ export class Host {
         this.fail(item, error)
       }
     }
+    if (items.some(item => NEEDS_ACCESS.has(item)))
+      this.helper = this.deps.connectHelper(snapshot => this.listed(snapshot))
     this.schedule()
     this.report()
     this.publishState()
@@ -229,6 +235,7 @@ export class Host {
   stop(): void {
     this.cancelTick?.()
     this.cancelWake?.()
+    this.helper?.close()
     for (const item of [...this.watchers.keys()]) {
       this.guard(item, () => this.watchers.get(item)?.stop?.())
       this.watchers.delete(item)
@@ -252,8 +259,8 @@ export class Host {
         this.each(watcher => watcher.auth?.(message.entity))
         return
       case 'desk.calendar':
-        this.calendarRevision++
-        this.each(watcher => watcher.calendarChanged?.())
+        // A voice command added to the calendar, or asked for access in a helper of its own.
+        void this.helper?.run(['refresh'], READ_TIMEOUT_MS)
         return
       case 'desk.choose': {
         const pick = this.cards.get(message.ticket)
@@ -474,21 +481,12 @@ export class Host {
     return {
       agenda: {
         run: (args, timeoutMs, done) => {
-          void this.deps.eventsHelper(args, timeoutMs)
+          void (this.helper?.run(args, timeoutMs) ?? Promise.resolve({ ok: false as const, error: 'launch' }))
             .catch(() => ({ ok: false as const, error: 'launch' }))
             .then(result => void guarded(() => done(result)))
         },
+        snapshot: () => this.snapshot,
         ledger: this.ledger,
-        ready: (on) => {
-          if (on)
-            this.ready.add(item)
-          else
-            this.ready.delete(item)
-          if (item === 'calendar' && !on)
-            this.calendarRevision++
-          if (alive())
-            this.report()
-        },
         notify: notice => this.deps.send({ v: 1, type: 'desk.notify', ...notice }),
         openLink: link => this.deps.openLink(link),
         log: (event, fields) => this.deps.send({ v: 1, type: 'desk.log', event, ...fields }),
@@ -509,13 +507,13 @@ export class Host {
       flags: () => this.flags(),
       locked: () => this.locked,
       say: (kind, pose, text, options: SayOptions = {}) => {
-        const { done, retext, recheck, card, fallback, click } = options
+        const { done, retext, title, card, fallback, click } = options
         this.speaker.say(kind, pose, text, {
           ...options,
           ...(click ? { click: () => void guarded(click) } : {}),
           ...(done ? { done: (said, why) => void guarded(() => done(said, why)) } : {}),
           ...(retext ? { retext: () => guarded(retext) } : {}),
-          ...(recheck ? { recheck: answer => void guarded(() => recheck(fresh => void guarded(() => answer(fresh)))) } : {}),
+          ...(typeof title === 'function' ? { title: () => guarded(title) } : {}),
           ...(card
             ? {
                 card: () => {
@@ -527,7 +525,7 @@ export class Host {
           ...(fallback ? { fallback: () => guarded(fallback) } : {}),
         })
       },
-      ask: (what, timeout, callback) => this.ask(what, timeout, facts => void guarded(() => callback(facts))),
+      ask: (what, callback) => this.ask(what, facts => void guarded(() => callback(facts))),
       cache: this.deps.cache,
       kept: {
         get: () => this.deps.stored.keep ?? {},
@@ -664,25 +662,35 @@ export class Host {
    * What a line may take from the watchers that run here: the events of the calendar, and at bedtime whether
    * WeChat is in front.
    */
-  private ask(what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void): void {
+  private ask(what: AskWhat, callback: (facts: Facts | undefined) => void): void {
     const calendar = this.watchers.get('calendar')
     const chat: Facts = what === 'bed' && this.watchers.get('wechat')?.chatting?.() ? { wechatChat: true } : {}
     if (!calendar?.events)
       return callback(chat.wechatChat ? chat : undefined)
-    // A change can replace the read we joined before its callback runs.
-    const revision = this.calendarRevision
-    let answered = false
-    const answer = (events?: Facts['events'], eventsCurrent?: () => boolean): void => {
-      if (answered)
-        return
-      answered = true
-      stop()
-      if (what === 'bed' && eventsCurrent)
-        return callback({ ...chat, events, eventsCurrent: () => revision === this.calendarRevision && eventsCurrent() })
-      callback({ ...chat, events, eventsCurrent })
+    callback({ ...chat, ...calendar.events(what) })
+  }
+
+  private listed(snapshot: AgendaSnapshot | undefined): void {
+    this.snapshot = snapshot
+    if (snapshot) {
+      const before = this.running.join()
+      for (const [item, entity] of NEEDS_ACCESS) {
+        const access = snapshot.access[entity]
+        if (access !== this.access[entity] && this.watchers.has(item))
+          this.deps.send({ v: 1, type: 'desk.log', event: 'events-access', kind: entity, why: access })
+        this.access[entity] = access
+        if (access === 'full')
+          this.ready.add(item)
+        else
+          this.ready.delete(item)
+      }
+      if (this.running.join() !== before)
+        this.report()
     }
-    const stop = this.deps.time.after(timeoutSeconds, () => answer())
-    calendar.events(answer, what)
+    else {
+      this.deps.send({ v: 1, type: 'desk.log', event: 'events-read', why: 'lost' })
+    }
+    this.each(watcher => watcher.listed?.())
   }
 
   private each(run: (watcher: Watcher) => void): void {

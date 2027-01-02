@@ -7,9 +7,9 @@ import type { FileReader, Folders } from './folders'
 import type { OrcaReply } from '../shared/orca'
 import type { Scheduler } from './say'
 import type { DeskItem, OsuCursor } from '../shared/desk'
-import type { RunHelper } from './agenda'
 import type { WatchInbound, WatchOutbound } from './messages'
 import type { Helper, HelperKind } from './helpers'
+import type { HostDeps } from './host'
 import type { OsuLine, OsuRead, OsuTail } from './osu-log'
 import type { NowPlaying, SenseFact, SenseMode } from './system'
 import type * as ElectronModule from 'electron'
@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url'
 
 import { callOrca, orcaFiles } from '../shared/orca'
 import { Japanese } from '../voice/ja'
-import { createHelper } from './agenda'
+import { openHelper, watchHelper } from './agenda'
 import { createBeats } from './beats'
 import { fileReader, screenshotDir, watchFolders } from './folders'
 import { probeOutput, runHelper } from './helpers'
@@ -84,8 +84,8 @@ export interface WatchSystem {
   helper: (kind: HelperKind, line: (line: string) => void, gaveUp: () => void) => Helper
   /** The line of `natsume-out-probe`. */
   probeOutput: () => Promise<string | undefined>
-  /** The helper of reminders and calendar. */
-  eventsHelper: RunHelper
+  /** The helper of reminders and calendar, see `HostDeps`. */
+  connectHelper: HostDeps['connectHelper']
   openLink: (link: string) => void
   /** `/usr/bin/pbcopy`. `false`: it could not. */
   copy: (text: string) => Promise<boolean>
@@ -254,7 +254,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       const text = JSON.stringify(stored)
       writing = writing.then(() => system.writeStored(text)).catch(() => send({ v: 1, type: 'desk.log', event: 'state-not-written' }))
     }
-    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, changedTrack, audition: listener => beats.audition(listener), online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, eventsHelper: system.eventsHelper, openLink: system.openLink, copy: system.copy, ...(system.orca ? { orca: system.orca } : {}) })
+    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, changedTrack, audition: listener => beats.audition(listener), online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, connectHelper: system.connectHelper, openLink: system.openLink, copy: system.copy, ...(system.orca ? { orca: system.orca } : {}) })
     save()
     for (const message of early.splice(0))
       handle(message)
@@ -347,7 +347,7 @@ if (process.parentPort) {
       return answers.some(answer => answer?.trim() === 'true')
     },
     cache: fileCache(caches),
-    eventsHelper: createHelper(eventsApp),
+    connectHelper: heard => watchHelper(on => openHelper({ application: eventsApp, ...on }), time, heard),
     openLink: link => void execFile('/usr/bin/open', [link], () => {}),
     orca: args => callOrca(orca.exec, orcaFiles(homedir()), args),
     copy,

@@ -31,7 +31,7 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
     /** Full screen held it, and the mark of today was taken back. */
     let unmarked = false
     ctx.time.after(1.5, () => {
-      ctx.ask('greet', 5, (facts) => {
+      ctx.ask('greet', (facts) => {
         const now = ctx.time.now()
         const midnight = new Date(now * 1000)
         midnight.setHours(24, 0, 0, 0)
@@ -105,7 +105,7 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
     meal()?.mealAway(away)
     if (!ctx.config().backFromOut || away < 10 * 60)
       return plainBack(away)
-    ctx.ask('back', 3, (facts) => {
+    ctx.ask('back', (facts) => {
       const now = ctx.time.now()
       const event = outEvent(facts?.events, now - away, now)
       if (!event)

@@ -62,7 +62,7 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
       return { send: () => {}, stop }
     },
     probeOutput: async () => undefined,
-    eventsHelper: async () => ({ ok: false, error: 'launch' }),
+    connectHelper: () => ({ run: async () => ({ ok: false, error: 'launch' }), close: () => {} }),
     openLink: () => {},
     copy: async () => true,
     watchOsuLog: (line) => {

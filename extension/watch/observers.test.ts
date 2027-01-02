@@ -213,10 +213,12 @@ describe('sitting and bedtime', () => {
     t.pass(10, 0)
     expect(t.of('desk.log')).toContainEqual(expect.objectContaining({ event: 'wait', kind: 'bedtime' }))
     expect(t.said()).toEqual([])
-    if (mode === 'changed')
+    if (mode === 'changed') {
+      t.agenda.events = [{ ...meetingAt(start), title: '周会', end }]
       t.handle({ v: 1, type: 'desk.calendar' })
+    }
     if (mode === 'stale') {
-      // A game holds the line for longer than the list stays good.
+      // A game holds the line: the list is still the newest, however long that takes.
       t.main({ game: true })
       t.pass(300, WORK)
       t.main()
@@ -227,7 +229,8 @@ describe('sitting and bedtime', () => {
     await flush()
     t.pass(6, WORK)
     const clock = mode === 'midnight' ? '00:00' : mode === 'stale' ? '00:45' : '00:40'
-    expect(t.texts()).toEqual([`……都 ${clock} 了。早点休息吧。`])
+    const schedule = mode === 'stale' ? '今天 10 点有组会。' : ''
+    expect(t.texts()).toEqual([`……都 ${clock} 了。${schedule}早点休息吧。`])
   })
 
   it.each(['off', 'muted', 'window', 're-enabled'])('does not spend a waiting bedtime reminder after %s', (mode) => {

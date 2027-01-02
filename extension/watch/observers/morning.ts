@@ -8,10 +8,8 @@
  */
 import type { WatchContext, Watcher } from '../context'
 
-import { parseReminders } from '../agenda'
 import { dayKey, MILESTONES, overduePick } from '../lines'
 import { OVERDUE_KEPT } from '../state'
-import { READ_TIMEOUT_MS } from './agenda-feed'
 import { daysTogether } from './touch'
 
 /** This long after the greeting. */
@@ -45,25 +43,24 @@ export function createMorning(ctx: WatchContext): Watcher {
     cancel = undefined
     if (!ctx.config().overdue)
       return days()
-    ctx.agenda.run(['today'], READ_TIMEOUT_MS, (result) => {
-      if (!result.ok)
-        return days()
-      const { count, pick } = overduePick(ctx.lines, parseReminders(result.data), ctx.time.now(), ctx.morning.get().overdueSaid ?? {})
-      if (count > 0)
-        ctx.log('overdue', `n=${count}`)
-      if (!pick)
-        return days()
-      ctx.say('overdue', undefined, pick.text, {
-        claimSeconds: CLAIM_SECONDS,
-        click: () => ctx.open(['-b', 'com.apple.reminders']),
-        done: (said) => {
-          if (!said)
-            return
-          const all = ctx.morning.get().overdueSaid ?? {}
-          const times = [...(Object.hasOwn(all, pick.id) ? all[pick.id]! : []), ctx.time.now()].slice(-OVERDUE_KEPT)
-          ctx.morning.set({ overdueSaid: { ...all, [pick.id]: times } })
-        },
-      })
+    const reminders = ctx.agenda.snapshot()?.reminders
+    if (!reminders)
+      return days()
+    const { count, pick } = overduePick(ctx.lines, reminders, ctx.time.now(), ctx.morning.get().overdueSaid ?? {})
+    if (count > 0)
+      ctx.log('overdue', `n=${count}`)
+    if (!pick)
+      return days()
+    ctx.say('overdue', undefined, pick.text, {
+      claimSeconds: CLAIM_SECONDS,
+      click: () => ctx.open(['-b', 'com.apple.reminders']),
+      done: (said) => {
+        if (!said)
+          return
+        const all = ctx.morning.get().overdueSaid ?? {}
+        const times = [...(Object.hasOwn(all, pick.id) ? all[pick.id]! : []), ctx.time.now()].slice(-OVERDUE_KEPT)
+        ctx.morning.set({ overdueSaid: { ...all, [pick.id]: times } })
+      },
     })
   }
 

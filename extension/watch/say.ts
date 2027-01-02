@@ -21,12 +21,6 @@ export interface Scheduler {
   after: (seconds: number, callback: () => void) => () => void
 }
 
-/** A local event stays subject to its calendar until the summary is spoken. */
-export interface MissedEvent {
-  title: () => string | undefined
-  check: (done: (allowed: boolean) => void) => void
-}
-
 export interface SayOptions {
   /** It is said aloud, whatever `speak` is set to. It also does not wait for the gap. */
   voiced?: boolean
@@ -43,16 +37,10 @@ export interface SayOptions {
   click?: () => void
   /** For how many seconds the click is waited for, when it is not the usual time. */
   claimSeconds?: number
-  /** The name of the event of a line of the calendar. It is never logged. */
-  title?: string | MissedEvent
+  /** The name of the event of a line of the calendar, as the calendar has it when asked. It is never logged. */
+  title?: string | (() => string | undefined)
   /** Two lines of one kind with two keys wait apart, and neither takes the place of the other. */
   key?: string
-  /** Looks at the newest state right before the line is said. `undefined`: it is over. */
-  recheck?: (done: (text: string | undefined) => void) => void
-  /** Recheck after a gap too, and never substitute cached text on timeout. */
-  requireFresh?: boolean
-  /** Start the check only once the preceding line has had its gap. */
-  checkAtTurn?: boolean
   /** The card under the bubble, made at the moment the line is said. */
   card?: () => (CardOffer & { pick: (id: Choice['id']) => void }) | undefined
   /** The answer to your own click: no gate and no gap. */
@@ -107,8 +95,6 @@ export const BACKLOG_MAX = 2
 export const BACKLOG_REST = 30
 /** A held line that gets no answer in this time does not hold up the next one. */
 export const BACKLOG_STUCK = 70
-/** A look at the newest state that takes longer than this is not waited for. */
-export const RECHECK_SECONDS = 5
 /** For these reasons a line is kept and said later. */
 const HOLD_FOR: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'fullscreen'])
 const KEEP_IN_FULLSCREEN: Readonly<Record<string, number>> = Object.freeze({ ...KEEP, ...FULLSCREEN_KEEP })
@@ -156,8 +142,7 @@ export class Speaker {
       log('hold', { kind, why })
       return true
     }
-    /** `checked`: true after a fresh look, `turn` after the wait for the gap. */
-    const attempt = (checked: boolean | 'turn' = false): void => {
+    const attempt = (): void => {
       if (this.waiting.get(slot) !== mine)
         return
       const verdict = options.force ? { ok: true as const } : gate.check(kind, time.now(), this.deps.flags())
@@ -187,12 +172,7 @@ export class Speaker {
         return options.done?.(false, why)
       }
       const waitForTurn = !options.voiced && !options.force && time.now() < this.nextAt
-      const needsCheck = options.checkAtTurn
-        ? !waitForTurn && checked !== true
-        : !checked || (checked === 'turn' && options.requireFresh)
-      if (options.recheck && needsCheck)
-        return lookAgain()
-      if (options.retext && checked !== true) {
+      if (options.retext) {
         const fresh = options.retext()
         if (fresh === undefined) {
           log('skip', { kind, why: 'expired' })
@@ -206,7 +186,7 @@ export class Speaker {
         time.after(this.nextAt - time.now(), () => {
           if (this.waiting.get(slot) !== mine)
             return options.done?.(false, 'replaced')
-          attempt('turn')
+          attempt()
         })
         return
       }
@@ -255,36 +235,6 @@ export class Speaker {
       log('say', { kind })
       options.done?.(true)
     }
-    const lookAgain = (): void => {
-      this.waiting.set(slot, mine)
-      let settled = false
-      let stop: (() => void) | undefined
-      const back = (fresh: string | undefined, late: boolean): void => {
-        if (settled)
-          return
-        settled = true
-        stop?.()
-        if (this.waiting.get(slot) !== mine)
-          return options.done?.(false, 'replaced')
-        if (late)
-          log('recheck', { kind, why: 'late' })
-        if (fresh === undefined) {
-          this.waiting.delete(slot)
-          log('skip', { kind, why: 'expired' })
-          return options.done?.(false, 'expired')
-        }
-        text = fresh
-        attempt(true)
-      }
-      options.recheck!(fresh => back(fresh, false))
-      if (!settled) {
-        stop = time.after(RECHECK_SECONDS, () => {
-          if (options.requireFresh)
-            return back(undefined, true)
-          back(options.retext ? options.retext() : text, true)
-        })
-      }
-    }
     attempt()
   }
 
@@ -314,10 +264,10 @@ export class Speaker {
    * "stand up", and goes first when she does not sum up; a bedtime line goes into the summary; an event that
    * is over by now is missed, and only its name goes on.
    */
-  sortAfterOsu(options: { wrist: boolean, summary: boolean }): { bed?: (said: boolean) => void, missed?: Array<string | MissedEvent> } {
+  sortAfterOsu(options: { wrist: boolean, summary: boolean }): { bed?: (said: boolean) => void, missed?: Array<NonNullable<SayOptions['title']>> } {
     const now = this.deps.time.now()
     let bed: ((said: boolean) => void) | undefined
-    const missed: Array<string | MissedEvent> = []
+    const missed: Array<NonNullable<SayOptions['title']>> = []
     for (let i = this.backlog.length - 1; i >= 0; i--) {
       const item = this.backlog[i]!
       if (item.kind === 'event' && (item.expire ?? 0) <= now) {

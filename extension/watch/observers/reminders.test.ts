@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { agendaRig, todo } from '../agenda-test-support'
 import { fingerprint } from '../ledger'
 import { at } from '../test-support'
-import { FAIL_LINE, stillDue } from './reminders'
+import { FAIL_LINE } from './reminders'
 
 const LINE = '到点了：交报告'
 const h = fingerprint('r', 'A', at(10, 1))
@@ -69,10 +69,20 @@ describe('a reminder that falls due', () => {
     expect(r.texts()).toEqual([LINE])
   })
 
-  it('is said from the list of before when the reads fail around its time', async () => {
+  it('is not said when it was marked done before its time', async () => {
     const r = await due()
-    r.agenda.fails.today = 'timeout'
-    await r.step(10 * 60)
+    r.agenda.reminders = []
+    await r.step(120)
+    expect(r.texts()).toEqual([])
+  })
+
+  it('says nothing while the helper is gone, and says it when the next one tells the list', async () => {
+    const r = await due()
+    r.agenda.gone()
+    await r.step(120)
+    expect(r.texts()).toEqual([])
+    r.agenda.push()
+    await r.step(5)
     expect(r.texts()).toEqual([LINE])
   })
 
@@ -182,7 +192,7 @@ describe('the buttons', () => {
     expect(r.stored.ledger?.entries[0]?.again).toBeUndefined()
   })
 
-  it('retires a local snooze at the first refresh that sees its time removed', async () => {
+  it('retires a "later" one at the first list that has its time removed', async () => {
     const r = await due()
     await r.step(60)
     await r.pick('later')
@@ -195,14 +205,16 @@ describe('the buttons', () => {
     expect(r.of('desk.notify')).toEqual([])
   })
 
-  it('keeps a snooze on a failed refresh', async () => {
+  it('keeps a "later" one while the helper is gone', async () => {
     const r = await due()
     await r.step(60)
     await r.pick('later')
-    r.agenda.reminders = []
-    r.agenda.fails.today = 'timeout'
+    r.agenda.gone()
     await r.step(250)
     expect(r.stored.ledger?.entries.find(entry => entry.h === h)?.again).toBe(at(10, 11) + 5)
+    r.agenda.push()
+    await r.step(400)
+    expect(r.texts()).toEqual([LINE, LINE])
   })
 
   it('allows a new first alert inside the sweep window of an older ledger', async () => {
@@ -431,16 +443,22 @@ describe('a reminder that cannot be said at once', () => {
     expect(r.said()[0]!.fallback).toEqual({ title: '到点了', body: '交报告', reminders: true })
   })
 
-  it('keeps only the original timed occurrences on a fresh read', () => {
-    const item = { id: 'A', title: '交报告', due: at(10, 1) }
-    const renamed = { ...item, title: '交最终稿' }
-    const other = { ...item, id: 'B' }
-    for (const items of [[], [{ ...item, due: undefined }], [{ ...item, allDay: true }],
-      [{ ...item, due: at(10, 2) }], [{ ...item, due: at(12) }]]) {
-      expect.soft(stillDue([...items, other], [item, other], at(11))).toEqual([other])
-    }
-    expect(stillDue([renamed], [item], at(11))).toEqual([renamed])
-    expect(stillDue([item], [item], at(11))).toEqual([item])
+  it.each(['deleted', 'untimed', 'whole day', 'another past time', 'later'])('says after an unlock only what still has its time: %s', async (change) => {
+    const other = todo({ id: 'B', title: '浇花' })
+    const r = await agendaRig({ agenda: { reminders: [todo(), other] } })
+    r.system('lock')
+    await r.step(90)
+    const changed = {
+      'deleted': [],
+      'untimed': [todo({ due: undefined })],
+      'whole day': [todo({ allDay: true })],
+      'another past time': [todo({ due: at(10) })],
+      'later': [todo({ due: at(12) })],
+    }[change]!
+    r.agenda.reminders = [...changed, other]
+    r.system('unlock')
+    await r.step(15)
+    expect(r.texts()).toEqual(['到点了：浇花'])
   })
 
   it('retires an untimed occurrence on unlock without blocking a new time', async () => {
@@ -512,16 +530,17 @@ describe('a reminder that cannot be said at once', () => {
     expect(r.of('desk.notify')).toEqual([])
   })
 
-  it('says what waited after a few seconds when the read hangs', async () => {
+  it('keeps what waited until the next helper tells the list', async () => {
     const r = await due()
     r.system('lock')
     await r.step(90)
-    r.agenda.fails.today = 'hang'
+    r.agenda.gone()
     r.system('unlock')
-    await r.step(15)
+    await r.step(30)
+    expect(r.texts()).toEqual([])
+    r.agenda.push()
+    await r.step(5)
     expect(r.texts()).toEqual([LINE])
-    await r.step(60)
-    expect(r.texts()).toHaveLength(1)
   })
 
   it('drops what waited when the access was taken back', async () => {
@@ -529,27 +548,19 @@ describe('a reminder that cannot be said at once', () => {
     r.system('lock')
     await r.step(90)
     r.agenda.access = 'denied'
-    r.agenda.fails.today = 'denied'
     r.system('unlock')
     await r.step(30)
     expect(r.texts()).toEqual([])
     expect(r.of('desk.notify')).toEqual([])
   })
 
-  it('says what waited as it was when the fresh read fails', async () => {
-    const r = await due()
+  it('counts a reminder that is twice in the list one time', async () => {
+    const r = await agendaRig({ agenda: { reminders: [todo(), todo()] } })
     r.system('lock')
     await r.step(90)
-    r.agenda.fails.today = 'timeout'
     r.system('unlock')
-    await r.step(30)
+    await r.step(15)
     expect(r.texts()).toEqual([LINE])
-  })
-
-  it('counts one reminder once in the list of what waited', () => {
-    const item = { id: 'A', title: '交报告', due: at(10, 1) }
-    expect(stillDue(undefined, [item, item], at(11))).toEqual([item])
-    expect(stillDue([{ ...item, due: at(12) }], [item], at(11))).toEqual([])
   })
 })
 
@@ -571,8 +582,8 @@ describe('the permission', () => {
     await r.step(2)
     expect(r.agenda.calls).toContainEqual(['auth', '--request', '--entity', 'reminders'])
     expect(r.host.running).toEqual(['reminders'])
-    r.agenda.fails.today = 'denied'
-    await r.step(400)
+    r.agenda.access = 'denied'
+    await r.step(2)
     expect(r.host.running).not.toContain('reminders')
     expect(r.of('desk.running').at(-1)!.items).not.toContain('reminders')
   })

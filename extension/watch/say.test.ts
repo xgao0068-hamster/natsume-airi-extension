@@ -244,28 +244,12 @@ describe('the gap between two lines', () => {
   })
 })
 
-it('still uses refreshed local text on a non-calendar recheck timeout', () => {
-  const t = speaker()
-  let text = 'first'
-  t.way.say('todo', undefined, text, { recheck: () => {}, retext: () => text })
-  text = 'updated'
-  t.time.advance(5)
-  expect(t.said.map(line => line.text)).toEqual(['updated'])
-})
-
-it('runs a turn-only check after the gap even without requireFresh', () => {
+it('makes the text again at the actual turn, after the gap', () => {
   const t = speaker()
   t.way.spent('download')
-  let checks = 0
-  t.way.say('osuDone', undefined, '原文', {
-    checkAtTurn: true,
-    recheck: (done) => {
-      checks++
-      done('更新')
-    },
-  })
-  expect(checks).toBe(0)
+  let text = '原文'
+  t.way.say('osuDone', undefined, text, { retext: () => text })
+  text = '更新'
   t.time.advance(6)
-  expect(checks).toBe(1)
   expect(t.said.map(line => line.text)).toEqual(['更新'])
 })
