@@ -1,4 +1,4 @@
-import type { ControlCommand, StageStats } from '../shared'
+import type { AskEvent, ControlCommand, StageStats } from '../shared'
 import type { ControlSocket } from './control-socket'
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
@@ -460,5 +460,117 @@ describe('the question for her places', () => {
     const [answer] = await talk(path, '{"v":1,"type":"places"}\n', 1)
     expect(JSON.parse(answer!)).toEqual({ v: 1, ok: true, places: [place], stay: true, last: { why: 'bored', result: 'no-path' } })
     expect(commands).toEqual([])
+  })
+})
+
+describe('control socket: a question of `ask`', () => {
+  interface Asked {
+    question: { text: string, opened?: boolean }
+    tell: (event: AskEvent) => void
+    cancelled: boolean
+  }
+
+  async function opened(options: { idleMs?: number, full?: boolean, without?: boolean } = {}) {
+    const dir = await mkdtemp(join(tmpdir(), 'natsume-ask-'))
+    cleanups.push(() => rm(dir, { recursive: true, force: true }))
+    const path = join(dir, 'natsume.sock')
+    const logger = new MemoryLogger()
+    const asked: Asked[] = []
+    const result = await openControlSocket({
+      path,
+      logger,
+      guard: createGuard({ clock: new FakeClock(), logger }),
+      idleMs: options.idleMs,
+      onCommand: () => true,
+      ...(options.without
+        ? {}
+        : {
+            onAsk: (question, tell) => {
+              if (options.full)
+                return undefined
+              const one: Asked = { question, tell, cancelled: false }
+              asked.push(one)
+              return () => {
+                one.cancelled = true
+              }
+            },
+          }),
+    })
+    if (!result.ok)
+      throw new Error(result.reason)
+    cleanups.push(() => result.socket.close())
+    return { path, asked, logger }
+  }
+
+  function send(path: string, line: Record<string, unknown>) {
+    const client = connect(path)
+    cleanups.push(async () => { client.destroy() })
+    const state = { lines: () => state.text.split('\n').filter(Boolean).map(text => JSON.parse(text) as Record<string, unknown>), text: '', closed: false }
+    client.on('data', (chunk) => { state.text += chunk.toString('utf8') })
+    client.on('close', () => { state.closed = true })
+    client.write(`${JSON.stringify(line)}\n`)
+    return { client, state }
+  }
+
+  const ask = { v: 1, type: 'ask', protocol: 1, text: 'MARKER-question' }
+
+  it('writes each event, and ends the connection after the last one', async () => {
+    const f = await opened()
+    const { state } = send(f.path, ask)
+    await vi.waitFor(() => expect(f.asked).toHaveLength(1))
+    expect(f.asked[0]!.question).toEqual({ text: 'MARKER-question', opened: undefined })
+    f.asked[0]!.tell({ ask: 'sent' })
+    f.asked[0]!.tell({ ask: 'done', text: '答', confirmed: true })
+    f.asked[0]!.tell({ ask: 'update', text: 'late' })
+    await vi.waitFor(() => expect(state.closed).toBe(true))
+    expect(state.lines()).toEqual([{ v: 1, ask: 'sent' }, { v: 1, ask: 'done', text: '答', confirmed: true }])
+    expect(f.asked[0]!.cancelled).toBe(false)
+    expect(f.logger.text).not.toContain('MARKER')
+  })
+
+  it('takes the question back when the connection closes', async () => {
+    const f = await opened()
+    const { client } = send(f.path, ask)
+    await vi.waitFor(() => expect(f.asked).toHaveLength(1))
+    client.destroy()
+    await vi.waitFor(() => expect(f.asked[0]!.cancelled).toBe(true))
+  })
+
+  it('keeps a question that waits past the idle time', async () => {
+    const f = await opened({ idleMs: 50 })
+    const { state } = send(f.path, ask)
+    await new Promise(resolve => setTimeout(resolve, 150))
+    expect(state.closed).toBe(false)
+    expect(f.asked[0]!.cancelled).toBe(false)
+  })
+
+  it('says its own version to another one, so that the sender can tell which side is old', async () => {
+    const f = await opened()
+    const { state } = send(f.path, { ...ask, protocol: 2 })
+    await vi.waitFor(() => expect(state.lines()).toEqual([{ v: 1, ok: false, reason: 'version', protocol: 1 }]))
+    expect(f.asked).toEqual([])
+  })
+
+  it('answers `invalid` to a line with a field that it does not know, as an older extension does to `ask`', async () => {
+    const f = await opened()
+    const { state } = send(f.path, { ...ask, model: 'x' })
+    await vi.waitFor(() => expect(state.lines()).toEqual([{ v: 1, ok: false, reason: 'invalid' }]))
+    expect(f.asked).toEqual([])
+    expect(f.logger.text).not.toContain('MARKER')
+  })
+
+  it('takes one question on a connection', async () => {
+    const f = await opened()
+    const { client, state } = send(f.path, ask)
+    await vi.waitFor(() => expect(f.asked).toHaveLength(1))
+    client.write(`${JSON.stringify(ask)}\n`)
+    await vi.waitFor(() => expect(state.lines()).toEqual([{ v: 1, ok: false, reason: 'busy' }]))
+    expect(f.asked).toHaveLength(1)
+  })
+
+  it.each([['busy', { full: true }], ['not-ready', { without: true }]] as const)('answers "%s" when the question cannot be taken', async (reason, options) => {
+    const f = await opened(options)
+    const { state } = send(f.path, ask)
+    await vi.waitFor(() => expect(state.lines()).toEqual([{ v: 1, ok: false, reason }]))
   })
 })

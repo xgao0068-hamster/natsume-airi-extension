@@ -17,6 +17,11 @@ export const LIMITS = Object.freeze({
   messageBytes: 64 * 1024,
   /** One frame from the official channel, in UTF-16 code units. A longer frame is dropped without a parse. */
   channelFrameBytes: 256 * 1024,
+  /**
+   * One frame from the official channel while a question of Raycast waits for its answer. An answer carries the
+   * messages that went to the model, so in a long chat it is far longer than `channelFrameBytes`.
+   */
+  turnFrameChars: 2_000_000,
   /** The text of one bubble or one `say` command, in characters. */
   textChars: 2000,
   /** The name of an expression or a reaction, in characters. */

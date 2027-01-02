@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { ASK_LIMITS } from './ask'
+import { ASK_LIMITS } from '../../../extension/main/ask-queue'
+import { ASK_FAILURES } from '../../../extension/shared/ask'
 import {
   AFTER_SEND_NOTE,
   ASK_ERROR_TEXTS,
@@ -33,11 +34,18 @@ describe('the texts for the user', () => {
 
   it('say in plain words what the user can do about each failure of a question', () => {
     expect(ASK_ERROR_TEXTS['not-running'].detail).toContain('打开 AIRI')
-    expect(ASK_ERROR_TEXTS['no-token'].detail).toContain('偏好设置')
+    expect(ASK_ERROR_TEXTS['no-token'].detail).toContain('没有发出去')
+    expect(ASK_ERROR_TEXTS['update-extension'].title).toContain('更新')
+    expect(ASK_ERROR_TEXTS['update-raycast'].title).toContain('更新')
     expect(ASK_ERROR_TEXTS['no-answer'].detail).toContain('不会自动再发')
     expect(ASK_ERROR_TEXTS['connection-lost'].detail).toContain('不会自动再发')
     expect(ASK_ERROR_TEXTS['not-ready'].detail).toContain('没有发出去')
     expect(AFTER_SEND_NOTE).toContain('不会自动重发')
+  })
+
+  it('have words for every failure that the extension can say', () => {
+    for (const code of ASK_FAILURES)
+      expect(ASK_ERROR_TEXTS[code], code).toBeDefined()
   })
 
   it('give the wait of the answer in seconds that match the limit', () => {

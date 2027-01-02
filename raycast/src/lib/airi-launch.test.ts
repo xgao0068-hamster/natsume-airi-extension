@@ -3,7 +3,7 @@ import type { ControlTransport } from './control'
 
 import { describe, expect, it } from 'vitest'
 
-import { LAUNCH_LIMITS, launchAiri, sendCalling } from './airi-launch'
+import { callForAsk, LAUNCH_LIMITS, launchAiri, sendCalling } from './airi-launch'
 import { showBlocked, showCommand } from './control'
 import { ControlError } from './errors'
 import { ManualClock } from './test-support'
@@ -84,5 +84,72 @@ describe('the answer of a show', () => {
     expect(showBlocked('{"v":1,"ok":true,"blocked":"dnd"}')).toBe('dnd')
     expect(showBlocked('{"v":1,"ok":true,"blocked":"meeting"}')).toBe('meeting')
     expect(showBlocked(OK)).toBeUndefined()
+  })
+})
+
+describe('before a question (PRO-1600)', () => {
+  function ports(options: { running?: boolean, listening?: boolean, stopped?: boolean, opens?: boolean }) {
+    const clock = new ManualClock()
+    const calls: string[] = []
+    let listening = options.listening ?? false
+    let running = options.running ?? false
+    return {
+      clock,
+      calls,
+      ports: {
+        clock,
+        open: async () => {
+          calls.push('open')
+          if (options.opens === false)
+            throw new Error('no app')
+          running = true
+          listening = !options.stopped
+        },
+        running: async () => running,
+        ready: async () => listening || options.stopped === true,
+        listening: async () => listening,
+        wake: async () => {
+          calls.push('wake')
+          if (!options.stopped)
+            throw new Error('no wake socket')
+          listening = true
+        },
+      },
+    }
+  }
+
+  it('does nothing when she listens', async () => {
+    const t = ports({ running: true, listening: true })
+    expect(await callForAsk(t.ports)).toBe(false)
+    expect(t.calls).toEqual([])
+  })
+
+  it('opens AIRI when it does not run, and says so', async () => {
+    const t = ports({})
+    const result = callForAsk(t.ports)
+    await t.clock.advanceAsync(1000, 100)
+    expect(await result).toBe(true)
+    expect(t.calls).toEqual(['open'])
+  })
+
+  it('starts her again when she stopped by herself', async () => {
+    const t = ports({ running: true, stopped: true })
+    const result = callForAsk(t.ports)
+    await t.clock.advanceAsync(1000, 100)
+    expect(await result).toBe(false)
+    expect(t.calls).toEqual(['wake'])
+  })
+
+  it('opens nothing and does not fail when AIRI runs without the extension', async () => {
+    const t = ports({ running: true })
+    expect(await callForAsk(t.ports)).toBe(false)
+    expect(t.calls).toEqual(['wake'])
+    expect(t.clock.pendingTimers).toBe(0)
+  })
+
+  it('does not fail when AIRI does not open', async () => {
+    const t = ports({ opens: false })
+    expect(await callForAsk(t.ports)).toBe(false)
+    expect(t.calls).toEqual(['open', 'wake'])
   })
 })

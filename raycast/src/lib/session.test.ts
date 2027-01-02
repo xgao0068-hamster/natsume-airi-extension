@@ -1,313 +1,163 @@
-import type { AskResult } from './ask'
+import type { AskConnect, AskSocketHandlers } from './ask-client'
 import type { RunAskDeps } from './session'
 
 import { describe, expect, it } from 'vitest'
 
 import { AskSession } from './ask-session'
 import { AskError } from './errors'
-import { BLOCKED_RECHECK_MS, runAsk } from './session'
-import { FakeChannel, ManualClock, MemoryLockFs, counterIds, flushPromises } from './test-support'
+import { runAsk } from './session'
+import { fakeExtension, flushPromises, ManualClock } from './test-support'
 
-const TOKEN = 'secret-token-0123'
-
-function makeDeps(clock: ManualClock, channel: FakeChannel, fs: MemoryLockFs, pid: number): RunAskDeps {
+/** A connection that the test drives by hand. */
+function byHand() {
+  const written: string[] = []
+  const connections: AskSocketHandlers[] = []
+  const connect: AskConnect = (handlers) => {
+    connections.push(handlers)
+    return { write: text => written.push(text), close: () => {} }
+  }
   return {
-    clock,
-    resolveToken: async () => ({ token: TOKEN, source: 'config' }),
-    lock: { fs, path: '/support/ask.lock', pid, isAlive: () => true },
-    channel: { createSocket: channel.createSocket, makeId: counterIds(`p${pid}`) },
+    written,
+    connections,
+    connect,
+    line: (value: Record<string, unknown>) => connections.at(-1)!.line(JSON.stringify({ v: 1, ...value })),
   }
 }
 
-describe('runAsk: one question at a time', () => {
-  it('lets the second question wait, and each gets its own answer', async () => {
+describe('runAsk: from the screen to the answer', () => {
+  it('asks two questions of two commands one after the other, and each gets its own answer', async () => {
     const clock = new ManualClock()
-    const channel = new FakeChannel(clock, TOKEN)
-    const fs = new MemoryLockFs()
+    const extension = fakeExtension(clock)
+    await clock.advanceAsync(10)
+    const deps = { clock, connect: extension.connect }
     const done: string[] = []
     const phases: string[] = []
-    channel.onAccepted = (socket, question) => {
-      // The second question may be sent only after the first one has its answer.
+    extension.official.onAccepted = (question) => {
       done.push(`sent:${question.text}`)
-      clock.setTimeout(() => channel.answer(socket, { text: `答：${question.text}`, parentId: question.id, echo: question.text, complete: true }), 2000)
+      clock.setTimeout(() => extension.official.answer(question.socket, { text: `答：${question.text}`, echo: question.text, complete: true }), 2000)
     }
-    const first = runAsk('问题一', makeDeps(clock, channel, fs, 1)).then((result: AskResult) => {
-      done.push(`answer:${result.text}`)
-      return result
-    })
-    const second = runAsk('问题二', makeDeps(clock, channel, fs, 2), { onPhase: phase => phases.push(phase) }).then((result: AskResult) => {
-      done.push(`answer:${result.text}`)
-      return result
-    })
+    const first = runAsk('问题一', deps).then(result => done.push(`answer:${result.text}`))
+    const second = runAsk('问题二', deps, { onPhase: phase => phases.push(phase) }).then(result => done.push(`answer:${result.text}`))
     await clock.advanceAsync(10_000, 50)
-    expect((await first).text).toBe('答：问题一')
-    expect((await second).text).toBe('答：问题二')
+    await Promise.all([first, second])
     expect(done).toEqual(['sent:问题一', 'answer:答：问题一', 'sent:问题二', 'answer:答：问题二'])
-    expect(phases[0]).toBe('queued')
-    expect(fs.files.size).toBe(0)
+    expect(phases.slice(0, 2)).toEqual(['connecting', 'queued'])
   })
 
-  it.each(['first read', 'recheck delay', 'second read'])('releases the turn on cancellation during the %s', async (stage) => {
-    const clock = new ManualClock()
-    const channel = new FakeChannel(clock, TOKEN)
-    const fs = new MemoryLockFs()
-    const controller = new AbortController()
-    let resolveRead!: (state: 'idle') => void
-    let rejectRead!: (error: Error) => void
-    const pending = new Promise<'idle'>((resolve, reject) => {
-      resolveRead = resolve
-      rejectRead = reject
-    })
-    let reads = 0
-    const old = makeDeps(clock, channel, fs, 1)
-    old.airiState = async () => {
-      reads++
-      return reads === 1 && stage !== 'first read' ? 'no-session' : pending
-    }
-    const first = runAsk('旧', old, {}, controller.signal).catch(error => error)
-    await clock.advanceAsync(stage === 'second read' ? BLOCKED_RECHECK_MS : 0)
-    expect(reads).toBe(stage === 'second read' ? 2 : 1)
-    expect(clock.pendingTimers).toBe(stage === 'recheck delay' ? 1 : 0)
+  it('refuses an empty or too long question before it calls anybody', async () => {
+    const t = byHand()
+    let launches = 0
+    const deps: RunAskDeps = { clock: new ManualClock(), connect: t.connect, launch: async () => (launches += 1, false) }
+    await expect(runAsk('  ', deps)).rejects.toMatchObject({ code: 'empty' })
+    await expect(runAsk('x'.repeat(20_000), deps)).rejects.toMatchObject({ code: 'too-long' })
+    expect(launches).toBe(0)
+    expect(t.connections).toHaveLength(0)
+  })
 
+  it('opens AIRI before the question goes, and says that it did', async () => {
+    const t = byHand()
     const phases: string[] = []
-    const next = runAsk('新', makeDeps(clock, channel, fs, 2), { onPhase: phase => phases.push(phase) })
+    let open!: (opened: boolean) => void
+    const result = runAsk('问', {
+      clock: new ManualClock(),
+      connect: t.connect,
+      launch: (_signal, onOpening) => {
+        onOpening?.()
+        return new Promise((resolve) => {
+          open = resolve
+        })
+      },
+    }, { onPhase: phase => phases.push(phase) })
     await flushPromises()
-    expect(phases).toEqual(['queued'])
-    controller.abort()
+    expect(t.connections).toHaveLength(0)
+    open(true)
     await flushPromises()
-    expect(fs.files.size).toBe(0)
-    expect(clock.pendingTimers).toBe(1) // Only the lock poll remains.
-    expect(await first).toMatchObject({ code: 'aborted', afterSend: false })
-
-    await clock.advanceAsync(250)
-    clock.advance(0)
-    expect(channel.accepted.map(q => q.text)).toEqual(['新'])
-    const owner = await fs.read(old.lock.path)
-    expect(owner).toBeDefined()
-    if (stage === 'first read')
-      rejectRead(new Error('late failure'))
-    else
-      resolveRead('idle')
-    await clock.advanceAsync(BLOCKED_RECHECK_MS)
-    expect(await fs.read(old.lock.path)).toBe(owner)
-    expect(reads).toBe(stage === 'second read' ? 2 : 1)
-    expect(channel.accepted).toHaveLength(1)
-    const { socket, id, text } = channel.accepted[0]!
-    channel.answer(socket, { text: '答', parentId: id, echo: text, complete: true })
-    await clock.advanceAsync(1000)
-    expect((await next).text).toBe('答')
-    expect(fs.files.size).toBe(0)
-    expect(clock.pendingTimers).toBe(0)
+    t.connections[0]!.connected()
+    expect(JSON.parse(t.written[0]!)).toMatchObject({ text: '问', opened: true })
+    t.line({ ask: 'done', text: '在。', confirmed: true })
+    expect(await result).toEqual({ text: '在。', confirmed: true })
+    expect(phases).toEqual(['opening-airi', 'connecting'])
   })
 
-  it('gives the lock back when the question fails', async () => {
-    const clock = new ManualClock()
-    const channel = new FakeChannel(clock, TOKEN)
-    channel.mode = 'refuse'
-    const fs = new MemoryLockFs()
-    const promise = runAsk('问题', makeDeps(clock, channel, fs, 1)).catch((error: { code: string }) => error.code)
-    await clock.advanceAsync(5000, 50)
-    expect(await promise).toBe('not-running')
-    expect(fs.files.size).toBe(0)
-  })
-
-  it('does not ask without a token, and does not take the lock', async () => {
-    const clock = new ManualClock()
-    const channel = new FakeChannel(clock, TOKEN)
-    const fs = new MemoryLockFs()
-    const deps = makeDeps(clock, channel, fs, 1)
-    deps.resolveToken = async () => {
-      throw Object.assign(new Error('no-token'), { code: 'no-token' })
-    }
-    await expect(runAsk('问题', deps)).rejects.toMatchObject({ code: 'no-token' })
-    expect(channel.sockets).toHaveLength(0)
-    expect(fs.files.size).toBe(0)
-  })
-
-  it('does not ask an empty question', async () => {
-    const clock = new ManualClock()
-    const channel = new FakeChannel(clock, TOKEN)
-    await expect(runAsk('  ', makeDeps(clock, channel, new MemoryLockFs(), 1))).rejects.toMatchObject({ code: 'empty' })
-    expect(channel.sockets).toHaveLength(0)
+  it('hands nothing over when it was cancelled while AIRI opened', async () => {
+    const t = byHand()
+    const controller = new AbortController()
+    const result = runAsk('问', {
+      clock: new ManualClock(),
+      connect: t.connect,
+      launch: async () => {
+        controller.abort()
+        return true
+      },
+    }, {}, controller.signal)
+    await expect(result).rejects.toMatchObject({ code: 'aborted', afterSend: false })
+    expect(t.connections).toHaveLength(0)
   })
 })
 
 describe('AskSession: the state of a question', () => {
-  function deps(ask: RunAskDeps['ask']): RunAskDeps {
-    const clock = new ManualClock()
-    const channel = new FakeChannel(clock, TOKEN)
-    return { ...makeDeps(clock, channel, new MemoryLockFs(), 1), ask }
+  function session() {
+    const t = byHand()
+    const one = new AskSession('问', { clock: new ManualClock(), connect: t.connect })
+    return { t, one }
   }
 
   it('sends the question once, however many screens read it', async () => {
-    let calls = 0
-    const session = new AskSession('问', deps(async () => {
-      calls += 1
-      return { text: '答', parts: 1, confirmed: true }
-    }))
-    // A screen that draws again, or twice, only reads and listens.
-    for (let i = 0; i < 5; i += 1) {
-      session.getState()
-      session.subscribe(() => {})()
-    }
-    await new Promise(resolve => setTimeout(resolve, 10))
-    expect(calls).toBe(1)
-    expect(session.getState()).toEqual({ status: 'done', question: '问', text: '答' })
+    const { t, one } = session()
+    const seen: string[] = []
+    one.subscribe(() => seen.push(one.getState().status))
+    one.subscribe(() => one.getState())
+    await flushPromises()
+    t.connections[0]!.connected()
+    one.getState()
+    expect(t.connections).toHaveLength(1)
+    expect(t.written).toHaveLength(1)
+    t.line({ ask: 'done', text: '答', confirmed: true })
+    await flushPromises()
+    expect(one.getState()).toEqual({ status: 'done', question: '问', text: '答' })
+    expect(seen.at(-1)).toBe('done')
   })
 
-  it('shows the first text while the answer is still coming, and the phases', async () => {
-    const seen: string[] = []
-    const session = new AskSession('问', deps(async (options) => {
-      options.onPhase?.('authenticating')
-      options.onUpdate?.('半')
-      return { text: '半句', parts: 1, confirmed: true }
-    }))
-    session.subscribe(() => {
-      const state = session.getState()
-      seen.push(state.status === 'running' ? `running:${state.phase}:${state.text}` : state.status)
-    })
-    await new Promise(resolve => setTimeout(resolve, 10))
-    expect(seen).toEqual(['running:authenticating:', 'running:receiving:半', 'done'])
+  it('shows the first text while the answer is still coming', async () => {
+    const { t, one } = session()
+    await flushPromises()
+    t.connections[0]!.connected()
+    t.line({ ask: 'sent' })
+    expect(one.getState()).toMatchObject({ status: 'running', phase: 'waiting-answer', text: '' })
+    t.line({ ask: 'update', text: '一半' })
+    expect(one.getState()).toMatchObject({ status: 'running', phase: 'receiving', text: '一半' })
   })
 
   it('keeps the code and the after-send mark of a failure, and the part that came', async () => {
-    const session = new AskSession('问', deps(async (options) => {
-      options.onUpdate?.('一半')
-      throw new AskError('connection-lost', { afterSend: true })
-    }))
-    await new Promise(resolve => setTimeout(resolve, 10))
-    expect(session.getState()).toEqual({ status: 'failed', question: '问', code: 'connection-lost', afterSend: true, partial: '一半' })
+    const { t, one } = session()
+    await flushPromises()
+    t.connections[0]!.connected()
+    t.line({ ask: 'sent' })
+    t.line({ ask: 'update', text: '一半' })
+    t.line({ ask: 'failed', code: 'server-error', afterSend: true })
+    await flushPromises()
+    expect(one.getState()).toEqual({ status: 'failed', question: '问', code: 'server-error', afterSend: true, partial: '一半' })
   })
 
   it('counts an error that is not an AskError as a server error', async () => {
-    const session = new AskSession('问', deps(async () => {
-      throw new Error('boom')
-    }))
-    await new Promise(resolve => setTimeout(resolve, 10))
-    expect(session.getState()).toMatchObject({ status: 'failed', code: 'server-error', afterSend: false })
+    const one = new AskSession('问', {
+      clock: new ManualClock(),
+      connect: () => {
+        throw new Error('boom')
+      },
+    })
+    await flushPromises()
+    expect(one.getState()).toMatchObject({ status: 'failed', code: 'server-error' })
+    expect(new AskError('aborted').afterSend).toBe(false)
   })
 
   it('cancels the question that waits', async () => {
-    const session = new AskSession('问', deps(options => new Promise((_resolve, reject) => {
-      options.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { code: 'aborted' })))
-    })))
-    await new Promise(resolve => setTimeout(resolve, 5))
-    session.cancel()
-    await new Promise(resolve => setTimeout(resolve, 5))
-    expect(session.getState().status).toBe('failed')
+    const { t, one } = session()
+    await flushPromises()
+    t.connections[0]!.connected()
+    t.line({ ask: 'queued', ahead: 1 })
+    one.cancel()
+    await flushPromises()
+    expect(one.getState()).toMatchObject({ status: 'failed', code: 'aborted', afterSend: false })
   })
-})
-
-it.each(['connection-lost', 'no-answer', 'no-session', 'complete'] as const)('keeps the original %s result across a release failure', async (end) => {
-  const clock = new ManualClock()
-  const channel = new FakeChannel(clock, TOKEN)
-  const fs = new MemoryLockFs()
-  let removals = 0
-  fs.remove = async () => {
-    removals++
-    throw new Error('cleanup failed')
-  }
-  const deps = makeDeps(clock, channel, fs, 1)
-  if (end === 'no-session')
-    deps.airiState = async () => 'no-session'
-  channel.onAccepted = (socket, question) => {
-    if (end === 'complete')
-      channel.answer(socket, { text: '答', parentId: question.id, complete: true })
-    if (end === 'connection-lost')
-      clock.setTimeout(() => socket.dropConnection(), 1)
-  }
-  const result = runAsk('问', deps).catch(error => error)
-  await clock.advanceAsync(91_000, 250)
-  expect(removals).toBe(1)
-  expect(channel.accepted).toHaveLength(end === 'no-session' ? 0 : 1)
-  if (end === 'complete')
-    expect(await result).toEqual({ text: '答', parts: 1, confirmed: true })
-  else
-    expect(await result).toMatchObject({ code: end, afterSend: end !== 'no-session' })
-})
-
-it('still propagates lock acquisition errors before sending', async () => {
-  const clock = new ManualClock()
-  const channel = new FakeChannel(clock, TOKEN)
-  const fs = new MemoryLockFs()
-  const failure = new Error('cannot acquire')
-  fs.createExclusive = async () => { throw failure }
-  await expect(runAsk('问', makeDeps(clock, channel, fs, 1))).rejects.toBe(failure)
-  expect(channel.sockets).toHaveLength(0)
-})
-
-it('keeps a live turn across a connection retry, cold start and a late answer', async () => {
-  const clock = new ManualClock()
-  const channel = new FakeChannel(clock, TOKEN)
-  const fs = new MemoryLockFs()
-  channel.mode = 'hang'
-  channel.consumers = false
-  const first = runAsk('first', makeDeps(clock, channel, fs, 1))
-  await clock.advanceAsync(3100, 100)
-  channel.mode = 'open'
-  await clock.advanceAsync(30_000, 100)
-  channel.consumers = true
-  await clock.advanceAsync(87_150, 250)
-  expect(channel.refused).toHaveLength(30)
-  expect(channel.accepted.map(q => q.text)).toEqual(['first'])
-
-  const phases: string[] = []
-  const second = runAsk('second', makeDeps(clock, channel, fs, 2), { onPhase: phase => phases.push(phase) })
-  await clock.advanceAsync(500, 250)
-  expect(channel.accepted.map(q => q.text)).toEqual(['first'])
-  expect(phases).toEqual(['queued'])
-  const question = channel.accepted[0]!
-  channel.answer(question.socket, { text: 'one', echo: question.text, complete: true })
-  await clock.advanceAsync(249)
-  expect((await first).text).toBe('one')
-  expect(channel.accepted).toHaveLength(1)
-  await clock.advanceAsync(1)
-  clock.advance(0)
-  expect(channel.accepted.map(q => q.text)).toEqual(['first', 'second'])
-  channel.answer(channel.accepted[1]!.socket, { text: 'two', echo: 'second', complete: true })
-  await clock.advanceAsync(100)
-  expect((await second).text).toBe('two')
-  expect(clock.pendingTimers).toBe(0)
-  expect(fs.files.size).toBe(0)
-})
-
-it.each(['busy', 'aborted'])('never opens the channel after a queue ends with %s', async (code) => {
-  const clock = new ManualClock()
-  const channel = new FakeChannel(clock, TOKEN)
-  const fs = new MemoryLockFs()
-  const deps = makeDeps(clock, channel, fs, 2)
-  fs.files.set(deps.lock.path, { pid: 1, nonce: 'active' })
-  const controller = new AbortController()
-  const phases: string[] = []
-  const next = runAsk('next', deps, { onPhase: phase => phases.push(phase) }, controller.signal).catch(error => error)
-  await clock.advanceAsync(code === 'busy' ? 90_000 : 501, 250)
-  if (code === 'aborted')
-    controller.abort()
-  expect(await next).toMatchObject({ code, afterSend: false })
-  expect(phases).toEqual(['queued'])
-  expect(channel.sockets).toHaveLength(0)
-  expect(clock.pendingTimers).toBe(0)
-  expect(fs.files.get(deps.lock.path)?.nonce).toBe('active')
-})
-
-it('opens AIRI before the question goes, sends it one time, and does not refuse it for the chat of that moment', async () => {
-  const clock = new ManualClock()
-  const channel = new FakeChannel(clock, TOKEN)
-  const deps = makeDeps(clock, channel, new MemoryLockFs(), 1)
-  // The app was just opened: its chat has no model yet.
-  deps.airiState = async () => 'no-model'
-  let launches = 0
-  deps.launch = async (_signal, onOpening) => {
-    launches++
-    onOpening?.()
-    return clock.now() + 20_000
-  }
-  channel.onAccepted = (socket, question) => channel.answer(socket, { text: '答', parentId: question.id, complete: true })
-  const phases: string[] = []
-  const done = runAsk('问', deps, { onPhase: phase => phases.push(phase) })
-  await clock.advanceAsync(5000)
-  expect((await done).text).toBe('答')
-  expect(launches).toBe(1)
-  expect(phases[0]).toBe('opening-airi')
-  expect(channel.accepted.map(question => question.text)).toEqual(['问'])
 })

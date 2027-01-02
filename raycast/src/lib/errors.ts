@@ -1,8 +1,8 @@
 /**
  * The reasons why a question to Natsume fails.
  *
- * `afterSend` tells whether the question may have reached the official app. The command
- * never sends a question again by itself, so the screen must say it when this is true.
+ * `afterSend` tells whether the question may have reached the official app. The question
+ * is never sent again by itself, so the screen must say it when this is true.
  */
 export type AskErrorCode
   = | 'empty'
@@ -11,6 +11,11 @@ export type AskErrorCode
     | 'bad-token'
     | 'unsupported-config'
     | 'not-running'
+    | 'denied'
+    | 'no-reply'
+    | 'update-extension'
+    | 'update-raycast'
+    | 'restarted'
     | 'auth-timeout'
     | 'not-ready'
     | 'no-model'

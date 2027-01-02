@@ -25,6 +25,7 @@ import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stage
 import { ACCOMPANY_ACTS, THROW_SPEED } from '../shared/performances'
 import { frameIn } from '../shared/stage-frame'
 import { Japanese } from '../voice/ja'
+import { AskQueue } from './ask-queue'
 import { createChannelClient } from './channel-client'
 import { Choices } from './choice'
 import { openControlSocket } from './control-socket'
@@ -267,6 +268,8 @@ export class MainLayer {
   private supervisor: BodySupervisor | undefined
   private control: ControlSocket | undefined
   private channel: ReturnType<typeof createChannelClient> | undefined
+  /** The questions of Raycast, asked one at a time over the channel. */
+  private readonly asks: AskQueue
   private stageReady = false
   private stageReadyTimer: TimerHandle | undefined
   private officialTimer: TimerHandle | undefined
@@ -376,6 +379,12 @@ export class MainLayer {
 
   constructor(private readonly deps: MainLayerDeps) {
     this.guard = createGuard({ clock: deps.clock, logger: deps.logger })
+    this.asks = new AskQueue({
+      clock: guardClock(deps.clock, this.guard, 'ask-timer'),
+      logger: deps.logger,
+      channel: () => this.channel,
+      readState: async () => deps.readOfficialChatState?.() ?? 'unknown',
+    })
     this.ownMenu = deps.menu && this.createOwnMenu(deps.menu)
     this.hider = new OfficialWindowHider(deps.listOfficialWindows, deps.logger)
     this.airiCheck = new AiriCheck(deps.logger, () => this.settings?.redraw())
@@ -1114,6 +1123,8 @@ export class MainLayer {
 
   private async stop(): Promise<void> {
     this.disposed = true
+    // Before the control socket closes, so that each sender is told whether its question went out.
+    this.asks.dispose()
     this.statsAsk?.()
     // The official window comes back first, so the desktop never has no character.
     this.hider.restore()
@@ -2047,6 +2058,7 @@ export class MainLayer {
       logger: this.deps.logger,
       guard: this.guard,
       onCommand: command => this.handleCommand(command),
+      onAsk: (question, tell) => this.asks.submit(question, tell),
       readAiriState: async () => this.deps.readOfficialChatState?.() ?? 'unknown',
       readFalls: () => [...this.falls],
       readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
@@ -2840,6 +2852,7 @@ export class MainLayer {
       extensionVersion: channel.extensionVersion,
       chineseReplies: this.chineseReplies,
       onAssistantMessage: message => this.handleAssistantMessage(message),
+      turn: this.asks,
       onToolCall: () => this.handleToolCall(),
       // A lost connection shows no error. The mouth stops, and the reaction starts clean after the reconnect.
       onDisconnected: (cause) => {

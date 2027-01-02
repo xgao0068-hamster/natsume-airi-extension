@@ -24,7 +24,7 @@ interface Manifest {
   author: string
   platforms: string[]
   commands: Command[]
-  preferences: Array<{ name: string, type: string, title: string, description: string, required?: boolean }>
+  preferences?: Array<{ name: string, type: string, title: string, description: string, required?: boolean }>
 }
 
 async function manifest(): Promise<Manifest> {
@@ -77,16 +77,14 @@ describe('the manifest of the Raycast extension', () => {
       for (const argument of command.arguments ?? [])
         expect(argument.placeholder, command.name).toMatch(CJK)
     }
-    for (const preference of data.preferences) {
+    for (const preference of data.preferences ?? []) {
       expect(preference.title, preference.name).toMatch(CJK)
       expect(preference.description, preference.name).toMatch(CJK)
     }
   })
 
-  it('takes the token as a password and says that it is optional', async () => {
-    const token = (await manifest()).preferences.find(preference => preference.name === 'token')
-    expect(token?.type).toBe('password')
-    expect(token?.required).toBe(false)
+  it('asks for no token and no port: a question goes to the extension (PRO-1600)', async () => {
+    expect((await manifest()).preferences ?? []).toEqual([])
   })
 
   it('has a required text argument for the "say" command, and views for ask and shortcuts', async () => {

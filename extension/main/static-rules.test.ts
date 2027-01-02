@@ -78,6 +78,32 @@ describe('rules for the main layer, checked in the source', () => {
   })
 })
 
+describe('the extension does not speak into the chat for you (PRO-1600)', () => {
+  const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').filter(line => !line.trim().startsWith('//')).join('\n')
+
+  it('sends `input:text` from one place, with the text that it was given and nothing else', async () => {
+    for (const file of await sourceFiles()) {
+      if (file.name !== 'channel-client.ts') {
+        expect(code(file.text), file.name).not.toContain('input:text')
+        continue
+      }
+      const sends = [...code(file.text).matchAll(/sendUplink\(\w+, 'input:text', (\{[^}]*\})/g)]
+      expect(sends.map(send => send[1])).toEqual(['{ text }'])
+    }
+  })
+
+  it('sends only a question that came in with `ask`, and only the queue sends it', async () => {
+    const files = await sourceFiles()
+    const callers = files.filter(file => /\.sendQuestion\(/.test(code(file.text))).map(file => file.name)
+    expect(callers).toEqual(['ask-queue.ts'])
+    const submitters = files.filter(file => /\.submit\(/.test(code(file.text))).map(file => file.name)
+    expect(submitters).toEqual(['main-layer.ts'])
+    const layer = code(files.find(file => file.name === 'main-layer.ts')!.text)
+    expect(layer.match(/\.submit\(/g)).toHaveLength(1)
+    expect(layer).toContain('onAsk: (question, tell) => this.asks.submit(question, tell)')
+  })
+})
+
 describe('the options of the stage window', () => {
   it('is transparent, without a frame, and not shown before the stage is ready', () => {
     expect(STAGE_WINDOW_OPTIONS).toMatchObject({

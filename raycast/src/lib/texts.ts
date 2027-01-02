@@ -1,5 +1,5 @@
 import type { AskErrorCode, ControlErrorCode } from './errors'
-import type { AskPhase } from './ask'
+import type { SessionPhase } from './session'
 import type { ShortcutsErrorCode } from './shortcuts'
 
 /**
@@ -15,16 +15,21 @@ export interface Message {
 export const ASK_ERROR_TEXTS: Record<AskErrorCode, Message> = {
   'empty': { title: '还没有写问题', detail: '先打一句话再回车。' },
   'too-long': { title: '问题太长了', detail: '请把问题缩短一些再问。' },
-  'no-token': { title: '读不到 AIRI 的令牌', detail: '没能从 AIRI 的配置里读到令牌。请打开这个扩展的偏好设置，把令牌贴进去。' },
-  'bad-token': { title: '令牌不对', detail: 'AIRI 不认这个令牌。请到偏好设置里换成 AIRI 现在用的令牌；留空的话，会自动读 AIRI 自己的配置。' },
-  'unsupported-config': { title: '连不上这种设置', detail: '这个扩展只连本机的普通连接（不带加密、不连别的机器）。AIRI 的频道设置不是这样的，请改回默认。' },
-  'not-running': { title: 'AIRI 没有在运行', detail: '连不上 AIRI。请先打开 AIRI，等它起来之后再问。' },
+  'no-token': { title: '读不到 AIRI 的频道设置', detail: '夏目没能读到 AIRI 的频道设置，这句话没有发出去。退出 AIRI 再打开后再问。' },
+  'bad-token': { title: 'AIRI 不认夏目的令牌', detail: '夏目连 AIRI 时被拒绝了，这句话没有发出去。退出 AIRI 再打开后再问。' },
+  'unsupported-config': { title: '连不上这种设置', detail: '夏目只连本机的普通连接（不带加密）。AIRI 的频道设置不是这样的，请改回默认。' },
+  'not-running': { title: '夏目没有在运行', detail: '没能连上夏目，这句话没有发出去。请打开 AIRI，并确认夏目的扩展已经启用。' },
+  'denied': { title: '没有权限连夏目', detail: '控制口只允许本机当前用户连接，这次被拒绝了，这句话没有发出去。' },
+  'no-reply': { title: '夏目没有回应', detail: '夏目没有在时间内回应，这句话多半没有发出去。先到 AIRI 的聊天记录里看一眼，需要的话再问一次。' },
+  'update-extension': { title: '要更新夏目扩展', detail: '装着的夏目扩展比 Raycast 这边旧，收不了这句话，所以没有发出去。把两边装成同一个版本后再问。' },
+  'update-raycast': { title: '要更新 Raycast 扩展', detail: 'Raycast 这边的扩展比装着的夏目扩展旧，看不懂她的回应。把两边装成同一个版本后再问。' },
+  'restarted': { title: '夏目刚刚重启了', detail: '夏目停下或重启时这句话还没发出去，所以没有发。等她回来再问一次。' },
   'auth-timeout': { title: 'AIRI 没有回应认证', detail: 'AIRI 在运行，但迟迟没有回应。可能还在启动，稍等一会儿再问一次。' },
   'not-ready': { title: 'AIRI 还没准备好', detail: 'AIRI 已经打开，但聊天还没就绪（模型或会话还在加载）。这句话没有发出去，等它加载完再问一次。' },
   'no-model': { title: 'AIRI 还没选大模型', detail: '现在这个聊天没有可用的大模型，问了也不会有回答，所以这句话没有发出去。到 AIRI 里给当前角色选好模型再问。' },
   'no-session': { title: 'AIRI 没有选中的聊天', detail: '问了也不会有回答，所以这句话没有发出去。到 AIRI 的聊天窗里选一个聊天再问。' },
   'airi-failed': { title: 'AIRI 那边出错了', detail: '问题已经发出，但 AIRI 没有给出回答。到 AIRI 的聊天窗看一眼；不会自动再发。' },
-  'busy': { title: '上一句还在等回答', detail: '前一个问题还没有结束，所以这一句没有发出去。等它答完再问。' },
+  'busy': { title: '排队的问题太多了', detail: '前面已经排了好几句，这一句没有排上，没有发出去。等前面的答完再问。' },
   'no-answer': { title: '没有收到回答', detail: '等了 90 秒，AIRI 没有回答。这句话已经发出，不会自动再发；到 AIRI 的聊天记录里看一眼，需要的话可以手动再问一次。' },
   'empty-answer': { title: 'AIRI 答完了，但没有内容', detail: '这一轮已经结束，没有可显示的回答。不会自动再发；需要的话可以手动再问一次。' },
   'connection-lost': { title: '连接断了', detail: '问题已经发出，但回答还没收到连接就断了。不会自动再发；到 AIRI 的聊天记录里看一眼，需要的话可以手动再问一次。' },
@@ -40,16 +45,16 @@ export function describeAskError(code: AskErrorCode): Message {
   return ASK_ERROR_TEXTS[code]
 }
 
-export const PHASE_TEXTS: Record<AskPhase | 'opening-airi', string> = {
+export const QUEUED_TEXT = '上一句还在等回答，排队中…'
+
+export const PHASE_TEXTS: Record<SessionPhase, string> = {
   'opening-airi': 'AIRI 没开着，正在打开…',
-  'connecting': '正在连接 AIRI…',
-  'authenticating': '正在认证…',
+  'connecting': '正在把问题交给夏目…',
+  'queued': QUEUED_TEXT,
   'waiting-ready': '等 AIRI 准备好（冷启动时要几秒）…',
   'waiting-answer': '问题已发出，正在等夏目回答…离开只能停止等待，不能撤回问题。',
   'receiving': '正在收回答…离开只能停止等待，不能撤回问题。',
 }
-
-export const QUEUED_TEXT = '上一句还在等回答，排队中…'
 
 export const CONTROL_ERROR_TEXTS: Record<ControlErrorCode, Message> = {
   'not-running': { title: '夏目没在运行', detail: '连不上夏目的控制口。请先打开 AIRI，并确认夏目的扩展已经启用。' },
@@ -124,5 +129,4 @@ export const ASK_TEXTS = {
   openAiri: '打开 AIRI',
   openAiriFailed: '没能打开 AIRI',
   openAiriFailedDetail: '请自己从 Launchpad 或「应用程序」里打开 AIRI。',
-  openPreferences: '打开偏好设置',
 } as const

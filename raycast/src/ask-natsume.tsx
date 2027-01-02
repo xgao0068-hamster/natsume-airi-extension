@@ -1,21 +1,20 @@
 import type { AskViewState } from './lib/ask-session'
 import type { AskErrorCode } from './lib/errors'
 
-import { Action, ActionPanel, Detail, List, Toast, openExtensionPreferences, showToast, useNavigation } from '@raycast/api'
+import { Action, ActionPanel, Detail, List, Toast, showToast, useNavigation } from '@raycast/api'
 import { useRef, useState, useSyncExternalStore } from 'react'
 
 import { askDeps, controlLaunch, controlTransport, openOfficialApp } from './env'
 import { launchAiri } from './lib/airi-launch'
-import { exceedsQuestionLimit } from './lib/ask'
+import { exceedsQuestionLimit } from './lib/ask-client'
 import { AskSession } from './lib/ask-session'
 import { openChatCommand, sendControl } from './lib/control'
-import { AFTER_SEND_NOTE, ASK_ERROR_TEXTS, ASK_TEXTS, PHASE_TEXTS, QUEUED_TEXT } from './lib/texts'
+import { AFTER_SEND_NOTE, ASK_ERROR_TEXTS, ASK_TEXTS, PHASE_TEXTS } from './lib/texts'
 
 /** The errors for which the official app is the thing to open. */
-const OPEN_AIRI_CODES: readonly AskErrorCode[] = ['not-running', 'auth-timeout', 'not-ready', 'no-model', 'no-session', 'airi-failed', 'empty-answer']
-const PREFERENCE_CODES: readonly AskErrorCode[] = ['no-token', 'bad-token']
+const OPEN_AIRI_CODES: readonly AskErrorCode[] = ['not-running', 'no-reply', 'auth-timeout', 'not-ready', 'no-token', 'bad-token', 'no-model', 'no-session', 'airi-failed', 'empty-answer']
 /** The errors after which the user may want to ask again by hand. */
-const ASK_AGAIN_CODES: readonly AskErrorCode[] = ['no-answer', 'connection-lost', 'server-error', 'frame-too-large', 'aborted', 'busy']
+const ASK_AGAIN_CODES: readonly AskErrorCode[] = ['no-answer', 'connection-lost', 'server-error', 'frame-too-large', 'aborted', 'busy', 'restarted']
 
 function quote(text: string): string {
   return text.split('\n').map(line => `> ${line}`).join('\n')
@@ -28,7 +27,7 @@ function renderMarkdown(state: AskViewState): string {
   if (state.status === 'done')
     return `${head}## ${ASK_TEXTS.natsumeHeading}\n\n${state.text}`
   if (state.status === 'running') {
-    const wait = state.phase === 'queued' ? QUEUED_TEXT : PHASE_TEXTS[state.phase]
+    const wait = PHASE_TEXTS[state.phase]
     return state.text === ''
       ? `${head}${wait}`
       : `${head}## ${ASK_TEXTS.natsumeHeading}\n\n${state.text}\n\n---\n\n${wait}`
@@ -117,9 +116,6 @@ function AnswerScreen({ page }: { page: AnswerPage }) {
           {state.status === 'failed' && OPEN_AIRI_CODES.includes(state.code) && (
             <Action title={ASK_TEXTS.openAiri} onAction={openAiri} />
           )}
-          {state.status === 'failed' && PREFERENCE_CODES.includes(state.code) && (
-            <Action title={ASK_TEXTS.openPreferences} onAction={openExtensionPreferences} />
-          )}
           {state.status === 'failed' && (OPEN_AIRI_CODES.includes(state.code) || ASK_AGAIN_CODES.includes(state.code)) && (
             <Action title={ASK_TEXTS.resend} onAction={askAgainByHand} />
           )}
@@ -156,7 +152,7 @@ export default function Command() {
       return
     // The question is sent here, once, when the user presses Return. The screen below only shows the state.
     const deps = askDeps()
-    if (exceedsQuestionLimit(question, deps.channel.limits)) {
+    if (exceedsQuestionLimit(question, deps.limits?.maxLineBytes)) {
       changeText(question, true)
       return
     }

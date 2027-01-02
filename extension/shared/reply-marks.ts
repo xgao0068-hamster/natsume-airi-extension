@@ -12,7 +12,7 @@
  * AIRI v0.17.3 closes such a mark itself: `content` has the reply again, and it is read as it is. When only a `>`
  * closed the mark, that version leaves the `>` at the start of `content`.
  *
- * This file is shared by the extension and the Raycast extension, so it imports nothing.
+ * This file imports nothing.
  * Only `content` and `categorization.speech` are read. The reasoning of the model is never read.
  */
 

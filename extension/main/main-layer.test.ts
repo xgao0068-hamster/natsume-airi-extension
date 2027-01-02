@@ -1383,6 +1383,47 @@ function answer(socket: FakeSocket, content: string): void {
   socket.receive({ type: 'output:gen-ai:chat:message', data: { message: { role: 'assistant', content } } })
 }
 
+describe('main layer: a question of Raycast (PRO-1600)', () => {
+  /** One connection of a question, and the lines that came back on it. */
+  function askOver(path: string, text: string) {
+    const client = connect(path)
+    const state = { text: '', closed: false }
+    client.on('data', (chunk) => { state.text += chunk.toString('utf8') })
+    client.on('close', () => { state.closed = true })
+    client.write(`${JSON.stringify({ v: 1, type: 'ask', protocol: 1, text })}\n`)
+    return { client, state }
+  }
+
+  it('goes up on the channel after the rule, its answer comes back, and a stop says that the next one did not go', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    const first = askOver(t.socketPath, 'PRIVATE-QUESTION')
+    await vi.waitFor(() => expect(first.state.text).toContain('"ask":"sent"'))
+    expect(socket.uplink.slice(-2).map(event => event.type)).toEqual(['context:update', 'input:text'])
+    expect(socket.uplink.at(-1)?.data).toEqual({ text: 'PRIVATE-QUESTION' })
+    const second = askOver(t.socketPath, 'SECOND-QUESTION')
+    await vi.waitFor(() => expect(second.state.text).toContain('"ahead":1'))
+
+    await t.layer.dispose()
+    await vi.waitFor(() => expect(first.state.closed && second.state.closed).toBe(true))
+    expect(first.state.text).toContain('{"v":1,"ask":"failed","code":"restarted","afterSend":true}')
+    expect(second.state.text).toContain('{"v":1,"ask":"failed","code":"restarted","afterSend":false}')
+    expect(socket.uplink.filter(event => event.type === 'input:text')).toHaveLength(1)
+    expect(t.logger.text).not.toContain('PRIVATE-QUESTION')
+    expect(t.logger.text).not.toContain('SECOND-QUESTION')
+  })
+
+  it('is answered while she is hidden', async () => {
+    const t = await startReady({ channel: true })
+    const socket = await readyChannel(t)
+    await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+    const asked = askOver(t.socketPath, '在吗')
+    await vi.waitFor(() => expect(asked.state.text).toContain('"ask":"sent"'))
+    socket.receive({ type: 'output:gen-ai:chat:complete', data: { text: '在吗', message: { role: 'assistant', content: '在。' } } })
+    await vi.waitFor(() => expect(asked.state.text).toContain('{"v":1,"ask":"done","text":"在。","confirmed":true}'))
+  })
+})
+
 function types(t: Fixture): string[] {
   return t.win().toStage.map(message => String(message.type))
 }
