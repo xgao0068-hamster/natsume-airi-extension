@@ -256,7 +256,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       const text = JSON.stringify(stored)
       writing = writing.then(() => system.writeStored(text)).catch(() => send({ v: 1, type: 'desk.log', event: 'state-not-written' }))
     }
-    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, changedTrack, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, forgetSong: system.forgetSong, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, eventsHelper: system.eventsHelper, openLink: system.openLink, copy: system.copy, ...(system.orca ? { orca: system.orca } : {}) })
+    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, changedTrack, audition: listener => beats.audition(listener), online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, forgetSong: system.forgetSong, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, eventsHelper: system.eventsHelper, openLink: system.openLink, copy: system.copy, ...(system.orca ? { orca: system.orca } : {}) })
     save()
     for (const message of early.splice(0))
       handle(message)

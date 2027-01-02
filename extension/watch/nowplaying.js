@@ -14,6 +14,23 @@ function hash(text) {
   return value
 }
 
+// The browsers, and Bilibili, that can be picked to be followed (`shared/follow-apps.ts`: change both). Of
+// what they play nothing is read but that it plays: a title there is the title of a web page.
+const FOLLOWABLE = [
+  'com.apple.Safari', 'com.google.Chrome', 'com.microsoft.edgemac', 'org.mozilla.firefox',
+  'company.thebrowser.Browser', 'com.brave.Browser', 'com.bilibili.bilibiliPC',
+]
+
+// A browser may play through a helper process of its own. A system that cannot say leaves this out.
+function parentOf(client) {
+  try {
+    return ObjC.unwrap(client.parentApplicationBundleIdentifier) || undefined
+  }
+  catch (error) {
+    return undefined
+  }
+}
+
 function nowPlaying() {
   const framework = $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/')
   if (!framework || !framework.load)
@@ -23,8 +40,10 @@ function nowPlaying() {
     return null
   const out = { playing: !!request.localIsPlaying }
   const path = request.localNowPlayingPlayerPath
-  if (path && path.client)
+  if (path && path.client) {
     out.client = ObjC.unwrap(path.client.bundleIdentifier) || undefined
+    out.parent = parentOf(path.client)
+  }
   const item = request.localNowPlayingItem
   const info = item ? item.nowPlayingInfo : null
   if (info) {
@@ -33,7 +52,7 @@ function nowPlaying() {
       return value ? ObjC.unwrap(value) : ''
     }
     out.music = String(get('MediaType')).indexOf('Music') >= 0
-    const title = get('Title')
+    const title = FOLLOWABLE.indexOf(out.client) >= 0 || FOLLOWABLE.indexOf(out.parent) >= 0 ? '' : get('Title')
     if (title)
       out.track = hash([title, get('Artist'), get('Album')].join('\u0000'))
   }

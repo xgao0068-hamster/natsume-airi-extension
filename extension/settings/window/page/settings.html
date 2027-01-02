@@ -417,6 +417,12 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     if (mode) map[id] = mode; else delete map[id];
     post({ type: 'set', key: 'desktop.appModes', value: map });
   }
+  // 跟着动的应用：勾一个 / 去一个，整张表交上去（settings.json 的 motion.followApps）
+  function postFollow(id, on) {
+    const map = {};
+    for (const a of (S.motion && S.motion.apps) || []) { if (a.id === id) a.on = on; if (a.on) map[a.id] = 'on'; }
+    post({ type: 'set', key: 'motion.followApps', value: map });
+  }
   // 快捷轮盘（11-12 用户看过预览「轮盘配置」定，取代 11-07 的列表）：左边轮盘点一格选中，右边改选中的那格；
   // 鼠标拖：从「可选功能」拖进来（落在格子中间换掉、落在分界线上插进去），轮盘里拖到别的格子上互换、拖到分界线上插进去（能跨圈），拖出轮盘松手删掉。
   // Lua 给 { rows: [{ t: item / sep / custom / bad, key, label, short, desc, name, cmd, sub }], catalog: [{ key, label, short, group, desc }],
@@ -881,6 +887,9 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     };
     switch (id) {
       // 本机的外观开关（PRO-663 方案 6）：没存上的原因（Lua 改完读回来比）写在各自那一行，键和页面发的消息一样
+      case 'motion.followApps': { const f = s.motion; if (!f) return '';
+        return item('这些应用里放的也跟着动', '勾了的应用在放、节拍连续稳定约 8 秒她才动。勾上以后，它放着的整段时间（看视频也是）菜单栏都亮系统的录音标记。' + (f.followBeat ? '' : '「跟着音乐动」关着，现在不听。'),
+          arr(f.apps).map(a => `<label><input type="checkbox" data-follow="${esc(a.id)}"${a.on ? ' checked' : ''}> ${esc(a.name)}</label>`).join(' '), 'motion.followApps', 'motion.followApps', null, { off: !f.followBeat }); }
       case 'natsume.beats': return item('跟拍状态', n.beatStatus || '状态未知', beatCtl(n.beatStatus), null, id, null, lo);
       case 'natsume.scale': return item('大小', '按住 ⌥ 滚动也能调；每块屏各记一个', `<input type="range" data-key="natsume.scale" min="0.75" max="3" step="0.25" value="${n.scale}"><span class="val">${Number(n.scale).toFixed(2)} 倍</span>`, null, null, null, lo);
       case 'natsume.mode': return item('位置', '桌面层：在所有窗口后面，说话时浮上来', seg('natsume.mode', n.mode, [['desktop', '桌面层'], ['top', '一直在最前']]), 'natsume.mode', null, null, lo);
@@ -1375,6 +1384,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       composition.changed = true;
       return;
     }
+    if (t.dataset.follow) return postFollow(t.dataset.follow, t.checked);
     if (t.classList.contains('num')) { const x = vnum(t); return post(x == null ? { type: 'bad', key: t.dataset.key, value: t.value } : { type: 'set', key: t.dataset.key, value: x }); }
     if (t.tagName === 'SELECT' && t.dataset.appAdd) return t.value ? postApps(t.value, 'quiet') : undefined;   // 新加的先给「不打扰」
     if (t.dataset.wf) return t.dataset.wf === 'kind' ? wKind(t.value) : wField(t.dataset.wf, t.value);   // 快捷轮盘右边：做什么、哪个动作 / 应用、网址、命令、名字

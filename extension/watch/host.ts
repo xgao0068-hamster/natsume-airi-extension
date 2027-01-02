@@ -79,6 +79,8 @@ export interface HostDeps {
   probe: () => Promise<boolean>
   forgetSong: () => void
   changedTrack?: () => void
+  /** Listens for a beat that holds (`beats.ts`), or no more. */
+  audition?: (listener: ((steady: boolean) => void) | undefined) => void
   nowPlaying: (netease: boolean) => Promise<NowPlaying | undefined>
   files: FileReader
   open: (args: string[]) => void
@@ -666,6 +668,7 @@ export class Host {
       online: this.deps.online,
       probe: () => this.deps.probe(),
       forgetSong: this.deps.forgetSong,
+      audition: listener => this.deps.audition?.(listener),
       nowPlaying: (netease, callback) => {
         void this.deps.nowPlaying(netease).catch(() => undefined).then(now => void guarded(() => callback(now)))
       },

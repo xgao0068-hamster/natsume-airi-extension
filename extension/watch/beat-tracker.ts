@@ -34,6 +34,8 @@ const SEARCH_EVERY = 3
 const CLEAR_REPEAT = 0.52
 /** A beat that is not heard any more is carried on for this long. */
 export const COAST_MS = 3500
+/** A beat that was heard this recently is not one that is only carried on. */
+export const FRESH_MS = 1000
 /** Beats closer than this are too many to move to: she takes every second one. */
 export const DOUBLE_BELOW_MS = 480
 
@@ -310,6 +312,11 @@ export class BeatTracker {
   private heardMs = 0
   private pending: (Found & { count: number }) | undefined
   private locked: (Grid & { every: number, strong: number, goodAt: number, wrong: number, strength: number, since: number }) | undefined
+
+  /** Whether the beat that is told was heard just now, and is not only carried on. */
+  get fresh(): boolean {
+    return this.locked !== undefined && this.newest !== undefined && this.newest - this.locked.goodAt < FRESH_MS
+  }
 
   reset(): void {
     this.rise = []

@@ -95,6 +95,8 @@ export const deskConfigEntries = {
   perApp: optional(boolean()),
   /** `desktop.appModes`: the bundle identifier of an application to `quiet`, `normal`, or `more`. */
   appModes: optional(pipe(record(bundle, short), check(map => Object.keys(map).length <= MAX_APP_MODES))),
+  /** `motion.followApps`: the picked browsers whose sound she listens to, each `on`. Empty while she does not follow the beat. */
+  followApps: optional(pipe(record(bundle, short), check(map => Object.keys(map).length <= 20))),
   volume: optional(boolean()),
   screen: optional(boolean()),
   /** `desktop.osuMove`: whether she moves a little while you play. */
