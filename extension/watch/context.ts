@@ -45,8 +45,6 @@ export interface Agenda {
   run: (args: string[], timeoutMs: number, done: (result: HelperResult) => void) => void
   /** The reminders and events that are done with. */
   ledger: Ledger
-  /** The sender heard that this watcher is taken over. Until then nothing is said. */
-  owned: () => boolean
   /** The permission is there, or is gone. The item is reported as taken only while it is there. */
   ready: (on: boolean) => void
   notify: (notice: Notice) => void
@@ -128,7 +126,7 @@ export interface WatchContext {
   music: (event: MusicEvent) => void
   /** The screen of osu!, and what happened. */
   osu: (state: { screen: OsuScreen, move: boolean, cue?: OsuCue, long?: boolean }) => void
-  /** Hammerspoon may not know yet what was taken over, so nothing is to be shown that it may show too. */
+  /** The main layer has not said yet how she is, so nothing is to be shown. */
   held: () => boolean
   /** Starts a helper of this watcher. The watcher is lost when it cannot be kept running. */
   helper: (kind: HelperKind, line: (line: string) => void) => Helper

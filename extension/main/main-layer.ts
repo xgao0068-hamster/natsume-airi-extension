@@ -646,10 +646,6 @@ export class MainLayer extends MainLayerParts {
           ...(this.menuOwned(desk) ? ['menu-own'] : []),
         ]
       },
-      onMoved: (items) => {
-        this.desk?.told(items)
-        this.listen?.told(items)
-      },
       readPlaces: () => this.roaming?.status() ?? { places: [], stay: false },
       readBeats: () => ({
         listening: this.beats.listening,
@@ -660,7 +656,6 @@ export class MainLayer extends MainLayerParts {
       onSubscriberGone: () => {
         this.speech?.forgetSender()
         this.desk?.forgetSender()
-        this.senderMuted = undefined
         this.settings?.senderGone()
         // Nobody records you any more.
         this.accompany.refresh()

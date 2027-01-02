@@ -2,9 +2,8 @@
  * Listening, as the main layer sees it (the item `listen` of `moved`): it starts the listen process, feeds it
  * what only the main process knows, says when the extension has `listen`, and passes on what the process says.
  *
- * `listen` is taken only while the process can do all of it, her voice and the settings are taken over, and
- * the sender has heard the answer. From the moment one of these is gone, the process lets go of the key and
- * the microphone, and the sender does it again.
+ * She listens from the moment the process can do all of it and her voice and the settings are there. From
+ * the moment one of these is gone, the process lets go of the key and the microphone.
  *
  * No judgement about words is made here. No text of a line is logged.
  */
@@ -24,8 +23,6 @@ export type ListenChildMessage = Exclude<ListenOutbound, { type: 'listen.heartbe
 
 /** The facts go to the process this often, and tell it that somebody is there. */
 export const LISTEN_TICK_MS = 1000
-/** Without a sender that asks what was taken over, she listens after this long. */
-export const LISTEN_ARM_MS = 10_000
 
 export interface ListenOptions {
   clock: Clock
@@ -37,8 +34,6 @@ export interface ListenOptions {
   discoverFiles?: () => Promise<ListenFiles | undefined>
   /** Her voice and the settings are taken over. */
   others: () => boolean
-  /** Whether there is a sender. */
-  subscribed: () => boolean
   locked: () => boolean
   meeting: () => boolean
   reduceMotion: () => boolean
@@ -87,15 +82,12 @@ export class Listen {
   private files: ListenFiles | undefined
   private inferred: ListenFiles | undefined
   private ready = false
-  /** The sender heard an answer with `listen`, or there is none that asks. */
-  private heard = false
   private active = false
   private page: Record<string, unknown> = {}
   private busy: Extract<ListenEvent, { event: 'listen' }> = { event: 'listen', busy: false, mic: false, phase: 'idle' }
   private lastFacts = ''
   private suspended = false
   private tickTimer: TimerHandle | undefined
-  private armTimer: TimerHandle | undefined
   private stopPower: (() => void) | undefined
 
   constructor(private readonly options: ListenOptions) {}
@@ -137,7 +129,6 @@ export class Listen {
     this.stopPower?.()
     this.stopPower = undefined
     this.clear(this.tickTimer)
-    this.clear(this.armTimer)
     this.send({ v: 1, type: 'listen.active', on: false })
     this.supervisor?.stop()
     this.lost()
@@ -146,12 +137,6 @@ export class Listen {
   /** What the extension really does now. */
   taken(): ['listen'] | [] {
     return this.supervisor?.available && this.ready && this.options.others() ? ['listen'] : []
-  }
-
-  /** The sender has heard this list. */
-  told(items: readonly string[]): void {
-    this.heard = items.includes('listen')
-    this.update()
   }
 
   /** The `listen.*` and `reminders.*` settings. */
@@ -219,29 +204,9 @@ export class Listen {
       this.quietNow()
   }
 
-  private update(): void {
-    if (this.taken().length === 0) {
-      // Taken again only after the sender heard it again.
-      this.heard = false
-      this.clear(this.armTimer)
-      this.armTimer = undefined
-      this.activate(false)
-      return
-    }
-    if (this.heard) {
-      this.activate(true)
-      return
-    }
-    if (this.armTimer !== undefined || this.active)
-      return
-    this.armTimer = this.options.clock.setTimeout(() => {
-      this.armTimer = undefined
-      // A sender that is there asks by itself.
-      if (!this.options.subscribed() && this.taken().length > 0) {
-        this.heard = true
-        this.activate(true)
-      }
-    }, LISTEN_ARM_MS)
+  /** Her voice or the settings came or went, or the process said how it is. */
+  update(): void {
+    this.activate(this.taken().length > 0)
   }
 
   private quietNow(): void {
@@ -254,10 +219,7 @@ export class Listen {
 
   private lost(): void {
     this.ready = false
-    this.heard = false
     this.active = false
-    this.clear(this.armTimer)
-    this.armTimer = undefined
     this.quietNow()
     this.page = {}
     this.options.pageChanged()

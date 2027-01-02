@@ -100,54 +100,6 @@ describe('a reminder that falls due', () => {
   })
 })
 
-describe('the change of the side that says it', () => {
-  it('says nothing before the sender heard that it is taken over', async () => {
-    const r = await agendaRig({ told: false, agenda: { reminders: [todo()] } })
-    await r.step(90)
-    expect(r.texts()).toEqual([])
-    r.handle({ v: 1, type: 'desk.told', items: ['reminders'] })
-    await r.step(10)
-    expect(r.texts()).toEqual([LINE])
-  })
-
-  it('does not say what the sender said itself', async () => {
-    const r = await agendaRig({ told: false, agenda: { reminders: [todo()] } })
-    await r.step(90)
-    r.handle({ v: 1, type: 'desk.told', items: ['reminders'] })
-    r.handle({ v: 1, type: 'desk.reminded', entries: [{ h, t: at(10, 1) }] })
-    await r.step(30)
-    expect(r.texts()).toEqual([])
-  })
-
-  it('takes up what the sender still held', async () => {
-    const r = await agendaRig({ told: false, now: at(12), agenda: { reminders: [todo()] } })
-    r.handle({ v: 1, type: 'desk.told', items: ['reminders'] })
-    r.handle({ v: 1, type: 'desk.reminded', entries: [{ h, t: at(10, 1), again: at(10, 1) }] })
-    await r.step(10)
-    expect(r.texts()).toEqual([LINE])
-  })
-
-  it('arms a "later" of the sender, and offers no second one', async () => {
-    const r = await agendaRig({ told: false, now: at(10, 5), agenda: { reminders: [todo()] } })
-    r.handle({ v: 1, type: 'desk.told', items: ['reminders'] })
-    r.handle({ v: 1, type: 'desk.reminded', entries: [{ h, t: at(10, 2), again: at(10, 12), snoozed: true }] })
-    await r.step(60)
-    expect(r.texts()).toEqual([])
-    await r.step(370)
-    expect(r.texts()).toEqual([LINE])
-    expect(r.ids()).toBe('done,dismiss')
-  })
-
-  it('tells the sender what it said, also to a new subscriber', async () => {
-    const r = await due()
-    await r.step(60)
-    expect(r.of('desk.reminded').flatMap(message => message.entries)).toContainEqual(expect.objectContaining({ h }))
-    const before = r.of('desk.reminded').length
-    r.handle({ v: 1, type: 'desk.sync' })
-    expect(r.of('desk.reminded')).toHaveLength(before + 1)
-  })
-})
-
 describe('the buttons', () => {
   it('"done" marks it one time, with the time of the card', async () => {
     const r = await due()

@@ -37,10 +37,8 @@ export interface ControlSocketOptions {
   readMaxScale?: () => number | undefined
   /** Answers `falls`. Without it the list is empty. */
   readFalls?: () => readonly FallEntry[]
-  /** Read-only snapshot shared by both queries. */
+  /** Answers `moved-status`: the parts of her work that run now. */
   readMoved?: () => readonly string[]
-  /** Only the original Hammerspoon request confirms the handoff. */
-  onMoved?: (items: readonly string[]) => void
   /** Answers `stage-process`: the process id of her page, when she has one. */
   readStageProcess?: () => number | undefined
   /** Goes with the answer of `stage-process`: her background processes, by id and name. */
@@ -345,11 +343,8 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
             .then(png => reply(socket, png ? { ok: true, png: Buffer.from(png).toString('base64') } : { ok: false, reason: 'not-ready' }))
           continue
         }
-        if (parsed.value.type === 'moved' || parsed.value.type === 'moved-status') {
-          const moved = options.readMoved?.() ?? []
-          if (parsed.value.type === 'moved')
-            options.onMoved?.(moved)
-          reply(socket, { ok: true, moved })
+        if (parsed.value.type === 'moved-status') {
+          reply(socket, { ok: true, moved: options.readMoved?.() ?? [] })
           continue
         }
         const done = options.onCommand(parsed.value)

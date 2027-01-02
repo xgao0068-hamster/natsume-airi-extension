@@ -12,7 +12,7 @@ const tomorrow = { ...first, start: at(0, 0, 3), end: at(1, 0, 3) }
 const morning = '(おはよう。|……おはよう。|おはよ。……眠そうだね。)'
 const hello = new RegExp(`^${morning}$`)
 const empty = new RegExp(`^${morning}(今日は予定なし。|予定はないけど、寝直さないでね。)$`)
-const local = (options: RigOptions & { told?: boolean } = {}) =>
+const local = (options: RigOptions = {}) =>
   agendaRig({ now: at(8), items: ['unlock', 'calendar'], agenda: { events: [first] }, ...options })
 
 function check(r: ReturnType<typeof rig>, reads = 2, text = '……早。', voice = hello) {
@@ -62,17 +62,13 @@ describe('the calendar in the morning greeting', () => {
     check(r)
   })
 
-  it('needs access and handover', async () => {
+  it('needs access', async () => {
     for (const access of ['denied', 'restricted', 'write', 'undetermined']) {
       const r = await local({ agenda: { access } })
       r.away(60)
       await r.step(8)
       check(r, 0)
     }
-    const r = await local({ told: false })
-    r.away(60)
-    await r.step(8)
-    check(r)
   })
 
   it('does not infer an empty day or a first appointment from incomplete evidence', async () => {
@@ -123,10 +119,10 @@ describe('the calendar in the morning greeting', () => {
     expect(bed.said()).toMatchObject([{ kind: 'bedtime', text: '……都 00:40 了。今天 10 点有示例甲。早点休息吧。' }])
   })
 
-  it.each(['success', 'failed', 'denied', 'late', 'not owned', 'incomplete', 'game'])('refreshes a confirmed 23:57 list once for local bedtime at midnight: %s', async (mode) => {
+  it.each(['success', 'failed', 'denied', 'late', 'incomplete', 'game'])('refreshes a confirmed 23:57 list once for local bedtime at midnight: %s', async (mode) => {
     const r = await local({
       now: at(23, 57, 1), items: ['sitting', 'calendar'], config: { bedtime: '00:00' },
-      told: mode !== 'not owned', agenda: { events: mode === 'incomplete' ? [{ id: 'bad' }, first] : [first] },
+      agenda: { events: mode === 'incomplete' ? [{ id: 'bad' }, first] : [first] },
     })
     await r.step(at(0) - r.time.now() - 1)
     expect(r.texts()).toEqual([])
@@ -146,7 +142,7 @@ describe('the calendar in the morning greeting', () => {
     await r.step(70)
     const expected = mode === 'success' ? '……都 00:00 了。今天 10 点有组会。早点休息吧。' : '……都 00:00 了。早点休息吧。'
     expect(r.texts()).toEqual(mode === 'game' ? [] : [expected])
-    expect(r.agenda.calls.filter(([cmd]) => cmd === 'events')).toHaveLength(['game', 'not owned', 'incomplete'].includes(mode) ? 1 : 2)
+    expect(r.agenda.calls.filter(([cmd]) => cmd === 'events')).toHaveLength(['game', 'incomplete'].includes(mode) ? 1 : 2)
     expect(r.agenda.calls.flat()).not.toContain('--request')
     expect(r.of('desk.ask')).toEqual([])
   })
@@ -172,8 +168,8 @@ describe('the calendar in the morning greeting', () => {
     expect(r.texts()).toEqual(['……都 00:40 了。早点休息吧。'])
   })
 
-  it.each(['revoked', 'failed', 'incomplete', 'not owned'])('keeps only the bedtime reminder when the local calendar is %s', async (mode) => {
-    const r = await local({ now: at(0, 40), items: ['sitting', 'calendar'], told: mode !== 'not owned' })
+  it.each(['revoked', 'failed', 'incomplete'])('keeps only the bedtime reminder when the local calendar is %s', async (mode) => {
+    const r = await local({ now: at(0, 40), items: ['sitting', 'calendar'] })
     if (mode === 'failed' || mode === 'incomplete') {
       if (mode === 'failed')
         r.agenda.fails.events = 'timeout'
@@ -258,8 +254,8 @@ describe('the calendar in the morning greeting', () => {
     check(r)
   })
 
-  it('accepts a fresh remote result before local handover', async () => {
-    const r = await local({ agenda: { access: 'denied' }, told: false })
+  it('accepts a fresh remote result while local access is refused', async () => {
+    const r = await local({ agenda: { access: 'denied' } })
     r.hs()
     r.away(60)
     await r.step(2)

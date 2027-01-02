@@ -3041,13 +3041,13 @@ describe('her voice', () => {
   it('has no voice when that part does not run', async () => {
     const t = await voiced(undefined)
     expect(t.voices).toHaveLength(0)
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: [] })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: [] })
     expect(await t.send({ type: 'voice-stop' })).toEqual({ v: 1, ok: false, reason: 'not-ready' })
   })
 
   it('tells what it took over, and says a `line`; `say` stays a bubble', async () => {
     const t = await voiced('voice\n')
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
     await t.send({ type: 'say', text: '只是气泡' })
     await t.send({ type: 'line', id: 3, text: '到点了' })
     expect(t.bubbles()).toEqual(['只是气泡', '到点了'])
@@ -3160,7 +3160,7 @@ describe('her voice', () => {
     }
     expect(t.layer.isStarted).toBe(true)
     expect(t.official.visible).toBe(false)
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: [] })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: [] })
     await t.send({ type: 'line', id: 1, text: '到点了' })
     expect(t.bubbles()).toContain('到点了')
   })
@@ -3169,7 +3169,7 @@ describe('her voice', () => {
     const t = await voiced('voice\napp-open\n', { body: true })
     expect(t.children[0]!.sent).toContainEqual({ v: 1, type: 'body.app-watch', on: true })
     t.children[0]!.events.onMessage({ v: 1, type: 'body.app-watch', running: true })
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice', 'app-open'] })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice', 'app-open'] })
     t.children[0]!.events.onMessage({ v: 1, type: 'body.app-opened', name: 'Sentinel' })
     expect(t.bubbles()).toContain('打开 Sentinel 了。')
     expect(t.said()).toHaveLength(1)
@@ -3357,17 +3357,16 @@ describe('the desktop watchers (PRO-1251)', () => {
       expect((await watched(moved)).desks, moved).toHaveLength(0)
   })
 
-  it('takes over only what the watch process runs, and holds her until that was asked', async () => {
+  it('takes over what the watch process runs, and holds nothing back', async () => {
     const t = await watched('voice\nbattery\nunlock\n')
     // The return and the meal share one path, so `unlock` alone does not move.
     expect(t.toWatch('desk.start')).toEqual([{ v: 1, type: 'desk.start', items: ['battery'] }])
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    // No time passes: the first word about her says nothing of waiting.
+    expect(t.toWatch('desk.main').at(-1)).toMatchObject({ hidden: false })
+    expect(t.toWatch('desk.main').at(-1)).not.toHaveProperty('held')
     t.fromWatch({ type: 'desk.running', items: ['battery'] })
-    t.clock.advance(1000)
-    expect(t.toWatch('desk.main').at(-1)).toMatchObject({ held: true })
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice', 'battery'] })
-    t.clock.advance(1000)
-    expect(t.toWatch('desk.main').at(-1)).toMatchObject({ held: false, hidden: false })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice', 'battery'] })
   })
 
   it('shows a line of a watcher, says it when it is voiced, and tells the subscriber the kind', async () => {
@@ -3471,7 +3470,7 @@ describe('the desktop watchers (PRO-1251)', () => {
     }
     expect(t.desks).toHaveLength(3)
     expect(t.layer.isStarted).toBe(true)
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
     expect(t.logger.text).toContain('desk-disabled')
   })
 
@@ -3544,7 +3543,7 @@ describe('the desktop watchers (PRO-1251)', () => {
     const t = await watched(`voice\n${all.join('\n')}\n`)
     expect(t.toWatch('desk.start')).toEqual([{ v: 1, type: 'desk.start', items: all }])
     t.fromWatch({ type: 'desk.running', items: all })
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice', ...all] })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice', ...all] })
   })
 
   it('stops the watch process with the layer', async () => {
@@ -3803,9 +3802,9 @@ describe('main layer: music and osu! (PRO-1264)', () => {
 
   it('takes both over once the watch process runs them', async () => {
     const t = await watched()
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
     t.fromWatch({ type: 'desk.running', items: ['game', 'music', 'osu'] })
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice', 'game', 'music', 'osu'] })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice', 'game', 'music', 'osu'] })
   })
 
   it('gives a tap on her to the line that waits for a click, and pets her at the next one', async () => {
@@ -4012,14 +4011,14 @@ describe('main layer: the card of choices (PRO-1329)', () => {
 
   it('leaves the card with Hammerspoon without `choice` in `moved`', async () => {
     const t = await carded('voice\n')
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
     expect(await t.send(offer)).toMatchObject({ ok: false })
     expect(t.shown()).toEqual([])
   })
 
   it('shows the card of the sender, and tells it the pick one time', async () => {
     const t = await carded('voice\nchoice\n')
-    expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: ['voice', 'choice'] })
+    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice', 'choice'] })
     const received = await t.subscribe()
     expect(await t.send(offer)).toEqual({ v: 1, ok: true })
     expect(t.shown()).toMatchObject([{ items, ttlMs: 60_000 }])
@@ -4343,7 +4342,7 @@ describe('main layer: the settings', () => {
     child.events.onMessage({ v: 1, type: 'desk.music', event: 'start' })
     const requests = () => child.sent.filter(m => m.type === 'desk.beats-allowed' || m.type === 'desk.beats')
     expect(requests()).toEqual([])
-    await sendCommand(t.socketPath, { v: 1, type: 'settings-file', path: t.path })
+    t.layer['settings']!.setFile(t.path)
     await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'desktop.tea': false } })
     await vi.waitFor(async () => expect(await readFile(t.path, 'utf8')).toContain('"desktop.tea": false'))
     expect(requests()).toEqual([])
@@ -4446,7 +4445,7 @@ describe('main layer: the settings', () => {
     const t = await withMenu('voice\nsettings\nmusic\n')
     t.fromWatch({ type: 'desk.heartbeat' })
     t.fromWatch({ type: 'desk.running', items: ['music'] })
-    await t.send({ type: 'settings-file', path: t.path })
+    t.layer['settings']!.setFile(t.path)
     // The handoff acknowledges the path before the asynchronous read.
     await vi.waitFor(() => expect(t.toWatch('desk.beats-allowed')).toMatchObject([{ allowed: true }]))
     await t.send({ type: 'open-settings' })
@@ -4465,9 +4464,9 @@ describe('main layer: the settings', () => {
 
   it('owns the menu only with the item, and only once it read the settings', async () => {
     const t = await withMenu()
-    expect((await t.send({ type: 'moved' })).moved).not.toContain('menu-own')
-    await t.send({ type: 'settings-file', path: t.path })
-    await vi.waitFor(async () => expect((await t.send({ type: 'moved' })).moved).toContain('menu-own'))
+    expect((await t.send({ type: 'moved-status' })).moved).not.toContain('menu-own')
+    t.layer['settings']!.setFile(t.path)
+    await vi.waitFor(async () => expect((await t.send({ type: 'moved-status' })).moved).toContain('menu-own'))
     // Without Hammerspoon sending anything.
     t.clock.advance(1000)
     await vi.waitFor(() => expect(t.menu()).toMatchObject({ own: true, shown: true, tip: '夏目', icon: true }))
@@ -4475,17 +4474,17 @@ describe('main layer: the settings', () => {
     expect(t.ids()).not.toContain('quit')
 
     const without = await withMenu('voice\nsettings\nmenu\nsitting\nstudy\n')
-    await without.send({ type: 'settings-file', path: without.path })
-    await vi.waitFor(async () => expect((await without.send({ type: 'moved' })).moved).toContain('settings'))
+    without.layer['settings']!.setFile(without.path)
+    await vi.waitFor(async () => expect((await without.send({ type: 'moved-status' })).moved).toContain('settings'))
     without.clock.advance(1000)
-    expect((await without.send({ type: 'moved' })).moved).not.toContain('menu-own')
+    expect((await without.send({ type: 'moved-status' })).moved).not.toContain('menu-own')
     expect(without.menu()).toBeUndefined()
   })
 
   it('carries out a pick itself, and tells Hammerspoon of the one that is only its', async () => {
     const t = await withMenu()
-    await t.send({ type: 'settings-file', path: t.path })
-    await vi.waitFor(async () => expect((await t.send({ type: 'moved' })).moved).toContain('menu-own'))
+    t.layer['settings']!.setFile(t.path)
+    await vi.waitFor(async () => expect((await t.send({ type: 'moved-status' })).moved).toContain('menu-own'))
     const socket = connect(t.socketPath)
     cleanups.push(async () => void socket.destroy())
     let received = ''
@@ -4516,8 +4515,8 @@ describe('main layer: the settings', () => {
 
   it('takes a focus command from the voice as from the menu', async () => {
     const t = await withMenu()
-    await t.send({ type: 'settings-file', path: t.path })
-    await vi.waitFor(async () => expect((await t.send({ type: 'moved' })).moved).toContain('menu-own'))
+    t.layer['settings']!.setFile(t.path)
+    await vi.waitFor(async () => expect((await t.send({ type: 'moved-status' })).moved).toContain('menu-own'))
     expect(t.layer.runNatsumeCommand('study:40')).toBe(true)
     expect(t.toWatch('desk.event').at(-1)).toEqual({ v: 1, type: 'desk.event', name: 'study-begin', minutes: 40 })
     expect(t.layer.runNatsumeCommand('quit')).toBe(false)
@@ -4527,39 +4526,26 @@ describe('main layer: the settings', () => {
 
   it('takes the settings only with the item, and only after it knows where the file is', async () => {
     const t = await withSettings('settings\n')
-    expect((await sendCommand(t.socketPath, { v: 1, type: 'moved' }))[0]).toEqual({ v: 1, ok: true, moved: [] })
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'moved-status' }))[0]).toEqual({ v: 1, ok: true, moved: [] })
     expect((await sendCommand(t.socketPath, { v: 1, type: 'open-settings' }))[0]).toMatchObject({ ok: false })
-    expect((await sendCommand(t.socketPath, { v: 1, type: 'settings-file', path: t.path }))[0]).toEqual({ v: 1, ok: true })
+    expect(t.layer['settings']!.setFile(t.path)).toBe(true)
     // Without her voice: the settings do not need it.
-    expect((await sendCommand(t.socketPath, { v: 1, type: 'moved' }))[0]).toEqual({ v: 1, ok: true, moved: ['settings'] })
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'moved-status' }))[0]).toEqual({ v: 1, ok: true, moved: ['settings'] })
     expect((await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'desktop.tea': false } }))[0]).toEqual({ v: 1, ok: true })
     await vi.waitFor(async () => expect(await readFile(t.path, 'utf8')).toContain('"desktop.tea": false'))
     expect((await sendCommand(t.socketPath, { v: 1, type: 'open-settings' }))[0]).toEqual({ v: 1, ok: true })
     expect(t.opened.opened).toBe(1)
   })
 
-  it('takes over the "out loud" of Hammerspoon the first time, and keeps its own after that', async () => {
-    for (const [voiceText, taken] of [['{}', true], ['{"muted":false}', false]] as const) {
-      const t = await withSettings('voice\nsettings\n', { voiceText })
-      const send = (command: object) => sendCommand(t.socketPath, { v: 1, ...command })
-      await send({ type: 'settings-file', path: t.path })
-      // Hammerspoon has her muted.
-      await send({ type: 'voice-gate', muted: true, listening: false, meeting: false })
-      const stored = t.writes.filter(write => write.path === 'voice.json').map(write => (JSON.parse(write.text) as { muted?: boolean }).muted)
-      expect(stored.at(-1) === true, voiceText).toBe(taken)
-      expect(stored.includes(true), voiceText).toBe(taken)
-    }
-  })
-
   it('refuses all of it without the item, so Hammerspoon writes and opens its own panel', async () => {
     const t = await withSettings('voice\n')
-    for (const command of [{ type: 'settings-file', path: t.path }, { type: 'setting-set', values: {} }, { type: 'open-settings' }])
+    for (const command of [{ type: 'setting-set', values: {} }, { type: 'open-settings' }])
       expect((await sendCommand(t.socketPath, { v: 1, ...command }))[0]).toMatchObject({ ok: false })
   })
 })
 
 describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
-  async function listening(watchers: string, prefs?: { names: string[], saved?: string, sync?: boolean }) {
+  async function listening(watchers: string, prefs?: { names: string[], saved?: string, sync?: boolean }, voiceThere = true) {
     const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-listen-'))
     cleanups.push(() => rm(folder, { recursive: true, force: true }))
     const prefsDir = join(folder, 'prefs')
@@ -4587,7 +4573,8 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
         pickApp: async () => undefined,
       },
     })
-    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    if (voiceThere)
+      t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
     const hear = (message: object) => t.listens[0]!.events.onMessage({ v: 1, ...message })
     const config = () => t.listens[0]!.sent.filter(message => message.type === 'listen.configure').at(-1)
     return { ...t, hear, prefsDir, config, settingsPath: join(folder, 'settings.json') }
@@ -4607,34 +4594,32 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     expect(t.layer.isStarted).toBe(true)
   })
 
-  it('checks readiness twice without acknowledging a handoff for the subscriber (PRO-1403)', async () => {
-    const t = await listening('battery\n')
-    const socket = connect(t.socketPath)
-    cleanups.push(async () => void socket.destroy())
-    let received = ''
-    socket.on('data', chunk => (received += chunk.toString('utf8')))
-    socket.write('{"v":1,"type":"subscribe"}\n')
-    await vi.waitFor(() => expect(received).toContain('"ok":true'))
-
-    const send = async (command: object) => JSON.parse((await talk(t.socketPath, `${JSON.stringify({ v: 1, ...command })}\n`, 1))[0]!)
-    expect(await send({ type: 'settings-file', path: t.settingsPath })).toMatchObject({ ok: true })
-    t.desks[0]!.events.onMessage({ v: 1, type: 'desk.running', items: ['battery'] })
+  it('listens the moment her voice is there, when listening was ready first', async () => {
+    const t = await listening('battery\n', undefined, false)
+    const active = () => t.listens[0]!.sent.filter(message => message.type === 'listen.active').at(-1)
     t.hear({ type: 'listen.state', ready: true, page: {} })
-    const told = () => t.desks[0]!.sent.filter(message => message.type === 'desk.told')
-    // Startup already sent the initial inactive state.
-    const before = t.listens[0]!.sent.length
-    const active = () => t.listens[0]!.sent.slice(before).filter(message => message.type === 'listen.active')
-    const items = ['voice', 'battery', 'settings', 'listen']
-    // The release commands ask this way. It must not count as the subscriber having heard.
-    for (let i = 0; i < 2; i++)
-      expect(await send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: items })
-    expect(told()).toEqual([])
-    expect(active()).toEqual([])
+    expect(active()?.on ?? false).toBe(false)
+    const start = t.clock.now()
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    expect(active()).toEqual({ v: 1, type: 'listen.active', on: true })
+    expect(t.clock.now()).toBe(start)
+  })
 
-    for (let i = 0; i < 2; i++)
-      expect(await send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: items })
-    expect(told()).toEqual([{ v: 1, type: 'desk.told', items: ['battery'] }])
-    expect(active()).toEqual([{ v: 1, type: 'listen.active', on: true }])
+  it('listens the moment the process is ready, with no fixed wait, and again after the process was killed', async () => {
+    const t = await listening('battery\n')
+    const active = (index: number) => t.listens[index]!.sent.filter(message => message.type === 'listen.active').at(-1)
+    const start = t.clock.now()
+    t.hear({ type: 'listen.state', ready: true, page: {} })
+    expect(active(0)).toEqual({ v: 1, type: 'listen.active', on: true })
+    expect(t.clock.now()).toBe(start)
+
+    t.listens[0]!.events.onExit('1')
+    t.clock.advance(500)
+    expect(t.listens).toHaveLength(2)
+    const restarted = t.clock.now()
+    t.listens[1]!.events.onMessage({ v: 1, type: 'listen.state', ready: true, page: {} })
+    expect(active(1)).toEqual({ v: 1, type: 'listen.active', on: true })
+    expect(t.clock.now()).toBe(restarted)
   })
 
   it('sends new vocabulary paths to listen after a vocabulary-only sync without a handoff', async () => {
@@ -4691,7 +4676,7 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     for (const name of ['voice-vocabulary.json', 'private-vocab.json'])
       await symlink(join(t.prefsDir, name), join(other, name))
     expect(t.config()?.files).toBeDefined()
-    await sendCommand(t.socketPath, { v: 1, type: 'settings-file', path: join(other, 'settings.json') })
+    t.layer['settings']!.setFile(join(other, 'settings.json'))
     await vi.waitFor(() => expect(t.config()?.files).toBeUndefined())
     expect(t.logger.text).toContain('voice-vocabulary.json')
     expect(t.logger.text).toContain('private-vocab.json')

@@ -72,7 +72,6 @@ describe('calendar names in the osu! summary', () => {
     r.agenda.access = 'full'
     r.agenda.events = [first]
     await r.change()
-    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     r.end()
     const before = r.agenda.calls.length
     await r.leave()
@@ -103,7 +102,6 @@ describe('calendar names in the osu! summary', () => {
     await r.change()
     r.agenda.access = 'full'
     await r.change()
-    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     if (back)
       await r.leave()
     else
@@ -206,7 +204,6 @@ describe('calendar names in the osu! summary', () => {
     await r.change()
     r.agenda.access = 'full'
     await r.change()
-    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     expect((await r.finish()).includes(first.title)).toBe(false)
   })
 

@@ -102,7 +102,7 @@ export interface HostDeps {
 
 type Main = Omit<Extract<WatchInbound, { type: 'desk.main' }>, 'v' | 'type'>
 
-const NO_MAIN: Main = { hidden: false, meeting: false, dnd: false, game: false, fullscreen: false, held: false }
+const NO_MAIN: Main = { hidden: false, meeting: false, dnd: false, game: false, fullscreen: false }
 /** The reason to be quiet that each of these watchers puts on her. */
 const QUIET_OF: Partial<Record<DeskItem, DeskQuietReason>> = { meeting: 'meeting', focus: 'dnd', game: 'game' }
 type Own = Required<DeskState>
@@ -146,7 +146,6 @@ export class Host {
   private claimCount = 0
   private readonly ledger: Ledger
   private readonly ready = new Set<DeskItem>()
-  private readonly told = new Set<DeskItem>()
   private readonly saidAt = new Map<string, number>()
   /** The cards that are up or may still come up, by their tickets. */
   private readonly cards = new Map<number, (id: string) => void>()
@@ -259,10 +258,6 @@ export class Host {
         this.idle = message.idle
         this.screenLocked = message.locked
         this.each(watcher => watcher.pulse?.())
-        return
-      case 'desk.told':
-        for (const item of message.items)
-          this.told.add(item)
         return
       case 'desk.reminded':
         if (this.ledger.merge(message.entries)) {
@@ -454,7 +449,7 @@ export class Host {
       fullscreenBubble: this.config.fullscreenBubble,
       presenting: PRESENTERS.has(this.front),
       unseen: main.unseen === true,
-      busy: hs.busy || hs.chatOpen || main.held,
+      busy: hs.busy || hs.chatOpen,
       chatOpen: hs.chatOpen,
       typing: this.config.waitTyping && idle < 2,
     }
@@ -560,15 +555,11 @@ export class Host {
             .then(result => void guarded(() => done(result)))
         },
         ledger: this.ledger,
-        owned: () => this.told.has(item),
         ready: (on) => {
           if (on)
             this.ready.add(item)
           else
             this.ready.delete(item)
-          // It is told anew when it comes back.
-          if (!on)
-            this.told.delete(item)
           // A calendar that never took over says nothing about the sender's access.
           if (item === 'calendar') {
             this.calendarRevoked = !on
@@ -684,7 +675,7 @@ export class Host {
       log: (event, why) => this.deps.send({ v: 1, type: 'desk.log', event, why }),
       music: event => this.deps.send({ v: 1, type: 'desk.music', event }),
       osu: state => this.deps.send({ v: 1, type: 'desk.osu', ...state }),
-      held: () => !this.mainSeen || this.main.held,
+      held: () => !this.mainSeen,
       helper: (kind, line) => this.deps.helper(kind, text => void guarded(() => line(text)), () => this.lost(item)),
       probeOutput: (answer) => {
         void this.deps.probeOutput().catch(() => undefined).then(text => void guarded(() => answer(text)))
@@ -833,7 +824,6 @@ export class Host {
     const watcher = this.watchers.get(item)
     this.watchers.delete(item)
     this.ready.delete(item)
-    this.told.delete(item)
     try {
       watcher?.stop?.()
     }

@@ -22,8 +22,8 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.beats-allowed'), allowed: boolean(), epoch: id }),
   strictObject({ v: version, type: literal('desk.tick'), idle: pipe(number(), minValue(0)), locked: boolean() }),
   strictObject({ v: version, type: literal('desk.system'), event: picklist(['lock', 'unlock', 'suspend', 'resume', 'power']) }),
-  /** What the main layer knows. `held`: the sender may not know yet what was taken over, so she waits. */
-  strictObject({ v: version, type: literal('desk.main'), hidden: boolean(), meeting: boolean(), dnd: boolean(), game: boolean(), fullscreen: boolean(), held: boolean(), userHidden: optional(boolean()), unseen: optional(boolean()) }),
+  /** What the main layer knows. */
+  strictObject({ v: version, type: literal('desk.main'), hidden: boolean(), meeting: boolean(), dnd: boolean(), game: boolean(), fullscreen: boolean(), userHidden: optional(boolean()), unseen: optional(boolean()) }),
   /** What Hammerspoon knows. `connected: false` clears it. */
   strictObject({ v: version, type: literal('desk.hs'), connected: boolean(), ...deskFlagEntries }),
   strictObject({ v: version, type: literal('desk.config'), config: deskConfigSchema }),
@@ -47,8 +47,6 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.screens'), ids: pipe(array(pipe(number(), integer())), maxLength(32)) }),
   /** A new subscriber: tell it everything that it keeps. */
   strictObject({ v: version, type: literal('desk.sync') }),
-  /** The sender heard that these are taken over. */
-  strictObject({ v: version, type: literal('desk.told'), items }),
   /** What the sender is done with. */
   strictObject({ v: version, type: literal('desk.reminded'), entries: doneListSchema }),
   /** You asked for access. */

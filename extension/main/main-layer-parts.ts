@@ -74,6 +74,8 @@ export abstract class MainLayerParts extends MainLayerCommands {
           this.stopControlSpeech()
         },
         publish: event => this.control?.publishVoice(event),
+        // Listening waits for her voice, and starts the moment it is there.
+        available: () => this.listen?.update(),
         gaveUp: () => this.partStopped('voice'),
       })
       this.startReader(this.speech)
@@ -229,7 +231,6 @@ export abstract class MainLayerParts extends MainLayerCommands {
         files: deps.files,
         discoverFiles: async () => this.settings?.listenFiles(),
         others: () => this.speech?.taken().includes('voice') === true && this.settings?.available === true,
-        subscribed: () => this.control?.subscribed() ?? false,
         locked: () => this.deps.readIdle?.().locked === true,
         meeting: () => this.speech?.inMeeting === true,
         reduceMotion: () => deps.reduceMotion?.() === true,
@@ -353,7 +354,6 @@ export abstract class MainLayerParts extends MainLayerCommands {
       // A default is not told: the sender would take it for a choice, and drop its own.
       local: () => ({ scale: this.scale, muted: this.speech?.mutedKnown ? this.speech.muted : this.ownMuted, hidden: !this.wantVisible }),
       publish: event => this.control?.publishSettings(event) ?? false,
-      listening: () => this.control?.subscribed() ?? false,
       listen: (values) => {
         this.listenValues = values
         void this.listen?.settings(values)

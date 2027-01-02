@@ -271,7 +271,7 @@ export function rig(options: RigOptions = {}) {
     hs: (flags: Partial<DeskFlags> = {}) => handle({ v: 1, type: 'desk.hs', connected: true, ...HS_FLAGS, ...flags }),
     gone: () => handle({ v: 1, type: 'desk.hs', connected: false, ...HS_FLAGS }),
     main: (flags: Partial<Record<'hidden' | 'userHidden' | 'meeting' | 'dnd' | 'game' | 'fullscreen' | 'held' | 'unseen', boolean>> = {}) =>
-      handle({ v: 1, type: 'desk.main', hidden: false, meeting: false, dnd: false, game: false, fullscreen: false, held: false, ...flags }),
+      handle({ v: 1, type: 'desk.main', hidden: false, meeting: false, dnd: false, game: false, fullscreen: false, ...flags }),
     system: (event: 'lock' | 'unlock' | 'suspend' | 'resume' | 'power') => handle({ v: 1, type: 'desk.system', event }),
     handle,
     idle(seconds: number, screenLocked = locked) {

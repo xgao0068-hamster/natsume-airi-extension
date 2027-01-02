@@ -371,16 +371,13 @@ describe('after a command by voice added to the calendar, or was refused', () =>
   })
 
   it('takes the item and reads at once when the access came meanwhile', async () => {
-    // Not `setup`: it gives the helper its own answers. The sender has not heard of an item that does not run.
-    const r = await agendaRig({ items: ['calendar'], told: false, agenda: { access: 'denied', events: [soon] } })
+    // Not `setup`: it gives the helper its own answers.
+    const r = await agendaRig({ items: ['calendar'], agenda: { access: 'denied', events: [soon] } })
     expect(r.host.running).toEqual([])
     r.agenda.access = 'full'
     await told(r)
     expect(r.host.running).toEqual(['calendar'])
     expect(r.agenda.calls.filter(([command]) => command === 'events')).toHaveLength(1)
-    expect(r.texts()).toEqual([])
-    // As the sender does after it heard that the item is taken: then the line may be said.
-    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     await r.step(5)
     expect(r.texts()).toHaveLength(1)
   })
@@ -461,7 +458,6 @@ describe('calendar repeats through the speaker', () => {
     r.agenda.access = 'full'
     r.handle({ v: 1, type: 'desk.calendar' })
     await flush()
-    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     const restarted = await setup({}, { now: r.time.now(), ledger: structuredClone(r.stored.ledger) })
     await r.step(280)
     await restarted.step(280)
@@ -627,27 +623,23 @@ describe('bounded recovery for the first calendar alert', () => {
     expect(r.ids()).toBe('join,skip')
   })
 
-  it('does not apply a pre-handover denial to a different owner’s incoming snooze', async () => {
-    const r = await agendaRig({ items: ['calendar'], told: false, agenda: { access: 'denied' } })
+  it('does not apply an earlier denial to a snooze that comes later', async () => {
+    const r = await agendaRig({ items: ['calendar'], agenda: { access: 'denied' } })
     const t = at(10)
     const entry = { h: '00000004', t, again: t + 300, snoozed: true }
     r.handle({ v: 1, type: 'desk.reminded', entries: [entry] })
     r.agenda.access = 'full'
     r.handle({ v: 1, type: 'desk.calendar' })
     await flush()
-    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     await r.step(10)
     expect(r.stored.ledger!.entries).toEqual([entry])
   })
 
-  it.each(['full', 'denied'])('leaves the shared ledger alone before handover (%s)', async (access) => {
+  it('retires a kept calendar snooze as soon as access is refused at the start', async () => {
     const t = at(10)
     const entry = { h: '00000003', t, again: t + 300, snoozed: true }
-    const r = await agendaRig({ items: ['calendar'], told: false, agenda: { access }, ledger: { since: t, entries: [entry] } })
-    r.agenda.access = 'denied'
-    r.handle({ v: 1, type: 'desk.calendar' })
-    await r.step(10)
-    expect(r.stored.ledger!.entries).toEqual([entry])
-    expect(r.of('desk.reminded').length).toBe(0)
+    const r = await agendaRig({ items: ['calendar'], agenda: { access: 'denied' }, ledger: { since: t, entries: [entry] } })
+    expect(r.stored.ledger!.entries).toMatchObject([{ h: '00000003' }])
+    expect(r.stored.ledger!.entries[0]!.again).toBeUndefined()
   })
 })

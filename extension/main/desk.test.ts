@@ -10,7 +10,7 @@ import type { DeskOptions } from './desk'
 import type { WatchInbound } from '../watch/messages'
 
 import { pickVolume } from '../watch/observers/volume'
-import { ARM_MS, CLAIM_MS, Desk, POSE_TRIGGERS, TAP_DELAY_MS, wantedItems } from './desk'
+import { CLAIM_MS, Desk, POSE_TRIGGERS, TAP_DELAY_MS, wantedItems } from './desk'
 import { FakeClock, MemoryLogger } from './test-support'
 
 const dir = dirname(fileURLToPath(import.meta.url))
@@ -53,45 +53,59 @@ describe('the actions of her lines', () => {
   })
 })
 
-describe('a sender that never asks what was taken over', () => {
-  it('holds her for a while, and then lets her speak', () => {
+describe('from the start', () => {
+  it('does not hold her back: the first word about her says nothing of waiting, also to a new process', () => {
     const clock = new FakeClock()
     const sent: WatchInbound[] = []
-    let child: { onMessage: (raw: unknown) => void } | undefined
+    const children: { onMessage: (raw: unknown) => void, onExit: (reason: string) => void }[] = []
+    const shown: unknown[] = []
     const desk = new Desk({
       clock,
       logger: new MemoryLogger(),
       moved: moved('voice', 'battery'),
       spawn: (events) => {
-        child = events
+        children.push(events)
         return { send: message => sent.push(message), kill: () => {} }
       },
       voiceTaken: () => true,
       readIdle: () => ({ seconds: -1, locked: false }),
       window: () => ({ hidden: false, userHidden: false, meeting: false, dnd: false, game: false, fullscreen: false }),
       publish: () => {},
-      show: () => true,
+      show: (line) => {
+        shown.push(line)
+        return true
+      },
       quiet: () => {},
       meeting: () => {},
       act: () => {},
       music: () => {},
       osu: () => {},
-    beat: () => {},
-    beatState: () => {},
+      beat: () => {},
+      beatState: () => {},
     })
     desk.start()
-    const held = () => sent.filter(message => message.type === 'desk.main').at(-1)
-    child!.onMessage({ v: 1, type: 'desk.running', items: ['battery'] })
+    const main = () => sent.filter(message => message.type === 'desk.main').at(-1)
+    const say = () => children.at(-1)!.onMessage({ v: 1, type: 'desk.say', kind: 'battery', text: '一句', voiced: false })
+    // No time has passed.
+    expect(main()).toEqual({ v: 1, type: 'desk.main', hidden: false, userHidden: false, meeting: false, dnd: false, game: false, fullscreen: false })
+    children[0]!.onMessage({ v: 1, type: 'desk.running', items: ['battery'] })
     expect(desk.taken()).toEqual(['battery'])
-    for (let ms = 0; ms < ARM_MS + 2000; ms += 1000) {
-      clock.advance(1000)
-      child!.onMessage({ v: 1, type: 'desk.heartbeat' })
-      if (ms === 0)
-        expect(held()).toMatchObject({ held: true })
-    }
-    expect(held()).toMatchObject({ held: false })
+    say()
+    expect(shown).toHaveLength(1)
     // The idle time never goes below zero.
     expect(sent.filter(message => message.type === 'desk.tick').at(-1)).toMatchObject({ idle: 0 })
+
+    // The process is killed and comes back by itself.
+    children[0]!.onExit('crashed')
+    sent.length = 0
+    clock.advance(1000)
+    expect(children).toHaveLength(2)
+    expect(sent[0]).toMatchObject({ type: 'desk.start' })
+    children[1]!.onMessage({ v: 1, type: 'desk.running', items: ['battery'] })
+    expect(desk.taken()).toEqual(['battery'])
+    expect(main()).not.toHaveProperty('held')
+    say()
+    expect(shown).toHaveLength(2)
     desk.stop()
     expect(desk.taken()).toEqual([])
   })
@@ -247,8 +261,7 @@ describe('reminders, events, and what she notices (PRO-1329)', () => {
         from({ type: 'desk.heartbeat' })
       }
     }
-    const told = () => sent.flatMap(message => message.type === 'desk.told' ? [message.items] : [])
-    return { desk, sent, published, from, pass, told }
+    return { desk, sent, published, from, pass }
   }
 
   const card = { ticket: 4, items: [{ id: 'done', label: '完成' }], ttlMs: 60_000 }
@@ -270,31 +283,6 @@ describe('reminders, events, and what she notices (PRO-1329)', () => {
     t.from({ type: 'desk.question', text: '一个问题' })
     expect(questions).toEqual(['一个问题'])
     expect(t.published).toEqual([])
-    t.desk.stop()
-  })
-
-  it('tells the watch process once that the sender heard of an item', () => {
-    const t = watching()
-    t.from({ type: 'desk.running', items: ['reminders'] })
-    expect(t.told()).toEqual([])
-    t.desk.told(['voice', 'reminders'])
-    t.desk.told(['voice', 'reminders'])
-    expect(t.told()).toEqual([['reminders']])
-    // It is told anew when it comes back.
-    t.from({ type: 'desk.running', items: [] })
-    t.from({ type: 'desk.running', items: ['reminders'] })
-    t.desk.told(['reminders'])
-    expect(t.told()).toEqual([['reminders'], ['reminders']])
-    t.desk.stop()
-  })
-
-  it('tells it after a while when no sender asks', () => {
-    const t = watching()
-    t.from({ type: 'desk.running', items: ['notice'] })
-    t.pass(ARM_MS - 1000)
-    expect(t.told()).toEqual([])
-    t.pass(2000)
-    expect(t.told()).toEqual([['notice']])
     t.desk.stop()
   })
 

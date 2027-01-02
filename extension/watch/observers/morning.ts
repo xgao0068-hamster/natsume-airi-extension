@@ -43,9 +43,6 @@ export function createMorning(ctx: WatchContext): Watcher {
 
   const overdue = (): void => {
     cancel = undefined
-    // Without access to the reminders this line is not ours: Hammerspoon says it, and never hears otherwise.
-    if (!ctx.agenda.owned())
-      return
     if (!ctx.config().overdue)
       return days()
     ctx.agenda.run(['today'], READ_TIMEOUT_MS, (result) => {

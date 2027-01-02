@@ -63,6 +63,8 @@ export interface SpeechOptions {
   moved: ReadonlySet<MovedItem>
   /** Without it, the voice is not taken over. */
   spawn?: SpawnVoice
+  /** Its process answered for the first time: her voice is there. */
+  available?: () => void
   /** Its process failed for good. */
   gaveUp?: () => void
   settings?: { read: () => Promise<string>, write: (text: string) => Promise<void> }
@@ -126,6 +128,7 @@ export class Speech {
       onMessage: message => this.handle(message),
       onSpawn: () => this.configureChild(),
       onLost: () => this.loseLines(),
+      onAvailable: this.options.available,
       onGaveUp: this.options.gaveUp,
     })
     this.supervisor.start()

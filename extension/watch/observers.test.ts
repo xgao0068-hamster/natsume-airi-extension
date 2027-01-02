@@ -236,7 +236,6 @@ describe('sitting and bedtime', () => {
 
   it('takes the next event from its own calendar while Hammerspoon does not run', async () => {
     const t = rig({ now: at(0, 40, 3), items: ['sitting', 'calendar'], config: { sitMinutes: 0, eventLead: 0 }, agenda: { events: [{ id: 'e', title: '组会', start: at(10, 0, 3), end: at(11, 0, 3) }] } })
-    t.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     const settle = () => new Promise<void>(resolve => setImmediate(resolve))
     for (let i = 0; i < 20; i++) {
       t.pass(1, WORK)

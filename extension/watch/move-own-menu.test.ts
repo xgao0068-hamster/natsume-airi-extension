@@ -58,12 +58,9 @@ describe('the tea of the menu', () => {
 })
 
 /** A Monday morning with an unlock: the greeting, and what follows it. */
-async function morning(options: RigOptions = {}, prepare: (r: ReturnType<typeof rig>) => void = () => {}, told = true) {
+async function morning(options: RigOptions = {}, prepare: (r: ReturnType<typeof rig>) => void = () => {}) {
   const r = rig({ now: at(8, 30), items: ['unlock', 'meal', 'reminders', 'morning'], ...options })
   prepare(r)
-  // The sender heard that the second line is no longer its to say.
-  if (told)
-    r.handle({ v: 1, type: 'desk.told', items: ['morning'] })
   r.away(120)
   for (let i = 0; i < 4; i++) {
     r.pass(AFTER_GREETING_SECONDS + 2, WORK)
@@ -103,11 +100,6 @@ describe('the second line of the morning: a reminder that is late', () => {
       r.stored.morning = { overdueSaid: { a: [at(8, 0, -10), at(8, 0, 1)] } }
     })
     expect(second(r)).toEqual([['overdue', '『交报告』拖了 4 天了。']])
-  })
-
-  it('says nothing before the sender heard that it is taken over', async () => {
-    const r = await morning({ agenda: { reminders: [REPORT] } }, () => {}, false)
-    expect(second(r)).toEqual([])
   })
 
   it('counts as taken only with the greeting and the reminders here', () => {
@@ -168,7 +160,6 @@ describe('an event that was missed during a game', () => {
   it('is named in the summary of osu!, and not said after it', async () => {
     const w = rig({ items: ['osuday', 'calendar'], agenda: { events: [{ id: 'e', title: '组会', start: at(10, 20), end: at(10, 30) }] } })
     w.hs()
-    w.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     for (let i = 0; i < 10; i++) {
       w.pass(1, WORK)
       await settle()

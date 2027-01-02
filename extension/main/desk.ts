@@ -92,8 +92,6 @@ export type PowerEvent = 'lock' | 'unlock' | 'suspend' | 'resume' | 'power'
 
 /** The idle time and the lock go to the watch process this often. */
 export const TICK_MS = 1000
-/** Without a sender that asks what was taken over, she starts to speak after this long. */
-export const ARM_MS = 10_000
 
 export interface DeskOptions {
   clock: Clock
@@ -158,8 +156,6 @@ export class Desk {
   private beatsWanted = false
   private beatsAllowed = true
   private beatEpoch = 0
-  private armed = false
-  private armTimer: TimerHandle | undefined
   private tickTimer: TimerHandle | undefined
   private lastMain = ''
   /** The line that waits for a click. */
@@ -172,9 +168,6 @@ export class Desk {
   private drawn = 'null'
   /** What the watchers saw, as last told. */
   private seen = { studying: false, meeting: false, appQuiet: false }
-  /** The items that the watch process heard are no longer said by the sender. */
-  private readonly toldItems = new Set<DeskItem>()
-  private tellTimer: TimerHandle | undefined
   /** The last of what the sender told, for a new process. */
   private flags: Extract<DeskCommand, { type: 'desk' }> | undefined
   private config: Extract<DeskCommand, { type: 'desk-config' }> | undefined
@@ -201,7 +194,6 @@ export class Desk {
         this.claim = undefined
         this.running = []
         this.seen = { studying: false, meeting: false, appQuiet: false }
-        this.toldItems.clear()
         this.release()
       },
       onGaveUp: this.options.gaveUp,
@@ -221,8 +213,6 @@ export class Desk {
     this.stopScreens?.()
     this.stopScreens = undefined
     this.clear(this.tickTimer)
-    this.clear(this.armTimer)
-    this.clear(this.tellTimer)
     this.supervisor?.stop()
     this.running = []
     this.release()
@@ -267,26 +257,9 @@ export class Desk {
     return [...this.running]
   }
 
-  /** The sender has heard this list: from now on only one side speaks for each item. */
-  told(items: readonly string[]): void {
-    if (!this.running.some(item => items.includes(item)))
-      return
-    this.arm()
-    this.tell(this.running.filter(item => items.includes(item)))
-  }
-
   /** A choice of a card of a watcher was picked. */
   pick(ticket: number, id: string): void {
     this.send({ v: 1, type: 'desk.choose', ticket, id })
-  }
-
-  private tell(items: readonly DeskItem[]): void {
-    const fresh = items.filter(item => !this.toldItems.has(item))
-    if (fresh.length === 0)
-      return
-    for (const item of fresh)
-      this.toldItems.add(item)
-    this.send({ v: 1, type: 'desk.told', items: fresh })
   }
 
   command(command: DeskCommand): void {
@@ -468,7 +441,7 @@ export class Desk {
 
   private tick(): void {
     this.tickTimer = this.options.clock.setTimeout(() => this.tick(), TICK_MS)
-    const main = { ...this.options.window(), held: !this.armed }
+    const main = this.options.window()
     const key = JSON.stringify(main)
     if (key !== this.lastMain) {
       this.lastMain = key
@@ -480,29 +453,10 @@ export class Desk {
     this.sendMenu(true)
   }
 
-  private arm(): void {
-    this.armed = true
-    this.clear(this.armTimer)
-    this.armTimer = undefined
-  }
-
   private handle(message: WatchEvent): void {
     switch (message.type) {
       case 'desk.running':
         this.running = message.items
-        for (const item of [...this.toldItems]) {
-          if (!message.items.includes(item))
-            this.toldItems.delete(item)
-        }
-        // Without a sender that asks, the watchers hear after a while that nobody else speaks.
-        if (this.tellTimer === undefined && message.items.some(item => !this.toldItems.has(item))) {
-          this.tellTimer = this.options.clock.setTimeout(() => {
-            this.tellTimer = undefined
-            this.tell(this.running)
-          }, ARM_MS)
-        }
-        if (!this.armed && this.armTimer === undefined && message.items.length > 0)
-          this.armTimer = this.options.clock.setTimeout(() => this.arm(), ARM_MS)
         return
       case 'desk.say': {
         // `watch` sends her to bed. With a round that is due it is a look at the time, as the thin shell has it.

@@ -25,6 +25,8 @@ export interface ProcessSupervisorOptions<Inbound, Outbound> {
   onSpawn: () => void
   /** The process is gone: what it had is lost. */
   onLost: () => void
+  /** The first message of the first process: from now on it is `available`. */
+  onAvailable?: () => void
   /** Too many failures in a row: it is not started again. Once at most, and never for `stop`. */
   onGaveUp?: () => void
 }
@@ -108,8 +110,11 @@ export class ProcessSupervisor<Inbound extends { type: string }, Raw extends { t
       this.options.logger.warn(logLine(`${this.name}-message-rejected`, { reason: parsed.reason, detail: parsed.detail }))
       return
     }
+    const first = !this.heard
     this.heard = true
     this.watch(generation, HEARTBEAT_TIMEOUT_MS)
+    if (first)
+      this.options.onAvailable?.()
     if (parsed.value.type !== this.heartbeat)
       this.options.onMessage(parsed.value as unknown as Outbound)
   }

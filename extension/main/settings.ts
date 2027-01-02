@@ -83,9 +83,8 @@ export interface SettingsActions {
   muted: (muted: boolean) => void
   /** `muted` is absent when nothing here knows the switch: without her voice, until it is chosen here. */
   local: () => { scale: number, muted?: boolean, hidden: boolean }
-  /** To Hammerspoon. `false`: it does not listen. */
+  /** To the subscriber. `false`: there is none. */
   publish: (event: SettingsEvent) => boolean
-  listening: () => boolean
   /** The settings that listening reads, at each read of the file. */
   listen?: (values: Record<string, boolean | number | string>) => void
   /** What does not match the official app that runs (see `airi-check.ts`). */
@@ -313,7 +312,7 @@ export class Settings {
     return vocabulary ? { vocabulary, ...(own ? { private: own } : {}) } : undefined
   }
 
-  /** Hammerspoon says where the file is. */
+  /** Takes the file at this place, and keeps the place. */
   setFile(path: string, read?: string): boolean {
     read ??= this.legacyPath(path)
     if (this.disposed || !validSettingsPath(path, read))
@@ -513,9 +512,6 @@ export class Settings {
         }
         return
       }
-      case 'hsPanel':
-        this.actions.publish({ event: 'panel' })
-        return
       case 'usage': {
         const { act, v } = message as Record<string, unknown>
         const usage = this.actions.usage
@@ -782,7 +778,6 @@ export class Settings {
       files: { settings: short(file.path), logs: short(this.deps.logsDir), ...(vocab === undefined ? {} : { vocab: short(vocab) }) },
       errors: this.errors,
       page: this.kept.page,
-      oldPanel: this.actions.listening(),
       beatStatus: this.actions.beatStatus?.(),
       airiCheck: this.actions.airiProblems?.(),
       lineAck: this.pendingLines.size ? null : this.lineWrites.ack,

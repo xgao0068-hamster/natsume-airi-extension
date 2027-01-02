@@ -80,7 +80,6 @@ async function setup(options: { text?: string } = {}) {
       calls.published.push(event)
       return true
     },
-    listening: () => true,
   }
   const logger = new MemoryLogger()
   const make = async () => {
@@ -353,7 +352,7 @@ describe('the settings in the main layer', () => {
     expect(t.runs.filter(run => run.file.endsWith('osascript'))).toHaveLength(1)
   })
 
-  it('empties the kept lines, adds an application, and asks for the old panel', async () => {
+  it('empties the kept lines and adds an application', async () => {
     const t = await setup()
     t.settings.setFile(t.path)
     t.settings.open()
@@ -361,8 +360,6 @@ describe('the settings in the main layer', () => {
     expect(t.last().voice.cache).toBe('0 KB · 0 句')
     await t.page({ type: 'pickApp' })
     expect((await t.written())['desktop.appModes']).toMatchObject({ 'com.example.app': 'quiet', 'com.apple.Terminal': 'quiet' })
-    await t.page({ type: 'hsPanel' })
-    expect(t.calls.published).toContainEqual({ event: 'panel' })
   })
 
   it('logs no value of a setting and no path', async () => {

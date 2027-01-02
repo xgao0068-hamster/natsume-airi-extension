@@ -788,12 +788,8 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('desk-reminded'), entries: doneListSchema }),
   /** You asked for access: the helper of the extension asks macOS. */
   strictObject({ v: version, type: literal('events-auth'), entity: picklist(agendaEntities) }),
-  /** Same list as `moved`, without acknowledging a handoff. */
+  /** A question: the parts of her work that run now. It changes nothing. */
   strictObject({ v: version, type: literal('moved-status') }),
-  /** Hammerspoon asks what to hand over, acknowledging the items in the answer. */
-  strictObject({ v: version, type: literal('moved') }),
-  /** Where `settings.json` of the sender is, and where it is read while that file does not exist. */
-  strictObject({ v: version, type: literal('settings-file'), path: settingsPath, read: optional(settingsPath) }),
   /** The sender changed settings. The extension writes them: it is the only writer of the file. */
   strictObject({ v: version, type: literal('setting-set'), values: record(settingName, settingValue), remove: optional(boundedArray(settingName, 200)) }),
   /** Opens the window of the settings, like the entry of her menu. */
