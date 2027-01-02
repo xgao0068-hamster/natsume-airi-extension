@@ -27,10 +27,8 @@ const MENU: DrawnMenu = {
 const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0))
 
 describe('the clock in the menu bar', () => {
-  it('starts its helper only once she is not held', () => {
+  it('starts its helper as soon as the main side said how she is, and only one', () => {
     const r = rig({ items: ['clock'] })
-    expect(r.helpers).toHaveLength(0)
-    r.main({ held: true })
     expect(r.helpers).toHaveLength(0)
     r.main()
     r.main()

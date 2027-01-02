@@ -212,9 +212,11 @@ describe('the calendar in the morning greeting', () => {
   it('does not carry a confirmed empty day over midnight', async () => {
     const r = await local({ now: at(23, 58, 2, 52), agenda: { events: [] } })
     r.away(60)
-    r.main({ held: true })
+    // Dictation runs over midnight, so the line waits.
+    r.recording(true)
     await r.step(4)
-    r.main()
+    expect(r.said()).toEqual([])
+    r.recording(false)
     await r.step(5)
     check(r, 2, '……早。', new RegExp('^……こんな時間に？おはよう。$'))
   })

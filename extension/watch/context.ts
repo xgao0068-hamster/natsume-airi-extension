@@ -112,8 +112,6 @@ export interface WatchContext {
   music: (event: MusicEvent) => void
   /** The screen of osu!, and what happened. */
   osu: (state: { screen: OsuScreen, move: boolean, cue?: OsuCue, long?: boolean }) => void
-  /** The main layer has not said yet how she is, so nothing is to be shown. */
-  held: () => boolean
   /** Starts a helper of this watcher. The watcher is lost when it cannot be kept running. */
   helper: (kind: HelperKind, line: (line: string) => void) => Helper
   /** Asks `natsume-out-probe` once. */

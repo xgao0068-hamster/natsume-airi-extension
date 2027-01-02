@@ -207,10 +207,11 @@ describe('sitting and bedtime', () => {
     const start = mode === 'started' ? now + 12 : mode === 'outside' ? at(21) : at(10)
     const end = mode === 'reversed' ? start - 1 : start + 3600
     const t = rig({ now, items: ['sitting', 'calendar'], config: { bedtime: '23:30', eventLead: 0 }, agenda: { events: [{ ...meetingAt(start), end }] } })
-    // You type when the read comes back, so the line waits.
+    // The first look is ten seconds in. You type then, so the line waits.
     t.idle(0)
     await flush()
-    t.pass(6, 0)
+    t.pass(10, 0)
+    expect(t.of('desk.log')).toContainEqual(expect.objectContaining({ event: 'wait', kind: 'bedtime' }))
     expect(t.said()).toEqual([])
     if (mode === 'changed')
       t.handle({ v: 1, type: 'desk.calendar' })
@@ -396,18 +397,6 @@ describe('the reasons to be quiet', () => {
     t.pass(10, REST)
     expect(t.said()).toMatchObject([{ kind: 'battery', text: '电量 20%。去插电。' }])
     expect(t.said()[0]!.pose).toBeUndefined()
-  })
-
-  it('waits while she is held', () => {
-    const t = rig({ items: ['battery'] })
-    t.main({ held: true })
-    t.host.battery(25, false)
-    t.host.battery(20, false)
-    t.pass(10, REST)
-    expect(t.said()).toEqual([])
-    t.main({ held: false })
-    t.pass(10, REST)
-    expect(t.texts()).toEqual(['电量 20%。去插电。'])
   })
 
   it('counts the lines that the sender of `desk.spent` says into the cap of the hour', () => {

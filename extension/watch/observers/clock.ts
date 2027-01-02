@@ -9,9 +9,7 @@ export function createClock(ctx: WatchContext): Watcher {
   let helper: Helper | undefined
   return {
     main() {
-      // Not before Hammerspoon can have heard that its clock moved: never two of them.
-      if (!ctx.held())
-        helper ??= ctx.helper('clock', () => {})
+      helper ??= ctx.helper('clock', () => {})
     },
     stop: () => helper?.stop(),
   }

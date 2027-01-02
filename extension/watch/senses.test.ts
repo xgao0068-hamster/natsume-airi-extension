@@ -357,7 +357,6 @@ describe('a gesture without a line', () => {
     ['do-not-disturb', { dnd: true }],
     ['full screen', { fullscreen: true }],
     ['she is hidden', { hidden: true }],
-    ['the middle of holding her', { held: true }],
   ])('is not made in %s, and does not use up the minute', (_name, flags) => {
     const t = run(['screen'])
     t.main(flags)

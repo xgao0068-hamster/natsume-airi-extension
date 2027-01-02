@@ -276,7 +276,7 @@ export function rig(options: RigOptions = {}) {
     recording: (busy: boolean, mic = false) => handle({ v: 1, type: 'desk.recording', busy, mic }),
     /** WeChat comes to the front, or leaves it. With the `wechat` watcher, she keeps her lines meanwhile. */
     wechat: (front: boolean) => host.sense({ kind: 'front', bundle: front ? 'com.tencent.xinWeChat' : 'com.example.editor' }),
-    main: (flags: Partial<Record<'hidden' | 'userHidden' | 'meeting' | 'dnd' | 'game' | 'fullscreen' | 'held' | 'unseen', boolean>> = {}) =>
+    main: (flags: Partial<Record<'hidden' | 'userHidden' | 'meeting' | 'dnd' | 'game' | 'fullscreen' | 'unseen', boolean>> = {}) =>
       handle({ v: 1, type: 'desk.main', hidden: false, meeting: false, dnd: false, game: false, fullscreen: false, ...flags }),
     system: (event: 'lock' | 'unlock' | 'suspend' | 'resume' | 'power') => handle({ v: 1, type: 'desk.system', event }),
     handle,

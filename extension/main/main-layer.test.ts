@@ -2285,8 +2285,12 @@ describe('main layer: the times of the pointer', () => {
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', ...press })
     t.clock.advance(160)
     expect(t.win().bounds).toEqual({ ...HOME, x: press.x - 180, y: press.y - 280 })
-    // The body process hears of the new place of the window.
-    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.drag', ...feetAt({ x: press.x - 180, y: press.y - 280 }) })
+    // The body process hears of the new place of her feet. The number is not rounded, and the glide ends within half a point.
+    const told = t.children[0]?.sent.at(-1) as Extract<BodyInbound, { type: 'body.drag' }>
+    expect(told.type).toBe('body.drag')
+    const feet = feetAt({ x: press.x - 180, y: press.y - 280 })
+    expect(Math.abs(told.feetX - feet.feetX)).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(told.feetY - feet.feetY)).toBeLessThanOrEqual(0.5)
   })
 
   it('tells the stage a speed of zero when the pointer stops', async () => {
@@ -4524,7 +4528,7 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
   })
 
   it('listens the moment her voice is there, when listening was ready first', async () => {
-    const t = await listening('battery\n', undefined, false)
+    const t = await listening('battery\n', { names: ['settings.json'] }, false)
     const active = () => t.listens[0]!.sent.filter(message => message.type === 'listen.active').at(-1)
     t.hear({ type: 'listen.state', ready: true, page: {} })
     expect(active()?.on ?? false).toBe(false)
@@ -4535,7 +4539,7 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
   })
 
   it('listens the moment the process is ready, with no fixed wait, and again after the process was killed', async () => {
-    const t = await listening('battery\n')
+    const t = await listening('battery\n', { names: ['settings.json'] })
     const active = (index: number) => t.listens[index]!.sent.filter(message => message.type === 'listen.active').at(-1)
     const start = t.clock.now()
     t.hear({ type: 'listen.state', ready: true, page: {} })

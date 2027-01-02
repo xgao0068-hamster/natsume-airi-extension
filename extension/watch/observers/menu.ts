@@ -31,7 +31,7 @@ export function createMenu(ctx: WatchContext): Watcher {
 
   const sync = (): void => {
     // Only a menu that the extension built is drawn: its picks can be carried out.
-    if (ctx.held() || !menu?.shown || !menu.own) {
+    if (!menu?.shown || !menu.own) {
       helper?.stop()
       helper = undefined
       sent = ''

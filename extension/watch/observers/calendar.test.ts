@@ -375,9 +375,11 @@ describe('after a command by voice added to the calendar, or was refused', () =>
     const r = await agendaRig({ items: ['calendar'], agenda: { access: 'denied', events: [soon] } })
     expect(r.host.running).toEqual([])
     r.agenda.access = 'full'
-    await told(r)
+    r.handle({ v: 1, type: 'desk.calendar' })
+    await r.step(1)
     expect(r.host.running).toEqual(['calendar'])
     expect(r.agenda.calls.filter(([command]) => command === 'events')).toHaveLength(1)
+    // The line takes one more look, and is said at once.
     await r.step(5)
     expect(r.texts()).toHaveLength(1)
   })

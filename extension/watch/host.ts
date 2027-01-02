@@ -119,7 +119,6 @@ export class Host {
   private readonly speaker: Speaker
   private config: DeskConfig
   private main: Main = NO_MAIN
-  private mainSeen = false
   /** You are recorded now, and our own listening holds the microphone. */
   private recording = { busy: false, mic: false }
   /** What the watchers that run here saw. */
@@ -267,7 +266,6 @@ export class Host {
         return
       case 'desk.main': {
         const { v: _v, type: _type, ...main } = message
-        this.mainSeen = true
         this.changed(() => this.main = main)
         this.each(watcher => watcher.main?.())
         return
@@ -590,7 +588,6 @@ export class Host {
       log: (event, why) => this.deps.send({ v: 1, type: 'desk.log', event, why }),
       music: event => this.deps.send({ v: 1, type: 'desk.music', event }),
       osu: state => this.deps.send({ v: 1, type: 'desk.osu', ...state }),
-      held: () => !this.mainSeen,
       helper: (kind, line) => this.deps.helper(kind, text => void guarded(() => line(text)), () => this.lost(item)),
       probeOutput: (answer) => {
         void this.deps.probeOutput().catch(() => undefined).then(text => void guarded(() => answer(text)))
