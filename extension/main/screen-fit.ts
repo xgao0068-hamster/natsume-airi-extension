@@ -32,6 +32,8 @@ export interface Outline {
  * process works out from it is then the one of the outline that the stage measures next.
  */
 export function outlineAt(outline: Outline, from: { width: number, height: number }, to: { width: number, height: number }): Outline {
+  if (from.width === to.width && from.height === to.height)
+    return outline
   const gap = Math.max(0, from.height - outline.figure.y - outline.figure.height)
   const by = to.height / from.height
   const x = (value: number) => to.width / 2 + (value - from.width / 2) * by

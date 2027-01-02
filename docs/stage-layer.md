@@ -40,7 +40,7 @@ access. The main layer owns the window, its place, and its size.
 | `menu.open` | A native right click, including Control-click, inside the visible body mask. |
 | `body.tap` | A single tap, with its part: head, face, body, skirt, or feet. |
 | `chat.open` | A double click on her body. |
-| `stage.figure` | The drawn body in window coordinates: after the first fit, and after each resize, when it changed. The body process puts her feet on a window edge by it. With the anchors read, it also has `sit` (the seat line and the soles of the sit pose), `grip` (the point of the carried pose that she is held by), and `stride` (the way of one cycle of her step). |
+| `stage.figure` | The drawn body in window coordinates: after the first fit, and after each resize, when it changed. The body process puts her feet on a window edge by it. With the anchors read, it also has `sit` (the seat line and the soles of the sit pose), `grip` (the point of the carried pose that she is held by), and `stride` (the way of one cycle of her step). `size` is the window size that the stage laid her out in: every place in the message is in it. |
 | `stage.fault` | A short code. Never a path, a title, or a text. |
 
 ## The whole character
