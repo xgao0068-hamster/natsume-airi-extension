@@ -269,6 +269,7 @@ describe('messages of a trip of her own', () => {
       [bodyOutboundChannel, { v: 1, type: 'body.trip', id: 3, phase: 'crouch', look: { x: 1, y: 2 }, landing: rect }],
       [bodyOutboundChannel, { v: 1, type: 'body.trip', id: 3, phase: 'failed', reason: 'front-window' }],
       [bodyOutboundChannel, { v: 1, type: 'body.in-the-way' }],
+      [bodyOutboundChannel, { v: 1, type: 'body.seen', seen: false }],
       [bodyOutboundChannel, { v: 1, type: 'body.menu-result', request: 1, windowId: 4, action: { type: 'stay' } }],
       [bodyOutboundChannel, { v: 1, type: 'body.menu-result', request: 1, windowId: 4, action: { type: 'forget' } }],
       [controlChannel, { v: 1, type: 'places' }],

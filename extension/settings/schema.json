@@ -131,6 +131,7 @@
   "desktop.noticeTyping": {"kind": "bool", "rank": 45, "order": 62, "label": "打字节奏", "help": "只数每分钟按了几下、删了几下、停了多久，不记按了什么。删得多只当「像卡住了」的旁证，自己不出声", "dim": "desktop.notice", "default": true},
   "desktop.noticeChat": {"kind": "bool", "rank": 45, "order": 63, "default": true},
   "desktop.osuMove": {"kind": "bool", "rank": 45, "order": 64, "label": "打歌时陪着点头", "help": "打歌时她在角落看着屏幕轻轻点头；关掉后打歌时完全不动", "default": true},
+  "desktop.fullscreenBubble": {"kind": "bool", "rank": 45, "order": 65, "label": "全屏时要紧的话冒气泡", "help": "全屏时日程、到点待办、电量 10%、Claude 等你点头、专注到点、催睡只冒气泡不出声；别的话退出全屏再说。关掉就全部攒着", "default": true},
   "desktop.stand": {"kind": "bool", "rank": 46, "order": 4, "default": true},
   "chat.name": {"kind": "text", "rank": 50, "order": 1},
   "chat.about": {"kind": "text", "rank": 50, "order": 2},

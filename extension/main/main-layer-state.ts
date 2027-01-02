@@ -89,6 +89,8 @@ export abstract class MainLayerState {
   protected board = false
   /** Her display shows a full-screen window. The body process tells. */
   protected fullscreen = false
+  /** Her window is out of sight. The body process tells. */
+  protected unseen = false
   protected savedDockX: number | undefined
   protected savedDockY: number | undefined
   /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */

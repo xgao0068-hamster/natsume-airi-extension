@@ -1,0 +1,38 @@
+/**
+ * Where each line goes while her display shows a full-screen window.
+ *
+ * | kind | in full screen |
+ * | --- | --- |
+ * | `event`, `todo` | bubble without sound. Not seen: the system notification. |
+ * | `battery10`, `claudeWait`, `studyDone`, `bedtime` | bubble without sound. Not seen: kept. |
+ * | `greet`, `meal`, `sit`, `care`, `days`, `overdue`, `late`, `lateStuck`, `stuck` | kept |
+ * | `back`, `outBack`, `battery`, `net`, `devices`, `claudeDone`, `shell`, `download`, `osz`, `shot` | kept |
+ * | `osuDone`, `wrist`, `wechatBacklog`, `wechatReport` | kept |
+ * | `meeting` | the line at the end is kept. The one at the start is not said: it is over with that moment. |
+ * | `studyStart`, `studyMore`, `studyStop`, `tea`, the answers `touch` and `ocr` | as always: you asked |
+ *
+ * "Kept" is said after full screen, unless it is over by then. A meeting, do-not-disturb, a game, and the
+ * other reasons of the gate come first, as before. With the setting off, the first two rows are kept too.
+ * `fullscreen.test.ts` checks that each kind that a watcher says is in this table.
+ */
+import type { Flags } from './gate'
+
+/** These are still said in full screen, as a bubble without sound. */
+export const URGENT: ReadonlySet<string> = new Set(['event', 'todo', 'battery10', 'claudeWait', 'studyDone', 'bedtime'])
+
+/**
+ * The kinds that are kept for full screen only, and for how many seconds. The other reasons to keep a line
+ * do not keep these. The kinds of `KEEP` of the gate are kept as long as there.
+ */
+export const FULLSCREEN_KEEP: Readonly<Record<string, number>> = Object.freeze({
+  greet: 3600, back: 600, outBack: 1800, days: 3600, overdue: 3600, stuck: 600,
+  net: 600, devices: 600, osuDone: 1800, wrist: 600, meeting: 600,
+})
+
+/** A full-screen window of one of these is a talk that you give: not a word. */
+export const PRESENTERS: ReadonlySet<string> = new Set(['com.apple.iWork.Keynote', 'com.microsoft.Powerpoint'])
+
+/** Whether a bubble may come up for `kind` over the full-screen window. */
+export function mayBubble(kind: string, flags: Flags): boolean {
+  return flags.fullscreenBubble === true && !flags.presenting && URGENT.has(kind)
+}

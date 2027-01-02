@@ -84,7 +84,7 @@ describe('each row of the window', () => {
 describe('the schema', () => {
   it('has the keys, kinds, ranges, and places of the inventory of Hammerspoon', async () => {
     const manifest = JSON.parse(await readFile(join(hammerspoon, 'plugins', 'natsume-settings', 'settings-manifest.json'), 'utf8')) as { unchanged: Record<string, Record<string, unknown>> }
-    expect(Object.keys(SETTINGS).sort()).toEqual([...Object.keys(manifest.unchanged), 'motion.activity', 'motion.followBeat', 'voice.readChat', 'reply.chinese'].sort())
+    expect(Object.keys(SETTINGS).sort()).toEqual([...Object.keys(manifest.unchanged), 'motion.activity', 'motion.followBeat', 'voice.readChat', 'reply.chinese', 'desktop.fullscreenBubble'].sort())
     for (const [key, known] of Object.entries(manifest.unchanged)) {
       const item = settingItem(key)!
       expect([key, item.kind, item.rank, item.order]).toEqual([key, known.kind, known.rank, known.order])

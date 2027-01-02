@@ -665,6 +665,7 @@ export class MainLayer extends MainLayerParts {
       onMenuResult: message => this.handleMenuResult(message),
       onTrip: message => this.roaming?.report(message),
       onInTheWay: () => this.roaming?.inTheWay(),
+      onSeen: seen => this.unseen = !seen,
       onAppWatch: (running, observing) => {
         this.speech?.setAppWatch(running)
         // Which of the two ways of seeing the panel is in use on this machine.

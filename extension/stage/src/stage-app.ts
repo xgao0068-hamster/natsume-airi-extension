@@ -55,6 +55,8 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   let shape: BodyShape | undefined
   let sentRects: readonly Rect[] | undefined
   let sentFigure: object | undefined
+  /** The bubble that is up lets the clicks through: it is over a full-screen window. */
+  let bubbleThrough = false
 
   const bubble = new BubbleView({
     element: required('bubble'),
@@ -140,7 +142,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   function publishRegion(): void {
     const rects = [...(shape?.rects ?? [])]
     const bubbleRect = bubble.currentRect
-    if (bubbleRect)
+    if (bubbleRect && !bubbleThrough)
       rects.push(bubbleRect)
     const cardRect = choices.currentRect
     if (cardRect)
@@ -166,8 +168,10 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     onFault: code => reportFault(bridge, code),
     onSay: (text) => {
       // Words that she is showing stay.
-      if (!bubble.currentRect)
+      if (!bubble.currentRect) {
+        bubbleThrough = false
         bubble.show(text, SAY_MS)
+      }
     },
     marks: required('marks') as HTMLCanvasElement,
     bubbleRect: () => bubble.currentRect,
@@ -273,7 +277,10 @@ export async function startStage(bridge: StageBridge): Promise<void> {
         return
       }
       case 'bubble.show':
+        bubbleThrough = message.through === true
         bubble.show(message.text, message.ttlMs)
+        // The same size and place as the last one would not be sent again by the bubble itself.
+        publishRegion()
         return
       case 'bubble.hide':
         bubble.hide()

@@ -25,6 +25,7 @@ function speaker() {
     flags: () => flags,
     speak: () => false,
     emit: line => said.push({ ...line, at: time.now() }),
+    notify: () => {},
     log: (event, fields) => log.push([event, fields.kind, fields.why].filter(Boolean).join(' ')),
   })
   /** As the host does it: a game that ends brings what was kept. */
@@ -212,17 +213,6 @@ describe('what is dropped', () => {
     expect(t.count()).toBe(0)
   })
 
-  it('is what comes while a window is full screen', () => {
-    const t = speaker()
-    t.flags.fullscreen = true
-    t.way.say('sit', undefined, t.lines.sit(50))
-    expect(t.way.held).toBe(0)
-    t.flags.fullscreen = false
-    t.way.flush()
-    t.time.advance(100)
-    expect(t.count()).toBe(0)
-  })
-
   it('is what comes in a meeting: not kept for after it', () => {
     const t = speaker()
     t.flags.meeting = true
@@ -261,7 +251,7 @@ describe('the gap between two lines', () => {
     t.way.say('outBack', 'wave', t.lines.outBack({ title: 'SENTINEL', start: 0 }))
     t.flags.fullscreen = true
     t.way.say('meal', undefined, 'SENTINEL')
-    expect(t.log).toEqual(['say outBack', 'skip meal fullscreen'])
+    expect(t.log).toEqual(['say outBack', 'hold meal fullscreen'])
   })
 })
 
