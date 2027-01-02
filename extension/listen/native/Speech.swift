@@ -121,13 +121,14 @@ private final class Recording {
 // Commands and samples are consumed on the main queue. Only the tap owns its converter.
 private final class Recorder {
     private let args: Arguments
-    private var engine: AVAudioEngine?
-    /** The default microphone that the engine was built on. */
+    /** One for as long as the program runs. It is wired again and never released (PRO-1702). */
+    private lazy var engine = AVAudioEngine()
+    /** The default microphone that the engine was wired to. */
     private var device: AudioDeviceID = noDevice
     /** There is no microphone: nothing runs until there is one. */
     private var waiting = false
     private var reopening = false
-    /** Samples of an engine that was closed count for nothing. */
+    /** Samples of a tap that was removed count for nothing. */
     private var generation = 0
     private var startedAt = now()
     private let clipDir: String
@@ -159,7 +160,7 @@ private final class Recorder {
         try FileManager.default.createDirectory(atPath: clipDir, withIntermediateDirectories: true)
     }
 
-    /// Builds an engine on the default microphone of now. It does not follow a change by itself.
+    /// Wires the engine to the default microphone of now. It does not follow a change by itself.
     private func openEngine() throws {
         device = defaultInput()
         waiting = device == noDevice
@@ -169,10 +170,8 @@ private final class Recorder {
             return
         }
         startedAt = now()
-        let engine = AVAudioEngine()
-        self.engine = engine
         let input = engine.inputNode
-        if args["aec"] != "off" {
+        if args["aec"] != "off", !input.isVoiceProcessingEnabled {
             do { try input.setVoiceProcessingEnabled(true) }
             catch { throw SpeechError.mic }
             if #available(macOS 14.0, *) {
@@ -213,9 +212,10 @@ private final class Recorder {
 
     private func closeEngine() {
         generation += 1
-        engine?.inputNode.removeTap(onBus: 0)
-        engine?.stop()
-        engine = nil
+        // Without a microphone there is no tap, and the input node is not to be asked for.
+        if !waiting { engine.inputNode.removeTap(onBus: 0) }
+        engine.stop()
+        engine.reset()
         // What was heard so far is of the old microphone. A recording goes on in the same file.
         ring.removeAll(keepingCapacity: true)
         pending.removeAll(keepingCapacity: true)
@@ -251,11 +251,11 @@ private final class Recorder {
             self.reopenSoon("device")
         }
         // A new sample rate or channel count stops the engine, and this is posted.
-        _ = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] note in
-            let changed = note.object as AnyObject?
+        // The block keeps nothing of the notification: Apple warns against releasing the engine in it.
+        _ = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
             DispatchQueue.main.async {
-                // One that runs was not stopped: to build again then could go on for ever.
-                guard let self, let engine = self.engine, changed === engine, !engine.isRunning else { return }
+                // One that runs was not stopped: to wire it again then could go on for ever.
+                guard let self, !self.waiting, !self.engine.isRunning else { return }
                 self.reopenSoon("format")
             }
         }
@@ -281,7 +281,7 @@ private final class Recorder {
 
     private func quit() -> Never {
         finish("退出")
-        engine?.stop()
+        engine.stop()
         exit(0)
     }
 
@@ -330,6 +330,8 @@ private final class Recorder {
         let fields = line.split(separator: " ", maxSplits: 4)
         switch fields.first {
         case "quit": quit()
+        // For a try by hand: the blocks of 0.1 s since the microphone was wired, and whether any was not all zeros.
+        case "heard": emit(["heard": chunks, "sound": heardAudio])
         case "endstream": finish("说完")
         case "wake" where fields.count == 2:
             if fields[1] == "on" {

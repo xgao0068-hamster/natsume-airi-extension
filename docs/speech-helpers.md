@@ -15,9 +15,11 @@ The helpers are built separately from the AIRI runtime. The Hammerspoon flow con
   Each `feed <path>` command consumes another 16 kHz mono signed 16-bit WAV.
 - The recorder reads `--aec off` to record without voice processing. It follows the default input
   device: after a change of the device, or of its format (`AVAudioEngineConfigurationChange`), it
-  prints `{"reopen":"device"|"format"}`, builds a new engine in the same process, and prints a new
-  ready line. A recording goes on in the same file. Without an input device it prints
-  `{"waiting":true}` once, ends the recording, and waits.
+  prints `{"reopen":"device"|"format"}`, wires the same engine again, and prints a new ready line.
+  A recording goes on in the same file. Without an input device it prints `{"waiting":true}` once,
+  ends the recording, and waits.
+- To try the microphone by hand, run `natsume-speech --wake off --clip-dir "$scratch"` and type
+  `heard`. It writes no file and prints `{"heard":<blocks of 0.1 s since the last wiring>,"sound":<not all zeros>}`.
 - `natsume-speech --device` prints the name of the default input device in the same form.
 - `natsume-speech --voice-embed --model "$speaker_model"` takes the requests of the recognizers and
   answers `{"embedding":[...]}`, a normalized vector, or `null` for less than 0.5 s of audio.
