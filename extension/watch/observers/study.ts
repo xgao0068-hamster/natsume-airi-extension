@@ -100,9 +100,9 @@ export function createStudy(ctx: WatchContext): Watcher {
       key: 'rest',
       expire,
       retext: () => gen !== mine || studying ? undefined : ctx.lines.t('study.rested'),
-      done: (said, why) => {
+      done: (outcome, why) => {
         // You are up and away while you rest: it is said when you are back.
-        if (!said && (why === 'away' || why === 'locked') && gen === mine && ctx.time.now() < expire)
+        if (outcome === 'refused' && (why === 'away' || why === 'locked') && gen === mine && ctx.time.now() < expire)
           restWait = { gen: mine, expire }
       },
     })
@@ -154,9 +154,15 @@ export function createStudy(ctx: WatchContext): Watcher {
           },
         }
       },
-      done: (said) => {
+      // It is said later without a card, so the round is over now.
+      kept: () => {
+        if (asked === mine)
+          finish('not-said')
+      },
+      done: (outcome) => {
         if (asked !== mine)
           return
+        const said = outcome === 'said'
         if (said && carded) {
           // A card that goes away unanswered counts as done.
           mine.card = true

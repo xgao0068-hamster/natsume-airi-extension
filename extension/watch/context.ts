@@ -10,7 +10,7 @@ import type { Flags } from './gate'
 import type { Ledger } from './ledger'
 import type { Morning } from './state'
 import type { CalendarEvent, ClaudeEntry, CommandEntry, Lines } from './lines'
-import type { SayOptions, Scheduler } from './say'
+import type { Outcome, SayOptions, Scheduler } from './say'
 import type { DeskConfig } from './settings'
 import type { FailEntry } from './observers/notice'
 import type { OsuLine, OsuRead } from './osu-log'
@@ -100,7 +100,7 @@ export interface WatchContext {
   catchUp: {
     pause: (seconds: number) => void
     release: () => void
-    sortAfterOsu: (options: { wrist: boolean, summary: boolean }) => { bed?: (said: boolean) => void, missed?: Array<NonNullable<SayOptions['title']>> }
+    sortAfterOsu: (options: { wrist: boolean, summary: boolean }) => { bed?: (outcome: Outcome) => void, missed?: Array<NonNullable<SayOptions['title']>> }
   }
   /** The lines of the log of osu! since a place. */
   readOsu: (cursor: OsuCursor | undefined) => OsuRead

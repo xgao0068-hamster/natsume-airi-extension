@@ -110,6 +110,8 @@ export interface RigOptions {
 export interface FakeAgenda {
   /** The answer of `auth` for both kinds of data. */
   access: string
+  /** The one of the calendar, where it is not the same. */
+  eventAccess?: string
   reminders: Array<Record<string, unknown>>
   events: Array<Record<string, unknown>>
   /** A raw reply, including a malformed list. */
@@ -140,7 +142,7 @@ function answer(agenda: FakeAgenda, args: string[]): HelperResult {
 /** The helper that stays open, in memory. */
 function connect(agenda: FakeAgenda, heard: (snapshot: AgendaSnapshot | undefined) => void): AgendaLink {
   const lists = (): string => JSON.stringify({
-    access: { reminders: agenda.access, events: agenda.access },
+    access: { reminders: agenda.access, events: agenda.eventAccess ?? agenda.access },
     reminders: agenda.reminders,
     events: agenda.eventData ? agenda.eventData.items : agenda.events,
   })

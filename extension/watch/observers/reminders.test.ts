@@ -576,7 +576,8 @@ describe('the permission', () => {
   })
 
   it('takes it when the access comes, and gives it back when it goes', async () => {
-    const r = await agendaRig({ agenda: { access: 'undetermined' } })
+    // You are asked for the reminders only: the calendar stays as it was.
+    const r = await agendaRig({ agenda: { access: 'undetermined', eventAccess: 'undetermined' } })
     r.agenda.access = 'full'
     r.handle({ v: 1, type: 'desk.auth', entity: 'reminders' })
     await r.step(2)
@@ -586,6 +587,14 @@ describe('the permission', () => {
     await r.step(2)
     expect(r.host.running).not.toContain('reminders')
     expect(r.of('desk.running').at(-1)!.items).not.toContain('reminders')
+  })
+
+  it('starts the calendar too when the helper tells access to both lists', async () => {
+    const r = await agendaRig({ agenda: { access: 'undetermined' } })
+    r.agenda.access = 'full'
+    r.handle({ v: 1, type: 'desk.auth', entity: 'reminders' })
+    await r.step(2)
+    expect(r.host.running).toEqual(['reminders', 'calendar'])
   })
 
   it('writes no title and no id into the log', async () => {

@@ -32,8 +32,8 @@ export function createMorning(ctx: WatchContext): Watcher {
     if (count === undefined || !MILESTONES.has(count) || ctx.morning.get().daysSaid === count)
       return
     ctx.say('days', undefined, ctx.lines.t('days', { days: count }), {
-      done: (said) => {
-        if (said)
+      done: (outcome) => {
+        if (outcome === 'said')
           ctx.morning.set({ daysSaid: count })
       },
     })
@@ -54,8 +54,8 @@ export function createMorning(ctx: WatchContext): Watcher {
     ctx.say('overdue', undefined, pick.text, {
       claimSeconds: CLAIM_SECONDS,
       click: () => ctx.open(['-b', 'com.apple.reminders']),
-      done: (said) => {
-        if (!said)
+      done: (outcome) => {
+        if (outcome !== 'said')
           return
         const all = ctx.morning.get().overdueSaid ?? {}
         const times = [...(Object.hasOwn(all, pick.id) ? all[pick.id]! : []), ctx.time.now()].slice(-OVERDUE_KEPT)

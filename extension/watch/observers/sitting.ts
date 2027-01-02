@@ -37,8 +37,8 @@ export function createSitting(ctx: WatchContext): Watcher {
     nextTry = now + 5 * 60
     const tea = ctx.config().tea && teaTime(minuteOfDay(now)) && ctx.state.get('teaDay') !== dayKey(now, 4)
     ctx.say('sit', tea ? 'pourTea' : 'stretch', tea ? ctx.lines.t('tea.sit') : ctx.lines.sit(minutes), {
-      done: (said) => {
-        if (!said)
+      done: (outcome) => {
+        if (outcome !== 'said')
           return
         useStart = saidAt = ctx.time.now()
         if (tea)
@@ -77,8 +77,8 @@ export function createSitting(ctx: WatchContext): Watcher {
       const first = (facts?.wechatChat ? ctx.lines.bedtimeChat(ctx.time.now()) : undefined) ?? text()
       ctx.say('bedtime', 'watch', first, {
         wait: 30,
-        done: (said) => {
-          if (said)
+        done: (outcome) => {
+          if (outcome === 'said')
             ctx.state.set('bedDay', day)
         },
         retext: text,

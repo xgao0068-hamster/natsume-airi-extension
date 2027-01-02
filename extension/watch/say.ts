@@ -3,6 +3,8 @@
  * line for later while a game or a full-screen window is in front, and leaves a gap between two lines. The port of
  * `natsume-desktop/say.lua` and of the catch-up of `watch/game.lua`.
  *
+ * Only the speaker keeps a line, and each line gets one `Outcome`, once. Its sender keeps no account of it.
+ *
  * The log has the kind of a line and the reason, never its text: a line can hold the name of an event.
  */
 import type { CardOffer, Choice } from '../shared/choices'
@@ -21,6 +23,9 @@ export interface Scheduler {
   after: (seconds: number, callback: () => void) => () => void
 }
 
+/** How a line ended. That it is kept for later is not an end. */
+export type Outcome = 'said' | 'notified' | 'expired' | 'replaced' | 'refused'
+
 export interface SayOptions {
   /** It is said aloud, whatever `speak` is set to. It also does not wait for the gap. */
   voiced?: boolean
@@ -28,8 +33,10 @@ export interface SayOptions {
   japanese?: string | (() => string | undefined)
   /** How long it waits while you are busy, in seconds. The default is 60. */
   wait?: number
-  /** Said or not, one time. */
-  done?: (said: boolean, why?: string) => void
+  /** Called one time, when it ended. `why`: the reason it was refused, or was kept. */
+  done?: (outcome: Outcome, why?: string) => void
+  /** It is kept for later: `done` still comes. */
+  kept?: (why: string) => void
   /** Makes the text again when it is said later. `undefined`: it is over. */
   retext?: () => string | undefined
   expire?: number
@@ -45,12 +52,10 @@ export interface SayOptions {
   card?: () => (CardOffer & { pick: (id: Choice['id']) => void }) | undefined
   /** The answer to your own click: no gate and no gap. */
   force?: boolean
-  /** The notification that takes the place of the line when her window cannot show it. */
+  /** The notification that takes the place of the line when her window cannot show it, or it was kept too long. */
   fallback?: () => Notice | undefined
   /** Only for this moment: it is not kept while a window is full screen. */
   momentary?: boolean
-  /** The sender keeps it itself, was refused before, and tries again: nothing is logged until it is said. */
-  again?: boolean
   /** Set by the speaker: a full-screen window held it once, so it stays one that is kept. */
   fullHeld?: boolean
 }
@@ -93,17 +98,23 @@ export const GAP = 6
 /** At most this many are caught up in one go, then she rests. Those held by the chat card do not count. */
 export const BACKLOG_MAX = 2
 export const BACKLOG_REST = 30
-/** A held line that gets no answer in this time does not hold up the next one. */
-export const BACKLOG_STUCK = 70
-/** For these reasons a line is kept and said later. */
+/** The work in the background is kept for every reason, and is never over: its items still wait for you. */
+const ALWAYS_KEPT: Readonly<Record<string, number>> = Object.freeze({ botAsk: Infinity, botDone: Infinity })
+/** The other kinds are kept for these reasons only. */
 const HOLD_FOR: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'fullscreen'])
-const KEEP_IN_FULLSCREEN: Readonly<Record<string, number>> = Object.freeze({ ...KEEP, ...FULLSCREEN_KEEP })
+/** A study round is too long for a reminder: it is a notification at once. */
+const keptFor = (kind: string, why: string): boolean =>
+  kind in ALWAYS_KEPT || (HOLD_FOR.has(why) && !(kind === 'todo' && why === 'studying'))
+const KEEP_OUTSIDE: Readonly<Record<string, number>> = Object.freeze({ ...KEEP, ...ALWAYS_KEPT })
+const KEEP_IN_FULLSCREEN: Readonly<Record<string, number>> = Object.freeze({ ...KEEP_OUTSIDE, ...FULLSCREEN_KEEP })
 
 export class Speaker {
-  private readonly waiting = new Map<string, object>()
+  /** The lines that wait for their moment, by slot, with what ends each when a newer one comes. */
+  private readonly waiting = new Map<string, () => void>()
   private readonly backlog: Held[] = []
   private nextAt = 0
-  private run: object | undefined
+  /** The kept lines that are being caught up now. */
+  private run: Held[] | undefined
   private restUntil = 0
   /** Nothing is caught up before this time, unless it is released. */
   private pausedUntil = 0
@@ -118,17 +129,20 @@ export class Speaker {
     const { time, gate, lines, log } = this.deps
     let text = lines.fix(source)
     if (text === undefined)
-      return options.done?.(false, 'off')
+      return options.done?.('refused', 'off')
     if (options.retext) {
       text = options.retext()
       if (text === undefined)
-        return options.done?.(false, 'expired')
+        return options.done?.('expired')
     }
     const slot = options.key === undefined ? kind : `${kind}#${options.key}`
-    const mine = {}
-    if (this.waiting.has(slot))
+    const older = this.waiting.get(slot)
+    const mine = (): void => {
       log('skip', { kind, why: 'replaced' })
+      options.done?.('replaced')
+    }
     this.waiting.set(slot, mine)
+    older?.()
     const started = time.now()
     let waited = false
     /** Keeps the line for later, when its kind is kept for this reason. */
@@ -137,9 +151,13 @@ export class Speaker {
         return false
       const full = why === 'fullscreen' || options.fullHeld === true
       const item = { kind, key: options.key, text: text!, options: full ? { ...options, fullHeld: true } : options, at: time.now(), expire: options.expire, why }
-      if (!queue(this.backlog, item, full ? KEEP_IN_FULLSCREEN : KEEP))
+      const table = full ? KEEP_IN_FULLSCREEN : KEEP_OUTSIDE
+      if (table[kind] === undefined)
         return false
+      this.drop(kind, options.key)
+      queue(this.backlog, item, table)
       log('hold', { kind, why })
+      options.kept?.(why)
       return true
     }
     const attempt = (): void => {
@@ -155,8 +173,7 @@ export class Speaker {
       if (patient && time.now() - started < (options.wait ?? 60)) {
         if (!waited) {
           waited = true
-          if (!options.again)
-            log('wait', { kind, why })
+          log('wait', { kind, why })
         }
         time.after(why === 'typing' ? 0.5 : 2, () => attempt())
         return
@@ -164,30 +181,25 @@ export class Speaker {
       this.waiting.delete(slot)
       if (why !== undefined) {
         // You still type after a minute: it is kept like the other reasons.
-        const keep = HOLD_FOR.has(why) && (!patient || why === 'typing')
+        const keep = keptFor(kind, why) && (!patient || why === 'typing' || kind in ALWAYS_KEPT)
         if (keep && hold(why))
-          return options.done?.(false, why)
-        if (!options.again)
-          log('skip', { kind, why: patient ? 'too-long' : why })
-        return options.done?.(false, why)
+          return
+        log('skip', { kind, why: patient ? 'too-long' : why })
+        return options.done?.('refused', why)
       }
       const waitForTurn = !options.voiced && !options.force && time.now() < this.nextAt
       if (options.retext) {
         const fresh = options.retext()
         if (fresh === undefined) {
           log('skip', { kind, why: 'expired' })
-          return options.done?.(false, 'expired')
+          return options.done?.('expired')
         }
         text = fresh
       }
       if (waitForTurn) {
         this.waiting.set(slot, mine)
         log('turn', { kind })
-        time.after(this.nextAt - time.now(), () => {
-          if (this.waiting.get(slot) !== mine)
-            return options.done?.(false, 'replaced')
-          attempt()
-        })
+        time.after(this.nextAt - time.now(), attempt)
         return
       }
       const flags = this.deps.flags()
@@ -197,14 +209,16 @@ export class Speaker {
         // Never counted as said: a notification takes its place, or it waits until she can be seen.
         const notice = options.fallback?.()
         if (!notice) {
-          if (!hold('fullscreen') && !options.again)
+          if (!hold('fullscreen')) {
             log('skip', { kind, why: 'unseen' })
-          return options.done?.(false, 'fullscreen')
+            options.done?.('refused', 'fullscreen')
+          }
+          return
         }
         this.drop(kind, options.key)
         this.deps.notify(notice)
         log('notify', { kind, why: 'unseen' })
-        return options.done?.(true)
+        return options.done?.('notified')
       }
       this.spent(kind)
       this.drop(kind, options.key)
@@ -233,7 +247,7 @@ export class Speaker {
         ...(fallback ? { fallback } : {}),
       })
       log('say', { kind })
-      options.done?.(true)
+      options.done?.('said')
     }
     attempt()
   }
@@ -264,18 +278,20 @@ export class Speaker {
    * "stand up", and goes first when she does not sum up; a bedtime line goes into the summary; an event that
    * is over by now is missed, and only its name goes on.
    */
-  sortAfterOsu(options: { wrist: boolean, summary: boolean }): { bed?: (said: boolean) => void, missed?: Array<NonNullable<SayOptions['title']>> } {
+  sortAfterOsu(options: { wrist: boolean, summary: boolean }): { bed?: (outcome: Outcome) => void, missed?: Array<NonNullable<SayOptions['title']>> } {
     const now = this.deps.time.now()
-    let bed: ((said: boolean) => void) | undefined
+    let bed: ((outcome: Outcome) => void) | undefined
     const missed: Array<NonNullable<SayOptions['title']>> = []
     for (let i = this.backlog.length - 1; i >= 0; i--) {
       const item = this.backlog[i]!
       if (item.kind === 'event' && (item.expire ?? 0) <= now) {
         missed.unshift(item.options.title ?? '日程')
         this.backlog.splice(i, 1)
+        item.options.done?.('expired', item.why)
       }
       else if (item.kind === 'sit' && options.wrist) {
         this.backlog.splice(i, 1)
+        item.options.done?.('replaced')
       }
       else if (item.kind === 'bedtime' && options.summary && item.expire! > now) {
         bed = item.options.done ?? (() => {})
@@ -288,11 +304,38 @@ export class Speaker {
     return { ...(bed ? { bed } : {}), ...(missed.length > 0 ? { missed } : {}) }
   }
 
-  private drop(kind: string, key: string | undefined): void {
-    for (let i = this.backlog.length - 1; i >= 0; i--) {
-      if (this.backlog[i]!.kind === kind && this.backlog[i]!.key === key)
-        this.backlog.splice(i, 1)
+  /**
+   * Ends the kept lines whose time is over, each with its notification when it has one. It is called each second.
+   * An event that ended in a game or in the sorting after osu! stays for `sortAfterOsu`, which names it.
+   */
+  expire(): void {
+    const { time, log } = this.deps
+    const game = this.deps.flags().game === true
+    const sorting = game || time.now() < this.pausedUntil
+    const over = this.backlog.filter(item => item.expire! <= time.now() && !this.run?.includes(item) && !(sorting && item.options.title !== undefined))
+    this.take(over)
+    for (const item of over) {
+      // No notification in a game: its sender may say it after it.
+      const notice = game ? undefined : item.options.fallback?.()
+      if (notice)
+        this.deps.notify(notice)
+      else if (item.options.fullHeld)
+        log('skip', { kind: item.kind, why: 'expired' })
+      item.options.done?.(notice ? 'notified' : 'expired', item.options.fullHeld ? 'fullscreen' : item.why)
     }
+  }
+
+  private drop(kind: string, key: string | undefined): void {
+    const older = this.backlog.filter(item => item.kind === kind && item.key === key)
+    this.take(older)
+    for (const item of older)
+      item.options.done?.('replaced')
+  }
+
+  /** All of them go before one is told how it ended. */
+  private take(items: readonly Held[]): void {
+    for (const item of items)
+      this.backlog.splice(this.backlog.indexOf(item), 1)
   }
 
   private quiet(): string | undefined {
@@ -309,6 +352,11 @@ export class Speaker {
   /** Whether a kept line may be tried now. What may not stays kept: the gate would drop or keep it again. */
   private ready(item: Held): boolean {
     const flags = this.deps.flags()
+    // One that is kept for every reason is tried when the gate lets it: else a try would only keep it again.
+    if (item.kind in ALWAYS_KEPT) {
+      const verdict = this.deps.gate.check(item.kind, this.deps.time.now(), flags)
+      return (verdict.ok || verdict.wait === true) && !(flags.fullscreen && flags.unseen)
+    }
     // What the gate would refuse for one of these is dropped by a try, not kept.
     const stopped = flags.locked || flags.hidden || flags.meeting || flags.focus
     // As the gate: over a video without a key you are not away.
@@ -326,11 +374,8 @@ export class Speaker {
     const { time, log } = this.deps
     if (this.quiet() !== undefined || this.run || time.now() < this.restUntil)
       return
+    this.expire()
     const all = pickBacklog(this.backlog, time.now(), this.backlog.length)
-    for (const item of this.backlog) {
-      if (item.options.fullHeld && item.expire! <= time.now())
-        log('skip', { kind: item.kind, why: 'expired' })
-    }
     this.backlog.length = 0
     this.backlog.push(...all)
     let count = 0
@@ -338,11 +383,10 @@ export class Speaker {
     if (list.length === 0)
       return
     log('backlog', { why: `n=${list.length}` })
-    const mine = {}
-    this.run = mine
+    this.run = list
     const step = (index: number, delay: number): void => {
       time.after(delay, () => {
-        if (this.run !== mine)
+        if (this.run !== list)
           return
         const item = list[index]!
         // You went back into full screen, or it came otherwise: the rest stays kept.
@@ -350,18 +394,12 @@ export class Speaker {
           this.run = undefined
           return
         }
-        const at = this.backlog.indexOf(item)
-        if (at >= 0)
-          this.backlog.splice(at, 1)
-        const live = at >= 0 && item.expire! > time.now()
         let moved = false
-        let stopStuck: (() => void) | undefined
         const next = (said: boolean): void => {
           if (moved)
             return
           moved = true
-          stopStuck?.()
-          if (this.run !== mine)
+          if (this.run !== list)
             return
           if (index + 1 < list.length)
             return step(index + 1, said ? GAP : 0)
@@ -371,16 +409,22 @@ export class Speaker {
             time.after(BACKLOG_REST, () => this.flush())
           }
         }
-        if (!live)
+        const at = this.backlog.indexOf(item)
+        // It ended meanwhile: a newer line took its place, or the sorting after osu! took it.
+        if (at < 0)
           return next(false)
-        stopStuck = time.after(BACKLOG_STUCK, () => next(true))
-        // Only the words: what she did at that moment is over.
+        this.backlog.splice(at, 1)
+        // Only the words: what she did at that moment is over. Each try ends in `done` or in `kept`.
         this.say(item.kind, undefined, item.text, {
           ...item.options,
           expire: item.options.expire ?? item.expire,
-          done: (said, why) => {
-            item.options.done?.(said, why)
-            next(said)
+          done: (outcome, why) => {
+            item.options.done?.(outcome, why)
+            next(outcome === 'said' || outcome === 'notified')
+          },
+          kept: (why) => {
+            item.options.kept?.(why)
+            next(false)
           },
         })
       })

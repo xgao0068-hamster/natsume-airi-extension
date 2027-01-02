@@ -54,8 +54,8 @@ export function createMeal(ctx: WatchContext): MealWatcher {
       if (at && minute >= at[1] && minute <= at[1] + 90 && left.get(meal.key) !== today() && !said(meal)) {
         nextTry = now + 5 * 60
         ctx.say('meal', 'tray', ctx.lines.t(meal.line), {
-          done: (ok) => {
-            if (!ok)
+          done: (outcome) => {
+            if (outcome !== 'said')
               return
             ctx.state.set(meal.state, today())
             askedAt = ctx.time.now()

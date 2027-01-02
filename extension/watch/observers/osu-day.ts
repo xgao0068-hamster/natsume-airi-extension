@@ -8,7 +8,7 @@
  */
 import type { WatchContext, Watcher } from '../context'
 import type { OsuNamedLine } from '../osu-log'
-import type { SayOptions } from '../say'
+import type { Outcome, SayOptions } from '../say'
 
 import { dayKey } from '../lines'
 import { bedWords, DAY_TURNS, dayOf, HISTORY_FILE, parseHistory, prune, recordPlay, summaryLine } from '../records'
@@ -106,7 +106,7 @@ export function createOsuDay(ctx: WatchContext): Watcher {
     cancelOut = undefined
   }
 
-  const finish = (extra: { wrist?: boolean, bed?: (said: boolean) => void } = {}): void => {
+  const finish = (extra: { wrist?: boolean, bed?: (outcome: Outcome) => void } = {}): void => {
     stopOut()
     const done = session
     session = newSession()
@@ -119,7 +119,7 @@ export function createOsuDay(ctx: WatchContext): Watcher {
       const missed = done.missed.flatMap(item => typeof item === 'string' ? item : item() ?? [])
       return summaryLine(day, { missed, wrist: extra.wrist === true, ...(bed === undefined ? {} : { bed }) })
     }
-    const options: SayOptions = { wait: 30, done: said => extra.bed?.(said) }
+    const options: SayOptions = { wait: 30, done: outcome => extra.bed?.(outcome) }
     if (done.missed.some(item => typeof item !== 'string')) {
       // The names are asked for when it is said: an event may be gone, or the calendar closed to her, by then.
       const ended = visit
