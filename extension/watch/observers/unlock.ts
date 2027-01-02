@@ -28,6 +28,8 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
     const day = dayKey(ctx.time.now())
     const greetDay = dayKey(ctx.time.now(), 4)
     ctx.state.set('greetDay', greetDay)
+    /** Full screen held it, and the mark of today was taken back. */
+    let unmarked = false
     ctx.time.after(1.5, () => {
       ctx.ask('greet', 5, (facts) => {
         const now = ctx.time.now()
@@ -64,13 +66,15 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
           done: (said, why) => {
             if (said) {
               heldUntil = 0
-              ctx.state.set('greetDay', greetDay)
+              if (unmarked)
+                ctx.state.set('greetDay', greetDay)
               ctx.emit('greeted')
             }
             else if (why === 'fullscreen') {
               // Held and not said: it does not count as the greeting of today.
               heldUntil = ctx.time.now() + FULLSCREEN_KEEP.greet!
               ctx.state.set('greetDay', '')
+              unmarked = true
             }
           },
         })

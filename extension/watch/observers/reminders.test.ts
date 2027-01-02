@@ -421,8 +421,8 @@ describe('a reminder that cannot be said at once', () => {
     expect(r.of('desk.notify')).toEqual([])
   })
 
-  it('is a notification at once in a meeting, do-not-disturb, a full screen, or a study timer', async () => {
-    for (const set of [{ main: { meeting: true } }, { main: { dnd: true } }, { main: { fullscreen: true } }, { hs: { studying: true } }, { main: { hidden: true } }]) {
+  it('is a notification at once in a meeting, do-not-disturb, or a study timer', async () => {
+    for (const set of [{ main: { meeting: true } }, { main: { dnd: true } }, { hs: { studying: true } }, { main: { hidden: true } }]) {
       const r = await due()
       if (set.main)
         r.main(set.main)
@@ -436,6 +436,43 @@ describe('a reminder that cannot be said at once', () => {
       await r.step(60)
       expect(r.texts()).toEqual([])
     }
+  })
+
+  it('is a bubble without sound over a full screen where she is seen', async () => {
+    const r = await due()
+    r.main({ fullscreen: true })
+    await r.step(90)
+    expect(r.said()).toMatchObject([{ kind: 'todo', text: LINE, voiced: false, through: true }])
+    expect(r.card()).toBeUndefined()
+    expect(r.of('desk.notify')).toEqual([])
+    r.main()
+    await r.step(60)
+    expect(r.texts()).toEqual([LINE])
+    expect(r.of('desk.notify')).toEqual([])
+  })
+
+  it('is a notification at once over a full screen where she is not seen', async () => {
+    const r = await due()
+    r.main({ fullscreen: true, unseen: true })
+    await r.step(90)
+    expect(r.texts()).toEqual([])
+    expect(r.of('desk.notify')).toMatchObject([{ body: '交报告' }])
+    r.main()
+    await r.step(60)
+    expect(r.texts()).toEqual([])
+    expect(r.of('desk.notify')).toHaveLength(1)
+  })
+
+  it('waits for the end of full screen with the bubble for what is urgent switched off', async () => {
+    const r = await agendaRig({ config: { fullscreenBubble: false }, agenda: { reminders: [todo()] } })
+    r.main({ fullscreen: true })
+    await r.step(90)
+    expect(r.texts()).toEqual([])
+    expect(r.of('desk.notify')).toEqual([])
+    r.main()
+    await r.step(20)
+    expect(r.texts()).toEqual([LINE])
+    expect(r.of('desk.notify')).toEqual([])
   })
 
   it('carries the notification that takes its place when her window cannot show it', async () => {
