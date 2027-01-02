@@ -2,7 +2,10 @@ import process from 'node:process'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AiriCheck, AiriCheckRunner } from './airi-check'
 import { createElectronDeps, parseMediaSourceId } from './electron-adapter'
+import { OfficialWindowHider } from './official-windows'
+import { FakeClock, MemoryLogger } from './test-support'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -196,7 +199,7 @@ describe('the session guard of the official main window', () => {
 
   it('goes into the main page only, again after a reload, and is removed at the stop', async () => {
     const main = officialWindow(1, `${page}?synced-leader=true#/`)
-    const others = [officialWindow(2, `${page}#/inlay`), officialWindow(3, `${page}?synced-leader=true#/settings`)]
+    const others = [officialWindow(2, `${page}#/inlay`), officialWindow(3, `${page}?synced-leader=false#/settings`)]
     const electron = {
       app: { getAppPath: () => '/home/user/airi', on: vi.fn(), removeListener: vi.fn() },
       BrowserWindow: { getAllWindows: () => [main, ...others] },
@@ -253,6 +256,114 @@ describe('the state of the official chat, as the adapter reads it', () => {
 
   it('is unknown without the main page', async () => {
     expect(await read(async () => 'idle', `${page}#/chat`)).toBe('unknown')
+  })
+})
+
+describe('the official character window, known by the address of its page', () => {
+  const page = 'file:///home/user/airi/out/bundle/renderer/index.html'
+  const main = `${page}?synced-leader=true&fullscreen-host=main-window#/`
+  const notice = `${page}?synced-leader=false#/notice`
+  const chat = `${page}?stage-runtime=minimal&synced-leader=false#/chat-floating`
+  const settings = `${page}?synced-leader=false#/settings`
+
+  /** A window as Electron gives it. `floating` is its pin above the other windows. */
+  function officialWindow(id: number, url: string, { floating = true, title = 'AIRI' } = {}) {
+    const state = { url, visible: true, destroyed: false, hides: 0 }
+    const window = {
+      id,
+      webContents: { getURL: () => state.url, executeJavaScript: async () => 0 },
+      getTitle: () => title,
+      isAlwaysOnTop: () => floating,
+      isDestroyed: () => state.destroyed,
+      isVisible: () => state.visible,
+      hide: () => {
+        state.visible = false
+        state.hides += 1
+      },
+      showInactive: () => {
+        state.visible = true
+      },
+      getOpacity: () => 1,
+      setOpacity: () => {},
+      getBounds: () => ({ x: 0, y: 0, width: 450, height: 600 }),
+      setBounds: () => {},
+    }
+    return { window, state }
+  }
+
+  function setup(...first: ReturnType<typeof officialWindow>[]) {
+    const windows = [...first]
+    const electron = {
+      app: { getAppPath: () => '/home/user/airi' },
+      BrowserWindow: { getAllWindows: () => windows.map(item => item.window) },
+    } as unknown as Electron
+    const deps = createElectronDeps(electron, { extensionDir: '/home/user/extension' })
+    const hider = new OfficialWindowHider(deps.listOfficialWindows, new MemoryLogger())
+    return { windows, hider, probe: deps.officialProbe! }
+  }
+
+  const hides = (...windows: ReturnType<typeof officialWindow>[]) => windows.map(item => item.state.hides)
+
+  it('hides no other window while the main page is not loaded yet', () => {
+    const character = officialWindow(1, '')
+    // The official app shows its main window only after the page is loaded.
+    character.state.visible = false
+    const other = officialWindow(2, notice, { title: 'Notice' })
+    const { hider } = setup(character, other)
+    expect(hider.hide()).toBe(false)
+    expect(hides(character, other)).toEqual([0, 0])
+    character.state.url = main
+    character.state.visible = true
+    expect(hider.hide()).toBe(true)
+    expect(hides(character, other)).toEqual([1, 0])
+  })
+
+  it('leaves a pinned chat, a notice and the settings alone, and takes a main window that is not pinned', () => {
+    const others = [officialWindow(1, chat, { title: 'Chat' }), officialWindow(2, notice, { title: 'Notice' }), officialWindow(3, settings, { title: 'Settings' })]
+    const { windows, hider } = setup(...others)
+    expect(hider.hide()).toBe(false)
+    const character = officialWindow(4, main, { floating: false })
+    windows.push(character)
+    expect(hider.hide()).toBe(true)
+    expect(hides(...others, character)).toEqual([0, 0, 0, 1])
+  })
+
+  it('knows the main window on another route, as in the full screen mode, and keeps it until it is closed', () => {
+    const character = officialWindow(1, `${page}?synced-leader=true#/settings`, { floating: false })
+    const { hider, probe } = setup(character)
+    expect(probe.mainWindow()).toEqual({ id: 1, visible: true })
+    character.state.url = `${page}#/chat`
+    expect(probe.mainWindow()).toEqual({ id: 1, visible: true })
+    expect(hider.hide()).toBe(true)
+  })
+
+  it('knows the window anew after it was closed and opened again', () => {
+    const first = officialWindow(1, main)
+    const { windows, hider, probe } = setup(first)
+    expect(hider.hide()).toBe(true)
+    first.state.destroyed = true
+    const second = officialWindow(2, main)
+    windows.splice(0, 1, second)
+    expect(hider.hide()).toBe(true)
+    expect(second.state.visible).toBe(false)
+    expect(probe.mainWindow()).toEqual({ id: 2, visible: false })
+  })
+
+  it('knows the main page in a bundle of pages that the official app downloaded', () => {
+    const character = officialWindow(1, 'file:///home/user/airi-data/ergosphere-it/bundles/7/renderer/index.html?synced-leader=true#/')
+    const { hider, probe } = setup(character)
+    expect(probe.mainWindow()?.id).toBe(1)
+    expect(hider.hide()).toBe(true)
+  })
+
+  it('hides no window when the address has no synced-leader, and the self-check names the official main page', async () => {
+    const character = officialWindow(1, `${page}#/`)
+    const { hider, probe } = setup(character)
+    expect(hider.hide()).toBe(false)
+    expect(hides(character)).toEqual([0])
+    const check = new AiriCheck(new MemoryLogger(), () => {})
+    await new AiriCheckRunner(probe, check, new FakeClock()).run()
+    expect(check.problems().map(problem => problem.name)).toEqual(['官方主页面'])
   })
 })
 
