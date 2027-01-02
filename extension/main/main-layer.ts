@@ -1,4 +1,4 @@
-import type { BodyInbound, BodyOutbound, ControlCommand, FaceName, FacingRefusal, ShowBlocked, SilentReason, StageStats, TriggerName } from '../shared'
+import type { BodyInbound, BodyOutbound, ControlCommand, FacingRefusal, ShowBlocked, SilentReason, StageStats, TriggerName } from '../shared'
 import type { BodyState } from './director'
 import type { PetPart } from './life/petting'
 import type { AccompanyAct } from '../shared/performances'
@@ -6,8 +6,6 @@ import type { DeskQuietReason, Notice, DeskItem } from '../shared/desk'
 import type { MovedItem } from './moved'
 import type { Point, Rect, TimerHandle } from './ports'
 import type { ChatFill } from './airi-chat'
-import type { AssistantMessage } from './channel-client'
-import type { ReactionState, ReactionStep } from './reactions'
 import type { SettingsActions } from './settings'
 import type { StageWindowPort } from './stage-window'
 import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageOutboundChannel, STATS_MEASURE_MS, TRIGGER_NAMES } from '../shared'
@@ -29,12 +27,11 @@ import { Listen } from './listen'
 import { MouseGate } from './mouse-gate'
 import { ALL_PARTS } from './moved'
 import { AiriCheck, AiriCheckRunner } from './airi-check'
-import { ChatReader } from './chat-reading'
 import { OfficialWindowHider } from './official-windows'
 import { errorName, logLine } from './ports'
 import { OwnMenu } from './own-menu'
 import type { RaycastGreeting } from './raycast-greet'
-import { canStartFace, CHAT_NOT_FOUND_TEXT, freshReactionState, planAnswer, planToolCall, QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
+import { CHAT_NOT_FOUND_TEXT, QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { motionChoice } from '../settings/apply'
 import { beatStatus } from '../settings/beat-status'
 import { Settings } from './settings'
@@ -45,7 +42,7 @@ import { PRIORITY } from './triggers'
 
 import type { MainLayerDeps, StartResult } from './main-layer-types'
 import { MENU_QUIET, IDLE_TICK_HZ, AIR_MOTION_INTERVAL_MS } from './main-layer-types'
-import { MainLayerLife } from './main-layer-life'
+import { MainLayerReaction } from './main-layer-reaction'
 
 export type { MainLayerDeps, StartResult } from './main-layer-types'
 
@@ -109,7 +106,7 @@ const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'texture-de
  * is shown again. `onGaveUp` hears of it. A voice, listen, or watch process that fails for good is told with a
  * notification, and the rest goes on.
  */
-export class MainLayer extends MainLayerLife {
+export class MainLayer extends MainLayerReaction {
   protected override readonly guard
   protected override readonly hider: OfficialWindowHider
   /** What does not match the official app that runs. */
@@ -144,16 +141,12 @@ export class MainLayer extends MainLayerLife {
   private lastHeldMotionAt = Number.NEGATIVE_INFINITY
   private stopSystemWatch: (() => void) | undefined
   private stageFailures = 0
-  private reaction: ReactionState = freshReactionState()
-  private speechTimer: TimerHandle | undefined
   protected override readonly director: Director
   /** What she does with a song and with osu!. */
   protected override readonly accompany: Accompany
   protected override readonly roaming: Roaming | undefined
   /** What she does when you call Raycast. */
   protected override readonly greeting: RaycastGreeting | undefined
-  /** The later faces of a long answer. */
-  private faceTimers: TimerHandle[] = []
   /** The `listen.*` settings as last read: the listen process starts after the settings. */
   private listenValues: Record<string, boolean | number | string> | undefined
   /** The items of the menu of her head, when the extension builds it. */
@@ -304,33 +297,6 @@ export class MainLayer extends MainLayerLife {
     catch (error) {
       this.deps.logger.warn(logLine('voice-start-failed', { error: errorName(error) }))
     }
-  }
-
-  /** The answers of the chat are read aloud by her voice. */
-  protected startReader(speech: Speech): void {
-    const ports = this.deps.chatReading
-    if (!ports)
-      return
-    const clock = guardClock(this.deps.clock, this.guard, 'chat-reading-timer')
-    this.reader = new ChatReader({
-      ...ports,
-      clock,
-      logger: this.deps.logger,
-      host: {
-        allowed: () => this.mayRead(),
-        bubbleMark: () => speech.bubbleMark,
-        lineMark: () => speech.lineMark,
-        say: (bubble, japanese, mark, waitMs, done) => speech.read(bubble, japanese, mark, waitMs, done),
-        stop: () => speech.stopReading(),
-        ...(this.deps.readOfficialChatState ? { chatState: this.deps.readOfficialChatState } : {}),
-      },
-    })
-  }
-
-  /** An answer may be read aloud now. Without settings that were moved here and read, the switch is off. */
-  private mayRead(): boolean {
-    return !this.disposed && this.readAnswers === true && !this.quiet && !this.inGame && this.effectiveVisible()
-      && this.speech !== undefined && !this.speech.silenced && this.speech.taken().includes('voice')
   }
 
   /** The card of choices is shown here, for the sender and for the watchers. */
@@ -715,14 +681,6 @@ export class MainLayer extends MainLayerLife {
     this.choices?.close(true)
     if (this.speech.opened(name))
       this.act('success')
-  }
-
-  /** A stop from outside leaves the mouth of an answer alone. */
-  protected stopControlSpeech(): void {
-    if (this.speechSource !== 'control')
-      return
-    this.clearSpeechTimer()
-    this.postToStage({ v: 1, type: 'speech.stop' })
   }
 
   /** The self-check waits for the session guard, which waits for the official stores. Nothing waits for the check. */
@@ -1447,135 +1405,6 @@ export class MainLayer extends MainLayerLife {
   // The reaction to the official app
   // ---------------------------------------------------------------------------
 
-
-  protected clearSpeechTimer(): void {
-    if (this.speechTimer !== undefined)
-      this.deps.clock.clearTimeout(this.speechTimer)
-    this.speechTimer = undefined
-    this.speechSource = undefined
-    this.director.setSpeaking(false)
-  }
-
-  protected clearFaceTimers(): void {
-    for (const timer of this.faceTimers.splice(0))
-      this.deps.clock.clearTimeout(timer)
-  }
-
-  /** The face of an answer. A later one of the same answer comes after `afterMs`. */
-  private answerFace(name: FaceName, afterMs: number | undefined, deferredFirst = false): void {
-    const show = () => {
-      // A cancelled timer or a face declined by the director must not start a gap.
-      const now = this.deps.clock.now()
-      if (deferredFirst && !canStartFace(this.reaction, name, now))
-        return
-      const played = this.director.play({ face: name }, PRIORITY.desktop)
-      if (played && deferredFirst) {
-        this.reaction.lastFaceAt = now
-        this.reaction.lastFace = name
-      }
-    }
-    if (afterMs === undefined)
-      show()
-    else
-      this.faceTimers.push(this.deps.clock.setTimeout(this.guard('answer-face', () => void show()), afterMs))
-  }
-
-  /**
-   * Stops the mouth and forgets the turn. A bubble that is shown goes on until its time ends.
-   * With `keepControlSpeech`, a mouth that a `speak` command started goes on.
-   */
-  protected resetReaction(keepControlSpeech = false): void {
-    this.reaction = freshReactionState()
-    this.clearFaceTimers()
-    this.reader?.cancel()
-    if (keepControlSpeech && this.speechSource === 'control')
-      return
-    this.clearSpeechTimer()
-    if (this.stageReady && this.window && !this.window.isDestroyed())
-      this.postToStage({ v: 1, type: 'speech.stop' })
-  }
-
-  protected runReaction(steps: readonly ReactionStep[], source: 'answer' | 'control' = 'answer'): void {
-    for (const step of steps) {
-      switch (step.kind) {
-        case 'expression':
-          this.answerFace(step.name, step.afterMs, step.deferredFirst)
-          break
-        case 'trigger':
-          if (step.afterMs === undefined)
-            this.director.trigger(step.name)
-          else
-            this.faceTimers.push(this.deps.clock.setTimeout(this.guard('answer-wait', () => void this.director.trigger(step.name)), step.afterMs))
-          break
-        case 'bubble':
-          this.postToStage({ v: 1, type: 'bubble.show', text: step.text, ttlMs: step.ttlMs })
-          break
-        case 'speech':
-          this.postToStage({ v: 1, type: 'speech.start', durationMs: step.durationMs })
-          // The stage stops the mouth by itself at the end. This stop is for the case that it misses it.
-          this.clearSpeechTimer()
-          this.speechSource = source
-          this.director.setSpeaking(true)
-          this.speechTimer = this.deps.clock.setTimeout(() => {
-            this.speechTimer = undefined
-            this.speechSource = undefined
-            this.director.setSpeaking(false)
-            this.postToStage({ v: 1, type: 'speech.stop' })
-          }, step.durationMs)
-      }
-    }
-  }
-
-  protected handleAssistantMessage({ text, id }: AssistantMessage): void {
-    if (this.disposed || this.quiet || !this.window)
-      return
-    // Only counts and names go to the log. The text does not.
-    const steps = planAnswer(this.reaction, text, this.deps.clock.now())
-    this.deps.logger.info(logLine('chat-message', {
-      chars: text.length,
-      repeated: steps.length === 0,
-      face: steps.find(step => step.kind === 'expression')?.name ?? 'none',
-    }))
-    if (steps.length === 0)
-      return
-    this.director.attend()
-    this.clearFaceTimers()
-    // The same answer is read one time. It is shown as before, and the reading that may run is left alone.
-    if (this.reader?.repeated(id)) {
-      this.runReaction(this.speech?.speaking ? steps.filter(step => step.kind !== 'speech') : steps)
-      return
-    }
-    // A new answer: the reading of the old one stops.
-    this.reader?.cancel()
-    const bubble = steps.find(step => step.kind === 'bubble')?.text
-    if (!this.reader || bubble === undefined || !this.mayRead()) {
-      this.runReaction(steps)
-      return
-    }
-    // Her mouth goes with the real sound, and not with the guess from the characters.
-    if (this.speechSource === 'answer') {
-      this.clearSpeechTimer()
-      this.postToStage({ v: 1, type: 'speech.stop' })
-    }
-    this.runReaction(steps.filter(step => step.kind !== 'speech'))
-    this.reader.read(bubble, text, () => {
-      if (!this.disposed && !this.quiet)
-        this.runReaction(steps.filter(step => step.kind === 'speech'))
-    })
-  }
-
-  protected handleToolCall(): void {
-    if (this.disposed || this.quiet || !this.window)
-      return
-    // A tool call is a part of a new turn.
-    this.reader?.cancel()
-    this.director.attend()
-    const steps = planToolCall(this.reaction, this.deps.clock.now())
-    this.deps.logger.info(logLine('chat-tool-call', { shown: steps.length > 0 }))
-    this.runReaction(steps)
-    if (steps.length > 0)
-      this.director.trigger('think')
-  }
 
   protected applyVisibility(window: StageWindowPort): void {
     if (!this.stageReady)
