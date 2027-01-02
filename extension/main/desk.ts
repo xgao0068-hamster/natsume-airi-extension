@@ -442,6 +442,9 @@ export class Desk {
           this.options.card?.(message.card.ticket, { items: message.card.items, ttlMs: message.card.ttlMs })
         return
       }
+      case 'desk.question':
+        this.options.question?.(message.text)
+        return
       case 'desk.notify': {
         const { v: _v, type: _type, ...notice } = message
         this.options.notify?.(notice)
