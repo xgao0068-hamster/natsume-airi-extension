@@ -18,7 +18,7 @@ access. The main layer owns the window, its place, and its size.
 
 | From the main layer | What the stage does |
 | --- | --- |
-| `facing.set` | Wraps the yaw into one turn and picks the direction. The direction changes with 4 degrees of hysteresis, and the new one fades in over 90 ms above the old one. |
+| `facing.set` | Wraps the yaw into one turn and picks the direction. The direction changes with 4 degrees of hysteresis, and the stage cuts to the new one with her eyes shut. |
 | `expression.set` | Shows a face of the table in `performance-data.ts`, and `neutral` clears it. It can have a strength (`intensity`), a time (`holdMs`, 8 seconds without one), and `idle`. |
 | `action.play` | Plays one action of the table, once. See "The whole character" below. |
 | `action.end` | The action of this name ends before its time, with the same hidden change as at its end. It does nothing when another one plays by then. |
@@ -146,11 +146,11 @@ for: `rise`, `apex`, `fall`, or `land`.
 
 ## A change of direction or pose
 
-`crossfade.ts` keeps at most two models on the screen. The one below stays solid until the new one on top is
-solid, and then it goes. A change back to the one before swaps the two, and a third one gets the one that shows
-more below it, so the desktop never shows through where she was. The fade filter has the resolution of the
-canvas. A change takes the 90 ms of the manifest, and at most 60 ms while she is thrown, flies, is caught, or
-lands.
+One model is on the screen. A change is a cut (`crossfade.ts`): the new model shows and the old one is hidden in
+the same frame, while her eyes are shut and her body is down. The stage waits for that 66 ms, or 24 ms while she
+is thrown, flies, is caught, lands, or is carried, and it waits longer until her head is inside the limits of the
+new pose. The new model starts from what the old one showed last (`handover.ts`). A request that comes meanwhile
+takes the place of the one that waits.
 
 ## Comic marks
 
@@ -191,7 +191,7 @@ the stage draws at its moving rate.
   starts slowly, goes fast, holds a beat, and comes back softly. The curves move no point of a track, so the cues
   and the turns stay in time. The head arrives first, then the chest, the hips, and the arms. The curtsy is the
   exception (the `lead` curves and `bodyFirst`): her head, chest, and knees leave at once and together, so that it
-  shows in the first tenth of a second, while its art still fades in.
+  shows in the first tenth of a second, before its art is there.
 - **Face.** `face-life.ts`: the brows go first, the eyes next, the mouth last, each a little past its place. A blush
   takes about a second. Between two faces there is a short face in between. The eyes jump and then adjust, shut at
   once and open slowly, and a blink comes twice now and then. Reduced motion has none of this order.
@@ -252,12 +252,11 @@ the stage draws at its moving rate.
 for.
 
 - **The turn.** From the front she turns to her side through the three-quarter direction of that side, and back the
-  same way. Each direction shows for 120 ms, and each change takes 50 ms at most, with her eyes shut over it, so
-  two bodies never show for long. The turn is over before the first step. A walk that she ends herself stands on
+  same way. Each direction shows for 120 ms, and each change is a cut with her eyes shut over it. The turn is over before the first step. A walk that she ends herself stands on
   its side a moment before she turns back; one that is cut short turns back at once. A turn to the other side goes
   through the front. A lift, a throw, or a seat ends the turn at once, and so does an action that answers you.
   When the three-quarter model is late or did not load, the front changes to the side in one cut with her eyes
-  shut, and the two never show together.
+  shut.
 - **The models of the turn.** After the first frame the two three-quarter directions and the two sides load before
   the other poses, and only then does the stage tell the body her step, so her window does not set off while the
   front still shows. The three-quarter ones stay on the graphics card: two 2048 by 2048 RGBA textures, 32 MiB,
@@ -379,8 +378,8 @@ canvas pixels: the seat surface of the sit pose, the grip point of the carried p
 pose is from the standing head. `pose-anchors.ts` turns them into window points.
 
 - A pose is placed with the fit of the standing pose, moved by its head offset, so the head and the face stay
-  where they are when the pose changes. A change of pose is the crossfade of the direction change (90 ms, the
-  old model stays solid below until the new one is solid): the face does not jump and nothing flashes.
+  where they are when the pose changes. A change of pose is the cut of the direction change: the
+  face does not jump and nothing flashes.
 - Held: the carried pose shows. The main layer picks her face, and ends it when she is let go. The body sways
   with the speed of the pointer (`ParamBodyAngleX`, `Z`, full at 1800 points per second, and only half of it in
   the tilt), so the hair and the skirt lag behind by the physics of the model. The arms and the legs are in the art.
@@ -439,7 +438,7 @@ arms and the older face for now.
 - The cup and the hand of the giggle reach her mouth even in a smaller play. They still move less with reduced
   motion and come back to rest before a change of gesture. The hand shakes only while it covers her mouth.
   She blows before the sip, closes her lips against the rim, then lowers the cup as the steam returns.
-  The steam is off while the pose only fades, because the model starts with it on.
+  The steam is off while she only changes out of the pose, because the model starts with it on.
 - Where they come: a giggle takes turns after praise, a thing done, and a pat on the head; a finger to her lips for
   the quiet of her menu and for a mute; the paper for the calendar, the list, and a scene beside your work; tea for
   the tea reminder and a scene of the afternoon; the stretch for a long sitting, a long time alone, and a wake.
@@ -504,8 +503,7 @@ the wiring note of the art describes, on the `Param` of that pose. When each com
 - The squat stands on the standing feet with no shift. Its head is lower by `head_drop_px` of `pose-anchors.json`,
   and the face, the comic marks, the hair lines, the taps, and the figure that the page reports go by that. The bend
   of the body is measured on a standing one, so the squat has none, and no spring of the skirt.
-- Her upper body goes down by 0.07 of her height, instead of 0.03, on the way to and from the squat (`sink`), and
-  the two models fade into each other in 50 ms.
+- Her upper body goes down by 0.07 of her height, instead of 0.03, on the way to and from the squat (`sink`).
 - They load as they are wanted, and are released like the other gestures. Nothing of them stays loaded.
 
 ## Faces and actions

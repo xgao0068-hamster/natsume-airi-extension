@@ -114,8 +114,8 @@ describe('the art of the curtsy on her body (PRO-1262, art of PRO-1263)', () => 
     }
   })
 
-  it.each(FORMS)('%s: shows at once after a click, with her head and her knees, while its art fades in', (name) => {
-    // The art fades in over 150 ms (`crossfade_ms` of its manifest). Her body does not wait for the end of it.
+  it.each(FORMS)('%s: shows at once after a click, with her head and her knees', (name) => {
+    // Her body does not wait for its art.
     const { frame } = frames(name).find(({ at }) => at >= 128)!
     // 2 degrees of the head, and about 2 pt of her height.
     expect(frame.values.headY).toBeLessThan(-2 / 30)

@@ -4,7 +4,6 @@ import { tintAt } from './light'
 import { StageScene } from './stage-scene'
 
 vi.mock('pixi-live2d-display/cubism4', () => ({}))
-vi.mock('./opacity-filter', () => ({ OpacityFilter: class {} }))
 
 // Run the scene clock without a canvas. Supply just the vertices the light reads at draw time.
 function sceneOf(hour = 12) {

@@ -175,7 +175,7 @@ export abstract class StageModelHooks extends StagePlacement {
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
       if (isGesture(loaded.pose)) {
         const gesture = this.frame.gesture?.name === loaded.pose ? this.frame.gesture : undefined
-        // While its pose fades out, a hand that has ended stays at its end, and does not go by its motion.
+        // While she changes out of its pose, a hand that has ended stays at its end, and does not go by its motion.
         const elapsedMs = gesture?.elapsedMs ?? (this.frame.swapping && !kneesOf(loaded.pose) ? GESTURES[loaded.pose].ms : undefined)
         for (const { parameter, value } of gestureValues(loaded.pose, elapsedMs, this.reducedMotion, gesture?.knees, gesture?.size, gesture?.remaining)) {
           core.setParameterValueById(parameter, value)
@@ -198,9 +198,7 @@ export abstract class StageModelHooks extends StagePlacement {
       const hands = loaded.pose === 'standing' && loaded.angle.switchId === 0 && this.motion.state === 'standing' ? this.frame.hands : undefined
       const limits = hands ? coverLimits(hands) : limitsOf(loaded.pose)
       air ? clampPose(core, AIR_LIMITS) : this.performer.limitPose(core, this.frameTime, limits, this.counterRoll, !front && loaded.pose === 'standing')
-      const change = this.crossfader.layers
-      const role = change?.top === loaded.model ? 'over' : change?.below === loaded.model ? 'under' : 'alone'
-      this.handover.write(core, loaded.model, role, this.frameTime, places)
+      this.handover.write(core, loaded.model, this.frameTime, places)
       if (hands) {
         writeStandingHands(core, hands)
         clampPose(core, limits)

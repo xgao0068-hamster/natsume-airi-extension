@@ -37,7 +37,7 @@ import { createGroove } from './groove'
 import { DAY_TINT } from './light'
 import { createSpeedLines } from './speed-lines'
 import { createShadowFade } from './shadow'
-import { Crossfader, TURN_RISE_MS } from './crossfade'
+import { TURN_RISE_MS } from './crossfade'
 import { IDENTITY } from './figure-motion'
 import { createHandover } from './handover'
 import { createHairSwing } from './hair-swing'
@@ -45,7 +45,6 @@ import { CALM_MS, CALM_PX_PER_SECOND } from './motion-speed'
 import { createSoftBody } from './soft'
 import { createMask } from './hit-mask'
 import { createPerformer } from './performer'
-import { OpacityFilter } from './opacity-filter'
 import { createPoseMotion } from './pose-motion'
 import { SymbolView } from './symbol-view'
 import { createSymbols } from './symbols'
@@ -95,11 +94,10 @@ export abstract class StageState {
   protected wantedPose: PoseId = 'standing'
   protected anchors: PoseAnchors | undefined
   protected geometry: PoseGeometry | undefined
-  protected readonly crossfader = new Crossfader<Model>(new OpacityFilter())
   /** Carries the previous drawing into the next pose. See `handover.ts`. */
   protected readonly handover = createHandover<Model>()
   /** Keep drawing the old model until both the head limits and the blink are ready. */
-  protected awaiting: { loaded: Loaded, crossfadeMs: number, at: number, lead: number } | undefined
+  protected awaiting: { loaded: Loaded, at: number, lead: number } | undefined
   protected swapAt = Number.NEGATIVE_INFINITY
   protected swapDown = 0
   /** Until then, a change of model belongs to a throw, and is quick. */
@@ -259,7 +257,7 @@ export abstract class StageState {
     const moving = {
       airborne: !still,
       speech: this.speech !== undefined,
-      crossfade: this.crossfader.fading || !!this.awaiting,
+      swap: !!this.awaiting,
       performance: this.frame.busy === 'full',
       idleMotion: this.frame.busy === 'idle',
       drawnFace: this.drawnFace.moving,

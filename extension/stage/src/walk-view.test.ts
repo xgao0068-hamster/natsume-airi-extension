@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 import { WALK } from '../../body/walk'
-import { Crossfader } from './crossfade'
+import { showOnly } from './crossfade'
 import { createDeform, deformSpecOf, figureTransform, keepInWindow, transformPoint } from './figure-motion'
 import { createMultiAngleSelector, parseMultiAngleManifest, runAngleTurn } from './multi-angle'
-import { createWalkView, WALK_VIEW, walkFadeMs, writeWalkBody, writeWalkStep } from './walk-view'
+import { createWalkView, WALK_VIEW, writeWalkBody, writeWalkStep } from './walk-view'
 
 function core(ids: string[]) {
   const values = new Map<string, number>()
@@ -50,17 +50,16 @@ function lookAtStep(phase: number, loop: boolean, pace: 'usual' | 'hurry' | 'sle
 
 /**
  * A walk to the right as the scene runs its turn, with a stand-in for the load of the three-quarter model: what
- * the walk asks for goes to the selector of the art, a direction shows when its model is there, and the
- * crossfader changes to it. It gives the changes, and for how long two models were on the screen.
+ * the walk asks for goes to the selector of the art, and a direction shows when its model is there, with a
+ * cut. It gives the changes, and for how long two models were on the screen.
  */
 async function turnToRight(load34: () => Promise<void>, lateAt?: { at: number, arrive: () => void }) {
   const file = new URL('../models/natsume/standing/multi-angle-switch.json', import.meta.url)
   const manifest = parseMultiAngleManifest(JSON.parse(readFileSync(file, 'utf8')))
   const suite = { selector: createMultiAngleSelector(manifest) }
-  const layers = new Map(manifest.angles.map(angle => [angle.yawDeg, { yawDeg: angle.yawDeg, visible: angle.yawDeg === 0, filters: undefined as unknown, deltaTime: 0 }]))
-  const fader = new Crossfader({ opacity: 0, resolution: 1, destroy: () => {} })
+  const layers = new Map(manifest.angles.map(angle => [angle.yawDeg, { yawDeg: angle.yawDeg, visible: angle.yawDeg === 0, deltaTime: 0 }]))
   const view = createWalkView()
-  const changes: Array<{ from: number, to: number, fadeMs: number }> = []
+  const changes: Array<{ from: number, to: number }> = []
   let shown = layers.get(0)!
   let asked: number | undefined
   let twoMs = 0
@@ -84,9 +83,8 @@ async function turnToRight(load34: () => Promise<void>, lateAt?: { at: number, a
           if (suite.selector.current !== angle || angle.yawDeg === shown.yawDeg)
             return
           const next = layers.get(angle.yawDeg)!
-          const fadeMs = walkFadeMs(true, manifest.crossfadeMs, Math.abs(angle.yawDeg - shown.yawDeg))
-          changes.push({ from: shown.yawDeg, to: angle.yawDeg, fadeMs })
-          fader.start(next, [...layers.values()].filter(layer => layer.visible), fadeMs, 1)
+          changes.push({ from: shown.yawDeg, to: angle.yawDeg })
+          showOnly(next, [...layers.values()].filter(layer => layer.visible))
           shown = next
         },
       })
@@ -94,7 +92,6 @@ async function turnToRight(load34: () => Promise<void>, lateAt?: { at: number, a
     await new Promise(resolve => setTimeout(resolve, 0))
     if ([...layers.values()].filter(layer => layer.visible).length > 1)
       twoMs += 10
-    fader.step(10)
   }
   return { changes, twoMs }
 }
@@ -107,7 +104,7 @@ describe('the turn of a walk', () => {
       view.set(dir, 0, 0, 0)
       const turn = run(view, 0, 1000)
       expect(turn.map(step => step.yaw)).toEqual([dir * 45, dir * 90])
-      expect(turn[1]!.at + WALK_VIEW.fadeMs).toBeLessThan(WALK_VIEW.leadMs)
+      expect(turn[1]!.at + 50).toBeLessThan(WALK_VIEW.leadMs)
       expect(view.turning).toBe(false)
     }
   })
@@ -147,7 +144,7 @@ describe('the turn of a walk', () => {
     view.set(-1, 0, 0, 1000)
     const turn = run(view, 1000, 2000)
     expect(turn.map(step => step.yaw)).toEqual([45, 0, -45, -90])
-    expect(turn[3]!.at - 1000 + WALK_VIEW.fadeMs).toBeLessThan(WALK_VIEW.leadMs)
+    expect(turn[3]!.at - 1000 + 50).toBeLessThan(WALK_VIEW.leadMs)
   })
 
   it('holds a direction from when it is on the screen, and does not wait for it without end', () => {
@@ -211,7 +208,7 @@ describe('the turn of a walk', () => {
 
   it('goes through the three-quarter model when it is there', async () => {
     const turn = await turnToRight(() => Promise.resolve())
-    expect(turn.changes).toEqual([{ from: 0, to: 45, fadeMs: 0 }, { from: 45, to: 90, fadeMs: 0 }])
+    expect(turn.changes).toEqual([{ from: 0, to: 45 }, { from: 45, to: 90 }])
     expect(turn.twoMs).toBe(0)
   })
 
@@ -219,20 +216,14 @@ describe('the turn of a walk', () => {
     let arrive = () => {}
     const loading = new Promise<void>((resolve) => { arrive = resolve })
     const turn = await turnToRight(() => loading, { at: 700, arrive: () => arrive() })
-    expect(turn.changes).toEqual([{ from: 0, to: 90, fadeMs: 0 }])
+    expect(turn.changes).toEqual([{ from: 0, to: 90 }])
     expect(turn.twoMs).toBe(0)
   })
 
   it('cuts from the front to the side when the three-quarter model does not load', async () => {
     const turn = await turnToRight(() => Promise.reject(new Error('no model')))
-    expect(turn.changes).toEqual([{ from: 0, to: 90, fadeMs: 0 }])
+    expect(turn.changes).toEqual([{ from: 0, to: 90 }])
     expect(turn.twoMs).toBe(0)
-  })
-
-  it('takes at most 50 ms for each of its changes', () => {
-    expect(walkFadeMs(true, 90)).toBe(50)
-    expect(walkFadeMs(true, 40)).toBe(40)
-    expect(walkFadeMs(false, 90)).toBe(90)
   })
 })
 

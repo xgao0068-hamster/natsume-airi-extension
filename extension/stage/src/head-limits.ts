@@ -30,7 +30,7 @@ export function createHeadLimits() {
   let follow = 0
 
   return (core: HandoverCore, nowMs: number, limits: Limits | undefined, balance?: number): void => {
-    // Two models in a fade share one head. Only the first advances the clock.
+    // A second call at the same time moves nothing.
     const dt = last === undefined ? 1 / 60 : Math.max(0, Math.min(0.1, (nowMs - last) / 1000))
     last = nowMs
     const ease = 1 - Math.exp(-dt / EASE_S)

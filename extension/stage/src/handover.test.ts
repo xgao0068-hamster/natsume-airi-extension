@@ -1,5 +1,5 @@
 import type { GestureName } from '../../shared/performances'
-import type { ChangeRole, HandoverCore } from './handover'
+import type { HandoverCore } from './handover'
 import type { PoseId } from './pose'
 
 import { readdirSync, readFileSync } from 'node:fs'
@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { Crossfader } from './crossfade'
+import { showOnly } from './crossfade'
 import { clampPose, limitsOf } from './gesture'
 import { createHandover, headLimits, HEAD_EASE_DEG_PER_MS, placesOf, RELEASE_MS, SHARED_PARAMETERS, sharesPlace } from './handover'
 
@@ -15,8 +15,6 @@ const HANDS: readonly GestureName[] = ['giggle', 'shush', 'readPaper', 'holdTea'
 const HEAD = ['ParamAngleX', 'ParamAngleY', 'ParamAngleZ']
 /** The frame of 60 Hz. */
 const FRAME_MS = 1000 / 60
-/** Exercise the nonzero fade path as well as the shipped cuts. */
-const FADE_MS = 150
 /** Two angles this near to each other show as one head, in degrees. */
 const SAME = 0.01
 
@@ -26,7 +24,6 @@ function model(pose: PoseId, own: Record<string, number>) {
     pose,
     own,
     visible: false,
-    filters: null as unknown,
     deltaTime: 0,
     shown: {} as Record<string, number>,
   }
@@ -34,24 +31,22 @@ function model(pose: PoseId, own: Record<string, number>) {
 }
 type Fake = ReturnType<typeof model>
 
-/** The frames of the scene: the bound on the head, then each visible model, the one below first. */
+/** The frames of the scene: the bound on the head, then the one model on the screen, which changes with a cut. */
 function scene(first: Fake) {
   const handover = createHandover<Fake>()
-  const crossfader = new Crossfader<Fake>({ opacity: 0, resolution: 1, destroy: () => {} })
   let shown = first
-  let below: Fake | undefined
   let wanted = first
   let now = 0
   first.visible = true
 
-  const draw = (layer: Fake, role: ChangeRole): void => {
+  const draw = (layer: Fake): void => {
     const values = { ...layer.own }
     const core: HandoverCore = {
       getParameterValueById: id => values[id] ?? 0,
       setParameterValueById: (id, value) => { values[id] = value },
     }
     clampPose(core, limitsOf(layer.pose))
-    handover.write(core, layer, role, now)
+    handover.write(core, layer, now)
     layer.shown = values
   }
 
@@ -59,25 +54,19 @@ function scene(first: Fake) {
     want(layer: Fake): void {
       wanted = layer
     },
-    /** One frame. It returns the two models while both are on the screen. */
-    frame(): { below: Fake, top: Fake } | undefined {
+    /** One frame. In the frame of a cut, it returns the model that she left. */
+    frame(): Fake | undefined {
       now += FRAME_MS
+      let left: Fake | undefined
       if (wanted !== shown && (limitsOf(wanted.pose) === undefined || handover.fits(headLimits(wanted.pose)))) {
-        below = shown
+        left = shown
         shown = wanted
         handover.begin()
-        crossfader.start(shown, [below], FADE_MS, 1)
+        showOnly(shown, [left])
       }
       handover.ease(headLimits(wanted.pose, shown.pose), FRAME_MS)
-      crossfader.step(FRAME_MS)
-      const change = crossfader.layers
-      if (change) {
-        draw(change.below, 'under')
-        draw(change.top, 'over')
-        return change
-      }
-      draw(shown, 'alone')
-      return undefined
+      draw(shown)
+      return left
     },
   }
 }
@@ -86,29 +75,32 @@ function scene(first: Fake) {
 const AWAY = { ParamAngleX: 24, ParamAngleY: -17, ParamAngleZ: 11, ParamBodyAngleX: 3, ParamBodyAngleY: -2, ParamBodyAngleZ: 1.5, ParamBreath: 0.9, ParamArmLSwing: 0.4, ParamEyeLOpen: 1, ParamEyeROpen: 1 }
 const OTHER = { ParamAngleX: -1.5, ParamAngleY: 1.7, ParamAngleZ: -2.3, ParamBodyAngleX: -1, ParamBodyAngleY: 1.2, ParamBodyAngleZ: -0.4, ParamBreath: 0.1, ParamArmLSwing: -0.2, ParamEyeLOpen: 0.2, ParamEyeROpen: 0.2 }
 
-/** Runs frames, and holds each pair that is on the screen at once to the same angles. It returns their count. */
+/**
+ * Runs frames. It holds the head of the model on the screen to its limits, and the model of each cut to the angles of
+ * the one that she left, apart from the eyes. It returns the count of cuts.
+ */
 function run(frames: number, stage: ReturnType<typeof scene>, watch: Fake[], seen: number[][]): number {
-  let both = 0
+  let cuts = 0
   for (let index = 0; index < frames; index += 1) {
-    const change = stage.frame()
-    const front = change?.top ?? watch.find(layer => layer.visible)!
+    const left = stage.frame()
+    const visible = watch.filter(layer => layer.visible)
+    expect(visible).toHaveLength(1)
+    const front = visible[0]!
     seen.push(SHARED_PARAMETERS.map(id => front.shown[id] ?? 0))
-    if (!change)
-      continue
-    both += 1
-    for (const id of SHARED_PARAMETERS)
-      expect(Math.abs((change.top.shown[id] ?? 0) - (change.below.shown[id] ?? 0)), id).toBeLessThanOrEqual(SAME)
-    for (const layer of [change.below, change.top]) {
-      for (const [id, most] of Object.entries(limitsOf(layer.pose) ?? {})) {
-        if (HEAD.includes(id))
-          expect(Math.abs(layer.shown[id]!), `${layer.pose} ${id}`).toBeLessThanOrEqual(most + SAME)
-      }
+    for (const [id, most] of Object.entries(limitsOf(front.pose) ?? {})) {
+      if (HEAD.includes(id))
+        expect(Math.abs(front.shown[id]!), `${front.pose} ${id}`).toBeLessThanOrEqual(most + SAME)
     }
+    if (!left)
+      continue
+    cuts += 1
+    for (const id of SHARED_PARAMETERS.filter(id => !id.startsWith('ParamEye')))
+      expect(Math.abs((front.shown[id] ?? 0) - (left.shown[id] ?? 0)), id).toBeLessThanOrEqual(SAME)
   }
-  return both
+  return cuts
 }
 
-/** The most that the head of the picture on top moves from one frame to the next, in degrees. */
+/** The most that the head of the picture moves from one frame to the next, in degrees. */
 function step(seen: number[][]): number {
   let most = 0
   for (let index = 1; index < seen.length; index += 1) {
@@ -119,7 +111,7 @@ function step(seen: number[][]): number {
 }
 
 describe('the change into and out of a gesture (PRO-1258)', () => {
-  it.each(HANDS)('%s: both heads and bodies are at the same angles for as long as both show, in and out', (name) => {
+  it.each(HANDS)('%s: the model of a cut takes the head and the body of the one before, in and out', (name) => {
     const standing = model('standing', AWAY)
     const gesture = model(name, OTHER)
     const stage = scene(standing)
@@ -127,7 +119,7 @@ describe('the change into and out of a gesture (PRO-1258)', () => {
 
     run(5, stage, [standing], seen)
     stage.want(gesture)
-    expect(run(60, stage, [standing, gesture], seen)).toBeGreaterThan(5)
+    expect(run(60, stage, [standing, gesture], seen)).toBe(1)
     // Afterwards it is where its own motion puts it, inside its limits.
     for (const id of SHARED_PARAMETERS) {
       const most = limitsOf(name)?.[id]
@@ -136,7 +128,7 @@ describe('the change into and out of a gesture (PRO-1258)', () => {
     }
 
     stage.want(standing)
-    expect(run(60, stage, [standing, gesture], seen)).toBeGreaterThan(5)
+    expect(run(60, stage, [standing, gesture], seen)).toBe(1)
     for (const id of SHARED_PARAMETERS)
       expect(standing.shown[id], id).toBeCloseTo((AWAY as Record<string, number>)[id] ?? 0, 6)
 
@@ -154,22 +146,22 @@ describe('the change into and out of a gesture (PRO-1258)', () => {
     stage.want(stretch)
     run(60, stage, [standing, stretch], seen)
     stage.want(hush)
-    expect(run(60, stage, [stretch, hush], seen)).toBeGreaterThan(5)
+    expect(run(60, stage, [stretch, hush], seen)).toBe(1)
   })
 
-  it('turns back in the middle of a change with no difference between the two', () => {
+  it('turns back right after a cut with no difference between the two', () => {
     const standing = model('standing', AWAY)
     const gesture = model('giggle', OTHER)
     const stage = scene(standing)
     const seen: number[][] = []
     run(5, stage, [standing], seen)
     stage.want(gesture)
-    // On to the first frame in which the two do fade.
+    // On to the frame of the cut.
     let frames = 0
     while (!stage.frame())
       expect(frames += 1, 'the change starts').toBeLessThan(60)
     stage.want(standing)
-    expect(run(60, stage, [standing, gesture], seen)).toBeGreaterThan(5)
+    expect(run(60, stage, [standing, gesture], seen)).toBe(1)
   })
 
   it('starts at once when the head is inside already, and soon when it is not', () => {
@@ -196,7 +188,6 @@ describe('the change into and out of a gesture (PRO-1258)', () => {
     expect(headLimits('standing', 'standing')).toBeUndefined()
     expect(headLimits('bigStretch', 'standing', 'shush')).toEqual({ ParamAngleX: 6, ParamAngleY: 6, ParamAngleZ: 6 })
     expect(headLimits('holdTea')).toEqual({ ParamAngleX: 6, ParamAngleY: 8, ParamAngleZ: 6 })
-    expect(RELEASE_MS).toBeGreaterThan(FADE_MS)
   })
 })
 
@@ -218,14 +209,14 @@ describe('a solid handover (PRO-1435)', () => {
       handover.write({
         getParameterValueById: id => shown[id] ?? 0,
         setParameterValueById: (id, next) => { shown[id] = next },
-      }, key, 'alone', now, placesOf([hair, skirt], shared))
+      }, key, now, placesOf([hair, skirt], shared))
       return [shown.ParamAngleX, shown.ParamEyeLOpen, shown[hair], shown[skirt]]
     }
     write(from, 0, true, 'ParamFront_a', 1)
-    handover.begin(true)
+    handover.begin()
     expect(write(to, 16, true, 'ParamFront_b', 0)).toEqual([1, 0, 1, 1])
     expect(write(to, 16 + RELEASE_MS / 2, true, 'ParamFront_b', 0)).toEqual([0.5, 0, 0.5, 0.5])
-    handover.begin(true)
+    handover.begin()
     expect(write(from, 240, false, 'ParamFront_c', 0)).toEqual([0, 0, 0.5, 0.5])
     expect(write(from, 240 + RELEASE_MS, false, 'ParamFront_c', 0)).toEqual([0, 0, 0, 0])
   })
@@ -245,28 +236,28 @@ describe('the hair at a change into and out of a gesture (PRO-1258)', () => {
     expect(hair(places).map(place => place.id)).not.toEqual(hair(standing).map(place => place.id))
   })
 
-  it('gives the model on top the bangs and the simulated clothes of the one below, and lets go of them after', () => {
+  it('gives the new model the bangs and the simulated clothes of the one before, and lets go of them after', () => {
     const handover = createHandover<object>()
     const lower = {}
     const upper = {}
     const below = placesOf(['ParamFront_aaaaaa_1', 'ParamBack_bbbbbb_1', 'm36_simulation_ParamSimpresettop_1_3f721d413b'])
     const top = placesOf(['ParamFront_cccccc_1', 'ParamBack_dddddd_1', 'ParamBack_eeeeee_1', 'm37_simulation_ParamSimpresettop_1_0a1b2c3d4e'])
-    const write = (values: Record<string, number>, key: object, role: ChangeRole, nowMs: number, places: ReturnType<typeof placesOf>) => {
+    const write = (values: Record<string, number>, key: object, nowMs: number, places: ReturnType<typeof placesOf>) => {
       const shown = { ...values }
-      handover.write({ getParameterValueById: id => shown[id] ?? 0, setParameterValueById: (id, value) => { shown[id] = value } }, key, role, nowMs, places)
+      handover.write({ getParameterValueById: id => shown[id] ?? 0, setParameterValueById: (id, value) => { shown[id] = value } }, key, nowMs, places)
       return shown
     }
     const own = { ParamFront_cccccc_1: -0.5, ParamBack_dddddd_1: 0.2, ParamBack_eeeeee_1: 0.3, m37_simulation_ParamSimpresettop_1_0a1b2c3d4e: -0.1 }
 
+    write({ ParamFront_aaaaaa_1: 0.7, ParamBack_bbbbbb_1: 0.9, m36_simulation_ParamSimpresettop_1_3f721d413b: 0.4 }, lower, 0, below)
     handover.begin()
-    write({ ParamFront_aaaaaa_1: 0.7, ParamBack_bbbbbb_1: 0.9, m36_simulation_ParamSimpresettop_1_3f721d413b: 0.4 }, lower, 'under', 0, below)
-    const faded = write(own, upper, 'over', 0, top)
-    expect(faded.ParamFront_cccccc_1).toBe(0.7)
-    expect(faded.m37_simulation_ParamSimpresettop_1_0a1b2c3d4e).toBe(0.4)
+    const cut = write(own, upper, 0, top)
+    expect(cut.ParamFront_cccccc_1).toBe(0.7)
+    expect(cut.m37_simulation_ParamSimpresettop_1_0a1b2c3d4e).toBe(0.4)
     // Another number of locks: there is no telling which is which.
-    expect([faded.ParamBack_dddddd_1, faded.ParamBack_eeeeee_1]).toEqual([0.2, 0.3])
+    expect([cut.ParamBack_dddddd_1, cut.ParamBack_eeeeee_1]).toEqual([0.2, 0.3])
 
-    const after = write(own, upper, 'alone', RELEASE_MS, top)
+    const after = write(own, upper, RELEASE_MS, top)
     expect(after.ParamFront_cccccc_1).toBe(-0.5)
   })
 })

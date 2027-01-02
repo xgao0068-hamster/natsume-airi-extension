@@ -47,16 +47,6 @@ export const AIR_LIMITS: Readonly<Record<string, number>> = Object.freeze({
   ParamBodyAngleZ: 3.5,
 })
 
-/** The longest a change between two of these models takes. Longer, and two pairs of feet and two skirts show. */
-export const AIR_FADE_MS = 50
-/** The changes of a throw: picked up to thrown, thrown to falling, falling to landing, and landing to standing. */
-const AIR_CHANGES: ReadonlyArray<readonly [PoseId, PoseId]> = [['carry', 'toss_up'], ['toss_up', 'fall_flail'], ['fall_flail', 'land_cushion'], ['land_cushion', 'standing']]
-
-/** How long a change from one pose to another takes, of the time that it would take. */
-export function airFadeMs(from: PoseId | undefined, to: PoseId, usualMs: number): number {
-  return AIR_CHANGES.some(([before, after]) => before === from && after === to) ? Math.min(usualMs, AIR_FADE_MS) : usualMs
-}
-
 export function airPoseOf(art: ArtPhase): AirPoseId {
   return art === 'fall' ? 'fall_flail' : art === 'land' ? 'land_cushion' : 'toss_up'
 }
@@ -245,7 +235,7 @@ function land({ sinceMs, ms, speed }: NonNullable<AirSense['land']>): AirWrite {
 
 /**
  * Plays the three poses over one flight after another. `step` takes a frame of the flight and gives what each
- * model gets: the one that fades out keeps what it had, so that it does not snap back while it can still be seen.
+ * model gets: the one that she is about to leave keeps what it had, so that it does not snap back before the cut.
  */
 export function createAirMotion() {
   let pose: AirPoseId | undefined

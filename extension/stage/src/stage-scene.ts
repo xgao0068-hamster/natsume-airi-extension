@@ -73,7 +73,7 @@ export type { BodyShape, StageSceneOptions } from './stage-types'
  * (the front only for each). The suite of a gesture loads when she does it and is released after a while, and so
  * do the three of the air, which load as she is picked up. The standing front loads first, and the page is ready after it. The carried
  * and the sit pose load next in the background, then the other standing directions, and each model gets its
- * texture on the graphics card at once. So a change of pose is a crossfade between models that are ready.
+ * texture on the graphics card at once. So a change of pose is a cut to a model that is ready.
  */
 
 /** The names of what is true of these, for the account of `stage-stats`. */
@@ -81,7 +81,7 @@ function reasonsOf(moving: Readonly<Record<string, boolean>>): string[] {
   return Object.keys(moving).filter(name => moving[name])
 }
 /**
- * Room for the standing directions, carried pose, seated pose, curtsy, two gestures (one fades into the next), and
+ * Room for the standing directions, carried pose, seated pose, curtsy, two gestures (one follows the other), and
  * the three poses of the air in one Cubism heap.
  */
 const cubismHeapBytes = 160 * 1024 * 1024
@@ -424,7 +424,6 @@ export class StageScene extends StageLoading {
     if (this.destroyed || !applyResolution(this.app.renderer, resolution, this.size))
       return
     this.resolution = resolution
-    this.crossfader.setResolution(resolution)
     this.app.render()
     this.drawSymbols()
   }
@@ -445,7 +444,7 @@ export class StageScene extends StageLoading {
     this.performer.setSpeaking(this.speech !== undefined)
     const side = this.groove.armSide(now)
     const dance = side !== undefined && !this.gameMode && canRaiseHands(this.motion.state, this.standingYaw(),
-      this.suite?.selector.current.switchId === 0, this.walkView.walking || this.walkView.turning || this.crossfader.fading || !!this.awaiting)
+      this.suite?.selector.current.switchId === 0, this.walkView.walking || this.walkView.turning || !!this.awaiting)
     this.frame = this.performer.step(now, dance ? side : undefined)
     if (this.turnAfterHands && !this.frame.hands)
       this.turnToYaw()
@@ -526,7 +525,6 @@ export class StageScene extends StageLoading {
     this.skirtBlend.step(this.skirtOn && !this.calm && this.rates.extras, this.frameTime)
     for (const model of this.visibleModels())
       model.update(deltaMS)
-    this.updateCrossfade(deltaMS)
     this.restWalk()
     this.applyFigure()
     let done = this.meter.start('cloth')
@@ -613,7 +611,7 @@ export class StageScene extends StageLoading {
       return
     if (!BLINK_ACTIONS.includes(name))
       this.actionTicket += 1
-    const turning = this.walkView.walking || this.walkView.turning || this.crossfader.fading || !!this.awaiting
+    const turning = this.walkView.walking || this.walkView.turning || !!this.awaiting
     // An answer to you does not wait for the turn back from a walk: a gesture has the front only.
     if (!idle && !BLINK_ACTIONS.includes(name) && !this.walkView.walking && this.walkView.turning) {
       const now = performance.now()
@@ -793,7 +791,7 @@ export class StageScene extends StageLoading {
 
   /** The step goes back to both feet together only when her side is off the screen, or stays for something else. */
   private restWalk(): void {
-    if (this.walkView.walking || this.walkView.turning || this.crossfader.fading)
+    if (this.walkView.walking || this.walkView.turning)
       return
     const shown = this.shown
     if (!shown || !isSide(shown) || this.shownYaw() === shown.angle.yawDeg)
@@ -894,7 +892,6 @@ export class StageScene extends StageLoading {
     window.removeEventListener(TEXTURE_EVENT, this.onTexture)
     window.removeEventListener(STATS_EVENT, this.onStats)
     this.loop.stop()
-    this.crossfader.dispose()
     this.suite = undefined
     this.otherSuites.clear()
     this.gestureLoads.clear()

@@ -83,8 +83,6 @@ export const GESTURE_SETTLE_MS = 100
  * She presses down and blinks, changes pose with her eyes shut, then springs back up.
  */
 export const SWAP_DOWN_MS = GESTURE_SETTLE_MS
-/** A solid cut at the bottom of the dip. */
-export const SWAP_FADE_MS = 0
 /** How far down her upper body goes, as a share of her height. */
 export const SWAP_SINK = 0.03
 /** Leave time for a slow frame and for the head to settle inside the limits of a gesture. */

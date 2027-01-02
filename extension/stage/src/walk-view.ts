@@ -16,8 +16,6 @@ export const WALK_VIEW = Object.freeze({
   turnHoldMs: 120,
   /** A direction that is slow to show is waited for this long at most. */
   turnWaitMs: 400,
-  /** The longest that one change of the turn takes. Longer, and two bodies show. */
-  fadeMs: 50,
   /** After a walk that she ended herself, she stands on her side this long before she turns back. */
   settleMs: 120,
   /** The body steps off this long after the walk is asked for, as `WALK.lead` of the body has it. */
@@ -80,17 +78,6 @@ export interface WalkLook {
   /** The speed of her window, in points per second. */
   speed: number
   walking: boolean
-}
-
-/**
- * How long a change of model takes. One of the turn of a walk takes at most `fadeMs`. One that leaves a
- * direction out, as when the three-quarter model is not there, is a cut, with her eyes shut over it: a front and
- * a side are never on the screen together.
- */
-export function walkFadeMs(ofWalk: boolean, usualMs: number, turnedDeg = 0): number {
-  if (!ofWalk)
-    return usualMs
-  return turnedDeg > WALK_VIEW.turnStepDeg ? 0 : Math.min(usualMs, WALK_VIEW.fadeMs)
 }
 
 function smooth(value: number): number {

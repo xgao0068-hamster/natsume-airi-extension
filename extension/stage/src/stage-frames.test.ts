@@ -4,7 +4,6 @@ import { FRAME_EVENT, STATS_EVENT } from './frame-stats'
 import { StageScene } from './stage-scene'
 
 vi.mock('pixi-live2d-display/cubism4', () => ({}))
-vi.mock('./opacity-filter', () => ({ OpacityFilter: class {} }))
 
 afterEach(() => vi.unstubAllGlobals())
 
