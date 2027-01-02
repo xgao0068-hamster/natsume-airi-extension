@@ -392,6 +392,21 @@ describe('a line of once a day that full screen holds', () => {
     t.pass(5, WORK)
     expect(t.said()).toMatchObject([{ kind: 'greet' }])
     expect(t.stored.state.greetDay).toBe('2026-11-02')
+    // Marked, taken back while it was held, and marked again when it was said.
+    expect(t.of('desk.mark').filter(m => m.key === 'greetDay').map(m => m.value)).toEqual(['2026-11-02', '', '2026-11-02'])
+  })
+
+  it('keeps the day of the unlock for a greeting that is said after 4 in the morning', () => {
+    // The day of the greeting changes at 4.
+    const t = rig({ now: at(3, 50), items: ['unlock', 'meal'] })
+    t.main({ fullscreen: true })
+    t.away(120)
+    t.pass(5, WORK)
+    t.pass(15 * 60, WORK)
+    t.main()
+    t.pass(10, WORK)
+    expect(t.said()).toMatchObject([{ kind: 'greet' }])
+    expect(t.of('desk.mark').filter(m => m.key === 'greetDay').map(m => m.value)).toEqual(['2026-11-01', '', '2026-11-01'])
   })
 
   it('greets at the next return when the held one is over', () => {
@@ -403,6 +418,8 @@ describe('a line of once a day that full screen holds', () => {
     t.away(120)
     t.pass(5, WORK)
     expect(t.said()).toMatchObject([{ kind: 'greet' }])
+    // The held one marked and took back. The next one marks one time.
+    expect(t.of('desk.mark').filter(m => m.key === 'greetDay').map(m => m.value)).toEqual(['2026-11-02', '', '2026-11-02'])
   })
 
   it('counts the question about the meal only when it was said', () => {

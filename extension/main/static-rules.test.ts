@@ -100,7 +100,8 @@ describe('the extension does not speak into the chat for you (PRO-1600)', () => 
     expect(submitters).toEqual(['main-layer.ts'])
     const layer = code(files.find(file => file.name === 'main-layer.ts')!.text)
     expect(layer.match(/\.submit\(/g)).toHaveLength(1)
-    expect(layer).toContain('onAsk: (question, tell) => this.asks.submit(question, tell)')
+    // The first thing that `onAsk` does: nothing can change `question` before it is handed over.
+    expect(layer).toMatch(/\bonAsk: \(question, tell\) => \{\s*const cancel = this\.asks\.submit\(question, tell\)\n/)
   })
 })
 
