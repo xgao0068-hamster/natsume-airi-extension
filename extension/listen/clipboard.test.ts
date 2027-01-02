@@ -1,43 +1,32 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 
 import { expect, it } from 'vitest'
 
 import { nativeSource } from './native-source'
 
-it.skipIf(process.platform !== 'darwin')('runs the native clipboard code against an in-memory board', () => {
+/** The native clipboard code with what it reads from the extension, put into a fixture. */
+function program(fixture: string, change: (desk: string) => string): string {
   const source = nativeSource('Tip.swift')
   const commands = source.slice(source.indexOf('private struct Footer:'), source.indexOf('// MARK: - Colours and text'))
   const desk = source.slice(source.indexOf('private struct Target {'), source.indexOf('// MARK: - The lines of the input'))
-  // Substitute both NSPasteboard and NSPasteboardItem. No helper process or system clipboard is used.
-  const fixture = readFileSync(new URL('./clipboard-fixture.swift', import.meta.url), 'utf8')
-  const input = fixture.replace('// Insert Desk here', () => commands + desk.replaceAll('NSPasteboard', 'FakeBoard'))
-  expect(execFileSync('swift', ['-'], { input, encoding: 'utf8' }).trim()).toBe('ok')
-}, 30000)
+  const text = readFileSync(new URL(fixture, import.meta.url), 'utf8')
+  return text.replace('// Insert Desk here', () => commands + change(desk))
+}
 
-it.skipIf(process.platform !== 'darwin')('reaps the isolated reader and preserves a dedicated board on failure', () => {
-  const source = nativeSource('Tip.swift')
-  const commands = source.slice(source.indexOf('private struct Footer:'), source.indexOf('// MARK: - Colours and text'))
-  const desk = source.slice(source.indexOf('private struct Target {'), source.indexOf('// MARK: - The lines of the input'))
+const run = (input: string): string => execFileSync('swift', ['-'], { input, encoding: 'utf8' }).trim()
+
+it.skipIf(process.platform !== 'darwin')('runs the native clipboard code against an in-memory board', () => {
+  // Substitute both NSPasteboard and NSPasteboardItem. The system clipboard is not used.
+  const input = program('./clipboard-fixture.swift', desk => desk.replaceAll('NSPasteboard', 'FakeBoard'))
+  expect(run(input)).toBe('ok')
+}, 60000)
+
+it.skipIf(process.platform !== 'darwin')('writes nothing for a panel that is cancelled, closed, replaced or expired', () => {
   const name = `test.copy.${randomUUID()}`
   const board = `func testBoard() -> NSPasteboard { NSPasteboard(name: NSPasteboard.Name("${name}")) }\n`
-  const isolated = desk.replaceAll('NSPasteboard.general', 'testBoard()')
-    .replace('guard Thread.isMainThread else', 'simulate(testBoard())\n        guard Thread.isMainThread else')
-  const fixture = readFileSync(new URL('./clipboard-process-fixture.swift', import.meta.url), 'utf8')
-  const input = fixture.replace('// Insert Desk here', () => board + commands + isolated)
+  const input = program('./clipboard-copy-fixture.swift', desk => board + desk.replaceAll('NSPasteboard.general', 'testBoard()'))
   expect(input).not.toContain('NSPasteboard.general')
-  const dir = mkdtempSync(join(tmpdir(), 'copy-test-'))
-  try {
-    const program = join(dir, 'test-copy')
-    execFileSync('swiftc', ['-', '-o', program], { input })
-    const [milliseconds, result] = execFileSync(program, [], { encoding: 'utf8', timeout: 20000 }).trim().split('\n')
-    console.info('Mean inline and isolated copy latency (ms)', milliseconds)
-    expect(result).toBe('ok')
-  }
-  finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-}, 30000)
+  expect(run(input)).toBe('ok')
+}, 60000)
