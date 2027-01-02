@@ -9,6 +9,7 @@ import { homeBounds } from './geometry'
 import { logLine } from './ports'
 import { PRIORITY } from './triggers'
 import { raycastUse } from './usage'
+import { placeWindow } from './screen-fit'
 
 import { MENU_QUIET } from './main-layer-types'
 import { MainLayerOfficial } from './main-layer-official'
@@ -255,19 +256,21 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
           this.director.trigger('unhushed')
         return
       }
-      case 'size':
+      case 'size': {
         this.dropScrolls()
-        if (command.scale !== this.scale)
-          this.countResize()
+        const before = this.scale
         this.resizeTo(window, command.scale)
+        if (this.scale !== before)
+          this.countResize()
         this.director.trigger('resized')
         return
+      }
       case 'home': {
         this.roaming?.cancel()
         const bounds = homeBounds(this.deps.display.getWorkArea(), this.scale)
         // A body that knows its world moves her there without a jump. Without it the window goes at once.
         if (!this.supervisor || this.lastWorldKey === undefined)
-          window.setBounds(bounds)
+          placeWindow(window, bounds)
         this.supervisor?.send({ v: 1, type: 'body.home', windowX: bounds.x, windowY: bounds.y })
         this.supervisor?.send({ v: 1, type: 'body.stop' })
         return

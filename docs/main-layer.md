@@ -35,6 +35,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `body-child.ts` | The handle of the body process: messages, exit, and how it is ended. |
 | `placement-store.ts` | Reads and encodes the kept size and Dock place. |
 | `screen-size.ts` | The size of each display: the key of a display, and `screen-sizes.json`. |
+| `screen-fit.ts` | The largest size for a display, and where the window was asked to be. |
 | `scroll-size.ts` | A run of scrolls with ⌥ on her, as sizes. |
 | `official-windows.ts` | Hides and restores the official character window. |
 | `official-frames.ts` | The function that counts the frames in the page of the hidden official window. |
@@ -191,7 +192,7 @@ file in the folder of the shared settings.
 `no-model`, `no-session`, or `unknown`. The layer reads it from the stores of the official main page
 (`airi-chat-state.ts`). Only the word leaves the page, and it is not logged.
 
-`size-state` changes nothing and answers `{"v":1,"ok":true,"scale":...}`, her size of now: a scroll and another
+`size-state` changes nothing and answers `{"v":1,"ok":true,"scale":...,"max":...}`, her size of now: a scroll and another
 display change it too. Raycast asks it before "bigger" and "smaller".
 
 `stage-process` changes nothing and answers `{"v":1,"ok":true,"pid":...}`, the process id of the stage page, or
@@ -728,3 +729,12 @@ through until the scrolls stop, and the ones after the first reach what is behin
 
 Each display has a size of its own in `screen-sizes.json`, mode 600. `placement.json` keeps its format, with
 the size of the display that she is on. She takes the size of a display once she rests on it.
+
+Her window is never taller than the work area of the display that has her feet: the largest size is that
+height divided by 520. A scroll, the menu, Raycast, and the slider stop there. The files keep the size that
+was chosen, and `scale` in the main layer is the one that is shown, so a taller display gives the chosen one
+back. A choice at the top does not lower a larger size that was kept. `size-state` answers `max` too.
+
+The system pushes a window down whose top would pass the menu bar, as when she sits high. A new size goes
+around the place that the main layer asked for (`screen-fit.ts`), not around the bottom edge of the pushed
+window.

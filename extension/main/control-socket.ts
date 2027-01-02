@@ -33,6 +33,8 @@ export interface ControlSocketOptions {
   readAiriState?: () => Promise<AiriChatState>
   /** Answers `size-state`. */
   readScale?: () => number | undefined
+  /** The largest size that her display has room for. */
+  readMaxScale?: () => number | undefined
   /** Answers `falls`. Without it the list is empty. */
   readFalls?: () => readonly FallEntry[]
   /** Read-only snapshot shared by both queries. */
@@ -306,7 +308,8 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
         }
         if (parsed.value.type === 'size-state') {
           const scale = options.readScale?.()
-          reply(socket, scale === undefined ? { ok: false, reason: 'not-ready' } : { ok: true, scale })
+          const max = options.readMaxScale?.()
+          reply(socket, scale === undefined ? { ok: false, reason: 'not-ready' } : { ok: true, scale, ...(max === undefined ? {} : { max }) })
           continue
         }
         if (parsed.value.type === 'falls') {

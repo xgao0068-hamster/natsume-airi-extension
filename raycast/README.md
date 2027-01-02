@@ -69,7 +69,8 @@ How the extension talks to the channel is in `docs/main-layer.md` ("The control 
 `show`, `open-settings`, a question, and "Open AIRI" open AIRI by its bundle id when it does not run, wait at most
 20 seconds, and then send one time. When she is not running all the same, the command says so. "Bigger" and "smaller" move one step in the list
 0.6, 0.8, 1, 1.25, 1.5, 2. The extension is asked for her size first (`size-state`), so a scroll or another
-display counts. An extension that does not know the question leaves the last size that was sent from here.
+display counts. The answer also says the largest size that her display has room for: a step above it is that
+size, and at it nothing is sent. An extension that does not know the question leaves the last size that was sent from here.
 `home` does not change the size.
 
 When the extension stopped by itself, `natsume.sock` is gone. `show` then goes to `natsume-wake.sock` in the

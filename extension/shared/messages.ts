@@ -692,7 +692,7 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('subscribe') }),
   /** A question: the answer is `{"v":1,"ok":true,"state":<word>}` with one of `AIRI_CHAT_STATES`. It changes nothing. */
   strictObject({ v: version, type: literal('airi-state') }),
-  /** A question: the answer is `{"v":1,"ok":true,"scale":<number>}`, her size of now. It changes nothing. */
+  /** A question: the answer is `{"v":1,"ok":true,"scale":<number>,"max":<number>}`, her size of now and the largest that her display has room for. It changes nothing. */
   strictObject({ v: version, type: literal('size-state') }),
   /**
    * One question of yours for the official chat. Only Raycast sends it, when you press Return. `text` goes out as

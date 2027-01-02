@@ -84,28 +84,35 @@ export function sayCommand(text: string): ControlCommand {
 export const SIZE_STEPS: readonly number[] = Object.freeze([0.6, 0.8, 1, 1.25, 1.5, 2])
 export const DEFAULT_SCALE = 1
 
-/** The next step above or below the current scale. It is undefined at the end of the list. */
-export function nextScale(current: number, direction: 'bigger' | 'smaller'): number | undefined {
-  if (direction === 'bigger')
-    return SIZE_STEPS.find(step => step > current + 1e-9)
+/**
+ * The next step above or below the current scale. It is undefined at the end of the list, and at `max`, the
+ * largest that her display has room for: a step above that is `max` itself.
+ */
+export function nextScale(current: number, direction: 'bigger' | 'smaller', max = Number.POSITIVE_INFINITY): number | undefined {
+  if (direction === 'bigger') {
+    const step = current < max - 1e-9 ? SIZE_STEPS.find(step => step > current + 1e-9) : undefined
+    return step === undefined ? undefined : Math.min(step, max)
+  }
   return [...SIZE_STEPS].reverse().find(step => step < current - 1e-9)
 }
 
 /**
- * Her size of now: a scroll and another display change it too. With an older extension, or no answer, it is
- * the last one that Raycast sent, else the size that she starts with.
+ * Her size of now: a scroll and another display change it too. `max` is the largest that her display has room
+ * for. With an older extension, or no answer, the size is the last one that Raycast sent, else the size that
+ * she starts with, and no `max` is known.
  */
-export async function currentScale(transport: ControlTransport, lastSent: string | undefined): Promise<number> {
+export async function currentSize(transport: ControlTransport, lastSent: string | undefined): Promise<{ scale: number, max?: number }> {
+  const known = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0
   try {
     const reply = await transport(encodeLine(sizeStateCommand()))
     checkReply(reply)
-    const { scale } = JSON.parse(reply) as { scale?: unknown }
-    if (typeof scale === 'number' && Number.isFinite(scale) && scale > 0)
-      return scale
+    const { scale, max } = JSON.parse(reply) as { scale?: unknown, max?: unknown }
+    if (known(scale))
+      return known(max) ? { scale, max } : { scale }
   }
   catch {}
   const stored = Number(lastSent)
-  return Number.isFinite(stored) && stored > 0 ? stored : DEFAULT_SCALE
+  return { scale: known(stored) ? stored : DEFAULT_SCALE }
 }
 
 /** The line to write on the socket, with its line end. */
