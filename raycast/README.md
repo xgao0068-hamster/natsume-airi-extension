@@ -8,8 +8,8 @@ It takes over the ⌘Space key when the launcher of Hammerspoon is switched off.
 It is a separate Node package (`raycast/package.json`). The pure logic is in `src/lib`; it has no
 Raycast and no React import, so the unit tests of the root project run it (`npm test` in the
 repository root). The files `src/*.tsx` and the small command files only connect the logic to Raycast.
-It shares the words of the `ask` command and the reading of replies with the extension, in `extension/shared`,
-so the folder has to stay inside this repository.
+It shares the words of the `ask` command with the extension, in `extension/shared/ask.ts`, so the folder has to
+stay inside this repository.
 
 ## Commands
 

@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-
 const lib = dirname(fileURLToPath(import.meta.url))
 const src = join(lib, '..')
 
