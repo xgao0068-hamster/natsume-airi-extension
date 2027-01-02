@@ -22,6 +22,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 import { AIRI_CHAT_STATES } from '../shared'
+import { nativeFolder } from '../shared/native'
 import { runProgram } from '../settings/run'
 import { KEY_SERVICES } from '../settings/panel'
 import { createGit } from '../sync/git'
@@ -187,9 +188,10 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   const watchScript = join(paths.extensionDir, 'watch.mjs')
   const listenScript = join(paths.extensionDir, 'listen.mjs')
   const listenFiles = join(support, 'listen-files.json')
-  const windowHelper = join(paths.extensionDir, 'natsume-windows')
-  const senseHelper = join(paths.extensionDir, 'natsume-sense')
-  const playerHelper = join(paths.extensionDir, 'natsume-play')
+  const native = nativeFolder(paths.extensionDir)
+  const windowHelper = join(native, 'natsume-windows')
+  const senseHelper = join(native, 'natsume-sense')
+  const playerHelper = join(native, 'natsume-play')
   const voiceSettings = join(support, 'voice.json')
   /** A small file of the extension, which only you can read. */
   const writePrivate = async (path: string, text: string): Promise<void> => {
@@ -619,6 +621,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     socketPath: join(support, 'natsume.sock'),
     wakeSocketPath: join(support, 'natsume-wake.sock'),
     readText: path => readFile(path, 'utf8'),
+    installFolder: paths.extensionDir,
     checkAssets: async () => ({
       stage: await exists(stageHtml) && await exists(stagePreload),
       body: await exists(bodyScript),

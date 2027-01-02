@@ -58,11 +58,15 @@ export async function readHostConfig(path: string): Promise<{ exists: boolean, c
   return { exists: true, config: result.output as HostConfig }
 }
 
-/** Marks one extension as known and enabled. Entries of other extensions stay as they are. */
+/**
+ * Marks one extension as known, enabled, and reloaded when its manifest changes, so that a new version needs no
+ * restart. Entries of other extensions stay as they are.
+ */
 export function withExtensionEnabled(config: HostConfig, id: string, manifestPath: string): HostConfig {
   return {
     ...config,
     enabled: config.enabled.includes(id) ? [...config.enabled] : [...config.enabled, id],
+    autoReload: config.autoReload.includes(id) ? [...config.autoReload] : [...config.autoReload, id],
     known: { ...config.known, [id]: { ...config.known[id], path: manifestPath } },
   }
 }

@@ -186,11 +186,15 @@ with `not-ready` while her page loads.
 `open-settings` opens the settings window. `setting-set` changes values in the file of the settings, which is in
 the folder of the shared settings.
 
-`status` changes nothing and answers whether she is busy now:
-`{"v":1,"ok":true,"speaking":false,"dictating":false,"mic":false,"meeting":false,"game":false,"parts":[...]}`.
-`release:switch` asks it before it restarts AIRI. `parts` are the parts of her work that run now (`moved.ts`).
-`dictating` and `mic` are left out while listening does not run, and `meeting` and `game` while nothing watches
-for them, so that the sender does not read "no" where nothing looked.
+`status` changes nothing and answers what runs now and whether she talks:
+`{"v":1,"ok":true,"folder":...,"parts":[...],"speaking":false,"dictating":false}`.
+`folder` is the version folder that this copy of the extension runs from, and `parts` are the parts of her work
+that run now (`moved.ts`). `dictating` is left out while listening does not run. The release commands ask it to
+wait while she talks, and to see that the new version is the one that answers.
+
+`swap` says that the version is about to be changed: `{"v":1,"type":"swap"}`. For the next 10 seconds a stop of
+the extension leaves the official character window hidden and does not touch the chat window, and the next
+version takes that hidden window over. Without it, a stop brings the window back as always.
 
 `airi-state` changes nothing and answers `{"v":1,"ok":true,"state":...}` with one word: `idle`, `answering`,
 `no-model`, `no-session`, or `unknown`. The layer reads it from the stores of the official main page

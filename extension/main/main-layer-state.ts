@@ -98,6 +98,8 @@ export abstract class MainLayerState {
   /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */
   protected speechSource: 'answer' | 'control' | undefined
   protected disposed = false
+  /** Until then a stop is for the next version (`swap`). */
+  protected swapUntil = 0
   /** The settings, when they are moved here. */
   protected settings: Settings | undefined
   protected speech: Speech | undefined

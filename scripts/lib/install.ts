@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { cp, lstat, mkdir, opendir, readFile, readlink, realpath, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, opendir, readFile, readlink, realpath, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { EXTENSION_ID, MANIFEST_FILE_NAME } from '../../extension/shared/identity'
@@ -9,10 +9,10 @@ import { HostConfigError, readHostConfig, withExtensionEnabled, withoutExtension
 import { formatDiagnostics, parseManifestText, resolveEntrypoint } from './manifest'
 import { detectAiriRunning } from './running'
 import { capabilitiesFile, checkSpeechFiles, declaredSpeech, hasSpeechHelper } from './speech-package'
+import { freeName, InstallError, keepPrevious, manifestFor, placeVersion, realDisk, stampOf, versions } from './versions'
 import type { RunningState } from './running'
 
-/** The error messages of this module are shown to the user as they are, so they are in Chinese. */
-export class InstallError extends Error {}
+export { InstallError }
 
 export interface Logger {
   info: (message: string) => void
@@ -34,6 +34,8 @@ export interface InstallOptions {
   createUserData?: boolean
   probe?: (userData: string) => Promise<RunningState>
   log?: Logger
+  /** Throws when the new version cannot be loaded, before the manifest names it. */
+  checkEntry?: (entryFile: string) => Promise<void>
   /** Runs just before the config file is written. Tests use it to inject a failure. */
   beforeConfigWrite?: () => Promise<void> | void
 }
@@ -53,6 +55,8 @@ export interface InstallReport {
   extensionId: string
   version: string
   installPath: string
+  /** The folder of the new version in it. */
+  versionFolder: string
   configPath: string
   replacedPrevious: boolean
   core: CoreStatus
@@ -219,14 +223,68 @@ async function readConfigOrExplain(configPath: string) {
   }
 }
 
-/** Installs the extension and enables it. It changes nothing when anything fails. */
+export interface AddVersionOptions {
+  installPath: string
+  sourceDir: string
+  appBundle: string
+  coreMode: CoreMode
+  log: Logger
+}
+
+/**
+ * Copies a built folder into a folder of its own in `installPath`, with the Cubism Core. No manifest names it
+ * yet, so the app may run.
+ */
+export async function addVersion({ installPath, sourceDir, appBundle, coreMode, log }: AddVersionOptions) {
+  const { manifest, base, speech } = await inspectExtensionFolder(sourceDir)
+  const { current } = await versions(realDisk, installPath)
+  // Legacy packages have no declaration. Protect them without reading personal settings.
+  if (!speech && current && (await hasSpeechHelper(join(installPath, current)) || await declaredSpeech(join(installPath, current))))
+    throw new InstallError('当前安装含听写组件，不能用无语音包覆盖。请构建完整语音包。')
+
+  let core: CoreStatus = { status: 'skipped' }
+  let coreBytes: Buffer | undefined
+  let coreSha256 = ''
+  if (coreMode !== 'skip') {
+    const located = await locateCubismCore(appBundle)
+    if (located.found) {
+      coreBytes = located.bytes
+      coreSha256 = located.sha256
+      core = { status: 'installed', origin: located.origin }
+    }
+    else {
+      core = { status: 'not-found', searched: located.searched }
+      const message = `在 ${appBundle} 里没有找到 Live2D Cubism Core。`
+        + (located.searched.length > 0 ? `已检查：${located.searched.join('、')}。` : '')
+        + '如果官方应用不在默认位置，用 --app 指定它。'
+      if (coreMode === 'require')
+        throw new InstallError(message)
+      log.warn(`${message}扩展会先装上，但后面要画夏目时需要它，到时要再装一次。`)
+    }
+  }
+
+  const name = await freeName(realDisk, installPath, await stampOf(realDisk, base) ?? 'local')
+  const folder = await placeVersion(realDisk, installPath, name, base, async (staging) => {
+    // Verify the actual copy, including framework links and modes.
+    if ((await inspectExtensionFolder(staging)).speech !== speech)
+      throw new InstallError('复制过程中语音能力清单发生变化，请重新安装。')
+    if (coreBytes) {
+      const vendor = join(staging, 'vendor')
+      await mkdir(vendor)
+      await writeFile(join(vendor, 'live2dcubismcore.min.js'), coreBytes, { flag: 'wx', mode: 0o644, flush: true })
+      await writeFile(join(vendor, 'cubism-core.json'), JSON.stringify({ source: 'airi-app', sha256: coreSha256, bytes: coreBytes.byteLength }), { flag: 'wx', mode: 0o644, flush: true })
+    }
+  })
+  return { name, folder, manifest, core }
+}
+
+/** Installs the extension and enables it, with AIRI closed. It changes nothing when anything fails. */
 export async function installExtension(options: InstallOptions): Promise<InstallReport> {
   const log = options.log ?? silent
-  const coreMode = options.coreMode ?? 'try'
   const paths = hostPaths(options.userData)
 
   await assertAiriClosed(options.userData, options.probe)
-  const { manifest, base, speech } = await inspectExtensionFolder(options.sourceDir)
+  await inspectExtensionFolder(options.sourceDir)
   await assertUserDataDirectory(options.userData, options.createUserData ?? false)
 
   // Read the config first: a file that is not valid stops the install before any file is written.
@@ -238,30 +296,6 @@ export async function installExtension(options: InstallOptions): Promise<Install
       throw new InstallError(`${paths.installPath} 已经存在，而且不是普通目录。请先运行卸载命令。`)
     if (await readInstalledId(paths.installPath) !== EXTENSION_ID)
       throw new InstallError(`${paths.installPath} 里不是 ${EXTENSION_ID} 的安装，脚本不会动它。`)
-    // Legacy packages have no declaration. Protect them without reading personal settings.
-    if (!speech && (await hasSpeechHelper(paths.installPath) || await declaredSpeech(paths.installPath)))
-      throw new InstallError('当前安装含听写组件，不能用无语音包覆盖。请构建完整语音包。')
-  }
-
-  let core: CoreStatus = { status: 'skipped' }
-  let coreBytes: Buffer | undefined
-  let coreSha256 = ''
-  if (coreMode !== 'skip') {
-    const located = await locateCubismCore(options.appBundle)
-    if (located.found) {
-      coreBytes = located.bytes
-      coreSha256 = located.sha256
-      core = { status: 'installed', origin: located.origin }
-    }
-    else {
-      core = { status: 'not-found', searched: located.searched }
-      const message = `在 ${options.appBundle} 里没有找到 Live2D Cubism Core。`
-        + (located.searched.length > 0 ? `已检查：${located.searched.join('、')}。` : '')
-        + '如果官方应用不在默认位置，用 --app 指定它。'
-      if (coreMode === 'require')
-        throw new InstallError(message)
-      log.warn(`${message}扩展会先装上，但后面要画夏目时需要它，到时要再装一次。`)
-    }
   }
 
   // The folders that this run makes. A run that fails removes them again.
@@ -271,60 +305,53 @@ export async function installExtension(options: InstallOptions): Promise<Install
       made.push(directory)
   }
   await mkdir(paths.importsDir, { recursive: true })
-  const staging = join(paths.importsDir, randomUUID())
-  const previous = join(paths.importsDir, `${randomUUID()}-previous`)
-  let movedPrevious = false
-  let placed = false
+  // A first install is put together aside and moved in whole.
+  const build = destinationStats ? paths.installPath : join(paths.importsDir, randomUUID())
+  const manifestPath = join(build, MANIFEST_FILE_NAME)
+  const before = await realDisk.read(manifestPath)
+  let added: Awaited<ReturnType<typeof addVersion>> | undefined
+  let written = false
   try {
-    await cp(base, staging, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true })
-    // Verify the actual copy before moving the old install, including framework links and modes.
-    if ((await inspectExtensionFolder(staging)).speech !== speech)
-      throw new InstallError('复制过程中语音能力清单发生变化，请重新安装。')
-    if (coreBytes) {
-      const vendor = join(staging, 'vendor')
-      await mkdir(vendor)
-      await writeFile(join(vendor, 'live2dcubismcore.min.js'), coreBytes, { flag: 'wx', mode: 0o644 })
-      await writeFile(join(vendor, 'cubism-core.json'), JSON.stringify({ source: 'airi-app', sha256: coreSha256, bytes: coreBytes.byteLength }), { flag: 'wx', mode: 0o644 })
-    }
-
-    // The copy takes a while, and AIRI may have been opened in that time.
-    await assertAiriClosed(options.userData, options.probe)
-    if (destinationStats) {
-      await rename(paths.installPath, previous)
-      movedPrevious = true
-    }
-    await rename(staging, paths.installPath)
-    placed = true
+    added = await addVersion({ installPath: build, sourceDir: options.sourceDir, appBundle: options.appBundle, coreMode: options.coreMode ?? 'try', log })
+    await options.checkEntry?.(join(added.folder, 'main.mjs'))
+    await realDisk.replace(manifestPath, await manifestFor(realDisk, added.folder, added.name))
+    written = true
+    if (!destinationStats)
+      await rename(build, paths.installPath)
 
     await options.beforeConfigWrite?.()
     await assertAiriClosed(options.userData, options.probe)
     // Read the file again: the entry of this extension goes on top of what is in it now.
     const { config } = await readConfigOrExplain(paths.configPath)
-    await writeHostConfig(paths.configPath, withExtensionEnabled(config, manifest.id, join(paths.installPath, MANIFEST_FILE_NAME)))
+    await writeHostConfig(paths.configPath, withExtensionEnabled(config, added.manifest.id, join(paths.installPath, MANIFEST_FILE_NAME)))
   }
   catch (error) {
-    // Put the old state back: the new folder out, the old folder in.
-    if (placed)
-      await rm(paths.installPath, { recursive: true, force: true })
-    if (movedPrevious)
-      await rename(previous, paths.installPath)
-    await rm(staging, { recursive: true, force: true })
+    if (destinationStats) {
+      if (written && before !== undefined)
+        await realDisk.replace(manifestPath, before)
+      if (added)
+        await rm(added.folder, { recursive: true, force: true })
+    }
+    else {
+      await rm(build, { recursive: true, force: true })
+      if (written)
+        await rm(paths.installPath, { recursive: true, force: true })
+    }
     await removeEmptyDirectories(made)
     throw error
   }
-  if (movedPrevious) {
-    await rm(previous, { recursive: true, force: true }).catch(() => {
-      log.warn(`旧版本的临时目录没有删掉：${previous}。AIRI 下次启动时会清理它。`)
-    })
-  }
+  const installed = join(paths.installPath, added.name)
+  if (before !== undefined)
+    await keepPrevious(realDisk, paths.installPath, before, installed)
 
   return {
-    extensionId: manifest.id,
-    version: manifest.version,
+    extensionId: added.manifest.id,
+    version: added.manifest.version,
     installPath: paths.installPath,
+    versionFolder: installed,
     configPath: paths.configPath,
-    replacedPrevious: movedPrevious,
-    core,
+    replacedPrevious: before !== undefined,
+    core: added.core,
   }
 }
 

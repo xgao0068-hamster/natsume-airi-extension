@@ -11,10 +11,11 @@ import type * as ElectronModule from 'electron'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
+import { nativeFolder } from '../shared/native'
 import { createHelper } from '../watch/agenda'
 import { nodeSpawn } from './asr/process'
 import { readFrom } from './asr/wav'
@@ -119,7 +120,7 @@ function watchFile(path: string, changed: () => void): () => void {
 
 /** The programs are built next to this file. */
 function nodeSystem(): Omit<ListenSystem, 'send'> {
-  const beside = (name: string): string => fileURLToPath(new URL(`./${name}`, import.meta.url))
+  const beside = (name: string): string => join(nativeFolder(dirname(fileURLToPath(import.meta.url))), name)
   const helpers = {
     speech: beside('natsume-speech'),
     whisper: beside('natsume-whisper'),
@@ -127,7 +128,7 @@ function nodeSystem(): Omit<ListenSystem, 'send'> {
     keys: beside('natsume-keys'),
     permission: beside('natsume-permission'),
   }
-  const mediaScript = beside('media-control.js')
+  const mediaScript = fileURLToPath(new URL('./media-control.js', import.meta.url))
   const theme = JSON.stringify(tipTheme())
   const pid = String(process.pid)
   const time: ListenSystem['time'] = {

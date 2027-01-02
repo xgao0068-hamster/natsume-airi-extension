@@ -36,6 +36,8 @@ import { loadPlacement } from './placement-store'
 import { RAYCAST_COMMANDS } from '../shared/usage'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { MainLayer } from './main-layer'
+import { SWAP_MS } from './main-layer-commands'
+import { OfficialWindowHider } from './official-windows'
 import { LayerHost } from './revive'
 import { PART_STOPPED_NOTICES, STOPPED_NO_WAKE_NOTICE, STOPPED_NOTICE } from './stop-notices'
 import { CROUCH_STILL_MS } from './life/cute'
@@ -207,6 +209,7 @@ interface SetupOptions {
   chatState?: MainLayerDeps['readOfficialChatState']
   /** Where the count of use is kept. */
   usage?: string
+  installFolder?: string
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -286,6 +289,7 @@ async function setup(options: SetupOptions = {}) {
     ...(options.chatReading ? { chatReading: options.chatReading } : {}),
     ...(options.chatState ? { readOfficialChatState: options.chatState } : {}),
     ...(options.usage ? { usage: { dir: options.usage } } : {}),
+    ...(options.installFolder ? { installFolder: options.installFolder } : {}),
     ...(options.opened ? { menu: { home: '/home/user', open: args => void options.opened!.push(args) } } : {}),
     // No small actions by themselves, and always the first candidate: what a test sees stays fixed.
     performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12, ...(options.idleState ? { wall: () => clock.now() } : {}) },
@@ -5356,5 +5360,40 @@ describe('main layer: the count of use (PRO-1639)', () => {
     await vi.waitFor(() => expect(page.states.at(-1)?.usage?.used).toEqual([]))
     page.message({ type: 'usage', act: 'on', v: false })
     await vi.waitFor(() => expect(page.states.at(-1)?.usage?.on).toBe(false))
+  })
+})
+
+describe('the change to the next version without a restart (PRO-1697)', () => {
+  /** What the next version of the extension does with the official window: it takes over what was left hidden. */
+  const nextVersion = (t: Fixture) => new OfficialWindowHider(() => [t.official.window!], t.logger)
+
+  it('says in `status` where it is, and whether she talks', async () => {
+    const t = await startReady({ installFolder: '/home/user/natsume/abc' })
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'status' }))[0]).toEqual({ v: 1, ok: true, folder: '/home/user/natsume/abc', parts: [], speaking: false })
+  })
+
+  it('leaves the official window hidden when it stops right after `swap`', async () => {
+    const t = await startReady()
+    expect(t.official.visible).toBe(false)
+    expect(await sendCommand(t.socketPath, { v: 1, type: 'swap' })).toEqual([{ v: 1, ok: true }])
+
+    await t.layer.dispose()
+
+    expect([t.official.visible, t.official.shows, t.official.opacity]).toEqual([false, 0, 0])
+    const next = nextVersion(t)
+    expect(next.isHiding).toBe(true)
+    next.restore()
+    expect([t.official.shows, t.official.opacity]).toEqual([1, 1])
+  })
+
+  it('shows it when the stop comes long after a `swap`, as when the script ended there', async () => {
+    const t = await startReady()
+    await sendCommand(t.socketPath, { v: 1, type: 'swap' })
+    t.clock.advance(SWAP_MS + 1)
+
+    await t.layer.dispose()
+
+    expect([t.official.visible, t.official.shows]).toEqual([true, 1])
+    expect(nextVersion(t).isHiding).toBe(false)
   })
 })

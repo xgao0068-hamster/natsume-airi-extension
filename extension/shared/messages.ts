@@ -766,10 +766,12 @@ export const controlCommandSchema = variant('type', [
   /** You asked for access: the helper of the extension asks macOS. */
   strictObject({ v: version, type: literal('events-auth'), entity: picklist(agendaEntities) }),
   /**
-   * A question for the installer, whether now is a time to restart AIRI: the answer is
-   * `{"v":1,"ok":true,"dictating":…,"mic":…,"meeting":…,"game":…,"speaking":…,"parts":[…]}`. It changes nothing.
+   * A question of the installer: where the version that runs is, which parts of it run, and whether she talks or
+   * listens. The answer is `{"v":1,"ok":true,"folder":…,"parts":[…],"speaking":…,"dictating":…}`.
    */
   strictObject({ v: version, type: literal('status') }),
+  /** The installer is about to change the version: the stop that follows leaves the official windows as they are. */
+  strictObject({ v: version, type: literal('swap') }),
   /** The sender changed settings. The extension writes them: it is the only writer of the file. */
   strictObject({ v: version, type: literal('setting-set'), values: record(settingName, settingValue), remove: optional(boundedArray(settingName, 200)) }),
   /** Opens the window of the settings, like the entry of her menu. */
