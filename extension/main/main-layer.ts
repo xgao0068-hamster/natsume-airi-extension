@@ -22,7 +22,7 @@ import { openControlSocket } from './control-socket'
 import { Desk, isDeskCommand, POSE_TRIGGERS } from './desk'
 import { Director } from './director'
 import { withSway } from './drag-tracker'
-import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, sizeForScale, workAreaFor, workAreaForDock } from './geometry'
+import { containsPoint, homeBounds, resizeAroundFeet, sizeForScale, workAreaFor } from './geometry'
 import { createGuard, guardClock } from './guard'
 import { Accompany } from './life/accompany'
 import { loadSpots, encodeSpots } from './life/spot-store'
@@ -33,7 +33,6 @@ import { ALL_PARTS } from './moved'
 import { AiriCheck, AiriCheckRunner } from './airi-check'
 import { ChatReader } from './chat-reading'
 import { OfficialWindowHider } from './official-windows'
-import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
 import { OwnMenu } from './own-menu'
 import { RaycastGreeting } from './raycast-greet'
@@ -48,7 +47,7 @@ import { PRIORITY } from './triggers'
 
 import type { MainLayerDeps, StartResult } from './main-layer-types'
 import { MENU_QUIET, IDLE_TICK_HZ, AIR_MOTION_INTERVAL_MS } from './main-layer-types'
-import { MainLayerState } from './main-layer-state'
+import { MainLayerPlacement } from './main-layer-placement'
 
 export type { MainLayerDeps, StartResult } from './main-layer-types'
 
@@ -59,8 +58,6 @@ const HEAD_LINES = ['……别闹。', '……干什么。', '……在呢。', 
 const ACTIVE_TICK_HZ = 60
 /** The pointer goes to the body process at most this often while she is held, in milliseconds. About 60 times a second. */
 const DRAG_REPORT_INTERVAL_MS = 16
-/** The place is written this long after the last change, in milliseconds. */
-const PLACEMENT_SAVE_DELAY_MS = 1000
 /** What she says when the window under her closes, and when it throws her off. One time in three, the body process decides. */
 const LINE_CLOSE = '……掉下来了。'
 const LINE_SHAKE = '……喂。'
@@ -114,7 +111,7 @@ const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'texture-de
  * is shown again. `onGaveUp` hears of it. A voice, listen, or watch process that fails for good is told with a
  * notification, and the rest goes on.
  */
-export class MainLayer extends MainLayerState {
+export class MainLayer extends MainLayerPlacement {
   protected override readonly guard
   protected override readonly hider: OfficialWindowHider
   /** What does not match the official app that runs. */
@@ -137,7 +134,6 @@ export class MainLayer extends MainLayerState {
   private stillTimer: TimerHandle | undefined
   /** The stage was last told a speed of the pointer that is not zero. */
   private swaying = false
-  private placementDirty = false
   /** The type of the last message of the stage, for the log of a slow one. */
   private stageMessageType = 'rejected'
   /** A new page was made while she was off the ground. The body and the window meet on the Dock again when it is ready. */
@@ -148,8 +144,6 @@ export class MainLayer extends MainLayerState {
   private lastAirMotionAt = Number.NEGATIVE_INFINITY
   private lastDragReportAt = Number.NEGATIVE_INFINITY
   private lastHeldMotionAt = Number.NEGATIVE_INFINITY
-  private writtenPlacement: string | undefined
-  private placementTimer: TimerHandle | undefined
   private stopSystemWatch: (() => void) | undefined
   private stageFailures = 0
   private reaction: ReactionState = freshReactionState()
@@ -1037,12 +1031,6 @@ export class MainLayer extends MainLayerState {
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     }
     this.armBlindTimer()
-  }
-
-  /** The window on the Dock edge of its display, straight below the given place. */
-  protected dockBelow(bounds: Rect): Rect {
-    const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), bounds)
-    return dockBounds(area, this.scale, bounds.x + frameIn(bounds).x)
   }
 
   /** Tells the body process to stand on the Dock where the window is, so it does not go on holding or seating her. */
@@ -2419,62 +2407,6 @@ export class MainLayer extends MainLayerState {
   // What is kept between two runs, and what makes her go back to the Dock
   // ---------------------------------------------------------------------------
 
-
-  protected startBounds(): Rect {
-    const primary = this.deps.display.getWorkArea()
-    if (this.savedDockX === undefined)
-      return homeBounds(primary, this.scale)
-    const area = workAreaForDock(this.deps.display.getWorkAreas(), primary, this.scale, this.savedDockX, this.savedDockY)
-    return dockBounds(area, this.scale, this.savedDockX)
-  }
-
-  protected async loadPlacement(): Promise<void> {
-    const store = this.deps.placement
-    if (!store)
-      return
-    const saved = await loadPlacement(store.path, this.deps.readText)
-    if (!saved)
-      return
-    this.scale = saved.scale
-    this.savedDockX = saved.dockX
-    this.savedDockY = saved.dockY
-    this.writtenPlacement = encodePlacement(saved)
-  }
-
-  protected queuePlacementSave(): void {
-    if (!this.deps.placement || this.disposed)
-      return
-    this.placementDirty = true
-    if (this.placementTimer !== undefined)
-      this.deps.clock.clearTimeout(this.placementTimer)
-    this.placementTimer = this.deps.clock.setTimeout(() => {
-      this.placementTimer = undefined
-      this.flushPlacement()
-    }, PLACEMENT_SAVE_DELAY_MS)
-  }
-
-  protected flushPlacement(): void {
-    const store = this.deps.placement
-    if (!store)
-      return
-    if (this.placementTimer !== undefined) {
-      this.deps.clock.clearTimeout(this.placementTimer)
-      this.placementTimer = undefined
-    }
-    // Without a change of its own, the layer leaves the file alone. A layer that did not get the body never has one.
-    if (!this.placementDirty)
-      return
-    this.placementDirty = false
-    const text = encodePlacement({ scale: this.scale, dockX: this.savedDockX, dockY: this.savedDockY })
-    if (text === this.writtenPlacement)
-      return
-    this.writtenPlacement = text
-    store.writeText(store.path, text).catch((error: unknown) => {
-      this.writtenPlacement = undefined
-      this.placementDirty = true
-      this.deps.logger.warn(logLine('placement-save-failed', { error: errorName(error) }))
-    })
-  }
 
   /** After a wake, an unlock, or a change of screens, she goes back to the Dock edge. */
   private watchSystem(): void {
