@@ -26,31 +26,39 @@ The helpers are built separately from the AIRI runtime. The Hammerspoon flow con
   return `text` or `error`. Whisper also accepts `hint` and `retry`. The offline `--keyword`
   and `--voice-score` modes use the same request framing.
 - The existing sherpa-onnx model pins for keyword spotting and SenseVoice are in
-  [voice-models.json](../hammerspoon/plugins/natsume-listen/voice-models.json). The compared CAM++
+  [voice-models.json](../extension/listen/voice-models.json). The compared CAM++
   model has SHA-256 `aa3cfc16963a10586a9393f5035d6d6b57e98d358b347f80c2a30bf4f00ceba2`.
   The helper uses the local copies and the build downloads the pinned Whisper model only on request.
 
 ## Offline comparison
 
-Use the legacy Python environment that has sherpa-onnx and mlx-whisper. The benchmark reads the
-bank and profile without updating them. It sends local inputs to child processes and prints numeric
-metrics. The optional per-clip rows contain the bank row number and metrics. Wake labels can be
+Use the legacy Python environment that has sherpa-onnx and mlx-whisper. The legacy modules are not
+in the current tree. Check out the tag `hammerspoon-last` into a second folder and point
+`legacy_dir` at its `hammerspoon/plugins/natsume-listen`:
+
+```sh
+git worktree add --detach "$scratch/hammerspoon-last" hammerspoon-last
+legacy_dir="$scratch/hammerspoon-last/hammerspoon/plugins/natsume-listen"
+```
+
+The benchmark reads the bank and profile without updating them. It sends local inputs to child
+processes and prints numeric metrics. The optional per-clip rows contain the bank row number and metrics. Wake labels can be
 supplied as a local JSON object whose keys are one-based bank row numbers and whose values are booleans.
 
 The keyword tokenizer regression can be run on macOS with the legacy Python environment
 and the pinned keyword model. It compares 137 individual characters and 11 words.
 
 ```sh
-"$legacy_python" -B scripts/keyword-tokens-spec.py --model "$keyword_model"
+"$legacy_python" -B scripts/keyword-tokens-spec.py --model "$keyword_model" --legacy-dir "$legacy_dir"
 
 "$legacy_python" -B scripts/measure-speech.py \
-  --bank "$voice_bank" --bin-dir dist/natsume --scratch "$scratch" \
+  --bank "$voice_bank" --bin-dir dist/natsume --scratch "$scratch" --legacy-dir "$legacy_dir" \
   --sensevoice "$sensevoice_model" --keyword-model "$keyword_model" --words "$wake_words" \
   --voice-model "$speaker_model" --profile "$profile" \
   --engines sensevoice keyword voice
 
 "$legacy_python" -B scripts/measure-speech.py \
-  --bank "$voice_bank" --bin-dir dist/natsume --scratch "$scratch" \
+  --bank "$voice_bank" --bin-dir dist/natsume --scratch "$scratch" --legacy-dir "$legacy_dir" \
   --whisper-model "$whisper_model" --engines whisper --gpu --busy-file "$gpu_busy_file"
 ```
 

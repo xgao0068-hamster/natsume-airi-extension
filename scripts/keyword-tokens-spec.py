@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Compare Swift keyword tokens with the legacy tokenizer on macOS."""
+"""Compare Swift keyword tokens with the legacy tokenizer on macOS.
+
+The legacy tokenizer is not part of this tree any more. Point --legacy-dir at
+hammerspoon/plugins/natsume-listen of a checkout of the tag hammerspoon-last.
+"""
 import argparse
 import contextlib
 import hashlib
@@ -12,8 +16,6 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "hammerspoon/plugins/natsume-listen"))
-import kws
 
 # Single characters cover initials, compound finals, tones and umlauts. The
 # words exercise the same patterns across adjacent syllables.
@@ -65,5 +67,9 @@ class KeywordTokensTest(unittest.TestCase):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, required=True)
-    MODEL = parser.parse_args().model
+    parser.add_argument("--legacy-dir", type=Path, required=True)
+    options = parser.parse_args()
+    MODEL = options.model
+    sys.path.insert(0, str(options.legacy_dir.resolve()))
+    import kws
     unittest.main(argv=[sys.argv[0]])

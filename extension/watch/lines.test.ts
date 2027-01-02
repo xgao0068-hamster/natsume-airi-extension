@@ -13,7 +13,7 @@ const lines = new Lines()
 describe('her lines', () => {
   it('are those of lines.lua', async () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-    const source = await readFile(join(root, 'hammerspoon', 'plugins', 'natsume-desktop', 'lines.lua'), 'utf8')
+    const source = await readFile(join(root, 'extension', 'legacy-fixtures', 'plugins', 'natsume-desktop', 'lines.lua'), 'utf8')
     const body = /\nL\.LINES = \{\n([\s\S]*?)\n\}/.exec(source)![1]!
     const rows = [...body.matchAll(/\{ "([^"]+)", "[^"]*", "([^"]*)" \}/g)].map(match => [match[1], match[2]])
     expect(LINE_TABLE.map(row => [...row])).toEqual(rows)

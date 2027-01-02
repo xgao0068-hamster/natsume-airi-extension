@@ -22,9 +22,13 @@ import { Turn } from './turn'
 import { Vocabulary } from './vocabulary'
 import { createWakeSplit } from './wake-word'
 
-export const LISTEN_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'hammerspoon', 'plugins', 'natsume-listen')
+const HERE = dirname(fileURLToPath(import.meta.url))
+export const LISTEN_DIR = join(HERE, '..', 'legacy-fixtures', 'plugins', 'natsume-listen')
 
+/** A file of `natsume-listen`, as the frozen copy of the Lua side has it. */
 export const luaFile = (name: string): string => readFileSync(join(LISTEN_DIR, name), 'utf8')
+
+export const phrasesText = (): string => readFileSync(join(HERE, 'command-phrases.json'), 'utf8')
 
 /** The table of `hammerspoon/test/framework.lua`. */
 const SOUNDS: Record<string, string> = {
@@ -79,7 +83,7 @@ export function createRig(vocabularyText: string, options: RigOptions = {}) {
   const vocabulary = new Vocabulary({ files, path: VOCABULARY_PATH, seedPath: join(LISTEN_DIR, 'voice-vocabulary.json'), pinyin, log })
   vocabulary.load()
   const phrases = new Phrases(log)
-  phrases.load(luaFile('command-phrases.json'))
+  phrases.load(phrasesText())
   const split = createWakeSplit({ vocabulary, phrases, pinyin, fuzz: () => config.wakeFuzz })
   const judge: (text: string) => Judgement = createRules({ vocabulary, phrases, splitWakeWord: split, shortcutFuzz: () => config.shortcutFuzz })
 

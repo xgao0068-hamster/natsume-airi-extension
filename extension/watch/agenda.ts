@@ -1,5 +1,5 @@
 /**
- * The helper that reads and writes Reminders and Calendar: `reminders.swift`, the same source as the helper of
+ * The helper that reads and writes Reminders and Calendar: `reminders.swift`, which was the helper of
  * Hammerspoon, built into an application of its own. It is started with `open`, so that macOS asks for that
  * application and not for AIRI, which has no usage text for this data and would be refused without a prompt.
  *

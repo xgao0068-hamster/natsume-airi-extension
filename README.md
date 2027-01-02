@@ -24,9 +24,11 @@ open it again, to bring her back.
 | `extension/stage/` | The renderer layer: the Live2D stage, the bubble, and the hit region. |
 | `extension/body/` | The body process: the pure rules of the physics and the window positions. |
 | `extension/shared/` | The messages between the layers, with runtime checks and size limits. |
+| `extension/hooks/` | The hooks of zsh and Claude Code that tell her when a command ends or Claude waits. |
+| `extension/legacy-fixtures/` | Frozen copies of the Hammerspoon side, which the specs compare with. |
 | `raycast/` | The Raycast extension that asks Natsume and controls her. |
-| `hammerspoon/` | The Hammerspoon plugins that stay, and the switch that gives the body to the extension. |
-| `design/` | The style sheet that some Hammerspoon plugins read. |
+| `hammerspoon/` | The old Hammerspoon plugins. Nothing else reads them, and some of their files have moved into `extension/`. The tag `hammerspoon-last` has them whole. |
+| `design/` | The motion notes. The tokens and the style sheet are in `extension/design/`. |
 
 ## Build, install, and remove
 

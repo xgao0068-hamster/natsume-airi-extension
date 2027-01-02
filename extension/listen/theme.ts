@@ -1,5 +1,5 @@
 /** The colours, sizes, and fonts of the tip, from the design tokens that `tip.lua` reads. */
-import tokens from '../../design/tokens.json'
+import tokens from '../design/tokens.json'
 
 export function tipTheme() {
   const color = tokens.color.dark

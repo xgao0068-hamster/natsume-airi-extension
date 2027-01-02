@@ -36,7 +36,7 @@ describe('the list of the menu', () => {
   })
 
   it('is the list of the factory file', async () => {
-    const text = await readFile(join(root, 'hammerspoon', 'plugins', 'natsume-desktop', 'context-menu.json'), 'utf8')
+    const text = await readFile(join(root, 'extension', 'legacy-fixtures', 'plugins', 'natsume-desktop', 'context-menu.json'), 'utf8')
     expect(decodeEntries(text)).toEqual([...DEFAULT_ENTRIES])
   })
 

@@ -12,7 +12,7 @@ import { lstat, mkdir, mkdtemp, open, rename, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 
-import manifest from '../../../hammerspoon/plugins/natsume-listen/voice-models.json'
+import manifest from '../voice-models.json'
 
 export type ModelKind = 'kws' | 'asr' | 'speaker' | 'whisper'
 

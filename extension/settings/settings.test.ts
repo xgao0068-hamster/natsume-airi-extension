@@ -17,7 +17,7 @@ import type { SettingItem } from './schema'
 import { changeSettings, effective, formatSettings, readSettings } from './store'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const hammerspoon = join(root, 'hammerspoon')
+const hammerspoon = join(root, 'extension', 'legacy-fixtures')
 
 const folders: string[] = []
 afterEach(async () => {
@@ -118,7 +118,7 @@ describe('the schema', () => {
   })
 
   it('has a drawing in the page for each block of the window', async () => {
-    const page = await readFile(join(hammerspoon, 'plugins', 'natsume-settings', 'settings.html'), 'utf8')
+    const page = await readFile(join(root, 'extension', 'settings', 'window', 'page', 'settings.html'), 'utf8')
     const blocks = (pages as Array<{ groups: Array<{ entries: Array<string | { block: string }> }> }>)
       .flatMap(entry => entry.groups.flatMap(group => group.entries))
       .flatMap(entry => typeof entry === 'string' ? [] : [entry.block])

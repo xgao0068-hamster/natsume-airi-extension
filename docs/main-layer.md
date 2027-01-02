@@ -556,9 +556,9 @@ events `said`, `mark`, `ask`, `nag`, `state`, `cursor`, `study`, `use`, `request
 line and the reason, never its text. The behaviour is listed in `hammerspoon-move-batch2.md`,
 `hammerspoon-move-batch3.md`, `hammerspoon-move-batch4.md`, and `hammerspoon-move-batch5.md`.
 
-`shell` and `claude` follow the logs that the two hooks of Hammerspoon write (`log-tail.ts`). `files` follows
+`shell` and `claude` follow the logs that the two hooks in `extension/hooks/` write (`log-tail.ts`). `files` follows
 `~/Downloads`, the desktop, and the folder of the screenshots (`folders.ts`), and reads the words of a
-screenshot with `natsume-ocr` (`hammerspoon/core/ocr.swift`). It is listed as running only after the folders
+screenshot with `natsume-ocr` (`extension/watch/ocr.swift`). It is listed as running only after the folders
 were listed. All three go by the notifications of the file system.
 
 `osuday`, `study`, and `tally` write the data files of Hammerspoon where they are, in the same format

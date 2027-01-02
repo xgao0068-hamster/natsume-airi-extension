@@ -3,7 +3,7 @@ import type { Action } from './rules'
 
 import { describe, expect, it } from 'vitest'
 
-import { createRig, luaFile } from './test-support'
+import { createRig, phrasesText } from './test-support'
 import { stripTail } from './text'
 
 const VOCABULARY = JSON.stringify({
@@ -367,7 +367,7 @@ describe('what local Whisper wrote', () => {
 
 describe('the words of command-phrases.json', () => {
   it('follows a change of the phrases without a change of the code', () => {
-    const original = luaFile('command-phrases.json')
+    const original = phrasesText()
     const changed = JSON.parse(original)
     changed.natsumeCommands.push(['变超大', 'bigger'])
     changed.open.push('帮我开')

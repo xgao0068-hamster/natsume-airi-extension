@@ -1,4 +1,4 @@
-// 设置面板网页的冒烟测试（plugins/natsume-settings/settings.html，11-07 架构检查补的）。node 跑，不用网页应用。
+// 设置面板网页的冒烟测试（extension/settings/window/page/settings.html，11-07 架构检查补的）。node 跑，不用网页应用。
 // 起因：5bec777 几个会话各自只提交自己那几段、拼错了位置，右键菜单的「上移 / 下移 / 删 / 回到出厂」被包进「全部忘掉」的判断里，
 // 按了没反应，没有测试所以没人发现。这里拿一份去掉了个人内容的真状态（test-state.json，11-07 从本机面板导出），
 //   1 每一页都画得出来、不报错；
@@ -9,14 +9,14 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const T = require('../../test/framework.js');
+const T = require('../../../legacy-fixtures/test/framework.js');
 const { it, eq, same, has, ok } = T;
 
 const html = fs.readFileSync(path.join(__dirname, 'settings.html'), 'utf8');
 const src = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
-const STATE = JSON.parse(fs.readFileSync(path.join(__dirname, 'test-state.json'), 'utf8'));
+const STATE = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../legacy-fixtures/plugins/natsume-settings/test-state.json'), 'utf8'));
 // 设置目录（PRO-662）：页面认页的标识（data-page、记上次那页、搜索结果），用例照旧写页名，P.page / P.pages / P.cur 在这里换算
-const DIR = JSON.parse(fs.readFileSync(path.join(__dirname, 'settings-catalog.json'), 'utf8'));
+const DIR = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../legacy-fixtures/plugins/natsume-settings/settings-catalog.json'), 'utf8'));
 const TITLE = Object.fromEntries(DIR.page.map((p) => [p.id, p.name]));
 const PAGE = Object.fromEntries(DIR.page.map((p) => [p.name, p.id]));
 
@@ -250,7 +250,7 @@ it('设置目录（PRO-662）：夹具的页、组、entries 和 settings-catalo
   }
   ok(!('nav' in STATE), '分类表（设置分类.json）不用了');
   const body = src.slice(src.indexOf('function blockHtml(id)'), src.indexOf('function groupHtml('));
-  const airi = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../extension/settings/pages.json'), 'utf8'))
+  const airi = JSON.parse(fs.readFileSync(path.join(__dirname, '../../pages.json'), 'utf8'))
     .flatMap((p) => p.groups.flatMap((g) => g.entries)).filter((e) => e.block && !(e.block in DIR.blocks)).map((e) => e.block);
   same([...body.matchAll(/case '([^']+)':/g)].map((m) => m[1]).sort(), Object.keys(DIR.blocks).filter((b) => !DIR.blocks[b].jump).concat(airi).sort(), '页面画的块和两份目录里的块（跳转行不用页面单独画）');
   const raw = /const RAW_BLOCK = new Set\(\[([^\]]*)\]\)/.exec(src)[1].match(/'[^']+'/g).map((x) => x.slice(1, -1));

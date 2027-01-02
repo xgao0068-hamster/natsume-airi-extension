@@ -5,7 +5,7 @@
 import type { Japanese } from '../voice/ja'
 import type { GreetingSchedule } from './lines'
 
-import data from '../../hammerspoon/plugins/natsume/japanese-lines.json'
+import data from '../voice/japanese-lines.json'
 
 interface Weather {
   goodMorning: Array<string | { periods?: string | string[], say?: string | string[] }>
