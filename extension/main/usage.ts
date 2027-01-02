@@ -128,10 +128,9 @@ export function watchUse(event: string, kind: string | undefined, why: string | 
 
 /** What an event of the log of the listen process stands for. */
 export function listenUse(event: string, fields: Readonly<Record<string, unknown>> | undefined): Feature | undefined {
+  // Dictation too is counted when the words are known, wherever they go then: the field, or the box to paste from.
   if (event === 'recognized')
-    return fields?.dictation === true ? undefined : 'talk'
-  if (event === 'dictated')
-    return 'dictation'
+    return fields?.dictation === true ? 'dictation' : 'talk'
   return event === 'wake.hit' ? 'wake' : undefined
 }
 

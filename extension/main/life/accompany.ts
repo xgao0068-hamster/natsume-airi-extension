@@ -156,9 +156,13 @@ export class Accompany {
 
   constructor(private readonly host: AccompanyHost) {}
 
-  /** She moves along, or listens for the beat to do so. */
+  /** She has the beat and moves to it. The short rests between two of her moves are part of it. */
   get following(): boolean {
-    return this.sent.move !== 'none' || this.sentBeats
+    if (!this.kept)
+      return false
+    if (this.osu.screen === 'none')
+      return this.music === 'playing' && !this.host.still() && this.host.clock.now() >= this.movesAt
+    return this.osu.screen === 'play' && this.osu.move && !this.host.osuStill()
   }
 
   /** A demo can pause the beat, but cannot override the saved opt-out. */

@@ -4986,10 +4986,12 @@ describe('main layer: the count of use (PRO-1639)', () => {
     const t = await counting()
     const log = (event: string, fields: Record<string, boolean | number>) => t.listens.at(-1)!.events.onMessage({ v: 1, type: 'listen.log', event, fields })
     log('recognized', { dictation: false, chars: 5 })
+    // Into a field: both events come. Into the box to paste from: only the first.
     log('recognized', { dictation: true, chars: 5 })
     log('dictated', { chars: 5 })
+    log('recognized', { dictation: true, chars: 5 })
     log('wake.hit', { n: 1 })
-    expect(await t.counted()).toEqual({ talk: 1, dictation: 1, wake: 1 })
+    expect(await t.counted()).toEqual({ talk: 1, dictation: 2, wake: 1 })
   })
 
   it('counts focus, reading of words, and a line that was said, held, or not said', async () => {
@@ -5013,24 +5015,34 @@ describe('main layer: the count of use (PRO-1639)', () => {
     expect(await readFile(join(t.dir, 'usage.json'), 'utf8')).not.toContain('Sentinel')
   })
 
-  it('counts the minutes in which she moves along with a song', async () => {
+  it('counts the minutes in which she moves to a beat, and no other', async () => {
     const t = await counting({ body: false, listen: false, summon: false, moved: 'voice\nmusic\n' })
     t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
     const watch = (message: Record<string, unknown>) => t.desks.at(-1)!.events.onMessage({ v: 1, ...message })
-    const minute = () => {
+    /** `heard`: the watch process tells of a clear beat, else of none: no permission, or none to be found. */
+    const minute = (heard: boolean) => {
       for (let i = 0; i < 120; i++) {
         t.clock.advance(500)
         watch({ type: 'desk.heartbeat' })
         t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+        if (i % 4 === 0)
+          watch({ type: 'desk.beat', ...(heard ? { beat: { in: 200, period: 600, accent: 0.1, size: 1 } } : {}) })
       }
     }
     watch({ type: 'desk.running', items: ['music'] })
-    minute()
+    minute(false)
+    // A song with no beat.
     watch({ type: 'desk.music', event: 'start' })
-    minute()
-    minute()
+    minute(false)
+    minute(false)
+    minute(true)
+    minute(true)
     watch({ type: 'desk.music', event: 'stop' })
-    minute()
+    minute(false)
+    // osu! waits at the choice of a song, and the beat of its music is heard.
+    watch({ type: 'desk.osu', screen: 'select', move: true })
+    minute(true)
+    minute(true)
     expect(await t.counted()).toEqual({ music: 2 })
   })
 

@@ -98,8 +98,9 @@ describe('the list of names', () => {
     // A line that was said is counted where it was shown.
     expect(watchUse('say', 'greet', undefined)).toBeUndefined()
     expect(listenUse('recognized', { dictation: false })).toBe('talk')
-    expect(listenUse('recognized', { dictation: true })).toBeUndefined()
-    expect(listenUse('dictated', { chars: 4 })).toBe('dictation')
+    expect(listenUse('recognized', { dictation: true })).toBe('dictation')
+    // It comes only when the words went into a field: the words were counted already.
+    expect(listenUse('dictated', { chars: 4 })).toBeUndefined()
     expect(listenUse('wake.hit', { n: 1 })).toBe('wake')
     expect(listenUse('heard', {})).toBeUndefined()
   })
