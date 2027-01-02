@@ -32,7 +32,7 @@ describe('the list of the preview (PRO-1633)', () => {
 
   it('gives each one a Chinese name and a time', () => {
     for (const item of items) {
-      expect(item.label, item.id).toMatch(/[一-鿿]/)
+      expect(item.label, item.id).toMatch(/\p{Script=Han}/u)
       expect(item.ms, item.id).toBeGreaterThan(0)
     }
   })
