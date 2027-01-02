@@ -59,15 +59,8 @@ export function createBots(ctx: WatchContext): Watcher {
   const titles = new Map<string, string>()
   let reading = false
   let online = true
-  /** The line that the speaker has now, by its kind. */
-  let queued: 'botAsk' | 'botDone' | undefined
-  /** A line with an older number says nothing any more. */
-  let newest = 0
-
-  const retire = (): void => {
-    newest += 1
-    queued = undefined
-  }
+  /** The line that the speaker has now. One that is not this one any more says nothing. */
+  let queued: { kind: string } | undefined
 
   const current = (): BotTarget[] => {
     const text = ctx.config().orcaBots
@@ -174,33 +167,29 @@ export function createBots(ctx: WatchContext): Watcher {
     ctx.bots.set(kept)
   }
 
-  /** What is read and not said yet. */
-  const waiting = (): Found[] => {
+  /** What is read and not said, and the kind of the one line for it. */
+  const waiting = (): { found: Found[], kind: 'botAsk' | 'botDone' } => {
     const kept = ctx.bots.get()
-    return current().flatMap((target) => {
+    const found: Found[] = current().flatMap((target) => {
       const bot = targetKey(target)
       return (kept[bot]?.pending ?? []).map(entry => ({ ...entry, bot }))
     })
+    return { found, kind: found.some(entry => entry.kind === 'ask') ? 'botAsk' : 'botDone' }
   }
-
-  const kindOf = (found: readonly Found[]): 'botAsk' | 'botDone' => found.some(entry => entry.kind === 'ask') ? 'botAsk' : 'botDone'
 
   /** One line for all that waits. */
   const speak = (): void => {
-    let told = waiting()
-    if (told.length === 0)
+    let { found: told, kind } = waiting()
+    if (told.length === 0 || queued?.kind === kind)
       return
-    const kind = kindOf(told)
-    if (queued === kind)
-      return
-    retire()
-    const mine = newest
-    queued = kind
+    const mine = { kind }
+    queued = mine
     /** Counted again when it is said. `undefined` while a read runs: it is said anew after it. */
     const line = (): string | undefined => {
-      told = waiting()
+      const now = waiting()
+      told = now.found
       const only = told[0]
-      if (mine !== newest || reading || !only || kindOf(told) !== kind)
+      if (queued !== mine || reading || !only || now.kind !== kind)
         return undefined
       const asks = told.filter(entry => entry.kind === 'ask').length
       const title = told.length === 1 ? titles.get(titleKey(only.bot, only.uid)) : undefined
@@ -211,7 +200,7 @@ export function createBots(ctx: WatchContext): Watcher {
       click: () => ctx.open(['-a', 'Orca']),
       retext: line,
       done: (outcome) => {
-        if (mine !== newest)
+        if (queued !== mine)
           return
         queued = undefined
         if (outcome === 'said')
@@ -254,7 +243,7 @@ export function createBots(ctx: WatchContext): Watcher {
     tick: poll,
     woke() {
       // What was counted before the sleep is old: the line is made anew after the read.
-      retire()
+      queued = undefined
       const at = ctx.time.now() + BOTS_WAKE_SECONDS
       for (const target of targets)
         due.set(targetKey(target), { at, fails: 0 })

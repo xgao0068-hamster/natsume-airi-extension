@@ -151,12 +151,12 @@ export class Speaker {
         return false
       const full = why === 'fullscreen' || options.fullHeld === true
       const item = { kind, key: options.key, text: text!, options: full ? { ...options, fullHeld: true } : options, at: time.now(), expire: options.expire, why }
-      const before = this.backlog.filter(other => other.kind === kind && other.key === options.key)
-      if (!queue(this.backlog, item, full ? KEEP_IN_FULLSCREEN : KEEP_OUTSIDE))
+      const table = full ? KEEP_IN_FULLSCREEN : KEEP_OUTSIDE
+      if (table[kind] === undefined)
         return false
+      this.drop(kind, options.key)
+      queue(this.backlog, item, table)
       log('hold', { kind, why })
-      for (const other of before)
-        other.options.done?.('replaced')
       options.kept?.(why)
       return true
     }
@@ -313,26 +313,29 @@ export class Speaker {
     const game = this.deps.flags().game === true
     const sorting = game || time.now() < this.pausedUntil
     const over = this.backlog.filter(item => item.expire! <= time.now() && !this.run?.includes(item) && !(sorting && item.options.title !== undefined))
+    this.take(over)
     for (const item of over) {
-      this.backlog.splice(this.backlog.indexOf(item), 1)
       // No notification in a game: its sender may say it after it.
       const notice = game ? undefined : item.options.fallback?.()
-      if (notice) {
+      if (notice)
         this.deps.notify(notice)
-        log('notify', { kind: item.kind, why: 'expired' })
-      }
-      else if (item.options.fullHeld) {
+      else if (item.options.fullHeld)
         log('skip', { kind: item.kind, why: 'expired' })
-      }
       item.options.done?.(notice ? 'notified' : 'expired', item.options.fullHeld ? 'fullscreen' : item.why)
     }
   }
 
   private drop(kind: string, key: string | undefined): void {
-    for (const item of this.backlog.filter(other => other.kind === kind && other.key === key)) {
-      this.backlog.splice(this.backlog.indexOf(item), 1)
+    const older = this.backlog.filter(item => item.kind === kind && item.key === key)
+    this.take(older)
+    for (const item of older)
       item.options.done?.('replaced')
-    }
+  }
+
+  /** All of them go before one is told how it ended. */
+  private take(items: readonly Held[]): void {
+    for (const item of items)
+      this.backlog.splice(this.backlog.indexOf(item), 1)
   }
 
   private quiet(): string | undefined {
