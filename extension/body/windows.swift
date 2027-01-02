@@ -228,6 +228,8 @@ private final class InputView: NSView {
     private var controlClick = false
     private var activeMenu: NSMenu?
     private var selectedAction: [String: Any]?
+    // A scroll without ⌥ came in: it belongs to what is behind her.
+    var onPlainScroll: (() -> Void)?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
@@ -252,6 +254,23 @@ private final class InputView: NSView {
         }
         if pressed { emit("up", event) }
         pressed = false
+    }
+
+    // With ⌥ a scroll changes her size. A trackpad that coasts after the fingers left changes nothing.
+    override func scrollWheel(with event: NSEvent) {
+        if event.momentumPhase != [] { return }
+        let raw = event.scrollingDeltaY
+        if !event.modifierFlags.contains(.option) {
+            if raw != 0 || event.scrollingDeltaX != 0 { onPlainScroll?() }
+            super.scrollWheel(with: event)
+            return
+        }
+        if raw == 0 { return }
+        emitPacket([
+            "v": 1, "type": "body.scroll", "windowId": stageWindow,
+            "delta": event.isDirectionInvertedFromDevice ? -raw : raw,
+            "precise": event.hasPreciseScrollingDeltas,
+        ])
     }
 
     override func rightMouseDown(with event: NSEvent) {}
@@ -372,6 +391,27 @@ private func inputPanel(parent: pid_t, host: pid_t) {
     panel.contentView = view
     var wantsPanel = false
     var pendingOrder: DispatchWorkItem?
+    var wantsIgnore = true
+    var yieldEnd: DispatchWorkItem?
+
+    // The system gives a scroll to one window and does not pass it on. So the panel gets out of the way, and
+    // the scrolls after the first reach what is behind her. It comes back when they stop.
+    func yieldToScroll() {
+        yieldEnd?.cancel()
+        panel.ignoresMouseEvents = true
+        let end = DispatchWorkItem {
+            yieldEnd = nil
+            panel.ignoresMouseEvents = wantsIgnore
+        }
+        yieldEnd = end
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500), execute: end)
+    }
+    view.onPlainScroll = { yieldToScroll() }
+    // It sees only the scrolls that go to other applications, and needs no permission for them.
+    let scrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { _ in
+        if yieldEnd != nil { yieldToScroll() }
+    }
+    defer { if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) } }
 
     func cancelOrder() {
         pendingOrder?.cancel()
@@ -444,9 +484,12 @@ private func inputPanel(parent: pid_t, host: pid_t) {
                     view.reset()
                     view.stageWindow = windowId
                 }
+                wantsIgnore = ignore
                 guard let bounds = update.bounds, let screenTop = NSScreen.screens.first?.frame.maxY else {
                     wantsPanel = false
                     cancelOrder()
+                    yieldEnd?.cancel()
+                    yieldEnd = nil
                     panel.ignoresMouseEvents = true
                     panel.orderOut(nil)
                     view.reset()
@@ -455,7 +498,7 @@ private func inputPanel(parent: pid_t, host: pid_t) {
                 let frame = NSRect(x: bounds.x, y: screenTop - bounds.y - bounds.height,
                                    width: bounds.width, height: bounds.height)
                 if panel.frame != frame { panel.setFrame(frame, display: false) }
-                panel.ignoresMouseEvents = ignore
+                panel.ignoresMouseEvents = ignore || yieldEnd != nil
                 wantsPanel = true
                 if !panel.isVisible { scheduleOrder() }
             }

@@ -229,6 +229,7 @@ export class MainLayer extends MainLayerParts {
     this.stopQuitWatch = undefined
     this.stopSystemWatch?.()
     this.stopSystemWatch = undefined
+    this.disposeSize()
     this.flushPlacement()
     this.clearTimer(this.resumeMouseTimer)
     this.gate?.stop()
@@ -670,6 +671,7 @@ export class MainLayer extends MainLayerParts {
         this.postToStage({ v, type: 'pointer.native', ...pointer })
       },
       onMenuResult: message => this.handleMenuResult(message),
+      onScroll: ({ windowId, delta, precise }) => this.scrollOnHer(windowId, delta, precise),
       onTrip: message => this.roaming?.report(message),
       onInTheWay: () => this.roaming?.inTheWay(),
       onAppWatch: (running, observing) => {

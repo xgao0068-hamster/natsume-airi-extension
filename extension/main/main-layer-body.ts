@@ -72,6 +72,8 @@ export abstract class MainLayerBody extends MainLayerDrag {
         this.queuePlacementSave()
       }
     }
+    if (frame.standingOn.kind !== 'air')
+      this.followScreen()
   }
 
   /** Tells the stage how she walks now, and once that she no longer does. */

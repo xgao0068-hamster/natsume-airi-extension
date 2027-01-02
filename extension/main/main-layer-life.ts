@@ -7,10 +7,10 @@ import { RaycastGreeting } from './raycast-greet'
 import { PRIORITY } from './triggers'
 
 import type { MainLayerDeps } from './main-layer-types'
-import { MainLayerPlacement } from './main-layer-placement'
+import { MainLayerSize } from './main-layer-size'
 
 /** The wiring of what she does with herself: with a song and osu!, when you call Raycast, and her trips. */
-export abstract class MainLayerLife extends MainLayerPlacement {
+export abstract class MainLayerLife extends MainLayerSize {
   /** What she does with a song and with osu!. This gives it what it needs of the layer. */
   protected createAccompany(): Accompany {
     const { clock, performance } = this.deps

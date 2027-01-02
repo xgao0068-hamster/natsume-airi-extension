@@ -563,6 +563,11 @@ export const bodyOutboundSchema = variant('type', [
     request: sequence, action: optional(menuAction),
   }),
   strictObject({ v: version, type: literal('body.pointer'), windowId: nativeWindowId, ...pointerFields }),
+  /**
+   * A scroll on her with ⌥ held. `delta` is positive for a wheel pushed away or fingers that go up, whatever
+   * the direction of scrolling of the system. `precise`: it is in points of a trackpad, not in lines of a wheel.
+   */
+  strictObject({ v: version, type: literal('body.scroll'), windowId: nativeWindowId, delta: bounded(-10_000, 10_000), precise: boolean() }),
   strictObject({ v: version, type: literal('body.heartbeat'), seq: sequence }),
   strictObject({
     v: version,
