@@ -73,6 +73,12 @@ in the ranges that the commit declares (`engines`), that there is room on the di
 `ci.yml` run of exactly this commit passed. Without such a run it stops. Only when the owner agrees to skip, add
 `--owner-approved-skip-tests`; the install record keeps that.
 
+The run is looked up with `gh api`, so the Mac needs `gh` and a `gh auth login`; there is no lookup without a
+login. `prepare` or `switch` writes a pass into
+`~/.local/state/natsume-install/slots/<commit>/passed-run.json` and later commands use it
+without asking GitHub. A re-run of the same commit that fails after that does not take the pass back. Delete the
+file to look again. A file that was edited is not used.
+
 **Switches that are put aside** are listed in [scripts/held-switches.json](scripts/held-switches.json). `switch`
 asks for `--switch <name>=on|off` for each one and gives the choice to the running extension.
 
