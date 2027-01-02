@@ -7,13 +7,14 @@ import type { Loaded, Suite } from './stage-types'
 import { errorCode } from './stage-types'
 import { StageTurn } from './stage-turn'
 
-import { GESTURE_NAMES, kneesOf } from '../../shared/performances'
-import { AIR_KEEP_MS, airInUse } from './air-pose'
-import { gesturesToRelease } from './gesture'
+import { GESTURE_NAMES, isGesture, kneesOf } from '../../shared/performances'
+import { airInUse } from './air-pose'
 import { createMultiAngleSelector, parseMultiAngleManifest } from './multi-angle'
 import { ModelTextureResource } from './model-texture-resource'
 import { AIR_POSE_IDS, anchorsUrl, POSES, PRELOAD_POSE_IDS, poseManifestUrl } from './pose'
 import { parsePoseAnchors } from './pose-anchors'
+import type { Unit } from './release'
+import { toRelease, unitOf } from './release'
 import { WALK_VIEW } from './walk-view'
 
 /**
@@ -23,7 +24,6 @@ import { WALK_VIEW } from './walk-view'
 
 export abstract class StageLoading extends StageTurn {
   private airLoading = false
-  private airUsedAt = Number.NEGATIVE_INFINITY
 
   // ---------------------------------------------------------------------------
   // Loading
@@ -187,31 +187,6 @@ export abstract class StageLoading extends StageTurn {
     }
   }
 
-  /**
-   * Her three-quarter directions stay on the card, so that a walk after a long rest turns through them at once.
-   * Her sides go up again while a three-quarter one shows.
-   */
-  protected keepTurnModels(): void {
-    const { count } = (this.app.renderer as Renderer).textureGC
-    for (const { angle, model } of this.suite?.loaded.values() ?? []) {
-      if (Math.abs(angle.yawDeg) !== WALK_VIEW.turnStepDeg)
-        continue
-      for (const texture of model.textures)
-        texture.baseTexture.touched = count
-    }
-  }
-
-  /** While she is away from standing, the standing front stays on the card: she comes back to it in a move. */
-  protected keepStanding(): void {
-    const { state } = this.motion
-    const front = this.suite?.loaded.get(0)
-    if (!front || state === 'standing' || state === 'sitting')
-      return
-    const { count } = (this.app.renderer as Renderer).textureGC
-    for (const texture of front.model.textures)
-      texture.baseTexture.touched = count
-  }
-
   /** Reads the anchors of the poses and works out where they are in the window. Without them the poses show at the standing place. */
   private async preloadAnchors(generation: number): Promise<void> {
     try {
@@ -244,9 +219,7 @@ export abstract class StageLoading extends StageTurn {
         if (this.destroyed || generation !== this.generation)
           return
         this.otherSuites.set(name, suite)
-        const loaded = await this.loadAngle(suite, suite.manifest.angles[0]!, generation)
-        if (loaded)
-          this.gestureUsedAt.set(name, performance.now())
+        await this.loadAngle(suite, suite.manifest.angles[0]!, generation)
       }
       catch (error) {
         this.options.onFault(errorCode('gesture-failed', error))
@@ -290,72 +263,55 @@ export abstract class StageLoading extends StageTurn {
     }
     finally {
       this.airLoading = false
-      this.airUsedAt = performance.now()
     }
   }
 
-  /** Releases the models of the air a while after she is back on her feet, so that they cost nothing at rest. */
-  protected releaseAir(): void {
-    if (this.airLoading)
-      return
-    const suites = AIR_POSE_IDS.flatMap(id => this.otherSuites.get(id) ?? [])
-    if (suites.length === 0)
-      return
-    const now = performance.now()
-    for (const suite of suites)
-      this.keepTextures(suite)
-    const visible = suites.some(suite => [...suite.loaded.values()].some(loaded => loaded.model.visible))
-    if (airInUse(this.motion.state, this.thrown, this.wantedPose, visible)) {
-      this.airUsedAt = now
-      return
-    }
-    if (now - this.airUsedAt < AIR_KEEP_MS)
-      return
-    for (const suite of suites) {
-      for (const { model } of suite.loaded.values()) {
-        this.figure.removeChild(model)
-        model.destroy({ children: true, texture: true, baseTexture: true })
-      }
-      this.otherSuites.delete(suite.pose)
-    }
-  }
+  // ---------------------------------------------------------------------------
+  // Release
+  // ---------------------------------------------------------------------------
 
-  /** Releases the gestures that were not on the screen for a while, and all but the last one that is off it. */
-  protected releaseGestures(): void {
+  /** Lets go of what was off the screen long enough. The rule and its table are in `release.ts`. */
+  protected releaseIdle(): void {
     const now = performance.now()
-    const idle: Array<{ name: GestureName, usedAt: number }> = []
-    for (const name of GESTURE_NAMES) {
-      const suite = this.otherSuites.get(name)
-      if (!suite || this.gestureLoads.has(name))
+    const held = new Map<Unit, { models: Loaded[], inUse: boolean }>()
+    for (const loaded of this.allLoaded()) {
+      const name = unitOf(loaded.pose, loaded.angle.yawDeg)
+      if (name === undefined || (name === 'air' && this.airLoading) || (isGesture(loaded.pose) && this.gestureLoads.has(loaded.pose)))
         continue
-      const inUse = this.wantedPose === name || this.shown?.pose === name
-        || [...suite.loaded.values()].some(loaded => loaded.model.visible)
-      if (kneesOf(name))
-        this.keepTextures(suite)
-      if (inUse)
-        this.gestureUsedAt.set(name, now)
-      else
-        idle.push({ name, usedAt: this.gestureUsedAt.get(name) ?? now })
+      const entry = held.get(name) ?? { models: [], inUse: false }
+      held.set(name, entry)
+      entry.models.push(loaded)
+      // A model that is hidden is still in use while the pose or the direction that it shows is wanted.
+      entry.inUse ||= loaded.model.visible || loaded === this.shown || loaded === this.awaiting?.loaded
+        || (loaded.pose === this.wantedPose && (loaded.pose !== 'standing' || loaded.angle === this.suite?.selector.current))
     }
-    for (const name of gesturesToRelease(idle, now, this.gestureLoads.size > 0)) {
-      for (const { model } of this.otherSuites.get(name)!.loaded.values()) {
+    const air = held.get('air')
+    if (air)
+      air.inUse = airInUse(this.motion.state, this.thrown, this.wantedPose, air.inUse)
+    const idle: Array<{ name: Unit, usedAt: number }> = []
+    for (const [name, { inUse }] of held) {
+      // The first sight of one counts as a use, so that its time off the screen runs from then.
+      if (inUse || !this.usedAt.has(name))
+        this.usedAt.set(name, now)
+      if (!inUse)
+        idle.push({ name, usedAt: this.usedAt.get(name)! })
+    }
+    for (const name of toRelease(idle, now, this.gestureLoads.size > 0)) {
+      const { models } = held.get(name)!
+      if (name !== 'air' && !isGesture(name)) {
+        // The model stays, and `loadAngle` uploads its textures again before it shows.
+        for (const { model } of models) {
+          for (const texture of model.textures)
+            texture.baseTexture.dispose()
+        }
+        continue
+      }
+      for (const { model, pose } of models) {
         this.figure.removeChild(model)
         model.destroy({ children: true, texture: true, baseTexture: true })
+        this.otherSuites.delete(pose)
       }
-      this.otherSuites.delete(name)
-      this.gestureUsedAt.delete(name)
-    }
-  }
-
-  /**
-   * Holds the textures of a model that stays on the graphics card. Pixi takes off those that were not drawn
-   * for a while, and the upload at the next draw would make her late.
-   */
-  private keepTextures(suite: Suite): void {
-    const { count } = (this.app.renderer as Renderer).textureGC
-    for (const { model } of suite.loaded.values()) {
-      for (const texture of model.textures)
-        texture.baseTexture.touched = count
+      this.usedAt.delete(name)
     }
   }
 }

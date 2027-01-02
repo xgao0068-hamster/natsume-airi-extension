@@ -1,22 +1,21 @@
 import type { MultiAngle } from './multi-angle'
 
 import type { Model, Loaded, Suite } from './stage-types'
-import { isSide, errorCode } from './stage-types'
+import { errorCode } from './stage-types'
 import { StageMask } from './stage-mask'
 
 import { isGesture } from '../../shared/performances'
-import { AIR_BLINK_MS, airFadeMs, wantedBodyPose } from './air-pose'
-import { crossfadeDuration, QUICK_LEAD_MS, swapWeight, TURN_LEAD_MS } from './crossfade'
-import { SWAP_FADE_MS, SWAP_SINK } from './gesture'
+import { AIR_BLINK_MS, wantedBodyPose } from './air-pose'
+import { QUICK_LEAD_MS, showOnly, swapWeight, TURN_LEAD_MS } from './crossfade'
+import { SWAP_SINK } from './gesture'
 import { headLimits, sharesPlace } from './handover'
 import { turnKick } from './hair-swing'
 import { isCurrentAngleTurn, runAngleTurn } from './multi-angle'
 import { isAirPose } from './pose'
 import { sleeveTiming, sleeveTransition } from './sleeves'
-import { walkFadeMs } from './walk-view'
 
 /**
- * The layer of `StageScene` that changes what shows: the turn between directions, the change of pose, and the fade.
+ * The layer of `StageScene` that changes what shows: the turn between directions and the change of pose.
  */
 
 /** Two turns this near to each other are a fast turn, as in a spin. */
@@ -33,7 +32,7 @@ export abstract class StageTurn extends StageMask {
   // ---------------------------------------------------------------------------
 
   /**
-   * Turns her to a yaw, in degrees. The scene picks the direction and fades to it. The carried pose and the
+   * Turns her to a yaw, in degrees. The scene picks the direction and cuts to it. The carried pose and the
    * sit pose have the front only, so the yaw is kept for the moment she stands again.
    */
   setYaw(yawDeg: number): void {
@@ -91,7 +90,7 @@ export abstract class StageTurn extends StageMask {
       // The scene is gone, or the body asked for another pose while the model loaded.
       if (!loaded || this.destroyed || generation !== this.generation || this.wantedPose !== suite.pose)
         return
-      this.switchWhenPlaced(loaded, suite.manifest.crossfadeMs)
+      this.switchWhenPlaced(loaded)
     }
     catch (error) {
       // The pose stays as it is: she keeps the pose that she has, and the next change tries again.
@@ -100,7 +99,7 @@ export abstract class StageTurn extends StageMask {
   }
 
   /** Only a loaded model can start the blink. Repeated requests must not restart it. */
-  private switchWhenPlaced(loaded: Loaded, crossfadeMs: number): void {
+  private switchWhenPlaced(loaded: Loaded): void {
     if (this.awaiting?.loaded === loaded || this.shown === loaded)
       return
     const at = performance.now()
@@ -109,7 +108,7 @@ export abstract class StageTurn extends StageMask {
       && (isGesture(loaded.pose) || (this.shown && isGesture(this.shown.pose)))
     const lead = hidden ? 0 : quick ? QUICK_LEAD_MS : TURN_LEAD_MS
     this.sleeves = undefined
-    this.awaiting = { loaded, crossfadeMs, at, lead }
+    this.awaiting = { loaded, at, lead }
     this.loop.wake()
   }
 
@@ -138,7 +137,7 @@ export abstract class StageTurn extends StageMask {
         if (ready && (!shown || !sharesPlace(shown.pose, shown.angle.switchId) || this.handover.fits(headLimits(loaded.pose)))) {
           this.awaiting = undefined
           this.swapAt = now
-          this.switchTo(loaded, pending.crossfadeMs)
+          this.switchTo(loaded)
         }
       }
     }
@@ -149,16 +148,12 @@ export abstract class StageTurn extends StageMask {
   }
 
   /** Switch to a loaded model. The face and the action go on in the same frame. */
-  private switchTo(loaded: Loaded, crossfadeMs: number): void {
+  private switchTo(loaded: Loaded): void {
     if (this.shown?.model === loaded.model)
       return
-    // The way back from a gesture takes as long as the way into it.
-    const left = this.shown && isGesture(this.shown.pose) ? this.otherSuites.get(this.shown.pose)?.manifest.crossfadeMs : undefined
-    // A change of the turn of a walk, and one away from a side of hers: two bodies must not show long.
+    // A change of the turn of a walk is no spin.
     const walkTurn = (this.walkView.walking || this.walkView.turning) && this.shown !== undefined && loaded.pose === 'standing'
       && (this.shown.pose === 'standing' || loaded.angle.switchId !== 0)
-    const turnedDeg = walkTurn ? Math.abs(loaded.angle.yawDeg - this.shown!.angle.yawDeg) : 0
-    const leavesSide = this.shown !== undefined && isSide(this.shown) && loaded.pose !== 'standing'
     if (this.shown?.pose === 'standing' && loaded.pose === 'standing') {
       const angle = turnKick(this.shown.angle.yawDeg, loaded.angle.yawDeg)
       this.hairSwing.kick(angle)
@@ -188,11 +183,7 @@ export abstract class StageTurn extends StageMask {
     // Her head went down or came up: the page places the bubble again, and tells where she is.
     if (this.headDrop(loaded.pose) !== dropBefore)
       this.options.onGeometry()
-    // A change that she hides is over while she is down with her eyes shut.
-    const usual = left ?? crossfadeMs
-    const hidden = this.frame.swapping && (isGesture(loaded.pose) || left !== undefined)
-    const fadeMs = airFadeMs(from, loaded.pose, hidden ? Math.min(usual, SWAP_FADE_MS) : usual)
-    this.startCrossfade(loaded.model, walkFadeMs(walkTurn || leavesSide, fadeMs, turnedDeg))
+    this.cutTo(loaded.model)
   }
 
   private async showAngle(suite: Suite, angle: MultiAngle): Promise<void> {
@@ -216,24 +207,15 @@ export abstract class StageTurn extends StageMask {
     if (!this.shown || this.shown.model === loaded.model || this.wantedPose !== 'standing')
       return
 
-    this.switchWhenPlaced(loaded, suite.manifest.crossfadeMs)
+    this.switchWhenPlaced(loaded)
   }
 
-  /** The shipped poses cut without drawing a second model. See `crossfade.ts`. */
-  private startCrossfade(incoming: Model, usualMs: number): void {
-    const quick = this.thrown.active || performance.now() < this.quickFadeUntil
-    const duration = crossfadeDuration(usualMs, quick)
-    this.handover.begin(duration === 0)
-    this.crossfader.start(incoming, this.visibleModels(), duration, this.resolution)
-    // A later child draws on top.
-    this.figure.addChild(incoming)
+  /** Shows `incoming` in place of the model on the screen, which hands on what it showed last (`handover.ts`). */
+  private cutTo(incoming: Model): void {
+    this.handover.begin()
+    showOnly(incoming, this.visibleModels())
     this.lastShapeAt = Number.NEGATIVE_INFINITY
     this.updateFrameRate()
-  }
-
-  protected updateCrossfade(deltaMs: number): void {
-    if (this.crossfader.step(deltaMs))
-      this.lastShapeAt = Number.NEGATIVE_INFINITY
   }
 
   /** The pose for the body and the gesture of this moment. */

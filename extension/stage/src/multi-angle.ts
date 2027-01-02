@@ -16,7 +16,6 @@ const manifestSchema = object({
   format: literal(multiAngleManifestFormat),
   switch_parameter: string(),
   hysteresis_deg: pipe(number(), minValue(0)),
-  crossfade_ms: pipe(number(), minValue(0)),
   angles: pipe(array(angleSchema), minLength(1)),
 })
 
@@ -38,8 +37,6 @@ export interface MultiAngleManifest {
   switchParameter: string
   /** How far past the edge of its range the current direction stays selected, in degrees. */
   hysteresisDeg: number
-  /** How long the incoming direction takes to fade in, in milliseconds. */
-  crossfadeMs: number
   /** The directions in manifest order. The first one is the direction that the stage shows first. */
   angles: readonly MultiAngle[]
 }
@@ -60,7 +57,6 @@ export function parseMultiAngleManifest(json: unknown): MultiAngleManifest {
   return {
     switchParameter: manifest.switch_parameter,
     hysteresisDeg: manifest.hysteresis_deg,
-    crossfadeMs: manifest.crossfade_ms,
     angles: manifest.angles.map(angle => ({
       switchId: angle.switch_id,
       key: angle.key,
@@ -69,21 +65,6 @@ export function parseMultiAngleManifest(json: unknown): MultiAngleManifest {
       yawRangeDeg: [normalizeYawDeg(angle.yaw_range_deg[0]), normalizeYawDeg(angle.yaw_range_deg[1])],
     })),
   }
-}
-
-/**
- * Tells whether a model source can be a multi-angle manifest.
- *
- * A `.zip` or a blob URL is never a manifest, so the loader skips the fetch for them.
- * A `.model3.json` is a single model.
- *
- * @example
- * isMultiAngleManifestSource('https://example.com/natsume/multi-angle-switch.json')
- * // => true
- */
-export function isMultiAngleManifestSource(source: string): boolean {
-  const path = source.split(/[?#]/)[0].toLowerCase()
-  return path.endsWith('.json') && !path.endsWith('.model3.json') && !path.endsWith('.model.json')
 }
 
 /**
@@ -168,23 +149,6 @@ export function createMultiAngleSelector(manifest: MultiAngleManifest): MultiAng
       return angle
     },
   }
-}
-
-/**
- * Gives the opacity of the incoming direction during a crossfade.
- *
- * The outgoing direction stays opaque below it and leaves when the fade ends.
- * Two translucent layers would let the background show through in the middle frames.
- *
- * @example
- * crossfadeAlpha(45, 90)
- * // => 0.5
- */
-export function crossfadeAlpha(elapsedMs: number, durationMs: number): number {
-  if (durationMs <= 0)
-    return 1
-
-  return Math.min(1, Math.max(0, elapsedMs / durationMs))
 }
 
 /**
