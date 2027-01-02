@@ -1,8 +1,11 @@
 import type { ControlCommand, TriggerName } from '../shared'
 import type { Notice, DeskItem } from '../shared/desk'
+import type { DailyScene } from './life/scenes'
 import type { MovedItem } from './moved'
+import type { PreviewItem } from './preview-catalog'
 import type { SettingsActions } from './settings'
 import { Japanese } from '../voice/ja'
+import { ActionPreview } from './action-preview'
 import { Choices } from './choice'
 import { Desk, POSE_TRIGGERS } from './desk'
 import { guardClock } from './guard'
@@ -88,6 +91,69 @@ export abstract class MainLayerParts extends MainLayerCommands {
     catch (error) {
       this.deps.logger.warn(logLine('voice-start-failed', { error: errorName(error) }))
     }
+  }
+
+  /** The preview of the settings: the way from it to her. */
+  protected createPreview(): ActionPreview {
+    const still = (): void => {
+      this.postToStage({ v: 1, type: 'groove.set', move: 'none', level: 0, relax: 0 })
+      this.postToStage({ v: 1, type: 'groove.beat' })
+    }
+    return new ActionPreview({
+      clock: this.deps.clock,
+      guard: (name, callback) => this.guard(name, callback),
+      refuse: item => this.previewRefusal(item),
+      begin: () => {
+        this.roaming?.cancel()
+        this.director.beginPreview()
+        // What she does with a song gives way, and then its move is taken off the stage.
+        this.accompany.refresh()
+        still()
+      },
+      play: (item, speed) => {
+        if (item.kind === 'face')
+          this.director.previewPlay({ face: item.face, holdMs: Math.round(item.ms / speed) })
+        else if (item.kind === 'action')
+          this.director.previewPlay({ action: item.action, as: { rate: speed, preview: true } })
+        else if (item.kind === 'scene')
+          this.director.previewScene(item.scene, speed)
+        else
+          this.postToStage({ v: 1, type: 'groove.set', move: item.move, level: 1, relax: 0 })
+      },
+      beat: beat => this.postToStage({ v: 1, type: 'groove.beat', beat: { ...beat, size: 1, accent: 0.15 } }),
+      cut: (item) => {
+        this.director.cutPreview()
+        if (item.kind === 'groove')
+          still()
+      },
+      release: () => {
+        this.director.endPreview()
+        this.accompany.refresh()
+      },
+      changed: () => this.settings?.redraw(),
+    })
+  }
+
+  /** Why she cannot play this now, in the words of the window. Quiet and a full screen are no reason. */
+  private previewRefusal(item: PreviewItem): string | undefined {
+    if (this.disposed || !this.stageReady || !this.window || this.window.isDestroyed())
+      return '她还没准备好'
+    if (!this.wantVisible)
+      return '她藏起来了'
+    if (!this.effectiveVisible())
+      return '她藏起来了（勿扰或开会中）'
+    if (this.drag.active || this.motion === 'held')
+      return '她正被拎着'
+    if (this.motion === 'air')
+      return '她还在空中'
+    const sitting = this.motion === 'sitting'
+    if (item.kind === 'scene' && sitting && !(item.scene as Partial<DailyScene>).sitting)
+      return '她坐着呢，这一段要站着才演得了'
+    if (item.kind === 'groove' && item.move === 'seat' && !sitting)
+      return '这个动法要她坐着'
+    if (item.kind === 'groove' && (item.move === 'tap' || item.move === 'step') && sitting)
+      return '这个动法要她站着'
+    return undefined
   }
 
   /** The card of choices is shown here, for the sender and for the watchers. */
@@ -286,6 +352,12 @@ export abstract class MainLayerParts extends MainLayerCommands {
         this.listenValues = values
         void this.listen?.settings(values)
       },
+      preview: {
+        play: (id, choice) => this.preview.play(id, choice),
+        stop: () => this.preview.stop(),
+        loop: on => this.preview.setLoop(on),
+        status: () => this.preview.status(),
+      },
       airiProblems: () => this.airiCheck.problems(),
       beatStatus: () => beatStatus(this.accompany.beatMode, this.desk?.taken().some(item => item === 'music' || item === 'osu') ? this.beats : undefined),
       checkBeats: () => this.desk?.checkBeats(),
@@ -405,6 +477,8 @@ export abstract class MainLayerParts extends MainLayerCommands {
           const window = this.window
           if (this.disposed || !window || window.isDestroyed() || this.quiet || !this.wantVisible || !this.speech)
             return false
+          // A line of hers, such as a reminder, goes before the preview.
+          this.preview.stop('她有话要说')
           if (line.trigger)
             this.director.trigger(line.trigger)
           if (line.face)
@@ -416,8 +490,10 @@ export abstract class MainLayerParts extends MainLayerCommands {
         },
         card: (ticket, offer) => {
           // A walk would carry the buttons away from the pointer.
-          if (this.choices?.show({ kind: 'desk', ticket }, offer))
+          if (this.choices?.show({ kind: 'desk', ticket }, offer)) {
             this.roaming?.halt()
+            this.preview.stop('她有话要问')
+          }
         },
         notify: notice => this.notify(notice),
         gaveUp: () => this.partStopped('desk'),

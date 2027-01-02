@@ -331,41 +331,31 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       return item(p.name, small, ctl, 'plugin.' + p.name, 'plugin:' + p.name);   // 行的标识：插件停了的占位行按它跳过来（PRO-663）
     }).join('') + '</div>';
   };
-  // 动作预览（PRO-671）：Lua 给 { list: { total, groups: [{ name, note, clips: [{ name, short, ms, loop, wired }] }] } 或 null + why,
-  //   status: { playing, state, speed, loop, last: { name, state, why } }, speed, loop（这台记的慢放、循环）, msg（上一次点了没播成的原因） }。
-  // 上面一栏钉住：慢放三档、循环开关、现在在播什么和停止按钮；下面按动作包的段名分组列全部段，没接进日常的标「未接入」，每行一个「播」
+  // 动作预览（PRO-671，PRO-1633 搬到扩展里）：给 { list: { total, groups: [{ name, clips: [{ name, label, ms }] }] },
+  //   status: { playing: { name, label, speed, loop }, last: { name, label, state, why } }, speed, loop（这台记的慢放、循环） }。
+  // 上面一栏钉住：慢放三档、循环开关、现在在播什么和停止按钮；下面按组列全部，每行一个「播」。name 是发回去的名字，页面上只写 label
   const secs = ms => (Math.round(ms / 100) / 10).toFixed(1) + ' 秒';
-  const pvShort = name => { const m = /^姿势\.(.+)\.([^.]+)$/.exec(name); return m ? m[1] + ' · ' + m[2] : name.replace(/^[^.]+\./, ''); };
   function previewHtml(pv) {
     if (!pv) return '<div class="note">夏目本体没起来，预览不了。</div>';
-    const st = pv.status || {}, list = pv.list;
+    const st = pv.status || {}, now_ = st.playing, last = st.last, list = pv.list || { total: 0, groups: [] };
     const SPEEDS = [['0.25', '0.25×'], ['0.5', '0.5×'], ['1', '1×']];
     let now;
-    if (st.playing) {
-      const what = st.state === 'waiting' ? '等她停下来再播' : st.state === 'starting' ? '在准备' : '在播';
-      now = `<span class="ok">${what}「${esc(pvShort(st.playing))}」 · ${esc(st.speed)}×${st.loop ? ' · 循环' : ''}</span><button class="btn stop" data-act="previewStop">停止</button>`;
-    } else if (pv.msg) now = `<span class="no">没播：${esc(pv.msg)}</span>`;
-    else if (st.last && st.last.state === 'no') now = `<span class="no">没播「${esc(pvShort(st.last.name || ''))}」：${esc(st.last.why || '')}</span>`;
-    else if (st.last) now = `<span class="unit">${st.last.state === 'done' ? '播完了' : '停了'}「${esc(pvShort(st.last.name || ''))}」，她回到了原来的样子</span>`;
-    else now = '<span class="unit">点下面任何一段的「播」</span>';
-    let unwired = 0;
-    for (const g of (list && list.groups) || []) for (const c of g.clips) if (!c.wired) unwired++;
+    if (now_) {
+      now = `<span class="ok">在播「${esc(now_.label)}」 · ${esc(now_.speed)}×${now_.loop ? ' · 循环' : ''}</span><button class="btn stop" data-act="previewStop">停止</button>`;
+    } else if (last && last.state === 'no') now = `<span class="no">没播「${esc(last.label)}」：${esc(last.why || '')}</span>`;
+    else if (last && last.state === 'done') now = `<span class="unit">播完了「${esc(last.label)}」，她回到了原来的样子</span>`;
+    else if (last) now = `<span class="unit">停了「${esc(last.label)}」${last.why ? '：' + esc(last.why) : ''}</span>`;
+    else now = '<span class="unit">点下面任何一项的「播」</span>';
     const bar = `<div class="pvbar"><div class="items">` +
-      item('慢放', '看新素材时放慢；这台 Mac 自己记', seg('preview:speed', String(pv.speed ?? 1), SPEEDS), 'preview.speed') +
-      item('循环', '开着时一直重复同一段，点「停止」或关掉设置就停', seg('preview:loop', pv.loop ? 'on' : 'off', [['on', '开'], ['off', '关']]), 'preview.loop') +
-      item('现在', list ? `动作包里一共 ${list.total} 段${unwired ? `，${unwired} 段还没接进日常` : ''}` : '', now) + `</div></div>`;
-    if (!list) return bar + `<div class="note">${esc(pv.why || '还没拿到动作包的段表')}</div>`;
-    const body = list.groups.map(g => {
-      const off = g.clips.filter(c => !c.wired).length;
-      return `<div class="grp">${esc(g.name)} <span>· ${g.clips.length} 段${off ? ` · ${off} 段未接入` : ''}${g.note ? ' · ' + esc(g.note) : ''}</span></div><div class="items">` +
-        g.clips.map(c => {
-          const on = st.playing === c.name;
-          const ctl = (c.wired ? '' : '<span class="warn">未接入</span>') +
-            (on ? `<span class="ok">${st.state === 'playing' ? '在播' : '在准备'}</span><button class="btn" data-act="previewStop">停</button>`
-              : `<button class="btn" data-preview="${esc(c.name)}">播</button>`);
-          return item(c.short || pvShort(c.name), `${c.name} · ${secs(c.ms)}${c.loop ? ' · 本身循环' : ''}`, ctl);
-        }).join('') + '</div>';
-    }).join('');
+      item('慢放', '只放慢预览的动作和小场景；表情停得久一些。这台 Mac 自己记', seg('preview:speed', String(pv.speed ?? 1), SPEEDS), 'preview.speed') +
+      item('循环', '开着时一直重复同一个，点「停止」或关掉设置就停', seg('preview:loop', pv.loop ? 'on' : 'off', [['on', '开'], ['off', '关']]), 'preview.loop') +
+      item('现在', `她现在会的一共 ${list.total} 个`, now) + `</div></div>`;
+    const body = list.groups.map(g => `<div class="grp">${esc(g.name)} <span>· ${g.clips.length} 个</span></div><div class="items">` +
+      g.clips.map(c => {
+        const ctl = now_ && now_.name === c.name ? '<span class="ok">在播</span><button class="btn" data-act="previewStop">停</button>'
+          : `<button class="btn" data-preview="${esc(c.name)}">播</button>`;
+        return item(c.label, secs(c.ms), ctl);
+      }).join('') + '</div>').join('');
     return bar + body;
   }
   // 一页：页头 36 号 900 粗标题 + 一行说明 + 2px rule，下面是这一页的设置（规范 P10）

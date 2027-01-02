@@ -13,7 +13,7 @@ import { install as installUnsafeEval } from '@pixi/unsafe-eval'
 import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
 
 import type { MotionImpact, StageStats } from '../../shared/messages'
-import type { ActionName, FaceName, GestureName, SymbolName } from '../../shared/performances'
+import type { ActionName, ActionPlayAs, FaceName, GestureName, SymbolName } from '../../shared/performances'
 import type { ChannelValues } from './performance-data'
 import type { Loaded, Suite, StageSceneOptions } from './stage-types'
 import { isSide, SHEEN_FADE_MS, maskCellPx, EYE_OPEN, prefersReducedMotion, errorCode } from './stage-types'
@@ -608,7 +608,7 @@ export class StageScene extends StageLoading {
   }
 
   /** Runs an action one time. An idle one is drawn at the idle frame rate. */
-  playAction(name: ActionName, idle = false): void {
+  playAction(name: ActionName, idle = false, as: ActionPlayAs = {}): void {
     if (this.destroyed)
       return
     if (!BLINK_ACTIONS.includes(name))
@@ -630,12 +630,12 @@ export class StageScene extends StageLoading {
     // A curtsy does not wait for its model: her body starts now, and the art goes with it only if it is there.
     if (pose && kneesOf(pose)) {
       const ready = (this.otherSuites.get(pose)?.loaded.size ?? 0) > 0
-      this.startAction(played, idle, artGoesWith(pose, { state, front, walking: this.walkLook.walking, ready }))
+      this.startAction(played, idle, artGoesWith(pose, { state, front, walking: this.walkLook.walking, ready }), as)
       return
     }
     if (!isGesture(played) || wantedPoseOf(state, played, front) !== played) {
       // A gesture whose pose cannot show here moves her head and body only.
-      this.startAction(played, idle, !isGesture(played) && canRaiseHands(state, this.standingYaw(), front, turning))
+      this.startAction(played, idle, !isGesture(played) && canRaiseHands(state, this.standingYaw(), front, turning), as)
       return
     }
     // Its pose and its time start together, once the model is there.
@@ -647,9 +647,10 @@ export class StageScene extends StageLoading {
         return
       this.pendingGesture = undefined
       const ready = (this.otherSuites.get(played)?.loaded.size ?? 0) > 0
-      const next = afterLoad(played, ready, isLateGesture(askedAt, performance.now()))
+      // The preview waits for the model: you asked for this one, and look for it.
+      const next = afterLoad(played, ready, !as.preview && isLateGesture(askedAt, performance.now()))
       if (next)
-        this.startAction(next, idle)
+        this.startAction(next, idle, true, as)
     })
   }
 
@@ -665,9 +666,9 @@ export class StageScene extends StageLoading {
     this.loop.wake()
   }
 
-  private startAction(name: ActionName, idle: boolean, art = true): void {
+  private startAction(name: ActionName, idle: boolean, art = true, as: ActionPlayAs = {}): void {
     const now = performance.now()
-    this.performer.play(name, now, idle, art, now - this.tappedAt < tapAnswerMs)
+    this.performer.play(name, now, idle, art, now - this.tappedAt < tapAnswerMs, as)
     this.symbols.action(name, now, idle)
     this.loop.wake()
   }

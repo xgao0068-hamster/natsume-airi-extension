@@ -2348,37 +2348,32 @@ it('验收要点 4（PRO-662）：六项从目录和搜索都到同一行；搜�
   }
 });
 
-T.section('动作预览（PRO-671）');
+T.section('动作预览（PRO-671，PRO-1633）');
 
-// 「动作预览」页：Lua 的 previewState() 给的样子（natsume.preview.list / status + 这台记的慢放、循环）
+// 「动作预览」页：扩展给的样子（settings/panel.ts 的 preview）
 function previewState(pv) {
   const s = JSON.parse(JSON.stringify(STATE));
   s.preview = Object.assign({
     list: { total: 4, groups: [
-      { name: '姿势', note: '进入 → 停住 → 退出', clips: [
-        { name: '姿势.候命.停住', short: '候命 · 停住', ms: 1000, loop: true, wired: true },
-        { name: '姿势.托腮.进入', short: '托腮 · 进入', ms: 900, loop: false, wired: false }] },
-      { name: '动作', note: '一次性的小动作', clips: [
-        { name: '动作.点头', short: '点头', ms: 1200, loop: false, wired: true },
-        { name: '动作.未登记', short: '未登记', ms: 800, loop: false, wired: false }] }] },
-    status: { loop: false }, speed: 1, loop: false,
+      { name: '表情', clips: [{ name: 'face.smile', label: '笑', ms: 4000 }, { name: 'face.sad', label: '难过', ms: 4000 }] },
+      { name: '动作', clips: [{ name: 'action.nod', label: '点头', ms: 900 }, { name: 'action.bow', label: '鞠躬', ms: 2300 }] }] },
+    status: {}, speed: 1, loop: false,
   }, pv || {});
   return s;
 }
 
-it('动作预览页：按组列出全部段（名字、全名、时长），没接进日常的标「未接入」，总数和未接入数照 Lua 给的', () => {
+it('动作预览页：按组列出全部（中文名、时长），每个一个「播」，不写内部名字', () => {
   const P = boot();
   P.load(previewState());
-  ok(P.page('外观与位置').includes('class="pvbar"'), '「外观与位置」页末有动作预览');
   const h = P.page('外观与位置');
-  has(h, '动作包里一共 4 段，2 段还没接进日常');
-  has(h, '姿势 <span>· 2 段 · 1 段未接入');
-  has(h, '动作.点头 · 1.2 秒');
-  has(h, '姿势.候命.停住 · 1.0 秒 · 本身循环');
-  eq((h.match(/未接入<\/span>/g) || []).length, 2, '两段标未接入');
-  eq((h.match(/data-preview="/g) || []).length, 4, '每段一个播');
-  has(h, 'data-preview="动作.未登记"');
+  has(h, '她现在会的一共 4 个');
+  has(h, '表情 <span>· 2 个</span>');
+  has(h, '0.9 秒');
+  eq((h.match(/data-preview="/g) || []).length, 4, '每个一个播');
+  has(h, 'data-preview="action.nod"');
   has(h, 'class="pvbar"', '慢放、循环、停止那一栏钉在顶上');
+  ok(!h.includes('动作包') && !h.includes('未接入'), '旧动作包的说法没有了');
+  ok(!/action\.|face\./.test(h.replace(/data-[a-z-]+="[^"]*"/g, '')), '页面上只写中文名');
   ok(!/undefined|NaN|\[object Object\]/.test(h.replace(/data-[a-z-]+="[^"]*"/g, '')), '没有 undefined / NaN');
 });
 
@@ -2386,8 +2381,8 @@ it('动作预览页：点「播」发 play；慢放三档发数字、循环发 t
   const P = boot();
   P.load(previewState());
   P.page('外观与位置'); P.posted.length = 0;
-  P.click({ preview: '动作.未登记' });
-  same(P.posted.pop(), { type: 'preview', act: 'play', name: '动作.未登记' });
+  P.click({ preview: 'action.bow' });
+  same(P.posted.pop(), { type: 'preview', act: 'play', name: 'action.bow' });
   P.click({ v: '0.25' }, 'preview:speed');
   same(P.posted.pop(), { type: 'preview', act: 'speed', v: 0.25 });
   P.click({ v: '0.5' }, 'preview:speed');
@@ -2402,28 +2397,25 @@ it('动作预览页：点「播」发 play；慢放三档发数字、循环发 t
 
 it('动作预览页：循环播放中顶栏有显眼的停止按钮、写着倍速和循环，那一行换成「在播」+ 停；这台记的慢放档亮着', () => {
   const P = boot();
-  P.load(previewState({ status: { playing: '动作.点头', state: 'playing', speed: 0.5, loop: true }, speed: 0.5, loop: true }));
+  P.load(previewState({ status: { playing: { name: 'action.nod', label: '点头', speed: 0.5, loop: true } }, speed: 0.5, loop: true }));
   const h = P.page('外观与位置');
   has(h, '在播「点头」 · 0.5× · 循环');
   has(h, 'class="btn stop" data-act="previewStop">停止');
-  eq((h.match(/data-preview="/g) || []).length, 3, '在播的那段不再显示「播」');
+  eq((h.match(/data-preview="/g) || []).length, 3, '在播的那个不再显示「播」');
   has(h, 'data-v="0.5" class="on"', '0.5× 那档亮着');
 });
 
-it('动作预览页：没播成的原因、播完了、夏目本体没起来、还没拿到段表，各有一行字', () => {
-  let P = boot();
-  P.load(previewState({ msg: '被拎着' }));
-  has(P.page('外观与位置'), '没播：被拎着');
-  P = boot();
-  P.load(previewState({ status: { loop: false, last: { name: '动作.点头', state: 'no', why: '还没坐稳' } } }));
-  has(P.page('外观与位置'), '没播「点头」：还没坐稳');
-  P = boot();
-  P.load(previewState({ status: { loop: false, last: { name: '姿势.托腮.进入', state: 'done' } } }));
-  has(P.page('外观与位置'), '播完了「托腮 · 进入」');
-  P = boot();
-  P.load(previewState({ list: null, why: '渲染器或动作引擎没就绪' }));
-  has(P.page('外观与位置'), '渲染器或动作引擎没就绪');
-  P = boot();
+it('动作预览页：没播成的原因、播完了、停了、夏目本体没起来，各有一行字', () => {
+  const shows = (last, text) => {
+    const P = boot();
+    P.load(previewState({ status: { last: Object.assign({ name: 'action.nod', label: '点头' }, last) } }));
+    has(P.page('外观与位置'), text);
+  };
+  shows({ state: 'no', why: '她藏起来了' }, '没播「点头」：她藏起来了');
+  shows({ state: 'done' }, '播完了「点头」，她回到了原来的样子');
+  shows({ state: 'stopped' }, '停了「点头」');
+  shows({ state: 'stopped', why: '她被拎起来了' }, '停了「点头」：她被拎起来了');
+  const P = boot();
   const s = previewState(); s.preview = null;
   P.load(s);
   has(P.page('外观与位置'), '夏目本体没起来');

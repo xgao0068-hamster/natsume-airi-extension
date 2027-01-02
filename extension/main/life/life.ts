@@ -7,6 +7,7 @@
  */
 
 import type { Clock, Point, TimerHandle } from '../ports'
+import type { PreviewSpeed } from '../../shared/performances'
 import type { Activity } from '../../settings/apply'
 import type { IdleState } from './away'
 import type { CutePacing } from './cute'
@@ -106,6 +107,8 @@ export class Life {
   /** Until when the direction that was set by hand stays. */
   private heldUntil: number | undefined
   private sulkHips = false
+  /** While the preview of the settings has her, and how it plays a scene. */
+  private preview: { speed: PreviewSpeed } | undefined
   private yaw = 0
   private side: Side = 1
 
@@ -229,7 +232,8 @@ export class Life {
   /** She began to speak. The wake goes on, because a greeting is spoken into it. */
   spoke(): void {
     this.sulkFrom = undefined
-    if (this.runner.running !== 'wake')
+    // A scene of the preview goes on while she speaks.
+    if (!this.preview && this.runner.running !== 'wake')
       this.runner.cancel()
   }
 
@@ -327,6 +331,28 @@ export class Life {
     return true
   }
 
+  /** The preview takes her: what she does ends, and nothing of it begins until `endPreview`. */
+  beginPreview(): void {
+    this.cancel()
+    this.preview = { speed: 1 }
+  }
+
+  /** One scene for the preview, at its speed. The one of the settings asks for it, also in quiet. */
+  previewScene(scene: Scene, speed: PreviewSpeed): void {
+    this.preview = { speed }
+    this.side = 1
+    this.runner.start({ ...scene, steps: scene.steps.map(step => ({ ...step, ms: step.ms / speed })) })
+  }
+
+  endPreview(): void {
+    if (!this.preview)
+      return
+    // The front comes while the preview still counts, so that nothing of her own is added.
+    this.runner.cancel()
+    this.preview = undefined
+    this.planScene(this.host.clock.now())
+  }
+
   private arm(): void {
     this.timer = this.host.clock.setTimeout(this.host.guard('life-tick', () => {
       this.timer = undefined
@@ -339,7 +365,10 @@ export class Life {
     const { host } = this
     const now = host.clock.now()
     const posture = host.posture()
-    this.energy.update(now, posture === 'sitting' || this.runner.running === 'nap', host.hour())
+    this.energy.update(now, posture === 'sitting' || (this.runner.running === 'nap' && !this.preview), host.hour())
+    // The preview has her: no look, no scene, and the quiet does not end what you asked for.
+    if (this.preview)
+      return
     // While she squats it is read at each tick, so that she stands up soon after you move.
     if (this.squatUntil !== undefined || now - this.idleReadAt >= IDLE_READ_MS) {
       this.idleReadAt = now
@@ -630,13 +659,16 @@ export class Life {
     if (step.face !== undefined) {
       stage.face(step.face, {
         holdMs: Math.max(100, step.ms + 200),
-        idle: true,
+        idle: !this.preview,
         ...(step.intensity === undefined ? {} : { intensity: step.intensity }),
       })
     }
     if (action !== undefined) {
       this.sulkHips = action === 'hips' && this.runner.running === 'sulk'
-      stage.action(action, true)
+      if (this.preview)
+        stage.action(action, false, { rate: this.preview.speed, preview: true })
+      else
+        stage.action(action, true)
     }
     if (step.mark !== undefined)
       stage.mark(step.mark)

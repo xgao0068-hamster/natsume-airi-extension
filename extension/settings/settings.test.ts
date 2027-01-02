@@ -125,8 +125,11 @@ describe('the schema', () => {
     for (const block of blocks)
       expect(page, block).toContain(`case '${block}':`)
     // What no side reads any more is not on the window.
-    for (const gone of ['update', 'sync', 'launcher.alias', 'chat.read', 'preview', 'roam.home', 'natsume.stayDesktop'])
+    for (const gone of ['update', 'sync', 'launcher.alias', 'chat.read', 'roam.home', 'natsume.stayDesktop'])
       expect(blocks).not.toContain(gone)
+    // The preview is the last thing of the page of her looks (PRO-1633).
+    const look = (pages as Array<{ id: string, groups: Array<{ entries: Array<string | { block: string }> }> }>).find(page => page.id === 'look')!
+    expect(look.groups.at(-1)!.entries).toEqual([{ block: 'preview' }])
   })
 })
 

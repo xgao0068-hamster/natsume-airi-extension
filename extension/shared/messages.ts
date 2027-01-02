@@ -26,7 +26,7 @@ import { LIMITS } from './limits'
 import { cardTicket, cardTtl, choiceId, choiceListSchema } from './choices'
 import { agendaEntities, beatEntries, deskConfigSchema, deskEventEntries, deskFactsEntries, deskFlagEntries, deskKeepEntries, doneListSchema, senderEventNames } from './desk'
 import { deskMenuEntries } from './desk-menu'
-import { ACT_NAMES, ACTION_NAMES, GROOVE_MOVES, SYMBOL_NAMES } from './performances'
+import { ACT_NAMES, ACTION_NAMES, GROOVE_MOVES, PREVIEW_SPEEDS, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
 
 /**
@@ -168,7 +168,15 @@ export const stageInboundSchema = variant('type', [
     symbols: optional(boolean()),
   }),
   /** One action, one time. `idle` marks a small action of an idle time, which is drawn at the idle frame rate. */
-  strictObject({ v: version, type: literal('action.play'), name: picklist(ACTION_NAMES), idle: optional(boolean()) }),
+  strictObject({
+    v: version,
+    type: literal('action.play'),
+    name: picklist(ACTION_NAMES),
+    idle: optional(boolean()),
+    /** For the preview of the settings, see `ActionPlayAs`. */
+    rate: optional(picklist(PREVIEW_SPEEDS)),
+    preview: optional(boolean()),
+  }),
   /** The action of this name ends before its time, when it still plays. */
   strictObject({ v: version, type: literal('action.end'), name: picklist(ACTION_NAMES) }),
   /** The face and the action end now, smoothly. */

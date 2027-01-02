@@ -578,3 +578,60 @@ it('follows atomic replacements, recreation and a new directory at the same path
   await vi.waitFor(() => expect(seen.at(-1)).toBe(true), { timeout: 3000 })
   expect(await readFile(path, 'utf8')).toBe('{"motion.followBeat":true}')
 })
+
+describe('the preview on the window of the settings (PRO-1633)', () => {
+  async function withPreview() {
+    const t = await setup()
+    const calls: unknown[][] = []
+    t.actions.preview = {
+      play: (id, choice) => calls.push(['play', id, choice]),
+      stop: () => calls.push(['stop']),
+      loop: on => calls.push(['loop', on]),
+      status: () => ({}),
+    }
+    t.settings.setFile(t.path)
+    t.settings.open()
+    await t.page({ type: 'ready' })
+    return { ...t, calls }
+  }
+
+  it('lists what can be played, and passes on a play with the switches', async () => {
+    const t = await withPreview()
+    const preview = t.last().preview!
+    expect(preview).toMatchObject({ speed: 1, loop: false, status: {} })
+    expect(preview.list.groups.map(group => group.name)).toEqual(['表情', '手势', '动作', '小场景', '听歌的动法'])
+    expect(preview.list.total).toBe(preview.list.groups.flatMap(group => group.clips).length)
+    await t.page({ type: 'preview', act: 'play', name: 'action.nod' })
+    await t.page({ type: 'preview', act: 'stop' })
+    expect(t.calls).toEqual([['play', 'action.nod', { speed: 1, loop: false }], ['stop']])
+  })
+
+  it('keeps the speed and the loop on this Mac, not with the settings', async () => {
+    const t = await withPreview()
+    await t.page({ type: 'preview', act: 'speed', v: 0.25 })
+    await t.page({ type: 'preview', act: 'loop', v: true })
+    await t.page({ type: 'preview', act: 'speed', v: 3 })
+    expect(t.last().preview).toMatchObject({ speed: 0.25, loop: true })
+    expect(await t.written()).toEqual({})
+    expect(JSON.parse(await readFile(t.deps.statePath, 'utf8'))).toMatchObject({ preview: { speed: 0.25, loop: true } })
+    const again = await t.make()
+    again.open()
+    await again.onPage({ type: 'preview', act: 'play', name: 'face.smile' })
+    expect(t.calls.at(-1)).toEqual(['play', 'face.smile', { speed: 0.25, loop: true }])
+  })
+
+  it('stops when the window goes, also with no message of the page', async () => {
+    const t = await withPreview()
+    t.handlers()!.closed()
+    expect(t.calls).toEqual([['stop']])
+    // A message that was on its way plays nothing.
+    await t.page({ type: 'preview', act: 'play', name: 'action.nod' })
+    expect(t.calls).toEqual([['stop']])
+  })
+
+  it('stops when the extension stops', async () => {
+    const t = await withPreview()
+    t.settings.stop()
+    expect(t.calls[0]).toEqual(['stop'])
+  })
+})

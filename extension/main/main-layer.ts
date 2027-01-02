@@ -3,6 +3,7 @@ import type { PetPart } from './life/petting'
 import type { Point, Rect, TimerHandle } from './ports'
 import type { StageWindowPort } from './stage-window'
 import { stageOutboundChannel, STATS_MEASURE_MS } from '../shared'
+import type { ActionPreview } from './action-preview'
 import { AskQueue } from './ask-queue'
 import { createChannelClient } from './channel-client'
 import { openControlSocket } from './control-socket'
@@ -80,6 +81,8 @@ export class MainLayer extends MainLayerParts {
   private stopSystemWatch: (() => void) | undefined
   private stageFailures = 0
   protected override readonly director: Director
+  /** The preview of the settings. */
+  protected override readonly preview: ActionPreview
   /** What she does with a song and with osu!. */
   protected override readonly accompany: Accompany
   protected override readonly roaming: Roaming | undefined
@@ -100,7 +103,9 @@ export class MainLayer extends MainLayerParts {
     this.ownMenu = deps.menu && this.createOwnMenu(deps.menu)
     this.hider = new OfficialWindowHider(deps.listOfficialWindows, deps.logger)
     this.airiCheck = new AiriCheck(deps.logger, () => this.settings?.redraw())
+    this.preview = this.createPreview()
     this.director = new Director({
+      previewBroken: why => this.preview.stop(why),
       clock: deps.clock,
       random: deps.performance?.random ?? Math.random,
       hour: deps.performance?.hour ?? (() => new Date().getHours()),
@@ -118,7 +123,7 @@ export class MainLayer extends MainLayerParts {
       wall: deps.performance?.wall,
       stage: {
         face: (name, options) => this.postToStage({ v: 1, type: 'expression.set', name, ...options }),
-        action: (name, idle) => this.postToStage({ v: 1, type: 'action.play', name, ...(idle ? { idle } : {}) }),
+        action: (name, idle, as) => this.postToStage({ v: 1, type: 'action.play', name, ...(idle ? { idle } : {}), ...as }),
         end: name => this.postToStage({ v: 1, type: 'action.end', name }),
         gaze: (x, y, durationMs, eyesOnly) => this.postToStage({ v: 1, type: 'gaze.set', x, y, durationMs, ...(eyesOnly ? { eyesOnly } : {}) }),
         facing: degrees => this.postToStage({ v: 1, type: 'facing.set', degrees }),
@@ -210,6 +215,7 @@ export class MainLayer extends MainLayerParts {
     this.blindTimer = undefined
     this.clearSpeechTimer()
     this.clearFaceTimers()
+    this.preview.stop()
     this.accompany.dispose()
     this.director.dispose()
     this.roaming?.dispose()
@@ -305,6 +311,7 @@ export class MainLayer extends MainLayerParts {
     if (this.disposed || window !== this.window)
       return
     this.activeMenu = undefined
+    this.preview.stop('舞台重开了')
     this.stageFailures += 1
     // Held, sitting, or in the air: the new page knows nothing of it, so she goes down to the Dock.
     const aloft = this.drag.active || this.motion !== 'standing'

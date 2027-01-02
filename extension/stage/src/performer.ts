@@ -10,7 +10,7 @@
  * `LATE_CHANNELS` are the exception, because the physics writes them too.
  */
 
-import type { ActionName, FaceName, GestureName } from '../../shared/performances'
+import type { ActionName, ActionPlayAs, FaceName, GestureName } from '../../shared/performances'
 import type { FaceWeights } from './face-life'
 import type { BodyKey, BodyValues } from './figure-motion'
 import type { HandoverCore, Limits } from './handover'
@@ -317,6 +317,8 @@ interface Playing {
   hands?: StandingHands['name']
   /** How many of its cues have gone out. */
   cued: number
+  /** The preview plays it: its cues show no word of hers. */
+  silent?: boolean
   /** She was picked up while it ran: its offsets of the whole character are gone. */
   noBody?: boolean
   /** The art of its pose goes with it: for a gesture whose pose can show, and one that goes on a body of its own. */
@@ -503,7 +505,7 @@ export function createPerformer(options: PerformerOptions = {}) {
   let blinking: Playing | undefined
   let hands: StandingHands | undefined
   let lowering: ReturnType<typeof lowerHands> | undefined
-  let nextPlay: { name: ActionName, idle: boolean, art: boolean, hide: boolean } | undefined
+  let nextPlay: { name: ActionName, idle: boolean, art: boolean, as: ActionPlayAs, hide: boolean } | undefined
 
   function putHandsDown(nowMs: number): void {
     if (playing)
@@ -555,6 +557,12 @@ export function createPerformer(options: PerformerOptions = {}) {
     return { name, startedAt: nowMs, idle: idle && !ACTIONS[name].lively, cued: 0, front, art: true, amplitude, rate, mirrored, ownShare: borrowed ? 0 : 1, borrowed, leaving: false }
   }
 
+  /** What the preview asks of a play: a slower time, and no word. */
+  function slow(play: Playing, as: ActionPlayAs): void {
+    play.rate *= as.rate ?? 1
+    play.silent = as.preview === true
+  }
+
   /** Whether a face that was asked for is on. */
   function faceAsked(nowMs: number): boolean {
     return faces.some(layer => layer.target > 0 && nowMs < layer.until)
@@ -586,10 +594,10 @@ export function createPerformer(options: PerformerOptions = {}) {
   }
 
   /** A gesture that waits while the hand of the one that plays comes back. */
-  let waiting: { name: ActionName, idle: boolean, art: boolean, since: number, elapsedMs: number } | undefined
+  let waiting: { name: ActionName, idle: boolean, art: boolean, as: ActionPlayAs, since: number, elapsedMs: number } | undefined
 
   /** `hide` hides the change of pose that this action makes, when it makes one. */
-  function begin(name: ActionName, nowMs: number, idle: boolean, art: boolean, hide: boolean): void {
+  function begin(name: ActionName, nowMs: number, idle: boolean, art: boolean, hide: boolean, as: ActionPlayAs): void {
     waiting = undefined
     const before = shownHand(nowMs)
     const knees = [name, playing?.name].some(item => item !== undefined && gestureOf(item) !== undefined && !handOf(item))
@@ -602,6 +610,7 @@ export function createPerformer(options: PerformerOptions = {}) {
     release(playing, nowMs)
     playing = start(name, nowMs, idle, stance !== 'standing' && ACTIONS[name].front !== undefined, true)
     playing.art = art
+    slow(playing, as)
     if (art && stance === 'standing' && !options.reducedMotion)
       playing.hands = standingTrack(name)
     stiffness = ACTIONS[name].stiffness ?? 1
@@ -756,7 +765,7 @@ export function createPerformer(options: PerformerOptions = {}) {
      * `urgent` waits a moment for the hand of the gesture before it to come back; one that answers your hand
      * does not.
      */
-    play(name: ActionName, nowMs: number, idle = false, art = true, urgent = false): void {
+    play(name: ActionName, nowMs: number, idle = false, art = true, urgent = false, as: ActionPlayAs = {}): void {
       if (BLINK_ACTIONS.includes(name)) {
         const blink = name === 'blink' && !idle && random() < DOUBLE_BLINK_SHARE ? 'blinkDouble' : name
         if (nowMs - faceAt < FACE_BLINK_HOLD_MS || (idle && eyesShut(nowMs)))
@@ -764,23 +773,24 @@ export function createPerformer(options: PerformerOptions = {}) {
         const busy = idle && nowMs - Math.max(lookedAt, spokeAt) < BLINK_CLEAR_MS
         blinkedAt = nowMs + (busy ? BLINK_WAIT_MS.least + random() * BLINK_WAIT_MS.spread : 0)
         blinking = start(blink, blinkedAt, idle, false, false)
+        slow(blinking, as)
         return
       }
       if (hands) {
         release(playing, nowMs)
         putHandsDown(nowMs)
         playing = undefined
-        nextPlay = { name, idle, art, hide: !urgent }
+        nextPlay = { name, idle, art, as, hide: !urgent }
         return
       }
       if (!urgent && waitsFor(name, nowMs)) {
         // The hand that is on its way back goes on from where it is.
-        waiting = { name, idle, art, since: waiting?.since ?? nowMs, elapsedMs: waiting?.elapsedMs ?? timeOf(playing!, nowMs) }
+        waiting = { name, idle, art, as, since: waiting?.since ?? nowMs, elapsedMs: waiting?.elapsedMs ?? timeOf(playing!, nowMs) }
         // She goes down while the hand comes back.
         startSwap(waiting.since, Math.max(sinkOf(gestureOf(playing!.name)), sinkOf(gestureOf(name))))
         return
       }
-      begin(name, nowMs, idle, art, !urgent)
+      begin(name, nowMs, idle, art, !urgent, as)
     },
 
     /**
@@ -935,14 +945,14 @@ export function createPerformer(options: PerformerOptions = {}) {
         if (!hands) {
           lowering = undefined
           if (nextPlay) {
-            begin(nextPlay.name, nowMs, nextPlay.idle, nextPlay.art, nextPlay.hide)
+            begin(nextPlay.name, nowMs, nextPlay.idle, nextPlay.art, nextPlay.hide, nextPlay.as)
             nextPlay = undefined
           }
         }
       }
       // She has gone down while she waited, so the change that follows is hidden already.
       if (waiting && nowMs - waiting.since >= GESTURE_SETTLE_MS)
-        begin(waiting.name, nowMs, waiting.idle, waiting.art, false)
+        begin(waiting.name, nowMs, waiting.idle, waiting.art, false, waiting.as)
       const hand = playing && handOf(playing.name, playing.art)
       if (playing && hand && !playing.leaving && !waiting && (ACTIONS[playing.name].durationMs - timeOf(playing, nowMs)) / playing.rate <= SWAP_LEAD_MS) {
         playing.leaving = true
@@ -974,7 +984,8 @@ export function createPerformer(options: PerformerOptions = {}) {
         const list = ACTIONS[playing.name].cues ?? []
         const t = timeOf(playing, nowMs) / ACTIONS[playing.name].durationMs
         while (playing.cued < list.length && list[playing.cued]![0] <= t) {
-          cues.push(list[playing.cued]![1])
+          const cue = list[playing.cued]![1]
+          cues.push(playing.silent ? { ...cue, say: undefined } : cue)
           playing.cued += 1
         }
       }
