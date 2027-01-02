@@ -31,8 +31,9 @@ open it again, to bring her back.
 
 ## Build, install, and remove
 
-It needs Node.js 22 or later and AIRI v0.16.2 or v0.17.3 on macOS. Building also needs the Swift
-compiler (`swiftc`) and macOS SDK from Xcode or its Command Line Tools. The build
+It needs Node.js 22 or later and AIRI on macOS. The oldest supported version of AIRI is v0.17.3. The manifest
+still lets v0.16.2 load the extension, but there the hidden character window of AIRI may go on drawing.
+Building also needs the Swift compiler (`swiftc`) and macOS SDK from Xcode or its Command Line Tools. The build
 compiles `natsume-windows`, `natsume-play`, `natsume-sense`, and `natsume-beats` for the architecture of the Node process running the build.
 
 ```sh

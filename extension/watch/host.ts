@@ -76,11 +76,10 @@ export interface HostDeps {
   send: (message: WatchOutbound) => void
   online: () => boolean
   probe: () => Promise<boolean>
-  forgetSong: () => void
   changedTrack?: () => void
   /** Listens for a beat that holds (`beats.ts`), or no more. */
   audition?: (listener: ((steady: boolean) => void) | undefined) => void
-  nowPlaying: (netease: boolean) => Promise<NowPlaying | undefined>
+  nowPlaying: (listener: ((now: NowPlaying | undefined) => void) | undefined) => void
   files: FileReader
   open: (args: string[]) => void
   ocr: (path: string) => Promise<number | undefined>
@@ -408,6 +407,7 @@ export class Host {
     const before = this.flags()
     change()
     const after = this.flags()
+    this.each(watcher => watcher.flagged?.())
     if (after.game && !before.game)
       this.speaker.wake()
     if (before.game && !after.game) {
@@ -432,6 +432,7 @@ export class Host {
       if (!this.locked) {
         this.locked = true
         this.lockAt = now
+        this.each(watcher => watcher.flagged?.())
       }
       return
     }
@@ -575,11 +576,8 @@ export class Host {
       unlockedQuiet: () => this.each(watcher => watcher.unlockedQuiet?.()),
       online: this.deps.online,
       probe: () => this.deps.probe(),
-      forgetSong: this.deps.forgetSong,
       audition: listener => this.deps.audition?.(listener),
-      nowPlaying: (netease, callback) => {
-        void this.deps.nowPlaying(netease).catch(() => undefined).then(now => void guarded(() => callback(now)))
-      },
+      nowPlaying: listener => this.deps.nowPlaying(listener && (now => void guarded(() => listener(now)))),
       files: this.deps.files,
       open: this.deps.open,
       ocr: (path, callback) => {

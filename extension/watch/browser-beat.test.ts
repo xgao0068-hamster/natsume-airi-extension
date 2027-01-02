@@ -156,8 +156,8 @@ describe('the sound of a picked application', { timeout: 60_000 }, () => {
   })
 })
 
-function watch(picked: string[] = [CHROME]) {
-  const t = rig({ items: ['music'] as DeskItem[] })
+function watch(picked: string[] = [CHROME], items: DeskItem[] = ['music']) {
+  const t = rig({ items })
   const follow = (ids: string[]): void => t.handle({ v: 1, type: 'desk.config', config: { followApps: Object.fromEntries(ids.map(id => [id, 'on'])) } })
   follow(picked)
   const run = async (seconds: number): Promise<void> => {
@@ -172,8 +172,8 @@ function watch(picked: string[] = [CHROME]) {
     run,
     follow,
     open: (followable: string[], apps: string[] = []) => t.sense({ kind: 'music', apps, followable }),
-    plays: (now: Partial<NowPlaying>) => t.player.now = { playing: true, ...now },
-    silent: () => t.player.now = { playing: false },
+    plays: (now: Partial<NowPlaying>) => t.player.says({ playing: true, ...now }),
+    silent: () => t.player.says({ playing: false }),
     holds: (steady: boolean) => t.trial.listener!(steady),
     events: () => t.of('desk.music').map(message => message.event),
   }
@@ -185,7 +185,7 @@ describe('the watcher with a picked browser', () => {
     t.plays({ client: CHROME })
     t.open([CHROME, SAFARI])
     await t.run(30)
-    expect(t.player.asks).toEqual([])
+    expect(t.player.starts).toBe(0)
     expect(t.trial.asks + t.trial.ends).toBe(0)
   })
 
@@ -194,7 +194,7 @@ describe('the watcher with a picked browser', () => {
     t.plays({ client: SAFARI })
     t.open([SAFARI])
     await t.run(30)
-    expect(t.player.asks).toEqual([])
+    expect(t.player.starts).toBe(0)
     expect(t.trial.asks).toBe(0)
   })
 
@@ -203,7 +203,7 @@ describe('the watcher with a picked browser', () => {
     t.silent()
     t.open([CHROME])
     await t.run(12)
-    expect(t.player.asks.length).toBeGreaterThan(0)
+    expect(t.player.listener).toBeDefined()
     expect(t.trial.asks).toBe(0)
   })
 
@@ -230,7 +230,7 @@ describe('the watcher with a picked browser', () => {
     t.plays({ client: 'com.example.helper', parent: ADDED })
     t.open([ADDED])
     await t.run(12)
-    expect(t.player.asks).toEqual([])
+    expect(t.player.starts).toBe(0)
     expect(t.trial.asks).toBe(0)
     t.follow(picked(ADDED))
     await t.run(4)
@@ -262,6 +262,36 @@ describe('the watcher with a picked browser', () => {
     await t.run(6)
     expect(t.events().at(-1)).toMatch(/pause|stop/)
     expect(t.trial.listener).toBeUndefined()
+  })
+
+  it('stays over a break of the player that is shorter than three seconds, and not over a longer one', async () => {
+    const t = watch()
+    t.plays({ client: CHROME })
+    t.open([CHROME])
+    await t.run(4)
+    t.holds(true)
+    t.silent()
+    await t.run(2.5)
+    t.plays({ client: CHROME })
+    await t.run(4)
+    expect(t.events()).toEqual(['start'])
+    t.silent()
+    await t.run(3)
+    expect(t.events()).toEqual(['start', 'pause'])
+    expect(t.trial.listener).toBeUndefined()
+  })
+
+  // The watch process itself can see the meeting: no message of the main layer comes then.
+  it('stops listening at once for a meeting that the watch process sees', async () => {
+    const t = watch([CHROME], ['music', 'meeting'])
+    t.plays({ client: CHROME })
+    t.open([CHROME])
+    await t.run(4)
+    t.holds(true)
+    t.handle({ v: 1, type: 'desk.event', name: 'meeting-test-on' })
+    expect(t.trial.listener).toBeUndefined()
+    await t.run(3)
+    expect(t.events()).toEqual(['start', 'pause'])
   })
 
   it('goes on while another application is in front', async () => {

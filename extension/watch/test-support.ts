@@ -89,8 +89,6 @@ export function fakeFiles() {
 }
 
 export interface RigOptions {
-  nowPlaying?: (netease: boolean) => Promise<NowPlaying | undefined>
-  forgetSong?: () => void
   now?: number
   items?: DeskItem[]
   state?: Stored['state']
@@ -143,8 +141,16 @@ export function rig(options: RigOptions = {}) {
   const sent: Array<WatchOutbound & { time: number }> = []
   const net = { online: true, up: true, probes: 0 }
   let saves = 0
-  /** What the system "now playing" answers, and what was asked. */
-  const player = { now: undefined as NowPlaying | undefined, asks: [] as boolean[] }
+  /** The script of "now playing": what it says, who hears it, and how often it was started. */
+  const player = {
+    now: undefined as NowPlaying | undefined,
+    listener: undefined as ((now: NowPlaying | undefined) => void) | undefined,
+    starts: 0,
+    says(now: NowPlaying | undefined) {
+      player.now = now
+      player.listener?.(now)
+    },
+  }
   const files = fakeFiles()
   /** What was given to `open`, and what reading a screenshot answers. */
   const mac = { opened: [] as string[][], read: [] as string[], characters: 12 as number | undefined, copied: [] as string[], copies: true }
@@ -170,7 +176,6 @@ export function rig(options: RigOptions = {}) {
       net.probes += 1
       return net.up
     },
-    forgetSong: options.forgetSong ?? (() => {}),
     audition: (listener) => {
       if (listener)
         trial.asks += 1
@@ -178,11 +183,13 @@ export function rig(options: RigOptions = {}) {
         trial.ends += 1
       trial.listener = listener
     },
-    nowPlaying: async (netease) => {
-      if (options.nowPlaying)
-        return options.nowPlaying(netease)
-      player.asks.push(netease)
-      return player.now
+    nowPlaying: (listener) => {
+      if (listener && !player.listener) {
+        player.starts += 1
+        // The first line of a script comes a moment after its start.
+        time.after(0.5, () => player.listener?.(player.now))
+      }
+      player.listener = listener
     },
     files: files.reader,
     open: args => void mac.opened.push(args),

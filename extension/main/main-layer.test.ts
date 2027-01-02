@@ -3809,7 +3809,7 @@ describe('main layer: music and osu! (PRO-1264)', () => {
     expect(asked()).toEqual([true, false])
   })
 
-  it('requests beats only for the current player after a delayed NetEase answer', async () => {
+  it('requests beats only while the current player plays', async () => {
     const { rig } = await import('../watch/test-support')
     const t = await watched()
     const w = rig({ items: ['music'] })
@@ -3822,13 +3822,14 @@ describe('main layer: music and osu! (PRO-1264)', () => {
       return t.desks.at(-1)!.sent.filter(message => message.type === 'desk.beats')
     }
     let sent = 0
-    w.player.now = { playing: false, netease: true }
-    open('com.netease.163music')
     w.player.now = { playing: false }
+    open('com.netease.163music')
+    w.time.advance(1)
     open('com.apple.Music')
+    // NetEase is not among the applications any more: its sound says nothing.
+    w.sense({ kind: 'audio', output: ['com.netease.163music'], input: [] })
     expect.soft(await forward()).toEqual([])
-    w.player.now = { playing: true, music: true, track: 1 }
-    w.time.advance(3)
+    w.player.says({ playing: true, music: true, track: 1 })
     expect(await forward()).toEqual([{ v: 1, type: 'desk.beats', on: true }])
     expect(w.of('desk.music').map(message => message.event)).toEqual(['start'])
   })

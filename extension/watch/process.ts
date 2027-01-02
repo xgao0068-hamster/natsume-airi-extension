@@ -34,7 +34,7 @@ import { createOrcaExec } from './orca-exec'
 import { OSU_APPS } from './observers/osu'
 import { readOsuSince, watchOsuLog } from './osu-log'
 import { mergeLegacy, parseStored } from './state'
-import { createMusicReader, createNowPlayingSource, fileCache, parseBattery, parseFail, streamLines, watchActivation, watchFocusFile, watchSense } from './system'
+import { createNowPlayingSource, fileCache, parseBattery, parseFail, streamLines, watchActivation, watchFocusFile, watchSense } from './system'
 
 export const HEARTBEAT_MS = 1000
 export const BATTERY_MS = 30_000
@@ -59,8 +59,7 @@ export interface WatchSystem {
   watchFocus: (changed: (on: boolean) => void, gaveUp: () => void) => () => void
   online: () => boolean
   probe: () => Promise<boolean>
-  forgetSong: () => void
-  nowPlaying: (netease: boolean) => Promise<NowPlaying | undefined>
+  nowPlaying: (listener: ((now: NowPlaying | undefined) => void) | undefined) => void
   watchOsuLog: (line: (line: OsuLine) => void) => OsuTail
   /** `natsume-beats --listen`, until the answer is called. */
   listenBeats: (line: (line: string) => void, ended: () => void) => () => void
@@ -101,6 +100,7 @@ const SENSE_USERS: Readonly<Record<SenseMode, readonly DeskItem[]>> = {
   volume: ['volume', 'output'],
   theme: ['screen'],
   music: ['music'],
+  audio: ['music'],
 }
 
 /** Joins the parts and answers the main layer. A test gives its own system. */
@@ -254,7 +254,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       const text = JSON.stringify(stored)
       writing = writing.then(() => system.writeStored(text)).catch(() => send({ v: 1, type: 'desk.log', event: 'state-not-written' }))
     }
-    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, changedTrack, audition: listener => beats.audition(listener), online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, forgetSong: system.forgetSong, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, eventsHelper: system.eventsHelper, openLink: system.openLink, copy: system.copy, ...(system.orca ? { orca: system.orca } : {}) })
+    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, changedTrack, audition: listener => beats.audition(listener), online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, eventsHelper: system.eventsHelper, openLink: system.openLink, copy: system.copy, ...(system.orca ? { orca: system.orca } : {}) })
     save()
     for (const message of early.splice(0))
       handle(message)
@@ -321,9 +321,8 @@ if (process.parentPort) {
       return () => clearTimeout(timer)
     },
   }
-  const song = createNowPlayingSource(time, (line, ended) =>
+  const nowPlaying = createNowPlayingSource(time, (line, ended) =>
     streamLines('/usr/bin/osascript', ['-l', 'JavaScript', nowPlayingScript, '--stream', String(process.pid)], line, ended))
-  const music = createMusicReader(song, () => run('/usr/bin/pmset', ['-g', 'assertions']))
   const orca = createOrcaExec()
   const running = startWatch(process.parentPort as unknown as WatchPort, {
     time,
@@ -339,7 +338,7 @@ if (process.parentPort) {
     watchSense: (mode, fact, gaveUp) => watchSense(sense, mode, fact, gaveUp),
     watchFocus: (changed, gaveUp) => watchFocusFile(focusFile, changed, gaveUp),
     online: () => net?.isOnline() ?? true,
-    ...music,
+    nowPlaying,
     watchOsuLog: line => watchOsuLog(osuLogs, line),
     readOsu: cursor => readOsuSince(osuLogs, cursor),
     // It asks the system only: nothing is sent to osu!, and no permission is needed.
@@ -384,7 +383,6 @@ if (process.parentPort) {
     },
   })
   const stop = () => {
-    song.stop()
     orca.stop()
     return running.stop()
   }

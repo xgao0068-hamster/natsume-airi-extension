@@ -46,8 +46,7 @@ function world(options: { stored?: string, legacy?: Record<string, string> } = {
     watchFocus: (changed, gaveUp) => source('focus', changed as (fact: never) => void, gaveUp),
     online: () => true,
     probe: async () => true,
-    forgetSong: () => {},
-    nowPlaying: async () => undefined,
+    nowPlaying: () => {},
     listenBeats,
     checkBeats,
     watchLog: (name, line, gaveUp) => source(`${name}-log`, line as (fact: never) => void, gaveUp),
@@ -144,6 +143,12 @@ describe('the watch process', () => {
     expect([...all.sources.keys()]).toEqual(['front', 'meeting', 'volume', 'theme', 'focus'])
     all.running.stop()
     expect([...all.sources.keys()]).toEqual([])
+
+    const music = world()
+    await music.running.ready
+    music.send({ v: 1, type: 'desk.start', items: ['music'] })
+    expect([...music.sources.keys()]).toEqual(['music', 'audio'])
+    music.running.stop()
   })
 
   it('gives a watcher up when its sensor cannot be kept running', async () => {
@@ -244,7 +249,8 @@ describe('song boundaries on a continuous beat stream', () => {
     }
     let track: number | undefined = 1
     let playing = true
-    w.system.nowPlaying = async () => ({ playing, music: true, track })
+    let say: Parameters<WatchSystem['nowPlaying']>[0]
+    w.system.nowPlaying = listener => say = listener
     const stop = vi.fn()
     w.listenBeats.mockImplementation((_, ended) => () => {
       stop()
@@ -255,12 +261,13 @@ describe('song boundaries on a continuous beat stream', () => {
       w.send({ v: 1, type: 'desk.start', items: ['music', 'osu'] })
       const sense = (fact: object) => w.sources.get('music')!.fact(fact as never)
       const player = (open: boolean) => sense({ kind: 'music', apps: open ? ['example.player'] : [] })
-      const poll = async () => {
-        sense({ kind: 'musicNote', playing })
+      /** The script of "now playing" says a line. */
+      const says = async () => {
+        say!({ playing, music: true, track })
         await flush()
       }
       player(true)
-      await flush()
+      await says()
       w.time.advance(1)
       clock.advance(1000)
       const line = w.listenBeats.mock.calls[0]![0]
@@ -283,8 +290,9 @@ describe('song boundaries on a continuous beat stream', () => {
       expect(beats.at(-1)?.beat?.energy).toBe('lively')
       if (scenario.startsWith('pause')) {
         playing = false
-        await poll()
-        await poll()
+        await says()
+        // The beat goes on for the three seconds that the pause takes to be told.
+        await feed(38, 500, 0, 6)
         playing = true
         expect(music.at(-1)).toBe('pause')
       }
@@ -303,11 +311,11 @@ describe('song boundaries on a continuous beat stream', () => {
       moves.length = actions.length = 0
       const same = ['gap', 'pause-same', 'missing', 'reopen'].includes(scenario)
       track = scenario === 'missing' ? undefined : same ? 1 : 2
-      await poll()
+      await says()
       if (scenario === 'rapid') {
         await feed(5, 760)
         track = 3
-        await poll()
+        await says()
       }
       const preserve = same || scenario === 'osu'
       if (!preserve) {
