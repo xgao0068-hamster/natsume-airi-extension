@@ -94,14 +94,11 @@ describe('the rules of the name call', () => {
     expect(r.recorder().running).toBe(true)
   })
 
-  it('stops while the screen is locked and while a meeting application runs', () => {
+  it('stops while the screen is locked, until it wakes', () => {
     const r = armed()
     r.ears.wake.setLocked(true)
-    r.ears.wake.setMeetingApp(true)
     expect(r.recorder().stopped).toBe(true)
     r.ears.wake.woke()
-    expect(r.ears.wake.statusText()).toBe('停了：会议软件开着')
-    r.ears.wake.setMeetingApp(false)
     expect(r.recorder().running).toBe(true)
   })
 

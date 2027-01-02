@@ -317,8 +317,8 @@ export function rig(options: RigOptions = {}) {
       return state
     },
     texts: () => of('desk.say').map(line => line.text),
-    /** What the main side says about her own recording: dictation runs, or the microphone is taken. */
-    recording: (busy: boolean, mic = false) => handle({ v: 1, type: 'desk.recording', busy, mic }),
+    /** What the main side says about her own recording: dictation runs, or a call by name. */
+    recording: (busy: boolean) => handle({ v: 1, type: 'desk.recording', busy }),
     /** WeChat comes to the front, or leaves it. With the `wechat` watcher, she keeps her lines meanwhile. */
     wechat: (front: boolean) => host.sense({ kind: 'front', bundle: front ? 'com.tencent.xinWeChat' : 'com.example.editor' }),
     main: (flags: Partial<Record<'hidden' | 'userHidden' | 'meeting' | 'dnd' | 'game' | 'fullscreen' | 'unseen', boolean>> = {}) =>

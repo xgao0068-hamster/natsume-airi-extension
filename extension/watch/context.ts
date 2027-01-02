@@ -105,7 +105,10 @@ export interface WatchContext {
   /** The lines of the log of osu! since a place. */
   readOsu: (cursor: OsuCursor | undefined) => OsuRead
   osuRunning: (callback: (running: boolean) => void) => void
-  /** Short words only, never a name or a text. */
+  /**
+   * Short words only, never a name or a text. The one exception: the identifier of an application that used
+   * the microphone and is not known (`observers/meeting.ts`). It stays in the log of this Mac.
+   */
   log: (event: string, why: string) => void
   /** What the song does. */
   music: (event: MusicEvent) => void
@@ -169,8 +172,6 @@ export interface Watcher {
   activated?: () => void
   /** A sensor reports. */
   sense?: (fact: Fact) => void
-  /** Whether she records you herself now. */
-  mic?: (self: boolean) => void
   /** The settings changed. */
   configured?: () => void
   unlockedQuiet?: () => void

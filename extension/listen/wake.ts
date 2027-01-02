@@ -3,9 +3,8 @@
  * hit counts, and what the status line says. The process itself belongs to `mic.ts`, and what happens after
  * a hit to `wake-call.ts`.
  *
- * It stops while the screen is locked or asleep, in a meeting (and 3 s after), and while a meeting
- * application runs. Do-not-disturb does not stop it, as before: she is hidden and silent then, and the main
- * layer keeps her lines back.
+ * It stops while the screen is locked or asleep, and in a meeting (and 3 s after). Do-not-disturb does not
+ * stop it, as before: she is hidden and silent then, and the main layer keeps her lines back.
  *
  * The log never has a wake word.
  */
@@ -19,10 +18,10 @@ export const MEETING_RESUME_SECONDS = 3
 /** Her own voice counts this long after she stopped. */
 export const SPEAKING_GRACE_SECONDS = 0.6
 
-export type HardReason = 'locked' | 'meeting' | 'meetingApp'
+export type HardReason = 'locked' | 'meeting'
 export type SoftReason = 'command' | 'keys' | 'voiceprint'
 
-const HARD_LABELS: Readonly<Record<HardReason, string>> = { locked: '锁屏', meeting: '开会', meetingApp: '会议软件开着' }
+const HARD_LABELS: Readonly<Record<HardReason, string>> = { locked: '锁屏', meeting: '开会' }
 const SOFT_LABELS: Readonly<Record<SoftReason, string>> = { command: '命令模式在录', keys: '按着右 ⌥ 在录', voiceprint: '录声纹' }
 
 export interface WakeDeps {
@@ -227,11 +226,6 @@ export class WakeRules {
     })
   }
 
-  /** A meeting application runs. It must not depend on whether the microphone is in use. */
-  setMeetingApp(open: boolean): void {
-    this.block('meetingApp', open)
-  }
-
   setLocked(locked: boolean): void {
     this.block('locked', locked)
   }
@@ -345,7 +339,7 @@ export class WakeRules {
     return this.stream
   }
 
-  /** The microphone is open for us: the meeting watcher must not count it. */
+  /** The microphone is open for us: the state answer says so. */
   micHeld(): boolean {
     return this.deps.mic.running()
   }

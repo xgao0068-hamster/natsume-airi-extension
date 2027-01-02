@@ -140,7 +140,7 @@ describe('the watch process', () => {
     const all = world()
     await all.running.ready
     all.send({ v: 1, type: 'desk.start', items: ['game', 'apps', 'meeting', 'volume', 'screen', 'focus'] })
-    expect([...all.sources.keys()]).toEqual(['front', 'meeting', 'volume', 'theme', 'focus'])
+    expect([...all.sources.keys()]).toEqual(['front', 'meeting', 'volume', 'theme', 'audio', 'focus'])
     all.running.stop()
     expect([...all.sources.keys()]).toEqual([])
 
@@ -149,6 +149,12 @@ describe('the watch process', () => {
     music.send({ v: 1, type: 'desk.start', items: ['music'] })
     expect([...music.sources.keys()]).toEqual(['music', 'audio'])
     music.running.stop()
+
+    const wechat = world()
+    await wechat.running.ready
+    wechat.send({ v: 1, type: 'desk.start', items: ['wechat'] })
+    expect([...wechat.sources.keys()]).toEqual(['front', 'audio'])
+    wechat.running.stop()
   })
 
   it('gives a watcher up when its sensor cannot be kept running', async () => {
@@ -190,7 +196,7 @@ describe('the watch process', () => {
     const w = world()
     await w.running.ready
     w.send({ v: 1, type: 'desk.start', items: ['SENTINEL'] })
-    w.send({ v: 1, type: 'desk.recording', busy: false, mic: false, title: 'SENTINEL' })
+    w.send({ v: 1, type: 'desk.recording', busy: false, title: 'SENTINEL' })
     expect(w.sent.filter(message => message.type !== 'desk.heartbeat')).toEqual([])
     w.running.stop()
   })
