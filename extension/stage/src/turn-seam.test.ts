@@ -73,14 +73,20 @@ describe('standing turn seams (PRO-1495)', () => {
     const heel = vertices[2].slice()
     const at = (i: number, j: number) => apply(matrix, vertices[i][j * 2], vertices[i][j * 2 + 1])
     const hem = at(1, 1)
-    createMeshBender()(core, matrix, dressDeform(parts, figure, undefined), () => {
-      const shoulder = at(0, 0)
-      const chest = at(0, 1)
-      expect(Math.hypot(shoulder.x - chest.x, shoulder.y - chest.y)).toBeCloseTo(0.09 * matrix.a, 4)
-      expect(at(0, 2)).toEqual(at(1, 0))
-      expect(at(1, 1).y - hem.y).toBeCloseTo(12, 4)
-      expect(vertices[2]).toEqual(heel)
-    }, skeleton(matrix, undefined))
+    createMeshBender()({
+      core,
+      toWindow: matrix,
+      deform: dressDeform(parts, figure, undefined),
+      draw: () => {
+        const shoulder = at(0, 0)
+        const chest = at(0, 1)
+        expect(Math.hypot(shoulder.x - chest.x, shoulder.y - chest.y)).toBeCloseTo(0.09 * matrix.a, 4)
+        expect(at(0, 2)).toEqual(at(1, 0))
+        expect(at(1, 1).y - hem.y).toBeCloseTo(12, 4)
+        expect(vertices[2]).toEqual(heel)
+      },
+      layer: skeleton(matrix, undefined),
+    })
   })
 
   it.each(standing.angles)('keeps adjacent skirt edges within 0.3 px throughout a turn from $key', ({ key, yaw_deg: yaw }) => {
@@ -116,16 +122,22 @@ describe('standing turn seams (PRO-1495)', () => {
         const hair = 0.5 * Math.cos(ms / 40)
         const cloth = createClothDeform(lines, { puff: 0.4, sway: 2, hair }, 1, free)
         // A common translation of the container cancels in the difference.
-        bend(core, matrix, dressDeform(parts, figure, cloth, transfer), () => {
-          const drawn = vertices.map(v => apply(matrix, v[0], v[1]))
-          const delta = drawn.map((p, i) => {
-            return { x: p.x - rest[i].x, y: p.y - rest[i].y }
-          })
-          for (let i = 0; i < delta.length; i += 2) {
-            worst = Math.max(worst, Math.hypot(drawn[i].x - drawn[i + 1].x, drawn[i].y - drawn[i + 1].y))
-            worst = Math.max(worst, Math.hypot(delta[i].x - delta[i + 1].x, delta[i].y - delta[i + 1].y))
-          }
-        }, skeleton(matrix, undefined))
+        bend({
+          core,
+          toWindow: matrix,
+          deform: dressDeform(parts, figure, cloth, transfer),
+          draw: () => {
+            const drawn = vertices.map(v => apply(matrix, v[0], v[1]))
+            const delta = drawn.map((p, i) => {
+              return { x: p.x - rest[i].x, y: p.y - rest[i].y }
+            })
+            for (let i = 0; i < delta.length; i += 2) {
+              worst = Math.max(worst, Math.hypot(drawn[i].x - drawn[i + 1].x, drawn[i].y - drawn[i + 1].y))
+              worst = Math.max(worst, Math.hypot(delta[i].x - delta[i + 1].x, delta[i].y - delta[i + 1].y))
+            }
+          },
+          layer: skeleton(matrix, undefined),
+        })
       }
     }
     expect(worst).toBeLessThanOrEqual(0.3)

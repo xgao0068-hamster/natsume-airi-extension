@@ -66,9 +66,14 @@ describe.each(standing.angles)('standing skirt at $key (PRO-1496)', ({ key, yaw_
       const transfer = frame % 2 ? figure?.arm?.(still) : undefined
       const draw = dressDeform(parts, figure, cloth, transfer)
       if (frame >= 0)
-        bend(core, matrix, draw, () => {
-          vertices.forEach((v, i) => tracks[i].push(v[0] - x))
-          lock.push(vertices[3][2] - x)
+        bend({
+          core,
+          toWindow: matrix,
+          deform: draw,
+          draw: () => {
+            vertices.forEach((v, i) => tracks[i].push(v[0] - x))
+            lock.push(vertices[3][2] - x)
+          },
         })
       hair.step({ nowMs, moved: still, speed: still, headHeight: 90, lift: 0 })
     }

@@ -1,5 +1,8 @@
-import type { Affine, MeshCore, MeshLayer } from './mesh-deform'
+import type { Affine, MeshCore, MeshFinish, MeshLayer } from './mesh-deform'
+import type { SleeveAnchors } from './pose-anchors'
 import type { StandingHands } from './standing-hands'
+
+import { TURN_RISE_MS } from './crossfade'
 
 type HandAction = StandingHands['name']
 type Cut = (matrix: Affine) => ReturnType<MeshLayer>
@@ -133,4 +136,92 @@ export function measureSleeves(core: MeshCore, ids: string[], pose: string) {
       return
     return i => moves.get(i)?.(matrix)
   }
+}
+
+type View = { pose: string, angle: { model3: string } }
+
+export function sleeveTransition(from: string, to: string) {
+  return (from === 'carry' && to === 'toss_up')
+    || (from === 'sit' && to === 'standing')
+    || (from === 'standing' && to === 'sit')
+}
+
+type Sleeve = NonNullable<SleeveAnchors[string]['left']>
+
+export function sleeveWidth({ edges: [[x, y], [u, v]] }: Sleeve) {
+  return Math.hypot(u - x, v - y)
+}
+
+/** Use the refreshes of the existing dip and rise. At low frame rates the
+ * quick dip may have no intermediate frame. Borrow from the rise only
+ * when the move to the average exceeds ten percent per refresh. */
+export function sleeveTiming(anchors: SleeveAnchors | undefined, from: View, to: View, lead: number, step: number) {
+  const a = anchors?.[from.pose + '/' + from.angle.model3]
+  const b = anchors?.[to.pose + '/' + to.angle.model3]
+  const pairs: { from: Sleeve, to: Sleeve, middle: number }[] = []
+  let frames = 0
+  for (const side of ['left', 'right'] as const) {
+    if (a?.[side] && b?.[side]) {
+      const start = sleeveWidth(a[side])
+      const middle = (start + sleeveWidth(b[side])) / 2
+      pairs.push({ from: a[side], to: b[side], middle })
+      frames = Math.max(frames, Math.ceil(Math.abs(middle / start - 1) / 0.1))
+    }
+  }
+  if (!frames || !(step > 0))
+    return
+  const before = Math.ceil(lead / step)
+  const extra = Math.max(0, frames - before)
+  return {
+    pairs,
+    frame: 0,
+    steps: before + extra,
+    rise: Math.max(1, Math.ceil(TURN_RISE_MS / step) - extra),
+  }
+}
+
+/** Each edge takes half of the change in width. Work in the frame of
+ * the painted cross section, so no displacement runs along the bone. */
+function puff(own: Sleeve, middle: number, weight: number, canvas: Affine) {
+  const [[x, y], [u, v]] = own.edges
+  const width = sleeveWidth(own)
+  const nx = (u - x) / width
+  const ny = (v - y) / width
+  // Equal ratios per refresh, with the same arithmetic mean on either side.
+  const amount = width * ((middle / width) ** weight - 1) / 2
+  const dx = nx * amount / canvas.a
+  const dy = ny * amount / canvas.d
+  return (vertices: Float32Array, original: Float32Array, at: number) => {
+    for (let i = 0; i < vertices.length; i += 2) {
+      const px = (canvas.tx + original[at + i] * canvas.a - (u + x) / 2) / width
+      const py = (canvas.ty + original[at + i + 1] * canvas.d - (v + y) / 2) / width
+      const across = px * nx + py * ny
+      const along = py * nx - px * ny
+      // Keep a strip of ink at each edge intact, tapering to zero before
+      // the shoulder, elbow and the next piece of a folded arm.
+      const t = Math.min(1, Math.max(0, Math.abs(along) * 2 - 0.5, Math.abs(across) * 2 - 1.5))
+      const share = clamp(4 * across) * (1 - t * t * (3 - 2 * t))
+      vertices[i] += dx * share
+      vertices[i + 1] += dy * share
+    }
+  }
+}
+
+export type SleeveTiming = NonNullable<ReturnType<typeof sleeveTiming>>
+
+export function sleeveCut(cut: SleeveTiming, incoming: boolean, ids: string[], canvas: Affine): MeshFinish | undefined {
+  const weight = incoming ? 1 - (cut.frame - cut.steps) / cut.rise : cut.frame / cut.steps
+  if (weight <= 0)
+    return
+  const moves = new Map<number, ReturnType<typeof puff>>()
+  for (const pair of cut.pairs) {
+    const own = incoming ? pair.to : pair.from
+    const apply = puff(own, pair.middle, weight, canvas)
+    for (const mesh of own.meshes) {
+      const index = ids.indexOf(mesh)
+      if (index >= 0)
+        moves.set(index, apply)
+    }
+  }
+  return moves.size ? i => moves.get(i) : undefined
 }

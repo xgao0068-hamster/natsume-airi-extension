@@ -38,6 +38,7 @@ import { createBendMemory, createMeshBender, createMeshCapture } from './mesh-de
 import { refineCore } from './mesh-refine'
 import { wearLayer, wornParts } from './soft'
 import { REFINE } from './softness'
+import { sleeveCut } from './sleeves'
 import { mouthOpenAt } from './mouth'
 import { writePerformance } from './performer'
 import { ModelTextureResource } from './model-texture-resource'
@@ -118,7 +119,8 @@ export abstract class StageModelHooks extends StagePlacement {
     await pause()
     const drawables = core as unknown as ClothCore
     const front = loaded.angle.yawDeg === 0
-    loaded.bodyParts = Array.from({ length: drawables.getDrawableCount() }, (_, drawable) => partOfMesh(String(drawables.getDrawableId(drawable)), loaded.pose, front))
+    const meshIds = Array.from({ length: drawables.getDrawableCount() }, (_, i) => String(drawables.getDrawableId(i)))
+    loaded.bodyParts = meshIds.map(id => partOfMesh(id, loaded.pose, front))
     const clothes = clothRuleOf(loaded.pose)
     if (clothes) {
       ;(core as unknown as { update: () => void }).update()
@@ -218,6 +220,8 @@ export abstract class StageModelHooks extends StagePlacement {
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     ;(core as unknown as { update: () => void }).update()
     const skeleton = measureSkeleton(drawables, loaded.pose, front)
+    const { CanvasOriginX: tx, CanvasOriginY: ty, PixelsPerUnit: scale } = core.getModel().canvasinfo
+    const canvas = { a: scale, b: 0, c: 0, d: -scale, tx, ty }
     const draw = internalModel.draw.bind(internalModel)
     const memory = createBendMemory()
     /** Whether the last bend was left out. */
@@ -260,16 +264,29 @@ export abstract class StageModelHooks extends StagePlacement {
       let capture = this.captures.get(loaded.model)
       if (!capture)
         this.captures.set(loaded.model, capture = createMeshCapture())
-      if (!again && !deform && !hair) {
+      const cut = this.sleeves && loaded === this.shown
+        ? sleeveCut(this.sleeves, !this.awaiting, meshIds, canvas)
+        : undefined
+      if (!again && !deform && !hair && !cut) {
         capture.clear()
         memory.start(toWindow)
         return paint()
       }
       const done = this.meter.start('bend')
-      this.bend(core as unknown as MeshCore, toWindow, deform, () => {
-        done()
-        paint()
-      }, hair, capture, memory, again)
+      this.bend({
+        core: core as unknown as MeshCore,
+        toWindow,
+        deform,
+        draw: () => {
+          done()
+          paint()
+        },
+        layer: hair,
+        capture,
+        memory,
+        again,
+        finish: cut,
+      })
     }
     this.hookDrawnFace(loaded)
   }
