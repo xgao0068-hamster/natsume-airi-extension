@@ -232,11 +232,11 @@ export abstract class MainLayerParts extends MainLayerCommands {
           if (used)
             this.usage?.count(used)
         },
-        recording: (busy, mic) => {
+        recording: (busy) => {
           this.speech?.ownListening(busy)
           if (busy)
             this.reader?.cancel()
-          this.desk?.ownRecording(busy, mic)
+          this.desk?.ownRecording(busy)
           this.accompany.refresh()
         },
         quiet: (holdMs) => {

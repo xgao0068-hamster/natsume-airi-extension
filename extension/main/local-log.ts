@@ -113,6 +113,14 @@ for (const name of ['watcher-failed', 'state-not-written', 'copy-failed'])
   childEvents.set(`desk-${name}`, 'desk')
 for (const name of ['listen.start', 'listen.stop', 'helper.retry', 'listen.state.failed', 'mic.exit', 'mic.fail', 'mic.error', 'wake.error', 'wake.fail', 'recognize.failed', 'model.failed', 'live.failed', 'whisper.failed', 'soniox.failed', 'reminder.build-failed', 'reminder.launch-failed'])
   childEvents.set(`listen-${name}`, 'listen')
+// The only child events that keep something of their line: which application used the microphone, as a
+// fixed category or as an identifier. The whole line has to match, so no other text comes along.
+const childLines = new Map([
+  ['desk-mic-app', /^\[natsume\] desk-mic-app (why=(?:zoom|teams|facetime|tencent-meeting|feishu|webex|browser|wechat))$/],
+  ['desk-mic-unknown', /^\[natsume\] desk-mic-unknown (why=[\w.-]{1,64})$/],
+])
+for (const name of childLines.keys())
+  childEvents.set(name, 'desk')
 
 // Opposite transitions share a key so recovery immediately re-arms the old state.
 const transitions = new Map([
@@ -134,7 +142,14 @@ const airiChecks = new Set(AIRI_CHECKS.flatMap(item => [`item=${item.id} state=m
 function record(line: string, childEvent?: string): { key: string, text: string } | undefined {
   if (childEvent !== undefined) {
     const source = childEvents.get(childEvent)
-    return source ? { key: childEvent, text: `[${source}] ${childEvent}` } : undefined
+    if (!source)
+      return
+    const text = `[${source}] ${childEvent}`
+    const pattern = childLines.get(childEvent)
+    if (!pattern)
+      return { key: childEvent, text }
+    const field = pattern.exec(line)?.[1]
+    return field ? { key: childEvent, text: `${text} ${field}` } : undefined
   }
   if (line.length > 1024 || /[\r\n\u2028\u2029]/.test(line))
     return

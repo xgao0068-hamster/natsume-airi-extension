@@ -109,12 +109,12 @@ describe('from the start', () => {
     expect(shown).toHaveLength(2)
 
     // Killed again while you are recorded: the new process hears of it, so her lines wait there too.
-    desk.ownRecording(true, true)
+    desk.ownRecording(true)
     children[1]!.onExit('crashed')
     sent.length = 0
     clock.advance(1000)
     expect(children).toHaveLength(3)
-    expect(sent.filter(message => message.type === 'desk.recording')).toEqual([{ v: 1, type: 'desk.recording', busy: true, mic: true }])
+    expect(sent.filter(message => message.type === 'desk.recording')).toEqual([{ v: 1, type: 'desk.recording', busy: true }])
     desk.stop()
     expect(desk.taken()).toEqual([])
   })

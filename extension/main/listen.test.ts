@@ -115,7 +115,7 @@ describe('giving `listen` back', () => {
     r.ready(false)
     expect(r.listen.taken()).toEqual([])
     expect(r.active()).toBe(false)
-    expect(r.recording).toHaveBeenLastCalledWith(false, false)
+    expect(r.recording).toHaveBeenLastCalledWith(false)
     expect(r.listen.state()).toEqual({ busy: false, mic: false, phase: 'idle' })
   })
 

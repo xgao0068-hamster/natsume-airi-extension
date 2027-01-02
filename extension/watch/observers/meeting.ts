@@ -1,31 +1,65 @@
 /**
  * In a meeting she steps aside: a bow, one line, and she is gone until it is over. The port of
- * `watch/meeting.lua`. A meeting is a camera in use, or the microphone in use while a meeting application
- * runs and she does not record you herself. Both ways it must hold for 3 seconds.
+ * `watch/meeting.lua`. A meeting is a camera in use, or a meeting application or a browser that uses the
+ * microphone. Both ways it must hold for 3 seconds.
  */
 import type { WatchContext, Watcher } from '../context'
 
+import { FOLLOW_APPS } from '../../shared/follow-apps'
+import { WECHAT } from './wechat'
+
 export const SETTLE_SECONDS = 3
-/** After a recording of your own, the microphone counts as yours for this long. */
-export const RECORDED_SECONDS = 2
 /** From her line to the moment she is gone: the bow, and the old fade. */
 export const HIDE_SECONDS = 2.05
 export const BACK_SECONDS = 0.4
 
+const BROWSERS = [
+  ...FOLLOW_APPS.map(app => app.id).filter(id => id !== 'com.bilibili.bilibiliPC'),
+  // Where Safari records, by its name. Not measured.
+  'com.apple.WebKit.GPU',
+]
+
+/**
+ * The applications whose use of the microphone is a meeting, each with the category that is logged.
+ */
+const MEETING_APPS: ReadonlyMap<string, string> = new Map([
+  ['us.zoom.xos', 'zoom'],
+  ['com.microsoft.teams2', 'teams'],
+  ['com.microsoft.teams', 'teams'],
+  ['com.apple.FaceTime', 'facetime'],
+  // The system service that carries the calls of FaceTime, by its name. Not measured.
+  ['com.apple.avconferenced', 'facetime'],
+  ['com.tencent.meeting', 'tencent-meeting'],
+  ['com.bytedance.macos.feishu', 'feishu'],
+  ['com.electron.lark', 'feishu'],
+  ['com.larksuite.macos.lark', 'feishu'],
+  ['Cisco-Systems.Spark', 'webex'],
+  ...BROWSERS.map(id => [id, 'browser'] as const),
+])
+
 export function createMeeting(ctx: WatchContext): Watcher {
   let camera = false
-  let mic = false
-  let app = false
+  /** The applications that use the microphone. */
+  let users: readonly string[] = []
   let test = false
-  let micSelf = false
-  let micSelfUntil = 0
   let on = false
+  /** The applications that were logged in this run: each once. */
+  const logged = new Set<string>()
   /** She went for this meeting, so she comes back with a line. */
   let went = false
   let stopSettle: (() => void) | undefined
   let stopHide: (() => void) | undefined
 
-  const looks = (): boolean => test || camera || (mic && app && !micSelf && ctx.time.now() >= micSelfUntil)
+  const looks = (): boolean => test || camera || users.some(id => MEETING_APPS.has(id))
+
+  /** For a look at which applications record a meeting: a category, or the identifier of one not known. */
+  const note = (id: string): void => {
+    if (logged.has(id))
+      return
+    logged.add(id)
+    const kind = id === WECHAT ? 'wechat' : MEETING_APPS.get(id)
+    ctx.log(kind ? 'mic-app' : 'mic-unknown', kind ?? id.slice(0, 64))
+  }
 
   const enter = (): void => {
     on = true
@@ -76,18 +110,17 @@ export function createMeeting(ctx: WatchContext): Watcher {
 
   return {
     sense(fact) {
-      if (fact.kind !== 'meeting')
-        return
-      camera = fact.camera
-      mic = fact.mic
-      app = fact.app
-      changed()
-    },
-    mic(self) {
-      micSelf = self
-      if (!self)
-        micSelfUntil = ctx.time.now() + RECORDED_SECONDS
-      changed()
+      const before = looks()
+      if (fact.kind === 'meeting') {
+        camera = fact.camera
+      }
+      else if (fact.kind === 'audio') {
+        fact.input.forEach(note)
+        users = fact.input
+      }
+      // A change of the sound that is put out, or of another application, does not start the wait again.
+      if (looks() !== before)
+        changed()
     },
     event(name) {
       // You called her out during the meeting: she stays, and there is no line at its end.

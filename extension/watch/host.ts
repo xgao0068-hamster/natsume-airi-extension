@@ -120,8 +120,8 @@ export class Host {
   private readonly speaker: Speaker
   private config: DeskConfig
   private main: Main = NO_MAIN
-  /** You are recorded now, and our own listening holds the microphone. */
-  private recording = { busy: false, mic: false }
+  /** You are recorded now. */
+  private recording = false
   /** What the watchers that run here saw. */
   private own: Own = { ...NO_OWN }
   private idle: number | undefined
@@ -278,14 +278,9 @@ export class Host {
         this.each(watcher => watcher.main?.())
         return
       }
-      case 'desk.recording': {
-        const { busy, mic } = message
-        const held = this.recording.mic
-        this.changed(() => this.recording = { busy, mic })
-        if (mic !== held)
-          this.each(watcher => watcher.mic?.(mic))
+      case 'desk.recording':
+        this.changed(() => this.recording = message.busy)
         return
-      }
       case 'desk.menu':
         this.each(watcher => watcher.menu?.(message.menu))
         return
@@ -392,7 +387,7 @@ export class Host {
       fullscreenBubble: this.config.fullscreenBubble,
       presenting: PRESENTERS.has(this.front),
       unseen: main.unseen === true,
-      busy: this.recording.busy,
+      busy: this.recording,
       typing: this.config.waitTyping && idle < 2,
     }
   }
