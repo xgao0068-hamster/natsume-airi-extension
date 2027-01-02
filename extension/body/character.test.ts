@@ -1040,7 +1040,7 @@ describe('sitting on the top edge of a window (B16)', () => {
     t.character.onSpaceChange()
     t.env.advance(0.6)
     expect(t.last().sitting).toBeDefined()
-    t.env.advance(0.9)
+    t.env.advance(0.3)
     expect(t.character.status().mode).toBe('air')
     settle(t)
     expect(t.last()).toMatchObject({ x, y: FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' } })
