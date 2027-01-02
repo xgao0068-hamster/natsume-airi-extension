@@ -148,6 +148,20 @@ describe('recording the voiceprint', () => {
     expect((await r.last())?.msg).toContain('换了麦克风')
   })
 
+  it('keeps the old one when the microphone changes during the last sentence', async () => {
+    const r = rig()
+    await r.voice.enroll()
+    await r.step(0.5)
+    for (const index of VOICEPRINT_LINES.keys()) {
+      await r.step(2)
+      if (index === VOICEPRINT_LINES.length - 1)
+        r.state.device = 'Test Headphones'
+      await r.recorded()
+      await r.step(0.6)
+    }
+    expect((await r.last())?.msg).toContain('换了麦克风')
+  })
+
   it('stops when a segment breaks off', async () => {
     const r = rig()
     await r.voice.enroll()

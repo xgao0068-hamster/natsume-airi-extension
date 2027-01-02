@@ -5,8 +5,9 @@
  * The process runs while the name call needs it, while somebody records, and for `LINGER_SECONDS` after a
  * recording when the name call is off. One segment is written at a time, by priority.
  *
- * A process that ended is started again after `RETRY_SECONDS`, for as long as the name call needs it. Nothing
- * here runs a timer while it is idle.
+ * The recorder follows the default microphone by itself, and waits while there is none. A process that ended
+ * is started again after `RETRY_SECONDS`, for as long as the name call needs it. Nothing here runs a timer
+ * while it is idle.
  *
  * The log never has a wake word, a device name, or the arguments of the process.
  */
@@ -101,7 +102,8 @@ export interface OpenOptions {
 
 export type OpenResult = { ok: true, segment: Segment } | { ok: false, error: string }
 
-export type ProcessState = 'off' | 'starting' | 'up' | 'failed'
+/** `waiting`: there is no microphone. */
+export type ProcessState = 'off' | 'starting' | 'up' | 'waiting' | 'failed'
 export type WakeState = 'off' | 'loading' | 'up' | 'failed'
 
 export interface MicStatus {
@@ -114,8 +116,6 @@ export interface MicStatus {
   permissionDenied: boolean
   linger: boolean
   hard: boolean
-  /** The default microphone, as the recorder reports it. */
-  device?: string
 }
 
 export interface MicDeps {
@@ -175,7 +175,6 @@ export class Microphone {
   private stopRetry: (() => void) | undefined
   /** Ends and failed starts since the recorder was last ready. */
   private failures = 0
-  private device: string | undefined
   private micOn = false
   private silent = false
   private permissionDenied = false
@@ -213,7 +212,6 @@ export class Microphone {
       permissionDenied: this.permissionDenied,
       linger: this.stopLinger !== undefined,
       hard: this.hard,
-      device: this.device,
     }
   }
 
@@ -321,14 +319,20 @@ export class Microphone {
         this.deps.holdVoice(SETTLE.ready)
       this.deps.log('mic.ready', { ms: line.ready, aec: this.micOn })
     }
-    else if (typeof line.device === 'string') {
-      const before = this.device
-      this.device = line.device
-      // The recorder opens the default microphone and does not follow a change by itself.
-      if (before !== undefined && before !== line.device) {
-        this.deps.log('mic.device')
-        this.restart('换了麦克风')
-      }
+    else if (typeof line.reopen === 'string') {
+      // Another microphone or format: the speakers are set up again, as at a start.
+      this.state = 'starting'
+      this.silent = false
+      if (this.micOn)
+        this.deps.holdVoice(SETTLE.start)
+      this.deps.log('mic.reopen', { why: line.reopen })
+    }
+    else if (line.waiting === true) {
+      this.state = 'waiting'
+      this.silent = false
+      if (this.micOn)
+        this.deps.holdVoice(SETTLE.ready)
+      this.deps.log('mic.waiting')
     }
     else if (typeof line.wakeReady === 'number') {
       this.wakeState = 'up'
@@ -442,7 +446,6 @@ export class Microphone {
     this.state = 'starting'
     this.silent = false
     this.wakeSent = false
-    this.device = undefined
     this.micOn = aec
     this.stopRetry?.()
     this.stopRetry = undefined
@@ -523,7 +526,7 @@ export class Microphone {
     this.sync()
   }
 
-  /** The words, the sensitivity, the voiceprint, or the microphone changed. */
+  /** The words, the sensitivity, or the voiceprint changed, or the Mac woke. */
   restart(why = '重开'): void {
     if (this.wakeState === 'failed') {
       this.wakeState = 'off'
@@ -542,6 +545,8 @@ export class Microphone {
   }
 
   open(owner: MicOwner, options: OpenOptions = {}): OpenResult {
+    if (this.state === 'waiting')
+      return { ok: false, error: '没有麦克风' }
     const priority = PRIORITY[owner]
     if (this.current && this.current.priority > priority)
       return { ok: false, error: `麦克风正给「${OWNER_LABELS[this.current.owner]}」用` }
