@@ -16,7 +16,8 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `index.ts` | The entry that the host loads. It gives `startMainLayer` a dynamic `import('electron')`. |
 | `extension-setup.ts` | Registers the cleanup in `ctx.subscriptions`, loads Electron, and starts `MainLayer`. It never throws into the host. |
 | `electron-adapter.ts` | The only file that calls Electron. It makes the small interfaces of `ports.ts` and `stage-window.ts` from Electron objects. |
-| `main-layer.ts` | The start order, the commands, the stage messages, and the stop. |
+| `main-layer.ts` | `MainLayer`: the wiring in the constructor, the start order, the stage window and its messages, the menu results, the control socket, and the stop. |
+| `main-layer-*.ts` | The rest of `MainLayer`, as one chain of classes in which each file extends the one before it (see the next table). |
 | `revive.ts`, `stop-notices.ts` | The way back when the layer stopped itself, and the texts of the notifications. |
 | `control-socket.ts`, `line-buffer.ts` | The control socket and its line limit. |
 | `channel-client.ts` | The client of the official channel. |
@@ -36,6 +37,21 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `official-windows.ts` | Hides and restores the official character window. |
 | `official-frames.ts` | The function that counts the frames in the page of the hidden official window. |
 | `guard.ts` | Times every callback and logs the ones over 5 ms. The line of a stage message also has its type (`drag.move`, `stage.figure`), never its content. |
+
+The chain, from the bottom. A layer calls only its own methods and the ones of the layers below it.
+
+| File | What it holds |
+|---|---|
+| `main-layer-types.ts` | `MainLayerDeps`, `StartResult`, and the constants that more than one layer uses. Not a layer. |
+| `main-layer-state.ts` | The shared state, whether she is quiet or seen, and the messages to the stage. |
+| `main-layer-placement.ts` | The size and the place on the Dock that are kept between two runs. |
+| `main-layer-life.ts` | The wiring of songs and osu!, the greeting for Raycast, and her trips. |
+| `main-layer-reaction.ts` | The reaction to an answer of the chat, and reading it aloud. |
+| `main-layer-drag.ts` | Dragging her, the pose for what she does, and the mouse in a game. |
+| `main-layer-body.ts` | The frames of the body process, and what it is told about the world. |
+| `main-layer-official.ts` | The chat window and the character window of the official app, and the self-check. |
+| `main-layer-commands.ts` | The commands, being quiet, and being shown or hidden. |
+| `main-layer-parts.ts` | The wiring of her voice, listening, the settings, the desktop watchers, and her menu. |
 
 ## Start order
 

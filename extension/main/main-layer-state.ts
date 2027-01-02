@@ -117,7 +117,6 @@ export abstract class MainLayerState {
 
   constructor(protected readonly deps: MainLayerDeps) {}
 
-
   /** To which side the middle of her screen is: -1 is left. */
   protected inward(): -1 | 1 {
     const figure = this.figureOnScreen()
