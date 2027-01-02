@@ -5,8 +5,7 @@
  * This file then listens on a socket of its own and says so with a notification of the system. `show` is the
  * only command that does something there: it starts a new layer, with its failure counts at zero.
  *
- * The socket is not `natsume.sock`: Hammerspoon takes back what was moved here as long as nothing answers
- * there.
+ * The socket is not `natsume.sock`: nothing may take a stopped layer for a running one.
  */
 import type { ControlSocket } from './control-socket'
 import type { MainLayerDeps, StartResult } from './main-layer'

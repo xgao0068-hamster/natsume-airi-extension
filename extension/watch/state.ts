@@ -17,7 +17,7 @@ import { deskConfigSchema, deskKeepEntries, doneEntrySchema } from '../shared/de
 export const STATE_KEYS = ['greetDay', 'bedDay', 'sitDouble', 'teaDay', 'meal.lunch', 'meal.dinner', 'firstDay', 'touchBed', 'lateNight'] as const
 export type StateKey = typeof STATE_KEYS[number]
 
-/** The domain of the settings of Hammerspoon, as in `hammerspoon/core/bundle-id.txt`. */
+/** The domain of the settings of Hammerspoon, as in `legacy-fixtures/core/bundle-id.txt`. */
 export const LEGACY_DOMAIN = 'org.hammerspoon.Hammerspoon'
 export const LEGACY_PREFIX = 'zhimo.natsume-desktop.'
 

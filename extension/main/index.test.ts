@@ -123,7 +123,7 @@ describe('the entry', () => {
       extensionDir: await emptyDir(),
       logger,
     })
-    expect(logger.text).not.toContain('body-owner')
+    expect(logger.lines).toEqual([])
     expect((globalThis as Record<symbol, unknown>)[Symbol.for('natsume.main-layer')]).toBeUndefined()
   })
 

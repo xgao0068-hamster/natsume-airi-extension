@@ -1,6 +1,6 @@
 /**
  * The merge of the shared settings files, item by item. It is the rule of
- * `hammerspoon/plugins/natsume-settings/merge_settings.py`: objects are merged key by key; arrays, numbers, and
+ * `merge_settings.py` (tag `hammerspoon-last`): objects are merged key by key; arrays, numbers, and
  * strings are compared as a whole; the same change on both sides is no conflict; a removal against a change is
  * one. `merge.test.ts` runs both on the same examples.
  *

@@ -46,8 +46,6 @@ export interface SettingsWindow {
 }
 
 export interface SettingsDeps {
-  /** The file `moved`. */
-  movedPath: string
   /** The private file of the extension: where `settings.json` is, and what the window remembers. */
   statePath: string
   /** Whether the page of the window was built. */

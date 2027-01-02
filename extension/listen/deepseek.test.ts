@@ -1,4 +1,4 @@
-/** The request, and the cases of `D.call` in `hammerspoon/test/ds_spec.lua`. */
+/** The request, and the cases of `D.call` in `ds_spec.lua` (tag `hammerspoon-last`). */
 import type { ClientDeps } from './deepseek'
 
 import { describe, expect, it } from 'vitest'
