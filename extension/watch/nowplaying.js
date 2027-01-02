@@ -17,7 +17,7 @@ function hash(text) {
 // The browsers, and Bilibili, that can be picked to be followed (`shared/follow-apps.ts`: change both). Of
 // what they play nothing is read but that it plays: a title there is the title of a web page.
 const FOLLOWABLE = [
-  'com.apple.Safari', 'com.google.Chrome', 'com.microsoft.edgemac', 'org.mozilla.firefox',
+  'com.apple.Safari', 'com.google.Chrome', 'company.thebrowser.dia', 'com.microsoft.edgemac', 'org.mozilla.firefox',
   'company.thebrowser.Browser', 'com.brave.Browser', 'com.bilibili.bilibiliPC',
 ]
 

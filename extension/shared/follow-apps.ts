@@ -6,6 +6,7 @@
 export const FOLLOW_APPS: readonly { id: string, name: string }[] = [
   { id: 'com.apple.Safari', name: 'Safari' },
   { id: 'com.google.Chrome', name: 'Chrome' },
+  { id: 'company.thebrowser.dia', name: 'Dia' },
   { id: 'com.microsoft.edgemac', name: 'Edge' },
   { id: 'org.mozilla.firefox', name: 'Firefox' },
   { id: 'company.thebrowser.Browser', name: 'Arc' },
