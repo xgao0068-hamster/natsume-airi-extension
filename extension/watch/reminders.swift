@@ -185,7 +185,11 @@ func push() {
   var message: [String: Any] = ["type": "snapshot", "access": ["events": events, "reminders": reminders]]
   // 仅写入时 events(matching:) 本身也可能触发升级提示，先检查权限再访问数据。
   if events == "full" { message["events"] = eventItems() }
-  if reminders == "full", let items = reminderItems() { message["reminders"] = items }
+  if reminders == "full" {
+    if let items = reminderItems() { message["reminders"] = items }
+    // 读不出来就没有这份名单，之后也未必有变更通知：一分钟后再读一次
+    else { work.asyncAfter(deadline: .now() + 60) { changed() } }
+  }
   emit(message)
 }
 

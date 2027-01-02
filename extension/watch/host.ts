@@ -673,7 +673,7 @@ export class Host {
   private listed(snapshot: AgendaSnapshot | undefined): void {
     this.snapshot = snapshot
     if (snapshot) {
-      const before = this.running.length
+      const before = this.running.join()
       for (const [item, entity] of NEEDS_ACCESS) {
         const access = snapshot.access[entity]
         if (access !== this.access[entity] && this.watchers.has(item))
@@ -684,7 +684,7 @@ export class Host {
         else
           this.ready.delete(item)
       }
-      if (this.running.length !== before)
+      if (this.running.join() !== before)
         this.report()
     }
     else {

@@ -37,7 +37,8 @@ From the extension:
 
 A snapshot is sent after `hello`, after `EKEventStoreChanged`, at the change of the day, after a wake,
 when the permission changed (looked at every 2 seconds, because the system sends no notification),
-and after `add`, `addEvent`, `complete`, `refresh`, and `auth --request`.
+and after `add`, `addEvent`, `complete`, `refresh`, and `auth --request`. A failed fetch of the
+reminders is tried again after 1 minute.
 
 ## Who connects
 
