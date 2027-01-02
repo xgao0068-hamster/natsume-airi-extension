@@ -484,7 +484,9 @@ A call to the child that gets no answer in 500 ms is dropped and logged.
 ## Coordinates
 
 The stage reports the pointer in screen points. A `body.frame` position is taken as the top left
-corner of the window. The window size is 640 x 520 points at scale 1: a frame of 360 x 520 in the middle, which
+corner of the window. It carries in `size` the window size that the body process used for it: the window may have
+got another size since, and the main layer then places it around the feet by that size. A frame without `size` is
+taken to be for the size that the body process was told last. The window size is 640 x 520 points at scale 1: a frame of 360 x 520 in the middle, which
 is what the home place and the kept place on the Dock (`placement.json`) mean, and 140 points on each side.
 
 ## Where she lives, and what is kept

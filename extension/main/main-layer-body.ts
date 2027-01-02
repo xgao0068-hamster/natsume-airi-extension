@@ -41,9 +41,12 @@ export abstract class MainLayerBody extends MainLayerDrag {
     window.useInputPanel?.(message => this.supervisor?.send(message))
   }
 
-  /** A frame for a window of an older size, moved so that the feet of the window of now are where the body has them. */
+  /**
+   * A frame for a window of another size, moved so that the feet of the window of now are where the body has them.
+   * The frame says which size it is for. Without that it is taken to be the size that the body was told last.
+   */
   private placeForSize(frame: Extract<BodyOutbound, { type: 'body.frame' }>): Extract<BodyOutbound, { type: 'body.frame' }> {
-    const told = this.toldSize
+    const told = frame.size ?? this.toldSize
     const window = this.window
     if (!told || !window || window.isDestroyed())
       return frame

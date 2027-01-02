@@ -277,7 +277,8 @@ export function createCharacter(deps: CharacterDeps) {
     if (!force && unchanged && all.length === 0 && !impact && !jolted && her.mode !== 'air')
       return
     seq = { x, y, kind: on.kind, id, sit: sitKey, full: her.layout.fullscreen, walk: walkKey }
-    const frame: FrameOut = { x, y, standingOn: on, events: [...new Set(all)].slice(0, 8) }
+    const size = { width: her.layout.windowWidth, height: her.layout.windowHeight }
+    const frame: FrameOut = { x, y, size, standingOn: on, events: [...new Set(all)].slice(0, 8) }
     if (her.layout.fullscreen)
       frame.fullscreen = true
     if (her.trip)

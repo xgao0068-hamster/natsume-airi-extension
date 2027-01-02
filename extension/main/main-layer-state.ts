@@ -65,7 +65,7 @@ export abstract class MainLayerState {
   protected blindTimer: TimerHandle | undefined
   /** The size of the window and the place that the drag asked for last. */
   protected dragFrame: Rect | undefined
-  /** The window size that the body process was last told. Its frames are places of a window of this size. */
+  /** The window size that the body process was last told. A frame without a size is taken to be for this one. */
   protected toldSize: { width: number, height: number } | undefined
   protected queued: StageInbound[] = []
   protected wantVisible = true

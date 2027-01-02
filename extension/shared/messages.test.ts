@@ -223,6 +223,14 @@ describe('message channels', () => {
     }
   })
 
+  it('takes the window size of a body frame only as two lengths with a limit', () => {
+    const frame = { v: 1, type: 'body.frame', seq: 1, x: 0, y: 0, standingOn: { kind: 'dock' }, events: [] }
+    for (const size of [{ width: 1, height: 1 }, { width: 1_000_000, height: 1_000_000 }])
+      expect(bodyOutboundChannel.parse({ ...frame, size })).toMatchObject({ ok: true })
+    for (const size of [{ width: 0, height: 520 }, { width: 640, height: -1 }, { width: 1_000_001, height: 520 }, { width: Number.NaN, height: 520 }, { width: '640', height: 520 }, { width: 640 }, { width: 640, height: 520, x: 1 }])
+      expect(bodyOutboundChannel.parse({ ...frame, size })).toMatchObject({ ok: false })
+  })
+
   it('does not put the value of a field into the failure detail', () => {
     const secret = 'PRIVATE-CHAT-TEXT'
     const result = controlChannel.parse({ v: 1, type: 'say', text: secret.repeat(200) })

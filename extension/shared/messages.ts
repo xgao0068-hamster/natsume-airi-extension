@@ -579,6 +579,8 @@ export const bodyOutboundSchema = variant('type', [
     /** The top left corner of the stage window. */
     x: coordinate,
     y: coordinate,
+    /** The window size that `x` and `y` are for. The window may have another one by the time the frame arrives. */
+    size: optional(strictObject({ width: bounded(1, 1_000_000), height: bounded(1, 1_000_000) })),
     standingOn,
     /** The speed of the body in points per second. It is only present in the air. */
     vx: optional(velocity),

@@ -5142,6 +5142,65 @@ describe('main layer: her size', () => {
     expect(bottom(t.win().bounds)).toBe(edge)
   })
 
+  /** The stage measures the body again after a new size, and the body process is told that size. */
+  const tellSize = (t: Fixture) => {
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    const { width, height } = t.win().bounds
+    expect(t.children[0]!.sent.filter(message => message.type === 'body.world').at(-1)).toMatchObject({ windowWidth: width, windowHeight: height })
+  }
+
+  // At a side of the screen the body moves her in, so a frame comes back after each size, and one can be late. The
+  // old code took each frame for the size that was told last, so a frame of an earlier size moved her feet.
+  it.each([
+    ['left', -100],
+    ['right', WORK_AREA.width - windowSizeFor(1).width + 100],
+  ])('keeps her feet at the %s side for late frames of the sizes before (PRO-1652)', async (_side, x) => {
+    const t = await start()
+    const feet = bottom(t.win().bounds)
+    tellSize(t)
+    const sizes = [windowSizeFor(1)]
+    let seq = 0
+    const frameFor = (size: { width: number, height: number }) => {
+      seq += 1
+      t.children[0]!.events.onMessage({ ...dockFrame(seq, x), y: feet - size.height, size })
+      expect(bottom(t.win().bounds)).toBe(feet)
+      const { x: left, width } = t.win().bounds
+      expect(Math.abs(left + width / 2 - (x + size.width / 2))).toBeLessThanOrEqual(0.5)
+    }
+    // A frame that comes before the change of the size.
+    frameFor(sizes[0]!)
+    for (const scale of [1.1, 1.25, 1.5]) {
+      await sendCommand(t.socketPath, { v: 1, type: 'size', scale })
+      tellSize(t)
+      sizes.push(windowSizeFor(scale))
+      // The size before the last one and the last one, each of them late, and then the new one twice.
+      for (const size of [...sizes.slice(-3), sizes.at(-1)!])
+        frameFor(size)
+    }
+    // While she is held no frame moves her.
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: 10, y: 10 })
+    const held = t.win().bounds
+    t.children[0]!.events.onMessage({ ...dockFrame(seq + 1, 500), size: sizes[0] })
+    expect(t.win().bounds).toEqual(held)
+  })
+
+  // The window is not where it was asked to be, and the frame is of the size before.
+  it('keeps her edge for a late frame when the system has pushed the window down (PRO-1652)', async () => {
+    const t = await start()
+    const asked = pushingDown(t)
+    tellSize(t)
+    const before = windowSizeFor(1)
+    t.children[0]!.events.onMessage(sitFrame(1, false, { size: before }))
+    const edge = bottom(asked.at(-1)!)
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
+    tellSize(t)
+    t.children[0]!.events.onMessage(sitFrame(2, false, { x: 290, size: before }))
+    expect(bottom(asked.at(-1)!)).toBe(edge)
+    expect(asked.at(-1)!.x + asked.at(-1)!.width / 2).toBe(290 + before.width / 2)
+    expect(t.win().bounds.y).toBe(30)
+    expect(bottom(t.win().bounds)).toBeGreaterThan(edge)
+  })
+
   it.each(['menu', 'Raycast'])('gives no larger size than fits from %s', async (from) => {
     const t = await start()
     const feet = bottom(t.win().bounds)
