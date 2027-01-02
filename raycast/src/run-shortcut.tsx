@@ -1,9 +1,11 @@
 import { Action, ActionPanel, List, Toast, showToast } from '@raycast/api'
 import { usePromise } from '@raycast/utils'
 
+import { controlTransport } from './env'
 import { nodeExec } from './lib/exec-node'
 import { ShortcutsError, listShortcuts, runShortcut } from './lib/shortcuts'
 import { SHORTCUT_ERROR_TEXTS, SHORTCUT_TEXTS } from './lib/texts'
+import { noteUse } from './lib/used'
 
 async function run(name: string): Promise<void> {
   const toast = await showToast({ style: Toast.Style.Animated, title: SHORTCUT_TEXTS.running(name) })
@@ -11,6 +13,7 @@ async function run(name: string): Promise<void> {
     await runShortcut(nodeExec, name)
     toast.style = Toast.Style.Success
     toast.title = SHORTCUT_TEXTS.done(name)
+    await noteUse('shortcut', controlTransport())
   }
   catch (error) {
     const message = SHORTCUT_ERROR_TEXTS[error instanceof ShortcutsError ? error.code : 'run-failed']

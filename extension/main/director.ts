@@ -60,6 +60,8 @@ export interface DirectorOptions {
   idle?: () => IdleState | undefined
   /** She is on a trip to another place, or about to leave. */
   travelling?: () => boolean
+  /** A rub over her head began. */
+  rubbed?: () => void
   /** A meeting that does not make her quiet: no cute pose then. */
   meeting?: () => boolean
   /** The time of day in milliseconds. */
@@ -133,6 +135,7 @@ export class Director {
   private readonly shake = new ShakeDetector()
   private readonly rubs = new RubDetector()
   private rubbing: { performance: Performance, at: number, sentAt: number } | undefined
+  private rubbedAt = Number.NEGATIVE_INFINITY
   private readonly petting = new Petting()
   private readonly fading = new Fading()
   private readonly life: Life
@@ -533,6 +536,10 @@ export class Director {
     if (!this.rubs.push(point, onHead, now) || this.aloft)
       return
     this.attendedAt = now
+    // One rub is counted once: a new one starts after a pause.
+    if (now - this.rubbedAt >= RUB_HOLD_MS)
+      this.options.rubbed?.()
+    this.rubbedAt = now
     this.breakPreview('你在摸她')
     if (this.life.stopSulk()) {
       this.forgetAfter()

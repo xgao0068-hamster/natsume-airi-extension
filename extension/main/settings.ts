@@ -15,6 +15,7 @@ import type { KeyName, KeyState, PanelFacts, PanelState } from '../settings/pane
 import type { Get, Run } from '../settings/keys'
 import type { SettingsPath, SettingsSource, Values } from '../settings/store'
 import type { PreviewSpeed } from '../shared/performances'
+import type { UsageView } from '../shared/usage'
 import type { Choice } from '../sync/checkout'
 import type { Git } from '../sync/git'
 import type { DeskConfigPatch } from '../watch/settings'
@@ -89,6 +90,14 @@ export interface SettingsActions {
   listen?: (values: Record<string, boolean | number | string>) => void
   /** What does not match the official app that runs (see `airi-check.ts`). */
   airiProblems?: () => NonNullable<PanelFacts['airiCheck']>
+  /** The window was opened. */
+  opened?: () => void
+  /** The count of use (PRO-1639). */
+  usage?: {
+    view: () => Promise<UsageView>
+    setOn: (on: boolean) => Promise<void>
+    clear: () => Promise<void>
+  }
   beatStatus?: () => string
   checkBeats?: () => void
   /** The preview of the window. Without it the page says that she cannot be previewed. */
@@ -395,6 +404,7 @@ export class Settings {
           this.keys = {}
         },
       })
+      this.actions.opened?.()
     }
     this.window.focus()
     return true
@@ -506,6 +516,18 @@ export class Settings {
       case 'hsPanel':
         this.actions.publish({ event: 'panel' })
         return
+      case 'usage': {
+        const { act, v } = message as Record<string, unknown>
+        const usage = this.actions.usage
+        if (act === 'clear')
+          await usage?.clear()
+        else if (act === 'on' && typeof v === 'boolean')
+          await usage?.setOn(v)
+        else
+          return
+        this.push()
+        return
+      }
       case 'preview':
         this.onPreview(message as Record<string, unknown>)
         return
@@ -738,6 +760,8 @@ export class Settings {
     const short = (path: string): string => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
     const local = this.actions.local()
     const vocab = await vocabularyOf(file.path)
+    // A count that cannot be read must not keep the window from being drawn.
+    const usage = await this.actions.usage?.view().catch(() => undefined)
     if (owner !== this.window || file !== this.kept.file)
       return
     // Several writes can share one trustworthy read. A stale snapshot can
@@ -765,6 +789,7 @@ export class Settings {
       lineReceipts,
       listen: this.actions.listenRows?.(),
       sync: this.sync?.panel(),
+      usage,
       preview: this.actions.preview && { ...this.previewChoice(), status: this.actions.preview.status() },
     }))
   }

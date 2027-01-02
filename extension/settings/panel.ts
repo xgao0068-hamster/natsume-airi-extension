@@ -4,6 +4,7 @@
  */
 import type { PreviewChoice, PreviewStatus } from '../main/action-preview'
 import type { SyncPanel } from '../sync/schedule'
+import type { UsageView } from '../shared/usage'
 import type { SettingItem } from './schema'
 import type { Values } from './store'
 
@@ -25,7 +26,7 @@ interface PageSource {
 }
 
 /** The blocks that are about this Mac only: the window marks them so. */
-const LOCAL_BLOCKS: ReadonlySet<string> = new Set(['natsume.beats', 'natsume.scale', 'natsume.muted', 'natsume.hidden', 'voice.cache', 'keys', 'preview'])
+const LOCAL_BLOCKS: ReadonlySet<string> = new Set(['natsume.beats', 'natsume.scale', 'natsume.muted', 'natsume.hidden', 'voice.cache', 'keys', 'preview', 'usage'])
 
 /** What the preview lists: the names that the page shows, and how long one play takes. */
 const PREVIEW_LIST = Object.freeze({
@@ -66,6 +67,8 @@ export interface PanelFacts {
   listen?: Readonly<Record<string, unknown>>
   /** The sync of the shared preferences. */
   sync?: SyncPanel
+  /** The count of use on this Mac. */
+  usage?: UsageView
   /** The switches of the preview on this Mac, and what it does now. */
   preview?: PreviewChoice & { status: PreviewStatus }
 }
@@ -159,6 +162,7 @@ export function panelState(all: Values, facts: PanelFacts) {
     /** Only with the item `listen`: the rows of the voice page. */
     listen: facts.listen,
     sync: facts.sync,
+    usage: facts.usage,
     preview: facts.preview && { list: PREVIEW_LIST, ...facts.preview },
     files: facts.files,
     errors: facts.errors,

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { AIRI_CHAT_STATES, controlChannel } from '../../../extension/shared'
+import { RAYCAST_COMMANDS } from '../../../extension/shared/usage'
 import {
   AIRI_STATES,
   DEFAULT_SCALE,
@@ -28,6 +29,7 @@ import {
   showCommand,
   silentReason,
   sizeCommand,
+  usedCommand,
   WAKE_SOCKET_FILE,
   withWake,
 } from './control'
@@ -58,6 +60,7 @@ describe('the commands match the schema of the extension', () => {
     airiStateCommand(),
     openChatCommand(),
     openSettingsCommand(),
+    ...RAYCAST_COMMANDS.map(name => usedCommand(name)),
   ]
 
   it.each(commands.map(command => [command.type, command] as const))('the %s line is accepted by the channel of the extension', (_type, command) => {

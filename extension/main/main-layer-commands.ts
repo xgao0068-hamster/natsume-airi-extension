@@ -9,6 +9,7 @@ import { isDeskCommand } from './desk'
 import { homeBounds, resizeAroundFeet, sizeForScale } from './geometry'
 import { logLine } from './ports'
 import { PRIORITY } from './triggers'
+import { raycastUse } from './usage'
 
 import { MENU_QUIET } from './main-layer-types'
 import { MainLayerOfficial } from './main-layer-official'
@@ -78,6 +79,13 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return false
+    // A command of Raycast tells that you used it (PRO-1639). It does nothing else.
+    if (command.type === 'used') {
+      const used = raycastUse(command.name)
+      if (used)
+        this.usage?.count(used)
+      return true
+    }
     // The settings need no stage. A line that is not taken is refused, so the sender writes by itself.
     if (command.type === 'settings-file')
       return this.settings?.setFile(command.path, command.read) ?? false
@@ -129,6 +137,16 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
     if (command.type === 'show' && !this.effectiveVisible())
       return { blocked: this.quietReasons.has('dnd') || this.deskQuiet.has('dnd') ? 'dnd' : 'meeting' }
     return this.stageReady
+  }
+
+  private resizedAt = Number.NEGATIVE_INFINITY
+
+  /** Steps of the size that follow each other closely, as from the wheel or a slider, are one change. */
+  private countResize(): void {
+    const now = this.deps.clock.now()
+    if (now - this.resizedAt >= 5000)
+      this.usage?.count('resize')
+    this.resizedAt = now
   }
 
   /** The `facing` command. It turns her only while she stands still, and may be seen to do what she likes. */
@@ -208,6 +226,7 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
       case 'settings-file':
       case 'setting-set':
       case 'open-settings':
+      case 'used':
         return
       case 'open-chat':
         void this.openChat()
@@ -255,6 +274,8 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
           const newWidth = frameIn(sizeForScale(command.scale)).width
           this.savedDockX += (oldWidth - newWidth) / 2
         }
+        if (command.scale !== this.scale)
+          this.countResize()
         this.scale = command.scale
         window.setBounds(resizeAroundFeet(window.getBounds(), this.scale))
         // A drag that runs reads the new size.

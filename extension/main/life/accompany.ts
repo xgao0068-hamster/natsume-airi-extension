@@ -156,6 +156,11 @@ export class Accompany {
 
   constructor(private readonly host: AccompanyHost) {}
 
+  /** She moves along, or listens for the beat to do so. */
+  get following(): boolean {
+    return this.sent.move !== 'none' || this.sentBeats
+  }
+
   /** A demo can pause the beat, but cannot override the saved opt-out. */
   allowBeats(allowed: boolean): void {
     if (allowed === this.beatsAllowed)

@@ -120,6 +120,8 @@ export interface MainLayerDeps {
   }
   /** Where the switch of the greeting for Raycast is kept. Without it she does not greet you. */
   summon?: { read: () => Promise<string>, write: (text: string) => Promise<void> }
+  /** Where the count of use is kept (PRO-1639), a folder that is not synced. Without it nothing is counted. */
+  usage?: { dir: string }
   /** Where the places that you put her at are kept. Without it she does not go anywhere by herself. */
   spots?: {
     path: string
