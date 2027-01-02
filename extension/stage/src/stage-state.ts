@@ -11,6 +11,7 @@ import type { Mask } from './hit-mask'
 import type { PerformanceFrame } from './performer'
 import type { PoseId } from './pose'
 import type { PoseAnchors, PoseGeometry } from './pose-anchors'
+import type { Unit } from './release'
 import type { SheenPart } from './material-light'
 
 import type { Application } from '@pixi/app'
@@ -86,8 +87,8 @@ export abstract class StageState {
   protected shown: Loaded | undefined
   /** The gestures that load now. */
   protected readonly gestureLoads = new Map<GestureName, Promise<void>>()
-  /** When each loaded gesture was last on the screen or wanted. */
-  protected readonly gestureUsedAt = new Map<GestureName, number>()
+  /** When each thing that can be released was last on the screen or asked for. See `release.ts`. */
+  protected readonly usedAt = new Map<Unit, number>()
   /** Counts what ends a gesture that still loads: another action, a stop, and a change of the body. */
   protected actionTicket = 0
   /** The pose that the body asks for now. The model of it shows as soon as it is loaded. */

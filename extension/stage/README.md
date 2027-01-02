@@ -22,11 +22,12 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/stage-mask.ts` | The hit mask from the drawn meshes, and how fast they move. |
 | `src/stage-turn.ts` | The turn between directions and the change of pose. |
 | `src/stage-loading.ts` | The preload and the release of the models, and their textures on the graphics card. |
+| `src/release.ts` | What is released when it is off the screen for a while: the one rule and its table. |
 | `src/bubble.ts` | The bubble on the page. |
 | `src/model-texture.ts`, `src/model-texture-resource.ts` | The textures of the models as bitmaps: decoded away from the thread that draws, closed after their upload, and decoded again when the card lost them. Where that fails they load as images. The second file is the Pixi resource. |
 | `src/multi-angle.ts`, `src/body-turn.ts` | The directions of a suite: which one owns a yaw and the 4 degree hysteresis. |
 | `src/pose.ts`, `src/pose-anchors.ts` | The registry of the poses (standing, carried, sit, and the three of the air), and the anchors of the art: the seat line, the grip point, and where each pose is placed. |
-| `src/gesture.ts` | The gestures: when their pose shows, how their parts move, what stays within a limit, what plays instead where the pose cannot show, and when a model is released. |
+| `src/gesture.ts` | The gestures: when their pose shows, how their parts move, what stays within a limit, and what plays instead where the pose cannot show. |
 | `src/pose-motion.ts` | What the body adds to a pose: the sway of a held body, and the make-do air and landing. |
 | `src/seat-hint.ts`, `src/seat-hint-view.ts` | The line of the seat and the board under her: the places (tested) and the page (on the black-box list). |
 | `src/seat-motion.ts` | The leaves, the stars, and the glow of the seat, moved in the frames of the stage. |
@@ -45,7 +46,7 @@ See [docs/stage-layer.md](../../docs/stage-layer.md) for how it works. This file
 | `src/crossfade.ts` | The cut from one direction or pose to another: when it comes, and how she dips and aligns over it. |
 | `src/handover.ts` | Into and out of a gesture: the new model starts at the angles that the old one showed last. |
 | `src/flight.ts` | What her body does when she is thrown. |
-| `src/air-pose.ts` | The art of a throw: which of the three poses shows, what is written to it, how she keeps her place at a change of model, and when the models are released. |
+| `src/air-pose.ts` | The art of a throw: which of the three poses shows, what is written to it, how she keeps her place at a change of model, and when they are in use. |
 | `src/pendulum.ts` | How she hangs while held, keeps her balance on a moving window, and swings on the seat under a window. |
 | `src/symbols.ts`, `src/symbol-art.ts`, `src/symbol-view.ts` | The comic marks beside her head: the rules, the drawings, and their canvas. |
 | `preview/` | The offline preview, for development. The build does not copy it. |

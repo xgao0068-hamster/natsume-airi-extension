@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 
 import { ACTION_MS, CURTSY_REACH, gestureOf, GESTURES } from '../../shared/performances'
 import { SMILE_CAPS } from '../../shared/smile'
-import { artGoesWith, clampPose, gesturesToRelease, gestureValues, limitsOf, playedAction } from './gesture'
+import { artGoesWith, clampPose, gestureValues, limitsOf, playedAction } from './gesture'
+import { toRelease } from './release'
 import { ACTIONS } from './performance-data'
 import { createPerformer } from './performer'
 
@@ -178,7 +179,7 @@ describe('the art of the curtsy on her body (PRO-1262, art of PRO-1263)', () => 
 
   it('stays loaded, so that the next call finds it', () => {
     const idle = [{ name: 'curtsy' as const, usedAt: 0 }, { name: 'wave' as const, usedAt: 0 }]
-    expect(gesturesToRelease(idle, 3_600_000)).toEqual(['wave'])
-    expect(gesturesToRelease(idle, 0, true)).toEqual(['wave'])
+    expect(toRelease(idle, 3_600_000)).toEqual(['wave'])
+    expect(toRelease(idle, 0, true)).toEqual(['wave'])
   })
 })

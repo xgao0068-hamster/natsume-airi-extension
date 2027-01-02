@@ -260,8 +260,8 @@ for.
 - **The models of the turn.** After the first frame the two three-quarter directions and the two sides load before
   the other poses, and only then does the stage tell the body her step, so her window does not set off while the
   front still shows. The three-quarter ones stay on the graphics card: two 2048 by 2048 RGBA textures, 32 MiB,
-  or about 43 MiB with mipmaps. The sides are released after a rest, as before, and go up again while the
-  three-quarter one shows.
+  or about 43 MiB with mipmaps. A side gives up its texture after 60 seconds off the screen, and is uploaded again
+  as the walk starts. See "What stays on the graphics card".
 - **The step.** The frame (`ParamWalkPhase`) comes from the body with each move of the window, and the stage does
   not go on with it by itself: the planted foot goes back in the art by 400 canvas pixels in a cycle, and the window
   goes forward by as much. `loop` in the same message sets `ParamWalkLoop`: the way with two equal steps, from the
@@ -457,12 +457,26 @@ arms and the older face for now.
   there; after 1.5 seconds it is given up. The last gesture is released when it was off the screen for 60 seconds,
   and an older one as soon as it is off the screen or another one loads.
 
+### What stays on the graphics card
+
+The stage alone takes a texture off the card. The automatic collection of Pixi is off
+(`textureGC.mode = GC_MODES.MANUAL`), so nothing is taken because it was not drawn for a while. `release.ts` has
+the one rule and this table. The time runs from when the thing was last on the screen or asked for.
+
+| What | Off the screen for | What goes |
+| --- | --- | --- |
+| A gesture | 60 s for the newest one; the others at once, and all of them while another loads | Its model |
+| The three poses of the air | 30 s, all together | Their models |
+| Her sides and her back, the carried pose, the sit pose | 60 s | The textures; the model stays, and they are uploaded again before it shows |
+| Her front, her three-quarter directions, the curtsy | For as long as the stage | Nothing |
+
 ### What the poses cost
 
 Each 2048 by 2048 RGBA texture takes 16 MiB before mipmaps, about 21.3 MiB with a full mip chain.
 The carried and seated poses keep one each. Curtsy keeps two. Other gestures load on demand and keep at most
 one idle gesture for up to 60 seconds. The three poses used in flight load on pickup and expire after 30 seconds
-out of use. The stage requests 160 MiB from Cubism. The buffer backing the Core's vertex counts measured
+out of use. The carried and seated poses are in memory for as long as the stage, and on the card as the table
+above says. The stage requests 160 MiB from Cubism. The buffer backing the Core's vertex counts measured
 256 MiB at stage readiness with both sets of textures. This is the buffer capacity, separate from GPU memory.
 
 The texture comparison below predates the seam padding and the reduced standing front. It used the same

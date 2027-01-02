@@ -13,12 +13,13 @@ import { describe, expect, it } from 'vitest'
 
 import { HEAVY_FALL_SPEED } from '../../shared/performances'
 
-import { AIR_KEEP_MS, AIR_LIMITS, airChannels, airInUse, airPoseOf, airPoseValues, ALIGN_MS, createAirMotion, createAlignment, landDepth, landShake, loadsAir, SHAKE_FROM, SHAKE_TO, TOSS_HOVER, wantedBodyPose } from './air-pose'
+import { AIR_LIMITS, airChannels, airInUse, airPoseOf, airPoseValues, ALIGN_MS, createAirMotion, createAlignment, landDepth, landShake, loadsAir, SHAKE_FROM, SHAKE_TO, TOSS_HOVER, wantedBodyPose } from './air-pose'
 import { createFlight, LAND_HEAVY_MS, LAND_LIGHT_MS } from './flight'
 import { clampPose } from './gesture'
 import { AIR_POSE_IDS, PRELOAD_POSE_IDS } from './pose'
 import { headOffsetOf, parsePoseAnchors } from './pose-anchors'
 import { neutralPose } from './pose-motion'
+import { AIR_KEEP_MS } from './release'
 
 const anchors = parsePoseAnchors(JSON.parse(readFileSync(new URL('../models/natsume/pose-anchors.json', import.meta.url), 'utf8')))
 

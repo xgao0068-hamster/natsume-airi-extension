@@ -19,6 +19,9 @@ const GONE = [
   ['WALK_VIEW.fade', 'Ms'],
   ['Change', 'Role'],
   ['isMultiAngle', 'ManifestSource'],
+  ['keepTurn', 'Models'],
+  ['keep', 'Standing'],
+  ['keep', 'Textures'],
 ].map(parts => parts.join(''))
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
@@ -42,6 +45,12 @@ describe('what was taken out (PRO-1687)', () => {
       const text = readFileSync(join(ROOT, path), 'utf8')
       return GONE.filter(name => text.includes(name)).map(name => `${path}: ${name}`)
     })
+    expect(found).toEqual([])
+  })
+
+  it('leaves the marks of Pixi alone: no code of the stage writes or reads when a texture was drawn', () => {
+    const mark = new RegExp(`\\.${'touch'}ed\\b`)
+    const found = files.filter(path => path.startsWith('extension/stage/') && mark.test(readFileSync(join(ROOT, path), 'utf8')))
     expect(found).toEqual([])
   })
 })

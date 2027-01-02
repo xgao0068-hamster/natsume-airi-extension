@@ -10,8 +10,6 @@ import type { MotionState } from './pose-motion'
 import { GESTURES, isGesture, kneesOf } from '../../shared/performances'
 import { poseOfMotion } from './pose'
 
-/** A gesture that is off the screen this long is released. */
-export const GESTURE_KEEP_MS = 60_000
 /** A gesture whose model takes longer than this to load is not done: its moment is over. */
 export const GESTURE_LATE_MS = 1500
 /** With reduced motion, the parts of a gesture go this much of the way. */
@@ -165,15 +163,4 @@ export function clampPose(
     if (Math.abs(value) > most)
       core.setParameterValueById(id, Math.sign(value) * most)
   }
-}
-
-/**
- * The gestures to release, of those that are loaded and off the screen. The one that was used last is kept for
- * a while, so that the same one comes again without a load. The others go at once, so that they do not add up.
- * While another one loads, none is kept: one gesture at most is there beside the poses that stay. A gesture
- * that goes on a body of its own stays, as those poses do.
- */
-export function gesturesToRelease(idle: ReadonlyArray<{ name: GestureName, usedAt: number }>, nowMs: number, loading = false): GestureName[] {
-  const newestFirst = idle.filter(item => !kneesOf(item.name)).sort((a, b) => b.usedAt - a.usedAt)
-  return newestFirst.filter((item, index) => loading || index > 0 || nowMs - item.usedAt >= GESTURE_KEEP_MS).map(item => item.name)
 }

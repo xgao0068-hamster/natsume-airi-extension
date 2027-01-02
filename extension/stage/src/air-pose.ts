@@ -23,9 +23,6 @@ import { isAirPose } from './pose'
 import { headOffsetOf } from './pose-anchors'
 import { neutralPose } from './pose-motion'
 
-/** After a throw the three models stay this long, so that the next one finds them. */
-export const AIR_KEEP_MS = 30_000
-
 /** Her eyes are shut this long over a change to or from one of these models, and then open slowly. */
 export const AIR_BLINK_MS = 70
 

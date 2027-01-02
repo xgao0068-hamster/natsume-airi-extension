@@ -14,7 +14,7 @@ it('samples completed draws only during a frame trace and reports the next rest 
   }))
   vi.stubGlobal('navigator', {})
   const options = { size: { width: 300, height: 500 }, marks: { style: {} }, onShadow: vi.fn(), onShape: vi.fn() }
-  const app = { renderer: { textureGC: { count: 0 } }, stage: { addChild: vi.fn() }, render: vi.fn() }
+  const app = { renderer: {}, stage: { addChild: vi.fn() }, render: vi.fn() }
   const render = app.render
   const scene = Reflect.construct(StageScene, [options, app]) as StageScene
   scene['governor'].setBattery({ charging: false, level: 0.5 })
