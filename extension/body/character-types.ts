@@ -214,12 +214,18 @@ export interface SitLayout {
 
 export type Mode = 'stand' | 'held' | 'air'
 
+/** The window under her, which left the list. */
+export interface MissingWindow {
+  id: number
+  pid: number | undefined
+  /** What became of it is known, and she is about to fall. */
+  leaving?: boolean
+}
+
 export interface DragWatch {
   id: number
-  first: Rect
-  confirmed: boolean
-  lastChange: number
-  token: object
+  /** When the button was seen up, or when the window moved last after that. */
+  releasedAt?: number
 }
 
 /**
@@ -238,10 +244,10 @@ export interface Her {
   spaceChange: object | undefined
   spaceChangedAt: number
   /** Set while she waits on the board to see whether the trouble with her window stays. */
-  boardWait: { prevWins: readonly WindowRect[] } | undefined
+  boardWait: object | undefined
   /** The window list was lost and no new one has come. */
   listLost: boolean
-  missingWindow: { id: number } | undefined
+  missingWindow: MissingWindow | undefined
   recentWindowMotion: { id: number, x: number, y: number, at: number } | undefined
   stopped: boolean
   /** She sits on the window of `ground`. `below` is true on the board below its top edge. */

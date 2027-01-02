@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   createMultiAngleSelector,
-  crossfadeAlpha,
   isCurrentAngleTurn,
-  isMultiAngleManifestSource,
   multiAngleManifestFormat,
   normalizeYawDeg,
   parseMultiAngleManifest,
@@ -19,6 +17,7 @@ function suiteJson() {
     format: multiAngleManifestFormat,
     switch_parameter: 'ParamBodyTurn',
     hysteresis_deg: 4.0,
+    // The shipped manifests carry this. It is accepted and not read.
     crossfade_ms: 90,
     angles: [
       { switch_id: 0, key: 'front', yaw_deg: 0, yaw_range_deg: [-22.5, 22.5], model3: '00_front/natsume_front.model3.json' },
@@ -41,7 +40,7 @@ describe('parseMultiAngleManifest', () => {
 
     expect(manifest.switchParameter).toBe('ParamBodyTurn')
     expect(manifest.hysteresisDeg).toBe(4)
-    expect(manifest.crossfadeMs).toBe(90)
+    expect(Object.keys(manifest)).toEqual(['switchParameter', 'hysteresisDeg', 'angles'])
     expect(manifest.angles.map(angle => angle.key)).toEqual(['front', 'l34', 'lside', 'back', 'rside', 'r34'])
     expect(manifest.angles.map(angle => angle.switchId)).toEqual([0, 1, 2, 3, 4, 5])
   })
@@ -81,20 +80,6 @@ describe('parseMultiAngleManifest', () => {
     json.angles[1].switch_id = 0
 
     expect(() => parseMultiAngleManifest(json)).toThrow('switch_id')
-  })
-})
-
-describe('isMultiAngleManifestSource', () => {
-  it('accepts a json file that is not a model', () => {
-    expect(isMultiAngleManifestSource('https://example.com/natsume/multi-angle-switch.json')).toBe(true)
-    expect(isMultiAngleManifestSource('./assets/natsume/multi-angle-switch.json?v=1')).toBe(true)
-  })
-
-  it('skips a single model, an archive, and a blob URL', () => {
-    expect(isMultiAngleManifestSource('https://example.com/hiyori/hiyori.model3.json')).toBe(false)
-    expect(isMultiAngleManifestSource('https://example.com/hiyori/hiyori.model.json')).toBe(false)
-    expect(isMultiAngleManifestSource('https://example.com/hiyori_pro_zh.zip')).toBe(false)
-    expect(isMultiAngleManifestSource('blob:https://example.com/3f1f6c0e-0000-4000-8000-000000000000')).toBe(false)
   })
 })
 
@@ -275,23 +260,6 @@ describe('createMultiAngleSelector', () => {
     expect(selector.selectById(6)).toBeUndefined()
     expect(selector.selectById(-1)).toBeUndefined()
     expect(selector.current.key).toBe('rside')
-  })
-})
-
-describe('crossfadeAlpha', () => {
-  it('fades in on linear time over the duration', () => {
-    expect(crossfadeAlpha(0, 90)).toBe(0)
-    expect(crossfadeAlpha(45, 90)).toBe(0.5)
-    expect(crossfadeAlpha(90, 90)).toBe(1)
-  })
-
-  it('stays within 0 and 1 for a frame before the start or after the end', () => {
-    expect(crossfadeAlpha(-16, 90)).toBe(0)
-    expect(crossfadeAlpha(400, 90)).toBe(1)
-  })
-
-  it('shows the incoming direction at once when the duration is 0', () => {
-    expect(crossfadeAlpha(0, 0)).toBe(1)
   })
 })
 

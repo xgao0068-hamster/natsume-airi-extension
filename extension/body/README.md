@@ -11,7 +11,7 @@ The body process: window scanning and physics. It runs in an Electron utility pr
 | `ease.ts` | The short move to a new place, so that she does not jump there. |
 | `ground.ts` | The range on a window edge, the follow rule, the shake detector, and the jump between windows. |
 | `window-seat.ts` | The rules for dropping her on a window edge by hand. |
-| `window-rules.ts` | When she may jump up or sit on a video window, and small window helpers. |
+| `window-rules.ts` | Which window covers her, and small window helpers. |
 | `hop.ts` | The jumps that she makes by herself: the speed to leave the ground with, and one jump or two. |
 | `window-tracker.ts` | The follower of the window she stands on. It works through a host interface, so a test can replace the system. |
 | `windows.swift` | Reads visible WindowServer geometry on the current desktop. |
@@ -32,6 +32,9 @@ ordered front to back, with the fields `id`, `pid`, `layer`, `x`, `y`, `w` and `
 are global screen points with the origin at the upper-left corner of the primary display.
 The scan includes up to 512 visible windows across all layers. It skips desktop elements and
 windows with fully transparent or empty bounds.
+With `--stream <pid of the parent>` it answers each empty line with an empty line, or, after a change, with
+`{"closed":[…],"down":…,"windows":[…]}`: `down` says whether the left button is down, and `closed` names the
+windows of the last list that the system does not know any more.
 
 The body starts scanning at 5 Hz. `body.configure` sets the rate between 5 and 60 Hz for the scanner,
 and `body.stop` returns it to 5 Hz. Each poll sends an empty line and waits for a snapshot or an empty
@@ -102,12 +105,12 @@ These are on when `body.world` has `displayRates`.
 ### On the board
 
 The board is under her on a full-screen window and on a window at the top of the screen. There only these take her
-off, and each must hold for 0.8 seconds without a break (`watchBoard`):
+off, and each must hold for 0.8 seconds without a break (`watchBoard`). A window that is gone is judged as
+under her when she stands (below).
+
 
 | What | Reason |
 | --- | --- |
-| The window is gone: closed, minimized, or hidden. | `closed`, `app-hidden` |
-| It is gone after a Space switch. | `space-change` |
 | A full-screen window has another size than when she sat. | `left-full-screen` |
 | One window in front covers at least half of the area of hers. | `covered` |
 | The window list is lost. | `windows-lost` |
@@ -163,21 +166,22 @@ anything above takes her off. `body.go-stop` with `sit` sits her down where she 
 ### What the follower is told
 
 The follower was made for a host that has the pointer and the notices of the system. The body process has the
-snapshots only, so the character infers the calls. These are the rules, and the black-box test checks them on a
-real machine.
+snapshots and the state of the left button (`CGEventSource.buttonState`, which needs no permission), so the
+character makes the calls from them. These are the rules, and the black-box test checks them on a real machine.
 
 | In the snapshots | The call |
 | --- | --- |
-| A window changed its place or size in two snapshots in a row (the first one is only remembered). | The pointer was down and dragged. She follows. If it is the window under her, the speed of the window is watched for a shake. If it is another window in front, it may push her. |
-| A drag stops changing for 0.2 seconds. | The pointer was up. |
-| The window under her changed in one snapshot only and then stayed. | It was moved by something else (the keyboard, a window manager). She falls and says nothing. |
-| The window under her is gone, and other windows of its application stay. | It was closed or minimized. She falls, and says the line one time in three. |
-| The window under her and all the other windows of its application are gone in the same snapshot. | The application was hidden. She falls and says nothing. |
+| Her window, or the front one, changes its place or size while the button is down. | A drag. She follows from the first change. If it is her window, its speed is watched for a shake. If it is another window, it may push her. |
+| The button is up, and the dragged window has not moved for `DRAG_SETTLE_SECONDS`. | The drag is over. What the system does to the window right after the release, such as a snap to an edge, is part of the drag. |
+| Her window changes while the button is up, outside a drag. | It was moved by something else (the keyboard, a window manager). She falls and says nothing. On a seat by hand she keeps the seat. |
+| The window under her left the list, and the system does not know it any more (`closed` in the line). | `closed`: she looks down for `LOOK_DOWN_SECONDS`, falls, and says the line one time in three. |
+| It left the list, is still known, and the input helper said that its application is hidden. | `app-hidden`: the same, without the line. |
+| It left the list otherwise (another desktop, minimized, put away by its application). | One wait of 0.8 seconds. If it is not back: to the floor when a Space switch was reported (`space-change`), else she looks down and falls (`window-gone`). No line. |
 | The window in front is another one. | The follower looks again, after 0.15 seconds, whether a window in front hides her body. |
-| The native input helper reports a Space switch. | The follower checks the seat after 0.6 seconds. If the window remains out of view after the additional 0.8-second confirmation, she moves to the floor without a closed-window reaction. A missing window in the first snapshot waits for a possible Space event. |
+| The native input helper reports a Space switch. | The follower checks the seat after 0.6 seconds, whether something covers her there. |
 
 While she stands on a window the scan runs at 20 Hz, so the first change of a drag is seen early. It runs at 60 Hz
 while she is held, in the air, or a drag goes on, and at 5 Hz when she stands on the Dock.
 
-What the geometry cannot tell: a window that is closed, minimized, or hidden by a single-window application all
-look the same, so ⌘H on an application with one window makes the line of a closed window. The native input helper reports Space changes independently of the window list.
+Closed and hidden are asked of the system: the scanner asks `CGWindowListCreateDescriptionFromArray` for the
+windows that left the list, and the input helper, which has a run loop, reports when an application is hidden.

@@ -4,14 +4,13 @@ import { tintAt } from './light'
 import { StageScene } from './stage-scene'
 
 vi.mock('pixi-live2d-display/cubism4', () => ({}))
-vi.mock('./opacity-filter', () => ({ OpacityFilter: class {} }))
 
 // Run the scene clock without a canvas. Supply just the vertices the light reads at draw time.
 function sceneOf(hour = 12) {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { requestAnimationFrame: vi.fn() }))
   vi.stubGlobal('navigator', {})
   const options = { size: { width: 300, height: 500 }, marks: { style: {} }, onShadow: vi.fn(), onShape: vi.fn() }
-  const app = { renderer: { textureGC: { count: 0 } }, stage: { addChild: vi.fn() }, render: vi.fn() }
+  const app = { renderer: {}, stage: { addChild: vi.fn() }, render: vi.fn() }
   const scene = Reflect.construct(StageScene, [options, app]) as StageScene
   scene['lightHour'] = hour
   return scene

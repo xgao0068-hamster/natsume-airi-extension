@@ -37,7 +37,7 @@ interface ConflictRow {
 }
 
 export interface SyncPanel {
-  /** The folder is a checkout that is synced. */
+  /** The folder is synced. */
   on: boolean
   busy: boolean
   /** Why it is off, or what was wrong the last time. Empty when all is well. */
@@ -49,25 +49,17 @@ export interface SyncPanel {
 
 const OFF: Readonly<Record<OffWhy, string>> = {
   'no-checkout': '没开：设置文件所在的文件夹不是设置检出（怎么建见扩展仓库 docs/settings-sync.md）。',
-  'branch': '没开：设置检出不在 prefs 分支上。',
   'upstream': '没开：设置检出的 prefs 分支没有上游。',
   'switch': `没开：环境变量 ${OFF_VARIABLE} 把同步关掉了。`,
 }
 
 const STOPPED: Readonly<Record<StopWhy, string>> = {
-  'merging': '停下了：设置检出在合并中，先手动处理完。',
-  'rebasing': '停下了：设置检出在变基中，先手动处理完。',
-  'busy': '停下了：另一个 git 正在用设置检出，或留下了 index.lock。',
-  'unknown-state': '停下了：设置检出有没做完的 git 操作。',
   'broken-file': '停下了：{file} 不是合法的 JSON，改好再同步。',
   'broken-remote': '停下了：另一台推上来的 {file} 读不了。',
   'not-a-file': '停下了：{file} 不是普通文件。',
-  'outside-settings': '停下了：本机未推送的提交改过同步名单外的文件，请手动处理这些提交后再同步。',
   'remote-removal': '停下了：远端删除或改名了 {file}，请手动确认并处理后再同步。',
-  'staged': '停下了：有已暂存的设置改动，请手动处理暂存区后再同步。',
-  'local-changes': '停下了：设置检出里别的文件有没提交的改动，会和拉下来的撞上。',
   'unrelated': '停下了：本机和远端的 prefs 没有共同历史。',
-  'state-file': '停下了：同步记录（git 目录里的 natsume-sync.json）读不了。',
+  'state-file': '停下了：同步记录（natsume-sync.json）读不了。',
   'identity': '停下了：这台的 git 还没设名字和邮箱。',
   'git': '停下了：git 出错了。',
 }

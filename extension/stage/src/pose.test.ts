@@ -102,9 +102,8 @@ describe.each(POSE_IDS)('the suite of the %s pose', (id) => {
     expect(manifest.angles.map(angle => angle.key)).toEqual(directions)
   })
 
-  it('uses the switch rules of the design: 4 degrees of hysteresis and a solid cut', () => {
+  it('uses the switch rule of the design: 4 degrees of hysteresis', () => {
     expect(manifest.hysteresisDeg).toBe(4)
-    expect(manifest.crossfadeMs).toBe(0)
   })
 
   it('has every file that each direction refers to', () => {

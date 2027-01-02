@@ -637,7 +637,11 @@ its rest rate.
 
 The observers that need macOS notifications get them from `natsume-sense` (`extension/watch/sense.swift`),
 which the watch process starts once for each source. The system "now playing" is read by `nowplaying.js`
-with one `osascript` that stays, and the log of osu! by `osu-log.ts`. The beat of the sound comes from
+with one `osascript` that stays while a music application runs, and each line that it says goes to the music
+watcher at once: nothing is asked. A screen lock and a game in front end it. A player that stopped has 3 seconds
+to sound again before it counts as a pause. For NetEase `natsume-sense --audio` also says which processes put
+out sound and which use the microphone, from the CoreAudio list of processes (macOS 14.2 or newer; before
+that it says nothing). The log of osu! is read by `osu-log.ts`. The beat of the sound comes from
 `natsume-beats` (`beats.swift`, `beats.ts`, `beat-tracker.ts`, `beat-side.ts`): the layer asks for it with `desk.beats` while a
 song plays or osu! is in front, and hands it to the stage as `groove.beat`. A new listener starts after one
 second of steady demand. Beat delivery stops immediately when demand ends. For three seconds the same
@@ -646,7 +650,7 @@ The synced `motion.followBeat` switch defaults to on. When settings own the choi
 valid settings or confirmed absence before checking permission or starting capture. An explicit opt-out
 stops capture without the grace period, cancels pending beat actions and suppresses osu! nods.
 A browser or Bilibili that you picked (`motion.followApps`, none by default; the list is `shared/follow-apps.ts`)
-counts as a song only by its beat. While one of them runs, the music watcher looks at "now playing"; while it
+counts as a song only by its beat. While one of them runs, the music watcher follows "now playing"; while it
 plays, `natsume-beats` listens without telling the layer (`beats.audition`), and `watch/browser-beat.ts` says
 when the beat has held for 8 seconds, and when it is gone. A meeting, a hidden window, or `motion.followBeat`
 off ends this. No title of such an application is read.
