@@ -62,7 +62,7 @@ The chain, from the bottom. A layer calls only its own methods and the ones of t
    starts: no window, no socket, no client.
 2. Open the stage window. It is made hidden. It is shown with `showInactive` after the stage
    says `stage.ready`, so it does not flash and does not take the focus.
-3. Hide the official character window, only after the own window is shown (see "The official
+3. Hide the official character window at once, without a wait for `stage.ready` (see "The official
    windows").
 4. Start the body process if `body.mjs` exists, the client of the official channel, and the
    control socket.
@@ -89,12 +89,13 @@ notification that says what is missing. She stays.
 
 ## The official windows
 
-While she is seen, the layer looks every 500 ms, and at each `show` event of a window of the app,
-whether the official character window is visible, and hides it again. This goes on as long as the
-extension runs, because the host may show its main window late or a second time. While she is hidden
-by a command, a window that was hidden before stays hidden.
+From the moment the own window is made, the official character is not to be seen. The layer looks every
+500 ms, at each `show` event of a window of the app, and when a window gets the address of a new page,
+and hides the official window again. This goes on as long as the extension runs, because the host may
+show its main window late or a second time. It also goes on while she is hidden by a command or a quiet
+reason, from the start too.
 
-The layer sets the opacity of the window to 0 and calls `hide()`. Nothing more is done to stop the drawing of the
+The layer sets the opacity of the window to 0, also before the window is shown, and calls `hide()`. Nothing more is done to stop the drawing of the
 page. The oldest supported version of AIRI is 0.17.3: on macOS, its hidden page was measured at 0 frames a second
 after `hide()`. On 0.16.2 such a page may go on drawing at the rate of the screen, and no log line says so. The
 page is not paused, so its chat, voice, and sync go on.
@@ -107,11 +108,13 @@ The character window is the official main window. It is known by its address alo
 The folder before it is not compared, because after an update of the pages alone the official app loads
 them from its user data. The route is not compared, because the full screen mode changes it. A window that
 was known once is kept until it is closed. Without such a page no window is hidden, and the self-check
-reports the official main page. A window that is not shown, as with `--start-hidden`, is left as it is. A
-hidden window also gets the opacity 0, so it is not seen in the moment before the next look.
+reports the official main page. A window that was never shown, as with `--start-hidden`, gets its opacity
+back at the stop and is not shown.
 
-A crash or a failed load of the own page opens a new window. The official one stays hidden while the
-new page loads, and comes back when that takes more than 5 seconds.
+A crash or a failed load of the own page opens a new window. After a page that was ready, the official
+window stays hidden while one new page loads. A page that fails before it is ready (a crash, a fault, or
+no `stage.ready` within 5 seconds) gives the official window back at once, and it stays until a page is
+ready.
 
 ## The selected chat of the main window
 

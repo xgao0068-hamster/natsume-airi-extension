@@ -58,9 +58,10 @@ export abstract class MainLayerState {
   protected control: ControlSocket | undefined
   protected channel: ReturnType<typeof createChannelClient> | undefined
   protected stageReady = false
+  /** The pages that failed since one was ready. */
+  protected stageFailures = 0
   protected officialTimer: TimerHandle | undefined
   protected stopSessionGuard: (() => void) | undefined
-  protected blindTimer: TimerHandle | undefined
   protected queued: StageInbound[] = []
   protected wantVisible = true
   protected activeMenu?: number

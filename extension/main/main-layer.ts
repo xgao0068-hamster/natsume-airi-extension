@@ -81,7 +81,6 @@ export class MainLayer extends MainLayerParts {
   private menuRequest = 0
   private headLine = 0
   private stopSystemWatch: (() => void) | undefined
-  private stageFailures = 0
   protected override readonly director: Director
   /** The preview of the settings. */
   protected override readonly preview: ActionPreview
@@ -166,7 +165,10 @@ export class MainLayer extends MainLayerParts {
       this.stopQuitWatch = this.deps.onQuit?.(() => {
         void this.dispose()
       })
+      // Not after `stage.ready`: the official character is not to be seen while her page loads.
       this.stopOfficialWatch = this.deps.watchOfficialWindows?.(this.guard('official-shown', () => this.enforceOfficial()))
+      this.enforceOfficial()
+      this.watchOfficial()
       this.startCheck()
       this.startSessionGuard()
       await this.startSpeech()
@@ -223,9 +225,7 @@ export class MainLayer extends MainLayerParts {
       this.hider.restore()
     this.clearTimer(this.stageReadyTimer)
     this.clearTimer(this.officialTimer)
-    this.clearTimer(this.blindTimer)
     this.officialTimer = undefined
-    this.blindTimer = undefined
     this.clearSpeechTimer()
     this.clearFaceTimers()
     this.preview.stop()
@@ -358,8 +358,12 @@ export class MainLayer extends MainLayerParts {
     this.gate?.stop()
     this.clearTimer(this.stageReadyTimer)
     this.stageReadyTimer = undefined
+    const wasReady = this.stageReady
     this.window = undefined
     this.stageReady = false
+    // After a page that was ready, the official one stays hidden while one new page loads. Else it comes back now.
+    if (!wasReady)
+      this.hider.restore()
     try {
       window.close()
     }
@@ -386,7 +390,6 @@ export class MainLayer extends MainLayerParts {
       this.sendHome()
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     }
-    this.armBlindTimer()
   }
 
   private handleWindowClosed(window: StageWindowPort): void {
@@ -554,9 +557,7 @@ export class MainLayer extends MainLayerParts {
     this.stageFailures = 0
     this.clearTimer(this.stageReadyTimer)
     this.stageReadyTimer = undefined
-    this.clearTimer(this.blindTimer)
-    this.blindTimer = undefined
-    // The own window is up. `applyVisibility` shows it, and only then hides the official one.
+    // The own window is up. `applyVisibility` shows it, and hides the official one again if it was given back.
     this.applyVisibility(window)
     for (const message of this.queued.splice(0))
       this.postToStage(message)
@@ -569,7 +570,6 @@ export class MainLayer extends MainLayerParts {
       this.sendHome()
     }
     this.gate?.start()
-    this.watchOfficial()
     if (this.deps.performance?.idle !== false)
       this.director.start()
   }

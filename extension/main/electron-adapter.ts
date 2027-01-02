@@ -560,7 +560,10 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     return 'missing'
   }
 
-  /** Calls the callback when a window of the app is shown, also a window that is made later. */
+  /**
+   * Calls the callback when a window of the app is shown or has the address of a new page, also a window that
+   * is made later. The address is read once it is committed, which is before the page can be drawn.
+   */
   function watchOfficialWindows(callback: () => void): () => void {
     const watched = new Map<ElectronModule.BrowserWindow, () => void>()
     const shown = (): void => callback()
@@ -573,6 +576,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
         focused()
       window.on('show', shown)
       window.on('focus', focused)
+      window.webContents.on('did-navigate', shown)
       watched.set(window, focused)
       window.once('closed', () => {
         watched.delete(window)
@@ -589,6 +593,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
           continue
         window.removeListener('show', shown)
         window.removeListener('focus', focused)
+        window.webContents.removeListener('did-navigate', shown)
       }
       watched.clear()
     }

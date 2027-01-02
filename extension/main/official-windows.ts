@@ -42,7 +42,7 @@ export function isChatUrl(url: string): boolean {
 }
 
 /**
- * Picks the official chat window among the windows that show a chat page. The window that the hider hid is
+ * Picks the official chat window among the windows that show a chat page. The window that the hider took is
  * left out.
  *
  * With more than one, the one in use is taken: the one with the focus, else one that is on the screen, else
@@ -75,24 +75,27 @@ const LEFT_HIDDEN = Symbol.for('natsume.official-window-left-hidden')
 type Left = typeof globalThis & { [LEFT_HIDDEN]?: { id: number, opacity: number } }
 
 /**
- * Hides the official character window and shows it again.
+ * Keeps the official character window off the screen, and gives it back.
  *
  * When the next version of the extension follows at once, the window stays as it is and `handOver` leaves a
- * note for it, in the same process. A window that was never shown, as with `--start-hidden`, has no note.
+ * note for it, in the same process.
  *
- * The chat and the voice of the official app run in other places and go on. Only the
- * window that this class hid is shown again, and only if it still exists.
+ * The chat and the voice of the official app run in other places and go on. The window gets the opacity 0 as soon
+ * as it is known, also before it is shown, so that it is not seen in the moment in which it comes up. It is shown
+ * again only if this class hid it while it was on the screen: one that was started hidden, as with
+ * `--start-hidden`, stays hidden.
  *
  * The official app can show the window again by itself, for example when it is opened a second time. So
- * `hide` is meant to be called again and again: it hides the same window each time that it is visible. While
- * the window is hidden, its opacity is zero, so it is not seen in the moment before the next call.
+ * `hide` is meant to be called again and again: it hides the same window each time that it is visible.
  *
  * Nothing more is done to stop the drawing of the hidden page. The oldest supported version of the official app
  * is 0.17.3, where `hide()` is enough. On 0.16.2 such a page may go on drawing. The page itself is not paused:
  * its chat and voice go on.
  */
 export class OfficialWindowHider {
-  private hidden: OfficialWindow | undefined
+  private taken: OfficialWindow | undefined
+  /** It was on the screen and was hidden here. */
+  private hidden = false
   private opacity = 1
 
   constructor(
@@ -103,77 +106,55 @@ export class OfficialWindowHider {
     delete (globalThis as Left)[LEFT_HIDDEN]
     if (!left)
       return
-    this.hidden = listWindows().find(window => window.id === left.id && !window.isDestroyed() && window.isMainPage())
+    this.taken = listWindows().find(window => window.id === left.id && !window.isDestroyed() && window.isMainPage())
+    this.hidden = true
     this.opacity = left.opacity
   }
 
   /** Leaves the hidden window hidden, for the version that starts next to show it again one day. */
   handOver(): void {
-    if (this.hidden && !this.hidden.isDestroyed())
-      (globalThis as Left)[LEFT_HIDDEN] = { id: this.hidden.id, opacity: this.opacity }
-    this.hidden = undefined
+    if (this.taken && this.hidden && !this.taken.isDestroyed()) {
+      (globalThis as Left)[LEFT_HIDDEN] = { id: this.taken.id, opacity: this.opacity }
+      this.taken = undefined
+    }
+    // One that was only made transparent has no note: the next version takes it as it finds it.
+    this.restore()
   }
 
   get isHiding(): boolean {
-    return this.hidden !== undefined
+    return this.taken !== undefined && this.hidden
   }
 
-  /**
-   * Hides the character window, if it is shown. A window that is not shown, as with `--start-hidden`, is not
-   * taken, so that `restore` does not show it.
-   */
+  /** Takes the character window, and hides it if it is on the screen. It returns `isHiding`. */
   hide(): boolean {
-    if (this.hidden) {
-      if (!this.hidden.isDestroyed()) {
-        this.hideAgain(this.hidden)
-        return true
+    if (this.taken?.isDestroyed())
+      this.taken = undefined
+    try {
+      if (!this.taken) {
+        const found = this.listWindows().find(window => !window.isDestroyed() && window.isMainPage())
+        if (!found)
+          return false
+        this.opacity = found.getOpacity?.() ?? 1
+        this.taken = found
+        this.hidden = false
       }
-      this.hidden = undefined
-    }
-    const target = this.listWindows().find(window => !window.isDestroyed() && window.isVisible() && window.isMainPage())
-    if (!target)
-      return false
-    try {
-      this.opacity = target.getOpacity?.() ?? 1
-      target.setOpacity?.(0)
-      target.hide()
-      this.hidden = target
-      this.logger.info(logLine('official-window-hidden'))
-      return true
-    }
-    catch {
-      this.putBackOpacity(target)
-      this.logger.warn(logLine('official-window-hide-failed'))
-      return false
-    }
-  }
-
-  private hideAgain(window: OfficialWindow): void {
-    try {
-      if (!window.isVisible())
-        return
       // The official app may have set the opacity too when it showed the window.
-      window.setOpacity?.(0)
-      window.hide()
-      this.logger.info(logLine('official-window-hidden-again'))
+      this.taken.setOpacity?.(0)
+      if (this.taken.isVisible()) {
+        this.taken.hide()
+        this.logger.info(logLine(this.hidden ? 'official-window-hidden-again' : 'official-window-hidden'))
+        this.hidden = true
+      }
     }
     catch {
       this.logger.warn(logLine('official-window-hide-failed'))
     }
-  }
-
-  private putBackOpacity(window: OfficialWindow): void {
-    try {
-      window.setOpacity?.(this.opacity)
-    }
-    catch {
-      // The window is gone already.
-    }
+    return this.isHiding
   }
 
   /** Brings the official chat window to the front. It returns `false` when there is none that can be picked. */
   openChat(): boolean {
-    const target = pickChatWindow(this.listWindows(), this.hidden)
+    const target = pickChatWindow(this.listWindows(), this.taken)
     if (!target)
       return false
     try {
@@ -190,18 +171,20 @@ export class OfficialWindowHider {
   }
 
   restore(): void {
-    const target = this.hidden
-    this.hidden = undefined
+    const target = this.taken
+    this.taken = undefined
     if (!target)
       return
     try {
-      if (!target.isDestroyed()) {
-        this.putBackOpacity(target)
-        if (target.showInactive)
-          target.showInactive()
-        else
-          target.show()
-      }
+      if (target.isDestroyed())
+        return
+      target.setOpacity?.(this.opacity)
+      if (!this.hidden)
+        return
+      if (target.showInactive)
+        target.showInactive()
+      else
+        target.show()
       this.logger.info(logLine('official-window-restored'))
     }
     catch {
