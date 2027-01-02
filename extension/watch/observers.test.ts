@@ -201,7 +201,7 @@ describe('sitting and bedtime', () => {
     expect(t.texts()).toEqual(['……都 23:40 了。明天 10 点有组会。早点休息吧。'])
   })
 
-  it.each(['changed', 'started', 'reversed', 'midnight', 'outside'])('drops the schedule while waiting: %s', async (mode) => {
+  it.each(['changed', 'started', 'reversed', 'midnight', 'stale', 'outside'])('drops the schedule while waiting: %s', async (mode) => {
     // From 23:59:48 the 13 seconds of typing below end after midnight.
     const now = mode === 'midnight' ? at(23, 59, 1, 48) : at(0, 40)
     const start = mode === 'started' ? now + 12 : mode === 'outside' ? at(21) : at(10)
@@ -214,10 +214,18 @@ describe('sitting and bedtime', () => {
     expect(t.said()).toEqual([])
     if (mode === 'changed')
       t.handle({ v: 1, type: 'desk.calendar' })
-    t.pass(7, 0)
+    if (mode === 'stale') {
+      // A game holds the line for longer than the list stays good.
+      t.main({ game: true })
+      t.pass(300, WORK)
+      t.main()
+    }
+    else {
+      t.pass(7, 0)
+    }
     await flush()
     t.pass(6, WORK)
-    const clock = mode === 'midnight' ? '00:00' : '00:40'
+    const clock = mode === 'midnight' ? '00:00' : mode === 'stale' ? '00:45' : '00:40'
     expect(t.texts()).toEqual([`……都 ${clock} 了。早点休息吧。`])
   })
 

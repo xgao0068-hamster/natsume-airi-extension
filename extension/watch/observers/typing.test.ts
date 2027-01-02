@@ -113,6 +113,19 @@ describe('the watcher of the typing', () => {
     expect(r.of('desk.log').filter(message => message.kind === 'typing')).toMatchObject([{ why: 'stuck' }, { why: 'fine' }])
   })
 
+  it('calls nothing stuck without the permission, and after the helper gave up', () => {
+    const without = start()
+    without.helper('keys')!.line('{"permission":false}')
+    without.pass(3600 + 120, 30)
+    expect(without.texts()).toEqual([])
+    const lost = start()
+    allow(lost)
+    lost.helper('keys')!.gaveUp()
+    expect(lost.running()).toEqual(['notice'])
+    lost.pass(3600 + 120, 30)
+    expect(lost.texts()).toEqual([])
+  })
+
   it('counts nothing that you press in a game', () => {
     const r = start()
     allow(r)
