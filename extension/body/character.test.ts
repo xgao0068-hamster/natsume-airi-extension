@@ -133,7 +133,8 @@ describe('the first world', () => {
     const t = setup()
     t.start()
     t.start({ windowWidth: 300, windowHeight: 450 })
-    expect(t.last()).toMatchObject({ size: { width: 300, height: 450 }, y: FLOOR - 450 })
+    expect(t.last().size).toEqual({ width: 300, height: 450 })
+    expect(t.last().y + 450).toBe(t.character.status().y)
   })
 
   it('puts her on the Dock edge at the left side of the window, with the sole on the edge', () => {

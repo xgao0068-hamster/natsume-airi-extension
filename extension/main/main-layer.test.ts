@@ -5171,6 +5171,7 @@ describe('main layer: her size', () => {
     frameFor(sizes[0]!)
     for (const scale of [1.1, 1.25, 1.5]) {
       await sendCommand(t.socketPath, { v: 1, type: 'size', scale })
+      expect(t.win().bounds.height).toBe(height(scale))
       tellSize(t)
       sizes.push(windowSizeFor(scale))
       // The size before the last one and the last one, each of them late, and then the new one twice.
