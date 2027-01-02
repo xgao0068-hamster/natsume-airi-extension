@@ -70,6 +70,7 @@ export const DEFAULT_CONFIG: Readonly<DeskConfig> = Object.freeze({
   noticeLate: 2,
   noticeErrors: 3,
   noticeTyping: true,
+  fullscreenBubble: true,
   orcaBots: '',
 })
 

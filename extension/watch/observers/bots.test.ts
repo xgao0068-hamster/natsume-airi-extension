@@ -137,7 +137,7 @@ describe('what she says', () => {
     expect(r.texts()).toEqual(['有 2 件事等你定。'])
   })
 
-  it.each(['fullscreen', 'dnd', 'hidden'] as const)('says nothing while %s, and says it later', async (flag) => {
+  it.each(['dnd', 'hidden'] as const)('says nothing while %s, and says it later', async (flag) => {
     const orca = fakeOrca()
     orca.bot(BOT)
     const r = await start(orca)
@@ -177,6 +177,80 @@ describe('what she says', () => {
   it('cuts a long title', () => {
     const line = botsLine(1, 0, `${'长'.repeat(TITLE_CHARS + 20)}\nsecond`)
     expect(line).toBe(`有事等你定：「${'长'.repeat(TITLE_CHARS)}…」。`)
+  })
+})
+
+describe('full screen and a quiet application', () => {
+  const terminal = async (orca: Orca) => {
+    const r = await start(orca, { items: ['bots', 'apps'] })
+    r.sense({ kind: 'front', bundle: 'com.apple.Terminal' })
+    return r
+  }
+  const leaveTerminal = (r: ReturnType<typeof rig>): void => r.sense({ kind: 'front', bundle: 'com.apple.finder' })
+
+  it('says that an item needs you in full screen, as a bubble without sound, once', async () => {
+    const orca = fakeOrca()
+    orca.bot(BOT)
+    const r = await start(orca)
+    r.main({ fullscreen: true })
+    orca.put(BOT, 'a', 'needs_you')
+    await round(r)
+    r.main()
+    await round(r)
+    expect(r.said()).toMatchObject([{ kind: 'botAsk', voiced: false, through: true }])
+    expect(r.said()[0]!.japanese).toBeUndefined()
+  })
+
+  it('says what was done only after full screen, and soon after it, once', async () => {
+    const orca = fakeOrca()
+    orca.put(BOT, 'a', 'in_progress')
+    const r = await start(orca)
+    r.main({ fullscreen: true })
+    orca.put(BOT, 'a', 'done')
+    await round(r)
+    await round(r)
+    expect(r.said()).toEqual([])
+    r.main()
+    await pass(r, 15)
+    await round(r)
+    expect(r.said()).toMatchObject([{ kind: 'botDone' }])
+  })
+
+  it('says that an item needs you while a terminal is in front', async () => {
+    const orca = fakeOrca()
+    orca.bot(BOT)
+    const r = await terminal(orca)
+    orca.put(BOT, 'a', 'needs_you')
+    await round(r)
+    expect(r.said()).toMatchObject([{ kind: 'botAsk' }])
+  })
+
+  it('says what was done when you leave the terminal, and logs one refusal for all the reads before', async () => {
+    const orca = fakeOrca()
+    orca.put(BOT, 'a', 'in_progress')
+    const r = await terminal(orca)
+    orca.put(BOT, 'a', 'done')
+    await round(r)
+    await round(r)
+    await round(r)
+    expect(r.said()).toEqual([])
+    expect(logs(r).filter(entry => entry.kind === 'botDone').map(entry => entry.event)).toEqual(['skip'])
+    leaveTerminal(r)
+    await pass(r, 15)
+    expect(r.said()).toMatchObject([{ kind: 'botDone' }])
+  })
+
+  it('does not say on leaving what was answered meanwhile', async () => {
+    const orca = fakeOrca()
+    orca.bot(BOT)
+    const r = await start(orca)
+    r.main({ fullscreen: true, unseen: true })
+    orca.put(BOT, 'a', 'needs_you')
+    await round(r)
+    orca.put(BOT, 'a', 'in_progress')
+    r.main()
+    await pass(r, 15)
+    expect(r.said()).toEqual([])
   })
 })
 

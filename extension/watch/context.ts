@@ -174,6 +174,8 @@ export interface Watcher {
   pulse?: () => void
   /** The screen was unlocked, or the Mac woke. */
   woke?: () => void
+  /** A reason to keep quiet is over: full screen, a quiet application, a study round, a game, or WeChat. */
+  freed?: () => void
   /** You asked for access to this data. */
   auth?: (entity: AgendaEntity) => void
   /** A command by voice added to the calendar, or was refused. */

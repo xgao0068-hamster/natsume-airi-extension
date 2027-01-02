@@ -6,11 +6,13 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { controlTransport } from './env'
 import { itemText, leavingText } from './lib/board-text'
 import { itemKey, KEPT_FILE, keptTargets, readBoard, readNote } from './lib/bots'
 import { SOCKET_FOLDER } from './lib/control'
 import { nodeExec } from './lib/exec-node'
 import { BOARD_ERROR_TEXTS, BOARD_TEXTS } from './lib/texts'
+import { noteUse } from './lib/used'
 import { targetKey } from '../../extension/shared/orca'
 
 const ports = { launch: nodeExec, home: homedir() }
@@ -44,6 +46,8 @@ function ItemView({ item }: { item: BoardItem }) {
 }
 
 export function ProgressView() {
+  // Once for each time it is opened, not for each read.
+  usePromise(() => noteUse('progress', controlTransport()))
   const { data, isLoading, revalidate } = usePromise(() => load(true))
   const actions = (item?: BoardItem) => (
     <ActionPanel>
@@ -90,6 +94,7 @@ export function ProgressView() {
 }
 
 export function LeavingView() {
+  usePromise(() => noteUse('leaving', controlTransport()))
   const { data, isLoading, revalidate } = usePromise(() => load(false))
   return (
     <Detail

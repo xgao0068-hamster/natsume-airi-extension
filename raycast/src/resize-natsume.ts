@@ -4,6 +4,7 @@ import { controlTransport } from './env'
 import { DEFAULT_SCALE, nextScale, sendControl, sizeCommand } from './lib/control'
 import { ControlError } from './lib/errors'
 import { CONTROL_ERROR_TEXTS, SCALE_TEXTS } from './lib/texts'
+import { noteUse } from './lib/used'
 
 const SCALE_KEY = 'natsume.scale'
 
@@ -31,4 +32,5 @@ export async function resizeNatsume(direction: 'bigger' | 'smaller'): Promise<vo
   await LocalStorage.setItem(SCALE_KEY, String(next))
   const percent = Math.round(next * 100)
   await showHUD(direction === 'bigger' ? SCALE_TEXTS.bigger(percent) : SCALE_TEXTS.smaller(percent))
+  await noteUse(direction, controlTransport())
 }

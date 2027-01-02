@@ -8,9 +8,12 @@ import { dayKey, mealRange, minuteOfDay } from '../lines'
 
 const MEALS = [{ key: 'lunch', state: 'meal.lunch', line: 'meal.lunch' }, { key: 'dinner', state: 'meal.dinner', line: 'meal.dinner' }] as const
 
+/** The line for a return from a meal. `asked` marks the meal of today as asked about. */
+export interface MealLine { text: string, asked: () => void }
+
 export interface MealWatcher extends Watcher {
   /** The line for your return from `away` seconds, when it is a return from a meal. */
-  mealBack: (away: number) => string | undefined
+  mealBack: (away: number) => MealLine | undefined
   mealAway: (away: number) => void
 }
 
@@ -71,8 +74,11 @@ export function createMeal(ctx: WatchContext): MealWatcher {
       for (const meal of MEALS) {
         const at = range(meal)
         if (at && away >= 30 * 60 && minute >= at[0] + 30 && minute <= at[1] + 60 && !said(meal)) {
-          ctx.state.set(meal.state, today())
-          return ctx.lines.t('meal.back')
+          const day = today()
+          const text = ctx.lines.t('meal.back')
+          if (text !== undefined)
+            return { text, asked: () => ctx.state.set(meal.state, day) }
+          ctx.state.set(meal.state, day)
         }
       }
       return undefined

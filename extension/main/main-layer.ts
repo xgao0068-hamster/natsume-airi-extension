@@ -18,6 +18,7 @@ import { errorName, logLine } from './ports'
 import type { OwnMenu } from './own-menu'
 import type { RaycastGreeting } from './raycast-greet'
 import { BodySupervisor } from './supervisor'
+import { menuUse, Usage } from './usage'
 
 import type { MainLayerDeps, StartResult } from './main-layer-types'
 import { MENU_QUIET, IDLE_TICK_HZ } from './main-layer-types'
@@ -94,6 +95,7 @@ export class MainLayer extends MainLayerParts {
   constructor(deps: MainLayerDeps) {
     super(deps)
     this.guard = createGuard({ clock: deps.clock, logger: deps.logger })
+    this.usage = deps.usage && new Usage({ dir: deps.usage.dir, clock: guardClock(deps.clock, this.guard, 'usage-timer'), now: deps.performance?.wall ?? (() => Date.now()) })
     this.asks = new AskQueue({
       clock: guardClock(deps.clock, this.guard, 'ask-timer'),
       logger: deps.logger,
@@ -120,6 +122,7 @@ export class MainLayer extends MainLayerParts {
       pointer: () => this.pointerFromHead(),
       idle: deps.readIdle,
       travelling: () => this.roaming?.travelling ?? false,
+      rubbed: () => this.usage?.count('pet'),
       wall: deps.performance?.wall,
       stage: {
         face: (name, options) => this.postToStage({ v: 1, type: 'expression.set', name, ...options }),
@@ -139,6 +142,9 @@ export class MainLayer extends MainLayerParts {
   async start(): Promise<StartResult> {
     const { logger } = this.deps
     try {
+      // Not waited for: the switch is looked at again before each write.
+      void this.usage?.load().catch(() => {})
+      this.sampleMusic()
       await this.loadPlacement()
       const assets = await this.deps.checkAssets()
       if (!assets.stage) {
@@ -230,6 +236,8 @@ export class MainLayer extends MainLayerParts {
     this.stopSystemWatch?.()
     this.stopSystemWatch = undefined
     this.flushPlacement()
+    this.clearTimer(this.musicSample)
+    const counted = this.usage?.dispose()
     this.clearTimer(this.resumeMouseTimer)
     this.gate?.stop()
     this.stopDrag()
@@ -255,6 +263,20 @@ export class MainLayer extends MainLayerParts {
     const control = this.control
     this.control = undefined
     await control?.close().catch(() => {})
+    await counted
+  }
+
+  private musicSample: TimerHandle | undefined
+
+  /** Each minute in which she moves along with a song or osu! counts as one. */
+  private sampleMusic(): void {
+    if (!this.usage || this.disposed)
+      return
+    this.musicSample = this.deps.clock.setTimeout(this.guard('usage-music', () => {
+      if (this.accompany.following && this.effectiveVisible())
+        this.usage?.count('music')
+      this.sampleMusic()
+    }), 60_000)
   }
   // ---------------------------------------------------------------------------
   // The window
@@ -462,6 +484,9 @@ export class MainLayer extends MainLayerParts {
     if (!window || window.isDestroyed() || window.nativeId?.() !== message.windowId || !action || !this.canInteract())
       return
     this.deps.logger.info(logLine('menu-action', { type: action.type }))
+    const used = menuUse(action.type)
+    if (used)
+      this.usage?.count(used)
     if (action.type === 'chat')
       void this.openChat()
     else if (action.type === 'stay')
@@ -494,6 +519,7 @@ export class MainLayer extends MainLayerParts {
     this.director.pet(part)
     if (part !== 'head' && part !== 'face')
       return
+    this.usage?.count('pet')
     this.desk?.headTap()
     // The watch process picks the line then, and nobody else does.
     if (this.desk?.taken().includes('touch'))
@@ -590,7 +616,12 @@ export class MainLayer extends MainLayerParts {
       logger: this.deps.logger,
       guard: this.guard,
       onCommand: command => this.handleCommand(command),
-      onAsk: (question, tell) => this.asks.submit(question, tell),
+      onAsk: (question, tell) => {
+        const cancel = this.asks.submit(question, tell)
+        if (cancel)
+          this.usage?.count('ask')
+        return cancel
+      },
       readAiriState: async () => this.deps.readOfficialChatState?.() ?? 'unknown',
       readFalls: () => [...this.falls],
       readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
@@ -672,6 +703,7 @@ export class MainLayer extends MainLayerParts {
       onMenuResult: message => this.handleMenuResult(message),
       onTrip: message => this.roaming?.report(message),
       onInTheWay: () => this.roaming?.inTheWay(),
+      onSeen: seen => this.unseen = !seen,
       onAppWatch: (running, observing) => {
         this.speech?.setAppWatch(running)
         // Which of the two ways of seeing the panel is in use on this machine.

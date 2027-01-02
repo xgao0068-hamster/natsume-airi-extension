@@ -1,10 +1,14 @@
 /**
  * Whether she may speak now. The port of `natsume-desktop/gate.lua`.
  *
- * A meeting, do-not-disturb, a full screen window, a game: not a word, and nothing is kept for later.
+ * A meeting, do-not-disturb: not a word, and nothing is kept for later. A game: not a word, and some are kept.
+ * A full screen window: a few urgent kinds get a bubble without sound, and the others are kept. The table is
+ * in `fullscreen.ts`.
  * A locked screen or an empty chair: nothing. The launcher, a talk key, the chat card, or a lift: wait.
  * Over `perHour` lines in one hour: the rest of the hour is quiet. The kinds of `EXEMPT` are not counted.
  */
+
+import { APP_OK, mayBubble } from './fullscreen'
 
 /** What she knows about this moment. It is read each time she wants to speak. */
 export interface Flags {
@@ -20,6 +24,12 @@ export interface Flags {
   locked?: boolean
   away?: boolean
   fullscreen?: boolean
+  /** The switch "a bubble for what is urgent in full screen". */
+  fullscreenBubble?: boolean
+  /** A presentation application is in front. It counts only in full screen. */
+  presenting?: boolean
+  /** Her window is not in sight, as the body process tells. It counts only in full screen. */
+  unseen?: boolean
   busy?: boolean
   chatOpen?: boolean
   typing?: boolean
@@ -40,8 +50,6 @@ export const KEEP: Readonly<Record<string, number>> = Object.freeze({
 
 /** These are said first after a game. */
 const FIRST: ReadonlySet<string> = new Set(['event', 'battery10'])
-/** What is still said while a quiet application is in front. */
-const APP_OK: ReadonlySet<string> = new Set(['event', 'claudeWait', 'studyDone', 'meeting', 'stuck'])
 /** These do not wait until you stop typing. */
 const NO_WAIT: ReadonlySet<string> = new Set(['event', 'battery10', 'meeting', 'studyDone', 'act'])
 
@@ -58,8 +66,8 @@ export interface Queued {
 }
 
 /** Keeps a line for later. Only the newest one of a kind and key stays. It returns `false` for a kind that is not kept. */
-export function queue<T extends Queued>(list: T[], item: T): boolean {
-  const keep = KEEP[item.kind]
+export function queue<T extends Queued>(list: T[], item: T, table: Readonly<Record<string, number>> = KEEP): boolean {
+  const keep = table[item.kind]
   if (keep === undefined)
     return false
   item.expire ??= item.at + keep
@@ -104,22 +112,24 @@ export class Gate {
       return no('wechat')
     if (s.studying && kind !== 'studyDone')
       return no('studying')
+    // In full screen it is kept as full screen keeps it, which is more than a quiet application does.
     if (s.appQuiet && !APP_OK.has(kind))
-      return no('apps')
+      return no(s.fullscreen ? 'fullscreen' : 'apps')
     if (s.hidden)
       return no('hidden')
     if (s.locked)
       return no('locked')
-    if (s.away)
+    // You watch a video in full screen without a key for minutes: you are not away.
+    if (s.away && !(s.fullscreen && s.appMore))
       return no('away')
-    if (s.fullscreen && !(kind === 'act' && action !== undefined && FULLSCREEN_ACTS.has(action)))
+    if (s.fullscreen && !(kind === 'act' && action !== undefined && FULLSCREEN_ACTS.has(action)) && !mayBubble(kind, s))
       return no('fullscreen')
     if (s.busy)
       return { ok: false, why: s.chatOpen ? 'chat' : 'busy', wait: true }
     if (s.typing && !NO_WAIT.has(kind))
       return { ok: false, why: 'typing', wait: true }
     let cap = this.perHour
-    if (s.appMore && cap >= 3)
+    if (s.appMore && !s.fullscreen && cap >= 3)
       cap += 2
     if (!EXEMPT.has(kind) && this.count(now) >= cap)
       return no('cap')

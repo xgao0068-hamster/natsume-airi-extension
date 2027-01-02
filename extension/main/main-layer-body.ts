@@ -105,6 +105,7 @@ export abstract class MainLayerBody extends MainLayerDrag {
     this.showWalk(undefined)
     this.roaming?.bodyRestarted()
     this.fullscreen = false
+    this.unseen = false
     // The body does not know where it was. The window goes home on its display, and the body ticks slowly again.
     const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
     window.setBounds(homeBounds(area, this.scale))

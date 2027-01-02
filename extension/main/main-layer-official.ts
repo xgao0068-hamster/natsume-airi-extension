@@ -76,6 +76,7 @@ export abstract class MainLayerOfficial extends MainLayerBody {
 
   /** Shows the official chat window. When it is not there, the bubble says how to open it. */
   protected async openChat(): Promise<boolean> {
+    this.usage?.count('chat')
     const open = this.deps.openOfficialChat
     if (open) {
       const window = this.window

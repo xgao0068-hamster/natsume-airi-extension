@@ -3,6 +3,9 @@
  * open. She says one line when an item needs your decision or was done; several make one line. A click on her
  * after it opens Orca. Without a bot in the settings, nothing is started.
  *
+ * What the gate refuses is kept here, not by the speaker, and is tried again after the next read. When full
+ * screen or a quiet application is left, that read comes at once.
+ *
  * A title can be in the bubble. It is never logged, never kept in a file, and never spoken: the voice has two
  * fixed sentences. The names of the bots and servers are not logged either.
  */
@@ -55,6 +58,8 @@ export function createBots(ctx: WatchContext): Watcher {
   const titles = new Map<string, string>()
   let reading = false
   let online = true
+  /** What the gate refused at the last try. */
+  let refused: ReadonlySet<string> | undefined
 
   const current = (): BotTarget[] => {
     const text = ctx.config().orcaBots
@@ -169,14 +174,20 @@ export function createBots(ctx: WatchContext): Watcher {
       return (kept[bot]?.pending ?? []).map(entry => ({ ...entry, bot }))
     })
     const only = found[0]
-    if (!only)
+    if (!only) {
+      refused = undefined
       return
+    }
+    const keys = found.map(entry => `${titleKey(entry.bot, entry.uid)}\n${entry.kind}`)
     const asks = found.filter(entry => entry.kind === 'ask').length
     const title = found.length === 1 ? titles.get(titleKey(only.bot, only.uid)) : undefined
     ctx.say(asks > 0 ? 'botAsk' : 'botDone', asks > 0 ? 'akimbo' : 'giggle', botsLine(asks, found.length - asks, title), {
       japanese: asks > 0 ? ASK_JAPANESE : DONE_JAPANESE,
       click: () => ctx.open(['-a', 'Orca']),
+      // The same again: one refusal is logged and counted, not one at every read.
+      again: refused !== undefined && keys.every(key => refused!.has(key)),
       done: (said) => {
+        refused = said ? undefined : new Set(keys)
         if (said)
           settle(found)
       },
@@ -216,6 +227,16 @@ export function createBots(ctx: WatchContext): Watcher {
       const at = ctx.time.now() + BOTS_WAKE_SECONDS
       for (const target of targets)
         due.set(targetKey(target), { at, fails: 0 })
+    },
+    // Something waits to be said: read now, so that what was answered meanwhile is not said. A bot that cannot
+    // be read keeps its pause.
+    freed() {
+      if (refused === undefined)
+        return
+      for (const [bot, next] of due) {
+        if (next.fails === 0)
+          due.set(bot, { ...next, at: ctx.time.now() })
+      }
     },
   }
 }

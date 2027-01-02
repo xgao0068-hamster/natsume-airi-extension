@@ -23,6 +23,7 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
+import { RAYCAST_COMMANDS } from './usage'
 import { cardTicket, cardTtl, choiceId, choiceListSchema } from './choices'
 import { agendaEntities, beatEntries, deskConfigSchema, deskEventEntries, deskFactsEntries, deskFlagEntries, deskKeepEntries, doneListSchema, senderEventNames } from './desk'
 import { deskMenuEntries } from './desk-menu'
@@ -147,6 +148,8 @@ export const stageInboundSchema = variant('type', [
     text,
     /** How long the bubble stays, in milliseconds. The stage picks a time when it is absent. */
     ttlMs: optional(pipe(number(), integer(), minValue(500), maxValue(60_000))),
+    /** A click on the bubble goes through to what is under it. */
+    through: optional(boolean()),
   }),
   strictObject({ v: version, type: literal('bubble.hide') }),
   /** The card of choices under the bubble. The bubble stays as long as the card. */
@@ -638,6 +641,8 @@ export const bodyOutboundSchema = variant('type', [
   }),
   /** The window that she is on came to the front a while ago, and it is still there. */
   strictObject({ v: version, type: literal('body.in-the-way') }),
+  /** Her window went out of sight, or is in sight again. */
+  strictObject({ v: version, type: literal('body.seen'), seen: boolean() }),
   strictObject({ v: version, type: literal('body.fault'), message: faultText }),
   /**
    * Whether the watch of `body.app-watch` runs now. `observing`: the system tells the watch when a window of
@@ -782,6 +787,8 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('setting-set'), values: record(settingName, settingValue), remove: optional(boundedArray(settingName, 200)) }),
   /** Opens the window of the settings, like the entry of her menu. */
   strictObject({ v: version, type: literal('open-settings') }),
+  /** A command of Raycast ran (PRO-1639). It has a name of a fixed list and nothing else, and is only counted. */
+  strictObject({ v: version, type: literal('used'), name: picklist(RAYCAST_COMMANDS) }),
   /**
    * Where the voice vocabulary of the sender is, and its private part when there is one. Listening reads both
    * (the item `listen` of `moved`).

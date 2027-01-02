@@ -10,6 +10,7 @@ import type { GreetingSchedule } from '../lines'
 import type { MealWatcher } from './meal'
 
 import { MAX_FACT_EVENTS } from '../../shared/desk'
+import { FULLSCREEN_KEEP } from '../fullscreen'
 import { greetJapanese } from '../greet-ja'
 import { dayKey, firstEvent, outEvent, season } from '../lines'
 
@@ -20,10 +21,13 @@ export interface UnlockWatcher extends Watcher {
 
 export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => MealWatcher | undefined): UnlockWatcher {
   let idleSince: number | undefined
+  /** A full-screen window holds the greeting until this time at the latest. No other one is made until then. */
+  let heldUntil = 0
 
   const greet = (): void => {
     const day = dayKey(ctx.time.now())
-    ctx.state.set('greetDay', dayKey(ctx.time.now(), 4))
+    const greetDay = dayKey(ctx.time.now(), 4)
+    ctx.state.set('greetDay', greetDay)
     ctx.time.after(1.5, () => {
       ctx.ask('greet', 5, (facts) => {
         const now = ctx.time.now()
@@ -57,9 +61,17 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
           voiced: ctx.config().speakGreet,
           japanese: () => ctx.config().speakGreet
             ? greetJapanese(japanese, schedule, ctx.time.now(), !!ctx.lines.t('greet.hello')) : undefined,
-          done: (said) => {
-            if (said)
+          done: (said, why) => {
+            if (said) {
+              heldUntil = 0
+              ctx.state.set('greetDay', greetDay)
               ctx.emit('greeted')
+            }
+            else if (why === 'fullscreen') {
+              // Held and not said: it does not count as the greeting of today.
+              heldUntil = ctx.time.now() + FULLSCREEN_KEEP.greet!
+              ctx.state.set('greetDay', '')
+            }
           },
         })
       })
@@ -68,8 +80,17 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
 
   const plainBack = (away: number): void => {
     const asked = meal()?.mealBack(away)
-    if (asked !== undefined)
-      return ctx.say('meal', 'wave', asked)
+    if (asked !== undefined) {
+      let held = false
+      return ctx.say('meal', 'wave', asked.text, {
+        // Held for the end of full screen, it counts only when it was said.
+        done: (said, why) => {
+          held ||= why === 'fullscreen'
+          if (said || !held)
+            asked.asked()
+        },
+      })
+    }
     const minutes = ctx.config().backAfter
     if (minutes <= 0 || away < minutes * 60)
       return
@@ -89,7 +110,8 @@ export function createUnlock(ctx: WatchContext, japanese: Japanese, meal: () => 
     })
   }
 
-  const due = (): boolean => ctx.config().greet && ctx.state.get('greetDay') !== dayKey(ctx.time.now(), 4)
+  const due = (): boolean => ctx.config().greet && ctx.time.now() >= heldUntil
+    && ctx.state.get('greetDay') !== dayKey(ctx.time.now(), 4)
 
   /** She says nothing at this unlock: less than 10 minutes, and too short for "you are back". */
   const silent = (away: number | undefined): boolean => {
