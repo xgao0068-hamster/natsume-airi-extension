@@ -33,21 +33,21 @@ describe('message channels', () => {
       [stageOutboundChannel, { v: 1, type: 'drag', phase: 'move', x: 1.5, y: -2 }],
       [bodyInboundChannel, { v: 1, type: 'body.configure', tickHz: 5 }],
       [bodyInboundChannel, { v: 1, type: 'body.release', vx: 120.5, vy: -40 }],
-      [bodyInboundChannel, { v: 1, type: 'body.release', vx: 1, vy: 2, windowX: 10, windowY: 20 }],
-      [bodyInboundChannel, { v: 1, type: 'body.grab', x: 5, y: 6, windowX: 1, windowY: 2 }],
+      [bodyInboundChannel, { v: 1, type: 'body.release', vx: 1, vy: 2, feetX: 10, feetY: 20 }],
+      [bodyInboundChannel, { v: 1, type: 'body.grab', x: 5, y: 6, feetX: 1, feetY: 2 }],
       [bodyInboundChannel, {
         v: 1,
         type: 'body.world',
         workArea: { x: 0, y: 25, width: 1440, height: 875 },
         windowWidth: 360,
         windowHeight: 520,
-        windowX: 1000,
-        windowY: 380,
+        feetX: 1000,
+        feetY: 380,
         figure: { x: 40, y: 90, width: 280, height: 428 },
         ownWindowId: 91,
       }],
       [bodyInboundChannel, { v: 1, type: 'body.home' }],
-      [bodyInboundChannel, { v: 1, type: 'body.home', windowX: 12 }],
+      [bodyInboundChannel, { v: 1, type: 'body.home', feetX: 12 }],
       [bodyInboundChannel, { v: 1, type: 'body.game', on: true }],
       [bodyOutboundChannel, { v: 1, type: 'body.heartbeat', seq: 0 }],
       [bodyOutboundChannel, {
@@ -160,8 +160,8 @@ describe('message channels', () => {
       workArea: { x: 0, y: 25, width: 1440, height: 875 },
       windowWidth: 360,
       windowHeight: 520,
-      windowX: 0,
-      windowY: 0,
+      feetX: 0,
+      feetY: 0,
       figure: { x: 40, y: 90, width: 280, height: 428 },
     }
     expect(bodyInboundChannel.parse(world)).toMatchObject({ ok: true })
@@ -184,17 +184,17 @@ describe('message channels', () => {
     expect(stageOutboundChannel.parse({ v: 1, type: 'stage.figure', rect: { x: 0, y: 0, width: 1, height: 1 }, sit: { seatY: 1 } })).toMatchObject({ ok: false })
     expect(stageOutboundChannel.parse({ v: 1, type: 'stage.figure', rect: { x: 0, y: 0, width: 1, height: 1 }, grip: { x: 1, y: 2, z: 3 } })).toMatchObject({ ok: false })
 
-    expect(bodyInboundChannel.parse({ v: 1, type: 'body.drag', x: 10, y: 20, windowX: 1, windowY: 2 })).toMatchObject({ ok: true })
-    expect(bodyInboundChannel.parse({ v: 1, type: 'body.drag', x: 10, y: 20, windowX: 1 })).toMatchObject({ ok: false })
-    expect(bodyInboundChannel.parse({ v: 1, type: 'body.drag', x: 10, y: 20, windowX: 1, windowY: 2, title: 'x' })).toMatchObject({ ok: false })
+    expect(bodyInboundChannel.parse({ v: 1, type: 'body.drag', x: 10, y: 20, feetX: 1, feetY: 2 })).toMatchObject({ ok: true })
+    expect(bodyInboundChannel.parse({ v: 1, type: 'body.drag', x: 10, y: 20, feetX: 1 })).toMatchObject({ ok: false })
+    expect(bodyInboundChannel.parse({ v: 1, type: 'body.drag', x: 10, y: 20, feetX: 1, feetY: 2, title: 'x' })).toMatchObject({ ok: false })
     const world = {
       v: 1,
       type: 'body.world',
       workArea: { x: 0, y: 25, width: 1440, height: 875 },
       windowWidth: 360,
       windowHeight: 520,
-      windowX: 0,
-      windowY: 0,
+      feetX: 0,
+      feetY: 0,
       figure: { x: 40, y: 90, width: 280, height: 428 },
       sit: { seatY: 390, bottom: 514 },
     }
@@ -221,21 +221,6 @@ describe('message channels', () => {
       expect(bodyOutboundChannel.parse({ ...frame, impact: bad })).toMatchObject({ ok: false })
       expect(stageInboundChannel.parse({ ...motion, impact: bad })).toMatchObject({ ok: false })
     }
-  })
-
-  it('takes the window size of a body frame only as two lengths with a limit', () => {
-    const frame = { v: 1, type: 'body.frame', seq: 1, x: 0, y: 0, standingOn: { kind: 'dock' }, events: [] }
-    for (const size of [{ width: 1, height: 1 }, { width: 1_000_000, height: 1_000_000 }])
-      expect(bodyOutboundChannel.parse({ ...frame, size })).toMatchObject({ ok: true })
-    for (const size of [{ width: 0, height: 520 }, { width: 640, height: -1 }, { width: 1_000_001, height: 520 }, { width: Number.NaN, height: 520 }, { width: '640', height: 520 }, { width: 640 }, { width: 640, height: 520, x: 1 }])
-      expect(bodyOutboundChannel.parse({ ...frame, size })).toMatchObject({ ok: false })
-  })
-
-  it('takes the window size of a figure of the stage only as two lengths with a limit', () => {
-    const figure = { v: 1, type: 'stage.figure', rect: { x: 0, y: 0, width: 1, height: 1 } }
-    expect(stageOutboundChannel.parse({ ...figure, size: { width: 640, height: 520 } })).toMatchObject({ ok: true })
-    for (const size of [{ width: 0, height: 520 }, { width: 640, height: 1_000_001 }, { width: 640 }, { width: 640, height: 520, x: 1 }])
-      expect(stageOutboundChannel.parse({ ...figure, size })).toMatchObject({ ok: false })
   })
 
   it('does not put the value of a field into the failure detail', () => {

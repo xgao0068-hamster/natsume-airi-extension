@@ -1,10 +1,13 @@
-import type { FrameOut, HintOut, WorldInfo } from './character'
+import type { FrameOut, HintOut } from './character'
 import type { WindowSnapshot } from './window-scanner'
 
 import { describe, expect, it } from 'vitest'
 
-import { capSpeed, createCharacter, SCAN_ACTIVE_HZ, SCAN_IDLE_HZ, SCAN_ON_WINDOW_HZ } from './character'
+import { capSpeed, SCAN_ACTIVE_HZ, SCAN_IDLE_HZ, SCAN_ON_WINDOW_HZ } from './character'
 import { K } from './physics'
+import type { WorldInfo } from './window-places'
+import { createCharacter as createByFeet } from './character'
+import { createCharacter } from './window-places'
 
 // The numbers of the test world. The stage window is 200 by 300 points. The drawn body is 120 wide, and it
 // starts 60 points below the top of the window and stops 2 points above its bottom, so the box is 240 high and
@@ -129,18 +132,10 @@ describe('the first world', () => {
     expect(t.character.status().mode).toBe('stand')
   })
 
-  it('says in each frame which window size its place is for (PRO-1652)', () => {
-    const t = setup()
-    t.start()
-    t.start({ windowWidth: 300, windowHeight: 450 })
-    expect(t.last().size).toEqual({ width: 300, height: 450 })
-    expect(t.last().y + 450).toBe(t.character.status().y)
-  })
-
   it('puts her on the Dock edge at the left side of the window, with the sole on the edge', () => {
     const t = setup()
     t.start()
-    expect(t.frames).toEqual([{ x: 1000, y: FLOOR - WINDOW_HEIGHT, size: { width: WORLD.windowWidth, height: WINDOW_HEIGHT }, standingOn: { kind: 'dock' }, events: [] }])
+    expect(t.frames).toEqual([{ x: 1000, y: FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' }, events: [] }])
     // The box bottom is 2 points below the Dock edge at 900, which is the foot gap: the sole is on the edge.
     expect(t.character.status().y).toBe(902)
   })
@@ -1799,5 +1794,60 @@ describe('the full-screen mark of a frame', () => {
     windowsFirst.character.onSnapshot(snapshot([{ id: 7, x: 0, y: 0, w: 1440, h: 900 }]))
     windowsFirst.start()
     expect(windowsFirst.frames[0]?.fullscreen).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Her feet stay where they are at every size (PRO-1689)
+// ---------------------------------------------------------------------------
+
+/** The world of the size 1.5: a window of 300 by 450 points, with the figure and the seat line 1.5 times as far. */
+const LARGER = { windowWidth: 300, windowHeight: 450, figure: { x: 60, y: 90, width: 180, height: 358 }, sit: { seatY: 300, bottom: 420 } }
+
+describe('a new size (PRO-1689)', () => {
+  // Old code: her place on a window was the left edge of the box, so her feet went half the change of the width.
+  it('leaves her feet where they are on a window', () => {
+    const t = setup()
+    standOnWindow4(t)
+    const feet = t.character.status().x + 100
+    t.character.setWorld({ ...WORLD, ...LARGER })
+    expect(t.character.status().ground).toMatchObject({ kind: 'window', id: 4 })
+    expect(t.character.status().x + 150).toBe(feet)
+    // The sole is 2 points above the bottom of the box, on the top edge at 500.
+    expect(t.character.status().y).toBe(502)
+  })
+
+  // Old code: `no-room-above` dropped her as she grew. Now only a window that comes up does.
+  it('keeps her on a high window that she sits on, and a window that comes up still drops her', () => {
+    const t = setup()
+    const high = { ...WIDE, y: 230 }
+    sitWorld(t, [high])
+    hold(t, 400, -68)
+    t.env.advance(0.2)
+    t.character.release(0, 0, 400, -68)
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'window', id: 4 }, sitting: { below: false } })
+    // The head is now 210 points above the seat line: 20 points below the top of the screen, behind the menu bar.
+    t.character.setWorld({ ...WORLD, ...LARGER })
+    t.env.advance(1)
+    expect(t.character.status()).toMatchObject({ ground: { kind: 'window', id: 4 }, sitting: { below: false } })
+    expect(t.character.status().x + 150).toBe(500)
+    expect(t.character.status().y - 150).toBe(230)
+    t.character.onSnapshot(snapshot([{ ...high, y: 200 }]))
+    t.env.advance(0.5)
+    expect(t.frames.flatMap(frame => frame.fell ? [frame.fell] : [])).toEqual(['no-room-above'])
+  })
+
+  it('tells her feet, and the middle of the seat line while she sits', () => {
+    const env = new Env()
+    const frames: FrameOut[] = []
+    const character = createByFeet({ now: () => env.now, after: env.after, every: env.every, log: () => {}, scanRate: () => {}, emit: frame => frames.push(frame) })
+    const { windowX: _x, windowY: _y, ...world } = WORLD
+    character.setWorld({ ...world, sit: SIT, feetX: 500, feetY: 900 })
+    expect(frames.at(-1)).toMatchObject({ x: 500, y: 900, standingOn: { kind: 'dock' } })
+    character.onSnapshot(snapshot([WIDE]))
+    character.grab(500, 402, 500, 500)
+    env.advance(0.2)
+    character.release(0, 0, 500, 500)
+    expect(frames.at(-1)).toMatchObject({ x: 500, y: WIDE.y, sitting: { below: false } })
   })
 })

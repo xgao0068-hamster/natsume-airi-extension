@@ -1,6 +1,6 @@
 import type { Rect, Size } from './geometry'
 
-import { frameIn } from '../../shared/stage-frame'
+import { FOOT_GAP, frameIn } from '../../shared/stage-frame'
 
 /**
  * Where the stage puts the body in its window.
@@ -33,7 +33,7 @@ export interface StandFitOptions {
 export const defaultStandFitOptions: Readonly<StandFitOptions> = Object.freeze({
   heightFill: 0.82,
   widthFill: 0.94,
-  bottomPad: 2,
+  bottomPad: FOOT_GAP,
 })
 
 export interface Point {

@@ -19,9 +19,9 @@ export interface WorldInfo {
   displayBounds?: ReadonlyArray<{ x: number, y: number, width: number, height: number }>
   windowWidth: number
   windowHeight: number
-  /** The top left corner of the stage window. Used when the character has no place yet. */
-  windowX: number
-  windowY: number
+  /** Her feet now. Used when the character has no place yet. */
+  feetX: number
+  feetY: number
   /** The drawn body in window coordinates. */
   figure: { x: number, y: number, width: number, height: number }
   /**
@@ -48,11 +48,9 @@ export type StandingOn
     | { kind: 'window', windowId: number }
 
 export interface FrameOut {
-  /** The top left corner of the stage window. */
+  /** Her feet. With `sitting` it is the middle of the seat line. */
   x: number
   y: number
-  /** The window size that `x` and `y` are for. */
-  size: { width: number, height: number }
   standingOn: StandingOn
   vx?: number
   vy?: number
@@ -248,8 +246,8 @@ export interface Her {
   stopped: boolean
   /** She sits on the window of `ground`. `below` is true on the board below its top edge. */
   sitting: { below: boolean } | undefined
-  // While she is held: where the pointer and the stage window are, and the seat that waits for the pointer to stay.
-  held: { pointer: { x: number, y: number }, window: { x: number, y: number } } | undefined
+  // While she is held: where the pointer and her feet are, and the seat that waits for the pointer to stay.
+  held: { pointer: { x: number, y: number }, feet: { x: number, y: number } } | undefined
   pendingSeat: Pending | undefined
   // The windows that she may stand on or that may cover her: the normal windows, front first.
   wins: WindowRect[]

@@ -2,12 +2,13 @@
  * How she is drawn and moves over several displays: with the refresh rates in the world, on a clock whose
  * timers are late or early.
  */
-import type { FrameOut, WorldInfo } from './character'
+import type { FrameOut } from './character'
 import type { WindowSnapshot } from './window-scanner'
 
 import { describe, expect, it } from 'vitest'
+import type { WorldInfo } from './window-places'
+import { createCharacter } from './window-places'
 
-import { createCharacter } from './character'
 
 const WINDOW_HEIGHT = 300
 const FIGURE = { x: 40, y: 60, width: 120, height: 238 }

@@ -1,13 +1,10 @@
 import type { BodyInbound, BodyOutbound } from '../shared'
-import type { Point } from './ports'
 import type { StageWindowPort } from './stage-window'
 import { FALL_LOG_SIZE, LIMITS } from '../shared'
-import { frameIn } from '../shared/stage-frame'
-import { homeBounds, sizeForScale, workAreaFor } from './geometry'
+import { homeFeet, sizeForScale, windowAt, workAreaFor } from './geometry'
 
 import { IDLE_TICK_HZ, AIR_MOTION_INTERVAL_MS } from './main-layer-types'
 import { MainLayerDrag } from './main-layer-drag'
-import { outlineAt } from './screen-fit'
 
 /** What she says when the window under her closes, and when it throws her off. One time in three, the body process decides. */
 const LINE_CLOSE = '……掉下来了。'
@@ -17,17 +14,6 @@ const LINE_SHAKE = '……喂。'
 export abstract class MainLayerBody extends MainLayerDrag {
   private game = false
   private lastAirMotionAt = Number.NEGATIVE_INFINITY
-
-  /** Moves the window. It returns whether the place changed. */
-  private moveWindow(window: StageWindowPort, origin: Point): boolean {
-    const bounds = window.getBounds()
-    const x = Math.round(origin.x)
-    const y = Math.round(origin.y)
-    if (x === bounds.x && y === bounds.y)
-      return false
-    window.setBounds({ ...bounds, x, y })
-    return true
-  }
 
   /** The watch of Raycast serves two things: the applications that it opens, and its panel. */
   protected startAppWatch(): void {
@@ -39,23 +25,7 @@ export abstract class MainLayerBody extends MainLayerDrag {
     window.useInputPanel?.(message => this.supervisor?.send(message))
   }
 
-  /**
-   * A frame for a window of another size, moved so that the feet of the window of now are where the body has them.
-   * The frame says which size it is for. Without that it is taken to be the size that the body was told last.
-   */
-  private placeForSize(frame: Extract<BodyOutbound, { type: 'body.frame' }>): Extract<BodyOutbound, { type: 'body.frame' }> {
-    const told = frame.size ?? this.toldSize
-    const window = this.window
-    if (!told || !window || window.isDestroyed())
-      return frame
-    const now = window.getBounds()
-    if (told.width === now.width && told.height === now.height)
-      return frame
-    return { ...frame, x: Math.round(frame.x + (told.width - now.width) / 2), y: Math.round(frame.y + told.height - now.height) }
-  }
-
-  protected handleFrame(received: Extract<BodyOutbound, { type: 'body.frame' }>): void {
-    const frame = this.placeForSize(received)
+  protected handleFrame(frame: Extract<BodyOutbound, { type: 'body.frame' }>): void {
     // The reason is kept even when the frame does not move the window.
     if (frame.fell)
       this.falls = [...this.falls, { at: new Date().toISOString(), reason: frame.fell }].slice(-FALL_LOG_SIZE)
@@ -63,8 +33,7 @@ export abstract class MainLayerBody extends MainLayerDrag {
     const window = this.window
     if (!window || window.isDestroyed() || this.drag.active)
       return
-    // The frame position is the top left corner of the window, in the size of now.
-    this.moveWindow(window, { x: frame.x, y: frame.y })
+    this.placeStage(window, { x: frame.x, y: frame.y, seated: frame.sitting !== undefined })
     // She keeps her balance on a window that moves. A quiet character adds nothing.
     if (frame.jolt && !this.calmFlag().calm)
       this.postToStage({ v: 1, type: 'motion.jolt', vx: frame.jolt.vx, vy: frame.jolt.vy })
@@ -78,16 +47,9 @@ export abstract class MainLayerBody extends MainLayerDrag {
       this.director.ledgeGone()
     this.reactToFall(frame)
     this.showLines(frame.events)
-    // The left side of the frame is kept, so that the file means the same for a window with any room at its sides.
-    if (frame.standingOn.kind === 'dock') {
-      const size = sizeForScale(this.scale)
-      const left = frame.x + frameIn(size).x
-      const centerY = frame.y + size.height / 2
-      if (left !== this.savedDockX || centerY !== this.savedDockY) {
-        this.savedDockX = left
-        this.savedDockY = centerY
-        this.queuePlacementSave()
-      }
+    if (frame.standingOn.kind === 'dock' && (frame.x !== this.savedFeet?.x || frame.y !== this.savedFeet.y)) {
+      this.savedFeet = { x: frame.x, y: frame.y }
+      this.queuePlacementSave()
     }
     if (frame.standingOn.kind !== 'air')
       this.followScreen()
@@ -126,8 +88,8 @@ export abstract class MainLayerBody extends MainLayerDrag {
     this.fullscreen = false
     this.unseen = false
     // The body does not know where it was. The window goes home on its display, and the body ticks slowly again.
-    const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
-    window.setBounds(homeBounds(area, this.scale))
+    const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), windowAt(this.feet(), this.scale))
+    this.placeStage(window, homeFeet(area, this.scale))
     this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     this.lastWorldKey = undefined
     this.sendWorld()
@@ -137,14 +99,11 @@ export abstract class MainLayerBody extends MainLayerDrag {
   /** Tells the body process the place it lives in: the screens, the window, and the drawn body in it. */
   protected sendWorld(): void {
     const window = this.window
-    const figure = this.figure
-    if (!window || window.isDestroyed() || !figure || !this.supervisor)
+    const outline = this.shape()
+    if (!window || window.isDestroyed() || !outline || !this.supervisor)
       return
-    const bounds = window.getBounds()
-    // The size of the window and the outline in it must be of one time. The window may have a new size that the stage
-    // has not measured her in yet: the outline is then scaled to it, so nothing waits for the stage.
-    const measured = { figure, sit: this.poses.sit, stride: this.stride }
-    const outline = this.figureSize ? outlineAt(measured, this.figureSize, bounds) : measured
+    const size = sizeForScale(this.scale)
+    const feet = this.feet()
     const workArea = this.deps.display.getWorkArea()
     const workAreas = this.deps.display.getWorkAreas().slice(0, LIMITS.displays)
     const displayBounds = this.deps.display.getDisplayBounds?.().slice(0, LIMITS.displays)
@@ -159,21 +118,20 @@ export abstract class MainLayerBody extends MainLayerDrag {
       ...(workAreas.length > 1 ? { workAreas: workAreas.map(area => ({ x: area.x, y: area.y, width: area.width, height: area.height })) } : {}),
       ...(displayBounds?.length ? { displayBounds } : {}),
       ...(displayRates?.length ? { displayRates } : {}),
-      windowWidth: bounds.width,
-      windowHeight: bounds.height,
-      windowX: bounds.x,
-      windowY: bounds.y,
-      figure: { x: outline.figure.x, y: outline.figure.y, width: outline.figure.width, height: outline.figure.height },
+      windowWidth: size.width,
+      windowHeight: size.height,
+      feetX: feet.x,
+      feetY: feet.y,
+      figure: outline.rect,
       ...(outline.stride === undefined ? {} : { stride: outline.stride }),
       ...(outline.sit ? { sit: { seatY: outline.sit.seatY, bottom: outline.sit.bottom } } : {}),
       ...(ownWindowId === undefined ? {} : { ownWindowId }),
     }
-    // The window place is only for the first world. A later one that differs in nothing else is not sent again.
-    const key = JSON.stringify({ ...message, windowX: 0, windowY: 0 })
+    // Her place is only for the first world. A later one that differs in nothing else is not sent again.
+    const key = JSON.stringify({ ...message, feetX: 0, feetY: 0 })
     if (key === this.lastWorldKey)
       return
     this.lastWorldKey = key
-    this.toldSize = { width: bounds.width, height: bounds.height }
     this.supervisor.send(message)
   }
 

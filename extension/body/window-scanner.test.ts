@@ -481,24 +481,24 @@ describe('window snapshots', () => {
       workArea: { x: 0, y: 25, width: 1440, height: 875 },
       windowWidth: 200,
       windowHeight: 300,
-      windowX: 1000,
-      windowY: 380,
+      feetX: 1100,
+      feetY: 678,
       figure: { x: 40, y: 60, width: 120, height: 238 },
     })
     const ledge = { id: 4, pid: 40, layer: 0, x: 400, y: 500, w: 600, h: 300 }
     publish([ledge])
     send({ type: 'body.grab', x: 700, y: 300 })
-    send({ type: 'body.release', vx: 0, vy: 0, windowX: 600, windowY: 202 })
+    send({ type: 'body.release', vx: 0, vy: 0, feetX: 700, feetY: 500 })
     expect(lastFrame()).toMatchObject({ standingOn: { kind: 'window', windowId: 4 } })
     fail(true)
     expect(body.windows).toBeUndefined()
-    expect(lastFrame()).toMatchObject({ standingOn: { kind: 'dock' }, y: 602 })
+    expect(lastFrame()).toMatchObject({ standingOn: { kind: 'dock' }, y: 900 })
     publish([ledge])
     send({ type: 'body.grab', x: 700, y: 300 })
-    send({ type: 'body.release', vx: 0, vy: 0, windowX: 600, windowY: 202 })
+    send({ type: 'body.release', vx: 0, vy: 0, feetX: 700, feetY: 500 })
     expect(lastFrame()).toMatchObject({ standingOn: { kind: 'window', windowId: 4 } })
     fail(false)
     expect(body.windows).toBeUndefined()
-    expect(lastFrame()).toMatchObject({ standingOn: { kind: 'dock' }, y: 602 })
+    expect(lastFrame()).toMatchObject({ standingOn: { kind: 'dock' }, y: 900 })
   })
 })

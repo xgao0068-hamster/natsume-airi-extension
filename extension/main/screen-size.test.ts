@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { loadPlacement } from './placement-store'
 import { screenAt, ScreenSizes, screenSpots } from './screen-size'
 
 const bounds = { x: 0, y: 0, width: 1440, height: 900 }
@@ -23,9 +22,9 @@ describe('the key of a display', () => {
   it('is the one of the display that has the feet, which a new size does not move', () => {
     const spots = screenSpots([{ id: 1, internal: true, bounds }, { id: 7, label: 'Panel A', bounds: { x: 0, y: -1080, width: 1920, height: 1080 } }])
     // The bottom is the Dock edge of the lower display, and most of a large window is on the upper one.
-    expect(screenAt(spots, { x: 100, y: -700, width: 400, height: 1600 })).toBe('internal')
-    expect(screenAt(spots, { x: 100, y: -500, width: 400, height: 500 })).toBe('name:Panel A')
-    expect(screenAt(spots, { x: 5000, y: 0, width: 400, height: 500 })).toBeUndefined()
+    expect(screenAt(spots, { x: 300, y: 900 })).toBe('internal')
+    expect(screenAt(spots, { x: 300, y: 0 })).toBe('name:Panel A')
+    expect(screenAt(spots, { x: 5200, y: 500 })).toBeUndefined()
   })
 })
 
@@ -56,7 +55,7 @@ describe('the size of each display', () => {
     expect(again.arrive('a', 1.5)).toBe(0.8)
   })
 
-  it('takes the size of placement.json on the display of last time, as an older version may have changed it', async () => {
+  it('takes the size of the kept place on the display of last time', async () => {
     const sizes = new ScreenSizes()
     await sizes.load(read('{"v":1,"current":"a","screens":[{"screen":"a","scale":1}]}\n'))
     expect(sizes.arrive('a', 2)).toBeUndefined()
@@ -86,9 +85,5 @@ describe('the size of each display', () => {
     const again = new ScreenSizes()
     await again.load(read(text))
     expect(again.take()).toBeUndefined()
-  })
-
-  it('leaves placement.json in the format that an older version reads', async () => {
-    expect(await loadPlacement('/p', read('{"v":1,"scale":1.04,"dockX":120.5,"dockY":380}\n'))).toEqual({ scale: 1.04, dockX: 120.5, dockY: 380 })
   })
 })

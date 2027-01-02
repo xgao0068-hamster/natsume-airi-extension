@@ -24,15 +24,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { REPLY_LANGUAGE_RULE } from './channel-client'
 import { openControlSocket } from './control-socket'
 import { Director } from './director'
-import { FRAME_SIZE, frameIn, SIDE_ROOM, windowSizeFor } from '../shared/stage-frame'
+import { feetIn, FRAME_SIZE, frameIn, outlineFromWindow, SIDE_ROOM, windowSizeFor } from '../shared/stage-frame'
 import { createCharacter } from '../body/character'
 import { Japanese } from '../voice/ja'
 import { Player } from '../voice/player'
 import { Synth } from '../voice/synth'
 import { Voice } from '../voice/voice'
-import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
+import { dockFeet, feetOf, homeFeet, windowAt } from './geometry'
 import { MOVED_ITEMS } from './moved'
-import { frameShift } from './screen-fit'
 import { loadPlacement } from './placement-store'
 import { RAYCAST_COMMANDS } from '../shared/usage'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
@@ -51,7 +50,20 @@ import { watchInboundChannel } from '../watch/messages'
 import { FakeClock, FakeSocket, flush, MemoryLogger, talk } from './test-support'
 
 const WORK_AREA: Rect = { x: 0, y: 0, width: 1440, height: 900 }
+const homeBounds = (area: Rect, scale: number) => windowAt(homeFeet(area, scale), scale)
+/** The window of her on the Dock edge, with the left edge of the frame at `left`. */
+const dockBounds = (area: Rect, scale: number, left: number) => windowAt(dockFeet(area, scale, left + FRAME_SIZE.width * scale / 2), scale)
 const HOME = homeBounds(WORK_AREA, 1)
+/** Her feet as she stands in a window there, as the messages of the body name them. */
+const feetAt = (window: { x: number, y: number }, size: { width: number, height: number } = windowSizeFor(1)) => {
+  const feet = feetIn(size)
+  return { feetX: window.x + feet.x, feetY: window.y + feet.y }
+}
+/** The place of a frame of the body that puts a window of this size there, as she stands. */
+const standing = (window: { x: number, y: number }, size?: { width: number, height: number }) => {
+  const { feetX, feetY } = feetAt(window, size)
+  return { x: feetX, y: feetY }
+}
 
 class FakeStageWindow implements StageWindowPort {
   readonly id: number
@@ -158,6 +170,8 @@ interface SetupOptions {
   placement?: boolean
   /** What the kept file holds. A missing value is a missing file. */
   placementText?: string
+  /** What the file of an earlier version holds, which is read when there is no kept file. */
+  oldPlacementText?: string
   /** What the file of the places holds. With it the layer may send her on a trip. */
   spotsText?: string
   /** How many official chat windows exist. The default is none. */
@@ -278,10 +292,12 @@ async function setup(options: SetupOptions = {}) {
     ...(options.idleState ? { readIdle: () => ({ ...options.idleState! }) } : {}),
     ...(options.allParts ? {} : { parts: new Set(MOVED_ITEMS.filter(item => options.moved?.split('\n').some(line => line.trim() === item))) }),
     readText: async (path) => {
-      if (path.endsWith('placement.json')) {
-        if (options.placementText === undefined)
+      for (const [name, text] of [['feet.json', options.placementText], ['placement.json', options.oldPlacementText]] as const) {
+        if (!path.endsWith(name))
+          continue
+        if (text === undefined)
           throw Object.assign(new Error('missing'), { code: 'ENOENT' })
-        return options.placementText
+        return text
       }
       if (path.endsWith('screen-sizes.json') && options.sizesText !== undefined)
         return options.sizesText
@@ -375,7 +391,7 @@ async function setup(options: SetupOptions = {}) {
     listOfficialWindows: () => [...(official.present && official.window ? [official.window] : []), ...chats.map(chat => chat.window)],
     placement: options.placement
       ? {
-          path: '/home/user/natsume/placement.json',
+          path: '/home/user/natsume/feet.json',
           writeText: async (path, text) => {
             writes.push({ path, text })
           },
@@ -616,10 +632,10 @@ describe('main layer: the mouse', () => {
     const sent = child?.sent ?? []
     expect(sent[0]).toEqual({ v: 1, type: 'body.configure', tickHz: 60 })
     // The body process has to know where the window is: the pointer alone does not say.
-    expect(sent[1]).toEqual({ v: 1, type: 'body.grab', x: HOME.x + 40, y: HOME.y + 100, windowX: HOME.x, windowY: HOME.y })
+    expect(sent[1]).toEqual({ v: 1, type: 'body.grab', x: HOME.x + 40, y: HOME.y + 100, ...feetAt(HOME) })
     // The pointer and the window go to the body while she is held, so that it can look for a window to sit on.
-    expect(sent[2]).toEqual({ v: 1, type: 'body.drag', x: HOME.x + 40 - 200, y: HOME.y + 100 - 50, windowX: HOME.x - 200, windowY: HOME.y - 50 })
-    expect(sent[3]).toMatchObject({ v: 1, type: 'body.release', windowX: HOME.x - 300, windowY: HOME.y - 50 })
+    expect(sent[2]).toEqual({ v: 1, type: 'body.drag', x: HOME.x + 40 - 200, y: HOME.y + 100 - 50, ...feetAt({ x: HOME.x - 200, y: HOME.y - 50 }) })
+    expect(sent[3]).toMatchObject({ v: 1, type: 'body.release', ...feetAt({ x: HOME.x - 300, y: HOME.y - 50 }) })
     const release = sent[3] as Extract<BodyInbound, { type: 'body.release' }>
     expect(release.vx).toBeLessThan(0)
     // The stage shows her held from the press on.
@@ -628,7 +644,7 @@ describe('main layer: the mouse', () => {
 
   it('holds her by the collar: the window glides until the grip point of the carried pose is under the pointer', async () => {
     const t = await startReady({ body: true })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, grip: { x: 180, y: 280 } })
+    t.win().fromStage(figure({ rect: FIGURE, grip: { x: 180, y: 280 } }))
     // The press is at her feet, 100 points right of the corner and 400 below.
     const press = { x: HOME.x + 100, y: HOME.y + 400 }
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', ...press })
@@ -651,11 +667,11 @@ describe('main layer: the mouse', () => {
     t.clock.advance(20)
     t.win().fromStage({ v: 1, type: 'drag', phase: 'move', x: press.x, y: 0 })
     expect(t.win().bounds).toEqual({ ...from, y: 0 })
-    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.drag', y: 0, windowY: 0 })
+    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.drag', y: 0, feetY: feetAt({ x: 0, y: 0 }).feetY })
     t.clock.advance(20)
     t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: press.x, y: 0 })
     expect(t.win().bounds).toEqual({ ...from, y: 0 })
-    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.release', windowY: 0 })
+    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.release', feetY: feetAt({ x: 0, y: 0 }).feetY })
   })
 
   it('does not stop a dragged window at the top of a display that has another one above it', async () => {
@@ -755,7 +771,7 @@ describe('main layer: the mouse', () => {
 describe('main layer: the body process', () => {
   it('moves the window to the frames of the body, but not during a drag', async () => {
     const t = await startReady({ body: true })
-    const frame = (seq: number, x: number, y: number, events: string[] = []) => ({ v: 1, type: 'body.frame', seq, x, y, standingOn: { kind: 'air' }, events })
+    const frame = (seq: number, x: number, y: number, events: string[] = []) => ({ v: 1, type: 'body.frame', seq, ...standing({ x, y }), standingOn: { kind: 'air' }, events })
     t.children[0]?.events.onMessage(frame(1, 300, 200))
     expect(t.win().bounds).toEqual({ ...HOME, x: 300, y: 200 })
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: 300, y: 200 })
@@ -769,7 +785,7 @@ describe('main layer: the body process', () => {
 
   it('times and protects every message of the body process', async () => {
     const t = await startReady({ body: true })
-    const frame = (seq: number, x: number) => ({ v: 1, type: 'body.frame', seq, x, y: 200, standingOn: { kind: 'air' }, events: [] })
+    const frame = (seq: number, x: number) => ({ v: 1, type: 'body.frame', seq, ...standing({ x, y: 200 }), standingOn: { kind: 'air' }, events: [] })
     t.win().setBounds = () => {
       t.clock.block(9)
     }
@@ -785,7 +801,7 @@ describe('main layer: the body process', () => {
 
   it('puts the window at home after the body restarted', async () => {
     const t = await startReady({ body: true })
-    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 1, x: 300, y: 200, standingOn: { kind: 'air' }, events: [] })
+    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 1, ...standing({ x: 300, y: 200 }), standingOn: { kind: 'air' }, events: [] })
     t.children[0]?.events.onExit('1')
     t.clock.advance(200)
     expect(t.children).toHaveLength(2)
@@ -889,13 +905,13 @@ describe('main layer: the control socket', () => {
   it('changes the size around the feet, and goes home with the size of the moment', async () => {
     const t = await startReady({ body: true })
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
-    expect(t.win().bounds).toEqual(resizeAroundFeet(HOME, 1.5))
+    expect(t.win().bounds).toEqual(windowAt(feetOf(HOME), 1.5))
     expect(t.win().bounds.y + t.win().bounds.height).toBe(HOME.y + HOME.height)
     t.win().setBounds({ ...t.win().bounds, x: 5, y: 5 })
     await sendCommand(t.socketPath, { v: 1, type: 'home' })
     expect(t.win().bounds).toEqual(homeBounds(WORK_AREA, 1.5))
     expect(t.children[0]?.sent.at(-1)).toEqual({ v: 1, type: 'body.stop' })
-    expect(t.children[0]?.sent.at(-2)).toEqual({ v: 1, type: 'body.home', windowX: homeBounds(WORK_AREA, 1.5).x, windowY: homeBounds(WORK_AREA, 1.5).y })
+    expect(t.children[0]?.sent.at(-2)).toEqual({ v: 1, type: 'body.home', ...feetAt(homeBounds(WORK_AREA, 1.5), windowSizeFor(1.5)) })
   })
 
   it('shows a bubble for say and sets the expression for react', async () => {
@@ -975,19 +991,21 @@ describe('the question for a picture of her window (PRO-1592)', () => {
 })
 
 const FIGURE = { x: 40, y: 90, width: 280, height: 428 }
+/** What the stage tells of a body that is here in a window of this size. */
+const figure = (here: Parameters<typeof outlineFromWindow>[0], size: { width: number, height: number } = windowSizeFor(1)) => ({ v: 1, type: 'stage.figure', ...outlineFromWindow(here, size) })
+// The frames name the window that they put at the size 1: the window of a frame at (x, y) has its corner there.
 const airFrame = (seq: number, extra: Record<string, unknown> = {}) => ({
   v: 1,
   type: 'body.frame',
   seq,
-  x: 300,
-  y: 200,
+  ...standing({ x: 300, y: 200 }),
   standingOn: { kind: 'air' },
   vx: 100,
   vy: 200,
   events: [],
   ...extra,
 })
-const dockFrame = (seq: number, x: number, events: string[] = []) => ({ v: 1, type: 'body.frame', seq, x, y: 380, standingOn: { kind: 'dock' }, events })
+const dockFrame = (seq: number, x: number, events: string[] = []) => ({ v: 1, type: 'body.frame', seq, ...standing({ x, y: 380 }), standingOn: { kind: 'dock' }, events })
 
 // The body watchdog and the placement save both fire after one second.
 function waitForPlacement(t: Fixture, seq: number) {
@@ -998,12 +1016,12 @@ function waitForPlacement(t: Fixture, seq: number) {
 
 const motions = (t: Fixture) => t.win().toStage.filter(message => message.type === 'motion.set')
 
+// A sitting frame names the middle of the seat line. Without a sit pose of the stage it puts the window as a standing one does.
 const sitFrame = (seq: number, below: boolean, extra: Record<string, unknown> = {}) => ({
   v: 1,
   type: 'body.frame',
   seq,
-  x: 300,
-  y: 100,
+  ...standing({ x: 300, y: 100 }),
   standingOn: { kind: 'window', windowId: 7 },
   sitting: { below },
   events: ['landed'],
@@ -1015,15 +1033,14 @@ describe('main layer: the world of the body', () => {
   it('tells the body the screen, the window, the drawn body, and the number of the window, once the stage knows the figure', async () => {
     const t = await startReady({ body: true })
     expect(t.children[0]?.sent.some(message => message.type === 'body.world')).toBe(false)
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     expect(t.children[0]?.sent.at(-1)).toEqual({
       v: 1,
       type: 'body.world',
       workArea: WORK_AREA,
       windowWidth: HOME.width,
       windowHeight: HOME.height,
-      windowX: HOME.x,
-      windowY: HOME.y,
+      ...feetAt(HOME),
       figure: FIGURE,
       ownWindowId: 4242,
     })
@@ -1032,34 +1049,34 @@ describe('main layer: the world of the body', () => {
   it('tells the body where the seat line and the soles of the sit pose are, and sends the world again when they change', async () => {
     const t = await startReady({ body: true })
     const worlds = () => t.children[0]?.sent.filter(message => message.type === 'body.world') ?? []
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     expect(worlds().at(-1)).not.toHaveProperty('sit')
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, sit: { seatY: 390, bottom: 514 }, grip: { x: 180, y: 280 } })
+    t.win().fromStage(figure({ rect: FIGURE, sit: { seatY: 390, bottom: 514 }, grip: { x: 180, y: 280 } }))
     expect(worlds()).toHaveLength(2)
     expect(worlds().at(-1)).toMatchObject({ figure: FIGURE, sit: { seatY: 390, bottom: 514 } })
     // The grip point is for the drag of the main layer. The body does not need it.
     expect(worlds().at(-1)).not.toHaveProperty('grip')
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, sit: { seatY: 390, bottom: 514 }, grip: { x: 181, y: 280 } })
+    t.win().fromStage(figure({ rect: FIGURE, sit: { seatY: 390, bottom: 514 }, grip: { x: 181, y: 280 } }))
     expect(worlds()).toHaveLength(2)
   })
 
   it('does not send the same world twice, and sends it again when the figure changes', async () => {
     const t = await startReady({ body: true })
     const worlds = () => t.children[0]?.sent.filter(message => message.type === 'body.world').length
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
+    t.win().fromStage(figure({ rect: FIGURE }))
     expect(worlds()).toBe(1)
     // The window moves: the place in the world message is not part of the comparison.
     t.win().setBounds({ ...t.win().bounds, x: 5, y: 5 })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     expect(worlds()).toBe(1)
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: { ...FIGURE, width: 300 } })
+    t.win().fromStage(figure({ rect: { ...FIGURE, width: 300 } }))
     expect(worlds()).toBe(2)
   })
 
   it('gives the body the way of her step, and the stage the frame of the step with each move of the window', async () => {
     const t = await startReady({ body: true })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, stride: 44.5 })
+    t.win().fromStage(figure({ rect: FIGURE, stride: 44.5 }))
     expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.world', stride: 44.5 })
     const walks = () => t.win().toStage.filter(message => message.type === 'walk.set')
     t.children[0]?.events.onMessage({ ...dockFrame(1, 500), own: true, walk: { dir: -1, phase: 0.25, speed: -44, loop: true, pace: 'hurry' } })
@@ -1073,7 +1090,7 @@ describe('main layer: the world of the body', () => {
 
   it('sends the world to the new body after a restart', async () => {
     const t = await startReady({ body: true })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     t.children[0]?.events.onExit('1')
     t.clock.advance(200)
     expect(t.children).toHaveLength(2)
@@ -1082,13 +1099,13 @@ describe('main layer: the world of the body', () => {
 
   it('sends nothing to the body when there is no body process', async () => {
     const t = await startReady()
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     expect(t.children).toHaveLength(0)
   })
 
   it('goes to the Dock edge after a wake, an unlock, and a change of screens, with the world again', async () => {
     const t = await startReady({ body: true })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     for (const kind of ['wake', 'unlock', 'screens'] as const) {
       const before = t.children[0]?.sent.length ?? 0
       t.systemCallbacks[0]?.(kind)
@@ -1152,6 +1169,33 @@ describe('main layer: the pose and the lines', () => {
     t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: HOME.x + 10, y: HOME.y + 10 })
     t.children[0]?.events.onMessage(dockFrame(1, HOME.x, ['landed']))
     expect(motions(t).map(message => message.state)).toEqual(['held', 'landing'])
+  })
+
+  it('keeps the seat line under her while she sits and her size changes, with a frame that comes late (PRO-1689)', async () => {
+    const t = await startReady({ body: true })
+    // The seat line of the sit pose is 128 points above her soles at the size 1.
+    t.win().fromStage(figure({ rect: FIGURE, sit: { seatY: 390, bottom: 514 } }))
+    const seat = { x: 620, y: 300 }
+    const sitting = (seq: number) => ({ ...sitFrame(seq, false), ...seat })
+    const expectSeat = (scale: number) => {
+      const { x, y, width, height } = t.win().bounds
+      expect(height).toBe(windowSizeFor(scale).height)
+      expect(x + width / 2).toBe(seat.x)
+      expect(Math.abs(y + height - 2 - 128 * scale - seat.y)).toBeLessThanOrEqual(0.5)
+    }
+    t.children[0]!.events.onMessage(sitting(1))
+    expectSeat(1)
+    for (const [index, scale] of [1.5, 0.5, 1.25].entries()) {
+      await sendCommand(t.socketPath, { v: 1, type: 'size', scale })
+      expectSeat(scale)
+      // The frame of the size before names the same line.
+      const before = t.win().bounds
+      t.children[0]!.events.onMessage(sitting(index + 2))
+      expect(t.win().bounds).toEqual(before)
+    }
+    // Taken from the seat: the body gets her feet, which hang below the line.
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: seat.x, y: seat.y })
+    expect(t.children[0]!.sent.find(message => message.type === 'body.grab')).toMatchObject({ feetX: seat.x, feetY: seat.y + 128 * 1.25 })
   })
 
   it('shows the sit pose when the body says she sits, with the board when she sits below the top edge', async () => {
@@ -1297,12 +1341,13 @@ describe('main layer: what is kept between two runs', () => {
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
     expect(t.writes).toEqual([])
     t.clock.advance(1000)
-    expect(t.writes).toEqual([{ path: '/home/user/natsume/placement.json', text: '{"v":1,"scale":1.5}\n' }])
+    expect(t.writes).toEqual([{ path: '/home/user/natsume/feet.json', text: '{"v":1,"scale":1.5}\n' }])
     t.children[0]?.events.onMessage(dockFrame(1, 300))
     t.children[0]?.events.onMessage(dockFrame(2, 340))
     waitForPlacement(t, 3)
-    // The left side of the frame is kept, not that of the window.
-    expect(t.writes.at(-1)?.text).toBe(`{"v":1,"scale":1.5,"dockX":${340 + 1.5 * SIDE_ROOM},"dockY":${380 + 0.75 * FRAME_SIZE.height}}\n`)
+    // Her feet are kept, not a corner of a window.
+    const { x: footX, y: footY } = standing({ x: 340, y: 380 })
+    expect(t.writes.at(-1)?.text).toBe(`{"v":1,"scale":1.5,"footX":${footX},"footY":${footY}}\n`)
     expect(t.writes).toHaveLength(2)
     // Nothing changed: nothing is written again.
     t.children[0]?.events.onMessage(dockFrame(4, 340))
@@ -1314,7 +1359,7 @@ describe('main layer: what is kept between two runs', () => {
   it('does not keep a place from the air, or from a window', async () => {
     const t = await startReady({ body: true, placement: true })
     t.children[0]?.events.onMessage(airFrame(1))
-    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 2, x: 500, y: 100, standingOn: { kind: 'window', windowId: 8 }, events: ['landed'] })
+    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 2, ...standing({ x: 500, y: 100 }), standingOn: { kind: 'window', windowId: 8 }, events: ['landed'] })
     t.clock.advance(3000)
     expect(t.writes).toEqual([])
   })
@@ -1327,12 +1372,25 @@ describe('main layer: what is kept between two runs', () => {
   })
 
   it('starts with the kept size at the kept place on the Dock', async () => {
-    const t = await startReady({ placement: true, placementText: '{"v":1,"scale":1.5,"dockX":200}' })
+    const t = await startReady({ placement: true, placementText: '{"v":1,"scale":1.5,"footX":470}' })
     expect(t.windows[0]?.bounds).toEqual(dockBounds(WORK_AREA, 1.5, 200))
   })
 
+  it('reads the placement.json of an earlier version once, and keeps her feet in feet.json (PRO-1689)', async () => {
+    // The left edge of the frame at 200, and the vertical middle of a window of 780 points on the Dock edge.
+    const t = await startReady({ placement: true, oldPlacementText: '{"v":1,"scale":1.5,"dockX":200,"dockY":512}' })
+    expect(t.win().bounds).toEqual(dockBounds(WORK_AREA, 1.5, 200))
+    t.clock.advance(1000)
+    expect(t.writes).toEqual([{ path: '/home/user/natsume/feet.json', text: '{"v":1,"scale":1.5,"footX":470,"footY":900}\n' }])
+    // The old file stays for an earlier version. From now on the new one counts.
+    const next = await startReady({ placement: true, oldPlacementText: '{"v":1,"scale":1,"dockX":0}', placementText: t.writes[0]!.text })
+    expect(next.win().bounds).toEqual(t.win().bounds)
+    next.clock.advance(1000)
+    expect(next.writes).toEqual([])
+  })
+
   it('keeps the window inside the screen when the kept place is outside it', async () => {
-    const t = await startReady({ placement: true, placementText: '{"v":1,"scale":1,"dockX":99999}' })
+    const t = await startReady({ placement: true, placementText: '{"v":1,"scale":1,"footX":99999}' })
     const bounds = t.windows[0]?.bounds
     expect(bounds?.x).toBe(WORK_AREA.width - FRAME_SIZE.width - SIDE_ROOM)
     expect(bounds?.y).toBe(HOME.y)
@@ -1350,7 +1408,7 @@ describe('main layer: what is kept between two runs', () => {
     // Replaces the writer of the layer through the dependencies of this fixture.
     const layerDeps = (t.layer as unknown as { deps: MainLayerDeps }).deps
     layerDeps.placement = {
-      path: '/home/user/natsume/placement.json',
+      path: '/home/user/natsume/feet.json',
       writeText: async () => {
         throw new Error('PRIVATE-PATH-MARKER')
       },
@@ -2064,7 +2122,7 @@ describe('main layer: a page that does not work', () => {
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
     t.win().rendererGone()
     expect(t.children[0]?.sent.slice(-2)).toEqual([
-      { v: 1, type: 'body.home', windowX: t.win().bounds.x, windowY: t.win().bounds.y },
+      { v: 1, type: 'body.home', ...feetAt(t.win().bounds) },
       { v: 1, type: 'body.configure', tickHz: 5 },
     ])
   })
@@ -2081,12 +2139,12 @@ const TALL: Rect = { ...WORK_AREA, height: 1440 }
 describe('main layer: more than one display', () => {
   it('tells the body the work areas of all displays', async () => {
     const t = await startReady({ body: true, screens: [WORK_AREA, SECOND] })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.world', workArea: WORK_AREA, workAreas: [WORK_AREA, SECOND] })
   })
 
   it('starts on the display of the kept place on the Dock', async () => {
-    const t = await startReady({ screens: [WORK_AREA, SECOND], placement: true, placementText: '{"v":1,"scale":1,"dockX":1800}' })
+    const t = await startReady({ screens: [WORK_AREA, SECOND], placement: true, oldPlacementText: '{"v":1,"scale":1,"dockX":1800}' })
     expect(t.windows[0]?.bounds).toEqual(dockBounds(SECOND, 1, 1800))
   })
 
@@ -2095,7 +2153,7 @@ describe('main layer: more than one display', () => {
     const screens = [WORK_AREA, other]
     const t = await startReady({ body: true, placement: true, screens })
     const placed = dockBounds(other, 1, 540)
-    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), y: placed.y })
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), ...standing(placed) })
     waitForPlacement(t, 2)
     const placementText = t.writes.at(-1)?.text
     const restarted = await startReady({ screens, placement: true, placementText })
@@ -2112,7 +2170,7 @@ describe('main layer: more than one display', () => {
     const placed = dockBounds(upper, 1, 540)
     t.children[0]?.events.onMessage(dockFrame(1, placed.x))
     waitForPlacement(t, 2)
-    t.children[0]?.events.onMessage({ ...dockFrame(3, placed.x), y: placed.y })
+    t.children[0]?.events.onMessage({ ...dockFrame(3, placed.x), ...standing(placed) })
     expect(t.win().bounds).toEqual(placed)
     waitForPlacement(t, 4)
     expect(t.writes).toHaveLength(2)
@@ -2123,10 +2181,10 @@ describe('main layer: more than one display', () => {
   it('starts on the primary display for a legacy tie and keeps the new display across a resize', async () => {
     const upper = { ...WORK_AREA, y: -900 }
     const screens = [WORK_AREA, upper]
-    const t = await startReady({ screens, body: true, placement: true, placementText: '{"v":1,"scale":1,"dockX":1080}' })
+    const t = await startReady({ screens, body: true, placement: true, oldPlacementText: '{"v":1,"scale":1,"dockX":1080}' })
     expect(t.win().bounds).toEqual(dockBounds(WORK_AREA, 1, 1080))
     const placed = dockBounds(upper, 1, 1080)
-    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), y: placed.y })
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), ...standing(placed) })
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
     waitForPlacement(t, 2)
     const restarted = await startReady({ screens, placement: true, placementText: t.writes.at(-1)?.text })
@@ -2138,7 +2196,7 @@ describe('main layer: more than one display', () => {
     const screens = [TALL, upper]
     const t = await startReady({ screens, body: true, placement: true })
     const placed = dockBounds(upper, 1, 1080)
-    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), y: placed.y })
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), ...standing(placed) })
     waitForPlacement(t, 2)
     expect(t.writes).toHaveLength(1)
     if (seated) {
@@ -2152,7 +2210,8 @@ describe('main layer: more than one display', () => {
     const restarted = await startReady({ screens, placement: true, placementText })
     // The old center is 1260. At twice the width the right edge needs clamping.
     expect(restarted.win().bounds).toEqual(dockBounds(upper, 2, 720))
-    expect(JSON.parse(placementText)).toEqual({ v: 1, scale: 2, dockX: 900, dockY: -260 })
+    // The feet are kept, and they stay where they were: only the window needs clamping.
+    expect(JSON.parse(placementText)).toEqual({ v: 1, scale: 2, footX: 1260, footY: 0 })
     const unplugged = await startReady({ screens: [TALL], placement: true, placementText })
     expect(unplugged.win().bounds).toEqual(dockBounds(TALL, 2, 720))
   })
@@ -2160,26 +2219,26 @@ describe('main layer: more than one display', () => {
   it('keeps a legacy Dock center on the left display across a resize without inventing a height', async () => {
     const left = { ...TALL, x: -1440 }
     const screens = [TALL, left]
-    const t = await startReady({ screens, placement: true, placementText: '{"v":1,"scale":1,"dockX":-360}' })
+    const t = await startReady({ screens, placement: true, oldPlacementText: '{"v":1,"scale":1,"dockX":-360}' })
     expect(t.win().bounds).toEqual(dockBounds(left, 1, -360))
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
     await t.layer.dispose()
     const placementText = t.writes.at(-1)!.text
     const restarted = await startReady({ screens, placement: true, placementText })
     expect(restarted.win().bounds).toEqual(dockBounds(left, 2, -720))
-    expect(JSON.parse(placementText)).toEqual({ v: 1, scale: 2, dockX: -540 })
+    expect(JSON.parse(placementText)).toEqual({ v: 1, scale: 2, footX: -180 })
   })
 
   it.each([640, -300])('finds the display on the left with a current or stale dockY of %i', async (dockY) => {
     const left = { ...WORK_AREA, x: -1440 }
-    const placementText = JSON.stringify({ v: 1, scale: 1, dockX: -900, dockY })
-    const t = await startReady({ screens: [WORK_AREA, left], placement: true, placementText })
+    const oldPlacementText = JSON.stringify({ v: 1, scale: 1, dockX: -900, dockY })
+    const t = await startReady({ screens: [WORK_AREA, left], placement: true, oldPlacementText })
     expect(t.win().bounds).toEqual(dockBounds(left, 1, -900))
   })
 
   it('puts the window on the Dock edge of its display after the body restarted', async () => {
     const t = await startReady({ body: true, screens: [WORK_AREA, SECOND] })
-    t.win().setBounds({ ...HOME, x: 2000, y: 100 })
+    t.children[0]?.events.onMessage(airFrame(1, standing({ x: 2000, y: 100 })))
     t.children[0]?.events.onExit('1')
     t.clock.advance(200)
     expect(t.win().bounds).toEqual(homeBounds(SECOND, 1))
@@ -2221,13 +2280,13 @@ describe('main layer: the times of the pointer', () => {
 
   it('glides to the grip point under a pointer that does not move', async () => {
     const t = await startReady({ body: true })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, grip: { x: 180, y: 280 } })
+    t.win().fromStage(figure({ rect: FIGURE, grip: { x: 180, y: 280 } }))
     const press = { x: HOME.x + 100, y: HOME.y + 400 }
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', ...press })
     t.clock.advance(160)
     expect(t.win().bounds).toEqual({ ...HOME, x: press.x - 180, y: press.y - 280 })
     // The body process hears of the new place of the window.
-    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.drag', windowX: press.x - 180, windowY: press.y - 280 })
+    expect(t.children[0]?.sent.at(-1)).toMatchObject({ type: 'body.drag', ...feetAt({ x: press.x - 180, y: press.y - 280 }) })
   })
 
   it('tells the stage a speed of zero when the pointer stops', async () => {
@@ -2256,7 +2315,7 @@ describe('main layer: the times of the pointer', () => {
 describe('main layer: what a stop leaves behind', () => {
   it('writes no kept place when its window did not open, however often it stops', async () => {
     for (let round = 0; round < 2; round += 1) {
-      const t = await setup({ failWindow: true, placement: true, placementText: '{"v":1,"scale":1.75,"dockX":123}' })
+      const t = await setup({ failWindow: true, placement: true, placementText: '{"v":1,"scale":1.75,"footX":123}' })
       await t.layer.start()
       await t.layer.dispose()
       expect(t.writes).toEqual([])
@@ -2350,7 +2409,7 @@ describe('main layer: what a stop leaves behind', () => {
     expect(await sendCommand(t.socketPath, { v: 1, type: 'falls' })).toEqual([{ v: 1, ok: true, falls: [] }])
     for (let seq = 1; seq <= 22; seq += 1) {
       const fell = seq === 1 ? 'closed' : seq === 22 ? 'covered' : 'game'
-      t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq, x: 60, y: 80, standingOn: { kind: 'air' }, events: ['left-window'], fell })
+      t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq, ...standing({ x: 60, y: 80 }), standingOn: { kind: 'air' }, events: ['left-window'], fell })
     }
     const [reply] = await sendCommand(t.socketPath, { v: 1, type: 'falls' }) as Array<{ falls: Array<{ at: string, reason: string }> }>
     expect(reply?.falls).toHaveLength(20)
@@ -2410,19 +2469,19 @@ describe('main layer: what a stop leaves behind', () => {
 // has told no figure, then the page tells its figure, and then it says that it is ready.
 describe('main layer: the page of the stage dies while she is off the ground', () => {
   const SCREEN: Rect = { x: 0, y: 37, width: 1440, height: 863 }
-  const options: SetupOptions = { body: true, placement: true, placementText: '{"v":1,"scale":0.75,"dockX":1000}', screens: [SCREEN] }
+  const options: SetupOptions = { body: true, placement: true, placementText: '{"v":1,"scale":0.75,"footX":1135}', screens: [SCREEN] }
   const sent = (t: Fixture) => t.children[0]?.sent ?? []
   const ofType = (t: Fixture, type: string) => sent(t).filter(message => message.type === type)
 
   /** The new page: it tells its figure, then it says that it is ready. */
   function pageLoads(t: Fixture): void {
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     t.win().fromStage({ v: 1, type: 'stage.ready' })
   }
 
   it('closes the held window, opens the new one on the Dock below it, and lets the body agree before and after the page is ready', async () => {
     const t = await startReady(options)
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     const start = t.win().bounds
     const press = { x: start.x + 137, y: start.y + 200 }
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', ...press })
@@ -2434,21 +2493,22 @@ describe('main layer: the page of the stage dies while she is off the ground', (
     const old = t.win()
     old.rendererGone()
     expect(old.closed).toBe(true)
-    const placed = { x: 1038, y: 900 - start.height, width: start.width, height: start.height }
+    // Her soles are on the Dock edge at 900, and the window ends 2 points below them.
+    const placed = { x: 1038, y: 902 - start.height, width: start.width, height: start.height }
     expect(t.win()).not.toBe(old)
     expect(t.win().bounds).toEqual(placed)
-    expect(sent(t).slice(before)).toContainEqual({ v: 1, type: 'body.home', windowX: placed.x, windowY: placed.y })
+    expect(sent(t).slice(before)).toContainEqual({ v: 1, type: 'body.home', ...feetAt(placed, windowSizeFor(0.75)) })
     expect(sent(t).slice(before).map(message => message.type)).not.toContain('body.world')
 
     const beforeLoad = sent(t).length
     // The old pointer's release cannot arrive after the renderer dies. The body's first home frame
     // may arrive before the replacement page is ready, so the page needs an explicit pose.
-    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x, ['landed']), y: placed.y })
+    t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x, ['landed']), ...standing(placed, placed) })
     pageLoads(t)
     const after = sent(t).slice(beforeLoad)
     expect(after.map(message => message.type).filter(type => type === 'body.world' || type === 'body.home')).toEqual(['body.world', 'body.home'])
-    expect(after.find(message => message.type === 'body.world')).toMatchObject({ windowX: placed.x, windowY: placed.y })
-    expect(after.find(message => message.type === 'body.home')).toMatchObject({ windowX: placed.x, windowY: placed.y })
+    expect(after.find(message => message.type === 'body.world')).toMatchObject(feetAt(placed, windowSizeFor(0.75)))
+    expect(after.find(message => message.type === 'body.home')).toMatchObject(feetAt(placed, windowSizeFor(0.75)))
     expect(t.win().bounds).toEqual(placed)
     expect(t.win().toStage.filter(message => message.type === 'motion.set')).toEqual([
       { v: 1, type: 'motion.set', state: 'standing' },
@@ -2458,27 +2518,27 @@ describe('main layer: the page of the stage dies while she is off the ground', (
     const grabs = ofType(t, 'body.grab').length
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: placed.x + 137, y: placed.y + 200 })
     expect(ofType(t, 'body.grab')).toHaveLength(grabs + 1)
-    expect(ofType(t, 'body.grab').at(-1)).toMatchObject({ windowX: placed.x, windowY: placed.y })
+    expect(ofType(t, 'body.grab').at(-1)).toMatchObject(feetAt(placed, windowSizeFor(0.75)))
     expect(t.win().toStage.at(-1)).toEqual({ v: 1, type: 'motion.set', state: 'held' })
   })
 
   for (const [what, frame] of [['sitting', sitFrame(1, false)], ['in the air', airFrame(1)]] as const) {
     it(`brings her to the Dock below the old place when she is ${what}`, async () => {
       const t = await startReady(options)
-      t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+      t.win().fromStage(figure({ rect: FIGURE }))
       t.children[0]?.events.onMessage(frame)
       const old = t.win().bounds
       t.win().rendererGone()
-      expect(t.win().bounds).toEqual({ ...old, y: 900 - old.height })
-      expect(sent(t).at(-2)).toEqual({ v: 1, type: 'body.home', windowX: old.x, windowY: 900 - old.height })
+      expect(t.win().bounds).toEqual({ ...old, y: 902 - old.height })
+      expect(sent(t).at(-2)).toEqual({ v: 1, type: 'body.home', ...feetAt({ x: old.x, y: 902 - old.height }, old) })
       pageLoads(t)
-      expect(ofType(t, 'body.home').at(-1)).toEqual({ v: 1, type: 'body.home', windowX: old.x, windowY: 900 - old.height })
+      expect(ofType(t, 'body.home').at(-1)).toEqual({ v: 1, type: 'body.home', ...feetAt({ x: old.x, y: 902 - old.height }, old) })
     })
   }
 
   it('keeps the place when she stands, and sends no home', async () => {
     const t = await startReady(options)
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     t.children[0]?.events.onMessage(dockFrame(1, 500, ['landed']))
     const old = t.win().bounds
     t.win().rendererGone()
@@ -2765,10 +2825,10 @@ describe('main layer: body interactions', () => {
     const child = t.children[0]!
     const count = () => child.sent.filter(message => message.type === 'body.menu-open').length
     const before = count()
-    child.events.onMessage({ v: 1, type: 'body.frame', seq: 1, x: 60, y: 80, standingOn: { kind: 'air' }, events: [] })
+    child.events.onMessage({ v: 1, type: 'body.frame', seq: 1, ...standing({ x: 60, y: 80 }), standingOn: { kind: 'air' }, events: [] })
     t.win().fromStage(open)
     expect(count()).toBe(before)
-    child.events.onMessage({ v: 1, type: 'body.frame', seq: 2, x: 60, y: 80, standingOn: { kind: 'dock' }, events: [] })
+    child.events.onMessage({ v: 1, type: 'body.frame', seq: 2, ...standing({ x: 60, y: 80 }), standingOn: { kind: 'dock' }, events: [] })
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: 60, y: 80 })
     t.win().fromStage(open)
     expect(count()).toBe(before)
@@ -2836,7 +2896,7 @@ describe('main layer: the sounds of Hammerspoon', () => {
     expect(bubbles(t)).toEqual([])
     expect(t.win().toStage).toContainEqual({ v: 1, type: 'expression.set', name: 'shy' })
     // She stands again, so a tap counts.
-    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 2, x: 60, y: 80, standingOn: { kind: 'dock' }, events: [] })
+    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 2, ...standing({ x: 60, y: 80 }), standingOn: { kind: 'dock' }, events: [] })
     client.destroy()
     await vi.waitFor(() => {
       t.win().posted.length = 0
@@ -2914,9 +2974,9 @@ describe('main layer: her own life (PRO-1241)', () => {
   it('turns to a pointer that stays, also while the body tells of a full-screen window (PRO-1368)', async () => {
     for (const fullscreen of [false, true]) {
       const t = await startReady({ body: true, idle: true })
-      t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, chin: 200 })
+      t.win().fromStage(figure({ rect: FIGURE, chin: 200 }))
       if (fullscreen)
-        t.children[0]?.events.onMessage({ ...dockFrame(1, HOME.x), y: HOME.y, fullscreen: true })
+        t.children[0]?.events.onMessage({ ...dockFrame(1, HOME.x), ...standing({ x: HOME.x, y: HOME.y }), fullscreen: true })
       const head = { x: t.win().bounds.x + FIGURE.x + FIGURE.width / 2, y: t.win().bounds.y + (FIGURE.y + 200) / 2 }
       t.cursor.x = head.x + 250
       t.cursor.y = head.y
@@ -2934,7 +2994,7 @@ describe('main layer: her own life (PRO-1241)', () => {
   function fullScreenBody(t: Fixture) {
     let seq = 0
     return {
-      screen: (fullscreen: boolean): void => t.children[0]?.events.onMessage({ ...dockFrame(++seq, HOME.x), y: HOME.y, ...(fullscreen ? { fullscreen } : {}) }),
+      screen: (fullscreen: boolean): void => t.children[0]?.events.onMessage({ ...dockFrame(++seq, HOME.x), ...standing({ x: HOME.x, y: HOME.y }), ...(fullscreen ? { fullscreen } : {}) }),
       run: (ms: number): void => {
         for (let done = 0; done < ms; done += 500) {
           t.clock.advance(500)
@@ -2986,7 +3046,7 @@ describe('main layer: her own life (PRO-1241)', () => {
     await sendCommand(t.socketPath, { v: 1, type: 'act', name: 'greet' })
     // The body takes longer than usual to bring her home.
     run(1000)
-    t.children[0]?.events.onMessage({ ...dockFrame(seq++, HOME.x), y: HOME.y, events: ['landed'] })
+    t.children[0]?.events.onMessage({ ...dockFrame(seq++, HOME.x), ...standing({ x: HOME.x, y: HOME.y }), events: ['landed'] })
     run(2000)
     const after = sent(t, 'expression.set').slice(before).map(message => message.name)
     expect(after.filter(name => name === 'startled')).toHaveLength(1)
@@ -3268,11 +3328,11 @@ describe('her voice', () => {
 })
 
 describe('main layer: physics that has weight (PRO-1246)', () => {
-  const air = (seq: number, extra: Record<string, unknown> = {}) => ({ v: 1, type: 'body.frame', seq, x: 300, y: 200, standingOn: { kind: 'air' }, events: [], vx: 1500, vy: -300, ...extra })
+  const air = (seq: number, extra: Record<string, unknown> = {}) => ({ v: 1, type: 'body.frame', seq, ...standing({ x: 300, y: 200 }), standingOn: { kind: 'air' }, events: [], vx: 1500, vy: -300, ...extra })
 
   it('tells the body how often each display draws', async () => {
     const t = await startReady({ body: true, displayBounds: [WORK_AREA], displayRates: [144] })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     expect(t.children[0]?.sent.find(message => message.type === 'body.world')).toMatchObject({ displayRates: [144] })
   })
 
@@ -3280,7 +3340,7 @@ describe('main layer: physics that has weight (PRO-1246)', () => {
     const t = await startReady({ body: true })
     t.children[0]?.events.onMessage(air(1, { eta: 0.8 }))
     expect(motions(t).at(-1)).toMatchObject({ state: 'air', eta: 0.8 })
-    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 2, x: 320, y: 200, standingOn: { kind: 'window', windowId: 8 }, events: [], jolt: { vx: 900, vy: 0 } })
+    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 2, ...standing({ x: 320, y: 200 }), standingOn: { kind: 'window', windowId: 8 }, events: [], jolt: { vx: 900, vy: 0 } })
     expect(t.win().toStage).toContainEqual({ v: 1, type: 'motion.jolt', vx: 900, vy: 0 })
   })
 
@@ -3293,12 +3353,12 @@ describe('main layer: physics that has weight (PRO-1246)', () => {
 
   it('goes home by the frames of a body that knows its world, and not at once', async () => {
     const t = await startReady({ body: true })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     const away = { ...HOME, x: 5, y: 5 }
     t.win().setBounds(away)
     await sendCommand(t.socketPath, { v: 1, type: 'home' })
     expect(t.win().bounds).toEqual(away)
-    expect(t.children[0]?.sent.at(-2)).toEqual({ v: 1, type: 'body.home', windowX: HOME.x, windowY: HOME.y })
+    expect(t.children[0]?.sent.at(-2)).toEqual({ v: 1, type: 'body.home', ...feetAt(HOME) })
   })
 })
 
@@ -3588,7 +3648,7 @@ describe('main layer: trips of her own', () => {
         t.children[0]?.events.onMessage({ v: 1, type: 'body.heartbeat', seq: seq++ })
       }
     }
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     t.children[0]?.events.onMessage(dockFrame(1, HOME.x))
     run(10_000)
     const sent = (type: BodyInbound['type']) => t.children[0]!.sent.filter(message => message.type === type)
@@ -3680,7 +3740,7 @@ describe('main layer: the facing command (PRO-1071)', () => {
 
   async function standing() {
     const t = await startReady({ body: true })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     t.children[0]?.events.onMessage(dockFrame(1, HOME.x))
     const face = async (degrees: number) => (await sendCommand(t.socketPath, { v: 1, type: 'facing', degrees }))[0]
     return { ...t, face }
@@ -3870,7 +3930,7 @@ describe('main layer: music and osu! (PRO-1264)', () => {
   it('moves to a song in full screen, and goes on listening as the full screen comes and goes (PRO-1368)', async () => {
     const t = await watched({ body: true })
     let seq = 0
-    const screen = (fullscreen: boolean): void => t.children[0]?.events.onMessage({ ...dockFrame(++seq, HOME.x), y: HOME.y, ...(fullscreen ? { fullscreen } : {}) })
+    const screen = (fullscreen: boolean): void => t.children[0]?.events.onMessage({ ...dockFrame(++seq, HOME.x), ...standing({ x: HOME.x, y: HOME.y }), ...(fullscreen ? { fullscreen } : {}) })
     /** With heartbeats of the body too, or it would be started again and forget the full screen. */
     const run = (ms: number): void => {
       for (let done = 0; done < ms; done += 500) {
@@ -4342,7 +4402,7 @@ describe('main layer: the settings', () => {
     const t = await withSettings('settings\n', {
       idle: true, body: true, spotsText: JSON.stringify({ v: 1, places: [place] }),
     }, JSON.stringify({ 'motion.activity': activity }))
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     t.children[0]!.events.onMessage(dockFrame(1, HOME.x))
     const faces = () => t.win().toStage.filter(m => m.type === 'expression.set' && 'idle' in m)
     let seq = 1
@@ -4933,10 +4993,11 @@ describe('main layer: her size', () => {
   const start = (extra: SetupOptions = {}) => startReady({ body: true, placement: true, screens: [WORK_AREA, SECOND], screenKeys: ['a', 'b'], ...extra })
   /** A frame of her on the Dock of a display, as the body sends it after it moved her there. */
   const standOn = (t: Fixture, seq: number, area: Rect) => {
-    const bounds = t.win().bounds
-    t.children[0]!.events.onMessage({ ...dockFrame(seq, area.x + 400), y: area.y + area.height - bounds.height })
+    t.children[0]!.events.onMessage(onDock(seq, area))
     t.clock.advance(200)
   }
+  /** The frame of her feet on the Dock edge of a display. */
+  const onDock = (seq: number, area: Rect) => ({ ...dockFrame(seq, 0), x: area.x + 720, y: area.y + area.height })
   const height = (scale: number) => windowSizeFor(scale).height
   const written = (t: Fixture, name: string) => t.writes.filter(write => write.path.endsWith(name)).at(-1)?.text
 
@@ -4949,7 +5010,7 @@ describe('main layer: her size', () => {
     expect(after.y + after.height).toBe(before.y + before.height)
     expect(Math.abs(after.x + after.width / 2 - (before.x + before.width / 2))).toBeLessThanOrEqual(0.5)
     waitForPlacement(t, 1)
-    expect(written(t, 'placement.json')).toBe('{"v":1,"scale":1.04}\n')
+    expect(written(t, 'feet.json')).toBe('{"v":1,"scale":1.04}\n')
   })
 
   it('tells the size of now, after a scroll and on another display', async () => {
@@ -4963,14 +5024,14 @@ describe('main layer: her size', () => {
     expect(await asked()).toEqual([{ v: 1, ok: true, scale: 2, max: 2.076 }])
   })
 
-  it('keeps her feet for a frame of the size before two changes', async () => {
+  it('puts her feet where a late frame says, whatever size she has by then (PRO-1689)', async () => {
     const t = await start()
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    t.win().fromStage(figure({ rect: FIGURE }))
     const told = t.win().bounds
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.25 })
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
-    // The body still has the window of the size that it was told, and moves it 10 points to the left.
-    t.children[0]!.events.onMessage({ ...dockFrame(1, told.x - 10), y: told.y })
+    // The body still has the window of the size that it was told, and moves her 10 points to the left.
+    t.children[0]!.events.onMessage({ ...dockFrame(1, 0), ...standing({ x: told.x - 10, y: told.y }, told) })
     const after = t.win().bounds
     expect(after.height).toBe(height(1.5))
     expect(after.y + after.height).toBe(told.y + told.height)
@@ -5009,9 +5070,9 @@ describe('main layer: her size', () => {
     expect(t.win().bounds.height).toBe(height(1))
     waitForPlacement(t, 6)
     expect(written(t, 'screen-sizes.json')).toContain('{"screen":"b","scale":1.5}')
-    // An older version reads what was written, with the place.
-    const kept = await loadPlacement('/p', async () => written(t, 'placement.json')!)
-    expect(kept).toMatchObject({ scale: 1, dockX: expect.any(Number), dockY: expect.any(Number) })
+    // What was written is read at the next start, with the place.
+    const kept = await loadPlacement('/p', async () => written(t, 'feet.json')!)
+    expect(kept).toMatchObject({ scale: 1, footX: expect.any(Number), footY: expect.any(Number) })
   })
 
   it('changes by a scroll while quiet, and over a full-screen window', async () => {
@@ -5028,7 +5089,7 @@ describe('main layer: her size', () => {
   it('does not resize her when you pick her up just after she came to a display', async () => {
     const t = await start({ sizesText: '{"v":1,"current":"a","screens":[{"screen":"b","scale":2}]}\n' })
     standOn(t, 1, WORK_AREA)
-    t.children[0]!.events.onMessage({ ...dockFrame(2, SECOND.x + 400), y: SECOND.height - height(1) })
+    t.children[0]!.events.onMessage(onDock(2, SECOND))
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: SECOND.x + 500, y: 900 })
     t.clock.advance(400)
     expect(t.win().bounds.height).toBe(height(1))
@@ -5048,10 +5109,10 @@ describe('main layer: her size', () => {
   })
 
   it('starts with the size of an old placement.json, and of the file of the displays on another one', async () => {
-    const old = await start({ placementText: '{"v":1,"scale":1.5,"dockX":200}' })
+    const old = await start({ oldPlacementText: '{"v":1,"scale":1.5,"dockX":200}' })
     standOn(old, 1, WORK_AREA)
     expect(old.win().bounds.height).toBe(height(1.5))
-    const moved = await start({ placementText: '{"v":1,"scale":2,"dockX":200}', sizesText: '{"v":1,"current":"b","screens":[{"screen":"a","scale":0.75}]}\n' })
+    const moved = await start({ oldPlacementText: '{"v":1,"scale":2,"dockX":200}', sizesText: '{"v":1,"current":"b","screens":[{"screen":"a","scale":0.75}]}\n' })
     standOn(moved, 1, WORK_AREA)
     expect(moved.win().bounds.height).toBe(height(0.75))
   })
@@ -5084,7 +5145,7 @@ describe('main layer: her size', () => {
     const check = () => expect(bottom(t.win().bounds)).toBe(feet)
     spin(t, 1, 30, check)
     expect(t.win().bounds.height).toBe(height(1.673))
-    expect(t.win().bounds.y).toBe(area.y)
+    expect(t.win().bounds.y).toBe(area.y + 2)
     // At the top more scrolls move nothing.
     const before = moves
     spin(t, 1, 5, check)
@@ -5103,113 +5164,74 @@ describe('main layer: her size', () => {
   const outlineFor = (size: { width: number, height: number }) => {
     const width = frameIn(size).width * 0.6
     const tall = size.height * 0.82
-    return {
-      v: 1,
-      type: 'stage.figure',
-      rect: { x: (size.width - width) / 2, y: size.height - 2 - tall, width, height: tall },
-      size: { width: size.width, height: size.height },
-    }
+    return figure({ rect: { x: (size.width - width) / 2, y: size.height - 2 - tall, width, height: tall } }, size)
   }
   const worlds = (t: Fixture, child = 0) => t.children[child]!.sent.filter((message): message is Extract<BodyInbound, { type: 'body.world' }> => message.type === 'body.world')
   /** The room below the soles in what the body process is told. The floor of the body is that far below the ground. */
   const gapOf = (world: Extract<BodyInbound, { type: 'body.world' }>) => world.windowHeight - world.figure.y - world.figure.height
-
-  /** The stage measures the body again after a new size, and the body process is told that size. */
-  const tellSize = (t: Fixture) => {
-    const { width, height } = t.win().bounds
-    t.win().fromStage(outlineFor({ width, height }))
-    expect(t.children[0]!.sent.filter(message => message.type === 'body.world').at(-1)).toMatchObject({ windowWidth: width, windowHeight: height })
+  /** Her feet are where they were: the window has them in its middle, 2 points above its bottom. */
+  const expectFeet = (t: Fixture, feet: { x: number, y: number }) => {
+    const at = feetOf(t.win().bounds)
+    expect(at.y).toBe(feet.y)
+    expect(Math.abs(at.x - feet.x)).toBeLessThanOrEqual(0.5)
   }
 
-  // At a side of the screen the body moves her in, so a frame comes back after each size, and one can be late. The
-  // old code took each frame for the size that was told last, so a frame of an earlier size moved her feet.
+  // The three processes do not keep step: the main layer has a new size first, the body answers from a world of the
+  // size before, and the stage measures her later still. None of them may move her feet.
   it.each([
-    ['left', -100],
-    ['right', WORK_AREA.width - windowSizeFor(1).width + 100],
-  ])('keeps her feet at the %s side for late frames of the sizes before (PRO-1652)', async (_side, x) => {
+    ['grows', [1.1, 1.25, 1.5]],
+    ['shrinks', [1.5, 1.25, 0.75]],
+    ['goes up and down', [1.5, 0.5, 1.25, 1]],
+  ])('keeps her feet while she %s and every message is a step late, with the body that places her (PRO-1689)', async (_way, scales) => {
     const t = await start()
-    const feet = bottom(t.win().bounds)
-    tellSize(t)
-    const sizes = [windowSizeFor(1)]
-    let seq = 0
-    const frameFor = (size: { width: number, height: number }) => {
-      seq += 1
-      t.children[0]!.events.onMessage({ ...dockFrame(seq, x), y: feet - size.height, size })
-      expect(bottom(t.win().bounds)).toBe(feet)
-      const { x: left, width } = t.win().bounds
-      expect(Math.abs(left + width / 2 - (x + size.width / 2))).toBeLessThanOrEqual(0.5)
-    }
-    // A frame that comes before the change of the size.
-    frameFor(sizes[0]!)
-    for (const scale of [1.1, 1.25, 1.5]) {
-      await sendCommand(t.socketPath, { v: 1, type: 'size', scale })
-      expect(t.win().bounds.height).toBe(height(scale))
-      tellSize(t)
-      sizes.push(windowSizeFor(scale))
-      // The size before the last one and the last one, each of them late, and then the new one twice.
-      for (const size of [...sizes.slice(-3), sizes.at(-1)!])
-        frameFor(size)
-    }
-    // While she is held no frame moves her.
-    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: 10, y: 10 })
-    const held = t.win().bounds
-    t.children[0]!.events.onMessage({ ...dockFrame(seq + 1, 500), size: sizes[0] })
-    expect(t.win().bounds).toEqual(held)
-  })
-
-  // The outline of one size comes when the window has the next one. The old code told the body the new window with the
-  // old outline: the room below her soles, and so the floor, was off, and then she eased back to it.
-  it.each([
-    ['grows', [1, 1.1, 1.25]],
-    ['shrinks', [1.5, 1.25, 1.1]],
-  ])('keeps her feet while she %s and the outlines come late, with the body that places her (PRO-1652)', async (_way, [first, next, last]) => {
-    const t = await start()
-    let eased = 0
-    let seq = 0
-    let told = 0
+    const feet = feetOf(t.win().bounds)
+    const frames: FrameOut[] = []
     const character = createCharacter({
       now: () => 0,
       after: () => {},
-      // The loop runs in the air and while a place eases. Neither may happen here.
-      every: () => {
-        eased += 1
-        return { stop: () => {} }
-      },
+      every: () => ({ stop: () => {} }),
       log: () => {},
       scanRate: () => {},
-      emit: (frame: FrameOut) => {
-        seq += 1
-        t.children[0]!.events.onMessage({ v: 1, type: 'body.frame', seq, ...frame })
-      },
+      emit: (frame: FrameOut) => frames.push(frame),
     })
-    /** Gives the body the worlds that it was sent. With the rates of the displays it eases, as on a Mac. */
-    const run = () => {
-      for (const world of worlds(t).slice(told)) {
+    let seq = 0
+    let told = 0
+    /** The main layer gets what the body said a step ago, then the body reads the next world that it was sent. */
+    const step = () => {
+      for (const frame of frames.splice(0)) {
+        t.children[0]!.events.onMessage({ v: 1, type: 'body.frame', seq: ++seq, ...frame })
+        expectFeet(t, feet)
+      }
+      const world = worlds(t)[told]
+      if (world) {
         told += 1
         character.setWorld({ ...world, displayRates: [60] })
-        expect(bottom(t.win().bounds)).toBe(WORK_AREA.height + 2)
       }
     }
-    const resize = async (scale: number) => {
+    t.win().fromStage(outlineFor(windowSizeFor(1)))
+    let before = 1
+    for (const scale of scales) {
       await sendCommand(t.socketPath, { v: 1, type: 'size', scale })
       expect(t.win().bounds.height).toBe(height(scale))
+      expectFeet(t, feet)
+      // The outline of the size before comes now.
+      t.win().fromStage(outlineFor(windowSizeFor(before)))
+      step()
+      expectFeet(t, feet)
+      before = scale
     }
-    await resize(first!)
-    tellSize(t)
-    run()
-    await resize(next!)
-    await resize(last!)
-    for (const scale of [next!, last!]) {
-      t.win().fromStage(outlineFor(windowSizeFor(scale)))
-      run()
-      expect(bottom(t.win().bounds)).toBe(WORK_AREA.height + 2)
-    }
-    expect(eased).toBe(0)
+    for (let i = 0; i < scales.length + 1; i += 1)
+      step()
+    expectFeet(t, feet)
+    const last = worlds(t).at(-1)!
+    expect(last.windowHeight).toBe(height(scales.at(-1)!))
+    expect(last.feetX).toBeCloseTo(feet.x)
+    expect(last.feetY).toBeCloseTo(feet.y)
   })
 
-  it.each(['a wake', 'a change of the screens', 'a restart of the body'])('tells the body an outline of the window of now after %s, before the stage has measured her (PRO-1652)', async (what) => {
+  it.each(['a wake', 'a change of the screens', 'a restart of the body'])('tells the body an outline of the window of now after %s, before the stage has measured her (PRO-1689)', async (what) => {
     const t = await start()
-    tellSize(t)
+    t.win().fromStage(outlineFor(windowSizeFor(1)))
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
     const before = worlds(t).length
     if (what === 'a restart of the body') {
@@ -5222,17 +5244,7 @@ describe('main layer: her size', () => {
     const world = what === 'a restart of the body' ? worlds(t, 1).at(-1)! : worlds(t).slice(before).at(-1)!
     expect(world.windowHeight).toBe(height(1.5))
     expect(gapOf(world)).toBeCloseTo(2)
-    expect(world.figure.height).toBeCloseTo(height(1.5) * 0.82)
-  })
-
-  // The system may give another size than the one that was asked for, and an older stage says none.
-  it('does not wait for an outline of the size of the window, and passes on one without a size (PRO-1652)', async () => {
-    const t = await start()
-    t.win().fromStage(outlineFor({ width: 700, height: 600 }))
-    expect(worlds(t).at(-1)).toMatchObject({ windowHeight: height(1) })
-    expect(gapOf(worlds(t).at(-1)!)).toBeCloseTo(2)
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
-    expect(worlds(t).at(-1)!.figure).toEqual(FIGURE)
+    expect(world.figure.height).toBeCloseTo(height(1.5) * 0.82, 0)
   })
 
   it.each(['menu', 'Raycast'])('gives no larger size than fits from %s', async (from) => {
@@ -5249,23 +5261,23 @@ describe('main layer: her size', () => {
     expect(t.win().bounds.height).toBe(height(1.73))
     expect(bottom(t.win().bounds)).toBe(feet)
     waitForPlacement(t, 1)
-    expect(written(t, 'placement.json')).toContain('"scale":1.73')
+    expect(written(t, 'feet.json')).toContain('"scale":1.73')
   })
 
   it('starts smaller on a low screen with the size 2 kept, and gives it back on a tall one', async () => {
-    const text = '{"v":1,"scale":2,"dockX":200}'
+    const text = '{"v":1,"scale":2,"footX":560}'
     const t = await start({ screens: [WORK_AREA, BIG], placementText: text })
-    expect(t.win().bounds).toEqual(dockBounds(WORK_AREA, 1.73, 200 + frameShift(2, 1.73)))
+    expect(t.win().bounds).toEqual(windowAt({ x: 560, y: 900 }, 1.73))
     // Choosing more at the top changes nothing, and the file stays as it was.
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
     waitForPlacement(t, 1)
-    expect(written(t, 'placement.json')).toBeUndefined()
+    expect(written(t, 'feet.json')).toBeUndefined()
     standOn(t, 2, BIG)
     expect(t.win().bounds.height).toBe(height(2))
     standOn(t, 3, WORK_AREA)
     expect(t.win().bounds.height).toBe(height(1.73))
     waitForPlacement(t, 4)
-    expect(written(t, 'placement.json')).toContain('"scale":2,')
+    expect(written(t, 'feet.json')).toContain('"scale":2,')
     expect(written(t, 'screen-sizes.json')).toContain('{"screen":"a","scale":2}')
   })
 
@@ -5280,7 +5292,8 @@ describe('main layer: her size', () => {
     }
     change({ ...WORK_AREA }, 1)
     expect(t.win().bounds.height).toBe(height(1.73))
-    expect(bottom(t.win().bounds)).toBe(bottom(WORK_AREA))
+    // On the Dock her soles are at its edge, and the window ends 2 points below them.
+    expect(bottom(t.win().bounds)).toBe(bottom(WORK_AREA) + 2)
     // Without the menu bar, as over a full-screen window, there is a little more room.
     change({ ...WORK_AREA, height: 930 }, 2)
     expect(t.win().bounds.height).toBe(height(1.788))
@@ -5352,7 +5365,7 @@ describe('main layer: the count of use (PRO-1639)', () => {
     const t = await counting()
     t.win().fromStage({ v: 1, type: 'body.tap', part: 'head' })
     t.win().fromStage({ v: 1, type: 'body.tap', part: 'feet' })
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, chin: 200 })
+    t.win().fromStage(figure({ rect: FIGURE, chin: 200 }))
     t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
     t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: HOME.x + 40, y: HOME.y + 100 })
     t.body.events.onMessage(sitFrame(1, false))

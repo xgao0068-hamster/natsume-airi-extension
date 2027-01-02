@@ -49,7 +49,7 @@ export interface DragRelease {
  * pointer moved at the release.
  *
  * The stage reports the pointer in screen points. This class keeps the distance from the
- * pointer to the window corner that the grab had, so the window does not jump.
+ * pointer to the point that is moved (her feet) that the grab had, so she does not jump.
  * When the stage tells where she is held by (the collar of the carried pose), the distance glides to the
  * one that puts that point under the pointer, in `GRIP_GLIDE_MS`. She is held by the collar, and not by
  * the place that was pressed, and the move does not jump.
@@ -80,11 +80,11 @@ export class DragTracker {
   }
 
   /**
-   * Starts a drag. `grip` is the point of the window that she is held by, in window coordinates. Without it the
-   * window keeps the distance of the grab.
+   * Starts a drag. `grip` is the point that she is held by, from `held`, the point that the drag moves.
+   * Without it she keeps the distance of the grab.
    */
-  start(pointer: Point, windowOrigin: Point, now: number, grip?: Point, eventTime?: number): Point {
-    this.grabOffset = { x: pointer.x - windowOrigin.x, y: pointer.y - windowOrigin.y }
+  start(pointer: Point, held: Point, now: number, grip?: Point, eventTime?: number): Point {
+    this.grabOffset = { x: pointer.x - held.x, y: pointer.y - held.y }
     this.glide = grip && Number.isFinite(grip.x) && Number.isFinite(grip.y)
       ? { from: this.grabOffset, to: { x: grip.x, y: grip.y }, since: now }
       : undefined
@@ -93,8 +93,8 @@ export class DragTracker {
     this.lastEventTime = timed ? eventTime : 0
     this.samples = [{ ...pointer, at: timed ? eventTime : now }]
     this.pointer = pointer
-    this.last = windowOrigin
-    return windowOrigin
+    this.last = held
+    return held
   }
 
   /**
