@@ -166,7 +166,7 @@ export function watchSense(executable: string, mode: SenseMode, fact: (fact: Sen
   }, gaveUp)
 }
 
-/** What `nowplaying.js` answers, and whether NetEase holds the sound output. */
+/** A line of `nowplaying.js`. */
 export interface NowPlaying {
   playing: boolean
   client?: string
@@ -176,10 +176,9 @@ export interface NowPlaying {
   music?: boolean
   /** A number for the song. */
   track?: number
-  netease?: boolean
 }
 
-/** `undefined` for an answer that says nothing. */
+/** `undefined` for a line that says nothing. */
 export function parseNowPlaying(output: string | undefined): NowPlaying | undefined {
   let value: Record<string, unknown>
   try {
@@ -238,115 +237,67 @@ export function streamLines(executable: string, args: string[], onLine: (line: s
   }
 }
 
-/** Nobody asked for this long: the script that stays is ended. */
-export const SONG_IDLE_SECONDS = 30
-/** Its first line comes within this time, or the answer is that nothing is known. */
-export const SONG_FIRST_SECONDS = 10
 /** It prints at least every 30 seconds. After this long without a line it hangs. */
 export const SONG_SILENT_SECONDS = 90
+/** A script that ended, or hung, is started again after this long. It also ends by itself after ten minutes. */
+export const SONG_RESTART_SECONDS = 3
 
 /**
- * Keeps the script of "now playing" while somebody asks, and answers with what it said last. Starting
- * `osascript` for each question costs much more than the question.
+ * Keeps the script of "now playing" while there is a listener, and passes on what each line says. `undefined`:
+ * it says nothing. After the function that `start` returns was called, neither of its two callbacks is.
  */
 export function createNowPlayingSource(
   time: Scheduler,
   start: (onLine: (line: string) => void, ended: () => void) => () => void,
 ) {
+  let listener: ((now: NowPlaying | undefined) => void) | undefined
   let kill: (() => void) | undefined
-  let last: NowPlaying | undefined
-  let waiting: Array<(now: NowPlaying | undefined) => void> = []
-  let cancelIdle: (() => void) | undefined
-  let cancelSilent: (() => void) | undefined
+  /** The wait for the next line, or for the next start. */
+  let cancel: (() => void) | undefined
 
-  const answer = (): void => {
-    for (const resolve of waiting.splice(0))
-      resolve(last)
-  }
-  const forget = (): void => {
-    cancelSilent?.()
-    cancelSilent = undefined
+  const quit = (): void => {
+    cancel?.()
+    cancel = undefined
+    kill?.()
     kill = undefined
-    last = undefined
-    answer()
   }
-  const stop = (): void => {
-    cancelIdle?.()
-    cancelIdle = undefined
-    const running = kill
-    forget()
-    running?.()
+  const restart = (): void => {
+    quit()
+    cancel = time.after(SONG_RESTART_SECONDS, run)
   }
   const listenForSilence = (): void => {
-    cancelSilent?.()
-    cancelSilent = time.after(SONG_SILENT_SECONDS, stop)
+    cancel?.()
+    cancel = time.after(SONG_SILENT_SECONDS, () => {
+      restart()
+      listener?.(undefined)
+    })
   }
-
-  return {
-    read(): Promise<NowPlaying | undefined> {
-      cancelIdle?.()
-      cancelIdle = time.after(SONG_IDLE_SECONDS, stop)
-      if (!kill) {
-        let current = true
-        const end = start(
-          (line) => {
-            if (!current)
-              return
-            last = parseNowPlaying(line)
-            listenForSilence()
-            answer()
-          },
-          () => {
-            if (current) {
-              current = false
-              forget()
-            }
-          },
-        )
-        kill = () => {
-          current = false
-          end()
-        }
+  function run(): void {
+    let said = false
+    kill = start(
+      (line) => {
+        said = true
         listenForSilence()
-      }
-      if (last !== undefined)
-        return Promise.resolve(last)
-      return new Promise((resolve) => {
-        const cancel = time.after(SONG_FIRST_SECONDS, () => {
-          waiting = waiting.filter(item => item !== done)
-          resolve(undefined)
-        })
-        const done = (now: NowPlaying | undefined): void => {
-          cancel()
-          resolve(now)
-        }
-        waiting.push(done)
-      })
-    },
-    stop,
+        listener?.(parseNowPlaying(line))
+      },
+      () => {
+        restart()
+        // One that said something ended as it should, and the next one says what is new.
+        if (!said)
+          listener?.(undefined)
+      },
+    )
+    listenForSilence()
+  }
+
+  return (next: typeof listener): void => {
+    listener = next
+    if (!next)
+      quit()
+    else if (!cancel)
+      run()
   }
 }
-
-/** Stopping a stream also resolves its pending first read. Do not start a probe for that old read. */
-export function createMusicReader(song: ReturnType<typeof createNowPlayingSource>, assertions: () => Promise<string | undefined>) {
-  let session = 0
-  return {
-    forgetSong() {
-      session += 1
-      song.stop()
-    },
-    async nowPlaying(netease: boolean): Promise<NowPlaying | undefined> {
-      const current = session
-      const now = await song.read()
-      if (current !== session || !netease || !neteasePlays(await assertions()))
-        return now
-      return { playing: now?.playing ?? false, ...now, netease: true }
-    },
-  }
-}
-
-/** The answer of `pmset -g assertions`: NetEase has its own line while it plays. */
-export const neteasePlays = (output: string | undefined): boolean => output?.includes('NetEase CloudMusic is playing music') === true
 
 /** Whether the text of the file of do-not-disturb says that it is on. No file: off. */
 export const focusOn = (content: string | undefined): boolean => content !== undefined && /^\s*on/.test(content)

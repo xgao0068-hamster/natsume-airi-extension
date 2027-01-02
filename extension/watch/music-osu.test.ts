@@ -12,141 +12,166 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 import { hashOf, parseOsuLine, watchOsuLog } from './osu-log'
-import { createNowPlayingSource, neteasePlays, parseFact, parseNowPlaying, SONG_FIRST_SECONDS, SONG_IDLE_SECONDS, SONG_SILENT_SECONDS } from './system'
+import { createNowPlayingSource, parseFact, parseNowPlaying, SONG_RESTART_SECONDS, SONG_SILENT_SECONDS } from './system'
 import { FakeTime, rig } from './test-support'
 
 const APPLE_MUSIC = 'com.apple.Music'
 const SPOTIFY = 'com.spotify.client'
-const NETEASE = 'com.netease.163music'
 const BROWSER = 'com.example.browser'
 const OSU = 'sh.ppy.osu.lazer'
 
-const flush = () => new Promise<void>(resolve => setImmediate(resolve))
 const front = (bundle?: string) => ({ kind: 'front' as const, ...(bundle ? { bundle } : {}) })
 
 function music(items: DeskItem[] = ['music']) {
   const t = rig({ items })
-  /** Time passes, with the answers of "now playing" in between. */
-  const run = async (seconds: number): Promise<void> => {
-    await flush()
-    for (let left = seconds; left > 0; left -= 0.5) {
-      t.time.advance(0.5)
-      await flush()
-    }
-  }
   return {
     ...t,
-    run,
+    run: (seconds: number) => t.time.advance(seconds),
     open: (...apps: string[]) => t.sense({ kind: 'music', apps }),
-    plays: (track: number, client = APPLE_MUSIC) => t.player.now = { playing: true, client, track },
-    silent: () => t.player.now = { playing: false },
+    plays: (track: number, client = APPLE_MUSIC) => t.player.says({ playing: true, client, track }),
+    silent: () => t.player.says({ playing: false }),
+    /** The message of Apple Music. */
+    note: (playing: boolean) => t.sense({ kind: 'musicNote', playing }),
     events: () => t.of('desk.music').map(message => message.event),
   }
 }
 
 describe('a song', () => {
-  it('starts, changes, pauses, goes on, and stops with its application', async () => {
+  it('starts, changes, pauses, goes on, and stops with its application', () => {
     const t = music()
     t.plays(1)
     t.open(APPLE_MUSIC)
-    await t.run(4)
+    t.run(1)
     expect(t.events()).toEqual(['start'])
+    // Nothing is asked: what the script says is told at once.
     t.plays(2)
-    await t.run(4)
+    expect(t.events()).toEqual(['start', 'change'])
     t.silent()
-    await t.run(6)
+    t.run(4)
     t.plays(2)
-    await t.run(4)
     t.open()
     expect(t.events()).toEqual(['start', 'change', 'pause', 'resume', 'stop'])
+    expect(t.player.listener).toBeUndefined()
   })
 
-  it('a pause needs two looks that say so', async () => {
+  it('pauses three seconds after the player said so, also when it says so again', () => {
     const t = music()
     t.plays(1)
     t.open(APPLE_MUSIC)
-    await t.run(1)
+    t.run(1)
     t.silent()
-    await t.run(3)
-    t.plays(1)
-    await t.run(6)
+    t.run(2)
+    t.silent()
+    t.run(0.5)
     expect(t.events()).toEqual(['start'])
-  })
-
-  it('is not a video: a music application plays it, or the system says that it is music', async () => {
-    const t = music()
-    t.player.now = { playing: true, client: BROWSER, track: 1 }
-    t.open(APPLE_MUSIC)
-    await t.run(10)
-    expect(t.events()).toEqual([])
-    t.player.now = { playing: true, client: BROWSER, music: true, track: 1 }
-    await t.run(4)
-    expect(t.events()).toEqual(['start'])
-  })
-
-  it('is looked for only while a music application runs, and NetEase is asked about only when it runs', async () => {
-    const t = music()
-    t.plays(1)
-    await t.run(20)
-    expect(t.player.asks).toEqual([])
-    t.open(SPOTIFY)
-    await t.run(1)
-    t.open(NETEASE, SPOTIFY)
-    await t.run(4)
-    expect(t.player.asks[0]).toBe(false)
-    expect(t.player.asks.at(-1)).toBe(true)
-  })
-
-  it('keeps one chain of looks, also after messages of Apple Music', async () => {
-    const t = music()
-    t.plays(1)
-    t.open(APPLE_MUSIC)
-    await t.run(1)
-    for (let i = 0; i < 5; i += 1) {
-      t.sense({ kind: 'musicNote', playing: true })
-      await t.run(0.5)
-    }
-    const before = t.player.asks.length
-    await t.run(30)
-    expect(t.player.asks.length - before).toBeLessThanOrEqual(11)
-  })
-
-  it('starts at the message of Apple Music, also when "now playing" cannot be read', async () => {
-    const t = music()
-    t.open(APPLE_MUSIC)
-    await t.run(1)
-    t.sense({ kind: 'musicNote', playing: true })
-    await t.run(1)
-    expect(t.events()).toEqual(['start'])
-    t.sense({ kind: 'musicNote', playing: false })
-    await t.run(4)
+    t.run(0.5)
     expect(t.events()).toEqual(['start', 'pause'])
   })
 
-  it('is not read while a game is in front', async () => {
+  it('goes on over the gap between two songs', () => {
+    const t = music()
+    t.plays(1)
+    t.open(APPLE_MUSIC)
+    t.run(1)
+    t.silent()
+    t.run(2.5)
+    t.plays(2)
+    t.run(10)
+    expect(t.events()).toEqual(['start', 'change'])
+  })
+
+  it('is not a video: a music application plays it, or the system says that it is music', () => {
+    const t = music()
+    t.player.now = { playing: true, client: BROWSER, track: 1 }
+    t.open(APPLE_MUSIC)
+    t.run(10)
+    expect(t.events()).toEqual([])
+    t.player.says({ playing: true, client: BROWSER, music: true, track: 1 })
+    expect(t.events()).toEqual(['start'])
+  })
+
+  it('runs the script only while a music application runs, and starts it once', () => {
+    const t = music()
+    t.run(20)
+    expect(t.player.starts).toBe(0)
+    t.open(SPOTIFY)
+    t.open(APPLE_MUSIC, SPOTIFY)
+    t.run(60)
+    expect(t.player.starts).toBe(1)
+    t.open()
+    expect(t.player.listener).toBeUndefined()
+  })
+
+  it('starts at the message of Apple Music, also when "now playing" cannot be read', () => {
+    const t = music()
+    t.open(APPLE_MUSIC)
+    t.run(1)
+    t.note(true)
+    expect(t.events()).toEqual(['start'])
+    t.note(false)
+    t.run(3)
+    expect(t.events()).toEqual(['start', 'pause'])
+  })
+
+  it.each(['message first', 'script first'])('takes the message of Apple Music and the line of the script in either order: %s', (order) => {
+    const t = music()
+    t.player.now = { playing: false }
+    t.open(APPLE_MUSIC)
+    t.run(1)
+    const both = (playing: boolean): void => {
+      const line = () => t.player.says({ playing, client: APPLE_MUSIC, track: 1 })
+      if (order === 'message first') {
+        t.note(playing)
+        t.run(0.5)
+        line()
+      }
+      else {
+        line()
+        t.run(0.5)
+        t.note(playing)
+      }
+    }
+    both(true)
+    expect(t.events()).toEqual(['start'])
+    t.run(10)
+    both(false)
+    // Three seconds after the first of the two that said so, or after the message: never later than that.
+    t.run(3)
+    expect(t.events()).toEqual(['start', 'pause'])
+    both(true)
+    expect(t.events().slice(2)).toHaveLength(1)
+  })
+
+  it.each(['lock', 'suspend', 'game'])('ends the script at once for a %s, and knows the song again after it', (away) => {
     const t = music(['game', 'music'])
     t.plays(1)
     t.open(APPLE_MUSIC)
-    await t.run(1)
-    t.sense(front(OSU))
-    await t.run(12)
-    const asked = t.player.asks.length
-    await t.run(60)
-    expect(t.player.asks).toHaveLength(asked)
+    t.run(1)
+    if (away === 'game')
+      t.sense(front(OSU))
+    else
+      t.system(away as 'lock' | 'suspend')
     expect(t.events()).toEqual(['start', 'stop'])
-    t.sense(front(BROWSER))
-    await t.run(1)
+    expect(t.player.listener).toBeUndefined()
+    t.note(true)
+    t.run(60)
+    expect(t.events()).toEqual(['start', 'stop'])
+    expect(t.player.listener).toBeUndefined()
+    t.note(false)
+    if (away === 'game')
+      t.sense(front(BROWSER))
+    else
+      t.system('unlock')
+    t.run(1)
     expect(t.events()).toEqual(['start', 'stop', 'resume'])
   })
 
   it('passes no title on', () => {
-    const answer = '{"playing":true,"client":"com.apple.Music","title":"SENTINEL","artist":"SENTINEL","track":7}'
-    expect(parseNowPlaying(answer)).toEqual({ playing: true, client: APPLE_MUSIC, track: 7 })
+    const line = '{"playing":true,"client":"com.apple.Music","title":"SENTINEL","artist":"SENTINEL","track":7}'
+    expect(parseNowPlaying(line)).toEqual({ playing: true, client: APPLE_MUSIC, track: 7 })
     expect(parseFact('{"kind":"musicNote","playing":true,"name":"SENTINEL"}')).toEqual({ kind: 'musicNote', playing: true })
     expect(parseNowPlaying('{}')).toBeUndefined()
-    expect(parseNowPlaying(undefined)).toBeUndefined()
-    expect(neteasePlays('   pid 1(x): NetEase CloudMusic is playing music')).toBe(true)
-    expect(neteasePlays('PreventUserIdleSystemSleep 0')).toBe(false)
+    expect(parseNowPlaying('not a line')).toBeUndefined()
   })
 })
 
@@ -194,57 +219,70 @@ describe('the script of "now playing" that stays', () => {
   function source() {
     const time = new FakeTime()
     const started: Array<{ line: (text: string) => void, ended: () => void, killed: boolean }> = []
-    const song = createNowPlayingSource(time, (line, ended) => {
+    const listen = createNowPlayingSource(time, (line, ended) => {
       const script = { line, ended, killed: false }
       started.push(script)
       return () => script.killed = true
     })
-    return { time, started, song }
+    const told: unknown[] = []
+    const listener = (now: unknown) => void told.push(now)
+    return { time, started, listen, listener, told }
   }
 
-  it('is started once, and answers with what it said last', async () => {
+  it('is started once, passes on each line, and is ended without a listener', () => {
     const t = source()
-    const first = t.song.read()
+    t.listen(t.listener)
+    t.listen(t.listener)
     t.started[0]!.line('{"playing":true,"track":7}')
-    expect(await first).toEqual({ playing: true, track: 7 })
-    t.time.advance(3)
-    expect(await t.song.read()).toEqual({ playing: true, track: 7 })
-    t.started[0]!.line('{"playing":false}')
-    expect(await t.song.read()).toEqual({ playing: false })
+    t.started[0]!.line('{}')
+    expect(t.told).toEqual([{ playing: true, track: 7 }, undefined])
     expect(t.started).toHaveLength(1)
+    t.listen(undefined)
+    expect(t.started[0]!.killed).toBe(true)
+    expect(t.time.pending).toBe(0)
   })
 
-  it('says nothing when the script does not answer, and starts it again after it ended', async () => {
+  // It ends by itself after ten minutes, in the middle of a song too.
+  it('is started again after it ended, and says nothing of that when it had said a line', () => {
     const t = source()
-    const first = t.song.read()
-    t.time.advance(SONG_FIRST_SECONDS)
-    expect(await first).toBeUndefined()
-    t.started[0]!.ended()
-    const second = t.song.read()
-    expect(t.started).toHaveLength(2)
-    // A late line of the one that ended is not heard.
+    t.listen(t.listener)
     t.started[0]!.line('{"playing":true}')
-    t.started[1]!.line('{"playing":false}')
-    expect(await second).toEqual({ playing: false })
+    t.started[0]!.ended()
+    t.time.advance(SONG_RESTART_SECONDS)
+    expect(t.started).toHaveLength(2)
+    expect(t.told).toEqual([{ playing: true }])
   })
 
-  it('ends it when nobody asks any more, and when it hangs', () => {
-    const idle = source()
-    void idle.song.read()
-    idle.started[0]!.line('{"playing":false}')
-    idle.time.advance(SONG_IDLE_SECONDS)
-    expect(idle.started[0]!.killed).toBe(true)
-    expect(idle.time.pending).toBe(0)
+  it('says nothing is known when it ends without a line, and tries again', () => {
+    const t = source()
+    t.listen(t.listener)
+    t.started[0]!.ended()
+    expect(t.told).toEqual([undefined])
+    t.time.advance(SONG_RESTART_SECONDS)
+    expect(t.started).toHaveLength(2)
+  })
 
-    const hung = source()
-    void hung.song.read()
-    hung.started[0]!.line('{"playing":true}')
-    for (let second = 0; second < SONG_SILENT_SECONDS; second += 3) {
-      hung.time.advance(3)
-      if (!hung.started[0]!.killed)
-        void hung.song.read()
-    }
-    expect(hung.started[0]!.killed).toBe(true)
+  it('is ended when it hangs, says so, and is started again', () => {
+    const t = source()
+    t.listen(t.listener)
+    t.started[0]!.line('{"playing":true}')
+    t.time.advance(SONG_SILENT_SECONDS - 1)
+    expect(t.started[0]!.killed).toBe(false)
+    t.time.advance(1)
+    expect(t.started[0]!.killed).toBe(true)
+    expect(t.told).toEqual([{ playing: true }, undefined])
+    t.time.advance(SONG_RESTART_SECONDS)
+    expect(t.started).toHaveLength(2)
+  })
+
+  it('is not started again when the listener goes during the wait', () => {
+    const t = source()
+    t.listen(t.listener)
+    t.started[0]!.ended()
+    t.listen(undefined)
+    t.time.advance(SONG_RESTART_SECONDS)
+    expect(t.started).toHaveLength(1)
+    expect(t.time.pending).toBe(0)
   })
 })
 

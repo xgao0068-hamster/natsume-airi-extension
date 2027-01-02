@@ -86,12 +86,10 @@ export interface WatchContext {
   /** Whether the network has a link, and whether a page on the Internet answers. */
   online: () => boolean
   probe: () => Promise<boolean>
-  /** Drop the stream and its last line before the next player session. */
-  forgetSong: () => void
   /** Listens for a beat that holds, and tells `listener` whether it does. Without one: no more. */
   audition: (listener: ((steady: boolean) => void) | undefined) => void
-  /** The system "now playing". `netease`: also ask whether NetEase plays. `undefined` when it cannot be read. */
-  nowPlaying: (netease: boolean, callback: (now: NowPlaying | undefined) => void) => void
+  /** Runs the script of "now playing", and tells `listener` what it says (`undefined`: nothing). Without one: no more. */
+  nowPlaying: (listener: ((now: NowPlaying | undefined) => void) | undefined) => void
   /** The facts of the files in the followed folders. */
   files: FileReader
   /** `/usr/bin/open` with these arguments: show a file in Finder, or bring an application to the front. */
@@ -201,6 +199,8 @@ export interface Watcher {
   nagged?: () => boolean
   /** The main layer said how her window is. */
   main?: () => void
+  /** The screen was locked, or a reason to keep quiet may have come or gone. */
+  flagged?: () => void
   /** Hammerspoon came or went. */
   sender?: () => void
   menu?: (menu: DrawnMenu | undefined) => void
