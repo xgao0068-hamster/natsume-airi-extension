@@ -281,11 +281,14 @@ async function whileSubscribed(machine: Machine, paths: QuietPaths, then: (still
   }
 }
 
-/** The quick check before anything is copied. `true`: the version that runs is before `status`. */
-export async function checkQuiet(machine: Machine, paths: QuietPaths, running: boolean): Promise<boolean> {
+/**
+ * The quick check before anything is copied. `true`: the version that runs is before `status`. Nothing when AIRI
+ * is closed: no version runs.
+ */
+export async function checkQuiet(machine: Machine, paths: QuietPaths, running: boolean): Promise<boolean | undefined> {
   await checkOutside(machine, paths)
   if (!running)
-    return false
+    return
   await socketInode(machine, paths.socketPath)
   await requireOwnSocket(machine, paths)
   await requireChatIdle(paths)
