@@ -1,6 +1,6 @@
 /** A time and a host that the tests of the watchers move by hand. */
 import type { DeskItem } from '../shared/desk'
-import type { HelperResult } from './agenda'
+import type { AgendaLink, AgendaSnapshot, HelperResult } from './agenda'
 import type { Fact } from './context'
 import type { FileFacts, FileReader } from './folders'
 import type { WatchInbound, WatchOutbound } from './messages'
@@ -13,6 +13,7 @@ import type { HelperKind } from './helpers'
 import type { OrcaReply } from '../shared/orca'
 
 import { Japanese } from '../voice/ja'
+import { parseSnapshot } from './agenda'
 import { Host } from './host'
 
 /** A local time on a day of November 2026, in seconds. The lines read the local time, so no zone is fixed. */
@@ -117,6 +118,12 @@ export interface FakeAgenda {
   fails: Record<string, string>
   calls: string[][]
   links: string[]
+  /** As the helper does after a change: it sends the lists again, when they are not what it sent. */
+  changed: () => void
+  /** It sends the lists, changed or not: after a wake, or at the change of the day. */
+  push: () => void
+  /** The connection ends. Nothing is sent until `push`, as by the helper that is started next. */
+  gone: () => void
 }
 
 function answer(agenda: FakeAgenda, args: string[]): HelperResult {
@@ -127,17 +134,51 @@ function answer(agenda: FakeAgenda, args: string[]): HelperResult {
     return { ok: false, error }
   if (command === 'auth')
     return { ok: true, data: { reminders: agenda.access, events: agenda.access } }
-  if (command === 'today')
-    return { ok: true, data: { items: agenda.reminders.map(item => ({ ...item })) } }
-  if (command === 'events')
-    return { ok: true, data: agenda.eventData ?? { items: agenda.events.map(item => ({ ...item })) } }
   return { ok: true, data: {} }
+}
+
+/** The helper that stays open, in memory. */
+function connect(agenda: FakeAgenda, heard: (snapshot: AgendaSnapshot | undefined) => void): AgendaLink {
+  const lists = (): string => JSON.stringify({
+    access: { reminders: agenda.access, events: agenda.access },
+    reminders: agenda.reminders,
+    events: agenda.eventData ? agenda.eventData.items : agenda.events,
+  })
+  let sent: string | undefined
+  let down = false
+  agenda.push = () => {
+    down = false
+    sent = lists()
+    heard(parseSnapshot(JSON.parse(sent)))
+  }
+  agenda.changed = () => {
+    if (!down && lists() !== sent)
+      agenda.push()
+  }
+  agenda.gone = () => {
+    down = true
+    heard(undefined)
+  }
+  agenda.push()
+  return {
+    // A command that hangs never answers.
+    run: async (args) => {
+      if (agenda.fails[args[0]!] === 'hang')
+        return new Promise<HelperResult>(() => {})
+      const result = answer(agenda, args)
+      // As the helper: the lists go out again after the reply.
+      if (args[0] === 'complete' || args[0] === 'refresh' || args.includes('--request'))
+        queueMicrotask(agenda.push)
+      return result
+    },
+    close: () => {},
+  }
 }
 
 export function rig(options: RigOptions = {}) {
   const time = new FakeTime(options.now ?? at(10))
   const stored: Stored = { state: { ...options.state }, config: { ...options.config }, ...(options.keep ? { keep: structuredClone(options.keep) } : {}), ...(options.ledger ? { ledger: options.ledger } : {}), ...(options.bots ? { bots: structuredClone(options.bots) } : {}) }
-  const agenda: FakeAgenda = { access: 'full', reminders: [], events: [], fails: {}, calls: [], links: [], ...options.agenda }
+  const agenda: FakeAgenda = { access: 'full', reminders: [], events: [], fails: {}, calls: [], links: [], changed: () => {}, push: () => {}, gone: () => {}, ...options.agenda }
   const sent: Array<WatchOutbound & { time: number }> = []
   const net = { online: true, up: true, probes: 0 }
   let saves = 0
@@ -217,8 +258,7 @@ export function rig(options: RigOptions = {}) {
       return output.answer
     },
     random: () => chance.value,
-    // A command that hangs never answers.
-    eventsHelper: async args => agenda.fails[args[0]!] === 'hang' ? new Promise<HelperResult>(() => {}) : answer(agenda, args),
+    connectHelper: heard => connect(agenda, heard),
     openLink: link => void agenda.links.push(link),
     ...(options.orca ? { orca: options.orca } : {}),
     copy: async (text) => {
@@ -227,7 +267,12 @@ export function rig(options: RigOptions = {}) {
       return mac.copies
     },
   })
-  const handle = (message: WatchInbound): void => host.handle(message)
+  const handle = (message: WatchInbound): void => {
+    // The helper tells a change at once, so a tick never sees what is older.
+    if (message.type === 'desk.tick')
+      agenda.changed()
+    host.handle(message)
+  }
   const of = <T extends WatchOutbound['type']>(type: T) => sent.filter((message): message is Extract<WatchOutbound, { type: T }> & { time: number } => message.type === type)
   let idle = 0
   let locked = false

@@ -6,13 +6,11 @@
  * times with the clock, so a sleep of the Mac cannot make a line late. What is done with is in the ledger.
  */
 import type { CardOffer } from '../../shared/choices'
-import type { DoneEntry } from '../../shared/desk'
 import type { Reminder } from '../agenda'
 import type { WatchContext, Watcher } from '../context'
 
-import { parseReminders } from '../agenda'
+import { AUTH_TIMEOUT_MS, READ_TIMEOUT_MS } from '../agenda'
 import { fingerprint, SWEEP_SECONDS } from '../ledger'
-import { createFeed } from './agenda-feed'
 
 /** You picked "later": said once more after this long. */
 export const SNOOZE_SECONDS = 10 * 60
@@ -23,7 +21,6 @@ export const CARD_SECONDS = 60
 export const HOLD_SECONDS = 30 * 60
 export const HOLD_GRACE_SECONDS = 10
 export const REPLAY_DELAY_SECONDS = 2
-export const REPLAY_WAIT_SECONDS = 5
 export const WAKE_DELAY_SECONDS = 8
 export const AWAY_SECONDS = 300
 export const FAIL_LINE = '没标上，等会儿自己点一下吧。'
@@ -31,23 +28,6 @@ export const FAIL_LINE = '没标上，等会儿自己点一下吧。'
 const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'apps', 'typing', 'fullscreen'])
 
 const mark = (item: Reminder): string => fingerprint('r', item.id, item.due ?? 0)
-
-/** The items of `list` that a fresh read still has and that are still due, each once. */
-export function stillDue(items: readonly Reminder[] | undefined, list: readonly Reminder[], now: number): Reminder[] {
-  const out: Reminder[] = []
-  const seen = new Set<string>()
-  for (const item of list) {
-    const current = items
-      ? items.find(other => other.id === item.id && other.due !== undefined && !other.allDay
-        && other.due === item.due && other.due <= now)
-      : item
-    if (current && !seen.has(current.id)) {
-      seen.add(current.id)
-      out.push(current)
-    }
-  }
-  return out
-}
 
 const bodyOf = (list: readonly Reminder[]): string => list.length === 1 ? list[0]!.title : `${list[0]!.title} 等 ${list.length} 件`
 
@@ -57,13 +37,11 @@ export function createReminders(ctx: WatchContext): Watcher {
   const armed = new Set<string>()
   /** Being said, held, or waiting for you. */
   const busy = new Set<string>()
-  // Ledger merges replace entries. Only the exact snooze created here belongs to us.
-  const localSnoozes = new Map<DoneEntry, Reminder>()
-  let checkedAt: number | undefined
   let missed: Reminder[] = []
   let holds: Array<{ until: number, over: () => void }> = []
   /** A line of an old generation says and does nothing any more. */
   let generation = 0
+  let allowed = false
   let alert = ctx.config().reminderAlert
   /** The alert was switched on at this time: nothing older is looked for. */
   let floor = 0
@@ -72,31 +50,24 @@ export function createReminders(ctx: WatchContext): Watcher {
 
   const cancel = (): void => {
     generation += 1
-    localSnoozes.clear()
     armed.clear()
     busy.clear()
     missed = []
     holds = []
     replaying = false
   }
-  const feed = createFeed<Reminder>(ctx, 'reminders', 'today', parseReminders, cancel)
-
-  // Retire stale waits under their original time, never under a replacement time.
-  const resume = (items: Reminder[] | undefined, list: Reminder[]): Reminder[] => {
-    const now = ctx.time.now()
-    const left = stillDue(items, list, now)
-    if (items) {
-      const kept = new Set(left.map(mark))
-      for (const item of list) {
-        const h = mark(item)
-        if (!kept.has(h)) {
-          busy.delete(h)
-          if (!ledger.isDone(h))
-            ledger.done(h, now)
-        }
-      }
+  /** Those with a time. `undefined` while nothing is known. */
+  const timed = (): Reminder[] | undefined => ctx.agenda.snapshot()?.reminders?.filter(item => item.due !== undefined && !item.allDay)
+  /** Of `list`, what still has its time, each once and as it is now. All of it while nothing is known. */
+  const still = (list: readonly Reminder[]): Reminder[] => {
+    const now = timed()
+    const kept = new Map<string, Reminder>()
+    for (const item of list) {
+      const current = now ? now.find(other => mark(other) === mark(item)) : item
+      if (current)
+        kept.set(mark(item), current)
     }
-    return left
+    return [...kept.values()]
   }
 
   const away = (): boolean => ctx.locked() || ctx.idle() > AWAY_SECONDS
@@ -114,13 +85,10 @@ export function createReminders(ctx: WatchContext): Watcher {
     ctx.agenda.log('todo-choice', { why: id })
     if (id === 'done') {
       // The time of the card goes with it: a reminder that was moved or repeats is not touched.
-      ctx.agenda.run(['complete', '--id', item.id, '--due', String(Math.trunc(item.due!))], 15_000, (result) => {
+      ctx.agenda.run(['complete', '--id', item.id, '--due', String(Math.trunc(item.due!))], READ_TIMEOUT_MS, (result) => {
         ctx.agenda.log('todo-done', { why: result.ok ? 'ok' : result.error })
-        if (result.ok)
-          return feed.reload()
-        if (result.error === 'denied')
-          feed.denied()
-        reply(FAIL_LINE)
+        if (!result.ok)
+          reply(FAIL_LINE)
       })
     }
     else if (id === 'later') {
@@ -129,9 +97,6 @@ export function createReminders(ctx: WatchContext): Watcher {
         return
       const now = ctx.time.now()
       ledger.later(h, now, now + SNOOZE_SECONDS)
-      const entry = ledger.get(h)
-      if (entry && feed.ready)
-        localSnoozes.set(entry, item)
       armed.add(h)
     }
   }
@@ -188,14 +153,12 @@ export function createReminders(ctx: WatchContext): Watcher {
         gone = true
       return mine !== generation || notified || gone ? undefined : `到点了：${bodyOf(group)}`
     }
-    const narrow = (items: Reminder[] | undefined): boolean => {
-      const left = resume(items, group)
-      if (left.length === 0)
-        return false
-      group = left
-      for (const item of group)
-        busy.add(mark(item))
-      return true
+    /** Drops what was done, deleted, or moved since. `false`: nothing is left. */
+    const narrow = (): boolean => {
+      const left = still(group)
+      if (left.length > 0)
+        group = left
+      return left.length > 0
     }
     /** The time to hold it is over, and it was not said. */
     const over = (why: string): void => {
@@ -210,13 +173,9 @@ export function createReminders(ctx: WatchContext): Watcher {
           comeBack()
         return
       }
-      feed.read((items) => {
-        if (mine !== generation)
-          return
-        if (!narrow(items))
-          return release()
-        toNotice()
-      })
+      if (!narrow())
+        return release()
+      toNotice()
     }
 
     const body = bodyOf(group)
@@ -224,19 +183,13 @@ export function createReminders(ctx: WatchContext): Watcher {
       key: single ? mark(group[0]!) : 'group',
       voiced: true,
       expire,
-      retext: text,
-      recheck: (done) => {
-        if (!queued)
-          return done(text())
-        // It waited: it may be done, deleted, or moved by now.
-        feed.read((items) => {
-          if (mine === generation && !narrow(items)) {
-            gone = true
-            release()
-            return done(undefined)
-          }
-          done(text())
-        })
+      retext: () => {
+        if (mine === generation && !notified && !narrow()) {
+          gone = true
+          release()
+          return undefined
+        }
+        return text()
       },
       ...(single ? { card: () => cardFor(group[0]!, mine) } : {}),
       fallback: () => ({ title: '到点了', body: bodyOf(group), reminders: true }),
@@ -268,41 +221,25 @@ export function createReminders(ctx: WatchContext): Watcher {
     })
   }
 
-  /** What fell due while you were away, after a fresh read. Words only: the moment for a gesture is over. */
+  /** What fell due while you were away. Words only: the moment for a gesture is over. */
   function comeBack(): void {
-    if (replaying || !alert || missed.length === 0 || away() || gaming())
+    // Without a list it waits: this is tried again each second.
+    if (replaying || !alert || missed.length === 0 || away() || gaming() || !timed())
       return
     replaying = true
     const mine = generation
     ctx.time.after(REPLAY_DELAY_SECONDS, () => {
       if (mine !== generation)
         return
-      if (!alert || away() || gaming()) {
-        replaying = false
+      replaying = false
+      if (!alert || away() || gaming() || !timed())
         return
-      }
-      let settled = false
-      let stop: (() => void) | undefined
-      const go = (items: Reminder[] | undefined): void => {
-        if (settled)
-          return
-        settled = true
-        stop?.()
-        if (mine !== generation)
-          return
-        replaying = false
-        if (away() || gaming())
-          return
-        const list = resume(items, missed).filter(item => !ledger.isDone(mark(item)))
-        for (const item of missed)
-          busy.delete(mark(item))
-        missed = []
-        if (list.length > 0)
-          speak(list, undefined)
-      }
-      feed.read(go)
-      if (!settled)
-        stop = ctx.time.after(REPLAY_WAIT_SECONDS, () => go(undefined))
+      const list = still(missed).filter(item => !ledger.isDone(mark(item)))
+      for (const item of missed)
+        busy.delete(mark(item))
+      missed = []
+      if (list.length > 0)
+        speak(list, undefined)
     })
   }
 
@@ -315,44 +252,13 @@ export function createReminders(ctx: WatchContext): Watcher {
       speak([item], 'agenda')
   }
 
-  /** "Later" is over: a fresh read, then the line once more. */
-  const again = (item: Reminder): void => {
-    const h = mark(item)
-    const mine = generation
-    busy.add(h)
-    feed.read((items) => {
-      if (mine !== generation)
-        return
-      const [current] = resume(items, [item])
-      busy.delete(h)
-      if (current)
-        fire(current)
-    })
-  }
-
   const scan = (now: number): void => {
-    if (!alert || !feed.ready)
+    if (!alert)
       return
-    // A refresh can remove the old time before scan gets to call again().
-    const readAt = feed.confirmedAt
-    if (readAt !== undefined && readAt !== checkedAt) {
-      checkedAt = readAt
-      for (const [entry, item] of localSnoozes) {
-        if (ledger.get(entry.h) !== entry)
-          localSnoozes.delete(entry)
-        else if (readAt > entry.t && !busy.has(entry.h)) {
-          const remaining = resume(feed.items, [item])
-          if (!remaining.length)
-            localSnoozes.delete(entry)
-        }
-      }
-    }
-    for (const item of feed.items ?? []) {
-      if (item.due === undefined || item.allDay)
-        continue
+    for (const item of timed() ?? []) {
       const h = mark(item)
       const entry = ledger.get(h)
-      const at = entry?.again ?? item.due
+      const at = entry?.again ?? item.due!
       if (at > now) {
         armed.add(h)
         continue
@@ -361,20 +267,13 @@ export function createReminders(ctx: WatchContext): Watcher {
         continue
       if (!entry && !armed.has(h) && at <= Math.max(ledger.since, floor, now - SWEEP_SECONDS))
         continue
-      if (entry)
-        again(item)
-      else
-        fire(item)
+      fire(item)
     }
   }
 
   return {
     pulse() {
       const now = ctx.time.now()
-      // Without access, what you put off here is read anew later.
-      if (!feed.ready)
-        localSnoozes.clear()
-      feed.pulse()
       scan(now)
       for (const hold of holds.filter(item => now >= item.until)) {
         holds = holds.filter(item => item !== hold)
@@ -383,8 +282,33 @@ export function createReminders(ctx: WatchContext): Watcher {
       if (missed.length > 0 && !ctx.locked() && ctx.idle() < 30)
         comeBack()
     },
+    listed() {
+      const access = ctx.agenda.snapshot()?.access.reminders
+      if (access === 'full') {
+        allowed = true
+      }
+      else if (access && access !== 'unknown') {
+        if (allowed)
+          cancel()
+        allowed = false
+        return
+      }
+      const now = timed()
+      if (!now)
+        return
+      // What was done, deleted, or moved: a wait or a "later" for the old time is over with it.
+      const marks = new Set(now.map(mark))
+      for (const h of new Set([...armed, ...busy])) {
+        if (marks.has(h))
+          continue
+        armed.delete(h)
+        busy.delete(h)
+        if (ledger.get(h)?.again !== undefined)
+          ledger.done(h, ctx.time.now())
+      }
+    },
     woke() {
-      ctx.time.after(WAKE_DELAY_SECONDS, () => feed.read(() => comeBack()))
+      ctx.time.after(WAKE_DELAY_SECONDS, comeBack)
     },
     gameEnded() {
       gameEndAt = ctx.time.now()
@@ -392,7 +316,7 @@ export function createReminders(ctx: WatchContext): Watcher {
     },
     auth(entity) {
       if (entity === 'reminders')
-        feed.request()
+        ctx.agenda.run(['auth', '--request', '--entity', entity], AUTH_TIMEOUT_MS, () => {})
     },
     configured() {
       const on = ctx.config().reminderAlert
@@ -404,8 +328,8 @@ export function createReminders(ctx: WatchContext): Watcher {
         return
       }
       // What waits, and a "later" that was picked, is over with it.
-      for (const item of feed.items ?? []) {
-        if (item.due !== undefined && ledger.get(mark(item))?.again !== undefined)
+      for (const item of timed() ?? []) {
+        if (ledger.get(mark(item))?.again !== undefined)
           ledger.done(mark(item), ctx.time.now())
       }
       cancel()

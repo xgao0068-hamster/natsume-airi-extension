@@ -1,6 +1,6 @@
 /** What a watcher gets, and what it is asked. Each watcher has its own context, so that one failure stops only it. */
 import type { AgendaEntity, DeskKeep, DeskQuietReason, DeskState, MusicEvent, Notice, OsuCue, OsuCursor, OsuScreen, deskEventNames } from '../shared/desk'
-import type { HelperResult } from './agenda'
+import type { AgendaSnapshot, HelperResult } from './agenda'
 import type { OrcaReply } from '../shared/orca'
 import type { BotsKept } from './bots-state'
 import type { FileReader, Folders } from './folders'
@@ -10,7 +10,7 @@ import type { Flags } from './gate'
 import type { Ledger } from './ledger'
 import type { Morning } from './state'
 import type { CalendarEvent, ClaudeEntry, CommandEntry, Lines } from './lines'
-import type { MissedEvent, SayOptions, Scheduler } from './say'
+import type { SayOptions, Scheduler } from './say'
 import type { DeskConfig } from './settings'
 import type { FailEntry } from './observers/notice'
 import type { OsuLine, OsuRead } from './osu-log'
@@ -33,12 +33,12 @@ export interface Facts {
 
 /** What the watchers of reminders and events get. */
 export interface Agenda {
-  /** Runs the helper. The callback is not called after the watcher stopped. */
+  /** Sends a command to the helper. The callback is not called after the watcher stopped. */
   run: (args: string[], timeoutMs: number, done: (result: HelperResult) => void) => void
+  /** The newest of what the helper sent. `undefined` while there is no helper: nothing is known then. */
+  snapshot: () => AgendaSnapshot | undefined
   /** The reminders and events that are done with. */
   ledger: Ledger
-  /** The permission is there, or is gone. The item is reported as taken only while it is there. */
-  ready: (on: boolean) => void
   notify: (notice: Notice) => void
   openLink: (link: string) => void
   log: (event: string, fields: { kind?: string, why?: string }) => void
@@ -59,8 +59,7 @@ export interface WatchContext {
   flags: () => Flags
   locked: () => boolean
   say: (kind: string, pose: string | undefined, text: string | undefined, options?: SayOptions) => void
-  /** `undefined` when nobody answers in time. */
-  ask: (what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void) => void
+  ask: (what: AskWhat, callback: (facts: Facts | undefined) => void) => void
   /** Whether this kind of small action was done in the last minute. It notes this one. */
   actRecent: (kind: string) => boolean
   /** A gesture without a line, when nothing forbids it and this kind had none in the last minute. */
@@ -101,7 +100,7 @@ export interface WatchContext {
   catchUp: {
     pause: (seconds: number) => void
     release: () => void
-    sortAfterOsu: (options: { wrist: boolean, summary: boolean }) => { bed?: (said: boolean) => void, missed?: Array<string | MissedEvent> }
+    sortAfterOsu: (options: { wrist: boolean, summary: boolean }) => { bed?: (said: boolean) => void, missed?: Array<NonNullable<SayOptions['title']>> }
   }
   /** The lines of the log of osu! since a place. */
   readOsu: (cursor: OsuCursor | undefined) => OsuRead
@@ -162,8 +161,8 @@ export interface Watcher {
   freed?: () => void
   /** You asked for access to this data. */
   auth?: (entity: AgendaEntity) => void
-  /** A command by voice added to the calendar, or was refused. */
-  calendarChanged?: () => void
+  /** The helper sent something new, or is gone. */
+  listed?: () => void
   /** Every 10 seconds, not during a game. `idle` is how long the keyboard and the pointer rest, in seconds. */
   tick?: (idle: number) => void
   /** Another application came to the front. */
@@ -185,7 +184,7 @@ export interface Watcher {
   flagged?: () => void
   menu?: (menu: DrawnMenu | undefined) => void
   /** The events of the calendar, for the greeting and the bedtime line. */
-  events?: (done: (events: CalendarEvent[] | undefined, current?: () => boolean) => void, what: AskWhat) => void
+  events?: (what: AskWhat) => Pick<Facts, 'events' | 'eventsCurrent'>
   /** WeChat is in front, and the line at bedtime may say so. */
   chatting?: () => boolean
   /** The displays that there are now. */

@@ -7,7 +7,6 @@
 import type { WatchContext, Watcher } from '../context'
 
 import { dayKey, firstEvent, inBedWindow, minuteOfDay, parseHM, teaTime } from '../lines'
-import { REFRESH_SECONDS } from './agenda-feed'
 
 /** How long the card of the cup of tea stays, as `W.TEA_TTL` of `sitting.lua`. */
 export const TEA_TTL = 30
@@ -63,7 +62,7 @@ export function createSitting(ctx: WatchContext): Watcher {
     bedTry = now + 60
     const revision = bedRevision
     const today = dayKey(now)
-    ctx.ask('bed', 5, (facts) => {
+    ctx.ask('bed', (facts) => {
       // Keep the original candidate. If it starts during the wait, do not promote the next one.
       const event = firstEvent(facts?.events, now, now + 20 * 3600)
       const text = (): string | undefined => {
@@ -71,7 +70,7 @@ export function createSitting(ctx: WatchContext): Watcher {
         if (revision !== bedRevision || !bedtimeEnabled(at) || dayKey(at, 12) !== day || ctx.state.get('bedDay') === day)
           return undefined
         const current = event && event.start > at && (event.end === undefined || event.end >= event.start)
-          && at >= now && at - now < REFRESH_SECONDS && dayKey(at) === today && facts?.eventsCurrent?.()
+          && dayKey(at) === today && facts?.eventsCurrent?.()
         return ctx.lines.bedtime(at, current ? event : undefined, ctx.tally())
       }
       // As in `sitting.lua`: `retext` makes the words again before they are said, so `bedtime.chat` is not heard.

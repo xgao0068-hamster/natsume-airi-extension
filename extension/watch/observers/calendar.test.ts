@@ -55,14 +55,14 @@ describe('the line before an event', () => {
     const r = await setup()
     await r.step(10 * 60)
     r.agenda.events = [meeting({ link: 'https://example.com/x' })]
+    r.agenda.changed()
     await r.pick('join')
     expect(r.agenda.links).toEqual([])
   })
 
   const short = (end: number) => setup({ start: at(10), end }, { now: at(9, 57), config: { eventLead: 2 } })
 
-  // The helper replies one tick after the reminder becomes due.
-  const offered = at(9, 58) + 1
+  const offered = at(9, 58)
   it.each([at(10, 2), offered + 300])('keeps join but hides later when five minutes reaches or passes %i', async (end) => {
     const r = await short(end)
     await r.step(56)
@@ -91,67 +91,29 @@ describe('the line before an event', () => {
     expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
   })
 
-  it.each(['join', 'later'])('honors %s at second 59 when the read takes two seconds', async (id) => {
+  it.each(['join', 'later'])('honors %s at second 59 of the card', async (id) => {
     const r = await setup()
     await r.step(10 * 60)
     const clicked = r.said()[0]!.time + 59
     await r.step(clicked - r.time.now())
-    const result = r.pick(id)
-    // Advance before the helper promise settles.
-    r.time.advance(2)
-    await result
+    await r.pick(id)
     expect(r.agenda.links).toEqual(id === 'join' ? [LINK] : [])
     expect(r.stored.ledger!.entries[0]?.again).toBe(id === 'later' ? clicked + 300 : undefined)
   })
 
-  it('retries a timeout once and uses the new link', async () => {
+  it.each(['join', 'later'])('does nothing at "%s" when the access is gone', async (id) => {
     const r = await setup()
     await r.step(10 * 60)
-    r.agenda.fails.events = 'timeout'
-    await r.pick('join')
-    expect(r.agenda.links).toEqual([])
-    delete r.agenda.fails.events
-    const link = 'https://zoom.us/j/456'
-    r.agenda.events = [meeting({ link })]
-    await r.step(3)
-    expect(r.agenda.links).toEqual([link])
-  })
-
-  it.each(['timeout', 'denied'])('bounds reads after %s without using cached data', async (error) => {
-    for (const id of ['join', 'later']) {
-      const r = await setup()
-      await r.step(10 * 60)
-      const reads = () => r.agenda.calls.filter(([command]) => command === 'events').length
-      const before = reads()
-      if (error === 'denied')
-        r.agenda.access = 'denied'
-      r.agenda.fails.events = error
-      await r.pick(id)
-      await r.step(35)
-      expect(reads() - before).toBe(error === 'denied' ? 1 : 2)
-      expect(r.agenda.links).toEqual([])
-      expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
-      expect(r.texts()).toHaveLength(1)
-      for (const secret of ['组会', 'zoom', 'pwd'])
-        expect(r.logs()).not.toContain(secret)
-    }
-  })
-
-  it('cancels a pending retry when calendar access is revoked', async () => {
-    const r = await setup()
-    await r.step(10 * 60)
-    r.agenda.fails.events = 'timeout'
-    await r.pick('join')
-    delete r.agenda.fails.events
     r.agenda.access = 'denied'
-    r.handle({ v: 1, type: 'desk.calendar' })
-    const reads = () => r.agenda.calls.filter(([command]) => command === 'events').length
-    const before = reads()
-    await flush()
-    await r.step(3)
+    r.agenda.changed()
+    await r.pick(id)
+    await r.step(35)
     expect(r.host.running).toEqual([])
-    expect(reads()).toBe(before)
     expect(r.agenda.links).toEqual([])
+    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+    expect(r.texts()).toHaveLength(1)
+    for (const secret of ['组会', 'zoom', 'pwd'])
+      expect(r.logs()).not.toContain(secret)
   })
 
   it('rejects later when only the end moves to the requested reminder time', async () => {
@@ -159,11 +121,12 @@ describe('the line before an event', () => {
     await r.step(56)
     expect(r.ids()).toContain('later')
     r.agenda.events = [meeting({ start: at(10), end: r.time.now() + 300 })]
+    r.agenda.changed()
     await r.pick('later')
     expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
   })
 
-  it('rejects join if the updated end is reached while reading', async () => {
+  it('rejects join once the updated end is reached', async () => {
     const r = await setup({ start: at(10, 2) }, { items: ['calendar', 'wechat'], config: { eventLead: 1 } })
     r.wechat(true)
     await r.step(120)
@@ -172,9 +135,9 @@ describe('the line before an event', () => {
     expect(r.ids()).toBe('join,skip')
     expect(r.time.now() + 2 - r.said()[0]!.time).toBeLessThan(60)
     r.agenda.events = [meeting({ start: at(10, 2), end: r.time.now() + 2 })]
-    const result = r.pick('join')
+    r.agenda.changed()
     r.time.advance(2)
-    await result
+    await r.pick('join')
     expect(r.agenda.links).toEqual([])
   })
 
@@ -185,9 +148,10 @@ describe('the line before an event', () => {
       if (id === 'later')
         await r.pick(id)
       if (change === 'denied')
-        r.agenda.fails.events = 'denied'
+        r.agenda.access = 'denied'
       else
         r.agenda.events = change === 'deleted' ? [] : [meeting({ start: at(11) })]
+      r.agenda.changed()
       if (id === 'join')
         await r.pick(id)
       await r.step(320)
@@ -259,10 +223,13 @@ describe('the line before an event', () => {
   })
 
   it.each(['join', 'later'])('allows only join after the start while the card is live (%s)', async (id) => {
-    const r = await setup({ start: at(10, 2) }, { config: { eventLead: 1 } })
-    await r.step(115)
+    // Half a second before the tick: the card then outlives the start by half a second.
+    const start = at(10, 2) - 0.5
+    const r = await setup({ start }, { config: { eventLead: 1 } })
+    await r.step(114)
+    r.time.advance(0.5)
     expect(r.ids()).toBe('join,later,skip')
-    expect(r.time.now()).toBe(at(10, 2))
+    expect(r.time.now()).toBe(start)
     expect(r.time.now() - r.said()[0]!.time).toBeLessThan(60)
     await r.pick(id)
     expect(r.agenda.links).toEqual(id === 'join' ? [LINK] : [])
@@ -315,13 +282,13 @@ describe('the line before an event', () => {
     expect(second.texts()).toEqual([])
   })
 
-  it('does not read the calendar during a game', async () => {
+  it('asks the helper for nothing by itself', async () => {
     const r = await setup()
     r.main({ game: true })
-    const reads = () => r.agenda.calls.filter(([command]) => command === 'events').length
-    const before = reads()
     await r.step(400)
-    expect(reads()).toBe(before)
+    r.main({})
+    await r.step(900)
+    expect(r.agenda.calls).toEqual([])
   })
 
   it('writes no title, link, or host into the log', async () => {
@@ -340,16 +307,19 @@ describe('after a command by voice added to the calendar, or was refused', () =>
     await r.step(2)
   }
 
-  it('reads it at once, and says the line of an event that starts soon', async () => {
+  it('is not needed for an event that was added: the helper tells it by itself', async () => {
     const r = await setup()
     r.agenda.events.push(soon)
-    // By itself it is read only after five minutes.
-    await r.step(30)
-    expect(r.texts()).toEqual([])
-    await told(r)
+    await r.step(2)
     expect(r.texts()).toHaveLength(1)
     expect(r.texts()[0]).toContain('面谈')
-    expect(r.agenda.calls.some(args => args.includes('--request'))).toBe(false)
+    expect(r.agenda.calls).toEqual([])
+  })
+
+  it('asks the helper to read again, and never for access', async () => {
+    const r = await setup()
+    await told(r)
+    expect(r.agenda.calls).toEqual([['refresh']])
   })
 
   it('keeps the state of a calendar that may only be written or is refused, and gives the item back', async () => {
@@ -357,12 +327,10 @@ describe('after a command by voice added to the calendar, or was refused', () =>
       const r = await setup()
       expect(r.host.running).toEqual(['calendar'])
       r.agenda.access = access
-      const reads = r.agenda.calls.filter(([command]) => command === 'events').length
       await told(r)
       expect(r.host.running, access).toEqual([])
       expect(r.of('desk.running').at(-1)!.items, access).toEqual([])
       expect(r.of('desk.log'), access).toContainEqual(expect.objectContaining({ event: 'events-access', why: access }))
-      expect(r.agenda.calls.filter(([command]) => command === 'events'), access).toHaveLength(reads)
       expect(r.agenda.calls.some(args => args.includes('--request')), access).toBe(false)
       // The meeting of 10:20 is not said any more: its list is gone.
       await r.step(15 * 60)
@@ -370,26 +338,15 @@ describe('after a command by voice added to the calendar, or was refused', () =>
     }
   })
 
-  it('takes the item and reads at once when the access came meanwhile', async () => {
-    // Not `setup`: it gives the helper its own answers.
+  it('takes the item at once when the access came meanwhile', async () => {
+    // Not `setup`: it gives the helper its own lists.
     const r = await agendaRig({ items: ['calendar'], agenda: { access: 'denied', events: [soon] } })
     expect(r.host.running).toEqual([])
     r.agenda.access = 'full'
     r.handle({ v: 1, type: 'desk.calendar' })
     await r.step(1)
     expect(r.host.running).toEqual(['calendar'])
-    expect(r.agenda.calls.filter(([command]) => command === 'events')).toHaveLength(1)
-    // The line takes one more look, and is said at once.
     await r.step(5)
-    expect(r.texts()).toHaveLength(1)
-  })
-
-  it('takes no access away when the helper does not answer about the permission', async () => {
-    const r = await setup()
-    r.agenda.fails.auth = 'timeout'
-    r.agenda.events.push(soon)
-    await told(r)
-    expect(r.host.running).toEqual(['calendar'])
     expect(r.texts()).toHaveLength(1)
   })
 })
@@ -411,41 +368,25 @@ describe('calendar repeats through the speaker', () => {
     expect(r.agenda.links.length).toBe(0)
   }
 
-  it.each(['failed', 'late', 'deleted', 'moved', 'ended', 'all-day', 'gap'])('drops the %s repeat including its card and fallback', async (change) => {
+  it.each(['deleted', 'moved', 'ended', 'all-day', 'gap'])('drops the %s repeat including its card and fallback', async (change) => {
     const r = await scheduled()
     await r.step(300)
-    const reads = () => r.agenda.calls.filter(([command]) => command === 'events').length
-    const before = reads()
-    if (change === 'failed') {
-      r.agenda.events = []
-      r.agenda.fails.events = 'timeout'
-    }
     if (change === 'deleted')
       r.agenda.events = []
     if (change === 'moved')
       r.agenda.events = [meeting({ start: at(11) })]
     if (change === 'ended')
-      r.agenda.events = [meeting({ end: r.time.now() + 1 })]
+      r.agenda.events = [meeting({ end: r.time.now() })]
     if (change === 'all-day')
       r.agenda.events = [meeting({ allDay: true })]
     if (change === 'gap')
       r.handle({ v: 1, type: 'desk.spent', kind: 'download' })
-    if (change === 'late') {
-      // Run the speaker's timeout before delivering the helper's successful promise.
-      r.idle(5)
-      r.time.advance(6)
-      expect(r.logs()).toContain('late')
-      await flush()
-    }
-    else {
-      await r.step(1)
-    }
+    await r.step(1)
     if (change === 'gap') {
       expect(r.logs()).toContain('turn')
       r.agenda.events = []
     }
     await r.step(40)
-    expect(reads() - before).toBe(change === 'gap' ? 2 : 1)
     silent(r)
     expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
   })
@@ -466,13 +407,13 @@ describe('calendar repeats through the speaker', () => {
     expect([r.said().length, restarted.said().length]).toEqual([1, 0])
   })
 
-  it.each(['join', 'later'])('discards a pending %s read when permission changes', async (id) => {
+  it.each(['join', 'later'])('discards "%s" when the permission was taken back', async (id) => {
     const r = await setup()
     await r.step(600)
-    const picking = r.pick(id)
     r.agenda.access = 'denied'
     r.handle({ v: 1, type: 'desk.calendar' })
-    await picking
+    await flush()
+    await r.pick(id)
     await r.step(310)
     silent(r)
     expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
@@ -493,18 +434,6 @@ describe('calendar repeats through the speaker', () => {
     expect(ledger.entries.filter(entry => entry.again !== undefined)).toEqual(other)
   })
 
-  it('does not replay a held repeat when the post-game read fails', async () => {
-    const r = await scheduled()
-    r.main({ game: true })
-    await r.step(310)
-    expect(r.logs()).toContain('hold')
-    r.agenda.fails.events = 'timeout'
-    r.main({ game: false })
-    await r.step(80)
-    silent(r)
-    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
-  })
-
   it('keeps a valid repeat across ordinary restart', async () => {
     const r = await scheduled()
     const restarted = await setup({}, { now: r.time.now(), ledger: structuredClone(r.stored.ledger) })
@@ -516,9 +445,11 @@ describe('calendar repeats through the speaker', () => {
   })
 
   it.each([300.501, 301, 301.5, 302])('leaves a full polling interval before the end at +%f', async (duration) => {
-    const end = at(9, 58) + 1 + duration
+    const end = at(9, 58) + duration
     const r = await setup({ start: at(10), end }, { now: at(9, 57), config: { eventLead: 2 } })
-    await r.step(56)
+    await r.step(55)
+    // The tick of 09:58, without the second after it.
+    r.idle(5)
     expect(r.ids()).toBe(duration > 301 ? 'join,later,skip' : 'join,skip')
     r.time.advance(0.5)
     await r.pick('later')
@@ -535,66 +466,72 @@ describe('calendar repeats through the speaker', () => {
   })
 })
 
-describe('bounded recovery for the first calendar alert', () => {
-  it.each(['timeout', 'late', 'twice', 'deleted', 'moved', 'expired', 'denied'])('checks fresh data once more after %s', async (mode) => {
+describe('the calendar as the helper has it now', () => {
+  it.each(['deleted', 'moved', 'ended', 'denied'])('says nothing at the old time of an event that was %s before it', async (change) => {
     const r = await setup()
-    await r.step(595)
-    const reads = () => r.agenda.calls.filter(([command]) => command === 'events').length
-    const before = reads()
-    if (mode !== 'late')
-      r.agenda.fails.events = 'timeout'
-    r.idle(5)
-    if (mode === 'late') {
-      r.time.advance(5.5)
-      expect(r.logs()).toContain('late')
-    }
-    await flush()
-    expect(r.said().length).toBe(0)
-    if (mode !== 'twice')
-      delete r.agenda.fails.events
-    r.agenda.events = [meeting({ link: undefined })]
-    if (mode === 'deleted')
+    await r.step(9 * 60)
+    if (change === 'deleted')
       r.agenda.events = []
-    if (mode === 'moved')
-      r.agenda.events = [meeting({ start: at(11) })]
-    if (mode === 'expired')
-      r.agenda.events = [meeting({ end: r.time.now() + 1 })]
-    if (mode === 'denied') {
+    if (change === 'moved')
+      r.agenda.events = [meeting({ start: at(11), end: at(12) })]
+    if (change === 'ended')
+      r.agenda.events = [meeting({ end: r.time.now() })]
+    if (change === 'denied')
       r.agenda.access = 'denied'
-      r.agenda.fails.events = 'denied'
-    }
-    await r.step(60)
-    expect(reads() - before).toBe(2)
-    const valid = mode === 'timeout' || mode === 'late'
-    expect(r.said().length).toBe(valid ? 1 : 0)
-    expect(r.ids()).toBe(valid ? 'later,skip' : undefined)
-    expect(r.of('desk.notify').length).toBe(0)
-    expect(r.agenda.links.length).toBe(0)
+    await r.step(5 * 60)
+    expect(r.texts()).toEqual([])
   })
 
-  it('replaces a stuck first read and ignores its reply after recovery', async () => {
+  it('says a moved event before its new time', async () => {
     const r = await setup()
-    await r.step(595)
-    r.idle(5)
-    r.agenda.events = [meeting({ link: undefined })]
-    // Both promises settle after the second request has started.
-    r.time.advance(6)
-    await flush()
-    await r.step(30)
-    expect(r.said().length).toBe(1)
-    expect(r.ids()).toBe('later,skip')
+    await r.step(5 * 60)
+    r.agenda.events = [meeting({ start: at(10, 40), end: at(11) })]
+    await r.step(20 * 60)
+    expect(r.said()).toEqual([])
+    await r.step(6 * 60)
+    expect(r.said().map(line => line.time)).toEqual([at(10, 30)])
   })
 
-  it('stops after two speaker deadlines even if both answers arrive later', async () => {
+  it('says each occurrence of a repeating event that was added, one time', async () => {
     const r = await setup()
-    await r.step(595)
-    r.idle(5)
-    r.time.advance(12)
-    await flush()
+    await r.step(15 * 60)
+    r.agenda.events.push(
+      meeting({ id: 'weekly', title: '周会', start: at(10, 40), end: at(10, 50) }),
+      meeting({ id: 'weekly', title: '周会', start: at(11, 40), end: at(11, 50) }),
+    )
+    await r.step(100 * 60)
+    expect(r.texts().filter(text => text.includes('周会'))).toHaveLength(2)
+  })
+
+  it('says the event of the new day when the list of it comes', async () => {
+    const r = await agendaRig({ now: at(23, 55), items: ['calendar'], agenda: { events: [] } })
+    await r.step(6 * 60)
+    r.agenda.events = [meeting({ start: at(0, 10, 3), end: at(0, 30, 3) })]
     await r.step(60)
-    expect(r.of('desk.log').filter(item => item.why === 'late').length).toBe(2)
-    expect(r.said().length).toBe(0)
-    expect(r.stored.ledger!.entries[0]?.again).toBeUndefined()
+    expect(r.texts()).toHaveLength(1)
+  })
+
+  it('does not say after a sleep what was deleted meanwhile', async () => {
+    const r = await setup()
+    r.agenda.events = []
+    await r.sleep(15 * 60)
+    await r.step(5)
+    expect(r.texts()).toEqual([])
+  })
+
+  it('says nothing while the helper is gone, and says it once when the next one tells the list', async () => {
+    const r = await setup()
+    await r.step(9 * 60)
+    r.agenda.gone()
+    await r.step(2 * 60)
+    expect(r.texts()).toEqual([])
+    r.agenda.push()
+    await r.step(60)
+    expect(r.texts()).toHaveLength(1)
+    r.agenda.gone()
+    r.agenda.push()
+    await r.step(60)
+    expect(r.texts()).toHaveLength(1)
   })
 
   it('retires a restored repeat when the new owner observes a denial', async () => {
@@ -611,14 +548,13 @@ describe('bounded recovery for the first calendar alert', () => {
     expect(next.said().length).toBe(0)
   })
 
-  it.each(['launch', 'timeout'])('preserves a pending repeat after an auth helper %s failure', async (error) => {
+  it('keeps a pending repeat while the helper is gone and back', async () => {
     const r = await setup()
     await r.step(600)
     await r.pick('later')
-    r.agenda.fails.auth = error
-    r.handle({ v: 1, type: 'desk.auth', entity: 'events' })
-    await flush()
-    delete r.agenda.fails.auth
+    r.agenda.gone()
+    await r.step(10)
+    r.agenda.push()
     expect(r.host.running).toEqual(['calendar'])
     await r.step(320)
     expect(r.said().length).toBe(2)
