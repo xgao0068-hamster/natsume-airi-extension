@@ -1,26 +1,17 @@
-import type { AiriChatState, BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FacingRefusal, FallEntry, ShowBlocked, SilentReason, StageInbound, StageStats, TriggerName } from '../shared'
-import type { SessionGuardState } from './airi-session-guard'
-import type { CreateSocket } from './channel-client'
+import type { BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FacingRefusal, FallEntry, ShowBlocked, SilentReason, StageInbound, StageStats, TriggerName } from '../shared'
 import type { ControlSocket } from './control-socket'
-import type { PowerEvent, SpawnWatch } from './desk'
 import type { BodyState } from './director'
 import type { PetPart } from './life/petting'
 import type { AccompanyAct } from '../shared/performances'
-import type { OfficialWindow } from './official-windows'
 import type { BeatPermission, DeskQuietReason, Notice, DeskItem } from '../shared/desk'
 import type { MovedItem } from './moved'
-import type { Clock, Logger, Point, Rect, TimerHandle } from './ports'
+import type { Point, Rect, TimerHandle } from './ports'
 import type { SummonState } from './raycast-greet'
 import type { ChatFill } from './airi-chat'
-import type { ChatReadingPorts } from './chat-reading'
 import type { AssistantMessage } from './channel-client'
 import type { ReactionState, ReactionStep } from './reactions'
-import type { SettingsActions, SettingsDeps } from './settings'
-import type { DisplayPort, StageWindowPort } from './stage-window'
-import type { SpawnChild } from './supervisor'
-import type { SpawnListen } from './listen'
-import type { SpawnVoice } from './voice-child'
-
+import type { SettingsActions } from './settings'
+import type { StageWindowPort } from './stage-window'
 import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, STATS_MEASURE_MS, TRIGGER_NAMES } from '../shared'
 import { ACCOMPANY_ACTS, THROW_SPEED } from '../shared/performances'
 import { frameIn } from '../shared/stage-frame'
@@ -40,7 +31,6 @@ import { Roaming } from './life/roaming'
 import { Listen } from './listen'
 import { MouseGate } from './mouse-gate'
 import { ALL_PARTS } from './moved'
-import type { OfficialProbe } from './airi-check'
 import { AiriCheck, AiriCheckRunner } from './airi-check'
 import { ChatReader } from './chat-reading'
 import { OfficialWindowHider } from './official-windows'
@@ -57,7 +47,11 @@ import { PART_STOPPED_NOTICES } from './stop-notices'
 import { BodySupervisor } from './supervisor'
 import { PRIORITY } from './triggers'
 
-const MENU_QUIET = 'menu'
+import type { MainLayerDeps, StartResult } from './main-layer-types'
+import { MENU_QUIET, IDLE_TICK_HZ, AIR_MOTION_INTERVAL_MS } from './main-layer-types'
+
+export type { MainLayerDeps, StartResult } from './main-layer-types'
+
 /** What she does at a step of a turn of speech and at its end (`S.TURNS`, `S.ACTS` of `thin-shell.lua`). */
 const TURN_ACTS: Readonly<Record<string, TriggerName>> = Object.freeze({ listen_start: 'listen', listen_end: 'think', task_started: 'think', confirm_needed: 'waiting' })
 const REACT_ACTS: Readonly<Record<string, TriggerName>> = Object.freeze({ success: 'success', failure: 'failure', unclear: 'unclear' })
@@ -66,134 +60,7 @@ const ECHO_FACES: Readonly<Record<ControlEvent, string>> = Object.freeze({ touch
 /** For this long after an event, that face is not taken: the extension picked its own already. */
 const ECHO_WINDOW_MS = 3000
 const HEAD_LINES = ['……别闹。', '……干什么。', '……在呢。', '嗯？', '……别摸头。'] as const
-
-export interface MainLayerDeps {
-  /** What picks the faces and actions. Each part has a default. */
-  performance?: {
-    random?: () => number
-    hour?: () => number
-    /** The time of day in milliseconds. */
-    wall?: () => number
-    /** Small actions in the idle time. On unless it is `false`. */
-    idle?: boolean
-  }
-  clock: Clock
-  logger: Logger
-  readText: (path: string) => Promise<string>
-  socketPath: string
-  /**
-   * Tells which parts exist. The window does not open without the stage page and its preload
-   * script. The body process starts only when its script exists, so a missing script does not
-   * make a restart loop.
-   */
-  checkAssets: () => Promise<{ stage: boolean, body: boolean }>
-  createStageWindow: (bounds: Rect) => StageWindowPort
-  /** The background processes of the extension, for `measure:cpu`: `ps` does not show their names. */
-  backgroundProcesses?: () => readonly { pid: number, name: string }[]
-  display: DisplayPort
-  listOfficialWindows: () => readonly OfficialWindow[]
-  openOfficialChat?: (current: () => boolean, activateHost: () => void) => Promise<boolean>
-  /** Puts a question into the chat box, without sending it. Only after your click. */
-  fillOfficialChat?: (text: string) => Promise<ChatFill>
-  /** Whether the official chat can answer now (see `airi-chat-state.ts`). Without it the state is unknown. */
-  readOfficialChatState?: () => Promise<AiriChatState>
-  /** What the self-check reads in the official app (see `airi-check.ts`). Without it the pages are not checked. */
-  officialProbe?: OfficialProbe
-  /**
-   * Keeps the selected chat of the official main window from staying empty (see `airi-session-guard.ts`). It
-   * calls `report` with the result of each install, and returns the function that removes the guard.
-   */
-  guardOfficialSession?: (report: (state: SessionGuardState | 'failed') => void) => () => void
-  /**
-   * Calls the callback when a window of the app is shown. It returns the function that stops the watch.
-   * Without it the official window is only looked at on a timer.
-   */
-  watchOfficialWindows?: (callback: () => void) => () => void
-  /** Calls the callback before the app quits. It returns the function that stops the watch. */
-  onQuit?: (callback: () => void) => () => void
-  /** Opens the control socket. The default is the real one. */
-  openControl?: typeof openControlSocket
-  /** Starts the body process. Without it, or without the body script, no body process runs. */
-  spawnBody?: SpawnChild
-  /** Which parts run. The default is all of them. A spec names fewer, to try one alone. */
-  parts?: ReadonlySet<MovedItem>
-  /** Her voice and what goes with it. Without it, none of that runs. */
-  voice?: {
-    /** Tells whether the voice script and the player are there. */
-    checkAssets: () => Promise<boolean>
-    spawn: SpawnVoice
-    settings?: { read: () => Promise<string>, write: (text: string) => Promise<void> }
-  }
-  /** The desktop watchers. Without it, or without the voice, they do not run. */
-  desk?: {
-    /** Tells whether the watch script is there. */
-    checkAssets: () => Promise<boolean>
-    spawn: SpawnWatch
-    watchPower?: (callback: (event: PowerEvent) => void) => () => void
-    watchScreens?: (callback: (ids: number[]) => void) => () => void
-  }
-  /** The settings and their window. Without it there are none. */
-  settings?: SettingsDeps
-  /** Reading an answer of the chat aloud (PRO-1585). It needs her voice. Without it there is only the bubble. */
-  chatReading?: ChatReadingPorts
-  /** Listening (the item `listen`). It needs her voice and the settings. */
-  listen?: {
-    /** Tells whether the listen script and its programs are there. */
-    checkAssets: () => Promise<boolean>
-    spawn: SpawnListen
-    /** Where the places of the vocabulary files are kept. */
-    files: { read: () => Promise<string>, write: (text: string) => Promise<void> }
-    watchPower?: (callback: (event: PowerEvent) => void) => () => void
-    reduceMotion?: () => boolean
-  }
-  /** What the menu of her head needs beside the settings (`menu-own`). Without it Hammerspoon builds it. */
-  menu?: { home: string, open: (args: string[]) => void }
-  /** The official channel. Without it, no client runs. */
-  channel?: {
-    readConfigText: () => Promise<string>
-    createSocket: CreateSocket
-    port?: number
-    extensionVersion?: string
-  }
-  /** How long the stage may take to say it is ready. The default is 5000 ms. */
-  stageReadyTimeoutMs?: number
-  /** Where the size and the place on the Dock are kept between two runs. Without it nothing is kept. */
-  placement?: {
-    path: string
-    writeText: (path: string, text: string) => Promise<void>
-  }
-  /** Where the switch of the greeting for Raycast is kept. Without it she does not greet you. */
-  summon?: { read: () => Promise<string>, write: (text: string) => Promise<void> }
-  /** Where the places that you put her at are kept. Without it she does not go anywhere by herself. */
-  spots?: {
-    path: string
-    writeText: (path: string, text: string) => Promise<void>
-  }
-  /**
-   * Calls the callback when the machine wakes, the screen is unlocked, or the screens change. She goes back
-   * to the Dock edge then. It returns the function that stops the watch.
-   */
-  onSystemEvent?: (callback: (kind: 'wake' | 'unlock' | 'screens') => void) => () => void
-  /** A notification of the system, for when she cannot say a line. `open`: an application that a click opens. */
-  notify?: (notice: Notice) => void
-  /** How long the system has been idle, and whether the screen is locked. It reads nothing else. */
-  readIdle?: () => { seconds: number, locked: boolean }
-  /**
-   * The layer stopped itself, and all of it is closed. `tell`: you did not do it, so you have to be told.
-   * It is not called for `dispose`.
-   */
-  onGaveUp?: (tell: boolean) => void
-}
-
-export type StartResult
-  = | { started: true }
-    | { started: false, reason: 'stage-missing' | 'window-failed' }
-
-/** The tick rates that the main layer asks of the body process. */
-const IDLE_TICK_HZ = 5
 const ACTIVE_TICK_HZ = 60
-/** The air pose is sent at most this often, in milliseconds. The sway of a held body and the pointer for the seat use it too. */
-const AIR_MOTION_INTERVAL_MS = 33
 /** The pointer goes to the body process at most this often while she is held, in milliseconds. About 60 times a second. */
 const DRAG_REPORT_INTERVAL_MS = 16
 /** The place is written this long after the last change, in milliseconds. */
@@ -1180,10 +1047,10 @@ export class MainLayer {
     if (handle !== undefined)
       this.deps.clock.clearTimeout(handle)
   }
-
   // ---------------------------------------------------------------------------
   // The window
   // ---------------------------------------------------------------------------
+
 
   private openWindow(bounds?: Rect): boolean {
     const { logger, clock, display } = this.deps
@@ -1322,10 +1189,10 @@ export class MainLayer {
     // It may have been you, so nothing is told. `show` still brings her back.
     this.giveUp(false)
   }
-
   // ---------------------------------------------------------------------------
   // Messages from the stage
   // ---------------------------------------------------------------------------
+
 
   private handleStageMessage(window: StageWindowPort, raw: unknown): void {
     this.stageMessageType = 'rejected'
@@ -1811,10 +1678,10 @@ export class MainLayer {
     window.setBounds({ ...bounds, x, y })
     return true
   }
-
   // ---------------------------------------------------------------------------
   // Messages to the stage
   // ---------------------------------------------------------------------------
+
 
   /** Ends the `stage-stats` question that waits for the stage, with the account or without one. */
   private statsAsk: ((stats?: StageStats) => void) | undefined
@@ -1883,10 +1750,10 @@ export class MainLayer {
   protected get quietBesidesGame(): boolean {
     return [...this.quietReasons, ...this.deskQuiet].some(reason => reason !== 'game')
   }
-
   // ---------------------------------------------------------------------------
   // The reaction to the official app
   // ---------------------------------------------------------------------------
+
 
   protected clearSpeechTimer(): void {
     if (this.speechTimer !== undefined)
@@ -2046,10 +1913,10 @@ export class MainLayer {
     }
     this.enforceOfficial()
   }
-
   // ---------------------------------------------------------------------------
   // The control socket
   // ---------------------------------------------------------------------------
+
 
   private async startControl(): Promise<void> {
     const open = this.deps.openControl ?? openControlSocket
@@ -2428,10 +2295,10 @@ export class MainLayer {
       this.syncGameMouse()
     }
   }
-
   // ---------------------------------------------------------------------------
   // The body process
   // ---------------------------------------------------------------------------
+
 
   private startBody(): void {
     const spawn = this.deps.spawnBody
@@ -2753,10 +2620,10 @@ export class MainLayer {
       this.director.trigger('shakenOff')
     }
   }
-
   // ---------------------------------------------------------------------------
   // What is kept between two runs, and what makes her go back to the Dock
   // ---------------------------------------------------------------------------
+
 
   protected startBounds(): Rect {
     const primary = this.deps.display.getWorkArea()
@@ -2833,10 +2700,10 @@ export class MainLayer {
         this.director.unlocked()
     }))
   }
-
   // ---------------------------------------------------------------------------
   // The official channel
   // ---------------------------------------------------------------------------
+
 
   private startChannel(): void {
     const channel = this.deps.channel
