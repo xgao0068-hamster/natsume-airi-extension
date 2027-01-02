@@ -4,7 +4,6 @@ import type { AccompanyAct } from '../shared/performances'
 import type { DeskQuietReason, Notice, DeskItem } from '../shared/desk'
 import type { MovedItem } from './moved'
 import type { Point, Rect, TimerHandle } from './ports'
-import type { ChatFill } from './airi-chat'
 import type { SettingsActions } from './settings'
 import type { StageWindowPort } from './stage-window'
 import { ACTION_NAMES, FACE_NAMES, resolveFaceName, stageOutboundChannel, STATS_MEASURE_MS, TRIGGER_NAMES } from '../shared'
@@ -24,12 +23,11 @@ import type { Roaming } from './life/roaming'
 import { Listen } from './listen'
 import { MouseGate } from './mouse-gate'
 import { ALL_PARTS } from './moved'
-import { AiriCheck, AiriCheckRunner } from './airi-check'
+import { AiriCheck } from './airi-check'
 import { OfficialWindowHider } from './official-windows'
 import { errorName, logLine } from './ports'
 import { OwnMenu } from './own-menu'
 import type { RaycastGreeting } from './raycast-greet'
-import { CHAT_NOT_FOUND_TEXT, QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { motionChoice } from '../settings/apply'
 import { beatStatus } from '../settings/beat-status'
 import { Settings } from './settings'
@@ -40,7 +38,7 @@ import { PRIORITY } from './triggers'
 
 import type { MainLayerDeps, StartResult } from './main-layer-types'
 import { MENU_QUIET, IDLE_TICK_HZ } from './main-layer-types'
-import { MainLayerBody } from './main-layer-body'
+import { MainLayerOfficial } from './main-layer-official'
 
 export type { MainLayerDeps, StartResult } from './main-layer-types'
 
@@ -52,18 +50,6 @@ const HEAD_LINES = ['……别闹。', '……干什么。', '……在呢。', 
 const STATS_GRACE_MS = 5000
 /** The window is made again after a crash of its renderer at most this many times in a row. */
 const MAX_RENDERER_RESTARTS = 3
-/**
- * The official character window may not be there yet when the own window is ready, and the official app can
- * show it again at any time. So it is looked at this often for as long as the layer runs, besides the events.
- */
-const OFFICIAL_WATCH_MS = 500
-/**
- * For this long after the first try the window is picked by its look alone. A window that shows up later is
- * taken only with the character title, and the miss is logged once.
- */
-const OFFICIAL_SEARCH_MS = 9000
-/** After a failure of the stage, the official window comes back when no new page is ready in this time. */
-const BLIND_LIMIT_MS = 5000
 /** The faults after which the stage goes on. */
 const MINOR_STAGE_FAULTS: readonly string[] = [
   'page-error',
@@ -94,19 +80,14 @@ const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'texture-de
  * is shown again. `onGaveUp` hears of it. A voice, listen, or watch process that fails for good is told with a
  * notification, and the rest goes on.
  */
-export class MainLayer extends MainLayerBody {
+export class MainLayer extends MainLayerOfficial {
   protected override readonly guard
   protected override readonly hider: OfficialWindowHider
   /** What does not match the official app that runs. */
   protected override readonly airiCheck: AiriCheck
-  /** The hidden official window that was looked at last by the self-check. */
-  private checkedHidden: number | undefined
-  private chatOpening: StageWindowPort | undefined
   /** The questions of Raycast, asked one at a time over the channel. */
   private readonly asks: AskQueue
   private stageReadyTimer: TimerHandle | undefined
-  private officialSince: number | undefined
-  private officialMissLogged = false
   private stopOfficialWatch: (() => void) | undefined
   private stopQuitWatch: (() => void) | undefined
   private controlOpening: Promise<void> | undefined
@@ -661,35 +642,6 @@ export class MainLayer extends MainLayerBody {
       this.act('success')
   }
 
-  /** The self-check waits for the session guard, which waits for the official stores. Nothing waits for the check. */
-  protected startCheck(): void {
-    const probe = this.deps.officialProbe
-    if (!probe)
-      return
-    this.checkRunner = new AiriCheckRunner(probe, this.airiCheck, guardClock(this.deps.clock, this.guard, 'airi-check-timer'))
-    this.checkRunner.startFallback()
-  }
-
-  /** A guard that cannot start or install leaves everything else as it is. */
-  protected startSessionGuard(): void {
-    const { logger } = this.deps
-    try {
-      this.stopSessionGuard = this.deps.guardOfficialSession?.((state) => {
-        const line = logLine('session-guard', { reason: state })
-        if (state === 'installed' || state === 'already' || state === 'stopped')
-          logger.info(line)
-        else
-          logger.warn(line)
-        this.airiCheck.sessionGuard(state)
-        if (state !== 'stopped')
-          void this.checkRunner?.run()
-      })
-    }
-    catch (error) {
-      logger.warn(logLine('session-guard', { reason: errorName(error) }))
-    }
-  }
-
   /** The same as the `show` command. It is for a layer that `show` started: a kept setting may hide her. */
   show(): void {
     this.handleCommand({ v: 1, type: 'show' })
@@ -866,17 +818,6 @@ export class MainLayer extends MainLayerBody {
     this.armBlindTimer()
   }
 
-  /** The official window is hidden while a new page loads. It comes back when that takes too long. */
-  protected armBlindTimer(): void {
-    if (this.blindTimer !== undefined)
-      return
-    this.blindTimer = this.deps.clock.setTimeout(this.guard('blind-limit', () => {
-      this.blindTimer = undefined
-      if (!this.disposed && !this.stageReady && this.effectiveVisible())
-        this.hider.restore()
-    }), BLIND_LIMIT_MS)
-  }
-
   private handleWindowClosed(window: StageWindowPort): void {
     if (this.disposed || window !== this.window)
       return
@@ -1042,62 +983,6 @@ export class MainLayer extends MainLayerBody {
       this.handleStageFailure(window, 'stage-fault')
   }
 
-  /** Opens the settings window. The self-check is read again, so that what you see is of now. */
-  protected openSettings(): boolean {
-    void this.checkRunner?.run()
-    return this.settings?.open() ?? false
-  }
-
-  /** Shows the official chat window. When it is not there, the bubble says how to open it. */
-  protected async openChat(): Promise<boolean> {
-    const open = this.deps.openOfficialChat
-    if (open) {
-      const window = this.window
-      if (!window || this.chatOpening === window)
-        return false
-      this.chatOpening = window
-      const current = () => !this.disposed && this.stageReady && this.window === window
-      const activateHost = () => {
-        if (current())
-          this.supervisor?.send({ v: 1, type: 'body.activate-chat' })
-      }
-      const opened = await open(current, activateHost).catch(() => false)
-      if (this.chatOpening === window)
-        this.chatOpening = undefined
-      if (!current())
-        return false
-      void this.checkRunner?.chatOpened(opened)
-      this.reportChatOpen(opened)
-      return opened
-    }
-    const opened = this.hider.openChat()
-    this.reportChatOpen(opened)
-    return opened
-  }
-
-  /**
-   * Your click after "errors again and again": the chat opens with the question in its box. It is not sent. When
-   * it cannot go in, it is copied for you to paste and she says so. The question is not logged.
-   */
-  protected async askInChat(question: string): Promise<void> {
-    const opened = await this.openChat()
-    const fill = this.deps.fillOfficialChat
-    const result: ChatFill = opened && fill ? await fill(question).catch((): ChatFill => 'missing') : 'missing'
-    this.deps.logger.info(logLine('chat-question', { result }))
-    if (result === 'filled' || this.disposed || !this.desk?.copy(question))
-      return
-    this.choices?.close(true)
-    this.postToStage({ v: 1, type: 'bubble.show', text: result === 'draft' ? QUESTION_DRAFT_TEXT : QUESTION_COPIED_TEXT })
-  }
-
-  private reportChatOpen(opened: boolean): void {
-    this.deps.logger.info(logLine('chat-open', { opened }))
-    if (!opened) {
-      this.choices?.close(true)
-      this.postToStage({ v: 1, type: 'bubble.show', text: CHAT_NOT_FOUND_TEXT })
-    }
-  }
-
   private handleStageReady(window: StageWindowPort): void {
     if (this.stageReady)
       return
@@ -1123,57 +1008,6 @@ export class MainLayer extends MainLayerBody {
     this.watchOfficial()
     if (this.deps.performance?.idle !== false)
       this.director.start()
-  }
-
-  /** Looks at the official window on a timer for as long as the layer runs. */
-  protected watchOfficial(): void {
-    if (this.officialTimer !== undefined || this.disposed)
-      return
-    this.officialTimer = this.deps.clock.setTimeout(this.guard('official-watch', () => {
-      this.officialTimer = undefined
-      this.enforceOfficial()
-      this.watchOfficial()
-    }), OFFICIAL_WATCH_MS)
-  }
-
-  /**
-   * Hides the official character window when it is seen. It does so while the own window is up and should be
-   * seen, and, once the official window was hidden, also while she is hidden by a command.
-   */
-  protected enforceOfficial(): void {
-    if (this.disposed || !this.stageReady)
-      return
-    if (!this.effectiveVisible() && !this.hider.isHiding)
-      return
-    const now = this.deps.clock.now()
-    this.officialSince ??= now
-    const late = now - this.officialSince >= OFFICIAL_SEARCH_MS
-    if (this.hider.hide({ silent: true, titledOnly: late })) {
-      this.checkHiddenWindow()
-      return
-    }
-    if (!late)
-      return
-    // A main window that is not shown, as with `--start-hidden`, leaves nothing to hide and says nothing.
-    if (this.deps.officialProbe?.mainWindow()?.visible)
-      this.airiCheck.set('character-window', 'bad')
-    if (this.officialMissLogged)
-      return
-    this.officialMissLogged = true
-    this.deps.logger.warn(logLine('official-window-not-found'))
-  }
-
-  /** The window that was hidden has to be the one of the official main page. Each hidden window is looked at once. */
-  private checkHiddenWindow(): void {
-    const hidden = this.hider.hiddenId
-    if (hidden === this.checkedHidden)
-      return
-    const main = this.deps.officialProbe?.mainWindow()?.id
-    // Without a main page there is nothing to compare with. It is looked at again on the next tick.
-    if (this.deps.officialProbe && main === undefined)
-      return
-    this.checkedHidden = hidden
-    this.airiCheck.set('character-window', main === undefined || main === hidden ? 'ok' : 'bad')
   }
   // ---------------------------------------------------------------------------
   // Messages to the stage
