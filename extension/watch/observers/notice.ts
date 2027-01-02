@@ -130,8 +130,8 @@ export function createNotice(ctx: WatchContext): Watcher {
     const text = ctx.lines.t(`notice.${which}`, { '时间': hm(now), 'duration': duration(now - runStart!) })
     ctx.say(which, undefined, text, {
       wait: 30,
-      done: (said) => {
-        if (said)
+      done: (outcome) => {
+        if (outcome === 'said')
           ctx.state.set('lateNight', night)
       },
     })
@@ -153,8 +153,8 @@ export function createNotice(ctx: WatchContext): Watcher {
       ctx.say('stuck', undefined, ctx.lines.t('notice.stuck'), {
         click: () => ctx.question(question),
         claimSeconds: CLAIM_SECONDS,
-        done: (said) => {
-          if (said)
+        done: (outcome) => {
+          if (outcome === 'said')
             failAsked(fails, result.tty, ctx.time.now())
         },
       })

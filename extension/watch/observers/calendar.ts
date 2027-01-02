@@ -17,7 +17,6 @@ export const SNOOZE_SECONDS = 5 * 60
 export const LATE_SECONDS = 10 * 60
 export const CARD_SECONDS = 60
 const POLL_SECONDS = 1
-const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'fullscreen'])
 
 const mark = (event: AgendaEvent): string => fingerprint('e', event.id, event.start)
 const expiration = (event: AgendaEvent): number => event.end ?? event.start - 60
@@ -27,8 +26,8 @@ const cardDeadline = (event: AgendaEvent): number => Math.min(expiration(event),
 export function createCalendar(ctx: WatchContext): Watcher {
   const { ledger } = ctx.agenda
   const armed = new Set<string>()
-  /** Being said or held, with the time at which it is over. */
-  const busy = new Map<string, number>()
+  /** Being said, or kept by the speaker. */
+  const busy = new Set<string>()
   let generation = 0
   let allowed = false
 
@@ -118,7 +117,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
     // The line is switched off: it was not said, and can be once it is on again.
     if (line === undefined)
       return
-    busy.set(h, expiration(event))
+    busy.add(h)
     ledger.wait(h, ctx.time.now())
     ctx.say('event', 'agenda', line, {
       key: h,
@@ -136,12 +135,12 @@ export function createCalendar(ctx: WatchContext): Watcher {
         const body = text()
         return body === undefined ? undefined : { title: '日程提醒', body }
       },
-      done: (said, why) => {
-        if (mine !== generation || (!said && HELD.has(why ?? '')))
+      done: (outcome) => {
+        if (mine !== generation)
           return
         busy.delete(h)
         // Without a helper nothing is known: the line waits for the next list.
-        if (said || events())
+        if (outcome === 'said' || outcome === 'notified' || events())
           ledger.done(h, ctx.time.now())
       },
     })
@@ -179,14 +178,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
 
   return {
     pulse() {
-      const now = ctx.time.now()
-      scan(now)
-      for (const [h, until] of busy) {
-        if (now >= until) {
-          busy.delete(h)
-          ledger.done(h, now)
-        }
-      }
+      scan(ctx.time.now())
     },
     listed() {
       const access = ctx.agenda.snapshot()?.access.events
@@ -203,7 +195,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
         return
       // What was deleted, moved, or made a whole day event: a wait or a "later" for it is over.
       const marks = new Set(list.filter(event => !event.allDay).map(mark))
-      for (const h of new Set([...armed, ...busy.keys()])) {
+      for (const h of new Set([...armed, ...busy])) {
         if (marks.has(h))
           continue
         armed.delete(h)

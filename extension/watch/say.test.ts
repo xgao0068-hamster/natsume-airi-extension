@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
+import type { Notice } from '../shared/desk'
 import type { Flags } from './gate'
 import type { Spoken } from './say'
 
@@ -17,6 +18,7 @@ function speaker() {
   const flags: Flags = {}
   const said: Array<Spoken & { at: number }> = []
   const log: string[] = []
+  const notices: Notice[] = []
   const lines = new Lines()
   const way = new Speaker({
     time,
@@ -25,7 +27,7 @@ function speaker() {
     flags: () => flags,
     speak: () => false,
     emit: line => said.push({ ...line, at: time.now() }),
-    notify: () => {},
+    notify: notice => void notices.push(notice),
     log: (event, fields) => log.push([event, fields.kind, fields.why].filter(Boolean).join(' ')),
   })
   /** As the host does it: a game that ends brings what was kept. */
@@ -37,7 +39,7 @@ function speaker() {
       way.flush()
   }
   const count = (kind?: string): number => said.filter(line => kind === undefined || line.kind === kind).length
-  return { time, way, flags, said, log, lines, game, count }
+  return { time, way, flags, said, log, notices, lines, game, count }
 }
 
 describe('what is kept during a game and said after it', () => {
@@ -241,6 +243,89 @@ describe('the gap between two lines', () => {
     t.flags.fullscreen = true
     t.way.say('meal', undefined, 'SENTINEL')
     expect(t.log).toEqual(['say outBack', 'hold meal fullscreen'])
+  })
+})
+
+describe('the one outcome of a line', () => {
+  const NOTICE: Notice = { title: '到点了', body: '交报告' }
+  const outcomes = () => {
+    const done: string[] = []
+    return { done, options: { done: (outcome: string) => void done.push(outcome) } }
+  }
+
+  it('comes only when a kept line ended, not when it is kept', () => {
+    const t = speaker()
+    const { done, options } = outcomes()
+    t.game(true)
+    t.way.say('sit', undefined, t.lines.sit(50), options)
+    expect(done).toEqual([])
+    t.game(false)
+    t.time.advance(10)
+    expect(done).toEqual(['said'])
+  })
+
+  it('is "replaced" for a line that still waits when a newer one of its kind comes', () => {
+    const t = speaker()
+    const { done, options } = outcomes()
+    t.flags.busy = true
+    t.way.say('sit', undefined, t.lines.sit(50), options)
+    t.way.say('sit', undefined, t.lines.sit(55))
+    expect(done).toEqual(['replaced'])
+    t.flags.busy = false
+    t.time.advance(100)
+    expect(done).toEqual(['replaced'])
+  })
+
+  it('is "replaced" for a kept line that a newer one of its kind takes the place of', () => {
+    const t = speaker()
+    const { done, options } = outcomes()
+    t.game(true)
+    t.way.say('sit', undefined, t.lines.sit(50), options)
+    t.way.say('sit', undefined, t.lines.sit(55))
+    expect(done).toEqual(['replaced'])
+    expect(t.way.held).toBe(1)
+  })
+
+  it('is "notified" for a line that was kept too long and has a notification, and "expired" without one', () => {
+    const t = speaker()
+    const notified = outcomes()
+    const expired = outcomes()
+    t.flags.wechat = true
+    t.way.say('todo', undefined, '到点了', { ...notified.options, fallback: () => NOTICE })
+    t.way.say('sit', undefined, t.lines.sit(50), expired.options)
+    t.time.advance(1799)
+    t.way.expire()
+    expect([notified.done, expired.done]).toEqual([[], []])
+    t.time.advance(1)
+    t.way.expire()
+    expect([notified.done, expired.done]).toEqual([['notified'], ['expired']])
+    expect(t.notices).toEqual([NOTICE])
+    expect(t.way.held).toBe(0)
+  })
+
+  it('is "refused" at once for a reminder during a study round, which is not kept', () => {
+    const t = speaker()
+    const { done, options } = outcomes()
+    t.flags.studying = true
+    t.way.say('todo', undefined, '到点了', options)
+    expect(done).toEqual(['refused'])
+    expect(t.way.held).toBe(0)
+    t.way.say('sit', undefined, t.lines.sit(50))
+    expect(t.way.held).toBe(1)
+  })
+
+  it('lets the catch-up go on at once when a newer line takes the place of the one that waits', () => {
+    const t = speaker()
+    t.game(true)
+    t.way.say('battery10', 'akimbo', t.lines.battery(10))
+    t.way.say('sit', undefined, t.lines.sit(50))
+    t.flags.busy = true
+    t.game(false)
+    t.time.advance(3)
+    t.way.say('battery10', 'akimbo', t.lines.battery(10), { force: true })
+    t.flags.busy = false
+    t.time.advance(15)
+    expect([t.count('battery10'), t.count('sit')]).toEqual([1, 1])
   })
 })
 

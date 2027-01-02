@@ -253,6 +253,7 @@ export class Host {
           this.locked = message.locked
         this.idle = message.idle
         this.screenLocked = message.locked
+        this.speaker.expire()
         this.each(watcher => watcher.pulse?.())
         return
       case 'desk.auth':
@@ -507,11 +508,12 @@ export class Host {
       flags: () => this.flags(),
       locked: () => this.locked,
       say: (kind, pose, text, options: SayOptions = {}) => {
-        const { done, retext, title, card, fallback, click } = options
+        const { done, kept, retext, title, card, fallback, click } = options
         this.speaker.say(kind, pose, text, {
           ...options,
           ...(click ? { click: () => void guarded(click) } : {}),
-          ...(done ? { done: (said, why) => void guarded(() => done(said, why)) } : {}),
+          ...(done ? { done: (outcome, why) => void guarded(() => done(outcome, why)) } : {}),
+          ...(kept ? { kept: why => void guarded(() => kept(why)) } : {}),
           ...(retext ? { retext: () => guarded(retext) } : {}),
           ...(typeof title === 'function' ? { title: () => guarded(title) } : {}),
           ...(card

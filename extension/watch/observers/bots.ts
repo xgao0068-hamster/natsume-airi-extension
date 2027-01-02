@@ -3,8 +3,9 @@
  * open. She says one line when an item needs your decision or was done; several make one line. A click on her
  * after it opens Orca. Without a bot in the settings, nothing is started.
  *
- * What the gate refuses is kept here, not by the speaker, and is tried again after the next read. When full
- * screen or a quiet application is left, that read comes at once.
+ * The speaker keeps a line that cannot be said now, and it is counted again when it is said. What is not said
+ * yet stays in the kept file, so a restart does not lose it. When full screen or a quiet application is left,
+ * the next read comes at once.
  *
  * A title can be in the bubble. It is never logged, never kept in a file, and never spoken: the voice has two
  * fixed sentences. The names of the bots and servers are not logged either.
@@ -58,8 +59,15 @@ export function createBots(ctx: WatchContext): Watcher {
   const titles = new Map<string, string>()
   let reading = false
   let online = true
-  /** What the gate refused at the last try. */
-  let refused: ReadonlySet<string> | undefined
+  /** The line that the speaker has now, by its kind. */
+  let queued: 'botAsk' | 'botDone' | undefined
+  /** A line with an older number says nothing any more. */
+  let newest = 0
+
+  const retire = (): void => {
+    newest += 1
+    queued = undefined
+  }
 
   const current = (): BotTarget[] => {
     const text = ctx.config().orcaBots
@@ -166,30 +174,48 @@ export function createBots(ctx: WatchContext): Watcher {
     ctx.bots.set(kept)
   }
 
-  /** One line for all that waits. What the gate refuses now stays, and is tried after the next read. */
-  const speak = (): void => {
+  /** What is read and not said yet. */
+  const waiting = (): Found[] => {
     const kept = ctx.bots.get()
-    const found: Found[] = current().flatMap((target) => {
+    return current().flatMap((target) => {
       const bot = targetKey(target)
       return (kept[bot]?.pending ?? []).map(entry => ({ ...entry, bot }))
     })
-    const only = found[0]
-    if (!only) {
-      refused = undefined
+  }
+
+  const kindOf = (found: readonly Found[]): 'botAsk' | 'botDone' => found.some(entry => entry.kind === 'ask') ? 'botAsk' : 'botDone'
+
+  /** One line for all that waits. */
+  const speak = (): void => {
+    let told = waiting()
+    if (told.length === 0)
       return
+    const kind = kindOf(told)
+    if (queued === kind)
+      return
+    retire()
+    const mine = newest
+    queued = kind
+    /** Counted again when it is said. `undefined` while a read runs: it is said anew after it. */
+    const line = (): string | undefined => {
+      told = waiting()
+      const only = told[0]
+      if (mine !== newest || reading || !only || kindOf(told) !== kind)
+        return undefined
+      const asks = told.filter(entry => entry.kind === 'ask').length
+      const title = told.length === 1 ? titles.get(titleKey(only.bot, only.uid)) : undefined
+      return botsLine(asks, told.length - asks, title)
     }
-    const keys = found.map(entry => `${titleKey(entry.bot, entry.uid)}\n${entry.kind}`)
-    const asks = found.filter(entry => entry.kind === 'ask').length
-    const title = found.length === 1 ? titles.get(titleKey(only.bot, only.uid)) : undefined
-    ctx.say(asks > 0 ? 'botAsk' : 'botDone', asks > 0 ? 'akimbo' : 'giggle', botsLine(asks, found.length - asks, title), {
-      japanese: asks > 0 ? ASK_JAPANESE : DONE_JAPANESE,
+    ctx.say(kind, kind === 'botAsk' ? 'akimbo' : 'giggle', line(), {
+      japanese: kind === 'botAsk' ? ASK_JAPANESE : DONE_JAPANESE,
       click: () => ctx.open(['-a', 'Orca']),
-      // The same again: one refusal is logged and counted, not one at every read.
-      again: refused !== undefined && keys.every(key => refused!.has(key)),
-      done: (said) => {
-        refused = said ? undefined : new Set(keys)
-        if (said)
-          settle(found)
+      retext: line,
+      done: (outcome) => {
+        if (mine !== newest)
+          return
+        queued = undefined
+        if (outcome === 'said')
+          settle(told)
       },
     })
   }
@@ -208,22 +234,27 @@ export function createBots(ctx: WatchContext): Watcher {
     step(0)
   }
 
+  /** Reads the bots that are due. */
+  const poll = (): void => {
+    const all = current()
+    if (all.length === 0 || reading || ctx.locked())
+      return
+    const up = ctx.online()
+    // The network came back: nobody waits out a long pause.
+    if (up && !online)
+      due.clear()
+    online = up
+    const now = ctx.time.now()
+    const list = all.filter(target => (due.get(targetKey(target))?.at ?? 0) <= now && (up || target.server === undefined))
+    if (list.length > 0)
+      round(list)
+  }
+
   return {
-    tick() {
-      const all = current()
-      if (all.length === 0 || reading || ctx.locked())
-        return
-      const up = ctx.online()
-      // The network came back: nobody waits out a long pause.
-      if (up && !online)
-        due.clear()
-      online = up
-      const now = ctx.time.now()
-      const list = all.filter(target => (due.get(targetKey(target))?.at ?? 0) <= now && (up || target.server === undefined))
-      if (list.length > 0)
-        round(list)
-    },
+    tick: poll,
     woke() {
+      // What was counted before the sleep is old: the line is made anew after the read.
+      retire()
       const at = ctx.time.now() + BOTS_WAKE_SECONDS
       for (const target of targets)
         due.set(targetKey(target), { at, fails: 0 })
@@ -231,12 +262,13 @@ export function createBots(ctx: WatchContext): Watcher {
     // Something waits to be said: read now, so that what was answered meanwhile is not said. A bot that cannot
     // be read keeps its pause.
     freed() {
-      if (refused === undefined)
+      if (queued === undefined)
         return
       for (const [bot, next] of due) {
         if (next.fails === 0)
           due.set(bot, { ...next, at: ctx.time.now() })
       }
+      poll()
     },
   }
 }
