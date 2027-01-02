@@ -3368,7 +3368,8 @@ describe('the desktop watchers (PRO-1251)', () => {
   })
 
   it('ends a loop of the preview when a line of hers is due, and shows the line (PRO-1633)', async () => {
-    const t = await watched('voice\nreminders\n')
+    // Reminders are taken over only with the card of their buttons.
+    const t = await watched('voice\nchoice\nreminders\n')
     const preview = (t.layer as unknown as { preview: ActionPreview }).preview
     const plays = () => t.win().toStage.filter(message => message.type === 'action.play' && message.preview === true)
     preview.play('action.nod', { speed: 1, loop: true })
