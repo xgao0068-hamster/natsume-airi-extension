@@ -70,6 +70,7 @@ export const DEFAULT_CONFIG: Readonly<DeskConfig> = Object.freeze({
   noticeLate: 2,
   noticeErrors: 3,
   noticeTyping: true,
+  orcaBots: '',
 })
 
 /** The whole configuration that the sender has. What it leaves out is the default. */

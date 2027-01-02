@@ -56,6 +56,8 @@ describe('the manifest of the Raycast extension', () => {
       'unquiet-natsume',
       'run-shortcut',
       'settings-natsume',
+      'background-progress',
+      'heading-out',
     ])
   })
 

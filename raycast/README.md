@@ -19,6 +19,17 @@ stay inside this repository.
 | Ask Natsume | Hands what you typed to the Natsume extension, which asks the official AIRI chat, and shows the answer. | `natsume.sock` |
 | Show, hide, bigger, smaller, home, say, quiet, unquiet | Controls her on the desktop. | `natsume.sock` |
 | Run shortcut | Lists the system shortcuts and runs one. | `/usr/bin/shortcuts` |
+| Background progress | Lists the items of your Orca bots: waiting for you, in progress, waiting, done today. | `orca bot item` |
+| Heading out | One page with all that waits for your decision, and what goes on without you. | `orca bot item` |
+
+## Background progress and heading out
+
+The bots are the ones of the setting "读谁的待办" of the extension (`bot@server`, or `bot` for this Mac). The
+commands read it from the file of the extension (`desk.json` in the `natsume` folder of `Application Support`),
+so they also work while AIRI does not run. They only read: `orca bot item list` and `orca bot item show`, with
+each argument as one entry of a list and no shell, and 15 seconds for one call. A bot that cannot be read is
+named with the reason (no `orca` command, not paired, no such bot, no connection, no answer in time, or an answer
+that cannot be read), and then neither screen says that nothing waits for you. A day turns at 4 o'clock.
 
 ## Ask Natsume
 

@@ -1,3 +1,4 @@
+import type { OrcaFailure } from '../../../extension/shared/orca'
 import type { AskErrorCode, ControlErrorCode } from './errors'
 import type { SessionPhase } from './session'
 import type { ShortcutsErrorCode } from './shortcuts'
@@ -130,3 +131,39 @@ export const ASK_TEXTS = {
   openAiriFailed: '没能打开 AIRI',
   openAiriFailedDetail: '请自己从 Launchpad 或「应用程序」里打开 AIRI。',
 } as const
+
+export const BOARD_ERROR_TEXTS: Record<OrcaFailure, string> = {
+  'no-command': '找不到 orca 命令',
+  'not-paired': '这台 Mac 还没和那台服务器配对',
+  'no-bot': '那边没有这个机器人',
+  'unreachable': '连不上',
+  'timeout': '超过 15 秒没有回应',
+  'bad-reply': '返回的内容看不懂',
+}
+
+export const BOARD_TEXTS = {
+  noTargets: '还没填机器人',
+  noTargetsHint: '打开「夏目设置」，在「桌面陪伴 › 后台的事」里填「机器人名@服务器名」。',
+  loading: '正在读待办…',
+  searchPlaceholder: '搜事项',
+  needs: (count: number) => `要你定 ${count} 件`,
+  needsUnknown: (count: number) => `要你定 至少 ${count} 件（有没读到的）`,
+  noNeeds: '没有要你定的',
+  inProgress: '进行中',
+  waiting: '等待',
+  doneToday: '今天做完的',
+  failed: '没读到',
+  cut: '事项太多，只列了前面一部分。',
+  detail: '看详情',
+  openOrca: '打开 Orca',
+  reload: '重新读',
+  openFailed: '打不开 Orca',
+  goAhead: '没有要你定的，放心走',
+  notSure: '读到的里面没有要你定的，但有没读到的，先别当没事',
+  meanwhile: '你不在时会接着做的',
+  nothingMeanwhile: '没有正在做或在等的事。',
+  recommended: '推荐',
+  latest: '最新一条说明',
+  noNote: '还没有说明。',
+  noteFailed: (why: string) => `说明没读到：${why}。`,
+}

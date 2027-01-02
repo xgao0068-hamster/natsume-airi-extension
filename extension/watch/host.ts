@@ -7,6 +7,7 @@ import type { DeskFlags, DeskItem, DeskKeep, DeskQuietReason, DeskState, OsuCurs
 import type { Helper, HelperKind } from './helpers'
 import type { Japanese } from '../voice/ja'
 import type { RunHelper } from './agenda'
+import type { OrcaReply } from '../shared/orca'
 import type { AskWhat, CacheName, Fact, Facts, WatchContext, Watcher } from './context'
 import type { FileReader } from './folders'
 import type { Flags } from './gate'
@@ -28,6 +29,7 @@ import { Ledger } from './ledger'
 import { Lines } from './lines'
 import { createApps } from './observers/apps'
 import { createBattery } from './observers/battery'
+import { createBots } from './observers/bots'
 import { createCalendar } from './observers/calendar'
 import { createClaude } from './observers/claude'
 import { createFiles } from './observers/files'
@@ -91,6 +93,8 @@ export interface HostDeps {
   openLink: (link: string) => void
   /** Puts a text on the clipboard. `false`: it could not. */
   copy: (text: string) => Promise<boolean>
+  /** Runs `orca`, which only reads. Without it, no bot can be read. */
+  orca?: (args: string[]) => Promise<OrcaReply>
 }
 
 type Main = Omit<Extract<WatchInbound, { type: 'desk.main' }>, 'v' | 'type'>
@@ -210,6 +214,7 @@ export class Host {
       typing: createTyping,
       notice: createNotice,
       morning: createMorning,
+      bots: createBots,
     }
     for (const item of deskItems) {
       if (!items.includes(item))
@@ -688,6 +693,17 @@ export class Host {
       },
       nagged: () => ({ ...this.nag }),
       random: this.deps.random ?? Math.random,
+      orca: (args, done) => {
+        const run = this.deps.orca?.(args) ?? Promise.resolve<OrcaReply>({ ok: false, why: 'no-command' })
+        void run.catch((): OrcaReply => ({ ok: false, why: 'bad-reply' })).then(reply => void guarded(() => done(reply)))
+      },
+      bots: {
+        get: () => this.deps.stored.bots ?? {},
+        set: (kept) => {
+          this.deps.stored.bots = kept
+          this.deps.save()
+        },
+      },
     }
   }
 

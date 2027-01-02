@@ -2,7 +2,7 @@
 import type { DeskConfigPatch } from '../watch/settings'
 import type { Values } from './store'
 
-import { deskConfigSchema, MAX_APP_MODES } from '../shared/desk'
+import { deskConfigSchema, MAX_APP_MODES, MAX_BOTS_CHARS } from '../shared/desk'
 import { effective } from './store'
 
 /** The keys of the config of the watch process. */
@@ -22,6 +22,9 @@ const clip = (text: unknown, chars: number): string => Array.from(String(text)).
 function fit(key: string, value: unknown): unknown {
   if (key === 'bedtime' || key === 'lunch' || key === 'dinner')
     return clip(value, 16)
+  // The limit of the schema counts units, not characters.
+  if (key === 'orcaBots')
+    return String(value).slice(0, MAX_BOTS_CHARS)
   if (key === 'lineOverrides' || key === 'appModes') {
     let entries = Object.entries(value as Record<string, string>)
     entries = key === 'appModes'

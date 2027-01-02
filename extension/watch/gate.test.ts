@@ -142,7 +142,8 @@ describe('the tables of the gate', () => {
     const source = await readFile(join(root, 'extension', 'legacy-fixtures', 'plugins', 'natsume-desktop', 'gate.lua'), 'utf8')
     const table = (name: string) => new RegExp(`G\\.${name} = \\{([\\s\\S]*?)\\}`).exec(source)![1]!.replace(/--[^\n]*/g, '')
     const exempt = [...table('EXEMPT').matchAll(/(\w+) = true/g)].map(match => match[1])
-    expect([...EXEMPT].sort()).toEqual(exempt.sort())
+    // `botAsk` is newer than the plugin (PRO-1638): an item that waits for you is like `claudeWait`.
+    expect([...EXEMPT].sort()).toEqual([...exempt, 'botAsk'].sort())
     const keep = Object.fromEntries([...table('KEEP').matchAll(/(\w+) = (\d+)/g)].map(match => [match[1], Number(match[2])]))
     expect({ ...KEEP }).toEqual(keep)
   })

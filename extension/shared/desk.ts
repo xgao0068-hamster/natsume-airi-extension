@@ -7,7 +7,7 @@ import type { InferOutput } from 'valibot'
 import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, picklist, pipe, record, regex, strictObject, string } from 'valibot'
 
 /** One watcher each. */
-export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch', 'reminders', 'calendar', 'typing', 'notice', 'morning'] as const
+export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch', 'reminders', 'calendar', 'typing', 'notice', 'morning', 'bots'] as const
 export type DeskItem = typeof deskItems[number]
 
 /**
@@ -63,6 +63,7 @@ export const deskQuietReasons = ['meeting', 'dnd', 'game'] as const
 export type DeskQuietReason = typeof deskQuietReasons[number]
 
 export const MAX_APP_MODES = 100
+export const MAX_BOTS_CHARS = 1000
 
 const time = pipe(number(), minValue(0))
 const count = pipe(number(), minValue(0), maxValue(10_000))
@@ -136,6 +137,8 @@ export const deskConfigEntries = {
   noticeTyping: optional(boolean()),
   /** `desktop.lineOverrides`: key to new text, `-` for off. */
   lineOverrides: optional(record(short, pipe(string(), maxLength(300)))),
+  /** `desktop.orcaBots`: the Orca bots whose items she tells of, as `bot@server`. Empty is off. */
+  orcaBots: optional(pipe(string(), maxLength(MAX_BOTS_CHARS))),
 }
 /** The `desktop.*` settings of Hammerspoon that the watchers read. */
 export const deskConfigSchema = strictObject(deskConfigEntries)
