@@ -5,8 +5,7 @@
  * side of such a window sweeps into her.
  *
  * The tracker does not touch the operating system. The host gives it the clock, timers, the window
- * list, and the character, and sends it the events of the system through the `on...` methods. The
- * host also removes the system watchers that `observe` set up when the tracker stops following.
+ * list, and the character, and sends it the events of the system through the `on...` methods.
  *
  * The reasons are short codes for the log. They never contain a window title or an application name.
  */
@@ -64,14 +63,11 @@ export interface CharacterPort {
   pushed: () => void
   /** She goes to the Dock without a fall. */
   toDock: () => void
-  /** Present when the feature "stay on her own desktop" exists. */
-  stay?: { active: () => boolean }
-  /** She is on a desktop that is not in front of the user. Present with `stay`. */
+  /** She is on a desktop that is not in front of the user. Without it she is not. */
   away?: () => boolean
 }
 
 export interface TrackedWindow {
-  /** The frame, read through the accessibility API. */
   frame: () => Rect | undefined
   isFullScreen: () => boolean
 }
@@ -93,20 +89,13 @@ export interface WindowTrackerHost {
   every: (seconds: number, fn: () => void) => Timer
   /** The frame of every visible window, by id. It is read at most once per frame tick. */
   windowFrames: () => ReadonlyMap<number, Rect>
-  /** The window that she stands on, as the accessibility API sees it. */
+  /** The window that she stands on. */
   findWindow: (id: number, pid: number | undefined) => TrackedWindow | undefined
-  /**
-   * Starts the system watchers for the window, its application, the front application, the desktops
-   * and the pointer. The host calls the tracker's `on...` methods. The returned function stops them.
-   */
-  observe: (id: number, pid: number | undefined) => () => void
   say: (line: WindowLine) => void
   log: (event: string, detail?: Record<string, unknown>) => void
 }
 
 export interface WindowTrackerOptions {
-  /** `list` reads the window list. `ax` reads the frame of the accessibility API. Defaults to `list`. */
-  read?: 'list' | 'ax'
   /** Seconds. Defaults to `SETTLE_SECONDS`. */
   settle?: number
   /** A game is running now. The watcher for pushing is off. */
@@ -114,18 +103,19 @@ export interface WindowTrackerOptions {
 }
 
 export type MouseKind = 'down' | 'dragged' | 'up'
-export type WindowEvent = 'destroyed' | 'minimized' | 'moved' | 'resized'
-export type AppEvent = 'hidden' | 'focused-window-changed'
+export type WindowEvent = 'destroyed' | 'moved'
+export type AppEvent = 'hidden'
 
 /** Why the tracker looks at the windows again. */
-export type CheckReason = 'release' | 'window-moved' | 'window-switched' | 'app-activated' | 'space-change' | 'new-window'
+export type CheckReason = 'release' | 'window-moved' | 'app-activated' | 'space-change' | 'new-window'
 
 const FRAME_SECONDS = 1 / 60
 
 interface TrackState {
   id: number | undefined
   win: TrackedWindow | undefined
-  disposers: Array<() => void>
+  /** The safety check of every second. */
+  guard: Timer | undefined
   dragging: boolean
   shaker: Shaker | undefined
   down: boolean
@@ -138,12 +128,11 @@ interface TrackState {
 }
 
 export function createWindowTracker(host: WindowTrackerHost, options: WindowTrackerOptions = {}) {
-  const readMode = options.read ?? 'list'
   const settleSeconds = options.settle ?? SETTLE_SECONDS
   const st: TrackState = {
     id: undefined,
     win: undefined,
-    disposers: [],
+    guard: undefined,
     dragging: false,
     shaker: undefined,
     down: false,
@@ -160,10 +149,6 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
   let awaitingDrag = false
   let pushEnabled = !options.game
 
-  function own(dispose: () => void) {
-    st.disposers.push(dispose)
-  }
-
   function stopUnusedFrames() {
     if (!st.dragging && pushing.id === undefined && frameTimer) {
       frameTimer.stop()
@@ -174,13 +159,8 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
   function stopTrack() {
     st.dragging = false
     stopUnusedFrames()
-    for (const dispose of st.disposers) {
-      try {
-        dispose()
-      }
-      catch {}
-    }
-    st.disposers = []
+    st.guard?.stop()
+    st.guard = undefined
     st.id = undefined
     st.win = undefined
     st.down = false
@@ -190,8 +170,6 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
   }
 
   function readFrame(rows?: ReadonlyMap<number, Rect>): Rect | undefined {
-    if (readMode === 'ax')
-      return st.win?.frame()
     if (st.id === undefined)
       return undefined
     return (rows ?? host.windowFrames()).get(st.id)
@@ -201,16 +179,12 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
     return host.character()?.away?.() ?? false
   }
 
-  function staying(): boolean {
-    return host.character()?.stay?.active() ?? false
-  }
-
   /** She falls. `vx` and `vy` are the velocity that she takes: the velocity of the window when it is shaken. */
   function drop(why: string, line?: WindowLine, vx?: number, vy?: number) {
     const n = host.character()
     if (!n || n.ground().kind !== 'window')
       return stopTrack()
-    host.log('window', { fall: why, staying: staying() || undefined })
+    host.log('window', { fall: why })
     stopTrack()
     n.fall(vx, vy, why === 'window-hidden-after-space-change')
     if (line) {
@@ -232,11 +206,8 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
    * goes full screen. Then "gone" or "covered" may be wrong, so the tracker waits `settle` seconds and
    * looks once more (`again` is true then). A wait that has started is not started again, so the
    * check every second does not push the confirmation back. It returns true when she may fall now.
-   * Without the feature, she follows to the desktop in front, and falls at once.
    */
   function settled(why: CheckReason, again?: boolean): boolean {
-    if (!staying())
-      return true
     if (again)
       return confirmed(why)
     if (st.confirm)
@@ -271,14 +242,14 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
       return drop(why === 'space-change' ? 'window-hidden-after-space-change' : 'window-gone')
     }
     if (ground.seatedByDrag) {
-      const hold = staying() && !again // the seat does not fit: do not fall yet, wait for the confirmation
+      const hold = !again // the seat does not fit: do not fall yet, wait for the confirmation
       const moved = n.windowMoved(here, true, wins, hold)
       if (!moved.ok) {
         if (hold) {
           settled(why)
           return
         }
-        if (again && staying())
+        if (again)
           confirmed(why)
         host.log('window', { fall: moved.reason })
         return stopTrack()
@@ -299,13 +270,9 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
 
   function frameTick(rows?: ReadonlyMap<number, Rect>) {
     const f = readFrame(rows)
-    if (!f) {
-      // An unreadable window may be a desktop switch in progress.
-      // Skip this frame. The check after the release decides.
-      if (staying())
-        return
-      return drop('unreadable')
-    }
+    // An unreadable window may be a desktop switch in progress. Skip this frame: the check after the release decides.
+    if (!f)
+      return
     const t = host.now()
     if (st.last && st.last.t !== undefined && t > st.last.t)
       st.v = [(f.x - st.last.x) / (t - st.last.t), (f.y - st.last.y) / (t - st.last.t)]
@@ -347,9 +314,9 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
       st.dragging = false
       stopUnusedFrames()
       const f = st.id !== undefined ? readFrame() : undefined
-      // While she stays on her own desktop, a seat that does not fit is left to the check below.
+      // A seat that does not fit is left to the check below.
       if (f && !st.spaceCheck && !away())
-        host.character()?.windowMoved(f, true, undefined, staying())
+        host.character()?.windowMoved(f, true, undefined, true)
       host.after(0.2, () => checkCovered('release'))
     }
   }
@@ -390,7 +357,7 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
     frameTimer = host.every(FRAME_SECONDS, () => {
       const follow = st.dragging && !st.spaceCheck && !away()
       let rows: ReadonlyMap<number, Rect> | undefined
-      if (pushing.id !== undefined || (follow && readMode !== 'ax'))
+      if (pushing.id !== undefined || follow)
         rows = host.windowFrames()
       if (follow)
         frameTick(rows)
@@ -445,13 +412,11 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
     st.id = id
     st.win = win
     st.shaker = shaker(3000, 0.5, 2)
-    own(host.observe(id, pid))
     // A safety check every second: a new window may cover her.
-    const timer = host.every(1, () => {
+    st.guard = host.every(1, () => {
       if (!st.down)
         checkCovered('new-window')
     })
-    own(() => timer.stop())
     host.log('window', { stand: id })
   }
 
@@ -478,9 +443,7 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
         return
       if (event === 'destroyed')
         return drop('closed', 'close')
-      if (event === 'minimized')
-        return drop('minimized', 'close')
-      if ((event === 'moved' || event === 'resized') && !st.down) {
+      if (event === 'moved' && !st.down) {
         const g = host.character()?.ground()
         if (!g)
           return
@@ -501,12 +464,9 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
     },
 
     /** A notification of the application of the window that she stands on. */
-    onAppEvent(event: AppEvent) {
-      if (st.id === undefined)
-        return
-      if (event === 'hidden')
-        return drop('app-hidden')
-      host.after(0.15, () => checkCovered('window-switched'))
+    onAppEvent(_event: AppEvent) {
+      if (st.id !== undefined)
+        drop('app-hidden')
     },
 
     /** Another application became the front application. The host leaves out the character's own application. */
@@ -524,15 +484,11 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
       stopPush()
       if (st.id === undefined)
         return
-      const n = host.character()
       st.confirm = undefined
       if (away()) { // The stage is missing from the snapshot.
         st.spaceCheck = undefined
         return
       }
-      // Without the feature she follows to the new desktop, so a window that she jumped on is not here: she falls.
-      if (!n?.ground().seatedByDrag && !staying())
-        return drop('space-change')
       // The watched window may be on another screen, or may be entering full screen. Wait until the
       // switch settles, then calculate again from the visible windows.
       const pending = {}
@@ -572,7 +528,7 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
 
     /** For tests and logs: the window that is followed, and whether the pointer is down. */
     status() {
-      return { id: st.id, down: st.down, read: readMode }
+      return { id: st.id, down: st.down }
     },
   }
 }

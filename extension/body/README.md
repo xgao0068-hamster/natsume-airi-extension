@@ -11,7 +11,7 @@ The body process: window scanning and physics. It runs in an Electron utility pr
 | `ease.ts` | The short move to a new place, so that she does not jump there. |
 | `ground.ts` | The range on a window edge, the follow rule, the shake detector, and the jump between windows. |
 | `window-seat.ts` | The rules for dropping her on a window edge by hand. |
-| `window-rules.ts` | When she may jump up or sit on a video window, and small window helpers. |
+| `window-rules.ts` | Which window covers her, and small window helpers. |
 | `hop.ts` | The jumps that she makes by herself: the speed to leave the ground with, and one jump or two. |
 | `window-tracker.ts` | The follower of the window she stands on. It works through a host interface, so a test can replace the system. |
 | `windows.swift` | Reads visible WindowServer geometry on the current desktop. |
@@ -105,7 +105,7 @@ off, and each must hold for 0.8 seconds without a break (`watchBoard`):
 
 | What | Reason |
 | --- | --- |
-| The window is gone: closed, minimized, or hidden. | `closed`, `app-hidden` |
+| The window is gone: closed or hidden. | `closed`, `app-hidden` |
 | It is gone after a Space switch. | `space-change` |
 | A full-screen window has another size than when she sat. | `left-full-screen` |
 | One window in front covers at least half of the area of hers. | `covered` |

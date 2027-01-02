@@ -737,7 +737,7 @@ export function createCharacter(deps: CharacterDeps) {
     },
     fall(vx = 0, vy = 0, toFloor = false) {
       // Only a window that is gone gives its speed. One that was left on another desktop does not.
-      const gone = trackerWhy === 'closed' || trackerWhy === 'minimized' || trackerWhy === 'app-hidden' || trackerWhy === 'window-gone'
+      const gone = trackerWhy === 'closed' || trackerWhy === 'app-hidden' || trackerWhy === 'window-gone'
       const taken = vx === 0 && vy === 0 && gone ? her.goneSpeed : undefined
       her.goneSpeed = undefined
       if (her.mode === 'stand')
@@ -776,7 +776,6 @@ export function createCharacter(deps: CharacterDeps) {
         standOnDock(['left-window'])
       }
     },
-    stay: { active: () => true },
     away: () => her.away,
   }
 
@@ -808,7 +807,6 @@ export function createCharacter(deps: CharacterDeps) {
         },
       }
     },
-    observe: () => () => {},
     say(line: WindowLine) {
       pending.push(line === 'close' ? 'say-close' : 'say-shake')
       if (her.mode === 'stand')
@@ -819,7 +817,7 @@ export function createCharacter(deps: CharacterDeps) {
         trackerWhy = detail.fall
       deps.log(event, detail)
     },
-  }, { read: 'list', game: false })
+  }, { game: false })
 
   // ---------------------------------------------------------------------------
   // The parts of her that are in their own files
@@ -887,7 +885,7 @@ export function createCharacter(deps: CharacterDeps) {
   // A window that is gone
   // ---------------------------------------------------------------------------
 
-  /** The window that lost its place: closed or minimized, or hidden together with its application. */
+  /** The window that lost its place: closed, or hidden together with its application. */
   function windowGone(id: number, before: readonly WindowRect[], after: ReadonlyMap<number, Rect>) {
     const pid = before.find(w => w.id === id)?.pid
     const mates = before.filter(w => w.id !== id && w.pid !== undefined && w.pid === pid)

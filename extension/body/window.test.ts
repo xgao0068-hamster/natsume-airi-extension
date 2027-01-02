@@ -1,89 +1,13 @@
 import type { Rect, WindowRect } from './geometry'
 import type { CharacterPort, MoveResult, Timer, TrackedWindow, WindowTrackerHost } from './window-tracker'
-import type { ClimbState, ScreenFacts, VideoState } from './window-rules'
 
 import { describe, expect, it } from 'vitest'
 
-import { climbOk, frontFullscreen, newFront, same, videoOk } from './window-rules'
+import { same } from './window-rules'
 import { createWindowTracker } from './window-tracker'
 
 // The cases follow the window spec of the original code, in the same order. The cases of the tracker
 // use a fake host in place of the operating system.
-
-function base(extra: Partial<ClimbState> = {}): ClimbState {
-  return { on: true, ground: 'dock', herIdle: 900, userIdle: 5, now: 100000, ...extra }
-}
-
-describe('jump up by herself', () => {
-  it('full screen follows the window in use: a window on the second screen, a window that fills the second screen, and another screen that is full screen on its own', () => {
-    const main: ScreenFacts = { inFullscreenSpace: true, fullFrame: { x: 0, y: 0, w: 1920, h: 1080 } }
-    const second: ScreenFacts = { inFullscreenSpace: false, fullFrame: { x: 1920, y: 0, w: 1920, h: 1080 } }
-    let f: Rect = { x: 2020, y: 80, w: 700, h: 500 }
-    const check = () => frontFullscreen({
-      frontFrame: f,
-      screenAt: box => (box.x >= 1920 ? second : main),
-      mainScreen: () => main,
-    })
-    expect(check(), 'the main screen is full screen: a small window on the second screen is still a plain window').toBe(false)
-    main.inFullscreenSpace = false
-    second.inFullscreenSpace = true
-    expect(check(), 'the second screen is in a full-screen space').toBe(true)
-    second.inFullscreenSpace = false
-    f = second.fullFrame
-    expect(check(), 'a borderless window on the second screen').toBe(true)
-  })
-
-  it('on, on the Dock, not touched for 10 minutes, the user is at the computer, not jumped this hour: jump', () => {
-    expect(climbOk(base()).ok).toBe(true)
-    expect(climbOk(base({ lastClimb: 100000 - 3600 })).ok).toBe(true)
-  })
-
-  it('the switch is off (the default): no jump', () => {
-    expect(climbOk(base({ on: false }))).toEqual({ ok: false, reason: 'off' })
-  })
-
-  it('touched within 10 minutes, the user is away, jumped within this hour: no jump', () => {
-    expect(climbOk(base({ herIdle: 599 })).ok).toBe(false)
-    expect(climbOk(base({ userIdle: 300 })).ok).toBe(false)
-    expect(climbOk(base({ lastClimb: 100000 - 3599 }))).toEqual({ ok: false, reason: 'climbed-this-hour' })
-  })
-
-  it('a meeting, do-not-disturb, full screen, a game, hidden, busy, not on the Dock any more: no jump', () => {
-    for (const k of ['quiet', 'fullscreen', 'gaming', 'hidden', 'busy'] as const)
-      expect(climbOk(base({ [k]: true })).ok, k).toBe(false)
-    expect(climbOk(base({ ground: 'window' })).ok).toBe(false)
-  })
-})
-
-function vid(extra: Partial<VideoState> = {}): VideoState {
-  return { on: true, video: { playing: true, app: 'com.example.player' }, front: 'com.example.player', ground: 'dock', winId: 7, now: 100000, ...extra }
-}
-
-describe('sit on a video window', () => {
-  it('the front application plays a video, not full screen, she is on the Dock or on another window: go', () => {
-    expect(videoOk(vid()).ok).toBe(true)
-    expect(videoOk(vid({ ground: 'window', onId: 3 })).ok).toBe(true)
-  })
-
-  it('not playing, the one that plays is not in front, full screen, a game, already on it, sat there within 10 minutes: do not go', () => {
-    expect(videoOk(vid({ video: { playing: false, app: 'com.example.player' } })).ok).toBe(false)
-    expect(videoOk(vid({ front: 'com.example.other' })).ok).toBe(false)
-    expect(videoOk(vid({ fullscreen: true })).ok).toBe(false)
-    expect(videoOk(vid({ gaming: true })).ok).toBe(false)
-    expect(videoOk(vid({ ground: 'window', onId: 7 })).ok).toBe(false)
-    expect(videoOk(vid({ seen: 100000 - 599 })).ok).toBe(false)
-    expect(videoOk(vid({ ground: 'card' })).ok).toBe(false)
-  })
-})
-
-describe('glance at a new window', () => {
-  it('only a front window that was not in the last list counts; the first call, with no last list, does not', () => {
-    const wins = [{ id: 9 }, { id: 1 }]
-    expect(newFront(undefined, wins)).toBeUndefined()
-    expect(newFront(new Set([1]), wins)?.id).toBe(9)
-    expect(newFront(new Set([1, 9]), wins)).toBeUndefined()
-  })
-})
 
 describe('the "moved" notice after the release', () => {
   it('within 2 points of the last position read: it is the late notice of the drag, and it does not count; far away: it was moved by the keyboard', () => {
@@ -154,7 +78,6 @@ function fakeHost(n: CharacterPort, win?: TrackedWindow): FakeHost {
       return frames.current
     },
     findWindow: id => (id === 7 ? win : undefined),
-    observe: () => () => {},
     say: () => {},
     log: () => {},
   }
@@ -199,6 +122,8 @@ describe('seat by hand and a desktop switch', () => {
     visible = []
     tracker.onSpaceChange()
     expect(falls).toHaveLength(0)
+    pending[pending.length - 1]!()
+    expect(falls, 'one more look after the switch settled').toHaveLength(0)
     pending[pending.length - 1]!()
     expect(falls, 'she leaves the seat only when the window is gone after the switch').toHaveLength(1)
   })
@@ -262,13 +187,12 @@ interface Standing {
 }
 
 /**
- * She stands on window 7. `stay`: the feature "stay on her own desktop" exists, and it starts with
- * her desktop away from the user. `drag`: she was put there by hand. `fullscreen`: a full-screen seat.
+ * She stands on window 7. `stay`: her desktop is away from the user at the start. `drag`: she was put there by hand. `fullscreen`: a full-screen seat.
  */
 function standing(o: { stay?: boolean, drag?: boolean, fullscreen?: boolean, body?: Rect }): Standing {
   const f: WindowRect = { id: 7, w: 800, h: 700, x: 120, y: 100 }
   const env = {
-    away: true,
+    away: o.stay === true,
     visible: [f] as WindowRect[],
     falls: [] as unknown[],
     pushed: undefined as number | undefined,
@@ -284,7 +208,7 @@ function standing(o: { stay?: boolean, drag?: boolean, fullscreen?: boolean, bod
     body: () => o.body ?? { x: 300, y: 300, w: 120, h: 140 },
     fall: () => { env.falls.push(true) },
     toDock: () => {},
-    ...(o.stay ? { stay: { active: () => true }, away: () => env.away } : {}),
+    away: () => env.away,
   }
   const h = fakeHost(n, idleWindow)
   const tracker = createWindowTracker(h.host)
@@ -326,6 +250,7 @@ function fullscreenSeat(front: WindowRect): number {
   const seat: WindowRect = { id: 7, pid: 4242, x: 0, y: 0, w: 1440, h: 900, opaque: true, stand: true }
   e.visible = [front, seat]
   e.tick()
+  e.settle() // the confirmation
   return e.falls.length
 }
 
@@ -467,14 +392,6 @@ describe('stay on her own desktop', () => {
     expect(e.falls, 'in front and the window is really gone: one confirmation, then she falls').toHaveLength(1)
   })
 
-  it('without the feature: an unreadable window in front of you makes her fall at once, with no wait', () => {
-    const e = standing({ stay: false, drag: true })
-    e.away = false
-    e.visible = []
-    e.tick()
-    expect(e.falls).toHaveLength(1)
-  })
-
   it('switch back and the window is really gone: she falls as usual', () => {
     const e = standing({ stay: true, drag: true })
     e.visible = []
@@ -486,20 +403,6 @@ describe('stay on her own desktop', () => {
     expect(e.falls, 'the check after switching back waits for the desktop to settle').toHaveLength(0)
     e.settle()
     expect(e.falls, 'a second look: the window is still not there, she falls').toHaveLength(1)
-  })
-
-  it('without the feature (she joins all desktops): one that she jumped on by herself falls at once on a desktop switch', () => {
-    const e = standing({ stay: false, drag: false })
-    e.switchSpace()
-    expect(e.falls).toHaveLength(1)
-  })
-})
-
-describe('during a motion preview: no jump up to a window, no jump to a video window', () => {
-  it('while previewing, climbOk and videoOk both refuse, and the reason is previewing', () => {
-    expect(climbOk(base({ preview: true }))).toEqual({ ok: false, reason: 'previewing' })
-    expect(videoOk(vid({ preview: true }))).toEqual({ ok: false, reason: 'previewing' })
-    expect(videoOk(vid({ ground: 'window', onId: 3, preview: true }))).toEqual({ ok: false, reason: 'previewing' })
   })
 })
 
