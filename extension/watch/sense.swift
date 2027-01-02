@@ -283,7 +283,7 @@ private let musicBundles: Set<String> = [
 
 // The browsers, and Bilibili, that can be picked to be followed (`shared/follow-apps.ts`: change both).
 private let followableBundles: Set<String> = [
-    "com.apple.Safari", "com.google.Chrome", "com.microsoft.edgemac", "org.mozilla.firefox",
+    "com.apple.Safari", "com.google.Chrome", "company.thebrowser.dia", "com.microsoft.edgemac", "org.mozilla.firefox",
     "company.thebrowser.Browser", "com.brave.Browser", "com.bilibili.bilibiliPC",
 ]
 

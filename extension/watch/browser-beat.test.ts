@@ -223,6 +223,20 @@ describe('the watcher with a picked browser', () => {
     expect(t.events()).toEqual(['start', 'pause', 'resume'])
   })
 
+  it('looks at Dia only when it is picked, and takes its helper by the application', async () => {
+    const ADDED = 'company.thebrowser.dia'
+    const picked = (id: string): string[] => Object.keys(deskConfig({ 'motion.followApps': { [id]: 'on' } }).followApps ?? {})
+    const t = watch(picked(CHROME))
+    t.plays({ client: 'com.example.helper', parent: ADDED })
+    t.open([ADDED])
+    await t.run(12)
+    expect(t.player.asks).toEqual([])
+    expect(t.trial.asks).toBe(0)
+    t.follow(picked(ADDED))
+    await t.run(4)
+    expect(t.trial.listener).toBeDefined()
+  })
+
   it('takes a helper process of a browser by its application', async () => {
     const t = watch([SAFARI])
     t.plays({ client: 'com.apple.WebKit.GPU', parent: SAFARI })
@@ -291,6 +305,10 @@ describe('the settings and the sources', () => {
   it('reads the running apps and the parent of the player', () => {
     expect(parseFact('{"kind":"music","apps":[],"followable":["com.google.Chrome"]}')).toEqual({ kind: 'music', apps: [], followable: [CHROME] })
     expect(parseNowPlaying('{"playing":true,"client":"a.helper","parent":"com.apple.Safari"}')).toMatchObject({ parent: SAFARI })
+  })
+
+  it('offers Dia after Safari and Chrome', () => {
+    expect(FOLLOW_APPS.map(app => app.name).slice(0, 3)).toEqual(['Safari', 'Chrome', 'Dia'])
   })
 
   it.each(['sense.swift', 'nowplaying.js'])('has the same list in %s', async (file) => {
