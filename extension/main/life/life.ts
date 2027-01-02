@@ -365,7 +365,7 @@ export class Life {
     const { host } = this
     const now = host.clock.now()
     const posture = host.posture()
-    this.energy.update(now, posture === 'sitting' || this.runner.running === 'nap', host.hour())
+    this.energy.update(now, posture === 'sitting' || (this.runner.running === 'nap' && !this.preview), host.hour())
     // The preview has her: no look, no scene, and the quiet does not end what you asked for.
     if (this.preview)
       return

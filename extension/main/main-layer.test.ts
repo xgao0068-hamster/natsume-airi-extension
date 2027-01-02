@@ -4113,6 +4113,20 @@ describe('main layer: the settings', () => {
       expect(t.plays()).toHaveLength(1)
     })
 
+    it('sends what the stage takes at the slowest speed', async () => {
+      const t = await previewing()
+      const sent = (type: string) => t.win().toStage.filter(message => message.type === type)
+      t.page({ act: 'speed', v: 0.25 })
+      t.page({ act: 'play', name: 'face.smile' })
+      expect(sent('expression.set').at(-1)).toMatchObject({ name: 'smile', holdMs: 16_000 })
+      t.page({ act: 'play', name: 'groove.sway' })
+      expect(sent('groove.set').at(-1)).toMatchObject({ move: 'sway', level: 1 })
+      expect(sent('groove.beat').at(-1)).toMatchObject({ beat: { in: 0, period: 2000 } })
+      t.page({ act: 'stop' })
+      expect(sent('groove.set').at(-1)).toMatchObject({ move: 'none', level: 0 })
+      expect(sent('groove.beat').at(-1)).not.toHaveProperty('beat')
+    })
+
     it('stops a loop when the window goes with no word', async () => {
       const t = await previewing()
       t.loopNod()

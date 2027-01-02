@@ -109,6 +109,17 @@ describe('the director while the preview has her (PRO-1633)', () => {
     expect(t.sent.filter(item => item.action === 'shake')).toEqual([{ action: 'shake', rate: 0.5, preview: true }])
   })
 
+  it('does not rest by a nap that the preview shows', () => {
+    const t = setup()
+    t.director.start()
+    t.director.beginPreview()
+    t.director.previewScene({ name: 'nap', label: 'nap', steps: [{ ms: 600_000, face: 'snooze' }] }, 1)
+    t.clock.advance(60_000)
+    const before = t.director.energy
+    t.clock.advance(5 * 60_000)
+    expect(t.director.energy).toBeLessThan(before)
+  })
+
   it('goes on with a scene while she speaks', () => {
     const t = setup()
     t.director.beginPreview()
