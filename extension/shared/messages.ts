@@ -496,7 +496,6 @@ export const FALL_REASONS = [
   'closed',
   'app-hidden',
   'window-gone',
-  'window-hidden-after-space-change',
   'space-change',
   'covered',
   'shaken',

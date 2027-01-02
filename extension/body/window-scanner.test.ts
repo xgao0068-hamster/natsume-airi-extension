@@ -15,7 +15,7 @@ import { startWindowScanner, windowSnapshotChannel } from './window-scanner'
 const front = { id: 1, pid: 10, layer: 0, x: -12, y: 34, w: 300, h: 200 }
 const back = { ...front, id: 2, layer: -1 }
 /** A line of the helper. */
-const scanLine = (windows: object[], down = false) => JSON.stringify({ down, windows })
+const scanLine = (windows: object[], down = false, closed: number[] = []) => JSON.stringify({ closed, down, windows })
 const cleanup: Array<() => void | Promise<void>> = []
 
 afterEach(async () => {
@@ -110,7 +110,7 @@ function simulateHelper(failure: 'throw' | 'spawn' | 'exit' | 'stall' | 'invalid
 
 function simulate(failure: Parameters<typeof simulateHelper>[0]) {
   const helper = simulateHelper(failure)
-  const publish = vi.fn((_windows: WindowSnapshot, _down: boolean) => Date.now())
+  const publish = vi.fn((_windows: WindowSnapshot, _down: boolean, _closed: readonly number[]) => Date.now())
   const fault = vi.fn(() => Date.now())
   const scanner = startWindowScanner('window-helper', publish, fault)
   cleanup.push(scanner.stop)
@@ -134,7 +134,7 @@ describe('scanner retry timing', () => {
     expect(sim.count()).toEqual({ live: 1, peak: 1 })
     expect(sim.fault).toHaveBeenCalledTimes(1)
     // The initial process may publish before its first failure.
-    expect(sim.publish.mock.calls).toEqual(failure === 'one frame' ? [[[back], false], [[front], false]] : [[[front], false]])
+    expect(sim.publish.mock.calls).toEqual(failure === 'one frame' ? [[[back], false, []], [[front], false, []]] : [[[front], false, []]])
     expect(sim.publish.mock.results.at(-1)?.value).toBe(recoveredAt + 200)
     sim.child().close()
     vi.advanceTimersByTime(200)
@@ -219,7 +219,7 @@ describe('scanner retry timing', () => {
     vi.advanceTimersByTime(1000)
     expect(sim.starts).toEqual([0, 201])
     expect(sim.fault).toHaveBeenCalledTimes(1)
-    expect(sim.publish).toHaveBeenCalledExactlyOnceWith([front], false)
+    expect(sim.publish).toHaveBeenCalledExactlyOnceWith([front], false, [])
     sim.scanner.stop()
     expect(sim.count().live).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
@@ -233,7 +233,7 @@ describe('scanner retry timing', () => {
     old.reply(scanLine([back]))
     old.emit('close')
     vi.advanceTimersByTime(200)
-    expect(sim.publish).toHaveBeenCalledExactlyOnceWith([front], false)
+    expect(sim.publish).toHaveBeenCalledExactlyOnceWith([front], false, [])
     sim.scanner.stop()
     sim.child().reply(scanLine([]))
     sim.child().emit('close')
@@ -291,8 +291,8 @@ async function fixture(behavior: string) {
     const directory = __dirname
     const front = ${JSON.stringify(front)}
     const back = ${JSON.stringify(back)}
-    function write(windows, down = false) {
-      process.stdout.write(JSON.stringify({ down, windows }) + '\\n')
+    function write(windows, down = false, closed = []) {
+      process.stdout.write(JSON.stringify({ closed, down, windows }) + '\\n')
     }
     ${behavior}
   `, { mode: 0o755 })
@@ -310,10 +310,10 @@ describe('window snapshots', () => {
     expect(windowSnapshotChannel.parse(' '.repeat(128 * 1024 + 1))).toMatchObject({ ok: false, reason: 'too-large' })
   })
 
-  it('publishes the first snapshot, a new stacking order, moved bounds, a press, a release, and an empty list once each', async () => {
+  it('publishes the first snapshot, a new stacking order, moved bounds, a press, a release, and closed windows once each', async () => {
     const executable = await fixture(`
       const moved = [back, {...front, x: 0}]
-      const snapshots = [[[front, back]], null, [[front, back]], [[back, front]], [moved], [moved, true], [moved], [[]]]
+      const snapshots = [[[front, back]], null, [[front, back]], [[back, front]], [moved], [moved, true], [moved], [[], false, [1, 2]]]
       let index = 0
       readline.createInterface({ input: process.stdin }).on('line', () => {
         const next = snapshots[Math.min(index++, snapshots.length - 1)]
@@ -321,7 +321,7 @@ describe('window snapshots', () => {
         else write(...next)
       })
     `)
-    const publish = vi.fn<(windows: WindowSnapshot, down: boolean) => void>()
+    const publish = vi.fn<(windows: WindowSnapshot, down: boolean, closed: readonly number[]) => void>()
     const fault = vi.fn()
     const scanner = startWindowScanner(executable, publish, fault)
     cleanup.push(scanner.stop)
@@ -330,12 +330,12 @@ describe('window snapshots', () => {
     await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(6), { timeout: 5000 })
     const moved = [back, { ...front, x: 0 }]
     expect(publish.mock.calls).toEqual([
-      [[front, back], false],
-      [[back, front], false],
-      [moved, false],
-      [moved, true],
-      [moved, false],
-      [[], false],
+      [[front, back], false, []],
+      [[back, front], false, []],
+      [moved, false, []],
+      [moved, true, []],
+      [moved, false, []],
+      [[], false, [1, 2]],
     ])
     expect(fault).not.toHaveBeenCalled()
   }, 10_000)
@@ -385,11 +385,11 @@ describe('window snapshots', () => {
         write([front])
       })
     `)
-    const publish = vi.fn<(windows: WindowSnapshot, down: boolean) => void>()
+    const publish = vi.fn<(windows: WindowSnapshot, down: boolean, closed: readonly number[]) => void>()
     const fault = vi.fn()
     const scanner = startWindowScanner(executable, publish, fault)
     cleanup.push(scanner.stop)
-    await vi.waitFor(() => expect(publish).toHaveBeenCalledExactlyOnceWith([front], false), { timeout: 3000 })
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledExactlyOnceWith([front], false, []), { timeout: 3000 })
     expect(fault).toHaveBeenCalledTimes(1)
   })
 
@@ -422,7 +422,7 @@ describe('window snapshots', () => {
     let publish: (windows: WindowSnapshot) => void = () => {}
     let fail: (reportRestart: boolean) => void = () => {}
     const scan: typeof startWindowScanner = (_executable, onChange, onFault) => {
-      publish = windows => onChange(windows, false)
+      publish = windows => onChange(windows, false, [])
       fail = onFault
       return { setRate: () => {}, poke: () => {}, stop: () => {} }
     }
@@ -469,11 +469,51 @@ describe('window snapshots', () => {
     )
   })
 
+  it('takes from the input helper that an application is hidden, and says so with the fall', async () => {
+    const executable = await fixture('')
+    await writeFile(join(dirname(executable), 'natsume-input'), `#!/usr/bin/env node
+      const { writeFileSync } = require('node:fs')
+      const { join } = require('node:path')
+      require('node:readline').createInterface({ input: process.stdin }).on('line', () => {
+        process.stdout.write('{"type":"app-hidden","pid":40,"hidden":true}\\n', () => writeFileSync(join(__dirname, 'told'), ''))
+      })
+    `, { mode: 0o755 })
+    let publish: (windows: WindowSnapshot) => void = () => {}
+    const scan: typeof startWindowScanner = (_executable, onChange) => {
+      publish = windows => onChange(windows, false, [])
+      return { setRate: () => {}, poke: () => {}, stop: () => {} }
+    }
+    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() })
+    const body = startBody(port, executable, scan)
+    cleanup.push(body.stop)
+    const send = (data: Record<string, unknown>) => port.emit('message', { data: { v: 1, ...data } })
+    const frames = () => port.postMessage.mock.calls.map(([message]) => message).filter(message => message.type === 'body.frame')
+    send({
+      type: 'body.world',
+      workArea: { x: 0, y: 25, width: 1440, height: 875 },
+      windowWidth: 200,
+      windowHeight: 300,
+      windowX: 1000,
+      windowY: 380,
+      figure: { x: 40, y: 60, width: 120, height: 238 },
+    })
+    publish([{ id: 4, pid: 40, layer: 0, x: 400, y: 500, w: 600, h: 300 }])
+    send({ type: 'body.grab', x: 700, y: 300 })
+    send({ type: 'body.release', vx: 0, vy: 0, windowX: 600, windowY: 202 })
+    send({ type: 'body.input-panel', windowId: 1, ignore: true })
+    // The helper has written its line. A moment later the body has read it.
+    await vi.waitFor(() => readFile(join(dirname(executable), 'told')), { timeout: 5000 })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    publish([])
+    await vi.waitFor(() => expect(frames().map(frame => frame.fell).filter(Boolean)).toEqual(['app-hidden']), { timeout: 3000 })
+    expect(frames().flatMap(frame => frame.events)).not.toContain('say-close')
+  }, 10_000)
+
   it('forgets the windows when the scanner fails, and takes her from a window to the Dock edge', () => {
     let publish: (windows: WindowSnapshot) => void = () => {}
     let fail: (reportRestart: boolean) => void = () => {}
     const scan: typeof startWindowScanner = (_executable, onChange, onFault) => {
-      publish = windows => onChange(windows, false)
+      publish = windows => onChange(windows, false, [])
       fail = onFault
       return { setRate: () => {}, poke: () => {}, stop: () => {} }
     }

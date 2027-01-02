@@ -8,8 +8,10 @@ import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { boolean, integer, literal, minValue, number, pipe, strictObject } from 'valibot'
 
 import { bodyInboundChannel, bodyOutboundChannel, PROTOCOL_VERSION } from '../shared'
+import { defineChannel } from '../shared/codec'
 import { LineBuffer } from '../main/line-buffer'
 import { startAppWatch } from './app-watch'
 import { createCharacter } from './character'
@@ -17,6 +19,13 @@ import { inSight } from './seen'
 import { IDLE_SCAN_HZ, startWindowScanner } from './window-scanner'
 
 type PanelUpdate = Extract<BodyInbound, { type: 'body.input-panel' }>
+
+/** The input helper says that an application was hidden, or shown again. */
+const appHiddenChannel = defineChannel(
+  'app-hidden',
+  strictObject({ type: literal('app-hidden'), pid: pipe(number(), integer(), minValue(1)), hidden: boolean() }),
+  1024,
+)
 
 /** Connects the scan loop and heartbeat to the utility process port. A test gives its own `scan`. */
 export function startBody(port: ParentPort, executable: string, scan: typeof startWindowScanner = startWindowScanner, watchApps: typeof startAppWatch = startAppWatch) {
@@ -113,6 +122,11 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
           character.onSpaceChange()
           continue
         }
+        const app = line.kind === 'line' ? appHiddenChannel.parse(line.text) : undefined
+        if (app?.ok) {
+          character.onAppHidden(app.value.pid, app.value.hidden)
+          continue
+        }
         const parsed = line.kind === 'line' ? bodyOutboundChannel.parse(line.text) : undefined
         if (parsed?.ok && (parsed.value.type === 'body.pointer' || parsed.value.type === 'body.menu-result' || parsed.value.type === 'body.scroll'))
           send(parsed.value)
@@ -141,12 +155,12 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
 
   scanner = scan(
     executable,
-    (next, down) => {
+    (next, down, closed) => {
       windows = next
       apps?.onSnapshot(next)
       syncPanel()
       tellSeen(ownWindowId === undefined || inSight(next, ownWindowId))
-      character.onSnapshot(next, down)
+      character.onSnapshot(next, down, closed)
     },
     (reportRestart) => {
       windows = undefined

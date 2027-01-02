@@ -4,8 +4,9 @@ import type { WindowSnapshot } from './window-scanner'
 import { describe, expect, it } from 'vitest'
 
 import { capSpeed, createCharacter, SCAN_ACTIVE_HZ, SCAN_IDLE_HZ, SCAN_ON_WINDOW_HZ } from './character'
-import { DRAG_SETTLE_SECONDS } from './character-constants'
+import { DRAG_SETTLE_SECONDS, LOOK_DOWN_SECONDS } from './character-constants'
 import { K } from './physics'
+import { SETTLE_SECONDS } from './window-tracker'
 
 // The numbers of the test world. The stage window is 200 by 300 points. The drawn body is 120 wide, and it
 // starts 60 points below the top of the window and stops 2 points above its bottom, so the box is 240 high and
@@ -555,7 +556,7 @@ describe('the window under her goes away (B10, B11)', () => {
     const t = setup()
     standOnWindow4(t)
     t.env.advance(0.1)
-    t.character.onSnapshot(snapshot([]))
+    t.character.onSnapshot(snapshot([]), false, [4])
     t.env.advance(0.6)
     expect(t.character.status().mode).toBe('air')
     settle(t)
@@ -565,11 +566,12 @@ describe('the window under her goes away (B10, B11)', () => {
     expect(t.last().standingOn).toEqual({ kind: 'dock' })
   })
 
-  it('all the windows of the application go at once (hidden): she falls without a word', () => {
+  it('the application is hidden, with all its windows: she falls without a word', () => {
     const rows: Row[] = [WINDOW_4, { id: 5, pid: 40, x: 100, y: 300, w: 400, h: 300 }]
     const t = setup()
     standOnWindow4(t, rows)
     t.env.advance(0.1)
+    t.character.onAppHidden(40, true)
     t.character.onSnapshot(snapshot([]))
     t.env.advance(0.6)
     expect(t.character.status().mode).toBe('air')
@@ -582,7 +584,7 @@ describe('the window under her goes away (B10, B11)', () => {
     const t = setup()
     standOnWindow4(t, rows)
     t.env.advance(0.1)
-    t.character.onSnapshot(snapshot([rows[1] as Row]))
+    t.character.onSnapshot(snapshot([rows[1] as Row]), false, [4])
     t.env.advance(0.6)
     settle(t)
     expect(t.frames.flatMap(frame => frame.events)).toContain('say-close')
@@ -686,6 +688,101 @@ describe('what counts as a drag', () => {
     show(t, [{ ...WINDOW_4, x: 420 }], false)
     show(t, [{ ...WINDOW_4, x: 420 }], true)
     expect(t.character.status().dragging).toBe(false)
+  })
+})
+
+describe('what became of the window under her', () => {
+  const words = (t: Fixture) => t.frames.flatMap(frame => frame.events).filter(event => event === 'say-close')
+  const reasons = (t: Fixture) => t.frames.flatMap(frame => frame.fell ? [frame.fell] : [])
+
+  /** She stands on window 4, and the next list lacks it. */
+  function gone(closed: number[] = [], hidden = false): Fixture {
+    const t = setup()
+    standOnWindow4(t)
+    t.env.advance(0.1)
+    if (hidden)
+      t.character.onAppHidden(40, true)
+    t.character.onSnapshot(snapshot([]), false, closed)
+    return t
+  }
+
+  it('closed (⌘W, ⌘Q): she looks down at once, falls a beat later, and says the line', () => {
+    const t = gone([4])
+    expect(t.last().events).toContain('ledge-gone')
+    t.env.advance(LOOK_DOWN_SECONDS - 0.05)
+    expect(t.character.status().mode).toBe('stand')
+    t.env.advance(0.1)
+    expect(t.character.status().mode).toBe('air')
+    settle(t)
+    expect(reasons(t)).toEqual(['closed'])
+    expect(words(t)).toHaveLength(1)
+  })
+
+  it('hidden (⌘H on an application with one window): the same beat, and no line', () => {
+    const t = gone([], true)
+    t.env.advance(LOOK_DOWN_SECONDS + 0.05)
+    expect(t.character.status().mode).toBe('air')
+    settle(t)
+    expect(reasons(t)).toEqual(['app-hidden'])
+    expect(words(t)).toEqual([])
+  })
+
+  it('the notice that it is hidden comes after the list: she does not wait the rest of the time', () => {
+    const t = gone()
+    t.env.advance(0.05)
+    t.character.onAppHidden(40, true)
+    t.env.advance(LOOK_DOWN_SECONDS + 0.05)
+    expect(t.character.status().mode).toBe('air')
+    expect(reasons(t)).toEqual(['app-hidden'])
+  })
+
+  it('elsewhere (⌘M, or a window that is only put away): one wait, then she falls without the line', () => {
+    const t = gone()
+    t.env.advance(SETTLE_SECONDS - 0.05)
+    expect(t.character.status().mode).toBe('stand')
+    t.env.advance(LOOK_DOWN_SECONDS + 0.1)
+    expect(t.character.status().mode).toBe('air')
+    settle(t)
+    expect(reasons(t)).toEqual(['window-gone'])
+    expect(words(t)).toEqual([])
+  })
+
+  it('an application that is shown again is not hidden any more', () => {
+    const t = setup()
+    standOnWindow4(t)
+    t.character.onAppHidden(40, true)
+    t.character.onAppHidden(40, false)
+    t.character.onSnapshot(snapshot([]))
+    t.env.advance(LOOK_DOWN_SECONDS + 0.1)
+    expect(t.character.status().mode).toBe('stand')
+  })
+
+  it.each(['before', 'after'] as const)('a change of desktop that is told %s the window goes: to the floor, with no look down and no line', (when) => {
+    const t = setup()
+    standOnWindow4(t)
+    if (when === 'before')
+      t.character.onSpaceChange()
+    t.character.onSnapshot(snapshot([]))
+    if (when === 'after') {
+      t.env.advance(0.1)
+      t.character.onSpaceChange()
+    }
+    t.env.advance(SETTLE_SECONDS + 0.05)
+    expect(t.character.status().mode).toBe('air')
+    settle(t)
+    expect(reasons(t)).toEqual(['space-change'])
+    expect(t.frames.flatMap(frame => frame.events)).not.toContain('ledge-gone')
+    expect(words(t)).toEqual([])
+  })
+
+  it('it is back before the wait ends, as after the way into or out of full screen: she stays', () => {
+    const t = gone()
+    t.character.onSpaceChange()
+    t.env.advance(0.7)
+    t.character.onSnapshot(snapshot([WINDOW_4]))
+    t.env.advance(2)
+    expect(t.character.status()).toMatchObject({ mode: 'stand', ground: { kind: 'window', id: 4 } })
+    expect(reasons(t)).toEqual([])
   })
 })
 
@@ -1081,7 +1178,7 @@ describe('sitting on the top edge of a window (B16)', () => {
     const t = setup()
     sit(t)
     t.env.advance(0.1)
-    t.character.onSnapshot(snapshot([]))
+    t.character.onSnapshot(snapshot([]), false, [WIDE.id])
     t.env.advance(0.6)
     expect(t.character.status().mode).toBe('air')
     expect(t.character.status().sitting).toBeUndefined()
@@ -1409,7 +1506,7 @@ describe('the display that she is on', () => {
     }
     expect(t.last()).toMatchObject({ x: 2000, standingOn: { kind: 'window', windowId: 4 } })
     t.env.advance(1.5)
-    t.character.onSnapshot(snapshot([]))
+    t.character.onSnapshot(snapshot([]), false, [4])
     t.env.advance(1)
     settle(t)
     expect(t.last()).toMatchObject({ x: 2000, y: SECOND_FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' } })
@@ -1677,9 +1774,9 @@ describe('staying on the board of a full-screen window or of one at the top of t
   }
 
   /** Gives a new list after a short time. */
-  function show(t: Fixture, rows: Row[], seconds = 0.1, down = false) {
+  function show(t: Fixture, rows: Row[], seconds = 0.1, down = false, closed: number[] = []) {
     t.env.advance(seconds)
-    t.character.onSnapshot(snapshot(rows), down)
+    t.character.onSnapshot(snapshot(rows), down, closed)
   }
 
   const seated = { mode: 'stand', ground: { kind: 'window', id: 23 }, sitting: { below: true } }
@@ -1750,14 +1847,24 @@ describe('staying on the board of a full-screen window or of one at the top of t
     expect(t.character.status()).toMatchObject(seated)
   })
 
-  it('falls when the window is closed, after the wait', () => {
+  it('falls a beat after the window is closed', () => {
     const t = onFull()
-    show(t, [])
-    t.env.advance(0.7)
+    show(t, [], 0.1, false, [full.id])
+    t.env.advance(LOOK_DOWN_SECONDS - 0.05)
     expect(t.character.status()).toMatchObject(seated)
-    t.env.advance(0.2)
+    t.env.advance(0.1)
     expect(t.character.status().sitting).toBeUndefined()
     expect(reasons(t)).toEqual(['closed'])
+  })
+
+  it('falls without the line when its application is hidden', () => {
+    const t = onFull()
+    t.character.onAppHidden(full.pid!, true)
+    show(t, [])
+    t.env.advance(1)
+    expect(t.character.status().sitting).toBeUndefined()
+    expect(reasons(t)).toEqual(['app-hidden'])
+    expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-close')
   })
 
   it('falls when the window leaves full screen and stays so', () => {
@@ -1806,18 +1913,24 @@ describe('the notice that the window under her is gone', () => {
   const OTHER: Row = { id: 9, pid: 90, x: 0, y: 700, w: 300, h: 190 }
   const noticed = (t: Fixture) => t.frames.filter(frame => frame.events.includes('ledge-gone'))
 
-  it('comes in the wait before the fall', () => {
+  it('comes at once for a closed window, while she still stands', () => {
     const t = setup()
     standOnWindow4(t, [WINDOW_4, OTHER])
-    t.character.onSnapshot(snapshot([OTHER]))
-    t.env.advance(0.1)
-    expect(noticed(t)).toEqual([])
-    t.env.advance(0.1)
+    t.character.onSnapshot(snapshot([OTHER]), false, [4])
     expect(noticed(t)).toHaveLength(1)
-    // She still stands: the fall comes later.
     expect(noticed(t)[0]?.standingOn).toEqual({ kind: 'window', windowId: 4 })
     t.env.advance(1)
     expect(t.frames.some(frame => frame.events.includes('left-window'))).toBe(true)
+    expect(noticed(t)).toHaveLength(1)
+  })
+
+  it('comes after the wait for a window that is neither closed nor hidden', () => {
+    const t = setup()
+    standOnWindow4(t, [WINDOW_4, OTHER])
+    t.character.onSnapshot(snapshot([OTHER]))
+    t.env.advance(SETTLE_SECONDS - 0.05)
+    expect(noticed(t)).toEqual([])
+    t.env.advance(0.1)
     expect(noticed(t)).toHaveLength(1)
   })
 
@@ -1831,21 +1944,14 @@ describe('the notice that the window under her is gone', () => {
     expect(noticed(t)).toEqual([])
   })
 
-  it('does not come for a change of desktop, reported or not', () => {
-    const reported = setup()
-    standOnWindow4(reported, [WINDOW_4, OTHER])
-    reported.character.onSnapshot(snapshot([OTHER]))
-    reported.env.advance(0.05)
-    reported.character.onSpaceChange()
-    reported.env.advance(1)
-    expect(noticed(reported)).toEqual([])
-
-    const silent = setup()
-    standOnWindow4(silent, [WINDOW_4, OTHER])
-    // All the windows of the desktop are gone at once.
-    silent.character.onSnapshot(snapshot([{ id: 11, pid: 110, x: 0, y: 700, w: 300, h: 190 }]))
-    silent.env.advance(0.3)
-    expect(noticed(silent)).toEqual([])
+  it('does not come for a change of desktop', () => {
+    const t = setup()
+    standOnWindow4(t, [WINDOW_4, OTHER])
+    t.character.onSnapshot(snapshot([OTHER]))
+    t.env.advance(0.05)
+    t.character.onSpaceChange()
+    t.env.advance(1)
+    expect(noticed(t)).toEqual([])
   })
 })
 

@@ -86,8 +86,11 @@ function fakeHost(n: CharacterPort, win?: TrackedWindow): FakeHost {
 
 const idleWindow: TrackedWindow = { frame: () => undefined, isFullScreen: () => false }
 
+/** A window of another application over her figure. */
+const cover: WindowRect = { id: 9, x: 250, y: 50, w: 300, h: 500, opaque: true }
+
 describe('seat by hand and a desktop switch', () => {
-  it('after a desktop switch the same window is checked again, and she leaves the seat only if the window is really gone', () => {
+  it('after a desktop switch the same window is checked again, and she leaves the seat only if something covers her then', () => {
     const original: WindowRect = { id: 7, w: 800, h: 700, x: 120, y: 100 }
     let visible: WindowRect[] = [original]
     let revised: Rect | undefined
@@ -119,13 +122,13 @@ describe('seat by hand and a desktop switch', () => {
     pending[pending.length - 1]!()
     expect(revised, 'the same window went full screen: adjust to the new frame').toBe(fullscreen)
     expect(falls).toHaveLength(0)
-    visible = []
+    visible = [cover, fullscreen]
     tracker.onSpaceChange()
     expect(falls).toHaveLength(0)
     pending[pending.length - 1]!()
     expect(falls, 'one more look after the switch settled').toHaveLength(0)
     pending[pending.length - 1]!()
-    expect(falls, 'she leaves the seat only when the window is gone after the switch').toHaveLength(1)
+    expect(falls, 'she leaves the seat only when the window is still covered').toHaveLength(1)
   })
 
   it('a push watcher that has started stops reading windows when she is picked up', () => {
@@ -315,9 +318,9 @@ describe('stay on her own desktop', () => {
     }
   })
 
-  it('she is not in front of you while you hold the pointer (dragging something in a full-screen app): an unreadable window does not make her fall; in front of you it does', () => {
+  it('she is not in front of you while you hold the pointer (dragging something in a full-screen app): a covered window does not make her fall; in front of you it does', () => {
     const e = standing({ stay: true, drag: true })
-    e.visible = []
+    e.visible = [cover, ...e.visible]
     e.switchSpace()
     e.press()
     expect(e.falls, 'not in front: no fall judgement').toHaveLength(0)
@@ -326,14 +329,14 @@ describe('stay on her own desktop', () => {
     e.release()
     e.settle()
     e.settle()
-    expect(e.falls, 'in front, unreadable: the check after the release confirms and she falls').toHaveLength(1)
+    expect(e.falls, 'in front and covered: the check after the release confirms and she falls').toHaveLength(1)
   })
 
-  it('another application goes full screen (the window list already changed, the active desktop did not): holding, releasing, or the one-second check all wait; when it settles and she is not in front, she does not fall', () => {
+  it('another application goes full screen (its window is over hers already, the active desktop did not change): holding, releasing, or the one-second check all wait; when it settles and she is not in front, she does not fall', () => {
     for (const how of ['hold', 'release', 'tick'] as const) {
       const e = standing({ stay: true, drag: true })
       e.away = false
-      e.visible = []
+      e.visible = [cover, ...e.visible]
       if (how === 'hold') {
         e.press()
         e.release()
@@ -376,17 +379,17 @@ describe('stay on her own desktop', () => {
   it('the one-second check sees the same problem again and again: it does not push the confirmation back', () => {
     const e = standing({ stay: true, drag: true })
     e.away = false
-    e.visible = []
+    e.visible = [cover, ...e.visible]
     e.tick()
     e.tick()
     e.tick()
     e.settle()
-    expect(e.falls, 'in front and the window is really gone: one confirmation, then she falls').toHaveLength(1)
+    expect(e.falls, 'in front and still covered: one confirmation, then she falls').toHaveLength(1)
   })
 
-  it('switch back and the window is really gone: she falls as usual', () => {
+  it('switch back and the window is covered: she falls as usual', () => {
     const e = standing({ stay: true, drag: true })
-    e.visible = []
+    e.visible = [cover, ...e.visible]
     e.switchSpace()
     e.settle()
     e.away = false
@@ -394,7 +397,7 @@ describe('stay on her own desktop', () => {
     e.settle()
     expect(e.falls, 'the check after switching back waits for the desktop to settle').toHaveLength(0)
     e.settle()
-    expect(e.falls, 'a second look: the window is still not there, she falls').toHaveLength(1)
+    expect(e.falls, 'a second look: the window is still covered, she falls').toHaveLength(1)
   })
 })
 

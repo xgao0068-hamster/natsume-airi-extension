@@ -20,8 +20,10 @@ function coordinate(min: number) {
   return pipe(number(), finite(), minValue(min), maxValue(1_000_000))
 }
 
+const windowId = pipe(number(), integer(), minValue(1), maxValue(0xFFFFFFFF))
+
 const windowRow = strictObject({
-  id: pipe(number(), integer(), minValue(1), maxValue(0xFFFFFFFF)),
+  id: windowId,
   pid: pipe(number(), integer(), minValue(1), maxValue(0x7FFFFFFF)),
   layer: pipe(number(), integer(), minValue(-0x80000000), maxValue(0x7FFFFFFF)),
   x: coordinate(-1_000_000),
@@ -38,10 +40,13 @@ export const windowSnapshotChannel = defineChannel(
   MAX_SNAPSHOT_BYTES,
 )
 
-/** A line of `natsume-windows --stream`: the windows, and whether the left button is down. */
+/**
+ * A line of `natsume-windows --stream`: the windows, whether the left button is down, and which windows of the
+ * last list the system no longer knows.
+ */
 const windowScanChannel = defineChannel(
   'window-scan',
-  strictObject({ down: boolean(), windows: boundedArray(windowRow, 512) }),
+  strictObject({ closed: boundedArray(windowId, 512), down: boolean(), windows: boundedArray(windowRow, 512) }),
   MAX_SNAPSHOT_BYTES,
 )
 
@@ -52,7 +57,7 @@ const windowScanChannel = defineChannel(
  */
 export function startWindowScanner(
   executable: string,
-  onChange: (windows: WindowSnapshot, down: boolean) => void,
+  onChange: (windows: WindowSnapshot, down: boolean, closed: readonly number[]) => void,
   onFault: (reportRestart: boolean) => void,
 ) {
   let hz = IDLE_SCAN_HZ
@@ -127,7 +132,7 @@ export function startWindowScanner(
       return
     }
     let firstReplyAt: number | undefined
-    let pending: { windows: WindowSnapshot, down: boolean } | undefined
+    let pending: { windows: WindowSnapshot, down: boolean, closed: number[] } | undefined
     const lines = new LineBuffer(MAX_SNAPSHOT_BYTES, true)
     child = current
     const finish = () => {
@@ -184,7 +189,7 @@ export function startWindowScanner(
         // An empty acknowledgement confirms the first snapshot is still current.
         if (pending && (!first || !unavailable)) {
           unavailable = false
-          onChange(pending.windows, pending.down)
+          onChange(pending.windows, pending.down, pending.closed)
           pending = undefined
         }
         if (stopped)

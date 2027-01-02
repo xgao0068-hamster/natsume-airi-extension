@@ -7,8 +7,8 @@
  * `window-tracker.ts`. The tracker was made for a host that has the pointer and the notifications of the
  * system. The body process has only the snapshots and the state of the left button, so `character-watch.ts`
  * turns the changes between two snapshots into calls of the tracker: a window that moves while the button is
- * down is dragged, one that moves while it is up was moved by something else, and one that is gone was closed
- * or hidden.
+ * down is dragged, one that moves while it is up was moved by something else, and for one that is gone the
+ * system is asked what became of it.
  *
  * Coordinates are screen points, and `y` grows downward. The "box" is the stage window. Her figure is the
  * drawn body in it: the stage reports that rectangle, and the feet are its bottom edge.
@@ -52,8 +52,6 @@ import {
   SCAN_ACTIVE_HZ,
   MIN_WINDOW_SIDE,
   MISSING_WINDOW_SECONDS,
-  LEDGE_NOTICE_SECONDS,
-  SPACE_GONE_SECONDS,
   FRAME_HOOK_SECONDS,
   MIN_RATE,
   MAX_RATE,
@@ -97,7 +95,7 @@ export {
   SCAN_ON_WINDOW_HZ,
   SCAN_ACTIVE_HZ,
   MIN_WINDOW_SIDE,
-  LEDGE_NOTICE_SECONDS,
+  LOOK_DOWN_SECONDS,
   JOLT_MIN,
   STEP_BACK_SPEED,
   SAME_PLACE,
@@ -846,8 +844,6 @@ export function createCharacter(deps: CharacterDeps) {
     syncRate,
     stopLoop,
     startFall,
-    noticeGone,
-    windowGone,
   })
 
   const {
@@ -880,40 +876,7 @@ export function createCharacter(deps: CharacterDeps) {
     sitOn,
   })
 
-  const { clearDrag, endDrag, observe } = createWatch({ her, deps, port, tracker, syncRate, onBoard, noticeGone, windowGone })
-
-  // ---------------------------------------------------------------------------
-  // A window that is gone
-  // ---------------------------------------------------------------------------
-
-  /** The window that lost its place: closed, or hidden together with its application. */
-  function windowGone(id: number, before: readonly WindowRect[], after: ReadonlyMap<number, Rect>) {
-    const pid = before.find(w => w.id === id)?.pid
-    const mates = before.filter(w => w.id !== id && w.pid !== undefined && w.pid === pid)
-    // Other windows of the same application that vanished in the same snapshot: the application hid.
-    if (mates.length > 0 && mates.every(w => !after.has(w.id)))
-      tracker.onAppEvent('hidden')
-    else
-      tracker.onWindowEvent('destroyed')
-  }
-
-  /**
-   * Tells that the window under her is gone, at the start of the wait before the fall. A change of desktop goes
-   * through the same wait, and is left out: it is reported, or every window of the other applications is gone.
-   */
-  function noticeGone(id: number | undefined, before: readonly WindowRect[], stillGone: () => boolean) {
-    deps.after(LEDGE_NOTICE_SECONDS, () => {
-      if (her.stopped || her.away || her.mode !== 'stand' || !stillGone())
-        return
-      if (her.spaceChange || deps.now() - her.spaceChangedAt < SPACE_GONE_SECONDS)
-        return
-      const pid = before.find(w => w.id === id)?.pid
-      const others = before.filter(w => w.id !== id && w.pid !== pid)
-      if (others.length > 0 && others.every(w => !her.frames.has(w.id)))
-        return
-      emitFrame(['ledge-gone'], true)
-    })
-  }
+  const { clearDrag, endDrag, observe, appHidden } = createWatch({ her, deps, port, tracker, syncRate, emitFrame })
 
   // ---------------------------------------------------------------------------
   // The API of the body process
@@ -956,12 +919,11 @@ export function createCharacter(deps: CharacterDeps) {
       emitFrame([], true)
     }
     else if (her.mode === 'stand' && her.ground.kind === 'window' && her.ground.id !== undefined) {
+      // A window that is not in the list is asked about with the next list.
       const f = her.frames.get(her.ground.id)
       if (f)
         port.windowMoved(f, true)
-      else if (!onBoard())
-        startFall(0, 0, ['left-window'], false, 'window-gone')
-      watchBoard(her.wins)
+      watchBoard()
     }
     else {
       emitFrame([], true)
@@ -1092,8 +1054,6 @@ export function createCharacter(deps: CharacterDeps) {
     // the character off the display; a seat still on a display keeps its position.
     const origin = her.recentWindowMotion
     her.recentWindowMotion = undefined
-    her.missingWindow = undefined
-    her.goneSpeed = undefined
     her.spaceChangedAt = deps.now()
     clearDrag()
     const outsideDisplay = her.layout && (b.x < her.layout.world.left || b.x > her.layout.world.right)
@@ -1113,8 +1073,8 @@ export function createCharacter(deps: CharacterDeps) {
     })
   }
 
-  /** `down` says whether the left button is down. */
-  function onSnapshot(list: WindowSnapshot, down = false) {
+  /** `down` says whether the left button is down, and `closed` which windows of the list before are closed. */
+  function onSnapshot(list: WindowSnapshot, down = false, closed: readonly number[] = []) {
     if (her.stopped)
       return
     const ownId = her.layout?.ownWindowId
@@ -1154,10 +1114,10 @@ export function createCharacter(deps: CharacterDeps) {
       if (seq && seq.full !== her.layout.fullscreen)
         emitFrame([], true)
     }
-    observe(prev, prevWins, down)
+    observe(prev, prevWins, down, closed)
     for (const hook of [...frameHooks])
       hook()
-    watchBoard(prevWins)
+    watchBoard()
     watchFront(prevWins)
   }
 
@@ -1169,7 +1129,6 @@ export function createCharacter(deps: CharacterDeps) {
     if (her.stopped)
       return
     endTrip('interrupted', 'windows-lost')
-    const prevWins = her.wins
     her.wins = []
     her.frames = new Map()
     endDrag()
@@ -1182,7 +1141,7 @@ export function createCharacter(deps: CharacterDeps) {
     else if (onBoard()) {
       // A new scanner usually sends a list before the wait is over.
       her.listLost = true
-      watchBoard(prevWins)
+      watchBoard()
     }
     else if (her.mode === 'stand') {
       noteFall('windows-lost')
@@ -1218,6 +1177,7 @@ export function createCharacter(deps: CharacterDeps) {
     setGame,
     onSnapshot,
     onSpaceChange,
+    onAppHidden: appHidden,
     windowsLost,
     stop,
     /** For tests and logs. */

@@ -42,9 +42,25 @@ private struct Window: Encodable, Equatable {
 
 // A line of `--stream`. The state of the left button comes with the list: a window that moves while it is
 // down is dragged, and else something else moved it. Asking for it needs no permission.
-private struct Scan: Encodable, Equatable {
+private struct Scan: Encodable {
+    let closed: [CGWindowID]
     let down: Bool
     let windows: [Window]
+}
+
+// The windows of the last list that the system no longer knows: they were closed. One that is hidden, minimized
+// or on another desktop is still known. When the system cannot be asked, nothing counts as closed.
+private func closedWindows(_ before: [Window], _ now: [Window]) -> [CGWindowID] {
+    let present = Set(now.map(\.id))
+    let gone = before.map(\.id).filter { !present.contains($0) }
+    guard !gone.isEmpty else { return [] }
+    // The array holds the numbers themselves in the place of pointers. A bridged array of numbers finds nothing.
+    var values = gone.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+    guard let ids = values.withUnsafeMutableBufferPointer({ CFArrayCreate(nil, $0.baseAddress, $0.count, nil) }),
+          let rows = CGWindowListCreateDescriptionFromArray(ids) as? [[String: Any]]
+    else { return [] }
+    let known = Set(rows.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+    return gone.filter { !known.contains($0) }
 }
 
 private let encoder = JSONEncoder()
@@ -88,18 +104,19 @@ private func stream(parent: pid_t) throws {
     defer { watcher.cancel() }
     guard getppid() == parent else { exit(1) }
 
-    var previous: Scan?
+    var previous: (down: Bool, windows: [Window])?
     while let request = readLine(), request.isEmpty {
         try autoreleasepool {
             // The button is read first: a window that still moves after the read is then seen as dragged.
             let down = CGEventSource.buttonState(.combinedSessionState, button: .left)
-            let scan = Scan(down: down, windows: snapshot())
-            if scan == previous {
-                // A blank line acknowledges the poll without sending the same line again.
+            let windows = snapshot()
+            if let previous, previous.down == down, previous.windows == windows {
+                // A blank line acknowledges the poll without sending the same list again.
                 try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
             } else {
-                try writeLine(scan)
-                previous = scan
+                let closed = closedWindows(previous?.windows ?? [], windows)
+                try writeLine(Scan(closed: closed, down: down, windows: windows))
+                previous = (down, windows)
             }
         }
     }
@@ -486,6 +503,20 @@ private func inputPanel(parent: pid_t, host: pid_t) {
         scheduleOrder()
     }
     defer { workspace.removeObserver(spaceObserver) }
+
+    // Tells the body which applications are hidden: a window of one that left the list was not closed.
+    var hideObservers: [NSObjectProtocol] = []
+    let hides: [(NSNotification.Name, Bool)] = [
+        (NSWorkspace.didHideApplicationNotification, true),
+        (NSWorkspace.didUnhideApplicationNotification, false),
+    ]
+    for (name, hidden) in hides {
+        hideObservers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { note in
+            guard let running = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            emitPacket(["type": "app-hidden", "pid": running.processIdentifier, "hidden": hidden])
+        })
+    }
+    defer { hideObservers.forEach { workspace.removeObserver($0) } }
 
     // Menu tracking runs a nested event loop. Deliver panel updates in that mode
     // so hide and replacement can cancel tracking while the menu is still open.

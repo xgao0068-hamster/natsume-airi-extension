@@ -1,7 +1,7 @@
 /**
  * The follower of the window she stands on. It keeps her on the top edge of the window she was put
- * on, and decides when she falls: the window is shaken, closed, hidden, covered, or moved by
- * something else. It also reads the windows that other people drag, and pushes her aside when the
+ * on, and decides when she falls: the window is shaken, covered, or moved by something else, or it is
+ * gone, which the host finds out. It also reads the windows that other people drag, and pushes her aside when the
  * side of such a window sweeps into her.
  *
  * The tracker does not touch the operating system. The host gives it the clock, timers, the window
@@ -102,8 +102,8 @@ export interface WindowTrackerOptions {
   game?: boolean
 }
 
-export type WindowEvent = 'destroyed' | 'moved'
-export type AppEvent = 'hidden'
+/** What became of a window that is gone: closed, hidden, or elsewhere, with or without a change of desktop. */
+export type GoneWhy = 'closed' | 'app-hidden' | 'window-gone' | 'space-change'
 
 /** Why the tracker looks at the windows again. */
 export type CheckReason = 'release' | 'window-moved' | 'app-activated' | 'space-change' | 'new-window'
@@ -181,7 +181,7 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
       return stopTrack()
     host.log('window', { fall: why })
     stopTrack()
-    n.fall(vx, vy, why === 'window-hidden-after-space-change')
+    n.fall(vx, vy, why === 'space-change')
     if (line) {
       sayClose ??= every(3)
       sayShake ??= every(3)
@@ -197,8 +197,8 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
   }
 
   /**
-   * The visible window list can lack her window because the desktops are switching, for example while another application
-   * goes full screen. Then "gone" or "covered" may be wrong, so the tracker waits `settle` seconds and
+   * The visible window list can be wrong while the desktops are switching, for example while another application
+   * goes full screen. Then "covered" may be wrong, so the tracker waits `settle` seconds and
    * looks once more (`again` is true then). A wait that has started is not started again, so the
    * check every second does not push the confirmation back. It returns true when she may fall now.
    */
@@ -231,11 +231,9 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
     const wins = n.windows()
     const idx = wins.findIndex(w => w.id === st.id)
     const here = wins[idx]
-    if (!here) {
-      if (!settled(why, again))
-        return
-      return drop(why === 'space-change' ? 'window-hidden-after-space-change' : 'window-gone')
-    }
+    // A window that is not in the list is the host's to judge.
+    if (!here)
+      return
     if (ground.seatedByDrag) {
       const hold = !again // the seat does not fit: do not fall yet, wait for the confirmation
       const moved = n.windowMoved(here, true, wins, hold)
@@ -420,30 +418,26 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
       stopFollow()
     },
 
-    /** A notification of the window that she stands on. */
-    onWindowEvent(event: WindowEvent) {
-      if (st.id === undefined)
+    /** The window that she stands on moved while no drag went on: something else moved it. */
+    onMoved() {
+      if (st.id === undefined || st.dragging)
         return
-      if (event === 'destroyed')
-        return drop('closed', 'close')
-      if (event === 'moved' && !st.dragging) {
-        const g = host.character()?.ground()
-        if (!g)
-          return
-        if (g.seatedByDrag)
-          return checkCovered('window-moved')
-        if (st.win?.isFullScreen())
-          return drop('fullscreen')
-        const f = st.win?.frame()
-        if (f && !same(f, g.f))
-          return drop('moved-by-other')
-      }
+      const g = host.character()?.ground()
+      if (!g)
+        return
+      if (g.seatedByDrag)
+        return checkCovered('window-moved')
+      if (st.win?.isFullScreen())
+        return drop('fullscreen')
+      const f = st.win?.frame()
+      if (f && !same(f, g.f))
+        return drop('moved-by-other')
     },
 
-    /** A notification of the application of the window that she stands on. */
-    onAppEvent(_event: AppEvent) {
+    /** The window that she stands on is gone. She says a line only when it was closed. */
+    onGone(why: GoneWhy) {
       if (st.id !== undefined)
-        drop('app-hidden')
+        drop(why, why === 'closed' ? 'close' : undefined)
     },
 
     /** Another application became the front application. The host leaves out the character's own application. */
