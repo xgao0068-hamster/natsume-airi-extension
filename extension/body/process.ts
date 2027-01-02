@@ -13,6 +13,7 @@ import { bodyInboundChannel, bodyOutboundChannel, PROTOCOL_VERSION } from '../sh
 import { LineBuffer } from '../main/line-buffer'
 import { startAppWatch } from './app-watch'
 import { createCharacter } from './character'
+import { inSight } from './seen'
 import { IDLE_SCAN_HZ, startWindowScanner } from './window-scanner'
 
 type PanelUpdate = Extract<BodyInbound, { type: 'body.input-panel' }>
@@ -31,6 +32,15 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
   let scanner: ReturnType<typeof startWindowScanner> | undefined
   function applyRate() {
     scanner?.setRate(Math.max(configuredHz, wantedHz))
+  }
+  // Whether her window is in sight, as the main layer was told last. It is taken as in sight until a list says no.
+  let ownWindowId: number | undefined
+  let seen = true
+  function tellSeen(next: boolean) {
+    if (next === seen)
+      return
+    seen = next
+    send({ v: PROTOCOL_VERSION, type: 'body.seen', seen })
   }
   let apps: ReturnType<typeof startAppWatch> | undefined
   function setAppWatch(on: boolean) {
@@ -135,11 +145,14 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
       windows = next
       apps?.onSnapshot(next)
       syncPanel()
+      tellSeen(ownWindowId === undefined || inSight(next, ownWindowId))
       character.onSnapshot(next)
     },
     (reportRestart) => {
       windows = undefined
       syncPanel()
+      // Without a list nothing is known.
+      tellSeen(true)
       character.windowsLost()
       if (reportRestart)
         send({ v: PROTOCOL_VERSION, type: 'body.fault', message: 'window-scan-restarting' })
@@ -173,6 +186,7 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
         applyRate()
         return
       case 'body.world':
+        ownWindowId = message.ownWindowId
         character.setWorld(message)
         return
       case 'body.grab':

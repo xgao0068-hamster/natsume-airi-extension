@@ -6,8 +6,8 @@ import { ControlError } from './errors'
  * One JSON object per line, and one answer line: `{"v":1,"ok":true}` or
  * `{"v":1,"ok":false,"reason":"..."}`. The shapes are the ones of `controlCommandSchema` in
  * `extension/shared/messages.ts`; a test checks every command here against that schema.
- * No command asks for the size, so a size is always an absolute scale. The one question is `airi-state`:
- * whether the official chat can answer now.
+ * A size is always an absolute scale. The questions are `airi-state`, whether the official chat can answer
+ * now, and `size-state`, her size of now.
  */
 
 export const PROTOCOL_VERSION = 1
@@ -28,8 +28,13 @@ export type ControlCommand
     | { v: 1, type: 'say', text: string }
     | { v: 1, type: 'quiet', on: boolean }
     | { v: 1, type: 'airi-state' }
+    | { v: 1, type: 'size-state' }
     | { v: 1, type: 'open-chat' }
     | { v: 1, type: 'open-settings' }
+    | { v: 1, type: 'used', name: RaycastCommand }
+
+/** The names by which a command tells of its use: `RAYCAST_COMMANDS` of the extension. */
+export type RaycastCommand = 'show' | 'hide' | 'bigger' | 'smaller' | 'home' | 'say' | 'quiet' | 'unquiet' | 'shortcut' | 'settings'
 
 export const showCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'show' })
 export const hideCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'hide' })
@@ -37,8 +42,28 @@ export const homeCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: '
 export const quietCommand = (on: boolean): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'quiet', on })
 
 export const airiStateCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'airi-state' })
+export const sizeStateCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'size-state' })
 export const openChatCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'open-chat' })
 export const openSettingsCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'open-settings' })
+
+export const usedCommand = (name: RaycastCommand): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'used', name })
+
+/** The command of Raycast that sends this line. `undefined`: the line does not say which, or it is none. */
+export function raycastCommandOf(command: ControlCommand): RaycastCommand | undefined {
+  switch (command.type) {
+    case 'show':
+    case 'hide':
+    case 'home':
+    case 'say':
+      return command.type
+    case 'quiet':
+      return command.on ? 'quiet' : 'unquiet'
+    case 'open-settings':
+      return 'settings'
+    default:
+      return undefined
+  }
+}
 
 export function sizeCommand(scale: number): ControlCommand {
   if (!Number.isFinite(scale) || scale < 0.1 || scale > 4)
@@ -55,7 +80,7 @@ export function sayCommand(text: string): ControlCommand {
   return { v: PROTOCOL_VERSION, type: 'say', text }
 }
 
-/** The steps of "bigger" and "smaller". The window has no query for the current scale. */
+/** The steps of "bigger" and "smaller". */
 export const SIZE_STEPS: readonly number[] = Object.freeze([0.6, 0.8, 1, 1.25, 1.5, 2])
 export const DEFAULT_SCALE = 1
 
@@ -64,6 +89,23 @@ export function nextScale(current: number, direction: 'bigger' | 'smaller'): num
   if (direction === 'bigger')
     return SIZE_STEPS.find(step => step > current + 1e-9)
   return [...SIZE_STEPS].reverse().find(step => step < current - 1e-9)
+}
+
+/**
+ * Her size of now: a scroll and another display change it too. With an older extension, or no answer, it is
+ * the last one that Raycast sent, else the size that she starts with.
+ */
+export async function currentScale(transport: ControlTransport, lastSent: string | undefined): Promise<number> {
+  try {
+    const reply = await transport(encodeLine(sizeStateCommand()))
+    checkReply(reply)
+    const { scale } = JSON.parse(reply) as { scale?: unknown }
+    if (typeof scale === 'number' && Number.isFinite(scale) && scale > 0)
+      return scale
+  }
+  catch {}
+  const stored = Number(lastSent)
+  return Number.isFinite(stored) && stored > 0 ? stored : DEFAULT_SCALE
 }
 
 /** The line to write on the socket, with its line end. */

@@ -230,6 +230,8 @@ private final class InputView: NSView {
     private var selectedAction: [String: Any]?
     // A scroll without ⌥ came in: it belongs to what is behind her.
     var onPlainScroll: (() -> Void)?
+    // A button is down on her: the release has to come here.
+    var holding: Bool { pressed || controlClick }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
@@ -261,7 +263,7 @@ private final class InputView: NSView {
         if event.momentumPhase != [] { return }
         let raw = event.scrollingDeltaY
         if !event.modifierFlags.contains(.option) {
-            if raw != 0 || event.scrollingDeltaX != 0 { onPlainScroll?() }
+            if !holding, raw != 0 || event.scrollingDeltaX != 0 { onPlainScroll?() }
             super.scrollWheel(with: event)
             return
         }
@@ -394,17 +396,35 @@ private func inputPanel(parent: pid_t, host: pid_t) {
     var wantsIgnore = true
     var yieldEnd: DispatchWorkItem?
 
+    var optionWatch: Timer?
+
+    func endYield() {
+        yieldEnd?.cancel()
+        yieldEnd = nil
+        optionWatch?.invalidate()
+        optionWatch = nil
+        panel.ignoresMouseEvents = wantsIgnore
+    }
+
+    // Asking for the state of the keys needs no permission, unlike watching the keys.
+    func optionDown() -> Bool { CGEventSource.flagsState(.combinedSessionState).contains(.maskAlternate) }
+
     // The system gives a scroll to one window and does not pass it on. So the panel gets out of the way, and
-    // the scrolls after the first reach what is behind her. It comes back when they stop.
+    // the scrolls after the first reach what is behind her. It comes back when they stop, or when ⌥ goes down.
     func yieldToScroll() {
         yieldEnd?.cancel()
         panel.ignoresMouseEvents = true
-        let end = DispatchWorkItem {
-            yieldEnd = nil
-            panel.ignoresMouseEvents = wantsIgnore
-        }
+        let end = DispatchWorkItem { endYield() }
         yieldEnd = end
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500), execute: end)
+        // An ⌥ that was down when the scrolls began does not take them back.
+        guard optionWatch == nil else { return }
+        var wasDown = optionDown()
+        optionWatch = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+            let down = optionDown()
+            if down && !wasDown { endYield() }
+            wasDown = down
+        }
     }
     view.onPlainScroll = { yieldToScroll() }
     // It sees only the scrolls that go to other applications, and needs no permission for them.
@@ -488,8 +508,7 @@ private func inputPanel(parent: pid_t, host: pid_t) {
                 guard let bounds = update.bounds, let screenTop = NSScreen.screens.first?.frame.maxY else {
                     wantsPanel = false
                     cancelOrder()
-                    yieldEnd?.cancel()
-                    yieldEnd = nil
+                    endYield()
                     panel.ignoresMouseEvents = true
                     panel.orderOut(nil)
                     view.reset()

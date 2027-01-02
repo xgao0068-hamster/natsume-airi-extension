@@ -31,6 +31,7 @@ import { Voice } from '../voice/voice'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MOVED_ITEMS } from './moved'
 import { loadPlacement } from './placement-store'
+import { RAYCAST_COMMANDS } from '../shared/usage'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { MainLayer } from './main-layer'
 import { LayerHost } from './revive'
@@ -187,6 +188,8 @@ interface SetupOptions {
   chatReading?: MainLayerDeps['chatReading']
   /** What the official chat says of itself. */
   chatState?: MainLayerDeps['readOfficialChatState']
+  /** Where the count of use is kept. */
+  usage?: string
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -267,6 +270,7 @@ async function setup(options: SetupOptions = {}) {
     settings: options.settings,
     ...(options.chatReading ? { chatReading: options.chatReading } : {}),
     ...(options.chatState ? { readOfficialChatState: options.chatState } : {}),
+    ...(options.usage ? { usage: { dir: options.usage } } : {}),
     ...(options.opened ? { menu: { home: '/home/user', open: args => void options.opened!.push(args) } } : {}),
     // No small actions by themselves, and always the first candidate: what a test sees stays fixed.
     performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12, ...(options.idleState ? { wall: () => clock.now() } : {}) },
@@ -4958,6 +4962,31 @@ describe('main layer: her size', () => {
     expect(written(t, 'placement.json')).toBe('{"v":1,"scale":1.04}\n')
   })
 
+  it('tells the size of now, after a scroll and on another display', async () => {
+    const t = await start({ sizesText: '{"v":1,"current":"a","screens":[{"screen":"b","scale":2}]}\n' })
+    const asked = () => sendCommand(t.socketPath, { v: 1, type: 'size-state' })
+    standOn(t, 1, WORK_AREA)
+    t.children[0]!.events.onMessage(notch(1))
+    expect(await asked()).toEqual([{ v: 1, ok: true, scale: 1.04 }])
+    t.clock.advance(500)
+    standOn(t, 2, SECOND)
+    expect(await asked()).toEqual([{ v: 1, ok: true, scale: 2 }])
+  })
+
+  it('keeps her feet for a frame of the size before two changes', async () => {
+    const t = await start()
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    const told = t.win().bounds
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    // The body still has the window of the size that it was told, and moves it 10 points to the left.
+    t.children[0]!.events.onMessage({ ...dockFrame(1, told.x - 10), y: told.y })
+    const after = t.win().bounds
+    expect(after.height).toBe(height(2))
+    expect(after.y + after.height).toBe(told.y + told.height)
+    expect(Math.abs(after.x + after.width / 2 - (told.x - 10 + told.width / 2))).toBeLessThanOrEqual(0.5)
+  })
+
   it('does not change for a scroll of another window, in the air, while held, or hidden', async () => {
     const t = await start()
     t.children[0]!.events.onMessage({ ...notch(1), windowId: 1 })
@@ -5035,5 +5064,189 @@ describe('main layer: her size', () => {
     const moved = await start({ placementText: '{"v":1,"scale":2,"dockX":200}', sizesText: '{"v":1,"current":"b","screens":[{"screen":"a","scale":0.75}]}\n' })
     standOn(moved, 1, WORK_AREA)
     expect(moved.win().bounds.height).toBe(height(0.75))
+  })
+})
+
+describe('main layer: the count of use (PRO-1639)', () => {
+  async function counting(options: SetupOptions = {}) {
+    const dir = await mkdtemp(join(tmpdir(), 'natsume-layer-usage-'))
+    cleanups.push(() => rm(dir, { recursive: true, force: true }))
+    const t = await startReady({ body: true, channel: true, listen: true, summon: true, chatWindows: 1, moved: 'voice\nsettings\nlisten\nbattery\n', ...options, usage: dir })
+    const body = t.children[0]!
+    const pick = (action: Record<string, unknown>) => {
+      t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
+      const menu = body.sent.filter(message => message.type === 'body.menu-open').at(-1) as Extract<BodyInbound, { type: 'body.menu-open' }>
+      body.events.onMessage({ v: 1, type: 'body.menu-result', request: menu.request, windowId: 4242, action })
+    }
+    /** Stops the layer, which writes what waits, and reads the file. */
+    const counted = async () => {
+      await t.layer.dispose()
+      const text = await readFile(join(dir, 'usage.json'), 'utf8')
+      const days = (JSON.parse(text) as { days: Record<string, Record<string, number>> }).days
+      const sums: Record<string, number> = {}
+      for (const counts of Object.values(days)) {
+        for (const [name, count] of Object.entries(counts))
+          sums[name] = (sums[name] ?? 0) + count
+      }
+      return sums
+    }
+    return { ...t, dir, body, pick, counted }
+  }
+
+  it.each(['chat', 'home', 'quiet', 'stay', 'forget', 'greet', 'settings', 'hide'] as const)('counts the pick %s of the menu of her body once', async (type) => {
+    const t = await counting()
+    t.pick({ type })
+    const sums = await t.counted()
+    expect(sums[`menu.${type}`]).toBe(1)
+  })
+
+  it('counts a size from the menu as the pick and as one change of size', async () => {
+    const t = await counting()
+    t.pick({ type: 'size', scale: 1.5 })
+    t.pick({ type: 'size', scale: 2 })
+    const sums = await t.counted()
+    expect(sums).toMatchObject({ 'menu.size': 2, 'resize': 1 })
+  })
+
+  it('counts one run of scrolls with ⌥ as one change of size', async () => {
+    const t = await counting()
+    for (let i = 0; i < 3; i++) {
+      t.body.events.onMessage({ v: 1, type: 'body.scroll', windowId: 4242, delta: 1, precise: false })
+      t.clock.advance(100)
+    }
+    t.clock.advance(500)
+    expect(await t.counted()).toEqual({ resize: 1 })
+  })
+
+  it('counts a command of Raycast once, and does nothing else for it', async () => {
+    const t = await counting()
+    for (const name of RAYCAST_COMMANDS)
+      expect(await sendCommand(t.socketPath, { v: 1, type: 'used', name })).toEqual([{ v: 1, ok: true }])
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'used', name: 'a window title' }))[0]).toMatchObject({ ok: false })
+    expect(await t.counted()).toEqual(Object.fromEntries(RAYCAST_COMMANDS.map(name => [`raycast.${name}`, 1])))
+  })
+
+  it('counts a tap on her head, a lift, and a seat that you gave her', async () => {
+    const t = await counting()
+    t.win().fromStage({ v: 1, type: 'body.tap', part: 'head' })
+    t.win().fromStage({ v: 1, type: 'body.tap', part: 'feet' })
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE, chin: 200 })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: HOME.x + 40, y: HOME.y + 100 })
+    t.body.events.onMessage(sitFrame(1, false))
+    t.body.events.onMessage(sitFrame(2, true))
+    expect(await t.counted()).toEqual({ pet: 1, lift: 1, sit: 1 })
+  })
+
+  it('counts talk, dictation, and a wake from the log of the listen process', async () => {
+    const t = await counting()
+    const log = (event: string, fields: Record<string, boolean | number>) => t.listens.at(-1)!.events.onMessage({ v: 1, type: 'listen.log', event, fields })
+    log('recognized', { dictation: false, chars: 5 })
+    // Into a field: both events come. Into the box to paste from: only the first.
+    log('recognized', { dictation: true, chars: 5 })
+    log('dictated', { chars: 5 })
+    log('recognized', { dictation: true, chars: 5 })
+    log('wake.hit', { n: 1 })
+    expect(await t.counted()).toEqual({ talk: 1, dictation: 2, wake: 1 })
+  })
+
+  it('counts focus, reading of words, and a line that was said, held, or not said', async () => {
+    const t = await counting()
+    const watch = (message: Record<string, unknown>) => t.desks.at(-1)!.events.onMessage({ v: 1, ...message })
+    watch({ type: 'desk.log', event: 'study-on', why: 'min=25' })
+    watch({ type: 'desk.log', event: 'ocr', why: 'ok' })
+    watch({ type: 'desk.log', event: 'hold', kind: 'greet', why: 'game' })
+    watch({ type: 'desk.log', event: 'skip', kind: 'greet', why: 'meeting' })
+    watch({ type: 'desk.say', kind: 'greet', text: '早。', voiced: false })
+    expect(await t.counted()).toEqual({ 'focus': 1, 'ocr': 1, 'line.greet.held': 1, 'line.greet.skipped': 1, 'line.greet.said': 1 })
+  })
+
+  it('counts her greeting at a call of Raycast, and the line of an opened application', async () => {
+    const t = await counting({ listen: false, moved: 'voice\napp-open\n' })
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    t.body.events.onMessage({ v: 1, type: 'body.app-watch', running: true })
+    t.body.events.onMessage({ v: 1, type: 'body.panel', x: 720, y: 300 })
+    t.body.events.onMessage({ v: 1, type: 'body.app-opened', name: 'Sentinel' })
+    expect(await t.counted()).toEqual({ 'line.hail.said': 1, 'line.appOpen.said': 1 })
+    expect(await readFile(join(t.dir, 'usage.json'), 'utf8')).not.toContain('Sentinel')
+  })
+
+  it('counts the minutes in which she moves to a beat, and no other', async () => {
+    const t = await counting({ body: false, listen: false, summon: false, moved: 'voice\nmusic\n' })
+    t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+    const watch = (message: Record<string, unknown>) => t.desks.at(-1)!.events.onMessage({ v: 1, ...message })
+    /** `heard`: the watch process tells of a clear beat, else of none: no permission, or none to be found. */
+    const minute = (heard: boolean) => {
+      for (let i = 0; i < 120; i++) {
+        t.clock.advance(500)
+        watch({ type: 'desk.heartbeat' })
+        t.voices[0]!.events.onMessage({ v: 1, type: 'voice.heartbeat' })
+        if (i % 4 === 0)
+          watch({ type: 'desk.beat', ...(heard ? { beat: { in: 200, period: 600, accent: 0.1, size: 1 } } : {}) })
+      }
+    }
+    watch({ type: 'desk.running', items: ['music'] })
+    minute(false)
+    // A song with no beat.
+    watch({ type: 'desk.music', event: 'start' })
+    minute(false)
+    minute(false)
+    minute(true)
+    minute(true)
+    watch({ type: 'desk.music', event: 'stop' })
+    minute(false)
+    // osu! waits at the choice of a song, and the beat of its music is heard.
+    watch({ type: 'desk.osu', screen: 'select', move: true })
+    minute(true)
+    minute(true)
+    expect(await t.counted()).toEqual({ music: 2 })
+  })
+
+  it('counts a question, and the chat window', async () => {
+    const t = await counting()
+    await readyChannel(t)
+    const client = connect(t.socketPath)
+    cleanups.push(async () => void client.destroy())
+    client.write(`${JSON.stringify({ v: 1, type: 'ask', protocol: 1, text: '只是一个问题' })}\n`)
+    await new Promise(resolve => client.once('data', resolve))
+    await sendCommand(t.socketPath, { v: 1, type: 'open-chat' })
+    const sums = await t.counted()
+    expect(sums).toEqual({ ask: 1, chat: 1 })
+    expect(await readFile(join(t.dir, 'usage.json'), 'utf8')).not.toContain('问题')
+  })
+
+  it('counts the window of the settings and a preview, and clears and switches from the window', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'natsume-layer-usage-'))
+    const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-usage-settings-'))
+    cleanups.push(() => rm(dir, { recursive: true, force: true }), () => rm(folder, { recursive: true, force: true }))
+    await writeFile(join(folder, 'settings.json'), '{}')
+    const page = { message: (_message: unknown) => {}, states: [] as Array<{ usage?: { on: boolean, used: Array<{ label: string, n: number }> } }> }
+    const t = await startReady({
+      usage: dir,
+      moved: 'settings\n',
+      settings: {
+        statePath: join(folder, 'state.json'),
+        prefsDir: folder,
+        checkAssets: async () => true,
+        createWindow: (handlers) => {
+          page.message = handlers.message
+          return { push: state => void page.states.push(state), beatStatus: () => {}, focus: () => {}, close: () => {} }
+        },
+        run: async () => ({ code: 44, stdout: '' }),
+        get: async () => 200,
+        cacheDir: join(folder, 'tts'),
+        logsDir: join(folder, 'logs'),
+        pickApp: async () => undefined,
+      },
+    })
+    await sendCommand(t.socketPath, { v: 1, type: 'open-settings' })
+    await sendCommand(t.socketPath, { v: 1, type: 'open-settings' })
+    page.message({ type: 'preview', act: 'play', name: 'action.nod' })
+    page.message({ type: 'ready' })
+    await vi.waitFor(() => expect(page.states.at(-1)?.usage?.used).toEqual([{ label: '设置打开', n: 1 }, { label: '动作预览', n: 1 }]))
+    page.message({ type: 'usage', act: 'clear' })
+    await vi.waitFor(() => expect(page.states.at(-1)?.usage?.used).toEqual([]))
+    page.message({ type: 'usage', act: 'on', v: false })
+    await vi.waitFor(() => expect(page.states.at(-1)?.usage?.on).toBe(false))
   })
 })

@@ -134,9 +134,9 @@ The guard is removed when the layer stops.
 ## The control socket
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
-The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, `subscribe`, `airi-state`, `falls`,
-`places`, `roam`, `walk`, `facing`, `open-chat`, `open-settings`, `settings-file`, `setting-set`, `stage-process`, and
-`stage-stats`; the shapes are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
+The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, `subscribe`, `airi-state`, `size-state`, `falls`,
+`places`, `roam`, `walk`, `facing`, `open-chat`, `open-settings`, `settings-file`, `setting-set`, `stage-process`,
+`stage-stats`, and `used` (a command of Raycast tells its fixed name, and it is only counted); the shapes are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
 answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
 taken, but the stage page is not ready yet, so nothing shows. A `say`, or a `speak` with a length, is answered
@@ -190,6 +190,9 @@ file in the folder of the shared settings.
 `airi-state` changes nothing and answers `{"v":1,"ok":true,"state":...}` with one word: `idle`, `answering`,
 `no-model`, `no-session`, or `unknown`. The layer reads it from the stores of the official main page
 (`airi-chat-state.ts`). Only the word leaves the page, and it is not logged.
+
+`size-state` changes nothing and answers `{"v":1,"ok":true,"scale":...}`, her size of now: a scroll and another
+display change it too. Raycast asks it before "bigger" and "smaller".
 
 `stage-process` changes nothing and answers `{"v":1,"ok":true,"pid":...}`, the process id of the stage page, or
 `not-ready` when there is none. Both answers also have `"processes":[{"pid":...,"name":"natsume-body"}]`, the

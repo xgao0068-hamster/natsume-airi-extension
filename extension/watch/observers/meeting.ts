@@ -36,6 +36,8 @@ export function createMeeting(ctx: WatchContext): Watcher {
     went = true
     ctx.say('meeting', 'bow', ctx.lines.t('meeting.in'), {
       wait: 3,
+      // After full screen she is not going any more.
+      momentary: true,
       // Also when the line could not be said (full screen, the launcher), she goes.
       done: () => {
         stopHide = ctx.time.after(HIDE_SECONDS, () => {

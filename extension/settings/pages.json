@@ -165,6 +165,7 @@
           "desktop.perHour",
           "desktop.speak",
           "desktop.waitTyping",
+          "desktop.fullscreenBubble",
           "desktop.focus",
           {
             "block": "desktop.focusHelp"
@@ -366,6 +367,16 @@
         ],
         "name": "服务密钥、文件和日志",
         "note": "密钥只在这台 Mac 的登录钥匙串里，这里只看存没存、能不能用，不显示内容"
+      },
+      {
+        "id": "usage",
+        "entries": [
+          {
+            "block": "usage"
+          }
+        ],
+        "name": "使用次数",
+        "note": "最近 30 天各功能用了几次。只记在这台 Mac，按天记次数，不记内容和时刻，不上传，留 90 天"
       },
       {
         "id": "sync",

@@ -21,6 +21,7 @@ import type { OfficialWindowHider } from './official-windows'
 import { logLine } from './ports'
 import type { OwnMenu } from './own-menu'
 import type { RaycastGreeting } from './raycast-greet'
+import type { Usage } from './usage'
 import type { Settings } from './settings'
 import type { Speech } from './speech'
 import type { BodySupervisor } from './supervisor'
@@ -49,6 +50,8 @@ export abstract class MainLayerState {
   protected abstract readonly greeting: RaycastGreeting | undefined
   protected abstract readonly ownMenu: OwnMenu | undefined
   protected checkRunner: AiriCheckRunner | undefined
+  /** How often each feature is used (PRO-1639). */
+  protected usage: Usage | undefined
   protected window: StageWindowPort | undefined
   protected gate: MouseGate | undefined
   protected readonly drag = new DragTracker()
@@ -61,6 +64,8 @@ export abstract class MainLayerState {
   protected blindTimer: TimerHandle | undefined
   /** The size of the window and the place that the drag asked for last. */
   protected dragFrame: Rect | undefined
+  /** The window size that the body process was last told. Its frames are places of a window of this size. */
+  protected toldSize: { width: number, height: number } | undefined
   protected queued: StageInbound[] = []
   protected wantVisible = true
   protected activeMenu?: number
@@ -91,6 +96,8 @@ export abstract class MainLayerState {
   protected board = false
   /** Her display shows a full-screen window. The body process tells. */
   protected fullscreen = false
+  /** Her window is out of sight. The body process tells. */
+  protected unseen = false
   protected savedDockX: number | undefined
   protected savedDockY: number | undefined
   /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */

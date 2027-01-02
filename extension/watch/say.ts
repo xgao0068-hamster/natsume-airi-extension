@@ -1,6 +1,6 @@
 /**
  * The one way out for a line that she says by herself: it asks the gate, waits while you are busy, keeps a
- * line for later while a game is in front, and leaves a gap between two lines. The port of
+ * line for later while a game or a full-screen window is in front, and leaves a gap between two lines. The port of
  * `natsume-desktop/say.lua` and of the catch-up of `watch/game.lua`.
  *
  * The log has the kind of a line and the reason, never its text: a line can hold the name of an event.
@@ -10,7 +10,8 @@ import type { Notice } from '../shared/desk'
 import type { Flags, Gate, Queued } from './gate'
 import type { Lines } from './lines'
 
-import { pickBacklog, queue } from './gate'
+import { APP_OK, FULLSCREEN_KEEP, mayBubble } from './fullscreen'
+import { KEEP, pickBacklog, queue } from './gate'
 import { WRIST } from './records'
 
 export interface Scheduler {
@@ -60,6 +61,10 @@ export interface SayOptions {
   force?: boolean
   /** The notification that takes the place of the line when her window cannot show it. */
   fallback?: () => Notice | undefined
+  /** Only for this moment: it is not kept while a window is full screen. */
+  momentary?: boolean
+  /** Set by the speaker: a full-screen window held it once, so it stays one that is kept. */
+  fullHeld?: boolean
 }
 
 export interface Spoken {
@@ -74,6 +79,8 @@ export interface Spoken {
   chatRecord?: boolean
   card?: ReturnType<NonNullable<SayOptions['card']>>
   fallback?: Notice
+  /** A click on the bubble goes through to what is under it. */
+  through?: boolean
 }
 
 export interface SpeakerDeps {
@@ -83,6 +90,8 @@ export interface SpeakerDeps {
   flags: () => Flags
   speak: () => boolean
   emit: (line: Spoken) => void
+  /** A system notification, in place of a line that you would not see. */
+  notify: (notice: Notice) => void
   log: (event: string, fields: { kind?: string, why?: string }) => void
 }
 
@@ -102,7 +111,8 @@ export const BACKLOG_STUCK = 70
 /** A look at the newest state that takes longer than this is not waited for. */
 export const RECHECK_SECONDS = 5
 /** For these reasons a line is kept and said later. */
-const HOLD_FOR: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'chat'])
+const HOLD_FOR: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'chat', 'fullscreen'])
+const KEEP_IN_FULLSCREEN: Readonly<Record<string, number>> = Object.freeze({ ...KEEP, ...FULLSCREEN_KEEP })
 
 export class Speaker {
   private readonly waiting = new Map<string, object>()
@@ -136,6 +146,17 @@ export class Speaker {
     this.waiting.set(slot, mine)
     const started = time.now()
     let waited = false
+    /** Keeps the line for later, when its kind is kept for this reason. */
+    const hold = (why: string): boolean => {
+      if (why === 'fullscreen' && options.momentary)
+        return false
+      const full = why === 'fullscreen' || options.fullHeld === true
+      const item = { kind, key: options.key, text: text!, options: full ? { ...options, fullHeld: true } : options, at: time.now(), expire: options.expire, why }
+      if (!queue(this.backlog, item, full ? KEEP_IN_FULLSCREEN : KEEP))
+        return false
+      log('hold', { kind, why })
+      return true
+    }
     /** `checked`: true after a fresh look, `turn` after the wait for the gap. */
     const attempt = (checked: boolean | 'turn' = false): void => {
       if (this.waiting.get(slot) !== mine)
@@ -159,10 +180,8 @@ export class Speaker {
       if (why !== undefined) {
         // You still type after a minute, or the chat card is still open: it is kept like the other reasons.
         const keep = HOLD_FOR.has(why) && (!patient || why === 'typing' || why === 'chat')
-        if (keep && queue(this.backlog, { kind, key: options.key, text: text!, options, at: time.now(), expire: options.expire, why })) {
-          log('hold', { kind, why })
+        if (keep && hold(why))
           return options.done?.(false, why)
-        }
         log('skip', { kind, why: patient ? 'too-long' : why })
         return options.done?.(false, why)
       }
@@ -190,14 +209,30 @@ export class Speaker {
         })
         return
       }
+      const flags = this.deps.flags()
+      /** Over a full-screen window: no sound, no card, and the clicks go through. Your own command is as always. */
+      const full = !options.force && flags.fullscreen === true
+      if (full && flags.unseen) {
+        // Never counted as said: a notification takes its place, or it waits until she can be seen.
+        const notice = options.fallback?.()
+        if (!notice) {
+          if (!hold('fullscreen'))
+            log('skip', { kind, why: 'unseen' })
+          return options.done?.(false, 'fullscreen')
+        }
+        this.drop(kind, options.key)
+        this.deps.notify(notice)
+        log('notify', { kind, why: 'unseen' })
+        return options.done?.(true)
+      }
       this.spent(kind)
       this.drop(kind, options.key)
-      const card = options.card?.()
+      const card = full ? undefined : options.card?.()
       const fallback = options.fallback?.()
       let japanese: string | undefined
       let voiceFailed = false
       try {
-        japanese = typeof options.japanese === 'function' ? options.japanese() : options.japanese
+        japanese = full ? undefined : typeof options.japanese === 'function' ? options.japanese() : options.japanese
       }
       catch {
         // A delayed voice failure must not lose the bubble or expose the failed line.
@@ -209,7 +244,8 @@ export class Speaker {
         ...(pose === undefined ? {} : { pose }),
         text: text!,
         ...(japanese === undefined ? {} : { japanese }),
-        voiced: !voiceFailed && (voiced || this.deps.speak()),
+        voiced: !full && !voiceFailed && (voiced || this.deps.speak()),
+        ...(full ? { through: true } : {}),
         ...(options.click === undefined ? {} : { click: options.click }),
         ...(options.claimSeconds === undefined ? {} : { claimSeconds: options.claimSeconds }),
         ...(options.chatRecord ? { chatRecord: true } : {}),
@@ -319,9 +355,22 @@ export class Speaker {
       return 'wechat'
     if (flags.studying)
       return 'studying'
-    if (flags.appQuiet)
-      return 'apps'
     return flags.chatOpen ? 'chat' : undefined
+  }
+
+  /** Whether a kept line may be tried now. What may not stays kept: the gate would drop or keep it again. */
+  private ready(item: Held): boolean {
+    const flags = this.deps.flags()
+    // What the gate would refuse for one of these is dropped by a try, not kept.
+    const stopped = flags.locked || flags.hidden || flags.meeting || flags.focus
+    // As the gate: over a video without a key you are not away.
+    if (flags.fullscreen)
+      return mayBubble(item.kind, flags) && !flags.unseen && !stopped && !(flags.away && !flags.appMore)
+    // A quiet application holds what is kept. Only what full screen held, and may be said there, goes on.
+    if (flags.appQuiet && !(item.options.fullHeld && APP_OK.has(item.kind)))
+      return false
+    // It waited for the end of full screen: a lock or a meeting that came meanwhile does not lose it.
+    return item.options.fullHeld !== true || !(stopped || flags.away)
   }
 
   /** Says what was kept, one after the other. It is safe to call often. */
@@ -330,10 +379,14 @@ export class Speaker {
     if (this.quiet() !== undefined || this.run || time.now() < this.restUntil)
       return
     const all = pickBacklog(this.backlog, time.now(), this.backlog.length)
+    for (const item of this.backlog) {
+      if (item.options.fullHeld && item.expire! <= time.now())
+        log('skip', { kind: item.kind, why: 'expired' })
+    }
     this.backlog.length = 0
     this.backlog.push(...all)
     let count = 0
-    const list = all.filter(item => item.why === 'chat' || count++ < BACKLOG_MAX)
+    const list = all.filter(item => this.ready(item) && (item.why === 'chat' || count++ < BACKLOG_MAX))
     if (list.length === 0)
       return
     log('backlog', { why: `n=${list.length}` })
@@ -343,11 +396,12 @@ export class Speaker {
       time.after(delay, () => {
         if (this.run !== mine)
           return
-        if (this.quiet() !== undefined) {
+        const item = list[index]!
+        // You went back into full screen, or it came otherwise: the rest stays kept.
+        if (this.quiet() !== undefined || !this.ready(item)) {
           this.run = undefined
           return
         }
-        const item = list[index]!
         const at = this.backlog.indexOf(item)
         if (at >= 0)
           this.backlog.splice(at, 1)

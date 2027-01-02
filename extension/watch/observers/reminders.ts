@@ -19,7 +19,7 @@ export const SNOOZE_SECONDS = 10 * 60
 /** This long after its time a line has no card. */
 export const LATE_SECONDS = 30 * 60
 export const CARD_SECONDS = 60
-/** A line that a game, the chat card, or typing holds is kept for this long, then it is a notification. */
+/** A line that a game, a full-screen window, the chat card, or typing holds is kept for this long, then it is a notification. */
 export const HOLD_SECONDS = 30 * 60
 export const HOLD_GRACE_SECONDS = 10
 export const REPLAY_DELAY_SECONDS = 2
@@ -30,7 +30,7 @@ export const AWAY_SECONDS = 300
 export const SWEEP_DELAY_SECONDS = 3
 export const FAIL_LINE = '没标上，等会儿自己点一下吧。'
 /** The reasons for which the speaker keeps the line. A study timer is not here: it lasts too long. */
-const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'apps', 'typing', 'chat'])
+const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'apps', 'typing', 'chat', 'fullscreen'])
 
 const mark = (item: Reminder): string => fingerprint('r', item.id, item.due ?? 0)
 

@@ -847,6 +847,14 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
       pane.scrollTop = mark.offsetTop - pane.clientHeight / 2;
     }
   }, true);
+  // 使用次数（PRO-1639）：用过的从多到少，没用过的单独一行
+  function usageHtml(u) {
+    if (!u) return '';
+    return item('记录使用次数', '关掉后不再记；已经记下的还在，可以清空', seg('usage:on', u.on ? 'on' : 'off', [['on', '开'], ['off', '关']]), 'usage.on') +
+      item('清空', '删掉这台 Mac 记下的全部次数', '<button class="btn" data-act="usageClear">清空</button>') +
+      (u.used.length ? u.used.map(r => item(r.label, r.detail || '', `<span class="val">${Number(r.n)}</span>`)).join('') : item('还没有记到任何使用', '', '')) +
+      (u.unused.length ? item('没用过的', u.unused.join('、'), '') : '');
+  }
   function blockHtml(id) {
     const s = S, n = s.natsume || {}, v = s.voice || {}, l = s.listen || {}, m = s.llm || { presets: [] }, c = s.chat || { items: [] }, ln = s.launcher || { alias: [] }, d = s.desktop;
     const lo = { local: !!(blk && blk.localOnly) };
@@ -938,6 +946,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
         `</tbody></table><div class="tools"><button class="btn" data-act="addAlias">加一条</button></div>`); }
       case 'plugins': return pluginsHtml(s.plugins);
       case 'preview': return previewHtml(s.preview);
+      case 'usage': return usageHtml(s.usage);
       case 'keys': return s.keys ? keyRow('fish', 'Fish Audio', s.keys.fish) + keyRow('deepseek', 'DeepSeek', s.keys.deepseek) + keyRow('soniox', 'Soniox', s.keys.soniox) : '';
       // Only the window in AIRI sends this block: the rest is still set in the old panel.
       // 多机同步（PRO-1348）：只有 AIRI 的窗口有这一块（extension/settings/pages.json）
@@ -1215,6 +1224,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     if (b && b.parentElement.dataset.key.startsWith('app:')) return postApps(b.parentElement.dataset.key.slice(4), b.dataset.v);
     if (b && b.parentElement.dataset.key.startsWith('line:')) return postLine(b.parentElement.dataset.key.slice(5), null, b.dataset.v === 'off');
     if (b && b.parentElement.dataset.key.startsWith('plugin:')) return post({ type: 'plugin', name: b.parentElement.dataset.key.slice(7), on: b.dataset.v === 'on' });
+    if (b && b.parentElement.dataset.key === 'usage:on') return post({ type: 'usage', act: 'on', v: b.dataset.v === 'on' });   // 使用次数：开关
     if (b && b.parentElement.dataset.key === 'preview:speed') return post({ type: 'preview', act: 'speed', v: Number(b.dataset.v) });   // 动作预览：慢放
     if (b && b.parentElement.dataset.key === 'preview:loop') return post({ type: 'preview', act: 'loop', v: b.dataset.v === 'on' });    // 动作预览：循环
     if (b) { const k = b.parentElement.dataset.key; let v = b.dataset.v;
@@ -1258,6 +1268,7 @@ svg.wheel{display:block;width:100%;max-width:320px;height:auto;user-select:none;
     }
     if (act === 'privacyMic') return post({ type: 'openPrivacy', what: 'mic' });
     if (act === 'privacy') return post({ type: 'openPrivacy', what: t.dataset.what });   // 缺日历、提醒事项权限（合回 PRO-417）   // 缺麦克风权限：打开系统设置那一栏
+    if (act === 'usageClear') return post({ type: 'usage', act: 'clear' });   // 使用次数：清空
     if (act === 'previewStop') return post({ type: 'preview', act: 'stop' });   // 动作预览：停止
     if (act === 'linesToggle') { linesOpen = !linesOpen; return redraw(); }
     if (t.dataset.appDel) return postApps(t.dataset.appDel, null);

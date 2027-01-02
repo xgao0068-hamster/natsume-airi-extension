@@ -57,8 +57,9 @@ How the extension talks to the channel is in `docs/main-layer.md` ("The control 
 "Open AIRI" on a failed question opens the app and then sends `open-chat`, which brings the chat window to the front.
 `show`, `open-settings`, a question, and "Open AIRI" open AIRI by its bundle id when it does not run, wait at most
 20 seconds, and then send one time. When she is not running all the same, the command says so. "Bigger" and "smaller" move one step in the list
-0.6, 0.8, 1, 1.25, 1.5, 2. The socket has no query for the size, so the extension remembers the last
-size it sent; `home` does not change the size.
+0.6, 0.8, 1, 1.25, 1.5, 2. The extension is asked for her size first (`size-state`), so a scroll or another
+display counts. An extension that does not know the question leaves the last size that was sent from here.
+`home` does not change the size.
 
 When the extension stopped by itself, `natsume.sock` is gone. `show` then goes to `natsume-wake.sock` in the
 same folder, which takes only `show` and starts her again.

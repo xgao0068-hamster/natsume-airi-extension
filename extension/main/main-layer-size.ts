@@ -18,6 +18,15 @@ export abstract class MainLayerSize extends MainLayerPlacement {
   private readonly screenSizes = new ScreenSizes()
   private arriveTimer: TimerHandle | undefined
   private scrollSizeMade: ScrollSize | undefined
+  private resizedAt = Number.NEGATIVE_INFINITY
+
+  /** Steps of the size that follow each other closely, as from the wheel or a slider, are one change. */
+  protected countResize(): void {
+    const now = this.deps.clock.now()
+    if (now - this.resizedAt >= 5000)
+      this.usage?.count('resize')
+    this.resizedAt = now
+  }
 
   private get scrollSize(): ScrollSize {
     return this.scrollSizeMade ??= new ScrollSize({
@@ -40,6 +49,7 @@ export abstract class MainLayerSize extends MainLayerPlacement {
           this.gate?.setDragging(false)
         if (!changed)
           return
+        this.countResize()
         this.settings?.localChanged()
         this.director.trigger('resized')
       },

@@ -748,6 +748,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       path: join(support, 'places.json'),
       writeText: writePrivate,
     },
+    usage: { dir: support },
     summon: {
       read: () => readFile(join(support, 'raycast-greet.json'), 'utf8'),
       write: text => writePrivate(join(support, 'raycast-greet.json'), text),

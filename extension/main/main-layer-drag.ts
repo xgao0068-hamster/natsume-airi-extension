@@ -43,6 +43,7 @@ export abstract class MainLayerDrag extends MainLayerReaction {
     if (phase === 'start') {
       // Before the window moves: where she is taken from.
       this.roaming?.dragStarted()
+      this.usage?.count('lift')
       const bounds = window.getBounds()
       this.stopDrag()
       // She is held by the collar of the carried pose: the window glides until that point is under the pointer.
@@ -249,6 +250,9 @@ export abstract class MainLayerDrag extends MainLayerReaction {
     eta?: number,
     own = false,
   ): void {
+    // Only a seat that you gave her: her own trips are not your use of it.
+    if (state === 'sitting' && this.motion !== 'sitting' && !own)
+      this.usage?.count('sit')
     this.motion = state === 'landing' ? 'standing' : state
     // The stage ends a walk by itself when she does anything but stand.
     if (this.motion !== 'standing')

@@ -8,6 +8,7 @@ import { isDeskCommand } from './desk'
 import { homeBounds } from './geometry'
 import { logLine } from './ports'
 import { PRIORITY } from './triggers'
+import { raycastUse } from './usage'
 
 import { MENU_QUIET } from './main-layer-types'
 import { MainLayerOfficial } from './main-layer-official'
@@ -77,6 +78,13 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return false
+    // A command of Raycast tells that you used it (PRO-1639). It does nothing else.
+    if (command.type === 'used') {
+      const used = raycastUse(command.name)
+      if (used)
+        this.usage?.count(used)
+      return true
+    }
     // The settings need no stage. A line that is not taken is refused, so the sender writes by itself.
     if (command.type === 'settings-file')
       return this.settings?.setFile(command.path, command.read) ?? false
@@ -207,6 +215,7 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
       case 'settings-file':
       case 'setting-set':
       case 'open-settings':
+      case 'used':
         return
       case 'open-chat':
         void this.openChat()
@@ -248,6 +257,8 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
       }
       case 'size':
         this.dropScrolls()
+        if (command.scale !== this.scale)
+          this.countResize()
         this.resizeTo(window, command.scale)
         this.director.trigger('resized')
         return
