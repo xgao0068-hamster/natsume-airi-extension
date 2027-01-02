@@ -768,3 +768,32 @@ it.each([-1, 1])('holds her weight and follows the glance on side %i instead of 
   expect(performer.step(2900).values.gazeX! * side).toBeCloseTo(0.9, 1)
   expect(performer.holdsWeight(3100)).toBe(false)
 })
+
+describe('a play of the preview of the settings (PRO-1633)', () => {
+  /** When each cue of a sneeze comes, with what it says. */
+  function cues(as?: { rate?: 0.5, preview?: boolean }) {
+    const performer = createPerformer(FIXED)
+    performer.play('sneeze', 0, false, true, false, as)
+    const list: Array<{ at: number, say?: string, mark?: string }> = []
+    for (let now = 16; now <= ACTION_MS.sneeze * 2; now += 16) {
+      for (const cue of performer.step(now).cues ?? [])
+        list.push({ at: now, say: cue.say, mark: cue.mark })
+    }
+    return list
+  }
+
+  it('says no word, and keeps its marks', () => {
+    expect(cues().some(cue => cue.say !== undefined)).toBe(true)
+    const shown = cues({ preview: true })
+    expect(shown.filter(cue => cue.say !== undefined)).toEqual([])
+    expect(shown.filter(cue => cue.mark !== undefined)).toEqual(cues().filter(cue => cue.mark !== undefined).map(cue => ({ ...cue, say: undefined })))
+  })
+
+  it('goes at the rate that was asked for', () => {
+    const normal = cues()
+    const slow = cues({ rate: 0.5 })
+    expect(slow).toHaveLength(normal.length)
+    for (const [index, cue] of slow.entries())
+      expect(Math.abs(cue.at - normal[index]!.at * 2)).toBeLessThanOrEqual(32)
+  })
+})

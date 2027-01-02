@@ -14,9 +14,11 @@ import type { SettingsEvent } from '../shared'
 import type { KeyName, KeyState, PanelFacts, PanelState } from '../settings/panel'
 import type { Get, Run } from '../settings/keys'
 import type { SettingsPath, SettingsSource, Values } from '../settings/store'
+import type { PreviewSpeed } from '../shared/performances'
 import type { Choice } from '../sync/checkout'
 import type { Git } from '../sync/git'
 import type { DeskConfigPatch } from '../watch/settings'
+import type { PreviewChoice, PreviewStatus } from './action-preview'
 import type { Clock, Logger } from './ports'
 
 import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -30,6 +32,7 @@ import { keyStored, promptKey, testKey } from '../settings/keys'
 import { KEY_SERVICES, lineList, panelState } from '../settings/panel'
 import { settingItem, SETTINGS } from '../settings/schema'
 import { changeSettings, effective, readSettings } from '../settings/store'
+import { PREVIEW_SPEEDS } from '../shared/performances'
 import { PrefsCheckout } from '../sync/checkout'
 import { LEGACY_NAMES } from '../sync/merge'
 import { SyncSchedule } from '../sync/schedule'
@@ -88,6 +91,13 @@ export interface SettingsActions {
   airiProblems?: () => NonNullable<PanelFacts['airiCheck']>
   beatStatus?: () => string
   checkBeats?: () => void
+  /** The preview of the window. Without it the page says that she cannot be previewed. */
+  preview?: {
+    play: (id: string, choice: PreviewChoice) => void
+    stop: () => void
+    loop: (on: boolean) => void
+    status: () => PreviewStatus
+  }
   /** The rows of the voice page that the listen process gives. */
   listenRows?: () => Record<string, unknown> | undefined
   /** A message of the voice page for the listen process. */
@@ -98,6 +108,8 @@ interface Kept {
   file?: SettingsPath
   hidden?: boolean
   page?: string
+  /** The switches of the preview. They are of this Mac, and are not synced. */
+  preview?: PreviewChoice
 }
 
 /** The messages of the voice page that the listen process answers. */
@@ -132,6 +144,8 @@ function parseKept(text: string): Kept {
       out.hidden = value.hidden
     if (typeof value.page === 'string' && value.page.length <= 64)
       out.page = value.page
+    if (isSpeed(value.preview?.speed) && typeof value.preview.loop === 'boolean')
+      out.preview = { speed: value.preview.speed, loop: value.preview.loop }
     return out
   }
   catch {
@@ -259,6 +273,7 @@ export class Settings {
     this.sync?.stop()
     this.sync = undefined
     this.syncFolder = undefined
+    this.actions.preview?.stop()
     this.window?.close()
     this.window = undefined
   }
@@ -374,6 +389,8 @@ export class Settings {
         message: message => void this.onPage(message).catch(error => this.logger.warn(logLine('settings-page-failed', { error: errorName(error) }))),
         closed: () => {
           this.window = undefined
+          // Closed, or gone with its page: nothing is left that could stop a loop.
+          this.actions.preview?.stop()
           this.pendingLines.clear()
           this.keys = {}
         },
@@ -489,6 +506,9 @@ export class Settings {
       case 'hsPanel':
         this.actions.publish({ event: 'panel' })
         return
+      case 'preview':
+        this.onPreview(message as Record<string, unknown>)
+        return
       // Not waited for: the other messages of the window must not stand behind the network.
       case 'syncNow':
         void this.sync?.run()
@@ -502,6 +522,32 @@ export class Settings {
       default:
         if (typeof type === 'string' && LISTEN_MESSAGES.has(type))
           this.actions.listenPage?.(message as Record<string, unknown>)
+    }
+  }
+
+  private previewChoice(): PreviewChoice {
+    return this.kept.preview ?? { speed: 1, loop: false }
+  }
+
+  /** The buttons of the preview. */
+  private onPreview({ act, name, v }: Record<string, unknown>): void {
+    const preview = this.actions.preview
+    if (!preview)
+      return
+    if (act === 'play' && typeof name === 'string') {
+      // A page that went may still have a message on its way.
+      if (this.window)
+        preview.play(name, this.previewChoice())
+    }
+    else if (act === 'stop') {
+      preview.stop()
+    }
+    else if ((act === 'speed' && isSpeed(v)) || (act === 'loop' && typeof v === 'boolean')) {
+      this.kept.preview = { ...this.previewChoice(), [act]: v }
+      this.save()
+      if (act === 'loop')
+        preview.loop(v as boolean)
+      this.push()
     }
   }
 
@@ -719,6 +765,7 @@ export class Settings {
       lineReceipts,
       listen: this.actions.listenRows?.(),
       sync: this.sync?.panel(),
+      preview: this.actions.preview && { ...this.previewChoice(), status: this.actions.preview.status() },
     }))
   }
 
@@ -742,6 +789,10 @@ export class Settings {
 
 function lineValue(values: Values, line: string): string | undefined {
   return (effective(values, 'desktop.lineOverrides') as Record<string, string>)[line]
+}
+
+function isSpeed(value: unknown): value is PreviewSpeed {
+  return (PREVIEW_SPEEDS as readonly unknown[]).includes(value)
 }
 
 function isKeyName(name: unknown): name is KeyName {

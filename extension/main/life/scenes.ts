@@ -486,3 +486,20 @@ export const WAKE_SHORT_SCENE: Scene = {
   // The dazed face of one who just woke: the sleep, and a bubble at her nose, end with it.
   steps: [{ ms: 1800, face: 'blank', action: 'lookUp' }],
 }
+
+/** How long the preview of the sky lasts. */
+const SKY_PREVIEW_MS = 16_000
+
+/**
+ * Every scene that she has, as the preview of the settings lists them. `key` tells them apart: the wake of the
+ * morning goes by the name of the other wake.
+ */
+export const SCENE_CATALOG: ReadonlyArray<{ key: string, scene: Scene }> = Object.freeze([
+  ...DAILY_SCENES.map(scene => ({ key: scene.name, scene })),
+  { key: 'nap', scene: NAP_SCENE },
+  { key: 'wake', scene: WAKE_SCENE },
+  { key: 'wakeMorning', scene: MORNING_WAKE_SCENE },
+  { key: 'wakeShort', scene: WAKE_SHORT_SCENE },
+  { key: 'sulk', scene: sulkScene(1) },
+  { key: 'sky', scene: skyScene(1, SKY_PREVIEW_MS) },
+])

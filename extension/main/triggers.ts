@@ -5,6 +5,7 @@
  */
 
 import type { ActionName, FaceName, SymbolName, TriggerName } from '../shared'
+import type { ActionPlayAs } from '../shared/performances'
 
 import { withDrawnTriggers } from './drawn-face-triggers'
 
@@ -23,6 +24,8 @@ export interface Performance {
   plain?: boolean
   /** A comic mark that comes with no face, or beside a plain one. */
   mark?: SymbolName
+  /** How the action is played, when the preview asks for it. */
+  as?: ActionPlayAs
 }
 
 export interface Trigger {

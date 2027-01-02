@@ -333,3 +333,25 @@ it('delivers beat text separately from page loads and stops at window destructio
     ['window.settings && window.settings.beatStatus("等待音乐", 2)'],
   ])
 })
+
+it('closes the settings window when its page is gone, so that a loop of the preview can stop (PRO-1633)', () => {
+  const heard = new Map<string, () => void>()
+  const destroy = vi.fn()
+  const electron = {
+    BrowserWindow: class {
+      id = 1
+      webContents = { setWindowOpenHandler: vi.fn(), on: (name: string, callback: () => void) => heard.set(name, callback), executeJavaScript: vi.fn() }
+      once = vi.fn()
+      on = vi.fn()
+      loadFile = async () => {}
+      isDestroyed = () => false
+      destroy = destroy
+    },
+    ipcMain: { on: vi.fn() },
+    session: { fromPartition: () => ({ setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() }) },
+  } as unknown as Electron
+  createElectronDeps(electron, { extensionDir: '/home/user/extension' }).settings!.createWindow({ message: vi.fn(), closed: vi.fn() })
+  expect(destroy).not.toHaveBeenCalled()
+  heard.get('render-process-gone')!()
+  expect(destroy).toHaveBeenCalledTimes(1)
+})

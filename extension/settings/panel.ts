@@ -2,10 +2,12 @@
  * What the settings page is told to draw. The page is `settings.html` of the plugin `natsume-settings`: it
  * draws only what the state has, so what is not here is not on the window.
  */
+import type { PreviewChoice, PreviewStatus } from '../main/action-preview'
 import type { SyncPanel } from '../sync/schedule'
 import type { SettingItem } from './schema'
 import type { Values } from './store'
 
+import { PREVIEW_GROUPS } from '../main/preview-catalog'
 import { LINE_TABLE } from '../watch/lines'
 import lineLabels from './line-labels.json'
 import pages from './pages.json'
@@ -23,7 +25,13 @@ interface PageSource {
 }
 
 /** The blocks that are about this Mac only: the window marks them so. */
-const LOCAL_BLOCKS: ReadonlySet<string> = new Set(['natsume.beats', 'natsume.scale', 'natsume.muted', 'natsume.hidden', 'voice.cache', 'keys'])
+const LOCAL_BLOCKS: ReadonlySet<string> = new Set(['natsume.beats', 'natsume.scale', 'natsume.muted', 'natsume.hidden', 'voice.cache', 'keys', 'preview'])
+
+/** What the preview lists: the names that the page shows, and how long one play takes. */
+const PREVIEW_LIST = Object.freeze({
+  total: PREVIEW_GROUPS.reduce((sum, group) => sum + group.items.length, 0),
+  groups: PREVIEW_GROUPS.map(group => ({ name: group.name, clips: group.items.map(({ id, label, ms }) => ({ name: id, label, ms })) })),
+})
 
 export const KEY_SERVICES = Object.freeze({ fish: 'fish-audio', deepseek: 'deepseek-api', soniox: 'soniox-api' })
 export type KeyName = keyof typeof KEY_SERVICES
@@ -58,6 +66,8 @@ export interface PanelFacts {
   listen?: Readonly<Record<string, unknown>>
   /** The sync of the shared preferences. */
   sync?: SyncPanel
+  /** The switches of the preview on this Mac, and what it does now. */
+  preview?: PreviewChoice & { status: PreviewStatus }
 }
 
 /** The names of the applications that the default table of `desktop.appModes` has. */
@@ -149,6 +159,7 @@ export function panelState(all: Values, facts: PanelFacts) {
     /** Only with the item `listen`: the rows of the voice page. */
     listen: facts.listen,
     sync: facts.sync,
+    preview: facts.preview && { list: PREVIEW_LIST, ...facts.preview },
     files: facts.files,
     errors: facts.errors,
     airiCheck: facts.airiCheck?.map(({ name, effect }) => ({ name, effect })) ?? [],

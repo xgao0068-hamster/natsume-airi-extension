@@ -46,8 +46,10 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
     if (!this.stageReady)
       return
     const visible = this.effectiveVisible()
-    if (!visible)
+    if (!visible) {
       this.activeMenu = undefined
+      this.preview.stop('她藏起来了')
+    }
     if (!visible && this.cancelDrag())
       this.sendHome()
     if (visible && !window.isVisible())
@@ -314,7 +316,8 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
       this.resetReaction()
       this.postToStage({ v: 1, type: 'bubble.hide' })
       // The menu switch keeps the face that she said goodbye with. It fades by itself.
-      if (!keepFace)
+      // The preview goes on in quiet: you asked for it, and it makes no sound.
+      if (!keepFace && !this.preview.active)
         this.director.stop()
     }
     this.applyVisibility(window)

@@ -4051,7 +4051,7 @@ describe('main layer: the settings', () => {
     const path = join(folder, 'settings.json')
     if (saved !== undefined)
       await writeFile(path, saved)
-    const windows = { opened: 0, loads: 0, updates: [] as string[], message: (_message: unknown) => {} }
+    const windows = { opened: 0, loads: 0, updates: [] as string[], message: (_message: unknown) => {}, closed: () => {} }
     const t = await setup({
       ...options,
       moved,
@@ -4062,6 +4062,7 @@ describe('main layer: the settings', () => {
         createWindow: (handlers) => {
           windows.opened++
           windows.message = handlers.message
+          windows.closed = handlers.closed
           return {
             push: () => { windows.loads++ },
             beatStatus: (status: string) => windows.updates.push(status),
@@ -4081,6 +4082,81 @@ describe('main layer: the settings', () => {
     t.win().fromStage({ v: 1, type: 'stage.ready' })
     return { ...t, path, opened: windows }
   }
+
+  describe('the preview of the window (PRO-1633)', () => {
+    async function previewing() {
+      const t = await withSettings('settings\n', {}, '{}')
+      await sendCommand(t.socketPath, { v: 1, type: 'open-settings' })
+      const page = (message: Record<string, unknown>) => t.opened.message({ type: 'preview', ...message })
+      const plays = () => t.win().toStage.filter(message => message.type === 'action.play')
+      const loopNod = () => {
+        page({ act: 'loop', v: true })
+        page({ act: 'play', name: 'action.nod' })
+        t.clock.advance(5000)
+        expect(plays().length).toBeGreaterThan(1)
+      }
+      /** No further round comes in a minute. */
+      const stopped = () => {
+        const count = plays().length
+        t.clock.advance(60_000)
+        expect(plays()).toHaveLength(count)
+      }
+      return { ...t, page, plays, loopNod, stopped }
+    }
+
+    it('plays what was picked, and nothing for another name', async () => {
+      const t = await previewing()
+      t.page({ act: 'play', name: 'action.nod' })
+      expect(t.plays()).toEqual([{ v: 1, type: 'action.play', name: 'nod', rate: 1, preview: true }])
+      t.page({ act: 'play', name: 'tapHead' })
+      t.page({ act: 'play', name: 'action.fly' })
+      expect(t.plays()).toHaveLength(1)
+    })
+
+    it('stops a loop when the window goes with no word', async () => {
+      const t = await previewing()
+      t.loopNod()
+      t.opened.closed()
+      t.stopped()
+    })
+
+    it('stops a loop when she is hidden', async () => {
+      const t = await previewing()
+      t.loopNod()
+      await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+      t.stopped()
+      t.page({ act: 'play', name: 'action.nod' })
+      t.stopped()
+    })
+
+    it('stops a loop when you pick her up', async () => {
+      const t = await previewing()
+      t.loopNod()
+      t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
+      t.stopped()
+    })
+
+    it('does not bring a loop to a new stage', async () => {
+      const t = await previewing()
+      t.loopNod()
+      t.win().rendererGone()
+      t.win().fromStage({ v: 1, type: 'stage.ready' })
+      t.stopped()
+    })
+
+    it('plays in quiet with no sound and no bubble, and she stays quiet', async () => {
+      const t = await previewing()
+      await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true })
+      t.clock.advance(5000)
+      const before = t.win().toStage.length
+      t.page({ act: 'play', name: 'face.smile' })
+      t.clock.advance(10_000)
+      const since = t.win().toStage.slice(before)
+      expect(since.filter(message => message.type === 'expression.set')).toMatchObject([{ name: 'smile', holdMs: 4000 }])
+      expect(since.filter(message => message.type === 'bubble.show' || message.type === 'speech.start')).toEqual([])
+      expect(await sendCommand(t.socketPath, { v: 1, type: 'say', text: 'hi' })).toEqual([{ v: 1, ok: false, reason: 'quiet' }])
+    })
+  })
 
   /** The settings, her voice, and the watchers of the menu, all of them up. */
   async function withMenu(moved = 'voice\nsettings\nmenu\nmenu-own\nsitting\nstudy\n') {

@@ -5,9 +5,11 @@
  */
 
 import type { ActionName, FaceName, SymbolName, TriggerName } from '../shared'
+import type { ActionPlayAs, PreviewSpeed } from '../shared/performances'
 import type { Activity } from '../settings/apply'
 import type { IdleState } from './life/away'
 import type { PetPart } from './life/petting'
+import type { Scene } from './life/scenes'
 import type { Clock, Point, TimerHandle } from './ports'
 import type { Performance, Priority } from './triggers'
 
@@ -23,7 +25,7 @@ import { IDLE_BLINKS, PRIORITY, RUB_HOLD_MS, TRIGGERS } from './triggers'
 
 export interface DirectorStage {
   face: (name: FaceName | 'neutral', options?: { intensity?: number, holdMs?: number, idle?: boolean, symbols?: boolean }) => void
-  action: (name: ActionName, idle: boolean) => void
+  action: (name: ActionName, idle: boolean, as?: ActionPlayAs) => void
   /** The action of this name ends before its time, when it still plays. */
   end?: (name: ActionName) => void
   gaze: (x: number, y: number, durationMs: number, eyesOnly?: boolean) => void
@@ -64,6 +66,8 @@ export interface DirectorOptions {
   wall?: () => number
   /** Runs a timer callback in the guard of the main layer. */
   guard?: (name: string, callback: () => void) => () => void
+  /** Something takes her from the preview. The one who plays it stops it, and calls `endPreview`. */
+  previewBroken?: (why: string) => void
 }
 
 export type BodyState = 'standing' | 'held' | 'sitting' | 'air' | 'landing'
@@ -141,6 +145,10 @@ export class Director {
   /** When someone was with her last. The scenes and the evening sky go by it. */
   private attendedAt: number
   private speaking = false
+  /** The preview of the settings has her: she does nothing of her own, and nothing of the desktop moves her. */
+  private previewing = false
+  /** The preview itself asks now. */
+  private ownPreview = false
   private readonly glanced: Glance[] = []
   private shortGlances = 0
   private lastBlink: ActionName | undefined
@@ -154,7 +162,12 @@ export class Director {
     // Everything but `action` is looked up on the given object at the time of the call.
     this.stage = Object.create(options.stage, {
       action: {
-        value: (name: ActionName, idle: boolean) => {
+        value: (name: ActionName, idle: boolean, as?: ActionPlayAs) => {
+          if (as) {
+            // Your look at a pose does not count for how often she does it by herself.
+            options.stage.action(name, idle, as)
+            return
+          }
           this.cute.count(name, this.wall(), options.hour())
           options.stage.action(name, idle)
         },
@@ -207,7 +220,7 @@ export class Director {
 
   /** She speaks, or a reaction runs or is about to. */
   get engaged(): boolean {
-    return this.speaking || this.reacting
+    return this.speaking || this.reacting || this.previewing
   }
 
   /** When someone was with her last, on the clock. */
@@ -217,6 +230,7 @@ export class Director {
 
   /** She is about to go somewhere by herself. */
   depart(): void {
+    this.breakPreview('她要去别处')
     this.life.depart()
   }
 
@@ -227,11 +241,13 @@ export class Director {
 
   /** Turns her by hand, for a while. */
   holdFacing(degrees: number): void {
+    this.breakPreview('让她转身了')
     this.life.holdFacing(degrees)
   }
 
   /** You called for her: what she does of her own ends, and she faces the front. */
   summoned(): void {
+    this.breakPreview('你在叫她')
     this.attend()
     this.forgetAfter()
     this.life.summoned()
@@ -296,6 +312,7 @@ export class Director {
 
   /** The screen is unlocked, and she is back on the Dock edge. */
   unlocked(): void {
+    this.breakPreview('刚解锁')
     this.life.unlocked()
   }
 
@@ -307,6 +324,49 @@ export class Director {
   /** Plays one scene of her own by its name, for the preview. */
   playScene(name: string): boolean {
     return this.life.play(name)
+  }
+
+  /**
+   * The preview takes her: what runs ends, and until `endPreview` she does nothing of her own. Your hand and
+   * what her body does still come through, and end the preview (`previewBroken`).
+   */
+  beginPreview(): void {
+    this.stop()
+    this.previewing = true
+    this.life.beginPreview()
+  }
+
+  /** A face or an action of the preview: the way of `play`, also while she is quiet. It makes no sound. */
+  previewPlay(performance: Performance): void {
+    this.ownPreview = true
+    try {
+      this.play(performance, PRIORITY.user, true)
+    }
+    finally {
+      this.ownPreview = false
+    }
+  }
+
+  previewScene(scene: Scene, speed: PreviewSpeed): void {
+    this.life.previewScene(scene, speed)
+  }
+
+  /** What the preview shows ends now. */
+  cutPreview(): void {
+    this.stage.stop()
+  }
+
+  endPreview(): void {
+    if (!this.previewing)
+      return
+    this.previewing = false
+    this.current = undefined
+    this.life.endPreview()
+  }
+
+  private breakPreview(why: string): void {
+    if (this.previewing)
+      this.options.previewBroken?.(why)
   }
 
   /** The window under her feet is gone, and she has not fallen yet. */
@@ -353,6 +413,12 @@ export class Director {
       return false
     if (this.current && now < this.current.until && priority < this.current.priority)
       return false
+    // The preview has her. What you do takes her back, and the rest waits.
+    if (this.previewing && !this.ownPreview) {
+      if (priority < PRIORITY.user)
+        return false
+      this.breakPreview('让给了她的反应')
+    }
     const idle = priority === PRIORITY.idle
     if (performance.face !== undefined) {
       this.lastFace = performance.face
@@ -364,11 +430,11 @@ export class Director {
       })
     }
     if (performance.action !== undefined)
-      this.stage.action(performance.action, idle)
+      this.stage.action(performance.action, idle, performance.as)
     if (performance.mark !== undefined)
       this.stage.mark(performance.mark)
     const faceMs = performance.face === undefined ? 0 : Math.min(performance.holdMs ?? FACE_HOLD_DEFAULT_MS, FACE_BLOCK_MS)
-    const actionMs = performance.action === undefined ? 0 : ACTION_MS[performance.action]
+    const actionMs = performance.action === undefined ? 0 : ACTION_MS[performance.action] / (performance.as?.rate ?? 1)
     this.current = { priority, until: now + Math.max(faceMs, actionMs) }
     if (!idle)
       this.life.interrupt(this.current.until)
@@ -387,6 +453,8 @@ export class Director {
   trigger(name: TriggerName): boolean {
     const now = this.options.clock.now()
     const { priority, candidates } = TRIGGERS[name]
+    if (this.previewing && priority < PRIORITY.user)
+      return false
     const before = this.lastRun.get(name)
     const once = priority === PRIORITY.desktop || ONE_FALL.includes(name)
     if (once && before !== undefined && now - before < REPEAT_WINDOW_MS)
@@ -443,6 +511,7 @@ export class Director {
     this.attendedAt = now
     if (this.options.calm() || this.aloft)
       return
+    this.breakPreview('你在摸她')
     // A pat on the head cuts the sulk short and makes her shy.
     const sulking = this.life.stopSulk()
     // What was to come after the landing does not cover this.
@@ -464,6 +533,7 @@ export class Director {
     if (!this.rubs.push(point, onHead, now) || this.aloft)
       return
     this.attendedAt = now
+    this.breakPreview('你在摸她')
     if (this.life.stopSulk()) {
       this.forgetAfter()
       this.play({ face: 'shy' }, PRIORITY.body)
@@ -509,6 +579,8 @@ export class Director {
    */
   motion(state: BodyState, vx = 0, vy = 0, impact?: Impact, own = false): void {
     const landedFromThrow = this.inThrow && state === 'landing'
+    if (this.previewing && (state === 'landing' ? 'standing' : state) !== this.body)
+      this.breakPreview(state === 'held' ? '她被拎起来了' : '她换了姿势')
     if (own)
       this.moveByHerself(state)
     else
@@ -680,7 +752,7 @@ export class Director {
 
   /** Now and then she looks away for a moment: toward the pointer, to a side, or down and back. */
   private glance(): void {
-    if (!this.resting || this.life.occupied)
+    if (this.previewing || !this.resting || this.life.occupied)
       return
     // Where the pointer is not known, she has no window to look from: no look at all.
     const place = this.options.cursor?.()
