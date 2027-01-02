@@ -265,7 +265,7 @@ async function setup(options: SetupOptions = {}) {
     // No small actions by themselves, and always the first candidate: what a test sees stays fixed.
     performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12, ...(options.idleState ? { wall: () => clock.now() } : {}) },
     ...(options.idleState ? { readIdle: () => ({ ...options.idleState! }) } : {}),
-    ...(options.allParts ? {} : { parts: new Set(MOVED_ITEMS.filter(item => options.moved?.split('\n').includes(item))) }),
+    ...(options.allParts ? {} : { parts: new Set(MOVED_ITEMS.filter(item => options.moved?.split('\n').some(line => line.trim() === item))) }),
     readText: async (path) => {
       if (path.endsWith('placement.json')) {
         if (options.placementText === undefined)
