@@ -484,7 +484,9 @@ A call to the child that gets no answer in 500 ms is dropped and logged.
 ## Coordinates
 
 The stage reports the pointer in screen points. A `body.frame` position is taken as the top left
-corner of the window. The window size is 640 x 520 points at scale 1: a frame of 360 x 520 in the middle, which
+corner of the window. It carries in `size` the window size that the body process used for it: the window may have
+got another size since, and the main layer then places it around the feet by that size. A frame without `size` is
+taken to be for the size that the body process was told last. The window size is 640 x 520 points at scale 1: a frame of 360 x 520 in the middle, which
 is what the home place and the kept place on the Dock (`placement.json`) mean, and 140 points on each side.
 
 ## Where she lives, and what is kept
@@ -493,6 +495,10 @@ The stage uses an Electron panel that joins all Spaces, including another app's 
 Space. It is shown without activation and does not change the AIRI process type or Dock icon.
 The nonactivating input panel joins the same Spaces. Its context menu opens at the click position
 on the current display.
+
+`stage.figure` carries in `size` the window size that the stage laid her out in. The window size and the outline in
+`body.world` are of one time: when the window has another size than the outline, the main layer scales the outline to
+it (the gap below her soles stays), and does not wait for the next one. An outline without `size` goes on as it is.
 
 The main layer sends the body process `body.world` with the main work area (`workArea`), all work
 areas on multiple displays (`workAreas`), the full display rectangles (`displayBounds`), and how often each

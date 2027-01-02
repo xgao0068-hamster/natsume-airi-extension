@@ -51,6 +51,8 @@ export interface FrameOut {
   /** The top left corner of the stage window. */
   x: number
   y: number
+  /** The window size that `x` and `y` are for. */
+  size: { width: number, height: number }
   standingOn: StandingOn
   vx?: number
   vy?: number

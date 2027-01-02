@@ -65,7 +65,7 @@ export abstract class MainLayerState {
   protected blindTimer: TimerHandle | undefined
   /** The size of the window and the place that the drag asked for last. */
   protected dragFrame: Rect | undefined
-  /** The window size that the body process was last told. Its frames are places of a window of this size. */
+  /** The window size that the body process was last told. A frame without a size is taken to be for this one. */
   protected toldSize: { width: number, height: number } | undefined
   protected queued: StageInbound[] = []
   protected wantVisible = true
@@ -87,6 +87,8 @@ export abstract class MainLayerState {
   protected wantedScale = 1
   /** The drawn body in the window, as the stage measured it. */
   protected figure: { x: number, y: number, width: number, height: number } | undefined
+  /** The window size that `figure`, `poses`, and `stride` are for. An older stage does not say. */
+  protected figureSize: { width: number, height: number } | undefined
   protected chin: number | undefined
   /** How far one cycle of her step goes at the size that the stage shows, in points. */
   protected stride: number | undefined

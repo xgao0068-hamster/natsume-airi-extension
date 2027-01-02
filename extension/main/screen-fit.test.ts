@@ -3,7 +3,7 @@ import type { StageWindowPort } from './stage-window'
 import { describe, expect, it } from 'vitest'
 
 import { sizeForScale } from './geometry'
-import { forgetPlace, maxScaleFor, placedBounds, placeWindow, workAreaOfFeet } from './screen-fit'
+import { forgetPlace, maxScaleFor, outlineAt, placedBounds, placeWindow, workAreaOfFeet } from './screen-fit'
 
 const screen: Rect = { x: 0, y: 0, width: 1440, height: 900 }
 
@@ -52,5 +52,18 @@ describe('the place that a window was asked to take', () => {
     move({ ...asked, y: 30 })
     forgetPlace(window)
     expect(placedBounds(window)).toEqual({ ...asked, y: 30 })
+  })
+})
+
+describe('the outline in a window of another size', () => {
+  it('is scaled by the height around the middle, and keeps the room below her soles', () => {
+    const from = { width: 640, height: 520 }
+    const outline = { figure: { x: 220, y: 98, width: 200, height: 420 }, sit: { seatY: 318, bottom: 468 }, stride: 40 }
+    expect(outlineAt(outline, from, from)).toEqual(outline)
+    expect(outlineAt(outline, from, { width: 960, height: 780 })).toEqual({
+      figure: { x: 330, y: 148, width: 300, height: 630 },
+      sit: { seatY: 478, bottom: 703 },
+      stride: 60,
+    })
   })
 })

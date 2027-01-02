@@ -7,7 +7,7 @@ import { homeBounds, sizeForScale, workAreaFor } from './geometry'
 
 import { IDLE_TICK_HZ, AIR_MOTION_INTERVAL_MS } from './main-layer-types'
 import { MainLayerDrag } from './main-layer-drag'
-import { placeWindow, rememberPlace } from './screen-fit'
+import { outlineAt, placeWindow, rememberPlace } from './screen-fit'
 
 /** What she says when the window under her closes, and when it throws her off. One time in three, the body process decides. */
 const LINE_CLOSE = '……掉下来了。'
@@ -41,9 +41,12 @@ export abstract class MainLayerBody extends MainLayerDrag {
     window.useInputPanel?.(message => this.supervisor?.send(message))
   }
 
-  /** A frame for a window of an older size, moved so that the feet of the window of now are where the body has them. */
+  /**
+   * A frame for a window of another size, moved so that the feet of the window of now are where the body has them.
+   * The frame says which size it is for. Without that it is taken to be the size that the body was told last.
+   */
   private placeForSize(frame: Extract<BodyOutbound, { type: 'body.frame' }>): Extract<BodyOutbound, { type: 'body.frame' }> {
-    const told = this.toldSize
+    const told = frame.size ?? this.toldSize
     const window = this.window
     if (!told || !window || window.isDestroyed())
       return frame
@@ -140,6 +143,10 @@ export abstract class MainLayerBody extends MainLayerDrag {
     if (!window || window.isDestroyed() || !figure || !this.supervisor)
       return
     const bounds = window.getBounds()
+    // The size of the window and the outline in it must be of one time. The window may have a new size that the stage
+    // has not measured her in yet: the outline is then scaled to it, so nothing waits for the stage.
+    const measured = { figure, sit: this.poses.sit, stride: this.stride }
+    const outline = this.figureSize ? outlineAt(measured, this.figureSize, bounds) : measured
     const workArea = this.deps.display.getWorkArea()
     const workAreas = this.deps.display.getWorkAreas().slice(0, LIMITS.displays)
     const displayBounds = this.deps.display.getDisplayBounds?.().slice(0, LIMITS.displays)
@@ -158,9 +165,9 @@ export abstract class MainLayerBody extends MainLayerDrag {
       windowHeight: bounds.height,
       windowX: bounds.x,
       windowY: bounds.y,
-      figure: { x: figure.x, y: figure.y, width: figure.width, height: figure.height },
-      ...(this.stride === undefined ? {} : { stride: this.stride }),
-      ...(this.poses.sit ? { sit: { seatY: this.poses.sit.seatY, bottom: this.poses.sit.bottom } } : {}),
+      figure: { x: outline.figure.x, y: outline.figure.y, width: outline.figure.width, height: outline.figure.height },
+      ...(outline.stride === undefined ? {} : { stride: outline.stride }),
+      ...(outline.sit ? { sit: { seatY: outline.sit.seatY, bottom: outline.sit.bottom } } : {}),
       ...(ownWindowId === undefined ? {} : { ownWindowId }),
     }
     // The window place is only for the first world. A later one that differs in nothing else is not sent again.

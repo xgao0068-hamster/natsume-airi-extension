@@ -129,10 +129,18 @@ describe('the first world', () => {
     expect(t.character.status().mode).toBe('stand')
   })
 
+  it('says in each frame which window size its place is for (PRO-1652)', () => {
+    const t = setup()
+    t.start()
+    t.start({ windowWidth: 300, windowHeight: 450 })
+    expect(t.last().size).toEqual({ width: 300, height: 450 })
+    expect(t.last().y + 450).toBe(t.character.status().y)
+  })
+
   it('puts her on the Dock edge at the left side of the window, with the sole on the edge', () => {
     const t = setup()
     t.start()
-    expect(t.frames).toEqual([{ x: 1000, y: FLOOR - WINDOW_HEIGHT, standingOn: { kind: 'dock' }, events: [] }])
+    expect(t.frames).toEqual([{ x: 1000, y: FLOOR - WINDOW_HEIGHT, size: { width: WORLD.windowWidth, height: WINDOW_HEIGHT }, standingOn: { kind: 'dock' }, events: [] }])
     // The box bottom is 2 points below the Dock edge at 900, which is the foot gap: the sole is on the edge.
     expect(t.character.status().y).toBe(902)
   })
