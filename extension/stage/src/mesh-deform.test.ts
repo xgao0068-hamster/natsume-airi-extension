@@ -37,8 +37,13 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
     const bend = createMeshBender()
     for (let frame = 0; frame < 3; frame += 1) {
       let drawn: number[][] = []
-      bend(core, TO_WINDOW, deform, () => {
-        drawn = copy()
+      bend({
+        core,
+        toWindow: TO_WINDOW,
+        deform,
+        draw: () => {
+          drawn = copy()
+        },
       })
       // 10 points of the window are a tenth of a unit, and it does not add up from frame to frame.
       expect(drawn[0]![0]).toBeCloseTo(0.1)
@@ -58,12 +63,12 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
       drawn = copy()
     }
     // Without a bend only the mesh of the layer moves: 158 points of the window go to 316.
-    bend(core, TO_WINDOW, undefined, draw, layer)
+    bend({ core, toWindow: TO_WINDOW, draw, layer })
     expect(drawn[0]).toEqual(before[0])
     expect(drawn[1]![0]).toBeCloseTo(2.08)
     expect(meshes.map(mesh => [...mesh])).toEqual(before)
     // With one, the bend comes after the layer.
-    bend(core, TO_WINDOW, deform, draw, layer)
+    bend({ core, toWindow: TO_WINDOW, deform, draw, layer })
     expect(drawn[0]![0]).toBeCloseTo(0.1)
     expect(drawn[1]![0]).toBeCloseTo(2.18)
     expect(meshes.map(mesh => [...mesh])).toEqual(before)
@@ -72,12 +77,17 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
   it('tells the layer the number of each point of its mesh (PRO-1245)', () => {
     const { core, meshes } = fakeCore()
     const seen: number[] = []
-    createMeshBender()(core, TO_WINDOW, undefined, () => {}, drawable => drawable === 1
-      ? (point, vertex) => {
-          seen.push(vertex)
-          return point
-        }
-      : undefined)
+    createMeshBender()({
+      core,
+      toWindow: TO_WINDOW,
+      draw: () => {},
+      layer: drawable => drawable === 1
+        ? (point, vertex) => {
+            seen.push(vertex)
+            return point
+          }
+        : undefined,
+    })
     expect(seen).toEqual(Array.from({ length: meshes[1]!.length / 2 }, (_, vertex) => vertex))
   })
 
@@ -85,9 +95,14 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
     const { core, copy } = fakeCore()
     const before = copy()
     let drawn: number[][] = []
-    createMeshBender()(core, TO_WINDOW, undefined, () => {
-      drawn = copy()
-    }, () => undefined)
+    createMeshBender()({
+      core,
+      toWindow: TO_WINDOW,
+      draw: () => {
+        drawn = copy()
+      },
+      layer: () => undefined,
+    })
     expect(drawn).toEqual(before)
     expect(copy()).toEqual(before)
   })
@@ -100,7 +115,7 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
       seen.push(point.y)
       return point
     }, { top: 200 })
-    createMeshBender()(core, TO_WINDOW, low, () => {})
+    createMeshBender()({ core, toWindow: TO_WINDOW, deform: low, draw: () => {} })
     expect(seen).toEqual([expect.closeTo(300)])
   })
 
@@ -112,8 +127,13 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
       forMesh: (drawable: number) => drawable === 0 ? undefined : ({ x, y }: { x: number, y: number }) => ({ x: x + 20, y }),
     })
     let drawn: number[][] = []
-    createMeshBender()(core, TO_WINDOW, body, () => {
-      drawn = copy()
+    createMeshBender()({
+      core,
+      toWindow: TO_WINDOW,
+      deform: body,
+      draw: () => {
+        drawn = copy()
+      },
     })
     expect(drawn[0]).toEqual(before[0])
     expect(drawn[1]![0]).toBeCloseTo(0.7)
@@ -123,8 +143,13 @@ describe('bending the meshes while they are drawn (PRO-1235)', () => {
   it('puts them back when the draw fails', () => {
     const { core, copy } = fakeCore()
     const before = copy()
-    expect(() => createMeshBender()(core, TO_WINDOW, deform, () => {
-      throw new Error('lost')
+    expect(() => createMeshBender()({
+      core,
+      toWindow: TO_WINDOW,
+      deform,
+      draw: () => {
+        throw new Error('lost')
+      },
     })).toThrow('lost')
     expect(copy()).toEqual(before)
   })
@@ -139,16 +164,22 @@ describe('the points as they were drawn, for the hit mask (PRO-1275)', () => {
     const capture = createMeshCapture()
     const bend = createMeshBender()
     let drawn: number[] = []
-    bend(core, TO_WINDOW, undefined, () => {
-      drawn = [...meshes[0]!]
-    }, drawable => drawable === 0 ? deform : undefined, capture)
+    bend({
+      core,
+      toWindow: TO_WINDOW,
+      draw: () => {
+        drawn = [...meshes[0]!]
+      },
+      layer: drawable => drawable === 0 ? deform : undefined,
+      capture,
+    })
 
     expect([...capture.get(0)!]).toEqual(drawn)
     expect([...meshes[0]!]).toEqual(before[0])
     expect(capture.get(1)).toBeUndefined()
 
     // A later draw that moves nothing leaves nothing behind.
-    bend(core, TO_WINDOW, undefined, () => {}, () => undefined, capture)
+    bend({ core, toWindow: TO_WINDOW, draw: () => {}, layer: () => undefined, capture })
     expect(capture.get(0)).toBeUndefined()
   })
 })
@@ -162,15 +193,22 @@ describe('adding the moves of the last bend to new points (PRO-1275)', () => {
     const memory = createBendMemory()
     const capture = createMeshCapture()
     expect(memory.holds(TO_WINDOW)).toBe(false)
-    bend(core, TO_WINDOW, deform, () => {}, undefined, capture, memory)
+    bend({ core, toWindow: TO_WINDOW, deform, draw: () => {}, capture, memory })
     expect(memory.holds(TO_WINDOW)).toBe(true)
     // She breathed: the core wrote new places.
     meshes[0]![0] = 0.2
     const before = copy()
     let drawn: number[][] = []
-    bend(core, TO_WINDOW, undefined, () => {
-      drawn = copy()
-    }, undefined, capture, memory, true)
+    bend({
+      core,
+      toWindow: TO_WINDOW,
+      draw: () => {
+        drawn = copy()
+      },
+      capture,
+      memory,
+      again: true,
+    })
     expect(drawn[0]![0]).toBeCloseTo(0.3)
     expect(drawn[1]![0]).toBeCloseTo(0.6)
     expect(capture.get(0)![0]).toBeCloseTo(0.3)
@@ -181,13 +219,25 @@ describe('adding the moves of the last bend to new points (PRO-1275)', () => {
     const { core, copy } = fakeCore()
     const bend = createMeshBender()
     const memory = createBendMemory()
-    bend(core, TO_WINDOW, deform, () => {}, undefined, undefined, memory)
-    bend(core, TO_WINDOW, undefined, () => {}, drawable => drawable === 1 ? ({ x, y }) => ({ x: x * 2, y }) : undefined, undefined, memory)
+    bend({ core, toWindow: TO_WINDOW, deform, draw: () => {}, memory })
+    bend({
+      core,
+      toWindow: TO_WINDOW,
+      draw: () => {},
+      layer: drawable => drawable === 1 ? ({ x, y }) => ({ x: x * 2, y }) : undefined,
+      memory,
+    })
     const before = copy()
     let drawn: number[][] = []
-    bend(core, TO_WINDOW, undefined, () => {
-      drawn = copy()
-    }, undefined, undefined, memory, true)
+    bend({
+      core,
+      toWindow: TO_WINDOW,
+      draw: () => {
+        drawn = copy()
+      },
+      memory,
+      again: true,
+    })
     expect(drawn[0]).toEqual(before[0])
     expect(drawn[1]![0]).toBeCloseTo(2.08)
   })
@@ -195,7 +245,7 @@ describe('adding the moves of the last bend to new points (PRO-1275)', () => {
   it('does not hold for a model that stands elsewhere now', () => {
     const { core } = fakeCore()
     const memory = createBendMemory()
-    createMeshBender()(core, TO_WINDOW, deform, () => {}, undefined, undefined, memory)
+    createMeshBender()({ core, toWindow: TO_WINDOW, deform, draw: () => {}, memory })
     expect(memory.holds({ ...TO_WINDOW, tx: TO_WINDOW.tx + 1 })).toBe(false)
   })
 })
@@ -208,9 +258,16 @@ describe('a mesh that the move leaves as it is (PRO-1275)', () => {
     const memory = createBendMemory()
     let drawn: number[][] = []
     // Only the second mesh is low enough in the window to be moved.
-    createMeshBender()(core, TO_WINDOW, point => point.y > 200 ? { x: point.x + 10, y: point.y } : point, () => {
-      drawn = copy()
-    }, undefined, capture, memory)
+    createMeshBender()({
+      core,
+      toWindow: TO_WINDOW,
+      deform: point => point.y > 200 ? { x: point.x + 10, y: point.y } : point,
+      draw: () => {
+        drawn = copy()
+      },
+      capture,
+      memory,
+    })
     expect(capture.get(0)).toBeUndefined()
     expect(memory.get(0)).toBeUndefined()
     expect(capture.get(1)).toBeDefined()

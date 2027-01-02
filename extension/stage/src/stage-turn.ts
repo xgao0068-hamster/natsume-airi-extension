@@ -12,6 +12,7 @@ import { headLimits, sharesPlace } from './handover'
 import { turnKick } from './hair-swing'
 import { isCurrentAngleTurn, runAngleTurn } from './multi-angle'
 import { isAirPose } from './pose'
+import { sleeveTiming, sleeveTransition } from './sleeves'
 
 /**
  * The layer of `StageScene` that changes what shows: the turn between directions and the change of pose.
@@ -106,6 +107,7 @@ export abstract class StageTurn extends StageMask {
     const hidden = this.frame.swapping && (this.frame.body.dip ?? 0) >= SWAP_SINK
       && (isGesture(loaded.pose) || (this.shown && isGesture(this.shown.pose)))
     const lead = hidden ? 0 : quick ? QUICK_LEAD_MS : TURN_LEAD_MS
+    this.sleeves = undefined
     this.awaiting = { loaded, at, lead }
     this.loop.wake()
   }
@@ -119,18 +121,28 @@ export abstract class StageTurn extends StageMask {
       const { loaded, at, lead } = pending
       const stale = this.wantedPose !== loaded.pose || (loaded.pose === 'standing' && this.suite?.selector.current !== loaded.angle)
       if (stale) {
+        this.sleeves = undefined
         this.awaiting = undefined
       }
       else {
+        const shown = this.shown
+        if (shown && sleeveTransition(shown.pose, loaded.pose))
+          this.sleeves ??= sleeveTiming(this.anchors?.sleeves, shown, loaded, lead, deltaMs)
         const since = now - at
         this.swapDown = swapWeight(Math.min(since, lead), lead)
-        const shown = this.shown
-        if (since >= lead && (!shown || !sharesPlace(shown.pose, shown.angle.switchId) || this.handover.fits(headLimits(loaded.pose)))) {
+        const cut = this.sleeves
+        if (cut)
+          cut.frame = Math.min(cut.steps, cut.frame + 1)
+        const ready = since >= lead && (!cut || cut.frame >= cut.steps)
+        if (ready && (!shown || !sharesPlace(shown.pose, shown.angle.switchId) || this.handover.fits(headLimits(loaded.pose)))) {
           this.awaiting = undefined
           this.swapAt = now
           this.switchTo(loaded)
         }
       }
+    }
+    else if (this.sleeves && ++this.sleeves.frame >= this.sleeves.steps + this.sleeves.rise) {
+      this.sleeves = undefined
     }
     this.handover.ease(headLimits(this.wantedPose, this.shown?.pose), deltaMs)
   }

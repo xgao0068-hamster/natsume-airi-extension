@@ -105,18 +105,20 @@ page is not paused, so its chat, voice, and sync go on.
 The other official windows that are not on the screen (onboarding, inlay, controls menu, beat sync) also get
 frames. They draw nothing and take little time, so they are left as they are.
 
-The character window is the visible one that floats above the others, or the one of them with the
-title `AIRI`. After 9 seconds only a window with that title is taken, so a floating window that shows
-up later, such as a notice or a pinned chat, is left alone. A chat window is never taken for the
-character window. A hidden window also gets the opacity 0, so it is not seen in the moment before the
-next look.
+The character window is the official main window. It is known by its address alone: a local page
+`…/renderer/index.html` with `synced-leader=true`. Only the main window of AIRI 0.16.2 and 0.17.3 has this.
+The folder before it is not compared, because after an update of the pages alone the official app loads
+them from its user data. The route is not compared, because the full screen mode changes it. A window that
+was known once is kept until it is closed. Without such a page no window is hidden, and the self-check
+reports the official main page. A window that is not shown, as with `--start-hidden`, is left as it is. A
+hidden window also gets the opacity 0, so it is not seen in the moment before the next look.
 
 A crash or a failed load of the own page opens a new window. The official one stays hidden while the
 new page loads, and comes back when that takes more than 5 seconds.
 
 ## The selected chat of the main window
 
-The official main window (`#/`, `synced-leader=true`) takes the channel input and answers in its own selected
+The official main window (`synced-leader=true`) takes the channel input and answers in its own selected
 chat. In AIRI 0.16.2, the restore of the account after a start can leave that selection empty. The question is
 then dropped with no answer and no error. The layer puts a small guard into that page, and again after a
 reload.

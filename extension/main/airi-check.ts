@@ -13,8 +13,7 @@ import { logLine } from './ports'
 export const AIRI_CHECKS = Object.freeze([
   { id: 'token-file', name: '官方频道配置', effect: '气泡收不到官方的回答。', affects: 'chat-reactions' },
   { id: 'channel', name: '官方频道登录', effect: '气泡收不到官方的回答，嘴和表情也不跟着回答动。', affects: 'chat-reactions' },
-  { id: 'character-window', name: '官方角色窗', effect: '官方角色窗可能藏不掉，桌面上会有两个夏目。', affects: 'single-natsume' },
-  { id: 'main-page', name: '官方主页面', effect: '双击她打不开聊天，回答不会念出来，「问夏目」看不出官方有没有出错。', affects: 'chat-and-reading' },
+  { id: 'main-page', name: '官方主页面', effect: '官方角色窗藏不掉（桌面上会有两个夏目），双击她打不开聊天，回答不会念出来，「问夏目」看不出官方有没有出错。', affects: 'chat-and-reading' },
   { id: 'current-chat', name: '官方当前聊天', effect: '官方登录后没选中任何聊天时补不上，这时问的话会丢。', affects: 'ask-delivery' },
   { id: 'chat-state', name: '官方聊天状态', effect: '「问夏目」看不出官方在不在回答，出错时要等到超时。', affects: 'ask-state' },
   { id: 'voice-setting', name: '官方声音开关', effect: '聊天回答不再念出来。', affects: 'reading' },

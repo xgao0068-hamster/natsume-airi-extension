@@ -3,16 +3,15 @@ import type { OfficialWindow } from './official-windows'
 
 import { describe, expect, it } from 'vitest'
 
-import { isChatUrl, OfficialWindowHider, pickCharacterWindow, pickChatWindow } from './official-windows'
+import { isChatUrl, OfficialWindowHider, pickChatWindow } from './official-windows'
 import { MemoryLogger } from './test-support'
 
-function fakeWindow(id: number, options: { visible?: boolean, floating?: boolean, title?: boolean, chat?: boolean } = {}) {
+function fakeWindow(id: number, options: { visible?: boolean, main?: boolean, chat?: boolean } = {}) {
   const state = { visible: options.visible ?? true, destroyed: false, hides: 0, shows: 0 }
   const window: OfficialWindow = {
     id,
     isVisible: () => state.visible,
-    isAlwaysOnTop: () => options.floating ?? false,
-    hasCharacterTitle: () => options.title ?? false,
+    isMainPage: () => options.main ?? false,
     isChatPage: () => options.chat ?? false,
     hide: () => {
       state.hides += 1
@@ -26,27 +25,6 @@ function fakeWindow(id: number, options: { visible?: boolean, floating?: boolean
   }
   return { window, state }
 }
-
-describe('picking the official character window', () => {
-  it('takes the one visible window that floats', () => {
-    const character = fakeWindow(1, { floating: true })
-    const settings = fakeWindow(2)
-    expect(pickCharacterWindow([settings.window, character.window])).toBe(character.window)
-  })
-
-  it('takes the one with the character title when several float', () => {
-    const character = fakeWindow(1, { floating: true, title: true })
-    const other = fakeWindow(2, { floating: true })
-    expect(pickCharacterWindow([other.window, character.window])).toBe(character.window)
-  })
-
-  it('takes none when the choice is not clear, or when nothing floats', () => {
-    expect(pickCharacterWindow([fakeWindow(1, { floating: true }).window, fakeWindow(2, { floating: true }).window])).toBeUndefined()
-    expect(pickCharacterWindow([fakeWindow(1).window])).toBeUndefined()
-    expect(pickCharacterWindow([fakeWindow(1, { floating: true, visible: false }).window])).toBeUndefined()
-    expect(pickCharacterWindow([])).toBeUndefined()
-  })
-})
 
 describe('picking the official chat window', () => {
   it('takes the one chat page, and none for zero or two', () => {
@@ -103,26 +81,13 @@ describe('two chat windows', () => {
   })
 })
 
-describe('a window that shows up late', () => {
-  it('is taken only with the character title', () => {
-    const notice = fakeWindow(1, { floating: true })
-    expect(pickCharacterWindow([notice.window], { titledOnly: true })).toBeUndefined()
-    const character = fakeWindow(2, { floating: true, title: true })
-    expect(pickCharacterWindow([notice.window, character.window], { titledOnly: true })).toBe(character.window)
-  })
-
-  it('is never a chat page', () => {
-    expect(pickCharacterWindow([fakeWindow(1, { floating: true, chat: true }).window])).toBeUndefined()
-  })
-})
-
 describe('official window hider', () => {
   function hiderFor(windows: OfficialWindow[], logger: Logger = new MemoryLogger()) {
     return new OfficialWindowHider(() => windows, logger)
   }
 
   it('hides the character window and shows it again', () => {
-    const character = fakeWindow(1, { floating: true })
+    const character = fakeWindow(1, { main: true })
     const hider = hiderFor([character.window])
     expect(hider.hide()).toBe(true)
     expect(character.state.visible).toBe(false)
@@ -133,7 +98,7 @@ describe('official window hider', () => {
   })
 
   it('does not hide twice, and shows only once', () => {
-    const character = fakeWindow(1, { floating: true })
+    const character = fakeWindow(1, { main: true })
     const hider = hiderFor([character.window])
     hider.hide()
     hider.hide()
@@ -144,7 +109,7 @@ describe('official window hider', () => {
   })
 
   it('shows only the window that it hid, and leaves the others alone', () => {
-    const character = fakeWindow(1, { floating: true })
+    const character = fakeWindow(1, { main: true })
     const settings = fakeWindow(2, { visible: false })
     const hider = hiderFor([character.window, settings.window])
     hider.hide()
@@ -153,16 +118,20 @@ describe('official window hider', () => {
     expect(settings.state.hides).toBe(0)
   })
 
-  it('logs one line and hides nothing when it finds no window', () => {
+  it('hides nothing without a main window that is shown', () => {
+    const other = fakeWindow(1)
+    const unshown = fakeWindow(2, { main: true, visible: false })
     const logger = new MemoryLogger()
-    const hider = hiderFor([fakeWindow(1).window], logger)
+    const hider = hiderFor([other.window, unshown.window], logger)
     expect(hider.hide()).toBe(false)
-    expect(logger.lines).toEqual(['[natsume] official-window-not-found'])
+    expect(hider.isHiding).toBe(false)
     hider.restore()
+    expect([other.state.hides, unshown.state.hides, unshown.state.shows]).toEqual([0, 0, 0])
+    expect(logger.lines).toEqual([])
   })
 
   it('does not touch a window that is gone', () => {
-    const character = fakeWindow(1, { floating: true })
+    const character = fakeWindow(1, { main: true })
     const hider = hiderFor([character.window])
     hider.hide()
     character.state.destroyed = true
@@ -178,7 +147,7 @@ describe('a hidden window that goes on drawing', () => {
   const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0))
 
   function setup() {
-    const { window: base, state } = fakeWindow(1, { floating: true })
+    const { window: base, state } = fakeWindow(1, { main: true })
     let bounds = { ...start }
     const sizes: Array<typeof start> = []
     const checks: Array<(frames: number | undefined) => void> = []
@@ -286,7 +255,7 @@ describe('a hidden window that goes on drawing', () => {
   })
 
   it('keeps the window hidden when the size cannot be changed', () => {
-    const { window, state } = fakeWindow(1, { floating: true })
+    const { window, state } = fakeWindow(1, { main: true })
     const logger = new MemoryLogger()
     const hider = new OfficialWindowHider(() => [{ ...window, getBounds: () => start, setBounds: () => {
       throw new Error('gone')

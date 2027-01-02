@@ -80,5 +80,218 @@
         1702.8
       ]
     }
+  },
+  "sleeves": {
+    "standing/00_front/natsume_front.model3.json": {
+      "sha256": "dc3b7a5a0e5c275c1613550aff27d79423cfab94705cd4ef390e7f670b55a9fa",
+      "left": {
+        "meshes": [
+          "ArtMeshHandwearR8"
+        ],
+        "edges": [
+          [
+            732,
+            1443
+          ],
+          [
+            888,
+            1443
+          ]
+        ]
+      },
+      "right": {
+        "meshes": [
+          "ArtMeshHandwearL8"
+        ],
+        "edges": [
+          [
+            1204,
+            1442
+          ],
+          [
+            1362,
+            1442
+          ]
+        ]
+      }
+    },
+    "standing/01_left_34/natsume_l34.model3.json": {
+      "sha256": "580b4cad80e6f7f5676a7b9daa419bec735a064d79038b50e44c2b225e95c93b",
+      "right": {
+        "meshes": [
+          "ArtMeshHandwearL2"
+        ],
+        "edges": [
+          [
+            1111,
+            1426
+          ],
+          [
+            1259,
+            1479
+          ]
+        ]
+      }
+    },
+    "standing/02_left_side/natsume_lside.model3.json": {
+      "sha256": "f964b10994c9df46b971ae3605ace2180cdb6b41862db25fbcd0afa083809e07",
+      "right": {
+        "meshes": [
+          "ArtMeshHandwearL2"
+        ],
+        "edges": [
+          [
+            943,
+            1440
+          ],
+          [
+            1112,
+            1468
+          ]
+        ]
+      }
+    },
+    "standing/03_back/natsume_back.model3.json": {
+      "sha256": "0a26cbb9f5026848c1369135fd67f2168f910e3ce38497f21aec6b7cfec96daf"
+    },
+    "standing/04_right_side/natsume_rside.model3.json": {
+      "sha256": "ba2238f923fb2c1abed35fa4815ba4d937f138bee74a616c9f08807d2cc39fc1",
+      "left": {
+        "meshes": [
+          "ArtMeshHandwearR2"
+        ],
+        "edges": [
+          [
+            937,
+            1468
+          ],
+          [
+            1104,
+            1440
+          ]
+        ]
+      }
+    },
+    "standing/05_right_34/natsume_r34.model3.json": {
+      "sha256": "44a76b6cbe63d09014c298419b577cbb856222662ec8e9cfd2a6e3a661a58d23",
+      "left": {
+        "meshes": [
+          "ArtMeshHandwearR2"
+        ],
+        "edges": [
+          [
+            836,
+            1484
+          ],
+          [
+            997,
+            1426
+          ]
+        ]
+      }
+    },
+    "sit/00_front/natsume_sit.model3.json": {
+      "sha256": "5d6eaf61f2cacc6916c3f97f489942d9342474ae803ae7121a17b71f8f9d9237",
+      "left": {
+        "meshes": [
+          "ArtMeshHandwearR2"
+        ],
+        "edges": [
+          [
+            711,
+            1479
+          ],
+          [
+            833,
+            1479
+          ]
+        ]
+      },
+      "right": {
+        "meshes": [
+          "ArtMeshHandwearL2"
+        ],
+        "edges": [
+          [
+            1262,
+            1479
+          ],
+          [
+            1389,
+            1479
+          ]
+        ]
+      }
+    },
+    "carry/00_front/natsume_carry.model3.json": {
+      "sha256": "7555e734b6c76d7a64602e748ed8331f00836192505a1e131ae78ae780d2dc34",
+      "left": {
+        "meshes": [
+          "ArtMeshHandwearR2"
+        ],
+        "edges": [
+          [
+            700,
+            1356
+          ],
+          [
+            846,
+            1356
+          ]
+        ]
+      },
+      "right": {
+        "meshes": [
+          "ArtMeshHandwearL2"
+        ],
+        "edges": [
+          [
+            1239,
+            1353
+          ],
+          [
+            1383,
+            1353
+          ]
+        ]
+      }
+    },
+    "toss_up/00_front/natsume_toss_up.model3.json": {
+      "sha256": "63c91f5bc1152edfe6eb9a28acf38d1a0cf29c00076a69dadaee684a6d53eca9",
+      "left": {
+        "meshes": [
+          "ArtMesh_left_0_0",
+          "ArtMesh_left_0_1",
+          "ArtMesh_left_0_2"
+        ],
+        "edges": [
+          [
+            708,
+            1323
+          ],
+          [
+            874,
+            1404
+          ]
+        ]
+      },
+      "right": {
+        "meshes": [
+          "ArtMesh_right_0_0",
+          "ArtMesh_right_0_1",
+          "ArtMesh_right_0_2"
+        ],
+        "edges": [
+          [
+            1216,
+            1410
+          ],
+          [
+            1386,
+            1325
+          ]
+        ]
+      }
+    }
   }
 }
