@@ -675,6 +675,18 @@ export const controlCommandSchema = variant('type', [
   /** A question: the answer is `{"v":1,"ok":true,"state":<word>}` with one of `AIRI_CHAT_STATES`. It changes nothing. */
   strictObject({ v: version, type: literal('airi-state') }),
   /**
+   * One question of yours for the official chat. Only Raycast sends it, when you press Return. `text` goes out as
+   * it is. This connection gets the lines of `AskEvent` (see `ask.ts`), and closing it takes the question back.
+   * `opened`: the sender just opened AIRI, so a chat that has no model yet does not refuse the question.
+   */
+  strictObject({
+    v: version,
+    type: literal('ask'),
+    protocol: pipe(number(), integer(), minValue(1)),
+    text: pipe(string(), minLength(1), maxLength(LIMITS.controlLineBytes)),
+    opened: optional(boolean()),
+  }),
+  /**
    * A question: the answer is `{"v":1,"ok":true,"falls":[{"at":<time>,"reason":<code>}]}` with the latest
    * `FALL_LOG_SIZE` reasons why she left a window, the oldest first. It changes nothing.
    */

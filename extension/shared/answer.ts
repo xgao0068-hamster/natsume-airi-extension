@@ -7,7 +7,7 @@
  * is read from `categorization.speech` (see `reply-marks.ts`).
  */
 
-import { recoveredSpeech, stripControlMarks } from '../../../extension/shared/reply-marks'
+import { recoveredSpeech, stripControlMarks } from './reply-marks'
 
 export { stripControlMarks }
 

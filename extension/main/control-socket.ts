@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { AiriChatState, ControlCommand, ControlEvent, DeskEvent, FallEntry, ListenEvent, SettingsEvent, ShowBlocked, StageStats, VoiceEvent } from '../shared'
+import type { AiriChatState, AskEvent, ControlCommand, ControlEvent, DeskEvent, FallEntry, ListenEvent, SettingsEvent, ShowBlocked, StageStats, VoiceEvent } from '../shared'
 import type { Guard } from './guard'
 import type { RoamingStatus } from './life/roaming'
 import type { LineEvent } from './line-buffer'
@@ -9,7 +9,7 @@ import { chmod, mkdir, stat, unlink } from 'node:fs/promises'
 import { connect, createServer } from 'node:net'
 import { dirname } from 'node:path'
 
-import { controlChannel, FACING_REFUSALS, LIMITS, SILENT_REASONS } from '../shared'
+import { ASK_PROTOCOL, controlChannel, FACING_REFUSALS, LIMITS, SILENT_REASONS } from '../shared'
 import { LineBuffer } from './line-buffer'
 import { errorCode, errorName, logLine } from './ports'
 
@@ -19,7 +19,12 @@ export interface ControlSocketOptions {
   logger: Logger
   guard: Guard
   /**
-   * Called for each command that passed the whitelist, except `subscribe`. When it returns `false`, the answer
+   * Takes one question of `ask`. `tell` gets its events, also before this returns. The function that comes back is
+   * called when the connection closes before `done` or `failed`. Nothing comes back when too many wait already.
+   */
+  onAsk?: (question: { text: string, opened?: boolean }, tell: (event: AskEvent) => void) => (() => void) | undefined
+  /**
+   * Called for each command that passed the whitelist, except `subscribe` and `ask`. When it returns `false`, the answer
    * is not ok. When it returns one of `SILENT_REASONS` or `FACING_REFUSALS`, the answer is not ok with that reason.
    * `{ blocked }` of a `show` makes an ok answer that has it.
    */
@@ -80,7 +85,7 @@ export type ControlSocketStart
 /** The permission of the socket file: the owner reads and writes, nobody else does. */
 export const SOCKET_MODE = 0o600
 
-/** How long a refused connection may stay while it reads the answer. */
+/** How long a connection that we ended may stay while it reads the last line. */
 const REFUSED_MS = 1000
 
 /** Tries to connect to an old socket file. It tells whether another process still listens there. */
@@ -162,9 +167,50 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   const turnedAway = new Set<Socket>()
   let subscriber: Socket | undefined
   const usable = (socket: Socket): boolean => !socket.destroyed && socket.writable
-  function reply(socket: Socket, body: Record<string, string | number | boolean | readonly FallEntry[] | readonly string[] | RoamingStatus['places'] | NonNullable<RoamingStatus['last']> | StageStats | readonly { pid: number, name: string }[]>): void {
+  function reply(socket: Socket, body: AskEvent | Record<string, string | number | boolean | readonly FallEntry[] | readonly string[] | RoamingStatus['places'] | NonNullable<RoamingStatus['last']> | StageStats | readonly { pid: number, name: string }[]>): void {
     if (usable(socket))
       socket.write(`${JSON.stringify({ v: 1, ...body })}\n`)
+  }
+  /** The connections that carry a question, and what takes it back. */
+  const asking = new Map<Socket, () => void>()
+  function takeQuestion(socket: Socket, command: Extract<ControlCommand, { type: 'ask' }>): void {
+    if (command.protocol !== ASK_PROTOCOL) {
+      reply(socket, { ok: false, reason: 'version', protocol: ASK_PROTOCOL })
+      return
+    }
+    if (asking.has(socket)) {
+      reply(socket, { ok: false, reason: 'busy' })
+      return
+    }
+    // A sender that ended its side could not be told anything, so its question is not taken.
+    if (!options.onAsk || socket.readableEnded) {
+      reply(socket, { ok: false, reason: 'not-ready' })
+      return
+    }
+    asking.set(socket, () => {})
+    // A question waits for its turn and for its answer far longer than the time limit of a command.
+    socket.setTimeout(0)
+    let over = false
+    const end = (): void => {
+      over = true
+      asking.delete(socket)
+      socket.setTimeout(REFUSED_MS, () => socket.destroy())
+      socket.end()
+    }
+    const cancel = options.onAsk({ text: command.text, opened: command.opened }, (event) => {
+      if (over)
+        return
+      reply(socket, event)
+      if (event.ask === 'done' || event.ask === 'failed')
+        end()
+    })
+    if (!cancel) {
+      reply(socket, { ok: false, reason: 'busy' })
+      end()
+    }
+    else if (!over) {
+      asking.set(socket, cancel)
+    }
   }
   function publish(event: ControlEvent): boolean {
     if (!subscriber || !usable(subscriber))
@@ -245,6 +291,10 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
           options.onSubscribed?.()
           continue
         }
+        if (parsed.value.type === 'ask') {
+          takeQuestion(socket, parsed.value)
+          continue
+        }
         if (parsed.value.type === 'airi-state') {
           // No log line: the sender asks every few seconds while it waits.
           void Promise.resolve(options.readAiriState?.() ?? 'unknown')
@@ -304,6 +354,9 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
     socket.on('error', error => logger.warn(logLine('control-connection-error', { code: errorCode(error), error: errorName(error) })))
     socket.on('close', () => {
       connections.delete(socket)
+      const cancel = asking.get(socket)
+      asking.delete(socket)
+      cancel?.()
       if (subscriber === socket) {
         subscriber = undefined
         options.onSubscriberGone?.()

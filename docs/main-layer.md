@@ -21,6 +21,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `body-owner.ts` | Reads the "who is the body" file. |
 | `control-socket.ts`, `line-buffer.ts` | The control socket and its line limit. |
 | `channel-client.ts` | The client of the official channel. |
+| `ask-queue.ts` | The questions of Raycast: one at a time, the others in order, their waits and their failures. |
 | `airi-session-guard.ts` | The function that runs in the official main page and fills an empty chat selection. |
 | `reactions.ts` | The rules for the reaction to an answer: the face table, the mouth time, the bubble text. Pure functions. |
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
@@ -129,6 +130,24 @@ A `show` that is taken while do-not-disturb or a meeting still hides her is answ
 At most 32 connections are open at once (`LIMITS.controlConnections`). One more gets
 `{"v":1,"ok":false,"reason":"too-many"}` and is closed. Its line is not run, so the sender can send it again.
 
+`ask` is the one command with a long answer: `{"v":1,"type":"ask","protocol":1,"text":...,"opened":true}`.
+`text` is the question, as the owner typed it in Raycast. `opened` (optional) says that the sender just opened the
+app. The connection stays open, without the idle timeout, and gets one line for each event until the extension
+closes it:
+
+| Line | Meaning |
+| --- | --- |
+| `{"v":1,"ask":"queued","ahead":n}` | `n` questions are before this one. Sent at once, and again with 0 when it is its turn. |
+| `{"v":1,"ask":"waiting-ready"}` | The channel or the chat of the app is not ready yet. The question did not reach anybody. |
+| `{"v":1,"ask":"sent"}` | The question goes to AIRI now. From here it counts as sent, and it is not sent again. |
+| `{"v":1,"ask":"update","text":...}` | All of the answer so far. |
+| `{"v":1,"ask":"done","text":...,"confirmed":true}` | The end. `confirmed` is false when no end of the turn was seen. |
+| `{"v":1,"ask":"failed","code":...,"afterSend":false}` | The end. The codes are `ASK_FAILURES` in `extension/shared/ask.ts`. |
+
+To take a question back, the sender closes the connection. Only one `ask` is taken on a connection. The refusals
+are `{"v":1,"ok":false,"reason":...}` with `version` (the `protocol` differs; the answer has `"protocol"` of the
+extension), `busy` (8 questions wait), or one of the reasons above. The questions and answers are not logged.
+
 `act` does one thing from the list in `extension/shared/performances.ts`: a trigger (`success`), a face
 (`face.smug`), an action (`action.nod`), or one of the reactions to music and osu! (`music.start`, `osu.pass`).
 Another name is refused. `react` is the older command: it takes the
@@ -198,11 +217,14 @@ The client connects to `ws://127.0.0.1:6121/ws`. The port is the one of the `SER
 variable when the official app has it. The token comes from `server-channel-config.json` in the
 user data folder of the official app, and it is read again for each connection.
 
-Only four types go up: `module:authenticate`, `extension:module:announce`, the heartbeat, and
-`context:update`. There is no tool declaration. The server does not ping its clients; it
+Only five types go up: `module:authenticate`, `extension:module:announce`, the heartbeat, `context:update`,
+and `input:text`. There is no tool declaration. The extension never speaks into the chat for you: `input:text`
+carries only the text that the owner pressed send on in Raycast, unchanged and with nothing added, and only
+`ask-queue.ts` asks for it (tests check the source). The server does not ping its clients; it
 answers their pings and drops a peer that is silent for too long. So the client sends a ping every
-15 seconds, and connects again when the server sends nothing for 45 seconds. Of an assistant message, only the
-first 2000 characters of the text are read, and a message of another role is skipped.
+15 seconds, and connects again when the server sends nothing for 45 seconds. For the reaction, only the first
+2000 characters of the text of an assistant message are read, and a message of another role is skipped. While a
+question of Raycast waits, frames of up to 2,000,000 characters are read for its answer.
 
 `context:update` asks for replies in Chinese, so the character card does not have to change. It carries
 one fixed text (`REPLY_LANGUAGE_RULE`) and nothing of the chat, the screen, or you, and it goes up only
@@ -218,9 +240,19 @@ while the setting `reply.chinese` is on (on by default). In the official app (v0
 - The character card is the system prompt, and this text comes with your message. Which of the two the
   model follows is the model's choice: check it on a Mac.
 
-The client reads three events: `output:gen-ai:chat:message`, `output:gen-ai:chat:tool-call`, and the
-loss of the connection. The `complete` event has the same text as the message before it, so it is not read.
-Of a tool call only the fact is passed on, never its name or arguments.
+The reaction reads three events: `output:gen-ai:chat:message`, `output:gen-ai:chat:tool-call`, and the
+loss of the connection. The `complete` event has the same text as the message before it, so the reaction does not
+read it. Of a tool call only the fact is passed on, never its name or arguments.
+
+A question of Raycast (`ask-queue.ts`):
+
+- It asks for a `required` delivery. The official server gives `input:text` to one registered consumer of the group
+  `chat-ingestion`, and drops it without a word when there is none. With `required` it refuses at once, and the
+  question goes again after a second, for at most 30 s. A refused question did not reach anyone.
+- The channel says nothing when the chat cannot answer or when the turn fails, so the state of the official chat
+  is asked (`airi-chat-state.ts`): before the send, and every 3 s while no answer is here.
+- The answer is `output:gen-ai:chat:message`, and `complete` ends it. A frame belongs to the question only when its
+  parent id is the id of our event or, without a parent id, its input echoes the question.
 
 ## The reaction
 

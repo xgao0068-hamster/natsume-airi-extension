@@ -3,10 +3,10 @@ import type { RunAskDeps } from './session'
 
 import { expect, it, vi } from 'vitest'
 
-import { ASK_LIMITS, NO_CONSUMER_MESSAGE } from './ask'
-import { AskError } from './errors'
-import { acquireLock } from './lock'
-import { FakeChannel, ManualClock, MemoryLockFs, counterIds } from './test-support'
+import { ASK_LIMITS, NO_CONSUMER_MESSAGE } from '../../../extension/main/ask-queue'
+import { LIMITS } from '../../../extension/shared'
+import { askLine } from './ask-client'
+import { fakeExtension, ManualClock } from './test-support'
 import { AFTER_SEND_NOTE, ASK_ERROR_TEXTS, ASK_TEXTS, QUEUED_TEXT } from './texts'
 
 // Exercise the command and its actual navigation callbacks without a Raycast runtime.
@@ -16,8 +16,7 @@ const ui = vi.hoisted(() => {
     element,
     push: vi.fn(),
     open: vi.fn(async () => {}),
-    preferences: vi.fn(),
-    control: vi.fn(async () => 'ok'),
+      control: vi.fn(async () => 'ok'),
     pop: () => ui.push.mock.lastCall![1](),
     draft: { text: '', tooLong: false },
     refs: [] as { current: unknown }[],
@@ -35,7 +34,7 @@ vi.mock('../env', () => ({
 }))
 vi.mock('@raycast/api', () => ({
   Action: { CopyToClipboard: 'Copy' }, ActionPanel: 'Panel', Detail: 'Detail', List: { Item: 'Item' },
-  useNavigation: () => ui, openExtensionPreferences: ui.preferences,
+  useNavigation: () => ui,
 }))
 vi.mock('react/jsx-runtime', () => ({ jsx: ui.element, jsxs: ui.element }))
 vi.mock('react/jsx-dev-runtime', () => ({ jsxDEV: ui.element }))
@@ -52,7 +51,7 @@ vi.mock('react', () => ({
   useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
 }))
 
-async function setup() {
+async function setup(limits?: Parameters<typeof fakeExtension>[1]) {
   // The root test project has no JSX or Raycast types.
   const path = '../ask-natsume.tsx'
   const { default: renderCommand } = await import(path)
@@ -64,13 +63,9 @@ async function setup() {
   }
   vi.clearAllMocks()
   const clock = new ManualClock()
-  const channel = new FakeChannel(clock)
-  const lock = { fs: new MemoryLockFs(), path: '/support/ask.lock', pid: 1, isAlive: () => true }
-  ui.deps.mockReturnValue({
-    clock, lock,
-    resolveToken: async () => ({ token: channel.token, source: 'config' }),
-    channel: { createSocket: channel.createSocket, makeId: counterIds('ask') },
-  })
+  const extension = fakeExtension(clock, limits)
+  await clock.advanceAsync(10)
+  ui.deps.mockReturnValue({ clock, connect: extension.connect })
   function submit(text: string) {
     ui.session = undefined
     Command().props.onSearchTextChange(text)
@@ -91,18 +86,19 @@ async function setup() {
   function act(title: string) {
     action(title).onAction()
   }
-  return { clock, channel, lock, submit, render, act, action, titles, Command }
+  return { clock, extension, submit, render, act, action, titles, Command }
 }
 
-it.each(['back', 'ask again', 'cancel', 'retry then back'])('drops a queued question on %s', async (route) => {
-  const { clock, channel, lock, submit, render, act } = await setup()
+it.each(['back', 'ask again', 'cancel', 'retry then back'])('drops a queued question on %s (PRO-1512)', async (route) => {
+  const { clock, extension, submit, render, act } = await setup()
   if (route === 'retry then back') {
-    channel.mode = 'refuse'
+    extension.down = true
     submit('old')
-    await clock.advanceAsync(5000)
-    channel.mode = 'open'
+    await clock.advanceAsync(100)
+    extension.down = false
   }
-  const release = await acquireLock({ ...lock, clock })
+  const release = extension.hold('held')
+  await clock.advanceAsync(100)
   if (route === 'retry then back')
     act(ASK_TEXTS.resend)
   else
@@ -116,50 +112,49 @@ it.each(['back', 'ask again', 'cancel', 'retry then back'])('drops a queued ques
   else
     ui.pop()
   expect(ui.draft.text).toBe('')
-  await release()
+  release()
   await clock.advanceAsync(500)
   submit('next')
   await clock.advanceAsync(500)
-  expect(channel.accepted.map(question => question.text)).toEqual(['next'])
+  expect(extension.sent()).toEqual(['held', 'next'])
   ui.pop()
   await clock.advanceAsync(500)
-  expect(lock.fs.files.size).toBe(0)
+  expect(extension.queue.waiting).toBe(false)
 })
 
 it('keeps waiting across redraws and never resends on return', async () => {
-  const { clock, channel, lock, submit, render, act } = await setup()
+  const { clock, extension, submit, render, act } = await setup()
   submit('sent')
   await clock.advanceAsync(500)
   expect(render().isLoading).toBe(true)
   await clock.advanceAsync(500)
   expect(render().isLoading).toBe(true)
   expect(render().markdown).toContain('不能撤回')
-  expect(lock.fs.files.size).toBe(1)
+  expect(extension.queue.waiting).toBe(true)
   act(ASK_TEXTS.askAgain)
   await clock.advanceAsync(500)
-  expect(lock.fs.files.size).toBe(0)
-  expect(channel.accepted.map(question => question.text)).toEqual(['sent'])
+  expect(extension.queue.waiting).toBe(false)
+  expect(extension.sent()).toEqual(['sent'])
 })
 
 const endings = ['disconnect', 'quiet', 'server error', 'late refusal']
 it.each(endings.flatMap(end => [false, true].map(foreign => ({ end, foreign }))))(
-  'offers only the received answer after $end (foreign completion: $foreign)', async ({ end, foreign }) => {
-    const { clock, channel, submit, render, action, titles, lock } = await setup()
+  'offers only the received answer after $end (foreign completion: $foreign) (PRO-1538)', async ({ end, foreign }) => {
+    const { clock, extension, submit, render, action, titles } = await setup()
     submit('问题')
     await clock.advanceAsync(100)
-    const socket = channel.sockets[0]!
-    const parentId = channel.accepted[0]!.id
-    channel.answer(socket, { text: '我先查一下', parentId })
+    const { socket, id: parentId } = extension.official.accepted[0]!
+    extension.official.answer(socket, { text: '我先查一下', parentId })
     await clock.advanceAsync(6000)
     expect(render().isLoading).toBe(true)
-    channel.answer(socket, { text: '```js\n结果🙂', parentId })
+    extension.official.answer(socket, { text: '```js\n结果🙂', parentId })
     await clock.advanceAsync(100)
     if (foreign)
       socket.push('output:gen-ai:chat:complete', { text: '问题' }, 'other')
     await clock.advanceAsync(100)
     expect(render().isLoading).toBe(true)
     if (end === 'disconnect')
-      socket.dropConnection()
+      socket.drop()
     if (end === 'server error')
       socket.push('error', { message: 'failed' }, parentId)
     if (end === 'late refusal')
@@ -173,53 +168,53 @@ it.each(endings.flatMap(end => [false, true].map(foreign => ({ end, foreign })))
     expect(action(ASK_TEXTS.openAiri)).toBeDefined()
     expect(action(ASK_TEXTS.resend)).toBeUndefined()
     expect(action('修改问题')).toBeUndefined()
-    expect(channel.accepted).toHaveLength(1)
-    expect(lock.fs.files.size).toBe(0)
+    expect(extension.sent()).toHaveLength(1)
+    expect(extension.queue.waiting).toBe(false)
   },
 )
 
-it('edits only an unsent question and submits the changed text exactly once', async () => {
-  const { clock, channel, submit, render, action, lock } = await setup()
-  channel.mode = 'refuse'
+it('edits only an unsent question and submits the changed text exactly once (PRO-1538)', async () => {
+  const { clock, extension, submit, render, action } = await setup()
+  extension.down = true
   const original = '  原文🙂  '
   const oldSend = submit(original)
   const oldPop = ui.push.mock.lastCall![1]
-  await clock.advanceAsync(5000)
+  await clock.advanceAsync(100)
   expect(action('修改问题')).toBeDefined()
   const retry = action(ASK_TEXTS.resend).onAction
   const edit = action('修改问题').onAction
   edit()
   expect(ui.draft.text).toBe(original)
-  channel.mode = 'open'
+  extension.down = false
   retry()
   oldSend()
   await clock.advanceAsync(5000)
-  expect(channel.accepted).toHaveLength(0)
+  expect(extension.sent()).toEqual([])
   const send = submit(' 改写🙂 ')
   send()
   oldPop()
   edit()
   await clock.advanceAsync(500)
-  expect(channel.accepted.map(q => q.text)).toEqual([' 改写🙂 '])
-  const socket = channel.sockets.at(-1)!
-  socket.push('output:gen-ai:chat:complete', { message: { content: '答' } }, channel.accepted[0]!.id)
+  expect(extension.sent()).toEqual([' 改写🙂 '])
+  const { socket, id } = extension.official.accepted[0]!
+  socket.push('output:gen-ai:chat:complete', { message: { content: '答' } }, id)
   await clock.advanceAsync(100)
   expect(render().markdown).not.toContain('还不能确认')
   expect(action(ASK_TEXTS.copy)?.content).toBe('答')
   ui.pop()
   expect(ui.draft.text).toBe('')
-  expect(lock.fs.files.size).toBe(0)
+  expect(extension.queue.waiting).toBe(false)
 })
 
 it('ignores stale edit and retry actions while leaving a new attempt', async () => {
-  const { clock, channel, submit, action, lock } = await setup()
-  channel.mode = 'refuse'
+  const { clock, extension, submit, action } = await setup()
+  extension.down = true
   submit('旧问题')
-  await clock.advanceAsync(5000)
+  await clock.advanceAsync(100)
   expect(action('修改问题')).toBeDefined()
   const edit = action('修改问题').onAction
   const retry = action(ASK_TEXTS.resend).onAction
-  channel.mode = 'open'
+  extension.down = false
   retry()
   retry()
   edit()
@@ -227,14 +222,17 @@ it('ignores stale edit and retry actions while leaving a new attempt', async () 
   ui.pop()
   expect(ui.draft.text).toBe('')
   await clock.advanceAsync(500)
-  expect(channel.accepted).toHaveLength(0)
-  expect(lock.fs.files.size).toBe(0)
+  expect(extension.sent()).toEqual([])
   expect(ui.deps).toHaveBeenCalledTimes(2)
 })
 
 it('keeps oversized input in place without starting an attempt', async () => {
-  const { Command, submit, channel, clock } = await setup()
-  const valid = '文'.repeat(ASK_LIMITS.maxQuestionChars - 2) + '🙂'
+  const { Command, submit, extension, clock } = await setup()
+  const bytes = (text: string) => new TextEncoder().encode(text).byteLength
+  // What is left of one line of the control socket for the question.
+  const room = LIMITS.controlLineBytes - (bytes(askLine('', true)) - 1)
+  const start = '文'.repeat(Math.floor((room - 4) / 3)) + '🙂'
+  const valid = start + 'x'.repeat(room - bytes(start))
   submit(valid + ' ')
   expect(ui.deps).not.toHaveBeenCalled()
   expect(ui.push).not.toHaveBeenCalled()
@@ -242,119 +240,81 @@ it('keeps oversized input in place without starting an attempt', async () => {
   expect(Command().props.children.props.title).toContain('问题太长')
   submit(valid)
   await clock.advanceAsync(500)
-  expect(channel.accepted.map(q => q.text)).toEqual([valid])
+  expect(extension.sent()).toEqual([valid])
   ui.pop()
   await clock.advanceAsync(500)
 })
 
-it('respects a shorter channel limit before opening the answer page', async () => {
-  const { submit, Command, channel, lock } = await setup()
-  const deps = ui.deps()
-  deps.channel.limits = { maxQuestionChars: 3 }
+it('respects a shorter limit before opening the answer page', async () => {
+  const { submit, Command, extension } = await setup()
+  ui.deps().limits = { maxLineBytes: 50 }
   submit('问🙂 ')
   expect(ui.push).not.toHaveBeenCalled()
   expect(Command().props.searchText).toBe('问🙂 ')
   expect(Command().props.children.props.title).toContain('问题太长')
-  expect(channel.sockets).toHaveLength(0)
-  expect(lock.fs.files.size).toBe(0)
+  expect(extension.sent()).toEqual([])
 })
 
 it('keeps a sent question out of edit and retries only on request', async () => {
-  const { submit, render, action, channel, clock, lock } = await setup()
+  const { submit, render, action, extension, clock } = await setup()
   submit('重问')
   await clock.advanceAsync(100)
-  const first = channel.sockets[0]!
+  const first = extension.official.sockets[0]!
   const late = first.onmessage!
-  first.dropConnection()
+  first.drop()
   await clock.advanceAsync(100)
   expect(render().markdown).toContain('不会自动重发')
   expect(action('修改问题')).toBeUndefined()
-  expect(channel.accepted).toHaveLength(1)
+  expect(extension.sent()).toHaveLength(1)
   const retry = action(ASK_TEXTS.resend).onAction
   retry()
   retry()
-  await clock.advanceAsync(100)
+  await clock.advanceAsync(5000)
   late({ data: JSON.stringify({ type: 'output:gen-ai:chat:complete', data: { text: '重问', message: { content: '旧' } } }) })
   await clock.advanceAsync(100)
   expect(render().isLoading).toBe(true)
   expect(render().markdown).not.toContain('旧')
-  expect(channel.accepted.map(q => q.text)).toEqual(['重问', '重问'])
-  expect(lock.fs.files.size).toBe(1)
+  expect(extension.sent()).toEqual(['重问', '重问'])
+  expect(extension.queue.waiting).toBe(true)
   ui.pop()
   await clock.advanceAsync(100)
-  expect(lock.fs.files.size).toBe(0)
+  expect(extension.queue.waiting).toBe(false)
   expect(ui.draft.text).toBe('')
 })
 
 it.each(['not-running', 'no-model', 'no-token', 'busy'] as const)('appends edit after the existing %s actions', async (code) => {
-  const { channel, clock, lock, submit, render, titles, action } = await setup()
-  const deps = ui.deps()
-  const release = code === 'busy' ? await acquireLock({ ...lock, clock }) : undefined
+  const { extension, clock, submit, render, titles, action } = await setup(code === 'busy' ? { maxWaiting: 0 } : undefined)
+  const release = code === 'busy' ? extension.hold('held') : undefined
   if (code === 'not-running')
-    channel.mode = 'refuse'
+    extension.down = true
   if (code === 'no-model')
-    deps.airiState = async () => 'no-model'
-  if (code === 'no-token')
-    deps.resolveToken = async () => { throw new AskError('no-token') }
-  submit('问')
-  await clock.advanceAsync(91_000, 250)
-  expect(render().markdown).toContain(ASK_ERROR_TEXTS[code].title)
-  const original = code === 'busy' ? [ASK_TEXTS.resend, ASK_TEXTS.askAgain]
-    : code === 'no-token' ? [ASK_TEXTS.openPreferences, ASK_TEXTS.askAgain]
-      : [ASK_TEXTS.openAiri, ASK_TEXTS.resend, ASK_TEXTS.askAgain]
-  expect(titles().slice(0, original.length)).toEqual(original)
-  expect(titles()).toEqual([...original, '修改问题'])
-  await release?.()
+    extension.setState(async () => 'no-model')
   if (code === 'no-token') {
-    action(ASK_TEXTS.openPreferences).onAction()
-    expect(ui.preferences).toHaveBeenCalledOnce()
+    extension.setConfig(async () => {
+      throw new Error('missing')
+    })
+    extension.official.sockets[0]!.drop()
   }
-  else {
-    if (code !== 'busy') {
-      await action(ASK_TEXTS.openAiri).onAction()
-      expect(ui.open).toHaveBeenCalledOnce()
-      expect(ui.control).toHaveBeenCalledOnce()
-    }
-    channel.mode = 'open'
-    deps.airiState = undefined
-    expect(channel.accepted).toHaveLength(0)
-    action(ASK_TEXTS.resend).onAction()
-    await clock.advanceAsync(100)
-    expect(channel.accepted.map(q => q.text)).toEqual(['问'])
+  submit('问')
+  await clock.advanceAsync(5000)
+  expect(render().markdown).toContain(ASK_ERROR_TEXTS[code].title)
+  const original = code === 'busy' ? [ASK_TEXTS.resend, ASK_TEXTS.askAgain] : [ASK_TEXTS.openAiri, ASK_TEXTS.resend, ASK_TEXTS.askAgain]
+  expect(titles()).toEqual([...original, '修改问题'])
+  release?.()
+  if (code !== 'busy') {
+    await action(ASK_TEXTS.openAiri).onAction()
+    expect(ui.open).toHaveBeenCalledOnce()
+    expect(ui.control).toHaveBeenCalledOnce()
   }
+  extension.down = false
+  extension.setState(async () => 'unknown')
+  extension.setConfig(async () => JSON.stringify({ authToken: extension.official.token }))
+  expect(extension.sent()).not.toContain('问')
+  action(ASK_TEXTS.resend).onAction()
+  await clock.advanceAsync(5000)
+  expect(extension.sent().filter(text => text === '问')).toEqual(['问'])
   action(ASK_TEXTS.askAgain).onAction()
   await clock.advanceAsync(100)
   expect(ui.draft.text).toBe('')
-  expect(lock.fs.files.size).toBe(0)
-})
-
-it.each(['connection-lost', 'no-answer', 'complete'] as const)('preserves the %s screen when lock removal fails', async (end) => {
-  const { channel, clock, lock, submit, render, action } = await setup()
-  const remove = vi.spyOn(lock.fs, 'remove').mockRejectedValueOnce(new Error('cleanup failed'))
-  submit('问题')
-  await clock.advanceAsync(100)
-  const { socket, id } = channel.accepted[0]!
-  if (end === 'connection-lost')
-    socket.dropConnection()
-  if (end === 'complete')
-    channel.answer(socket, { text: '答', parentId: id, complete: true })
-  await clock.advanceAsync(ASK_LIMITS.answerTimeoutMs, 250)
-  expect(remove).toHaveBeenCalledOnce()
-  if (end === 'complete') {
-    expect(render().markdown).not.toContain('还不能确认夏目是否答完')
-    expect(action(ASK_TEXTS.copy)?.content).toBe('答')
-  }
-  else {
-    expect(render().markdown).toContain(ASK_ERROR_TEXTS[end].title)
-    expect(render().markdown).toContain(AFTER_SEND_NOTE)
-  }
-  expect(action('修改问题')).toBeUndefined()
-  expect(channel.accepted).toHaveLength(1)
-  ui.pop()
-  submit('下一问')
-  await clock.advanceAsync(100)
-  expect(channel.accepted.map(q => q.text)).toEqual(['问题', '下一问'])
-  ui.pop()
-  await clock.advanceAsync(100)
-  expect(lock.fs.files.size).toBe(0)
+  expect(extension.queue.waiting).toBe(false)
 })

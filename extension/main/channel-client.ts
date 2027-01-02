@@ -12,17 +12,22 @@ import { errorName, logLine } from './ports'
  *
  * The official SDK package cannot be imported from the install folder, so this file
  * speaks the small part of the protocol that it needs: authenticate, announce, answer a
- * ping, send the one rule about the reply language, and read the assistant messages. The
- * field names follow the SDK of the host version that the manifest names.
+ * ping, send the one rule about the reply language, send your question, and read the
+ * assistant messages. The field names follow the SDK of the host version that the manifest names.
  *
  * Hard rules, checked by tests:
- * - Only four types go up: `module:authenticate`, `extension:module:announce`, the
- *   heartbeat (a ping every 15 seconds, and the answer to a ping), and `context:update`. There is no tool declaration.
+ * - Only five types go up: `module:authenticate`, `extension:module:announce`, the
+ *   heartbeat (a ping every 15 seconds, and the answer to a ping), `context:update`, and `input:text`.
+ *   There is no tool declaration.
+ * - The extension never speaks into the chat for you. The one `input:text` is the question that you sent with
+ *   Return in Raycast. Its `data` has the one field `text`, with what you typed, and nothing is added or changed.
+ *   `ask-queue.ts` is the only caller, and it sends a question again only when the server said that it dropped it.
  * - `context:update` carries one fixed text, `REPLY_LANGUAGE_RULE`, and nothing of the chat, the screen, or you.
  *   It goes up only while the replies are asked to be Chinese.
  * - The token is read from the config file for each connection. It goes into the one
  *   authenticate message. It is not kept, not logged, and not passed to any other module.
- * - A frame over `LIMITS.channelFrameBytes` is dropped before it is parsed.
+ * - A frame over `LIMITS.channelFrameBytes` is dropped before it is parsed. While a question waits for its
+ *   answer, frames up to `LIMITS.turnFrameChars` are read for it, and only for it.
  * - Of a chat message, only the first 2000 characters of its text are passed on.
  */
 
@@ -31,7 +36,7 @@ export const DEFAULT_CHANNEL_PORT = 6121
 export const CHANNEL_PATH = '/ws'
 
 /** The only types that this client sends. */
-export const ALLOWED_UPLINK = Object.freeze(['module:authenticate', 'extension:module:announce', 'transport:connection:heartbeat', 'context:update'] as const)
+export const ALLOWED_UPLINK = Object.freeze(['module:authenticate', 'extension:module:announce', 'transport:connection:heartbeat', 'context:update', 'input:text'] as const)
 type UplinkType = typeof ALLOWED_UPLINK[number]
 
 /** The one text of `context:update`. The official app adds it after your latest message in each request to the model. */
@@ -52,11 +57,38 @@ export type CreateSocket = (url: string) => SocketLike
 
 export type ChannelState = 'idle' | 'connecting' | 'authenticating' | 'announcing' | 'ready' | 'waiting' | 'stopped'
 
+/** The error text of the official server for a token that it does not take. */
+const INVALID_TOKEN_MESSAGE = 'invalid token'
+
+function isWrongToken(data: unknown): boolean {
+  return typeof data === 'object' && data !== null && 'message' in data && data.message === INVALID_TOKEN_MESSAGE
+}
+
 export interface AssistantMessage {
   /** At most `LIMITS.textChars` characters. */
   text: string
   /** What tells this answer apart from another with the same text, when the app gives it. */
   id?: string
+}
+
+/** A frame that can belong to the turn of a question. */
+export interface TurnFrame {
+  type: 'error' | 'output:gen-ai:chat:message' | 'output:gen-ai:chat:complete'
+  data: unknown
+  /** The id of the event that this one answers, when the server says it. */
+  parentId?: string
+}
+
+/** Whoever waits for the answer of a question (see `ask-queue.ts`). */
+export interface TurnListener {
+  /** A question is at the app, so long frames are read. */
+  readonly waiting: boolean
+  /** Returns `true` when the frame belonged to the question. */
+  frame: (frame: TurnFrame) => boolean
+  /** A frame that is too long also for a question was dropped. */
+  oversized: () => void
+  /** The connection is gone. */
+  lost: () => void
 }
 
 export interface ChannelClientOptions {
@@ -67,6 +99,7 @@ export interface ChannelClientOptions {
   logger: Logger
   guard: Guard
   onAssistantMessage: (message: AssistantMessage) => void
+  turn?: TurnListener
   /** A tool call happened in the official app. Only the fact is passed on: no name, no arguments. */
   onToolCall?: () => void
   /** A connection that was ready is gone, or an attempt failed. It is called for each failure. */
@@ -100,7 +133,16 @@ export interface ChannelClient {
    * so taking it back connects again.
    */
   setChineseReplies: (on: boolean) => void
+  /** Connects now, when it waits before its next try. */
+  hurry: () => void
+  /**
+   * Sends one question of yours as it is, as the event `eventId`, and asks the server to say so when nobody takes
+   * it. With Chinese replies asked, that rule goes first. It returns `false` when the question did not leave.
+   */
+  sendQuestion: (text: string, eventId: string) => boolean
   readonly state: ChannelState
+  /** Why the last try to connect failed. Nothing once a connection is ready. */
+  readonly lastFailure: string | undefined
 }
 
 const configSchema = object({
@@ -109,6 +151,7 @@ const configSchema = object({
 })
 
 const envelopeSchema = object({ type: string(), data: optional(unknown()) })
+const metadataSchema = object({ metadata: object({ event: object({ parentId: string() }) }) })
 const authenticatedSchema = object({ authenticated: boolean() })
 const announcedSchema = object({ name: optional(string()), identity: optional(object({ id: optional(string()) })) })
 const registrySyncSchema = object({
@@ -128,8 +171,13 @@ export function truncateText(text: string, maxChars: number): string {
   return text.slice(0, cut)
 }
 
+function parentIdOf(value: unknown): string | undefined {
+  const parsed = safeParse(metadataSchema, value)
+  return parsed.success ? parsed.output.metadata.event.parentId : undefined
+}
+
 /** Reads one frame. The server wraps its events like SuperJSON does: `{ "json": { ... } }`. */
-export function decodeFrame(text: string): { type: string, data: unknown } | undefined {
+export function decodeFrame(text: string): { type: string, data: unknown, parentId?: string } | undefined {
   let value: unknown
   try {
     value = JSON.parse(text)
@@ -140,7 +188,10 @@ export function decodeFrame(text: string): { type: string, data: unknown } | und
   if (typeof value === 'object' && value !== null && 'json' in value && typeof value.json === 'object' && value.json !== null)
     value = value.json
   const result = safeParse(envelopeSchema, value)
-  return result.success ? { type: result.output.type, data: result.output.data } : undefined
+  if (!result.success)
+    return undefined
+  const parentId = parentIdOf(value)
+  return { type: result.output.type, data: result.output.data, ...(parentId === undefined ? {} : { parentId }) }
 }
 
 /**
@@ -204,6 +255,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
   let chineseReplies = options.chineseReplies === true
   /** The rule went up on the connection that is open now. */
   let ruleSent = false
+  let lastFailure: string | undefined
 
   function clearBeatTimer(): void {
     if (beatTimer !== undefined)
@@ -259,7 +311,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
   }
 
   /** The one place where a message goes up. It refuses a type that is not on the list. */
-  function sendUplink(target: SocketLike, type: UplinkType, data: Record<string, unknown>): boolean {
+  function sendUplink(target: SocketLike, type: UplinkType, data: Record<string, unknown>, event: { id?: string, required?: boolean } = {}): boolean {
     if (!(ALLOWED_UPLINK as readonly string[]).includes(type)) {
       logger.warn(logLine('channel-uplink-refused', { type }))
       return false
@@ -274,8 +326,10 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
           extension: { id: EXTENSION_ID, ...(options.extensionVersion ? { version: options.extensionVersion } : {}) },
           plugin: { id: EXTENSION_ID },
         },
-        event: { id: makeId() },
+        event: { id: event.id ?? makeId() },
       },
+      // The server says at once that it dropped an event of a required delivery that nobody takes.
+      ...(event.required ? { route: { delivery: { required: true } } } : {}),
     }
     try {
       target.send(JSON.stringify({ json: payload }))
@@ -288,7 +342,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
   }
 
   /** `replace-self` keeps one copy of this sender in the app, however often it goes up. */
-  function sendRule(target: SocketLike): void {
+  function sendRule(target: SocketLike): boolean {
     const sent = sendUplink(target, 'context:update', {
       id: makeId(),
       contextId: REPLY_LANGUAGE_CONTEXT_ID,
@@ -296,6 +350,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
       text: REPLY_LANGUAGE_RULE,
     })
     ruleSent ||= sent
+    return sent
   }
 
   /**
@@ -316,12 +371,15 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
     const wait = backoff[Math.min(failures, backoff.length - 1)] ?? 30_000
     failures += 1
     state = 'waiting'
+    lastFailure = cause
     logger.warn(logLine('channel-disconnected', { cause, retryInMs: wait }))
     options.onDisconnected?.(cause)
     retryTimer = clock.setTimeout(() => {
       retryTimer = undefined
       void connect()
     }, wait)
+    // Last: whoever waits may ask to connect at once.
+    options.turn?.lost()
   }
 
   function arm(forAttempt: number, timeoutMs: number, cause: string): void {
@@ -349,21 +407,33 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
       logger.warn(logLine('channel-frame-dropped', { reason: 'not-text' }))
       return
     }
-    if (raw.length > LIMITS.channelFrameBytes) {
-      // A string of this many code units has at least this many bytes. It is not parsed.
+    // A string of this many code units has at least this many bytes. It is not parsed.
+    const long = raw.length > LIMITS.channelFrameBytes
+    if (long && !(options.turn?.waiting === true && raw.length <= LIMITS.turnFrameChars)) {
       logger.warn(logLine('channel-frame-dropped', { reason: 'too-large', chars: raw.length }))
+      if (options.turn?.waiting === true)
+        options.turn.oversized()
       return
     }
     const frame = decodeFrame(raw)
     if (!frame)
       return
+    const taken = state === 'ready'
+      && (frame.type === 'error' || frame.type === 'output:gen-ai:chat:message' || frame.type === 'output:gen-ai:chat:complete')
+      && options.turn?.frame({ type: frame.type, data: frame.data, parentId: frame.parentId }) === true
+    // A long frame is read for a question only. Her reaction stays with the frames that it read before.
+    if (long)
+      return
 
     switch (frame.type) {
       case 'error':
+        // A refusal of a question is not a fault of the connection.
+        if (taken)
+          return
         // The text of a server error is not logged: it is the server's text.
         logger.warn(logLine('channel-server-error', { state }))
         if (state === 'authenticating' || state === 'announcing')
-          fail(forAttempt, 'server-error')
+          fail(forAttempt, state === 'authenticating' && isWrongToken(frame.data) ? 'auth-rejected' : 'server-error')
         return
       case 'module:authenticated': {
         const parsed = safeParse(authenticatedSchema, frame.data)
@@ -396,6 +466,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
         clearPhaseTimer()
         state = 'ready'
         failures = 0
+        lastFailure = undefined
         lastReceivedAt = clock.now()
         scheduleBeat(forAttempt, target)
         logger.info(logLine('channel-ready'))
@@ -424,7 +495,7 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
           options.onToolCall?.()
         return
       default:
-        // `output:gen-ai:chat:complete` carries the same text as the message before it, so it is not read. Every other event is ignored on purpose.
+        // `output:gen-ai:chat:complete` carries the same text as the message before it, so her reaction does not read it. Every other event is ignored on purpose.
     }
   }
 
@@ -510,8 +581,27 @@ export function createChannelClient(options: ChannelClientOptions): ChannelClien
         sendRule(socket)
       }
     },
+    hurry() {
+      if (state !== 'waiting')
+        return
+      if (retryTimer !== undefined)
+        clock.clearTimeout(retryTimer)
+      retryTimer = undefined
+      void connect()
+    },
+    sendQuestion(text, eventId) {
+      if (state !== 'ready' || !socket)
+        return false
+      // The rule goes first on the same connection, so the app has it when it composes this question.
+      if (chineseReplies && !sendRule(socket))
+        return false
+      return sendUplink(socket, 'input:text', { text }, { id: eventId, required: true })
+    },
     get state() {
       return state
+    },
+    get lastFailure() {
+      return lastFailure
     },
   }
 }

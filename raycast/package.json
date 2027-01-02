@@ -12,25 +12,6 @@
   "categories": [
     "Productivity"
   ],
-  "preferences": [
-    {
-      "name": "token",
-      "type": "password",
-      "title": "AIRI 令牌",
-      "description": "平时留空：扩展会自己读 AIRI 的配置。填了就以填的为准，不再读配置。",
-      "placeholder": "留空即可",
-      "required": false
-    },
-    {
-      "name": "port",
-      "type": "textfield",
-      "title": "AIRI 频道端口",
-      "description": "AIRI 本机频道的端口，默认 6121。只连本机，不连别的机器。",
-      "placeholder": "6121",
-      "default": "6121",
-      "required": false
-    }
-  ],
   "commands": [
     {
       "name": "ask-natsume",

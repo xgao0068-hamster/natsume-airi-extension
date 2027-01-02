@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { ALLOWED_UPLINK, CHANNEL_HOST } from './ask'
 
 const lib = dirname(fileURLToPath(import.meta.url))
 const src = join(lib, '..')
@@ -36,7 +35,7 @@ function code(text: string): string {
 describe('rules for the Raycast extension, checked in the source', () => {
   it('has files to check', async () => {
     const names = (await sources(src)).map(file => file.name)
-    expect(names).toEqual(expect.arrayContaining(['ask-natsume.tsx', 'run-shortcut.tsx', 'lib/ask.ts', 'lib/control.ts', 'lib/shortcuts.ts', 'env.ts']))
+    expect(names).toEqual(expect.arrayContaining(['ask-natsume.tsx', 'run-shortcut.tsx', 'lib/ask-client.ts', 'lib/control.ts', 'lib/shortcuts.ts', 'env.ts']))
   })
 
   it('never reads the clipboard, the selected text, a window title, or an app name', async () => {
@@ -84,30 +83,31 @@ describe('rules for the Raycast extension, checked in the source', () => {
     expect(shortcuts).not.toMatch(/`[^`]*\$\{name\}/)
   })
 
-  it('opens a socket only to the loopback address, and only in ask.ts', async () => {
-    expect(CHANNEL_HOST).toBe('127.0.0.1')
+  it('opens a socket only on this Mac: the control socket, and a look at the loopback port', async () => {
     for (const file of await sources(src)) {
       const text = code(file.text)
       expect(text, file.name).not.toMatch(/https?:\/\//)
       expect(text, file.name).not.toMatch(/\bfetch\(/)
       expect(text, file.name).not.toMatch(/from 'node:(?:http|https|dgram|tls)'/)
-      if (file.name !== 'lib/ask.ts')
-        expect(text, file.name).not.toMatch(/ws:\/\//)
+      if (file.name !== 'lib/control-net.ts')
+        expect(text, file.name).not.toContain('createConnection')
     }
-    const ask = code(await readFile(join(lib, 'ask.ts'), 'utf8'))
-    expect(ask.match(/ws:\/\//g)).toHaveLength(1)
-    expect(ask).toContain('`ws://${CHANNEL_HOST}:${port}${CHANNEL_PATH}`')
+    expect(code(await readFile(join(lib, 'control-net.ts'), 'utf8'))).toContain('const LOOPBACK_HOST = \'127.0.0.1\'')
   })
 
-  it('sends only three types up, and no context update, tool declaration, or announcement', async () => {
-    expect([...ALLOWED_UPLINK]).toEqual(['module:authenticate', 'input:text', 'transport:connection:heartbeat'])
-    const ask = code(await readFile(join(lib, 'ask.ts'), 'utf8'))
-    expect(ask).not.toMatch(/context:update|module:announce|extension:module|kit:|tool/i)
-    // Every call of the one send function names a type of the list.
-    const types = [...ask.matchAll(/sendUplink\('([^']+)'/g)].map(match => match[1])
-    expect(types.length).toBeGreaterThan(0)
-    for (const type of types)
-      expect(ALLOWED_UPLINK as readonly string[]).toContain(type)
+  it('never talks to the official channel and never reads its token', async () => {
+    for (const file of await sources(src)) {
+      const text = code(file.text)
+      expect(text, file.name).not.toMatch(/ws:\/\/|WebSocket/)
+      expect(text, file.name).not.toMatch(/server-channel-config|authToken|input:text|module:authenticate/)
+      expect(text, file.name).not.toMatch(/getPreferenceValues/)
+    }
+  })
+
+  it('writes the line of a question in one place, and once', async () => {
+    const writers = (await sources(src)).filter(file => /askLine\(options/.test(code(file.text)))
+    expect(writers.map(file => file.name)).toEqual(['lib/ask-client.ts'])
+    expect(code(writers[0]!.text).match(/\.write\(/g)).toHaveLength(1)
   })
 
   it('has no log of the token or of the question, and no console output', async () => {
