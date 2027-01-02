@@ -37,9 +37,9 @@ describe('runAsk: from the screen to the answer', () => {
     // does not wait for that before it sends the next question.
     const submit = extension.queue.submit.bind(extension.queue)
     vi.spyOn(extension.queue, 'submit').mockImplementation((question, tell) => submit(question, (event) => {
+      tell(event)
       if (event.ask === 'done')
         order.push(`done:${question.text}`)
-      tell(event)
     }))
     extension.official.onAccepted = (question) => {
       order.push(`sent:${question.text}`)
