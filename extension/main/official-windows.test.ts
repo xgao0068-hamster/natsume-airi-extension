@@ -146,6 +146,24 @@ describe('official window hider', () => {
     expect(logger.lines).toEqual([])
   })
 
+  it('makes a window that is not on the screen yet transparent, and keeps the opacity that it had', () => {
+    const character = fakeWindow(1, { main: true, visible: false })
+    let opacity = 0.8
+    const window = { ...character.window, getOpacity: () => opacity, setOpacity: (value: number) => {
+      opacity = value
+    } }
+    const hider = hiderFor([window])
+    expect(hider.hide()).toBe(false)
+    // Again: its own 0 is not read as the opacity to give back.
+    hider.hide()
+    expect([opacity, character.state.hides]).toEqual([0, 0])
+    character.state.visible = true
+    expect(hider.hide()).toBe(true)
+    expect(character.state.visible).toBe(false)
+    hider.restore()
+    expect([opacity, character.state.shows]).toEqual([0.8, 1])
+  })
+
   it('leaves the window hidden for the next version, which shows it again later', () => {
     const character = fakeWindow(1, { main: true })
     let opacity = 1
@@ -169,10 +187,16 @@ describe('official window hider', () => {
 
   it('takes over nothing that was not hidden, as with --start-hidden', () => {
     const unshown = fakeWindow(1, { main: true, visible: false })
-    const old = hiderFor([unshown.window])
+    let opacity = 1
+    const window = { ...unshown.window, getOpacity: () => opacity, setOpacity: (value: number) => {
+      opacity = value
+    } }
+    const old = hiderFor([window])
     old.hide()
     old.handOver()
-    const next = hiderFor([unshown.window])
+    // The next version would take a 0 for the opacity of the window.
+    expect(opacity).toBe(1)
+    const next = hiderFor([window])
     expect(next.isHiding).toBe(false)
     next.restore()
     expect(unshown.state.shows).toBe(0)

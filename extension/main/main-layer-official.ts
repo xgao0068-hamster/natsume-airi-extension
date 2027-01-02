@@ -8,13 +8,11 @@ import { CHAT_NOT_FOUND_TEXT, QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from '
 import { MainLayerBody } from './main-layer-body'
 
 /**
- * The official character window may not be there yet when the own window is ready, and the official app can
+ * The official character window may not be there yet when the own window is made, and the official app can
  * show it again at any time. So it is looked at this often for as long as the layer runs, besides the events:
  * the system does not always send a show event for a window that is transparent or covered.
  */
 const OFFICIAL_WATCH_MS = 500
-/** After a failure of the stage, the official window comes back when no new page is ready in this time. */
-const BLIND_LIMIT_MS = 5000
 
 /** The official app: its chat window, its character window, and the self-check. */
 export abstract class MainLayerOfficial extends MainLayerBody {
@@ -47,17 +45,6 @@ export abstract class MainLayerOfficial extends MainLayerBody {
     catch (error) {
       logger.warn(logLine('session-guard', { reason: errorName(error) }))
     }
-  }
-
-  /** The official window is hidden while a new page loads. It comes back when that takes too long. */
-  protected armBlindTimer(): void {
-    if (this.blindTimer !== undefined)
-      return
-    this.blindTimer = this.deps.clock.setTimeout(this.guard('blind-limit', () => {
-      this.blindTimer = undefined
-      if (!this.disposed && !this.stageReady && this.effectiveVisible())
-        this.hider.restore()
-    }), BLIND_LIMIT_MS)
   }
 
   /** Opens the settings window. The self-check is read again, so that what you see is of now. */
@@ -129,13 +116,11 @@ export abstract class MainLayerOfficial extends MainLayerBody {
   }
 
   /**
-   * Hides the official character window when it is seen. It does so while the own window is up and should be
-   * seen, and, once the official window was hidden, also while she is hidden by a command.
+   * Keeps the official character window off the screen, from the moment the own window is made, and also while
+   * she is hidden. After a page that failed before it was ready, it is left alone until a page is ready.
    */
   protected enforceOfficial(): void {
-    if (this.disposed || !this.stageReady)
-      return
-    if (!this.effectiveVisible() && !this.hider.isHiding)
+    if (this.disposed || (!this.stageReady && this.stageFailures > 0))
       return
     this.hider.hide()
   }

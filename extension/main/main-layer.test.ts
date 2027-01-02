@@ -513,28 +513,33 @@ describe('main layer: start', () => {
     expect(t.logger.text).toContain('window-failed error=Error')
   })
 
-  it('opens the window at the home place, without showing it before the stage is ready', async () => {
+  // Until PRO-1702 the official window was hidden after `stage.ready`, so its character was seen for a moment.
+  it('opens the window at the home place, and hides the official window before its own page is ready', async () => {
     const t = await setup()
     await t.layer.start()
     expect(t.windows).toHaveLength(1)
     expect(t.win().bounds).toEqual(HOME)
     expect(t.win().shown).toBe(0)
-    expect(t.official.hides).toBe(0)
+    expect([t.official.visible, t.official.hides, t.official.opacity]).toEqual([false, 1, 0])
   })
 
-  it('shows the window without taking the focus, then hides the official window', async () => {
+  it('shows the window without taking the focus, after it hid the official window', async () => {
     const t = await startReady()
     expect(t.win().visible).toBe(true)
-    expect(t.events).toEqual(['own-shown', 'official-hidden'])
+    expect(t.events).toEqual(['official-hidden', 'own-shown'])
     expect(t.win().toStage).toContainEqual({ v: 1, type: 'visibility.set', visible: true })
   })
 
-  it('logs when the stage never says it is ready, and does not hide the official window', async () => {
+  it('gives the official window back when the stage never says it is ready, and leaves it', async () => {
     const t = await setup()
     await t.layer.start()
     t.clock.advance(5000)
     expect(t.logger.text).toContain('stage-not-ready timeoutMs=5000')
-    expect(t.official.hides).toBe(0)
+    expect([t.official.visible, t.official.opacity]).toEqual([true, 1])
+    // A new page loads now. Neither the timer nor the official app showing it takes the window again.
+    t.officialShowsItself()
+    t.clock.advance(500)
+    expect([t.official.visible, t.official.hides]).toEqual([true, 1])
   })
 
   it('does not ask the body for anything when its script is missing', async () => {
@@ -549,7 +554,8 @@ describe('main layer: start', () => {
     await t.layer.start()
     t.win().fromStage({ v: 1, type: 'stage.ready' })
     t.clock.advance(20_000)
-    expect([t.official.hides, t.official.opacity]).toEqual([0, 1])
+    // It is transparent, so that it is not seen in the moment in which it comes up.
+    expect([t.official.hides, t.official.opacity]).toEqual([0, 0])
     t.officialShowsItself()
     expect([t.official.visible, t.official.hides]).toEqual([false, 1])
     await t.layer.dispose()
@@ -563,7 +569,20 @@ describe('main layer: start', () => {
     t.win().fromStage({ v: 1, type: 'stage.ready' })
     t.clock.advance(20_000)
     await t.layer.dispose()
-    expect([t.official.visible, t.official.shows]).toEqual([false, 0])
+    expect([t.official.visible, t.official.shows, t.official.opacity]).toEqual([false, 0, 1])
+  })
+
+  it('makes a main window that comes while her page loads transparent before it is shown, then hides it', async () => {
+    const t = await setup({ officialWindows: false })
+    await t.layer.start()
+    t.official.present = true
+    t.official.visible = false
+    // The window has the address of its page now, and is not on the screen yet.
+    for (const watcher of [...t.shownWatchers])
+      watcher()
+    expect([t.official.hides, t.official.opacity]).toEqual([0, 0])
+    t.officialShowsItself()
+    expect([t.official.visible, t.official.hides]).toEqual([false, 1])
   })
 
   it('hides the official window when it shows up after the own window, as the host may load the extension first', async () => {
@@ -1939,7 +1958,8 @@ describe('main layer: stop and failure', () => {
       t.win().rendererGone()
       expect(t.windows).toHaveLength(crash + 1)
       expect(t.win().bounds).toEqual(HOME)
-      expect(t.official.visible).toBe(false)
+      // One new page may load behind the hidden window. Once that one fails too, the official one is back.
+      expect(t.official.visible).toBe(crash > 1)
     }
     t.win().rendererGone()
     await flush()
@@ -2019,12 +2039,13 @@ describe('main layer: the official window that is shown again', () => {
     expect(t.official.visible).toBe(true)
   })
 
-  it('is hidden when she comes back from a quiet that began before the page was ready', async () => {
+  it('stays hidden when a quiet that began before the page was ready hides her, and after it ends', async () => {
     const t = await setup()
     await t.layer.start()
     await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true, reason: 'meeting' })
     t.win().fromStage({ v: 1, type: 'stage.ready' })
-    expect(t.official.visible).toBe(true)
+    t.officialShowsItself()
+    expect([t.win().visible, t.official.visible]).toEqual([false, false])
     await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: false, reason: 'meeting' })
     expect(t.official.visible).toBe(false)
   })
@@ -2064,7 +2085,7 @@ describe('main layer: a page that does not work', () => {
     await flush()
     expect(t.windows).toHaveLength(4)
     expect(t.layer.isStarted).toBe(false)
-    expect(t.official.hides).toBe(0)
+    expect([t.official.hides, t.official.shows]).toEqual([1, 1])
     expect(t.official.visible).toBe(true)
   })
 
