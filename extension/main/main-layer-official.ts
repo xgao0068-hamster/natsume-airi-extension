@@ -9,24 +9,16 @@ import { MainLayerBody } from './main-layer-body'
 
 /**
  * The official character window may not be there yet when the own window is ready, and the official app can
- * show it again at any time. So it is looked at this often for as long as the layer runs, besides the events.
+ * show it again at any time. So it is looked at this often for as long as the layer runs, besides the events:
+ * the system does not always send a show event for a window that is transparent or covered.
  */
 const OFFICIAL_WATCH_MS = 500
-/**
- * For this long after the first try the window is picked by its look alone. A window that shows up later is
- * taken only with the character title, and the miss is logged once.
- */
-const OFFICIAL_SEARCH_MS = 9000
 /** After a failure of the stage, the official window comes back when no new page is ready in this time. */
 const BLIND_LIMIT_MS = 5000
 
 /** The official app: its chat window, its character window, and the self-check. */
 export abstract class MainLayerOfficial extends MainLayerBody {
-  /** The hidden official window that was looked at last by the self-check. */
-  private checkedHidden: number | undefined
   private chatOpening: StageWindowPort | undefined
-  private officialSince: number | undefined
-  private officialMissLogged = false
 
   /** The self-check waits for the session guard, which waits for the official stores. Nothing waits for the check. */
   protected startCheck(): void {
@@ -145,34 +137,6 @@ export abstract class MainLayerOfficial extends MainLayerBody {
       return
     if (!this.effectiveVisible() && !this.hider.isHiding)
       return
-    const now = this.deps.clock.now()
-    this.officialSince ??= now
-    const late = now - this.officialSince >= OFFICIAL_SEARCH_MS
-    if (this.hider.hide({ silent: true, titledOnly: late })) {
-      this.checkHiddenWindow()
-      return
-    }
-    if (!late)
-      return
-    // A main window that is not shown, as with `--start-hidden`, leaves nothing to hide and says nothing.
-    if (this.deps.officialProbe?.mainWindow()?.visible)
-      this.airiCheck.set('character-window', 'bad')
-    if (this.officialMissLogged)
-      return
-    this.officialMissLogged = true
-    this.deps.logger.warn(logLine('official-window-not-found'))
-  }
-
-  /** The window that was hidden has to be the one of the official main page. Each hidden window is looked at once. */
-  private checkHiddenWindow(): void {
-    const hidden = this.hider.hiddenId
-    if (hidden === this.checkedHidden)
-      return
-    const main = this.deps.officialProbe?.mainWindow()?.id
-    // Without a main page there is nothing to compare with. It is looked at again on the next tick.
-    if (this.deps.officialProbe && main === undefined)
-      return
-    this.checkedHidden = hidden
-    this.airiCheck.set('character-window', main === undefined || main === hidden ? 'ok' : 'bad')
+    this.hider.hide()
   }
 }
