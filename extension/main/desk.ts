@@ -1,14 +1,14 @@
 /**
  * The desktop watchers, as the main layer sees them: it starts the watch process, feeds it what only the
  * main process can read (idle time, the lock, the flags of her window), shows the lines that the process
- * picks, and passes what goes to and from Hammerspoon.
+ * picks.
  *
  * No judgement is made here. The text of a line is never logged.
  */
 import type { CardOffer } from '../shared/choices'
 import type { BeatEstimate, DeskItem, DeskQuietReason, MusicEvent, Notice } from '../shared/desk'
 import type { DeskMenu, DrawnMenu } from '../shared/desk-menu'
-import type { ControlCommand, DeskEvent, FaceName, TriggerName } from '../shared'
+import type { ControlCommand, FaceName, TriggerName } from '../shared'
 import type { WatchInbound, WatchOutbound } from '../watch/messages'
 import type { OsuState } from './life/accompany'
 import type { MovedItem } from './moved'
@@ -23,8 +23,8 @@ import { ProcessSupervisor } from './process-child'
 export type SpawnWatch = SpawnProcess<WatchInbound>
 export type WatchEvent = Exclude<WatchOutbound, { type: 'desk.heartbeat' }>
 
-export type DeskCommand = Extract<ControlCommand, { type: 'desk' | 'desk-config' | 'desk-menu' | 'desk-spent' | 'desk-event' | 'desk-keep' | 'desk-facts' | 'desk-reminded' | 'events-auth' }>
-const DESK_COMMANDS: ReadonlySet<string> = new Set(['desk', 'desk-config', 'desk-menu', 'desk-spent', 'desk-event', 'desk-keep', 'desk-facts', 'desk-reminded', 'events-auth'])
+export type DeskCommand = Extract<ControlCommand, { type: 'desk-config' | 'desk-menu' | 'desk-spent' | 'desk-event' | 'events-auth' }>
+const DESK_COMMANDS: ReadonlySet<string> = new Set(['desk-config', 'desk-menu', 'desk-spent', 'desk-event', 'events-auth'])
 export const isDeskCommand = (command: ControlCommand): command is DeskCommand => DESK_COMMANDS.has(command.type)
 
 /** What the main layer knows of her window and of the reasons to be quiet. */
@@ -92,8 +92,6 @@ export type PowerEvent = 'lock' | 'unlock' | 'suspend' | 'resume' | 'power'
 
 /** The idle time and the lock go to the watch process this often. */
 export const TICK_MS = 1000
-/** Without a sender that asks what was taken over, she starts to speak after this long. */
-export const ARM_MS = 10_000
 
 export interface DeskOptions {
   clock: Clock
@@ -104,7 +102,6 @@ export interface DeskOptions {
   voiceTaken: () => boolean
   readIdle: () => { seconds: number, locked: boolean }
   window: () => WindowState
-  publish: (event: DeskEvent) => void
   /** What the watch process wrote to the log, for the count of use: a fixed event and words. */
   used?: (event: string, kind: string | undefined, why: string | undefined) => void
   /** A line of hers was shown, or could not be. */
@@ -158,8 +155,6 @@ export class Desk {
   private beatsWanted = false
   private beatsAllowed = true
   private beatEpoch = 0
-  private armed = false
-  private armTimer: TimerHandle | undefined
   private tickTimer: TimerHandle | undefined
   private lastMain = ''
   /** The line that waits for a click. */
@@ -171,12 +166,7 @@ export class Desk {
   /** The menu that the watch process has, as text. */
   private drawn = 'null'
   /** What the watchers saw, as last told. */
-  private seen = { studying: false, meeting: false, appQuiet: false }
-  /** The items that the watch process heard are no longer said by the sender. */
-  private readonly toldItems = new Set<DeskItem>()
-  private tellTimer: TimerHandle | undefined
-  /** The last of what the sender told, for a new process. */
-  private flags: Extract<DeskCommand, { type: 'desk' }> | undefined
+  private seen = { studying: false, meeting: false, game: false, appQuiet: false }
   private config: Extract<DeskCommand, { type: 'desk-config' }> | undefined
   /** The microphone is held by the listening of this extension. */
   private selfBusy = false
@@ -200,8 +190,7 @@ export class Desk {
         // A new process counts its lines anew.
         this.claim = undefined
         this.running = []
-        this.seen = { studying: false, meeting: false, appQuiet: false }
-        this.toldItems.clear()
+        this.seen = { studying: false, meeting: false, game: false, appQuiet: false }
         this.release()
       },
       onGaveUp: this.options.gaveUp,
@@ -221,8 +210,6 @@ export class Desk {
     this.stopScreens?.()
     this.stopScreens = undefined
     this.clear(this.tickTimer)
-    this.clear(this.armTimer)
-    this.clear(this.tellTimer)
     this.supervisor?.stop()
     this.running = []
     this.release()
@@ -241,7 +228,7 @@ export class Desk {
   }
 
   /** What the watchers saw, for the menu. */
-  states(): Readonly<{ studying: boolean, meeting: boolean, appQuiet: boolean }> {
+  states(): Readonly<{ studying: boolean, meeting: boolean, game: boolean, appQuiet: boolean }> {
     return this.seen
   }
 
@@ -267,34 +254,13 @@ export class Desk {
     return [...this.running]
   }
 
-  /** The sender has heard this list: from now on only one side speaks for each item. */
-  told(items: readonly string[]): void {
-    if (!this.running.some(item => items.includes(item)))
-      return
-    this.arm()
-    this.tell(this.running.filter(item => items.includes(item)))
-  }
-
   /** A choice of a card of a watcher was picked. */
   pick(ticket: number, id: string): void {
     this.send({ v: 1, type: 'desk.choose', ticket, id })
   }
 
-  private tell(items: readonly DeskItem[]): void {
-    const fresh = items.filter(item => !this.toldItems.has(item))
-    if (fresh.length === 0)
-      return
-    for (const item of fresh)
-      this.toldItems.add(item)
-    this.send({ v: 1, type: 'desk.told', items: fresh })
-  }
-
   command(command: DeskCommand): void {
     switch (command.type) {
-      case 'desk':
-        this.flags = command
-        this.sendFlags()
-        return
       case 'desk-config':
         this.config = command
         this.send({ v: 1, type: 'desk.config', config: command.config })
@@ -308,19 +274,6 @@ export class Desk {
         return
       case 'desk-event':
         this.send({ v: 1, type: 'desk.event', name: command.name, ...(command.minutes === undefined ? {} : { minutes: command.minutes }) })
-        return
-      case 'desk-keep': {
-        const { v: _v, type: _type, ...kept } = command
-        this.send({ v: 1, type: 'desk.keep', ...kept })
-        return
-      }
-      case 'desk-facts': {
-        const { v: _v, type: _type, ...facts } = command
-        this.send({ v: 1, type: 'desk.facts', ...facts })
-        return
-      }
-      case 'desk-reminded':
-        this.send({ v: 1, type: 'desk.reminded', entries: command.entries })
         return
       case 'events-auth':
         this.send({ v: 1, type: 'desk.auth', entity: command.entity })
@@ -390,28 +343,13 @@ export class Desk {
     this.send({ v: 1, type: 'desk.event', name: 'head-tap' })
   }
 
-  /** A new subscriber hears what it must keep. */
-  subscribed(): void {
-    this.send({ v: 1, type: 'desk.sync' })
-  }
-
-  /** Hammerspoon went away: what it saw is over. */
-  forgetSender(): void {
-    this.flags = undefined
-    this.sendFlags()
-    if (this.menu) {
-      this.menu = undefined
-      this.sendMenu()
-    }
-  }
-
   /** What we record ourselves: her lines wait while you are recorded, and our own microphone is no meeting. */
   ownRecording(busy: boolean, mic: boolean): void {
     if (busy === this.selfBusy && mic === this.selfMic)
       return
     this.selfBusy = busy
     this.selfMic = mic
-    this.sendFlags()
+    this.sendRecording()
   }
 
   /** `changed`: only when it is not the one that the watch process has. */
@@ -434,14 +372,8 @@ export class Desk {
       this.send({ v: 1, type: 'desk.screens', ids: this.screens })
   }
 
-  private sendFlags(): void {
-    const own = this.selfMic ? { micSelf: true } : {}
-    if (!this.flags) {
-      this.send({ v: 1, type: 'desk.hs', connected: false, meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: this.selfBusy, chatOpen: false, ...own })
-      return
-    }
-    const { v: _v, type: _type, ...flags } = this.flags
-    this.send({ v: 1, type: 'desk.hs', connected: true, ...flags, ...own })
+  private sendRecording(): void {
+    this.send({ v: 1, type: 'desk.recording', busy: this.selfBusy, mic: this.selfMic })
   }
 
   private configureChild(): void {
@@ -455,8 +387,8 @@ export class Desk {
       this.send({ v: 1, type: 'desk.beats', on: true })
     if (this.config)
       this.send({ v: 1, type: 'desk.config', config: this.config.config })
-    if (this.flags || this.selfBusy || this.selfMic)
-      this.sendFlags()
+    if (this.selfBusy || this.selfMic)
+      this.sendRecording()
     this.drawn = 'null'
     this.sendMenu(true)
     this.sendScreens()
@@ -468,7 +400,7 @@ export class Desk {
 
   private tick(): void {
     this.tickTimer = this.options.clock.setTimeout(() => this.tick(), TICK_MS)
-    const main = { ...this.options.window(), held: !this.armed }
+    const main = this.options.window()
     const key = JSON.stringify(main)
     if (key !== this.lastMain) {
       this.lastMain = key
@@ -480,29 +412,10 @@ export class Desk {
     this.sendMenu(true)
   }
 
-  private arm(): void {
-    this.armed = true
-    this.clear(this.armTimer)
-    this.armTimer = undefined
-  }
-
   private handle(message: WatchEvent): void {
     switch (message.type) {
       case 'desk.running':
         this.running = message.items
-        for (const item of [...this.toldItems]) {
-          if (!message.items.includes(item))
-            this.toldItems.delete(item)
-        }
-        // Without a sender that asks, the watchers hear after a while that nobody else speaks.
-        if (this.tellTimer === undefined && message.items.some(item => !this.toldItems.has(item))) {
-          this.tellTimer = this.options.clock.setTimeout(() => {
-            this.tellTimer = undefined
-            this.tell(this.running)
-          }, ARM_MS)
-        }
-        if (!this.armed && this.armTimer === undefined && message.items.length > 0)
-          this.armTimer = this.options.clock.setTimeout(() => this.arm(), ARM_MS)
         return
       case 'desk.say': {
         // `watch` sends her to bed. With a round that is due it is a look at the time, as the thin shell has it.
@@ -527,54 +440,19 @@ export class Desk {
           this.claim = { id: message.claim, until: this.options.clock.now() + (message.claimSeconds === undefined ? CLAIM_MS : message.claimSeconds * 1000) + TAP_DELAY_MS }
         if (message.card)
           this.options.card?.(message.card.ticket, { items: message.card.items, ttlMs: message.card.ttlMs })
-        // An answer to your click is no line of her own: it does not count for the hour.
-        if (message.kind === 'ocr')
-          return
-        // These go into the record of the chat, so Hammerspoon needs the words.
-        // The line that was held for later has no pose, so the pose does not tell which of the two lines of study it is.
-        const words = message.kind === 'meal' || message.kind === 'outBack' || message.chatRecord === true
-        this.options.publish({ event: 'said', kind: message.kind, ...(words ? { text: message.text } : {}) })
         return
       }
-      case 'desk.mark':
-        this.options.publish({ event: 'mark', key: message.key, value: message.value })
-        return
-      case 'desk.ask': {
-        const { v: _v, type: _type, ...ask } = message
-        this.options.publish({ event: 'ask', ...ask })
-        return
-      }
-      case 'desk.keep':
-        if (message.cursor)
-          this.options.publish({ event: 'cursor', ...message.cursor })
-        if (message.study)
-          this.options.publish({ event: 'study', ...message.study })
-        if (message.use)
-          this.options.publish({ event: 'use', ...message.use })
-        return
-      case 'desk.request':
-        this.options.publish({ event: 'request', what: message.what })
-        return
       case 'desk.question':
         this.options.question?.(message.text)
-        return
-      case 'desk.nag':
-        this.options.publish({ event: 'nag', sit: message.sit, meal: message.meal })
         return
       case 'desk.notify': {
         const { v: _v, type: _type, ...notice } = message
         this.options.notify?.(notice)
         return
       }
-      case 'desk.reminded':
-        for (const entry of message.entries)
-          this.options.publish({ event: 'reminded', ...entry })
-        return
       case 'desk.pick':
         if (this.options.pickMenu?.(message.id, this.running))
           this.sendMenu(true)
-        else
-          this.options.publish({ event: 'pick', id: message.id })
         return
       case 'desk.quiet':
         this.options.quiet(message.reason, message.on)
@@ -606,9 +484,8 @@ export class Desk {
       }
       case 'desk.state': {
         const { v: _v, type: _type, ...state } = message
-        this.seen = { studying: state.studying === true, meeting: state.meeting === true, appQuiet: state.appQuiet === true }
+        this.seen = { studying: state.studying === true, meeting: state.meeting === true, game: state.game === true, appQuiet: state.appQuiet === true }
         this.options.meeting(state.meeting === true)
-        this.options.publish({ event: 'state', ...state })
         return
       }
       case 'desk.log':

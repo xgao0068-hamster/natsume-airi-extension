@@ -24,8 +24,6 @@ export interface ChoiceOptions {
   stage: (message: StageInbound) => void
   /** A choice of a card of a watcher was picked. */
   pickDesk: (ticket: number, id: string) => void
-  /** What became of a card of the sender: the pick, or gone without one. */
-  answer: (id: number, pick?: string) => void
 }
 
 interface Card {
@@ -68,8 +66,6 @@ export class Choices {
     this.options.stage({ v: 1, type: 'choices.hide' })
     if (card.owner.kind === 'desk')
       this.options.pickDesk(card.owner.ticket, id)
-    else
-      this.options.answer(card.owner.id, id)
   }
 
   /** Takes the card away. `keepBubble`: the bubble belongs to a newer line. */
@@ -79,8 +75,6 @@ export class Choices {
       return
     this.forget()
     this.options.stage({ v: 1, type: 'choices.hide', ...(keepBubble ? { keepBubble: true } : {}) })
-    if (card.owner.kind === 'sender')
-      this.options.answer(card.owner.id)
   }
 
   /** A line of the sender takes the card of a watcher away. The sender closes its own cards itself. */
@@ -89,7 +83,7 @@ export class Choices {
       this.close(true)
   }
 
-  /** The sender closes its card. It knows, so it gets no answer. */
+  /** The sender closes its card. */
   closeSender(id: number): void {
     if (this.card?.owner.kind !== 'sender' || this.card.owner.id !== id)
       return

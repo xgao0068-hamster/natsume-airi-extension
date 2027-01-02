@@ -90,7 +90,7 @@ describe('the watcher of the typing', () => {
     expect(r.running()).toEqual(['typing', 'notice'])
   })
 
-  it('makes late come after half the time, and tells Hammerspoon that you look stuck', () => {
+  it('makes late come after half the time, and tells the main side that you look stuck', () => {
     const r = start()
     allow(r)
     // Usual typing for most of the hour, then you get stuck.
@@ -113,27 +113,17 @@ describe('the watcher of the typing', () => {
     expect(r.of('desk.log').filter(message => message.kind === 'typing')).toMatchObject([{ why: 'stuck' }, { why: 'fine' }])
   })
 
-  it('counts by itself while it may, whatever Hammerspoon says', () => {
-    const r = start()
-    allow(r)
-    r.hs({ stuck: true })
-    r.pass(3600 + 120, 30)
-    expect(r.texts()).toEqual([])
-  })
-
-  it('leaves the word to Hammerspoon without the permission, and after the helper gave up', () => {
+  it('calls nothing stuck without the permission, and after the helper gave up', () => {
     const without = start()
     without.helper('keys')!.line('{"permission":false}')
-    without.hs({ stuck: true })
     without.pass(3600 + 120, 30)
-    expect(without.said().map(line => line.kind)).toEqual(['lateStuck'])
+    expect(without.texts()).toEqual([])
     const lost = start()
     allow(lost)
     lost.helper('keys')!.gaveUp()
     expect(lost.running()).toEqual(['notice'])
-    lost.hs({ stuck: true })
     lost.pass(3600 + 120, 30)
-    expect(lost.said().map(line => line.kind)).toEqual(['lateStuck'])
+    expect(lost.texts()).toEqual([])
   })
 
   it('counts nothing that you press in a game', () => {

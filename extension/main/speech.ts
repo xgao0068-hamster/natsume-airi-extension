@@ -1,10 +1,10 @@
 /**
  * Her voice, as the main layer sees it: it shows the bubble of a line, asks the voice process for the
- * sound, moves the mouth while the sound is heard, and tells the subscriber. No sound is made here.
+ * sound, and moves the mouth while the sound is heard. No sound is made here.
  *
  * The text of a line and the name of an application are never logged.
  */
-import type { ControlCommand, VoiceEvent } from '../shared'
+import type { ControlCommand } from '../shared'
 import type { ReadingEnd } from './chat-reading'
 import type { MovedItem } from './moved'
 import type { Clock, Logger } from './ports'
@@ -63,18 +63,17 @@ export interface SpeechOptions {
   moved: ReadonlySet<MovedItem>
   /** Without it, the voice is not taken over. */
   spawn?: SpawnVoice
+  /** Its process answered for the first time: her voice is there. */
+  available?: () => void
   /** Its process failed for good. */
   gaveUp?: () => void
   settings?: { read: () => Promise<string>, write: (text: string) => Promise<void> }
   bubble: (text: string, ttlMs?: number, through?: boolean) => void
   mouth: (durationMs: number) => void
   stopMouth: () => void
-  publish: (event: VoiceEvent) => void
 }
 
 interface Line {
-  /** The number that the sender gave. 0: a line of the extension itself. */
-  sender: number
   text: string
   aboutMeeting: boolean
   /** Only for a reading of an answer of the chat. It is told how the line ended. */
@@ -126,6 +125,7 @@ export class Speech {
       onMessage: message => this.handle(message),
       onSpawn: () => this.configureChild(),
       onLost: () => this.loseLines(),
+      onAvailable: this.options.available,
       onGaveUp: this.options.gaveUp,
     })
     this.supervisor.start()
@@ -199,7 +199,7 @@ export class Speech {
    */
   read(text: string, japanese: string, bubbleMark: number, waitMs: number, done: (end: ReadingEnd) => void): void {
     const id = ++this.count
-    this.lines.set(id, { sender: 0, text, aboutMeeting: false, done })
+    this.lines.set(id, { text, aboutMeeting: false, done })
     if (bubbleMark === this.bubbles)
       this.bubbleOf = id
     const sent = this.supervisor?.send({ v: 1, type: 'voice.say', id, text, japanese, waitMs })
@@ -230,17 +230,17 @@ export class Speech {
    * the bubble this time. The caller has checked that she may be heard.
    */
   greet(text: string, japanese: string): void {
-    this.line(text, japanese, 0, GREETING_TIMES.soundWaitMs)
+    this.line(text, japanese, GREETING_TIMES.soundWaitMs)
   }
 
   /**
    * Shows the line and says it. The caller has checked that she may be heard. With `waitMs`, the sound is
    * dropped when it is not there in that time.
    */
-  line(text: string, japanese: string | undefined, sender: number, waitMs?: number, aboutMeeting = false): void {
+  line(text: string, japanese: string | undefined, waitMs?: number, aboutMeeting = false): void {
     const id = ++this.count
     this.options.bubble(text)
-    this.lines.set(id, { sender, text, aboutMeeting })
+    this.lines.set(id, { text, aboutMeeting })
     this.bubbleOf = id
     const sent = this.supervisor?.send({
       v: 1,
@@ -250,10 +250,8 @@ export class Speech {
       ...(japanese === undefined ? {} : { japanese }),
       ...(waitMs === undefined ? {} : { waitMs }),
     })
-    if (!sent) {
+    if (!sent)
       this.lines.delete(id)
-      this.options.publish({ event: 'silent', id: sender })
-    }
   }
 
   /** The line of an application that Raycast opened. The caller has checked that a bubble may be shown. */
@@ -264,7 +262,7 @@ export class Speech {
     if (this.silenced)
       this.options.bubble(text)
     else
-      this.line(text, undefined, 0)
+      this.line(text, undefined)
     return true
   }
 
@@ -275,7 +273,7 @@ export class Speech {
    */
   own(text: string, japanese: string | undefined, voiced: boolean, aboutMeeting = false, through = false): void {
     if (voiced && !this.settings.muted && !this.recording && (aboutMeeting || !this.inMeeting))
-      this.line(text, japanese, 0, undefined, aboutMeeting)
+      this.line(text, japanese, undefined, aboutMeeting)
     else if (through)
       this.options.bubble(text, undefined, true)
     else
@@ -352,12 +350,6 @@ export class Speech {
     this.seenMeeting = on
   }
 
-  /** Hammerspoon went away: it does not listen and sees no meeting any more. */
-  forgetSender(): void {
-    this.listening = false
-    this.meeting = false
-  }
-
   private configureChild(): void {
     const { muted: _muted, ...config } = this.settings
     this.supervisor?.send({ v: 1, type: 'voice.configure', ...config })
@@ -384,24 +376,15 @@ export class Speech {
           this.options.bubble(line.text, Math.max(2500, Math.min(60_000, message.durationMs + 800)))
           this.bubbleOf = message.id
         }
-        // A reading has no sender to tell.
-        if (!line.done)
-          this.options.publish({ event: 'speaking', id: line.sender, ms: message.durationMs })
         return
       case 'voice.ended':
         this.lines.delete(message.id)
         this.endMouth(message.id)
-        if (line.done)
-          line.done('spoken')
-        else
-          this.options.publish({ event: 'spoke', id: line.sender })
+        line.done?.('spoken')
         return
       case 'voice.silent':
         this.lines.delete(message.id)
-        if (line.done)
-          line.done('silent')
-        else
-          this.options.publish({ event: 'silent', id: line.sender })
+        line.done?.('silent')
     }
   }
 
@@ -416,8 +399,6 @@ export class Speech {
     const lost = [...this.lines]
     this.lines.clear()
     for (const [id, line] of lost) {
-      if (!line.done)
-        this.options.publish({ event: this.mouthOf === id ? 'spoke' : 'silent', id: line.sender })
       this.endMouth(id)
       line.done?.('stopped')
     }

@@ -156,8 +156,8 @@ describe('the sound of a picked application', { timeout: 60_000 }, () => {
   })
 })
 
-function watch(picked: string[] = [CHROME]) {
-  const t = rig({ items: ['music'] as DeskItem[] })
+function watch(picked: string[] = [CHROME], items: DeskItem[] = ['music']) {
+  const t = rig({ items })
   const follow = (ids: string[]): void => t.handle({ v: 1, type: 'desk.config', config: { followApps: Object.fromEntries(ids.map(id => [id, 'on'])) } })
   follow(picked)
   const run = async (seconds: number): Promise<void> => {
@@ -281,14 +281,14 @@ describe('the watcher with a picked browser', () => {
     expect(t.trial.listener).toBeUndefined()
   })
 
-  // The watch process itself, or Hammerspoon, can see the meeting: no message of the main layer comes then.
-  it('stops listening at once for a meeting that Hammerspoon tells', async () => {
-    const t = watch()
+  // The watch process itself can see the meeting: no message of the main layer comes then.
+  it('stops listening at once for a meeting that the watch process sees', async () => {
+    const t = watch([CHROME], ['music', 'meeting'])
     t.plays({ client: CHROME })
     t.open([CHROME])
     await t.run(4)
     t.holds(true)
-    t.hs({ meeting: true })
+    t.handle({ v: 1, type: 'desk.event', name: 'meeting-test-on' })
     expect(t.trial.listener).toBeUndefined()
     await t.run(3)
     expect(t.events()).toEqual(['start', 'pause'])

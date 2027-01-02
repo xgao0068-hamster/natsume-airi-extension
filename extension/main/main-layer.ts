@@ -517,9 +517,6 @@ export class MainLayer extends MainLayerParts {
     // The watch process picks the line then, and nobody else does.
     if (this.desk?.taken().includes('touch'))
       return
-    // A subscriber picks the line, shows it, and speaks it.
-    if (this.publish('touch'))
-      return
     this.choices?.close(true)
     this.postToStage({ v: 1, type: 'bubble.show', text: HEAD_LINES[this.headLine]! })
     this.headLine = (this.headLine + 1) % HEAD_LINES.length
@@ -624,21 +621,7 @@ export class MainLayer extends MainLayerParts {
       readStageStats: () => this.readStageStats(),
       readSnapshot: async () => this.stageReady && this.window && !this.window.isDestroyed() ? this.window.capture?.() : undefined,
       readProcesses: () => this.deps.backgroundProcesses?.() ?? [],
-      readMoved: () => {
-        const desk = this.desk?.taken() ?? []
-        return [
-          ...this.speech?.taken() ?? [],
-          ...(this.choiceTaken ? ['choice'] : []),
-          ...desk,
-          ...this.settings?.taken() ?? [],
-          ...this.listen?.taken() ?? [],
-          ...(this.menuOwned(desk) ? ['menu-own'] : []),
-        ]
-      },
-      onMoved: (items) => {
-        this.desk?.told(items)
-        this.listen?.told(items)
-      },
+      readStatus: () => this.status(),
       readPlaces: () => this.roaming?.status() ?? { places: [], stay: false },
       readBeats: () => ({
         listening: this.beats.listening,
@@ -646,19 +629,6 @@ export class MainLayer extends MainLayerParts {
         failed: this.beats.failed,
         ...(this.beats.listening && this.beats.period ? { period: this.beats.period } : {}),
       }),
-      onSubscriberGone: () => {
-        this.speech?.forgetSender()
-        this.desk?.forgetSender()
-        this.senderMuted = undefined
-        this.settings?.senderGone()
-        // Nobody records you any more.
-        this.accompany.refresh()
-      },
-      onSubscribed: () => {
-        this.desk?.subscribed()
-        this.settings?.tellLocal()
-        this.listen?.subscribed()
-      },
     })
     if (result.ok) {
       if (this.disposed)
@@ -667,6 +637,29 @@ export class MainLayer extends MainLayerParts {
         this.control = result.socket
     }
   }
+
+  /** The answer of `status`: whether now is a bad time to restart AIRI, and which parts run. */
+  private status(): Record<string, boolean | string[]> {
+    const desk = this.desk?.taken() ?? []
+    const seen = this.desk?.states()
+    const heard = this.listen?.taken().length ? this.listen.state() : undefined
+    return {
+      parts: [
+        ...this.speech?.taken() ?? [],
+        ...(this.choiceTaken ? ['choice'] : []),
+        ...desk,
+        ...this.settings?.taken() ?? [],
+        ...this.listen?.taken() ?? [],
+        ...(this.menuOwned(desk) ? ['menu-own'] : []),
+      ],
+      speaking: this.speech?.speaking === true || this.speechSource !== undefined,
+      // Without the part that sees it, nothing is said: the installer does not take that for "no".
+      ...(heard ? { dictating: heard.busy || heard.phase !== 'idle' || this.speech?.recording === true, mic: heard.mic } : {}),
+      ...(desk.includes('meeting') ? { meeting: seen?.meeting === true || this.speech?.inMeeting === true || this.quietReasons.has('meeting') } : {}),
+      ...(desk.includes('game') ? { game: seen?.game === true || this.inGame } : {}),
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // The body process
   // ---------------------------------------------------------------------------

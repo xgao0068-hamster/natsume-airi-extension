@@ -8,7 +8,7 @@ export const flush = (): Promise<void> => new Promise(resolve => setImmediate(re
 /** A reminder of the helper, due at 10:01. The rig starts at 10:00. */
 export const todo = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({ id: 'A', title: '交报告', due: at(10, 1), ...extra })
 
-export async function agendaRig(options: RigOptions & { told?: boolean } = {}) {
+export async function agendaRig(options: RigOptions = {}) {
   const r = rig({ items: ['reminders', 'calendar'], ...options })
   await flush()
   const pass = async (seconds: number, idle = 5): Promise<void> => {
@@ -18,9 +18,7 @@ export async function agendaRig(options: RigOptions & { told?: boolean } = {}) {
       await flush()
     }
   }
-  if (options.told !== false)
-    r.handle({ v: 1, type: 'desk.told', items: options.items ?? ['reminders', 'calendar'] })
-  // The first reads, and the short wait after the sender heard.
+  // The first reads.
   await pass(5)
   return Object.assign(r, {
     step: pass,

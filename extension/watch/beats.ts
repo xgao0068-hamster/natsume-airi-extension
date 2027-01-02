@@ -426,11 +426,6 @@ export function createBeats(deps: BeatsDeps) {
     check: () => check(),
     /** Only an explicit request may resume a stopped listener. */
     recheck: () => check(true),
-    /** Says the state again, for a new listener. */
-    sync(): void {
-      last = ''
-      report()
-    },
     stop(): Promise<void> {
       this.allow(false)
       return closed

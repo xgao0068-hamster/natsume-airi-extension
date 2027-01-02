@@ -16,19 +16,6 @@ import { MainLayerOfficial } from './main-layer-official'
 /** The commands, being quiet, and being shown or hidden. */
 export abstract class MainLayerCommands extends MainLayerOfficial {
   /**
-   * The voice switch of a `voice-gate`. With the settings here the sender only mirrors the switch, so only a
-   * change on its side counts: what it repeats after a restart must not undo a choice made on the window.
-   * Before the extension ever had the switch, the value of the sender is taken over.
-   */
-  private gateMuted(told: boolean): boolean {
-    const before = this.senderMuted
-    this.senderMuted = told
-    if (!this.settings?.available || !this.speech?.mutedKnown || (before !== undefined && before !== told))
-      return told
-    return this.speech.muted
-  }
-
-  /**
    * Carries out a command of hers (`natsume.command`): for the menu, and for the voice commands of the
    * extension, such as `study:25` and `studyStop`. `false`: the extension cannot do it now.
    */
@@ -86,8 +73,6 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
       return true
     }
     // The settings need no stage. A line that is not taken is refused, so the sender writes by itself.
-    if (command.type === 'settings-file')
-      return this.settings?.setFile(command.path, command.read) ?? false
     if (command.type === 'setting-set')
       return this.settings?.change(command.values, command.remove) ?? false
     if (command.type === 'open-settings')
@@ -175,22 +160,19 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
     switch (command.type) {
       case 'line':
         if (this.speech) {
-          this.speech.line(command.text, command.japanese, command.id)
+          this.speech.line(command.text, command.japanese)
           return
         }
         this.postToStage({ v: 1, type: 'bubble.show', text: command.text })
-        this.control?.publishVoice({ event: 'silent', id: command.id })
         return
-      case 'voice-gate': {
-        const muted = this.gateMuted(command.muted)
-        this.answerMute(muted)
-        this.speech?.command({ ...command, muted })
-        if (muted || command.listening || command.meeting)
+      case 'voice-gate':
+        this.answerMute(command.muted)
+        this.speech?.command(command)
+        if (command.muted || command.listening || command.meeting)
           this.reader?.cancel()
         // A recording began or ended.
         this.accompany.refresh()
         return
-      }
       case 'voice-stop':
       case 'voice-hold':
       case 'voice-config':
@@ -202,17 +184,12 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
       // These are handled before this switch, also without a window that is ready.
       case 'choices':
       case 'choices-close':
-      case 'desk-reminded':
       case 'events-auth':
       case 'listen-files':
-      case 'desk':
       case 'desk-config':
       case 'desk-menu':
       case 'desk-spent':
       case 'desk-event':
-      case 'desk-keep':
-      case 'desk-facts':
-      case 'settings-file':
       case 'setting-set':
       case 'open-settings':
       case 'used':
@@ -357,14 +334,8 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
     }
   }
 
-  /** The face of a `react` command, as the adapter of the old body sends it. A name that is no face does nothing. */
+  /** The face of a `react` command. A name that is no face does nothing. */
   private react(name: string): void {
-    const now = this.deps.clock.now()
-    const echo = this.echoes.findIndex(item => item.name === name && now < item.until)
-    if (echo >= 0) {
-      this.echoes.splice(echo, 1)
-      return
-    }
     const face = resolveFaceName(name)
     if (face === undefined || this.quiet)
       return

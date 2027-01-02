@@ -84,9 +84,9 @@ file to look again. A file that was edited is not used.
 asks for `--switch <name>=on|off` for each one and gives the choice to the running extension.
 
 **When AIRI runs,** `switch` and `rollback` wait until she is free: not while osu! runs, while a meeting, Raycast,
-or AIRI itself is in front, while the microphone is in use, or while she talks or answers. Hammerspoon must be
-closed, because the extension has one subscriber. Then they ask AIRI to quit, change the files, open it again,
-compare what the extension took over, and save a picture of her own window (no screen recording permission).
+or AIRI itself is in front, while the microphone is in use, or while she talks or answers. Then they ask AIRI to
+quit, change the files, open it again, check that each part of her work that ran before came up, and save a
+picture of her own window (no screen recording permission).
 **When AIRI is closed,** they only change the files and do not open it; there is nothing to compare then. If you
 know she is free and the check cannot tell, quit AIRI yourself and run the command again.
 

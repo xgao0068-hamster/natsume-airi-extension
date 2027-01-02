@@ -68,7 +68,7 @@ async function setup(options: { text?: string } = {}) {
     pickApp: async () => 'com.example.app',
   }
   const local = { scale: 1, muted: false, hidden: false }
-  const calls = { desk: [] as unknown[], voice: [] as unknown[], published: [] as unknown[] }
+  const calls = { desk: [] as unknown[], voice: [] as unknown[] }
   const actions: SettingsActions = {
     desk: config => calls.desk.push(config),
     voice: choice => calls.voice.push(choice),
@@ -76,11 +76,6 @@ async function setup(options: { text?: string } = {}) {
     hidden: hidden => (local.hidden = hidden),
     muted: muted => (local.muted = muted),
     local: () => ({ ...local }),
-    publish: (event) => {
-      calls.published.push(event)
-      return true
-    },
-    listening: () => true,
   }
   const logger = new MemoryLogger()
   const make = async () => {
@@ -292,7 +287,7 @@ describe('the settings in the main layer', () => {
     await vi.waitFor(() => expect(t.calls.desk.at(-1)).toEqual({ net: false }), { timeout: 5000 })
   })
 
-  it('changes her size, voice switch, and whether she is shown, and tells Hammerspoon', async () => {
+  it('changes her size, voice switch, and whether she is shown', async () => {
     const t = await setup()
     t.settings.setFile(t.path)
     t.settings.open()
@@ -300,14 +295,13 @@ describe('the settings in the main layer', () => {
     await t.page({ type: 'natsume', key: 'natsume.muted', value: true })
     await t.page({ type: 'natsume', key: 'natsume.hidden', value: true })
     expect(t.local).toEqual({ scale: 1.5, muted: true, hidden: true })
-    expect(t.calls.published.at(-1)).toEqual({ event: 'local', scale: 1.5, muted: true, hidden: true })
     // Hidden stays hidden on the next start.
     t.local.hidden = false
     await t.make()
     expect(t.local.hidden).toBe(true)
   })
 
-  it('keeps whether she is shown over a restart, and tells a new subscriber', async () => {
+  it('keeps whether she is shown over a restart', async () => {
     const t = await setup()
     // She was hidden before the file was known.
     t.local.hidden = true
@@ -316,25 +310,12 @@ describe('the settings in the main layer', () => {
     t.local.hidden = false
     const again = await t.make()
     expect(t.local.hidden).toBe(true)
-    again.tellLocal()
-    expect(t.calls.published.at(-1)).toEqual({ event: 'local', scale: 1, muted: false, hidden: true })
-    // Shown again while the sender is away: the next start does not hide her.
+    // Shown again: the next start does not hide her.
     t.local.hidden = false
     again.localChanged()
     await again.idle()
-    const third = await t.make()
+    await t.make()
     expect(t.local.hidden).toBe(false)
-    third.tellLocal()
-    expect(t.calls.published.at(-1)).toEqual({ event: 'local', scale: 1, muted: false, hidden: false })
-  })
-
-  it('does not tell a voice switch that nothing here knows, so the sender keeps its own', async () => {
-    const t = await setup()
-    t.actions.local = () => ({ scale: 1, hidden: false })
-    t.settings.setFile(t.path)
-    await t.settings.idle()
-    t.settings.tellLocal()
-    expect(t.calls.published.at(-1)).toEqual({ event: 'local', scale: 1, hidden: false })
   })
 
   it('stores a key from the dialog without putting it on a command line, on the page, or in the log', async () => {
@@ -348,12 +329,11 @@ describe('the settings in the main layer', () => {
     expect(JSON.stringify(t.runs.map(run => run.args))).not.toContain(KEY)
     expect(JSON.stringify(t.states)).not.toContain(KEY)
     expect(t.logger.text).not.toContain(KEY)
-    expect(t.calls.published).toContainEqual({ event: 'keys' })
     await t.page({ type: 'promptKey', name: 'test' })
     expect(t.runs.filter(run => run.file.endsWith('osascript'))).toHaveLength(1)
   })
 
-  it('empties the kept lines, adds an application, and asks for the old panel', async () => {
+  it('empties the kept lines and adds an application', async () => {
     const t = await setup()
     t.settings.setFile(t.path)
     t.settings.open()
@@ -361,8 +341,6 @@ describe('the settings in the main layer', () => {
     expect(t.last().voice.cache).toBe('0 KB · 0 句')
     await t.page({ type: 'pickApp' })
     expect((await t.written())['desktop.appModes']).toMatchObject({ 'com.example.app': 'quiet', 'com.apple.Terminal': 'quiet' })
-    await t.page({ type: 'hsPanel' })
-    expect(t.calls.published).toContainEqual({ event: 'panel' })
   })
 
   it('logs no value of a setting and no path', async () => {
@@ -518,7 +496,7 @@ it('watches a late legacy file in an empty folder, restores it and prefers the c
   await next.idle()
   expect(await t.written()).toMatchObject({ ...saved, 'desktop.tea': false })
   await writeFile(old, '{}')
-  next.senderGone()
+  next.setFile(t.path)
   await next.idle()
   expect(seen.at(-1)).toMatchObject(saved)
 })
@@ -561,7 +539,7 @@ it('follows atomic replacements, recreation and a new directory at the same path
   await vi.waitFor(() => expect(seen.at(-1)).toBe(false), { timeout: 3000 })
   await rm(old)
   await rm(path)
-  t.settings.senderGone()
+  t.settings.setFile(path, old)
   await t.settings.idle()
   expect(seen).not.toContain(undefined)
   await writeFile(path, '{"motion.followBeat":true}')

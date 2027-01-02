@@ -2,9 +2,8 @@
  * The focus round: it starts, she keeps you company, and when it is due she asks what you got done. The port
  * of `watch/study.lua`.
  *
- * The commands come from Hammerspoon (the launcher, the voice, the menu), and so does the card with the three
- * buttons: she asks for it, and hears which one you took. Without Hammerspoon a round that runs goes on, and
- * ends without the card. The round is kept on each change, so that the other side can go on with it.
+ * The commands come as `desk.event`. The card with the three buttons comes under her own bubble. The round is
+ * kept on each change, so that it goes on after a restart.
  */
 import type { StudyKept } from '../../shared/desk'
 import type { WatchContext, Watcher } from '../context'
@@ -18,13 +17,13 @@ export const MORE_MINUTES = 10
 export const REST_MINUTES = 5
 /** How long the card with the three buttons stays open. */
 export const ASK_TTL = 30
-/** The card, when Hammerspoon does not run: `L.STUDY_CHOICES` of `lines.lua`. */
+/** The buttons of the card: `L.STUDY_CHOICES` of `lines.lua`. */
 const CARD_ITEMS = [{ id: 'rest5', label: '休息 5 分钟' }, { id: 'more10', label: '再专注 10 分钟' }, { id: 'done', label: '完成' }]
 /** A round that is asked about and gets no answer in this time counts as done. */
 export const ASK_WAIT = 120
 /** "You rested" is dropped when it could not be said for this long. */
 export const REST_KEEP = 600
-/** A round that was over while nobody ran it is said this long after the start: the other side may hand one over. */
+/** A round that was over while nobody ran it is said this long after the start, when the main layer has told how she is. */
 export const OVERDUE_SECONDS = 15
 
 interface Round {
@@ -39,16 +38,12 @@ interface Asked {
   rec: number
   /** You started another one, or said stop: its line is not said any more. */
   dead: boolean
+  /** Its card is up. */
   card: boolean
   cancel: () => void
 }
 
-export interface StudyWatcher extends Watcher {
-  /** The round that the other side hands over. */
-  adopt: (kept: StudyKept) => void
-}
-
-export function createStudy(ctx: WatchContext): StudyWatcher {
+export function createStudy(ctx: WatchContext): Watcher {
   let studying = false
   let round: Round | undefined
   let asked: Asked | undefined
@@ -87,8 +82,6 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
     asked = undefined
     old.cancel()
     old.dead ||= dead
-    if (old.card)
-      ctx.request('studyCardClose')
   }
 
   const finish = (why: string): void => {
@@ -147,11 +140,9 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
     const text = ctx.lines.t('study.done', { minutes: done.min })
     let carded = false
     ctx.say('studyDone', 'watch', text, {
-      chatRecord: true,
       retext: () => mine.dead ? undefined : text,
-      // Without Hammerspoon the buttons come under her own bubble.
       card: () => {
-        if (ctx.connected() || asked !== mine)
+        if (asked !== mine)
           return undefined
         carded = true
         return {
@@ -163,16 +154,11 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
           },
         }
       },
-      ...(ctx.connected() ? { click: () => ctx.request('chat'), claimSeconds: 8 } : {}),
       done: (said) => {
         if (asked !== mine)
           return
-        if (said && ctx.connected()) {
-          mine.card = true
-          ctx.request('studyCard')
-        }
-        else if (said && carded) {
-          // A card that goes away unanswered counts as done, as with the one of Hammerspoon.
+        if (said && carded) {
+          // A card that goes away unanswered counts as done.
           mine.card = true
           mine.cancel()
           mine.cancel = ctx.time.after(ASK_TTL, () => {
@@ -265,10 +251,7 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
     // A new round can run already: only the copy of the old one goes.
     if (ctx.kept.get().study?.at === kept.at)
       keep({})
-    ctx.say('studyDone', 'watch', ctx.lines.t('study.done', { minutes }), {
-      chatRecord: true,
-      ...(ctx.connected() ? { click: () => ctx.request('chat'), claimSeconds: 8 } : {}),
-    })
+    ctx.say('studyDone', 'watch', ctx.lines.t('study.done', { minutes }))
   }
 
   /** Goes on with a round that was kept. */
@@ -318,17 +301,6 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
       const waiting = restWait
       if (waiting && !ctx.locked() && idle < 300)
         sayRested(waiting.gen, waiting.expire)
-    },
-    adopt(kept) {
-      // The other side ran it last: what was here is old.
-      gen += 1
-      stopTimers()
-      retire(true)
-      round = undefined
-      if (studying)
-        flag(false)
-      keep(kept)
-      restore(kept, 3)
     },
     stop() {
       stopTimers()

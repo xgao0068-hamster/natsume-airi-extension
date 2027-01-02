@@ -26,11 +26,9 @@ export const REPLAY_DELAY_SECONDS = 2
 export const REPLAY_WAIT_SECONDS = 5
 export const WAKE_DELAY_SECONDS = 8
 export const AWAY_SECONDS = 300
-/** After the sender heard that this is taken over, it has this long to send what it already said. */
-export const SWEEP_DELAY_SECONDS = 3
 export const FAIL_LINE = '没标上，等会儿自己点一下吧。'
 /** The reasons for which the speaker keeps the line. A study timer is not here: it lasts too long. */
-const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'apps', 'typing', 'chat', 'fullscreen'])
+const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'apps', 'typing', 'fullscreen'])
 
 const mark = (item: Reminder): string => fingerprint('r', item.id, item.due ?? 0)
 
@@ -69,7 +67,6 @@ export function createReminders(ctx: WatchContext): Watcher {
   let alert = ctx.config().reminderAlert
   /** The alert was switched on at this time: nothing older is looked for. */
   let floor = 0
-  let ownedAt: number | undefined
   let replaying = false
   let gameEndAt: number | undefined
 
@@ -133,7 +130,7 @@ export function createReminders(ctx: WatchContext): Watcher {
       const now = ctx.time.now()
       ledger.later(h, now, now + SNOOZE_SECONDS)
       const entry = ledger.get(h)
-      if (entry && ctx.agenda.owned())
+      if (entry && feed.ready)
         localSnoozes.set(entry, item)
       armed.add(h)
     }
@@ -186,7 +183,7 @@ export function createReminders(ctx: WatchContext): Watcher {
       finish()
     }
     const text = (): string | undefined => {
-      // The sender said it meanwhile.
+      // It was said or put away meanwhile.
       if (group.every(item => ledger.isDone(mark(item))))
         gone = true
       return mine !== generation || notified || gone ? undefined : `到点了：${bodyOf(group)}`
@@ -336,10 +333,9 @@ export function createReminders(ctx: WatchContext): Watcher {
   const scan = (now: number): void => {
     if (!alert || !feed.ready)
       return
-    const canAct = ctx.agenda.owned() && ownedAt !== undefined && now >= ownedAt + SWEEP_DELAY_SECONDS
     // A refresh can remove the old time before scan gets to call again().
     const readAt = feed.confirmedAt
-    if (canAct && readAt !== undefined && ownedAt !== undefined && readAt >= ownedAt && readAt !== checkedAt) {
+    if (readAt !== undefined && readAt !== checkedAt) {
       checkedAt = readAt
       for (const [entry, item] of localSnoozes) {
         if (ledger.get(entry.h) !== entry)
@@ -361,8 +357,7 @@ export function createReminders(ctx: WatchContext): Watcher {
         armed.add(h)
         continue
       }
-      // Nothing is said before the sender heard that it is no longer its to say.
-      if (!canAct || busy.has(h) || (entry && entry.again === undefined))
+      if (busy.has(h) || (entry && entry.again === undefined))
         continue
       if (!entry && !armed.has(h) && at <= Math.max(ledger.since, floor, now - SWEEP_SECONDS))
         continue
@@ -376,12 +371,9 @@ export function createReminders(ctx: WatchContext): Watcher {
   return {
     pulse() {
       const now = ctx.time.now()
-      if (ctx.agenda.owned())
-        ownedAt ??= now
-      else {
-        ownedAt = undefined
+      // Without access, what you put off here is read anew later.
+      if (!feed.ready)
         localSnoozes.clear()
-      }
       feed.pulse()
       scan(now)
       for (const hold of holds.filter(item => now >= item.until)) {
@@ -417,9 +409,6 @@ export function createReminders(ctx: WatchContext): Watcher {
           ledger.done(mark(item), ctx.time.now())
       }
       cancel()
-    },
-    ledgerChanged() {
-      missed = missed.filter(item => !ledger.isDone(mark(item)))
     },
     stop: cancel,
   }

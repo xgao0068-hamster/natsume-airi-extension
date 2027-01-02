@@ -42,8 +42,8 @@ export class BusyError extends InstallError {
   }
 }
 
-/** One line to the socket and the first line back. `undefined` when there is no proper answer. */
-export function askControl(socketPath: string, command: Record<string, unknown>, timeoutMs = 3200): Promise<Record<string, unknown> | undefined> {
+/** One line to the socket and the first line back, also a refusal. `undefined` when there is no proper answer. */
+function exchange(socketPath: string, command: Record<string, unknown>, timeoutMs = 3200): Promise<Record<string, unknown> | undefined> {
   return new Promise((resolve) => {
     const socket = createConnection(socketPath)
     let buffer = ''
@@ -70,13 +70,39 @@ export function askControl(socketPath: string, command: Record<string, unknown>,
         return
       try {
         const reply = JSON.parse(buffer.slice(0, end)) as Record<string, unknown>
-        finish(reply.v === 1 && reply.ok === true ? reply : undefined)
+        finish(reply.v === 1 ? reply : undefined)
       }
       catch {
         finish()
       }
     })
   })
+}
+
+/** As `exchange`, for an answer that is ok. */
+export async function askControl(socketPath: string, command: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown> | undefined> {
+  const reply = await exchange(socketPath, command, timeoutMs)
+  return reply?.ok === true ? reply : undefined
+}
+
+/**
+ * Asks how she is. `'old'`: the version that runs does not know the question, and says so. `undefined`:
+ * no answer, as when she just stopped.
+ */
+async function askStatus(socketPath: string): Promise<Record<string, unknown> | 'old' | undefined> {
+  const reply = await exchange(socketPath, { type: 'status' })
+  if (reply?.ok === true)
+    return reply
+  return reply?.ok === false && reply.reason === 'invalid' ? 'old' : undefined
+}
+
+/** The parts of her work that run now. `undefined`: she does not answer. */
+export async function partsUp(socketPath: string): Promise<string[] | undefined> {
+  const status = await askStatus(socketPath)
+  // A version before `status` says it under its old name. A rollback can start one.
+  const reply = status === 'old' ? await askControl(socketPath, { type: 'moved-status' }) : status
+  const parts = reply?.parts ?? reply?.moved
+  return Array.isArray(parts) ? parts.map(String) : undefined
 }
 
 const pattern = (text: string): string => text.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&')
@@ -149,16 +175,12 @@ export async function airiPid(machine: Machine, paths: Pick<QuietPaths, 'userDat
   return Number(found.stdout.trim())
 }
 
-/** There is one subscriber at a time, so nobody else may be connected when this command subscribes. */
-async function requireNoSender(machine: Machine, paths: QuietPaths): Promise<number> {
+/** The process id of the AIRI of this profile, which the control socket must belong to. */
+async function requireOwnSocket(machine: Machine, paths: QuietPaths): Promise<number> {
   const pid = await airiPid(machine, paths)
-  if (await processRuns(machine, ['-x', 'Hammerspoon']))
-    throw new BusyError('Hammerspoon 开着，订阅口被它占着')
-  // The connection of a question that was just answered may still be closing.
-  await machine.sleep(140)
   const list = await machine.run('/usr/sbin/lsof', ['-nP', '-a', '-p', String(pid), '-U', '-Fn'])
-  if (list.status !== 0 || list.stdout.split('\n').filter(line => line === `n${paths.socketPath}`).length !== 1)
-    throw new BusyError(`控制口上有别的连接，或它不属于这个 AIRI。${askToQuitByHand}`)
+  if (list.status !== 0 || !list.stdout.split('\n').includes(`n${paths.socketPath}`))
+    throw new BusyError(`控制口不属于这个 AIRI。${askToQuitByHand}`)
   return pid
 }
 
@@ -168,6 +190,22 @@ async function requireChatIdle(paths: QuietPaths): Promise<void> {
     throw new BusyError(`聊天还在回答，或问不到它的状态。${askToQuitByHand}`)
 }
 
+/** Throws when she is busy or does not say. `true`: the version that runs is too old to be asked this way. */
+async function requireFree(paths: QuietPaths): Promise<boolean> {
+  const status = await askStatus(paths.socketPath)
+  if (status === 'old')
+    return true
+  if (!status)
+    throw new BusyError(`扩展没有回话（可能刚好停了），没法确认她闲着。${askToQuitByHand}`)
+  const words = [status.dictating, status.mic, status.speaking, status.meeting, status.game]
+  if (words.includes(true))
+    throw new BusyError('你在听写或说话，或在开会、打游戏')
+  // A word is left out while the part that sees it does not run.
+  if (words.some(word => typeof word !== 'boolean'))
+    throw new BusyError(`扩展没有报告麦克风和会议状态。${askToQuitByHand}`)
+  return false
+}
+
 async function requireListenTaken(paths: QuietPaths): Promise<void> {
   const reply = await askControl(paths.socketPath, { type: 'moved-status' })
   if (!Array.isArray(reply?.moved) || !reply.moved.includes('listen'))
@@ -175,8 +213,9 @@ async function requireListenTaken(paths: QuietPaths): Promise<void> {
 }
 
 /**
- * Subscribes for a moment, because the extension tells only a subscriber whether the microphone is in
- * use, and whether there is a meeting or a game. `then` runs while the connection is still open.
+ * Only for a version before `status`: it tells only a subscriber whether the microphone is in use, and
+ * whether there is a meeting or a game. `then` runs while the connection is still open. It can go, with
+ * `requireListenTaken` and `moved-status`, when no Mac runs such a version and none is rolled back to.
  */
 async function whileSubscribed(machine: Machine, paths: QuietPaths, then: (stillFree: () => boolean) => Promise<void>): Promise<void> {
   let heardListen = false
@@ -242,20 +281,26 @@ async function whileSubscribed(machine: Machine, paths: QuietPaths, then: (still
   }
 }
 
-/** The quick check before anything is copied. */
-export async function checkQuiet(machine: Machine, paths: QuietPaths, running: boolean): Promise<void> {
+/**
+ * The quick check before anything is copied. `true`: the version that runs is before `status`. Nothing when AIRI
+ * is closed: no version runs.
+ */
+export async function checkQuiet(machine: Machine, paths: QuietPaths, running: boolean): Promise<boolean | undefined> {
   await checkOutside(machine, paths)
   if (!running)
     return
   await socketInode(machine, paths.socketPath)
-  await requireNoSender(machine, paths)
+  await requireOwnSocket(machine, paths)
   await requireChatIdle(paths)
-  await requireListenTaken(paths)
+  const old = await requireFree(paths)
+  if (old)
+    await requireListenTaken(paths)
+  return old
 }
 
 /** Watches for a while, then asks the AIRI of this profile to quit. It does not move the focus. */
 export async function quitWhenQuiet(machine: Machine, paths: QuietPaths): Promise<void> {
-  await checkQuiet(machine, paths, true)
+  const old = await checkQuiet(machine, paths, true)
   const inode = await socketInode(machine, paths.socketPath)
   const sameSocket = async (): Promise<void> => {
     if (await socketInode(machine, paths.socketPath) !== inode)
@@ -271,23 +316,40 @@ export async function quitWhenQuiet(machine: Machine, paths: QuietPaths): Promis
       await checkOutside(machine, paths)
       await sameSocket()
       await requireChatIdle(paths)
+      if (!old)
+        await requireFree(paths)
       nextAsk = machine.now() + ASK_EVERY_MS
     }
   }
   await checkOutside(machine, paths)
   await requireChatIdle(paths)
-  await requireListenTaken(paths)
-  const pid = await requireNoSender(machine, paths)
+  if (old)
+    await requireListenTaken(paths)
+  const pid = await requireOwnSocket(machine, paths)
   await sameSocket()
-  await whileSubscribed(machine, paths, async (stillFree) => {
+  const lastLook = async (): Promise<void> => {
     await requireChatIdle(paths)
     await checkOutside(machine, paths)
     await sameSocket()
-    if (!stillFree())
-      throw new BusyError('刚刚有了新的动静')
+  }
+  const askToQuit = async (): Promise<void> => {
     const script = `ObjC.import("AppKit"); const a=$.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}); (!a.isNil() && ObjC.unwrap(a.bundleIdentifier)==="ai.moeru.airi" && ObjC.unwrap(a.bundleURL.path)===${JSON.stringify(paths.appBundle)} && a.terminate) ? "requested" : "held"`
     const result = await machine.run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script])
     if (result.status !== 0 || result.stdout.trim() !== 'requested')
       throw new InstallError('没能请 AIRI 退出。请看看它是不是还开着；这次没有改任何文件。')
-  })
+  }
+  if (old) {
+    await whileSubscribed(machine, paths, async (stillFree) => {
+      await lastLook()
+      if (!stillFree())
+        throw new BusyError('刚刚有了新的动静')
+      await askToQuit()
+    })
+    return
+  }
+  await lastLook()
+  // Asked last, right before the request to quit.
+  if (await requireFree(paths))
+    throw new BusyError('扩展在等待的时候重启了')
+  await askToQuit()
 }

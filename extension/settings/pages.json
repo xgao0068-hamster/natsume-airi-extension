@@ -236,16 +236,6 @@
         "note": "数字填 0 就不说"
       },
       {
-        "id": "see.hs",
-        "hs": true,
-        "entries": [
-          "desktop.overdue",
-          "desktop.days"
-        ],
-        "name": "早上的第二句",
-        "note": "接在早上招呼后面的那句，现在由 Hammerspoon 说"
-      },
-      {
         "id": "daily.main",
         "entries": [
           "desktop.focusMode",
@@ -309,28 +299,9 @@
     "note": "按住右 ⌥ 说快捷指令时用。",
     "groups": [
       {
-        "id": "daily.menu",
-        "hs": true,
-        "entries": [
-          "desktop.menubar"
-        ],
-        "name": "菜单栏小头像",
-        "note": "由 Hammerspoon 画"
-      },
-      {
         "id": "shortcuts.adv",
         "entries": [
           "listen.shortcutFuzz"
-        ],
-        "name": "高级",
-        "fold": true
-      },
-      {
-        "id": "apps.adv",
-        "hs": true,
-        "entries": [
-          "listen.appFuzz",
-          "listen.appFuzzGap"
         ],
         "name": "高级",
         "fold": true
@@ -399,15 +370,6 @@
         ],
         "name": "多机同步",
         "note": "改了设置，过一会儿别的 Mac 上也变；大小、位置、出声、显隐每台各记"
-      },
-      {
-        "id": "hs",
-        "name": "旧面板",
-        "entries": [
-          {
-            "block": "hs.panel"
-          }
-        ]
       }
     ]
   }

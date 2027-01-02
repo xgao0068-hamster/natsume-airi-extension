@@ -201,12 +201,7 @@ describe('how much she says', () => {
 })
 
 describe('what the page is told', () => {
-  const facts = { scale: 1, muted: false, hidden: false, cache: '0 KB · 0 句', keys: {}, files: { settings: '~/settings.json', logs: '~/logs' }, errors: {}, oldPanel: false }
-
-  it('leaves out the entry of the old panel while Hammerspoon does not listen', () => {
-    const block = (oldPanel: boolean) => JSON.stringify(panelState({}, { ...facts, oldPanel }).pages).includes('hs.panel')
-    expect([block(false), block(true)]).toEqual([false, true])
-  })
+  const facts = { scale: 1, muted: false, hidden: false, cache: '0 KB · 0 句', keys: {}, files: { settings: '~/settings.json', logs: '~/logs' }, errors: {} }
 
   it('gives one line for each item that does not match the official app', () => {
     expect(panelState({}, facts).airiCheck).toEqual([])
@@ -214,12 +209,9 @@ describe('what the page is told', () => {
     expect(panelState({}, { ...facts, airiCheck }).airiCheck).toEqual([{ name: '名字', effect: '影响。' }])
   })
 
-  it('has the rows that only Hammerspoon reads while it listens', () => {
-    const keys = (oldPanel: boolean) => panelState({}, { ...facts, oldPanel }).pages.flatMap(page => page.groups.flatMap(group => group.items.map(item => item.key)))
-    const hsOnly = keys(true).filter(key => !keys(false).includes(key))
-    expect(hsOnly.sort()).toEqual(['desktop.days', 'desktop.menubar', 'desktop.overdue', 'listen.appFuzz', 'listen.appFuzzGap'])
-    // An event by voice is made by the extension: only here can you change these after Hammerspoon.
-    expect(keys(false)).toEqual(expect.arrayContaining(['reminders.eventAlert', 'reminders.eventMinutes']))
+  it('has the rows of the voice commands that only this window can change', () => {
+    const keys = panelState({}, facts).pages.flatMap(page => page.groups.flatMap(group => group.items.map(item => item.key)))
+    expect(keys).toEqual(expect.arrayContaining(['reminders.eventAlert', 'reminders.eventMinutes']))
   })
 
   it('leaves the six retired lines out of the table, also after edits or disabling a line', () => {

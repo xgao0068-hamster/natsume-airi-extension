@@ -12,13 +12,13 @@ const tomorrow = { ...first, start: at(0, 0, 3), end: at(1, 0, 3) }
 const morning = '(おはよう。|……おはよう。|おはよ。……眠そうだね。)'
 const hello = new RegExp(`^${morning}$`)
 const empty = new RegExp(`^${morning}(今日は予定なし。|予定はないけど、寝直さないでね。)$`)
-const local = (options: RigOptions & { told?: boolean } = {}) =>
+const local = (options: RigOptions = {}) =>
   agendaRig({ now: at(8), items: ['unlock', 'calendar'], agenda: { events: [first] }, ...options })
 
 function check(r: ReturnType<typeof rig>, reads = 2, text = '……早。', voice = hello) {
   expect(r.agenda.calls.filter(([cmd]) => cmd === 'events')).toHaveLength(reads)
   expect(r.agenda.calls.flat()).not.toContain('--request')
-  expect(r.of('desk.mark').filter(m => m.key === 'greetDay')).toMatchObject([{ value: '2026-11-02' }])
+  expect(r.stored.state.greetDay).toBe('2026-11-02')
   expect(r.said()).toMatchObject([{ kind: 'greet', pose: 'wave', text, voiced: true, japanese: expect.stringMatching(voice) }])
   expect(r.said()[0]!.japanese).not.toContain(first.title)
   expect(JSON.stringify([r.of('desk.log'), r.stored])).not.toContain(first.title)
@@ -62,17 +62,13 @@ describe('the calendar in the morning greeting', () => {
     check(r)
   })
 
-  it('needs access and handover', async () => {
+  it('needs access', async () => {
     for (const access of ['denied', 'restricted', 'write', 'undetermined']) {
       const r = await local({ agenda: { access } })
       r.away(60)
       await r.step(8)
       check(r, 0)
     }
-    const r = await local({ told: false })
-    r.away(60)
-    await r.step(8)
-    check(r)
   })
 
   it('does not infer an empty day or a first appointment from incomplete evidence', async () => {
@@ -123,10 +119,10 @@ describe('the calendar in the morning greeting', () => {
     expect(bed.said()).toMatchObject([{ kind: 'bedtime', text: '……都 00:40 了。今天 10 点有示例甲。早点休息吧。' }])
   })
 
-  it.each(['success', 'failed', 'denied', 'late', 'not owned', 'incomplete', 'game'])('refreshes a confirmed 23:57 list once for local bedtime at midnight: %s', async (mode) => {
+  it.each(['success', 'failed', 'denied', 'late', 'incomplete', 'game'])('refreshes a confirmed 23:57 list once for local bedtime at midnight: %s', async (mode) => {
     const r = await local({
       now: at(23, 57, 1), items: ['sitting', 'calendar'], config: { bedtime: '00:00' },
-      told: mode !== 'not owned', agenda: { events: mode === 'incomplete' ? [{ id: 'bad' }, first] : [first] },
+      agenda: { events: mode === 'incomplete' ? [{ id: 'bad' }, first] : [first] },
     })
     await r.step(at(0) - r.time.now() - 1)
     expect(r.texts()).toEqual([])
@@ -146,9 +142,8 @@ describe('the calendar in the morning greeting', () => {
     await r.step(70)
     const expected = mode === 'success' ? '……都 00:00 了。今天 10 点有组会。早点休息吧。' : '……都 00:00 了。早点休息吧。'
     expect(r.texts()).toEqual(mode === 'game' ? [] : [expected])
-    expect(r.agenda.calls.filter(([cmd]) => cmd === 'events')).toHaveLength(['game', 'not owned', 'incomplete'].includes(mode) ? 1 : 2)
+    expect(r.agenda.calls.filter(([cmd]) => cmd === 'events')).toHaveLength(['game', 'incomplete'].includes(mode) ? 1 : 2)
     expect(r.agenda.calls.flat()).not.toContain('--request')
-    expect(r.of('desk.ask')).toEqual([])
   })
 
   it.each([0, 1])('joins the local read started %i seconds before midnight without retrying it', async (seconds) => {
@@ -172,8 +167,8 @@ describe('the calendar in the morning greeting', () => {
     expect(r.texts()).toEqual(['……都 00:40 了。早点休息吧。'])
   })
 
-  it.each(['revoked', 'failed', 'incomplete', 'not owned'])('keeps only the bedtime reminder when the local calendar is %s', async (mode) => {
-    const r = await local({ now: at(0, 40), items: ['sitting', 'calendar'], told: mode !== 'not owned' })
+  it.each(['revoked', 'failed', 'incomplete'])('keeps only the bedtime reminder when the local calendar is %s', async (mode) => {
+    const r = await local({ now: at(0, 40), items: ['sitting', 'calendar'] })
     if (mode === 'failed' || mode === 'incomplete') {
       if (mode === 'failed')
         r.agenda.fails.events = 'timeout'
@@ -217,55 +212,13 @@ describe('the calendar in the morning greeting', () => {
   it('does not carry a confirmed empty day over midnight', async () => {
     const r = await local({ now: at(23, 58, 2, 52), agenda: { events: [] } })
     r.away(60)
-    r.main({ held: true })
+    // Dictation runs over midnight, so the line waits.
+    r.recording(true)
     await r.step(4)
-    r.main()
+    expect(r.said()).toEqual([])
+    r.recording(false)
     await r.step(5)
     check(r, 2, '……早。', new RegExp('^……こんな時間に？おはよう。$'))
-  })
-
-  it('honors missing facts, changes and disconnects on the remote channel', () => {
-    for (const mode of ['missing', 'change', 'disconnect', 'capped']) {
-      const r = rig({ now: at(8), items: ['unlock'] })
-      r.hs({ busy: true })
-      r.away(60)
-      r.pass(2)
-      r.facts(mode === 'missing' ? {} : { events: mode === 'capped' ? Array(MAX_FACT_EVENTS).fill(tomorrow) : [first] })
-      if (mode === 'change')
-        r.handle({ v: 1, type: 'desk.calendar' })
-      if (mode === 'disconnect')
-        r.gone()
-      else
-        r.hs()
-      r.pass(8)
-      expect(r.of('desk.ask')).toHaveLength(1)
-      check(r, 0)
-    }
-  })
-
-  it.each(['before', 'after'])('drops a remote answer when access is lost %s the question', async (when) => {
-    const r = await local()
-    r.agenda.fails.events = 'denied'
-    r.hs({ busy: true })
-    r.away(60)
-    if (when === 'before')
-      await flush()
-    r.time.advance(2)
-    r.facts({ events: [first] })
-    await flush()
-    r.hs()
-    await r.step(5)
-    check(r)
-  })
-
-  it('accepts a fresh remote result before local handover', async () => {
-    const r = await local({ agenda: { access: 'denied' }, told: false })
-    r.hs()
-    r.away(60)
-    await r.step(2)
-    r.facts({ events: [first] })
-    expect(r.of('desk.ask')).toHaveLength(1)
-    check(r, 0, '……早。第一件事是 10:00 的示例甲。', new RegExp('10時'))
   })
 
   it.each([1, 14])('shares a read started %i seconds before unlock only within its deadline', async (age) => {
@@ -284,16 +237,11 @@ describe('the calendar in the morning greeting', () => {
       check(r)
   })
 
-  it.each(['local', 'remote'])('allows a zero duration but not a reversed interval: %s', async (source) => {
+  it('allows a zero duration but not a reversed interval', async () => {
     for (const end of [first.start, first.start - 1]) {
-      const event = { ...first, end }
-      const r = await local({ agenda: { events: [event] } })
-      if (source === 'remote')
-        r.hs()
+      const r = await local({ agenda: { events: [{ ...first, end }] } })
       r.away(60)
       await r.step(2)
-      if (source === 'remote')
-        r.facts({ events: [event] })
       if (end === first.start)
         check(r, 2, '……早。第一件事是 10:00 的示例甲。', new RegExp('10時'))
       else
@@ -315,7 +263,7 @@ describe('the calendar in the morning greeting', () => {
       expect(r.said()[0]!.japanese).toBeUndefined()
       expect(r.logs()).not.toContain(first.title)
       expect(r.running()).toContain('unlock')
-      expect(r.of('desk.mark').filter(m => m.key === 'greetDay')).toHaveLength(1)
+      expect(r.stored.state.greetDay).toBe('2026-11-02')
     }
     finally {
       voice.mockRestore()

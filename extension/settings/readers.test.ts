@@ -24,10 +24,9 @@ async function sources(dir: string, wanted: (path: string) => boolean): Promise<
 
 const textOf = (files: Array<{ text: string }>): string => files.map(file => file.text).join('\n')
 
-const rows = (pages as Array<{ groups: Array<{ hs?: boolean, entries: Array<string | { block: string }> }> }>)
+const rows = (pages as Array<{ groups: Array<{ entries: Array<string | { block: string }> }> }>)
   .flatMap(page => page.groups.flatMap(group => group.entries
-    .filter((entry): entry is string => typeof entry === 'string')
-    .map(key => ({ key, hs: group.hs === true }))))
+    .filter((entry): entry is string => typeof entry === 'string')))
 
 describe('the rows of the settings window', () => {
   it('each have code that reads them', async () => {
@@ -35,18 +34,13 @@ describe('the rows of the settings window', () => {
     // The page itself draws a row, and that is no reading. Nor is the table of defaults of the watch process.
     const read = textOf(code.filter(file => file.path !== 'extension/settings/panel.ts'))
     const watch = textOf(code.filter(file => file.path.startsWith('extension/watch/') && file.path !== 'extension/watch/settings.ts'))
-    // The keys that the Lua side of Hammerspoon names, frozen at the tag `hammerspoon-last`.
-    const lua = JSON.parse(await readFile(join(root, 'extension', 'legacy-fixtures', 'lua-setting-keys.json'), 'utf8')) as string[]
-    const unread = rows.filter(({ key, hs }) => {
-      // Only Hammerspoon reads the rows of its groups.
-      if (hs)
-        return !lua.includes(key)
+    const unread = rows.filter((key) => {
       // A key of the watch process is only sent to it: the watch process must use it.
       const name = DESK_CONFIG_KEYS.find(item => settingOf(item) === key)
       if (name !== undefined)
         return !new RegExp(`\\.${name}\\b|\\{[^{}]*\\b${name}\\b[^{}]*\\}\\s*=\\s*ctx\\.config\\(\\)`).test(watch)
       return !read.includes(`'${key}'`)
     })
-    expect(unread.map(row => row.key)).toEqual([])
+    expect(unread).toEqual([])
   })
 })

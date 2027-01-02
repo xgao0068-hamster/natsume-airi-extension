@@ -105,15 +105,21 @@ describe('the rules of the name call', () => {
     expect(r.recorder().running).toBe(true)
   })
 
-  it('starts the recorder again when the default microphone changes', () => {
+  it('keeps the recorder when the default microphone changes, and hears the name on the new one', () => {
     const r = armed()
     const first = r.recorder()
-    first.say({ device: 'Built-in Microphone' })
-    first.say({ device: 'Test Headphones' })
-    expect(first.stopped).toBe(true)
-    // Changed: the recorder opens the default microphone itself, so no name is given to it.
-    expect(r.recorder().option('--device')).toBeUndefined()
-    expect(r.recorder().running).toBe(true)
+    const heard: unknown[] = []
+    r.ears.wake.onHit = word => heard.push(word)
+    // The recorder opens the new default itself, and says that it is ready again.
+    first.say({ reopen: 'device' })
+    first.say({ ready: 300 })
+    expect(first.stopped).toBe(false)
+    expect(r.recorder()).toBe(first)
+    expect(r.recorders).toHaveLength(1)
+    expect(r.ears.wake.statusText()).toBe('在听')
+    // This line comes from the new device.
+    first.say({ hit: '夏目', stream: '/home/user/w0.wav' })
+    expect(heard).toEqual(['夏目'])
   })
 
   it('hands a hit on with the file that is written, and ends the file when told', () => {

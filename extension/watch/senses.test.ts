@@ -36,7 +36,7 @@ describe('a game in front', () => {
     expect(isGame(undefined, undefined)).toBe(false)
   })
 
-  it('asks her to be quiet and tells Hammerspoon, once for each change', () => {
+  it('asks her to be quiet and tells the main side, once for each change', () => {
     const t = run(['game'])
     t.sense(front('com.example.x', 'public.app-category.board-games'))
     t.sense(front('com.example.x', 'public.app-category.board-games'))
@@ -47,24 +47,22 @@ describe('a game in front', () => {
     expect(t.state()).toEqual({ game: false })
   })
 
-  it('keeps a line during the game and says it after it, also while Hammerspoon still sends the old state', () => {
+  it('keeps a line during the game and says it after it', () => {
     const t = run(['game', 'battery'])
     t.host.battery(30, false)
     t.sense(front('sh.ppy.osu.lazer'))
     t.host.battery(19, false)
     t.pass(20)
     expect(t.texts()).toEqual([])
-    // Hammerspoon mirrors the state, so it can still send `game` after the game ended here.
-    t.hs({ game: true })
     t.sense(front(FINDER))
     t.pass(5)
     expect(t.texts()).toHaveLength(1)
   })
 
-  it('leaves the game of Hammerspoon alone when this watcher does not run', () => {
+  it('takes the game of the main side when this watcher does not run', () => {
     const t = run(['battery'])
     t.host.battery(30, false)
-    t.hs({ game: true })
+    t.main({ game: true })
     t.host.battery(19, false)
     expect(t.texts()).toEqual([])
     expect(t.state()).toEqual({})
@@ -96,7 +94,7 @@ describe('the application in front', () => {
     expect(t.texts()).toHaveLength(1)
   })
 
-  it('takes the settings of Hammerspoon at once', () => {
+  it('takes changed settings at once', () => {
     const t = run(['apps'])
     t.sense(front(PLAYER))
     expect(t.state()).toEqual({ appQuiet: false, appMore: true })
@@ -156,11 +154,11 @@ describe('a meeting', () => {
 
   it('does not take your own recording for a meeting, also just after it', () => {
     const t = run(['meeting'])
-    t.hs({ micSelf: true })
+    t.recording(false, true)
     t.sense(meeting(false, true, true))
     t.pass(10)
     expect(t.state()).toEqual({ meeting: false })
-    t.hs({ micSelf: false })
+    t.recording(false)
     t.sense(meeting(false, false, false))
     t.pass(10)
     expect(t.state()).toEqual({ meeting: false })
@@ -216,7 +214,7 @@ describe('a meeting', () => {
     expect(t.quiets()).toEqual([])
   })
 
-  it('only tells Hammerspoon when hiding in a meeting is switched off', () => {
+  it('only tells the main side when hiding in a meeting is switched off', () => {
     const t = run(['meeting'], { config: { meeting: false } })
     t.sense(meeting(true))
     t.pass(10)
@@ -359,7 +357,6 @@ describe('a gesture without a line', () => {
     ['do-not-disturb', { dnd: true }],
     ['full screen', { fullscreen: true }],
     ['she is hidden', { hidden: true }],
-    ['the middle of holding her', { held: true }],
   ])('is not made in %s, and does not use up the minute', (_name, flags) => {
     const t = run(['screen'])
     t.main(flags)
@@ -408,13 +405,5 @@ describe('what the sensors send', () => {
     expect(parseFact('{"kind":"SENTINEL"}')).toBeUndefined()
     expect(parseFact('not json')).toBeUndefined()
     expect(parseFact('null')).toBeUndefined()
-  })
-
-  it('tells Hammerspoon the states again when it subscribes', () => {
-    const t = run(['game', 'apps', 'meeting', 'focus'])
-    const before = t.of('desk.state').length
-    t.handle({ v: 1, type: 'desk.sync' })
-    expect(t.of('desk.state')).toHaveLength(before + 1)
-    expect(t.state()).toEqual({ meeting: false, focus: false, game: false, appQuiet: false, appMore: false })
   })
 })

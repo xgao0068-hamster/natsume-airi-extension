@@ -73,7 +73,8 @@ export abstract class MainLayerParts extends MainLayerCommands {
           this.listen?.speaking(0)
           this.stopControlSpeech()
         },
-        publish: event => this.control?.publishVoice(event),
+        // Listening waits for her voice, and starts the moment it is there.
+        available: () => this.listen?.update(),
         gaveUp: () => this.partStopped('voice'),
       })
       this.startReader(this.speech)
@@ -166,17 +167,10 @@ export abstract class MainLayerParts extends MainLayerCommands {
         || this.drag.active || this.motion === 'held' || this.motion === 'air' || this.deps.readIdle?.().locked === true,
       stage: message => this.postToStage(message),
       pickDesk: (ticket, id) => this.desk?.pick(ticket, id),
-      answer: (id, pick) => void this.control?.publishDesk({ event: 'choice', id, ...(pick === undefined ? { gone: true } : { pick }) }),
     })
   }
 
-  /** The sender shows the notification when it listens, else the application does. */
-  private notify(notice: Notice): void {
-    if (!this.control?.publishDesk({ event: 'notify', ...notice }))
-      this.deps.notify?.(notice)
-  }
-
-  /** The application shows it itself, also when a sender is subscribed. */
+  /** A part of hers stopped for good: the application says so. */
   private partStopped(part: keyof typeof PART_STOPPED_NOTICES): void {
     if (!this.disposed)
       this.deps.notify?.(PART_STOPPED_NOTICES[part])
@@ -229,12 +223,10 @@ export abstract class MainLayerParts extends MainLayerCommands {
         files: deps.files,
         discoverFiles: async () => this.settings?.listenFiles(),
         others: () => this.speech?.taken().includes('voice') === true && this.settings?.available === true,
-        subscribed: () => this.control?.subscribed() ?? false,
         locked: () => this.deps.readIdle?.().locked === true,
         meeting: () => this.speech?.inMeeting === true,
         reduceMotion: () => deps.reduceMotion?.() === true,
         ...(deps.watchPower ? { watchPower: deps.watchPower } : {}),
-        publish: event => this.control?.publishListen(event) ?? false,
         used: (event, fields) => {
           const used = listenUse(event, fields)
           if (used)
@@ -251,11 +243,9 @@ export abstract class MainLayerParts extends MainLayerCommands {
           this.reader?.cancel()
           this.speech?.command(holdMs === undefined ? { v: 1, type: 'voice-stop' } : { v: 1, type: 'voice-hold', durationMs: holdMs })
         },
-        alone: {
-          turn: name => this.turnAlone(name),
-          react: (kind, text, feedback) => this.reactAlone(kind, text, feedback),
-          command: command => this.commandAlone(command),
-        },
+        onTurn: name => this.onTurn(name),
+        onReact: (kind, text, feedback) => this.onReact(kind, text, feedback),
+        onVoiceCommand: command => this.onVoiceCommand(command),
         pageChanged: () => this.settings?.redraw(),
         calendarChanged: () => this.desk?.calendarChanged(),
         gaveUp: () => this.partStopped('listen'),
@@ -271,14 +261,14 @@ export abstract class MainLayerParts extends MainLayerCommands {
     }
   }
 
-  /** A step of a turn of speech, when there is no sender. */
-  private turnAlone(name: string): void {
+  /** A step of a turn of speech. */
+  private onTurn(name: string): void {
     const trigger = TURN_ACTS[name]
     if (trigger && !this.disposed && this.window && !this.quiet && this.effectiveVisible())
       this.director.trigger(trigger)
   }
 
-  private reactAlone(kind: string, text: string | undefined, feedback: string | undefined): void {
+  private onReact(kind: string, text: string | undefined, feedback: string | undefined): void {
     if (this.disposed || !this.window || this.quiet || !this.wantVisible || !this.speech)
       return
     const trigger = (feedback === undefined ? undefined : POSE_TRIGGERS[feedback]) ?? REACT_ACTS[kind]
@@ -288,8 +278,8 @@ export abstract class MainLayerParts extends MainLayerCommands {
       this.speech.own(text, new Japanese().say(text), true)
   }
 
-  /** A command of hers by voice, when there is no sender. What cannot be done here, she says so. */
-  private commandAlone(command: string): void {
+  /** A command of hers by voice. What cannot be done here, she says so. */
+  private onVoiceCommand(command: string): void {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return
@@ -308,7 +298,7 @@ export abstract class MainLayerParts extends MainLayerCommands {
       this.openSettings()
     }
     else if (!this.runNatsumeCommand(command)) {
-      this.reactAlone('failure', '这个我做不了。', undefined)
+      this.onReact('failure', '这个我做不了。', undefined)
     }
   }
 
@@ -350,10 +340,7 @@ export abstract class MainLayerParts extends MainLayerCommands {
         if (muted)
           this.reader?.cancel()
       },
-      // A default is not told: the sender would take it for a choice, and drop its own.
       local: () => ({ scale: this.scale, muted: this.speech?.mutedKnown ? this.speech.muted : this.ownMuted, hidden: !this.wantVisible }),
-      publish: event => this.control?.publishSettings(event) ?? false,
-      listening: () => this.control?.subscribed() ?? false,
       listen: (values) => {
         this.listenValues = values
         void this.listen?.settings(values)
@@ -489,7 +476,6 @@ export abstract class MainLayerParts extends MainLayerCommands {
           if (!this.disposed && this.window && !this.quiet && this.effectiveVisible())
             this.director.trigger(trigger)
         },
-        publish: event => this.control?.publishDesk(event),
         used: (event, kind, why) => {
           const used = watchUse(event, kind, why)
           if (used)
@@ -523,7 +509,7 @@ export abstract class MainLayerParts extends MainLayerCommands {
             this.preview.stop('她有话要问')
           }
         },
-        notify: notice => this.notify(notice),
+        notify: notice => this.deps.notify?.(notice),
         gaveUp: () => this.partStopped('desk'),
         question: text => void this.askInChat(text),
         watchPower: deps.watchPower && (callback => deps.watchPower!(this.guard('desk-power', callback))),

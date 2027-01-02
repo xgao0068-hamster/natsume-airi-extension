@@ -9,7 +9,6 @@ const second = { ...first, id: 'b', title: '示例乙' }
 
 async function game(events = [first], osuSummary = true, now = at(10)) {
   const r = await agendaRig({ now, items: ['osuday', 'calendar'], config: { osuSummary, osuWrist: 1 }, agenda: { events } })
-  r.hs()
   const enter = () => {
     r.sense({ kind: 'front', bundle: [...OSU_APPS][0]! })
     r.main({ game: true })
@@ -23,13 +22,15 @@ async function game(events = [first], osuSummary = true, now = at(10)) {
     r.handle({ v: 1, type: 'desk.calendar' })
     await flush()
   }
-  const leave = async (running = false, missed: string[] = [], duringCheck?: () => void) => {
+  const leave = async (running = false, duringCheck?: () => void) => {
     r.osu.running = running
     r.main({})
     r.sense({ kind: 'front', bundle: 'com.apple.finder' })
+    const before = r.agenda.calls.length
     r.time.advance(3)
-    await flush()
-    r.facts({ missed, bed: true })
+    // Stops as soon as the helper is asked for the access: its answer takes some more turns.
+    for (let i = 0; i < 20 && duringCheck && r.agenda.calls.length === before; i += 1)
+      await Promise.resolve()
     duringCheck?.()
     await flush()
   }
@@ -52,12 +53,12 @@ describe('calendar names in the osu! summary', () => {
       r.agenda.fails.auth = access
     else
       r.agenda.access = access
-    await r.leave(false, ['示例丙'])
+    await r.leave()
     r.time.advance(1)
     expect(r.said().length).toBe(1)
     const line = await r.finish()
     expect(line.includes(first.title)).toBe(false)
-    expect(line.includes('错过了：示例丙。') && line.includes('今天 1 首') && line.includes('手腕') && line.includes('睡')).toBe(true)
+    expect(line.includes('今天 1 首') && line.includes('手腕')).toBe(true)
   })
 
   it.each(['delete', 'move', 'all day', 'rename', 'revoke'])('remembers a confirmed change even after another read: %s', async (change) => {
@@ -72,7 +73,6 @@ describe('calendar names in the osu! summary', () => {
     r.agenda.access = 'full'
     r.agenda.events = [first]
     await r.change()
-    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     r.end()
     const before = r.agenda.calls.length
     await r.leave()
@@ -86,8 +86,8 @@ describe('calendar names in the osu! summary', () => {
     r.agenda.events = []
     await r.change()
     const before = r.agenda.calls.length
-    await r.leave(false, ['示例丙'])
-    expect((await r.finish()).includes('错过了：示例甲、示例乙、示例丙。')).toBe(true)
+    await r.leave()
+    expect((await r.finish()).includes('错过了：示例甲、示例乙。')).toBe(true)
     expect(r.agenda.calls.slice(before)).toEqual([['auth', '--entity', 'events']])
   })
 
@@ -103,7 +103,6 @@ describe('calendar names in the osu! summary', () => {
     await r.change()
     r.agenda.access = 'full'
     await r.change()
-    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     if (back)
       await r.leave()
     else
@@ -131,7 +130,7 @@ describe('calendar names in the osu! summary', () => {
   it.each(['stop', 'return', 'late', 'changed'])('does not reuse a pending full answer after %s', async (action) => {
     const r = await game()
     r.end()
-    await r.leave(false, [], () => {
+    await r.leave(false, () => {
       if (action === 'stop')
         r.host.stop()
       else if (action === 'return')
@@ -161,13 +160,11 @@ describe('calendar names in the osu! summary', () => {
       await r.change()
     }
     const before = r.agenda.calls.length
-    await r.leave(false, ['示例丙'])
+    await r.leave()
     r.time.advance(40)
     expect(r.agenda.calls.length).toBe(before)
     expect(r.texts().some(line => line.includes(first.title))).toBe(false)
     expect(r.said().filter(line => line.kind === 'osuDone').length).toBe(mode === 'off' ? 0 : 1)
-    if (mode !== 'off')
-      expect(r.texts()[0]?.includes('示例丙')).toBe(true)
   })
 
   it('rechecks an ongoing event as an ordinary reminder only', async () => {
@@ -206,7 +203,6 @@ describe('calendar names in the osu! summary', () => {
     await r.change()
     r.agenda.access = 'full'
     await r.change()
-    r.handle({ v: 1, type: 'desk.told', items: ['calendar'] })
     expect((await r.finish()).includes(first.title)).toBe(false)
   })
 

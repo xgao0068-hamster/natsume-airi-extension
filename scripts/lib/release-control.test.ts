@@ -8,7 +8,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { checkQuiet, quitWhenQuiet } from './release-control'
+import { checkQuiet, partsUp, quitWhenQuiet } from './release-control'
 import { lookUpTestRun, readTestRuns, repositorySlug } from './release-host'
 import { tempDir, writeText } from './test-support'
 
@@ -19,10 +19,19 @@ afterEach(async () => {
 })
 
 interface World {
+  /** `old`: a version before `status`, such as 36f8ed4e. */
+  version: 'new' | 'old'
   chat: string
+  /** What the new version answers to `status`, beside `ok`. */
+  status: Record<string, unknown>
+  /** How she stops: the connection of a `status` ends with no answer after this many. */
+  answers: number
+  /** What the old version says. */
   moved: string[]
   listen: Record<string, unknown>
   desk: Record<string, unknown>
+  /** The types of the commands that came. */
+  asked: string[]
   /** The names of the processes that `pgrep` finds, as parts of its pattern. */
   processes: string[]
   front: string
@@ -42,7 +51,11 @@ async function fixture() {
   await mkdir(paths.userData, { recursive: true })
   await symlink('example-host-4321', join(paths.userData, 'SingletonLock'))
   const world: World = {
+    version: 'new',
     chat: 'idle',
+    status: { dictating: false, mic: false, meeting: false, game: false, speaking: false, parts: ['voice', 'listen'] },
+    answers: Infinity,
+    asked: [],
     moved: ['listen'],
     listen: { busy: false, mic: false, phase: 'idle' },
     desk: { meeting: false, game: false },
@@ -57,16 +70,27 @@ async function fixture() {
     socket.on('data', (data) => {
       const { type } = JSON.parse(data.toString('utf8')) as { type: string }
       const send = (body: Record<string, unknown>) => socket.write(`${JSON.stringify({ v: 1, ...body })}\n`)
+      world.asked.push(type)
       if (type === 'airi-state') {
         send({ ok: true, state: world.chat })
       }
-      else if (type === 'moved-status') {
+      else if (type === 'status' && world.version === 'new') {
+        if (world.asked.filter(asked => asked === 'status').length > world.answers)
+          socket.destroy()
+        else
+          send({ ok: true, ...world.status })
+      }
+      else if (type === 'moved-status' && world.version === 'old') {
         send({ ok: true, moved: world.moved })
       }
-      else if (type === 'subscribe') {
+      else if (type === 'subscribe' && world.version === 'old') {
         send({ ok: true })
         send({ event: 'listen', ...world.listen })
         send({ event: 'state', ...world.desk })
+      }
+      else {
+        // The words of both versions for a type that they do not know.
+        send({ ok: false, reason: 'invalid' })
       }
     })
   })
@@ -105,12 +129,46 @@ async function fixture() {
 }
 
 describe('whether now is a time to restart AIRI', () => {
-  it('asks the AIRI of this profile to quit after a quiet while', async () => {
+  it.each(['new', 'old'] as const)('asks the AIRI of this profile to quit after a quiet while (%s version)', async (version) => {
     const f = await fixture()
+    f.world.version = version
     await quitWhenQuiet(f.machine, f.paths)
     expect(f.world.quits).toHaveLength(1)
     expect(f.world.quits[0]).toContain('runningApplicationWithProcessIdentifier(4321)')
     expect(f.machine.now()).toBeGreaterThanOrEqual(22_500)
+    // Only a version that does not know `status` is subscribed to.
+    expect(f.world.asked.includes('subscribe')).toBe(version === 'old')
+    expect(f.world.asked.includes('moved-status')).toBe(version === 'old')
+  })
+
+  it.each<[string, Partial<World>]>([
+    ['the chat answers', { chat: 'answering' }],
+    ['osu! runs', { processes: ['osu!?'] }],
+    ['she speaks', { processes: ['natsume-play'] }],
+    ['a meeting app is in front', { front: 'hold' }],
+  ])('does not ask when %s', async (_name, change) => {
+    for (const version of ['new', 'old'] as const) {
+      const f = await fixture()
+      Object.assign(f.world, change, { version })
+      await expect(quitWhenQuiet(f.machine, f.paths)).rejects.toThrow('现在不换')
+      expect(f.world.quits).toEqual([])
+    }
+  })
+
+  it.each([
+    ['the microphone is in use', { mic: true }],
+    ['a dictation runs', { dictating: true }],
+    ['there is a meeting', { meeting: true }],
+    ['there is a game', { game: true }],
+    ['she speaks', { speaking: true }],
+    ['listening does not run', { mic: undefined, dictating: undefined }],
+    ['nothing watches for a meeting', { meeting: undefined }],
+  ])('does not ask the new version when %s', async (_name, change) => {
+    const f = await fixture()
+    Object.assign(f.world.status, change)
+    await expect(quitWhenQuiet(f.machine, f.paths)).rejects.toThrow('现在不换')
+    expect(f.world.quits).toEqual([])
+    expect(f.world.asked).not.toContain('subscribe')
   })
 
   it.each<[string, Partial<World>]>([
@@ -118,17 +176,48 @@ describe('whether now is a time to restart AIRI', () => {
     ['a dictation runs', { listen: { busy: true, mic: false, phase: 'heard' } }],
     ['there is a meeting', { desk: { meeting: true, game: false } }],
     ['there is a game', { desk: { meeting: false, game: true } }],
-    ['the chat answers', { chat: 'answering' }],
     ['listening is not taken over', { moved: ['voice'] }],
-    ['osu! runs', { processes: ['osu!?'] }],
-    ['she speaks', { processes: ['natsume-play'] }],
-    ['Hammerspoon holds the subscription', { processes: ['Hammerspoon'] }],
-    ['a meeting app is in front', { front: 'hold' }],
-  ])('does not ask when %s', async (_name, change) => {
+  ])('does not ask the old version when %s', async (_name, change) => {
     const f = await fixture()
-    Object.assign(f.world, change)
+    Object.assign(f.world, change, { version: 'old' })
     await expect(quitWhenQuiet(f.machine, f.paths)).rejects.toThrow('现在不换')
     expect(f.world.quits).toEqual([])
+  })
+
+  it.each([
+    ['at the first question', 0],
+    ['while it watches', 2],
+    ['at the last look', -1],
+  ])('does not ask when she stops just as she is asked (%s), and does not take her for an old version', async (_name, answers) => {
+    const f = await fixture()
+    if (answers < 0) {
+      // Every question but the last one of a quiet run is answered.
+      const quiet = await fixture()
+      await quitWhenQuiet(quiet.machine, quiet.paths)
+      f.world.answers = quiet.world.asked.filter(asked => asked === 'status').length - 1
+    }
+    else {
+      f.world.answers = answers
+    }
+    await expect(quitWhenQuiet(f.machine, f.paths)).rejects.toThrow('扩展没有回话')
+    expect(f.world.quits).toEqual([])
+    expect(f.world.asked).not.toContain('subscribe')
+    expect(f.world.asked).not.toContain('moved-status')
+  })
+
+  it('does not ask an AIRI that the control socket does not belong to', async () => {
+    const f = await fixture()
+    const run = f.machine.run
+    f.machine.run = async (command, args) => command.endsWith('lsof') ? { status: 0, stdout: 'p4321\nn/tmp/other.sock\n' } : run(command, args)
+    await expect(quitWhenQuiet(f.machine, f.paths)).rejects.toThrow('控制口不属于这个 AIRI')
+    expect(f.world.quits).toEqual([])
+  })
+
+  it.each(['new', 'old'] as const)('reads which parts are up from the %s version, and nothing from one that stopped', async (version) => {
+    const f = await fixture()
+    f.world.version = version
+    expect(await partsUp(f.paths.socketPath)).toEqual(version === 'new' ? ['voice', 'listen'] : ['listen'])
+    expect(await partsUp(join(f.paths.home, 'gone.sock'))).toBeUndefined()
   })
 
   it('still looks for a game and the Raycast development mode when AIRI is closed', async () => {

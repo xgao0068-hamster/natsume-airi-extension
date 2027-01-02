@@ -1,23 +1,21 @@
 import type { ListenFiles, ListenInbound } from '../listen/messages'
-import type { ListenEvent } from '../shared'
 import type { ProcessHandle } from './process-child'
 
 import { describe, expect, it, vi } from 'vitest'
 
 import { localLog } from './local-log'
-import { Listen, LISTEN_ARM_MS } from './listen'
+import { Listen } from './listen'
 import { FakeClock, MemoryLogger } from './test-support'
 
-async function rig(options: { subscribed?: boolean, discoverFiles?: () => Promise<ListenFiles | undefined> } = {}) {
+async function rig(options: { discoverFiles?: () => Promise<ListenFiles | undefined> } = {}) {
   const clock = new FakeClock()
   const logger = new MemoryLogger()
   const children: { sent: ListenInbound[], killed: boolean, say: (message: unknown) => void, exit: () => void }[] = []
-  const published: ListenEvent[] = []
-  const state = { others: true, subscribed: options.subscribed ?? true, meeting: false, locked: false }
+  const state = { others: true, meeting: false, locked: false }
   const recording = vi.fn()
   const calendarChanged = vi.fn()
   const written: string[] = []
-  const alone = { turn: vi.fn(), react: vi.fn(), command: vi.fn() }
+  const said = { onTurn: vi.fn(), onReact: vi.fn(), onVoiceCommand: vi.fn() }
   const listen = new Listen({
     clock,
     logger,
@@ -44,19 +42,13 @@ async function rig(options: { subscribed?: boolean, discoverFiles?: () => Promis
       write: async text => void written.push(text),
     },
     others: () => state.others,
-    subscribed: () => state.subscribed,
     locked: () => state.locked,
     calendarChanged,
     meeting: () => state.meeting,
     reduceMotion: () => false,
-    publish: (event) => {
-      if (state.subscribed)
-        published.push(event)
-      return state.subscribed
-    },
     recording,
     quiet: vi.fn(),
-    alone,
+    ...said,
     pageChanged: () => {},
   })
   await listen.start()
@@ -70,7 +62,7 @@ async function rig(options: { subscribed?: boolean, discoverFiles?: () => Promis
     }
   }
   const active = () => child().sent.filter(message => message.type === 'listen.active').at(-1)?.on ?? false
-  return { listen, clock, logger, children, child, published, state, recording, calendarChanged, written, alone, ready, pass, active }
+  return { listen, clock, logger, children, child, state, recording, calendarChanged, written, said, ready, pass, active }
 }
 
 describe('when the extension has `listen`', () => {
@@ -86,28 +78,29 @@ describe('when the extension has `listen`', () => {
     expect(r.listen.taken()).toEqual([])
   })
 
-  it('takes the key and the microphone only after the sender heard it', async () => {
+  it('takes the key and the microphone the moment the process is ready, with no time passing', async () => {
     const r = await rig()
+    const start = r.clock.now()
     r.ready()
-    r.pass(LISTEN_ARM_MS * 2)
-    expect(r.active()).toBe(false)
-    r.listen.told(r.listen.taken())
     expect(r.active()).toBe(true)
+    expect(r.clock.now()).toBe(start)
   })
 
-  it('takes them by itself after a while when nobody asks', async () => {
-    const r = await rig({ subscribed: false })
+  it('takes them the moment her voice or the settings come, when the process was ready first', async () => {
+    const r = await rig()
+    r.state.others = false
     r.ready()
-    r.pass(LISTEN_ARM_MS - 1000)
     expect(r.active()).toBe(false)
-    r.pass(2000)
+    const start = r.clock.now()
+    r.state.others = true
+    r.listen.update()
     expect(r.active()).toBe(true)
+    expect(r.clock.now()).toBe(start)
   })
 
   it('tells the process each second how it stands, so that one that hears nothing lets go', async () => {
     const r = await rig()
     r.ready()
-    r.listen.told(['listen'])
     const before = r.child().sent.length
     r.pass(3000)
     expect(r.child().sent.slice(before).filter(message => message.type === 'listen.active')).toHaveLength(3)
@@ -118,23 +111,19 @@ describe('giving `listen` back', () => {
   it('lets go at once when a helper ended too often, and you are recorded no more', async () => {
     const r = await rig()
     r.ready()
-    r.listen.told(['listen'])
     r.child().say({ v: 1, type: 'listen.busy', busy: true, mic: true, phase: 'listen' })
     r.ready(false)
     expect(r.listen.taken()).toEqual([])
     expect(r.active()).toBe(false)
     expect(r.recording).toHaveBeenLastCalledWith(false, false)
-    expect(r.published.at(-1)).toEqual({ event: 'listen', busy: false, mic: false, phase: 'idle' })
+    expect(r.listen.state()).toEqual({ busy: false, mic: false, phase: 'idle' })
   })
 
-  it('does not take it again before the sender heard it again', async () => {
+  it('takes it again as soon as the process is ready again', async () => {
     const r = await rig()
     r.ready()
-    r.listen.told(['listen'])
     r.ready(false)
     r.ready()
-    expect(r.active()).toBe(false)
-    r.listen.told(['listen'])
     expect(r.active()).toBe(true)
   })
 
@@ -145,23 +134,20 @@ describe('giving `listen` back', () => {
     r.logger.info = log.logger.info
     r.logger.warn = log.logger.warn
     r.ready()
-    r.listen.told(['listen'])
     r.child().exit()
     r.clock.advance(1000)
     r.child().say({ v: 1, type: 'listen.heartbeat' })
     await log.flush()
     expect(batches.join('').trim().split('\n').at(-1)).toContain('listen-restarting')
     r.ready()
-    r.listen.told(['listen'])
     await log.flush()
     expect(batches.join('').match(/listen-state ready=true/g)).toHaveLength(2)
     expect(batches.join('').match(/listen-taken/g)).toHaveLength(2)
   })
 
-  it('lets go when the process is gone, and waits for the new one', async () => {
+  it('lets go when the process is killed, and recovers by itself with the new one', async () => {
     const r = await rig()
     r.ready()
-    r.listen.told(['listen'])
     r.child().exit()
     expect(r.listen.taken()).toEqual([])
     r.clock.advance(1000)
@@ -169,6 +155,9 @@ describe('giving `listen` back', () => {
     // Alive is not ready.
     r.child().say({ v: 1, type: 'listen.heartbeat' })
     expect(r.listen.taken()).toEqual([])
+    r.ready()
+    expect(r.listen.taken()).toEqual(['listen'])
+    expect(r.active()).toBe(true)
   })
 
   it('stays given back when the process fails three times', async () => {
@@ -184,26 +173,21 @@ describe('giving `listen` back', () => {
 })
 
 describe('what the process says', () => {
-  it('goes to the sender, and is done here when there is none', async () => {
+  it('is carried out', async () => {
     const r = await rig()
     r.child().say({ v: 1, type: 'listen.turn', name: 'listen_start', ear: true })
     r.child().say({ v: 1, type: 'listen.react', kind: 'success', text: '好了。' })
-    r.child().say({ v: 1, type: 'listen.command', command: 'weather' })
-    expect(r.published).toEqual([{ event: 'turn', name: 'listen_start', ear: true }, { event: 'react', kind: 'success', text: '好了。' }, { event: 'command', command: 'weather' }])
-    expect(r.alone.turn).not.toHaveBeenCalled()
-    r.state.subscribed = false
-    r.child().say({ v: 1, type: 'listen.react', kind: 'success', text: '好了。' })
-    expect(r.alone.react).toHaveBeenCalledWith('success', '好了。', undefined)
     r.child().say({ v: 1, type: 'listen.command', command: 'bigger' })
     r.child().say({ v: 1, type: 'listen.reload' })
-    expect(r.alone.command.mock.calls).toEqual([['bigger'], ['reload']])
+    expect(r.said.onTurn.mock.calls).toEqual([['listen_start']])
+    expect(r.said.onReact).toHaveBeenCalledWith('success', '好了。', undefined)
+    expect(r.said.onVoiceCommand.mock.calls).toEqual([['bigger'], ['reload']])
   })
 
-  it('has the calendar looked at again here, also while there is a sender (PRO-1340)', async () => {
+  it('has the calendar looked at again (PRO-1340)', async () => {
     const r = await rig()
     r.child().say({ v: 1, type: 'listen.calendar' })
     expect(r.calendarChanged).toHaveBeenCalledTimes(1)
-    expect(r.published).toEqual([])
   })
 
   it('never replaces an explicit handoff with a late lookup (PRO-1410)', async () => {

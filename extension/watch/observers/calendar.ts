@@ -12,14 +12,13 @@ import { MAX_FACT_EVENTS } from '../../shared/desk'
 import { fingerprint } from '../ledger'
 import { dayKey } from '../lines'
 import { createFeed, REFRESH_SECONDS } from './agenda-feed'
-import { SWEEP_DELAY_SECONDS } from './reminders'
 
 export const SNOOZE_SECONDS = 5 * 60
 /** This long after the start there is no button any more. */
 export const LATE_SECONDS = 10 * 60
 export const CARD_SECONDS = 60
 const POLL_SECONDS = 1
-const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'chat', 'fullscreen'])
+const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'fullscreen'])
 
 const mark = (event: AgendaEvent): string => fingerprint('e', event.id, event.start)
 const expiration = (event: AgendaEvent): number => event.end ?? event.start - 60
@@ -43,7 +42,6 @@ export function createCalendar(ctx: WatchContext): Watcher {
   /** Being said or held, with the time at which it is over. */
   const busy = new Map<string, number>()
   let generation = 0
-  let ownedAt: number | undefined
 
   let listedUntil = 0
   let complete = false
@@ -55,27 +53,15 @@ export function createCalendar(ctx: WatchContext): Watcher {
     armed.clear()
     busy.clear()
   }
-  // A denial can arrive before the first handover. Only entries restored at
-  // startup can be retired later in that case, never incoming ledger updates.
-  const restored = new Set(ledger.all())
-  let startupRefused = false
-  const retireSnoozes = (restoredOnly: boolean): void => {
+  const revoked = (): void => {
+    cancel()
     // The shared ledger stores no entity. Only calendar snoozes last five minutes
     // (reminders use ten). This also covers a restart with no readable event list.
     const now = ctx.time.now()
     for (const entry of ledger.all()) {
-      if (restoredOnly && !restored.has(entry))
-        continue
       if (entry.snoozed && entry.again === entry.t + SNOOZE_SECONDS)
         ledger.done(entry.h, now)
     }
-  }
-  const revoked = (): void => {
-    cancel()
-    if (ctx.agenda.owned())
-      retireSnoozes(false)
-    else
-      startupRefused = true
   }
   const feed = createFeed<AgendaEvent>(ctx, 'events', 'events', (data, started) => {
     listedUntil = windowEnd(started)
@@ -123,7 +109,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
         return valid
       },
       title: () => valid && mine === generation && feed.ready && !feed.changedSinceRead
-        && ctx.agenda.owned() && ctx.config().eventLead > 0 && ctx.lines.overrides.event !== '-'
+        && ctx.config().eventLead > 0 && ctx.lines.overrides.event !== '-'
         ? title ?? '日程' : undefined,
       check: feed.confirmAccess,
     }
@@ -275,7 +261,6 @@ export function createCalendar(ctx: WatchContext): Watcher {
     const lead = ctx.config().eventLead * 60
     if (!feed.ready || lead <= 0)
       return
-    const open = ctx.agenda.owned() && ownedAt !== undefined && now >= ownedAt + SWEEP_DELAY_SECONDS
     for (const event of feed.items ?? []) {
       if (event.allDay)
         continue
@@ -286,7 +271,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
         armed.add(h)
         continue
       }
-      if (!open || busy.has(h) || (entry && entry.again === undefined))
+      if (busy.has(h) || (entry && entry.again === undefined))
         continue
       if (entry) {
         // It waits, or you said "later": it is said as long as the event is not over.
@@ -305,16 +290,6 @@ export function createCalendar(ctx: WatchContext): Watcher {
   return {
     pulse() {
       const now = ctx.time.now()
-      if (ctx.agenda.owned()) {
-        ownedAt ??= now
-        if (startupRefused) {
-          retireSnoozes(true)
-          startupRefused = false
-        }
-        restored.clear()
-      }
-      else
-        ownedAt = undefined
       // During a game the calendar is not read.
       feed.pulse(ctx.flags().game === true)
       scan(now)
@@ -337,7 +312,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
         const current = (): boolean => {
           const started = feed.confirmedAt
           const now = ctx.time.now()
-          return mine === generation && ctx.agenda.owned() && complete && feed.items === items
+          return mine === generation && complete && feed.items === items
             && started !== undefined && dayKey(started) === dayKey(now)
             && now >= started && now - started < REFRESH_SECONDS
         }
@@ -348,7 +323,7 @@ export function createCalendar(ctx: WatchContext): Watcher {
       }
       // At midnight the last successful read can still be within the refresh interval.
       // A pending read has no confirmedAt, so latest joins it under the original deadline.
-      if (what === 'bed' && complete && ctx.agenda.owned() && !ctx.flags().game) {
+      if (what === 'bed' && complete && !ctx.flags().game) {
         const started = feed.confirmedAt
         const now = ctx.time.now()
         if (started !== undefined && now >= started && now - started < REFRESH_SECONDS && dayKey(started) !== dayKey(now))

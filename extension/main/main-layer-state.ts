@@ -1,4 +1,4 @@
-import type { ControlEvent, FallEntry, StageInbound } from '../shared'
+import type { FallEntry, StageInbound } from '../shared'
 import type { ActionPreview } from './action-preview'
 import type { ControlSocket } from './control-socket'
 import type { BeatPermission, DeskQuietReason } from '../shared/desk'
@@ -33,10 +33,6 @@ import type { Guard } from './guard'
 import type { MainLayerDeps } from './main-layer-types'
 import { MENU_QUIET } from './main-layer-types'
 
-/** The face that Hammerspoon sends back for an event, when its adapter is older than the extension. */
-const ECHO_FACES: Readonly<Record<ControlEvent, string>> = Object.freeze({ touch: 'shy', fell: 'surprised', shake: 'angry' })
-/** For this long after an event, that face is not taken: the extension picked its own already. */
-const ECHO_WINDOW_MS = 3000
 /** The messages for the stage that wait for it to be ready. */
 const MAX_QUEUED_STAGE_MESSAGES = 16
 
@@ -101,13 +97,9 @@ export abstract class MainLayerState {
   protected savedFeet: { x: number, y?: number } | undefined
   /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */
   protected speechSource: 'answer' | 'control' | undefined
-  /** The echo of an event that is on the way from Hammerspoon. */
-  protected echoes: Array<{ name: string, until: number }> = []
   protected disposed = false
   /** The settings, when they are moved here. */
   protected settings: Settings | undefined
-  /** The voice switch that the sender of the control socket told last. */
-  protected senderMuted: boolean | undefined
   protected speech: Speech | undefined
   protected reader: ChatReader | undefined
   /** The switch "read the answers aloud". It is not known while the settings are moved and not yet read. */
@@ -202,15 +194,6 @@ export abstract class MainLayerState {
 
   protected canInteract(): boolean {
     return this.stageReady && this.effectiveVisible() && !this.drag.active && this.motion !== 'air' && this.motion !== 'held'
-  }
-
-  /** Tells the subscriber of an event. It returns `false` when there is none. */
-  protected publish(event: ControlEvent): boolean {
-    if (!this.control?.publish(event))
-      return false
-    const now = this.deps.clock.now()
-    this.echoes = [...this.echoes.filter(echo => now < echo.until), { name: ECHO_FACES[event], until: now + ECHO_WINDOW_MS }]
-    return true
   }
 
   /** Where the pointer is from her head, from -1 to 1 with `y` up. */

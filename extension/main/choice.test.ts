@@ -15,18 +15,16 @@ function setup() {
   const clock = new FakeClock()
   const stage: StageInbound[] = []
   const desk: Array<[number, string]> = []
-  const answers: Array<[number, string | undefined]> = []
   const state = { blocked: false }
   const choices = new Choices({
     clock,
     blocked: () => state.blocked,
     stage: message => stage.push(message),
     pickDesk: (ticket, id) => desk.push([ticket, id]),
-    answer: (id, pick) => answers.push([id, pick]),
   })
   const shown = () => stage.flatMap(message => message.type === 'choices.show' ? [message] : [])
   const click = (id: string, ticket = shown().at(-1)!.ticket): void => choices.picked(ticket, id)
-  return { clock, stage, desk, answers, state, choices, shown, click }
+  return { clock, stage, desk, state, choices, shown, click }
 }
 
 describe('the card under her bubble', () => {
@@ -42,14 +40,13 @@ describe('the card under her bubble', () => {
     expect(t.clock.pending).toBe(0)
   })
 
-  it('goes when its time is over, and a sender hears that it is gone', () => {
+  it('goes when its time is over', () => {
     const t = setup()
     t.choices.show({ kind: 'sender', id: 8 }, offer)
     t.clock.advance(60_000 - CARD_TICK_MS)
     expect(t.choices.open).toBe(true)
     t.clock.advance(CARD_TICK_MS * 2)
     expect(t.choices.open).toBe(false)
-    expect(t.answers).toEqual([[8, undefined]])
     expect(t.clock.pending).toBe(0)
   })
 
@@ -59,7 +56,6 @@ describe('the card under her bubble', () => {
     const first = t.shown()[0]!.ticket
     t.choices.show({ kind: 'desk', ticket: 1 }, offer)
     expect(t.stage.at(-2)).toEqual({ v: 1, type: 'choices.hide', keepBubble: true })
-    expect(t.answers).toEqual([[8, undefined]])
     t.click('done', first)
     expect(t.desk).toEqual([])
     t.click('done')
@@ -89,11 +85,11 @@ describe('the card under her bubble', () => {
     expect(t.choices.open).toBe(false)
   })
 
-  it('tells a sender of its pick', () => {
+  it('closes a card of the sender with its pick, which is no pick of a watcher', () => {
     const t = setup()
     t.choices.show({ kind: 'sender', id: 8 }, offer)
     t.click('done')
-    expect(t.answers).toEqual([[8, 'done']])
+    expect(t.choices.open).toBe(false)
     expect(t.desk).toEqual([])
   })
 
@@ -108,14 +104,13 @@ describe('the card under her bubble', () => {
     expect(t.stage.at(-1)).toEqual({ v: 1, type: 'choices.hide', keepBubble: true })
   })
 
-  it('closes the card that the sender names, without an answer', () => {
+  it('closes the card that the sender names', () => {
     const t = setup()
     t.choices.show({ kind: 'sender', id: 8 }, offer)
     t.choices.closeSender(7)
     expect(t.choices.open).toBe(true)
     t.choices.closeSender(8)
     expect(t.choices.open).toBe(false)
-    expect(t.answers).toEqual([])
   })
 
   it('leaves no timer after a stop', () => {

@@ -3,7 +3,7 @@
  * The cases of the Lua specs that they replace are listed in `docs/hammerspoon-move-menu.md` of the tag
  * `hammerspoon-last`.
  */
-import type { DeskMenu } from '../shared/desk-menu'
+import type { DrawnMenu } from '../shared/desk-menu'
 
 import { describe, expect, it } from 'vitest'
 
@@ -15,8 +15,9 @@ import { daysTogether, HER_DAY, TOUCH_LINES, touchPick } from './observers/touch
 import { WECHAT } from './observers/wechat'
 import { at, rig } from './test-support'
 
-const MENU: DeskMenu = {
+const MENU: DrawnMenu = {
   shown: true,
+  own: true,
   items: [{ id: 'hide', name: '藏起来', checked: false }, { sep: true }, { id: 'wake:off', name: '一直在听', checked: true }],
   tip: '夏目',
   icon: true,
@@ -26,10 +27,8 @@ const MENU: DeskMenu = {
 const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0))
 
 describe('the clock in the menu bar', () => {
-  it('starts its helper only when Hammerspoon can have heard that its own clock moved', () => {
+  it('starts its helper as soon as the main side said how she is, and only one', () => {
     const r = rig({ items: ['clock'] })
-    expect(r.helpers).toHaveLength(0)
-    r.main({ held: true })
     expect(r.helpers).toHaveLength(0)
     r.main()
     r.main()
@@ -38,12 +37,12 @@ describe('the clock in the menu bar', () => {
 })
 
 describe('the menu in the menu bar', () => {
-  it('is drawn only with a menu of Hammerspoon, and sent again only when it changed', () => {
+  it('is drawn only when the extension built it, and sent again only when it changed', () => {
     const r = rig({ items: ['menu'] })
     r.main()
-    r.menu(MENU)
+    r.menu({ ...MENU, own: false })
     expect(r.helpers).toHaveLength(0)
-    r.hs()
+    r.menu(MENU)
     const { shown: _shown, ...drawn } = MENU
     expect(r.helper('menu')!.sent.map(line => JSON.parse(line) as unknown)).toEqual([drawn])
     r.menu(MENU)
@@ -54,17 +53,14 @@ describe('the menu in the menu bar', () => {
     expect(r.helper('menu')).toBeUndefined()
   })
 
-  it('reports a pick only of an item that is in the menu, and goes when Hammerspoon goes', () => {
+  it('reports a pick only of an item that is in the menu', () => {
     const r = rig({ items: ['menu'] })
     r.main()
-    r.hs()
     r.menu(MENU)
     r.helper('menu')!.line('{"pick":"wake:off"}')
     r.helper('menu')!.line('{"pick":"quit"}')
     r.helper('menu')!.line('not json')
     expect(r.picks()).toEqual(['wake:off'])
-    r.gone()
-    expect(r.helper('menu')).toBeUndefined()
   })
 
   it('reads the pick of the helper', () => {
@@ -93,7 +89,6 @@ describe('the four key combinations', () => {
   it('give a gesture for each of the four, once a minute for each', () => {
     const r = rig({ items: ['keys'] })
     r.main()
-    r.hs()
     r.helper('keys')!.line('{"key":"s"}')
     expect(r.acts()).toEqual([])
     r.time.advance(KEY_SECONDS)
@@ -112,7 +107,6 @@ describe('the four key combinations', () => {
   it('make copy, paste, and save over a window in full screen too, and not undo', () => {
     const r = rig({ items: ['keys'] })
     r.main({ fullscreen: true })
-    r.hs()
     press(r, 'z')
     press(r, 's')
     press(r, 'v')
@@ -120,12 +114,12 @@ describe('the four key combinations', () => {
     expect(r.acts()).toEqual(['saved', 'pasted', 'copied'])
   })
 
-  it('make no copy gesture for a ⌘C that was pressed with the launcher open', () => {
+  it('make no copy gesture for a ⌘C that was pressed while dictation ran', () => {
     const r = rig({ items: ['keys'] })
     r.main()
-    r.hs({ busy: true })
+    r.recording(true)
     press(r, 'c')
-    r.hs()
+    r.recording(false)
     press(r, 'copied')
     expect(r.acts()).toEqual([])
     press(r, 'c')
@@ -133,13 +127,13 @@ describe('the four key combinations', () => {
     expect(r.acts()).toEqual(['copied'])
   })
 
-  it('are not listened to when switched off, and Hammerspoon does not listen either', () => {
+  it('are not listened to when switched off, and count as taken', () => {
     const r = rig({ items: ['keys'], config: { keys: false } })
     expect(r.helpers).toHaveLength(0)
     expect(r.running()).toEqual(['keys'])
   })
 
-  it('go back to Hammerspoon when the helper cannot be kept running', () => {
+  it('do not count as taken when the helper cannot be kept running', () => {
     const r = rig({ items: ['keys'] })
     r.helper('keys')!.line('{"permission":true}')
     r.helper('keys')!.gaveUp()
@@ -161,7 +155,6 @@ describe('WeChat in front', () => {
   it('quiets her, until another application is in front', () => {
     const r = rig({ items: ['wechat'] })
     r.main()
-    r.hs()
     front(r, WECHAT)
     expect(r.state().wechat).toBe(true)
     front(r, 'com.example.editor')
@@ -171,19 +164,17 @@ describe('WeChat in front', () => {
   it('takes the microphone for a call only when it is not her own recording', () => {
     const r = rig({ items: ['wechat'], config: { wechatQuiet: false } })
     r.main()
-    r.hs()
     front(r, WECHAT)
     expect(r.state().wechat).toBe(false)
     r.sense({ kind: 'meeting', camera: false, mic: true, app: false })
     expect(r.state().wechat).toBe(true)
-    r.hs({ micSelf: true })
+    r.recording(false, true)
     expect(r.state().wechat).toBe(false)
   })
 
   it('does nothing with the switch for WeChat off', () => {
     const r = rig({ items: ['wechat'], config: { wechat: false } })
     r.main()
-    r.hs()
     front(r, WECHAT)
     expect(r.state().wechat).toBe(false)
   })
@@ -209,7 +200,6 @@ describe('headphones and external screens', () => {
   it('says it when headphones come, not for those that were there at the start', async () => {
     const r = rig({ items: ['output'], config: { devices: true } })
     r.main()
-    r.hs()
     await probe(r, 'out bluetooth 0')
     expect(r.texts()).toEqual([])
     r.time.advance(600)
@@ -224,7 +214,6 @@ describe('headphones and external screens', () => {
   it('says it when a screen comes or goes', () => {
     const r = rig({ items: ['output'], config: { devices: true } })
     r.main()
-    r.hs()
     r.screens(1)
     r.time.advance(600)
     r.screens(1, 2)
@@ -238,7 +227,6 @@ describe('headphones and external screens', () => {
   it('says nothing with the switch off, which is the default', async () => {
     const r = rig({ items: ['output'] })
     r.main()
-    r.hs()
     await probe(r, 'out builtin 0')
     await probe(r, 'out bluetooth 0')
     r.screens(1)
@@ -280,7 +268,6 @@ describe('a tap on her head', () => {
   it('answers at once and out loud, and counts the taps of one row', () => {
     const r = rig({ items: ['touch'] })
     r.main()
-    r.hs()
     r.host.handle({ v: 1, type: 'desk.event', name: 'head-tap' })
     expect(r.said()).toMatchObject([{ kind: 'touch', voiced: true }])
     r.time.advance(1)
@@ -296,7 +283,6 @@ describe('a tap on her head', () => {
   it('asks why you are still up only one time a night', () => {
     const r = rig({ items: ['touch'], now: at(1, 0, 3), config: { bedtime: '00:30' } })
     r.main()
-    r.hs()
     r.host.handle({ v: 1, type: 'desk.event', name: 'head-tap' })
     r.time.advance(60)
     r.host.handle({ v: 1, type: 'desk.event', name: 'head-tap' })

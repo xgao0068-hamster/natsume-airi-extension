@@ -182,13 +182,11 @@ export abstract class MainLayerBody extends MainLayerDrag {
     if (this.quiet)
       return
     if (events.includes('say-close')) {
-      if (!this.publish('fell'))
-        this.postToStage({ v: 1, type: 'bubble.show', text: LINE_CLOSE })
+      this.postToStage({ v: 1, type: 'bubble.show', text: LINE_CLOSE })
       this.director.trigger('windowClosed')
     }
     if (events.includes('say-shake')) {
-      if (!this.publish('shake'))
-        this.postToStage({ v: 1, type: 'bubble.show', text: LINE_SHAKE })
+      this.postToStage({ v: 1, type: 'bubble.show', text: LINE_SHAKE })
       this.director.trigger('shakenOff')
     }
   }

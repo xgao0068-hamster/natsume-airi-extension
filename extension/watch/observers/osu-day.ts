@@ -18,8 +18,6 @@ export const LEAVE_SECONDS = 3
 export const OUT_SECONDS = 15 * 60
 /** The other lines that were held wait this long after the summary. */
 export const AFTER_SUMMARY_SECONDS = 6
-/** How long the answer of Hammerspoon about its held lines is waited for. */
-const ASK_SECONDS = 2
 /** What was held waits at most this long for the sorting of it. */
 const HOLD_SECONDS = 10
 /** A slow helper must not hold the rest of the summary. */
@@ -109,7 +107,7 @@ export function createOsuDay(ctx: WatchContext): Watcher {
     cancelOut = undefined
   }
 
-  const finish = (extra: { wrist?: boolean, bed?: (said: boolean) => void, senderBed?: boolean } = {}): void => {
+  const finish = (extra: { wrist?: boolean, bed?: (said: boolean) => void } = {}): void => {
     stopOut()
     const done = session
     session = newSession()
@@ -117,7 +115,7 @@ export function createOsuDay(ctx: WatchContext): Watcher {
     ctx.log('osu-done', `plays=${day.plays.length}`)
     if (!ctx.config().osuSummary || (done.front < 60 && done.plays === 0))
       return
-    const bed = extra.bed !== undefined || extra.senderBed === true ? bedWords(ctx.time.now()) : undefined
+    const bed = extra.bed === undefined ? undefined : bedWords(ctx.time.now())
     const summary = (allowed: boolean): string => {
       const missed = done.missed.flatMap(item => typeof item === 'string' ? item : allowed ? item.title() ?? [] : [])
       return summaryLine(day, { missed, wrist: extra.wrist === true, ...(bed === undefined ? {} : { bed }) })
@@ -167,34 +165,28 @@ export function createOsuDay(ctx: WatchContext): Watcher {
       const quit = !running
       const summary = quit && config.osuSummary && (session.front >= 60 || session.plays > 0)
       const wrist = !session.wrist && config.osuWrist > 0 && session.front >= config.osuWrist * 60
-      ctx.ask('osu', ASK_SECONDS, (facts) => {
-        // Back in the game while the answer was on its way: the time and the plays stay for later.
+      const held = ctx.catchUp.sortAfterOsu({ wrist, summary })
+      if (wrist) {
+        session.wrist = true
+        // She just said it: the time at the desk starts anew.
+        ctx.emit('sit-reset')
+      }
+      session.missed.push(...held.missed ?? [])
+      ctx.log('osu-out', quit ? 'quit' : 'away')
+      if (quit) {
+        finish({ wrist: wrist && summary, bed: held.bed })
+        ctx.time.after(summary ? AFTER_SUMMARY_SECONDS : 0, () => ctx.catchUp.release())
+        return
+      }
+      ctx.catchUp.release()
+      stopOut()
+      cancelOut = ctx.time.after(OUT_SECONDS, () => {
+        cancelOut = undefined
         if (inOsu)
           return
-        const held = ctx.catchUp.sortAfterOsu({ wrist, summary })
-        if (wrist) {
-          session.wrist = true
-          // She just said it: the time at the desk starts anew.
-          ctx.emit('sit-reset')
-        }
-        // What was held here, and what Hammerspoon held while the calendar is its own.
-        session.missed.push(...held.missed ?? [], ...facts?.missed ?? [])
-        ctx.log('osu-out', quit ? 'quit' : 'away')
-        if (quit) {
-          finish({ wrist: wrist && summary, bed: held.bed, senderBed: facts?.bed })
-          ctx.time.after(summary ? AFTER_SUMMARY_SECONDS : 0, () => ctx.catchUp.release())
-          return
-        }
-        ctx.catchUp.release()
-        stopOut()
-        cancelOut = ctx.time.after(OUT_SECONDS, () => {
-          cancelOut = undefined
-          if (inOsu)
-            return
-          readLog()
-          finish()
-        })
-      }, { quit: summary, wrist })
+        readLog()
+        finish()
+      })
     })
   }
 

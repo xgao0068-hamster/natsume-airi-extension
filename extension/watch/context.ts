@@ -1,5 +1,5 @@
 /** What a watcher gets, and what it is asked. Each watcher has its own context, so that one failure stops only it. */
-import type { AgendaEntity, DeskKeep, DeskQuietReason, DeskRequest, DeskState, MusicEvent, Notice, OsuCue, OsuCursor, OsuScreen, deskEventNames } from '../shared/desk'
+import type { AgendaEntity, DeskKeep, DeskQuietReason, DeskState, MusicEvent, Notice, OsuCue, OsuCursor, OsuScreen, deskEventNames } from '../shared/desk'
 import type { HelperResult } from './agenda'
 import type { OrcaReply } from '../shared/orca'
 import type { BotsKept } from './bots-state'
@@ -17,26 +17,18 @@ import type { OsuLine, OsuRead } from './osu-log'
 import type { StateKey } from './state'
 import type { NowPlaying, SenseFact } from './system'
 
-export type AskWhat = 'greet' | 'bed' | 'back' | 'osu'
+export type AskWhat = 'greet' | 'bed' | 'back'
 
 /** The files of `~/Library/Caches/zhimo-natsume` that the watchers read or write. */
 export type CacheName = 'osu-history.json' | 'focus.json' | 'cmd.log' | 'claude.log'
 
-/** What only Hammerspoon knows. */
+/** What a line may take from other watchers. */
 export interface Facts {
   events?: CalendarEvent[]
-  /** Only a sender that bypassed its cache for this bedtime request sets this. */
-  freshBed?: boolean
-  /** Internal only: the list can change while the greeting or bedtime reminder waits to speak. */
+  /** The list can change while the greeting or bedtime reminder waits to speak. */
   eventsCurrent?: () => boolean
-  /** The words about today that a bedtime line may take. */
-  tally?: string
   /** WeChat is in front late at night. */
   wechatChat?: boolean
-  /** Events of the calendar that ended while you were in osu!. */
-  missed?: string[]
-  /** A bedtime line was held back for the summary of osu!. */
-  bed?: boolean
 }
 
 /** What the watchers of reminders and events get. */
@@ -45,8 +37,6 @@ export interface Agenda {
   run: (args: string[], timeoutMs: number, done: (result: HelperResult) => void) => void
   /** The reminders and events that are done with. */
   ledger: Ledger
-  /** The sender heard that this watcher is taken over. Until then nothing is said. */
-  owned: () => boolean
   /** The permission is there, or is gone. The item is reported as taken only while it is there. */
   ready: (on: boolean) => void
   notify: (notice: Notice) => void
@@ -60,7 +50,7 @@ export interface WatchContext {
   idle: () => number
   /** When a line of this kind was said, here or by the sender. */
   saidAt: (kind: string) => number | undefined
-  /** The sender counts the keys, and the typing looks stuck. */
+  /** The typing looks stuck, as the watcher that counts the keys sees it. */
   stuck: () => boolean
   time: Scheduler
   config: () => Readonly<DeskConfig>
@@ -69,8 +59,8 @@ export interface WatchContext {
   flags: () => Flags
   locked: () => boolean
   say: (kind: string, pose: string | undefined, text: string | undefined, options?: SayOptions) => void
-  /** `undefined` when nobody answers in time, or Hammerspoon does not run. */
-  ask: (what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void, after?: { quit: boolean, wrist: boolean }) => void
+  /** `undefined` when nobody answers in time. */
+  ask: (what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void) => void
   /** Whether this kind of small action was done in the last minute. It notes this one. */
   actRecent: (kind: string) => boolean
   /** A gesture without a line, when nothing forbids it and this kind had none in the last minute. */
@@ -99,18 +89,14 @@ export interface WatchContext {
   /** A word after your click: it is said without the gate, and does not count for the hour. */
   reply: (kind: string, pose: string, text: string) => void
   cache: { read: (name: CacheName) => string | undefined, write: (name: CacheName, text: string) => void }
-  /** The stores of Hammerspoon that are not files. A change is kept here and told to it. */
+  /** Small stores that are kept over a restart. */
   kept: { get: () => Readonly<DeskKeep>, set: (patch: DeskKeep) => void }
-  /** Whether Hammerspoon runs. */
-  connected: () => boolean
-  /** Asks Hammerspoon for something that only it has. */
-  request: (what: DeskRequest) => void
   /** Puts a question into the chat of AIRI, after your click. It is not sent, and it is not logged. */
   question: (text: string) => void
   /** Tells the other watchers. */
   emit: (name: DeskEventName) => void
-  /** The words about today for the end of a bedtime line: from the watcher of the numbers, or what was answered. */
-  tally: (answered: string | undefined) => string | undefined
+  /** The words about today for the end of a bedtime line, from the watcher of the numbers. */
+  tally: () => string | undefined
   /** The lines that were held, around the end of a time in osu!. */
   catchUp: {
     pause: (seconds: number) => void
@@ -126,8 +112,6 @@ export interface WatchContext {
   music: (event: MusicEvent) => void
   /** The screen of osu!, and what happened. */
   osu: (state: { screen: OsuScreen, move: boolean, cue?: OsuCue, long?: boolean }) => void
-  /** Hammerspoon may not know yet what was taken over, so nothing is to be shown that it may show too. */
-  held: () => boolean
   /** Starts a helper of this watcher. The watcher is lost when it cannot be kept running. */
   helper: (kind: HelperKind, line: (line: string) => void) => Helper
   /** Asks `natsume-out-probe` once. */
@@ -180,15 +164,13 @@ export interface Watcher {
   auth?: (entity: AgendaEntity) => void
   /** A command by voice added to the calendar, or was refused. */
   calendarChanged?: () => void
-  /** The sender told what it is done with. */
-  ledgerChanged?: () => void
   /** Every 10 seconds, not during a game. `idle` is how long the keyboard and the pointer rest, in seconds. */
   tick?: (idle: number) => void
   /** Another application came to the front. */
   activated?: () => void
   /** A sensor reports. */
   sense?: (fact: Fact) => void
-  /** Whether Hammerspoon records you itself now. */
+  /** Whether she records you herself now. */
   mic?: (self: boolean) => void
   /** The settings changed. */
   configured?: () => void
@@ -201,11 +183,9 @@ export interface Watcher {
   main?: () => void
   /** The screen was locked, or a reason to keep quiet may have come or gone. */
   flagged?: () => void
-  /** Hammerspoon came or went. */
-  sender?: () => void
   menu?: (menu: DrawnMenu | undefined) => void
-  /** The events of the calendar, for what Hammerspoon is asked while it runs. */
-  events?: (done: (events: CalendarEvent[] | undefined, current?: () => boolean) => void, what: Exclude<AskWhat, 'osu'>) => void
+  /** The events of the calendar, for the greeting and the bedtime line. */
+  events?: (done: (events: CalendarEvent[] | undefined, current?: () => boolean) => void, what: AskWhat) => void
   /** WeChat is in front, and the line at bedtime may say so. */
   chatting?: () => boolean
   /** The displays that there are now. */

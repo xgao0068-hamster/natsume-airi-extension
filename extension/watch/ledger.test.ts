@@ -6,13 +6,13 @@ import { MAX_DONE_ENTRIES } from '../shared/desk'
 import { fingerprint, KEEP_SECONDS, Ledger } from './ledger'
 
 const ledger = (entries: DoneEntry[] = []) => {
-  const told: DoneEntry[] = []
-  const list = new Ledger({ since: 0, entries }, changed => told.push(...changed))
-  return { list, told }
+  let saves = 0
+  const list = new Ledger({ since: 0, entries }, () => saves += 1)
+  return { list, saves: () => saves }
 }
 
 describe('the numbers of the done list', () => {
-  // `ledger_spec.lua` has the same values: the two sides must name a reminder alike.
+  // The values of `ledger_spec.lua`: a list that was kept from before still names its reminders alike.
   it('are the same here and in Hammerspoon', () => {
     expect(fingerprint('r', 'A', 1800000000)).toBe('2b0dee9d')
     expect(fingerprint('e', 'ev1', 1800000300.7)).toBe('0b42f444')
@@ -22,7 +22,7 @@ describe('the numbers of the done list', () => {
 
 describe('the done list', () => {
   it('tells apart what waits from what is done', () => {
-    const { list, told } = ledger()
+    const { list, saves } = ledger()
     list.wait('00000001', 10)
     expect(list.isDone('00000001')).toBe(false)
     expect(list.get('00000001')).toEqual({ h: '00000001', t: 10, again: 10 })
@@ -30,7 +30,7 @@ describe('the done list', () => {
     expect(list.isDone('00000001')).toBe(true)
     list.wait('00000001', 30)
     expect(list.isDone('00000001')).toBe(true)
-    expect(told).toHaveLength(2)
+    expect(saves()).toBe(2)
   })
 
   it('keeps that "later" was picked', () => {
@@ -38,23 +38,6 @@ describe('the done list', () => {
     list.later('00000001', 10, 610)
     list.done('00000001', 700)
     expect(list.get('00000001')).toEqual({ h: '00000001', t: 700, snoozed: true })
-  })
-
-  it('takes the newer entry of the other side, and tells nothing back', () => {
-    const { list, told } = ledger([{ h: '00000001', t: 10, again: 10 }])
-    expect(list.merge([{ h: '00000001', t: 20 }, { h: '00000002', t: 5 }])).toBe(true)
-    expect(list.isDone('00000001')).toBe(true)
-    expect(list.merge([{ h: '00000001', t: 15, again: 15 }])).toBe(false)
-    expect(told).toEqual([])
-  })
-
-  it('does not wait again for what is done here and not yet known there', () => {
-    const { list } = ledger([{ h: '00000001', t: 10 }])
-    list.merge([{ h: '00000001', t: 20, again: 20 }])
-    expect(list.isDone('00000001')).toBe(true)
-    // A "later" that was picked after it was said is newer.
-    list.merge([{ h: '00000001', t: 30, again: 630, snoozed: true }])
-    expect(list.isDone('00000001')).toBe(false)
   })
 
   it('forgets old entries, and holds no more than one message takes', () => {

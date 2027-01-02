@@ -10,7 +10,6 @@
  * file is not logged.
  */
 import type { ListenFiles } from '../listen/messages'
-import type { SettingsEvent } from '../shared'
 import type { KeyName, KeyState, PanelFacts, PanelState } from '../settings/panel'
 import type { Get, Run } from '../settings/keys'
 import type { SettingsPath, SettingsSource, Values } from '../settings/store'
@@ -83,9 +82,6 @@ export interface SettingsActions {
   muted: (muted: boolean) => void
   /** `muted` is absent when nothing here knows the switch: without her voice, until it is chosen here. */
   local: () => { scale: number, muted?: boolean, hidden: boolean }
-  /** To Hammerspoon. `false`: it does not listen. */
-  publish: (event: SettingsEvent) => boolean
-  listening: () => boolean
   /** The settings that listening reads, at each read of the file. */
   listen?: (values: Record<string, boolean | number | string>) => void
   /** What does not match the official app that runs (see `airi-check.ts`). */
@@ -313,7 +309,7 @@ export class Settings {
     return vocabulary ? { vocabulary, ...(own ? { private: own } : {}) } : undefined
   }
 
-  /** Hammerspoon says where the file is. */
+  /** Takes the file at this place, and keeps the place. */
   setFile(path: string, read?: string): boolean {
     read ??= this.legacyPath(path)
     if (this.disposed || !validSettingsPath(path, read))
@@ -365,15 +361,6 @@ export class Settings {
     return true
   }
 
-  /**
-   * Tells a new subscriber her size, her voice switch, and whether she is shown. These are kept here: a sender
-   * that had the settings before does not tell its own again, and takes these.
-   */
-  tellLocal(): void {
-    if (this.available)
-      this.actions.publish({ event: 'local', ...this.actions.local() })
-  }
-
   /** Her size, her voice switch, or whether she is shown changed. */
   localChanged(): void {
     if (!this.available)
@@ -383,7 +370,6 @@ export class Settings {
       this.kept.hidden = local.hidden
       this.save()
     }
-    this.actions.publish({ event: 'local', ...local })
     this.push()
   }
 
@@ -481,8 +467,6 @@ export class Settings {
           if (!done)
             return
           this.keys[name] = { stored: done.ok || this.keys[name]?.stored, note: done.note, bad: !done.ok }
-          if (done.ok)
-            this.actions.publish({ event: 'keys' })
           this.push()
         }
         return
@@ -513,9 +497,6 @@ export class Settings {
         }
         return
       }
-      case 'hsPanel':
-        this.actions.publish({ event: 'panel' })
-        return
       case 'usage': {
         const { act, v } = message as Record<string, unknown>
         const usage = this.actions.usage
@@ -711,13 +692,7 @@ export class Settings {
     this.reread()
   }
 
-  /** The sender went: the watchers had its config, and take the one of the file again. */
-  senderGone(): void {
-    if (this.available)
-      this.reread({ force: true })
-  }
-
-  private reread(options: { force?: boolean, refreshListen?: boolean } = {}): void {
+  private reread(options: { refreshListen?: boolean } = {}): void {
     const file = this.kept.file
     this.enqueue(async () => {
       if (!file || !this.available || file !== this.kept.file)
@@ -729,7 +704,7 @@ export class Settings {
       if (!this.available || file !== this.kept.file)
         return
       this.actions.menuFile?.(menu)
-      if (all && (options.force || !isDeepStrictEqual(all, this.applied)))
+      if (all && !isDeepStrictEqual(all, this.applied))
         this.apply(all)
       else if (options.refreshListen && this.applied)
         this.actions.listen?.(listenValues(this.applied))
@@ -782,7 +757,6 @@ export class Settings {
       files: { settings: short(file.path), logs: short(this.deps.logsDir), ...(vocab === undefined ? {} : { vocab: short(vocab) }) },
       errors: this.errors,
       page: this.kept.page,
-      oldPanel: this.actions.listening(),
       beatStatus: this.actions.beatStatus?.(),
       airiCheck: this.actions.airiProblems?.(),
       lineAck: this.pendingLines.size ? null : this.lineWrites.ack,
