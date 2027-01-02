@@ -12,6 +12,8 @@ import CoreMediaIO
 import Darwin
 import Dispatch
 import Foundation
+import IOKit
+import IOKit.pwr_mgt
 
 private func emit(_ packet: [String: Any]) {
     do {
@@ -335,13 +337,22 @@ private final class MusicWatch: NSObject {
 
 // MARK: - Who puts out sound and who uses the microphone
 
+private let netease = "com.netease.163music"
+
 // The bundle identifiers of the processes that CoreAudio says are running output, and input, after each change.
 // A process may be a helper of an application. The system has this list since macOS 14.2: before that nothing
 // is said, and the reader does not know.
+//
+// `IsRunningOutput` and `IsRunningInput` can be read, but on macOS 27 they change without a notification
+// (measured on a Mac). So `IsRunning` is listened to, and the devices of each direction: those are to change
+// also when an application that already puts out sound starts to record (reported by another project, not
+// measured here).
 @available(macOS 14.2, *)
 private final class AudioProcessWatch {
     private var watched = Set<AudioObjectID>()
     private var last: [[String]]?
+    // Only while NetEase puts out sound.
+    private var neteaseLook: DispatchSourceTimer?
 
     init() {
         var address = audioAddress(kAudioHardwarePropertyProcessObjectList)
@@ -358,11 +369,30 @@ private final class AudioProcessWatch {
         return Array(list.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
+    // A player such as that of NetEase still "runs output" 5 seconds after a pause. What it declares to the
+    // power management says whether it plays.
+    private func neteasePlays() -> Bool {
+        var found: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&found) == kIOReturnSuccess,
+              let byProcess = found?.takeRetainedValue() as NSDictionary?
+        else { return false }
+        return byProcess.allValues.contains { value in
+            (value as? [[String: Any]] ?? []).contains {
+                ($0["AssertName"] as? String)?.contains("NetEase CloudMusic is playing music") == true
+            }
+        }
+    }
+
     private func report() {
         let current = processes()
+        let listened = [
+            audioAddress(kAudioProcessPropertyIsRunning),
+            audioAddress(kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput),
+            audioAddress(kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput),
+        ]
         for process in current where !watched.contains(process) {
-            for selector in [kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyIsRunningInput] {
-                var address = audioAddress(selector)
+            for property in listened {
+                var address = property
                 AudioObjectAddPropertyListenerBlock(process, &address, .main) { [weak self] _, _ in self?.report() }
             }
         }
@@ -381,7 +411,21 @@ private final class AudioProcessWatch {
             }
             return Array(Set(bundles).sorted().prefix(16))
         }
-        let now = [running(kAudioProcessPropertyIsRunningOutput), running(kAudioProcessPropertyIsRunningInput)]
+        var output = running(kAudioProcessPropertyIsRunningOutput)
+        if output.contains(where: { $0.hasPrefix(netease) }) {
+            if neteaseLook == nil {
+                let timer = DispatchSource.makeTimerSource(queue: .main)
+                timer.schedule(deadline: .now() + 2, repeating: 2)
+                timer.setEventHandler { [weak self] in self?.report() }
+                timer.activate()
+                neteaseLook = timer
+            }
+            if !neteasePlays() { output.removeAll { $0.hasPrefix(netease) } }
+        } else {
+            neteaseLook?.cancel()
+            neteaseLook = nil
+        }
+        let now = [output, running(kAudioProcessPropertyIsRunningInput)]
         if now == last { return }
         last = now
         emit(["kind": "audio", "output": now[0], "input": now[1]])
