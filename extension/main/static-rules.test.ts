@@ -114,6 +114,8 @@ describe('the options of the stage window', () => {
       alwaysOnTop: true,
       hasShadow: false,
       backgroundColor: '#00000000',
+      // Without it macOS pushes a window down that would pass the menu bar, and her feet with it.
+      enableLargerThanScreen: true,
     })
   })
 

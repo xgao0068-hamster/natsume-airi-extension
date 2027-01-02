@@ -9,7 +9,6 @@ import { homeBounds } from './geometry'
 import { logLine } from './ports'
 import { PRIORITY } from './triggers'
 import { raycastUse } from './usage'
-import { placeWindow } from './screen-fit'
 
 import { MENU_QUIET } from './main-layer-types'
 import { MainLayerOfficial } from './main-layer-official'
@@ -270,7 +269,7 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
         const bounds = homeBounds(this.deps.display.getWorkArea(), this.scale)
         // A body that knows its world moves her there without a jump. Without it the window goes at once.
         if (!this.supervisor || this.lastWorldKey === undefined)
-          placeWindow(window, bounds)
+          window.setBounds(bounds)
         this.supervisor?.send({ v: 1, type: 'body.home', windowX: bounds.x, windowY: bounds.y })
         this.supervisor?.send({ v: 1, type: 'body.stop' })
         return

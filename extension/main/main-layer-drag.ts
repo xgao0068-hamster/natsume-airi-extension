@@ -9,7 +9,6 @@ import { containsPoint } from './geometry'
 
 import { AIR_MOTION_INTERVAL_MS } from './main-layer-types'
 import { MainLayerReaction } from './main-layer-reaction'
-import { placeWindow } from './screen-fit'
 
 const ACTIVE_TICK_HZ = 60
 /** The pointer goes to the body process at most this often while she is held, in milliseconds. About 60 times a second. */
@@ -175,7 +174,7 @@ export abstract class MainLayerDrag extends MainLayerReaction {
     const moved = x !== frame.x || y !== frame.y
     this.dragFrame = { ...frame, x, y }
     if (moved)
-      placeWindow(window, this.dragFrame)
+      window.setBounds(this.dragFrame)
     return moved
   }
 

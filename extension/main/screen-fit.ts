@@ -1,5 +1,4 @@
 import type { Rect } from './ports'
-import type { StageWindowPort } from './stage-window'
 import { FRAME_SIZE, frameIn } from '../shared/stage-frame'
 import { containsPoint, sizeForScale, workAreaFor } from './geometry'
 
@@ -44,34 +43,4 @@ export function outlineAt(outline: Outline, from: { width: number, height: numbe
     ...(sit ? { sit: { seatY: y(sit.seatY), bottom: y(sit.bottom) } } : {}),
     ...(stride === undefined ? {} : { stride: stride * by }),
   }
-}
-
-/** The place that each window was last asked to take. */
-const asked = new WeakMap<StageWindowPort, Rect>()
-
-export function rememberPlace(window: StageWindowPort, bounds: Rect): void {
-  asked.set(window, { ...bounds })
-}
-
-/** Moves the window, and keeps where it was asked to be. */
-export function placeWindow(window: StageWindowPort, bounds: Rect): void {
-  window.setBounds(bounds)
-  rememberPlace(window, bounds)
-}
-
-export function forgetPlace(window: StageWindowPort): void {
-  asked.delete(window)
-}
-
-/**
- * Where she is meant to be. The system does not let the top of a window above the menu bar: it pushes the whole
- * window down, and the bottom edge of it is then no longer where she stands. Such a window, of the same size and
- * left side and not higher than asked, counts as being where it was asked to be.
- */
-export function placedBounds(window: StageWindowPort): Rect {
-  const now = window.getBounds()
-  const meant = asked.get(window)
-  const pushed = meant !== undefined && meant.width === now.width && meant.height === now.height
-    && meant.x === now.x && now.y >= meant.y
-  return pushed ? { ...meant } : now
 }

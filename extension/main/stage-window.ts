@@ -25,6 +25,8 @@ export const STAGE_WINDOW_OPTIONS = Object.freeze({
   fullscreenable: false,
   skipTaskbar: true,
   focusable: false,
+  // Without a frame and with this, macOS puts the window where it is asked to be, also above the menu bar.
+  enableLargerThanScreen: true,
   alwaysOnTop: true,
   acceptFirstMouse: true,
   webPreferences: Object.freeze({

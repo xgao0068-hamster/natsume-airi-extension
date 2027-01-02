@@ -5058,17 +5058,6 @@ describe('main layer: her size', () => {
 
   const BIG: Rect = { x: 1440, y: 0, width: 2560, height: 1440 }
   const bottom = (bounds: Rect) => bounds.y + bounds.height
-  /** What the window was asked to take. The system of the test pushes a window down that would pass the menu bar. */
-  const pushingDown = (t: Fixture) => {
-    const win = t.win()
-    const set = win.setBounds
-    const asked: Rect[] = []
-    win.setBounds = (bounds) => {
-      asked.push({ ...bounds })
-      set({ ...bounds, y: Math.max(30, bounds.y) })
-    }
-    return asked
-  }
   /** Notches of the wheel that follow each other, as a quick scroll does. */
   const spin = (t: Fixture, delta: number, times: number, each: () => void) => {
     for (let i = 0; i < times; i++) {
@@ -5084,16 +5073,22 @@ describe('main layer: her size', () => {
   it('stops at the largest size that fits below a menu bar, and keeps her feet on the way back (PRO-1648)', async () => {
     const area = { x: 0, y: 30, width: 1440, height: 870 }
     const t = await start({ screens: [area], screenKeys: ['a'] })
-    const asked = pushingDown(t)
+    const win = t.win()
+    const set = win.setBounds
+    let moves = 0
+    win.setBounds = (bounds) => {
+      moves += 1
+      set(bounds)
+    }
     const feet = bottom(t.win().bounds)
     const check = () => expect(bottom(t.win().bounds)).toBe(feet)
     spin(t, 1, 30, check)
     expect(t.win().bounds.height).toBe(height(1.673))
     expect(t.win().bounds.y).toBe(area.y)
     // At the top more scrolls move nothing.
-    const moves = asked.length
+    const before = moves
     spin(t, 1, 5, check)
-    expect(asked).toHaveLength(moves)
+    expect(moves).toBe(before)
     spin(t, -1, 10, check)
     expect(t.win().bounds.height).toBeLessThan(height(1.673))
   })
@@ -5102,23 +5097,6 @@ describe('main layer: her size', () => {
     const t = await start({ screens: [TALL], screenKeys: ['a'] })
     spin(t, 1, 30, () => {})
     expect(t.win().bounds.height).toBe(height(2))
-  })
-
-  // Sitting high, the top of her window is above the screen at any size, and the system pushes it down. The old code
-  // took the bottom edge of the pushed window for her feet, so the shrunk window stayed below the edge she sits on.
-  it('keeps her on the edge that she sits on when the system has pushed the window down (PRO-1648)', async () => {
-    const t = await start()
-    const asked = pushingDown(t)
-    t.children[0]!.events.onMessage(sitFrame(1, false))
-    const edge = bottom(asked.at(-1)!)
-    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
-    expect(bottom(asked.at(-1)!)).toBe(edge)
-    // What was asked for and where the window is are not the same.
-    expect(t.win().bounds.y).toBe(30)
-    expect(bottom(t.win().bounds)).toBeGreaterThan(edge)
-    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1 })
-    expect(bottom(asked.at(-1)!)).toBe(edge)
-    expect(bottom(t.win().bounds)).toBe(edge)
   })
 
   /** What the stage says of a body that it laid out in a window of this size: it fits her by the height, 2 points above the bottom. */
@@ -5177,23 +5155,6 @@ describe('main layer: her size', () => {
     const held = t.win().bounds
     t.children[0]!.events.onMessage({ ...dockFrame(seq + 1, 500), size: sizes[0] })
     expect(t.win().bounds).toEqual(held)
-  })
-
-  // The window is not where it was asked to be, and the frame is of the size before.
-  it('keeps her edge for a late frame when the system has pushed the window down (PRO-1652)', async () => {
-    const t = await start()
-    const asked = pushingDown(t)
-    tellSize(t)
-    const before = windowSizeFor(1)
-    t.children[0]!.events.onMessage(sitFrame(1, false, { size: before }))
-    const edge = bottom(asked.at(-1)!)
-    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
-    tellSize(t)
-    t.children[0]!.events.onMessage(sitFrame(2, false, { x: 290, size: before }))
-    expect(bottom(asked.at(-1)!)).toBe(edge)
-    expect(asked.at(-1)!.x + asked.at(-1)!.width / 2).toBe(290 + before.width / 2)
-    expect(t.win().bounds.y).toBe(30)
-    expect(bottom(t.win().bounds)).toBeGreaterThan(edge)
   })
 
   // The outline of one size comes when the window has the next one. The old code told the body the new window with the

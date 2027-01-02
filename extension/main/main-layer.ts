@@ -23,7 +23,6 @@ import { menuUse, Usage } from './usage'
 import type { MainLayerDeps, StartResult } from './main-layer-types'
 import { MENU_QUIET, IDLE_TICK_HZ } from './main-layer-types'
 import { MainLayerParts } from './main-layer-parts'
-import { forgetPlace, placedBounds, rememberPlace } from './screen-fit'
 
 export type { MainLayerDeps, StartResult } from './main-layer-types'
 
@@ -291,7 +290,6 @@ export class MainLayer extends MainLayerParts {
       const initial = bounds ?? this.startBounds()
       const window = this.deps.createStageWindow(initial)
       this.window = window
-      rememberPlace(window, initial)
       if (this.supervisor)
         this.useInputPanel(window)
       this.stageReady = false
@@ -343,7 +341,7 @@ export class MainLayer extends MainLayerParts {
     const aloft = this.drag.active || this.motion !== 'standing'
     let bounds: Rect | undefined
     try {
-      bounds = placedBounds(window)
+      bounds = window.getBounds()
     }
     catch {
       // The new window starts at its kept place.
@@ -629,7 +627,7 @@ export class MainLayer extends MainLayerParts {
       },
       readAiriState: async () => this.deps.readOfficialChatState?.() ?? 'unknown',
       readScale: () => this.scale,
-      readMaxScale: () => this.window && !this.window.isDestroyed() ? this.maxScaleAt(placedBounds(this.window)) : undefined,
+      readMaxScale: () => this.window && !this.window.isDestroyed() ? this.maxScaleAt(this.window.getBounds()) : undefined,
       readFalls: () => [...this.falls],
       readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
       readStageStats: () => this.readStageStats(),
@@ -757,11 +755,9 @@ export class MainLayer extends MainLayerParts {
       this.lastWorldKey = undefined
       this.sendWorld()
       this.supervisor?.send({ v: 1, type: 'body.home' })
-      if (kind === 'screens') {
-        // The system may have moved the window with its display. Her size is the one that fits there now.
-        forgetPlace(window)
+      // The system may have moved the window with its display. Her size is the one that fits there now.
+      if (kind === 'screens')
         this.followScreen()
-      }
       // She is home first, and starts awake there.
       if (kind === 'unlock')
         this.director.unlocked()

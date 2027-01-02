@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { resizeAroundFeet } from './geometry'
 import { guardClock } from './guard'
 import { errorName, logLine } from './ports'
-import { frameShift, placedBounds, placeWindow } from './screen-fit'
+import { frameShift } from './screen-fit'
 import { screenAt, ScreenSizes } from './screen-size'
 import { ScrollSize } from './scroll-size'
 
@@ -34,7 +34,7 @@ export abstract class MainLayerSize extends MainLayerPlacement {
       scale: () => this.scale,
       max: () => {
         const window = this.window
-        return window && !window.isDestroyed() ? this.maxScaleAt(placedBounds(window)) : Number.POSITIVE_INFINITY
+        return window && !window.isDestroyed() ? this.maxScaleAt(window.getBounds()) : Number.POSITIVE_INFINITY
       },
       apply: (scale) => {
         const window = this.window
@@ -74,7 +74,7 @@ export abstract class MainLayerSize extends MainLayerPlacement {
    * no room for gives the largest that fits, and does not lower a still larger size that was kept from before.
    */
   protected resizeTo(window: StageWindowPort, chosen: number): void {
-    const max = this.maxScaleAt(placedBounds(window))
+    const max = this.maxScaleAt(window.getBounds())
     this.wantedScale = chosen >= max ? Math.max(max, this.wantedScale) : chosen
     const screen = this.screenOf(window)
     if (screen !== undefined)
@@ -84,7 +84,7 @@ export abstract class MainLayerSize extends MainLayerPlacement {
 
   /** The kept size, no larger than her display has room for. */
   private fittedScale(window: StageWindowPort): number {
-    return Math.min(this.wantedScale, this.maxScaleAt(placedBounds(window)))
+    return Math.min(this.wantedScale, this.maxScaleAt(window.getBounds()))
   }
 
   /** Gives the window a new size around her feet. */
@@ -94,7 +94,7 @@ export abstract class MainLayerSize extends MainLayerPlacement {
     if (this.savedDockX !== undefined)
       this.savedDockX += frameShift(this.scale, scale)
     this.scale = scale
-    placeWindow(window, resizeAroundFeet(placedBounds(window), scale))
+    window.setBounds(resizeAroundFeet(window.getBounds(), scale))
     // A drag that runs reads the new size.
     this.dragFrame = undefined
     // The stage fits the body again in the new size and reports it. The body process hears of the new size then.
@@ -148,7 +148,7 @@ export abstract class MainLayerSize extends MainLayerPlacement {
 
   private screenOf(window: StageWindowPort): string | undefined {
     const screens = this.deps.display.getScreens?.()
-    return screens && screenAt(screens, placedBounds(window))
+    return screens && screenAt(screens, window.getBounds())
   }
 
   private get screenSizesPath(): string | undefined {

@@ -7,7 +7,7 @@ import { homeBounds, sizeForScale, workAreaFor } from './geometry'
 
 import { IDLE_TICK_HZ, AIR_MOTION_INTERVAL_MS } from './main-layer-types'
 import { MainLayerDrag } from './main-layer-drag'
-import { outlineAt, placeWindow, rememberPlace } from './screen-fit'
+import { outlineAt } from './screen-fit'
 
 /** What she says when the window under her closes, and when it throws her off. One time in three, the body process decides. */
 const LINE_CLOSE = '……掉下来了。'
@@ -23,11 +23,9 @@ export abstract class MainLayerBody extends MainLayerDrag {
     const bounds = window.getBounds()
     const x = Math.round(origin.x)
     const y = Math.round(origin.y)
-    if (x === bounds.x && y === bounds.y) {
-      rememberPlace(window, bounds)
+    if (x === bounds.x && y === bounds.y)
       return false
-    }
-    placeWindow(window, { ...bounds, x, y })
+    window.setBounds({ ...bounds, x, y })
     return true
   }
 
@@ -129,7 +127,7 @@ export abstract class MainLayerBody extends MainLayerDrag {
     this.unseen = false
     // The body does not know where it was. The window goes home on its display, and the body ticks slowly again.
     const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
-    placeWindow(window, homeBounds(area, this.scale))
+    window.setBounds(homeBounds(area, this.scale))
     this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: IDLE_TICK_HZ })
     this.lastWorldKey = undefined
     this.sendWorld()
