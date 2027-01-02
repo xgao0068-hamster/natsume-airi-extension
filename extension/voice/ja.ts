@@ -1,5 +1,5 @@
 /**
- * The Japanese form of a Chinese line. It is the port of `hammerspoon/plugins/natsume/ja.lua`: the bubble
+ * The Japanese form of a Chinese line. It is the port of `ja.lua` (tag `hammerspoon-last`): the bubble
  * stays Chinese, and the voice says this. A line with no Japanese form is not spoken.
  *
  * The ways to say one sentence, the parts of the day, and the readings of application names come from

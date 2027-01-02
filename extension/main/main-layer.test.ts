@@ -19,7 +19,6 @@ import { dirname, join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { askMoved, check } from '../../scripts/lib/hammerspoon'
 import { REPLY_LANGUAGE_RULE } from './channel-client'
 import { openControlSocket } from './control-socket'
 import { Director } from './director'
@@ -29,6 +28,7 @@ import { Player } from '../voice/player'
 import { Synth } from '../voice/synth'
 import { Voice } from '../voice/voice'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
+import { MOVED_ITEMS } from './moved'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { MainLayer } from './main-layer'
 import { LayerHost } from './revive'
@@ -139,7 +139,6 @@ afterEach(async () => {
 })
 
 interface SetupOptions {
-  owner?: string | undefined
   /** Lets her blink and do small actions by herself. */
   idle?: boolean
   /** What the system tells of its idle time. The time of day is then the clock of the test. */
@@ -163,8 +162,10 @@ interface SetupOptions {
   displayBounds?: Rect[]
   displayRates?: number[]
   openControl?: typeof openControlSocket
-  /** What the file `moved` holds. A missing value is a missing file. */
+  /** The parts that run, one on each line. A missing value is none, so that a spec tries one part alone. */
   moved?: string
+  /** Names no parts, so the layer runs what it runs on a Mac. */
+  allParts?: boolean
   /** Gives the layer a place to keep the switch of the greeting for Raycast, so it greets. */
   summon?: boolean
   /** Gives the layer the settings and their window. */
@@ -264,13 +265,8 @@ async function setup(options: SetupOptions = {}) {
     // No small actions by themselves, and always the first candidate: what a test sees stays fixed.
     performance: { idle: options.idle ?? false, random: () => 0, hour: () => 12, ...(options.idleState ? { wall: () => clock.now() } : {}) },
     ...(options.idleState ? { readIdle: () => ({ ...options.idleState! }) } : {}),
-    ownerFilePath: '/home/user/natsume/body-owner',
+    ...(options.allParts ? {} : { parts: new Set(MOVED_ITEMS.filter(item => options.moved?.split('\n').some(line => line.trim() === item))) }),
     readText: async (path) => {
-      if (path.endsWith('moved')) {
-        if (options.moved === undefined)
-          throw Object.assign(new Error('missing'), { code: 'ENOENT' })
-        return options.moved
-      }
       if (path.endsWith('placement.json')) {
         if (options.placementText === undefined)
           throw Object.assign(new Error('missing'), { code: 'ENOENT' })
@@ -278,9 +274,7 @@ async function setup(options: SetupOptions = {}) {
       }
       if (path.endsWith('places.json'))
         return options.spotsText ?? ''
-      if (options.owner === undefined && 'owner' in options)
-        throw Object.assign(new Error('missing'), { code: 'ENOENT' })
-      return options.owner ?? 'extension\n'
+      throw Object.assign(new Error('missing'), { code: 'ENOENT' })
     },
     socketPath,
     summon: options.summon
@@ -294,7 +288,6 @@ async function setup(options: SetupOptions = {}) {
         }
       : undefined,
     voice: {
-      movedPath: '/home/user/natsume/moved',
       checkAssets: async () => true,
       spawn: (handlers) => {
         const child = { sent: [] as VoiceInbound[], killed: false, events: handlers }
@@ -320,7 +313,6 @@ async function setup(options: SetupOptions = {}) {
     ...(options.listen
       ? {
           listen: {
-            movedPath: '/home/user/natsume/moved',
             checkAssets: async () => true,
             files: {
               read: async () => {
@@ -437,21 +429,40 @@ async function startReady(options: SetupOptions = {}): Promise<Fixture> {
 const sendCommand = async (path: string, command: Record<string, unknown>) => (await talk(path, `${JSON.stringify(command)}\n`, 1)).map(line => JSON.parse(line) as Record<string, unknown>)
 
 describe('main layer: start', () => {
-  it('opens no window, no socket, and hides nothing, when the file does not say extension', async () => {
-    for (const owner of ['hammerspoon\n', 'other', '']) {
-      const t = await setup({ owner })
-      expect(await t.layer.start()).toEqual({ started: false, reason: 'not-owner' })
-      expect(t.windows).toHaveLength(0)
-      expect(t.official.hides).toBe(0)
-      await expect(stat(t.socketPath)).rejects.toMatchObject({ code: 'ENOENT' })
-      expect(t.logger.lines).toHaveLength(1)
+  // Until PRO-1599 the window opened only when `body-owner` said `extension`, and each part ran only when
+  // `moved` named it. Both files were the handover from Hammerspoon. A Mac may still have them.
+  it.each([
+    ['none of them', undefined],
+    ['what the handover left behind', { 'body-owner': 'extension\n', 'moved': 'voice\nsettings\nlisten\n' }],
+    ['files that give it all back to Hammerspoon', { 'body-owner': 'hammerspoon\n', 'moved': '' }],
+  ] as const)('opens the window and starts every part, with %s on disk', async (_name, files) => {
+    const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-old-files-'))
+    cleanups.push(() => rm(folder, { recursive: true, force: true }))
+    const t = await setup({
+      allParts: true,
+      listen: true,
+      settings: {
+        statePath: join(folder, 'state.json'),
+        checkAssets: async () => true,
+        createWindow: () => ({ push: () => {}, beatStatus: () => {}, focus: () => {}, close: () => {} }),
+        run: async () => ({ code: 44, stdout: '' }),
+        get: async () => 200,
+        cacheDir: join(folder, 'tts'),
+        logsDir: join(folder, 'logs'),
+        pickApp: async () => undefined,
+      },
+    })
+    const read = t.deps.readText
+    const asked: string[] = []
+    t.deps.readText = async (path) => {
+      const name = path.slice(path.lastIndexOf('/') + 1)
+      asked.push(name)
+      return (files as Record<string, string> | undefined)?.[name] ?? read(path)
     }
-  })
-
-  it('treats a missing owner file as hammerspoon and logs one line', async () => {
-    const t = await setup({ owner: undefined })
-    expect(await t.layer.start()).toEqual({ started: false, reason: 'not-owner' })
-    expect(t.logger.lines).toEqual(['[natsume] body-owner reason=missing openWindow=false'])
+    expect(await t.layer.start()).toEqual({ started: true })
+    expect([t.windows.length, t.voices.length, t.desks.length, t.listens.length]).toEqual([1, 1, 1, 1])
+    expect(asked).not.toContain('body-owner')
+    expect(asked).not.toContain('moved')
   })
 
   it('opens no window when the stage files are missing', async () => {
@@ -1351,7 +1362,7 @@ describe('main layer: the official channel', () => {
   })
 
   it('does not start the client when the window does not open', async () => {
-    const t = await setup({ owner: 'hammerspoon', channel: true })
+    const t = await setup({ failWindow: true, channel: true })
     await t.layer.start()
     await flush()
     expect(t.sockets).toHaveLength(0)
@@ -2215,9 +2226,9 @@ describe('main layer: the times of the pointer', () => {
 // ---------------------------------------------------------------------------
 
 describe('main layer: what a stop leaves behind', () => {
-  it('writes no kept place when it did not get the body, however often it stops', async () => {
+  it('writes no kept place when its window did not open, however often it stops', async () => {
     for (let round = 0; round < 2; round += 1) {
-      const t = await setup({ owner: 'hammerspoon', placement: true, placementText: '{"v":1,"scale":1.75,"dockX":123}' })
+      const t = await setup({ failWindow: true, placement: true, placementText: '{"v":1,"scale":1.75,"dockX":123}' })
       await t.layer.start()
       await t.layer.dispose()
       expect(t.writes).toEqual([])
@@ -3009,7 +3020,7 @@ describe('her voice', () => {
     return { ...t, send, bubbles, said }
   }
 
-  it('leaves it all with Hammerspoon without the file `moved`', async () => {
+  it('has no voice when that part does not run', async () => {
     const t = await voiced(undefined)
     expect(t.voices).toHaveLength(0)
     expect(await t.send({ type: 'moved' })).toEqual({ v: 1, ok: true, moved: [] })
@@ -4045,7 +4056,6 @@ describe('main layer: the settings', () => {
       ...options,
       moved,
       settings: {
-        movedPath: '/home/user/natsume/moved',
         statePath: join(folder, 'state.json'),
         ...(saved !== undefined ? { prefsDir: folder } : {}),
         checkAssets: async () => true,
@@ -4166,18 +4176,9 @@ describe('main layer: the settings', () => {
     expect(given.requests).toHaveLength(1)
   })
 
-  it.each(['moved', 'missing page', 'page error', 'directory error', 'broken file'])('keeps beats gated after a settings failure: %s', async (failure) => {
+  it.each(['missing page', 'page error', 'directory error', 'broken file'])('keeps beats gated after a settings failure: %s', async (failure) => {
     const t = await withSettings('voice\nsettings\nmusic\nosu\n', {}, '{"motion.followBeat":false}', async (deps, folder) => {
       const settings = deps.settings!
-      if (failure === 'moved') {
-        const read = deps.readText
-        let reads = 0
-        deps.readText = async (path) => {
-          if (path === settings.movedPath && ++reads === 2)
-            throw new Error('unavailable')
-          return read(path)
-        }
-      }
       if (failure === 'missing page')
         settings.checkAssets = async () => false
       if (failure === 'page error')
@@ -4435,7 +4436,6 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
       opened: [],
       moved: `voice\nsettings\nlisten\n${watchers}`,
       settings: {
-        movedPath: '/home/user/natsume/moved',
         statePath: join(folder, 'state.json'),
         sync: prefs?.sync ? { clock: new FakeClock(), git: () => vi.fn() } : undefined,
         prefsDir,
@@ -4486,19 +4486,9 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     const before = t.listens[0]!.sent.length
     const active = () => t.listens[0]!.sent.slice(before).filter(message => message.type === 'listen.active')
     const items = ['voice', 'battery', 'settings', 'listen']
-    for (let i = 0; i < 2; i++) {
-      const reasons = await check({
-        dir: '/home/user/natsume',
-        readText: async path => path.endsWith('body-owner') ? 'extension' : 'raycast',
-        askMoved: async () => {
-          const snapshot = await askMoved(t.socketPath)
-          expect(snapshot).toEqual(items)
-          return snapshot
-        },
-      })
-      // Only a subset of the watchers is running here.
-      expect(reasons).toEqual([expect.stringContaining('这些还没归扩展')])
-    }
+    // The release commands ask this way. It must not count as the subscriber having heard.
+    for (let i = 0; i < 2; i++)
+      expect(await send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: items })
     expect(told()).toEqual([])
     expect(active()).toEqual([])
 
@@ -4721,7 +4711,6 @@ describe('main layer: when she stops by herself (PRO-1469)', () => {
     const t = await hostedReady({
       moved: 'settings\n',
       settings: {
-        movedPath: '/home/user/natsume/moved',
         statePath,
         checkAssets: async () => true,
         createWindow: () => ({ push: () => {}, beatStatus: () => {}, focus: () => {}, close: () => {} }),

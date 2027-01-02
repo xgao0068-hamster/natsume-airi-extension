@@ -633,7 +633,6 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   }
 
   const deps: Omit<HostDeps, 'clock' | 'logger'> = {
-    ownerFilePath: join(support, 'body-owner'),
     socketPath: join(support, 'natsume.sock'),
     wakeSocketPath: join(support, 'natsume-wake.sock'),
     readText: path => readFile(path, 'utf8'),
@@ -666,7 +665,6 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     },
     spawnBody,
     voice: {
-      movedPath: join(support, 'moved'),
       checkAssets: async () => await exists(voiceScript) && await exists(playerHelper),
       spawn: events => utilityChildHandle<VoiceInbound>(utilityProcess.fork(voiceScript, [], { serviceName: 'natsume-voice', stdio: 'ignore' }), events),
       settings: {
@@ -708,7 +706,6 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       },
     },
     listen: {
-      movedPath: join(support, 'moved'),
       checkAssets: async () => await exists(listenScript),
       spawn: events => utilityChildHandle<ListenInbound>(utilityProcess.fork(listenScript, [], { serviceName: 'natsume-listen', stdio: 'ignore' }), events),
       files: {
@@ -722,7 +719,6 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       reduceMotion: () => electron.systemPreferences.getAnimationSettings().prefersReducedMotion,
     },
     settings: {
-      movedPath: join(support, 'moved'),
       statePath: join(support, 'settings-state.json'),
       checkAssets: async () => await exists(settingsPage) && await exists(settingsPreload),
       createWindow: createSettingsWindow,

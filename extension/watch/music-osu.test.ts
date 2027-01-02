@@ -1,6 +1,6 @@
 /**
  * The watchers of music and osu!. The cases of `music_spec.lua` and `osu_spec.lua` for the parts that moved
- * are here (see `docs/hammerspoon-move-batch3.md`). The maps and songs are made up.
+ * are here (see `docs/hammerspoon-move-batch3.md` of the tag `hammerspoon-last`). The maps and songs are made up.
  */
 import type { DeskItem } from '../shared/desk'
 import type { OsuLine } from './osu-log'

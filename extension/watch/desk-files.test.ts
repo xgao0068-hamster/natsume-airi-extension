@@ -1,6 +1,6 @@
 /**
  * The watchers of commands, Claude Code, downloads, and screenshots. The cases are those of the Lua specs of
- * `natsume-desktop` (see `docs/hammerspoon-move-batch4.md` for the table). All names are made up.
+ * `natsume-desktop` (see `docs/hammerspoon-move-batch4.md` of the tag `hammerspoon-last` for the table). All names are made up.
  */
 import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

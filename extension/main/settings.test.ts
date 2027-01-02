@@ -47,7 +47,6 @@ async function setup(options: { text?: string } = {}) {
   let handlers: Parameters<SettingsDeps['createWindow']>[0] | undefined
   const window = { focused: 0, closed: 0, beats: [] as string[] }
   const deps: SettingsDeps = {
-    movedPath: join(folder, 'moved'),
     statePath: join(folder, 'state', 'settings-state.json'),
     checkAssets: async () => true,
     createWindow: (given): SettingsWindow => {

@@ -2,8 +2,9 @@
 
 The Raycast extension of Natsume. It asks Natsume, controls her, and runs shortcuts.
 
-It takes over the ⌘Space key when the launcher of Hammerspoon is switched off. How to hand the key over is in
-`hammerspoon/README.md` ("Who has ⌘Space").
+It takes the ⌘Space key, which the launcher of Hammerspoon had. On a Mac that still gives the key to Spotlight,
+turn off "Show Spotlight search" in System Settings (Keyboard, then Keyboard Shortcuts, then Spotlight), and set
+"Raycast Hotkey" to ⌘Space in the General settings of Raycast.
 
 It is a separate Node package (`raycast/package.json`). The pure logic is in `src/lib`; it has no
 Raycast and no React import, so the unit tests of the root project run it (`npm test` in the

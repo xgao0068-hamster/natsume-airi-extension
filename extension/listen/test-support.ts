@@ -30,7 +30,7 @@ export const luaFile = (name: string): string => readFileSync(join(LISTEN_DIR, n
 
 export const phrasesText = (): string => readFileSync(join(HERE, 'command-phrases.json'), 'utf8')
 
-/** The table of `hammerspoon/test/framework.lua`. */
+/** The table of `framework.lua` of the Lua specs (tag `hammerspoon-last`). */
 const SOUNDS: Record<string, string> = {
   xia: '夏下霞', mu: '目木沐幕', xiang: '项', mo: '末', bu: '部', fang: '方', she: '设', zhi: '置',
   wang: '网', yi: '易', yun: '云', yuan: '元', yin: '音', le: '乐', ti: '提', xing: '醒', shi: '事市', wei: '微',

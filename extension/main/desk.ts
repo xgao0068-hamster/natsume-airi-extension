@@ -135,7 +135,7 @@ export interface DeskOptions {
   watchScreens?: (callback: (ids: number[]) => void) => () => void
 }
 
-/** Which watchers the file `moved` asks for. The meal and the return share one path, so they move together. */
+/** Which watchers run for these parts. The meal and the return share one path, so they go together. */
 export function wantedItems(moved: ReadonlySet<MovedItem>): DeskItem[] {
   // Reminders and events need the card with their buttons.
   const out = deskItems.filter(item => moved.has(item) && (moved.has('choice') || (item !== 'reminders' && item !== 'calendar')))

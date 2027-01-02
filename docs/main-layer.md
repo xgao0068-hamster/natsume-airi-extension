@@ -18,7 +18,6 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `electron-adapter.ts` | The only file that calls Electron. It makes the small interfaces of `ports.ts` and `stage-window.ts` from Electron objects. |
 | `main-layer.ts` | The start order, the commands, the stage messages, and the stop. |
 | `revive.ts`, `stop-notices.ts` | The way back when the layer stopped itself, and the texts of the notifications. |
-| `body-owner.ts` | Reads the "who is the body" file. |
 | `control-socket.ts`, `line-buffer.ts` | The control socket and its line limit. |
 | `channel-client.ts` | The client of the official channel. |
 | `ask-queue.ts` | The questions of Raycast: one at a time, the others in order, their waits and their failures. |
@@ -26,8 +25,8 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `reactions.ts` | The rules for the reaction to an answer: the face table, the mouth time, the bubble text. Pure functions. |
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
 | `process-child.ts` | The same for the voice and the watch processes (`voice-child.ts`, `desk.ts`). |
-| `speech.ts`, `desk.ts`, `moved.ts` | What moved from Hammerspoon: her lines, the watchers, and the file that names them. |
-| `settings.ts` and `../settings/` | The settings: the file `settings.json`, the settings window, and the keys ([Batch 7](hammerspoon-move-settings.md)). |
+| `speech.ts`, `desk.ts`, `moved.ts` | Her lines, the watchers, and the names of the parts that the control socket tells. |
+| `settings.ts` and `../settings/` | The settings: the file `settings.json`, the settings window, and the keys. |
 | `../sync/` | The sync of the shared settings between your Macs: git runs in child processes ([settings sync](settings-sync.md)). |
 | `director.ts`, `triggers.ts`, `gestures.ts` | What she does and when: the table of triggers, the priority, and the rub and the shake of the pointer. |
 | `life/` | What she does with herself: the daily scenes, the watch of the pointer, the nap, the evening sky, the back turn after a throw, petting, fading, and her trips to other places. |
@@ -40,9 +39,8 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 
 ## Start order
 
-1. Read `~/Library/Application Support/natsume/body-owner`. Only the word `extension` goes on.
-   A missing file means `hammerspoon`. Anything else, or a file that cannot be read, also stops
-   here. One log line says why. Nothing else starts: no window, no socket, no client.
+1. Read the kept size and Dock place, and check that the built stage is there. Without it nothing else
+   starts: no window, no socket, no client.
 2. Open the stage window. It is made hidden. It is shown with `showInactive` after the stage
    says `stage.ready`, so it does not flash and does not take the focus.
 3. Hide the official character window, only after the own window is shown (see "The official
@@ -61,7 +59,7 @@ The last three of that list, a window that cannot be made, and a start that fail
 the control socket too. `revive.ts` then listens on `natsume-wake.sock` (mode 0600). It is the
 control socket code with one command that does something: `show` starts a new layer, with all failure
 counts at zero, and shows her. Raycast `show` tries that socket when nothing
-answers on `natsume.sock`. `natsume.sock` itself stays gone, so Hammerspoon takes back what was moved.
+answers on `natsume.sock`. `natsume.sock` itself stays gone, so nothing takes a stopped layer for a running one.
 
 A system notification says how to bring her back, once for each stop. A closed window makes none, because
 you may have closed it, but `show` still brings her back. A stop from the host or the quit of the app makes
@@ -167,8 +165,8 @@ with `not-ready` while her page loads.
 `open-chat` brings the official chat window to the front, as a double click on her does.
 
 `open-settings` opens the settings window. `settings-file` names the file of the settings, and `setting-set` changes
-values in it: Hammerspoon sends both once the extension has the item `settings`
-([Batch 7](hammerspoon-move-settings.md)).
+values in it: these were for a sender such as the old Hammerspoon plugins. Without them the extension uses the
+file in the folder of the shared settings.
 
 `airi-state` changes nothing and answers `{"v":1,"ok":true,"state":...}` with one word: `idle`, `answering`,
 `no-model`, `no-session`, or `unknown`. The layer reads it from the stores of the official main page
@@ -579,14 +577,13 @@ application name. A file that is missing, longer than 16 KB, or wrong has no pla
 ## The watchers
 
 The status observers of Hammerspoon (`unlock`, `sitting`, `meal`, `battery`, `net`, `game`, `apps`,
-`meeting`, `volume`, `screen`, `focus`, `music`, `osu`, `shell`, `claude`, `files`, `osuday`, `study`, `tally`) run in a utility process of their own (`extension/watch/`, built as `watch.mjs`), only when the file `moved` has one of them and
-`voice`. It is supervised apart from the body and the voice: after three failures in a row the watchers go
-back to Hammerspoon. `desk.ts` gives it what only the main process can read (idle time, lock, sleep, power,
+`meeting`, `volume`, `screen`, `focus`, `music`, `osu`, `shell`, `claude`, `files`, `osuday`, `study`, `tally`) run in a utility process of their own (`extension/watch/`, built as `watch.mjs`), and need her voice. It is supervised apart from the body and the voice: after three failures in a row the watchers
+stop. `desk.ts` gives it what only the main process can read (idle time, lock, sleep, power,
 the state of her window), shows the lines that it picks, and passes what goes to and from Hammerspoon over
 the control socket (`desk`, `desk-config`, `desk-spent`, `desk-event`, `desk-keep`, `desk-facts`, and the
 events `said`, `mark`, `ask`, `nag`, `state`, `cursor`, `study`, `use`, `request`). The log has the kind of a
-line and the reason, never its text. The behaviour is listed in `hammerspoon-move-batch2.md`,
-`hammerspoon-move-batch3.md`, `hammerspoon-move-batch4.md`, and `hammerspoon-move-batch5.md`.
+line and the reason, never its text. The tag `hammerspoon-last` has the tables of the behaviour that was moved
+(`docs/hammerspoon-move-*.md`).
 
 `shell` and `claude` follow the logs that the two hooks in `extension/hooks/` write (`log-tail.ts`). `files` follows
 `~/Downloads`, the desktop, and the folder of the screenshots (`folders.ts`), and reads the words of a
@@ -627,21 +624,18 @@ menu bar menu are drawn by `natsume-bar` (`bar.swift`), the four key combination
 (`keys.swift`; after the line `talk on` it also reports the right ⌥ key for listening, which nothing sends yet),
 and the default output device is asked through `natsume-out-probe`. The item `typing` runs a second
 `natsume-keys`, told `count on`: it says each second how many keys went down and how many delete, never which
-([the checklist](hammerspoon-move-typing.md)). The click on the line about repeated errors sends
+(the checklist is `docs/hammerspoon-move-typing.md` of the tag `hammerspoon-last`). The click on the line about repeated errors sends
 `desk.question` to the main layer, which puts it into the chat box of AIRI without sending it. The menu comes from
-Hammerspoon as `desk-menu`, and a pick goes back as the event `pick`. They are listed in
-`hammerspoon-move-menu.md`.
+a sender as `desk-menu`, and a pick goes back as the event `pick`.
 
 With the items `menu-own` and `settings`, the main layer builds the menu itself (`main/own-menu.ts`,
-`menu-items.ts`) from `context-menu.json` and the settings, and carries out a pick there. So the menu works
-without Hammerspoon. What only Hammerspoon can do is taken from its `desk-menu` while it runs. `morning` is a
-watcher of its own (`observers/morning.ts`): the second line after the greeting. See
-`hammerspoon-move-own-menu.md`.
+`menu-items.ts`) from `context-menu.json` and the settings, and carries out a pick there. What only a sender
+can do is taken from its `desk-menu` while one runs. `morning` is a
+watcher of its own (`observers/morning.ts`): the second line after the greeting.
 
 ## Her voice
 
-The voice runs in a utility process of its own (`extension/voice/`, built as `voice.mjs`), only when the
-file `moved` has `voice` (see `hammerspoon/README.md`). It is supervised apart from the body process
+The voice runs in a utility process of its own (`extension/voice/`, built as `voice.mjs`). It is supervised apart from the body process
 (`voice-child.ts`): after three failures in a row only the sound is off. The main layer starts no program
 and does no network request for these lines; `speech.ts` shows the bubble, sends the line, and moves the
 mouth. The one request of the main layer is the Japanese of an answer of the chat (see below).
@@ -683,7 +677,7 @@ meeting, and nothing while she is quiet, hidden, in a game, held, or in the air.
 the watch begins is not a call. The lines and the times are in `shared/greetings.ts`. The switch is in her
 menu, is on at first, and is kept in `raycast-greet.json` beside her other files.
 
-Her voice says a greeting only when the file `moved` has `voice`; without it there is the curtsy only. The
+Without her voice there is the curtsy only. The
 sounds of all greetings are made when the voice process starts. A sound that is not there within 400 ms is
 left out that time.
 
