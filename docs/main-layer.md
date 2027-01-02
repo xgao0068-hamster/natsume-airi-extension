@@ -643,7 +643,7 @@ every 2 seconds.
 
 A meeting is a camera in use (`natsume-sense --meeting`), or a meeting application or a browser that uses the
 microphone (`observers/meeting.ts` has the list), for 3 seconds either way. A WeChat call is WeChat using the
-microphone. Before macOS 14.2 only a camera makes a meeting, and no call is known. The log names the category
+microphone. Before macOS 14.2 only a camera makes a meeting, and no call is known. `extension.log` names the category
 of an application that begins to use the microphone (`desk-mic-app`), and the identifier of one that is in
 no list (`desk-mic-unknown`). The log of osu! is read by `osu-log.ts`. The beat of the sound comes from
 `natsume-beats` (`beats.swift`, `beats.ts`, `beat-tracker.ts`, `beat-side.ts`): the layer asks for it with `desk.beats` while a

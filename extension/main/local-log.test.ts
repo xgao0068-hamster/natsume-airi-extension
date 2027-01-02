@@ -225,6 +225,28 @@ describe('local extension log', () => {
     ].join('\n'))
   })
 
+  it('keeps which application used the microphone, and nothing that is not a category or an identifier', async () => {
+    const log = localLog(home, new MemoryLogger())
+    const note = (event: string, why: string) => log.logger.info(logLine(event, { why }), event)
+    const categories = ['zoom', 'teams', 'facetime', 'tencent-meeting', 'feishu', 'webex', 'browser', 'wechat']
+    for (const why of categories)
+      note('desk-mic-app', why)
+    const ids = ['com.example.Some_App-2', 'a'.repeat(64)]
+    for (const why of ids)
+      note('desk-mic-unknown', why)
+    for (const why of ['com.example.recorder', 'zoom EXAMPLE-private', ''])
+      note('desk-mic-app', why)
+    for (const why of ['EXAMPLE private', 'EXAMPLE\nprivate', 'zoom\n', '/Users/example/EXAMPLE.app', 'a'.repeat(65), ''])
+      note('desk-mic-unknown', why)
+    log.logger.info(logLine('desk-mic-unknown', { why: 'com.example.app', detail: 'EXAMPLE-private' }), 'desk-mic-unknown')
+    await log.flush()
+    const lines = (await readFile(path, 'utf8')).trim().split('\n').slice(1)
+    expect(lines.map(line => line.split('] ')[1])).toEqual([
+      ...categories.map(why => 'desk-mic-app why=' + why),
+      ...ids.map(why => 'desk-mic-unknown why=' + why),
+    ])
+  })
+
   it('records a supervised exit and restart without retaining the raw exit reason', async () => {
     const log = localLog(home, new MemoryLogger())
     const clock = new FakeClock()

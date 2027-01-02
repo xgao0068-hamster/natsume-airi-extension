@@ -41,7 +41,7 @@ export interface ListenOptions {
   watchPower?: (callback: (event: 'lock' | 'unlock' | 'suspend' | 'resume' | 'power') => void) => () => void
   /** What the listen process wrote to the log, for the count of use. */
   used?: (event: string, fields: Readonly<Record<string, unknown>> | undefined) => void
-  /** You are recorded now, and the microphone is held. */
+  /** You are recorded now. */
   recording: (busy: boolean) => void
   /** Stop what she says, or keep her quiet for this long. */
   quiet: (holdMs?: number) => void

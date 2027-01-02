@@ -23,7 +23,7 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.system'), event: picklist(['lock', 'unlock', 'suspend', 'resume', 'power']) }),
   /** What the main layer knows. */
   strictObject({ v: version, type: literal('desk.main'), hidden: boolean(), meeting: boolean(), dnd: boolean(), game: boolean(), fullscreen: boolean(), userHidden: optional(boolean()), unseen: optional(boolean()) }),
-  /** You are recorded now, and our own listening holds the microphone. */
+  /** You are recorded now, by our own listening. */
   strictObject({ v: version, type: literal('desk.recording'), busy: boolean() }),
   strictObject({ v: version, type: literal('desk.config'), config: deskConfigSchema }),
   strictObject({ v: version, type: literal('desk.spent'), kind: word }),
