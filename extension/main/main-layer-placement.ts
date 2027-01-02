@@ -1,9 +1,9 @@
-import type { Rect, TimerHandle } from './ports'
-import { frameIn } from '../shared/stage-frame'
-import { dockBounds, homeBounds, workAreaFor, workAreaForDock } from './geometry'
-import { encodePlacement, loadPlacement } from './placement-store'
+import type { Point, TimerHandle } from './ports'
+import { dirname, join } from 'node:path'
+import { dockFeet, homeFeet, windowAt, workAreaFor, workAreaForFeet } from './geometry'
+import { encodePlacement, loadOldPlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
-import { frameShift, maxScaleFor } from './screen-fit'
+import { maxScaleFor } from './screen-fit'
 
 import { MainLayerState } from './main-layer-state'
 
@@ -16,37 +16,40 @@ export abstract class MainLayerPlacement extends MainLayerState {
   private writtenPlacement: string | undefined
   private placementTimer: TimerHandle | undefined
 
-  /** The window on the Dock edge of its display, straight below the given place. */
-  protected dockBelow(bounds: Rect): Rect {
-    const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), bounds)
-    return dockBounds(area, this.scale, bounds.x + frameIn(bounds).x)
+  /** Her place on the Dock edge of her display, straight below the given one. */
+  protected dockBelow(feet: Point): Point {
+    const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), windowAt(feet, this.scale))
+    return dockFeet(area, this.scale, feet.x)
   }
 
-  protected startBounds(): Rect {
+  protected startFeet(): Point {
     const primary = this.deps.display.getWorkArea()
-    if (this.savedDockX === undefined)
-      return homeBounds(primary, this.scale)
-    const area = workAreaForDock(this.deps.display.getWorkAreas(), primary, this.scale, this.savedDockX, this.savedDockY)
-    return dockBounds(area, this.scale, this.savedDockX)
+    const saved = this.savedFeet
+    if (!saved)
+      return homeFeet(primary, this.scale)
+    return dockFeet(workAreaForFeet(this.deps.display.getWorkAreas(), primary, saved.x, saved.y), this.scale, saved.x)
   }
 
   protected async loadPlacement(): Promise<void> {
     const store = this.deps.placement
     if (!store)
       return
-    const saved = await loadPlacement(store.path, this.deps.readText)
+    const kept = await loadPlacement(store.path, this.deps.readText)
+    const old = kept ? undefined : await loadOldPlacement(join(dirname(store.path), 'placement.json'), this.deps.readText)
+    const saved = kept ?? old
     if (!saved)
       return
-    this.wantedScale = saved.scale
+    const { scale, footX, footY } = saved
+    this.wantedScale = scale
     const primary = this.deps.display.getWorkArea()
-    const area = saved.dockX === undefined
-      ? primary
-      : workAreaForDock(this.deps.display.getWorkAreas(), primary, saved.scale, saved.dockX, saved.dockY)
-    this.scale = Math.min(saved.scale, maxScaleFor(area.height))
-    // The file has the left side of the frame at its own size. Here it is the one at the size that is shown.
-    this.savedDockX = saved.dockX === undefined ? undefined : saved.dockX + frameShift(saved.scale, this.scale)
-    this.savedDockY = saved.dockY
-    this.writtenPlacement = encodePlacement(saved)
+    const area = footX === undefined ? primary : workAreaForFeet(this.deps.display.getWorkAreas(), primary, footX, footY)
+    this.scale = Math.min(scale, maxScaleFor(area.height))
+    this.savedFeet = footX === undefined ? undefined : { x: footX, y: footY }
+    // The place of an earlier version is written once as it is kept now.
+    if (old)
+      this.queuePlacementSave()
+    else
+      this.writtenPlacement = encodePlacement(saved)
   }
 
   protected queuePlacementSave(): void {
@@ -73,8 +76,7 @@ export abstract class MainLayerPlacement extends MainLayerState {
     if (!this.placementDirty)
       return
     this.placementDirty = false
-    const dockX = this.savedDockX === undefined ? undefined : this.savedDockX + frameShift(this.scale, this.wantedScale)
-    const text = encodePlacement({ scale: this.wantedScale, dockX, dockY: this.savedDockY })
+    const text = encodePlacement({ scale: this.wantedScale, footX: this.savedFeet?.x, footY: this.savedFeet?.y })
     if (text === this.writtenPlacement)
       return
     this.writtenPlacement = text

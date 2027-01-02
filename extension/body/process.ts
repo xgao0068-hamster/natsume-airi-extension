@@ -204,16 +204,16 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
         character.setWorld(message)
         return
       case 'body.grab':
-        character.grab(message.x, message.y, message.windowX, message.windowY)
+        character.grab(message.x, message.y, message.feetX, message.feetY)
         return
       case 'body.drag':
-        character.drag(message.x, message.y, message.windowX, message.windowY)
+        character.drag(message.x, message.y, message.feetX, message.feetY)
         return
       case 'body.release':
-        character.release(message.vx, message.vy, message.windowX, message.windowY, message.x, message.y)
+        character.release(message.vx, message.vy, message.feetX, message.feetY, message.x, message.y)
         return
       case 'body.home':
-        character.home(message.windowX, message.windowY)
+        character.home(message.feetX, message.feetY)
         return
       case 'body.go':
         character.go(message)

@@ -5,7 +5,7 @@ import type { PointerPlace } from './pointer'
 import type { BodyShape } from './stage-scene'
 
 import { LIMITS } from '../../shared/limits'
-import { frameIn } from '../../shared/stage-frame'
+import { FOOT_GAP, frameIn, outlineFromWindow } from '../../shared/stage-frame'
 import { reportFault } from './bridge'
 import { BubbleView } from './bubble'
 import { sideTowardCenter, visibleAreaInWindow } from './bubble-layout'
@@ -113,7 +113,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
   }
 
   /**
-   * Tells the main layer where the drawn body is in the window. The body process stands her feet on
+   * Tells the main layer where the drawn body is, at the size 1 from her feet. The body process stands her feet on
    * a window edge by it. A body that could not be measured gets a guess from the size of the window.
    * The seat line of the sit pose and the grip point of the carried pose go with it once the anchors are read.
    */
@@ -122,17 +122,16 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     // The size that the scene laid her out in. The window may have another one before the scene hears of it.
     const { width, height } = scene?.layoutSize ?? { width: window.innerWidth, height: window.innerHeight }
     const frame = frameIn({ width, height })
-    const rect = measured ?? { x: frame.x + frame.width * 0.2, y: height * 0.18, width: frame.width * 0.6, height: height * 0.82 - 2 }
+    const rect = measured ?? { x: frame.x + frame.width * 0.2, y: height * 0.18, width: frame.width * 0.6, height: height * 0.82 - FOOT_GAP }
     const poses = scene?.poses
     const chin = scene?.chin
     const stride = scene?.stride
-    const next = {
+    const next = outlineFromWindow({
       rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-      size: { width, height },
       ...(chin === undefined ? {} : { chin }),
       ...(stride === undefined ? {} : { stride }),
       ...(poses ? { sit: { seatY: poses.sit.seatY, bottom: poses.sit.bottom }, grip: { x: poses.grip.x, y: poses.grip.y } } : {}),
-    }
+    }, { width, height })
     if (sentFigure && JSON.stringify(sentFigure) === JSON.stringify(next))
       return
     if (bridge.send({ v: 1, type: 'stage.figure', ...next }))

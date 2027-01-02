@@ -305,22 +305,20 @@ export const stageOutboundSchema = variant('type', [
   strictObject({ v: version, type: literal('menu.open'), x: coordinate, y: coordinate }),
   strictObject({ v: version, type: literal('body.tap'), part: picklist(['head', 'face', 'body', 'skirt', 'feet']) }),
   /**
-   * The drawn body in the window, in window coordinates. The body process stands her on a window edge
-   * by it: its bottom is the sole, and its sides are the sides of the figure.
+   * The drawn body, at the size 1, with her feet at the origin (`feetIn` of `stage-frame.ts`). The body process
+   * stands her on a window edge by it: its bottom is the sole, and its sides are the sides of the figure.
    * `sit` is where the seat line and the soles are when she sits, and `grip` is the point of the carried
-   * pose that she is held by. They are in window coordinates, and they are absent until the stage has the anchors.
+   * pose that she is held by. They are absent until the stage has the anchors.
    */
   strictObject({
     v: version,
     type: literal('stage.figure'),
     rect: rectangle,
-    /** The size of the window that the stage laid her out in. All the places of this message are in it. */
-    size: optional(strictObject({ width: bounded(1, 1_000_000), height: bounded(1, 1_000_000) })),
     sit: optional(strictObject({ seatY: coordinate, bottom: coordinate })),
     grip: optional(strictObject({ x: coordinate, y: coordinate })),
-    /** The height of the chin in the window. A point above it is on her head. */
+    /** The height of the chin. A point above it is on her head. */
     chin: optional(coordinate),
-    /** How far one cycle of her step goes, in points, at the size that she is shown at. Without it she does not walk. */
+    /** How far one cycle of her step goes, at the size 1. Without it she does not walk. */
     stride: optional(bounded(1, 10_000)),
   }),
   strictObject({ v: version, type: literal('stage.fault'), message: faultText }),
@@ -373,32 +371,31 @@ export const bodyInboundSchema = variant('type', [
     tickHz: pipe(number(), integer(), minValue(1), maxValue(60)),
   }),
   /**
-   * `x` and `y` are the pointer. `windowX` and `windowY` are the top left corner of the stage window
-   * when she is picked up.
+   * `x` and `y` are the pointer. `feetX` and `feetY` are the middle of her soles when she is picked up.
    */
   strictObject({
     v: version,
     type: literal('body.grab'),
     x: coordinate,
     y: coordinate,
-    windowX: optional(coordinate),
-    windowY: optional(coordinate),
+    feetX: optional(coordinate),
+    feetY: optional(coordinate),
   }),
   /**
-   * The pointer and the stage window while she is held. The body process looks for a window to sit on by it.
-   * `x` and `y` are the pointer, `windowX` and `windowY` the top left corner of the stage window.
+   * The pointer and her place while she is held. The body process looks for a window to sit on by it.
+   * `x` and `y` are the pointer, `feetX` and `feetY` her feet.
    */
   strictObject({
     v: version,
     type: literal('body.drag'),
     x: coordinate,
     y: coordinate,
-    windowX: coordinate,
-    windowY: coordinate,
+    feetX: coordinate,
+    feetY: coordinate,
   }),
   /**
-   * The speed is the one of the pointer. The body process caps its length. `windowX` and `windowY` are the
-   * top left corner of the stage window at the release. Without them the body uses its last place.
+   * The speed is the one of the pointer. The body process caps its length. `feetX` and `feetY` are her feet
+   * at the release. Without them the body uses its last place.
    * `x` and `y` are the pointer at the release. Without them the body uses the last pointer that it got.
    */
   strictObject({
@@ -406,8 +403,8 @@ export const bodyInboundSchema = variant('type', [
     type: literal('body.release'),
     vx: velocity,
     vy: velocity,
-    windowX: optional(coordinate),
-    windowY: optional(coordinate),
+    feetX: optional(coordinate),
+    feetY: optional(coordinate),
     x: optional(coordinate),
     y: optional(coordinate),
   }),
@@ -415,8 +412,8 @@ export const bodyInboundSchema = variant('type', [
   /**
    * The place she lives in. The main layer sends it when the body process starts and again when the
    * window size, the figure, or the screen changes. The body process sends no frame before it.
-   * `windowX` and `windowY` are the top left corner of the stage window now, used when the body has no place yet.
-   * `figure` is the drawn body in window coordinates. `ownWindowId` is the number of the stage window, so
+   * `feetX` and `feetY` are her feet now, used when the body has no place yet.
+   * `figure` is the drawn body in window coordinates, for a window of `windowWidth` by `windowHeight`. `ownWindowId` is the number of the stage window, so
    * the body process can tell whether it is on the desktop in front of the user.
    * `workArea` is the work area of the main display, and `workAreas` are the work areas of all displays. The body
    * process picks the one that she is on. Without `workAreas` there is one display.
@@ -429,8 +426,8 @@ export const bodyInboundSchema = variant('type', [
     displayBounds: optional(boundedArray(rectangle, LIMITS.displays)),
     windowWidth: bounded(1, 1_000_000),
     windowHeight: bounded(1, 1_000_000),
-    windowX: coordinate,
-    windowY: coordinate,
+    feetX: coordinate,
+    feetY: coordinate,
     figure: rectangle,
     /**
      * How often each display draws, in the order of `displayBounds`, 0 when the system does not say. With it she
@@ -444,11 +441,10 @@ export const bodyInboundSchema = variant('type', [
     stride: optional(bounded(1, 10_000)),
   }),
   /**
-   * She goes to the Dock edge at once. `windowX` is the left edge of the window. Without it she keeps her place.
-   * With `windowY`, the top edge of the window, too, she goes to the Dock edge of the display of that place.
-   * Without it she stays on her display.
+   * She goes to the Dock edge at once, with her feet at `feetX`. Without it she keeps her place.
+   * With `feetY` too, she goes to the Dock edge of the display of that place. Without it she stays on her display.
    */
-  strictObject({ v: version, type: literal('body.home'), windowX: optional(coordinate), windowY: optional(coordinate) }),
+  strictObject({ v: version, type: literal('body.home'), feetX: optional(coordinate), feetY: optional(coordinate) }),
   /** A game is in front, or it is not. In a game she goes to the Dock edge and stays there. */
   strictObject({ v: version, type: literal('body.game'), on: boolean() }),
   /**
@@ -575,11 +571,9 @@ export const bodyOutboundSchema = variant('type', [
     v: version,
     type: literal('body.frame'),
     seq: sequence,
-    /** The top left corner of the stage window. */
+    /** Her feet (`feetIn` of `stage-frame.ts`). With `sitting` it is the middle of the seat line. */
     x: coordinate,
     y: coordinate,
-    /** The window size that `x` and `y` are for. The window may have another one by the time the frame arrives. */
-    size: optional(strictObject({ width: bounded(1, 1_000_000), height: bounded(1, 1_000_000) })),
     standingOn,
     /** The speed of the body in points per second. It is only present in the air. */
     vx: optional(velocity),

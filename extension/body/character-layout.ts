@@ -14,9 +14,8 @@ export function areaOf(area: { x: number, y: number, width: number, height: numb
 }
 
 /**
- * The places that the box may be on a display. The stage window stays below the top of the area, so the top of
- * the figure can go no higher than `figureTop` below it. The system does not promise this for a panel window:
- * the body process keeps it here, and the main layer keeps a dragged window below the top of the display.
+ * The places that the box may be on a display. She flies no higher than with the top of her window at the top of the
+ * area, so that the room above her head, where her bubble is, stays on the screen.
  */
 export function worldOf(area: Rect, lay: Pick<Layout, 'fig' | 'boxHeight' | 'foot' | 'figureTop'>): World {
   const left = area.x - lay.fig.l

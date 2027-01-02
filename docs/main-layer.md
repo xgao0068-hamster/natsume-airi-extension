@@ -482,11 +482,13 @@ A call to the child that gets no answer in 500 ms is dropped and logged.
 
 ## Coordinates
 
-The stage reports the pointer in screen points. A `body.frame` position is taken as the top left
-corner of the window. It carries in `size` the window size that the body process used for it: the window may have
-got another size since, and the main layer then places it around the feet by that size. A frame without `size` is
-taken to be for the size that the body process was told last. The window size is 640 x 520 points at scale 1: a frame of 360 x 520 in the middle, which
-is what the home place and the kept place on the Dock (`placement.json`) mean, and 140 points on each side.
+The stage reports the pointer in screen points. Her place goes between the processes as one point of the screen,
+the middle of her soles: `x`, `y` of a `body.frame`, and `feetX`, `feetY` of the messages to the body process. A
+sitting frame names the middle of the seat line instead. Only the main layer knows where the window goes: from that
+point and its own size of now (`windowAt` in `geometry.ts`). So a new size keeps her feet, and a message of the size
+before says the same place. The soles are 2 points above the bottom of the window at every size. The window size is
+640 x 520 points at scale 1: a frame of 360 x 520 in the middle, which is what the home place means, and 140 points
+on each side.
 
 ## Where she lives, and what is kept
 
@@ -495,34 +497,31 @@ Space. It is shown without activation and does not change the AIRI process type 
 The nonactivating input panel joins the same Spaces. Its context menu opens at the click position
 on the current display.
 
-`stage.figure` carries in `size` the window size that the stage laid her out in. The window size and the outline in
-`body.world` are of one time: when the window has another size than the outline, the main layer scales the outline to
-it (the gap below her soles stays), and does not wait for the next one. An outline without `size` goes on as it is.
+`stage.figure` gives her body at the size 1, with her feet at the origin. The main layer puts it into the window of
+the size of now, so an outline that was measured in a window of another size is as good as a new one.
 
 The main layer sends the body process `body.world` with the main work area (`workArea`), all work
 areas on multiple displays (`workAreas`), the full display rectangles (`displayBounds`), and how often each
 display draws (`displayRates`).
-It also sends the size and position of the stage (`windowWidth`, `windowHeight`, `windowX`, `windowY`),
+It also sends the size of the stage (`windowWidth`, `windowHeight`), her feet (`feetX`, `feetY`),
 the WindowServer ID (`ownWindowId`), the drawn figure (`figure`), and the seat line and soles
 (`sit`). The stage measures the figure and sit pose and sends them as `stage.figure`; the first
 message can arrive before the sit pose is loaded. The main layer sends the world when the figure
-becomes known, when its contents other than the window position change, and to each new body
+becomes known, when its contents other than her place change, and to each new body
 process. The body process sends no frame before it has a world.
 
 The body uses the bottom of each full-screen display as the floor and the work-area bottom on
 ordinary displays. On a Space switch, a seat that remains out of view after confirmation releases
 her straight to the floor below.
 
-The system does not move the window above the work area (the menu bar). So the seat line of a window near the
-top of the screen is never higher than the one of a window at the top of the work area: she sits on the board
-there, and the board is where her window can be.
+When you put her on a window near the top of the screen, the seat line is never higher than the one of a window at
+the top of the work area: she sits on the board there.
 
-`body.grab` and `body.release` carry the top left corner of the window, because the pointer alone does
-not say where she is.
+`body.grab` and `body.release` carry her feet, because the pointer alone does not say where she is.
 
 The main layer sends `body.home` when she is shown again after `hide`, when a meeting or
 do-not-disturb ends, and after a wake, an unlock, or a change of screens. She goes to the Dock edge
-and keeps her left side.
+and keeps her horizontal place.
 
 When the page of the stage dies, or cannot draw, the window is destroyed and a new one is made. If she was
 standing, it opens at the same place. If she was held, sitting, or in the air, it opens on the Dock edge
@@ -548,8 +547,8 @@ that was pressed: `stage.figure` carries the grip point of the carried pose, and
 140 ms until that point is under the pointer. After that the window keeps the distance. Without a grip point
 (the stage has not read the anchors) the window keeps the distance of the grab.
 
-While she is held, each move of the pointer goes to the body process as `body.drag` (the pointer and the top left
-corner of the window, at most every 16 ms), and the speed of the pointer goes to the stage as `held` (at most every
+While she is held, each move of the pointer goes to the body process as `body.drag` (the pointer and her feet,
+at most every 16 ms), and the speed of the pointer goes to the stage as `held` (at most every
 33 ms), which makes the body sway. The body process looks for a window to sit on and answers with `body.hint`: the
 main layer passes it to the stage as `seat.hint`, the line of the seat. A line that arrives after the drag ended is
 dropped, and `off` is always passed.
@@ -581,17 +580,18 @@ come from the events `say-close` and `say-shake`; the body process picks the one
 
 ### What is kept
 
-`~/Library/Application Support/natsume/placement.json` keeps the size and the last place she stood on
-the Dock, for example `{"v":1,"scale":1,"dockX":1080,"dockY":-260}`. The optional `dockX` is the left
-edge of the frame at the saved scale, excluding the extra room on each side. The optional `dockY` is
-the vertical center of the frame when she last stood on the Dock. A resize adjusts `dockX` to keep
-the horizontal center fixed and leaves `dockY` unchanged until she stands on the Dock again. The
-local file stores no display identifier, window number, or position on a window.
+`~/Library/Application Support/natsume/feet.json` keeps the size and the last place she stood on the Dock, for
+example `{"v":1,"scale":1,"footX":1260,"footY":900}`. `footX` and `footY` are the middle of her soles. A new size
+changes neither. The local file stores no display identifier, window number, or position on a window.
 
-At startup the frame center selects the display, including when displays are stacked. If an older file
-has only `dockX` or the center no longer falls in a work area, the layer matches horizontally, preferring
-the main display in a tie. With no match it uses the main display. It then clamps the frame horizontally
-to the chosen work area and places it on the Dock edge. Without `dockX` she starts at home.
+Without this file the layer reads `placement.json` of an earlier version, which has the left edge and the vertical
+center of her frame (`dockX`, `dockY`), and writes its place to `feet.json` once. It does not change
+`placement.json`, so an earlier version that is installed again starts at the place that it kept.
+
+At startup `footX` and `footY` select the display, including when displays are stacked: of those that have `footX`,
+the one whose work area ends nearest to `footY`. Without `footY`, or with no such display, the main display wins a
+tie. It then clamps the frame horizontally to the chosen work area and places her on its Dock edge. Without `footX`
+she starts at home.
 
 The layer writes the file one second after the last change and flushes pending changes when it stops.
 It ignores missing, invalid, or oversized files (over 1 KB). Writes are asynchronous with mode `0600`.
@@ -736,7 +736,7 @@ settings outside it is not pulled back. Nothing changes while she is held or in 
 A scroll without ⌥ is not sent. The system gives a scroll to one window only, so the panel lets the mouse
 through until the scrolls stop, and the ones after the first reach what is behind her.
 
-Each display has a size of its own in `screen-sizes.json`, mode 600. `placement.json` keeps its format, with
+Each display has a size of its own in `screen-sizes.json`, mode 600. `feet.json` keeps
 the size of the display that she is on. She takes the size of a display once she rests on it.
 
 Her window is never taller than the work area of the display that has her feet: the largest size is that

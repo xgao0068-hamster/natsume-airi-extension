@@ -1,6 +1,6 @@
 import type { BodyOutbound, StageStats } from '../shared'
 import type { PetPart } from './life/petting'
-import type { Point, Rect, TimerHandle } from './ports'
+import type { Point, TimerHandle } from './ports'
 import type { StageWindowPort } from './stage-window'
 import { stageOutboundChannel, STATS_MEASURE_MS } from '../shared'
 import type { ActionPreview } from './action-preview'
@@ -15,6 +15,7 @@ import { MouseGate } from './mouse-gate'
 import { AiriCheck } from './airi-check'
 import { OfficialWindowHider } from './official-windows'
 import { errorName, logLine } from './ports'
+import { feetOf, windowAt } from './geometry'
 import type { OwnMenu } from './own-menu'
 import type { RaycastGreeting } from './raycast-greet'
 import { BodySupervisor } from './supervisor'
@@ -23,7 +24,6 @@ import { menuUse, Usage } from './usage'
 import type { MainLayerDeps, StartResult } from './main-layer-types'
 import { MENU_QUIET, IDLE_TICK_HZ } from './main-layer-types'
 import { MainLayerParts } from './main-layer-parts'
-import { forgetPlace, placedBounds, rememberPlace } from './screen-fit'
 
 export type { MainLayerDeps, StartResult } from './main-layer-types'
 
@@ -285,13 +285,12 @@ export class MainLayer extends MainLayerParts {
   // ---------------------------------------------------------------------------
 
 
-  private openWindow(bounds?: Rect): boolean {
+  private openWindow(feet?: Point): boolean {
     const { logger, clock, display } = this.deps
     try {
-      const initial = bounds ?? this.startBounds()
-      const window = this.deps.createStageWindow(initial)
+      this.anchor = feet ?? this.startFeet()
+      const window = this.deps.createStageWindow(windowAt(this.anchor, this.scale))
       this.window = window
-      rememberPlace(window, initial)
       if (this.supervisor)
         this.useInputPanel(window)
       this.stageReady = false
@@ -341,20 +340,13 @@ export class MainLayer extends MainLayerParts {
     this.stageFailures += 1
     // Held, sitting, or in the air: the new page knows nothing of it, so she goes down to the Dock.
     const aloft = this.drag.active || this.motion !== 'standing'
-    let bounds: Rect | undefined
-    try {
-      bounds = placedBounds(window)
-    }
-    catch {
-      // The new window starts at its kept place.
-    }
+    // Before her outline is forgotten: on a seat her feet are read from it.
+    const feet = this.feet()
     this.stopDrag()
     this.roaming?.cancel()
     this.director.reset()
-    this.figure = undefined
-    this.stride = undefined
+    this.outline = undefined
     this.walking = false
-    this.chin = undefined
     this.lastWorldKey = undefined
     this.gate?.setDragging(false)
     this.gate?.stop()
@@ -377,7 +369,7 @@ export class MainLayer extends MainLayerParts {
     }
     this.lastSentVisible = undefined
     // Off the ground, the new window opens on the Dock below the old one. Else it stays where it was.
-    if (!this.openWindow(aloft && bounds ? this.dockBelow(bounds) : bounds)) {
+    if (!this.openWindow(aloft ? this.dockBelow(feet) : feet)) {
       this.giveUp()
       return
     }
@@ -436,11 +428,7 @@ export class MainLayer extends MainLayerParts {
         this.handleDrag(window, message.phase, { x: message.x, y: message.y }, message.t, message.sway)
         return
       case 'stage.figure':
-        this.figure = message.rect
-        this.figureSize = message.size
-        this.chin = message.chin
-        this.stride = message.stride
-        this.poses = { sit: message.sit, grip: message.grip }
+        this.outline = { rect: message.rect, sit: message.sit, grip: message.grip, chin: message.chin, stride: message.stride }
         this.sendWorld()
         return
       case 'menu.open':
@@ -539,10 +527,11 @@ export class MainLayer extends MainLayerParts {
 
   /** A place of the pointer over the window: a rub over her head is told apart from a move. */
   private handlePointer(local: Point): void {
-    const figure = this.figure
-    if (!figure || this.chin === undefined || this.drag.active || !this.stageReady)
+    const body = this.shape()
+    if (body?.chin === undefined || this.drag.active || !this.stageReady)
       return
-    const onHead = local.x >= figure.x && local.x <= figure.x + figure.width && local.y >= figure.y && local.y <= this.chin
+    const { rect, chin } = body
+    const onHead = local.x >= rect.x && local.x <= rect.x + rect.width && local.y >= rect.y && local.y <= chin
     this.director.pointer(local, onHead)
   }
 
@@ -629,7 +618,7 @@ export class MainLayer extends MainLayerParts {
       },
       readAiriState: async () => this.deps.readOfficialChatState?.() ?? 'unknown',
       readScale: () => this.scale,
-      readMaxScale: () => this.window && !this.window.isDestroyed() ? this.maxScaleAt(placedBounds(this.window)) : undefined,
+      readMaxScale: () => this.window && !this.window.isDestroyed() ? this.maxScaleAt(this.feet()) : undefined,
       readFalls: () => [...this.falls],
       readStageProcess: () => this.window && !this.window.isDestroyed() ? this.window.processId?.() : undefined,
       readStageStats: () => this.readStageStats(),
@@ -758,8 +747,8 @@ export class MainLayer extends MainLayerParts {
       this.sendWorld()
       this.supervisor?.send({ v: 1, type: 'body.home' })
       if (kind === 'screens') {
-        // The system may have moved the window with its display. Her size is the one that fits there now.
-        forgetPlace(window)
+        // The system moves a window with a display that goes. The body says her new place, and without one this is it.
+        this.anchor = feetOf(window.getBounds())
         this.followScreen()
       }
       // She is home first, and starts awake there.

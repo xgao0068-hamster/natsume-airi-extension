@@ -1,9 +1,11 @@
-import type { FrameOut, TripCommand, TripReport, WorldInfo } from './character'
+import type { FrameOut, TripCommand, TripReport } from './character'
 import type { WindowSnapshot } from './window-scanner'
 
 import { describe, expect, it } from 'vitest'
 
-import { createCharacter, IN_THE_WAY_SECONDS } from './character'
+import { IN_THE_WAY_SECONDS } from './character'
+import type { WorldInfo } from './window-places'
+import { createCharacter } from './window-places'
 
 // The test world of `character.test.ts`: the figure is 120 wide in a window of 200 by 300, so the middle of her
 // body is 100 from the left of the window. The floor of the box is 902, and a jump goes at most 350 points up.

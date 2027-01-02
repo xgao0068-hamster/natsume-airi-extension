@@ -32,3 +32,54 @@ export function frameIn(window: { width: number, height: number }): { x: number,
   const side = spare > 1 ? Math.min(sideRoomFor(window.height), Math.round(spare / 2)) : 0
   return { x: side, y: 0, width: window.width - 2 * side, height: window.height }
 }
+
+/** The gap below her soles in the stage window, in points. It is the same at every size. */
+export const FOOT_GAP = 2
+
+/**
+ * Where her feet are in a window of this size: the middle of her soles as she stands. A new size keeps this point
+ * of the screen, so it is what the processes tell each other of her place.
+ */
+export function feetIn(window: { width: number, height: number }): { x: number, y: number } {
+  return { x: window.width / 2, y: window.height - FOOT_GAP }
+}
+
+/** What the stage tells of her body. */
+export interface Outline {
+  rect: { x: number, y: number, width: number, height: number }
+  sit?: { seatY: number, bottom: number }
+  grip?: { x: number, y: number }
+  chin?: number
+  stride?: number
+}
+
+type Convert = (value: number) => number
+
+function convert(outline: Outline, x: Convert, y: Convert, length: Convert): Outline {
+  const { rect, sit, grip, chin, stride } = outline
+  return {
+    rect: { x: x(rect.x), y: y(rect.y), width: length(rect.width), height: length(rect.height) },
+    ...(sit ? { sit: { seatY: y(sit.seatY), bottom: y(sit.bottom) } } : {}),
+    ...(grip ? { grip: { x: x(grip.x), y: y(grip.y) } } : {}),
+    ...(chin === undefined ? {} : { chin: y(chin) }),
+    ...(stride === undefined ? {} : { stride: length(stride) }),
+  }
+}
+
+/**
+ * An outline in a window of this size, as the size 1 has it with her feet at the origin. It is rounded to a tenth,
+ * so that the same body gives the same numbers in a window of any size.
+ */
+export function outlineFromWindow(outline: Outline, window: { width: number, height: number }): Outline {
+  const feet = feetIn(window)
+  const scale = window.height / FRAME_SIZE.height
+  const length = (value: number) => Math.round(value / scale * 10) / 10
+  return convert(outline, value => length(value - feet.x), value => length(value - feet.y), length)
+}
+
+/** Where an outline of the size 1 is in a window of this size. */
+export function outlineInWindow(outline: Outline, window: { width: number, height: number }): Outline {
+  const feet = feetIn(window)
+  const scale = window.height / FRAME_SIZE.height
+  return convert(outline, value => feet.x + value * scale, value => feet.y + value * scale, value => value * scale)
+}
