@@ -29,8 +29,6 @@ function clamp(v: number, lo: number, hi: number): number {
 
 /** Extra facts from the host. */
 export interface SeatEnvironment {
-  /** Whether the front window of the screen is in a native full-screen space. */
-  frontFullscreen?: (screen: ScreenFrames) => boolean
   /**
    * The highest places that she can reach, where her window is kept below the top of the screen:
    * `head` for the top of her head while she is held, and `seat` for the seat line while she sits.
@@ -53,19 +51,11 @@ export interface Viewport extends Rect {
  * The area that the seats use. A native full-screen space and a borderless window that covers the
  * whole screen both use the full screen. Other cases use the usable area.
  */
-export function viewport(screen: ScreenFrames, windows?: readonly WindowRect[], env: SeatEnvironment = {}): Viewport & { fullscreen: boolean } {
+export function viewport(screen: ScreenFrames, windows?: readonly WindowRect[]): Viewport & { fullscreen: boolean } {
   let f = screen.frame
   const full = screen.fullFrame ?? f
-  let fullscreen = env.frontFullscreen?.(screen) ?? false
-  if (!fullscreen) {
-    for (const w of windows ?? []) {
-      if (w.opaque !== false && Math.abs(w.x - full.x) <= 1 && Math.abs(w.y - full.y) <= 1
-        && Math.abs(w.w - full.w) <= 1 && Math.abs(w.h - full.h) <= 1) {
-        fullscreen = true
-        break
-      }
-    }
-  }
+  const fullscreen = (windows ?? []).some(w => w.opaque !== false && Math.abs(w.x - full.x) <= 1 && Math.abs(w.y - full.y) <= 1
+    && Math.abs(w.w - full.w) <= 1 && Math.abs(w.h - full.h) <= 1)
   if (fullscreen)
     f = full
   return { x: f.x, y: f.y, w: f.w, h: f.h, fullscreen }

@@ -494,10 +494,8 @@ export type BodyInbound = InferOutput<typeof bodyInboundSchema>
  */
 export const FALL_REASONS = [
   'closed',
-  'minimized',
   'app-hidden',
   'window-gone',
-  'window-hidden-after-space-change',
   'space-change',
   'covered',
   'shaken',
@@ -511,7 +509,6 @@ export const FALL_REASONS = [
   'no-seat',
   'pushed',
   'windows-lost',
-  'unreadable',
   'game',
   'slid-off',
   'unknown',

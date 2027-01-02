@@ -2,14 +2,13 @@
  * Sitting on a window that she was put on by hand: the seat for the pointer, the line that shows it, and the
  * rules of the board below the top edge. The rules of the place itself are in `window-seat.ts`.
  */
-import type { Rect, WindowRect } from './geometry'
+import type { Rect } from './geometry'
 import type { FallReason } from '../shared/messages'
 import type { BodyState } from './physics'
 import type { SeatTarget, SeatWindow } from './window-seat'
 import type { CharacterPort, MoveResult, WindowTracker } from './window-tracker'
 import type { FrameEvent, CharacterDeps, HintOut, Layout, SitLayout, Her } from './character-types'
 
-import { SPACE_GONE_SECONDS } from './character-constants'
 import { hasPoint, sameRect } from './character-layout'
 import { MINW } from './ground'
 import { covers, coversMost, ownToolbar } from './window-rules'
@@ -30,12 +29,10 @@ export interface SittingHost {
   syncRate: () => void
   stopLoop: () => void
   startFall: (vx: number, vy: number, events: FrameEvent[], toFloor?: boolean, why?: string) => void
-  noticeGone: (id: number | undefined, before: readonly WindowRect[], stillGone: () => boolean) => void
-  windowGone: (id: number, before: readonly WindowRect[], after: ReadonlyMap<number, Rect>) => void
 }
 
 export function createSitting(host: SittingHost) {
-  const { her, b, deps, port, tracker, areaAt, useArea, middle, emitFrame, syncRate, stopLoop, startFall, noticeGone, windowGone } = host
+  const { her, b, deps, port, tracker, areaAt, useArea, middle, emitFrame, syncRate, stopLoop, startFall } = host
   let shownHint: string | undefined
   let seatTimer = false
 
@@ -113,9 +110,9 @@ export function createSitting(host: SittingHost) {
   // On the board: a full-screen window, or one at the top of the screen
   // ---------------------------------------------------------------------------
 
-  // A temporary layer, a menu, a notice, and a moment of wrong geometry must not drop her here. Only these do:
-  // her window is gone, it left full screen, another desktop, or one window covers half of it. Each must hold for
-  // `SETTLE_SECONDS`. Lifting her and a game take her off at once.
+  // A temporary layer, a menu, a notice, and a moment of wrong geometry must not drop her here. Only these do: it
+  // left full screen, or one window covers half of it, each for `SETTLE_SECONDS`. A window that is gone is judged
+  // in `character-watch.ts`, as under her when she stands. Lifting her and a game take her off at once.
 
   function onBoard(): boolean {
     return her.mode === 'stand' && her.ground.kind === 'window' && her.ground.board === true
@@ -128,15 +125,15 @@ export function createSitting(host: SittingHost) {
     const index = her.wins.findIndex(w => w.id === her.ground.id)
     const here = her.wins[index]
     if (!here)
-      return 'window-gone'
+      return undefined
     if (leftFullScreen(here))
       return 'left-full-screen'
     const front = her.wins.slice(0, index).filter(w => !(her.ground.fullscreen && ownToolbar(here, w)))
     return coversMost(here, front) ? 'covered' : undefined
   }
 
-  /** Follows the window under the board, and starts or ends the wait for a fall. `prevWins` is the list before this one. */
-  function watchBoard(prevWins: readonly WindowRect[]) {
+  /** Follows the window under the board, and starts or ends the wait for a fall. */
+  function watchBoard() {
     if (her.stopped || her.away || !onBoard()) {
       her.boardWait = undefined
       return
@@ -148,14 +145,11 @@ export function createSitting(host: SittingHost) {
         port.windowMoved(f, true)
       return
     }
+    // A list that changes and is still wrong does not start the wait again, and a list that is right ends it.
     if (her.boardWait)
       return
-    const wait = { prevWins }
+    const wait = {}
     her.boardWait = wait
-    const id = her.ground.id
-    if (boardTrouble() === 'window-gone')
-      noticeGone(id, prevWins, () => her.boardWait === wait && boardTrouble() === 'window-gone')
-    // A list that changes and is still wrong does not start the wait again, and a list that is right ends it.
     deps.after(SETTLE_SECONDS, () => {
       if (her.boardWait !== wait)
         return
@@ -164,20 +158,8 @@ export function createSitting(host: SittingHost) {
         return
       const why = boardTrouble()
       if (why)
-        leaveBoard(why, wait.prevWins)
+        startFall(0, 0, ['left-window'], false, why)
     })
-  }
-
-  function leaveBoard(why: FallReason, prevWins: readonly WindowRect[]) {
-    if (why !== 'window-gone')
-      return startFall(0, 0, ['left-window'], false, why)
-    if (deps.now() - her.spaceChangedAt < SPACE_GONE_SECONDS)
-      return startFall(0, 0, ['left-window'], true, 'space-change')
-    // The follower knows whether the window closed or its application hid, and says the line.
-    if (her.ground.id !== undefined)
-      windowGone(her.ground.id, prevWins, her.frames)
-    if (onBoard())
-      startFall(0, 0, ['left-window'], false, why)
   }
 
   /** The window that she may sit on and the place of the seat for the pointer and the window now, or `undefined`. */
