@@ -250,6 +250,97 @@ describe('full screen together with another reason', () => {
   })
 })
 
+describe('full screen of a quiet application', () => {
+  const terminal: Flags = { fullscreen: true, fullscreenBubble: true, appQuiet: true }
+
+  it.each(['event', 'claudeWait', 'studyDone', 'meeting', 'stuck'])('%s: may be said there, so a bubble without sound', (kind) => {
+    const t = speaker(terminal)
+    t.say(kind, { voiced: true })
+    expect(t.said).toMatchObject([{ kind, voiced: false, through: true }])
+  })
+
+  it.each(['todo', 'battery10', 'bedtime', 'back', 'osuDone'])('%s: kept until you are out of the application too', (kind) => {
+    const t = speaker(terminal)
+    t.say(kind)
+    expect(t.said).toEqual([])
+    expect(t.log).toEqual([`hold ${kind} fullscreen`])
+    // The window is small again, and the terminal is still in front.
+    t.leave(30)
+    expect(t.said).toEqual([])
+    expect(t.way.held).toBe(1)
+    t.flags.appQuiet = false
+    t.leave()
+    expect(t.kinds()).toEqual([kind])
+  })
+
+  it('keeps what may be said there with the switch off, and says it when full screen ends', () => {
+    const t = speaker({ fullscreen: true, appQuiet: true })
+    t.say('claudeWait')
+    expect(t.said).toEqual([])
+    expect(t.way.held).toBe(1)
+    t.leave()
+    expect(t.kinds()).toEqual(['claudeWait'])
+  })
+
+  const inTerminal = (options: Parameters<typeof rig>[0]) => {
+    const t = rig(options)
+    t.sense({ kind: 'front', bundle: 'com.apple.Terminal' })
+    t.main({ fullscreen: true })
+    const out = (): void => {
+      t.main()
+      t.sense({ kind: 'front', bundle: 'com.apple.finder' })
+      t.pass(10, 5)
+    }
+    return { ...t, out }
+  }
+
+  it('greets after it, and only then counts the greeting', () => {
+    const t = inTerminal({ now: at(8, 30), items: ['unlock', 'apps'] })
+    t.away(120)
+    t.pass(5, 5)
+    expect(t.said()).toEqual([])
+    expect(t.stored.state.greetDay).not.toBe('2026-11-02')
+    t.out()
+    expect(t.said()).toMatchObject([{ kind: 'greet' }])
+    expect(t.stored.state.greetDay).toBe('2026-11-02')
+  })
+
+  it('says that you are back after it', () => {
+    const t = inTerminal({ items: ['unlock', 'apps'], state: { greetDay: '2026-11-02' }, config: { backFromOut: false } })
+    t.away(31 * 60)
+    expect(t.said()).toEqual([])
+    t.out()
+    expect(t.said()).toMatchObject([{ kind: 'back' }])
+  })
+
+  it('asks about the meal after it, and only then counts the question', () => {
+    const t = inTerminal({ now: at(12, 30), items: ['unlock', 'meal', 'apps'], state: { greetDay: '2026-11-02' }, config: { backFromOut: false } })
+    t.away(31 * 60)
+    expect(t.said()).toEqual([])
+    expect(t.stored.state['meal.lunch']).toBeUndefined()
+    t.out()
+    expect(t.said()).toMatchObject([{ kind: 'meal' }])
+    expect(t.stored.state['meal.lunch']).toBe('2026-11-02')
+  })
+})
+
+describe('the catch-up while the window is still full screen', () => {
+  it.each(['meeting', 'focus', 'locked', 'away', 'hidden'] as const)('leaves the line where it is: %s', (flag) => {
+    const t = speaker({ fullscreen: true, fullscreenBubble: true, unseen: true })
+    t.say('battery10')
+    t.flags.unseen = false
+    t.flags[flag] = true
+    t.way.flush()
+    t.time.advance(10)
+    expect(t.said).toEqual([])
+    expect(t.way.held).toBe(1)
+    t.flags[flag] = false
+    t.way.flush()
+    t.time.advance(5)
+    expect(t.said).toMatchObject([{ kind: 'battery10', through: true }])
+  })
+})
+
 const WORK = 5
 
 describe('a line of once a day that full screen holds', () => {

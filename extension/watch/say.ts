@@ -10,7 +10,7 @@ import type { Notice } from '../shared/desk'
 import type { Flags, Gate, Queued } from './gate'
 import type { Lines } from './lines'
 
-import { FULLSCREEN_KEEP, mayBubble } from './fullscreen'
+import { APP_OK, FULLSCREEN_KEEP, mayBubble } from './fullscreen'
 import { KEEP, pickBacklog, queue } from './gate'
 import { WRIST } from './records'
 
@@ -355,18 +355,22 @@ export class Speaker {
       return 'wechat'
     if (flags.studying)
       return 'studying'
-    if (flags.appQuiet)
-      return 'apps'
     return flags.chatOpen ? 'chat' : undefined
   }
 
   /** Whether a kept line may be tried now. What may not stays kept: the gate would drop or keep it again. */
   private ready(item: Held): boolean {
     const flags = this.deps.flags()
+    // What the gate would refuse for one of these is dropped by a try, not kept.
+    const stopped = flags.locked || flags.hidden || flags.meeting || flags.focus
+    // As the gate: over a video without a key you are not away.
     if (flags.fullscreen)
-      return mayBubble(item.kind, flags) && !flags.unseen
+      return mayBubble(item.kind, flags) && !flags.unseen && !stopped && !(flags.away && !flags.appMore)
+    // A quiet application holds what is kept. Only what full screen held, and may be said there, goes on.
+    if (flags.appQuiet && !(item.options.fullHeld && APP_OK.has(item.kind)))
+      return false
     // It waited for the end of full screen: a lock or a meeting that came meanwhile does not lose it.
-    return item.options.fullHeld !== true || !(flags.away || flags.locked || flags.hidden || flags.meeting || flags.focus)
+    return item.options.fullHeld !== true || !(stopped || flags.away)
   }
 
   /** Says what was kept, one after the other. It is safe to call often. */

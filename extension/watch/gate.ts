@@ -8,7 +8,7 @@
  * Over `perHour` lines in one hour: the rest of the hour is quiet. The kinds of `EXEMPT` are not counted.
  */
 
-import { mayBubble } from './fullscreen'
+import { APP_OK, mayBubble } from './fullscreen'
 
 /** What she knows about this moment. It is read each time she wants to speak. */
 export interface Flags {
@@ -50,8 +50,6 @@ export const KEEP: Readonly<Record<string, number>> = Object.freeze({
 
 /** These are said first after a game. */
 const FIRST: ReadonlySet<string> = new Set(['event', 'battery10'])
-/** What is still said while a quiet application is in front. */
-const APP_OK: ReadonlySet<string> = new Set(['event', 'claudeWait', 'studyDone', 'meeting', 'stuck'])
 /** These do not wait until you stop typing. */
 const NO_WAIT: ReadonlySet<string> = new Set(['event', 'battery10', 'meeting', 'studyDone', 'act'])
 
@@ -114,8 +112,9 @@ export class Gate {
       return no('wechat')
     if (s.studying && kind !== 'studyDone')
       return no('studying')
+    // In full screen it is kept as full screen keeps it, which is more than a quiet application does.
     if (s.appQuiet && !APP_OK.has(kind))
-      return no('apps')
+      return no(s.fullscreen ? 'fullscreen' : 'apps')
     if (s.hidden)
       return no('hidden')
     if (s.locked)
