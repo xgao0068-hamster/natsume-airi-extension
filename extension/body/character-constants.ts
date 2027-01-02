@@ -18,9 +18,10 @@ export const MISSING_WINDOW_SECONDS = 0.6
 export const LOOK_DOWN_SECONDS = 0.25
 /**
  * After the button is up the system may still move the window, to an edge or a corner of the screen. A drag
- * is over when its window has not moved for this long. The animation is not measured yet.
+ * is over when its window has not moved for this long. A window that was dragged to an edge was seen to change
+ * for up to 0.65 seconds after the button was up.
  */
-export const DRAG_SETTLE_SECONDS = 0.5
+export const DRAG_SETTLE_SECONDS = 0.7
 /** The tick of the follower in the tracker. It is driven by the snapshots, not by a timer. */
 export const FRAME_HOOK_SECONDS = 1 / 30
 /** The rate of the loop is the one of the display, between these two, in Hz. */
