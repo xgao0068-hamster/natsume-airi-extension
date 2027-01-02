@@ -254,6 +254,7 @@ describe('the checks before a switch', () => {
     await f.prepare(f.first)
 
     await expect(f.switchTo(f.first)).rejects.toThrow('没有这个提交全套通过的记录')
+    expect(f.machine.lookups).toBe(2)
     expect(f.machine.events).toEqual([])
 
     const entry = await f.switchTo(f.first, { ownerApprovedSkipTests: true })

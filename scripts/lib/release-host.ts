@@ -65,7 +65,6 @@ export function readTestRuns(body: string, commit: string): TestRun {
     runs = runs.filter(run => run.head_sha === commit && run.status === 'completed' && run.conclusion !== 'cancelled' && run.conclusion !== 'skipped')
   }
   catch {
-    // A proxy can answer with a page of its own and a good status.
     return { passed: false, reason: 'GitHub 的回答读不懂' }
   }
   const latest = runs.sort((a, b) => String(b.run_started_at).localeCompare(String(a.run_started_at)))[0]
