@@ -30,6 +30,7 @@ import { Synth } from '../voice/synth'
 import { Voice } from '../voice/voice'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MOVED_ITEMS } from './moved'
+import { loadPlacement } from './placement-store'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
 import { MainLayer } from './main-layer'
 import { LayerHost } from './revive'
@@ -3670,6 +3671,15 @@ describe('main layer: trips of her own', () => {
     expect(t.sent('body.go')).toMatchObject([{ on: 'here' }])
   })
 
+  it('ends a walk for a scroll on her, and takes the new size', async () => {
+    const t = await standing()
+    await sendCommand(t.socketPath, { v: 1, type: 'walk', by: 200 })
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.trip', id: 1, phase: 'walk' })
+    t.children[0]!.events.onMessage({ v: 1, type: 'body.scroll', windowId: 4242, delta: 1, precise: false })
+    expect(t.sent('body.go-stop')).toMatchObject([{ id: 1 }])
+    expect(t.win().bounds.height).toBe(windowSizeFor(1.04).height)
+  })
+
   it('ends the trip when you send her home', async () => {
     const t = await standing()
     await sendCommand(t.socketPath, { v: 1, type: 'roam' })
@@ -4980,7 +4990,32 @@ describe('main layer: her size', () => {
     expect(t.win().bounds.height).toBe(height(1))
     waitForPlacement(t, 6)
     expect(written(t, 'screen-sizes.json')).toContain('{"screen":"b","scale":1.5}')
-    expect(written(t, 'placement.json')).toMatch(/^\{"v":1,"scale":1,"dockX":[\d.]+,"dockY":[\d.]+\}\n$/)
+    // An older version reads what was written, with the place.
+    const kept = await loadPlacement('/p', async () => written(t, 'placement.json')!)
+    expect(kept).toMatchObject({ scale: 1, dockX: expect.any(Number), dockY: expect.any(Number) })
+  })
+
+  it('changes by a scroll while quiet, and over a full-screen window', async () => {
+    const t = await start()
+    await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true })
+    t.children[0]!.events.onMessage(notch(1))
+    expect(t.win().bounds.height).toBe(height(1.04))
+    t.clock.advance(500)
+    t.children[0]!.events.onMessage({ ...dockFrame(1, 400), fullscreen: true })
+    t.children[0]!.events.onMessage(notch(1))
+    expect(t.win().bounds.height).toBe(height(1.08))
+  })
+
+  it('does not resize her when you pick her up just after she came to a display', async () => {
+    const t = await start({ sizesText: '{"v":1,"current":"a","screens":[{"screen":"b","scale":2}]}\n' })
+    standOn(t, 1, WORK_AREA)
+    t.children[0]!.events.onMessage({ ...dockFrame(2, SECOND.x + 400), y: SECOND.height - height(1) })
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: SECOND.x + 500, y: 900 })
+    t.clock.advance(400)
+    expect(t.win().bounds.height).toBe(height(1))
+    t.win().fromStage({ v: 1, type: 'drag', phase: 'end', x: SECOND.x + 500, y: 900 })
+    standOn(t, 3, SECOND)
+    expect(t.win().bounds.height).toBe(height(2))
   })
 
   it('takes the size of a display only once she rests there', async () => {
