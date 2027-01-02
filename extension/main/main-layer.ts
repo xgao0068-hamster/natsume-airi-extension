@@ -1,9 +1,8 @@
-import type { BodyInbound, BodyOutbound, ControlCommand, ControlEvent, FaceName, FacingRefusal, FallEntry, ShowBlocked, SilentReason, StageInbound, StageStats, TriggerName } from '../shared'
-import type { ControlSocket } from './control-socket'
+import type { BodyInbound, BodyOutbound, ControlCommand, FaceName, FacingRefusal, ShowBlocked, SilentReason, StageStats, TriggerName } from '../shared'
 import type { BodyState } from './director'
 import type { PetPart } from './life/petting'
 import type { AccompanyAct } from '../shared/performances'
-import type { BeatPermission, DeskQuietReason, Notice, DeskItem } from '../shared/desk'
+import type { DeskQuietReason, Notice, DeskItem } from '../shared/desk'
 import type { MovedItem } from './moved'
 import type { Point, Rect, TimerHandle } from './ports'
 import type { SummonState } from './raycast-greet'
@@ -12,7 +11,7 @@ import type { AssistantMessage } from './channel-client'
 import type { ReactionState, ReactionStep } from './reactions'
 import type { SettingsActions } from './settings'
 import type { StageWindowPort } from './stage-window'
-import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageInboundChannel, stageOutboundChannel, STATS_MEASURE_MS, TRIGGER_NAMES } from '../shared'
+import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stageOutboundChannel, STATS_MEASURE_MS, TRIGGER_NAMES } from '../shared'
 import { ACCOMPANY_ACTS, THROW_SPEED } from '../shared/performances'
 import { frameIn } from '../shared/stage-frame'
 import { Japanese } from '../voice/ja'
@@ -22,7 +21,7 @@ import { Choices } from './choice'
 import { openControlSocket } from './control-socket'
 import { Desk, isDeskCommand, POSE_TRIGGERS } from './desk'
 import { Director } from './director'
-import { DragTracker, withSway } from './drag-tracker'
+import { withSway } from './drag-tracker'
 import { containsPoint, dockBounds, homeBounds, resizeAroundFeet, sizeForScale, workAreaFor, workAreaForDock } from './geometry'
 import { createGuard, guardClock } from './guard'
 import { Accompany } from './life/accompany'
@@ -49,16 +48,13 @@ import { PRIORITY } from './triggers'
 
 import type { MainLayerDeps, StartResult } from './main-layer-types'
 import { MENU_QUIET, IDLE_TICK_HZ, AIR_MOTION_INTERVAL_MS } from './main-layer-types'
+import { MainLayerState } from './main-layer-state'
 
 export type { MainLayerDeps, StartResult } from './main-layer-types'
 
 /** What she does at a step of a turn of speech and at its end (`S.TURNS`, `S.ACTS` of `thin-shell.lua`). */
 const TURN_ACTS: Readonly<Record<string, TriggerName>> = Object.freeze({ listen_start: 'listen', listen_end: 'think', task_started: 'think', confirm_needed: 'waiting' })
 const REACT_ACTS: Readonly<Record<string, TriggerName>> = Object.freeze({ success: 'success', failure: 'failure', unclear: 'unclear' })
-/** The face that Hammerspoon sends back for an event, when its adapter is older than the extension. */
-const ECHO_FACES: Readonly<Record<ControlEvent, string>> = Object.freeze({ touch: 'shy', fell: 'surprised', shake: 'angry' })
-/** For this long after an event, that face is not taken: the extension picked its own already. */
-const ECHO_WINDOW_MS = 3000
 const HEAD_LINES = ['……别闹。', '……干什么。', '……在呢。', '嗯？', '……别摸头。'] as const
 const ACTIVE_TICK_HZ = 60
 /** The pointer goes to the body process at most this often while she is held, in milliseconds. About 60 times a second. */
@@ -70,8 +66,6 @@ const LINE_CLOSE = '……掉下来了。'
 const LINE_SHAKE = '……喂。'
 /** How much longer than the count of the stage a `stage-stats` question waits for the answer. */
 const STATS_GRACE_MS = 5000
-/** The messages for the stage that wait for it to be ready. */
-const MAX_QUEUED_STAGE_MESSAGES = 16
 /** The window is made again after a crash of its renderer at most this many times in a row. */
 const MAX_RENDERER_RESTARTS = 3
 /**
@@ -120,31 +114,20 @@ const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'texture-de
  * is shown again. `onGaveUp` hears of it. A voice, listen, or watch process that fails for good is told with a
  * notification, and the rest goes on.
  */
-export class MainLayer {
-  protected readonly guard
-  protected readonly hider: OfficialWindowHider
+export class MainLayer extends MainLayerState {
+  protected override readonly guard
+  protected override readonly hider: OfficialWindowHider
   /** What does not match the official app that runs. */
-  protected readonly airiCheck: AiriCheck
-  protected checkRunner: AiriCheckRunner | undefined
+  protected override readonly airiCheck: AiriCheck
   /** The hidden official window that was looked at last by the self-check. */
   private checkedHidden: number | undefined
-  protected window: StageWindowPort | undefined
   private chatOpening: StageWindowPort | undefined
-  protected gate: MouseGate | undefined
-  protected readonly drag = new DragTracker()
-  protected supervisor: BodySupervisor | undefined
-  protected control: ControlSocket | undefined
-  protected channel: ReturnType<typeof createChannelClient> | undefined
   /** The questions of Raycast, asked one at a time over the channel. */
   private readonly asks: AskQueue
-  protected stageReady = false
   private stageReadyTimer: TimerHandle | undefined
-  protected officialTimer: TimerHandle | undefined
   private officialSince: number | undefined
   private officialMissLogged = false
   private stopOfficialWatch: (() => void) | undefined
-  protected stopSessionGuard: (() => void) | undefined
-  protected blindTimer: TimerHandle | undefined
   private stopQuitWatch: (() => void) | undefined
   private controlOpening: Promise<void> | undefined
   private disposing: Promise<void> | undefined
@@ -157,94 +140,38 @@ export class MainLayer {
   private placementDirty = false
   /** The type of the last message of the stage, for the log of a slow one. */
   private stageMessageType = 'rejected'
-  /** The size of the window and the place that the drag asked for last. */
-  protected dragFrame: Rect | undefined
   /** A new page was made while she was off the ground. The body and the window meet on the Dock again when it is ready. */
   private returnHome = false
-  protected queued: StageInbound[] = []
-  protected wantVisible = true
   private menuRequest = 0
-  protected activeMenu?: number
   private headLine = 0
-  /** Menu quiet and games keep her visible. A game also keeps her on the Dock. */
-  protected readonly quietReasons = new Set<string>()
-  /** The reasons of the desktop watchers. A `quiet` command neither sets nor clears them. */
-  protected readonly deskQuiet = new Set<DeskQuietReason>()
-  /** What the watch process said last about the beat, for the question `beats`. */
-  protected beats: { listening: boolean, permission: BeatPermission, failed: boolean, period?: number } = { listening: false, permission: 'unknown', failed: false }
   private game = false
-  protected mouseBlockedByGame = false
-  protected resumeMouseTimer: TimerHandle | undefined
-  /** Whether Hammerspoon has her own voice muted, as it told last. */
-  protected ownMuted: boolean | undefined
-  protected lastSentVisible: boolean | undefined
-  protected scale = 1
-  /** The drawn body in the window, as the stage measured it. */
-  protected figure: { x: number, y: number, width: number, height: number } | undefined
-  protected chin: number | undefined
-  /** How far one cycle of her step goes at the size that the stage shows, in points. */
-  protected stride: number | undefined
-  /** The stage shows a walk now. */
-  protected walking = false
-  protected lastWorldKey: string | undefined
-  /** The seat line of the sit pose and the grip point of the carried pose in the window, as the stage measured them. */
-  protected poses: { sit?: { seatY: number, bottom: number }, grip?: { x: number, y: number } } = {}
-  protected motion: 'standing' | 'held' | 'sitting' | 'air' = 'standing'
-  /** She sits on the board below the top edge of a window. */
-  protected board = false
-  /** Her display shows a full-screen window. The body process tells. */
-  protected fullscreen = false
   private lastAirMotionAt = Number.NEGATIVE_INFINITY
   private lastDragReportAt = Number.NEGATIVE_INFINITY
   private lastHeldMotionAt = Number.NEGATIVE_INFINITY
-  protected savedDockX: number | undefined
-  protected savedDockY: number | undefined
   private writtenPlacement: string | undefined
   private placementTimer: TimerHandle | undefined
   private stopSystemWatch: (() => void) | undefined
   private stageFailures = 0
   private reaction: ReactionState = freshReactionState()
   private speechTimer: TimerHandle | undefined
-  /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */
-  protected speechSource: 'answer' | 'control' | undefined
-  protected readonly director: Director
+  protected override readonly director: Director
   /** What she does with a song and with osu!. */
-  protected readonly accompany: Accompany
-  protected readonly roaming: Roaming | undefined
+  protected override readonly accompany: Accompany
+  protected override readonly roaming: Roaming | undefined
   /** What she does when you call Raycast. */
-  protected readonly greeting: RaycastGreeting | undefined
+  protected override readonly greeting: RaycastGreeting | undefined
   /** The later faces of a long answer. */
   private faceTimers: TimerHandle[] = []
-  /** The echo of an event that is on the way from Hammerspoon. */
-  protected echoes: Array<{ name: string, until: number }> = []
-  protected disposed = false
-  /** The settings, when they are moved here. */
-  protected settings: Settings | undefined
-  /** The voice switch that the sender of the control socket told last. */
-  protected senderMuted: boolean | undefined
-  protected speech: Speech | undefined
-  protected reader: ChatReader | undefined
-  /** The switch "read the answers aloud". It is not known while the settings are moved and not yet read. */
-  protected readAnswers: boolean | undefined
-  /** Whether the replies of the chat are asked to be Chinese. The default of the switch is on. */
-  protected chineseReplies = true
-  protected desk: Desk | undefined
-  protected listen: Listen | undefined
   /** The `listen.*` settings as last read: the listen process starts after the settings. */
   private listenValues: Record<string, boolean | number | string> | undefined
-  protected choices: Choices | undefined
   /** The items of the menu of her head, when the extension builds it. */
-  protected readonly ownMenu: OwnMenu | undefined
+  protected override readonly ownMenu: OwnMenu | undefined
   private menuMoved = false
   /** The part `listen` runs, so the extension hears you. */
   private earsMoved = false
-  /** The part `choice` runs, and with it the card. */
-  protected cardMoved = false
-  /** The latest reasons why she left a window. They are only read with the `falls` command. */
-  protected falls: FallEntry[] = []
-  protected started = false
 
-  constructor(protected readonly deps: MainLayerDeps) {
+  constructor(deps: MainLayerDeps) {
+    super(deps)
     this.guard = createGuard({ clock: deps.clock, logger: deps.logger })
     this.asks = new AskQueue({
       clock: guardClock(deps.clock, this.guard, 'ask-timer'),
@@ -319,16 +246,6 @@ export class MainLayer {
     })
   }
 
-  /** To which side the middle of her screen is: -1 is left. */
-  protected inward(): -1 | 1 {
-    const figure = this.figureOnScreen()
-    const window = this.window
-    if (!figure || !window || window.isDestroyed())
-      return -1
-    const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), window.getBounds())
-    return figure.x + figure.width / 2 > area.x + area.width / 2 ? -1 : 1
-  }
-
   protected createGreeting(store: NonNullable<MainLayerDeps['summon']>): RaycastGreeting {
     const { clock, logger, performance } = this.deps
     return new RaycastGreeting({
@@ -395,30 +312,6 @@ export class MainLayer {
       write: file => store.writeText(store.path, encodeSpots(file)),
       log: (event, fields) => logger.info(logLine(event, fields)),
     })
-  }
-
-  /** The drawn body in screen points. */
-  protected figureOnScreen(): Rect | undefined {
-    const window = this.window
-    if (!window || window.isDestroyed() || !this.figure)
-      return undefined
-    const bounds = window.getBounds()
-    return { x: bounds.x + this.figure.x, y: bounds.y + this.figure.y, width: this.figure.width, height: this.figure.height }
-  }
-
-  /** She looks toward a place on the screen for a moment. */
-  protected lookAt(point: Point): void {
-    const figure = this.figureOnScreen()
-    if (!figure)
-      return
-    const clamp = (value: number) => Math.max(-1, Math.min(1, value))
-    const x = clamp((point.x - figure.x - figure.width / 2) / 500)
-    const y = clamp((figure.y + figure.height / 4 - point.y) / 400)
-    this.postToStage({ v: 1, type: 'gaze.set', x, y, durationMs: 900 })
-  }
-
-  get isStarted(): boolean {
-    return this.started && !this.disposed
   }
 
   async start(): Promise<StartResult> {
@@ -579,10 +472,6 @@ export class MainLayer {
     if (this.disposed)
       return
     void this.dispose().then(() => this.deps.onGaveUp?.(tell))
-  }
-
-  protected get choiceTaken(): boolean {
-    return this.cardMoved && this.speech?.taken().includes('voice') === true
   }
 
   private setChineseReplies(on: boolean): void {
@@ -1042,11 +931,6 @@ export class MainLayer {
     this.control = undefined
     await control?.close().catch(() => {})
   }
-
-  protected clearTimer(handle: TimerHandle | undefined): void {
-    if (handle !== undefined)
-      this.deps.clock.clearTimeout(handle)
-  }
   // ---------------------------------------------------------------------------
   // The window
   // ---------------------------------------------------------------------------
@@ -1254,10 +1138,6 @@ export class MainLayer {
     }
   }
 
-  protected canInteract(): boolean {
-    return this.stageReady && this.effectiveVisible() && !this.drag.active && this.motion !== 'air' && this.motion !== 'held'
-  }
-
   private openMenu(window: StageWindowPort, point: Point): void {
     const windowId = window.nativeId?.()
     if (!windowId || this.activeMenu !== undefined || !this.canInteract())
@@ -1332,15 +1212,6 @@ export class MainLayer {
     this.headLine = (this.headLine + 1) % HEAD_LINES.length
   }
 
-  /** Tells the subscriber of an event. It returns `false` when there is none. */
-  protected publish(event: ControlEvent): boolean {
-    if (!this.control?.publish(event))
-      return false
-    const now = this.deps.clock.now()
-    this.echoes = [...this.echoes.filter(echo => now < echo.until), { name: ECHO_FACES[event], until: now + ECHO_WINDOW_MS }]
-    return true
-  }
-
   /** A place of the pointer over the window: a rub over her head is told apart from a move. */
   private handlePointer(local: Point): void {
     const figure = this.figure
@@ -1348,25 +1219,6 @@ export class MainLayer {
       return
     const onHead = local.x >= figure.x && local.x <= figure.x + figure.width && local.y >= figure.y && local.y <= this.chin
     this.director.pointer(local, onHead)
-  }
-
-  /** Where the pointer is from her head, from -1 to 1 with `y` up. */
-  protected cursorFromHead(): Point | undefined {
-    const from = this.pointerFromHead()
-    const clamp = (value: number) => Math.max(-1, Math.min(1, value))
-    return from && { x: clamp(from.x / 500), y: clamp(from.y / 400) }
-  }
-
-  /** Where the pointer is from her head, in points, with `y` up. */
-  protected pointerFromHead(): Point | undefined {
-    const window = this.window
-    if (!window || window.isDestroyed() || !this.figure || this.chin === undefined)
-      return undefined
-    const bounds = window.getBounds()
-    const cursor = this.deps.display.getCursor()
-    const headX = bounds.x + this.figure.x + this.figure.width / 2
-    const headY = bounds.y + (this.figure.y + this.chin) / 2
-    return { x: cursor.x - headX, y: headY - cursor.y }
   }
 
   /** The text comes from the renderer. Only a name from the list is logged, or else the size of the text. */
@@ -1706,50 +1558,6 @@ export class MainLayer {
       this.postToStage({ v: 1, type: 'stats.measure', ms: STATS_MEASURE_MS })
     })
   }
-
-  protected postToStage(message: StageInbound): void {
-    if (message.type === 'bubble.show' || message.type === 'bubble.hide')
-      this.speech?.bubbleChanged()
-    // Her own voice is not the song: the beat is not listened for while she speaks.
-    if (message.type === 'speech.start')
-      this.desk?.holdBeats(Math.min(600_000, message.durationMs + 300))
-    else if (message.type === 'speech.stop')
-      this.desk?.holdBeats(0)
-    const window = this.window
-    if (!window || window.isDestroyed())
-      return
-    if (!this.stageReady) {
-      this.queued.push(message)
-      if (this.queued.length > MAX_QUEUED_STAGE_MESSAGES)
-        this.queued.shift()
-      return
-    }
-    const encoded = stageInboundChannel.encode(message)
-    if (!encoded.ok) {
-      this.deps.logger.warn(logLine('stage-message-refused', { reason: encoded.reason, detail: encoded.detail }))
-      return
-    }
-    window.postToStage(encoded.value)
-  }
-
-  /** A meeting or do-not-disturb hides her. A game and the switch of her menu do not. */
-  private get hiddenByQuiet(): boolean {
-    for (const reason of [...this.quietReasons, ...this.deskQuiet]) {
-      if (reason !== 'game' && reason !== MENU_QUIET)
-        return true
-    }
-    return false
-  }
-
-  /** Any quiet reason, a game too: she says nothing and shows no face. */
-  protected get quiet(): boolean {
-    return this.quietReasons.size > 0 || this.deskQuiet.size > 0
-  }
-
-  /** A quiet reason that is not a game. osu! goes on in a game, and in nothing else. */
-  protected get quietBesidesGame(): boolean {
-    return [...this.quietReasons, ...this.deskQuiet].some(reason => reason !== 'game')
-  }
   // ---------------------------------------------------------------------------
   // The reaction to the official app
   // ---------------------------------------------------------------------------
@@ -1882,10 +1690,6 @@ export class MainLayer {
     this.runReaction(steps)
     if (steps.length > 0)
       this.director.trigger('think')
-  }
-
-  protected effectiveVisible(): boolean {
-    return this.wantVisible && !this.hiddenByQuiet
   }
 
   protected applyVisibility(window: StageWindowPort): void {
@@ -2493,10 +2297,6 @@ export class MainLayer {
     this.supervisor.send(message)
   }
 
-  protected get inGame(): boolean {
-    return this.quietReasons.has('game') || this.deskQuiet.has('game') || this.accompany.inOsu
-  }
-
   /** Keep the delay here so replacing a stage cannot shorten it. */
   protected syncGameMouse(): void {
     if (!this.inGame) {
@@ -2566,11 +2366,6 @@ export class MainLayer {
     })
     // Held and in the air, she does not move to a song.
     this.accompany.refresh()
-  }
-
-  /** Quiet, a game, do-not-disturb, and hidden: the stage adds nothing of its own to a throw or to a seat. */
-  protected calmFlag(): { calm?: true } {
-    return this.quiet || !this.effectiveVisible() ? { calm: true } : {}
   }
 
   private showMotion(frame: Extract<BodyOutbound, { type: 'body.frame' }>): void {
