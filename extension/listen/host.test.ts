@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { FakeTime } from '../watch/test-support'
 import { fakeSpawn, settle } from './asr/test-support'
 import { FakeRecorder, fakeVoiceFiles, WAKE_VOCABULARY } from './ears-test-support'
-import { ALIVE_SECONDS, startHost } from './host'
+import { ALIVE_SECONDS, POLL_SECONDS, startHost } from './host'
 import { memoryFiles, VOCABULARY_PATH } from './test-support'
 
 const GRANTED = { microphone: 'granted', input: 'granted', accessibility: 'denied' }
@@ -18,8 +18,9 @@ function rig(permissions: Record<string, string> = GRANTED) {
   const recorders: FakeRecorder[] = []
   const helpers: { keys: FakeHelper[], tip: FakeHelper[] } = { keys: [], tip: [] }
   let meetingApp: (open: boolean) => void = () => {}
-  const helper = (list: FakeHelper[]) => (line: (line: string) => void, gaveUp: () => void): Helper => {
-    const item: FakeHelper = { sent: [], stopped: false, line, gaveUp }
+  let meetingAppDown: (on: boolean) => void = () => {}
+  const helper = (list: FakeHelper[]) => (line: (line: string) => void, retrying: (on: boolean) => void): Helper => {
+    const item: FakeHelper = { sent: [], stopped: false, line, retrying }
     list.push(item)
     return {
       send: text => void item.sent.push(text),
@@ -50,8 +51,9 @@ function rig(permissions: Record<string, string> = GRANTED) {
     },
     spawnKeys: helper(helpers.keys),
     spawnTip: helper(helpers.tip),
-    watchMeetingApp: (on) => {
+    watchMeetingApp: (on, retrying) => {
       meetingApp = on
+      meetingAppDown = retrying
       return () => {}
     },
     spawn: fakeSpawn().spawn,
@@ -95,14 +97,21 @@ function rig(permissions: Record<string, string> = GRANTED) {
       await settle()
     }
   }
-  return { host, time, sent, recorders, helpers, state, configure, active, pass, meetingApp: (open: boolean) => meetingApp(open) }
+  /** What the voice page shows as the state. */
+  const status = async () => {
+    host.handle({ v: 1, type: 'listen.page', message: { type: 'listenRefresh' } })
+    await settle()
+    await host.idle()
+    return state()!.page.status
+  }
+  return { host, time, sent, recorders, helpers, state, status, configure, active, pass, meetingApp: (open: boolean) => meetingApp(open), meetingAppDown: (on: boolean) => meetingAppDown(on) }
 }
 
 interface FakeHelper {
   sent: string[]
   stopped: boolean
   line: (line: string) => void
-  gaveUp: () => void
+  retrying: (on: boolean) => void
 }
 
 describe('the key and the microphone', () => {
@@ -183,31 +192,101 @@ describe('giving `listen` back', () => {
     expect(r.helpers.keys).toHaveLength(0)
   })
 
-  for (const name of ['keys', 'tip'] as const) {
-    it(`gives up when the ${name} program ended too often`, async () => {
-      const r = rig()
-      await r.configure()
-      r.active()
-      r.helpers[name][0]!.gaveUp()
-      r.time.advance(0)
-      await settle()
-      await r.host.idle()
-      expect(r.state()?.ready).toBe(false)
-      expect(r.helpers.keys[0]!.stopped).toBe(true)
-    })
-  }
+})
 
-  it('gives up when the recorder ended three times', async () => {
-    const r = rig()
+describe('a helper that ends', () => {
+  const up = async (permissions?: Record<string, string>) => {
+    const r = rig(permissions)
     await r.configure()
     r.active()
     r.meetingApp(false)
-    for (let exit = 0; exit < 3; exit++) {
+    return r
+  }
+
+  for (const [name, label] of [['keys', '按键小程序'], ['tip', '提示小程序']] as const) {
+    it(`is shown as retried for the ${name} program, and listening goes on`, async () => {
+      const r = await up()
+      r.helpers[name][0]!.retrying(true)
+      expect(await r.status()).toBe(`${label}正在重试`)
+      expect(r.state()?.ready).toBe(true)
+      expect(r.helpers.keys[0]!.stopped).toBe(false)
+      expect(r.recorders.some(recorder => recorder.running)).toBe(true)
+      r.helpers[name][0]!.retrying(false)
+      expect(await r.status()).not.toContain('重试')
+    })
+  }
+
+  it('keeps the microphone closed while the meeting watcher is away', async () => {
+    const r = await up()
+    r.meetingAppDown(true)
+    expect(r.recorders.some(recorder => recorder.running)).toBe(false)
+    expect(await r.status()).toBe('会议软件的小程序正在重试')
+    r.meetingAppDown(false)
+    r.meetingApp(false)
+    expect(r.recorders.some(recorder => recorder.running)).toBe(true)
+    expect(await r.status()).not.toContain('重试')
+  })
+
+  it('is tried again for the recorder after ten exits, and listening is back once it comes up', async () => {
+    const r = await up()
+    for (let exit = 0; exit < 10; exit++) {
       r.recorders.at(-1)!.exit()
-      await r.pass(10)
+      await r.pass(60)
     }
     await r.host.idle()
-    expect(r.state()).toMatchObject({ ready: false, why: '录音进程连着退出三次' })
-    expect(r.recorders).toHaveLength(3)
+    expect(r.recorders).toHaveLength(11)
+    expect(r.state()?.ready).toBe(true)
+    r.recorders.at(-1)!.say({ ready: 100 })
+    r.recorders.at(-1)!.say({ wakeReady: 100 })
+    expect(await r.status()).toBe('在听')
+  })
+
+  it('is not ready while the recorder says that the microphone is not permitted', async () => {
+    const permissions = { ...GRANTED }
+    const r = await up(permissions)
+    permissions.microphone = 'denied'
+    r.recorders.at(-1)!.say({ error: 'permission' })
+    await settle()
+    await r.host.idle()
+    expect(r.state()).toMatchObject({ ready: false, why: '麦克风或输入监控还没授权' })
+    expect(r.helpers.keys[0]!.stopped).toBe(true)
+    permissions.microphone = 'granted'
+    await r.pass(POLL_SECONDS)
+    await r.host.idle()
+    expect(r.state()?.ready).toBe(true)
+  })
+
+  it('shows a key program without Input Monitoring like another missing permission', async () => {
+    const permissions = { ...GRANTED }
+    const r = await up(permissions)
+    permissions.input = 'denied'
+    r.helpers.keys[0]!.line('{"permission":false}')
+    await settle()
+    await r.host.idle()
+    expect(r.state()).toMatchObject({ ready: false, why: '麦克风或输入监控还没授权' })
+    await r.pass(POLL_SECONDS)
+    expect(r.helpers.keys).toHaveLength(1)
+    permissions.input = 'granted'
+    await r.pass(POLL_SECONDS)
+    await r.host.idle()
+    expect(r.state()?.ready).toBe(true)
+    expect(r.helpers.keys).toHaveLength(2)
+  })
+
+  it('starts the key program again when it cannot listen although the permission is there', async () => {
+    const r = await up()
+    const recorders = r.recorders.length
+    r.helpers.keys[0]!.line('{"permission":false}')
+    await settle()
+    await r.host.idle()
+    expect(r.helpers.keys[0]!.stopped).toBe(true)
+    expect(await r.status()).toBe('按键小程序正在重试')
+    await r.pass(POLL_SECONDS)
+    expect(r.helpers.keys).toHaveLength(2)
+    expect(r.helpers.keys[1]!.sent).toEqual(['talk on'])
+    r.helpers.keys[1]!.line('{"permission":true}')
+    expect(await r.status()).not.toContain('重试')
+    // The microphone was not touched.
+    expect(r.recorders).toHaveLength(recorders)
   })
 })

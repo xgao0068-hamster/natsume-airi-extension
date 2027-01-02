@@ -21,6 +21,15 @@ describe('the panels of natsume-tip', () => {
     expect(source).toContain('[("copy", "复制", true), ("cancel", "取消", false)]')
   })
 
+  it('write 复制 in one step on the main thread, after what closes the panel', () => {
+    expect(source).toContain('answer(command.id, ["ok": desk.copy(command)])')
+    expect(source.match(/desk\.follow\(command\)/g)).toHaveLength(2)
+    expect(source).toContain('panel.cancelled = { desk.follow(nil) }')
+    expect(source).toContain('if name == "cancel" { self?.cancelled() }')
+    // No second process reads the old clipboard first, so nothing is left to revoke.
+    expect(source).not.toMatch(/--snapshot|cancelCopy|Process\(\)/)
+  })
+
   it('count a click that goes down and up on the same button', () => {
     expect(source).toContain('down == name')
     expect(source).not.toMatch(/\.leftMouse(?:Down|Up)/)

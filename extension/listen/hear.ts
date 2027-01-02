@@ -17,6 +17,8 @@ import { CANNOT, createActions } from './actions'
 import { mediaJudgement, openJudgement } from './rules'
 import { isRecord, trimSpace } from './text'
 
+export const HIDDEN = '提示条正在重试，这次没做。'
+
 export type Source = 'wake'
 export type TipKind = 'heard' | 'note'
 
@@ -35,6 +37,8 @@ export interface HearDeps extends Omit<ActionPorts, 'react' | 'note'> {
   time: Scheduler
   config: () => ListenConfig
   reduceMotion: () => boolean
+  /** The card cannot be shown now. */
+  hidden?: () => boolean
   /** What the vocabulary means by the name of an application. */
   alias: (name: string) => string | undefined
   skills: () => readonly Skill[]
@@ -111,7 +115,11 @@ export class Hearer {
 
   private previewThenRun(heard: string, label: string, wait: boolean, run: () => void, segment: number, source?: Source): void {
     this.cancelPending()
-    const { time, tip, turn, config, reduceMotion } = this.deps
+    const { time, tip, turn, config, reduceMotion, hidden } = this.deps
+    if (hidden?.()) {
+      this.react('failure', HIDDEN)
+      return
+    }
     const pending: Pending = {
       go: () => {
         if (this.pending !== pending)

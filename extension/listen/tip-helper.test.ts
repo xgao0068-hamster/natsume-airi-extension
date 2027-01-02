@@ -112,7 +112,7 @@ function pendingCopy() {
 }
 
 describe('manual copy lifetime', () => {
-  it('revokes the slow request, ignores its late reply and permits a fresh attempt', async () => {
+  it('gives up on a slow answer, ignores it when it comes and permits a fresh attempt', async () => {
     const { show, panel, time, sent, answer } = pendingCopy()
     const number = await show()
     const first = panel.choose(number, 'copy')
@@ -120,19 +120,31 @@ describe('manual copy lifetime', () => {
     expect(request).toMatchObject({ do: 'copy', panel: number, text: 'first\nsecond', deadline: time.now() + 3 })
     time.advance(3)
     await first
-    expect(sent.at(-2)).toEqual({ do: 'cancelCopy', id: request.id })
     expect(panel.current()?.drawing.footer.tone).toBe('error')
     const retry = panel.choose(number, 'copy')
     const next = sent.at(-1)!
     expect(next.id).not.toBe(request.id)
     time.advance(2)
-    answer({ id: request.id, count: 2 })
+    answer({ id: request.id, ok: true })
     expect(panel.current()?.copied).toBe(false)
-    answer({ id: next.id, count: 3 })
+    answer({ id: next.id, ok: true })
     await retry
     expect(panel.current()?.copied).toBe(true)
     time.advance(2)
     expect(time.pending).toBe(0)
+  })
+
+  it('says it did not copy when the helper wrote nothing, and keeps the text to try again', async () => {
+    const { show, panel, sent, answer } = pendingCopy()
+    const number = await show()
+    const copying = panel.choose(number, 'copy')
+    answer({ id: sent.at(-1)!.id, ok: false })
+    await copying
+    expect(panel.current()).toMatchObject({ text: 'first\nsecond', copied: false, drawing: { buttons: true, footer: { tone: 'error' } } })
+    const retry = panel.choose(number, 'copy')
+    answer({ id: sent.at(-1)!.id, ok: true })
+    await retry
+    expect(panel.current()?.copied).toBe(true)
   })
 
   it('does not show late success even if the timeout callback has not run yet', async () => {
@@ -140,14 +152,14 @@ describe('manual copy lifetime', () => {
     const number = await show()
     const copying = panel.choose(number, 'copy')
     time.time += 4
-    answer({ id: sent.at(-1)!.id, count: 2 })
+    answer({ id: sent.at(-1)!.id, ok: true })
     await copying
     expect(panel.current()?.drawing.footer.tone).toBe('error')
     await panel.choose(number, 'cancel')
     expect(time.pending).toBe(0)
   })
 
-  it.each(['cancel', 'replace', 'expire', 'restart', 'exit'])('ends the pending request on %s', async (action) => {
+  it.each(['cancel', 'replace', 'expire', 'restart', 'exit'])('takes no late answer after %s', async (action) => {
     const { show, panel, time, sent, answer, gaveUp } = pendingCopy()
     const number = await show()
     time.advance(29)
@@ -164,11 +176,11 @@ describe('manual copy lifetime', () => {
       answer({ ready: true })
     else
       gaveUp()
-    await copying
     if (action !== 'restart' && action !== 'exit')
       expect(sent).toContainEqual(expect.objectContaining({ do: 'pendingClose' }))
     const length = sent.length
-    answer({ id: request.id, count: 2 })
+    answer({ id: request.id, ok: true })
+    await copying
     time.advance(5)
     expect(sent).toHaveLength(length)
     expect(panel.current()?.copied).toBe(action === 'replace' ? false : undefined)
