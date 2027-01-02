@@ -62,7 +62,7 @@ export abstract class MainLayerParts extends MainLayerCommands {
           onExit: this.guard('voice-exit', events.onExit),
         }),
         settings: voice.settings,
-        bubble: (text, ttlMs) => this.postToStage({ v: 1, type: 'bubble.show', text, ...(ttlMs === undefined ? {} : { ttlMs }) }),
+        bubble: (text, ttlMs, through) => this.postToStage({ v: 1, type: 'bubble.show', text, ...(ttlMs === undefined ? {} : { ttlMs }), ...(through ? { through } : {}) }),
         mouth: (durationMs) => {
           this.listen?.speaking(durationMs)
           if (this.stageReady && !this.quiet && this.effectiveVisible())
@@ -429,6 +429,7 @@ export abstract class MainLayerParts extends MainLayerCommands {
           dnd: this.quietReasons.has('dnd'),
           game: this.quietReasons.has('game'),
           fullscreen: this.fullscreen,
+          ...(this.unseen ? { unseen: true } : {}),
         }),
         quiet: (reason, on) => this.setDeskQuiet(reason, on),
         meeting: (on) => {
@@ -484,7 +485,7 @@ export abstract class MainLayerParts extends MainLayerCommands {
             this.director.play({ face: line.face }, PRIORITY.desktop)
           // The card of an older line goes with it.
           this.choices?.close(true)
-          this.speech.own(line.text, line.japanese, line.voiced, line.aboutMeeting)
+          this.speech.own(line.text, line.japanese, line.voiced, line.aboutMeeting, line.through)
           return true
         },
         card: (ticket, offer) => {

@@ -147,6 +147,8 @@ export const stageInboundSchema = variant('type', [
     text,
     /** How long the bubble stays, in milliseconds. The stage picks a time when it is absent. */
     ttlMs: optional(pipe(number(), integer(), minValue(500), maxValue(60_000))),
+    /** A click on the bubble goes through to what is under it. */
+    through: optional(boolean()),
   }),
   strictObject({ v: version, type: literal('bubble.hide') }),
   /** The card of choices under the bubble. The bubble stays as long as the card. */
@@ -638,6 +640,8 @@ export const bodyOutboundSchema = variant('type', [
   }),
   /** The window that she is on came to the front a while ago, and it is still there. */
   strictObject({ v: version, type: literal('body.in-the-way') }),
+  /** Her window went out of sight, or is in sight again. */
+  strictObject({ v: version, type: literal('body.seen'), seen: boolean() }),
   strictObject({ v: version, type: literal('body.fault'), message: faultText }),
   /**
    * Whether the watch of `body.app-watch` runs now. `observing`: the system tells the watch when a window of

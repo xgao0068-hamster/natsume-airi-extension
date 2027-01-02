@@ -36,6 +36,8 @@ export interface WindowState {
   dnd: boolean
   game: boolean
   fullscreen: boolean
+  /** Her window is out of sight. Only `true` is said. */
+  unseen?: boolean
 }
 
 /** What she does with a line, by the name of the feedback of Hammerspoon (`S.FEEDBACKS` of `thin-shell.lua`). */
@@ -108,7 +110,7 @@ export interface DeskOptions {
   /** A pick of the menu. `true`: it was carried out here, and the sender is not told. */
   pickMenu?: (id: string, running: readonly DeskItem[]) => boolean
   /** Shows a line, and says it when it is `voiced`. `false`: she is hidden or quiet now. */
-  show: (line: { text: string, japanese?: string, voiced: boolean, trigger?: TriggerName, face?: FaceName, aboutMeeting?: boolean }) => boolean
+  show: (line: { text: string, japanese?: string, voiced: boolean, trigger?: TriggerName, face?: FaceName, aboutMeeting?: boolean, through?: boolean }) => boolean
   /** A watcher asks her to be quiet, or lets her be. */
   quiet: (reason: DeskQuietReason, on: boolean) => void
   /** Whether the watchers see a meeting, for her voice. */
@@ -508,6 +510,7 @@ export class Desk {
           ...(trigger === undefined ? {} : { trigger }),
           ...(message.pose === 'giggle' && LAUGHED.has(message.kind) ? { face: 'smile' as const } : {}),
           ...(message.kind === 'meeting' ? { aboutMeeting: true } : {}),
+          ...(message.through ? { through: true } : {}),
         })
         // Her answer to your hand is not one of the lines of the hour, which Hammerspoon counts.
         if (!shown || message.kind === 'touch') {

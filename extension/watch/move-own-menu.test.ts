@@ -156,7 +156,7 @@ describe('the second line of the morning: the days together', () => {
 describe('an event that was missed during a game', () => {
   it('is taken out of the held lines, and only its name goes on', () => {
     const time = new FakeTime(at(10))
-    const speaker = new Speaker({ time, gate: new Gate(), lines: new Lines(), flags: () => ({ game: true }), speak: () => false, emit: () => {}, log: () => {} })
+    const speaker = new Speaker({ time, gate: new Gate(), lines: new Lines(), flags: () => ({ game: true }), speak: () => false, emit: () => {}, notify: () => {}, log: () => {} })
     speaker.say('event', 'agenda', '十分钟后：组会。', { key: 'a', expire: at(10, 30), title: '组会' })
     speaker.say('event', 'agenda', '十分钟后：答辩。', { key: 'b', expire: at(12), title: '答辩' })
     time.advance(3600)

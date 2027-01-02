@@ -134,6 +134,8 @@ export const deskConfigEntries = {
   noticeErrors: optional(count),
   /** `desktop.noticeTyping`: whether the keys are counted. */
   noticeTyping: optional(boolean()),
+  /** `desktop.fullscreenBubble`: what is urgent comes up in full screen, without sound. */
+  fullscreenBubble: optional(boolean()),
   /** `desktop.lineOverrides`: key to new text, `-` for off. */
   lineOverrides: optional(record(short, pipe(string(), maxLength(300)))),
 }

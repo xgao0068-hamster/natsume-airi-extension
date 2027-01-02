@@ -19,7 +19,7 @@ export const SNOOZE_SECONDS = 5 * 60
 export const LATE_SECONDS = 10 * 60
 export const CARD_SECONDS = 60
 const POLL_SECONDS = 1
-const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'chat'])
+const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'chat', 'fullscreen'])
 
 const mark = (event: AgendaEvent): string => fingerprint('e', event.id, event.start)
 const expiration = (event: AgendaEvent): number => event.end ?? event.start - 60

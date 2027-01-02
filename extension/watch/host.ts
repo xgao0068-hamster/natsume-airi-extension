@@ -23,6 +23,7 @@ import type { OsuRead } from './osu-log'
 import type { NowPlaying } from './system'
 
 import { deskItems } from '../shared/desk'
+import { PRESENTERS } from './fullscreen'
 import { Gate } from './gate'
 import { Ledger } from './ledger'
 import { Lines } from './lines'
@@ -122,6 +123,8 @@ export class Host {
   private own: Own = { ...NO_OWN }
   private idle: number | undefined
   private screenLocked = false
+  /** The bundle of the application in front, when a watcher looks at it. */
+  private front = ''
   private locked = false
   private lockAt: number | undefined
   private cancelWake: (() => void) | undefined
@@ -157,6 +160,7 @@ export class Host {
       flags: () => this.flags(),
       speak: () => this.config.speak,
       emit: line => this.emit(line),
+      notify: notice => deps.send({ v: 1, type: 'desk.notify', ...notice }),
       log: (event, fields) => deps.send({ v: 1, type: 'desk.log', event, ...fields }),
     })
     this.applyConfig()
@@ -363,6 +367,8 @@ export class Host {
   }
 
   sense(fact: Fact): void {
+    if (fact.kind === 'front')
+      this.front = fact.bundle ?? ''
     const before = this.running.length
     this.each(watcher => watcher.sense?.(fact))
     // A watcher that could not see before can now.
@@ -438,6 +444,9 @@ export class Host {
       locked: this.locked,
       away: !this.locked && idle >= 300,
       fullscreen: main.fullscreen,
+      fullscreenBubble: this.config.fullscreenBubble,
+      presenting: PRESENTERS.has(this.front),
+      unseen: main.unseen === true,
       busy: hs.busy || hs.chatOpen || main.held,
       chatOpen: hs.chatOpen,
       typing: this.config.waitTyping && idle < 2,
@@ -468,7 +477,8 @@ export class Host {
     }
     if (before.chatOpen && !after.chatOpen)
       this.deps.time.after(2, () => this.speaker.flush())
-    if ((before.wechat && !after.wechat) || (before.appQuiet && !after.appQuiet) || (before.studying && !after.studying))
+    if ((before.wechat && !after.wechat) || (before.appQuiet && !after.appQuiet) || (before.studying && !after.studying)
+      || (before.fullscreen && !after.fullscreen))
       this.speaker.flush()
   }
 

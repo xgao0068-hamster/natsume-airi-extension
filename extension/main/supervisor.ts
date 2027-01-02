@@ -36,6 +36,7 @@ export interface SupervisorOptions {
   onTrip?: (message: Extract<BodyOutbound, { type: 'body.trip' }>) => void
   /** The window that she is on came to the front a while ago. */
   onInTheWay?: () => void
+  onSeen?: (seen: boolean) => void
   /** Whether the watch of Raycast runs now, and whether the system tells it of its windows. */
   onAppWatch?: (running: boolean, observing?: boolean) => void
   /** The panel of Raycast came, with its middle. */
@@ -231,6 +232,8 @@ export class BodySupervisor {
       this.options.onTrip?.(message)
     if (message.type === 'body.in-the-way')
       this.options.onInTheWay?.()
+    if (message.type === 'body.seen')
+      this.options.onSeen?.(message.seen)
     if (message.type === 'body.app-watch')
       this.options.onAppWatch?.(message.running, message.observing)
     if (message.type === 'body.panel')

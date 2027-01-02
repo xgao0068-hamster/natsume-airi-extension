@@ -23,7 +23,7 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.tick'), idle: pipe(number(), minValue(0)), locked: boolean() }),
   strictObject({ v: version, type: literal('desk.system'), event: picklist(['lock', 'unlock', 'suspend', 'resume', 'power']) }),
   /** What the main layer knows. `held`: the sender may not know yet what was taken over, so she waits. */
-  strictObject({ v: version, type: literal('desk.main'), hidden: boolean(), meeting: boolean(), dnd: boolean(), game: boolean(), fullscreen: boolean(), held: boolean(), userHidden: optional(boolean()) }),
+  strictObject({ v: version, type: literal('desk.main'), hidden: boolean(), meeting: boolean(), dnd: boolean(), game: boolean(), fullscreen: boolean(), held: boolean(), userHidden: optional(boolean()), unseen: optional(boolean()) }),
   /** What Hammerspoon knows. `connected: false` clears it. */
   strictObject({ v: version, type: literal('desk.hs'), connected: boolean(), ...deskFlagEntries }),
   strictObject({ v: version, type: literal('desk.config'), config: deskConfigSchema }),
@@ -80,6 +80,8 @@ export const watchOutboundSchema = variant('type', [
     card: optional(strictObject({ ticket: cardTicket, items: choiceListSchema, ttlMs: cardTtl })),
     /** The notification that takes the place of the line when her window cannot show it. */
     fallback: optional(strictObject(noticeEntries)),
+    /** A click on the bubble goes through to what is under it: it is up over a full-screen window. */
+    through: optional(boolean()),
   }),
   /** A notification in place of a line. */
   strictObject({ v: version, type: literal('desk.notify'), ...noticeEntries }),

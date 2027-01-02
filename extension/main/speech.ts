@@ -66,7 +66,7 @@ export interface SpeechOptions {
   /** Its process failed for good. */
   gaveUp?: () => void
   settings?: { read: () => Promise<string>, write: (text: string) => Promise<void> }
-  bubble: (text: string, ttlMs?: number) => void
+  bubble: (text: string, ttlMs?: number, through?: boolean) => void
   mouth: (durationMs: number) => void
   stopMouth: () => void
   publish: (event: VoiceEvent) => void
@@ -271,10 +271,13 @@ export class Speech {
   /**
    * A line that she says by herself. It is aloud only when nothing that the sender knows forbids it.
    * `aboutMeeting`: one of her two lines about a meeting, which may be spoken in it.
+   * `through`: a click on the bubble of a line without sound goes through it.
    */
-  own(text: string, japanese: string | undefined, voiced: boolean, aboutMeeting = false): void {
+  own(text: string, japanese: string | undefined, voiced: boolean, aboutMeeting = false, through = false): void {
     if (voiced && !this.settings.muted && !this.recording && (aboutMeeting || !this.inMeeting))
       this.line(text, japanese, 0, undefined, aboutMeeting)
+    else if (through)
+      this.options.bubble(text, undefined, true)
     else
       this.options.bubble(text)
   }

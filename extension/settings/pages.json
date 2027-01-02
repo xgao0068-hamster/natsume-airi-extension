@@ -165,6 +165,7 @@
           "desktop.perHour",
           "desktop.speak",
           "desktop.waitTyping",
+          "desktop.fullscreenBubble",
           "desktop.focus",
           {
             "block": "desktop.focusHelp"
