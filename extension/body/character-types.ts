@@ -218,10 +218,8 @@ export type Mode = 'stand' | 'held' | 'air'
 
 export interface DragWatch {
   id: number
-  first: Rect
-  confirmed: boolean
-  lastChange: number
-  token: object
+  /** When the button was seen up, or when the window moved last after that. */
+  releasedAt?: number
 }
 
 /**

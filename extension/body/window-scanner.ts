@@ -3,7 +3,7 @@ import type { InferOutput } from 'valibot'
 import { spawn } from 'node:child_process'
 import { performance } from 'node:perf_hooks'
 import process from 'node:process'
-import { finite, integer, maxValue, minValue, number, pipe, strictObject } from 'valibot'
+import { boolean, finite, integer, maxValue, minValue, number, pipe, strictObject } from 'valibot'
 
 import { LineBuffer } from '../main/line-buffer'
 import { boundedArray, defineChannel } from '../shared/codec'
@@ -38,14 +38,21 @@ export const windowSnapshotChannel = defineChannel(
   MAX_SNAPSHOT_BYTES,
 )
 
+/** A line of `natsume-windows --stream`: the windows, and whether the left button is down. */
+const windowScanChannel = defineChannel(
+  'window-scan',
+  strictObject({ down: boolean(), windows: boundedArray(windowRow, 512) }),
+  MAX_SNAPSHOT_BYTES,
+)
+
 /**
- * Publish the first sample and changes in geometry or order in the body process.
+ * Publish the first sample and changes in geometry, order or the button in the body process.
  * A fault invalidates published windows until a replacement answers twice.
  * Only sustained replies reset the retry delay, regardless of the polling rate.
  */
 export function startWindowScanner(
   executable: string,
-  onChange: (windows: WindowSnapshot) => void,
+  onChange: (windows: WindowSnapshot, down: boolean) => void,
   onFault: (reportRestart: boolean) => void,
 ) {
   let hz = IDLE_SCAN_HZ
@@ -120,7 +127,7 @@ export function startWindowScanner(
       return
     }
     let firstReplyAt: number | undefined
-    let pending: WindowSnapshot | undefined
+    let pending: { windows: WindowSnapshot, down: boolean } | undefined
     const lines = new LineBuffer(MAX_SNAPSHOT_BYTES, true)
     child = current
     const finish = () => {
@@ -158,7 +165,7 @@ export function startWindowScanner(
         clearTimeout(timeout)
         timeout = undefined
         if (event.text && event.text !== previousLine) {
-          const parsed = windowSnapshotChannel.parse(event.text)
+          const parsed = windowScanChannel.parse(event.text)
           if (!parsed.ok) {
             current.kill('SIGKILL')
             return
@@ -177,7 +184,7 @@ export function startWindowScanner(
         // An empty acknowledgement confirms the first snapshot is still current.
         if (pending && (!first || !unavailable)) {
           unavailable = false
-          onChange(pending)
+          onChange(pending.windows, pending.down)
           pending = undefined
         }
         if (stopped)

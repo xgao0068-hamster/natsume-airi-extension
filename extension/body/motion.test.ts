@@ -242,7 +242,7 @@ describe('on a window that moves', () => {
   function drag(t: Fixture, step: number, times: number): void {
     for (let i = 1; i <= times; i++) {
       t.env.advance(0.016)
-      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x: WINDOW_4.x + step * i }]))
+      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x: WINDOW_4.x + step * i }]), true)
     }
   }
 

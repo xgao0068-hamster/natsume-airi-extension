@@ -32,6 +32,8 @@ ordered front to back, with the fields `id`, `pid`, `layer`, `x`, `y`, `w` and `
 are global screen points with the origin at the upper-left corner of the primary display.
 The scan includes up to 512 visible windows across all layers. It skips desktop elements and
 windows with fully transparent or empty bounds.
+With `--stream <pid of the parent>` it answers each empty line with an empty line, or, after a change, with
+`{"down":…,"windows":[…]}`: `down` says whether the left button is down.
 
 The body starts scanning at 5 Hz. `body.configure` sets the rate between 5 and 60 Hz for the scanner,
 and `body.stop` returns it to 5 Hz. Each poll sends an empty line and waits for a snapshot or an empty
@@ -161,15 +163,15 @@ anything above takes her off. `body.go-stop` with `sit` sits her down where she 
 ### What the follower is told
 
 The follower was made for a host that has the pointer and the notices of the system. The body process has the
-snapshots only, so the character infers the calls. These are the rules, and the black-box test checks them on a
-real machine.
+snapshots and the state of the left button (`CGEventSource.buttonState`, which needs no permission), so the
+character makes the calls from them. These are the rules, and the black-box test checks them on a real machine.
 
 | In the snapshots | The call |
 | --- | --- |
-| A window changed its place or size in two snapshots in a row (the first one is only remembered). | The pointer was down and dragged. She follows. If it is the window under her, the speed of the window is watched for a shake. If it is another window in front, it may push her. |
-| A drag stops changing for 0.2 seconds. | The pointer was up. |
-| The window under her changed in one snapshot only and then stayed. | It was moved by something else (the keyboard, a window manager). She falls and says nothing. |
-| The window under her is gone, and other windows of its application stay. | It was closed or minimized. She falls, and says the line one time in three. |
+| Her window, or the front one, changes its place or size while the button is down. | A drag. She follows from the first change. If it is her window, its speed is watched for a shake. If it is another window, it may push her. |
+| The button is up, and the dragged window has not moved for `DRAG_SETTLE_SECONDS`. | The drag is over. What the system does to the window right after the release, such as a snap to an edge, is part of the drag. |
+| Her window changes while the button is up, outside a drag. | It was moved by something else (the keyboard, a window manager). She falls and says nothing. On a seat by hand she keeps the seat. |
+| The window under her is gone, and other windows of its application stay. | It was closed. She falls, and says the line one time in three. |
 | The window under her and all the other windows of its application are gone in the same snapshot. | The application was hidden. She falls and says nothing. |
 | The window in front is another one. | The follower looks again, after 0.15 seconds, whether a window in front hides her body. |
 | The native input helper reports a Space switch. | The follower checks the seat after 0.6 seconds. If the window remains out of view after the additional 0.8-second confirmation, she moves to the floor without a closed-window reaction. A missing window in the first snapshot waits for a possible Space event. |

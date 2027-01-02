@@ -141,12 +141,12 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
 
   scanner = scan(
     executable,
-    (next) => {
+    (next, down) => {
       windows = next
       apps?.onSnapshot(next)
       syncPanel()
       tellSeen(ownWindowId === undefined || inSight(next, ownWindowId))
-      character.onSnapshot(next)
+      character.onSnapshot(next, down)
     },
     (reportRestart) => {
       windows = undefined

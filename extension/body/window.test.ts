@@ -130,8 +130,8 @@ describe('seat by hand and a desktop switch', () => {
 
   it('a push watcher that has started stops reading windows when she is picked up', () => {
     // The original case is titled "held for more than 50 ms before she is picked up", but its body
-    // does not test the 50 ms. It tests that a held pointer without a drag does not start the frame
-    // timer, and that a pick-up stops the push watcher even when one more frame is already queued.
+    // does not test the 50 ms. It tests that nothing starts the frame timer before a drag, and that a
+    // pick-up stops the push watcher even when one more frame is already queued.
     const frame: WindowRect = { id: 9, x: 10, y: 100, w: 600, h: 400 }
     let held = false
     let pushedCalls = 0
@@ -149,10 +149,9 @@ describe('seat by hand and a desktop switch', () => {
     const { host, timers, reads, frames, clock } = fakeHost(n)
     frames.current = new Map([[9, { x: 10, y: 100, w: 600, h: 400 }]])
     const tracker = createWindowTracker(host)
-    tracker.onMouse('down')
     clock.now += 1
-    expect(timers.filter(t => t.sec === 1 / 60), 'held for a second without a drag: no frame timer').toHaveLength(0)
-    tracker.onMouse('dragged')
+    expect(timers.filter(t => t.sec === 1 / 60), 'a second without a drag: no frame timer').toHaveLength(0)
+    tracker.onDrag(9)
     const tick = latest(timers, 1 / 60)
     tick()
     expect(reads.count, 'holding a window near her reads its position once').toBe(1)
@@ -179,7 +178,6 @@ interface Standing {
   switchSpace: () => void
   settle: () => void
   tick: () => void
-  down: () => void
   drag: () => void
   frame: () => void
   press: () => void
@@ -234,11 +232,10 @@ function standing(o: { stay?: boolean, drag?: boolean, fullscreen?: boolean, bod
         fn()
     },
     tick: () => latest(h.timers, 1)(),
-    down: () => tracker.onMouse('down'),
-    drag: () => tracker.onMouse('dragged'),
+    drag: () => tracker.onDrag(9),
     frame: () => latest(h.timers, 1 / 60)(),
-    press: () => { e.down(); e.drag(); e.frame() },
-    release: () => tracker.onMouse('up'),
+    press: () => { e.drag(); e.frame() },
+    release: () => tracker.onDrop(),
   }
   return e
 }
@@ -282,7 +279,6 @@ describe('follow the window under her', () => {
       followed.push({ x: f.x, final })
       return { ok: true }
     })
-    e.down()
     expect(tickEvery(e.timers, 1 / 60, 60), 'a second at rest: no follow or push callbacks').toBe(0)
     expect(e.reads.count).toBe(0)
     e.drag()
@@ -349,10 +345,6 @@ describe('stay on her own desktop', () => {
         e.tick()
       }
       expect(e.falls, `${how}: wait during the animation`).toHaveLength(0)
-      if (how !== 'tick') {
-        e.settle() // the check 0.2 seconds after the release, still in the animation
-        expect(e.falls, `${how}: the check in the animation waits too`).toHaveLength(0)
-      }
       e.away = true // settled: her desktop is not in front
       e.settle()
       e.settle()
@@ -428,9 +420,8 @@ describe('tracker: what the original spec leaves out', () => {
     const tracker = createWindowTracker(h.host)
     for (let round = 0; round < 3; round++) {
       tracker.onGround('window', 7)
-      tracker.onMouse('down')
       h.clock.now += 1
-      tracker.onMouse('dragged')
+      tracker.onDrag(7)
       h.frames.current = new Map([[7, { x: 120, y: 100, w: 800, h: 700 }]])
       latest(h.timers, 1 / 60)()
       for (let step = 1; step <= 4 && falls.length === round; step++) {

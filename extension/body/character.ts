@@ -5,9 +5,10 @@
  * This file does not touch the operating system. The host gives it the clock, timers, and a place to
  * send frames, and feeds it the window snapshots. It uses the rules of `physics.ts`, `ground.ts`, and
  * `window-tracker.ts`. The tracker was made for a host that has the pointer and the notifications of the
- * system. The body process has only the snapshots, so `character-watch.ts` turns the changes between
- * two snapshots into the same calls: a window that changes in two snapshots in a row is dragged, one that
- * changes once was moved by something else, and one that is gone was closed or hidden.
+ * system. The body process has only the snapshots and the state of the left button, so `character-watch.ts`
+ * turns the changes between two snapshots into calls of the tracker: a window that moves while the button is
+ * down is dragged, one that moves while it is up was moved by something else, and one that is gone was closed
+ * or hidden.
  *
  * Coordinates are screen points, and `y` grows downward. The "box" is the stage window. Her figure is the
  * drawn body in it: the stage reports that rectangle, and the feet are its bottom edge.
@@ -879,7 +880,7 @@ export function createCharacter(deps: CharacterDeps) {
     sitOn,
   })
 
-  const { clearDrag, observe } = createWatch({ her, deps, port, tracker, syncRate, onBoard, noticeGone, windowGone })
+  const { clearDrag, endDrag, observe } = createWatch({ her, deps, port, tracker, syncRate, onBoard, noticeGone, windowGone })
 
   // ---------------------------------------------------------------------------
   // A window that is gone
@@ -1112,7 +1113,8 @@ export function createCharacter(deps: CharacterDeps) {
     })
   }
 
-  function onSnapshot(list: WindowSnapshot) {
+  /** `down` says whether the left button is down. */
+  function onSnapshot(list: WindowSnapshot, down = false) {
     if (her.stopped)
       return
     const ownId = her.layout?.ownWindowId
@@ -1152,7 +1154,7 @@ export function createCharacter(deps: CharacterDeps) {
       if (seq && seq.full !== her.layout.fullscreen)
         emitFrame([], true)
     }
-    observe(prev, prevWins)
+    observe(prev, prevWins, down)
     for (const hook of [...frameHooks])
       hook()
     watchBoard(prevWins)
@@ -1167,10 +1169,10 @@ export function createCharacter(deps: CharacterDeps) {
     if (her.stopped)
       return
     endTrip('interrupted', 'windows-lost')
-    clearDrag()
     const prevWins = her.wins
     her.wins = []
     her.frames = new Map()
+    endDrag()
     her.away = false
     if (her.layout)
       useArea(her.layout.displayArea)

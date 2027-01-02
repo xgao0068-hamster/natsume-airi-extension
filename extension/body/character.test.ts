@@ -4,6 +4,7 @@ import type { WindowSnapshot } from './window-scanner'
 import { describe, expect, it } from 'vitest'
 
 import { capSpeed, createCharacter, SCAN_ACTIVE_HZ, SCAN_IDLE_HZ, SCAN_ON_WINDOW_HZ } from './character'
+import { DRAG_SETTLE_SECONDS } from './character-constants'
 import { K } from './physics'
 
 // The numbers of the test world. The stage window is 200 by 300 points. The drawn body is 120 wide, and it
@@ -408,23 +409,23 @@ describe('the places to stand (B06, B07)', () => {
 })
 
 describe('standing on a window (B08)', () => {
-  it('follows the window when it is dragged, and keeps the distance from its left edge', () => {
+  it('follows the window from the first change with the button down, and keeps the distance from its left edge', () => {
     const t = setup()
     standOnWindow4(t)
     expect(t.last()).toMatchObject({ x: 600, y: 202 })
     const rows = (x: number) => [{ ...WINDOW_4, x }]
     // 20 points in 16 ms is 1250 points per second: a drag, not a shake.
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot(rows(420)))
-    // One change: she waits to see if it is a drag.
-    expect(t.last().x).toBe(600)
+    t.character.onSnapshot(snapshot(rows(420)), true)
+    expect(t.last()).toMatchObject({ x: 620, y: 202, standingOn: { kind: 'window', windowId: 4 } })
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot(rows(440)))
-    expect(t.last()).toMatchObject({ x: 640, y: 202, standingOn: { kind: 'window', windowId: 4 } })
+    t.character.onSnapshot(snapshot(rows(440)), true)
+    expect(t.last()).toMatchObject({ x: 640, y: 202 })
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot(rows(460)))
+    t.character.onSnapshot(snapshot(rows(460)), true)
     expect(t.last()).toMatchObject({ x: 660, y: 202 })
-    // The window comes to rest: the drag is over, and she is still on it.
+    // The button is up: the drag is over, and she is still on the window.
+    t.character.onSnapshot(snapshot(rows(460)))
     t.env.advance(1.5)
     expect(t.character.status().ground).toMatchObject({ kind: 'window', id: 4 })
     expect(t.character.status().mode).toBe('stand')
@@ -437,7 +438,7 @@ describe('standing on a window (B08)', () => {
     // 40 points in 16 ms is 2500 points per second, below the 3000 that shake her off.
     for (const x of [440, 480, 520, 560]) {
       t.env.advance(0.016)
-      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x }]))
+      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x }]), true)
     }
     expect(t.last()).toMatchObject({ x: 760, y: 202, standingOn: { kind: 'window', windowId: 4 } })
     expect(t.frames.flatMap(frame => frame.events)).not.toContain('say-shake')
@@ -448,9 +449,9 @@ describe('standing on a window (B08)', () => {
     standOnWindow4(t)
     const rows = (y: number) => [{ ...WINDOW_4, y }]
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot(rows(540)))
+    t.character.onSnapshot(snapshot(rows(540)), true)
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot(rows(580)))
+    t.character.onSnapshot(snapshot(rows(580)), true)
     expect(t.last()).toMatchObject({ y: 582 - WINDOW_HEIGHT, standingOn: { kind: 'window', windowId: 4 } })
   })
 
@@ -458,25 +459,24 @@ describe('standing on a window (B08)', () => {
     const t = setup()
     standOnWindow4(t)
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot([{ ...WINDOW_4, w: 560 }]))
+    t.character.onSnapshot(snapshot([{ ...WINDOW_4, w: 560 }]), true)
     t.env.advance(0.016)
     // The right end of the range is 400 + 500 - 20 - 160 = 720. She was at 600, so she stays.
-    t.character.onSnapshot(snapshot([{ ...WINDOW_4, w: 500 }]))
+    t.character.onSnapshot(snapshot([{ ...WINDOW_4, w: 500 }]), true)
     expect(t.last()).toMatchObject({ x: 600, standingOn: { kind: 'window', windowId: 4 } })
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot([{ ...WINDOW_4, w: 299 }]))
+    t.character.onSnapshot(snapshot([{ ...WINDOW_4, w: 299 }]), true)
     expect(t.character.status().mode).toBe('air')
     settle(t)
     expect(t.last().standingOn).toEqual({ kind: 'dock' })
   })
 
-  it('does not follow a window that moved once, and lets her fall without a word (the keyboard, a window manager)', () => {
+  it('does not follow a window that moves with the button up, and lets her fall at once without a word (the keyboard, a window manager)', () => {
     const t = setup()
     standOnWindow4(t)
     t.env.advance(0.016)
     t.character.onSnapshot(snapshot([{ ...WINDOW_4, x: 700 }]))
     expect(t.last().x).toBe(600)
-    t.env.advance(0.5)
     expect(t.character.status().mode).not.toBe('stand')
     settle(t)
     expect(t.last().standingOn).toEqual({ kind: 'dock' })
@@ -494,7 +494,7 @@ describe('a window shakes her off (B09)', () => {
     t.env.advance(0.016)
     for (let index = 0; index < 6; index += 1) {
       x += 60
-      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x }]))
+      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x }]), true)
       t.env.advance(0.016)
     }
   }
@@ -518,7 +518,7 @@ describe('a window shakes her off (B09)', () => {
     const path = [440, 480, 520, 460, 400, 340, 400, 460]
     t.env.advance(0.05)
     for (const x of path) {
-      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x }]))
+      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x }]), true)
       t.env.advance(0.033)
       if (t.character.status().mode !== 'stand')
         break
@@ -615,11 +615,85 @@ describe('the window under her goes away (B10, B11)', () => {
 
 })
 
+describe('what counts as a drag', () => {
+  const OTHER: Row = { id: 9, pid: 90, x: 20, y: 600, w: 300, h: 250 }
+
+  /** A new list after a short time. */
+  function show(t: Fixture, rows: Row[], down: boolean, seconds = 0.05) {
+    t.env.advance(seconds)
+    t.character.onSnapshot(snapshot(rows), down)
+  }
+
+  const onIt = { mode: 'stand', ground: { kind: 'window', id: 4 } }
+
+  it('a slow drag with a stop in it keeps her on the window, and the drag goes on while the button is down', () => {
+    const t = setup()
+    standOnWindow4(t)
+    show(t, [{ ...WINDOW_4, x: 405 }], true)
+    // It rests for a second with the button down, and moves again.
+    t.env.advance(1)
+    show(t, [{ ...WINDOW_4, x: 410 }], true)
+    expect(t.character.status()).toMatchObject({ ...onIt, dragging: true })
+    expect(t.last().x).toBe(610)
+  })
+
+  it('the system may put the window at an edge after the release: that is part of the drag', () => {
+    const t = setup()
+    standOnWindow4(t)
+    show(t, [{ ...WINDOW_4, x: 420 }], true)
+    show(t, [{ ...WINDOW_4, x: 420 }], false)
+    for (const x of [300, 150, 0])
+      show(t, [{ ...WINDOW_4, x }], false, 0.1)
+    expect(t.character.status()).toMatchObject({ ...onIt, dragging: true })
+    expect(t.last().x).toBe(200)
+    t.env.advance(DRAG_SETTLE_SECONDS + 0.01)
+    expect(t.character.status()).toMatchObject({ ...onIt, dragging: false })
+    // Later the keyboard moves it: that is no drag.
+    show(t, [{ ...WINDOW_4, x: 500 }], false)
+    expect(t.character.status().mode).not.toBe('stand')
+  })
+
+  it('a window that moves behind the front one while the button is down is an animation, not a drag', () => {
+    const t = setup()
+    standOnWindow4(t)
+    show(t, [OTHER, WINDOW_4], false)
+    const behind: Row = { id: 12, pid: 120, x: 1000, y: 100, w: 300, h: 200 }
+    show(t, [OTHER, behind, WINDOW_4], false)
+    show(t, [OTHER, { ...behind, x: 1010 }, WINDOW_4], true)
+    expect(t.character.status()).toMatchObject({ ...onIt, dragging: false })
+  })
+
+  it('several windows that move together: a drag with the button down, something else with it up', () => {
+    const mate: Row = { id: 5, pid: 40, x: 100, y: 300, w: 400, h: 300 }
+    const moved = [{ ...WINDOW_4, x: 430 }, { ...mate, x: 130 }]
+    const dragged = setup()
+    standOnWindow4(dragged, [WINDOW_4, mate])
+    show(dragged, moved, true)
+    expect(dragged.character.status()).toMatchObject(onIt)
+    expect(dragged.last().x).toBe(630)
+
+    const tiled = setup()
+    standOnWindow4(tiled, [WINDOW_4, mate])
+    show(tiled, moved, false)
+    expect(tiled.character.status().mode).not.toBe('stand')
+    expect(tiled.frames.flatMap(frame => frame.events)).not.toContain('say-close')
+  })
+
+  it('a new press ends the drag that waits for its window to rest', () => {
+    const t = setup()
+    standOnWindow4(t)
+    show(t, [{ ...WINDOW_4, x: 420 }], true)
+    show(t, [{ ...WINDOW_4, x: 420 }], false)
+    show(t, [{ ...WINDOW_4, x: 420 }], true)
+    expect(t.character.status().dragging).toBe(false)
+  })
+})
+
 describe('pushed by another window (B12)', () => {
   function drag(t: Fixture, xs: number[]) {
     for (const x of xs) {
       t.env.advance(0.016)
-      t.character.onSnapshot(snapshot([{ id: 8, x, y: 600, w: 500, h: 300 }]))
+      t.character.onSnapshot(snapshot([{ id: 8, x, y: 600, w: 500, h: 300 }]), true)
     }
   }
 
@@ -975,13 +1049,13 @@ describe('sitting on the top edge of a window (B16)', () => {
     sit(t)
     const rows = (x: number, y = 500) => [{ ...WIDE, x, y }]
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot(rows(120)))
-    expect(t.last().x).toBe(400)
+    t.character.onSnapshot(snapshot(rows(120)), true)
+    expect(t.last().x).toBe(420)
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot(rows(140, 520)))
+    t.character.onSnapshot(snapshot(rows(140, 520)), true)
     expect(t.last()).toMatchObject({ x: 440, y: 520 + SEAT_DROP - WINDOW_HEIGHT, sitting: { below: false }, standingOn: { kind: 'window', windowId: 4 } })
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot(rows(160, 540)))
+    t.character.onSnapshot(snapshot(rows(160, 540)), true)
     expect(t.last()).toMatchObject({ x: 460, y: 540 + SEAT_DROP - WINDOW_HEIGHT })
     t.env.advance(1.5)
     expect(t.character.status()).toMatchObject({ mode: 'stand', sitting: { below: false } })
@@ -991,14 +1065,14 @@ describe('sitting on the top edge of a window (B16)', () => {
     const t = setup()
     sit(t)
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot([{ ...WIDE, w: 500 }]))
+    t.character.onSnapshot(snapshot([{ ...WIDE, w: 500 }]), true)
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot([{ ...WIDE, w: 480 }]))
+    t.character.onSnapshot(snapshot([{ ...WIDE, w: 480 }]), true)
     // The box may go from 100 + 91.33 - 100 = 91.3 to 100 + 480 - 91.33 - 100 = 388.7.
     expect(t.last().x).toBeCloseTo(100 + 480 - (121 * K_SIT / 2 + 8 * K_SIT) - 100)
     expect(t.character.status().sitting).toBeDefined()
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot([{ ...WIDE, w: 150 }]))
+    t.character.onSnapshot(snapshot([{ ...WIDE, w: 150 }]), true)
     expect(t.character.status().mode).toBe('air')
     expect(t.character.status().sitting).toBeUndefined()
   })
@@ -1051,7 +1125,7 @@ describe('sitting on the top edge of a window (B16)', () => {
     // 60 points in each frame of the scan is faster than 3000 points per second.
     t.env.advance(0.016)
     for (let i = 1; i <= 6; i++) {
-      t.character.onSnapshot(snapshot([{ ...WIDE, x: 100 + 60 * i }]))
+      t.character.onSnapshot(snapshot([{ ...WIDE, x: 100 + 60 * i }]), true)
       t.env.advance(0.016)
     }
     t.env.advance(1 / 60)
@@ -1331,7 +1405,7 @@ describe('the display that she is on', () => {
     standOnWindow4(t)
     for (let step = 1; step <= 35; step += 1) {
       t.env.advance(0.016)
-      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x: 400 + 40 * step, y: 500 + 6 * step }]))
+      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x: 400 + 40 * step, y: 500 + 6 * step }]), true)
     }
     expect(t.last()).toMatchObject({ x: 2000, standingOn: { kind: 'window', windowId: 4 } })
     t.env.advance(1.5)
@@ -1493,7 +1567,7 @@ describe('the slide after a landing', () => {
     expect(last.x).toBeGreaterThan(landed.x + 5)
     for (const x of [420, 440]) {
       t.env.advance(0.016)
-      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x }]))
+      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x }]), true)
     }
     expect(t.last().x).toBeCloseTo(last.x + 40)
   })
@@ -1603,9 +1677,9 @@ describe('staying on the board of a full-screen window or of one at the top of t
   }
 
   /** Gives a new list after a short time. */
-  function show(t: Fixture, rows: Row[], seconds = 0.1) {
+  function show(t: Fixture, rows: Row[], seconds = 0.1, down = false) {
     t.env.advance(seconds)
-    t.character.onSnapshot(snapshot(rows))
+    t.character.onSnapshot(snapshot(rows), down)
   }
 
   const seated = { mode: 'stand', ground: { kind: 'window', id: 23 }, sitting: { below: true } }
@@ -1651,7 +1725,7 @@ describe('staying on the board of a full-screen window or of one at the top of t
   it('is not shaken by a window that changes several times in a row', () => {
     const t = onFull()
     for (const x of [300, -300, 300, -300])
-      show(t, [{ ...full, x }], 0.016)
+      show(t, [{ ...full, x }], 0.016, true)
     show(t, [full], 0.016)
     t.env.advance(2)
     expect(t.character.status()).toMatchObject(seated)

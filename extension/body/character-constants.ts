@@ -12,8 +12,6 @@ export const SCAN_ACTIVE_HZ = 60
 export const MIN_WINDOW_SIDE = 40
 /** A change of a window frame below this many points is no change. */
 export const MOVE_EPSILON = 0.5
-/** A window that changed once and does not change in this many seconds was not dragged. */
-export const DRAG_CONFIRM_SECONDS = 0.25
 /** Let the Space notification arrive before interpreting a missing window as closed. */
 export const MISSING_WINDOW_SECONDS = 0.6
 /**
@@ -21,9 +19,11 @@ export const MISSING_WINDOW_SECONDS = 0.6
  * gives a change of desktop the time to be reported.
  */
 export const LEDGE_NOTICE_SECONDS = 0.15
-/** A drag that does not change in this many seconds is over. */
-export const DRAG_END_SECONDS = 0.2
-export const DRAG_WATCH_SECONDS = 0.05
+/**
+ * After the button is up the system may still move the window, to an edge or a corner of the screen. A drag
+ * is over when its window has not moved for this long. The animation is not measured yet.
+ */
+export const DRAG_SETTLE_SECONDS = 0.5
 /** A missing window this soon after a Space switch is on the desktop that was left. */
 export const SPACE_GONE_SECONDS = 2
 /** The tick of the follower in the tracker. It is driven by the snapshots, not by a timer. */

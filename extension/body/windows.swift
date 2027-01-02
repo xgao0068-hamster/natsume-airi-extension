@@ -40,6 +40,13 @@ private struct Window: Encodable, Equatable {
     }
 }
 
+// A line of `--stream`. The state of the left button comes with the list: a window that moves while it is
+// down is dragged, and else something else moved it. Asking for it needs no permission.
+private struct Scan: Encodable, Equatable {
+    let down: Bool
+    let windows: [Window]
+}
+
 private let encoder = JSONEncoder()
 encoder.outputFormatting = .sortedKeys
 
@@ -65,8 +72,8 @@ private func snapshot() -> [Window] {
     return windows
 }
 
-private func writeSnapshot(_ windows: [Window]) throws {
-    var line = try encoder.encode(windows)
+private func writeLine<Value: Encodable>(_ value: Value) throws {
+    var line = try encoder.encode(value)
     line.append(0x0A)
     try FileHandle.standardOutput.write(contentsOf: line)
 }
@@ -81,16 +88,18 @@ private func stream(parent: pid_t) throws {
     defer { watcher.cancel() }
     guard getppid() == parent else { exit(1) }
 
-    var previous: [Window]?
+    var previous: Scan?
     while let request = readLine(), request.isEmpty {
         try autoreleasepool {
-            let windows = snapshot()
-            if windows == previous {
-                // A blank line acknowledges the poll without sending the same list again.
+            // The button is read first: a window that still moves after the read is then seen as dragged.
+            let down = CGEventSource.buttonState(.combinedSessionState, button: .left)
+            let scan = Scan(down: down, windows: snapshot())
+            if scan == previous {
+                // A blank line acknowledges the poll without sending the same line again.
                 try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
             } else {
-                try writeSnapshot(windows)
-                previous = windows
+                try writeLine(scan)
+                previous = scan
             }
         }
     }
@@ -531,7 +540,7 @@ do {
     let arguments = Array(CommandLine.arguments.dropFirst())
     switch arguments.first {
     case nil:
-        try writeSnapshot(snapshot())
+        try writeLine(snapshot())
     case "--check-permission" where arguments.count == 1:
         exit(CGPreflightScreenCaptureAccess() ? 0 : 1)
     case "--stream" where arguments.count == 2:

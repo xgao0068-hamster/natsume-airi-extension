@@ -102,7 +102,6 @@ export interface WindowTrackerOptions {
   game?: boolean
 }
 
-export type MouseKind = 'down' | 'dragged' | 'up'
 export type WindowEvent = 'destroyed' | 'moved'
 export type AppEvent = 'hidden'
 
@@ -118,7 +117,6 @@ interface TrackState {
   guard: Timer | undefined
   dragging: boolean
   shaker: Shaker | undefined
-  down: boolean
   last: { x: number, y: number, t?: number } | undefined
   v: [number, number]
   /** Set while a desktop switch settles. */
@@ -135,7 +133,6 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
     guard: undefined,
     dragging: false,
     shaker: undefined,
-    down: false,
     last: undefined,
     v: [0, 0],
     spaceCheck: undefined,
@@ -146,7 +143,6 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
   let sayClose: (() => boolean) | undefined
   let sayShake: (() => boolean) | undefined
   let frameTimer: Timer | undefined
-  let awaitingDrag = false
   let pushEnabled = !options.game
 
   function stopUnusedFrames() {
@@ -163,7 +159,6 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
     st.guard = undefined
     st.id = undefined
     st.win = undefined
-    st.down = false
     st.last = undefined
     st.spaceCheck = undefined
     st.confirm = undefined
@@ -290,35 +285,29 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
     }
   }
 
-  function followMouse(kind: MouseKind) {
-    if (kind === 'down') {
-      st.down = true
-      st.dragging = false
-      stopUnusedFrames()
-      st.shaker?.reset()
-      const f = host.character()?.ground().f
-      st.last = f ? { x: f.x, y: f.y } : undefined
-    }
-    else if (kind === 'dragged') {
-      if (st.down && !st.dragging) {
-        st.dragging = true
-        if (st.last) {
-          st.last.t = host.now()
-          st.shaker?.feed(st.last.x, st.last.y, st.last.t)
-        }
-        startFrames()
-      }
-    }
-    else {
-      st.down = false
-      st.dragging = false
-      stopUnusedFrames()
-      const f = st.id !== undefined ? readFrame() : undefined
-      // A seat that does not fit is left to the check below.
-      if (f && !st.spaceCheck && !away())
-        host.character()?.windowMoved(f, true, undefined, true)
-      host.after(0.2, () => checkCovered('release'))
-    }
+  /** A drag began. The window under her is followed at each frame until the drop. */
+  function startFollow() {
+    if (st.id === undefined || st.dragging)
+      return
+    st.dragging = true
+    st.shaker?.reset()
+    const f = host.character()?.ground().f
+    st.last = f ? { x: f.x, y: f.y, t: host.now() } : undefined
+    if (st.last)
+      st.shaker?.feed(st.last.x, st.last.y, st.last.t!)
+    startFrames()
+  }
+
+  function stopFollow() {
+    st.dragging = false
+    stopUnusedFrames()
+    if (st.id === undefined)
+      return
+    const f = readFrame()
+    // A seat that does not fit is left to the check below.
+    if (f && !st.spaceCheck && !away())
+      host.character()?.windowMoved(f, true, undefined, true)
+    checkCovered('release')
   }
 
   function stopPush() {
@@ -366,38 +355,24 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
     })
   }
 
-  function pushMouse(kind: MouseKind) {
-    if (kind === 'down') {
-      if (pushing.id !== undefined)
-        stopPush()
-      awaitingDrag = true
-    }
-    else if (kind === 'up') {
-      awaitingDrag = false
-      if (pushing.id !== undefined) {
-        pushTick(host.windowFrames())
-        stopPush()
-      }
-    }
-    else if (awaitingDrag) {
-      // The window that was pressed has the click now. Its frame is the start of the push.
-      awaitingDrag = false
-      const n = host.character()
-      if (!n || n.lifted() || (n.ground().kind !== 'dock' && n.ground().kind !== 'window'))
-        return
-      const w = n.windows()[0]
-      if (!w || w.id === st.id)
-        return
-      const b = n.body()
-      if (!(w.y < b.y + b.h + 50 && w.y + w.h > b.y - 50))
-        return
-      if (Math.max(w.x - (b.x + b.w), b.x - (w.x + w.w)) > 400)
-        return
-      pushing.id = w.id
-      pushing.f = w
-      pushing.t = host.now()
-      startFrames()
-    }
+  /** Someone drags the window `id`. When it is near her, and not hers, it may push her. */
+  function startPush(id: number) {
+    stopPush()
+    const n = host.character()
+    if (!n || n.lifted() || (n.ground().kind !== 'dock' && n.ground().kind !== 'window'))
+      return
+    const w = n.windows().find(each => each.id === id)
+    if (!w || w.id === st.id)
+      return
+    const b = n.body()
+    if (!(w.y < b.y + b.h + 50 && w.y + w.h > b.y - 50))
+      return
+    if (Math.max(w.x - (b.x + b.w), b.x - (w.x + w.w)) > 400)
+      return
+    pushing.id = w.id
+    pushing.f = w
+    pushing.t = host.now()
+    startFrames()
   }
 
   function track(id: number) {
@@ -414,7 +389,7 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
     st.shaker = shaker(3000, 0.5, 2)
     // A safety check every second: a new window may cover her.
     st.guard = host.every(1, () => {
-      if (!st.down)
+      if (!st.dragging)
         checkCovered('new-window')
     })
     host.log('window', { stand: id })
@@ -429,12 +404,20 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
         stopTrack()
     },
 
-    /** The pointer: one stream for both the follower and the pusher. */
-    onMouse(kind: MouseKind) {
+    /** The pointer drags the window `id`: one call for both the follower and the pusher. */
+    onDrag(id: number) {
       if (pushEnabled)
-        pushMouse(kind)
-      if (st.id !== undefined)
-        followMouse(kind)
+        startPush(id)
+      startFollow()
+    },
+
+    /** The drag is over, and its window rests. */
+    onDrop() {
+      if (pushing.id !== undefined) {
+        pushTick(host.windowFrames())
+        stopPush()
+      }
+      stopFollow()
     },
 
     /** A notification of the window that she stands on. */
@@ -443,18 +426,12 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
         return
       if (event === 'destroyed')
         return drop('closed', 'close')
-      if (event === 'moved' && !st.down) {
+      if (event === 'moved' && !st.dragging) {
         const g = host.character()?.ground()
         if (!g)
           return
-        if (g.seatedByDrag) {
-          const id = st.id
-          host.after(0.2, () => {
-            if (st.id === id)
-              checkCovered('window-moved')
-          })
-          return
-        }
+        if (g.seatedByDrag)
+          return checkCovered('window-moved')
         if (st.win?.isFullScreen())
           return drop('fullscreen')
         const f = st.win?.frame()
@@ -478,8 +455,6 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
 
     /** The active desktop of some screen changed. */
     onSpaceChange() {
-      awaitingDrag = false
-      st.down = false
       st.dragging = false
       stopPush()
       if (st.id === undefined)
@@ -503,16 +478,13 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
 
     /** She is picked up or put down. */
     onLift(up: boolean) {
-      if (up) {
-        awaitingDrag = false
+      if (up)
         stopPush()
-      }
     },
 
     /** A game starts or ends. The pusher is off during a game, and she goes down to the Dock. */
     setGame(on: boolean) {
       if (on) {
-        awaitingDrag = false
         stopPush()
         pushEnabled = false
         const n = host.character()
@@ -526,9 +498,9 @@ export function createWindowTracker(host: WindowTrackerHost, options: WindowTrac
       }
     },
 
-    /** For tests and logs: the window that is followed, and whether the pointer is down. */
+    /** For tests and logs: the window that is followed, and whether a drag goes on. */
     status() {
-      return { id: st.id, down: st.down }
+      return { id: st.id, dragging: st.dragging }
     },
   }
 }
