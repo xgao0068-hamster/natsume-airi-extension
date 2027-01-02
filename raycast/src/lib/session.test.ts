@@ -1,7 +1,7 @@
 import type { AskConnect, AskSocketHandlers } from './ask-client'
 import type { RunAskDeps } from './session'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { AskSession } from './ask-session'
 import { AskError } from './errors'
@@ -30,17 +30,34 @@ describe('runAsk: from the screen to the answer', () => {
     const extension = fakeExtension(clock)
     await clock.advanceAsync(10)
     const deps = { clock, connect: extension.connect }
-    const done: string[] = []
+    const order: string[] = []
+    const answers: string[] = []
     const phases: string[] = []
+    // When the queue hands a `done` to its connection. The command reads it some microtasks later, and the queue
+    // does not wait for that before it sends the next question.
+    const submit = extension.queue.submit.bind(extension.queue)
+    vi.spyOn(extension.queue, 'submit').mockImplementation((question, tell) => submit(question, (event) => {
+      if (event.ask === 'done')
+        order.push(`done:${question.text}`)
+      tell(event)
+    }))
     extension.official.onAccepted = (question) => {
-      done.push(`sent:${question.text}`)
+      order.push(`sent:${question.text}`)
       clock.setTimeout(() => extension.official.answer(question.socket, { text: `答：${question.text}`, echo: question.text, complete: true }), 2000)
     }
-    const first = runAsk('问题一', deps).then(result => done.push(`answer:${result.text}`))
-    const second = runAsk('问题二', deps, { onPhase: phase => phases.push(phase) }).then(result => done.push(`answer:${result.text}`))
+    const first = runAsk('问题一', deps).then((result) => {
+      answers.push(result.text)
+      return result
+    })
+    const second = runAsk('问题二', deps, { onPhase: phase => phases.push(phase) }).then((result) => {
+      answers.push(result.text)
+      return result
+    })
     await clock.advanceAsync(10_000, 50)
-    await Promise.all([first, second])
-    expect(done).toEqual(['sent:问题一', 'answer:答：问题一', 'sent:问题二', 'answer:答：问题二'])
+    expect((await first).text).toBe('答：问题一')
+    expect((await second).text).toBe('答：问题二')
+    expect(answers).toEqual(['答：问题一', '答：问题二'])
+    expect(order).toEqual(['sent:问题一', 'done:问题一', 'sent:问题二', 'done:问题二'])
     expect(phases.slice(0, 2)).toEqual(['connecting', 'queued'])
   })
 

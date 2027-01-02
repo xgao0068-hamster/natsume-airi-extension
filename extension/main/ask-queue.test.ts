@@ -360,7 +360,8 @@ describe('ask: a question that is taken back before it is sent (PRO-1512, PRO-15
     expect(t.sent()).toEqual(['新'])
     if (stage === 'first read')
       settle('idle')
-    else
+    // In 'recheck delay' nobody reads `pending`, so a reject of it would have no handler.
+    else if (stage === 'second read')
       refuse(new Error('late'))
     await t.tick(ASK_LIMITS.blockedRecheckMs * 2)
     expect(t.sent()).toEqual(['新'])
