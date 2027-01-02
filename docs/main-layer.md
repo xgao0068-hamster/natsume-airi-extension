@@ -496,6 +496,10 @@ Space. It is shown without activation and does not change the AIRI process type 
 The nonactivating input panel joins the same Spaces. Its context menu opens at the click position
 on the current display.
 
+`stage.figure` carries in `size` the window size that the stage laid her out in. The window size and the outline in
+`body.world` are of one time: when the window has another size than the outline, the main layer scales the outline to
+it (the gap below her soles stays), and does not wait for the next one. An outline without `size` goes on as it is.
+
 The main layer sends the body process `body.world` with the main work area (`workArea`), all work
 areas on multiple displays (`workAreas`), the full display rectangles (`displayBounds`), and how often each
 display draws (`displayRates`).

@@ -19,6 +19,31 @@ export function frameShift(from: number, to: number): number {
   return (frameIn(sizeForScale(from)).width - frameIn(sizeForScale(to)).width) / 2
 }
 
+/** What the body process is told about the drawn body. The places are in a window of one size. */
+export interface Outline {
+  figure: Rect
+  sit?: { seatY: number, bottom: number }
+  stride?: number
+}
+
+/**
+ * The outline of a window of the size `from`, as it is in a window of the size `to`. The stage fits her by the height,
+ * around the middle, and keeps the gap below her soles, so the rest is scaled from there. The floor that the body
+ * process works out from it is then the one of the outline that the stage measures next.
+ */
+export function outlineAt(outline: Outline, from: { width: number, height: number }, to: { width: number, height: number }): Outline {
+  const gap = Math.max(0, from.height - outline.figure.y - outline.figure.height)
+  const by = to.height / from.height
+  const x = (value: number) => to.width / 2 + (value - from.width / 2) * by
+  const y = (value: number) => to.height - gap - (from.height - gap - value) * by
+  const { figure, sit, stride } = outline
+  return {
+    figure: { x: x(figure.x), y: to.height - gap - figure.height * by, width: figure.width * by, height: figure.height * by },
+    ...(sit ? { sit: { seatY: y(sit.seatY), bottom: y(sit.bottom) } } : {}),
+    ...(stride === undefined ? {} : { stride: stride * by }),
+  }
+}
+
 /** The place that each window was last asked to take. */
 const asked = new WeakMap<StageWindowPort, Rect>()
 

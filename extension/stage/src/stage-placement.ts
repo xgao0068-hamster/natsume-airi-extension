@@ -1,5 +1,5 @@
 import type { Deform } from './figure-motion'
-import type { Rect } from './geometry'
+import type { Rect, Size } from './geometry'
 import type { PoseId } from './pose'
 import type { PoseGeometry } from './pose-anchors'
 import type { HeadBox } from './symbols'
@@ -164,6 +164,11 @@ export abstract class StagePlacement extends StageState {
       face = faceRegion(body, this.chin)
     }
     return { body, face: face && this.faceShift ? { ...face, x: face.x + this.faceShift } : face }
+  }
+
+  /** The size of the window that the places of her body are for. */
+  get layoutSize(): Size {
+    return this.size
   }
 
   /** How far down the head of a pose is while it stands on the standing feet, in the window. */

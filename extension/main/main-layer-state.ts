@@ -87,6 +87,8 @@ export abstract class MainLayerState {
   protected wantedScale = 1
   /** The drawn body in the window, as the stage measured it. */
   protected figure: { x: number, y: number, width: number, height: number } | undefined
+  /** The window size that `figure`, `poses`, and `stride` are for. An older stage does not say. */
+  protected figureSize: { width: number, height: number } | undefined
   protected chin: number | undefined
   /** How far one cycle of her step goes at the size that the stage shows, in points. */
   protected stride: number | undefined

@@ -314,6 +314,8 @@ export const stageOutboundSchema = variant('type', [
     v: version,
     type: literal('stage.figure'),
     rect: rectangle,
+    /** The size of the window that the stage laid her out in. All the places of this message are in it. */
+    size: optional(strictObject({ width: bounded(1, 1_000_000), height: bounded(1, 1_000_000) })),
     sit: optional(strictObject({ seatY: coordinate, bottom: coordinate })),
     grip: optional(strictObject({ x: coordinate, y: coordinate })),
     /** The height of the chin in the window. A point above it is on her head. */

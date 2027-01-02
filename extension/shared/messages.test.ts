@@ -231,6 +231,13 @@ describe('message channels', () => {
       expect(bodyOutboundChannel.parse({ ...frame, size })).toMatchObject({ ok: false })
   })
 
+  it('takes the window size of a figure of the stage only as two lengths with a limit', () => {
+    const figure = { v: 1, type: 'stage.figure', rect: { x: 0, y: 0, width: 1, height: 1 } }
+    expect(stageOutboundChannel.parse({ ...figure, size: { width: 640, height: 520 } })).toMatchObject({ ok: true })
+    for (const size of [{ width: 0, height: 520 }, { width: 640, height: 1_000_001 }, { width: 640 }, { width: 640, height: 520, x: 1 }])
+      expect(stageOutboundChannel.parse({ ...figure, size })).toMatchObject({ ok: false })
+  })
+
   it('does not put the value of a field into the failure detail', () => {
     const secret = 'PRIVATE-CHAT-TEXT'
     const result = controlChannel.parse({ v: 1, type: 'say', text: secret.repeat(200) })

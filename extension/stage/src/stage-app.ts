@@ -119,8 +119,8 @@ export async function startStage(bridge: StageBridge): Promise<void> {
    */
   function publishFigure(): void {
     const measured = scene?.body.body
-    const width = window.innerWidth
-    const height = window.innerHeight
+    // The size that the scene laid her out in. The window may have another one before the scene hears of it.
+    const { width, height } = scene?.layoutSize ?? { width: window.innerWidth, height: window.innerHeight }
     const frame = frameIn({ width, height })
     const rect = measured ?? { x: frame.x + frame.width * 0.2, y: height * 0.18, width: frame.width * 0.6, height: height * 0.82 - 2 }
     const poses = scene?.poses
@@ -128,6 +128,7 @@ export async function startStage(bridge: StageBridge): Promise<void> {
     const stride = scene?.stride
     const next = {
       rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      size: { width, height },
       ...(chin === undefined ? {} : { chin }),
       ...(stride === undefined ? {} : { stride }),
       ...(poses ? { sit: { seatY: poses.sit.seatY, bottom: poses.sit.bottom }, grip: { x: poses.grip.x, y: poses.grip.y } } : {}),

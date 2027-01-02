@@ -437,6 +437,7 @@ export class MainLayer extends MainLayerParts {
         return
       case 'stage.figure':
         this.figure = message.rect
+        this.figureSize = message.size
         this.chin = message.chin
         this.stride = message.stride
         this.poses = { sit: message.sit, grip: message.grip }

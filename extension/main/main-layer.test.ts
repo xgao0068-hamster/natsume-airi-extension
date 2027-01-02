@@ -1,4 +1,5 @@
 import type { BodyInbound } from '../shared'
+import type { FrameOut } from '../body/character'
 import type { ActionName } from '../shared/performances'
 import type { ActionPreview } from './action-preview'
 import type { MainLayerDeps } from './main-layer'
@@ -23,7 +24,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { REPLY_LANGUAGE_RULE } from './channel-client'
 import { openControlSocket } from './control-socket'
 import { Director } from './director'
-import { FRAME_SIZE, SIDE_ROOM, windowSizeFor } from '../shared/stage-frame'
+import { FRAME_SIZE, frameIn, SIDE_ROOM, windowSizeFor } from '../shared/stage-frame'
+import { createCharacter } from '../body/character'
 import { Japanese } from '../voice/ja'
 import { Player } from '../voice/player'
 import { Synth } from '../voice/synth'
@@ -5142,10 +5144,25 @@ describe('main layer: her size', () => {
     expect(bottom(t.win().bounds)).toBe(edge)
   })
 
+  /** What the stage says of a body that it laid out in a window of this size: it fits her by the height, 2 points above the bottom. */
+  const outlineFor = (size: { width: number, height: number }) => {
+    const width = frameIn(size).width * 0.6
+    const tall = size.height * 0.82
+    return {
+      v: 1,
+      type: 'stage.figure',
+      rect: { x: (size.width - width) / 2, y: size.height - 2 - tall, width, height: tall },
+      size: { width: size.width, height: size.height },
+    }
+  }
+  const worlds = (t: Fixture, child = 0) => t.children[child]!.sent.filter((message): message is Extract<BodyInbound, { type: 'body.world' }> => message.type === 'body.world')
+  /** The room below the soles in what the body process is told. The floor of the body is that far below the ground. */
+  const gapOf = (world: Extract<BodyInbound, { type: 'body.world' }>) => world.windowHeight - world.figure.y - world.figure.height
+
   /** The stage measures the body again after a new size, and the body process is told that size. */
   const tellSize = (t: Fixture) => {
-    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
     const { width, height } = t.win().bounds
+    t.win().fromStage(outlineFor({ width, height }))
     expect(t.children[0]!.sent.filter(message => message.type === 'body.world').at(-1)).toMatchObject({ windowWidth: width, windowHeight: height })
   }
 
@@ -5200,6 +5217,84 @@ describe('main layer: her size', () => {
     expect(asked.at(-1)!.x + asked.at(-1)!.width / 2).toBe(290 + before.width / 2)
     expect(t.win().bounds.y).toBe(30)
     expect(bottom(t.win().bounds)).toBeGreaterThan(edge)
+  })
+
+  // The outline of one size comes when the window has the next one. The old code told the body the new window with the
+  // old outline: the room below her soles, and so the floor, was off, and then she eased back to it.
+  it.each([
+    ['grows', [1, 1.1, 1.25]],
+    ['shrinks', [1.5, 1.25, 1.1]],
+  ])('keeps her feet while she %s and the outlines come late, with the body that places her (PRO-1652)', async (_way, [first, next, last]) => {
+    const t = await start()
+    let eased = 0
+    let seq = 0
+    let told = 0
+    const character = createCharacter({
+      now: () => 0,
+      after: () => {},
+      // The loop runs in the air and while a place eases. Neither may happen here.
+      every: () => {
+        eased += 1
+        return { stop: () => {} }
+      },
+      log: () => {},
+      scanRate: () => {},
+      emit: (frame: FrameOut) => {
+        seq += 1
+        t.children[0]!.events.onMessage({ v: 1, type: 'body.frame', seq, ...frame })
+      },
+    })
+    /** Gives the body the worlds that it was sent. With the rates of the displays it eases, as on a Mac. */
+    const run = () => {
+      for (const world of worlds(t).slice(told)) {
+        told += 1
+        character.setWorld({ ...world, displayRates: [60] })
+        expect(bottom(t.win().bounds)).toBe(WORK_AREA.height + 2)
+      }
+    }
+    const resize = async (scale: number) => {
+      await sendCommand(t.socketPath, { v: 1, type: 'size', scale })
+      expect(t.win().bounds.height).toBe(height(scale))
+    }
+    await resize(first!)
+    tellSize(t)
+    run()
+    await resize(next!)
+    await resize(last!)
+    for (const scale of [next!, last!]) {
+      t.win().fromStage(outlineFor(windowSizeFor(scale)))
+      run()
+      expect(bottom(t.win().bounds)).toBe(WORK_AREA.height + 2)
+    }
+    expect(eased).toBe(0)
+  })
+
+  it.each(['a wake', 'a change of the screens', 'a restart of the body'])('tells the body an outline of the window of now after %s, before the stage has measured her (PRO-1652)', async (what) => {
+    const t = await start()
+    tellSize(t)
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
+    const before = worlds(t).length
+    if (what === 'a restart of the body') {
+      t.children[0]!.events.onExit('1')
+      t.clock.advance(200)
+    }
+    else {
+      t.systemCallbacks[0]?.(what === 'a wake' ? 'wake' : 'screens')
+    }
+    const world = what === 'a restart of the body' ? worlds(t, 1).at(-1)! : worlds(t).slice(before).at(-1)!
+    expect(world.windowHeight).toBe(height(1.5))
+    expect(gapOf(world)).toBeCloseTo(2)
+    expect(world.figure.height).toBeCloseTo(height(1.5) * 0.82)
+  })
+
+  // The system may give another size than the one that was asked for, and an older stage says none.
+  it('does not wait for an outline of the size of the window, and passes on one without a size (PRO-1652)', async () => {
+    const t = await start()
+    t.win().fromStage(outlineFor({ width: 700, height: 600 }))
+    expect(worlds(t).at(-1)).toMatchObject({ windowHeight: height(1) })
+    expect(gapOf(worlds(t).at(-1)!)).toBeCloseTo(2)
+    t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
+    expect(worlds(t).at(-1)!.figure).toEqual(FIGURE)
   })
 
   it.each(['menu', 'Raycast'])('gives no larger size than fits from %s', async (from) => {
