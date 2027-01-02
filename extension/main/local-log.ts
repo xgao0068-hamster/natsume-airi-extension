@@ -111,7 +111,7 @@ for (const source of ['body', 'desk', 'listen', 'voice']) {
 const childEvents = new Map<string, string>()
 for (const name of ['watcher-failed', 'state-not-written', 'copy-failed'])
   childEvents.set(`desk-${name}`, 'desk')
-for (const name of ['listen.start', 'listen.stop', 'listen.giveup', 'listen.state.failed', 'mic.exit', 'mic.fail', 'mic.error', 'wake.error', 'wake.fail', 'recognize.failed', 'model.failed', 'live.failed', 'whisper.failed', 'soniox.failed', 'reminder.build-failed', 'reminder.launch-failed'])
+for (const name of ['listen.start', 'listen.stop', 'helper.retry', 'listen.state.failed', 'mic.exit', 'mic.fail', 'mic.error', 'wake.error', 'wake.fail', 'recognize.failed', 'model.failed', 'live.failed', 'whisper.failed', 'soniox.failed', 'reminder.build-failed', 'reminder.launch-failed'])
   childEvents.set(`listen-${name}`, 'listen')
 
 // Opposite transitions share a key so recovery immediately re-arms the old state.
