@@ -38,6 +38,7 @@ import { createBendMemory, createMeshBender, createMeshCapture } from './mesh-de
 import { refineCore } from './mesh-refine'
 import { wearLayer, wornParts } from './soft'
 import { REFINE } from './softness'
+import { measureCut, sleeveCut } from './sleeves'
 import { mouthOpenAt } from './mouth'
 import { writePerformance } from './performer'
 import { ModelTextureResource } from './model-texture-resource'
@@ -218,6 +219,7 @@ export abstract class StageModelHooks extends StagePlacement {
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     ;(core as unknown as { update: () => void }).update()
     const skeleton = measureSkeleton(drawables, loaded.pose, front)
+    const sleeves = measureCut(drawables, loaded.pose, front)
     const draw = internalModel.draw.bind(internalModel)
     const memory = createBendMemory()
     /** Whether the last bend was left out. */
@@ -260,7 +262,11 @@ export abstract class StageModelHooks extends StagePlacement {
       let capture = this.captures.get(loaded.model)
       if (!capture)
         this.captures.set(loaded.model, capture = createMeshCapture())
-      if (!again && !deform && !hair) {
+      const pending = this.awaiting
+      const cut = !sleeves || loaded !== this.shown ? undefined : pending
+        ? sleeveCut(loaded, pending.loaded, this.frameTime - pending.at, pending.lead)
+        : this.previousView && sleeveCut(this.previousView, loaded, this.frameTime - this.swapAt)
+      if (!again && !deform && !hair && !cut) {
         capture.clear()
         memory.start(toWindow)
         return paint()
@@ -269,7 +275,7 @@ export abstract class StageModelHooks extends StagePlacement {
       this.bend(core as unknown as MeshCore, toWindow, deform, () => {
         done()
         paint()
-      }, hair, capture, memory, again)
+      }, hair, capture, memory, again, cut && sleeves?.(cut))
     }
     this.hookDrawnFace(loaded)
   }

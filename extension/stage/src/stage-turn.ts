@@ -172,6 +172,7 @@ export abstract class StageTurn extends StageMask {
       this.blinkUntil = now + (isAirPose(from) || isAirPose(loaded.pose) ? AIR_BLINK_MS : 34)
     }
     const dropBefore = this.headDrop(from)
+    this.previousView = this.shown && { pose: this.shown.pose, angle: this.shown.angle }
     this.shown = loaded
     // Her head went down or came up: the page places the bubble again, and tells where she is.
     if (this.headDrop(loaded.pose) !== dropBefore)

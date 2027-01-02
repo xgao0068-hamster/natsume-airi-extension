@@ -102,6 +102,7 @@ export abstract class StageState {
   protected awaiting: { loaded: Loaded, crossfadeMs: number, at: number, lead: number } | undefined
   protected swapAt = Number.NEGATIVE_INFINITY
   protected swapDown = 0
+  protected previousView: Pick<Loaded, 'pose' | 'angle'> | undefined
   /** Until then, a change of model belongs to a throw, and is quick. */
   protected quickFadeUntil = Number.NEGATIVE_INFINITY
   /** Counts the loads and the teardowns, so that a load that ends after a teardown knows it is stale. */

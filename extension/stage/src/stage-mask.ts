@@ -114,7 +114,7 @@ export abstract class StageMask extends StageFigure {
           continue
         const part = parts[drawable]!
         const before = this.motionMeter.farthest(part).far
-        this.motionMeter.add(model, drawable, capture?.get(drawable) ?? core.getDrawableVertices(drawable), toScreen, part)
+        this.motionMeter.add(model, drawable, capture?.forMotion(drawable) ?? core.getDrawableVertices(drawable), toScreen, part)
         if (this.motionMeter.farthest(part).far > before)
           of[part] = model
       }
