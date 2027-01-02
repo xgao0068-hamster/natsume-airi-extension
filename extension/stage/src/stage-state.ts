@@ -12,6 +12,7 @@ import type { PerformanceFrame } from './performer'
 import type { PoseId } from './pose'
 import type { PoseAnchors, PoseGeometry } from './pose-anchors'
 import type { SheenPart } from './material-light'
+import type { SleeveTiming } from './sleeves'
 
 import type { Application } from '@pixi/app'
 import { Container } from '@pixi/display'
@@ -102,7 +103,7 @@ export abstract class StageState {
   protected awaiting: { loaded: Loaded, crossfadeMs: number, at: number, lead: number } | undefined
   protected swapAt = Number.NEGATIVE_INFINITY
   protected swapDown = 0
-  protected previousView: Pick<Loaded, 'pose' | 'angle'> | undefined
+  protected sleeves: SleeveTiming | undefined
   /** Until then, a change of model belongs to a throw, and is quick. */
   protected quickFadeUntil = Number.NEGATIVE_INFINITY
   /** Counts the loads and the teardowns, so that a load that ends after a teardown knows it is stale. */

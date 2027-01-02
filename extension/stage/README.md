@@ -95,6 +95,10 @@ The three poses of the air have no motion of their own: the stage writes their p
 Where they are not loaded as she leaves the hand, the whole flight uses the standing art and the body of `flight.ts`.
 A model loads in steps with a frame between them, so that loading does not stop her while she is held.
 
+The same anchor file stores the two painted edges of each visible upper sleeve. After changing a mesh or texture
+in standing, sit, carry or toss_up, run `npx tsx scripts/sleeve-anchors.mjs <path of live2dcubismcore.min.js>`
+from the repository root. Keep the Core outside the repository. A side without a complete section stays untouched.
+
 The tests of the hair read the meshes of a model from `src/fixtures/hair/<pose>.bin.gz`. Make the file again when
 the model of a pose changes, with a copy of the Cubism Core:
 `npx tsx scripts/hair-fixture.ts <pose> <path of live2dcubismcore.min.js>`.

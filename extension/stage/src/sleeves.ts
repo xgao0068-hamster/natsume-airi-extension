@@ -1,5 +1,8 @@
 import type { Affine, MeshCore, MeshFinish, MeshLayer } from './mesh-deform'
+import type { SleeveAnchors } from './pose-anchors'
 import type { StandingHands } from './standing-hands'
+
+import { TURN_RISE_MS } from './crossfade'
 
 type HandAction = StandingHands['name']
 type Cut = (matrix: Affine) => ReturnType<MeshLayer>
@@ -135,92 +138,90 @@ export function measureSleeves(core: MeshCore, ids: string[], pose: string) {
   }
 }
 
-type View = { pose: string, angle: { yawDeg: number } }
+type View = { pose: string, angle: { model3: string } }
 
-/** One solid drawing at a time. Meet at the dip, then let the puff settle.
- * The far sleeve in a turned view is mostly or wholly behind the bodice.
- * Don't stretch its visible sliver to the width of a whole sleeve. */
-export function sleeveCut(from: View, to: View, elapsed: number, lead?: number) {
-  const before = lead !== undefined
-  if (from.pose === 'carry' && to.pose === 'toss_up') {
-    if (before || elapsed >= 150)
-      return
-    const weight = 1 - Math.max(0, elapsed) / 150
-    return { left: -39 * weight, right: -42 * weight }
-  }
-  const stand = from.pose === 'standing' && to.pose === 'sit' ? from
-    : from.pose === 'sit' && to.pose === 'standing' ? to : undefined
-  if (!stand || (before ? elapsed <= 0 : elapsed >= 100))
-    return
-  const yaw = stand.angle.yawDeg
-  if (Math.abs(yaw) === 180)
-    return
-  const weight = before ? Math.min(1, elapsed / Math.min(lead, 62)) : 1 - Math.max(0, elapsed) / 100
-  const sitting = (before ? from : to).pose === 'sit'
-  // The right three-quarter puff is wider than the left by about 12 px.
-  const takeIn = yaw === 45 ? 29 : Math.abs(yaw) === 90 ? 20 : 16
-  const change = sitting ? (yaw ? 22 : 18) : -takeIn
-  return { left: yaw < 0 ? 0 : weight * change, right: yaw > 0 ? 0 : weight * change }
+export function sleeveTransition(from: string, to: string) {
+  return (from === 'carry' && to === 'toss_up')
+    || (from === 'sit' && to === 'standing')
+    || (from === 'standing' && to === 'sit')
 }
 
-type SleeveCut = NonNullable<ReturnType<typeof sleeveCut>>
+type Sleeve = NonNullable<SleeveAnchors[string]['left']>
 
-/** Shape the fabric across the upper arm only. Pin the apron edge on the
- * seat and keep a continuous profile on the two tiles of each flying puff. */
-export function measureCut(core: MeshCore & { getDrawableId: (i: number) => unknown }, pose: string, front: boolean) {
-  const toss = pose === 'toss_up'
-  const sit = pose === 'sit'
-  if (!toss && !sit && pose !== 'standing')
+export function sleeveWidth({ edges: [[x, y], [u, v]] }: Sleeve) {
+  return Math.hypot(u - x, v - y)
+}
+
+/** Use the refreshes of the existing dip and rise. At low frame rates the
+ * quick dip may have no intermediate frame. Borrow from the rise only
+ * when the move to the average exceeds ten percent per refresh. */
+export function sleeveTiming(anchors: SleeveAnchors | undefined, from: View, to: View, lead: number, step: number) {
+  const a = anchors?.[from.pose + '/' + from.angle.model3]
+  const b = anchors?.[to.pose + '/' + to.angle.model3]
+  const pairs: { from: Sleeve, to: Sleeve, middle: number }[] = []
+  let frames = 0
+  for (const side of ['left', 'right'] as const) {
+    if (a?.[side] && b?.[side]) {
+      const start = sleeveWidth(a[side])
+      const middle = (start + sleeveWidth(b[side])) / 2
+      pairs.push({ from: a[side], to: b[side], middle })
+      frames = Math.max(frames, Math.ceil(Math.abs(middle / start - 1) / 0.1))
+    }
+  }
+  if (!frames || !(step > 0))
     return
-  const pattern = toss ? /^ArtMesh_(left_0_[12]|right_0_[01])$/
-    : front && !sit ? /^ArtMeshHandwear[LR]8$/ : /^ArtMeshHandwear[LR]2$/
-  const moves = new Map<number, { left: boolean, offsets: Float32Array }>()
-  for (let i = 0; i < core.getDrawableCount(); i++) {
-    const id = String(core.getDrawableId(i))
-    if (!pattern.test(id))
-      continue
-    const left = toss ? id.includes('_left_') : id.includes('HandwearR')
-    const side = left ? -1 : 1
-    const rest = core.getDrawableVertices(i)
-    // The near arm moves towards the middle in profile. Find the middle
-    // of its section, excluding the folded forearm lower down.
-    let low = Infinity
-    let high = -Infinity
-    if (!front) {
-      for (let j = 0; j < rest.length; j += 2) {
-        if (Math.abs(1400 - rest[j + 1] * 2048 - 1440) < 20) {
-          low = Math.min(low, rest[j] * 2048 + 1024)
-          high = Math.max(high, rest[j] * 2048 + 1024)
-        }
-      }
-    }
-    const center = front ? (left ? 810 : 1283) : (low + high) / 2
-    const offsets = new Float32Array(rest.length / 2)
-    for (let v = 0; v < offsets.length; v++) {
-      const x = rest[2 * v] * 2048 + 1024
-      const y = 1400 - rest[2 * v + 1] * 2048
-      if (sit || toss) {
-        const inner = toss ? (left ? 807 : 1285) : (left ? 803 : 1291)
-        const distance = side * (x - inner)
-        const across = Math.max(0, toss ? Math.min(distance * 0.52, 210 - distance) : distance)
-        offsets[v] = side * flare(across, y - (toss ? 1334 : 1470), toss ? 155 : 116, 1)
-      }
-      else {
-        offsets[v] = Number.isFinite(center) ? flare(x - center, y - 1440, 122, 0.5) : 0
-      }
-    }
-    moves.set(i, { left, offsets })
+  const before = Math.ceil(lead / step)
+  const extra = Math.max(0, frames - before)
+  return {
+    pairs,
+    frame: 0,
+    steps: before + extra,
+    rise: Math.max(1, Math.ceil(TURN_RISE_MS / step) - extra),
   }
-  return (cut: SleeveCut): MeshFinish => (i) => {
-    const move = moves.get(i)
-    if (!move)
-      return
-    const amount = (move.left ? cut.left : cut.right) / 2048
-    if (!amount)
-      return
-    return (vertices) => {
-      for (let v = 0; v < move.offsets.length; v++)
-        vertices[2 * v] += amount * move.offsets[v]
+}
+
+/** Each edge takes half of the change in width. Work in the frame of
+ * the painted cross section, so no displacement runs along the bone. */
+function puff(own: Sleeve, middle: number, weight: number, canvas: Affine) {
+  const [[x, y], [u, v]] = own.edges
+  const width = sleeveWidth(own)
+  const nx = (u - x) / width
+  const ny = (v - y) / width
+  // Equal ratios per refresh, with the same arithmetic mean on either side.
+  const amount = width * ((middle / width) ** weight - 1) / 2
+  const dx = nx * amount / canvas.a
+  const dy = ny * amount / canvas.d
+  return (vertices: Float32Array, original: Float32Array, at: number) => {
+    for (let i = 0; i < vertices.length; i += 2) {
+      const px = (canvas.tx + original[at + i] * canvas.a - (u + x) / 2) / width
+      const py = (canvas.ty + original[at + i + 1] * canvas.d - (v + y) / 2) / width
+      const across = px * nx + py * ny
+      const along = py * nx - px * ny
+      // Keep a strip of ink at each edge intact, tapering to zero before
+      // the shoulder, elbow and the next piece of a folded arm.
+      const t = Math.min(1, Math.max(0, Math.abs(along) * 2 - 0.5, Math.abs(across) * 2 - 1.5))
+      const share = clamp(4 * across) * (1 - t * t * (3 - 2 * t))
+      vertices[i] += dx * share
+      vertices[i + 1] += dy * share
     }
   }
+}
+
+export type SleeveTiming = NonNullable<ReturnType<typeof sleeveTiming>>
+
+export function sleeveCut(cut: SleeveTiming, incoming: boolean, ids: string[], canvas: Affine): MeshFinish | undefined {
+  const weight = incoming ? 1 - (cut.frame - cut.steps) / cut.rise : cut.frame / cut.steps
+  if (weight <= 0)
+    return
+  const moves = new Map<number, ReturnType<typeof puff>>()
+  for (const pair of cut.pairs) {
+    const own = incoming ? pair.to : pair.from
+    const apply = puff(own, pair.middle, weight, canvas)
+    for (const mesh of own.meshes) {
+      const index = ids.indexOf(mesh)
+      if (index >= 0)
+        moves.set(index, apply)
+    }
+  }
+  return moves.size ? i => moves.get(i) : undefined
 }

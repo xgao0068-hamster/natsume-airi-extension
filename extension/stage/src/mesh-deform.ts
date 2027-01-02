@@ -151,7 +151,19 @@ function reachesBelow(vertices: Float32Array, toWindow: Affine, height: number):
 }
 
 /** One-frame offsets in model space, applied after the cached bend and before capture. */
-export type MeshFinish = (drawable: number) => ((vertices: Float32Array) => void) | undefined
+export type MeshFinish = (drawable: number) => ((vertices: Float32Array, original: Float32Array, at: number) => void) | undefined
+
+interface BendOptions {
+  core: MeshCore
+  toWindow: Affine
+  draw: () => void
+  deform?: Deform
+  layer?: MeshLayer
+  capture?: MeshCapture
+  memory?: BendMemory
+  again?: boolean
+  finish?: MeshFinish
+}
 
 /**
  * Returns a function that runs a draw with the meshes moved: by the layer of each mesh, and then by the bend of
@@ -160,9 +172,9 @@ export type MeshFinish = (drawable: number) => ((vertices: Float32Array) => void
  * With a `memory`, the moves of a bend are kept in it. With `again`, nothing is worked out: the kept moves are
  * added to the points as they are now.
  */
-export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: Deform | undefined, draw: () => void, layer?: MeshLayer, capture?: MeshCapture, memory?: BendMemory, again?: boolean, finish?: MeshFinish) => void {
+export function createMeshBender() {
   let saved = new Float32Array(0)
-  return (core, toWindow, deform, draw, layer, capture, memory, again = false, finish) => {
+  return ({ core, toWindow, deform, draw, layer, capture, memory, again = false, finish }: BendOptions) => {
     capture?.clear()
     const back = invert(toWindow)
     if (!back) {
@@ -224,7 +236,7 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
       }
       if (last) {
         capture?.beforeFinish(drawable, vertices)
-        last(vertices)
+        last(vertices, saved, at)
       }
       if (!changed && !last)
         continue
