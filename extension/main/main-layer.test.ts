@@ -1,5 +1,6 @@
 import type { BodyInbound } from '../shared'
 import type { ActionName } from '../shared/performances'
+import type { ActionPreview } from './action-preview'
 import type { MainLayerDeps } from './main-layer'
 import type { ControlSocketStart } from './control-socket'
 import type { OfficialWindow } from './official-windows'
@@ -3364,6 +3365,19 @@ describe('the desktop watchers (PRO-1251)', () => {
     // Only the lines that go into the record of the chat carry their words.
     expect(received.text).toContain('{"v":1,"event":"said","kind":"battery"}')
     expect(t.logger.text).not.toContain('午饭')
+  })
+
+  it('ends a loop of the preview when a line of hers is due, and shows the line (PRO-1633)', async () => {
+    const t = await watched('voice\nreminders\n')
+    const preview = (t.layer as unknown as { preview: ActionPreview }).preview
+    const plays = () => t.win().toStage.filter(message => message.type === 'action.play' && message.preview === true)
+    preview.play('action.nod', { speed: 1, loop: true })
+    expect(plays()).toHaveLength(1)
+    t.fromWatch({ type: 'desk.say', kind: 'event', text: '到点了。', voiced: false })
+    expect(preview.status().last).toMatchObject({ state: 'stopped', why: '她有话要说' })
+    expect(t.bubbles()).toContain('到点了。')
+    t.clock.advance(60_000)
+    expect(plays()).toHaveLength(1)
   })
 
   it('drops the line while she is hidden, and tells nobody that it was said', async () => {
