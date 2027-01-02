@@ -228,8 +228,7 @@ async function setup(options: SetupOptions = {}) {
   official.window = {
     id: 500,
     isVisible: () => official.visible,
-    isAlwaysOnTop: () => true,
-    hasCharacterTitle: () => true,
+    isMainPage: () => true,
     isChatPage: () => false,
     hide: () => {
       official.visible = false
@@ -252,8 +251,7 @@ async function setup(options: SetupOptions = {}) {
     const window: OfficialWindow = {
       id: 600 + index,
       isVisible: () => state.visible,
-      isAlwaysOnTop: () => false,
-      hasCharacterTitle: () => false,
+      isMainPage: () => false,
       isChatPage: () => true,
       hide: () => {
         state.visible = false
@@ -525,14 +523,27 @@ describe('main layer: start', () => {
     expect(t.logger.text).toContain('body-script-missing')
   })
 
-  it('tries ten times to find the official window, logs one line at the end, and goes on', async () => {
-    const t = await startReady({ officialWindows: false })
-    t.clock.advance(8999)
-    expect(t.logger.text).not.toContain('official-window-not-found')
-    t.clock.advance(1)
-    t.clock.advance(5000)
-    expect(t.logger.lines.filter(line => line.includes('official-window-not-found'))).toHaveLength(1)
-    expect(t.win().visible).toBe(true)
+  it('leaves a main window that was started hidden, and hides it once the official app shows it', async () => {
+    const t = await setup()
+    t.official.visible = false
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    t.clock.advance(20_000)
+    expect([t.official.hides, t.official.opacity]).toEqual([0, 1])
+    t.officialShowsItself()
+    expect([t.official.visible, t.official.hides]).toEqual([false, 1])
+    await t.layer.dispose()
+    expect([t.official.visible, t.official.shows, t.official.opacity]).toEqual([true, 1, 1])
+  })
+
+  it('does not show, at the stop, a main window that was started hidden and never shown', async () => {
+    const t = await setup()
+    t.official.visible = false
+    await t.layer.start()
+    t.win().fromStage({ v: 1, type: 'stage.ready' })
+    t.clock.advance(20_000)
+    await t.layer.dispose()
+    expect([t.official.visible, t.official.shows]).toEqual([false, 0])
   })
 
   it('hides the official window when it shows up after the own window, as the host may load the extension first', async () => {
@@ -544,7 +555,6 @@ describe('main layer: start', () => {
     expect(t.official.hides).toBe(1)
     t.clock.advance(20_000)
     expect(t.official.hides).toBe(1)
-    expect(t.logger.text).not.toContain('official-window-not-found')
   })
 
   it('stops looking for the official window when the extension stops', async () => {
@@ -2280,47 +2290,14 @@ describe('main layer: what a stop leaves behind', () => {
       chatWindow: async () => 'ok',
       ...over,
     })
-    const mismatches = (lines: readonly string[]) => lines.filter(line => line.includes('airi-check'))
 
-    async function started(over: NonNullable<MainLayerDeps['officialProbe']>, options: SetupOptions = {}) {
-      const t = await setup(options)
+    async function started(over: NonNullable<MainLayerDeps['officialProbe']>) {
+      const t = await setup()
       t.deps.officialProbe = over
       await t.layer.start()
       t.win().fromStage({ v: 1, type: 'stage.ready' })
       return t
     }
-
-    it('says nothing when the hidden window is the one of the main page', async () => {
-      const t = await started(probe(500))
-      t.clock.advance(1000)
-      expect(t.official.visible).toBe(false)
-      expect(mismatches(t.logger.lines)).toEqual([])
-      await t.layer.dispose()
-    })
-
-    it('reports only the character window when another window was hidden', async () => {
-      const t = await started(probe(501))
-      t.clock.advance(1000)
-      expect(mismatches(t.logger.lines)).toEqual(['[natsume] airi-check item=character-window state=mismatch affects=single-natsume'])
-      await t.layer.dispose()
-    })
-
-    it('reports the character window when a main window is shown and none is found to hide', async () => {
-      const t = await started(probe(500), { officialWindows: false })
-      t.clock.advance(8999)
-      expect(mismatches(t.logger.lines)).toEqual([])
-      t.clock.advance(1)
-      t.clock.advance(5000)
-      expect(mismatches(t.logger.lines)).toEqual(['[natsume] airi-check item=character-window state=mismatch affects=single-natsume'])
-      await t.layer.dispose()
-    })
-
-    it('says nothing about the character window while the main window is not shown', async () => {
-      const t = await started(probe(500, { mainWindow: () => ({ id: 500, visible: false }) }), { officialWindows: false })
-      t.clock.advance(20_000)
-      expect(mismatches(t.logger.lines)).toEqual([])
-      await t.layer.dispose()
-    })
 
     it('reads again when the settings window is asked for', async () => {
       const voice = vi.fn(async () => 'off' as const)

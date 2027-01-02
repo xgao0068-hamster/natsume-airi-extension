@@ -4,15 +4,14 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { inflateSync } from 'node:zlib'
 
-import { expect } from 'vitest'
-
-/** The pictures of a texture, sampled at the width the stage reads (1024 for both atlas sizes). */
-export function readTexture(url: URL): Pixels {
+/** Read a texture at stage resolution by default, or at full size for sampling ink edges. */
+export function readTexture(url: URL, maxWidth = 1024): Pixels {
   const file = readFileSync(fileURLToPath(url))
   const width = file.readUInt32BE(16)
   const height = file.readUInt32BE(20)
   // 8 bits for each of red, green, blue, and alpha, and no interlace.
-  expect([file[24], file[25], file[28]]).toEqual([8, 6, 0])
+  if (file[24] !== 8 || file[25] !== 6 || file[28] !== 0)
+    throw new Error('Expected a non-interlaced RGBA8 atlas')
   const parts: Buffer[] = []
   for (let at = 8; at < file.length;) {
     const length = file.readUInt32BE(at)
@@ -22,7 +21,7 @@ export function readTexture(url: URL): Pixels {
   }
   const raw = inflateSync(Buffer.concat(parts))
   const stride = width * 4
-  const shrink = Math.max(1, Math.round(width / 1024))
+  const shrink = Math.max(1, Math.round(width / maxWidth))
   const small = { width: width / shrink, height: height / shrink }
   const sums = new Float64Array(small.width * small.height * 4)
   let above = new Uint8Array(stride)

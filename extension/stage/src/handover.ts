@@ -2,7 +2,6 @@
  * A solid cut takes the last drawn frame, including matching locks of hair and simulated clothes.
  * The standing front and gestures share a skeleton but have different idle motions and head limits.
  * Bring the head inside those limits before the change, then ease the new pose back to its own motion.
- * With a nonzero fade, take the values from the drawing below while both are on screen.
  */
 
 import type { PoseId } from './pose'
@@ -72,9 +71,6 @@ export const RELEASE_MS = 400
 
 export type Limits = Readonly<Record<string, number>>
 
-/** `under` is the solid model of a change, `over` the one that fades in on it, and `alone` any other. */
-export type ChangeRole = 'under' | 'over' | 'alone'
-
 export interface HandoverCore {
   getParameterValueById: (id: string) => number
   setParameterValueById: (id: string, value: number) => void
@@ -102,10 +98,8 @@ export function headLimits(...poses: ReadonlyArray<PoseId | undefined>): Limits 
 export function createHandover<Key extends object>() {
   /** The bound on each parameter of the head that is held now. */
   const bounds = new Map<string, number>()
-  /** What a model that was on top still has of the one below. */
+  /** What a model still has of the one before it. */
   const rests = new WeakMap<Key, { offset: number[], sinceMs: number }>()
-  /** What the solid model of the change showed last, by slot. */
-  let under: Map<string, number> | undefined
   // Keep only the most recent parameter arrays, never the old model or a texture.
   let drawn: { places: readonly Place[], values: number[] } | undefined
   let cut: typeof drawn
@@ -124,10 +118,9 @@ export function createHandover<Key extends object>() {
   return {
     fits,
 
-    /** A cut starts with the last visible frame. A fade reads the model below as it draws. */
-    begin(solid = false): void {
-      cut = solid ? drawn : undefined
-      under = undefined
+    /** A cut starts with the last visible frame. */
+    begin(): void {
+      cut = drawn
     },
 
     /** Once in each frame: the head comes toward `limits`, or goes free of them. */
@@ -154,23 +147,23 @@ export function createHandover<Key extends object>() {
 
     /**
      * The last word on the head, the body, and the hair of one model that shares the place, in each frame that
-     * it is drawn. The model below is drawn first. Only a shared skeleton starts with the head.
+     * it is drawn. Only a shared skeleton starts with the head.
      */
-    write(core: HandoverCore, key: Key, role: ChangeRole, nowMs: number, places: readonly Place[] = SHARED_PLACES): void {
+    write(core: HandoverCore, key: Key, nowMs: number, places: readonly Place[] = SHARED_PLACES): void {
       let values = places.map(({ id }) => bounded(core.getParameterValueById(id), id))
-      let below = role === 'over' ? under : undefined
+      let before: Map<string, number> | undefined
       if (cut) {
         // The old model is already hidden. Copy matched physics outputs in every view.
         // Only front gestures also share a skeleton. The current blink owns the lids.
-        below = new Map()
+        before = new Map()
         for (const [index, { slot }] of cut.places.entries()) {
           if (!slot.startsWith('ParamEye'))
-            below.set(slot, cut.values[index]!)
+            before.set(slot, cut.values[index]!)
         }
         cut = undefined
       }
-      if (below) {
-        const taken = places.map(({ slot }, index) => below.get(slot) ?? values[index]!)
+      if (before) {
+        const taken = places.map(({ slot }, index) => before.get(slot) ?? values[index]!)
         rests.set(key, { offset: taken.map((value, index) => value - values[index]!), sinceMs: nowMs })
         values = taken
       }
@@ -187,8 +180,6 @@ export function createHandover<Key extends object>() {
       }
       for (const [index, { id }] of places.entries())
         core.setParameterValueById(id, values[index]!)
-      if (role === 'under')
-        under = new Map(places.map(({ slot }, index) => [slot, values[index]!]))
       drawn = { places, values }
       if (places[0]?.id === HEAD[0])
         last = values.slice(0, HEAD.length)

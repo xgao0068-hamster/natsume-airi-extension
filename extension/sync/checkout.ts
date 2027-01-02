@@ -1,20 +1,24 @@
 /**
- * One sync of the shared settings: the folder of `settings.json` is a git checkout of the branch `prefs` with an
- * upstream. The steps: fetch, check both histories, commit local settings, merge item by item, bring the
- * folder up to date, and push `prefs`. See `docs/settings-sync.md`.
+ * One sync of the shared settings. The folder of `settings.json` is only a folder of files: the extension has a
+ * bare repository of its own for the history, and never changes the git state of that folder. See
+ * `docs/settings-sync.md`.
  *
- * The checkout never enters a merge or a rebase: the merge commit is made in an index of its own, and the folder
- * moves to it only when it is complete. Nothing is forced, reset, or stashed. A state that is not expected stops
- * the run, and nothing is changed.
+ * The `base` is the commit of `prefs` that the files of this Mac were last brought up to. One run fetches
+ * `prefs`, merges each file three ways (the base, the file here, the fetched one), commits what differs on top of
+ * the fetched commit, pushes it, and only then writes the files and records the new base. So a run that is broken
+ * off anywhere is done again from the same base.
  *
  * An item that both sides changed keeps the value of the other side on the branch, and the value of this Mac in
- * the file here, which is not committed. The held items are kept in the git folder until you choose.
+ * the file here. The held items are kept beside the base until you choose.
+ *
+ * The first run takes the address of the remote, the base and the held items from the git checkout in the folder,
+ * which the sync worked in before. That checkout is only read.
  *
  * No value of a file and no output of git leaves this module in a result, except the two values of a held item,
  * which the settings window shows.
  */
-import type { Git, GitResult } from './git'
-import type { Conflict, JsonObject, TextMerge } from './merge'
+import type { Git, GitOptions, GitResult } from './git'
+import type { Conflict, TextMerge } from './merge'
 
 import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
@@ -23,16 +27,17 @@ import { join } from 'node:path'
 import process from 'node:process'
 
 import { textMerge } from './git'
-import { ALL_SYNC_FILES, getAt, LEGACY_NAMES, loadObject, mergeText, render, same, setAt } from './merge'
+import { ALL_SYNC_FILES, getAt, LEGACY_NAMES, loadObject, mergeText, mergeValue, render, same, setAt } from './merge'
 
 export const BRANCH = 'prefs'
-/** Where the fetched branch of the other side is kept. It does not depend on the refspec of the remote. */
+/** Where the fetched branch of the remote is kept, and the branch of the checkout on the first run. */
 const FETCHED = 'refs/natsume-sync/prefs'
+const CHECKOUT = 'refs/natsume-sync/checkout'
 const STATE_FILE = 'natsume-sync.json'
 
-/** `switch`: switched off on this Mac, so the checkout was not looked at (`schedule.ts`). */
-export type OffWhy = 'no-checkout' | 'branch' | 'upstream' | 'switch'
-export type StopWhy = 'merging' | 'rebasing' | 'busy' | 'unknown-state' | 'broken-file' | 'broken-remote' | 'not-a-file' | 'outside-settings' | 'remote-removal' | 'staged' | 'local-changes' | 'unrelated' | 'state-file' | 'identity' | 'git'
+/** `switch`: switched off on this Mac, so the folder was not looked at (`schedule.ts`). */
+export type OffWhy = 'no-checkout' | 'upstream' | 'switch'
+export type StopWhy = 'broken-file' | 'broken-remote' | 'not-a-file' | 'remote-removal' | 'unrelated' | 'state-file' | 'identity' | 'git'
 export type OfflineWhy = 'network' | 'login' | 'timeout' | 'rejected' | 'no-remote-branch'
 
 export type SyncResult =
@@ -56,9 +61,8 @@ export type Choice = 'mine' | 'theirs'
 export type Exclusive = <T>(job: () => Promise<T>) => Promise<T>
 
 interface SyncState {
+  base: string
   holds: HeldItem[]
-  /** The only mismatch we can repair after an interrupted branch/index update. */
-  pending?: { head: string, index: string }
   lastOk?: number
 }
 
@@ -67,11 +71,15 @@ interface Entry {
   sha: string
 }
 
-type Tree = ReadonlyMap<string, Entry>
-
-interface Checkout {
-  gitDir: string
-  remote: string
+/** What one run has decided before it pushes. */
+interface Plan {
+  /** What the branch is to be, and the next base. */
+  head: string
+  holds: HeldItem[]
+  /** The holds the plan was made from: one that is gone after the push was chosen meanwhile. */
+  before: HeldItem[]
+  /** The files to write here, with the text each one had when it was merged. */
+  writes: Array<{ name: string, read: string | undefined, text: string }>
 }
 
 class Halt extends Error {
@@ -96,10 +104,29 @@ async function writeAtomic(path: string, text: string, mode?: number): Promise<v
   }
 }
 
+/** The state of a sync, or the one an older version left in the checkout, which had no `base`. */
+async function loadState(path: string): Promise<Partial<SyncState> & { holds: HeldItem[] } | undefined> {
+  // A state that cannot be read must not count as empty: the held values of this Mac would be committed.
+  try {
+    const value = JSON.parse(await readFile(path, 'utf8')) as SyncState
+    if (!value.holds.every(item => ALL_SYNC_FILES.includes(item.file) && Array.isArray(item.path)))
+      throw new Error('holds')
+    return value
+  }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      return undefined
+    throw stopped('state-file')
+  }
+}
+
 export function conflictId(item: HeldItem): string {
   const side = (value: unknown): unknown[] => value === undefined ? [] : [value]
   return createHash('sha256').update(JSON.stringify([item.file, item.path, side(item.mine), side(item.theirs)])).digest('hex').slice(0, 16)
 }
+
+/** The item of a hold, whatever its values are. */
+const itemOf = (item: HeldItem): string => JSON.stringify([item.file, item.path])
 
 /** Whether one of the two paths is the other one or holds it. */
 const overlaps = (a: readonly string[], b: readonly string[]): boolean => a.slice(0, b.length).every((key, at) => key === b[at])
@@ -116,44 +143,35 @@ function failureOf(result: GitResult): OfflineWhy {
 
 export class PrefsCheckout {
   private readonly textual: TextMerge
+  /** The repository of the extension for this folder. Another folder has another one, with its own base. */
+  readonly repository: string
 
+  /** `data`: the folder of the extension for its own files. `git` runs in `folder`. */
   constructor(
     readonly folder: string,
+    data: string,
     private readonly git: Git,
     private readonly exclusive: Exclusive = job => job(),
     private readonly now: () => number = Date.now,
   ) {
     this.textual = textMerge(git)
+    this.repository = join(data, `sync-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}.git`)
   }
 
-  /** One run. It does not throw for a state of the checkout or of the network. */
+  /** One run. It does not throw for a state of the folder or of the network. */
   async sync(): Promise<SyncResult> {
     try {
-      const checkout = await this.inspect()
-      await this.expectClean(checkout)
-      const changed = new Set<string>()
       // A push that is refused means that the other side moved: fetch and merge once more.
       for (let attempt = 0; attempt < 2; attempt++) {
-        const result = await this.remoteCall(['fetch', '--no-tags', checkout.remote, `+refs/heads/${BRANCH}:${FETCHED}`])
-        const fetched = result.code === 0 ? (await this.run(['rev-parse', '--verify', FETCHED])).trim() : undefined
-        const head = await this.exclusive(async () => {
-          await this.expectClean(checkout)
-          const local = await this.head()
-          if (!fetched) {
-            // Offline edits still get a local commit.
-            await this.commitLocal(checkout, local)
-            throw new Halt({ state: 'offline', why: failureOf(result) })
-          }
-          const base = await this.checkHistory(local, fetched)
-          const committed = await this.commitLocal(checkout, local)
-          const merged = await this.mergeAndApply(checkout, committed, fetched, base)
-          for (const name of merged.written)
-            changed.add(name)
-          // Push only the exact commit we checked or built, even if another writer moves HEAD.
-          return merged.head
-        })
-        if (head !== fetched) {
-          const pushed = await this.remoteCall(['push', '--porcelain', checkout.remote, `${head}:refs/heads/${BRANCH}`])
+        if (!await this.readState())
+          await this.prepare()
+        const result = await this.remoteCall(['fetch', '--no-tags', 'origin', `+refs/heads/${BRANCH}:${FETCHED}`])
+        if (result.code !== 0)
+          return { state: 'offline', why: failureOf(result) }
+        const fetched = (await this.run(['rev-parse', '--verify', FETCHED])).trim()
+        const plan = await this.exclusive(async () => this.plan(await this.readState() ?? await this.takeOver(fetched), fetched))
+        if (plan.head !== fetched) {
+          const pushed = await this.remoteCall(['push', '--porcelain', 'origin', `${plan.head}:refs/heads/${BRANCH}`])
           if (pushed.code !== 0) {
             const refused = /^!\t/m.test(pushed.stdout) || /non-fast-forward|fetch first/i.test(pushed.stderr)
             if (refused && attempt === 0)
@@ -161,11 +179,7 @@ export class PrefsCheckout {
             return { state: 'offline', why: refused ? 'rejected' : failureOf(pushed) }
           }
         }
-        await this.exclusive(async () => {
-          const state = await this.readState(checkout.gitDir)
-          await this.writeState(checkout.gitDir, { ...state, lastOk: this.now() })
-        })
-        return { state: 'ok', changed: [...changed] }
+        return { state: 'ok', changed: await this.exclusive(() => this.writeBack(plan)) }
       }
       return { state: 'offline', why: 'rejected' }
     }
@@ -178,12 +192,15 @@ export class PrefsCheckout {
 
   /**
    * What the window shows beside the result of the last run: the held items and the last time it worked.
-   * `problem`: why the folder cannot be worked with now.
+   * `problem`: why the folder cannot be synced.
    */
   async view(): Promise<{ conflicts: ShownConflict[], lastOk?: number, problem?: SyncResult }> {
     try {
-      // Not while a run writes: its own `index.lock` would read as another git.
-      const state = await this.exclusive(async () => this.readState((await this.inspect()).gitDir))
+      const state = await this.readState()
+      if (!state) {
+        await this.checkoutRemote()
+        return { conflicts: [] }
+      }
       return {
         conflicts: state.holds.map(item => ({ ...item, id: conflictId(item) })),
         ...(state.lastOk === undefined ? {} : { lastOk: state.lastOk }),
@@ -203,29 +220,25 @@ export class PrefsCheckout {
   async choose(id: string, choice: Choice): Promise<boolean> {
     try {
       return await this.exclusive(async () => {
-        const checkout = await this.inspect()
-        const state = await this.readState(checkout.gitDir)
-        const held = state.holds.find(item => conflictId(item) === id)
-        if (!held)
+        const state = await this.readState()
+        const held = state?.holds.find(item => conflictId(item) === id)
+        if (!state || !held)
           return false
-        const committed = (await this.tree('HEAD')).get(held.file)
-        const branch = committed ? loadObject(held.file, await this.blob(committed.sha)) : {}
         const text = await this.read(held.file)
         const local = text === undefined ? {} : loadObject(held.file, text)
-        if (!branch || !local)
+        if (!local)
           return false
         const mine = getAt(local, held.path)
-        const theirs = getAt(branch, held.path)
         const holds = state.holds.filter(item => item !== held)
-        if (!same(mine, held.mine) || !same(theirs, held.theirs)) {
-          if (!same(mine, theirs))
-            holds.push({ ...held, mine, theirs })
-          await this.writeState(checkout.gitDir, { ...state, holds })
+        if (!same(mine, held.mine)) {
+          if (!same(mine, held.theirs))
+            holds.push({ ...held, mine })
+          await this.writeState({ ...state, holds })
           return false
         }
         if (choice === 'theirs')
-          await writeAtomic(join(this.folder, held.file), render(held.file, setAt(local, held.path, theirs)))
-        await this.writeState(checkout.gitDir, { ...state, holds })
+          await writeAtomic(join(this.folder, held.file), render(held.file, setAt(local, held.path, held.theirs)))
+        await this.writeState({ ...state, holds })
         return true
       })
     }
@@ -236,58 +249,27 @@ export class PrefsCheckout {
     }
   }
 
-  // ---- git
+  // ---- git, in the repository of the extension
 
-  private async run(args: readonly string[], options?: Parameters<Git>[1]): Promise<string> {
-    const result = await this.git(args, options)
+  private own(args: readonly string[], options: GitOptions = {}): Promise<GitResult> {
+    return this.git(args, { ...options, env: { ...options.env, GIT_DIR: this.repository } })
+  }
+
+  private async run(args: readonly string[], options?: GitOptions): Promise<string> {
+    const result = await this.own(args, options)
     if (result.code !== 0)
       throw stopped(/please tell me who you are|unable to auto-detect email|empty ident/i.test(result.stderr) ? 'identity' : 'git')
     return result.stdout
   }
 
   private async remoteCall(args: readonly string[]): Promise<GitResult> {
-    const configured = (await this.git(['config', '--get', 'core.sshCommand'])).stdout.trim()
+    const configured = (await this.own(['config', '--get', 'core.sshCommand'])).stdout.trim()
     const ssh = process.env.GIT_SSH_COMMAND || configured || 'ssh'
-    return this.git(args, { remote: true, env: { GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes -o ConnectTimeout=15` } })
+    return this.own(args, { remote: true, env: { GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes -o ConnectTimeout=15` } })
   }
 
-  private async head(): Promise<string> {
-    return (await this.run(['rev-parse', '--verify', 'HEAD'])).trim()
-  }
-
-  /** Check before touching the checkout, including before copying a legacy file or refreshing holds. */
-  private async checkHistory(head: string, fetched: string): Promise<string> {
-    const found = await this.git(['merge-base', head, fetched])
-    if (found.code !== 0)
-      throw stopped('unrelated')
-    const base = found.stdout.trim()
-    const removed = await this.run(['diff-tree', '-r', '--no-renames', '--name-only', '--diff-filter=D', '-z', base, fetched, '--', ...ALL_SYNC_FILES])
-    if (removed)
-      throw stopped('remote-removal', removed.split('\0')[0])
-
-    // Inspect every outgoing commit, including reverted changes and both sides of renames.
-    // A previous sync merge may have pulled unrelated files. Compare it to its upstream parent,
-    // and inspect its local parents separately. A merge resolution of our own still counts.
-    const history = await this.run(['rev-list', '--parents', `${fetched}..${head}`])
-    if (history) {
-      const commits = history.trim().split('\n').map(line => line.split(' '))
-      const outgoing = new Set(commits.map(([id]) => id))
-      const comparisons = commits.map(([id, ...parents]) => {
-        const parent = parents.find(p => !outgoing.has(p)) ?? parents[0]
-        return parent ? `${id} ${parent}\n` : `${id}\n`
-      })
-      // Also check the net result in case a merge chose an older upstream parent.
-      comparisons.push(`${head} ${base}\n`)
-      const paths = await this.run([
-        'diff-tree', '--stdin', '--root', '-r', '--no-renames', '--ignore-submodules=none', '--no-commit-id', '--name-only', '-z',
-      ], { input: comparisons.join('') })
-      if (paths.split('\0').some(name => name && !ALL_SYNC_FILES.includes(name)))
-        throw stopped('outside-settings')
-    }
-    return base
-  }
-
-  private async tree(revision: string): Promise<Tree> {
+  /** The synced files of a commit. */
+  private async tree(revision: string): Promise<Map<string, Entry>> {
     const out = await this.run(['ls-tree', '-z', revision, '--', ...ALL_SYNC_FILES])
     const tree = new Map<string, Entry>()
     for (const line of out.split('\0').filter(Boolean)) {
@@ -304,103 +286,80 @@ export class PrefsCheckout {
     return this.run(['cat-file', 'blob', sha])
   }
 
-  private async hash(text: string): Promise<string> {
-    return (await this.run(['hash-object', '-w', '--stdin'], { input: text })).trim()
-  }
-
-  /** Sets some entries of an index. `undefined` takes the file out. */
-  private async setEntries(head: string, entries: ReadonlyMap<string, Entry | undefined>, env: Record<string, string> = {}): Promise<void> {
-    if (entries.size === 0)
-      return
-    // One index lock and one rename, so an interruption cannot leave a partial set.
-    const input = [...entries].map(([name, entry]) => entry
-      ? `${entry.mode} ${entry.sha}\t${name}\0`
-      : `0 ${'0'.repeat(head.length)}\t${name}\0`).join('')
-    await this.run(['update-index', '-z', '--index-info'], { env, input })
-  }
-
-  /** Works in an index of its own, so the one of the checkout is as it was when something fails. */
-  private async withIndex<T>(job: (env: Record<string, string>) => Promise<T>): Promise<T> {
+  /** A commit on top of `parent` with other texts for some files, made in an index of its own. */
+  private async commit(parent: string, entries: ReadonlyMap<string, Entry>): Promise<string> {
     const folder = await mkdtemp(join(tmpdir(), 'natsume-sync-'))
     try {
-      return await job({ GIT_INDEX_FILE: join(folder, 'index') })
+      const env = { GIT_INDEX_FILE: join(folder, 'index') }
+      await this.run(['read-tree', parent], { env })
+      const input = [...entries].map(([name, entry]) => `${entry.mode} ${entry.sha}\t${name}\0`).join('')
+      await this.run(['update-index', '-z', '--index-info'], { env, input })
+      const tree = (await this.run(['write-tree'], { env })).trim()
+      return (await this.run(['commit-tree', tree, '-p', parent, '-m', `同步夏目偏好：${[...entries.keys()].join('、')}`])).trim()
     }
     finally {
       await rm(folder, { recursive: true, force: true })
     }
   }
 
-  // ---- the state of the checkout
+  // ---- the first run: what is taken from the checkout, which is only read
 
-  /** Whether this folder is synced at all, and whether it is in a state that can be worked with. */
-  private async inspect(): Promise<Checkout> {
+  /** The remote of `prefs` in the checkout. Also says why a folder without a base is not synced. */
+  private async checkoutRemote(): Promise<string> {
     // Without `.git` git is not run at all: on a Mac without the developer tools a call of git opens a dialog.
     if (!await exists(join(this.folder, '.git')))
       throw off('no-checkout')
-    const places = (await this.run(['rev-parse', '--show-toplevel', '--absolute-git-dir'])).split('\n')
-    const [top, gitDir] = places as [string, string]
+    const top = (await this.git(['rev-parse', '--show-toplevel'])).stdout.trim()
+    if (top === '')
+      throw stopped('git')
     if (await realpath(top) !== await realpath(this.folder))
       throw off('no-checkout')
-    await this.expectNoOperation(gitDir)
-    if ((await this.git(['symbolic-ref', '-q', '--short', 'HEAD'])).stdout.trim() !== BRANCH)
-      throw off('branch')
     const remote = (await this.git(['config', '--get', `branch.${BRANCH}.remote`])).stdout.trim()
     const merge = (await this.git(['config', '--get', `branch.${BRANCH}.merge`])).stdout.trim()
     if (remote === '' || remote === '.' || remote.startsWith('-') || merge !== `refs/heads/${BRANCH}`)
       throw off('upstream')
-    return { gitDir, remote }
+    return remote
   }
 
-  private async expectNoOperation(gitDir: string): Promise<void> {
-    const has = (name: string): Promise<boolean> => exists(join(gitDir, name))
-    if (await has('MERGE_HEAD'))
-      throw stopped('merging')
-    if (await has('rebase-merge') || await has('rebase-apply'))
-      throw stopped('rebasing')
-    for (const name of ['CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'sequencer']) {
-      if (await has(name))
-        throw stopped('unknown-state')
+  /** Makes the repository of the extension, with the address of the remote and what git needs to commit and sign in. */
+  private async prepare(): Promise<void> {
+    const url = await this.git(['remote', 'get-url', await this.checkoutRemote()])
+    if (url.code !== 0 || (await this.git(['init', '--bare', '--quiet', this.repository])).code !== 0)
+      throw stopped('git')
+    await this.run(['config', 'remote.origin.url', url.stdout.trim()])
+    // The base must stay, also when the history of the remote is replaced.
+    await this.run(['config', 'gc.auto', '0'])
+    for (const key of ['user.name', 'user.email', 'core.sshCommand']) {
+      const value = await this.git(['config', '--local', '--get', key])
+      if (value.code === 0)
+        await this.run(['config', key, value.stdout.trim()])
     }
-    if (await has('index.lock'))
-      throw stopped('busy')
   }
 
-  /** The same checks again, just before files are written: the fetch can take long. */
-  private async expectClean(checkout: Checkout): Promise<void> {
-    await this.expectNoOperation(checkout.gitDir)
-    if ((await this.git(['symbolic-ref', '-q', '--short', 'HEAD'])).stdout.trim() !== BRANCH)
-      throw off('branch')
-    if ((await this.run(['ls-files', '-u'])) !== '')
-      throw stopped('unknown-state')
+  /** The base is where `prefs` of the checkout and of the remote part: a commit that was not pushed is an edit of this Mac. */
+  private async takeOver(fetched: string): Promise<SyncState> {
+    await this.run(['fetch', '--no-tags', this.folder, `+refs/heads/${BRANCH}:${CHECKOUT}`])
+    const base = await this.own(['merge-base', CHECKOUT, fetched])
+    if (base.code !== 0)
+      throw stopped('unrelated')
+    const gitDir = (await this.git(['rev-parse', '--absolute-git-dir'])).stdout.trim()
+    const old = await loadState(join(gitDir, STATE_FILE))
+    const state = { base: base.stdout.trim(), holds: old?.holds ?? [], lastOk: old?.lastOk }
+    await this.writeState(state)
+    return state
   }
 
-  private async readState(gitDir: string): Promise<SyncState> {
-    let text: string
-    try {
-      text = await readFile(join(gitDir, STATE_FILE), 'utf8')
-    }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-        return { holds: [] }
+  // ---- the files and the state
+
+  private async readState(): Promise<SyncState | undefined> {
+    const state = await loadState(join(this.repository, STATE_FILE))
+    if (state && typeof state.base !== 'string')
       throw stopped('state-file')
-    }
-    // A state that cannot be read must not count as empty: the held values of this Mac would be committed.
-    try {
-      const value = JSON.parse(text) as SyncState
-      if (!Array.isArray(value.holds) || !value.holds.every(item => ALL_SYNC_FILES.includes(item.file) && Array.isArray(item.path)))
-        throw stopped('state-file')
-      const { pending } = value
-      if (pending !== undefined && ![pending.head, pending.index].every(id => typeof id === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id)))
-        throw stopped('state-file')
-      return { holds: value.holds, pending, ...(typeof value.lastOk === 'number' ? { lastOk: value.lastOk } : {}) }
-    }
-    catch {
-      throw stopped('state-file')
-    }
+    return state as SyncState | undefined
   }
 
-  private writeState(gitDir: string, state: SyncState): Promise<void> {
-    return writeAtomic(join(gitDir, STATE_FILE), JSON.stringify(state), 0o600)
+  private writeState(state: SyncState): Promise<void> {
+    return writeAtomic(join(this.repository, STATE_FILE), JSON.stringify(state), 0o600)
   }
 
   /** The text of a synced file in the folder. `undefined`: there is none. */
@@ -418,220 +377,138 @@ export class PrefsCheckout {
     }
   }
 
-  // ---- the two steps that write
+  // ---- the merge, and what it writes after the push
 
-  private staged(revision: string): Promise<string> {
-    return this.run(['diff-index', '--cached', '--no-renames', '--ignore-submodules=none', '--name-only', '-z', revision, '--', ...ALL_SYNC_FILES])
-  }
-
-  private async recoverIndex(gitDir: string, head: string, tree: Tree): Promise<void> {
-    const state = await this.readState(gitDir)
-    const { pending } = state
-    const paths = await this.staged(head)
-    if (paths) {
-      if (pending?.head !== head || await this.staged(pending.index))
-        throw stopped('staged')
-      await this.setEntries(head, new Map(paths.split('\0').filter(Boolean).map(name => [name, tree.get(name)])))
-    }
-    if (pending)
-      await this.writeState(gitDir, { ...state, pending: undefined })
-  }
-
-  /** Record the exact intermediate state before the first of the two atomic updates. */
-  private async advance(gitDir: string, head: string, next: string, entries: ReadonlyMap<string, Entry | undefined>, indexFirst: boolean): Promise<void> {
-    const state = await this.readState(gitDir)
-    // Another git client could have staged settings while the temporary tree was built.
-    if (await this.staged(head))
-      throw stopped('staged')
-    const pending = indexFirst ? { head, index: next } : { head: next, index: head }
-    await this.writeState(gitDir, { ...state, pending })
-    if (indexFirst)
-      await this.setEntries(head, entries)
-    await this.run(['update-ref', `refs/heads/${BRANCH}`, next, head])
-    if (!indexFirst)
-      await this.setEntries(head, entries)
-    await this.writeState(gitDir, state)
-  }
-
-  /**
-   * Commits the synced files that changed, without the held items. A file that was removed here is not committed
-   * as removed: a removal by mistake must not reach the other Macs.
-   */
-  private async commitLocal({ gitDir }: Checkout, head: string): Promise<string> {
-    const tree = await this.tree(head)
-    await this.recoverIndex(gitDir, head, tree)
-
-    // A file that has only its old name gets a copy under the new one.
-    for (const [name, old] of Object.entries(LEGACY_NAMES)) {
-      if (!tree.has(name) && await this.read(name) === undefined) {
-        const text = await this.read(old)
-        if (text !== undefined && loadObject(old, text))
-          await writeAtomic(join(this.folder, name), text)
-      }
-    }
-
-    const state = await this.readState(gitDir)
+  /** Merges the files here with the fetched commit. No file of the folder is changed but a copy of an old name. */
+  private async plan(state: SyncState, fetched: string): Promise<Plan> {
+    const [before, theirs] = [await this.tree(state.base), await this.tree(fetched)]
+    const entries = new Map<string, Entry>()
     const holds: HeldItem[] = []
-    const texts = new Map<string, string>()
+    const writes: Plan['writes'] = []
+
     for (const name of ALL_SYNC_FILES) {
-      const entry = tree.get(name)
-      const committed = entry ? await this.blob(entry.sha) : undefined
-      const text = await this.read(name)
+      const [b, t] = [before.get(name), theirs.get(name)]
+      // A removal is not carried, in either direction: one by mistake must not reach the other Macs.
+      if (b && !t)
+        throw stopped('remote-removal', name)
+      const old = LEGACY_NAMES[name]
+      let local = await this.read(name)
+      // A file that has only its old name gets a copy under the new one.
+      if (local === undefined && !b && old !== undefined) {
+        const text = await this.read(old)
+        if (text !== undefined && loadObject(old, text)) {
+          await writeAtomic(join(this.folder, name), text)
+          local = text
+        }
+      }
+
       const held = state.holds.filter(item => item.file === name)
-      if (text === undefined || (held.length === 0 && text === committed)) {
+      const base = b && await this.blob(b.sha)
+      const remote = t && await this.blob(t.sha)
+      if (local === undefined && remote === undefined) {
         holds.push(...held)
         continue
       }
-      const value = loadObject(name, text)
-      if (!value)
+      const baseValue = base === undefined ? undefined : loadObject(name, base)
+      const theirValue = remote === undefined ? undefined : loadObject(name, remote)
+      const value = local === undefined ? undefined : loadObject(name, local)
+      if (remote !== undefined && remote !== base && !theirValue)
+        throw stopped('broken-remote', name)
+      if (local !== undefined && local !== base && local !== remote && !value)
         throw stopped('broken-file', name)
-      if (held.length === 0) {
-        texts.set(name, text)
-        continue
+
+      // What this Mac gives to the others: its file, with the held items as the base has them.
+      let give = local
+      let giveValue: unknown = value
+      let kept = held
+      if (value && held.length > 0) {
+        kept = []
+        for (const item of held) {
+          const mine = getAt(value, item.path)
+          const shared = getAt(baseValue, item.path)
+          // Both agree again: the question is gone.
+          if (same(mine, shared))
+            continue
+          kept.push({ ...item, mine })
+          giveValue = setAt(giveValue, item.path, shared)
+        }
+        give = render(name, giveValue)
       }
-      const branch = committed === undefined ? {} : loadObject(name, committed)
-      if (!branch)
-        throw stopped('broken-remote', name)
-      let shared: unknown = value
-      for (const item of held) {
-        const mine = getAt(value, item.path)
-        const theirs = getAt(branch, item.path)
-        if (same(mine, theirs))
-          continue
-        holds.push({ file: name, path: item.path, mine, theirs })
-        shared = setAt(shared, item.path, theirs)
+
+      let merged: string
+      let conflicts: Conflict[] = []
+      if (remote === undefined) {
+        merged = give!
       }
-      if (!same(shared, branch))
-        texts.set(name, render(name, shared))
-    }
-    await this.writeState(gitDir, { ...state, holds })
-
-    const entries = new Map<string, Entry>()
-    for (const [name, text] of texts)
-      entries.set(name, { mode: tree.get(name)?.mode ?? '100644', sha: await this.hash(text) })
-    if (entries.size === 0)
-      return head
-    const next = await this.withIndex(async (env) => {
-      await this.run(['read-tree', head], { env })
-      await this.setEntries(head, entries, env)
-      return (await this.run(['write-tree'], { env })).trim()
-    })
-    const commit = (await this.run(['commit-tree', next, '-p', head, '-m', `同步夏目偏好：${[...entries.keys()].join('、')}`])).trim()
-    await this.advance(gitDir, head, commit, entries, false)
-    return commit
-  }
-
-  /** Brings the folder to the merge of this branch and the fetched one. */
-  private async mergeAndApply(checkout: Checkout, head: string, fetched: string, base: string): Promise<{ head: string, written: string[] }> {
-    const conflicts: HeldItem[] = []
-    let merged = head
-    if (base !== fetched)
-      merged = base === head ? fetched : await this.mergeCommit(base, head, fetched, conflicts)
-    const before = await this.tree(head)
-    const after = await this.tree(merged)
-    const values = new Map<string, JsonObject>()
-    for (const name of ALL_SYNC_FILES) {
-      const entry = after.get(name)
-      if (!entry) {
-        if (before.has(name))
-          throw stopped('remote-removal', name)
-        continue
+      else if (give === undefined || same(giveValue, theirValue) || same(giveValue, baseValue)) {
+        merged = remote
       }
-      const value = loadObject(name, await this.blob(entry.sha))
-      if (!value && entry.sha !== before.get(name)?.sha)
-        throw stopped('broken-remote', name)
-      values.set(name, value ?? {})
-    }
-
-    const state = await this.readState(checkout.gitDir)
-    const kept = state.holds.filter(item => !conflicts.some(next => next.file === item.file && overlaps(next.path, item.path)))
-    const holds: HeldItem[] = []
-    for (const item of [...kept, ...conflicts]) {
-      const theirs = getAt(values.get(item.file), item.path)
-      if (!same(item.mine, theirs))
-        holds.push({ file: item.file, path: item.path, mine: item.mine, theirs })
-    }
-
-    // The files that are not synced follow the branch. git refuses the whole step when one of them has a change
-    // of its own here that it would overwrite. The synced files are left out of it: they are written below.
-    if (merged !== head) {
-      await this.git(['update-index', '-q', '--refresh'])
-      const others = await this.withIndex(async (env) => {
-        await this.run(['read-tree', merged], { env })
-        await this.setEntries(head, new Map(ALL_SYNC_FILES.map(name => [name, before.get(name)])), env)
-        return (await this.run(['write-tree'], { env })).trim()
-      })
-      if ((await this.git(['read-tree', '-m', '-u', head, others])).code !== 0)
-        throw stopped('local-changes')
-    }
-
-    // Before the files: when the app ends between the two, the held values are known.
-    await this.writeState(checkout.gitDir, { ...state, holds })
-
-    const written: string[] = []
-    const entries = new Map<string, Entry | undefined>()
-    for (const name of ALL_SYNC_FILES) {
-      const entry = after.get(name)
-      if (!entry || same(entry, before.get(name)))
-        continue
-      entries.set(name, entry)
-      const path = join(this.folder, name)
-      const now = await this.read(name)
-      const held = holds.filter(item => item.file === name)
-      let text = await this.blob(entry.sha)
-      if (held.length > 0) {
-        let value: unknown = values.get(name)
-        for (const item of held)
-          value = setAt(value, item.path, item.mine)
-        text = render(name, value)
-      }
-      if (text !== now) {
-        await writeAtomic(path, text)
-        written.push(name)
-      }
-    }
-
-    // Last: as long as the branch is not moved, a run that is broken off is done again from the start.
-    if (merged !== head)
-      await this.advance(checkout.gitDir, head, merged, entries, true)
-    return { head: merged, written }
-  }
-
-  /** The merge commit of two sides that both have commits of their own. No file of the folder is touched. */
-  private async mergeCommit(base: string, head: string, fetched: string, conflicts: HeldItem[]): Promise<string> {
-    const [before, mine, theirs] = [await this.tree(base), await this.tree(head), await this.tree(fetched)]
-
-    const entries = new Map<string, Entry | undefined>()
-    for (const name of ALL_SYNC_FILES) {
-      const [b, m, t] = [before.get(name), mine.get(name), theirs.get(name)]
-      if (m?.sha === t?.sha || b?.sha === t?.sha) {
-        entries.set(name, m)
-      }
-      else if (b?.sha === m?.sha) {
-        entries.set(name, t)
-      }
-      else if (!m || !t) {
-        // A removal against a change: the file stays.
-        entries.set(name, m ?? t)
+      else if (same(theirValue, baseValue)) {
+        merged = give
       }
       else {
         // Two Macs that each copied the old name to the new one: the common version is that of the old name.
-        const old = LEGACY_NAMES[name]
-        const common = b ?? (old === undefined ? undefined : before.get(old))
-        const merged = await mergeText(name, common ? await this.blob(common.sha) : '', await this.blob(m.sha), await this.blob(t.sha), this.textual)
-        if (merged.conflicts.some(item => item.path.length === 0) || !loadObject(name, merged.text))
+        const other = old === undefined ? undefined : before.get(old)
+        const result = await mergeText(name, base ?? (other ? await this.blob(other.sha) : ''), give, remote, this.textual)
+        const resultValue = loadObject(name, result.text)
+        if (result.conflicts.some(item => item.path.length === 0) || !resultValue)
           throw stopped('broken-remote', name)
-        entries.set(name, { mode: m.mode, sha: await this.hash(merged.text) })
-        conflicts.push(...merged.conflicts.map(item => ({ ...item, file: name })))
+        conflicts = result.conflicts
+        merged = same(resultValue, theirValue) ? remote : result.text
       }
+
+      const mergedValue = loadObject(name, merged)
+      const open = kept.filter(item => !conflicts.some(next => overlaps(next.path, item.path)))
+      const mine: HeldItem[] = []
+      for (const item of [...open, ...conflicts]) {
+        const other = getAt(mergedValue, item.path)
+        if (!same(item.mine, other))
+          mine.push({ file: name, path: item.path, mine: item.mine, theirs: other })
+      }
+      holds.push(...mine)
+
+      if (merged !== remote) {
+        const sha = (await this.run(['hash-object', '-w', '--stdin'], { input: merged })).trim()
+        entries.set(name, { mode: t?.mode ?? '100644', sha })
+      }
+
+      // A file that was removed here stays away until the other side changes it.
+      if (local === undefined && remote === base)
+        continue
+      let here: unknown = mergedValue
+      for (const item of mine)
+        here = setAt(here, item.path, item.mine)
+      if (!same(here, value))
+        writes.push({ name, read: local, text: mine.length > 0 ? render(name, here) : merged })
     }
 
-    const tree = await this.withIndex(async (env) => {
-      // Only settings can originate here. All other paths follow the fetched tree unchanged.
-      await this.run(['read-tree', fetched], { env })
-      await this.setEntries(head, entries, env)
-      return (await this.run(['write-tree'], { env })).trim()
-    })
-    return (await this.run(['commit-tree', tree, '-p', head, '-p', fetched, '-m', '合并别的 Mac 改的设置'])).trim()
+    const head = entries.size > 0 ? await this.commit(fetched, entries) : fetched
+    return { head, holds, before: state.holds, writes }
+  }
+
+  /** After the push: the files, and then the new base. Broken off in between, the run is done again. */
+  private async writeBack({ head, holds, before, writes }: Plan): Promise<string[]> {
+    const state = (await this.readState())!
+    const written: string[] = []
+    for (const { name, read, text } of writes) {
+      const now = await this.read(name)
+      let next = text
+      if (now !== read) {
+        // Edited or removed while the push ran. What was done here since wins over what came in.
+        if (now === undefined)
+          continue
+        const value = loadObject(name, now)
+        if (!value)
+          throw stopped('broken-file', name)
+        const old = read === undefined ? undefined : loadObject(name, read)
+        next = render(name, mergeValue(old, loadObject(name, text), value, [], []))
+      }
+      await writeAtomic(join(this.folder, name), next)
+      written.push(name)
+    }
+    const open = new Set(state.holds.map(itemOf))
+    const chosen = new Set(before.map(itemOf).filter(item => !open.has(item)))
+    await this.writeState({ base: head, holds: holds.filter(item => !chosen.has(itemOf(item))), lastOk: this.now() })
+    return written
   }
 }

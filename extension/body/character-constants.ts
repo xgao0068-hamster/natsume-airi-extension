@@ -12,20 +12,16 @@ export const SCAN_ACTIVE_HZ = 60
 export const MIN_WINDOW_SIDE = 40
 /** A change of a window frame below this many points is no change. */
 export const MOVE_EPSILON = 0.5
-/** A window that changed once and does not change in this many seconds was not dragged. */
-export const DRAG_CONFIRM_SECONDS = 0.25
-/** Let the Space notification arrive before interpreting a missing window as closed. */
+/** This long after a change of desktop the windows still slide, and what they do is not judged. */
 export const MISSING_WINDOW_SECONDS = 0.6
+/** She looks down for this long before she falls from a window that is gone. */
+export const LOOK_DOWN_SECONDS = 0.25
 /**
- * This long after her window is gone she is told to look down. It is a part of the wait before the fall, and it
- * gives a change of desktop the time to be reported.
+ * After the button is up the system may still move the window, to an edge or a corner of the screen. A drag
+ * is over when its window has not moved for this long. A window that was dragged to an edge was seen to change
+ * for up to 0.65 seconds after the button was up.
  */
-export const LEDGE_NOTICE_SECONDS = 0.15
-/** A drag that does not change in this many seconds is over. */
-export const DRAG_END_SECONDS = 0.2
-export const DRAG_WATCH_SECONDS = 0.05
-/** A missing window this soon after a Space switch is on the desktop that was left. */
-export const SPACE_GONE_SECONDS = 2
+export const DRAG_SETTLE_SECONDS = 0.7
 /** The tick of the follower in the tracker. It is driven by the snapshots, not by a timer. */
 export const FRAME_HOOK_SECONDS = 1 / 30
 /** The rate of the loop is the one of the display, between these two, in Hz. */

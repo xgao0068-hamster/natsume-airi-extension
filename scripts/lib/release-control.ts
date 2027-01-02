@@ -13,7 +13,7 @@ import { lstatOrUndefined } from './fs-util'
 import { InstallError } from './install'
 
 export interface Machine {
-  /** Runs a program. A program that does not start or does not end in time has the status -1. */
+  /** Runs a program. Status -1: it does not end in time or cannot start. 127: it is not there. */
   run: (command: string, args: string[]) => Promise<{ status: number, stdout: string }>
   sleep: (ms: number) => Promise<void>
   now: () => number

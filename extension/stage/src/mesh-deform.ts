@@ -67,10 +67,25 @@ export type MeshLayer = (drawable: number) => ((point: Point, vertex: number) =>
 export function createMeshCapture() {
   const kept: Float32Array[] = []
   const moved: boolean[] = []
+  const motion: Float32Array[] = []
+  const finished: boolean[] = []
   return {
     /** A draw begins: nothing is moved in it yet. */
     clear(): void {
       moved.length = 0
+      finished.length = 0
+    },
+    // A change of sleeve width is not body speed. Preserve the points that
+    // would have set the pace and bend reuse for the rest of the picture.
+    beforeFinish(drawable: number, vertices: Float32Array): void {
+      let copy = motion[drawable]
+      if (!copy || copy.length !== vertices.length)
+        copy = motion[drawable] = new Float32Array(vertices.length)
+      copy.set(vertices)
+      finished[drawable] = true
+    },
+    forMotion(drawable: number): Float32Array | undefined {
+      return finished[drawable] ? motion[drawable] : moved[drawable] ? kept[drawable] : undefined
     },
     keep(drawable: number, vertices: Float32Array): void {
       let copy = kept[drawable]
@@ -135,6 +150,21 @@ function reachesBelow(vertices: Float32Array, toWindow: Affine, height: number):
   return false
 }
 
+/** One-frame offsets in model space, applied after the cached bend and before capture. */
+export type MeshFinish = (drawable: number) => ((vertices: Float32Array, original: Float32Array, at: number) => void) | undefined
+
+interface BendOptions {
+  core: MeshCore
+  toWindow: Affine
+  draw: () => void
+  deform?: Deform
+  layer?: MeshLayer
+  capture?: MeshCapture
+  memory?: BendMemory
+  again?: boolean
+  finish?: MeshFinish
+}
+
 /**
  * Returns a function that runs a draw with the meshes moved: by the layer of each mesh, and then by the bend of
  * the figure. A mesh that neither one moves is not touched. It keeps its buffer from frame to frame.
@@ -142,9 +172,9 @@ function reachesBelow(vertices: Float32Array, toWindow: Affine, height: number):
  * With a `memory`, the moves of a bend are kept in it. With `again`, nothing is worked out: the kept moves are
  * added to the points as they are now.
  */
-export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: Deform | undefined, draw: () => void, layer?: MeshLayer, capture?: MeshCapture, memory?: BendMemory, again?: boolean) => void {
+export function createMeshBender() {
   let saved = new Float32Array(0)
-  return (core, toWindow, deform, draw, layer, capture, memory, again = false) => {
+  return ({ core, toWindow, deform, draw, layer, capture, memory, again = false, finish }: BendOptions) => {
     capture?.clear()
     const back = invert(toWindow)
     if (!back) {
@@ -167,11 +197,12 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
       const own = again ? undefined : layer?.(drawable)
       // An arm and a leg have a move of their own, or none (see `partDeform`).
       const move = again ? undefined : deform?.forMesh ? deform.forMesh(drawable) : deform
-      if (again ? !delta : !own && !move)
+      const last = finish?.(drawable)
+      if (!last && (again ? !delta : !own && !move))
         continue
       const vertices = core.getDrawableVertices(drawable)
       // Nothing moves a mesh that lies above the move of the figure, and it is left as it is.
-      if (delta ? delta.length !== vertices.length : !own && move!.top !== undefined && !reachesBelow(vertices, toWindow, move!.top))
+      if (delta ? delta.length !== vertices.length : !last && !own && move?.top !== undefined && !reachesBelow(vertices, toWindow, move.top))
         continue
       saved.set(vertices, at)
       // A move may leave every point of a mesh as it is, and then there is nothing to put back or to keep.
@@ -180,7 +211,7 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
         for (let i = 0; i < vertices.length; i += 1)
           vertices[i] = vertices[i]! + delta[i]!
       }
-      else {
+      else if (own || move) {
         // One point object for all points of a mesh: the moves read it, and none of them keeps it.
         const point = { x: 0, y: 0 }
         for (let i = 0; i + 1 < vertices.length; i += 2) {
@@ -203,7 +234,11 @@ export function createMeshBender(): (core: MeshCore, toWindow: Affine, deform: D
         if (changed)
           memory?.keep(drawable, saved, at, vertices)
       }
-      if (!changed)
+      if (last) {
+        capture?.beforeFinish(drawable, vertices)
+        last(vertices, saved, at)
+      }
+      if (!changed && !last)
         continue
       touched.push([drawable, at])
       at += vertices.length

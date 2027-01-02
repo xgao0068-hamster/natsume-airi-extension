@@ -38,6 +38,7 @@ import { createBendMemory, createMeshBender, createMeshCapture } from './mesh-de
 import { refineCore } from './mesh-refine'
 import { wearLayer, wornParts } from './soft'
 import { REFINE } from './softness'
+import { sleeveCut } from './sleeves'
 import { mouthOpenAt } from './mouth'
 import { writePerformance } from './performer'
 import { ModelTextureResource } from './model-texture-resource'
@@ -118,7 +119,8 @@ export abstract class StageModelHooks extends StagePlacement {
     await pause()
     const drawables = core as unknown as ClothCore
     const front = loaded.angle.yawDeg === 0
-    loaded.bodyParts = Array.from({ length: drawables.getDrawableCount() }, (_, drawable) => partOfMesh(String(drawables.getDrawableId(drawable)), loaded.pose, front))
+    const meshIds = Array.from({ length: drawables.getDrawableCount() }, (_, i) => String(drawables.getDrawableId(i)))
+    loaded.bodyParts = meshIds.map(id => partOfMesh(id, loaded.pose, front))
     const clothes = clothRuleOf(loaded.pose)
     if (clothes) {
       ;(core as unknown as { update: () => void }).update()
@@ -175,7 +177,7 @@ export abstract class StageModelHooks extends StagePlacement {
         core.setParameterValueById('ParamMouthOpenY', mouthOpenAt(this.frameTime - speech.startedAt, speech.durationMs))
       if (isGesture(loaded.pose)) {
         const gesture = this.frame.gesture?.name === loaded.pose ? this.frame.gesture : undefined
-        // While its pose fades out, a hand that has ended stays at its end, and does not go by its motion.
+        // While she changes out of its pose, a hand that has ended stays at its end, and does not go by its motion.
         const elapsedMs = gesture?.elapsedMs ?? (this.frame.swapping && !kneesOf(loaded.pose) ? GESTURES[loaded.pose].ms : undefined)
         for (const { parameter, value } of gestureValues(loaded.pose, elapsedMs, this.reducedMotion, gesture?.knees, gesture?.size, gesture?.remaining)) {
           core.setParameterValueById(parameter, value)
@@ -198,9 +200,7 @@ export abstract class StageModelHooks extends StagePlacement {
       const hands = loaded.pose === 'standing' && loaded.angle.switchId === 0 && this.motion.state === 'standing' ? this.frame.hands : undefined
       const limits = hands ? coverLimits(hands) : limitsOf(loaded.pose)
       air ? clampPose(core, AIR_LIMITS) : this.performer.limitPose(core, this.frameTime, limits, this.counterRoll, !front && loaded.pose === 'standing')
-      const change = this.crossfader.layers
-      const role = change?.top === loaded.model ? 'over' : change?.below === loaded.model ? 'under' : 'alone'
-      this.handover.write(core, loaded.model, role, this.frameTime, places)
+      this.handover.write(core, loaded.model, this.frameTime, places)
       if (hands) {
         writeStandingHands(core, hands)
         clampPose(core, limits)
@@ -218,6 +218,8 @@ export abstract class StageModelHooks extends StagePlacement {
     // The bend moves the points of the meshes while they are drawn (see `mesh-deform.ts`).
     ;(core as unknown as { update: () => void }).update()
     const skeleton = measureSkeleton(drawables, loaded.pose, front)
+    const { CanvasOriginX: tx, CanvasOriginY: ty, PixelsPerUnit: scale } = core.getModel().canvasinfo
+    const canvas = { a: scale, b: 0, c: 0, d: -scale, tx, ty }
     const draw = internalModel.draw.bind(internalModel)
     const memory = createBendMemory()
     /** Whether the last bend was left out. */
@@ -260,16 +262,29 @@ export abstract class StageModelHooks extends StagePlacement {
       let capture = this.captures.get(loaded.model)
       if (!capture)
         this.captures.set(loaded.model, capture = createMeshCapture())
-      if (!again && !deform && !hair) {
+      const cut = this.sleeves && loaded === this.shown
+        ? sleeveCut(this.sleeves, !this.awaiting, meshIds, canvas)
+        : undefined
+      if (!again && !deform && !hair && !cut) {
         capture.clear()
         memory.start(toWindow)
         return paint()
       }
       const done = this.meter.start('bend')
-      this.bend(core as unknown as MeshCore, toWindow, deform, () => {
-        done()
-        paint()
-      }, hair, capture, memory, again)
+      this.bend({
+        core: core as unknown as MeshCore,
+        toWindow,
+        deform,
+        draw: () => {
+          done()
+          paint()
+        },
+        layer: hair,
+        capture,
+        memory,
+        again,
+        finish: cut,
+      })
     }
     this.hookDrawnFace(loaded)
   }

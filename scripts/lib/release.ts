@@ -9,6 +9,7 @@ import type { Logger } from './install'
 import type { RunningState } from './running'
 
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFile, chmod, copyFile, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -305,7 +306,7 @@ export async function prepareRelease(options: PrepareOptions): Promise<{ slot: s
         throw new InstallError(`准备失败：${message(error)}\n日志在 ${failed}。`)
       }
     }
-    const testRun = await host.testRun(repo, commit)
+    const testRun = await passedRun(options, repo, slot, commit)
     if (testRun.passed)
       log.info(`这个提交的全套通过：${testRun.url}`)
     else
@@ -337,6 +338,29 @@ async function buildSlot(slot: string, { repo, commit, host, log, speechCache }:
   }
   await writeJson(join(slot, 'prepared.json'), prepared)
   log.info(`打包完成。stage.js 的 SHA-256：${prepared.dist['stage/stage.js'] ?? '没有这个文件'}`)
+}
+
+// --- the passed run --------------------------------------------------------------------------------
+
+/** Tells an edit by hand apart. It is no protection against someone who can write the file. */
+const runDigest = (commit: string, url: string, conclusion: string): string =>
+  createHash('sha256').update(JSON.stringify([commit, url, conclusion])).digest('hex')
+
+/**
+ * A commit that passed once has passed: the first pass is written into the slot, and a later run that
+ * fails does not take it back. Without a record that fits, this asks the host.
+ */
+async function passedRun({ host, log }: Common, repo: string, slot: string, commit: string): Promise<TestRun> {
+  const path = join(slot, 'passed-run.json')
+  const saved = await readJson<{ commit: string, url: string, conclusion: string, sha256: string }>(path).catch(() => null)
+  if (saved?.commit === commit && saved.conclusion === 'success' && saved.sha256 === runDigest(commit, saved.url, saved.conclusion))
+    return { passed: true, url: saved.url }
+  if (saved !== undefined)
+    log.warn(`${path} 对不上，不认，重新查。`)
+  const found = await host.testRun(repo, commit)
+  if (found.passed && found.url)
+    await writeJson(path, { commit, url: found.url, conclusion: 'success', sha256: runDigest(commit, found.url, 'success') })
+  return found
 }
 
 // --- held switches ---------------------------------------------------------------------------------
@@ -656,7 +680,7 @@ export async function switchRelease(options: SwitchOptions): Promise<InstallEntr
     await requireOnDev(repo, commit)
     const appVersion = await requireRuntimes(repo, commit, host, paths.appBundle)
     await requireSpace(host, [paths.state, paths.userData], SWITCH_FREE_BYTES)
-    const testRun = await host.testRun(repo, commit)
+    const testRun = await passedRun(options, repo, slot, commit)
     if (!testRun.passed && !options.ownerApprovedSkipTests)
       throw new InstallError(`没有这个提交全套通过的记录（${testRun.reason}），没有装。只有主人同意跳过时，才加 --owner-approved-skip-tests。`)
     await requireChoices(repo, commit, switches)

@@ -13,11 +13,18 @@ import { detectAiriRunning } from './running'
 
 const WORKFLOW = 'ci.yml'
 
-function runProgram(command: string, args: string[], timeout = 30_000): Promise<{ status: number, stdout: string }> {
+interface Finished {
+  status: number
+  stdout: string
+  stderr: string
+}
+
+/** A program that is not there ends with status 127, as in a shell. */
+function runProgram(command: string, args: string[], timeout = 30_000): Promise<Finished> {
   return new Promise((resolve) => {
-    execFile(command, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
-      const code = error && typeof error.code === 'number' ? error.code : -1
-      resolve({ status: error ? code : 0, stdout })
+    execFile(command, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+      const code = typeof error?.code === 'number' ? error.code : error?.code === 'ENOENT' ? 127 : -1
+      resolve({ status: error ? code : 0, stdout, stderr })
     })
   })
 }
@@ -47,7 +54,7 @@ interface WorkflowRun {
   status?: string
   conclusion?: string
   run_started_at?: string
-  html_url?: string
+  html_url: string
 }
 
 /** The newest finished run of this commit decides. A cancelled or skipped run says nothing. */
@@ -64,8 +71,21 @@ export function readTestRuns(body: string, commit: string): TestRun {
   if (!latest)
     return { passed: false, reason: '没有跑过' }
   return latest.conclusion === 'success'
-    ? { passed: true, url: latest.html_url ?? '' }
-    : { passed: false, reason: `最近一次没过：${latest.html_url ?? latest.conclusion}` }
+    ? { passed: true, url: latest.html_url }
+    : { passed: false, reason: `最近一次没过：${latest.html_url}` }
+}
+
+/** Asks GitHub through `gh`, which has the login and takes the proxy from the environment. */
+export async function lookUpTestRun(run: (command: string, args: string[]) => Promise<Finished>, slug: string, commit: string): Promise<TestRun> {
+  const result = await run('gh', ['api', `repos/${slug}/actions/workflows/${WORKFLOW}/runs?head_sha=${commit}&per_page=30`])
+  if (result.status === 0)
+    return readTestRuns(result.stdout, commit)
+  if (result.status === 127)
+    return { passed: false, reason: '这台机器上没有 gh：装好后先 gh auth login' }
+  // `gh` ends with 4 without a login. A login that no longer works is an HTTP 401.
+  if (result.status === 4 || result.stderr.includes('HTTP 401'))
+    return { passed: false, reason: 'gh 没有登录或登录失效：先 gh auth login' }
+  return { passed: false, reason: `查不到 GitHub：${result.stderr.trim().split('\n')[0] || 'gh 没有回答'}` }
 }
 
 export function createMacHost(paths: ReleasePaths, home: string): ReleaseHost {
@@ -108,9 +128,7 @@ export function createMacHost(paths: ReleasePaths, home: string): ReleaseHost {
       const slug = repositorySlug((await runProgram('git', ['-C', repo, 'remote', 'get-url', 'origin'])).stdout)
       if (!slug)
         return { passed: false, reason: '仓库的 origin 不是 GitHub 地址' }
-      // A public read without a token. `curl` takes the proxy from the environment.
-      const result = await runProgram('curl', ['--fail', '--silent', '--show-error', '--location', '--max-time', '20', '--header', 'Accept: application/vnd.github+json', `https://api.github.com/repos/${slug}/actions/workflows/${WORKFLOW}/runs?head_sha=${commit}&per_page=30`])
-      return result.status === 0 ? readTestRuns(result.stdout, commit) : { passed: false, reason: '查不到 GitHub' }
+      return lookUpTestRun(runProgram, slug, commit)
     },
     build: async (sourceDir, logDir, speechCache) => {
       // The build takes nothing large from the network by itself: the speech cache must be ready.

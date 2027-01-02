@@ -61,6 +61,8 @@ interface Machine {
   free: number
   appVersion: string
   tests: TestRun
+  /** How often the passed run was looked up. */
+  lookups: number
   /** Makes the Raycast step fail after it has already written something. */
   failRaycast: boolean
   busy?: string
@@ -83,7 +85,10 @@ function fakeHost(machine: Machine): ReleaseHost {
     freeBytes: async () => machine.free,
     appVersion: async () => machine.appVersion,
     probe: async () => machine.running ? { state: 'running', reason: 'test' } : { state: 'closed' },
-    testRun: async () => machine.tests,
+    testRun: async () => {
+      machine.lookups++
+      return machine.tests
+    },
     build: async (source) => {
       const version = await readFile(join(source, 'version.txt'), 'utf8')
       const dist = join(source, 'dist', 'natsume')
@@ -144,6 +149,7 @@ async function fixture() {
     free: 100 * GIB,
     appVersion: '1.2.0',
     tests: { passed: true, url: 'https://example.com/run/1' },
+    lookups: 0,
     failRaycast: false,
     movedAfterStart: ['voice', 'listen'],
     fixedTime: false,
@@ -250,11 +256,54 @@ describe('the checks before a switch', () => {
     await f.prepare(f.first)
 
     await expect(f.switchTo(f.first)).rejects.toThrow('没有这个提交全套通过的记录')
+    expect(f.machine.lookups).toBe(2)
     expect(f.machine.events).toEqual([])
 
     const entry = await f.switchTo(f.first, { ownerApprovedSkipTests: true })
     expect(entry.testsSkipped).toBe(true)
     expect(await releaseStatus(f.paths)).toContain('跳过测试：是（主人同意）')
+  })
+
+  it('installs with the pass that prepare found, when the lookup fails at switch', async () => {
+    const f = await fixture()
+    await f.prepare(f.first)
+    f.machine.tests = { passed: false, reason: '查不到 GitHub' }
+
+    const entry = await f.switchTo(f.first)
+
+    expect(f.machine.lookups).toBe(1)
+    expect(entry.testsSkipped).toBe(false)
+    expect(entry.testRun).toBe('https://example.com/run/1')
+  })
+
+  it('looks again at switch when prepare found no pass', async () => {
+    const f = await fixture()
+    f.machine.tests = { passed: false, reason: '查不到 GitHub' }
+    await f.prepare(f.first)
+    f.machine.tests = { passed: true, url: 'https://example.com/run/2' }
+
+    const entry = await f.switchTo(f.first)
+
+    expect(f.machine.lookups).toBe(2)
+    expect(entry.testRun).toBe('https://example.com/run/2')
+  })
+
+  it.each([
+    ['commit', 'b'.repeat(40)],
+    ['url', 'https://example.com/run/9'],
+    ['conclusion', 'failure'],
+  ])('does not take a record whose %s was edited', async (field, value) => {
+    const f = await fixture()
+    await f.prepare(f.first)
+    const path = join(f.paths.state, 'slots', f.first, 'passed-run.json')
+    await writeText(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), [field]: value }))
+    f.machine.tests = { passed: false, reason: '查不到 GitHub' }
+
+    await expect(f.switchTo(f.first)).rejects.toThrow('查不到 GitHub')
+
+    expect(f.machine.lookups).toBe(2)
+    expect(f.warnings.join('\n')).toContain('不认')
+    expect(f.machine.events).toEqual([])
   })
 
   it('asks for a decision on every held switch', async () => {

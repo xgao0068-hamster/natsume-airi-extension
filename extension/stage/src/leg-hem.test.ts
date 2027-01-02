@@ -50,25 +50,31 @@ describe('stockings under the turned hem (PRO-1497)', () => {
       const figure = createDeform(spec, lean, dip)
       const transfer = !lean ? figure?.arm?.({ x: 0, y: 0 }) : undefined
       const at = (i: number, j: number) => apply(matrix, vertices[i][2 * j], vertices[i][2 * j + 1]).y + (transfer?.y ?? 0)
-      createMeshBender()(core, matrix, dressDeform(parts, figure, undefined, transfer), () => {
-        const drawn = core.getDrawableRenderOrders()
-        expect([...drawn].sort((a, b) => a - b)).toEqual([...orders])
-        expect(at(hem, 1)).toBeCloseTo(apply(matrix, 0.04, -0.47 + lean).y + dip, 4)
-        // The quarter frill includes two short stocking stubs. Even when
-        // she moves sideways these must end at the lace, not below it.
-        if (order === quarter)
-          expect(at(hem, 2)).toBeCloseTo(at(hem, 1), 4)
-        for (let i = 0; i < ids.length; i++) {
-          if (leg[i]) {
-            expect.soft(drawn[i]).toBeLessThan(drawn[hem])
-            expect.soft(at(hem, 1) - at(i, 0)).toBeGreaterThan(3)
+      createMeshBender()({
+        core,
+        toWindow: matrix,
+        deform: dressDeform(parts, figure, undefined, transfer),
+        draw: () => {
+          const drawn = core.getDrawableRenderOrders()
+          expect([...drawn].sort((a, b) => a - b)).toEqual([...orders])
+          expect(at(hem, 1)).toBeCloseTo(apply(matrix, 0.04, -0.47 + lean).y + dip, 4)
+          // The quarter frill includes two short stocking stubs. Even when
+          // she moves sideways these must end at the lace, not below it.
+          if (order === quarter)
+            expect(at(hem, 2)).toBeCloseTo(at(hem, 1), 4)
+          for (let i = 0; i < ids.length; i++) {
+            if (leg[i]) {
+              expect.soft(drawn[i]).toBeLessThan(drawn[hem])
+              expect.soft(at(hem, 1) - at(i, 0)).toBeGreaterThan(3)
+            }
+            if (shoe[i]) {
+              expect(drawn[i]).toBeLessThan(drawn[hem])
+              expect(at(i, 1)).toBeCloseTo(apply(matrix, 0.04, -0.617).y, 4)
+            }
           }
-          if (shoe[i]) {
-            expect(drawn[i]).toBeLessThan(drawn[hem])
-            expect(at(i, 1)).toBeCloseTo(apply(matrix, 0.04, -0.617).y, 4)
-          }
-        }
-      }, skeleton(matrix, undefined))
+        },
+        layer: skeleton(matrix, undefined),
+      })
     })
   }
 })

@@ -1,4 +1,5 @@
 import type { Cubism4InternalModel } from 'pixi-live2d-display/cubism4'
+import type { Renderer } from '@pixi/core'
 
 import type { GrooveBeat, GrooveInput } from './groove'
 import type { Size } from './geometry'
@@ -8,6 +9,7 @@ import type { MotionState } from './pose-motion'
 import type { WalkPace } from './walk-view'
 
 import { Application } from '@pixi/app'
+import { GC_MODES } from '@pixi/constants'
 import { ShaderSystem } from '@pixi/core'
 import { install as installUnsafeEval } from '@pixi/unsafe-eval'
 import { Live2DFactory, Live2DModel } from 'pixi-live2d-display/cubism4'
@@ -39,6 +41,7 @@ import { HAIR_PREVIEW_EVENT, hairPreviewPose, isHairPreviewName } from './hair-p
 import { createMask } from './hit-mask'
 import { resolveMultiAngleModelUrl } from './multi-angle'
 import { installModelTextures } from './model-texture-resource'
+import { unitOf } from './release'
 import { poseOfMotion } from './pose'
 import { applyResolution } from './resolution'
 import { canRaiseHands } from './standing-hands'
@@ -66,14 +69,14 @@ export type { BodyShape, StageSceneOptions } from './stage-types'
  * `shadow.ts` (the contact shadow), `breath.ts`, `face-life.ts` (the eyelids), `drawn-face.ts` and
  * `drawn-face-layer.ts` (the drawn mouths and eyes), `cloth-swing.ts` and
  * `cloth-field.ts` (the skirt that follows), `speed-lines.ts`, `light.ts`, `governor.ts` (what it may cost),
- * `soft.ts` (the soft pieces of the hair and the clothes), `mesh-refine.ts` (the points that they need), and
- * `walk-view.ts` (her side while she walks).
+ * `soft.ts` (the soft pieces of the hair and the clothes), `mesh-refine.ts` (the points that they need),
+ * `walk-view.ts` (her side while she walks), and `release.ts` (what it lets go of).
  *
  * The scene keeps three suites: the standing pose (six directions), the carried pose, and the sit pose
  * (the front only for each). The suite of a gesture loads when she does it and is released after a while, and so
- * do the three of the air, which load as she is picked up. The standing front loads first, and the page is ready after it. The carried
- * and the sit pose load next in the background, then the other standing directions, and each model gets its
- * texture on the graphics card at once. So a change of pose is a crossfade between models that are ready.
+ * do the three of the air, which load as she is picked up. What else is released, and when, is in `release.ts`.
+ * The standing front loads first, and the page is ready after it. The carried and the sit pose load next in the
+ * background, then the other standing directions, and each model gets its texture on the graphics card at once. So a change of pose is a cut to a model that is ready.
  */
 
 /** The names of what is true of these, for the account of `stage-stats`. */
@@ -81,7 +84,7 @@ function reasonsOf(moving: Readonly<Record<string, boolean>>): string[] {
   return Object.keys(moving).filter(name => moving[name])
 }
 /**
- * Room for the standing directions, carried pose, seated pose, curtsy, two gestures (one fades into the next), and
+ * Room for the standing directions, carried pose, seated pose, curtsy, two gestures (one follows the other), and
  * the three poses of the air in one Cubism heap.
  */
 const cubismHeapBytes = 160 * 1024 * 1024
@@ -330,6 +333,9 @@ export class StageScene extends StageLoading {
       backgroundAlpha: 0,
       antialias: false,
     })
+    // The stage alone takes textures off the graphics card (`release.ts`). Pixi would also take those that were
+    // not drawn for a while, and those may be wanted at once.
+    ;(app.renderer as Renderer).textureGC.mode = GC_MODES.MANUAL
     const scene = new StageScene(options, app)
     options.host.appendChild(app.view)
     app.view.addEventListener('webglcontextlost', (event) => {
@@ -354,8 +360,12 @@ export class StageScene extends StageLoading {
    * Its textures are on the graphics card when it is there.
    */
   protected override loadAngle(suite: Suite, angle: MultiAngle, generation: number, atOnce = false): Promise<Loaded | undefined> {
+    // Being asked for is a use, so that what is uploaded now is not released before it shows.
+    const unit = unitOf(suite.pose, angle.yawDeg)
+    if (unit !== undefined)
+      this.usedAt.set(unit, performance.now())
     const already = suite.loaded.get(angle.switchId)
-    // Pixi takes a texture off the card that was not drawn for long: it is decoded again before the model shows.
+    // A texture that was released, or that a lost context took, is decoded again before the model shows.
     if (already)
       return this.onCard(already) ? Promise.resolve(already) : this.upload(already, nextFrame).then(() => already)
     const pending = suite.loading.get(angle.switchId)
@@ -424,7 +434,6 @@ export class StageScene extends StageLoading {
     if (this.destroyed || !applyResolution(this.app.renderer, resolution, this.size))
       return
     this.resolution = resolution
-    this.crossfader.setResolution(resolution)
     this.app.render()
     this.drawSymbols()
   }
@@ -445,7 +454,7 @@ export class StageScene extends StageLoading {
     this.performer.setSpeaking(this.speech !== undefined)
     const side = this.groove.armSide(now)
     const dance = side !== undefined && !this.gameMode && canRaiseHands(this.motion.state, this.standingYaw(),
-      this.suite?.selector.current.switchId === 0, this.walkView.walking || this.walkView.turning || this.crossfader.fading || !!this.awaiting)
+      this.suite?.selector.current.switchId === 0, this.walkView.walking || this.walkView.turning || !!this.awaiting)
     this.frame = this.performer.step(now, dance ? side : undefined)
     if (this.turnAfterHands && !this.frame.hands)
       this.turnToYaw()
@@ -477,10 +486,7 @@ export class StageScene extends StageLoading {
     }
     this.updateWantedPose()
     this.easeHandover(deltaMS)
-    this.releaseGestures()
-    this.releaseAir()
-    this.keepStanding()
-    this.keepTurnModels()
+    this.releaseIdle()
     this.previewPose = this.preview && hairPreviewPose(this.preview.name, this.frameTime - this.preview.at)
     this.values = { ...this.frame.values }
     for (const [channel, value] of Object.entries(this.thrown.values) as Array<[keyof ChannelValues, number]>)
@@ -526,7 +532,6 @@ export class StageScene extends StageLoading {
     this.skirtBlend.step(this.skirtOn && !this.calm && this.rates.extras, this.frameTime)
     for (const model of this.visibleModels())
       model.update(deltaMS)
-    this.updateCrossfade(deltaMS)
     this.restWalk()
     this.applyFigure()
     let done = this.meter.start('cloth')
@@ -613,7 +618,7 @@ export class StageScene extends StageLoading {
       return
     if (!BLINK_ACTIONS.includes(name))
       this.actionTicket += 1
-    const turning = this.walkView.walking || this.walkView.turning || this.crossfader.fading || !!this.awaiting
+    const turning = this.walkView.walking || this.walkView.turning || !!this.awaiting
     // An answer to you does not wait for the turn back from a walk: a gesture has the front only.
     if (!idle && !BLINK_ACTIONS.includes(name) && !this.walkView.walking && this.walkView.turning) {
       const now = performance.now()
@@ -793,7 +798,7 @@ export class StageScene extends StageLoading {
 
   /** The step goes back to both feet together only when her side is off the screen, or stays for something else. */
   private restWalk(): void {
-    if (this.walkView.walking || this.walkView.turning || this.crossfader.fading)
+    if (this.walkView.walking || this.walkView.turning)
       return
     const shown = this.shown
     if (!shown || !isSide(shown) || this.shownYaw() === shown.angle.yawDeg)
@@ -894,11 +899,10 @@ export class StageScene extends StageLoading {
     window.removeEventListener(TEXTURE_EVENT, this.onTexture)
     window.removeEventListener(STATS_EVENT, this.onStats)
     this.loop.stop()
-    this.crossfader.dispose()
     this.suite = undefined
     this.otherSuites.clear()
     this.gestureLoads.clear()
-    this.gestureUsedAt.clear()
+    this.usedAt.clear()
     this.shown = undefined
     this.lastMask = undefined
     this.app.destroy(true, { children: true, texture: true, baseTexture: true })

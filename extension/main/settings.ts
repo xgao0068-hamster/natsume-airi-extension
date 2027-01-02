@@ -5,8 +5,8 @@
  * the window works later without Hammerspoon. From then on this is the only writer of the file, and it
  * gives each change to the parts that read it. Hammerspoon sees the same change with its own file watch.
  *
- * One watch on the folder of the file. When that folder is a checkout of the shared preferences, the changes
- * are synced with the other Macs (`sync/schedule.ts`). No value of a setting is logged, and the place of the
+ * One watch on the folder of the file. When that folder is synced, its changes go to the other Macs
+ * (`sync/schedule.ts`). No value of a setting is logged, and the place of the
  * file is not logged.
  */
 import type { ListenFiles } from '../listen/messages'
@@ -660,7 +660,7 @@ export class Settings {
     this.applied = all
   }
 
-  /** The sync of the folder of the file. It says by itself when that folder is not a checkout to sync. */
+  /** The sync of the folder of the file. It says by itself when that folder is not one to sync. */
   private syncWith(folder: string): void {
     const deps = this.deps.sync
     if (!deps || folder === this.syncFolder)
@@ -668,7 +668,7 @@ export class Settings {
     this.sync?.stop()
     this.syncFolder = folder
     this.sync = new SyncSchedule({
-      checkout: new PrefsCheckout(folder, deps.git(folder), job => this.exclusive(job)),
+      checkout: new PrefsCheckout(folder, dirname(this.deps.statePath), deps.git(folder), job => this.exclusive(job)),
       clock: deps.clock,
       logger: this.logger,
       off: deps.off,

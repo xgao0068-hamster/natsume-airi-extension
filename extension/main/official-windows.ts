@@ -6,9 +6,8 @@ import { logLine } from './ports'
 export interface OfficialWindow {
   readonly id: number
   isVisible: () => boolean
-  isAlwaysOnTop: () => boolean
-  /** True for the window that has the title of the official character window. It is read here and never logged or sent. */
-  hasCharacterTitle: () => boolean
+  /** True for the official main window, which is the character window. */
+  isMainPage: () => boolean
   /** True for a window that shows a chat page of the official app. It is read here and never logged or sent. */
   isChatPage: () => boolean
   /** True for the window that has the keyboard focus. */
@@ -55,22 +54,6 @@ const STILL_FRAMES = 5
 const MAX_NUDGES = 3
 
 /**
- * Picks the official character window among the windows of the official app.
- *
- * The character window floats above the others. If more than one such window is visible,
- * the one with the character title is taken. If the choice is still not one window, none is
- * taken: hiding the wrong window, such as the settings, is worse than showing both
- * characters. The official `--start-hidden` switch is the other half of the way.
- */
-export function pickCharacterWindow(windows: readonly OfficialWindow[], options: { titledOnly?: boolean } = {}): OfficialWindow | undefined {
-  const floating = windows.filter(window => !window.isDestroyed() && window.isVisible() && window.isAlwaysOnTop() && !window.isChatPage())
-  if (floating.length === 1 && !options.titledOnly)
-    return floating[0]
-  const titled = floating.filter(window => window.hasCharacterTitle())
-  return titled.length === 1 ? titled[0] : undefined
-}
-
-/**
  * Picks the official chat window among the windows that show a chat page. The window that the hider hid is
  * left out.
  *
@@ -114,8 +97,6 @@ export function pickChatWindow(windows: readonly OfficialWindow[], exclude?: Off
  */
 export class OfficialWindowHider {
   private hidden: OfficialWindow | undefined
-  /** The window that was hidden before the last `restore`. It is taken again before any other. */
-  private known: OfficialWindow | undefined
   private opacity = 1
   /** Grows with each hide and each restore. A frame check that was started before stops. */
   private frameCheck = 0
@@ -129,16 +110,11 @@ export class OfficialWindowHider {
     return this.hidden !== undefined
   }
 
-  /** The id of the window that is hidden now. */
-  get hiddenId(): number | undefined {
-    return this.hidden?.id
-  }
-
   /**
-   * `silent` leaves out the log line when no window is found, for a try that is repeated. With `titledOnly`,
-   * a window that was not hidden before is taken only when it has the character title.
+   * Hides the character window, if it is shown. A window that is not shown, as with `--start-hidden`, is not
+   * taken, so that `restore` does not show it.
    */
-  hide(options: { silent?: boolean, titledOnly?: boolean } = {}): boolean {
+  hide(): boolean {
     if (this.hidden) {
       if (!this.hidden.isDestroyed()) {
         this.hideAgain(this.hidden)
@@ -146,19 +122,14 @@ export class OfficialWindowHider {
       }
       this.hidden = undefined
     }
-    const known = this.known && !this.known.isDestroyed() && this.known.isVisible() ? this.known : undefined
-    const target = known ?? pickCharacterWindow(this.listWindows(), options)
-    if (!target) {
-      if (!options.silent)
-        this.logger.warn(logLine('official-window-not-found'))
+    const target = this.listWindows().find(window => !window.isDestroyed() && window.isVisible() && window.isMainPage())
+    if (!target)
       return false
-    }
     try {
       this.opacity = target.getOpacity?.() ?? 1
       target.setOpacity?.(0)
       target.hide()
       this.hidden = target
-      this.known = target
       this.logger.info(logLine('official-window-hidden'))
       this.stopDrawing(target)
       return true

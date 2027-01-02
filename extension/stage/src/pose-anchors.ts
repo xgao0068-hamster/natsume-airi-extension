@@ -1,7 +1,7 @@
 import type { StandFit } from './placement'
 import type { AirPoseId, PoseId } from './pose'
 
-import { array, literal, number, object, optional, parse, pipe, tuple } from 'valibot'
+import { type InferOutput, array, literal, number, object, optional, parse, pipe, record, string, tuple } from 'valibot'
 
 import { AIR_POSE_IDS, isAirPose } from './pose'
 
@@ -25,7 +25,12 @@ const pair = tuple([number(), number()])
 
 const airSchema = object({ head_offset_px: pair, body_center_xy: pair })
 
+const section = object({ meshes: array(string()), edges: tuple([pair, pair]) })
+const sleeves = record(string(), object({ left: optional(section), right: optional(section) }))
+export type SleeveAnchors = InferOutput<typeof sleeves>
+
 const anchorsSchema = object({
+  sleeves: optional(sleeves),
   format: literal(poseAnchorsFormat),
   canvas: object({ width: pipe(number()), height: pipe(number()) }),
   poses: object({
@@ -50,6 +55,7 @@ const anchorsSchema = object({
 })
 
 export interface PoseAnchors {
+  sleeves?: SleeveAnchors
   canvas: { width: number, height: number }
   /** The sole of the standing pose, in canvas pixels. */
   standingFootY: number
@@ -103,6 +109,7 @@ export function parsePoseAnchors(json: unknown): PoseAnchors {
   const crouch = anchors.poses.crouch
   return {
     air,
+    sleeves: anchors.sleeves,
     bodyCenters,
     drops: crouch ? { crouchWatch: crouch.head_drop_px } : {},
     canvas: { width: anchors.canvas.width, height: anchors.canvas.height },

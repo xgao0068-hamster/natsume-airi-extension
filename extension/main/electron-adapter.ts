@@ -307,6 +307,28 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   const focusOrder = new Map<number, number>()
   let focusCount = 0
 
+  let mainPage: ElectronModule.BrowserWindow | undefined
+
+  /**
+   * The official main window: the character page that leads the synced state and takes the channel input. It is
+   * known by the path of its page and `synced-leader=true`, and is kept until it is closed. The route is not
+   * looked at, because the full screen mode of the official app changes it inside this page. The folder of the
+   * bundle is not looked at either: after an update of the pages alone, the official app loads them from its
+   * user data.
+   */
+  function mainPageWindow(): ElectronModule.BrowserWindow | undefined {
+    if (!mainPage || mainPage.isDestroyed()) {
+      mainPage = BrowserWindow.getAllWindows().find((window) => {
+        if (window.isDestroyed() || ownIds.has(window.id))
+          return false
+        const url = URL.parse(window.webContents.getURL())
+        return url?.protocol === 'file:' && url.pathname.endsWith('/renderer/index.html')
+          && url.searchParams.get('synced-leader') === 'true'
+      })
+    }
+    return mainPage
+  }
+
   /** Puts a window of the official app in front of the user. */
   function bringToFront(window: ElectronModule.BrowserWindow): void {
     if (window.isMinimized())
@@ -349,8 +371,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       .map<OfficialWindow>(window => ({
         id: window.id,
         isVisible: () => window.isVisible(),
-        isAlwaysOnTop: () => window.isAlwaysOnTop(),
-        hasCharacterTitle: () => window.getTitle() === 'AIRI',
+        isMainPage: () => window === mainPageWindow(),
         isChatPage: () => isChatUrl(window.webContents.getURL()),
         isFocused: () => window.isFocused(),
         focusedAt: () => focusOrder.get(window.id),
@@ -369,22 +390,12 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
 
   const rendererUrl = (): URL => pathToFileURL(join(app.getAppPath(), 'out', 'bundle', 'renderer', 'index.html'))
 
-  /** The official main window: the character page that leads the synced state and takes the channel input. */
-  function isMainPage(window: ElectronModule.BrowserWindow, renderer: URL): boolean {
-    if (window.isDestroyed() || ownIds.has(window.id))
-      return false
-    const url = URL.parse(window.webContents.getURL())
-    return url?.protocol === renderer.protocol && url.pathname === renderer.pathname
-      && url.hash === '#/' && url.searchParams.get('synced-leader') === 'true'
-  }
-
   /** Puts the session guard into the official main page, also after a reload. */
   function guardOfficialSession(report: (state: SessionGuardState | 'failed') => void): () => void {
-    const renderer = rendererUrl()
     const watched = new Map<ElectronModule.BrowserWindow, () => void>()
     let stopped = false
     const install = (window: ElectronModule.BrowserWindow): void => {
-      if (stopped || !isMainPage(window, renderer))
+      if (stopped || window !== mainPageWindow())
         return
       void window.webContents.executeJavaScript(`(${installSessionGuard.toString()})()`).then(
         (state: SessionGuardState) => {
@@ -416,7 +427,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
         if (window.isDestroyed())
           continue
         window.webContents.removeListener('did-finish-load', loaded)
-        if (isMainPage(window, renderer))
+        if (window === mainPageWindow())
           void window.webContents.executeJavaScript(`(${removeSessionGuard.toString()})()`).catch(() => undefined)
       }
       watched.clear()
@@ -427,8 +438,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   async function readOfficialChatState(): Promise<AiriChatState> {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const renderer = rendererUrl()
-      const main = BrowserWindow.getAllWindows().find(window => isMainPage(window, renderer))
+      const main = mainPageWindow()
       if (!main)
         return 'unknown'
       // Shorter than the wait of the sender for the answer line.
@@ -450,8 +460,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
   async function readOfficialVoice(): Promise<'on' | 'off' | 'unknown'> {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const renderer = rendererUrl()
-      const main = BrowserWindow.getAllWindows().find(window => isMainPage(window, renderer))
+      const main = mainPageWindow()
       if (!main)
         return 'unknown'
       const late = new Promise<'unknown'>((resolve) => {
@@ -484,11 +493,6 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
     finally {
       clearTimeout(timer)
     }
-  }
-
-  function mainPageWindow(): ElectronModule.BrowserWindow | undefined {
-    const renderer = rendererUrl()
-    return BrowserWindow.getAllWindows().find(window => isMainPage(window, renderer))
   }
 
   const officialProbe: OfficialProbe = {
@@ -525,7 +529,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
 
   async function openOfficialChat(current: () => boolean, activateHost: () => void): Promise<boolean> {
     const renderer = rendererUrl()
-    const character = BrowserWindow.getAllWindows().find(window => isMainPage(window, renderer))
+    const character = mainPageWindow()
     let mode: AiriChatMode | undefined
     if (character) {
       const prepared = await character.webContents.executeJavaScript(`(${prepareAiriChat.toString()})()`).catch(() => false)

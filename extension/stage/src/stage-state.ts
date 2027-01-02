@@ -11,7 +11,9 @@ import type { Mask } from './hit-mask'
 import type { PerformanceFrame } from './performer'
 import type { PoseId } from './pose'
 import type { PoseAnchors, PoseGeometry } from './pose-anchors'
+import type { Unit } from './release'
 import type { SheenPart } from './material-light'
+import type { SleeveTiming } from './sleeves'
 
 import type { Application } from '@pixi/app'
 import { Container } from '@pixi/display'
@@ -37,7 +39,7 @@ import { createGroove } from './groove'
 import { DAY_TINT } from './light'
 import { createSpeedLines } from './speed-lines'
 import { createShadowFade } from './shadow'
-import { Crossfader, TURN_RISE_MS } from './crossfade'
+import { TURN_RISE_MS } from './crossfade'
 import { IDENTITY } from './figure-motion'
 import { createHandover } from './handover'
 import { createHairSwing } from './hair-swing'
@@ -45,7 +47,6 @@ import { CALM_MS, CALM_PX_PER_SECOND } from './motion-speed'
 import { createSoftBody } from './soft'
 import { createMask } from './hit-mask'
 import { createPerformer } from './performer'
-import { OpacityFilter } from './opacity-filter'
 import { createPoseMotion } from './pose-motion'
 import { SymbolView } from './symbol-view'
 import { createSymbols } from './symbols'
@@ -87,21 +88,21 @@ export abstract class StageState {
   protected shown: Loaded | undefined
   /** The gestures that load now. */
   protected readonly gestureLoads = new Map<GestureName, Promise<void>>()
-  /** When each loaded gesture was last on the screen or wanted. */
-  protected readonly gestureUsedAt = new Map<GestureName, number>()
+  /** When each thing that can be released was last on the screen or asked for. See `release.ts`. */
+  protected readonly usedAt = new Map<Unit, number>()
   /** Counts what ends a gesture that still loads: another action, a stop, and a change of the body. */
   protected actionTicket = 0
   /** The pose that the body asks for now. The model of it shows as soon as it is loaded. */
   protected wantedPose: PoseId = 'standing'
   protected anchors: PoseAnchors | undefined
   protected geometry: PoseGeometry | undefined
-  protected readonly crossfader = new Crossfader<Model>(new OpacityFilter())
   /** Carries the previous drawing into the next pose. See `handover.ts`. */
   protected readonly handover = createHandover<Model>()
   /** Keep drawing the old model until both the head limits and the blink are ready. */
-  protected awaiting: { loaded: Loaded, crossfadeMs: number, at: number, lead: number } | undefined
+  protected awaiting: { loaded: Loaded, at: number, lead: number } | undefined
   protected swapAt = Number.NEGATIVE_INFINITY
   protected swapDown = 0
+  protected sleeves: SleeveTiming | undefined
   /** Until then, a change of model belongs to a throw, and is quick. */
   protected quickFadeUntil = Number.NEGATIVE_INFINITY
   /** Counts the loads and the teardowns, so that a load that ends after a teardown knows it is stale. */
@@ -259,7 +260,7 @@ export abstract class StageState {
     const moving = {
       airborne: !still,
       speech: this.speech !== undefined,
-      crossfade: this.crossfader.fading || !!this.awaiting,
+      swap: !!this.awaiting,
       performance: this.frame.busy === 'full',
       idleMotion: this.frame.busy === 'idle',
       drawnFace: this.drawnFace.moving,

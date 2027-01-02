@@ -132,7 +132,7 @@ export abstract class StagePlacement extends StageState {
   }
 
   /** Every loaded model of every pose. */
-  private *allLoaded(): Generator<Loaded> {
+  protected *allLoaded(): Generator<Loaded> {
     for (const loaded of this.suite?.loaded.values() ?? [])
       yield loaded
     for (const suite of this.otherSuites.values()) {
