@@ -140,7 +140,7 @@ export class WakeRules {
     if (status.wake === 'failed')
       return `出错了：${status.wakeWhy ?? '起不来'}`
     if (status.state === 'failed')
-      return '出错了：连着退出三次'
+      return '录音小程序正在重试'
     if (this.hard.size > 0)
       return `停了：${[...this.hard].map(reason => HARD_LABELS[reason]).sort().join('、')}`
     if (!this.armed || status.state === 'starting' || status.wake === 'loading')

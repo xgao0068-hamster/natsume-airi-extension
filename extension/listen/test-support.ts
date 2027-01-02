@@ -118,6 +118,8 @@ export function createRig(vocabularyText: string, options: RigOptions = {}) {
     picked: { failure: 'none' } as PickResult,
     /** What `media-control.js` answers. */
     mediaOutcome: 'done' as MediaOutcome,
+    /** The card before a command cannot be shown. */
+    hidden: false,
   }
   const ports = {
     command: (command: string) => void calls.push(`command ${command}`),
@@ -153,6 +155,7 @@ export function createRig(vocabularyText: string, options: RigOptions = {}) {
     log,
     config: () => config,
     reduceMotion: () => false,
+    hidden: () => rig.hidden,
     alias: name => vocabulary.alias(name),
     skills: () => options.skills ?? [],
     pick: async () => rig.picked,

@@ -124,14 +124,16 @@ describe('the keeper of the microphone', () => {
     expect(r.recorder().running).toBe(true)
   })
 
-  it('tells the open segment when the process exits, and starts again after 10 s', () => {
+  it('tells the open segment when the process exits, and starts again after 5 s', () => {
     const r = rig()
     r.wake()
     r.open('keys')
     r.recorder().exit()
     expect(r.ends[0]!.why).toBe('录音进程意外退出')
     expect(r.mic.running()).toBe(false)
-    r.time.advance(10)
+    r.time.advance(4)
+    expect(r.recorders).toHaveLength(1)
+    r.time.advance(1)
     expect(r.recorders).toHaveLength(2)
     expect(r.mic.running()).toBe(true)
   })
@@ -314,26 +316,34 @@ describe('a recorder that does not answer (#194)', () => {
   })
 })
 
-describe('when the recorder is given up', () => {
-  it('stays off after three exits in a row and says so once', () => {
+describe('a recorder that keeps ending', () => {
+  it('is still started again after ten exits in a row, and works as before once it comes up', () => {
     const r = rig()
-    const gaveUp = vi.fn()
-    r.mic.onGaveUp = gaveUp
     r.wake()
-    for (let exit = 0; exit < 3; exit++) {
+    const waits = [5, 15, 60, 60, 60, 60, 60, 60, 60, 60]
+    for (const [exit, seconds] of waits.entries()) {
       r.recorder().exit()
-      r.time.advance(10)
+      expect(r.mic.status().state).toBe('failed')
+      r.time.advance(seconds - 1)
+      expect(r.recorders).toHaveLength(exit + 1)
+      r.time.advance(1)
+      expect(r.recorders).toHaveLength(exit + 2)
     }
-    expect(r.recorders).toHaveLength(3)
-    expect(gaveUp).toHaveBeenCalledTimes(1)
-    expect(r.mic.gaveUp()).toBe(true)
-    expect(r.mic.status().state).toBe('failed')
-    // Hammerspoon opens the microphone now: nothing here may open it again.
-    r.mic.restart('唤醒设置改了')
-    r.mic.setWake(true)
-    expect(r.mic.open('keys')).toEqual({ ok: false, error: '麦克风进程停用了' })
-    expect(r.recorders).toHaveLength(3)
+    r.up()
+    expect(r.recorder().sent).toContain('wake on')
+    expect(r.mic.status()).toMatchObject({ state: 'up', wake: 'up' })
+    expect(r.ears.wake.statusText()).not.toContain('重试')
+    r.ended(r.open('keys'))
+    expect(r.ends.map(end => end.why)).toEqual(['说完'])
     expect(r.time.pending).toBe(0)
+  })
+
+  it('says that it is tried again while it waits', () => {
+    const r = rig()
+    r.ears.wake.arm()
+    r.up()
+    r.recorder().exit()
+    expect(r.ears.wake.statusText()).toBe('录音小程序正在重试')
   })
 
   it('counts anew after a process that came up', () => {
@@ -342,21 +352,23 @@ describe('when the recorder is given up', () => {
     for (let exit = 0; exit < 4; exit++) {
       r.recorder().say({ ready: 100 })
       r.recorder().exit()
-      r.time.advance(10)
+      r.time.advance(5)
     }
-    expect(r.mic.gaveUp()).toBe(false)
+    expect(r.recorders).toHaveLength(5)
   })
 
-  it('gives up at once without the permission of the microphone', () => {
+  it('tells of a missing permission, and tries again all the same', () => {
     const r = rig()
-    const gaveUp = vi.fn()
-    r.mic.onGaveUp = gaveUp
+    const denied = vi.fn()
+    r.mic.onDenied = denied
     r.wake()
     r.recorder().say({ error: 'permission' })
     r.recorder().exit()
-    expect(gaveUp).toHaveBeenCalledTimes(1)
+    expect(denied).toHaveBeenCalledTimes(1)
     expect(r.mic.status().permissionDenied).toBe(true)
-    expect(r.time.pending).toBe(0)
+    r.time.advance(5)
+    r.recorder().say({ ready: 100 })
+    expect(r.mic.status().permissionDenied).toBe(false)
   })
 
   it('starts the process again when the default microphone changes', () => {
