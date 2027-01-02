@@ -386,6 +386,8 @@ describe('a line of once a day that full screen holds', () => {
     t.away(120)
     t.pass(5, WORK)
     expect(t.said()).toMatchObject([{ kind: 'greet' }])
+    // The held one marked and took back. The next one marks one time.
+    expect(t.of('desk.mark').filter(m => m.key === 'greetDay').map(m => m.value)).toEqual(['2026-11-02', '', '2026-11-02'])
   })
 
   it('counts the question about the meal only when it was said', () => {
