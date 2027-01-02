@@ -127,7 +127,6 @@ function nodeSystem(): Omit<ListenSystem, 'send'> {
     tip: beside('natsume-tip'),
     keys: beside('natsume-keys'),
     permission: beside('natsume-permission'),
-    sense: beside('natsume-sense'),
   }
   const mediaScript = fileURLToPath(new URL('./media-control.js', import.meta.url))
   const theme = JSON.stringify(tipTheme())
@@ -153,19 +152,6 @@ function nodeSystem(): Omit<ListenSystem, 'send'> {
     spawnRecorder: createSpawnRecorder(helpers.speech),
     spawnKeys: (line, retrying) => keep(helpers.keys, [pid], line, retrying, true),
     spawnTip: (line, retrying) => keep(helpers.tip, [pid, theme], line, retrying),
-    watchMeetingApp: (on, retrying) => {
-      const helper = keep(helpers.sense, ['--meeting-app', pid], (line) => {
-        try {
-          const fact = JSON.parse(line) as { kind?: unknown, open?: unknown } | null
-          if (fact?.kind === 'meetingApp' && typeof fact.open === 'boolean')
-            on(fact.open)
-        }
-        catch {
-          // Not a line of the program.
-        }
-      }, retrying)
-      return () => helper.stop()
-    },
     spawn: nodeSpawn,
     openSocket: openWebSocket,
     fetch: async (url, init) => (await electronNet()).fetch(url, init),

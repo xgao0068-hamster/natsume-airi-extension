@@ -110,6 +110,8 @@ export interface RigOptions {
 export interface FakeAgenda {
   /** The answer of `auth` for both kinds of data. */
   access: string
+  /** The one of the calendar, where it is not the same. */
+  eventAccess?: string
   reminders: Array<Record<string, unknown>>
   events: Array<Record<string, unknown>>
   /** A raw reply, including a malformed list. */
@@ -140,7 +142,7 @@ function answer(agenda: FakeAgenda, args: string[]): HelperResult {
 /** The helper that stays open, in memory. */
 function connect(agenda: FakeAgenda, heard: (snapshot: AgendaSnapshot | undefined) => void): AgendaLink {
   const lists = (): string => JSON.stringify({
-    access: { reminders: agenda.access, events: agenda.access },
+    access: { reminders: agenda.access, events: agenda.eventAccess ?? agenda.access },
     reminders: agenda.reminders,
     events: agenda.eventData ? agenda.eventData.items : agenda.events,
   })
@@ -317,8 +319,8 @@ export function rig(options: RigOptions = {}) {
       return state
     },
     texts: () => of('desk.say').map(line => line.text),
-    /** What the main side says about her own recording: dictation runs, or the microphone is taken. */
-    recording: (busy: boolean, mic = false) => handle({ v: 1, type: 'desk.recording', busy, mic }),
+    /** What the main side says about her own recording: dictation runs, or a call by name. */
+    recording: (busy: boolean) => handle({ v: 1, type: 'desk.recording', busy }),
     /** WeChat comes to the front, or leaves it. With the `wechat` watcher, she keeps her lines meanwhile. */
     wechat: (front: boolean) => host.sense({ kind: 'front', bundle: front ? 'com.tencent.xinWeChat' : 'com.example.editor' }),
     main: (flags: Partial<Record<'hidden' | 'userHidden' | 'meeting' | 'dnd' | 'game' | 'fullscreen' | 'unseen', boolean>> = {}) =>

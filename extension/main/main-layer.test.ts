@@ -4033,7 +4033,6 @@ describe('main layer: the card of choices (PRO-1329)', () => {
 describe('main layer: the settings', () => {
   async function withSettings(moved: string, options: SetupOptions = {}, saved?: string, prepare?: (deps: MainLayerDeps, folder: string) => Promise<void>) {
     const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-settings-'))
-    cleanups.push(() => rm(folder, { recursive: true, force: true }))
     const path = join(folder, 'settings.json')
     if (saved !== undefined)
       await writeFile(path, saved)
@@ -4062,6 +4061,13 @@ describe('main layer: the settings', () => {
         logsDir: join(folder, 'logs'),
         pickApp: async () => undefined,
       },
+    })
+    // The settings still write after a stop: the folder goes when that is done.
+    cleanups.push(async () => {
+      const settings = t.layer['settings']
+      await t.layer.dispose()
+      await settings?.idle()
+      await rm(folder, { recursive: true, force: true })
     })
     await prepare?.(t.deps, folder)
     expect(await t.layer.start()).toEqual({ started: true })
@@ -4650,20 +4656,6 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     const told = t.desks[0]!.sent.filter(message => message.type === 'desk.calendar')
     expect(told).toEqual([{ v: 1, type: 'desk.calendar' }])
     expect(watchInboundChannel.parse(told[0]).ok).toBe(true)
-  })
-
-  it('does not take her own recording for a meeting', async () => {
-    const t = await watched()
-    t.record(true)
-    // A meeting application is open, and the microphone is in use: by her.
-    t.watch.sense({ kind: 'meeting', camera: false, mic: true, app: true })
-    t.watch.pass(10)
-    expect(t.watch.texts()).toEqual([])
-    expect(t.watch.quiets()).toEqual([])
-    // The same microphone still in use after the recording is a meeting.
-    t.record(false)
-    t.watch.pass(10)
-    expect(t.watch.texts()).toEqual(['……我先躲开。'])
   })
 
   it('keeps her own lines until you are recorded no more', async () => {

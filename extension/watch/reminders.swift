@@ -17,7 +17,9 @@
 //                                            给了 --due 而现在的截止时间对不上（改了期、重复的到了下一次）是 changed，不标
 //   refresh                                  重新打开 EventKit，把名单再推一遍
 // 结果是 {ok:true, …} 或 {ok:false, error:"denied" / "nolist" / "bad" / "notfound" / "changed" / "save", detail}
+#if canImport(AppKit)
 import AppKit
+#endif
 import EventKit
 import Foundation
 

@@ -168,9 +168,8 @@ export class Desk {
   /** What the watchers saw, as last told. */
   private seen = { studying: false, meeting: false, game: false, appQuiet: false }
   private config: Extract<DeskCommand, { type: 'desk-config' }> | undefined
-  /** The microphone is held by the listening of this extension. */
+  /** The listening of this extension records you. */
   private selfBusy = false
-  private selfMic = false
 
   constructor(private readonly options: DeskOptions) {
     this.items = wantedItems(options.moved)
@@ -343,12 +342,11 @@ export class Desk {
     this.send({ v: 1, type: 'desk.event', name: 'head-tap' })
   }
 
-  /** What we record ourselves: her lines wait while you are recorded, and our own microphone is no meeting. */
-  ownRecording(busy: boolean, mic: boolean): void {
-    if (busy === this.selfBusy && mic === this.selfMic)
+  /** What we record ourselves: her lines wait while you are recorded. */
+  ownRecording(busy: boolean): void {
+    if (busy === this.selfBusy)
       return
     this.selfBusy = busy
-    this.selfMic = mic
     this.sendRecording()
   }
 
@@ -373,7 +371,7 @@ export class Desk {
   }
 
   private sendRecording(): void {
-    this.send({ v: 1, type: 'desk.recording', busy: this.selfBusy, mic: this.selfMic })
+    this.send({ v: 1, type: 'desk.recording', busy: this.selfBusy })
   }
 
   private configureChild(): void {
@@ -387,7 +385,7 @@ export class Desk {
       this.send({ v: 1, type: 'desk.beats', on: true })
     if (this.config)
       this.send({ v: 1, type: 'desk.config', config: this.config.config })
-    if (this.selfBusy || this.selfMic)
+    if (this.selfBusy)
       this.sendRecording()
     this.drawn = 'null'
     this.sendMenu(true)

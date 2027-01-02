@@ -60,14 +60,15 @@ export type SenseMode = 'front' | 'meeting' | 'volume' | 'theme' | 'music' | 'au
 /** One line of `natsume-sense`. */
 export type SenseFact
   = | { kind: 'front', bundle?: string, category?: string }
-    | { kind: 'meeting', camera: boolean, mic: boolean, app: boolean }
+    /** Whether a camera is in use. */
+    | { kind: 'meeting', camera: boolean }
     | { kind: 'volume', volume?: number, muted?: boolean, reset: boolean }
     | { kind: 'theme', dark: boolean }
     /** The music applications that run. */
     | { kind: 'music', apps: string[], followable?: string[] }
     /** The message of Apple Music after each change. */
     | { kind: 'musicNote', playing: boolean }
-    /** The processes that put out sound, and those that use the microphone. */
+    /** The applications that put out sound, and those that use the microphone. */
     | { kind: 'audio', output: string[], input: string[] }
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.length <= 200
@@ -90,7 +91,7 @@ export function parseFact(line: string): SenseFact | undefined {
         ...(text(value.category) ? { category: value.category } : {}),
       }
     case 'meeting':
-      return { kind: 'meeting', camera: value.camera === true, mic: value.mic === true, app: value.app === true }
+      return { kind: 'meeting', camera: value.camera === true }
     case 'volume':
       return {
         kind: 'volume',

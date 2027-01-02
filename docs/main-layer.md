@@ -638,9 +638,18 @@ The observers that need macOS notifications get them from `natsume-sense` (`exte
 which the watch process starts once for each source. The system "now playing" is read by `nowplaying.js`
 with one `osascript` that stays while a music application runs, and each line that it says goes to the music
 watcher at once: nothing is asked. A screen lock and a game in front end it. A player that stopped has 3 seconds
-to sound again before it counts as a pause. For NetEase `natsume-sense --audio` also says which processes put
-out sound and which use the microphone, from the CoreAudio list of processes (macOS 14.2 or newer; before
-that it says nothing). The log of osu! is read by `osu-log.ts`. The beat of the sound comes from
+to sound again before it counts as a pause. `natsume-sense --audio` says which applications put out sound
+and which use the microphone, from the CoreAudio list of processes (macOS 14.2 or newer; before that it says
+nothing). A helper counts as the application whose bundle it is in. It listens to `IsRunning` and the device
+lists of each process, not to `IsRunningInput` and `IsRunningOutput`, which macOS 27 changes without a
+notification. NetEase puts out sound only while it also holds its "is playing" power assertion, looked at
+every 2 seconds.
+
+A meeting is a camera in use (`natsume-sense --meeting`), or a meeting application or a browser that uses the
+microphone (`observers/meeting.ts` has the list), for 3 seconds either way. A WeChat call is WeChat using the
+microphone. Before macOS 14.2 only a camera makes a meeting, and no call is known. `extension.log` names the category
+of an application that begins to use the microphone (`desk-mic-app`), and the identifier of one that is in
+no list (`desk-mic-unknown`). The log of osu! is read by `osu-log.ts`. The beat of the sound comes from
 `natsume-beats` (`beats.swift`, `beats.ts`, `beat-tracker.ts`, `beat-side.ts`): the layer asks for it with `desk.beats` while a
 song plays or osu! is in front, and hands it to the stage as `groove.beat`. A new listener starts after one
 second of steady demand. Beat delivery stops immediately when demand ends. For three seconds the same

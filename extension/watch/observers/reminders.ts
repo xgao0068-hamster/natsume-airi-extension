@@ -6,6 +6,7 @@
  * times with the clock, so a sleep of the Mac cannot make a line late. What is done with is in the ledger.
  */
 import type { CardOffer } from '../../shared/choices'
+import type { Notice } from '../../shared/desk'
 import type { Reminder } from '../agenda'
 import type { WatchContext, Watcher } from '../context'
 
@@ -19,13 +20,10 @@ export const LATE_SECONDS = 30 * 60
 export const CARD_SECONDS = 60
 /** A line that a game, a full-screen window, the chat card, or typing holds is kept for this long, then it is a notification. */
 export const HOLD_SECONDS = 30 * 60
-export const HOLD_GRACE_SECONDS = 10
 export const REPLAY_DELAY_SECONDS = 2
 export const WAKE_DELAY_SECONDS = 8
 export const AWAY_SECONDS = 300
 export const FAIL_LINE = '没标上，等会儿自己点一下吧。'
-/** The reasons for which the speaker keeps the line. A study timer is not here: it lasts too long. */
-const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'apps', 'typing', 'fullscreen'])
 
 const mark = (item: Reminder): string => fingerprint('r', item.id, item.due ?? 0)
 
@@ -35,10 +33,9 @@ export function createReminders(ctx: WatchContext): Watcher {
   const { ledger } = ctx.agenda
   /** Seen before its time: it is said however late the clock is. */
   const armed = new Set<string>()
-  /** Being said, held, or waiting for you. */
+  /** Being said, kept by the speaker, or waiting for you. */
   const busy = new Set<string>()
   let missed: Reminder[] = []
-  let holds: Array<{ until: number, over: () => void }> = []
   /** A line of an old generation says and does nothing any more. */
   let generation = 0
   let allowed = false
@@ -46,14 +43,12 @@ export function createReminders(ctx: WatchContext): Watcher {
   /** The alert was switched on at this time: nothing older is looked for. */
   let floor = 0
   let replaying = false
-  let gameEndAt: number | undefined
 
   const cancel = (): void => {
     generation += 1
     armed.clear()
     busy.clear()
     missed = []
-    holds = []
     replaying = false
   }
   /** Those with a time. `undefined` while nothing is known. */
@@ -124,12 +119,7 @@ export function createReminders(ctx: WatchContext): Watcher {
   const speak = (list: Reminder[], pose: string | undefined): void => {
     const mine = generation
     const single = list.length === 1
-    const expire = ctx.time.now() + HOLD_SECONDS
     let group = list
-    let queued = false
-    let gone = false
-    let notified = false
-    let spoken = false
     for (const item of group)
       busy.add(mark(item))
 
@@ -137,86 +127,40 @@ export function createReminders(ctx: WatchContext): Watcher {
       for (const item of [...list, ...group])
         busy.delete(mark(item))
     }
-    const finish = (): void => {
-      for (const item of group)
-        ledger.done(mark(item), ctx.time.now())
-      release()
-    }
-    const toNotice = (): void => {
-      notified = true
-      ctx.agenda.notify({ title: '到点了', body: bodyOf(group), reminders: true })
-      finish()
-    }
-    const text = (): string | undefined => {
-      // It was said or put away meanwhile.
-      if (group.every(item => ledger.isDone(mark(item))))
-        gone = true
-      return mine !== generation || notified || gone ? undefined : `到点了：${bodyOf(group)}`
-    }
-    /** Drops what was done, deleted, or moved since. `false`: nothing is left. */
+    /** Drops what was done, deleted, or moved since. `false`: nothing is left to say. */
     const narrow = (): boolean => {
+      // It was said or put away meanwhile.
+      if (mine !== generation || group.every(item => ledger.isDone(mark(item))))
+        return false
       const left = still(group)
       if (left.length > 0)
         group = left
       return left.length > 0
     }
-    /** The time to hold it is over, and it was not said. */
-    const over = (why: string): void => {
-      if (mine !== generation || spoken || gone || notified)
-        return
-      // The held line says nothing from here on.
-      notified = true
-      const justOut = why === 'game' && gameEndAt !== undefined && gameEndAt >= expire - HOLD_GRACE_SECONDS
-      if (gaming() || justOut) {
-        missed.push(...group)
-        if (!gaming())
-          comeBack()
-        return
-      }
-      if (!narrow())
-        return release()
-      toNotice()
-    }
+    const text = (): string | undefined => narrow() ? `到点了：${bodyOf(group)}` : undefined
+    const notice = (): Notice => ({ title: '到点了', body: bodyOf(group), reminders: true })
 
-    const body = bodyOf(group)
-    ctx.say('todo', pose, `到点了：${body}`, {
-      key: single ? mark(group[0]!) : 'group',
+    ctx.say('todo', pose, `到点了：${bodyOf(group)}`, {
+      // Two lines of several wait apart, so that neither takes the place of the other.
+      key: list.map(mark).join(),
       voiced: true,
-      expire,
-      retext: () => {
-        if (mine === generation && !notified && !narrow()) {
-          gone = true
-          release()
-          return undefined
-        }
-        return text()
-      },
+      expire: ctx.time.now() + HOLD_SECONDS,
+      retext: text,
       ...(single ? { card: () => cardFor(group[0]!, mine) } : {}),
-      fallback: () => ({ title: '到点了', body: bodyOf(group), reminders: true }),
-      done: (said, why) => {
+      fallback: () => narrow() ? notice() : undefined,
+      done: (outcome, why) => {
         if (mine !== generation)
           return
-        if (said) {
-          spoken = true
-          return finish()
-        }
-        if (gone)
-          return release()
-        const reason = why ?? ''
-        if (HELD.has(reason)) {
-          if (!queued)
-            holds.push({ until: expire + HOLD_GRACE_SECONDS, over: () => over(reason) })
-          queued = true
-        }
-        else if (reason === 'locked' || reason === 'away') {
-          missed.push(...group)
-        }
-        else if (reason === 'replaced' || reason === 'off') {
-          finish()
-        }
-        else if (!notified) {
-          toNotice()
-        }
+        // Over in a game, it is said after it. Over otherwise, nothing of it is left.
+        if (outcome === 'expired')
+          return gaming() ? void missed.push(...group) : release()
+        if (outcome === 'refused' && (why === 'locked' || why === 'away'))
+          return void missed.push(...group)
+        if (outcome === 'refused' && why !== 'off')
+          ctx.agenda.notify(notice())
+        for (const item of group)
+          ledger.done(mark(item), ctx.time.now())
+        release()
       },
     })
   }
@@ -273,12 +217,7 @@ export function createReminders(ctx: WatchContext): Watcher {
 
   return {
     pulse() {
-      const now = ctx.time.now()
-      scan(now)
-      for (const hold of holds.filter(item => now >= item.until)) {
-        holds = holds.filter(item => item !== hold)
-        hold.over()
-      }
+      scan(ctx.time.now())
       if (missed.length > 0 && !ctx.locked() && ctx.idle() < 30)
         comeBack()
     },
@@ -310,10 +249,7 @@ export function createReminders(ctx: WatchContext): Watcher {
     woke() {
       ctx.time.after(WAKE_DELAY_SECONDS, comeBack)
     },
-    gameEnded() {
-      gameEndAt = ctx.time.now()
-      comeBack()
-    },
+    gameEnded: comeBack,
     auth(entity) {
       if (entity === 'reminders')
         ctx.agenda.run(['auth', '--request', '--entity', entity], AUTH_TIMEOUT_MS, () => {})

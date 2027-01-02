@@ -67,7 +67,6 @@ export const POLL_SECONDS = 10
 
 const KEYS = '按键小程序'
 const TIP = '提示小程序'
-const MEETING_APP = '会议软件的小程序'
 
 export interface HelperPaths {
   /** `natsume-speech`. */
@@ -76,7 +75,6 @@ export interface HelperPaths {
   tip: string
   keys: string
   permission: string
-  sense: string
 }
 
 export interface ListenSystem {
@@ -93,8 +91,6 @@ export interface ListenSystem {
   /** `retrying`: see `keep-helper.ts`. */
   spawnKeys: (line: (line: string) => void, retrying: (on: boolean) => void) => Helper
   spawnTip: (line: (line: string) => void, retrying: (on: boolean) => void) => Helper
-  /** Whether a meeting application runs, at once and at each change. Returns how to stop. */
-  watchMeetingApp: (on: (open: boolean) => void, retrying: (on: boolean) => void) => () => void
   /** For the recognition programs. */
   spawn: Spawn
   openSocket: OpenSocket
@@ -153,7 +149,6 @@ export function startHost(system: ListenSystem) {
   let tipHelper: TipHelper | undefined
   let keys: Helper | undefined
   let stopKeysRetry: (() => void) | undefined
-  let stopMeetingApp: (() => void) | undefined
   let stopWatchFiles: (() => void) | undefined
   let stopPoll: (() => void) | undefined
   let stopAlive: (() => void) | undefined
@@ -648,14 +643,6 @@ export function startHost(system: ListenSystem) {
     )
     tipHelper = helper
     startKeys()
-    // Until the first word of the watcher, a meeting application counts as open.
-    ears.wake.setMeetingApp(true)
-    stopMeetingApp = system.watchMeetingApp(open => ears.wake.setMeetingApp(open), (on) => {
-      // Without the watcher one counts as open, as at the start.
-      if (on)
-        ears.wake.setMeetingApp(true)
-      setRetrying(MEETING_APP, on)
-    })
     ears.wake.arm()
     reminders.refresh()
     void engines.warm()
@@ -667,8 +654,6 @@ export function startHost(system: ListenSystem) {
 
   function stop(): void {
     running = false
-    stopMeetingApp?.()
-    stopMeetingApp = undefined
     stopKeysRetry?.()
     keys?.stop()
     keys = undefined
