@@ -10,12 +10,11 @@ import { LIMITS } from '../shared/limits'
 import type { DeskEvent, VoiceEvent } from '../shared/messages'
 import { CONTROL_EVENTS, controlChannel } from '../shared/messages'
 import { ACT_NAMES, resolveFaceName } from '../shared/performances'
-import { resolveBodyOwner } from './body-owner'
 
 /**
- * The Hammerspoon adapter (`hammerspoon/plugins/natsume`) is Lua. These tests keep the extension in line with
- * it. They read frozen copies in `extension/legacy-fixtures`, taken at the tag `hammerspoon-last`: the fixture
- * files are what the Lua specs checked the adapter against.
+ * The protocol of the control socket, as the Hammerspoon adapter spoke it. The adapter is gone, and the
+ * extension still answers it: these tests read frozen copies in `extension/legacy-fixtures`, taken at the tag
+ * `hammerspoon-last`, where the fixture files are what the Lua specs checked the adapter against.
  */
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'legacy-fixtures')
@@ -25,26 +24,7 @@ async function readJson<T>(name: string): Promise<T> {
   return JSON.parse(await readFile(join(fixtures, name), 'utf8')) as T
 }
 
-interface OwnerCase { label: string, hex: string, owner: 'extension' | 'hammerspoon' }
 interface LineCase { label: string, command: unknown, line: string, message: unknown }
-
-describe('the "who is the body" file, as the adapter and the extension read it', () => {
-  it('opens the window exactly when the adapter gives the body up', async () => {
-    const cases = await readJson<OwnerCase[]>('body-owner-cases.json')
-    expect(cases.length).toBeGreaterThanOrEqual(20)
-    for (const { label, hex, owner } of cases) {
-      // The same decoding as `readFile(path, 'utf8')`.
-      const text = Buffer.from(hex, 'hex').toString('utf8')
-      const decision = await resolveBodyOwner('/home/user/body-owner', async () => text)
-      expect(decision.openWindow, label).toBe(owner === 'extension')
-    }
-  })
-
-  it('has at least one case of each result, so a one-sided table cannot pass', async () => {
-    const owners = new Set((await readJson<OwnerCase[]>('body-owner-cases.json')).map(item => item.owner))
-    expect([...owners].sort()).toEqual(['extension', 'hammerspoon'])
-  })
-})
 
 describe('the lines that the adapter writes to the control socket', () => {
   it('are accepted by the control channel, with the message that the fixture says', async () => {

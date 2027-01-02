@@ -27,7 +27,6 @@ open it again, to bring her back.
 | `extension/hooks/` | The hooks of zsh and Claude Code that tell her when a command ends or Claude waits. |
 | `extension/legacy-fixtures/` | Frozen copies of the Hammerspoon side, which the specs compare with. |
 | `raycast/` | The Raycast extension that asks Natsume and controls her. |
-| `hammerspoon/` | The old Hammerspoon plugins. Nothing else reads them, and some of their files have moved into `extension/`. The tag `hammerspoon-last` has them whole. |
 | `design/` | The motion notes. The tokens and the style sheet are in `extension/design/`. |
 
 ## Build, install, and remove

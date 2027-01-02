@@ -1,6 +1,7 @@
 /**
  * The menu bar, the clock, the four keys, WeChat in front, headphones and screens, and the head taps.
- * The cases of the Lua specs that they replace are listed in `docs/hammerspoon-move-menu.md`.
+ * The cases of the Lua specs that they replace are listed in `docs/hammerspoon-move-menu.md` of the tag
+ * `hammerspoon-last`.
  */
 import type { DeskMenu } from '../shared/desk-menu'
 

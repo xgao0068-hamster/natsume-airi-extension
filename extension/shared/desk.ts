@@ -6,7 +6,7 @@ import type { InferOutput } from 'valibot'
 
 import { array, boolean, check, integer, maxLength, maxValue, minValue, number, optional, picklist, pipe, record, regex, strictObject, string } from 'valibot'
 
-/** One watcher each. The file `moved` names them, one on each line. */
+/** One watcher each. */
 export const deskItems = ['unlock', 'sitting', 'meal', 'battery', 'net', 'game', 'apps', 'meeting', 'volume', 'screen', 'focus', 'music', 'osu', 'shell', 'claude', 'files', 'osuday', 'study', 'tally', 'clock', 'menu', 'keys', 'wechat', 'window', 'output', 'touch', 'reminders', 'calendar', 'typing', 'notice', 'morning'] as const
 export type DeskItem = typeof deskItems[number]
 

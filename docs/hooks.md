@@ -17,7 +17,8 @@ For zsh, add `source <this checkout>/extension/hooks/zsh-hook.zsh` to `~/.zshrc`
 
 ## A Mac that has the old hooks
 
-The hooks were in `hammerspoon/plugins/natsume-desktop/` of one of several checkouts. Run this once, from the
+The old hooks are in the folder of the desktop watchers of the Hammerspoon plugins, in one of several checkouts.
+That folder is gone from this repository, so a hook that still names it no longer works. Run this once, from the
 checkout that the Mac is to use:
 
 ```sh

@@ -56,7 +56,7 @@ async function setup() {
   const shown: unknown[] = []
   const running: boolean[] = []
   const deps: SettingsDeps = {
-    movedPath: join(root, 'moved'), statePath: join(root, 'state.json'),
+    statePath: join(root, 'state.json'),
     cacheDir: join(root, 'cache'), logsDir: join(root, 'logs'), prefsDir: folder,
     checkAssets: async () => true, pickApp: async () => undefined,
     run: async () => ({ code: 44, stdout: '' }), get: async () => 200,

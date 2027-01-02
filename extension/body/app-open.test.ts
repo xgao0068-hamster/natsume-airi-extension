@@ -1,4 +1,4 @@
-/** The cases of `hammerspoon/plugins/natsume/raycast-open_spec.lua`, and the watch that feeds the rule. */
+/** The cases of `raycast-open_spec.lua` (tag `hammerspoon-last`), and the watch that feeds the rule. */
 import type { AppEvent } from './app-open'
 import type { HelperProcess } from './app-watch'
 

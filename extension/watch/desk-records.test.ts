@@ -1,6 +1,6 @@
 /**
  * The summary of osu!, the focus study, and the numbers of the day. The cases are those of the
- * Lua specs of `natsume-desktop` (see `docs/hammerspoon-move-batch5.md` for the table). All names are made up.
+ * Lua specs of `natsume-desktop` (see `docs/hammerspoon-move-batch5.md` of the tag `hammerspoon-last` for the table). All names are made up.
  */
 import { describe, expect, it } from 'vitest'
 

@@ -1,7 +1,7 @@
 /**
  * What moved with the menu of her head: the tea of the menu, the second line of the morning, the events that
  * were missed in the summary of osu!, and a menu that stays without Hammerspoon. The cases of the Lua specs
- * that they replace are listed in `docs/hammerspoon-move-own-menu.md`.
+ * that they replace are listed in `docs/hammerspoon-move-own-menu.md` of the tag `hammerspoon-last`.
  */
 import type { DrawnMenu } from '../shared/desk-menu'
 import type { RigOptions } from './test-support'

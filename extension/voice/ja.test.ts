@@ -1,4 +1,4 @@
-/** The cases of `hammerspoon/plugins/natsume/ja_spec.lua`, so one Chinese line gets the same Japanese. */
+/** The cases of `ja_spec.lua` (tag `hammerspoon-last`), so one Chinese line gets the same Japanese. */
 import { describe, expect, it } from 'vitest'
 
 import { Lines } from '../watch/lines'

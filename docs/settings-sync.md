@@ -89,7 +89,7 @@ each call has a time limit.
 3. Check the staged settings and commit local edits. If you staged a version, finish handling it manually first.
    After an interruption, sync repairs the index only if both the branch tip and the staged settings match
    the intermediate state recorded in `natsume-sync.json`. An older version left no such record.
-4. Merge item by item, with the rules of `hammerspoon/plugins/natsume-settings/merge_settings.py`. The merge
+4. Merge item by item, with the rules of `extension/sync/merge.ts`. The merge
    commit is made in an index of its own, so the checkout is never in a merge.
 5. Bring the folder up to date. git refuses this when another file has a change here that would be lost.
 6. Push the checked commit to `prefs` only. A refused push repeats the fetch, checks and merge once.

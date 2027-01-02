@@ -1,6 +1,6 @@
 /**
  * The items of the menu of her head. The cases of `menu_spec.lua` that they replace are listed in
- * `docs/hammerspoon-move-own-menu.md`.
+ * `docs/hammerspoon-move-own-menu.md` of the tag `hammerspoon-last`.
  */
 import type { BuildInput, MenuRow, MenuState } from './menu-items'
 

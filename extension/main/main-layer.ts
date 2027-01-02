@@ -25,7 +25,6 @@ import { ACTION_NAMES, FACE_NAMES, FALL_LOG_SIZE, LIMITS, resolveFaceName, stage
 import { ACCOMPANY_ACTS, THROW_SPEED } from '../shared/performances'
 import { frameIn } from '../shared/stage-frame'
 import { Japanese } from '../voice/ja'
-import { resolveBodyOwner } from './body-owner'
 import { createChannelClient } from './channel-client'
 import { Choices } from './choice'
 import { openControlSocket } from './control-socket'
@@ -39,7 +38,7 @@ import { loadSpots, encodeSpots } from './life/spot-store'
 import { Roaming } from './life/roaming'
 import { Listen } from './listen'
 import { MouseGate } from './mouse-gate'
-import { readMoved } from './moved'
+import { ALL_PARTS } from './moved'
 import type { OfficialProbe } from './airi-check'
 import { AiriCheck, AiriCheckRunner } from './airi-check'
 import { ChatReader } from './chat-reading'
@@ -79,8 +78,6 @@ export interface MainLayerDeps {
   }
   clock: Clock
   logger: Logger
-  /** The file that says who is the body. */
-  ownerFilePath: string
   readText: (path: string) => Promise<string>
   socketPath: string
   /**
@@ -117,15 +114,16 @@ export interface MainLayerDeps {
   openControl?: typeof openControlSocket
   /** Starts the body process. Without it, or without the body script, no body process runs. */
   spawnBody?: SpawnChild
-  /** Her voice and what goes with it. Without it, all of that stays with Hammerspoon. */
+  /** Which parts run. The default is all of them. A spec names fewer, to try one alone. */
+  parts?: ReadonlySet<MovedItem>
+  /** Her voice and what goes with it. Without it, none of that runs. */
   voice?: {
-    movedPath: string
     /** Tells whether the voice script and the player are there. */
     checkAssets: () => Promise<boolean>
     spawn: SpawnVoice
     settings?: { read: () => Promise<string>, write: (text: string) => Promise<void> }
   }
-  /** The desktop watchers. Without it, or without the voice, they stay with Hammerspoon. */
+  /** The desktop watchers. Without it, or without the voice, they do not run. */
   desk?: {
     /** Tells whether the watch script is there. */
     checkAssets: () => Promise<boolean>
@@ -133,13 +131,12 @@ export interface MainLayerDeps {
     watchPower?: (callback: (event: PowerEvent) => void) => () => void
     watchScreens?: (callback: (ids: number[]) => void) => () => void
   }
-  /** The settings and their window. Without it they stay with Hammerspoon. */
+  /** The settings and their window. Without it there are none. */
   settings?: SettingsDeps
   /** Reading an answer of the chat aloud (PRO-1585). It needs her voice. Without it there is only the bubble. */
   chatReading?: ChatReadingPorts
   /** Listening (the item `listen`). It needs her voice and the settings. */
   listen?: {
-    movedPath: string
     /** Tells whether the listen script and its programs are there. */
     checkAssets: () => Promise<boolean>
     spawn: SpawnListen
@@ -189,7 +186,7 @@ export interface MainLayerDeps {
 
 export type StartResult
   = | { started: true }
-    | { started: false, reason: 'not-owner' | 'stage-missing' | 'window-failed' }
+    | { started: false, reason: 'stage-missing' | 'window-failed' }
 
 /** The tick rates that the main layer asks of the body process. */
 const IDLE_TICK_HZ = 5
@@ -369,9 +366,9 @@ export class MainLayer {
   /** The items of the menu of her head, when the extension builds it. */
   private readonly ownMenu: OwnMenu | undefined
   private menuMoved = false
-  /** The file `moved` names `listen`, so the extension hears you. */
+  /** The part `listen` runs, so the extension hears you. */
   private earsMoved = false
-  /** The file `moved` asks for the card, and her voice is taken over. */
+  /** The part `choice` runs, and with it the card. */
   private cardMoved = false
   /** The latest reasons why she left a window. They are only read with the `falls` command. */
   private falls: FallEntry[] = []
@@ -551,10 +548,6 @@ export class MainLayer {
   async start(): Promise<StartResult> {
     const { logger } = this.deps
     try {
-      const owner = await resolveBodyOwner(this.deps.ownerFilePath, this.deps.readText)
-      logger.info(logLine('body-owner', { reason: owner.reason, openWindow: owner.openWindow }))
-      if (!owner.openWindow)
-        return { started: false, reason: 'not-owner' }
       await this.loadPlacement()
       const assets = await this.deps.checkAssets()
       if (!assets.stage) {
@@ -596,13 +589,17 @@ export class MainLayer {
     }
   }
 
-  /** What the file `moved` names is taken over here. A failure leaves it all with Hammerspoon. */
+  private get parts(): ReadonlySet<MovedItem> {
+    return this.deps.parts ?? ALL_PARTS
+  }
+
+  /** Her voice, and after it the card of choices and the desktop watchers. A failure leaves them all off. */
   private async startSpeech(): Promise<void> {
     const voice = this.deps.voice
     if (!voice)
       return
     try {
-      const moved: ReadonlySet<MovedItem> = await readMoved(voice.movedPath, this.deps.readText)
+      const moved = this.parts
       if (!moved.has('voice') || this.disposed)
         return
       if (!await voice.checkAssets()) {
@@ -717,14 +714,13 @@ export class MainLayer {
     this.channel?.setChineseReplies(on)
   }
 
-  /** The settings, when the file `moved` names them. They do not need her voice. */
+  /** The settings and their window. They do not need her voice. */
   private async startSettings(): Promise<void> {
     const deps = this.deps.settings
     if (!deps)
       return
     try {
-      const moved = await readMoved(deps.movedPath, this.deps.readText)
-      if (!moved.has('settings') || !await deps.checkAssets() || this.disposed)
+      if (!this.parts.has('settings') || !await deps.checkAssets() || this.disposed)
         return
       // A switch that you turned off must not be passed by before the file is read.
       this.readAnswers = false
@@ -742,14 +738,13 @@ export class MainLayer {
     }
   }
 
-  /** Listening, when the file `moved` names it. A failure leaves it with Hammerspoon. */
+  /** Listening. It needs her voice and the settings. A failure leaves it off. */
   private async startListen(): Promise<void> {
     const deps = this.deps.listen
     if (!deps || !this.speech)
       return
     try {
-      const moved = await readMoved(deps.movedPath, this.deps.readText)
-      if (!moved.has('listen') || !moved.has('settings') || !await deps.checkAssets() || this.disposed)
+      if (!this.parts.has('listen') || !this.parts.has('settings') || !await deps.checkAssets() || this.disposed)
         return
       this.listen = new Listen({
         clock: guardClock(this.deps.clock, this.guard, 'listen-timer'),
@@ -952,7 +947,7 @@ export class MainLayer {
     })
   }
 
-  /** The desktop watchers that the file `moved` names. A failure leaves them with Hammerspoon. */
+  /** The desktop watchers. A failure leaves them off. */
   private async startDesk(moved: ReadonlySet<MovedItem>): Promise<void> {
     const deps = this.deps.desk
     if (!deps)
