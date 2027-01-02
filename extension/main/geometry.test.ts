@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { FRAME_SIZE, SIDE_ROOM } from '../shared/stage-frame'
-import { BASE_SIZE, containsPoint, dockBounds, HOME_MARGIN, homeBounds, nearRect, resizeAroundFeet, sizeForScale } from './geometry'
+import { BASE_SIZE, containsPoint, dockFeet, feetOf, HOME_MARGIN, homeFeet, nearRect, sizeForScale, windowAt, workAreaForFeet } from './geometry'
 
 describe('geometry', () => {
   it('tests a point against rectangles, with the right and bottom edge outside', () => {
@@ -21,30 +21,42 @@ describe('geometry', () => {
   })
 
   it('puts the frame of the home place at the bottom right of the work area', () => {
-    const home = homeBounds({ x: 0, y: 25, width: 1440, height: 800 }, 1)
-    expect(home).toEqual({ ...BASE_SIZE, x: 1440 - FRAME_SIZE.width - HOME_MARGIN - SIDE_ROOM, y: 25 + 800 - BASE_SIZE.height })
+    const feet = homeFeet({ x: 0, y: 25, width: 1440, height: 800 }, 1)
+    expect(feet).toEqual({ x: 1440 - HOME_MARGIN - FRAME_SIZE.width / 2, y: 825 })
+    // Her soles are 2 points above the bottom of the window.
+    expect(windowAt(feet, 1)).toEqual({ ...BASE_SIZE, x: 1440 - FRAME_SIZE.width - HOME_MARGIN - SIDE_ROOM, y: 825 + 2 - BASE_SIZE.height })
   })
 
-  it('puts the frame on the Dock edge at a left side, and keeps it inside the work area', () => {
+  it('puts her on the Dock edge, and keeps the frame inside the work area', () => {
     const area = { x: 0, y: 25, width: 1440, height: 800 }
-    expect(dockBounds(area, 1, 300)).toEqual({ ...BASE_SIZE, x: 300 - SIDE_ROOM, y: 25 + 800 - BASE_SIZE.height })
-    expect(dockBounds(area, 1, -50).x).toBe(0 - SIDE_ROOM)
-    expect(dockBounds(area, 1, 5000).x).toBe(1440 - FRAME_SIZE.width - SIDE_ROOM)
-    // A frame wider than the work area starts at its left side.
-    expect(dockBounds({ x: 10, y: 0, width: 200, height: 800 }, 1, 100).x).toBe(10 - SIDE_ROOM)
+    expect(dockFeet(area, 1, 480)).toEqual({ x: 480, y: 825 })
+    expect(dockFeet(area, 1, -50).x).toBe(FRAME_SIZE.width / 2)
+    expect(dockFeet(area, 1, 5000).x).toBe(1440 - FRAME_SIZE.width / 2)
   })
 
-  it('scales the size', () => {
-    expect(sizeForScale(2)).toEqual({ width: BASE_SIZE.width * 2, height: BASE_SIZE.height * 2 })
+  it('has the same feet in the window of every size, however often the size changes (PRO-1689)', () => {
+    // A middle of a window that is not a whole point, and widths that are odd and even.
+    const feet = { x: 700.5, y: 900 }
+    const first = windowAt(feet, 1)
+    for (let scale = 0.5; scale <= 2; scale += 0.013) {
+      const window = windowAt(feet, scale)
+      expect(Math.abs(feetOf(window).x - feet.x)).toBeLessThanOrEqual(0.5)
+      expect(feetOf(window).y).toBe(feet.y)
+    }
+    expect(windowAt(feet, 1)).toEqual(first)
+    // A seat line or an eased frame gives fractions. A window is at whole points.
+    expect(windowAt({ x: 700.3, y: 899.7 }, 1.25)).toEqual({ ...sizeForScale(1.25), x: 300, y: 252 })
   })
 
-  it('keeps the bottom center when the size changes', () => {
-    const before = { x: 500, y: 300, width: 640, height: 520 }
-    const after = resizeAroundFeet(before, 0.5)
-    // The frame of 180 points, with 70 on each side.
-    expect(after.width).toBe(320)
-    expect(after.height).toBe(260)
-    expect(after.x + after.width / 2).toBe(before.x + before.width / 2)
-    expect(after.y + after.height).toBe(before.y + before.height)
+  it('finds the display of a kept place: of two above each other the one whose Dock edge is nearest', () => {
+    const lower = { x: 0, y: 25, width: 1440, height: 875 }
+    const upper = { x: 0, y: -1055, width: 1440, height: 1055 }
+    const areas = [lower, upper]
+    expect(workAreaForFeet(areas, lower, 700, 0)).toBe(upper)
+    // The Dock of the upper one is shown now, or hidden: the edge is not where it was.
+    expect(workAreaForFeet(areas, lower, 700, -70)).toBe(upper)
+    expect(workAreaForFeet(areas, lower, 700, 830)).toBe(lower)
+    expect(workAreaForFeet(areas, lower, 700)).toBe(lower)
+    expect(workAreaForFeet(areas, lower, 5000, 0)).toBe(lower)
   })
 })

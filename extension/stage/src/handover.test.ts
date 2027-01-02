@@ -143,6 +143,7 @@ describe('the change into and out of a gesture (PRO-1258)', () => {
     const hush = model('shush', OTHER)
     const stage = scene(standing)
     const seen: number[][] = []
+    run(5, stage, [standing], seen)
     stage.want(stretch)
     run(60, stage, [standing, stretch], seen)
     stage.want(hush)

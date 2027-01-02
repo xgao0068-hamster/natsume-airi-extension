@@ -11,7 +11,9 @@
  * system is asked what became of it.
  *
  * Coordinates are screen points, and `y` grows downward. The "box" is the stage window. Her figure is the
- * drawn body in it: the stage reports that rectangle, and the feet are its bottom edge.
+ * drawn body in it: the stage reports that rectangle, and the feet are its bottom edge. What comes in and goes
+ * out of a place of hers is her feet (`feetIn` of `stage-frame.ts`), which a new size does not move. While she
+ * sits, a frame has the middle of the seat line instead. The box is worked out here from the size of now.
  *
  * She can also go somewhere by herself (`go`): she crouches, jumps by the same physics as a throw, and comes
  * down on the Dock edge, on a top edge, or in a seat. `hop.ts` finds the jump. Along the edge that she stands
@@ -72,6 +74,7 @@ import { body as figureOf, K, segments, snap, step } from './physics'
 import { across } from './screens'
 import { createSlide, SLIDE, stateAt } from './slide'
 import { FALL_REASONS } from '../shared/messages'
+import { FOOT_GAP } from '../shared/stage-frame'
 import { covers } from './window-rules'
 import { confirm, viewport } from './window-seat'
 import { createWindowTracker } from './window-tracker'
@@ -212,10 +215,15 @@ export function createCharacter(deps: CharacterDeps) {
     return her.layout ? (her.layout.fig.l + her.layout.fig.r) / 2 : 0
   }
 
-  /** Takes the display of the middle of her body when the box is at a window place. */
-  function useAreaOfWindow(windowX: number, windowY: number) {
+  /** Takes the display of the middle of her body when the box is at this left edge and bottom. */
+  function useAreaOfBox(left: number, bottom: number) {
     if (her.layout)
-      useArea(areaAt(windowX + middle(), windowY + her.layout.windowHeight - her.layout.boxHeight / 2))
+      useArea(areaAt(left + middle(), bottom - her.layout.boxHeight / 2))
+  }
+
+  /** The left edge and the bottom of the box with her feet at a point. */
+  function boxAt(feetX: number, feetY: number): { x: number, y: number } {
+    return { x: feetX - her.layout!.windowWidth / 2, y: feetY + FOOT_GAP }
   }
 
   // ---------------------------------------------------------------------------
@@ -231,7 +239,7 @@ export function createCharacter(deps: CharacterDeps) {
   }
 
   /**
-   * Sends the place of the window. A frame without a change and without an event is not sent,
+   * Sends her place. A frame without a change and without an event is not sent,
    * except when `force` is set: the main layer waits for an answer to a grab and a release.
    */
   function emitFrame(events: FrameEvent[] = [], force = false) {
@@ -241,8 +249,8 @@ export function createCharacter(deps: CharacterDeps) {
     pending = []
     const now = deps.now()
     const air = her.mode === 'air' ? her.flight : undefined
-    let x = air ? air.fromX + (b.x - air.fromX) * air.share : b.x
-    let y = (air ? air.fromY + (b.y - air.fromY) * air.share : b.y) - her.layout.windowHeight
+    let x = (air ? air.fromX + (b.x - air.fromX) * air.share : b.x) + her.layout.windowWidth / 2
+    let y = (air ? air.fromY + (b.y - air.fromY) * air.share : b.y) - FOOT_GAP
     if (her.easeFrom) {
       const dx = her.easeFrom.x - x
       const dy = her.easeFrom.y - y
@@ -276,8 +284,9 @@ export function createCharacter(deps: CharacterDeps) {
     if (!force && unchanged && all.length === 0 && !impact && !jolted && her.mode !== 'air')
       return
     seq = { x, y, kind: on.kind, id, sit: sitKey, full: her.layout.fullscreen, walk: walkKey }
-    const size = { width: her.layout.windowWidth, height: her.layout.windowHeight }
-    const frame: FrameOut = { x, y, size, standingOn: on, events: [...new Set(all)].slice(0, 8) }
+    // The seat line stays on its edge at every size, and the sole of a sitting pose does not.
+    const seated = sit && her.layout.sit
+    const frame: FrameOut = { x, y: seated ? y + FOOT_GAP - seated.drop : y, standingOn: on, events: [...new Set(all)].slice(0, 8) }
     if (her.layout.fullscreen)
       frame.fullscreen = true
     if (her.trip)
@@ -459,8 +468,8 @@ export function createCharacter(deps: CharacterDeps) {
     her.flight = undefined
     followDisplay()
     // A display whose floor is higher than the one that she came from takes her up in a moment, not at once.
-    if (her.layout?.smooth && before && before.y - (landing.y - her.layout.windowHeight) > EDGE_STEP)
-      her.easeFrom = { x: b.x, y: before.y }
+    if (her.layout?.smooth && before && before.y - (landing.y - FOOT_GAP) > EDGE_STEP)
+      her.easeFrom = { x: b.x + her.layout.windowWidth / 2, y: before.y }
     if (landing.floor === true || landing.id === undefined)
       standOnDock(['landed'])
     else
@@ -514,7 +523,7 @@ export function createCharacter(deps: CharacterDeps) {
       }
       if (floor < current.ground - 1) {
         if (seq)
-          her.easeFrom = { x, y: seq.y }
+          her.easeFrom = { x: x + her.layout!.windowWidth / 2, y: seq.y }
         current.ground = floor
       }
     }
@@ -894,13 +903,13 @@ export function createCharacter(deps: CharacterDeps) {
       useArea(areaAt(her.held.pointer.x, her.held.pointer.y))
     }
     else {
-      const x = previous ? b.x + (previous.fig.l + previous.fig.r) / 2 : info.windowX + middle()
-      const y = previous ? b.y - previous.boxHeight / 2 : info.windowY + info.windowHeight - her.layout.boxHeight / 2
+      const x = previous ? b.x + (previous.fig.l + previous.fig.r) / 2 : info.feetX
+      const y = previous ? b.y - previous.boxHeight / 2 : info.feetY + FOOT_GAP - her.layout.boxHeight / 2
       useArea(her.layout.areas.find(area => hasPoint(area, x, y)) ?? her.layout.primary)
     }
     if (!previous) {
       her.mode = 'stand'
-      b.x = clampX(info.windowX)
+      b.x = clampX(boxAt(info.feetX, info.feetY).x)
       b.y = her.layout.world.floor
       b.vx = 0
       b.vy = 0
@@ -909,8 +918,12 @@ export function createCharacter(deps: CharacterDeps) {
       emitFrame([], true)
       return
     }
-    // The window may have another size. The feet and the middle of the window stay where they are.
-    b.x = clampX(b.x + (previous.windowWidth - her.layout.windowWidth) / 2)
+    // The window may have another size. Her feet stay where they are, and so does her place on a window.
+    const shift = (previous.windowWidth - her.layout.windowWidth) / 2
+    b.x = clampX(b.x + shift)
+    her.seat += shift
+    if (her.flight)
+      her.flight.fromX += shift
     // A change of the displays takes her there in a moment. A change of the size is drawn at once.
     if (previous.windowWidth === her.layout.windowWidth && previous.windowHeight === her.layout.windowHeight)
       her.easeFrom = seq && { x: seq.x, y: seq.y }
@@ -931,10 +944,10 @@ export function createCharacter(deps: CharacterDeps) {
   }
 
   /**
-   * She is picked up. `x` and `y` are the pointer and `windowX` and `windowY` the stage window. With them, a window
+   * She is picked up. `x` and `y` are the pointer and `feetX` and `feetY` her feet. With them, a window
    * under her is looked at at once, and without them it is looked at with the first `drag` call.
    */
-  function grab(x?: number, y?: number, windowX?: number, windowY?: number) {
+  function grab(x?: number, y?: number, feetX?: number, feetY?: number) {
     if (!her.layout || her.stopped)
       return
     endTrip('interrupted', 'held')
@@ -954,8 +967,8 @@ export function createCharacter(deps: CharacterDeps) {
     her.pendingSeat = undefined
     if (x !== undefined && y !== undefined)
       useArea(areaAt(x, y))
-    her.held = x !== undefined && y !== undefined && windowX !== undefined && windowY !== undefined
-      ? { pointer: { x, y }, window: { x: windowX, y: windowY } }
+    her.held = x !== undefined && y !== undefined && feetX !== undefined && feetY !== undefined
+      ? { pointer: { x, y }, feet: { x: feetX, y: feetY } }
       : undefined
     tracker.onGround('air')
     tracker.onLift(true)
@@ -964,31 +977,33 @@ export function createCharacter(deps: CharacterDeps) {
     updateSeat()
   }
 
-  /** The pointer and the stage window move while she is held. The line of the seat follows them. */
-  function heldMoved(x: number, y: number, windowX: number, windowY: number) {
+  /** The pointer and her feet move while she is held. The line of the seat follows them. */
+  function heldMoved(x: number, y: number, feetX: number, feetY: number) {
     if (!her.layout || her.stopped || her.mode !== 'held')
       return
-    her.held = { pointer: { x, y }, window: { x: windowX, y: windowY } }
+    her.held = { pointer: { x, y }, feet: { x: feetX, y: feetY } }
     useArea(areaAt(x, y))
     updateSeat()
   }
 
   /** `x` and `y` are the pointer at the release. The last `drag` call may be older than it. */
-  function release(vx: number, vy: number, windowX?: number, windowY?: number, x?: number, y?: number) {
+  function release(vx: number, vy: number, feetX?: number, feetY?: number, x?: number, y?: number) {
     const lay = her.layout
     if (!lay || her.stopped)
       return
     const pointer = x !== undefined && y !== undefined ? { x, y } : her.held?.pointer
-    // The display of the pointer takes her, and without a pointer the one of the window.
+    const feet = feetX !== undefined && feetY !== undefined ? { x: feetX, y: feetY } : undefined
+    const box = feet && boxAt(feet.x, feet.y)
+    // The display of the pointer takes her, and without a pointer the one of her place.
     if (pointer)
       useArea(areaAt(pointer.x, pointer.y))
-    else if (windowX !== undefined && windowY !== undefined)
-      useAreaOfWindow(windowX, windowY)
-    if (windowX !== undefined && windowY !== undefined) {
-      b.x = clampX(windowX)
-      b.y = windowY + lay.windowHeight
+    else if (box)
+      useAreaOfBox(box.x, box.y)
+    if (feet && box) {
+      b.x = clampX(box.x)
+      b.y = box.y
       if (pointer && her.held)
-        her.held = { pointer, window: { x: windowX, y: windowY } }
+        her.held = { pointer, feet }
     }
     // She sits when the line is solid at the release, for the window that it shows. A line that is not yet solid,
     // or that moved away, means a drop as before: she stands on a top edge that is near, or she falls.
@@ -1000,8 +1015,8 @@ export function createCharacter(deps: CharacterDeps) {
         seatTgt = final.target
     }
     clearSeat()
-    // Where the window is now. From here it goes to her place, when that is not where she was let go.
-    her.easeFrom = windowX !== undefined && windowY !== undefined ? { x: windowX, y: windowY } : undefined
+    // Where she is now. From here she goes to her place, when that is not where she was let go.
+    her.easeFrom = feet
     her.mode = 'air'
     tracker.onLift(false)
     if (her.game)
@@ -1014,20 +1029,22 @@ export function createCharacter(deps: CharacterDeps) {
     startFall(vx, vy, [])
   }
 
-  function home(windowX?: number, windowY?: number) {
+  function home(feetX?: number, feetY?: number) {
     if (!her.layout || her.stopped)
       return
     endTrip('interrupted', 'home')
     clearDrag()
     clearSeat()
-    // Held, the window is where the caller says. Else it is where the last frame put it.
-    const from = her.mode === 'held' && windowX !== undefined && windowY !== undefined
-      ? { x: windowX, y: windowY }
+    // Held, she is where the caller says. Else she is where the last frame put her.
+    const from = her.mode === 'held' && feetX !== undefined && feetY !== undefined
+      ? { x: feetX, y: feetY }
       : seq && { x: seq.x, y: seq.y }
-    if (windowX !== undefined && windowY !== undefined)
-      useAreaOfWindow(windowX, windowY)
-    if (windowX !== undefined)
-      b.x = windowX
+    if (feetX !== undefined && feetY !== undefined) {
+      const box = boxAt(feetX, feetY)
+      useAreaOfBox(box.x, box.y)
+    }
+    if (feetX !== undefined)
+      b.x = boxAt(feetX, 0).x
     tracker.onLift(false)
     her.easeFrom = from
     standOnDock(['landed'])
@@ -1059,7 +1076,7 @@ export function createCharacter(deps: CharacterDeps) {
     const outsideDisplay = her.layout && (b.x < her.layout.world.left || b.x > her.layout.world.right)
     if (her.layout && outsideDisplay && origin && her.mode === 'stand' && her.ground.id === origin.id
       && deps.now() - origin.at < MISSING_WINDOW_SECONDS) {
-      useAreaOfWindow(origin.x, origin.y - her.layout.windowHeight)
+      useAreaOfBox(origin.x, origin.y)
       b.x = origin.x
       b.y = origin.y
       emitFrame()
@@ -1168,7 +1185,7 @@ export function createCharacter(deps: CharacterDeps) {
   return {
     setWorld,
     grab,
-    /** The pointer and the stage window moved while she is held. */
+    /** The pointer and her feet moved while she is held. */
     drag: heldMoved,
     release,
     home,

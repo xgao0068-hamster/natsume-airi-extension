@@ -3,13 +3,12 @@ import type { BodyState } from './director'
 import type { Point, Rect, TimerHandle } from './ports'
 import type { StageWindowPort } from './stage-window'
 import { THROW_SPEED } from '../shared/performances'
-import { frameIn } from '../shared/stage-frame'
+import { feetIn, frameIn } from '../shared/stage-frame'
 import { withSway } from './drag-tracker'
-import { containsPoint } from './geometry'
+import { containsPoint, sizeForScale, windowAt } from './geometry'
 
 import { AIR_MOTION_INTERVAL_MS } from './main-layer-types'
 import { MainLayerReaction } from './main-layer-reaction'
-import { placeWindow } from './screen-fit'
 
 const ACTIVE_TICK_HZ = 60
 /** The pointer goes to the body process at most this often while she is held, in milliseconds. About 60 times a second. */
@@ -35,8 +34,8 @@ export abstract class MainLayerDrag extends MainLayerReaction {
     const window = this.window
     if (!window || window.isDestroyed())
       return
-    const { x, y } = window.getBounds()
-    this.supervisor?.send({ v: 1, type: 'body.home', windowX: x, windowY: y })
+    const { x, y } = this.feet()
+    this.supervisor?.send({ v: 1, type: 'body.home', feetX: x, feetY: y })
   }
 
   protected handleDrag(window: StageWindowPort, phase: 'start' | 'move' | 'end', pointer: Point, time?: number, sway?: { vx: number, vy: number }): void {
@@ -45,16 +44,18 @@ export abstract class MainLayerDrag extends MainLayerReaction {
       // Before the window moves: where she is taken from.
       this.roaming?.dragStarted()
       this.usage?.count('lift')
-      const bounds = window.getBounds()
+      const feet = this.feet()
       this.stopDrag()
-      // She is held by the collar of the carried pose: the window glides until that point is under the pointer.
-      this.drag.start(pointer, { x: bounds.x, y: bounds.y }, now, this.poses.grip, time)
-      this.dragFrame = bounds
+      this.anchor = feet
+      // She is held by the collar of the carried pose: her feet glide until that point is under the pointer.
+      const grip = this.shape()?.grip
+      const inside = feetIn(sizeForScale(this.scale))
+      this.drag.start(pointer, feet, now, grip && { x: grip.x - inside.x, y: grip.y - inside.y }, time)
       this.dragPointer = pointer
       this.lastDragReportAt = Number.NEGATIVE_INFINITY
       this.gate?.setDragging(true)
       this.supervisor?.send({ v: 1, type: 'body.configure', tickHz: ACTIVE_TICK_HZ })
-      this.callBody({ v: 1, type: 'body.grab', x: pointer.x, y: pointer.y, windowX: bounds.x, windowY: bounds.y })
+      this.callBody({ v: 1, type: 'body.grab', x: pointer.x, y: pointer.y, feetX: feet.x, feetY: feet.y })
       this.setMotion('held')
       if (this.drag.gliding)
         this.glide(window)
@@ -80,8 +81,7 @@ export abstract class MainLayerDrag extends MainLayerReaction {
     if (!release)
       return
     this.moveDragged(window, release.position, pointer)
-    this.dragFrame = undefined
-    const placed = window.getBounds()
+    const placed = this.feet()
     const velocity = withSway(release.velocity, sway, THROW_SPEED)
     this.roaming?.released(Math.hypot(velocity.x, velocity.y))
     this.callBody({
@@ -89,19 +89,19 @@ export abstract class MainLayerDrag extends MainLayerReaction {
       type: 'body.release',
       vx: velocity.x,
       vy: velocity.y,
-      windowX: placed.x,
-      windowY: placed.y,
+      feetX: placed.x,
+      feetY: placed.y,
       x: pointer.x,
       y: pointer.y,
     })
   }
 
   /**
-   * While she is held, the body process gets the pointer and the window (to look for a seat), and the stage gets the
+   * While she is held, the body process gets the pointer and her feet (to look for a seat), and the stage gets the
    * speed of the pointer (for the sway). Both at most about 60 times a second, and the stage at most every 33 ms.
    */
   private reportDrag(window: StageWindowPort, pointer: Point, now: number): void {
-    if (!this.reportPlace(window, pointer, now))
+    if (!this.reportPlace(pointer, now))
       return
     if (now - this.lastHeldMotionAt >= AIR_MOTION_INTERVAL_MS) {
       this.lastHeldMotionAt = now
@@ -111,13 +111,13 @@ export abstract class MainLayerDrag extends MainLayerReaction {
     }
   }
 
-  /** Sends the pointer and the window to the body process. It returns `false` when the last time is too near. */
-  private reportPlace(window: StageWindowPort, pointer: Point, now: number): boolean {
+  /** Sends the pointer and her feet to the body process. It returns `false` when the last time is too near. */
+  private reportPlace(pointer: Point, now: number): boolean {
     if (now - this.lastDragReportAt < DRAG_REPORT_INTERVAL_MS)
       return false
     this.lastDragReportAt = now
-    const bounds = window.getBounds()
-    this.supervisor?.send({ v: 1, type: 'body.drag', x: pointer.x, y: pointer.y, windowX: bounds.x, windowY: bounds.y })
+    const feet = this.feet()
+    this.supervisor?.send({ v: 1, type: 'body.drag', x: pointer.x, y: pointer.y, feetX: feet.x, feetY: feet.y })
     return true
   }
 
@@ -131,7 +131,7 @@ export abstract class MainLayerDrag extends MainLayerReaction {
       const now = this.deps.clock.now()
       const origin = this.drag.follow(now)
       if (origin && this.moveDragged(window, origin, pointer))
-        this.reportPlace(window, pointer, now)
+        this.reportPlace(pointer, now)
       if (this.drag.gliding)
         this.glide(window)
     }), GLIDE_TICK_MS)
@@ -161,22 +161,14 @@ export abstract class MainLayerDrag extends MainLayerReaction {
     this.clearDragTimers()
     this.drag.cancel()
     this.dragPointer = undefined
-    this.dragFrame = undefined
   }
 
-  /**
-   * Moves the window during a drag. It returns whether a new place was asked for. The window is not read for
-   * this: only the drag moves it, and the size of it does not change.
-   */
-  private moveDragged(window: StageWindowPort, origin: Point, pointer: Point): boolean {
-    const frame = this.dragFrame ?? window.getBounds()
-    const x = Math.round(origin.x)
-    const y = Math.max(Math.round(origin.y), this.dragTop({ ...frame, x }, pointer))
-    const moved = x !== frame.x || y !== frame.y
-    this.dragFrame = { ...frame, x, y }
-    if (moved)
-      placeWindow(window, this.dragFrame)
-    return moved
+  /** Moves her during a drag. It returns whether the window had to move. */
+  private moveDragged(window: StageWindowPort, feet: Point, pointer: Point): boolean {
+    const frame = windowAt(feet, this.scale)
+    const highest = this.dragTop(frame, pointer) + feetIn(frame).y
+    // Only the drag moves the window now, and one move is cheap: it is where the last move put it.
+    return this.placeStage(window, { x: feet.x, y: Math.max(feet.y, highest) }, windowAt(this.feet(), this.scale))
   }
 
   /**

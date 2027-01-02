@@ -721,7 +721,7 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       open: args => void runProgram('/usr/bin/open', args),
     },
     placement: {
-      path: join(support, 'placement.json'),
+      path: join(support, 'feet.json'),
       writeText: writePrivate,
     },
     spots: {

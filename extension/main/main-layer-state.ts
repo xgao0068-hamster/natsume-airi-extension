@@ -3,6 +3,8 @@ import type { ActionPreview } from './action-preview'
 import type { ControlSocket } from './control-socket'
 import type { BeatPermission, DeskQuietReason } from '../shared/desk'
 import type { Point, Rect, TimerHandle } from './ports'
+import type { Outline } from '../shared/stage-frame'
+import { feetIn, outlineInWindow } from '../shared/stage-frame'
 import { maxScaleFor, workAreaOfFeet } from './screen-fit'
 import type { StageWindowPort } from './stage-window'
 import { stageInboundChannel } from '../shared'
@@ -11,7 +13,7 @@ import type { Choices } from './choice'
 import type { Desk } from './desk'
 import type { Director } from './director'
 import { DragTracker } from './drag-tracker'
-import { workAreaFor } from './geometry'
+import { sizeForScale, windowAt, workAreaFor } from './geometry'
 import type { Accompany } from './life/accompany'
 import type { Roaming } from './life/roaming'
 import type { Listen } from './listen'
@@ -59,10 +61,6 @@ export abstract class MainLayerState {
   protected officialTimer: TimerHandle | undefined
   protected stopSessionGuard: (() => void) | undefined
   protected blindTimer: TimerHandle | undefined
-  /** The size of the window and the place that the drag asked for last. */
-  protected dragFrame: Rect | undefined
-  /** The window size that the body process was last told. A frame without a size is taken to be for this one. */
-  protected toldSize: { width: number, height: number } | undefined
   protected queued: StageInbound[] = []
   protected wantVisible = true
   protected activeMenu?: number
@@ -81,18 +79,13 @@ export abstract class MainLayerState {
   protected scale = 1
   /** The size that was chosen. It is the one that is kept, so a taller display gives it back. */
   protected wantedScale = 1
-  /** The drawn body in the window, as the stage measured it. */
-  protected figure: { x: number, y: number, width: number, height: number } | undefined
-  /** The window size that `figure`, `poses`, and `stride` are for. An older stage does not say. */
-  protected figureSize: { width: number, height: number } | undefined
-  protected chin: number | undefined
-  /** How far one cycle of her step goes at the size that the stage shows, in points. */
-  protected stride: number | undefined
+  /** Where she is on the screen: her feet, or the middle of her seat line while `seated`. A new size keeps it. */
+  protected anchor: Point & { seated?: boolean } = { x: 0, y: 0 }
+  /** Her drawn body at the size 1 from her feet, as the stage measured it. */
+  protected outline: Outline | undefined
   /** The stage shows a walk now. */
   protected walking = false
   protected lastWorldKey: string | undefined
-  /** The seat line of the sit pose and the grip point of the carried pose in the window, as the stage measured them. */
-  protected poses: { sit?: { seatY: number, bottom: number }, grip?: { x: number, y: number } } = {}
   protected motion: 'standing' | 'held' | 'sitting' | 'air' = 'standing'
   /** She sits on the board below the top edge of a window. */
   protected board = false
@@ -100,8 +93,8 @@ export abstract class MainLayerState {
   protected fullscreen = false
   /** Her window is out of sight. The body process tells. */
   protected unseen = false
-  protected savedDockX: number | undefined
-  protected savedDockY: number | undefined
+  /** Her feet when she last stood on the Dock. */
+  protected savedFeet: { x: number, y?: number } | undefined
   /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */
   protected speechSource: 'answer' | 'control' | undefined
   protected disposed = false
@@ -124,9 +117,34 @@ export abstract class MainLayerState {
 
   constructor(protected readonly deps: MainLayerDeps) {}
 
-  /** The largest size on the display that has the feet of a window at this place. */
-  protected maxScaleAt(bounds: Rect): number {
-    const area = workAreaOfFeet(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), bounds)
+  /** Her body in a window of the size of now. */
+  protected shape(): Outline | undefined {
+    return this.outline && outlineInWindow(this.outline, sizeForScale(this.scale))
+  }
+
+  /** Her feet at the size of now. On a seat they are as far below the seat line as that size has them. */
+  protected feet(): Point {
+    const { x, y, seated } = this.anchor
+    const sit = seated ? this.shape()?.sit : undefined
+    return { x, y: sit ? y + feetIn(sizeForScale(this.scale)).y - sit.seatY : y }
+  }
+
+  /**
+   * Puts the window where it is for her place and her size of now. It returns whether the window had to change.
+   * A caller that knows where the window is gives that as `now`, so the window is not read.
+   */
+  protected placeStage(window: StageWindowPort, anchor = this.anchor, now = window.getBounds()): boolean {
+    this.anchor = anchor
+    const next = windowAt(this.feet(), this.scale)
+    if (next.x === now.x && next.y === now.y && next.width === now.width && next.height === now.height)
+      return false
+    window.setBounds(next)
+    return true
+  }
+
+  /** The largest size on the display that has her feet at this place. */
+  protected maxScaleAt(feet: Point): number {
+    const area = workAreaOfFeet(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), feet, this.scale)
     return maxScaleFor(area.height)
   }
 
@@ -143,10 +161,11 @@ export abstract class MainLayerState {
   /** The drawn body in screen points. */
   protected figureOnScreen(): Rect | undefined {
     const window = this.window
-    if (!window || window.isDestroyed() || !this.figure)
+    const rect = this.shape()?.rect
+    if (!window || window.isDestroyed() || !rect)
       return undefined
     const bounds = window.getBounds()
-    return { x: bounds.x + this.figure.x, y: bounds.y + this.figure.y, width: this.figure.width, height: this.figure.height }
+    return { x: bounds.x + rect.x, y: bounds.y + rect.y, width: rect.width, height: rect.height }
   }
 
   /** She looks toward a place on the screen for a moment. */
@@ -187,12 +206,13 @@ export abstract class MainLayerState {
   /** Where the pointer is from her head, in points, with `y` up. */
   protected pointerFromHead(): Point | undefined {
     const window = this.window
-    if (!window || window.isDestroyed() || !this.figure || this.chin === undefined)
+    const body = this.shape()
+    if (!window || window.isDestroyed() || body?.chin === undefined)
       return undefined
     const bounds = window.getBounds()
     const cursor = this.deps.display.getCursor()
-    const headX = bounds.x + this.figure.x + this.figure.width / 2
-    const headY = bounds.y + (this.figure.y + this.chin) / 2
+    const headX = bounds.x + body.rect.x + body.rect.width / 2
+    const headY = bounds.y + (body.rect.y + body.chin) / 2
     return { x: cursor.x - headX, y: headY - cursor.y }
   }
 

@@ -1,4 +1,4 @@
-import type { Rect } from './ports'
+import type { Point, Rect } from './ports'
 import { array, finite, literal, maxLength, maxValue, minValue, number, optional, pipe, safeParse, strictObject, string } from 'valibot'
 
 /** A display with a key that stays the same when it is unplugged and plugged in again, as far as the system tells. */
@@ -34,12 +34,13 @@ export function screenSpots(displays: readonly DisplayFacts[]): ScreenSpot[] {
 }
 
 /**
- * The key of the display that has the feet of the window: its bottom middle. A new size around the feet does not
- * move that point, so a change of the size never takes her to another display.
+ * The key of the display that has her feet. A new size does not move them, so a change of the size never takes
+ * her to another display.
  */
-export function screenAt(screens: readonly ScreenSpot[], window: Rect): string | undefined {
-  const x = window.x + window.width / 2
-  const y = window.y + window.height - 1
+export function screenAt(screens: readonly ScreenSpot[], feet: Point): string | undefined {
+  const { x } = feet
+  // A display does not have its bottom edge.
+  const y = feet.y - 1
   return screens.find(({ bounds }) => x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height)?.key
 }
 
@@ -52,8 +53,8 @@ const fileSchema = strictObject({
 })
 
 /**
- * The size of each display. It is a file of its own beside `placement.json`, whose format an older version must
- * still read. `placement.json` keeps the size of the display that she is on.
+ * The size of each display. It is a file of its own beside `feet.json`, which keeps the size of the display that
+ * she is on.
  */
 export class ScreenSizes {
   private readonly sizes = new Map<string, number>()
@@ -92,8 +93,8 @@ export class ScreenSizes {
   arrive(screen: string, scale: number): number | undefined {
     if (screen === this.here)
       return undefined
-    // At the start on the same display as last time, the size of `placement.json` is the newer one: an older
-    // version that ran in between wrote only there.
+    // At the start on the same display as last time, the size of `feet.json` is the newer one. The first such file
+    // is made from that of an older version, which may have run in between.
     const restarted = this.here === undefined && (this.last === undefined || this.last === screen)
     const kept = restarted ? undefined : this.sizes.get(screen)
     this.record(screen, kept ?? scale)

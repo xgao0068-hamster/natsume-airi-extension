@@ -9,6 +9,7 @@ import type { SeatTarget, SeatWindow } from './window-seat'
 import type { CharacterPort, MoveResult, WindowTracker } from './window-tracker'
 import type { FrameEvent, CharacterDeps, HintOut, Layout, SitLayout, Her } from './character-types'
 
+import { FOOT_GAP } from '../shared/stage-frame'
 import { hasPoint, sameRect } from './character-layout'
 import { MINW } from './ground'
 import { covers, coversMost, ownToolbar } from './window-rules'
@@ -72,9 +73,9 @@ export function createSitting(host: SittingHost) {
     // A window that is dragged to another display takes her to it.
     useArea(areaAt(Math.max(lo, Math.min(hi, f.x + her.seat)) + middle(), f.y + 1))
     const edge = f.y + (seated.below ? SEAT.boardDepth * sit.k : 0)
-    // The head must stay in the work area, as when she stands. The board goes no higher than her window can, so
-    // on the board the head is always in it.
-    if (!seated.below && edge - sit.height < lay.workArea.y - 1) {
+    // A window that comes up must leave her head in the work area. A new size does not drop her: her head may go
+    // behind the menu bar. The board goes no higher than her window can, so on the board the head is always in it.
+    if (!seated.below && her.ground.f && f.y < her.ground.f.y && edge - sit.height < lay.workArea.y - 1) {
       startFall(0, 0, ['left-window'], false, 'no-room-above')
       return { ok: false, reason: 'no-room-above' }
     }
@@ -175,24 +176,27 @@ export function createSitting(host: SittingHost) {
       ? her.wins.filter(w => !her.wins.some(s => s !== w && covers(s, area) && ownToolbar(s, w)))
       : her.wins
     const candidates: SeatWindow[] = shown.map(w => ({ ...w, stand: w.w >= MINW }))
-    const middle = her.held.window.x + sit.center
-    // Her head goes highest when the window is at the top of the display. A window that is at the top of the work
-    // area or higher may be held there by the system, under the menu bar, so then the reach is where her head is.
+    // The stage window for her feet of now.
+    const left = her.held.feet.x - lay.windowWidth / 2
+    const top = her.held.feet.y + FOOT_GAP - lay.windowHeight
+    const middle = left + sit.center
+    // Her head goes highest when the window is at the top of the display. A window at the top of the work area or
+    // higher was dragged to the top: wherever her head is then counts.
     const display = lay.displayBounds.find(bounds => hasPoint(bounds, area.x + area.w / 2, area.y + area.h / 2)) ?? area
     const highestHead = display.y + lay.figureTop
-    const head = her.held.window.y + lay.figureTop
+    const head = top + lay.figureTop
     return seatTarget(
       candidates,
       area,
       sit.k,
       middle,
       head,
-      her.held.window.y + lay.figureBottom,
+      top + lay.figureBottom,
       undefined,
       undefined,
       {
         reach: {
-          head: her.held.window.y <= lay.displayArea.y + 1 ? Math.max(head, highestHead) : highestHead,
+          head: top <= lay.displayArea.y + 1 ? Math.max(head, highestHead) : highestHead,
           seat: highestSeat(lay, sit),
         },
       },

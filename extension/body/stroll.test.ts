@@ -1,10 +1,11 @@
-import type { FrameOut, TripCommand, TripReport, WorldInfo } from './character'
+import type { FrameOut, TripCommand, TripReport } from './character'
 import type { WindowSnapshot } from './window-scanner'
 
 import { describe, expect, it } from 'vitest'
 
-import { createCharacter } from './character'
 import { WALK } from './walk'
+import type { WorldInfo } from './window-places'
+import { createCharacter } from './window-places'
 
 // The test world of `trip.test.ts`, with the way of one cycle of her step. The middle of her body is 100 from
 // the left of the window, and she starts with it at 1100.

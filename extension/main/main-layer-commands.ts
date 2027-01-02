@@ -5,11 +5,10 @@ import type { StageWindowPort } from './stage-window'
 import { ACTION_NAMES, FACE_NAMES, resolveFaceName, TRIGGER_NAMES } from '../shared'
 import { ACCOMPANY_ACTS } from '../shared/performances'
 import { isDeskCommand } from './desk'
-import { homeBounds } from './geometry'
+import { homeFeet } from './geometry'
 import { logLine } from './ports'
 import { PRIORITY } from './triggers'
 import { raycastUse } from './usage'
-import { placeWindow } from './screen-fit'
 
 import { MENU_QUIET } from './main-layer-types'
 import { MainLayerOfficial } from './main-layer-official'
@@ -244,11 +243,11 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
       }
       case 'home': {
         this.roaming?.cancel()
-        const bounds = homeBounds(this.deps.display.getWorkArea(), this.scale)
+        const feet = homeFeet(this.deps.display.getWorkArea(), this.scale)
         // A body that knows its world moves her there without a jump. Without it the window goes at once.
         if (!this.supervisor || this.lastWorldKey === undefined)
-          placeWindow(window, bounds)
-        this.supervisor?.send({ v: 1, type: 'body.home', windowX: bounds.x, windowY: bounds.y })
+          this.placeStage(window, feet)
+        this.supervisor?.send({ v: 1, type: 'body.home', feetX: feet.x, feetY: feet.y })
         this.supervisor?.send({ v: 1, type: 'body.stop' })
         return
       }

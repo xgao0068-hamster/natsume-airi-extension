@@ -52,7 +52,8 @@ The character does not touch the system. `character.ts` gets the clock, the time
 snapshots. The box of the physics is the stage window, and her figure is the drawn body in it, which the stage
 reports. The bottom of the figure is the sole, and the gap below it is the foot gap. The floor is the screen bottom in full screen and the work-area bottom on an ordinary desktop. The numbers of the physics are the ones of `physics.ts`, in points.
 
-- A frame is the top left corner of the window, and whom she stands on. It is sent for each step in the air, and on
+- A frame is the middle of her soles (of the seat line when she sits), and whom she stands on. The main layer places
+  the window by it. It is sent for each step in the air, and on
   the ground only when something changed. A grab and a release always get one, so the main layer gets its answer.
 - A release takes the speed of the pointer, capped in length at 3500 points per second. If she is put down
   gently (250 points per second or slower) and the feet are 24 points above to 60 points below a top edge that can
@@ -61,8 +62,8 @@ reports. The bottom of the figure is the sole, and the gap below it is the foot 
   at 1000 points per second, about 260 at 3000, and a very fast one makes one or two small hops first. A slide that
   is still fast at the end of a window edge takes her off it, and a slow one stops there.
 - In the air the gravity is the same up and down, and the sideways air drag grows with the speed. A side of the
-  screen and the top of the screen throw her back by the speed of the hit. The top is where the stage window can
-  go, because the system keeps the window below the top of the work area. Against a side she slides down with a
+  screen and the top of the screen throw her back by the speed of the hit. The top is hit when the top of the stage
+  window is at the top of the work area, so the room above her head, where her bubble is, stays on the screen. Against a side she slides down with a
   little friction, and a slow hit on the top does not hold her there.
 - The numbers that set how heavy she feels are the sets in `FEELS` (`physics.ts`). `FEEL` names the set in use.
 - A frame has `impact` (`land`, `wall`, or `ceiling`, with the velocity before the hit) when she hit something.
@@ -140,8 +141,9 @@ the seat line and the soles of the sit pose in the world (`sit`), the character 
   The frame has `sitting`. A release without a solid line is as before: she stands on a top edge that is near, or she
   flies. A throw that lands on an edge makes her stand. Nothing sits in a game, or without the sit pose in the world.
 - On the top edge she follows the window, falls when it is closed, moved by something else, shaken, or when it hides
-  her, with the rules of the table below. The board has its own rules (above). The whole board must be inside the top edge, and the head must be in the work area. She
-  can be lifted again from the seat.
+  her, with the rules of the table below. The board has its own rules (above). The whole board must be inside the top edge, and the head must be in the work area when the
+  window comes up: a new size alone does not take her off, even with her head behind the menu bar. She can be lifted
+  again from the seat.
 
 ### Going somewhere by herself
 

@@ -12,7 +12,8 @@ import { createCharacter } from '../../body/character'
 import { CADENCE, loopAt, WALK } from '../../body/walk'
 import { DragTracker, withSway } from '../../main/drag-tracker'
 import { THROW_SPEED } from '../../shared/performances'
-import { frameIn, windowSizeFor } from '../../shared/stage-frame'
+import type { Outline } from '../../shared/stage-frame'
+import { feetIn, frameIn, outlineInWindow, windowSizeFor } from '../../shared/stage-frame'
 import { createRoamDesk } from './roam'
 
 const SCREENS = [
@@ -23,6 +24,8 @@ const SCREENS = [
 const BOUNDS = SCREENS.map(screen => ({ x: screen.x, y: 0, width: 1920, height: 1080 }))
 const AREAS = SCREENS.map(screen => ({ x: screen.x, y: screen.top, width: 1920, height: screen.bottom - screen.top }))
 const WINDOW = windowSizeFor(0.6)
+/** Her feet in her window: the body process is told of those. */
+const FEET = feetIn(WINDOW)
 /** One point of the desktop on the canvas. */
 const SCALE = 1 / 6
 const TRAIL_SECONDS = 4
@@ -43,13 +46,6 @@ const WINDOWS: readonly Win[] = [
 
 const STEP: Win = { id: 15, x: 1180, y: 780, w: 420, h: 200 }
 
-interface Figure {
-  rect: { x: number, y: number, width: number, height: number }
-  sit?: { seatY: number, bottom: number }
-  grip?: { x: number, y: number }
-  stride?: number
-}
-
 export interface DeskOptions {
   canvas: HTMLCanvasElement
   send: (message: StageInbound) => void
@@ -61,7 +57,7 @@ export interface DeskOptions {
 
 export function createDesk({ canvas, send, director, say, moved }: DeskOptions) {
   let windows = WINDOWS.map(window => ({ ...window }))
-  let figure: Figure | undefined
+  let figure: Outline | undefined
   let character: Character | undefined
   let place = { x: 852 - frameIn(WINDOW).x, y: SCREENS[1]!.bottom - WINDOW.height }
   let trail: Array<{ x: number, y: number, at: number }> = []
@@ -167,7 +163,7 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
   function onFrame(frame: FrameOut): void {
     if (dragged)
       return
-    place = { x: frame.x, y: frame.y }
+    place = { x: frame.x - FEET.x, y: frame.y - (frame.sitting && figure?.sit ? figure.sit.seatY : FEET.y) }
     moved(place.x)
     trail.push({ ...place, at: performance.now() })
     roam.frame(frame)
@@ -221,8 +217,8 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
       displayRates: SCREENS.map(screen => screen.rate),
       windowWidth: WINDOW.width,
       windowHeight: WINDOW.height,
-      windowX: place.x,
-      windowY: place.y,
+      feetX: place.x + FEET.x,
+      feetY: place.y + FEET.y,
       figure: figure.rect,
       sit: figure.sit,
       stride: figure.stride,
@@ -253,7 +249,7 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
     const grip = figure?.grip ?? { x: WINDOW.width / 2, y: 90 }
     const pointer = { x: x + grip.x, y: y + grip.y }
     place = { x, y }
-    character?.grab(pointer.x, pointer.y, x, y)
+    character?.grab(pointer.x, pointer.y, x + FEET.x, y + FEET.y)
     setMotion({ state: 'held', vx: 0, vy: 0 })
     return pointer
   }
@@ -279,12 +275,12 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
     say('拎起')
     later(holdMs, () => {
       // The main layer sends the speed of the hand, and the body does the rest.
-      character?.release(vx, vy, x, y, pointer.x, pointer.y)
+      character?.release(vx, vy, x + FEET.x, y + FEET.y, pointer.x, pointer.y)
       if (catchAfterMs !== undefined) {
         later(catchAfterMs, () => {
           grab(place.x, place.y)
           say('空中接住')
-          later(900, () => character?.release(0, 0, place.x, place.y))
+          later(900, () => character?.release(0, 0, place.x + FEET.x, place.y + FEET.y))
         })
       }
     })
@@ -301,8 +297,8 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
     const y = win.y - (onBoard ? figure.rect.y : figure.sit?.seatY ?? figure.rect.y + figure.rect.height)
     const pointer = grab(x, y)
     for (let ms = 50; ms <= 500; ms += 50)
-      later(ms, () => character?.drag(pointer.x, pointer.y, x, y))
-    later(550, () => character?.release(0, 0, x, y, pointer.x, pointer.y))
+      later(ms, () => character?.drag(pointer.x, pointer.y, x + FEET.x, y + FEET.y))
+    later(550, () => character?.release(0, 0, x + FEET.x, y + FEET.y, pointer.x, pointer.y))
   }
 
   function moveWindow(id: number, by: number): void {
@@ -336,7 +332,7 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
     windows = WINDOWS.map(win => ({ ...win }))
     trail = []
     snapshot()
-    character?.home(852 - frameIn(WINDOW).x, SCREENS[1]!.bottom - WINDOW.height)
+    character?.home(852 - frameIn(WINDOW).x + FEET.x, SCREENS[1]!.bottom - WINDOW.height + FEET.y)
     send({ v: 1, type: 'perform.stop' })
     director.reset()
   }
@@ -344,7 +340,7 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
   /** What the frame sends: the body that it drew, and a drag with the mouse. */
   function fromStage(message: StageOutbound): void {
     if (message.type === 'stage.figure') {
-      figure = { rect: message.rect, sit: message.sit, grip: message.grip, stride: message.stride }
+      figure = outlineInWindow(message, WINDOW)
       start()
       return
     }
@@ -369,7 +365,7 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
         return
       place = origin
       trail.push({ ...place, at: now })
-      character.drag(pointer.x, pointer.y, place.x, place.y)
+      character.drag(pointer.x, pointer.y, place.x + FEET.x, place.y + FEET.y)
       const speed = drag.speed(now)
       setMotion({ state: 'held', vx: speed.x, vy: speed.y })
       return
@@ -380,7 +376,7 @@ export function createDesk({ canvas, send, director, say, moved }: DeskOptions) 
       return
     const velocity = withSway(release.velocity, message.sway, THROW_SPEED)
     roam.released(Math.hypot(velocity.x, velocity.y))
-    character.release(velocity.x, velocity.y, release.position.x, release.position.y, pointer.x, pointer.y)
+    character.release(velocity.x, velocity.y, release.position.x + FEET.x, release.position.y + FEET.y, pointer.x, pointer.y)
   }
 
   function draw(): void {
