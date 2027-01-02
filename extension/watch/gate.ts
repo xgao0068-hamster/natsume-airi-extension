@@ -4,7 +4,7 @@
  * A meeting, do-not-disturb: not a word, and nothing is kept for later. A game: not a word, and some are kept.
  * A full screen window: a few urgent kinds get a bubble without sound, and the others are kept. The table is
  * in `fullscreen.ts`.
- * A locked screen or an empty chair: nothing. The launcher, a talk key, the chat card, or a lift: wait.
+ * A locked screen or an empty chair: nothing. The launcher, a talk key, or a lift: wait.
  * Over `perHour` lines in one hour: the rest of the hour is quiet. The kinds of `EXEMPT` are not counted.
  */
 
@@ -31,7 +31,6 @@ export interface Flags {
   /** Her window is not in sight, as the body process tells. It counts only in full screen. */
   unseen?: boolean
   busy?: boolean
-  chatOpen?: boolean
   typing?: boolean
 }
 
@@ -125,7 +124,7 @@ export class Gate {
     if (s.fullscreen && !(kind === 'act' && action !== undefined && FULLSCREEN_ACTS.has(action)) && !mayBubble(kind, s))
       return no('fullscreen')
     if (s.busy)
-      return { ok: false, why: s.chatOpen ? 'chat' : 'busy', wait: true }
+      return { ok: false, why: 'busy', wait: true }
     if (s.typing && !NO_WAIT.has(kind))
       return { ok: false, why: 'typing', wait: true }
     let cap = this.perHour

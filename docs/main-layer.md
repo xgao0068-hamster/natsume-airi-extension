@@ -609,8 +609,8 @@ application name. A file that is missing, longer than 16 KB, or wrong has no pla
 The status observers of Hammerspoon (`unlock`, `sitting`, `meal`, `battery`, `net`, `game`, `apps`,
 `meeting`, `volume`, `screen`, `focus`, `music`, `osu`, `shell`, `claude`, `files`, `osuday`, `study`, `tally`) run in a utility process of their own (`extension/watch/`, built as `watch.mjs`), and need her voice. It is supervised apart from the body and the voice: after three failures in a row the watchers
 stop. `desk.ts` gives it what only the main process can read (idle time, lock, sleep, power,
-the state of her window), shows the lines that it picks, and passes on the commands `desk`, `desk-config`,
-`desk-spent`, `desk-event`, `desk-keep`, and `desk-facts` of the control socket. The log has the kind of a
+the state of her window, and whether you are recorded), shows the lines that it picks, and passes on the
+commands `desk-config`, `desk-spent`, and `desk-event` of the control socket. The log has the kind of a
 line and the reason, never its text. The tag `hammerspoon-last` has the tables of the behaviour that was moved
 (`docs/hammerspoon-move-*.md`).
 

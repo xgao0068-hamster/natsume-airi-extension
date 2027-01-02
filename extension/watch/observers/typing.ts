@@ -3,8 +3,8 @@
  * helper `natsume-keys` says each second only how many keys went down and how many of them delete. Much
  * deleting for some minutes is a weak sign that you are stuck. It says nothing by itself: `notice` reads it.
  *
- * It needs "Input Monitoring". Without it the helper says so, the item does not count as taken, and
- * Hammerspoon goes on counting. Nothing asks for the permission. The counts are in memory only.
+ * It needs "Input Monitoring". Without it the helper says so, the item does not count as taken, and nothing
+ * counts. Nothing asks for the permission. The counts are in memory only.
  */
 import type { Helper } from '../helpers'
 import type { WatchContext, Watcher } from '../context'

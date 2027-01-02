@@ -110,7 +110,7 @@ export const BACKLOG_STUCK = 70
 /** A look at the newest state that takes longer than this is not waited for. */
 export const RECHECK_SECONDS = 5
 /** For these reasons a line is kept and said later. */
-const HOLD_FOR: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'chat', 'fullscreen'])
+const HOLD_FOR: ReadonlySet<string> = new Set(['game', 'wechat', 'studying', 'apps', 'typing', 'fullscreen'])
 const KEEP_IN_FULLSCREEN: Readonly<Record<string, number>> = Object.freeze({ ...KEEP, ...FULLSCREEN_KEEP })
 
 export class Speaker {
@@ -178,8 +178,8 @@ export class Speaker {
       }
       this.waiting.delete(slot)
       if (why !== undefined) {
-        // You still type after a minute, or the chat card is still open: it is kept like the other reasons.
-        const keep = HOLD_FOR.has(why) && (!patient || why === 'typing' || why === 'chat')
+        // You still type after a minute: it is kept like the other reasons.
+        const keep = HOLD_FOR.has(why) && (!patient || why === 'typing')
         if (keep && hold(why))
           return options.done?.(false, why)
         if (!options.again)
@@ -353,9 +353,7 @@ export class Speaker {
       return 'game'
     if (flags.wechat)
       return 'wechat'
-    if (flags.studying)
-      return 'studying'
-    return flags.chatOpen ? 'chat' : undefined
+    return flags.studying ? 'studying' : undefined
   }
 
   /** Whether a kept line may be tried now. What may not stays kept: the gate would drop or keep it again. */
@@ -386,7 +384,7 @@ export class Speaker {
     this.backlog.length = 0
     this.backlog.push(...all)
     let count = 0
-    const list = all.filter(item => this.ready(item) && (item.why === 'chat' || count++ < BACKLOG_MAX))
+    const list = all.filter(item => this.ready(item) && count++ < BACKLOG_MAX)
     if (list.length === 0)
       return
     log('backlog', { why: `n=${list.length}` })

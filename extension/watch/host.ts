@@ -1,9 +1,9 @@
 /**
  * Runs the watchers. It keeps what they share: the gate, the way out for a line, the lock state of the
- * screen, the flags of the main layer and of Hammerspoon, and the kept days. A watcher that throws is
+ * screen, the flags of the main layer, and the kept days. A watcher that throws is
  * stopped alone, with one log line that has its name and the name of the error.
  */
-import type { DeskFlags, DeskItem, DeskKeep, DeskQuietReason, DeskState, OsuCursor } from '../shared/desk'
+import type { DeskItem, DeskQuietReason, DeskState, OsuCursor } from '../shared/desk'
 import type { Helper, HelperKind } from './helpers'
 import type { Japanese } from '../voice/ja'
 import type { RunHelper } from './agenda'
@@ -14,7 +14,6 @@ import type { Flags } from './gate'
 import type { WatchInbound, WatchOutbound } from './messages'
 import type { BatteryWatcher } from './observers/battery'
 import type { MealWatcher } from './observers/meal'
-import type { StudyWatcher } from './observers/study'
 import type { TallyWatcher } from './observers/tally'
 import type { UnlockWatcher } from './observers/unlock'
 import type { SayOptions, Scheduler, Spoken } from './say'
@@ -109,7 +108,6 @@ type Own = Required<DeskState>
 /** These are taken only while the helper has access. */
 const NEEDS_ACCESS: ReadonlySet<DeskItem> = new Set(['reminders', 'calendar'])
 const NO_OWN: Own = { meeting: false, focus: false, game: false, appQuiet: false, appMore: false, studying: false, wechat: false, stuck: false }
-const NO_HS: DeskFlags = { meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false }
 
 class SensorLost extends Error {
   override name = 'SensorLost'
@@ -123,8 +121,8 @@ export class Host {
   private config: DeskConfig
   private main: Main = NO_MAIN
   private mainSeen = false
-  private hs: DeskFlags = NO_HS
-  private connected = false
+  /** You are recorded now, and our own listening holds the microphone. */
+  private recording = { busy: false, mic: false }
   /** What the watchers that run here saw. */
   private own: Own = { ...NO_OWN }
   private idle: number | undefined
@@ -135,12 +133,8 @@ export class Host {
   private lockAt: number | undefined
   private cancelWake: (() => void) | undefined
   private cancelTick: (() => void) | undefined
-  private readonly asks = new Map<number, (facts: Facts | undefined) => void>()
-  private askCount = 0
   private calendarRevision = 0
-  private calendarRevoked = false
   private readonly acted = new Map<string, number>()
-  private nag = { sit: false, meal: false }
   /** What a click does after the newest line that asks for one. */
   private claim: { id: number, run: () => void } | undefined
   private claimCount = 0
@@ -154,10 +148,7 @@ export class Host {
   constructor(private readonly deps: HostDeps) {
     this.config = fullConfig(deps.stored.config)
     deps.stored.ledger ??= { since: deps.time.now(), entries: [] }
-    this.ledger = new Ledger(deps.stored.ledger, (entries) => {
-      deps.save()
-      deps.send({ v: 1, type: 'desk.reminded', entries })
-    })
+    this.ledger = new Ledger(deps.stored.ledger, () => deps.save())
     this.speaker = new Speaker({
       time: deps.time,
       gate: this.gate,
@@ -173,7 +164,7 @@ export class Host {
 
   get running(): DeskItem[] {
     const runs = (item: DeskItem): boolean => this.watchers.has(item) && this.watchers.get(item)!.ready?.() !== false && (!NEEDS_ACCESS.has(item) || this.ready.has(item))
-    // The second line of the morning needs the greeting and the reminders here: else Hammerspoon says it.
+    // The second line of the morning needs the greeting and the reminders.
     return deskItems.filter(item => runs(item) && (item !== 'morning' || (runs('unlock') && runs('reminders'))))
   }
 
@@ -259,12 +250,6 @@ export class Host {
         this.screenLocked = message.locked
         this.each(watcher => watcher.pulse?.())
         return
-      case 'desk.reminded':
-        if (this.ledger.merge(message.entries)) {
-          this.deps.save()
-          this.each(watcher => watcher.ledgerChanged?.())
-        }
-        return
       case 'desk.auth':
         this.each(watcher => watcher.auth?.(message.entity))
         return
@@ -288,23 +273,12 @@ export class Host {
         this.each(watcher => watcher.main?.())
         return
       }
-      case 'desk.hs': {
-        const { v: _v, type: _type, connected, ...hs } = message
-        const micSelf = this.hs.micSelf === true
-        const was = this.connected
-        this.changed(() => {
-          this.connected = connected
-          // Without the sender, what our own main layer says about itself still holds.
-          this.hs = connected ? hs : { ...NO_HS, busy: hs.busy, ...(hs.micSelf ? { micSelf: true } : {}) }
-        })
-        if ((this.hs.micSelf === true) !== micSelf)
-          this.each(watcher => watcher.mic?.(this.hs.micSelf === true))
-        if (!connected)
-          this.answerAll()
-        if (connected !== was) {
-          this.calendarRevision++
-          this.each(watcher => watcher.sender?.())
-        }
+      case 'desk.recording': {
+        const { busy, mic } = message
+        const held = this.recording.mic
+        this.changed(() => this.recording = { busy, mic })
+        if (mic !== held)
+          this.each(watcher => watcher.mic?.(mic))
         return
       }
       case 'desk.menu':
@@ -333,20 +307,7 @@ export class Host {
         return
       case 'desk.event':
         this.each(watcher => watcher.event?.(message.name, message.minutes === undefined ? {} : { minutes: message.minutes }))
-        this.publishNag()
         return
-      case 'desk.keep': {
-        const { v: _v, type: _type, ...kept } = message
-        this.adopt(kept)
-        return
-      }
-      case 'desk.facts': {
-        const { v: _v, type: _type, id, ...facts } = message
-        const answer = this.asks.get(id)
-        this.asks.delete(id)
-        answer?.(facts)
-        return
-      }
       case 'desk.click': {
         const claim = this.claim
         if (claim?.id !== message.claim)
@@ -380,24 +341,12 @@ export class Host {
 
   activated(): void {
     this.each(watcher => watcher.activated?.())
-    this.publishNag()
   }
 
-  /** What Hammerspoon had of the watchers that are the extension's now. */
-  private adopt({ study, use, cursor }: DeskKeep): void {
-    if (study)
-      this.guard('study', () => (this.watchers.get('study') as StudyWatcher | undefined)?.adopt(study))
-    if (use)
-      this.guard('tally', () => (this.watchers.get('tally') as TallyWatcher | undefined)?.adopt(use))
-    if (!cursor || cursor.file === '')
-      return
-    // The place that is further on: a newer log has a greater name.
-    const mine = this.deps.stored.keep?.cursor
-    const newer = !mine || mine.file === '' || cursor.file.localeCompare(mine.file, 'en', { numeric: true }) > 0 || (cursor.file === mine.file && cursor.offset > mine.offset)
-    if (newer) {
-      this.deps.stored.keep = { ...this.deps.stored.keep, cursor }
-      this.deps.save()
-    }
+  /** What she just told you to do. A tap on her head then gets another line. */
+  nagged(): { sit: boolean, meal: boolean } {
+    const told = (item: DeskItem): boolean => this.guard(item, () => this.watchers.get(item)?.nagged?.() === true) ?? false
+    return { sit: told('sitting'), meal: told('meal') }
   }
 
   private emit({ click, card, ...line }: Spoken): void {
@@ -419,19 +368,18 @@ export class Host {
 
   private flags(): Flags {
     const idle = this.idle ?? 0
-    const { main, hs, own } = this
-    // A state that runs here has one source. What Hammerspoon sends back of it is only its echo.
-    const from = (item: DeskItem, key: Exclude<keyof Own, 'stuck'>): boolean => this.watchers.has(item) ? own[key] : hs[key]
+    const { main, own } = this
+    // A state counts only while its watcher runs.
+    const running = (item: DeskItem, key: Exclude<keyof Own, 'stuck'>): boolean => this.watchers.has(item) && own[key]
     return {
-      meeting: from('meeting', 'meeting') || main.meeting,
-      focus: from('focus', 'focus') || main.dnd,
-      game: from('game', 'game') || main.game,
-      wechat: from('wechat', 'wechat'),
-      // Without Hammerspoon its side is always true, and the setting alone decides.
-      wechatNight: hs.wechatNight && this.config.wechatNight,
-      studying: from('study', 'studying'),
-      appQuiet: from('apps', 'appQuiet'),
-      appMore: from('apps', 'appMore'),
+      meeting: running('meeting', 'meeting') || main.meeting,
+      focus: running('focus', 'focus') || main.dnd,
+      game: running('game', 'game') || main.game,
+      wechat: running('wechat', 'wechat'),
+      wechatNight: this.config.wechatNight,
+      studying: running('study', 'studying'),
+      appQuiet: running('apps', 'appQuiet'),
+      appMore: running('apps', 'appMore'),
       hidden: main.hidden,
       locked: this.locked,
       away: !this.locked && idle >= 300,
@@ -439,16 +387,15 @@ export class Host {
       fullscreenBubble: this.config.fullscreenBubble,
       presenting: PRESENTERS.has(this.front),
       unseen: main.unseen === true,
-      busy: hs.busy || hs.chatOpen,
-      chatOpen: hs.chatOpen,
+      busy: this.recording.busy,
       typing: this.config.waitTyping && idle < 2,
     }
   }
 
-  /** One side counts the keys: the watcher here while it may, else Hammerspoon. */
+  /** The typing looks stuck, as the watcher that may count the keys sees it. */
   private stuck(): boolean {
     const typing = this.watchers.get('typing')
-    return typing && typing.ready?.() !== false ? this.own.stuck : this.hs.stuck === true
+    return typing !== undefined && typing.ready?.() !== false && this.own.stuck
   }
 
   private applyConfig(): void {
@@ -468,8 +415,6 @@ export class Host {
       this.speaker.flush()
       this.each(watcher => watcher.freed?.())
     }
-    if (before.chatOpen && !after.chatOpen)
-      this.deps.time.after(2, () => this.speaker.flush())
     if ((before.wechat && !after.wechat) || (before.appQuiet && !after.appQuiet) || (before.studying && !after.studying)
       || (before.fullscreen && !after.fullscreen)) {
       this.speaker.flush()
@@ -520,17 +465,7 @@ export class Host {
       this.each(watcher => watcher.tick?.(idle))
       if (this.speaker.held > 0 && idle >= 2)
         this.speaker.flush()
-      this.publishNag()
     })
-  }
-
-  private publishNag(): void {
-    const nagged = (item: DeskItem): boolean => this.guard(item, () => this.watchers.get(item)?.nagged?.() === true) ?? false
-    const nag = { sit: nagged('sitting'), meal: nagged('meal') }
-    if (nag.sit === this.nag.sit && nag.meal === this.nag.meal)
-      return
-    this.nag = nag
-    this.deps.send({ v: 1, type: 'desk.nag', ...nag })
   }
 
   private context(item: DeskItem): WatchContext {
@@ -550,12 +485,8 @@ export class Host {
             this.ready.add(item)
           else
             this.ready.delete(item)
-          // A calendar that never took over says nothing about the sender's access.
-          if (item === 'calendar') {
-            this.calendarRevoked = !on
-            if (!on)
-              this.calendarRevision++
-          }
+          if (item === 'calendar' && !on)
+            this.calendarRevision++
           if (alive())
             this.report()
         },
@@ -574,7 +505,6 @@ export class Host {
         set: (key, value) => {
           this.deps.stored.state[key] = value
           this.deps.save()
-          this.deps.send({ v: 1, type: 'desk.mark', key, value })
         },
       },
       flags: () => this.flags(),
@@ -598,23 +528,20 @@ export class Host {
           ...(fallback ? { fallback: () => guarded(fallback) } : {}),
         })
       },
-      ask: (what, timeout, callback, after) => this.ask(what, timeout, facts => void guarded(() => callback(facts)), after),
+      ask: (what, timeout, callback) => this.ask(what, timeout, facts => void guarded(() => callback(facts))),
       cache: this.deps.cache,
       kept: {
         get: () => this.deps.stored.keep ?? {},
         set: (patch) => {
           this.deps.stored.keep = { ...this.deps.stored.keep, ...patch }
           this.deps.save()
-          this.deps.send({ v: 1, type: 'desk.keep', ...patch })
         },
       },
-      connected: () => this.connected,
-      request: what => this.deps.send({ v: 1, type: 'desk.request', what }),
       question: text => this.deps.send({ v: 1, type: 'desk.question', text }),
       emit: name => this.each(watcher => watcher.event?.(name)),
-      tally: (answered) => {
+      tally: () => {
         const watcher = this.watchers.get('tally') as TallyWatcher | undefined
-        return watcher ? this.guard('tally', () => watcher.bedWords()) : answered
+        return watcher ? this.guard('tally', () => watcher.bedWords()) : undefined
       },
       catchUp: {
         pause: seconds => this.speaker.pause(seconds),
@@ -688,7 +615,7 @@ export class Host {
         this.deps.send({ v: 1, type: 'desk.say', kind, text, ...(japanese === undefined ? {} : { japanese }), voiced: true })
         this.deps.send({ v: 1, type: 'desk.log', event: 'say', kind })
       },
-      nagged: () => ({ ...this.nag }),
+      nagged: () => this.nagged(),
       random: this.deps.random ?? Math.random,
       orca: (args, done) => {
         const run = this.deps.orca?.(args) ?? Promise.resolve<OrcaReply>({ ok: false, why: 'no-command' })
@@ -721,7 +648,7 @@ export class Host {
     return true
   }
 
-  /** The states that run here, for what Hammerspoon still does with them. */
+  /** The states that run here, for the main layer. */
   private publishState(): void {
     const has = (item: DeskItem): boolean => this.watchers.has(item)
     const { meeting, focus, game, appQuiet, appMore, wechat, studying, stuck } = this.own
@@ -738,35 +665,11 @@ export class Host {
     })
   }
 
-  private ask(what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void, after?: { quit: boolean, wrist: boolean }): void {
-    if (!this.connected)
-      return this.askHere(what, timeoutSeconds, callback)
-    const id = ++this.askCount
-    const stop = this.deps.time.after(timeoutSeconds, () => {
-      if (this.asks.delete(id))
-        callback(undefined)
-    })
-    const revision = this.calendarRevoked ? undefined : this.calendarRevision
-    this.asks.set(id, (facts) => {
-      stop()
-      if ((what === 'greet' || what === 'bed') && facts?.events) {
-        // A reply cannot undo a loss of access already seen here.
-        const eventsCurrent = () => revision === this.calendarRevision
-          && (what !== 'bed' || facts.freshBed === true)
-        return callback({ ...facts, eventsCurrent })
-      }
-      callback(facts)
-    })
-    this.deps.send({ v: 1, type: 'desk.ask', id, what, ...(what === 'bed' ? { freshBed: true } : {}), ...after })
-  }
-
   /**
-   * What Hammerspoon answers, from the watchers that run here: the events of the calendar, and at bedtime
-   * whether WeChat is in front. The numbers of the day come by `tally`. There is nothing for osu!.
+   * What a line may take from the watchers that run here: the events of the calendar, and at bedtime whether
+   * WeChat is in front.
    */
-  private askHere(what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void): void {
-    if (what === 'osu')
-      return callback(undefined)
+  private ask(what: AskWhat, timeoutSeconds: number, callback: (facts: Facts | undefined) => void): void {
     const calendar = this.watchers.get('calendar')
     const chat: Facts = what === 'bed' && this.watchers.get('wechat')?.chatting?.() ? { wechatChat: true } : {}
     if (!calendar?.events)
@@ -785,14 +688,6 @@ export class Host {
     }
     const stop = this.deps.time.after(timeoutSeconds, () => answer())
     calendar.events(answer, what)
-  }
-
-  /** Hammerspoon went away: nobody answers what was asked. */
-  private answerAll(): void {
-    const waiting = [...this.asks.values()]
-    this.asks.clear()
-    for (const answer of waiting)
-      answer(undefined)
   }
 
   private each(run: (watcher: Watcher) => void): void {

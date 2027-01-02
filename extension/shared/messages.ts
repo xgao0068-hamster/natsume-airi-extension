@@ -1,5 +1,4 @@
 import type { InferOutput } from 'valibot'
-import type { DeskRequest, DeskState, DoneEntry, Notice, OsuCursor, StudyKept, UseDay } from './desk'
 
 import {
   boolean,
@@ -25,7 +24,7 @@ import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
 import { RAYCAST_COMMANDS } from './usage'
 import { cardTicket, cardTtl, choiceId, choiceListSchema } from './choices'
-import { agendaEntities, beatEntries, deskConfigSchema, deskEventEntries, deskFactsEntries, deskFlagEntries, deskKeepEntries, doneListSchema, senderEventNames } from './desk'
+import { agendaEntities, beatEntries, deskConfigSchema, deskEventEntries, senderEventNames } from './desk'
 import { deskMenuEntries } from './desk-menu'
 import { ACT_NAMES, ACTION_NAMES, GROOVE_MOVES, PREVIEW_SPEEDS, SYMBOL_NAMES } from './performances'
 import { voiceConfigEntries } from '../voice/messages'
@@ -762,8 +761,6 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('voice-gate'), muted: boolean(), listening: boolean(), meeting: boolean() }),
   /** A voice command of the sender started: say nothing about an opened application for a moment. */
   strictObject({ v: version, type: literal('app-open-hold') }),
-  /** The reasons to be quiet that only the sender knows, for the watchers that moved to the extension. */
-  strictObject({ v: version, type: literal('desk'), ...deskFlagEntries }),
   /** The `desktop.*` settings of the sender. What it leaves out is the default. */
   strictObject({ v: version, type: literal('desk-config'), config: deskConfigSchema }),
   /** The menu of her head in the menu bar, when it moved. */
@@ -772,15 +769,9 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('desk-spent'), kind: pipe(string(), maxLength(32)) }),
   /** The tea of the menu, or "move your wrist": the time at the desk starts anew. */
   strictObject({ v: version, type: literal('desk-event'), name: picklist(senderEventNames), ...deskEventEntries }),
-  /** The sender hands over what it keeps of the watchers that are now the extension's. */
-  strictObject({ v: version, type: literal('desk-keep'), ...deskKeepEntries }),
-  /** The answer to the event `ask` with the same `id`. */
-  strictObject({ v: version, type: literal('desk-facts'), id: pipe(sequence, minValue(1)), ...deskFactsEntries }),
   /** A card of the sender, for the line that it just sent. `id` is the ticket of the sender. */
   strictObject({ v: version, type: literal('choices'), id: cardTicket, items: choiceListSchema, ttlMs: cardTtl }),
   strictObject({ v: version, type: literal('choices-close'), id: cardTicket }),
-  /** The reminders and events that the sender is done with, so that they are not said again. */
-  strictObject({ v: version, type: literal('desk-reminded'), entries: doneListSchema }),
   /** You asked for access: the helper of the extension asks macOS. */
   strictObject({ v: version, type: literal('events-auth'), entity: picklist(agendaEntities) }),
   /**

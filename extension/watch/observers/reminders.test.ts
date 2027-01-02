@@ -8,6 +8,8 @@ import { FAIL_LINE, stillDue } from './reminders'
 const LINE = '到点了：交报告'
 const h = fingerprint('r', 'A', at(10, 1))
 const due = (extra: Record<string, unknown> = {}) => agendaRig({ agenda: { reminders: [todo(extra)] } })
+/** The same with the watcher of WeChat, which keeps her lines while it is in front. */
+const inChat = () => agendaRig({ items: ['reminders', 'calendar', 'wechat'], agenda: { reminders: [todo()] } })
 
 describe('a reminder that falls due', () => {
   it('is said once, with done, later, and put away', async () => {
@@ -127,7 +129,6 @@ describe('the buttons', () => {
     r.agenda.fails.complete = 'save'
     await r.step(60)
     await r.step(2, 0)
-    r.hs({ chatOpen: true })
     await r.pick('done')
     expect(r.texts().at(-1)).toBe(FAIL_LINE)
   })
@@ -194,7 +195,7 @@ describe('the buttons', () => {
     expect(r.of('desk.notify')).toEqual([])
   })
 
-  it('keeps a snooze on a failed refresh and leaves a replacement from the sender alone', async () => {
+  it('keeps a snooze on a failed refresh', async () => {
     const r = await due()
     await r.step(60)
     await r.pick('later')
@@ -202,12 +203,6 @@ describe('the buttons', () => {
     r.agenda.fails.today = 'timeout'
     await r.step(250)
     expect(r.stored.ledger?.entries.find(entry => entry.h === h)?.again).toBe(at(10, 11) + 5)
-    delete r.agenda.fails.today
-    const replacement = { h, t: at(10, 5), again: at(10, 15), snoozed: true }
-    r.handle({ v: 1, type: 'desk.reminded', entries: [replacement] })
-    await r.step(300)
-    expect(r.stored.ledger?.entries).toContainEqual(replacement)
-    expect(r.texts()).toEqual([LINE])
   })
 
   it('allows a new first alert inside the sweep window of an older ledger', async () => {
@@ -285,9 +280,9 @@ describe('a reminder that cannot be said at once', () => {
     }
   })
 
-  it('that the chat card holds becomes a notification, also when a game came between', async () => {
-    const r = await due()
-    r.hs({ chatOpen: true })
+  it('that WeChat holds becomes a notification, also when a game came between', async () => {
+    const r = await inChat()
+    r.wechat(true)
     await r.step(at(10, 31) - 5 - r.time.now())
     r.main({ game: true })
     r.main({ game: false })
@@ -297,8 +292,8 @@ describe('a reminder that cannot be said at once', () => {
   })
 
   it('makes no notification when it was done before the hold ended', async () => {
-    const r = await due()
-    r.hs({ chatOpen: true })
+    const r = await inChat()
+    r.wechat(true)
     await r.step(5 * 60)
     r.agenda.reminders = []
     await r.step(28 * 60)
@@ -309,16 +304,16 @@ describe('a reminder that cannot be said at once', () => {
   it('that waited in one line with others is looked at again, one by one', async () => {
     for (const { closeAfter, texts, notices } of [{ closeAfter: 150, texts: ['到点了：浇花'], notices: [] }, { closeAfter: undefined, texts: [], notices: ['浇花'] }]) {
       const two = [todo(), todo({ id: 'B', title: '浇花' })]
-      const r = await agendaRig({ agenda: { reminders: two } })
+      const r = await agendaRig({ items: ['reminders', 'calendar', 'wechat'], agenda: { reminders: two } })
       r.system('lock')
       await r.step(90)
-      r.hs({ chatOpen: true })
+      r.wechat(true)
       r.system('unlock')
       await r.step(70)
       r.agenda.reminders = [two[1]!]
       if (closeAfter !== undefined) {
         await r.step(closeAfter - 70)
-        r.hs({ chatOpen: false })
+        r.wechat(false)
       }
       await r.step(32 * 60)
       expect(r.texts()).toEqual(texts)
@@ -352,41 +347,44 @@ describe('a reminder that cannot be said at once', () => {
     expect(r.texts()).toHaveLength(1)
   })
 
-  it('becomes a notification after 30 minutes with the chat card open', async () => {
-    const r = await due()
-    r.hs({ chatOpen: true })
+  it('becomes a notification after 30 minutes with WeChat in front', async () => {
+    const r = await inChat()
+    r.wechat(true)
     await r.step(32 * 60)
     expect(r.of('desk.notify')).toMatchObject([{ title: '到点了', body: '交报告', reminders: true }])
-    r.hs({ chatOpen: false })
+    r.wechat(false)
     await r.step(30)
     expect(r.texts()).toEqual([])
     expect(r.of('desk.notify')).toHaveLength(1)
   })
 
-  it('is said after the chat card is closed, and then makes no notification', async () => {
-    const r = await due()
-    r.hs({ chatOpen: true })
+  it('is said after WeChat leaves the front, and then makes no notification', async () => {
+    const r = await inChat()
+    r.wechat(true)
     await r.step(150)
-    r.hs({ chatOpen: false })
+    r.wechat(false)
     await r.step(32 * 60)
     expect(r.texts()).toEqual([LINE])
     expect(r.of('desk.notify')).toEqual([])
   })
 
   it('is a notification at once in a meeting, do-not-disturb, or a study timer', async () => {
-    for (const set of [{ main: { meeting: true } }, { main: { dnd: true } }, { hs: { studying: true } }, { main: { hidden: true } }]) {
-      const r = await due()
+    for (const set of [{ main: { meeting: true } }, { main: { dnd: true } }, { study: true }, { main: { hidden: true } }]) {
+      const r = await agendaRig({ items: ['reminders', 'calendar', 'study'], agenda: { reminders: [todo()] } })
+      /** What she says of the reminder. A study timer has its own words. */
+      const reminded = (): unknown[] => r.said().filter(line => line.kind === 'todo')
       if (set.main)
         r.main(set.main)
       else
-        r.hs(set.hs)
+        r.handle({ v: 1, type: 'desk.event', name: 'study-begin', minutes: 25 })
       await r.step(90)
-      expect(r.texts(), JSON.stringify(set)).toEqual([])
+      expect(reminded(), JSON.stringify(set)).toEqual([])
       expect(r.of('desk.notify'), JSON.stringify(set)).toMatchObject([{ body: '交报告' }])
       r.main()
-      r.hs()
+      if (set.study)
+        r.handle({ v: 1, type: 'desk.event', name: 'study-stop' })
       await r.step(60)
-      expect(r.texts()).toEqual([])
+      expect(reminded()).toEqual([])
     }
   })
 

@@ -1,7 +1,7 @@
 /**
  * In a meeting she steps aside: a bow, one line, and she is gone until it is over. The port of
  * `watch/meeting.lua`. A meeting is a camera in use, or the microphone in use while a meeting application
- * runs and Hammerspoon does not record you itself. Both ways it must hold for 3 seconds.
+ * runs and she does not record you herself. Both ways it must hold for 3 seconds.
  */
 import type { WatchContext, Watcher } from '../context'
 

@@ -109,16 +109,10 @@ describe('the lines of what she notices', () => {
     expect(r.texts()).toEqual([])
   })
 
-  it('takes the word of the sender that the typing looks stuck', () => {
-    const r = setup({ now: at(0) })
-    r.hs({ stuck: true })
-    work(r, 3600 + 120)
-    expect(r.said().map(line => line.kind)).toEqual(['lateStuck'])
-  })
-
   it('asks after three failed commands, also with a quiet application in front', () => {
-    const r = setup({ now: at(14) })
-    r.hs({ appQuiet: true })
+    const r = setup({ now: at(14), items: ['notice', 'apps'] })
+    r.sense({ kind: 'front', bundle: 'com.apple.Terminal' })
+    expect(r.state()).toMatchObject({ appQuiet: true })
     for (let i = 0; i < 3; i += 1)
       r.sense({ kind: 'fail', entry: { ev: 'fail', tty: 't1', cmd: 'make', code: 2 } })
     expect(r.said().map(line => line.kind)).toEqual(['stuck'])
@@ -126,14 +120,12 @@ describe('the lines of what she notices', () => {
 
   it('puts the question into the chat at a click, and the command goes nowhere', () => {
     const r = setup({ now: at(14) })
-    r.hs()
     for (let i = 0; i < 3; i += 1)
       r.sense({ kind: 'fail', entry: { ev: 'fail', tty: 't1', cmd: 'cargo', code: 101 } })
     expect(r.said()).toMatchObject([{ kind: 'stuck', claimSeconds: 10 }])
     expect(r.of('desk.question')).toEqual([])
     r.click()
     expect(r.of('desk.question').map(message => message.text)).toEqual([failPrompt({ count: 3, code: 101 })])
-    expect(r.of('desk.request')).toEqual([])
     expect(JSON.stringify(r.sent)).not.toContain('cargo')
   })
 
@@ -146,15 +138,6 @@ describe('the lines of what she notices', () => {
     await Promise.resolve()
     expect(r.of('desk.log')).toContainEqual(expect.objectContaining({ event: 'copy-failed' }))
     expect(JSON.stringify(r.sent)).not.toContain('问题')
-  })
-
-  it('takes the click also without Hammerspoon', () => {
-    const r = setup({ now: at(14) })
-    for (let i = 0; i < 3; i += 1)
-      r.sense({ kind: 'fail', entry: { ev: 'fail', tty: 't1', cmd: 'make', code: 2 } })
-    expect(r.said()).toMatchObject([{ kind: 'stuck', claimSeconds: 10 }])
-    r.click()
-    expect(r.of('desk.question')).toHaveLength(1)
   })
 
   it('says nothing when it is switched off', () => {

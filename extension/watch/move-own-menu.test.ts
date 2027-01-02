@@ -1,6 +1,6 @@
 /**
  * What moved with the menu of her head: the tea of the menu, the second line of the morning, the events that
- * were missed in the summary of osu!, and a menu that stays without Hammerspoon. The cases of the Lua specs
+ * were missed in the summary of osu!, and the menu that the extension builds. The cases of the Lua specs
  * that they replace are listed in `docs/hammerspoon-move-own-menu.md` of the tag `hammerspoon-last`.
  */
 import type { DrawnMenu } from '../shared/desk-menu'
@@ -23,14 +23,12 @@ const settle = () => new Promise<void>(resolve => setImmediate(resolve))
 const MENU: DrawnMenu = { shown: true, items: [{ id: 'tea', name: '喝茶', checked: false }], tip: '夏目 · 专注中', icon: true, own: true, dot: '#9fb8a4' }
 
 describe('the menu that the extension owns', () => {
-  it('is drawn without Hammerspoon, with its dot, and stays when Hammerspoon goes', () => {
+  it('is drawn with its dot, and reports a pick', () => {
     const r = rig({ items: ['menu'] })
     r.main()
     r.menu(MENU)
     const { shown: _shown, ...drawn } = MENU
     expect(r.helper('menu')!.sent.map(line => JSON.parse(line) as unknown)).toEqual([drawn])
-    r.hs()
-    r.gone()
     r.helper('menu')!.line('{"pick":"tea"}')
     expect(r.picks()).toEqual(['tea'])
   })
@@ -50,7 +48,7 @@ describe('the tea of the menu', () => {
     expect(r.acts()).toEqual(['giggle'])
   })
 
-  it('is not served for the tea that Hammerspoon served', () => {
+  it('is not served for a tea that was not picked in this menu', () => {
     const r = rig({ items: ['sitting'] })
     r.handle({ v: 1, type: 'desk.event', name: 'tea' })
     expect(r.said()).toEqual([])
@@ -159,7 +157,6 @@ describe('an event that was missed during a game', () => {
 
   it('is named in the summary of osu!, and not said after it', async () => {
     const w = rig({ items: ['osuday', 'calendar'], agenda: { events: [{ id: 'e', title: '组会', start: at(10, 20), end: at(10, 30) }] } })
-    w.hs()
     for (let i = 0; i < 10; i++) {
       w.pass(1, WORK)
       await settle()
@@ -176,8 +173,6 @@ describe('an event that was missed during a game', () => {
     w.main({})
     w.sense({ kind: 'front', bundle: 'com.apple.finder' })
     w.time.advance(3)
-    await settle()
-    w.facts({})
     await settle()
     w.time.advance(30)
     expect(w.said().map(line => line.kind)).toEqual(['osuDone'])

@@ -3286,7 +3286,6 @@ describe('main layer: physics that has weight (PRO-1246)', () => {
 })
 
 describe('the desktop watchers (PRO-1251)', () => {
-  const FLAGS = { meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false }
 
   async function watched(moved: string) {
     const t = await setup({ moved })
@@ -3351,13 +3350,6 @@ describe('the desktop watchers (PRO-1251)', () => {
     t.clock.advance(1000)
     expect(t.toWatch('desk.main').at(-1)).toMatchObject({ hidden: true })
     expect(t.bubbles()).not.toContain('电量 20%。去插电。')
-  })
-
-  it('passes on what the sender of `desk` saw', async () => {
-    const t = await watched('voice\nbattery\n')
-    t.fromWatch({ type: 'desk.running', items: ['battery'] })
-    expect(await t.send({ type: 'desk', ...FLAGS, meeting: true })).toEqual({ v: 1, ok: true })
-    expect(t.toWatch('desk.hs').at(-1)).toEqual({ v: 1, type: 'desk.hs', connected: true, ...FLAGS, meeting: true })
   })
 
   it('gives the watch process the lock, the power, and a pat on the head', async () => {
@@ -4582,7 +4574,7 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     expect(t.logger.text).not.toContain(t.prefsDir)
   })
 
-  /** The watch process, which gets what the main layer says about the sender and about itself. */
+  /** The watch process, which gets what the main layer says about her own recording. */
   async function watched() {
     const t = await listening('meeting\nbattery\n')
     const watch = rig({ items: ['meeting', 'battery'] })
@@ -4590,7 +4582,7 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     const forward = () => {
       for (const message of t.desks[0]!.sent.slice(next)) {
         next += 1
-        if (message.type !== 'desk.hs')
+        if (message.type !== 'desk.recording')
           continue
         const read = watchInboundChannel.parse(message)
         expect(read.ok).toBe(true)

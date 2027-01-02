@@ -107,6 +107,14 @@ describe('from the start', () => {
     expect(main()).not.toHaveProperty('held')
     say()
     expect(shown).toHaveLength(2)
+
+    // Killed again while you are recorded: the new process hears of it, so her lines wait there too.
+    desk.ownRecording(true, true)
+    children[1]!.onExit('crashed')
+    sent.length = 0
+    clock.advance(1000)
+    expect(children).toHaveLength(3)
+    expect(sent.filter(message => message.type === 'desk.recording')).toEqual([{ v: 1, type: 'desk.recording', busy: true, mic: true }])
     desk.stop()
     expect(desk.taken()).toEqual([])
   })
@@ -290,11 +298,8 @@ describe('reminders, events, and what she notices (PRO-1329)', () => {
     t.desk.stop()
   })
 
-  it('passes the done list and the request for access both ways', () => {
+  it('passes the request for access on', () => {
     const t = watching()
-    const entries = [{ h: '2b0dee9d', t: 100 }]
-    t.desk.command({ v: 1, type: 'desk-reminded', entries })
-    expect(t.sent.at(-1)).toEqual({ v: 1, type: 'desk.reminded', entries })
     t.desk.command({ v: 1, type: 'events-auth', entity: 'events' })
     expect(t.sent.at(-1)).toEqual({ v: 1, type: 'desk.auth', entity: 'events' })
     t.desk.stop()

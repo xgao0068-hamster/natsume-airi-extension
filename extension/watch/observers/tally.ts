@@ -2,7 +2,6 @@
  * The numbers of the day: the port of `watch/tally.lua`. It counts the time at the Mac, and makes the words for
  * the end of the bedtime line. Only numbers: no name of a command, a project, or a map is in them.
  */
-import type { UseDay } from '../../shared/desk'
 import type { WatchContext, Watcher } from '../context'
 import type { DayNumbers } from '../records'
 
@@ -16,8 +15,6 @@ const AWAY = 5 * 60
 
 export interface TallyWatcher extends Watcher {
   bedWords: () => string | undefined
-  /** The time that the other side counted. The greater number of one day stays. */
-  adopt: (use: UseDay) => void
 }
 
 export function createTally(ctx: WatchContext): TallyWatcher {
@@ -47,9 +44,5 @@ export function createTally(ctx: WatchContext): TallyWatcher {
       ctx.kept.set({ use: { day: today(), secs: counted() + TICK } })
     },
     bedWords: () => ctx.config().dayTally ? tallyBed(numbers()) : undefined,
-    adopt(use) {
-      if (use.day === today() && use.secs > counted())
-        ctx.kept.set({ use })
-    },
   }
 }

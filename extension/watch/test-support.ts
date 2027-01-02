@@ -1,7 +1,7 @@
 /** A time and a host that the tests of the watchers move by hand. */
-import type { DeskFlags, DeskItem } from '../shared/desk'
+import type { DeskItem } from '../shared/desk'
 import type { HelperResult } from './agenda'
-import type { Fact, Facts } from './context'
+import type { Fact } from './context'
 import type { FileFacts, FileReader } from './folders'
 import type { WatchInbound, WatchOutbound } from './messages'
 import type { OsuNamedLine } from './osu-log'
@@ -62,8 +62,6 @@ export class FakeTime implements Scheduler {
     this.time = target
   }
 }
-
-export const HS_FLAGS: DeskFlags = { meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: false, chatOpen: false }
 
 /** The files of the followed folders, kept in memory. `body` stands for the content. */
 export function fakeFiles() {
@@ -261,15 +259,16 @@ export function rig(options: RigOptions = {}) {
     /** The reasons to be quiet that the watchers asked for, in order: `meeting:true`. */
     quiets: () => of('desk.quiet').map(message => `${message.reason}:${message.on}`),
     acts: () => of('desk.act').map(message => message.pose),
-    /** The last states that were told to Hammerspoon. */
+    /** The last states that were told. */
     state: () => {
       const { v: _v, type: _type, time: _time, ...state } = of('desk.state').at(-1)!
       return state
     },
     texts: () => of('desk.say').map(line => line.text),
-    /** What Hammerspoon sees. It is then connected. */
-    hs: (flags: Partial<DeskFlags> = {}) => handle({ v: 1, type: 'desk.hs', connected: true, ...HS_FLAGS, ...flags }),
-    gone: () => handle({ v: 1, type: 'desk.hs', connected: false, ...HS_FLAGS }),
+    /** What the main side says about her own recording: dictation runs, or the microphone is taken. */
+    recording: (busy: boolean, mic = false) => handle({ v: 1, type: 'desk.recording', busy, mic }),
+    /** WeChat comes to the front, or leaves it. With the `wechat` watcher, she keeps her lines meanwhile. */
+    wechat: (front: boolean) => host.sense({ kind: 'front', bundle: front ? 'com.tencent.xinWeChat' : 'com.example.editor' }),
     main: (flags: Partial<Record<'hidden' | 'userHidden' | 'meeting' | 'dnd' | 'game' | 'fullscreen' | 'held' | 'unseen', boolean>> = {}) =>
       handle({ v: 1, type: 'desk.main', hidden: false, meeting: false, dnd: false, game: false, fullscreen: false, ...flags }),
     system: (event: 'lock' | 'unlock' | 'suspend' | 'resume' | 'power') => handle({ v: 1, type: 'desk.system', event }),
@@ -286,11 +285,6 @@ export function rig(options: RigOptions = {}) {
         time.advance(Math.min(1, left))
       }
       idle = keep
-    },
-    /** Answers the newest question to Hammerspoon. */
-    facts(facts: Facts) {
-      const ask = of('desk.ask').at(-1)!
-      handle({ v: 1, type: 'desk.facts', id: ask.id, ...facts })
     },
     /** Locks, is away, and opens the screen again. */
     away(seconds: number) {

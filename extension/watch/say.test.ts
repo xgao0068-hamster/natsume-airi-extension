@@ -36,14 +36,8 @@ function speaker() {
     if (!on)
       way.flush()
   }
-  const chat = (open: boolean): void => {
-    flags.chatOpen = open
-    flags.busy = open
-    if (!open)
-      time.after(2, () => way.flush())
-  }
   const count = (kind?: string): number => said.filter(line => kind === undefined || line.kind === kind).length
-  return { time, way, flags, said, log, lines, game, chat, count }
+  return { time, way, flags, said, log, lines, game, count }
 }
 
 describe('what is kept during a game and said after it', () => {
@@ -160,25 +154,19 @@ describe('what is kept during a game and said after it', () => {
   })
 })
 
-describe('what waits for the chat card', () => {
-  it('is kept after a minute, and said without an action when the card closes', () => {
-    const t = speaker()
-    t.chat(true)
-    t.way.say('download', 'download', '下好了：a.zip。点我一下在访达里打开。')
-    t.time.advance(70)
-    expect(t.way.held).toBe(1)
-    t.chat(false)
-    t.time.advance(30)
-    expect(t.count('download')).toBe(1)
-    expect(t.said[0]!.pose).toBeUndefined()
-  })
+describe('what waits while WeChat is in front', () => {
+  /** As the host does it: WeChat that leaves the front brings what was kept. */
+  const leave = (t: ReturnType<typeof speaker>): void => {
+    t.flags.wechat = false
+    t.way.flush()
+  }
 
   it('does not keep the network line, which is over by then', () => {
     const t = speaker()
-    t.chat(true)
+    t.flags.wechat = true
     t.way.say('net', undefined, t.lines.net(false))
     t.time.advance(96)
-    t.chat(false)
+    leave(t)
     t.time.advance(100)
     expect(t.count()).toBe(0)
     expect(t.way.held).toBe(0)
@@ -186,13 +174,14 @@ describe('what waits for the chat card', () => {
 
   it('does not catch up an older line after a newer one of the kind was said', () => {
     const t = speaker()
-    t.chat(true)
+    t.flags.wechat = true
     t.way.say('sit', undefined, t.lines.sit(50))
     t.time.advance(66)
     expect(t.way.held).toBe(1)
-    t.chat(false)
+    t.flags.wechat = false
     t.way.say('sit', undefined, t.lines.sit(55))
     expect(t.count('sit')).toBe(1)
+    leave(t)
     t.time.advance(130)
     expect(t.count('sit')).toBe(1)
     expect(t.said[0]!.text).toContain('55')

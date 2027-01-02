@@ -1,7 +1,7 @@
 /**
  * The desktop watchers, as the main layer sees them: it starts the watch process, feeds it what only the
  * main process can read (idle time, the lock, the flags of her window), shows the lines that the process
- * picks, and passes what goes to and from Hammerspoon.
+ * picks.
  *
  * No judgement is made here. The text of a line is never logged.
  */
@@ -23,8 +23,8 @@ import { ProcessSupervisor } from './process-child'
 export type SpawnWatch = SpawnProcess<WatchInbound>
 export type WatchEvent = Exclude<WatchOutbound, { type: 'desk.heartbeat' }>
 
-export type DeskCommand = Extract<ControlCommand, { type: 'desk' | 'desk-config' | 'desk-menu' | 'desk-spent' | 'desk-event' | 'desk-keep' | 'desk-facts' | 'desk-reminded' | 'events-auth' }>
-const DESK_COMMANDS: ReadonlySet<string> = new Set(['desk', 'desk-config', 'desk-menu', 'desk-spent', 'desk-event', 'desk-keep', 'desk-facts', 'desk-reminded', 'events-auth'])
+export type DeskCommand = Extract<ControlCommand, { type: 'desk-config' | 'desk-menu' | 'desk-spent' | 'desk-event' | 'events-auth' }>
+const DESK_COMMANDS: ReadonlySet<string> = new Set(['desk-config', 'desk-menu', 'desk-spent', 'desk-event', 'events-auth'])
 export const isDeskCommand = (command: ControlCommand): command is DeskCommand => DESK_COMMANDS.has(command.type)
 
 /** What the main layer knows of her window and of the reasons to be quiet. */
@@ -167,8 +167,6 @@ export class Desk {
   private drawn = 'null'
   /** What the watchers saw, as last told. */
   private seen = { studying: false, meeting: false, game: false, appQuiet: false }
-  /** The last of what the sender told, for a new process. */
-  private flags: Extract<DeskCommand, { type: 'desk' }> | undefined
   private config: Extract<DeskCommand, { type: 'desk-config' }> | undefined
   /** The microphone is held by the listening of this extension. */
   private selfBusy = false
@@ -263,10 +261,6 @@ export class Desk {
 
   command(command: DeskCommand): void {
     switch (command.type) {
-      case 'desk':
-        this.flags = command
-        this.sendFlags()
-        return
       case 'desk-config':
         this.config = command
         this.send({ v: 1, type: 'desk.config', config: command.config })
@@ -280,19 +274,6 @@ export class Desk {
         return
       case 'desk-event':
         this.send({ v: 1, type: 'desk.event', name: command.name, ...(command.minutes === undefined ? {} : { minutes: command.minutes }) })
-        return
-      case 'desk-keep': {
-        const { v: _v, type: _type, ...kept } = command
-        this.send({ v: 1, type: 'desk.keep', ...kept })
-        return
-      }
-      case 'desk-facts': {
-        const { v: _v, type: _type, ...facts } = command
-        this.send({ v: 1, type: 'desk.facts', ...facts })
-        return
-      }
-      case 'desk-reminded':
-        this.send({ v: 1, type: 'desk.reminded', entries: command.entries })
         return
       case 'events-auth':
         this.send({ v: 1, type: 'desk.auth', entity: command.entity })
@@ -368,7 +349,7 @@ export class Desk {
       return
     this.selfBusy = busy
     this.selfMic = mic
-    this.sendFlags()
+    this.sendRecording()
   }
 
   /** `changed`: only when it is not the one that the watch process has. */
@@ -391,14 +372,8 @@ export class Desk {
       this.send({ v: 1, type: 'desk.screens', ids: this.screens })
   }
 
-  private sendFlags(): void {
-    const own = this.selfMic ? { micSelf: true } : {}
-    if (!this.flags) {
-      this.send({ v: 1, type: 'desk.hs', connected: false, meeting: false, focus: false, game: false, wechat: false, wechatNight: true, studying: false, appQuiet: false, appMore: false, busy: this.selfBusy, chatOpen: false, ...own })
-      return
-    }
-    const { v: _v, type: _type, ...flags } = this.flags
-    this.send({ v: 1, type: 'desk.hs', connected: true, ...flags, ...own })
+  private sendRecording(): void {
+    this.send({ v: 1, type: 'desk.recording', busy: this.selfBusy, mic: this.selfMic })
   }
 
   private configureChild(): void {
@@ -412,8 +387,8 @@ export class Desk {
       this.send({ v: 1, type: 'desk.beats', on: true })
     if (this.config)
       this.send({ v: 1, type: 'desk.config', config: this.config.config })
-    if (this.flags || this.selfBusy || this.selfMic)
-      this.sendFlags()
+    if (this.selfBusy || this.selfMic)
+      this.sendRecording()
     this.drawn = 'null'
     this.sendMenu(true)
     this.sendScreens()

@@ -13,6 +13,8 @@ import { GAP } from './say'
 import { at, rig } from './test-support'
 
 const OSU = [...OSU_APPS][0]!
+/** An application in which she is quiet by default. */
+const QUIET_APP = 'com.apple.Terminal'
 const MAP = 'Some Band - A Long Song (mapper) [Hard]'
 const PLAYER = 'SoloPlayer'
 const RESULTS = 'SoloResultsScreen'
@@ -24,16 +26,15 @@ type Rig = ReturnType<typeof rig>
 
 const desk = (w: Rig, name: 'study-begin' | 'study-stop' | 'study-more' | 'study-rest' | 'study-done' | 'study-gone', minutes?: number) =>
   w.handle({ v: 1, type: 'desk.event', name, ...(minutes === undefined ? {} : { minutes }) })
-const requests = (w: Rig) => w.of('desk.request').map(message => message.what)
+/** How many of her lines came with a card. */
+const cards = (w: Rig) => w.said().filter(line => line.card).length
 const focus = (w: Rig) => JSON.parse(w.cache.get('focus.json') ?? '[]') as Array<{ date: string, min: number, at?: number }>
 const count = (w: Rig, text: string) => w.texts().filter(item => item === text).length
 const kinds = (w: Rig) => w.said().map(line => line.kind)
 
-/** The watcher of the focus round, with Hammerspoon there for the card. */
+/** The watcher of the focus round. */
 function study(options: Parameters<typeof rig>[0] = {}) {
-  const w = rig({ items: ['study'], ...options })
-  w.hs()
-  return w
+  return rig({ items: ['study'], ...options })
 }
 
 /** A round of `minutes` that runs until it is due. */
@@ -47,12 +48,11 @@ const command = (w: Rig) => w.sense({ kind: 'command', entry: { cmd: 'make', sec
 const shellSaid = (w: Rig) => kinds(w).filter(kind => kind === 'shell').length
 
 describe('a focus round is due', () => {
-  it('asks with a line, records the round once, and asks Hammerspoon for the card with the three buttons', () => {
+  it('asks with a line and a card, and records the round once', () => {
     const w = study()
     toDue(w, 25)
     expect(w.texts().at(-1)).toBe('25 分钟到了。做到哪儿了？')
-    expect(w.said().at(-1)!.claim).toBeDefined()
-    expect(requests(w)).toEqual(['studyCard'])
+    expect(cards(w)).toBe(1)
     expect(focus(w)).toMatchObject([{ min: 25 }])
   })
 
@@ -149,12 +149,12 @@ describe('done, and a card that goes away', () => {
     w.system('lock')
     w.time.advance(25 * 60 + 1)
     expect(w.state().studying).toBe(false)
-    expect(requests(w)).toEqual([])
+    expect(cards(w)).toBe(0)
     expect(focus(w)).toHaveLength(1)
   })
 })
 
-describe('the card without Hammerspoon', () => {
+describe('the card under her line', () => {
   const carded = () => {
     const w = rig({ items: ['study'] })
     toDue(w, 25)
@@ -163,11 +163,10 @@ describe('the card without Hammerspoon', () => {
     return { w, card, choose }
   }
 
-  it('comes under her line with the three buttons, and asks nobody for one', () => {
+  it('has the three buttons, and she still studies while it is up', () => {
     const { w, card } = carded()
     expect(card.items.map(item => item.id)).toEqual(['rest5', 'more10', 'done'])
     expect(card.ttlMs).toBe(30_000)
-    expect(requests(w)).toEqual([])
     expect(w.state().studying).toBe(true)
   })
 
@@ -195,7 +194,7 @@ describe('an old card', () => {
     toDue(w, 25)
     desk(w, 'study-begin', 25)
     const until = w.stored.keep?.study?.at
-    expect(requests(w)).toEqual(['studyCard', 'studyCardClose'])
+    expect(cards(w)).toBe(1)
     for (const answer of ['study-gone', 'study-more', 'study-rest', 'study-done'] as const)
       desk(w, answer)
     expect(w.state().studying).toBe(true)
@@ -244,7 +243,7 @@ describe('a start of the process during a round', () => {
     toDue(w, 25)
     desk(w, 'study-more')
     const next = again(w)
-    // She still studies, so other lines are held and Hammerspoon is told so.
+    // She still studies, so other lines are held and the main layer is told so.
     expect(next.state().studying).toBe(true)
     next.time.advance(601)
     expect(next.texts().at(-1)).toBe('10 分钟到了。做到哪儿了？')
@@ -319,13 +318,13 @@ describe('the card, the busy times, and the rest', () => {
   it('while you talk with her the line waits, and comes with the card when you are done', () => {
     const w = study()
     desk(w, 'study-begin', 25)
-    w.hs({ busy: true })
+    w.recording(true)
     w.time.advance(25 * 60 + 1)
-    expect(requests(w)).toEqual([])
+    expect(cards(w)).toBe(0)
     expect(w.state().studying).toBe(true)
-    w.hs()
+    w.recording(false)
     w.time.advance(2 + GAP)
-    expect(requests(w)).toEqual(['studyCard'])
+    expect(cards(w)).toBe(1)
     desk(w, 'study-done')
     expect(focus(w)).toHaveLength(1)
   })
@@ -333,11 +332,11 @@ describe('the card, the busy times, and the rest', () => {
   it('a talk that lasts more than 60 seconds ends the round without a card', () => {
     const w = study()
     desk(w, 'study-begin', 25)
-    w.hs({ busy: true })
+    w.recording(true)
     w.time.advance(25 * 60 + 1)
     w.time.advance(62)
     expect(w.state().studying).toBe(false)
-    expect(requests(w)).toEqual([])
+    expect(cards(w)).toBe(0)
     expect(focus(w)).toHaveLength(1)
   })
 
@@ -354,13 +353,13 @@ describe('the card, the busy times, and the rest', () => {
     for (const how of ['study-stop', 'study-begin'] as const) {
       const w = study()
       desk(w, 'study-begin', 25)
-      w.hs({ busy: true })
+      w.recording(true)
       w.time.advance(25 * 60 + 1)
       desk(w, how, 25)
-      w.hs()
+      w.recording(false)
       w.time.advance(10)
       expect(w.texts().some(text => text.includes('分钟到了')), how).toBe(false)
-      expect(requests(w), how).toEqual([])
+      expect(cards(w), how).toBe(0)
     }
   })
 
@@ -441,10 +440,10 @@ describe('"you rested" only while you rest', () => {
     const w = study()
     toDue(w, 25)
     desk(w, 'study-rest')
-    w.hs({ busy: true })
+    w.recording(true)
     w.time.advance(301)
     desk(w, 'study-begin', 25)
-    w.hs()
+    w.recording(false)
     w.time.advance(30)
     expect(count(w, '休息好了。')).toBe(0)
   })
@@ -453,12 +452,12 @@ describe('"you rested" only while you rest', () => {
 describe('what was held is said after "done"', () => {
   /** A command ended during the round; the card is open. */
   function held() {
-    const w = study({ items: ['study', 'shell'] })
+    const w = study({ items: ['study', 'shell', 'apps'] })
     desk(w, 'study-begin', 25)
     w.time.advance(25 * 60 - 20)
     command(w)
     w.time.advance(21)
-    expect(requests(w)).toEqual(['studyCard'])
+    expect(cards(w)).toBe(1)
     expect(shellSaid(w)).toBe(0)
     return w
   }
@@ -488,27 +487,27 @@ describe('what was held is said after "done"', () => {
   it('a quiet application within the 2 seconds stops it, and it is said after', () => {
     const w = held()
     desk(w, 'study-done')
-    w.hs({ appQuiet: true })
+    front(w, QUIET_APP)
     w.time.advance(3)
     expect(shellSaid(w)).toBe(0)
-    w.hs()
+    front(w, 'com.apple.finder')
     w.time.advance(2 + GAP)
     expect(shellSaid(w)).toBe(1)
   })
 
   it('a quiet application at the moment of "done" holds it until the application is left', () => {
     const w = held()
-    w.hs({ appQuiet: true })
+    front(w, QUIET_APP)
     desk(w, 'study-done')
     w.time.advance(15)
     expect(shellSaid(w)).toBe(0)
-    w.hs()
+    front(w, 'com.apple.finder')
     w.time.advance(2 + GAP)
     expect(shellSaid(w)).toBe(1)
   })
 })
 
-describe('the round of the other side', () => {
+describe('a round that was kept', () => {
   it('says a round that was over once, records it, and lets a new one end early (calendar_study_spec)', () => {
     // A new round within the 15 seconds before the old one is said.
     const w = study({ keep: { study: { at: at(9, 59), min: 10 } } })
@@ -552,16 +551,6 @@ describe('the round of the other side', () => {
     expect(rest.texts().at(-1)).toBe('休息好了。')
   })
 
-  it('goes on with the round that is handed over, and drops its own old one', () => {
-    const w = study({ keep: { study: { at: at(9, 59), min: 10 } } })
-    w.handle({ v: 1, type: 'desk.keep', study: { at: at(10, 25), min: 25 } })
-    w.time.advance(30)
-    expect(w.said()).toHaveLength(0)
-    expect(w.state().studying).toBe(true)
-    w.handle({ v: 1, type: 'desk.keep', study: {} })
-    expect(w.state().studying).toBe(false)
-  })
-
   it('does nothing when the focus study is switched off', () => {
     const w = study({ config: { focusMode: false } })
     desk(w, 'study-begin', 25)
@@ -590,12 +579,10 @@ const front = (w: Rig, bundle: string) => w.sense({ kind: 'front', bundle })
 const plays = (w: Rig) => Object.values(parseHistory(w.cache.get('osu-history.json')).days).flatMap(day => day.plays)
 
 function osuDay(options: Parameters<typeof rig>[0] = {}) {
-  const w = rig({ items: ['osuday'], ...options })
-  w.hs()
-  return w
+  return rig({ items: ['osuday'], ...options })
 }
 
-/** In osu! for `seconds`, with what `during` writes to the log, then out, up to the question to Hammerspoon. */
+/** In osu! for `seconds`, with what `during` writes to the log, then out, until it is looked whether osu! still runs. */
 async function session(w: Rig, seconds: number, during: () => void = () => {}) {
   front(w, OSU)
   during()
@@ -623,7 +610,6 @@ describe('the plays in the log', () => {
   it('a play that is not over when you leave is read the next time', async () => {
     const w = osuDay()
     await session(w, 20, () => w.osu.lines.push(line(w, 'enter', PLAYER, 'a')))
-    w.facts({})
     expect(plays(w)).toHaveLength(0)
     await session(w, 200, () => w.osu.lines.push(line(w, 'enter', RESULTS)))
     expect(plays(w)).toMatchObject([{ passed: true }])
@@ -694,20 +680,17 @@ describe('the summary of osu!', () => {
     expect(bedWords(at(1, 20, 3))).toBe('……1:20 了。睡。')
   })
 
-  it('is said when osu! is closed, after the question about what Hammerspoon held', async () => {
+  it('is said when osu! is closed', async () => {
     const w = osuDay()
     await session(w, 600, () => play(w, 260, true))
-    expect(w.of('desk.ask').at(-1)).toMatchObject({ what: 'osu', quit: true, wrist: false })
-    w.facts({ missed: ['组会'], bed: true })
     expect(w.said().at(-1)).toMatchObject({ kind: 'osuDone', pose: 'bow' })
-    expect(w.texts().at(-1)).toBe(`今天 1 首，过了 1 首，10 分。错过了：组会。${bedWords(w.time.now())}`)
+    expect(w.texts().at(-1)).toBe('今天 1 首，过了 1 首，10 分。')
   })
 
   it('only away: nothing is said until you stayed away 15 minutes', async () => {
     const w = osuDay()
     w.osu.running = true
     await session(w, 600, () => play(w, 260, true))
-    w.facts({})
     expect(w.said()).toHaveLength(0)
     w.time.advance(15 * 60 + 1)
     expect(kinds(w)).toEqual(['osuDone'])
@@ -717,7 +700,6 @@ describe('the summary of osu!', () => {
     const w = osuDay()
     w.osu.running = true
     await session(w, 600, () => play(w, 260, true))
-    w.facts({})
     w.osu.running = false
     front(w, 'com.apple.Safari')
     await settle()
@@ -728,19 +710,15 @@ describe('the summary of osu!', () => {
   it('is not said when it is switched off, or after a look of less than a minute', async () => {
     const off = osuDay({ config: { osuSummary: false } })
     await session(off, 600, () => play(off, 260, true))
-    off.facts({})
     const short = osuDay()
     await session(short, 30)
-    short.facts({})
     expect([...off.said(), ...short.said()]).toHaveLength(0)
   })
 
   it('logs no name of a map', async () => {
     const w = osuDay()
     await session(w, 600, () => play(w, 260, true))
-    w.facts({ missed: ['组会'] })
     expect(JSON.stringify(w.of('desk.log'))).not.toContain('Long Song')
-    expect(JSON.stringify(w.of('desk.log'))).not.toContain('组会')
   })
 })
 
@@ -763,7 +741,6 @@ describe('leaving osu!: the lines that were held', () => {
     const w = osuDay({ items: ['osuday', 'shell'] })
     w.osu.running = true
     await left(w)
-    w.facts({})
     w.time.advance(30)
     expect(kinds(w)).toEqual(['wrist', 'shell'])
     expect(w.texts()[0]).toBe('手腕。')
@@ -773,7 +750,6 @@ describe('leaving osu!: the lines that were held', () => {
     const w = osuDay({ items: ['osuday', 'shell'], config: { osuWrist: 60 } })
     w.osu.running = true
     await left(w)
-    w.facts({})
     w.time.advance(30)
     expect(kinds(w)).toEqual(['shell'])
   })
@@ -781,7 +757,6 @@ describe('leaving osu!: the lines that were held', () => {
   it('closed: the wrist is in the summary, and the rest comes after it', async () => {
     const w = osuDay({ items: ['osuday', 'shell'] })
     await left(w)
-    w.facts({})
     w.time.advance(30)
     expect(kinds(w)).toEqual(['osuDone', 'shell'])
     expect(w.texts()[0]).toContain('手腕。')
@@ -809,15 +784,6 @@ describe('the numbers of the day', () => {
     expect(w.stored.keep!.use!.day).toBe(dayKey(w.time.now(), 4))
   })
 
-  it('takes over the time of the other side, when it is the greater number of the same day', () => {
-    const w = rig({ items: ['tally'] })
-    w.handle({ v: 1, type: 'desk.keep', use: { day: '2026-11-02', secs: 3000 } })
-    expect(w.stored.keep?.use?.secs).toBe(3000)
-    w.handle({ v: 1, type: 'desk.keep', use: { day: '2026-11-02', secs: 10 } })
-    w.handle({ v: 1, type: 'desk.keep', use: { day: '2026-11-01', secs: 9000 } })
-    expect(w.stored.keep?.use?.secs).toBe(3000)
-  })
-
   it('reads the files of the day for the end of the bedtime line: focus, Claude, commands, osu!', () => {
     const t = at(9)
     const w = rig({
@@ -830,18 +796,14 @@ describe('the numbers of the day', () => {
         ['cmd.log', `{"cmd":"make","t":${t}}\n`],
       ]),
     })
-    w.hs()
     w.pass(12, 5)
-    w.facts({ tally: '这句不用' })
     w.pass(5, 5)
     expect(w.texts().at(-1)).toContain('今天专注了 75 分钟，Claude 做完 1 回。')
   })
 
   it('adds nothing when it is switched off', () => {
     const w = rig({ now: at(0, 40, 3), items: ['sitting', 'tally'], config: { dayTally: false, sitMinutes: 0 }, cache: new Map([['focus.json', '[{"date":"2026-11-02","min":75}]']]) })
-    w.hs()
     w.pass(12, 5)
-    w.facts({})
     w.pass(5, 5)
     expect(w.texts().at(-1)).not.toContain('专注')
   })

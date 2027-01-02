@@ -6,9 +6,8 @@ import { array, boolean, integer, literal, maxLength, maxValue, minValue, number
 import { defineChannel } from '../shared/codec'
 import { LIMITS } from '../shared/limits'
 import { cardTicket, cardTtl, choiceId, choiceListSchema } from '../shared/choices'
-import { agendaEntities, beatEntries, beatPermissions, deskConfigSchema, deskEventEntries, deskEventNames, deskFactsEntries, deskFlagEntries, deskItems, deskKeepEntries, deskNags, deskQuietReasons, deskRequests, deskStateEntries, doneListSchema, musicEvents, noticeEntries, osuCues, osuScreens } from '../shared/desk'
+import { agendaEntities, beatEntries, beatPermissions, deskConfigSchema, deskEventEntries, deskEventNames, deskItems, deskQuietReasons, deskStateEntries, musicEvents, noticeEntries, osuCues, osuScreens } from '../shared/desk'
 import { drawnMenuSchema, menuIdSchema } from '../shared/desk-menu'
-import { STATE_KEYS } from './state'
 
 const version = literal(1)
 const id = pipe(number(), integer(), minValue(0), maxValue(Number.MAX_SAFE_INTEGER))
@@ -24,14 +23,11 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.system'), event: picklist(['lock', 'unlock', 'suspend', 'resume', 'power']) }),
   /** What the main layer knows. */
   strictObject({ v: version, type: literal('desk.main'), hidden: boolean(), meeting: boolean(), dnd: boolean(), game: boolean(), fullscreen: boolean(), userHidden: optional(boolean()), unseen: optional(boolean()) }),
-  /** What Hammerspoon knows. `connected: false` clears it. */
-  strictObject({ v: version, type: literal('desk.hs'), connected: boolean(), ...deskFlagEntries }),
+  /** You are recorded now, and our own listening holds the microphone. */
+  strictObject({ v: version, type: literal('desk.recording'), busy: boolean(), mic: boolean() }),
   strictObject({ v: version, type: literal('desk.config'), config: deskConfigSchema }),
   strictObject({ v: version, type: literal('desk.spent'), kind: word }),
   strictObject({ v: version, type: literal('desk.event'), name: picklist(deskEventNames), ...deskEventEntries }),
-  /** What Hammerspoon hands over. */
-  strictObject({ v: version, type: literal('desk.keep'), ...deskKeepEntries }),
-  strictObject({ v: version, type: literal('desk.facts'), id, ...deskFactsEntries }),
   strictObject({ v: version, type: literal('desk.beats-check') }),
   /** Whether the beat of the sound of the Mac is wanted now: a song plays, or osu! is in front. */
   strictObject({ v: version, type: literal('desk.beats'), on: boolean() }),
@@ -45,8 +41,6 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.menu'), menu: optional(drawnMenuSchema) }),
   /** The displays that there are now. */
   strictObject({ v: version, type: literal('desk.screens'), ids: pipe(array(pipe(number(), integer())), maxLength(32)) }),
-  /** What the sender is done with. */
-  strictObject({ v: version, type: literal('desk.reminded'), entries: doneListSchema }),
   /** You asked for access. */
   strictObject({ v: version, type: literal('desk.auth'), entity: picklist(agendaEntities) }),
   /** A command by voice added to the calendar, or was refused. */
@@ -79,16 +73,8 @@ export const watchOutboundSchema = variant('type', [
   }),
   /** A notification in place of a line. */
   strictObject({ v: version, type: literal('desk.notify'), ...noticeEntries }),
-  /** What is done with here, for the sender. */
-  strictObject({ v: version, type: literal('desk.reminded'), entries: doneListSchema }),
-  strictObject({ v: version, type: literal('desk.mark'), key: picklist(STATE_KEYS), value: word }),
-  strictObject({ v: version, type: literal('desk.ask'), id, what: picklist(['greet', 'bed', 'back', 'osu']), freshBed: optional(boolean()), quit: optional(boolean()), wrist: optional(boolean()) }),
-  /** A store of Hammerspoon that changed here. */
-  strictObject({ v: version, type: literal('desk.keep'), ...deskKeepEntries }),
-  strictObject({ v: version, type: literal('desk.request'), what: picklist(deskRequests) }),
   /** A question for the chat of AIRI: fixed words with numbers. It goes to the chat box only, and is not logged. */
   strictObject({ v: version, type: literal('desk.question'), text: pipe(string(), maxLength(300)) }),
-  strictObject({ v: version, type: literal('desk.nag'), ...deskNags }),
   /** The meeting, do-not-disturb, or a game asks her to be quiet, or lets her be again. */
   strictObject({ v: version, type: literal('desk.quiet'), reason: picklist(deskQuietReasons), on: boolean() }),
   /** What the song does. No title, artist, or player is in it. */

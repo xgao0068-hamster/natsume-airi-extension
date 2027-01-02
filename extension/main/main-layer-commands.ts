@@ -185,16 +185,12 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
       // These are handled before this switch, also without a window that is ready.
       case 'choices':
       case 'choices-close':
-      case 'desk-reminded':
       case 'events-auth':
       case 'listen-files':
-      case 'desk':
       case 'desk-config':
       case 'desk-menu':
       case 'desk-spent':
       case 'desk-event':
-      case 'desk-keep':
-      case 'desk-facts':
       case 'setting-set':
       case 'open-settings':
       case 'used':

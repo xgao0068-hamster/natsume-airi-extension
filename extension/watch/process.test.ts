@@ -8,7 +8,7 @@ import type { WatchSystem } from './process'
 
 import { LEGACY_PREFIX } from './state'
 import { startWatch } from './process'
-import { at, fakeFiles, FakeTime, HS_FLAGS } from './test-support'
+import { at, fakeFiles, FakeTime } from './test-support'
 
 function world(options: { stored?: string, legacy?: Record<string, string> } = {}) {
   const sent: WatchOutbound[] = []
@@ -146,7 +146,7 @@ describe('the watch process', () => {
     expect([...all.sources.keys()]).toEqual([])
   })
 
-  it('gives a watcher back to Hammerspoon when its sensor cannot be kept running', async () => {
+  it('gives a watcher up when its sensor cannot be kept running', async () => {
     const w = world()
     await w.running.ready
     w.send({ v: 1, type: 'desk.start', items: ['game', 'apps', 'meeting', 'focus'] })
@@ -170,7 +170,7 @@ describe('the watch process', () => {
     await w.running.ready
     w.send({ v: 1, type: 'desk.start', items: ['shell', 'claude', 'files'] })
     expect([...w.sources.keys()].sort()).toEqual(['claude-log', 'cmd-log', 'folders', 'front'])
-    // The folders are not listed yet: `files` is not said to run, so Hammerspoon keeps it.
+    // The folders are not listed yet: `files` is not said to run.
     expect(w.sent.filter(message => message.type === 'desk.running').at(-1)).toMatchObject({ items: ['shell', 'claude'] })
     ;(w.sources.get('folders')!.fact as (folders: unknown) => void)({ downloads: '/home/user/Downloads', shots: [], listings: [] })
     expect(w.sent.filter(message => message.type === 'desk.running').at(-1)).toMatchObject({ items: ['shell', 'claude', 'files'] })
@@ -185,7 +185,7 @@ describe('the watch process', () => {
     const w = world()
     await w.running.ready
     w.send({ v: 1, type: 'desk.start', items: ['SENTINEL'] })
-    w.send({ v: 1, type: 'desk.hs', connected: true, ...HS_FLAGS, title: 'SENTINEL' })
+    w.send({ v: 1, type: 'desk.recording', busy: false, mic: false, title: 'SENTINEL' })
     expect(w.sent.filter(message => message.type !== 'desk.heartbeat')).toEqual([])
     w.running.stop()
   })

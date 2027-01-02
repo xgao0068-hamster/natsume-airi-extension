@@ -5,14 +5,14 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { MAX_CARD_MS } from '../shared/choices'
-import { deskFlagEntries, senderEventNames } from '../shared/desk'
+import { senderEventNames } from '../shared/desk'
 import { LIMITS } from '../shared/limits'
 import { controlChannel } from '../shared/messages'
 import { ACT_NAMES, resolveFaceName } from '../shared/performances'
 
 /**
  * The protocol of the control socket, as the Hammerspoon adapter spoke it. The adapter is gone, and the
- * extension still takes its commands, but for those that only handed work over: these tests read frozen copies in `extension/legacy-fixtures`, taken at the tag
+ * extension still takes its commands, but for those that only handed work over or matched a second copy of her up: these tests read frozen copies in `extension/legacy-fixtures`, taken at the tag
  * `hammerspoon-last`, where the fixture files are what the Lua specs checked the adapter against.
  */
 
@@ -26,14 +26,14 @@ async function readJson<T>(name: string): Promise<T> {
 interface LineCase { label: string, command: unknown, line: string, message: unknown }
 
 describe('the lines that the adapter writes to the control socket', () => {
-  it('are accepted by the control channel, with the message that the fixture says, but for the handover', async () => {
+  it('are accepted by the control channel, with the message that the fixture says, but for those that are gone', async () => {
     const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
-    const handover = ['moved', 'settings-file', 'subscribe']
+    const gone = ['desk', 'desk-facts', 'desk-keep', 'desk-reminded', 'moved', 'settings-file', 'subscribe']
     const types = new Set<string>()
     for (const { label, line, message } of lines) {
       const { type } = JSON.parse(line) as { type: string }
       const result = controlChannel.parse(line)
-      expect(result.ok, label).toBe(!handover.includes(type))
+      expect(result.ok, label).toBe(!gone.includes(type))
       expect(JSON.parse(line), label).toEqual(message)
       types.add(type)
     }
@@ -81,13 +81,9 @@ describe('the lines that the adapter writes to the control socket', () => {
     expect(LIMITS.controlConnections).toBeGreaterThanOrEqual(2 * (number('MAX_OPEN') + 2))
   })
 
-  it('knows the same flags and event names of the watchers as the extension', async () => {
+  it('knows the same event names of the watchers as the extension', async () => {
     const source = await readFile(join(root, 'plugins', 'natsume', 'control.lua'), 'utf8')
     const table = (name: string) => new RegExp(`C\\.${name} = \\{([^}]*)\\}`).exec(source)?.[1] ?? ''
-    // `micSelf` and `stuck` are not in the list: each is sent only to an extension that has its watcher.
-    expect([...table('DESK_FLAGS').matchAll(/"(\w+)"/g)].map(match => match[1])).toEqual(Object.keys(deskFlagEntries).filter(key => key !== 'micSelf' && key !== 'stuck'))
-    expect(source).toContain('"micSelf"')
-    expect(source).toContain('"stuck"')
     expect([...table('DESK_EVENT_NAMES').matchAll(/(?:\["([\w-]+)"\]|(\w+)) = true/g)].map(match => match[1] ?? match[2])).toEqual([...senderEventNames])
   })
 

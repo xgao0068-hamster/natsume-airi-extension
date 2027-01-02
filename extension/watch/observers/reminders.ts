@@ -28,7 +28,7 @@ export const WAKE_DELAY_SECONDS = 8
 export const AWAY_SECONDS = 300
 export const FAIL_LINE = '没标上，等会儿自己点一下吧。'
 /** The reasons for which the speaker keeps the line. A study timer is not here: it lasts too long. */
-const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'apps', 'typing', 'chat', 'fullscreen'])
+const HELD: ReadonlySet<string> = new Set(['game', 'wechat', 'apps', 'typing', 'fullscreen'])
 
 const mark = (item: Reminder): string => fingerprint('r', item.id, item.due ?? 0)
 
@@ -183,7 +183,7 @@ export function createReminders(ctx: WatchContext): Watcher {
       finish()
     }
     const text = (): string | undefined => {
-      // The sender said it meanwhile.
+      // It was said or put away meanwhile.
       if (group.every(item => ledger.isDone(mark(item))))
         gone = true
       return mine !== generation || notified || gone ? undefined : `到点了：${bodyOf(group)}`
@@ -409,9 +409,6 @@ export function createReminders(ctx: WatchContext): Watcher {
           ledger.done(mark(item), ctx.time.now())
       }
       cancel()
-    },
-    ledgerChanged() {
-      missed = missed.filter(item => !ledger.isDone(mark(item)))
     },
     stop: cancel,
   }

@@ -82,7 +82,7 @@ export function prune(history: OsuHistory, now: number, keep = KEEP_DAYS): void 
 export function recordPlay(history: OsuHistory, day: string, play: { t: number, secs: number, passed: boolean, map?: string }): boolean {
   if (!play.passed && play.secs < MIN_PLAY)
     return false
-  // Both sides read the same log: a play that the other side recorded is not recorded twice.
+  // The same log can be read again: a play that is recorded already is not recorded twice.
   if (Object.values(history.days).some(entry => entry.plays.some(item => item.t === play.t && item.map === play.map)))
     return false
   dayOf(history, day).plays.push({ t: play.t, secs: play.secs, passed: play.passed, ...(play.map === undefined ? {} : { map: play.map }) })

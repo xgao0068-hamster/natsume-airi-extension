@@ -1,7 +1,6 @@
 /**
  * Her head in the menu bar, with the menu. The port of `watch/tray.lua`. This only draws it and reports a
- * pick. The items come from the main layer: built by the extension (`menu-own`), which also works without
- * Hammerspoon, or the ones of Hammerspoon, which go with it since nothing else could carry out a pick.
+ * pick. The items come from the main layer. Only a menu that the extension built (`menu-own`) is drawn.
  */
 import type { DrawnMenu } from '../../shared/desk-menu'
 import type { Helper } from '../helpers'
@@ -31,7 +30,8 @@ export function createMenu(ctx: WatchContext): Watcher {
   }
 
   const sync = (): void => {
-    if (ctx.held() || !menu?.shown || (!menu.own && !ctx.connected())) {
+    // Only a menu that the extension built is drawn: its picks can be carried out.
+    if (ctx.held() || !menu?.shown || !menu.own) {
       helper?.stop()
       helper = undefined
       sent = ''
@@ -48,7 +48,6 @@ export function createMenu(ctx: WatchContext): Watcher {
 
   return {
     main: sync,
-    sender: sync,
     menu(next) {
       menu = next
       sync()

@@ -164,10 +164,10 @@ describe('the line before an event', () => {
   })
 
   it('rejects join if the updated end is reached while reading', async () => {
-    const r = await setup({ start: at(10, 2) }, { config: { eventLead: 1 } })
-    r.hs({ chatOpen: true })
+    const r = await setup({ start: at(10, 2) }, { items: ['calendar', 'wechat'], config: { eventLead: 1 } })
+    r.wechat(true)
     await r.step(120)
-    r.hs({ chatOpen: false })
+    r.wechat(false)
     await r.step(10)
     expect(r.ids()).toBe('join,skip')
     expect(r.time.now() + 2 - r.said()[0]!.time).toBeLessThan(60)
@@ -271,12 +271,12 @@ describe('the line before an event', () => {
     expect(r.texts()).toHaveLength(1)
   })
 
-  it('is said with the newest state after the chat card was open', async () => {
-    const r = await setup()
-    r.hs({ chatOpen: true })
+  it('is said with the newest state after WeChat was in front', async () => {
+    const r = await setup({}, { items: ['calendar', 'wechat'] })
+    r.wechat(true)
     await r.step(11 * 60)
     r.agenda.events = [meeting({ link: undefined, title: '周会' })]
-    r.hs({ chatOpen: false })
+    r.wechat(false)
     await r.step(10)
     expect(r.texts()).toHaveLength(1)
     expect(r.texts()[0]).toContain('周会')
@@ -284,11 +284,11 @@ describe('the line before an event', () => {
   })
 
   it('is not said when the event was deleted while it waited', async () => {
-    const r = await setup()
-    r.hs({ chatOpen: true })
+    const r = await setup({}, { items: ['calendar', 'wechat'] })
+    r.wechat(true)
     await r.step(11 * 60)
     r.agenda.events = []
-    r.hs({ chatOpen: false })
+    r.wechat(false)
     await r.step(30)
     expect(r.texts()).toEqual([])
   })
@@ -621,18 +621,6 @@ describe('bounded recovery for the first calendar alert', () => {
     await r.step(320)
     expect(r.said().length).toBe(2)
     expect(r.ids()).toBe('join,skip')
-  })
-
-  it('does not apply an earlier denial to a snooze that comes later', async () => {
-    const r = await agendaRig({ items: ['calendar'], agenda: { access: 'denied' } })
-    const t = at(10)
-    const entry = { h: '00000004', t, again: t + 300, snoozed: true }
-    r.handle({ v: 1, type: 'desk.reminded', entries: [entry] })
-    r.agenda.access = 'full'
-    r.handle({ v: 1, type: 'desk.calendar' })
-    await flush()
-    await r.step(10)
-    expect(r.stored.ledger!.entries).toEqual([entry])
   })
 
   it('retires a kept calendar snooze as soon as access is refused at the start', async () => {

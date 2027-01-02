@@ -1,7 +1,7 @@
 /**
  * Two things that she notices: late at night and still at it, and a command that fails again and again. The
  * port of these parts of `notice.lua` and `watch/notice.lua`. Whether the typing looks stuck comes from
- * `typing.ts`, or from Hammerspoon while it counts the keys.
+ * `typing.ts`.
  */
 import type { WatchContext, Watcher } from '../context'
 
