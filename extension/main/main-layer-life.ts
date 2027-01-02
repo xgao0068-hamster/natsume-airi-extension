@@ -18,6 +18,8 @@ export abstract class MainLayerLife extends MainLayerPlacement {
     const away = (): boolean => this.disposed || !this.stageReady || !this.effectiveVisible()
       || this.speech?.recording === true || this.drag.active || this.motion === 'air' || this.motion === 'held'
       || this.deps.readIdle?.().locked === true
+      // The preview of the settings has her.
+      || this.preview.active
     return new Accompany({
       clock,
       guard: (name, callback) => this.guard(name, callback),

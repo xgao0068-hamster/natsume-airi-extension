@@ -1,5 +1,6 @@
 import type { BodyInbound } from '../shared'
 import type { ActionName } from '../shared/performances'
+import type { ActionPreview } from './action-preview'
 import type { MainLayerDeps } from './main-layer'
 import type { ControlSocketStart } from './control-socket'
 import type { OfficialWindow } from './official-windows'
@@ -3366,6 +3367,20 @@ describe('the desktop watchers (PRO-1251)', () => {
     expect(t.logger.text).not.toContain('午饭')
   })
 
+  it('ends a loop of the preview when a line of hers is due, and shows the line (PRO-1633)', async () => {
+    // Reminders are taken over only with the card of their buttons.
+    const t = await watched('voice\nchoice\nreminders\n')
+    const preview = (t.layer as unknown as { preview: ActionPreview }).preview
+    const plays = () => t.win().toStage.filter(message => message.type === 'action.play' && message.preview === true)
+    preview.play('action.nod', { speed: 1, loop: true })
+    expect(plays()).toHaveLength(1)
+    t.fromWatch({ type: 'desk.say', kind: 'event', text: '到点了。', voiced: false })
+    expect(preview.status().last).toMatchObject({ state: 'stopped', why: '她有话要说' })
+    expect(t.bubbles()).toContain('到点了。')
+    t.clock.advance(60_000)
+    expect(plays()).toHaveLength(1)
+  })
+
   it('drops the line while she is hidden, and tells nobody that it was said', async () => {
     const t = await watched('voice\nbattery\n')
     const { received } = await t.subscribe()
@@ -4051,7 +4066,7 @@ describe('main layer: the settings', () => {
     const path = join(folder, 'settings.json')
     if (saved !== undefined)
       await writeFile(path, saved)
-    const windows = { opened: 0, loads: 0, updates: [] as string[], message: (_message: unknown) => {} }
+    const windows = { opened: 0, loads: 0, updates: [] as string[], message: (_message: unknown) => {}, closed: () => {} }
     const t = await setup({
       ...options,
       moved,
@@ -4062,6 +4077,7 @@ describe('main layer: the settings', () => {
         createWindow: (handlers) => {
           windows.opened++
           windows.message = handlers.message
+          windows.closed = handlers.closed
           return {
             push: () => { windows.loads++ },
             beatStatus: (status: string) => windows.updates.push(status),
@@ -4081,6 +4097,95 @@ describe('main layer: the settings', () => {
     t.win().fromStage({ v: 1, type: 'stage.ready' })
     return { ...t, path, opened: windows }
   }
+
+  describe('the preview of the window (PRO-1633)', () => {
+    async function previewing() {
+      const t = await withSettings('settings\n', {}, '{}')
+      await sendCommand(t.socketPath, { v: 1, type: 'open-settings' })
+      const page = (message: Record<string, unknown>) => t.opened.message({ type: 'preview', ...message })
+      const plays = () => t.win().toStage.filter(message => message.type === 'action.play')
+      const loopNod = () => {
+        page({ act: 'loop', v: true })
+        page({ act: 'play', name: 'action.nod' })
+        t.clock.advance(5000)
+        expect(plays().length).toBeGreaterThan(1)
+      }
+      /** No further round comes in a minute. */
+      const stopped = () => {
+        const count = plays().length
+        t.clock.advance(60_000)
+        expect(plays()).toHaveLength(count)
+      }
+      return { ...t, page, plays, loopNod, stopped }
+    }
+
+    it('plays what was picked, and nothing for another name', async () => {
+      const t = await previewing()
+      t.page({ act: 'play', name: 'action.nod' })
+      expect(t.plays()).toEqual([{ v: 1, type: 'action.play', name: 'nod', rate: 1, preview: true }])
+      t.page({ act: 'play', name: 'tapHead' })
+      t.page({ act: 'play', name: 'action.fly' })
+      expect(t.plays()).toHaveLength(1)
+    })
+
+    it('sends what the stage takes at the slowest speed', async () => {
+      const t = await previewing()
+      const sent = (type: string) => t.win().toStage.filter(message => message.type === type)
+      t.page({ act: 'speed', v: 0.25 })
+      t.page({ act: 'play', name: 'face.smile' })
+      expect(sent('expression.set').at(-1)).toMatchObject({ name: 'smile', holdMs: 16_000 })
+      t.page({ act: 'play', name: 'groove.sway' })
+      expect(sent('groove.set').at(-1)).toMatchObject({ move: 'sway', level: 1 })
+      expect(sent('groove.beat').at(-1)).toMatchObject({ beat: { in: 0, period: 2000 } })
+      t.page({ act: 'stop' })
+      expect(sent('groove.set').at(-1)).toMatchObject({ move: 'none', level: 0 })
+      expect(sent('groove.beat').at(-1)).not.toHaveProperty('beat')
+    })
+
+    it('stops a loop when the window goes with no word', async () => {
+      const t = await previewing()
+      t.loopNod()
+      t.opened.closed()
+      t.stopped()
+    })
+
+    it('stops a loop when she is hidden', async () => {
+      const t = await previewing()
+      t.loopNod()
+      await sendCommand(t.socketPath, { v: 1, type: 'hide' })
+      t.stopped()
+      t.page({ act: 'play', name: 'action.nod' })
+      t.stopped()
+    })
+
+    it('stops a loop when you pick her up', async () => {
+      const t = await previewing()
+      t.loopNod()
+      t.win().fromStage({ v: 1, type: 'drag', phase: 'start', x: HOME.x + 40, y: HOME.y + 100 })
+      t.stopped()
+    })
+
+    it('does not bring a loop to a new stage', async () => {
+      const t = await previewing()
+      t.loopNod()
+      t.win().rendererGone()
+      t.win().fromStage({ v: 1, type: 'stage.ready' })
+      t.stopped()
+    })
+
+    it('plays in quiet with no sound and no bubble, and she stays quiet', async () => {
+      const t = await previewing()
+      await sendCommand(t.socketPath, { v: 1, type: 'quiet', on: true })
+      t.clock.advance(5000)
+      const before = t.win().toStage.length
+      t.page({ act: 'play', name: 'face.smile' })
+      t.clock.advance(10_000)
+      const since = t.win().toStage.slice(before)
+      expect(since.filter(message => message.type === 'expression.set')).toMatchObject([{ name: 'smile', holdMs: 4000 }])
+      expect(since.filter(message => message.type === 'bubble.show' || message.type === 'speech.start')).toEqual([])
+      expect(await sendCommand(t.socketPath, { v: 1, type: 'say', text: 'hi' })).toEqual([{ v: 1, ok: false, reason: 'quiet' }])
+    })
+  })
 
   /** The settings, her voice, and the watchers of the menu, all of them up. */
   async function withMenu(moved = 'voice\nsettings\nmenu\nmenu-own\nsitting\nstudy\n') {

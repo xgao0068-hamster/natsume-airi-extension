@@ -262,6 +262,8 @@ export function createElectronDeps(electron: Electron, paths: AdapterPaths): Omi
       handlers.closed()
     })
     window.once('ready-to-show', () => window.show())
+    // A page that is gone leaves a blank window with no stop button: close it, so that `closed` is heard.
+    contents.on('render-process-gone', () => window.destroy())
     void window.loadFile(settingsPage).catch(() => window.destroy())
     // A delayed page load must not roll back a newer beat update.
     let beatRevision = 0

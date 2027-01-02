@@ -290,3 +290,14 @@ describe('the facing command', () => {
     expect(controlChannel.parse({ v: 1, type: 'facing', degrees: 0, ms: 5 })).toMatchObject({ ok: false })
   })
 })
+
+describe('an action of the preview (PRO-1633)', () => {
+  const play = { v: 1, type: 'action.play', name: 'nod', preview: true }
+
+  it('takes the three speeds, and no other', () => {
+    for (const rate of [0.25, 0.5, 1])
+      expect(stageInboundChannel.parse({ ...play, rate }).ok, String(rate)).toBe(true)
+    for (const rate of [0, 0.1, 2])
+      expect(stageInboundChannel.parse({ ...play, rate }).ok, String(rate)).toBe(false)
+  })
+})

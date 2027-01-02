@@ -1,4 +1,5 @@
 import type { ControlEvent, FallEntry, StageInbound } from '../shared'
+import type { ActionPreview } from './action-preview'
 import type { ControlSocket } from './control-socket'
 import type { BeatPermission, DeskQuietReason } from '../shared/desk'
 import type { Point, Rect, TimerHandle } from './ports'
@@ -42,6 +43,7 @@ export abstract class MainLayerState {
   protected abstract readonly hider: OfficialWindowHider
   protected abstract readonly airiCheck: AiriCheck
   protected abstract readonly director: Director
+  protected abstract readonly preview: ActionPreview
   protected abstract readonly accompany: Accompany
   protected abstract readonly roaming: Roaming | undefined
   protected abstract readonly greeting: RaycastGreeting | undefined

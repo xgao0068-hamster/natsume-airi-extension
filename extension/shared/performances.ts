@@ -351,6 +351,19 @@ export const ACTION_MS = Object.freeze({
 export type ActionName = keyof typeof ACTION_MS
 export const ACTION_NAMES = Object.keys(ACTION_MS) as [ActionName, ...ActionName[]]
 
+/** How fast the preview of the settings can play one thing. */
+export const PREVIEW_SPEEDS = [0.25, 0.5, 1] as const
+export type PreviewSpeed = typeof PREVIEW_SPEEDS[number]
+
+/**
+ * How one play of an action differs from those of her own. With `preview` you asked for it in the settings: it
+ * says no word, and it waits for its model however long that takes. `rate` is how fast its time goes.
+ */
+export interface ActionPlayAs {
+  rate?: PreviewSpeed
+  preview?: boolean
+}
+
 /** A release that is faster than this, in points per second, is a throw. */
 export const THROW_SPEED = 400
 /** A fall that was faster than this, in points per second, lands hard. */

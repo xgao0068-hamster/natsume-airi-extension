@@ -26,6 +26,15 @@
           }
         ],
         "name": "动作"
+      },
+      {
+        "id": "preview.main",
+        "entries": [
+          {
+            "block": "preview"
+          }
+        ],
+        "name": "动作预览"
       }
     ]
   },
