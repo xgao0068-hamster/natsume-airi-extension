@@ -4029,7 +4029,6 @@ describe('main layer: the card of choices (PRO-1329)', () => {
 describe('main layer: the settings', () => {
   async function withSettings(moved: string, options: SetupOptions = {}, saved?: string, prepare?: (deps: MainLayerDeps, folder: string) => Promise<void>) {
     const folder = await mkdtemp(join(tmpdir(), 'natsume-layer-settings-'))
-    cleanups.push(() => rm(folder, { recursive: true, force: true }))
     const path = join(folder, 'settings.json')
     if (saved !== undefined)
       await writeFile(path, saved)
@@ -4058,6 +4057,13 @@ describe('main layer: the settings', () => {
         logsDir: join(folder, 'logs'),
         pickApp: async () => undefined,
       },
+    })
+    // The settings still write after a stop: the folder goes when that is done.
+    cleanups.push(async () => {
+      const settings = t.layer['settings']
+      await t.layer.dispose()
+      await settings?.idle()
+      await rm(folder, { recursive: true, force: true })
     })
     await prepare?.(t.deps, folder)
     expect(await t.layer.start()).toEqual({ started: true })
