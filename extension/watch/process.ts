@@ -96,11 +96,11 @@ export interface WatchSystem {
 /** The watchers that read each source of `natsume-sense`. */
 const SENSE_USERS: Readonly<Record<SenseMode, readonly DeskItem[]>> = {
   front: ['game', 'apps', 'osu', 'shell', 'claude', 'wechat', 'osuday'],
-  meeting: ['meeting', 'wechat'],
+  meeting: ['meeting'],
   volume: ['volume', 'output'],
   theme: ['screen'],
   music: ['music'],
-  audio: ['music'],
+  audio: ['music', 'meeting', 'wechat'],
 }
 
 /** Joins the parts and answers the main layer. A test gives its own system. */

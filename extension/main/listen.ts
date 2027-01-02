@@ -42,7 +42,7 @@ export interface ListenOptions {
   /** What the listen process wrote to the log, for the count of use. */
   used?: (event: string, fields: Readonly<Record<string, unknown>> | undefined) => void
   /** You are recorded now, and the microphone is held. */
-  recording: (busy: boolean, mic: boolean) => void
+  recording: (busy: boolean) => void
   /** Stop what she says, or keep her quiet for this long. */
   quiet: (holdMs?: number) => void
   /** A step of a turn of speech, what she answers with, and a command of hers by voice. */
@@ -208,7 +208,7 @@ export class Listen {
   private quietNow(): void {
     if (this.busy.busy || this.busy.mic) {
       this.busy = { busy: false, mic: false, phase: 'idle' }
-      this.options.recording(false, false)
+      this.options.recording(false)
     }
   }
 
@@ -232,7 +232,7 @@ export class Listen {
         return
       case 'listen.busy':
         this.busy = { busy: message.busy, mic: message.mic, phase: message.phase }
-        this.options.recording(message.busy, message.mic)
+        this.options.recording(message.busy)
         return
       case 'listen.turn':
         this.options.onTurn(message.name)

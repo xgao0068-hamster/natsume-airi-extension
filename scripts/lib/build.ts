@@ -210,7 +210,7 @@ export async function buildExtension(options: BuildOptions): Promise<BuildReport
   await copyFile(windowHelper, join(dirname(entryFile), 'natsume-input'))
   // The player of her voice.
   await compile(join(options.repoRoot, 'extension', 'voice', 'play.swift'), join(dirname(entryFile), 'natsume-play'))
-  // The sensors of the desktop watchers: the application in front, camera and microphone in use, volume, theme.
+  // The sensors of the desktop watchers: the application in front, camera in use, who uses sound, volume, theme.
   await compile(join(options.repoRoot, 'extension', 'watch', 'sense.swift'), join(dirname(entryFile), 'natsume-sense'))
   await compile(join(options.repoRoot, 'extension', 'watch', 'bar.swift'), join(dirname(entryFile), 'natsume-bar'))
   await compile(join(options.repoRoot, 'extension', 'watch', 'keys.swift'), join(dirname(entryFile), 'natsume-keys'))

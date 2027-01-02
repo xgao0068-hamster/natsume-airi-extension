@@ -161,14 +161,18 @@ describe('WeChat in front', () => {
     expect(r.state().wechat).toBe(false)
   })
 
-  it('takes the microphone for a call only when it is not her own recording', () => {
+  it('takes WeChat that uses the microphone for a call, also behind another window', () => {
     const r = rig({ items: ['wechat'], config: { wechatQuiet: false } })
+    const recording = (...input: string[]): void => r.sense({ kind: 'audio', output: [], input })
     r.main()
     front(r, WECHAT)
+    recording('com.example.recorder')
     expect(r.state().wechat).toBe(false)
-    r.sense({ kind: 'meeting', camera: false, mic: true, app: false })
+    recording(WECHAT)
     expect(r.state().wechat).toBe(true)
-    r.recording(false, true)
+    front(r, 'com.example.editor')
+    expect(r.state().wechat).toBe(true)
+    recording()
     expect(r.state().wechat).toBe(false)
   })
 

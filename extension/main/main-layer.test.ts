@@ -4648,20 +4648,6 @@ describe('main layer: listening without Hammerspoon (PRO-1331)', () => {
     expect(watchInboundChannel.parse(told[0]).ok).toBe(true)
   })
 
-  it('does not take her own recording for a meeting', async () => {
-    const t = await watched()
-    t.record(true)
-    // A meeting application is open, and the microphone is in use: by her.
-    t.watch.sense({ kind: 'meeting', camera: false, mic: true, app: true })
-    t.watch.pass(10)
-    expect(t.watch.texts()).toEqual([])
-    expect(t.watch.quiets()).toEqual([])
-    // The same microphone still in use after the recording is a meeting.
-    t.record(false)
-    t.watch.pass(10)
-    expect(t.watch.texts()).toEqual(['……我先躲开。'])
-  })
-
   it('keeps her own lines until you are recorded no more', async () => {
     const t = await watched()
     t.watch.host.battery(30, false)

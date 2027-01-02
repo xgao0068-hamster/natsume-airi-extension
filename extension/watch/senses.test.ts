@@ -17,7 +17,9 @@ import { focusOn, parseFact, watchFocusFile } from './system'
 import { rig } from './test-support'
 
 const front = (bundle?: string, category?: string) => ({ kind: 'front' as const, ...(bundle ? { bundle } : {}), ...(category ? { category } : {}) })
-const meeting = (camera: boolean, mic = false, app = false) => ({ kind: 'meeting' as const, camera, mic, app })
+const meeting = (camera: boolean) => ({ kind: 'meeting' as const, camera })
+/** The applications that use the microphone, as `natsume-sense --audio` says. */
+const recording = (...input: string[]) => ({ kind: 'audio' as const, output: [], input })
 const volume = (level: number, muted = false, reset = false) => ({ kind: 'volume' as const, volume: level, muted, reset })
 const theme = (dark: boolean) => ({ kind: 'theme' as const, dark })
 const focus = (on: boolean) => ({ kind: 'focus' as const, on })
@@ -142,26 +144,63 @@ describe('a meeting', () => {
     expect(t.state()).toEqual({ meeting: false })
   })
 
-  it('takes the microphone for a meeting only with a meeting application', () => {
+  it.each([
+    ['us.zoom.xos', 'zoom'],
+    ['com.microsoft.teams2', 'teams'],
+    ['com.apple.avconferenced', 'facetime'],
+    ['com.tencent.meeting', 'tencent-meeting'],
+    ['com.electron.lark', 'feishu'],
+    ['com.google.Chrome', 'browser'],
+    ['com.apple.WebKit.GPU', 'browser'],
+  ])('takes %s that uses the microphone for a meeting', (id, category) => {
     const t = run(['meeting'])
-    t.sense(meeting(false, true, false))
-    t.pass(10)
-    expect(t.state()).toEqual({ meeting: false })
-    t.sense(meeting(false, true, true))
+    t.sense(recording(id))
     t.pass(3)
     expect(t.state()).toEqual({ meeting: true })
+    expect(t.of('desk.log')).toContainEqual(expect.objectContaining({ event: 'mic-app', why: category }))
+    t.sense(recording())
+    t.pass(3)
+    expect(t.state()).toEqual({ meeting: false })
   })
 
-  it('does not take your own recording for a meeting, also just after it', () => {
+  // A meeting application that is only open says nothing here: it does not use the microphone.
+  it('is no meeting while another program records, or her own listening, or WeChat', () => {
     const t = run(['meeting'])
-    t.recording(false, true)
-    t.sense(meeting(false, true, true))
+    t.sense(recording('com.example.recorder', 'com.tencent.xinWeChat', 'com.bilibili.bilibiliPC'))
     t.pass(10)
     expect(t.state()).toEqual({ meeting: false })
-    t.recording(false)
-    t.sense(meeting(false, false, false))
-    t.pass(10)
+    expect(t.texts()).toEqual([])
+    expect(t.of('desk.log').filter(line => line.event.startsWith('mic-')).map(line => [line.event, line.why])).toEqual([
+      ['mic-unknown', 'com.example.recorder'],
+      ['mic-app', 'wechat'],
+      ['mic-unknown', 'com.bilibili.bilibiliPC'],
+    ])
+  })
+
+  // Muted in the application: it still holds the microphone, and only other things change.
+  it('stays while the application holds the microphone, and a camera keeps it without', () => {
+    const t = run(['meeting'])
+    t.sense(recording('us.zoom.xos'))
+    t.pass(8)
+    t.sense({ ...recording('us.zoom.xos'), output: ['us.zoom.xos'] })
+    t.pass(60)
+    expect(t.state()).toEqual({ meeting: true })
+    t.sense(meeting(true))
+    t.sense(recording())
+    t.pass(60)
+    expect(t.state()).toEqual({ meeting: true })
+    t.sense(meeting(false))
+    t.pass(3)
     expect(t.state()).toEqual({ meeting: false })
+  })
+
+  it('does not start the wait again for another change of the sound', () => {
+    const t = run(['meeting'])
+    t.sense(recording('us.zoom.xos'))
+    t.pass(2)
+    t.sense({ ...recording('us.zoom.xos', 'com.example.recorder'), output: ['com.example.player'] })
+    t.pass(1)
+    expect(t.state()).toEqual({ meeting: true })
   })
 
   it('says nothing else in a meeting, and does not say it later', () => {
@@ -399,7 +438,7 @@ describe('what the sensors send', () => {
   it('is read field by field, and anything else is dropped', () => {
     expect(parseFact('{"kind":"front","bundle":"com.example.x","category":"public.app-category.games","title":"SENTINEL"}'))
       .toEqual({ kind: 'front', bundle: 'com.example.x', category: 'public.app-category.games' })
-    expect(parseFact('{"kind":"meeting","camera":true,"mic":1}')).toEqual({ kind: 'meeting', camera: true, mic: false, app: false })
+    expect(parseFact('{"kind":"meeting","camera":true,"mic":true,"app":true}')).toEqual({ kind: 'meeting', camera: true })
     expect(parseFact('{"kind":"volume","volume":130,"muted":false,"reset":true}')).toEqual({ kind: 'volume', muted: false, reset: true })
     expect(parseFact('{"kind":"theme","dark":true}')).toEqual({ kind: 'theme', dark: true })
     expect(parseFact('{"kind":"SENTINEL"}')).toBeUndefined()

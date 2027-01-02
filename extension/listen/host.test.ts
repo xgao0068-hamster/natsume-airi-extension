@@ -17,8 +17,6 @@ function rig(permissions: Record<string, string> = GRANTED) {
   const sent: ListenOutbound[] = []
   const recorders: FakeRecorder[] = []
   const helpers: { keys: FakeHelper[], tip: FakeHelper[] } = { keys: [], tip: [] }
-  let meetingApp: (open: boolean) => void = () => {}
-  let meetingAppDown: (on: boolean) => void = () => {}
   const helper = (list: FakeHelper[]) => (line: (line: string) => void, retrying: (on: boolean) => void): Helper => {
     const item: FakeHelper = { sent: [], stopped: false, line, retrying }
     list.push(item)
@@ -34,7 +32,7 @@ function rig(permissions: Record<string, string> = GRANTED) {
     date: () => new Date(time.now() * 1000),
     send: message => void sent.push(message),
     home: '/home/user',
-    helpers: { speech: 'speech', whisper: 'whisper', tip: 'tip', keys: 'keys', permission: 'permission', sense: 'sense' },
+    helpers: { speech: 'speech', whisper: 'whisper', tip: 'tip', keys: 'keys', permission: 'permission' },
     exists: () => true,
     mkdir: () => {},
     remove: () => {},
@@ -51,11 +49,6 @@ function rig(permissions: Record<string, string> = GRANTED) {
     },
     spawnKeys: helper(helpers.keys),
     spawnTip: helper(helpers.tip),
-    watchMeetingApp: (on, retrying) => {
-      meetingApp = on
-      meetingAppDown = retrying
-      return () => {}
-    },
     spawn: fakeSpawn().spawn,
     openSocket: () => new Promise(() => {}),
     fetch: () => new Promise(() => {}),
@@ -104,7 +97,7 @@ function rig(permissions: Record<string, string> = GRANTED) {
     await host.idle()
     return state()!.page.status
   }
-  return { host, time, sent, recorders, helpers, state, status, configure, active, pass, meetingApp: (open: boolean) => meetingApp(open), meetingAppDown: (on: boolean) => meetingAppDown(on) }
+  return { host, time, sent, recorders, helpers, state, status, configure, active, pass }
 }
 
 interface FakeHelper {
@@ -122,7 +115,6 @@ describe('the key and the microphone', () => {
     expect(r.helpers.keys).toHaveLength(0)
     expect(r.recorders).toHaveLength(0)
     r.active()
-    r.meetingApp(false)
     expect(r.helpers.keys[0]!.sent).toEqual(['talk on'])
     expect(r.recorders.filter(recorder => recorder.running)).toHaveLength(1)
   })
@@ -132,7 +124,6 @@ describe('the key and the microphone', () => {
     const r = rig()
     await r.configure()
     r.active()
-    r.meetingApp(false)
     const recordings = () => r.recorders.flatMap(recorder => recorder.sent).filter(line => line.startsWith('rec '))
     const turns = () => r.sent.filter(message => message.type === 'listen.turn')
     r.helpers.keys[0]!.line('{"talk":"up"}')
@@ -149,20 +140,11 @@ describe('the key and the microphone', () => {
     const r = rig()
     await r.configure()
     r.active()
-    r.meetingApp(false)
     await r.pass(10)
     expect(r.helpers.keys[0]!.stopped).toBe(false)
     r.time.advance(ALIVE_SECONDS + 1)
     expect(r.helpers.keys[0]!.stopped).toBe(true)
     expect(r.recorders.some(recorder => recorder.running)).toBe(false)
-  })
-
-  it('stay closed to the microphone while a meeting application runs', async () => {
-    const r = rig()
-    await r.configure()
-    r.active()
-    r.meetingApp(true)
-    expect(r.recorders).toHaveLength(0)
   })
 })
 
@@ -172,7 +154,6 @@ describe('giving `listen` back', () => {
     await r.configure()
     expect(r.state()?.ready).toBe(true)
     r.active()
-    r.meetingApp(false)
     expect(r.recorders.some(recorder => recorder.running)).toBe(true)
     r.host.handle({ v: 1, type: 'listen.configure', values: {} })
     expect(r.helpers.keys[0]!.stopped).toBe(true)
@@ -199,7 +180,6 @@ describe('a helper that ends', () => {
     const r = rig(permissions)
     await r.configure()
     r.active()
-    r.meetingApp(false)
     return r
   }
 
@@ -215,17 +195,6 @@ describe('a helper that ends', () => {
       expect(await r.status()).not.toContain('重试')
     })
   }
-
-  it('keeps the microphone closed while the meeting watcher is away', async () => {
-    const r = await up()
-    r.meetingAppDown(true)
-    expect(r.recorders.some(recorder => recorder.running)).toBe(false)
-    expect(await r.status()).toBe('会议软件的小程序正在重试')
-    r.meetingAppDown(false)
-    r.meetingApp(false)
-    expect(r.recorders.some(recorder => recorder.running)).toBe(true)
-    expect(await r.status()).not.toContain('重试')
-  })
 
   it('is tried again for the recorder after ten exits, and listening is back once it comes up', async () => {
     const r = await up()
