@@ -1,7 +1,7 @@
 import { LocalStorage, Toast, showHUD, showToast } from '@raycast/api'
 
 import { controlTransport } from './env'
-import { currentScale, nextScale, sendControl, sizeCommand } from './lib/control'
+import { currentSize, nextScale, sendControl, sizeCommand } from './lib/control'
 import { ControlError } from './lib/errors'
 import { CONTROL_ERROR_TEXTS, SCALE_TEXTS } from './lib/texts'
 import { noteUse } from './lib/used'
@@ -13,8 +13,8 @@ const SCALE_KEY = 'natsume.scale'
  * does not know the question leaves the last scale that was sent from here.
  */
 export async function resizeNatsume(direction: 'bigger' | 'smaller'): Promise<void> {
-  const current = await currentScale(controlTransport(), await LocalStorage.getItem<string>(SCALE_KEY))
-  const next = nextScale(current, direction)
+  const { scale, max } = await currentSize(controlTransport(), await LocalStorage.getItem<string>(SCALE_KEY))
+  const next = nextScale(scale, direction, max)
   if (next === undefined) {
     await showHUD(direction === 'bigger' ? SCALE_TEXTS.atMax : SCALE_TEXTS.atMin)
     return

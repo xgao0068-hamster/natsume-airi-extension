@@ -3,6 +3,7 @@ import { frameIn } from '../shared/stage-frame'
 import { dockBounds, homeBounds, workAreaFor, workAreaForDock } from './geometry'
 import { encodePlacement, loadPlacement } from './placement-store'
 import { errorName, logLine } from './ports'
+import { frameShift, maxScaleFor } from './screen-fit'
 
 import { MainLayerState } from './main-layer-state'
 
@@ -36,8 +37,14 @@ export abstract class MainLayerPlacement extends MainLayerState {
     const saved = await loadPlacement(store.path, this.deps.readText)
     if (!saved)
       return
-    this.scale = saved.scale
-    this.savedDockX = saved.dockX
+    this.wantedScale = saved.scale
+    const primary = this.deps.display.getWorkArea()
+    const area = saved.dockX === undefined
+      ? primary
+      : workAreaForDock(this.deps.display.getWorkAreas(), primary, saved.scale, saved.dockX, saved.dockY)
+    this.scale = Math.min(saved.scale, maxScaleFor(area.height))
+    // The file has the left side of the frame at its own size. Here it is the one at the size that is shown.
+    this.savedDockX = saved.dockX === undefined ? undefined : saved.dockX + frameShift(saved.scale, this.scale)
     this.savedDockY = saved.dockY
     this.writtenPlacement = encodePlacement(saved)
   }
@@ -66,7 +73,8 @@ export abstract class MainLayerPlacement extends MainLayerState {
     if (!this.placementDirty)
       return
     this.placementDirty = false
-    const text = encodePlacement({ scale: this.scale, dockX: this.savedDockX, dockY: this.savedDockY })
+    const dockX = this.savedDockX === undefined ? undefined : this.savedDockX + frameShift(this.scale, this.wantedScale)
+    const text = encodePlacement({ scale: this.wantedScale, dockX, dockY: this.savedDockY })
     if (text === this.writtenPlacement)
       return
     this.writtenPlacement = text

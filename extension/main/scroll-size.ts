@@ -14,21 +14,24 @@ export const SCROLL_END_MS = 500
 
 /**
  * The size after one scroll, in the range of the menu bar. A size that is outside it already, as the slider of
- * the settings can make it, is not pulled back by a scroll: it only does not go farther out.
+ * the settings can make it, is not pulled back by a scroll: it only does not go farther out. Nothing goes
+ * above `max`, the largest that her display has room for.
  */
-export function scrollScale(scale: number, delta: number, precise: boolean): number {
+export function scrollScale(scale: number, delta: number, precise: boolean, max = Number.POSITIVE_INFINITY): number {
   if (!Number.isFinite(delta) || delta === 0)
     return scale
   const change = precise
     ? Math.max(-MAX_POINTS, Math.min(MAX_POINTS, delta)) * POINT_STEP
     : Math.sign(delta) * Math.max(1, Math.min(MAX_LINES, Math.abs(delta))) * LINE_STEP
-  const next = Math.max(Math.min(MIN_STEP_SCALE, scale), Math.min(Math.max(MAX_STEP_SCALE, scale), scale + change))
+  const next = Math.max(Math.min(MIN_STEP_SCALE, scale), Math.min(max, Math.max(MAX_STEP_SCALE, scale), scale + change))
   return Math.round(next * 1000) / 1000
 }
 
 export interface ScrollSizeOptions {
   clock: Clock
   scale: () => number
+  /** The largest size that her display has room for. */
+  max?: () => number
   /** Gives the window a new size. It is `false` when she cannot be resized now. */
   apply: (scale: number) => boolean
   /** A run of scrolls begins. */
@@ -56,7 +59,7 @@ export class ScrollSize {
       this.from = this.options.scale()
     }
     const now = this.pending ?? this.options.scale()
-    const next = scrollScale(now, delta, precise)
+    const next = scrollScale(now, delta, precise, this.options.max?.())
     if (next !== now) {
       this.pending = next
       const wait = this.appliedAt + APPLY_INTERVAL_MS - clock.now()

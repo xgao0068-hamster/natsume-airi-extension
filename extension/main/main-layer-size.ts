@@ -1,10 +1,10 @@
 import type { TimerHandle } from './ports'
 import type { StageWindowPort } from './stage-window'
 import { dirname, join } from 'node:path'
-import { frameIn } from '../shared/stage-frame'
-import { resizeAroundFeet, sizeForScale } from './geometry'
+import { resizeAroundFeet } from './geometry'
 import { guardClock } from './guard'
 import { errorName, logLine } from './ports'
+import { frameShift, placedBounds, placeWindow } from './screen-fit'
 import { screenAt, ScreenSizes } from './screen-size'
 import { ScrollSize } from './scroll-size'
 
@@ -32,6 +32,10 @@ export abstract class MainLayerSize extends MainLayerPlacement {
     return this.scrollSizeMade ??= new ScrollSize({
       clock: guardClock(this.deps.clock, this.guard, 'scroll-size'),
       scale: () => this.scale,
+      max: () => {
+        const window = this.window
+        return window && !window.isDestroyed() ? this.maxScaleAt(placedBounds(window)) : Number.POSITIVE_INFINITY
+      },
       apply: (scale) => {
         const window = this.window
         if (!window || window.isDestroyed() || !this.canInteract())
@@ -65,20 +69,32 @@ export abstract class MainLayerSize extends MainLayerPlacement {
     this.scrollSize.scroll(delta, precise)
   }
 
-  /** Gives her a new size around her feet. It is the size of the display that she is on, and it is kept. */
-  protected resizeTo(window: StageWindowPort, scale: number): void {
-    // Keep the last Dock center even if she is now sitting on a window.
-    // The saved left edge must describe the frame at the new scale.
-    if (this.savedDockX !== undefined) {
-      const oldWidth = frameIn(sizeForScale(this.scale)).width
-      const newWidth = frameIn(sizeForScale(scale)).width
-      this.savedDockX += (oldWidth - newWidth) / 2
-    }
-    this.scale = scale
+  /**
+   * A size that was chosen. It is the size of the display that she is on, and it is kept. One that the display has
+   * no room for gives the largest that fits, and does not lower a still larger size that was kept from before.
+   */
+  protected resizeTo(window: StageWindowPort, chosen: number): void {
+    const max = this.maxScaleAt(placedBounds(window))
+    this.wantedScale = chosen >= max ? Math.max(max, this.wantedScale) : chosen
     const screen = this.screenOf(window)
     if (screen !== undefined)
-      this.screenSizes.record(screen, scale)
-    window.setBounds(resizeAroundFeet(window.getBounds(), scale))
+      this.screenSizes.record(screen, this.wantedScale)
+    this.applySize(window, Math.min(this.wantedScale, max))
+  }
+
+  /** The kept size, no larger than her display has room for. */
+  private fittedScale(window: StageWindowPort): number {
+    return Math.min(this.wantedScale, this.maxScaleAt(placedBounds(window)))
+  }
+
+  /** Gives the window a new size around her feet. */
+  private applySize(window: StageWindowPort, scale: number): void {
+    // Keep the last Dock center even if she is now sitting on a window.
+    // The left edge must describe the frame at the new scale.
+    if (this.savedDockX !== undefined)
+      this.savedDockX += frameShift(this.scale, scale)
+    this.scale = scale
+    placeWindow(window, resizeAroundFeet(placedBounds(window), scale))
     // A drag that runs reads the new size.
     this.dragFrame = undefined
     // The stage fits the body again in the new size and reports it. The body process hears of the new size then.
@@ -90,13 +106,13 @@ export abstract class MainLayerSize extends MainLayerPlacement {
     this.scrollSizeMade?.cancel()
   }
 
-  /** The window may be on another display now. */
+  /** The window may be on another display now, or her display may have more or less room. */
   protected followScreen(): void {
     const window = this.window
     if (this.disposed || this.arriveTimer !== undefined || !window || window.isDestroyed())
       return
     const screen = this.screenOf(window)
-    if (screen === undefined || screen === this.screenSizes.screen)
+    if ((screen === undefined || screen === this.screenSizes.screen) && this.fittedScale(window) === this.scale)
       return
     this.arriveTimer = guardClock(this.deps.clock, this.guard, 'screen-size').setTimeout(() => {
       this.arriveTimer = undefined
@@ -104,21 +120,27 @@ export abstract class MainLayerSize extends MainLayerPlacement {
     }, ARRIVE_DELAY_MS)
   }
 
-  /** Takes the size of the display that she is on, once she rests there: not held, in the air, or on her way. */
+  /**
+   * Takes the size of the display that she is on, as far as it fits there, once she rests there: not held, in the
+   * air, or on her way.
+   */
   private arriveNow(): void {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return
     const screen = this.screenOf(window)
-    if (screen === undefined || screen === this.screenSizes.screen)
+    const arrived = screen !== undefined && screen !== this.screenSizes.screen
+    if (!arrived && this.fittedScale(window) === this.scale)
       return
     if (this.drag.active || this.motion === 'held' || this.motion === 'air' || this.walking || this.roaming?.travelling) {
       this.followScreen()
       return
     }
-    const scale = this.screenSizes.arrive(screen, this.scale)
-    if (scale !== undefined) {
-      this.resizeTo(window, scale)
+    if (arrived)
+      this.wantedScale = this.screenSizes.arrive(screen, this.wantedScale) ?? this.wantedScale
+    const scale = this.fittedScale(window)
+    if (scale !== this.scale) {
+      this.applySize(window, scale)
       this.settings?.localChanged()
     }
     this.queuePlacementSave()
@@ -126,7 +148,7 @@ export abstract class MainLayerSize extends MainLayerPlacement {
 
   private screenOf(window: StageWindowPort): string | undefined {
     const screens = this.deps.display.getScreens?.()
-    return screens && screenAt(screens, window.getBounds())
+    return screens && screenAt(screens, placedBounds(window))
   }
 
   private get screenSizesPath(): string | undefined {

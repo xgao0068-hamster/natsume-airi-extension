@@ -3,6 +3,7 @@ import type { ActionPreview } from './action-preview'
 import type { ControlSocket } from './control-socket'
 import type { BeatPermission, DeskQuietReason } from '../shared/desk'
 import type { Point, Rect, TimerHandle } from './ports'
+import { maxScaleFor, workAreaOfFeet } from './screen-fit'
 import type { StageWindowPort } from './stage-window'
 import { stageInboundChannel } from '../shared'
 import type { createChannelClient } from './channel-client'
@@ -80,7 +81,10 @@ export abstract class MainLayerState {
   /** Whether Hammerspoon has her own voice muted, as it told last. */
   protected ownMuted: boolean | undefined
   protected lastSentVisible: boolean | undefined
+  /** The size that she is shown at: the wanted one, no larger than her display has room for. */
   protected scale = 1
+  /** The size that was chosen. It is the one that is kept, so a taller display gives it back. */
+  protected wantedScale = 1
   /** The drawn body in the window, as the stage measured it. */
   protected figure: { x: number, y: number, width: number, height: number } | undefined
   protected chin: number | undefined
@@ -125,6 +129,12 @@ export abstract class MainLayerState {
   protected started = false
 
   constructor(protected readonly deps: MainLayerDeps) {}
+
+  /** The largest size on the display that has the feet of a window at this place. */
+  protected maxScaleAt(bounds: Rect): number {
+    const area = workAreaOfFeet(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), bounds)
+    return maxScaleFor(area.height)
+  }
 
   /** To which side the middle of her screen is: -1 is left. */
   protected inward(): -1 | 1 {

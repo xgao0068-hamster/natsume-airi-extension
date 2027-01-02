@@ -30,6 +30,7 @@ import { Synth } from '../voice/synth'
 import { Voice } from '../voice/voice'
 import { dockBounds, homeBounds, resizeAroundFeet } from './geometry'
 import { MOVED_ITEMS } from './moved'
+import { frameShift } from './screen-fit'
 import { loadPlacement } from './placement-store'
 import { RAYCAST_COMMANDS } from '../shared/usage'
 import { QUESTION_COPIED_TEXT, QUESTION_DRAFT_TEXT } from './reactions'
@@ -875,14 +876,14 @@ describe('main layer: the control socket', () => {
 
   it('changes the size around the feet, and goes home with the size of the moment', async () => {
     const t = await startReady({ body: true })
-    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
-    expect(t.win().bounds).toEqual(resizeAroundFeet(HOME, 2))
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
+    expect(t.win().bounds).toEqual(resizeAroundFeet(HOME, 1.5))
     expect(t.win().bounds.y + t.win().bounds.height).toBe(HOME.y + HOME.height)
     t.win().setBounds({ ...t.win().bounds, x: 5, y: 5 })
     await sendCommand(t.socketPath, { v: 1, type: 'home' })
-    expect(t.win().bounds).toEqual(homeBounds(WORK_AREA, 2))
+    expect(t.win().bounds).toEqual(homeBounds(WORK_AREA, 1.5))
     expect(t.children[0]?.sent.at(-1)).toEqual({ v: 1, type: 'body.stop' })
-    expect(t.children[0]?.sent.at(-2)).toEqual({ v: 1, type: 'body.home', windowX: homeBounds(WORK_AREA, 2).x, windowY: homeBounds(WORK_AREA, 2).y })
+    expect(t.children[0]?.sent.at(-2)).toEqual({ v: 1, type: 'body.home', windowX: homeBounds(WORK_AREA, 1.5).x, windowY: homeBounds(WORK_AREA, 1.5).y })
   })
 
   it('shows a bubble for say and sets the expression for react', async () => {
@@ -1281,15 +1282,15 @@ describe('main layer: a game, a meeting, and do-not-disturb', () => {
 describe('main layer: what is kept between two runs', () => {
   it('writes the size and Dock position a second after the last change', async () => {
     const t = await startReady({ body: true, placement: true })
-    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
     expect(t.writes).toEqual([])
     t.clock.advance(1000)
-    expect(t.writes).toEqual([{ path: '/home/user/natsume/placement.json', text: '{"v":1,"scale":2}\n' }])
+    expect(t.writes).toEqual([{ path: '/home/user/natsume/placement.json', text: '{"v":1,"scale":1.5}\n' }])
     t.children[0]?.events.onMessage(dockFrame(1, 300))
     t.children[0]?.events.onMessage(dockFrame(2, 340))
     waitForPlacement(t, 3)
     // The left side of the frame is kept, not that of the window.
-    expect(t.writes.at(-1)?.text).toBe(`{"v":1,"scale":2,"dockX":${340 + 2 * SIDE_ROOM},"dockY":${380 + FRAME_SIZE.height}}\n`)
+    expect(t.writes.at(-1)?.text).toBe(`{"v":1,"scale":1.5,"dockX":${340 + 1.5 * SIDE_ROOM},"dockY":${380 + 0.75 * FRAME_SIZE.height}}\n`)
     expect(t.writes).toHaveLength(2)
     // Nothing changed: nothing is written again.
     t.children[0]?.events.onMessage(dockFrame(4, 340))
@@ -1314,8 +1315,8 @@ describe('main layer: what is kept between two runs', () => {
   })
 
   it('starts with the kept size at the kept place on the Dock', async () => {
-    const t = await startReady({ placement: true, placementText: '{"v":1,"scale":2,"dockX":200}' })
-    expect(t.windows[0]?.bounds).toEqual(dockBounds(WORK_AREA, 2, 200))
+    const t = await startReady({ placement: true, placementText: '{"v":1,"scale":1.5,"dockX":200}' })
+    expect(t.windows[0]?.bounds).toEqual(dockBounds(WORK_AREA, 1.5, 200))
   })
 
   it('keeps the window inside the screen when the kept place is outside it', async () => {
@@ -2062,6 +2063,8 @@ describe('main layer: a page that does not work', () => {
 // ---------------------------------------------------------------------------
 
 const SECOND: Rect = { x: 1440, y: 0, width: 1920, height: 1080 }
+/** A screen with room for the size 2. */
+const TALL: Rect = { ...WORK_AREA, height: 1440 }
 
 describe('main layer: more than one display', () => {
   it('tells the body the work areas of all displays', async () => {
@@ -2119,8 +2122,8 @@ describe('main layer: more than one display', () => {
   })
 
   it.each([false, true])('keeps the last Dock center when doubling the size before another Dock frame (seated: %s)', async (seated) => {
-    const upper = { ...WORK_AREA, y: -900 }
-    const screens = [WORK_AREA, upper]
+    const upper = { ...TALL, y: -1440 }
+    const screens = [TALL, upper]
     const t = await startReady({ screens, body: true, placement: true })
     const placed = dockBounds(upper, 1, 1080)
     t.children[0]?.events.onMessage({ ...dockFrame(1, placed.x), y: placed.y })
@@ -2138,13 +2141,13 @@ describe('main layer: more than one display', () => {
     // The old center is 1260. At twice the width the right edge needs clamping.
     expect(restarted.win().bounds).toEqual(dockBounds(upper, 2, 720))
     expect(JSON.parse(placementText)).toEqual({ v: 1, scale: 2, dockX: 900, dockY: -260 })
-    const unplugged = await startReady({ screens: [WORK_AREA], placement: true, placementText })
-    expect(unplugged.win().bounds).toEqual(dockBounds(WORK_AREA, 2, 720))
+    const unplugged = await startReady({ screens: [TALL], placement: true, placementText })
+    expect(unplugged.win().bounds).toEqual(dockBounds(TALL, 2, 720))
   })
 
   it('keeps a legacy Dock center on the left display across a resize without inventing a height', async () => {
-    const left = { ...WORK_AREA, x: -1440 }
-    const screens = [WORK_AREA, left]
+    const left = { ...TALL, x: -1440 }
+    const screens = [TALL, left]
     const t = await startReady({ screens, placement: true, placementText: '{"v":1,"scale":1,"dockX":-360}' })
     expect(t.win().bounds).toEqual(dockBounds(left, 1, -360))
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
@@ -4119,6 +4122,14 @@ describe('main layer: the settings', () => {
     return { ...t, path, opened: windows }
   }
 
+  it('gives no larger size than fits from the slider (PRO-1648)', async () => {
+    const t = await withSettings('settings\n', {}, '{}')
+    await sendCommand(t.socketPath, { v: 1, type: 'open-settings' })
+    t.opened.message({ type: 'natsume', key: 'natsume.scale', value: 3 })
+    expect(t.win().bounds.height).toBe(windowSizeFor(1.73).height)
+    expect(t.win().bounds.y + t.win().bounds.height).toBe(HOME.y + HOME.height)
+  })
+
   describe('the preview of the window (PRO-1633)', () => {
     async function previewing() {
       const t = await withSettings('settings\n', {}, '{}')
@@ -4967,22 +4978,22 @@ describe('main layer: her size', () => {
     const asked = () => sendCommand(t.socketPath, { v: 1, type: 'size-state' })
     standOn(t, 1, WORK_AREA)
     t.children[0]!.events.onMessage(notch(1))
-    expect(await asked()).toEqual([{ v: 1, ok: true, scale: 1.04 }])
+    expect(await asked()).toEqual([{ v: 1, ok: true, scale: 1.04, max: 1.73 }])
     t.clock.advance(500)
     standOn(t, 2, SECOND)
-    expect(await asked()).toEqual([{ v: 1, ok: true, scale: 2 }])
+    expect(await asked()).toEqual([{ v: 1, ok: true, scale: 2, max: 2.076 }])
   })
 
   it('keeps her feet for a frame of the size before two changes', async () => {
     const t = await start()
     t.win().fromStage({ v: 1, type: 'stage.figure', rect: FIGURE })
     const told = t.win().bounds
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.25 })
     await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
-    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
     // The body still has the window of the size that it was told, and moves it 10 points to the left.
     t.children[0]!.events.onMessage({ ...dockFrame(1, told.x - 10), y: told.y })
     const after = t.win().bounds
-    expect(after.height).toBe(height(2))
+    expect(after.height).toBe(height(1.5))
     expect(after.y + after.height).toBe(told.y + told.height)
     expect(Math.abs(after.x + after.width / 2 - (told.x - 10 + told.width / 2))).toBeLessThanOrEqual(0.5)
   })
@@ -5058,12 +5069,130 @@ describe('main layer: her size', () => {
   })
 
   it('starts with the size of an old placement.json, and of the file of the displays on another one', async () => {
-    const old = await start({ placementText: '{"v":1,"scale":2,"dockX":200}' })
+    const old = await start({ placementText: '{"v":1,"scale":1.5,"dockX":200}' })
     standOn(old, 1, WORK_AREA)
-    expect(old.win().bounds.height).toBe(height(2))
+    expect(old.win().bounds.height).toBe(height(1.5))
     const moved = await start({ placementText: '{"v":1,"scale":2,"dockX":200}', sizesText: '{"v":1,"current":"b","screens":[{"screen":"a","scale":0.75}]}\n' })
     standOn(moved, 1, WORK_AREA)
     expect(moved.win().bounds.height).toBe(height(0.75))
+  })
+
+  const BIG: Rect = { x: 1440, y: 0, width: 2560, height: 1440 }
+  const bottom = (bounds: Rect) => bounds.y + bounds.height
+  /** What the window was asked to take. The system of the test pushes a window down that would pass the menu bar. */
+  const pushingDown = (t: Fixture) => {
+    const win = t.win()
+    const set = win.setBounds
+    const asked: Rect[] = []
+    win.setBounds = (bounds) => {
+      asked.push({ ...bounds })
+      set({ ...bounds, y: Math.max(30, bounds.y) })
+    }
+    return asked
+  }
+  /** Notches of the wheel that follow each other, as a quick scroll does. */
+  const spin = (t: Fixture, delta: number, times: number, each: () => void) => {
+    for (let i = 0; i < times; i++) {
+      t.children[0]!.events.onMessage(notch(delta))
+      t.clock.advance(40)
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.heartbeat', seq: 100 + i })
+      each()
+    }
+    t.clock.advance(500)
+  }
+
+  // The old code let the window grow to 2, taller than the screen. The system then pushed it down, and her feet with it.
+  it('stops at the largest size that fits below a menu bar, and keeps her feet on the way back (PRO-1648)', async () => {
+    const area = { x: 0, y: 30, width: 1440, height: 870 }
+    const t = await start({ screens: [area], screenKeys: ['a'] })
+    const asked = pushingDown(t)
+    const feet = bottom(t.win().bounds)
+    const check = () => expect(bottom(t.win().bounds)).toBe(feet)
+    spin(t, 1, 30, check)
+    expect(t.win().bounds.height).toBe(height(1.673))
+    expect(t.win().bounds.y).toBe(area.y)
+    // At the top more scrolls move nothing.
+    const moves = asked.length
+    spin(t, 1, 5, check)
+    expect(asked).toHaveLength(moves)
+    spin(t, -1, 10, check)
+    expect(t.win().bounds.height).toBeLessThan(height(1.673))
+  })
+
+  it('still reaches 2 on a screen of 1440 points', async () => {
+    const t = await start({ screens: [TALL], screenKeys: ['a'] })
+    spin(t, 1, 30, () => {})
+    expect(t.win().bounds.height).toBe(height(2))
+  })
+
+  // Sitting high, the top of her window is above the screen at any size, and the system pushes it down. The old code
+  // took the bottom edge of the pushed window for her feet, so the shrunk window stayed below the edge she sits on.
+  it('keeps her on the edge that she sits on when the system has pushed the window down (PRO-1648)', async () => {
+    const t = await start()
+    const asked = pushingDown(t)
+    t.children[0]!.events.onMessage(sitFrame(1, false))
+    const edge = bottom(asked.at(-1)!)
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1.5 })
+    expect(bottom(asked.at(-1)!)).toBe(edge)
+    // What was asked for and where the window is are not the same.
+    expect(t.win().bounds.y).toBe(30)
+    expect(bottom(t.win().bounds)).toBeGreaterThan(edge)
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 1 })
+    expect(bottom(asked.at(-1)!)).toBe(edge)
+    expect(bottom(t.win().bounds)).toBe(edge)
+  })
+
+  it.each(['menu', 'Raycast'])('gives no larger size than fits from %s', async (from) => {
+    const t = await start()
+    const feet = bottom(t.win().bounds)
+    if (from === 'menu') {
+      t.win().fromStage({ v: 1, type: 'menu.open', x: 0, y: 0 })
+      const { request } = t.children[0]!.sent.filter(message => message.type === 'body.menu-open').at(-1) as Extract<BodyInbound, { type: 'body.menu-open' }>
+      t.children[0]!.events.onMessage({ v: 1, type: 'body.menu-result', request, windowId: 4242, action: { type: 'size', scale: 2 } })
+    }
+    else {
+      await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    }
+    expect(t.win().bounds.height).toBe(height(1.73))
+    expect(bottom(t.win().bounds)).toBe(feet)
+    waitForPlacement(t, 1)
+    expect(written(t, 'placement.json')).toContain('"scale":1.73')
+  })
+
+  it('starts smaller on a low screen with the size 2 kept, and gives it back on a tall one', async () => {
+    const text = '{"v":1,"scale":2,"dockX":200}'
+    const t = await start({ screens: [WORK_AREA, BIG], placementText: text })
+    expect(t.win().bounds).toEqual(dockBounds(WORK_AREA, 1.73, 200 + frameShift(2, 1.73)))
+    // Choosing more at the top changes nothing, and the file stays as it was.
+    await sendCommand(t.socketPath, { v: 1, type: 'size', scale: 2 })
+    waitForPlacement(t, 1)
+    expect(written(t, 'placement.json')).toBeUndefined()
+    standOn(t, 2, BIG)
+    expect(t.win().bounds.height).toBe(height(2))
+    standOn(t, 3, WORK_AREA)
+    expect(t.win().bounds.height).toBe(height(1.73))
+    waitForPlacement(t, 4)
+    expect(written(t, 'placement.json')).toContain('"scale":2,')
+    expect(written(t, 'screen-sizes.json')).toContain('{"screen":"a","scale":2}')
+  })
+
+  it('takes the room of her display again when the screen changes its height', async () => {
+    const t = await start({ screens: [{ ...TALL }], screenKeys: ['a'], placementText: '{"v":1,"scale":2}' })
+    expect(t.win().bounds.height).toBe(height(2))
+    const change = (area: Rect, seq: number) => {
+      t.screens[0] = area
+      for (const callback of t.systemCallbacks)
+        callback('screens')
+      standOn(t, seq, area)
+    }
+    change({ ...WORK_AREA }, 1)
+    expect(t.win().bounds.height).toBe(height(1.73))
+    expect(bottom(t.win().bounds)).toBe(bottom(WORK_AREA))
+    // Without the menu bar, as over a full-screen window, there is a little more room.
+    change({ ...WORK_AREA, height: 930 }, 2)
+    expect(t.win().bounds.height).toBe(height(1.788))
+    change({ ...TALL }, 3)
+    expect(t.win().bounds.height).toBe(height(2))
   })
 })
 

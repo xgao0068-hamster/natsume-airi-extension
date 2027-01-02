@@ -16,7 +16,7 @@ import {
   SIZE_STEPS,
   airiStateCommand,
   checkReply,
-  currentScale,
+  currentSize,
   encodeLine,
   hideCommand,
   homeCommand,
@@ -282,19 +282,27 @@ describe('her size of now', () => {
   const answers = (scale: number) => async () => `{"v":1,"ok":true,"scale":${scale}}`
 
   it('is the start of the next step after a scroll, not the last size that was sent', async () => {
-    const scale = await currentScale(answers(1.7), undefined)
+    const { scale } = await currentSize(answers(1.7), undefined)
     expect(nextScale(scale, 'bigger')).toBe(2)
   })
 
   it('is the one of the display that she is on after she was taken to another', async () => {
-    const scale = await currentScale(answers(0.75), '1.5')
+    const { scale } = await currentSize(answers(0.75), '1.5')
     expect(nextScale(scale, 'bigger')).toBe(0.8)
   })
 
   it('is the last size that was sent with an older extension that refuses the question', async () => {
     const refuses = async () => '{"v":1,"ok":false,"reason":"invalid"}'
-    expect(await currentScale(refuses, '1.5')).toBe(1.5)
-    expect(await currentScale(refuses, undefined)).toBe(DEFAULT_SCALE)
+    expect(await currentSize(refuses, '1.5')).toEqual({ scale: 1.5 })
+    expect(await currentSize(refuses, undefined)).toEqual({ scale: DEFAULT_SCALE })
+  })
+
+  it('stops at the largest size that her display has room for, and does not send it again', async () => {
+    const roomy = async () => '{"v":1,"ok":true,"scale":1.5,"max":1.673}'
+    const { scale, max } = await currentSize(roomy, undefined)
+    expect(nextScale(scale, 'bigger', max)).toBe(1.673)
+    expect(nextScale(1.673, 'bigger', max)).toBeUndefined()
+    expect(nextScale(1.673, 'smaller', max)).toBe(1.5)
   })
 })
 
