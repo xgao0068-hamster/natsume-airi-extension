@@ -37,24 +37,9 @@ export function missingOrChanged(expected: TreeHashes, actual: TreeHashes): stri
   return Object.keys(expected).filter(name => actual[name] !== expected[name]).sort()
 }
 
-export async function sameTree(left: string, right: string): Promise<boolean> {
-  if (!(await lstatOrUndefined(left))?.isDirectory() || !(await lstatOrUndefined(right))?.isDirectory())
-    return false
-  const a = await hashTree(left)
-  const b = await hashTree(right)
-  return missingOrChanged(a, b).length === 0 && missingOrChanged(b, a).length === 0
-}
-
 async function assertFree(path: string): Promise<void> {
   if (await lstatOrUndefined(path))
     throw new InstallError(`${path} 已经存在，为了不覆盖它，这里停下。`)
-}
-
-/** Copies a folder to a place that does not exist yet. Links stay links. */
-export async function copyFolder(from: string, to: string): Promise<void> {
-  await assertFree(to)
-  await mkdir(dirname(to), { recursive: true })
-  await cp(from, to, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, errorOnExist: true, force: false })
 }
 
 /** Moves a file or folder to a place that does not exist yet, also across volumes. */

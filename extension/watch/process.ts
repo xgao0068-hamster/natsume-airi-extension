@@ -21,6 +21,7 @@ import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
+import { nativeFolder } from '../shared/native'
 import { callOrca, orcaFiles } from '../shared/orca'
 import { Japanese } from '../voice/ja'
 import { openHelper, watchHelper } from './agenda'
@@ -295,21 +296,23 @@ async function electronNet(): Promise<typeof ElectronModule.net> {
 
 if (process.parentPort) {
   const file = join(homedir(), 'Library', 'Application Support', 'natsume', 'desk.json')
-  const helper = fileURLToPath(new URL('./natsume-windows', import.meta.url))
-  const sense = fileURLToPath(new URL('./natsume-sense', import.meta.url))
+  const folder = nativeFolder(dirname(fileURLToPath(import.meta.url)))
+  const native = (name: string): string => join(folder, name)
+  const helper = native('natsume-windows')
+  const sense = native('natsume-sense')
   const nowPlayingScript = fileURLToPath(new URL('./nowplaying.js', import.meta.url))
-  const beatsHelper = fileURLToPath(new URL('./natsume-beats', import.meta.url))
-  const ocrHelper = fileURLToPath(new URL('./natsume-ocr', import.meta.url))
+  const beatsHelper = native('natsume-beats')
+  const ocrHelper = native('natsume-ocr')
   /** The logs of the hooks, as for `watch/shell.lua` and `watch/claude.lua`. */
   const caches = join(homedir(), 'Library', 'Caches', 'zhimo-natsume')
-  const barHelper = fileURLToPath(new URL('./natsume-bar', import.meta.url))
-  const keysHelper = fileURLToPath(new URL('./natsume-keys', import.meta.url))
-  const outProbe = fileURLToPath(new URL('./natsume-out-probe', import.meta.url))
+  const barHelper = native('natsume-bar')
+  const keysHelper = native('natsume-keys')
+  const outProbe = native('natsume-out-probe')
   /** Hammerspoon draws her head and writes it here. It stays for when Hammerspoon is gone. */
   const menuIcon = join(dirname(file), 'menu-icon.png')
   const osuLogs = join(homedir(), 'Library', 'Application Support', 'osu', 'logs')
   /** Built beside this file. It is an application of its own, so that macOS asks for it by its name. */
-  const eventsApp = fileURLToPath(new URL('./natsume-events.app', import.meta.url))
+  const eventsApp = native('natsume-events.app')
   /** The two shortcuts of do-not-disturb write here, as for `watch/focus.lua`. */
   const focusFile = join(homedir(), 'Library', 'Caches', 'zhimo-natsume', 'focus')
   let net: typeof ElectronModule.net | undefined

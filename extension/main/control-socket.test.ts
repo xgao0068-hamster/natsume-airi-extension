@@ -360,7 +360,7 @@ describe('the question for the state of the official chat', () => {
 describe('the question whether she is busy (PRO-1672)', () => {
   it('answers with what she does now and the parts that run, and runs no command', async () => {
     const f = await setup()
-    let status: Record<string, boolean | string[]> | undefined = { dictating: false, mic: true, speaking: false, parts: ['voice'] }
+    let status: Record<string, boolean | string | string[]> | undefined = { folder: '/home/user/natsume/abc', dictating: false, speaking: false, parts: ['voice'] }
     const result = await openControlSocket({
       path: f.path,
       logger: f.logger,
@@ -372,7 +372,7 @@ describe('the question whether she is busy (PRO-1672)', () => {
       cleanups.push(() => result.socket.close())
     const ask = async () => JSON.parse((await talk(f.path, `${JSON.stringify({ v: 1, type: 'status' })}\n`, 1))[0] ?? '{}')
 
-    expect(await ask()).toEqual({ v: 1, ok: true, dictating: false, mic: true, speaking: false, parts: ['voice'] })
+    expect(await ask()).toEqual({ v: 1, ok: true, folder: '/home/user/natsume/abc', dictating: false, speaking: false, parts: ['voice'] })
     status = undefined
     expect(await ask()).toEqual({ v: 1, ok: false, reason: 'not-ready' })
     expect(f.commands).toEqual([])

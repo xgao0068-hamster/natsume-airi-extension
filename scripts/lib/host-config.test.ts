@@ -47,11 +47,12 @@ describe('the host config', () => {
   it('enables one extension and keeps the others', () => {
     const next = withExtensionEnabled(sample, 'natsume', '/example/natsume/extension.airi.json')
     expect(next.enabled).toEqual(['other', 'natsume'])
-    expect(next.autoReload).toEqual(['other'])
+    expect(next.autoReload).toEqual(['other', 'natsume'])
     expect(next.known.other).toEqual(sample.known.other)
     expect(next.known.natsume).toEqual({ path: '/example/natsume/extension.airi.json' })
     expect(next.futureKey).toEqual({ nested: true })
-    expect(withExtensionEnabled(next, 'natsume', '/example/natsume/extension.airi.json').enabled).toEqual(['other', 'natsume'])
+    const again = withExtensionEnabled(next, 'natsume', '/example/natsume/extension.airi.json')
+    expect([again.enabled, again.autoReload]).toEqual([['other', 'natsume'], ['other', 'natsume']])
     // The input is not changed.
     expect(sample.enabled).toEqual(['other'])
   })

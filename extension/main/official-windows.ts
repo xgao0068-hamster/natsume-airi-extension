@@ -69,8 +69,16 @@ export function pickChatWindow(windows: readonly OfficialWindow[], exclude?: Off
   return last
 }
 
+/** On `globalThis`: the window that one version left hidden for the next. */
+const LEFT_HIDDEN = Symbol.for('natsume.official-window-left-hidden')
+
+type Left = typeof globalThis & { [LEFT_HIDDEN]?: { id: number, opacity: number } }
+
 /**
  * Hides the official character window and shows it again.
+ *
+ * When the next version of the extension follows at once, the window stays as it is and `handOver` leaves a
+ * note for it, in the same process. A window that was never shown, as with `--start-hidden`, has no note.
  *
  * The chat and the voice of the official app run in other places and go on. Only the
  * window that this class hid is shown again, and only if it still exists.
@@ -90,7 +98,21 @@ export class OfficialWindowHider {
   constructor(
     private readonly listWindows: () => readonly OfficialWindow[],
     private readonly logger: Logger,
-  ) {}
+  ) {
+    const left = (globalThis as Left)[LEFT_HIDDEN]
+    delete (globalThis as Left)[LEFT_HIDDEN]
+    if (!left)
+      return
+    this.hidden = listWindows().find(window => window.id === left.id && !window.isDestroyed() && window.isMainPage())
+    this.opacity = left.opacity
+  }
+
+  /** Leaves the hidden window hidden, for the version that starts next to show it again one day. */
+  handOver(): void {
+    if (this.hidden && !this.hidden.isDestroyed())
+      (globalThis as Left)[LEFT_HIDDEN] = { id: this.hidden.id, opacity: this.opacity }
+    this.hidden = undefined
+  }
 
   get isHiding(): boolean {
     return this.hidden !== undefined

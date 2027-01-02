@@ -1,6 +1,6 @@
 /**
  * The four release commands of a Mac: prepare a candidate commit, switch to it, show what is installed,
- * and go back to the version before.
+ * and go back to the version before. With AIRI open, a version is changed without a restart (`versions.ts`).
  *
  * Everything that asks or changes the machine outside of files goes through `ReleaseHost`, so the tests
  * run with a fake host in a temporary directory. The extension itself is placed only by `installExtension`.
@@ -10,37 +10,38 @@ import type { RunningState } from './running'
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFile, chmod, copyFile, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import semver from 'semver'
 
-import { MANIFEST_FILE_NAME } from '../../extension/shared/identity'
+import { EXTENSION_ID, MANIFEST_FILE_NAME } from '../../extension/shared/identity'
 import { lstatOrUndefined } from './fs-util'
-import { hostPaths, inspectExtensionFolder, InstallError, installExtension } from './install'
+import { readHostConfig } from './host-config'
+import { addVersion, hostPaths, inspectExtensionFolder, InstallError, installExtension } from './install'
 import { locateCubismCore } from './cubism-core'
-import { assertNotLink, copyFolder, hashTree, missingOrChanged, moveAside, readJson, sameTree, writeJson } from './release-files'
+import { assertNotLink, hashTree, missingOrChanged, moveAside, readJson, writeJson } from './release-files'
 import type { TreeHashes } from './release-files'
+import { changeBack, changeRunning, FLAT, PREVIOUS_FILE, realDisk, STAMP_FILE, stampOf, versions, waitUp } from './versions'
+import type { Control } from './versions'
 
 const run = promisify(execFile)
 const GIB = 1024 ** 3
 
 export const PREPARE_FREE_BYTES = 4 * GIB
 export const SWITCH_FREE_BYTES = 2 * GIB
-/** The file in a built folder that says which commit it is. */
-export const STAMP_FILE = 'release.json'
-const CONFIG_NAME = 'extensions-v1.json'
+export { STAMP_FILE }
+/** The first version of the official app that is changed while it runs. Older ones are closed for it. */
+const LIVE_APP_VERSION = '0.17.3'
 const HELD_FILE = 'scripts/held-switches.json'
 const OWN_HELD_FILE = join(dirname(fileURLToPath(import.meta.url)), '..', 'held-switches.json')
-/** How long a new AIRI may take to load the extension: this many looks, this far apart. */
-const TAKEOVER_LOOKS = 36
 const LOOK_MS = 2000
 const PICTURE_LOOKS = 10
 
 export interface ReleasePaths {
-  /** Prepared candidates, backups, and the install record. */
+  /** Prepared candidates and the install record. */
   state: string
   userData: string
   appBundle: string
@@ -52,14 +53,8 @@ export interface ReleasePaths {
 
 export type TestRun = { passed: true, url: string } | { passed: false, reason: string }
 
-export interface QuietTarget {
-  userData: string
-  appBundle: string
-}
-
-export interface ReleaseHost {
+export interface ReleaseHost extends Control {
   now: () => Date
-  sleep: (ms: number) => Promise<void>
   nodeVersion: string
   freeBytes: (directory: string) => Promise<number>
   appVersion: (appBundle: string) => Promise<string>
@@ -70,13 +65,8 @@ export interface ReleaseHost {
   build: (sourceDir: string, logDir: string, speechCache: string) => Promise<void>
   /** Registers the Raycast extension of an exported tree in `raycastDir`. */
   installRaycast: (projectDir: string, raycastDir: string, logFile: string) => Promise<void>
-  /** Throws when now is no time to change her. With AIRI closed only the checks outside AIRI run. */
-  checkQuiet: (target: QuietTarget, running: boolean) => Promise<void>
-  /** Watches a little longer, then asks AIRI to quit. Throws without asking when something starts. */
-  quitWhenQuiet: (target: QuietTarget) => Promise<void>
-  startAiri: (target: QuietTarget) => Promise<void>
-  /** The parts of her work that run now. `undefined` when the extension does not answer. */
-  partsUp: () => Promise<string[] | undefined>
+  /** Imports the entry of a new version as the official app would, and throws when that fails. */
+  checkEntry: (appBundle: string, entryFile: string) => Promise<void>
   applySettings: (values: Record<string, boolean>) => Promise<boolean>
   /** A picture of her own window, as PNG. `undefined` when the extension cannot give one. */
   snapshot: () => Promise<Buffer | undefined>
@@ -92,23 +82,14 @@ export interface InstallEntry {
   testsSkipped: boolean
   testRun?: string
   appVersion: string
-  /** The backup of the version before this one. */
-  backup?: string
-  /** After a rollback: the copy of the version that was taken out. */
-  replaced?: string
   switches?: Record<string, SwitchChoice>
   switchesApplied?: boolean
-  takeover?: string
   picture?: string
 }
 
-interface BackupMeta {
-  createdAt: string
-  commit: string | null
-  testsSkipped: boolean
-  /** The backup of the version before the one that is saved here. */
-  parent?: string
-  had: { extension: boolean, raycast: boolean, hostConfig: boolean }
+interface RecordFile {
+  current?: InstallEntry
+  previous?: InstallEntry
 }
 
 interface Prepared {
@@ -116,12 +97,6 @@ interface Prepared {
   preparedAt: string
   dist: TreeHashes
   raycast: TreeHashes
-}
-
-interface Pending {
-  commit: string | null
-  backup: string
-  startedAt: string
 }
 
 interface Common {
@@ -149,11 +124,9 @@ const short = (commit: string | null | undefined): string => commit ? commit.sli
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const stateFiles = (state: string) => ({
   slots: join(state, 'slots'),
-  backups: join(state, 'backups'),
   pictures: join(state, 'pictures'),
   record: join(state, 'record.json'),
   history: join(state, 'history.jsonl'),
-  pending: join(state, 'pending.json'),
   lock: join(state, 'lock'),
 })
 
@@ -390,11 +363,7 @@ async function requireChoices(repo: string, commit: string, switches: Record<str
   }
 }
 
-// --- backup and restore ----------------------------------------------------------------------------
-
-async function stampOf(installPath: string): Promise<string | undefined> {
-  return (await readJson<{ commit?: string }>(join(installPath, STAMP_FILE)).catch(() => undefined))?.commit
-}
+// --- the change ------------------------------------------------------------------------------------
 
 async function assertTargets(paths: ReleasePaths): Promise<void> {
   const { installPath, configPath } = hostPaths(paths.userData)
@@ -408,76 +377,40 @@ async function assertTargets(paths: ReleasePaths): Promise<void> {
   }
 }
 
-/** Copies the installed extension and the Raycast extension into a new folder. The config comes later. */
-async function makeBackup(paths: ReleasePaths, host: ReleaseHost, record: InstallEntry | undefined): Promise<{ directory: string, meta: BackupMeta }> {
-  const { installPath } = hostPaths(paths.userData)
-  const stamp = await stampOf(installPath)
-  const commit = stamp ?? null
-  const { backups } = stateFiles(paths.state)
-  await assertNotLink(backups)
-  await mkdir(backups, { recursive: true, mode: 0o700 })
-  const directory = join(backups, `${timeStamp(host.now())}-${commit ? commit.slice(0, 12) : 'unrecorded'}`)
-  try {
-    await mkdir(directory, { mode: 0o700 })
-  }
-  catch {
-    throw new InstallError(`备份目录已经存在：${directory}。为了不覆盖它，这里停下。`)
-  }
-  const meta: BackupMeta = {
-    createdAt: host.now().toISOString(),
-    commit,
-    testsSkipped: record?.commit === commit ? record.testsSkipped : false,
-    ...(record?.backup ? { parent: record.backup } : {}),
-    had: { extension: false, raycast: false, hostConfig: false },
-  }
-  for (const [name, path] of [['extension', installPath], ['raycast', paths.raycastDir]] as const) {
-    if (!await lstatOrUndefined(path))
-      continue
-    await copyFolder(path, join(directory, name))
-    if (!await sameTree(path, join(directory, name)))
-      throw new InstallError(`备份和原件对不上：${path}。`)
-    meta.had[name] = true
-  }
-  await writeJson(join(directory, 'meta.json'), meta)
-  return { directory, meta }
+/** The installed version: the folder that the manifest names, and its commit. */
+async function installedVersion(userData: string): Promise<{ name: string, folder: string, commit: string | null } | undefined> {
+  const { installPath } = hostPaths(userData)
+  const name = (await versions(realDisk, installPath)).current
+  if (name === undefined)
+    return undefined
+  const folder = join(installPath, name)
+  return { name, folder, commit: await stampOf(realDisk, folder) ?? null }
 }
 
-/** AIRI writes the config when it quits, so it is saved after that. */
-async function saveConfig(paths: ReleasePaths, backup: { directory: string, meta: BackupMeta }): Promise<void> {
-  const { configPath } = hostPaths(paths.userData)
-  if (await lstatOrUndefined(configPath)) {
-    await copyFile(configPath, join(backup.directory, CONFIG_NAME))
-    backup.meta.had.hostConfig = true
-  }
-  await writeJson(join(backup.directory, 'meta.json'), backup.meta)
+async function isRunning(host: ReleaseHost, userData: string): Promise<boolean> {
+  const state = await host.probe(userData)
+  if (state.state === 'unknown')
+    throw new InstallError(`无法确认 AIRI 是否开着（${state.reason}），这次什么都没有改。`)
+  return state.state === 'running'
 }
 
-/** Puts one folder back as it is in the backup. What is there now goes into `failed/`, never away. */
-async function restoreFolder(saved: string | undefined, target: string, aside: string): Promise<void> {
-  if (saved && await sameTree(saved, target))
-    return
-  if (await lstatOrUndefined(target))
-    await moveAside(target, aside)
-  if (saved)
-    await copyFolder(saved, target)
-}
-
-/** Puts back exactly what the backup holds. Only for a run during which AIRI stayed closed. */
-async function restoreExactly(paths: ReleasePaths, backup: { directory: string, meta: BackupMeta }): Promise<void> {
+/**
+ * AIRI stays open only when the version that runs is this installed one, and it takes the next one by itself.
+ * It returns the real installed folder, as the extension names its own.
+ */
+async function requireLive(paths: ReleasePaths, host: ReleaseHost, appVersion: string): Promise<string> {
   const { installPath, configPath } = hostPaths(paths.userData)
-  const { directory, meta } = backup
-  const failed = join(directory, 'failed')
-  await restoreFolder(meta.had.extension ? join(directory, 'extension') : undefined, installPath, join(failed, 'extension'))
-  await restoreFolder(meta.had.raycast ? join(directory, 'raycast') : undefined, paths.raycastDir, join(failed, 'raycast'))
-  if (meta.had.hostConfig) {
-    const temporary = `${configPath}.restore.tmp`
-    await copyFile(join(directory, CONFIG_NAME), temporary)
-    await chmod(temporary, (await lstatOrUndefined(join(directory, CONFIG_NAME)))!.mode & 0o777)
-    await rename(temporary, configPath)
+  const installed = await installedVersion(paths.userData)
+  const real = installed && await realpath(installPath)
+  const ready = installed && installed.name !== FLAT
+    && semver.gte(appVersion, LIVE_APP_VERSION)
+    && (await readHostConfig(configPath)).config.autoReload.includes(EXTENSION_ID)
+    && (await host.status())?.folder === join(real!, installed.name)
+  if (!ready) {
+    throw new InstallError('这次换版要 AIRI 先退出（第一次装、夏目现在没在运行、装着的版本还不能不退出就换，或官方 AIRI 低于 '
+      + `${LIVE_APP_VERSION}）。请自己退出 AIRI 再运行一次。这次什么都没有改。`)
   }
-  else if (await lstatOrUndefined(configPath)) {
-    await moveAside(configPath, join(failed, CONFIG_NAME))
-  }
+  return real!
 }
 
 async function requireRaycastMatches(expected: TreeHashes, raycastDir: string): Promise<void> {
@@ -488,20 +421,17 @@ async function requireRaycastMatches(expected: TreeHashes, raycastDir: string): 
     throw new InstallError(`装好的 Raycast 扩展和准备好的对不上：${differ.slice(0, 5).join('、')}。`)
 }
 
-// --- after AIRI is back ----------------------------------------------------------------------------
-
-async function waitTakeover(host: ReleaseHost, expected: string[]): Promise<{ ok: boolean, text: string }> {
-  let seen: string[] | undefined
-  let missing = expected
-  for (let look = 0; look < TAKEOVER_LOOKS; look++) {
-    seen = await host.partsUp() ?? seen
-    missing = expected.filter(item => !seen?.includes(item))
-    if (seen && missing.length === 0)
-      return { ok: true, text: `各部分都起来了（${expected.length} 个）` }
-    await host.sleep(LOOK_MS)
-  }
-  return { ok: false, text: seen ? `这些部分没起来：${missing.join('、')}` : '扩展的控制口一直没有回答' }
+/** The Raycast extension of a prepared commit. The manifest does not cover it, so it is installed from its slot. */
+async function placeRaycast(paths: ReleasePaths, host: ReleaseHost, commit: string): Promise<void> {
+  const slot = join(stateFiles(paths.state).slots, commit)
+  const prepared = await readJson<Prepared>(join(slot, 'prepared.json'))
+  if (!prepared)
+    throw new InstallError(`${short(commit)} 没有准备好的目录`)
+  await host.installRaycast(join(slot, 'source', 'raycast'), paths.raycastDir, join(slot, 'raycast-install.log'))
+  await requireRaycastMatches(prepared.raycast, paths.raycastDir)
 }
+
+// --- after the change ------------------------------------------------------------------------------
 
 async function savePicture(paths: ReleasePaths, host: ReleaseHost, commit: string | null): Promise<string> {
   try {
@@ -532,116 +462,16 @@ async function applyChoices(host: ReleaseHost, switches: Record<string, SwitchCh
   return false
 }
 
-// --- the change itself -----------------------------------------------------------------------------
-
-interface Change {
-  paths: ReleasePaths
-  host: ReleaseHost
-  log: Logger
-  commit: string | null
-  /** Places the new files. AIRI is closed while it runs. */
-  place: () => Promise<void>
-  record: InstallEntry | undefined
-}
-
-async function waitClosed(host: ReleaseHost, userData: string): Promise<void> {
-  for (let look = 0; look < 25; look++) {
-    if ((await host.probe(userData)).state === 'closed')
-      return
-    await host.sleep(1000)
-  }
-  throw new InstallError('请 AIRI 退出后它还开着。这次什么都没有改，请看看它有没有弹窗。')
-}
-
-/**
- * Backs up, closes AIRI when it runs, places the files, and puts everything back when that fails.
- * AIRI stays closed on return when it was closed on entry.
- */
-async function changeInstalled(change: Change): Promise<{ backup: string, previousCommit: string | null, wasRunning: boolean, expected: string[] }> {
-  const { paths, host, log, place, record, commit } = change
-  const target: QuietTarget = { userData: paths.userData, appBundle: paths.appBundle }
-  await assertTargets(paths)
-  const state = await host.probe(paths.userData)
-  if (state.state === 'unknown')
-    throw new InstallError(`无法确认 AIRI 是否开着（${state.reason}），这次什么都没有改。`)
-  const wasRunning = state.state === 'running'
-  await host.checkQuiet(target, wasRunning)
-  // The parts that the version that runs has up are those that the new one has to bring up.
-  const expected = wasRunning ? await host.partsUp() : []
-  if (!expected)
-    throw new InstallError('读不到现在起来了哪些部分（她可能刚好停了）。这次什么都没有改。')
-  const backup = await makeBackup(paths, host, record)
-  log.info(`已备份到 ${backup.directory}`)
-  if (wasRunning) {
-    await host.quitWhenQuiet(target)
-    await waitClosed(host, paths.userData)
-  }
-
-  const { pending } = stateFiles(paths.state)
-  let touched = false
-  try {
-    await saveConfig(paths, backup)
-    await writeJson(pending, { commit, backup: backup.directory, startedAt: host.now().toISOString() } satisfies Pending)
-    touched = true
-    await place()
-  }
-  catch (error) {
-    if (touched) {
-      try {
-        await restoreExactly(paths, backup)
-      }
-      catch (restoreError) {
-        throw new InstallError(`换到一半失败（${message(error)}），自动退回也失败了（${message(restoreError)}）。AIRI 先不要打开。备份在 ${backup.directory}，查明原因后运行 rollback。`)
-      }
-      await rm(pending, { force: true })
-    }
-    if (wasRunning)
-      await host.startAiri(target)
-    throw new InstallError(`换到一半失败，已退回原来的版本：${message(error)}`)
-  }
-  return { backup: backup.directory, previousCommit: backup.meta.commit, wasRunning, expected }
-}
-
-/** Starts AIRI again and checks what can only be checked with it running. It returns the entry with the results. */
-async function afterChange(
-  paths: ReleasePaths,
-  host: ReleaseHost,
-  entry: InstallEntry,
-  wasRunning: boolean,
-  expected: string[],
-): Promise<{ entry: InstallEntry, ok: boolean }> {
-  if (!wasRunning) {
-    return {
-      entry: { ...entry, ...(entry.switches ? { switchesApplied: false } : {}), takeover: '没核对：换的时候 AIRI 没开着', picture: '没存：AIRI 没开着' },
-      ok: true,
-    }
-  }
-  let takeover: { ok: boolean, text: string }
-  try {
-    await host.startAiri({ userData: paths.userData, appBundle: paths.appBundle })
-    takeover = await waitTakeover(host, expected)
-    // The socket is the same for every profile, so also look that it is this profile that runs.
-    if (takeover.ok && (await host.probe(paths.userData)).state !== 'running')
-      takeover = { ok: false, text: `AIRI 没有用 ${paths.userData} 打开` }
-  }
-  catch (error) {
-    takeover = { ok: false, text: `AIRI 没有打开：${message(error)}` }
-  }
-  const applied = entry.switches ? { switchesApplied: takeover.ok && await applyChoices(host, entry.switches) } : {}
-  const picture = takeover.ok ? await savePicture(paths, host, entry.commit) : '没存：有部分没起来'
-  return { entry: { ...entry, ...applied, takeover: takeover.text, picture }, ok: takeover.ok }
-}
-
 async function writeHistory(state: string, line: Record<string, unknown>): Promise<void> {
   await appendFile(stateFiles(state).history, `${JSON.stringify(line)}\n`, { mode: 0o600 })
 }
 
-async function readRecord(state: string): Promise<InstallEntry | undefined> {
-  return (await readJson<{ current?: InstallEntry }>(stateFiles(state).record))?.current
+async function readRecord(state: string): Promise<RecordFile> {
+  return await readJson<RecordFile>(stateFiles(state).record) ?? {}
 }
 
 function report(log: Logger, entry: InstallEntry): void {
-  log.info(`现在装的是 ${short(entry.commit)}。${entry.takeover ?? ''}`)
+  log.info(`现在装的是 ${short(entry.commit)}。`)
   log.info(`她窗口的图：${entry.picture}`)
   if (entry.switches) {
     const list = Object.entries(entry.switches).map(([key, choice]) => `${key}=${choice}`).join('、')
@@ -652,19 +482,43 @@ function report(log: Logger, entry: InstallEntry): void {
   }
 }
 
-/** Saves the entry at once, then the results of the checks with AIRI running. */
-async function finishChange(options: Common, entry: InstallEntry, wasRunning: boolean, expected: string[]): Promise<InstallEntry> {
-  const { paths, host, log } = options
+/** The new version is in place. Writes it down, then does what is left: Raycast, the switches, and a picture. */
+async function finishChange({ paths, host, log }: Common, entry: InstallEntry, running: boolean): Promise<InstallEntry> {
   const files = stateFiles(paths.state)
-  await writeJson(files.record, { current: entry })
-  await rm(files.pending, { force: true })
-  const done = await afterChange(paths, host, entry, wasRunning, expected)
-  await writeJson(files.record, { current: done.entry })
-  await writeHistory(paths.state, { at: done.entry.installedAt, result: done.ok ? 'done' : 'check-failed', ...done.entry })
-  report(log, done.entry)
-  if (!done.ok)
-    throw new InstallError(`文件已经换上，但换完的核对没过：${done.entry.takeover}。没有自动退回；要回上一版运行 rollback。`)
-  return done.entry
+  const record = await readRecord(paths.state)
+  const previous = record.current && record.current.commit !== entry.commit ? record.current : record.previous
+  await writeJson(files.record, { current: entry, previous })
+  await writeHistory(paths.state, { at: entry.installedAt, result: 'done', ...entry })
+
+  let failed: string | undefined
+  if (entry.commit) {
+    try {
+      await placeRaycast(paths, host, entry.commit)
+    }
+    catch (error) {
+      failed = message(error)
+    }
+  }
+  const done: InstallEntry = {
+    ...entry,
+    ...(entry.switches ? { switchesApplied: running && await applyChoices(host, entry.switches) } : {}),
+    picture: running ? await savePicture(paths, host, entry.commit) : '没存：AIRI 没开着',
+  }
+  await writeJson(files.record, { current: done, previous })
+  report(log, done)
+  if (failed)
+    throw new InstallError(`夏目已经换好，Raycast 扩展没装上：${failed}\n再运行一次 switch 只会补装它。`)
+  return done
+}
+
+async function recorded<T>(options: Common, action: string, commit: string | null, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  }
+  catch (error) {
+    await writeHistory(options.paths.state, { at: options.host.now().toISOString(), action, commit, result: 'failed', error: message(error) })
+    throw error
+  }
 }
 
 // --- switch ----------------------------------------------------------------------------------------
@@ -673,8 +527,6 @@ export async function switchRelease(options: SwitchOptions): Promise<InstallEntr
   const { repo, commit, paths, host, log, switches } = options
   requireFullCommit(commit)
   return withLock(paths.state, async () => {
-    if (await lstatOrUndefined(stateFiles(paths.state).pending))
-      throw new InstallError('上次换到一半被打断了。先运行 rollback，再装。')
     const slot = join(stateFiles(paths.state).slots, commit)
     const prepared = await verifyPrepared(slot, commit)
     await requireOnDev(repo, commit)
@@ -684,106 +536,96 @@ export async function switchRelease(options: SwitchOptions): Promise<InstallEntr
     if (!testRun.passed && !options.ownerApprovedSkipTests)
       throw new InstallError(`没有这个提交全套通过的记录（${testRun.reason}），没有装。只有主人同意跳过时，才加 --owner-approved-skip-tests。`)
     await requireChoices(repo, commit, switches)
+    await assertTargets(paths)
 
-    const source = join(slot, 'source')
-    const record = await readRecord(paths.state)
-    const { installPath } = hostPaths(paths.userData)
-    const dist = join(source, 'dist', 'natsume')
-    let changed: Awaited<ReturnType<typeof changeInstalled>>
-    try {
-      changed = await changeInstalled({
-        paths,
-        host,
-        log,
-        commit,
-        record,
-        place: async () => {
-          await installExtension({
-            userData: paths.userData,
-            sourceDir: dist,
-            appBundle: paths.appBundle,
-            coreMode: 'require',
-            createUserData: options.createUserData ?? false,
-            probe: host.probe,
-            log,
-          })
-          const differ = missingOrChanged(prepared.dist, await hashTree(installPath))
-          if (differ.length > 0)
-            throw new InstallError(`装好的扩展和准备好的对不上：${differ.slice(0, 5).join('、')}。`)
-          await host.installRaycast(join(source, 'raycast'), paths.raycastDir, join(slot, 'raycast-install.log'))
-          await requireRaycastMatches(prepared.raycast, paths.raycastDir)
-        },
-      })
-    }
-    catch (error) {
-      await writeHistory(paths.state, { at: host.now().toISOString(), action: 'switch', commit, result: 'failed', error: message(error) })
-      throw error
+    const running = await isRunning(host, paths.userData)
+    const installed = await installedVersion(paths.userData)
+    const source = join(slot, 'source', 'dist', 'natsume')
+    // The same commit that is installed whole needs only the rest: Raycast and the switches.
+    const there = installed?.commit === commit && missingOrChanged(prepared.dist, await hashTree(installed.folder)).length === 0
+    const verify = async (entryFile: string): Promise<void> => {
+      const differ = missingOrChanged(prepared.dist, await hashTree(dirname(entryFile)))
+      if (differ.length > 0)
+        throw new InstallError(`装好的扩展和准备好的对不上：${differ.slice(0, 5).join('、')}。`)
+      await host.checkEntry(paths.appBundle, entryFile)
     }
 
-    const entry: InstallEntry = {
+    await recorded(options, 'switch', commit, async () => {
+      if (there)
+        return
+      if (!running) {
+        await installExtension({
+          userData: paths.userData,
+          sourceDir: source,
+          appBundle: paths.appBundle,
+          coreMode: 'require',
+          createUserData: options.createUserData ?? false,
+          probe: host.probe,
+          checkEntry: verify,
+          log,
+        })
+        return
+      }
+      const installPath = await requireLive(paths, host, appVersion)
+      const { name } = await addVersion({ installPath, sourceDir: source, appBundle: paths.appBundle, coreMode: 'require', log })
+      await changeRunning(realDisk, host, installPath, name, verify)
+    })
+
+    return finishChange(options, {
       commit,
       installedAt: host.now().toISOString(),
       action: 'switch',
       testsSkipped: !testRun.passed,
       ...(testRun.passed ? { testRun: testRun.url } : {}),
       appVersion,
-      // Installing the same commit again keeps the older version as the one to go back to.
-      backup: changed.previousCommit === commit && record?.backup ? record.backup : changed.backup,
       ...(Object.keys(switches).length > 0 ? { switches } : {}),
-    }
-    return finishChange(options, entry, changed.wasRunning, changed.expected)
+    }, running)
   })
 }
 
 // --- rollback --------------------------------------------------------------------------------------
 
+/** Names the version before in the manifest again. Nothing is copied: it is still there. */
 export async function rollbackRelease(options: Common): Promise<InstallEntry> {
-  const { paths, host, log } = options
+  const { paths, host } = options
   return withLock(paths.state, async () => {
-    const files = stateFiles(paths.state)
-    const record = await readRecord(paths.state)
-    const pending = await readJson<Pending>(files.pending)
-    const from = pending?.backup ?? record?.backup
-    if (!from)
-      throw new InstallError('没有上一版可退回：装机记录里没有备份。')
-    const meta = await readJson<BackupMeta>(join(from, 'meta.json'))
-    if (!meta)
-      throw new InstallError(`没有上一版可退回：备份 ${from} 不在了。`)
-    if (!meta.had.extension) {
-      // Nothing to go back to. An interrupted first install must still be able to run again.
-      await rm(files.pending, { force: true })
-      throw new InstallError('没有上一版可退回：上次是第一次装，之前没有夏目。要卸载运行 npm run uninstall:extension。')
-    }
-    await assertNotLink(from)
-    const saved = join(from, 'extension')
-    const { manifest } = await inspectExtensionFolder(saved)
-    const appVersion = await requireAppVersion(host, paths.appBundle, manifest.engines.airi)
-    await requireSpace(host, [paths.state, paths.userData], SWITCH_FREE_BYTES)
-
-    const changed = await changeInstalled({
-      paths,
-      host,
-      log,
-      commit: meta.commit,
-      record,
-      // AIRI has run since the backup, so only the entry of this extension goes into its config.
-      place: async () => {
-        await installExtension({ userData: paths.userData, sourceDir: saved, appBundle: paths.appBundle, coreMode: 'skip', probe: host.probe, log })
-        await restoreFolder(meta.had.raycast ? join(from, 'raycast') : undefined, paths.raycastDir, join(from, `replaced-raycast-${timeStamp(host.now())}`))
-      },
+    await assertTargets(paths)
+    const { installPath } = hostPaths(paths.userData)
+    const { current, previous } = await versions(realDisk, installPath)
+    if (previous === undefined || previous === current)
+      throw new InstallError('没有上一版可退回。要卸载运行 npm run uninstall:extension。')
+    const text = (await realDisk.read(join(installPath, PREVIOUS_FILE)))!
+    const folder = join(installPath, previous)
+    const commit = await stampOf(realDisk, folder) ?? null
+    const { engines } = JSON.parse(text) as { engines: { airi: string } }
+    const appVersion = await requireAppVersion(host, paths.appBundle, engines.airi)
+    const running = await isRunning(host, paths.userData)
+    await recorded(options, 'rollback', commit, async () => {
+      await host.checkEntry(paths.appBundle, join(folder, 'main.mjs'))
+      if (running)
+        await changeBack(realDisk, host, await requireLive(paths, host, appVersion))
+      else
+        await changeBack(realDisk, undefined, installPath)
     })
-
-    const entry: InstallEntry = {
-      commit: meta.commit,
+    const record = await readRecord(paths.state)
+    return finishChange(options, {
+      commit,
       installedAt: host.now().toISOString(),
       action: 'rollback',
-      testsSkipped: meta.testsSkipped,
+      testsSkipped: record.previous?.commit === commit ? record.previous.testsSkipped : false,
       appVersion,
-      ...(meta.parent ? { backup: meta.parent } : {}),
-      replaced: changed.backup,
-    }
-    return finishChange(options, entry, changed.wasRunning, changed.expected)
+    }, running)
   })
+}
+
+// --- restart ---------------------------------------------------------------------------------------
+
+/** Quits AIRI and opens it again, now. For a new official app: you choose the time. */
+export async function restartRelease({ paths, host, log }: Common): Promise<void> {
+  await host.restartAiri()
+  const installed = await installedVersion(paths.userData)
+  const up = !!installed && await waitUp(host, await realpath(hostPaths(paths.userData).installPath), installed.name, [])
+  log.info(up ? 'AIRI 已经重开，夏目回来了。' : 'AIRI 已经重开，夏目没有回话。')
 }
 
 // --- status ----------------------------------------------------------------------------------------
@@ -791,36 +633,32 @@ export async function rollbackRelease(options: Common): Promise<InstallEntry> {
 /** The lines of `status`. It reads only. */
 export async function releaseStatus(paths: Pick<ReleasePaths, 'state' | 'userData'>): Promise<string[]> {
   const files = stateFiles(paths.state)
-  const record = await readRecord(paths.state)
-  const stamp = await stampOf(hostPaths(paths.userData).installPath)
-  const installed = await lstatOrUndefined(hostPaths(paths.userData).installPath)
+  const record = (await readRecord(paths.state)).current
+  const installed = await installedVersion(paths.userData)
   const lines: string[] = []
-  if (await lstatOrUndefined(files.pending))
-    lines.push('注意：上次换到一半被打断了。先运行 rollback。')
-  if (!installed)
+  if (!installed) {
     lines.push('现在没有装夏目。')
-  if (!record) {
-    if (installed)
-      lines.push(`现在装的提交：${stamp ?? '未记录'}（这台机器上没有装机记录）`)
   }
   else {
-    const previous = record.backup ? await readJson<BackupMeta>(join(record.backup, 'meta.json')) : undefined
-    lines.push(
-      `现在装的提交：${record.commit ?? '未记录（装机工具之前装的）'}`,
-      `装机时间：${record.installedAt}（${record.action === 'rollback' ? '退回' : '换上'}）`,
-      `跳过测试：${record.testsSkipped ? '是（主人同意）' : '否'}`,
-      `官方 AIRI：${record.appVersion}`,
-      previous?.had.extension ? `上一版：${previous.commit ?? '未记录提交'}` : '上一版：没有',
-      previous?.had.extension ? `备份在：${record.backup}` : '备份在：没有可退回的备份',
-    )
-    if (record.takeover)
-      lines.push(`换完核对：${record.takeover}`)
-    if (record.picture)
-      lines.push(`她窗口的图：${record.picture}`)
-    if (record.switches)
-      lines.push(`开关：${Object.entries(record.switches).map(([key, choice]) => `${key}=${choice}`).join('、')}${record.switchesApplied ? '' : '（没有写进设置）'}`)
-    if (installed && (stamp ?? null) !== record.commit)
-      lines.push(`注意：装着的文件是 ${stamp ?? '没带提交号的版本'}，和记录对不上，可能在别处装过。`)
+    // The manifest says what is installed. The record only adds when and how.
+    const { installPath } = hostPaths(paths.userData)
+    const { previous } = await versions(realDisk, installPath)
+    const before = previous === undefined || previous === installed.name ? undefined : await stampOf(realDisk, join(installPath, previous)) ?? '未记录提交'
+    lines.push(`现在装的提交：${installed.commit ?? '未记录'}`, `上一版：${before ?? '没有'}`)
+    if (record && record.commit === installed.commit) {
+      lines.push(
+        `装机时间：${record.installedAt}（${record.action === 'rollback' ? '退回' : '换上'}）`,
+        `跳过测试：${record.testsSkipped ? '是（主人同意）' : '否'}`,
+        `官方 AIRI：${record.appVersion}`,
+      )
+      if (record.picture)
+        lines.push(`她窗口的图：${record.picture}`)
+      if (record.switches)
+        lines.push(`开关：${Object.entries(record.switches).map(([key, choice]) => `${key}=${choice}`).join('、')}${record.switchesApplied ? '' : '（没有写进设置）'}`)
+    }
+    else {
+      lines.push('注意：装机记录和装着的版本对不上（换到一半被打断过，或在别处装过）。')
+    }
   }
   const slots = await readdir(files.slots).catch(() => [])
   const ready: string[] = []

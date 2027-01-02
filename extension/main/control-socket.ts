@@ -38,10 +38,10 @@ export interface ControlSocketOptions {
   /** Answers `falls`. Without it the list is empty. */
   readFalls?: () => readonly FallEntry[]
   /**
-   * Answers `status`: whether she is busy, and `parts`, the parts of her work that run now. A word about the
-   * microphone, a meeting, or a game is left out while the part that sees it does not run.
+   * Answers `status`: the folder of this version, `parts`, the parts of her work that run now, and whether she
+   * talks or listens. `dictating` is left out while listening does not run.
    */
-  readStatus?: () => Readonly<Record<string, boolean | readonly string[]>>
+  readStatus?: () => Readonly<Record<string, boolean | string | readonly string[]>>
   /** Answers `stage-process`: the process id of her page, when she has one. */
   readStageProcess?: () => number | undefined
   /** Goes with the answer of `stage-process`: her background processes, by id and name. */

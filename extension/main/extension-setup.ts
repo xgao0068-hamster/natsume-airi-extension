@@ -4,6 +4,7 @@ import type { Logger } from './ports'
 import { createElectronDeps } from './electron-adapter'
 import { logLine, errorName, systemClock } from './ports'
 import { localLog } from './local-log'
+import { placeNative } from './native'
 import { LayerHost } from './revive'
 
 type Electron = typeof ElectronModule
@@ -84,6 +85,7 @@ export async function startMainLayer(options: SetupOptions): Promise<void> {
 
     // The host awaits subscription disposal. Never cancel or retry an Electron quit.
     log?.save(logLine('extension-start'))
+    await placeNative(options.extensionDir)
     const deps = createElectronDeps(electron, { extensionDir: options.extensionDir })
     host = new LayerHost({ ...deps, clock: systemClock, logger })
     registry[REGISTRY_KEY] = cleanup

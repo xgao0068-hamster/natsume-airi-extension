@@ -13,6 +13,9 @@ import { raycastUse } from './usage'
 import { MENU_QUIET } from './main-layer-types'
 import { MainLayerOfficial } from './main-layer-official'
 
+/** How long after `swap` a stop is the one of the next version. The official app reloads within a second. */
+export const SWAP_MS = 10_000
+
 /** The commands, being quiet, and being shown or hidden. */
 export abstract class MainLayerCommands extends MainLayerOfficial {
   /**
@@ -62,6 +65,11 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
    * window that still loads is kept: the page gets it, or its effect, when it is ready.
    */
   protected handleCommand(command: ControlCommand): boolean | SilentReason | FacingRefusal | ShowBlocked {
+    // The next version stops this one in a moment. A script that ends here must not make a later stop one of these.
+    if (command.type === 'swap') {
+      this.swapUntil = this.deps.clock.now() + SWAP_MS
+      return true
+    }
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return false
@@ -193,6 +201,7 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
       case 'setting-set':
       case 'open-settings':
       case 'used':
+      case 'swap':
         return
       case 'open-chat':
         void this.openChat()

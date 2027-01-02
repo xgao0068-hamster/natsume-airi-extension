@@ -11,11 +11,12 @@ import type * as ElectronModule from 'electron'
 import { execFile, spawn } from 'node:child_process'
 import { access, mkdir, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 import { LineBuffer } from '../main/line-buffer'
+import { nativeFolder } from '../shared/native'
 import { classifyHttpError, fishEngine, keychainKey, soundExists, sovitsEngine } from './engines'
 import { Japanese } from './ja'
 import { voiceInboundChannel } from './messages'
@@ -159,7 +160,7 @@ async function launchSovits(command: { python: string, args: string[], cwd: stri
 
 if (process.parentPort) {
   const port = process.parentPort as unknown as VoicePort
-  const player = fileURLToPath(new URL('./natsume-play', import.meta.url))
+  const player = join(nativeFolder(dirname(fileURLToPath(import.meta.url))), 'natsume-play')
   // The process listens at once, so that the settings sent at its start are not lost. The network comes later.
   const network = electronHttp()
   network.catch(() => {})

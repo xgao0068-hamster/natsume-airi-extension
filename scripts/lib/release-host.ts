@@ -1,17 +1,28 @@
-/** The `ReleaseHost` of a real Mac. Its rules are in `release.ts` and `release-control.ts`. */
-import type { Machine, QuietPaths } from './release-control'
+/** The `ReleaseHost` of a real Mac. Its rules are in `release.ts` and `versions.ts`. */
 import type { ReleaseHost, ReleasePaths, TestRun } from './release'
+import type { RunningState } from './running'
+import type { Status } from './versions'
 
 import { execFile, spawn } from 'node:child_process'
 import { open, readFile, rm, statfs } from 'node:fs/promises'
+import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import process from 'node:process'
+import { pathToFileURL } from 'node:url'
 
+import { EXTENSION_ID } from '../../extension/shared/identity'
 import { InstallError } from './install'
-import { askControl, checkQuiet, partsUp, quitWhenQuiet } from './release-control'
 import { detectAiriRunning } from './running'
 
 const WORKFLOW = 'ci.yml'
+const REPLY_LIMIT = 16 * 1024 * 1024
+/** How long AIRI may take to quit: this many looks, one second apart. */
+const QUIT_LOOKS = 30
+const ENTRY_OK = 'natsume-entry-ok'
+/** Run by the Electron of the official app as plain Node. It looks for what the extension host looks for. */
+const IMPORT_ENTRY = `const m = await import(process.argv[1]); const x = m.default ?? m; if (x?.id === '${EXTENSION_ID}' && typeof x.setup === 'function') console.log('${ENTRY_OK}'); process.exit(0)`
+/** Asks each running AIRI to quit, as its menu does. */
+const QUIT_AIRI = 'ObjC.import("AppKit"); const a = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("ai.moeru.airi"); for (let i = 0; i < a.count; i++) a.objectAtIndex(i).terminate'
 
 interface Finished {
   status: number
@@ -88,41 +99,97 @@ export async function lookUpTestRun(run: (command: string, args: string[]) => Pr
   return { passed: false, reason: `查不到 GitHub：${result.stderr.trim().split('\n')[0] || 'gh 没有回答'}` }
 }
 
-export function createMacHost(paths: ReleasePaths, home: string): ReleaseHost {
-  const machine: Machine = {
-    run: (command, args) => runProgram(command, args, 10_000),
-    sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-    now: () => Date.now(),
-    isPidAlive: (pid) => {
+/** One line to the control socket and the answer line that is ok. `undefined` when there is none. */
+export function askControl(socketPath: string, command: Record<string, unknown>, timeoutMs = 3200): Promise<Record<string, unknown> | undefined> {
+  return new Promise((resolve) => {
+    const socket = createConnection(socketPath)
+    let buffer = ''
+    const finish = (value?: Record<string, unknown>): void => {
+      clearTimeout(timer)
+      socket.destroy()
+      resolve(value)
+    }
+    const timer = setTimeout(() => finish(), timeoutMs)
+    socket.setEncoding('utf8')
+    socket.once('connect', () => socket.write(`${JSON.stringify({ v: 1, ...command })}\n`))
+    socket.on('error', () => finish())
+    socket.on('close', () => finish())
+    socket.on('data', (data) => {
+      buffer += data
+      if (buffer.length > REPLY_LIMIT)
+        return finish()
+      const end = buffer.indexOf('\n')
+      if (end < 0)
+        return
       try {
-        process.kill(pid, 0)
-        return true
+        const reply = JSON.parse(buffer.slice(0, end)) as Record<string, unknown>
+        finish(reply.v === 1 && reply.ok === true ? reply : undefined)
       }
-      catch (error) {
-        return error instanceof Error && 'code' in error && error.code === 'EPERM'
+      catch {
+        finish()
       }
-    },
-    uid: process.getuid?.() ?? -1,
+    })
+  })
+}
+
+export async function readStatus(socketPath: string): Promise<Status | undefined> {
+  const reply = await askControl(socketPath, { type: 'status' })
+  if (!reply || !Array.isArray(reply.parts))
+    return undefined
+  return {
+    ...(typeof reply.folder === 'string' ? { folder: reply.folder } : {}),
+    parts: reply.parts.map(String),
+    speaking: reply.speaking === true,
+    dictating: reply.dictating === true,
   }
+}
+
+/** `node` is the program of the official app. Without the marker, the new version is not taken. */
+export async function checkEntry(node: string, entryFile: string): Promise<void> {
+  const result = await new Promise<Finished>((resolve) => {
+    execFile(node, ['--input-type=module', '-e', IMPORT_ENTRY, pathToFileURL(entryFile).href], { timeout: 30_000, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, (error, stdout, stderr) => {
+      resolve({ status: error ? -1 : 0, stdout, stderr })
+    })
+  })
+  if (!result.stdout.split('\n').includes(ENTRY_OK))
+    throw new InstallError(`新版的入口导入不了，没有换。${result.stderr.trim().split('\n').slice(-8).join('\n')}`)
+}
+
+/** Quits AIRI, waits until this profile is closed, and opens it again. */
+export async function restartAiri(
+  steps: { quit: () => Promise<void>, open: () => Promise<void>, probe: () => Promise<RunningState>, sleep: (ms: number) => Promise<void> },
+): Promise<void> {
+  await steps.quit()
+  for (let look = 0; (await steps.probe()).state !== 'closed'; look++) {
+    if (look >= QUIT_LOOKS)
+      throw new InstallError('请 AIRI 退出后它还开着。请看看它有没有弹窗，自己退出再打开。')
+    await steps.sleep(1000)
+  }
+  await steps.open()
+}
+
+export function createMacHost(paths: ReleasePaths, home: string): ReleaseHost {
+  const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
   const socketPath = join(paths.supportDir, 'natsume.sock')
-  const quietPaths: QuietPaths = { socketPath, raycastDir: paths.raycastDir, home, appBundle: paths.appBundle, userData: paths.userData }
+  /** A value of the `Info.plist` of the official app. */
+  const appInfo = async (appBundle: string, key: string): Promise<string> => {
+    const result = await runProgram('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, join(appBundle, 'Contents', 'Info.plist')])
+    if (result.status !== 0 || !result.stdout.trim())
+      throw new InstallError(`读不到 ${appBundle} 的 ${key}。`)
+    return result.stdout.trim()
+  }
   const defaultUserData = join(home, 'Library', 'Application Support', 'ai.moeru.airi')
   const defaultRaycastDir = join(home, '.config', 'raycast', 'extensions', 'natsume')
 
   return {
     now: () => new Date(),
-    sleep: machine.sleep,
+    sleep,
     nodeVersion: process.versions.node,
     freeBytes: async (directory) => {
       const space = await statfs(directory)
       return space.bavail * space.bsize
     },
-    appVersion: async (appBundle) => {
-      const result = await runProgram('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', join(appBundle, 'Contents', 'Info.plist')])
-      if (result.status !== 0 || !result.stdout.trim())
-        throw new InstallError(`读不到 ${appBundle} 的版本号。`)
-      return result.stdout.trim()
-    },
+    appVersion: appBundle => appInfo(appBundle, 'CFBundleShortVersionString'),
     probe: userData => detectAiriRunning(userData),
     testRun: async (repo, commit) => {
       const slug = repositorySlug((await runProgram('git', ['-C', repo, 'remote', 'get-url', 'origin'])).stdout)
@@ -158,17 +225,22 @@ export function createMacHost(paths: ReleasePaths, home: string): ReleaseHost {
       if (/cannot notify Raycast/i.test(await readFile(logFile, 'utf8')))
         throw new InstallError(`Raycast 没有收到更新。日志在 ${logFile}`)
     },
-    checkQuiet: async (_target, running) => {
-      await checkQuiet(machine, quietPaths, running)
-    },
-    quitWhenQuiet: () => quitWhenQuiet(machine, quietPaths),
-    startAiri: async (target) => {
-      const profile = target.userData === defaultUserData ? [] : ['--args', `--user-data-dir=${target.userData}`]
-      const result = await runProgram('/usr/bin/open', ['-g', ...(profile.length > 0 ? ['-n'] : []), '-a', target.appBundle, ...profile])
-      if (result.status !== 0)
-        throw new InstallError('open 命令没能打开 AIRI。')
-    },
-    partsUp: () => partsUp(socketPath),
+    checkEntry: async (appBundle, entryFile) => checkEntry(join(appBundle, 'Contents', 'MacOS', await appInfo(appBundle, 'CFBundleExecutable')), entryFile),
+    status: () => readStatus(socketPath),
+    swapping: async () => await askControl(socketPath, { type: 'swap' }) !== undefined,
+    restartAiri: () => restartAiri({
+      sleep,
+      probe: () => detectAiriRunning(paths.userData),
+      quit: async () => {
+        await runProgram('/usr/bin/osascript', ['-l', 'JavaScript', '-e', QUIT_AIRI])
+      },
+      open: async () => {
+        const profile = paths.userData === defaultUserData ? [] : ['--args', `--user-data-dir=${paths.userData}`]
+        const result = await runProgram('/usr/bin/open', ['-g', ...(profile.length > 0 ? ['-n'] : []), '-a', paths.appBundle, ...profile])
+        if (result.status !== 0)
+          throw new InstallError('open 命令没能打开 AIRI。')
+      },
+    }),
     applySettings: async values => await askControl(socketPath, { type: 'setting-set', values }) !== undefined,
     snapshot: async () => {
       const reply = await askControl(socketPath, { type: 'snapshot' }, 10_000)

@@ -150,6 +150,8 @@ export class MainLayer extends MainLayerParts {
       const assets = await this.deps.checkAssets()
       if (!assets.stage) {
         logger.warn(logLine('stage-assets-missing'))
+        // The version before may have left the official window hidden for this one.
+        this.hider.restore()
         return { started: false, reason: 'stage-missing' }
       }
       if (!assets.body)
@@ -213,8 +215,12 @@ export class MainLayer extends MainLayerParts {
     // Before the control socket closes, so that each sender is told whether its question went out.
     this.asks.dispose()
     this.statsAsk?.()
-    // The official window comes back first, so the desktop never has no character.
-    this.hider.restore()
+    // The official window comes back first, so the desktop never has no character. When the next version
+    // follows at once, it stays hidden instead: showing it would also make the official app hide its chat.
+    if (this.deps.clock.now() < this.swapUntil)
+      this.hider.handOver()
+    else
+      this.hider.restore()
     this.clearTimer(this.stageReadyTimer)
     this.clearTimer(this.officialTimer)
     this.clearTimer(this.blindTimer)
@@ -638,12 +644,12 @@ export class MainLayer extends MainLayerParts {
     }
   }
 
-  /** The answer of `status`: whether now is a bad time to restart AIRI, and which parts run. */
-  private status(): Record<string, boolean | string[]> {
+  /** The answer of `status`: where this version is, which parts run, and whether she talks or listens. */
+  private status(): Record<string, boolean | string | string[]> {
     const desk = this.desk?.taken() ?? []
-    const seen = this.desk?.states()
     const heard = this.listen?.taken().length ? this.listen.state() : undefined
     return {
+      ...(this.deps.installFolder ? { folder: this.deps.installFolder } : {}),
       parts: [
         ...this.speech?.taken() ?? [],
         ...(this.choiceTaken ? ['choice'] : []),
@@ -653,10 +659,7 @@ export class MainLayer extends MainLayerParts {
         ...(this.menuOwned(desk) ? ['menu-own'] : []),
       ],
       speaking: this.speech?.speaking === true || this.speechSource !== undefined,
-      // Without the part that sees it, nothing is said: the installer does not take that for "no".
-      ...(heard ? { dictating: heard.busy || heard.phase !== 'idle' || this.speech?.recording === true, mic: heard.mic } : {}),
-      ...(desk.includes('meeting') ? { meeting: seen?.meeting === true || this.speech?.inMeeting === true || this.quietReasons.has('meeting') } : {}),
-      ...(desk.includes('game') ? { game: seen?.game === true || this.inGame } : {}),
+      ...(heard ? { dictating: heard.busy || heard.phase !== 'idle' || this.speech?.recording === true } : {}),
     }
   }
 

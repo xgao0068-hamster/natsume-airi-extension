@@ -110,13 +110,13 @@ describe('speech upgrades', () => {
     async (name) => {
       const f = await fixture()
       await withSpeech(f.sourceDir)
-      const { installPath, configPath } = await installExtension(f.options())
+      const { versionFolder, configPath } = await installExtension(f.options())
       const before = await readFile(configPath)
       await writeText(join(f.sourceDir, 'main.mjs'), 'new version')
       await unlink(join(f.sourceDir, name))
       await expect(installExtension(f.options())).rejects.toThrow(name)
-      expect(await readFile(join(installPath, 'main.mjs'), 'utf8')).not.toBe('new version')
-      expect(await readFile(join(installPath, name), 'utf8')).toBeTruthy()
+      expect(await readFile(join(versionFolder, 'main.mjs'), 'utf8')).not.toBe('new version')
+      expect(await readFile(join(versionFolder, name), 'utf8')).toBeTruthy()
       expect(await readFile(configPath)).toEqual(before)
       expect(await readdir(join(f.userData, 'extensions', 'v1', '.imports'))).toEqual([])
     },
@@ -124,28 +124,29 @@ describe('speech upgrades', () => {
 
   it.each([true, false])('refuses a speech-free upgrade over an installation with legacy=%s', async (legacy) => {
     const f = await fixture()
-    const { installPath } = await installExtension(f.options())
+    const { versionFolder } = await installExtension(f.options())
     if (legacy) {
-      await withSpeech(installPath)
-      await unlink(join(installPath, 'capabilities.json'))
+      await withSpeech(versionFolder)
+      await unlink(join(versionFolder, 'capabilities.json'))
     }
     else {
       // A declared installation stays protected even if its helpers are already missing.
-      await writeText(join(installPath, 'capabilities.json'), '{"speech":true}')
+      await writeText(join(versionFolder, 'capabilities.json'), '{"speech":true}')
     }
     await writeText(join(f.sourceDir, 'main.mjs'), 'new version')
     await expect(installExtension(f.options())).rejects.toThrow('听写')
-    expect(await readFile(join(installPath, 'main.mjs'), 'utf8')).not.toBe('new version')
+    expect(await readFile(join(versionFolder, 'main.mjs'), 'utf8')).not.toBe('new version')
   })
 
   it('allows a complete speech upgrade over a legacy package', async () => {
     const f = await fixture()
     await withSpeech(f.sourceDir)
-    const { installPath } = await installExtension(f.options())
-    await unlink(join(installPath, 'capabilities.json'))
+    const { versionFolder } = await installExtension(f.options())
+    await unlink(join(versionFolder, 'capabilities.json'))
     await writeText(join(f.sourceDir, 'main.mjs'), 'new version')
-    await expect(installExtension(f.options())).resolves.toMatchObject({ replacedPrevious: true })
-    expect(await readFile(join(installPath, 'main.mjs'), 'utf8')).toBe('new version')
+    const upgraded = await installExtension(f.options())
+    expect(upgraded.replacedPrevious).toBe(true)
+    expect(await readFile(join(upgraded.versionFolder, 'main.mjs'), 'utf8')).toBe('new version')
   })
 
   it('rejects non-executable helpers and empty libraries before first install', async () => {
@@ -175,10 +176,13 @@ describe('install', () => {
     const f = await fixture()
     const report = await installExtension(f.options())
     expect(report.installPath).toBe(join(f.userData, 'extensions', 'v1', 'natsume'))
-    expect((await readdir(report.installPath)).sort()).toEqual(['capabilities.json', 'extension.airi.json', 'main.mjs'])
+    expect((await readdir(report.installPath)).sort()).toEqual(['extension.airi.json', 'local'])
+    expect((await readdir(report.versionFolder)).sort()).toEqual(['capabilities.json', 'extension.airi.json', 'main.mjs'])
+    const manifest = JSON.parse(await readFile(join(report.installPath, 'extension.airi.json'), 'utf8')) as { entrypoints: unknown }
+    expect(manifest.entrypoints).toEqual({ electron: './local/main.mjs' })
     expect(JSON.parse(await readFile(join(f.userData, 'extensions-v1.json'), 'utf8'))).toEqual({
       enabled: ['natsume'],
-      autoReload: [],
+      autoReload: ['natsume'],
       known: { natsume: { path: join(report.installPath, 'extension.airi.json') } },
     })
   })
@@ -187,9 +191,9 @@ describe('install', () => {
     const f = await fixture()
     const framework = 'whisper.framework'
     await withSpeech(f.sourceDir)
-    const { installPath } = await installExtension(f.options())
+    const { versionFolder } = await installExtension(f.options())
     await rename(f.sourceDir, `${f.sourceDir}-moved`)
-    const installed = join(installPath, framework)
+    const installed = join(versionFolder, framework)
     expect(await readlink(join(installed, 'Versions', 'Current'))).toBe('A')
     expect(await readlink(join(installed, 'whisper'))).toBe('Versions/Current/whisper')
     expect(await readFile(join(installed, 'whisper'), 'utf8')).toBe('framework binary')
@@ -208,7 +212,7 @@ describe('install', () => {
     await installExtension(f.options())
     const config = JSON.parse(await readFile(join(f.userData, 'extensions-v1.json'), 'utf8')) as typeof otherConfig
     expect(config.enabled).toEqual(['other', 'natsume'])
-    expect(config.autoReload).toEqual(['other'])
+    expect(config.autoReload).toEqual(['other', 'natsume'])
     expect(config.known.other).toEqual(otherConfig.known.other)
     expect(config.futureKey).toEqual([1, 2])
     expect(await exists(join(f.userData, 'extensions', 'v1', 'other', 'main.mjs'))).toBe(true)
@@ -222,13 +226,14 @@ describe('install', () => {
     expect((await stat(join(f.userData, 'extensions-v1.json'))).mode & 0o777).toBe(0o640)
   })
 
-  it('can run again: it replaces the folder and enables the id once', async () => {
+  it('can run again: it adds a version beside the one before and enables the id once', async () => {
     const f = await fixture()
     await installExtension(f.options())
     await writeText(join(f.sourceDir, 'main.mjs'), 'export default { id: \'natsume\', setup() { /* v2 */ } }\n')
     const report = await installExtension(f.options())
     expect(report.replacedPrevious).toBe(true)
-    expect(await readFile(join(report.installPath, 'main.mjs'), 'utf8')).toContain('v2')
+    expect(await readFile(join(report.versionFolder, 'main.mjs'), 'utf8')).toContain('v2')
+    expect((await readdir(report.installPath)).sort()).toEqual(['extension.airi.json', 'local', 'local-2', 'previous.json'])
     const config = JSON.parse(await readFile(join(f.userData, 'extensions-v1.json'), 'utf8')) as { enabled: string[] }
     expect(config.enabled).toEqual(['natsume'])
     expect(await readdir(join(f.userData, 'extensions', 'v1', '.imports'))).toEqual([])
@@ -245,28 +250,22 @@ describe('install', () => {
   })
 
   // The check at the start is not enough: the copy of the files takes a while.
-  it('refuses when AIRI is opened before the folder is replaced, and leaves nothing behind', async () => {
+  it('refuses when AIRI is opened during a first install, and leaves nothing behind', async () => {
     const f = await fixture()
     await expect(installExtension(f.options({ probe: openedAtCheck(2) }))).rejects.toThrow('正在运行')
     expect(await readdir(f.userData)).toEqual([])
   })
 
   it('puts the old state back when AIRI is opened before the config is written', async () => {
-    for (const check of [2, 3]) {
-      const f = await fixture()
-      await installExtension(f.options())
-      const configPath = join(f.userData, 'extensions-v1.json')
-      const installed = join(f.userData, 'extensions', 'v1', 'natsume', 'main.mjs')
-      const configBefore = await readFile(configPath, 'utf8')
-      const mainBefore = await readFile(installed, 'utf8')
-      await writeText(join(f.sourceDir, 'main.mjs'), 'export default { id: \'natsume\', setup() { /* v2 */ } }\n')
+    const f = await fixture()
+    const { installPath, configPath } = await installExtension(f.options())
+    const before = [await readFile(configPath, 'utf8'), await readFile(join(installPath, 'extension.airi.json'), 'utf8')]
+    await writeText(join(f.sourceDir, 'main.mjs'), 'export default { id: \'natsume\', setup() { /* v2 */ } }\n')
 
-      await expect(installExtension(f.options({ probe: openedAtCheck(check) })), `check ${check}`).rejects.toThrow('正在运行')
+    await expect(installExtension(f.options({ probe: openedAtCheck(2) }))).rejects.toThrow('正在运行')
 
-      expect(await readFile(configPath, 'utf8')).toBe(configBefore)
-      expect(await readFile(installed, 'utf8')).toBe(mainBefore)
-      expect(await readdir(join(f.userData, 'extensions', 'v1', '.imports'))).toEqual([])
-    }
+    expect([await readFile(configPath, 'utf8'), await readFile(join(installPath, 'extension.airi.json'), 'utf8')]).toEqual(before)
+    expect((await readdir(installPath)).sort()).toEqual(['extension.airi.json', 'local'])
   })
 
   it('writes its entry on top of the config as it is at the time of the write', async () => {
@@ -305,15 +304,14 @@ describe('install', () => {
     await expect(installExtension(f.options({ userData: isolated }))).rejects.toThrow('--create-user-data')
     expect(await exists(isolated)).toBe(false)
     await installExtension(f.options({ userData: isolated, createUserData: true }))
-    expect(await exists(join(isolated, 'extensions', 'v1', 'natsume', 'main.mjs'))).toBe(true)
+    expect(await exists(join(isolated, 'extensions', 'v1', 'natsume', 'local', 'main.mjs'))).toBe(true)
   })
 
   it('puts the old state back when writing the config fails', async () => {
     const f = await fixture()
-    await installExtension(f.options())
-    const configPath = join(f.userData, 'extensions-v1.json')
+    const { installPath, configPath } = await installExtension(f.options())
     const configBefore = await readFile(configPath, 'utf8')
-    const mainBefore = await readFile(join(f.userData, 'extensions', 'v1', 'natsume', 'main.mjs'), 'utf8')
+    const manifestBefore = await readFile(join(installPath, 'extension.airi.json'), 'utf8')
     await writeText(join(f.sourceDir, 'main.mjs'), 'export default { id: \'natsume\', setup() { /* v2 */ } }\n')
 
     await expect(installExtension(f.options({
@@ -323,8 +321,8 @@ describe('install', () => {
     }))).rejects.toThrow('disk full')
 
     expect(await readFile(configPath, 'utf8')).toBe(configBefore)
-    expect(await readFile(join(f.userData, 'extensions', 'v1', 'natsume', 'main.mjs'), 'utf8')).toBe(mainBefore)
-    expect(await readdir(join(f.userData, 'extensions', 'v1', '.imports'))).toEqual([])
+    expect(await readFile(join(installPath, 'extension.airi.json'), 'utf8')).toBe(manifestBefore)
+    expect((await readdir(installPath)).sort()).toEqual(['extension.airi.json', 'local'])
   })
 
   it('removes the new folder when the first install fails at the config step', async () => {
@@ -388,7 +386,7 @@ describe('install and the Cubism Core', () => {
     await writeText(join(f.appBundle, 'Contents', 'Resources', 'live2dcubismcore.min.js'), core)
     const report = await installExtension(f.options({ coreMode: 'try' }))
     expect(report.core.status).toBe('installed')
-    const vendor = join(report.installPath, 'vendor')
+    const vendor = join(report.versionFolder, 'vendor')
     expect((await readFile(join(vendor, 'live2dcubismcore.min.js'))).equals(core)).toBe(true)
     const info = JSON.parse(await readFile(join(vendor, 'cubism-core.json'), 'utf8')) as { sha256: string, bytes: number }
     expect(info.bytes).toBe(core.byteLength)
@@ -403,7 +401,7 @@ describe('install and the Cubism Core', () => {
     expect(f.warnings).toHaveLength(1)
     expect(f.warnings[0]).toContain('Cubism Core')
     expect(f.warnings[0]).toContain('--app')
-    expect(await exists(join(report.installPath, 'vendor'))).toBe(false)
+    expect(await exists(join(report.versionFolder, 'vendor'))).toBe(false)
   })
 
   it('fails and changes nothing when the Core is required and missing', async () => {
@@ -459,7 +457,7 @@ describe('uninstall', () => {
     const before = await readFile(join(f.userData, 'extensions-v1.json'), 'utf8')
     await expect(uninstallExtension({ userData: f.userData, probe: running })).rejects.toThrow('正在运行')
     expect(await readFile(join(f.userData, 'extensions-v1.json'), 'utf8')).toBe(before)
-    expect(await exists(join(f.userData, 'extensions', 'v1', 'natsume', 'main.mjs'))).toBe(true)
+    expect(await exists(join(f.userData, 'extensions', 'v1', 'natsume', 'local', 'main.mjs'))).toBe(true)
   })
 
   it('refuses when AIRI is opened before it writes, and changes nothing', async () => {
@@ -468,7 +466,7 @@ describe('uninstall', () => {
     const before = await readFile(join(f.userData, 'extensions-v1.json'), 'utf8')
     await expect(uninstallExtension({ userData: f.userData, probe: openedAtCheck(2) })).rejects.toThrow('正在运行')
     expect(await readFile(join(f.userData, 'extensions-v1.json'), 'utf8')).toBe(before)
-    expect(await exists(join(f.userData, 'extensions', 'v1', 'natsume', 'main.mjs'))).toBe(true)
+    expect(await exists(join(f.userData, 'extensions', 'v1', 'natsume', 'local', 'main.mjs'))).toBe(true)
   })
 
   it('removes its entries from the config as it is at the time of the write', async () => {

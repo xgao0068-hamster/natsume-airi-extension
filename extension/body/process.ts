@@ -12,6 +12,7 @@ import { boolean, integer, literal, minValue, number, pipe, strictObject } from 
 
 import { bodyInboundChannel, bodyOutboundChannel, PROTOCOL_VERSION } from '../shared'
 import { defineChannel } from '../shared/codec'
+import { nativeFolder } from '../shared/native'
 import { LineBuffer } from '../main/line-buffer'
 import { startAppWatch } from './app-watch'
 import { createCharacter } from './character'
@@ -242,6 +243,6 @@ export function startBody(port: ParentPort, executable: string, scan: typeof sta
 }
 
 if (process.parentPort) {
-  const body = startBody(process.parentPort, fileURLToPath(new URL('./natsume-windows', import.meta.url)))
+  const body = startBody(process.parentPort, join(nativeFolder(dirname(fileURLToPath(import.meta.url))), 'natsume-windows'))
   process.on('exit', () => body.stop())
 }

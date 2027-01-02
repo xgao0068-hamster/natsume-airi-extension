@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util'
 import { expandHome } from './lib/fs-util'
 import { InstallError, installExtension, uninstallExtension } from './lib/install'
 import type { CoreMode, InstallReport } from './lib/install'
-import { prepareRelease, releaseStatus, rollbackRelease, switchRelease } from './lib/release'
+import { prepareRelease, releaseStatus, restartRelease, rollbackRelease, switchRelease } from './lib/release'
 import type { SwitchChoice } from './lib/release'
 import { createMacHost } from './lib/release-host'
 
@@ -30,12 +30,14 @@ install 和 uninstall 在 AIRI 开着时会拒绝修改。先在菜单栏退出 
 
 给一台 Mac 装机、查版本、退回（说明见 README）：
   npm run release:prepare -- --commit <完整提交号>   导出、装依赖、打包、验哈希，不碰运行中的 AIRI
-  npm run release:switch -- --commit <完整提交号>    换上准备好的版本；AIRI 开着时会等她闲下来再重开
-  npm run release:status                             现在装的提交、装机时间、上一版、备份在哪
+  npm run release:switch -- --commit <完整提交号>    换上准备好的版本；AIRI 不用退出，她消失一两秒再回来
+  npm run release:status                             现在装的提交、装机时间、上一版
   npm run release:rollback                           退回上一版
+  npm run release:restart                            立即退出并重开 AIRI（官方应用升级后用，时机由你选）
+第一次装、或命令提示要退出时，先自己退出 AIRI 再运行 switch。
 
 装机命令另有的选项（括号里是环境变量）：
-  --state <目录>          候选、备份和装机记录（NATSUME_INSTALL_STATE）。默认 ~/.local/state/natsume-install
+  --state <目录>          候选和装机记录（NATSUME_INSTALL_STATE）。默认 ~/.local/state/natsume-install
   --repo <目录>           取候选提交的仓库（NATSUME_INSTALL_REPO）。默认脚本所在的这一份
   --speech-cache <目录>   已经备好的语音依赖缓存，prepare 用（NATSUME_SPEECH_CACHE）
   --raycast-dir <目录>    装好的 Raycast 扩展（NATSUME_RAYCAST_DIR）。默认 ~/.config/raycast/extensions/natsume
@@ -75,7 +77,7 @@ async function main(): Promise<number> {
     },
   })
   const command = positionals[0]
-  const release = command === 'prepare' || command === 'switch' || command === 'status' || command === 'rollback'
+  const release = command === 'prepare' || command === 'switch' || command === 'status' || command === 'rollback' || command === 'restart'
   if (values.help || (command !== 'install' && command !== 'uninstall' && !release) || positionals.length > 1) {
     console.info(usage)
     return values.help ? 0 : 2
@@ -109,6 +111,10 @@ async function main(): Promise<number> {
     const common = { paths, host: createMacHost(paths, home), log }
     if (command === 'rollback') {
       await rollbackRelease(common)
+      return 0
+    }
+    if (command === 'restart') {
+      await restartRelease(common)
       return 0
     }
     const repo = path(values.repo ?? env.NATSUME_INSTALL_REPO ?? repoRoot)

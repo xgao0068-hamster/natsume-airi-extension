@@ -168,12 +168,12 @@ describe('the build', { timeout: 30_000 }, () => {
         userData: join(work, 'data'), createUserData: true, sourceDir: outDir,
         appBundle: join(work, 'unused'), coreMode: 'skip' as const, probe: closed,
       }
-      const { installPath } = await installExtension(options)
+      const { versionFolder } = await installExtension(options)
       await unlink(join(outDir, 'natsume-whisper'))
       await expect(installExtension(options)).rejects.toThrow('natsume-whisper')
       // Missing arguments exercise the dynamic loader without a microphone or model.
       for (const [name, args] of [['natsume-speech', ['--sensevoice']], ['natsume-whisper', []]] as const) {
-        await expect(run(join(installPath, name), args)).rejects.toMatchObject({
+        await expect(run(join(versionFolder, name), args)).rejects.toMatchObject({
           code: 1, stdout: '{"error":"arguments"}\n',
         })
       }

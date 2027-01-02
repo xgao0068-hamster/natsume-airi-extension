@@ -146,6 +146,38 @@ describe('official window hider', () => {
     expect(logger.lines).toEqual([])
   })
 
+  it('leaves the window hidden for the next version, which shows it again later', () => {
+    const character = fakeWindow(1, { main: true })
+    let opacity = 1
+    const window = { ...character.window, getOpacity: () => opacity, setOpacity: (value: number) => {
+      opacity = value
+    } }
+    const old = hiderFor([window])
+    old.hide()
+    old.handOver()
+    old.restore()
+    expect([character.state.shows, opacity]).toEqual([0, 0])
+
+    const next = hiderFor([window])
+    expect(next.isHiding).toBe(true)
+    expect(next.hide()).toBe(true)
+    expect(character.state.hides).toBe(1)
+    next.restore()
+    expect([character.state.shows, opacity]).toEqual([1, 1])
+    expect(hiderFor([window]).isHiding).toBe(false)
+  })
+
+  it('takes over nothing that was not hidden, as with --start-hidden', () => {
+    const unshown = fakeWindow(1, { main: true, visible: false })
+    const old = hiderFor([unshown.window])
+    old.hide()
+    old.handOver()
+    const next = hiderFor([unshown.window])
+    expect(next.isHiding).toBe(false)
+    next.restore()
+    expect(unshown.state.shows).toBe(0)
+  })
+
   it('does not touch a window that is gone', () => {
     const character = fakeWindow(1, { main: true })
     const hider = hiderFor([character.window])

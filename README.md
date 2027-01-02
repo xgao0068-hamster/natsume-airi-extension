@@ -44,7 +44,7 @@ npm run install:extension     # copies it into AIRI and enables it
 npm run uninstall:extension   # removes it and its entries, and nothing else
 ```
 
-Quit AIRI first. The scripts refuse to change anything while AIRI runs.
+Quit AIRI first. These two scripts refuse to change anything while AIRI runs.
 They use `~/Library/Application Support/ai.moeru.airi` as the user data directory.
 Add `--user-data <directory>` to use another directory, for example an isolated one for a test.
 A directory that does not exist yet needs `--create-user-data`. Run with `--help` for all options.
@@ -58,15 +58,16 @@ Before a release, [measure what she costs](docs/measure.md) and compare it with 
 
 ## Install on a Mac, check, and go back
 
-These four commands are the usual way to update a Mac that she lives on. Run them in a checkout of this
+These five commands are the usual way to update a Mac that she lives on. Run them in a checkout of this
 repository after `npm ci`. `<commit>` is the full 40-character id of a commit on `dev`.
 
 ```sh
 export NATSUME_SPEECH_CACHE="$HOME/.cache/natsume-speech"   # already filled by a build before
 npm run release:prepare -- --commit <commit>    # export, dependencies, build, hashes; AIRI is not touched
 npm run release:switch -- --commit <commit> --switch voice.readChat=off
-npm run release:status                          # installed commit, time, version before, place of the backup
+npm run release:status                          # installed commit, time, version before
 npm run release:rollback                        # back to the version before
+npm run release:restart                         # quit AIRI and open it again, now
 ```
 
 **Before it changes anything** it checks that the commit is on `origin/dev`, that the official AIRI and Node are
@@ -83,18 +84,24 @@ file to look again. A file that was edited is not used.
 **Switches that are put aside** are listed in [scripts/held-switches.json](scripts/held-switches.json). `switch`
 asks for `--switch <name>=on|off` for each one and gives the choice to the running extension.
 
-**When AIRI runs,** `switch` and `rollback` wait until she is free: not while osu! runs, while a meeting, Raycast,
-or AIRI itself is in front, while the microphone is in use, or while she talks or answers. Then they ask AIRI to
-quit, change the files, open it again, check that each part of her work that ran before came up, and save a
-picture of her own window (no screen recording permission).
-**When AIRI is closed,** they only change the files and do not open it; there is nothing to compare then. If you
-know she is free and the check cannot tell, quit AIRI yourself and run the command again.
+**When AIRI runs,** `switch` and `rollback` change her without quitting it (official AIRI 0.17.3 or later). She
+disappears for a second or two and comes back, and the chat is not touched. While she talks or listens they wait.
+The first install, and a change that the running version cannot take by itself, ask you to quit AIRI first. The
+commands never quit it to change a version. **When AIRI is closed,** they only change the files.
 
-**If a change fails half way,** the extension, the Raycast extension, and `extensions-v1.json` go back as they
-were. If only the comparison after the start fails, nothing goes back by itself: run `release:rollback`.
+**Each version has a folder of its own** in the extension folder, named by its commit. The manifest is rewritten
+last, in one write, and that names the version that runs. So a change that stops half way leaves a whole version.
+`previous.json` names the version before; only that one is kept. The native helpers are in `native/`, at a path
+that does not change; one is replaced only when its bytes differ.
 
-Candidates, backups, and the record are in `~/.local/state/natsume-install`. The commands delete no backup;
-remove old folders there yourself when the disk fills. They push nothing to GitHub.
+**If the new version cannot be imported,** nothing is changed. **If it does not come up,** the manifest is put
+back, and if that does not bring her back either, AIRI is restarted once. If only the Raycast extension fails,
+she is already changed: run `switch` again.
+
+After an update of the official app, `release:restart` restarts AIRI. You choose the time.
+
+Candidates and the record are in `~/.local/state/natsume-install`. Remove old candidates there yourself when the
+disk fills. The commands push nothing to GitHub.
 
 For a trial with an isolated profile, give every command the same
 `--state <dir> --user-data <dir> --raycast-dir <dir>`, add `--create-user-data` to the first `switch`, and see

@@ -43,6 +43,8 @@ export interface MainLayerDeps {
    * make a restart loop.
    */
   checkAssets: () => Promise<{ stage: boolean, body: boolean }>
+  /** The folder of the version that runs, for `status`. */
+  installFolder?: string
   createStageWindow: (bounds: Rect) => StageWindowPort
   /** The background processes of the extension, for `measure:cpu`: `ps` does not show their names. */
   backgroundProcesses?: () => readonly { pid: number, name: string }[]

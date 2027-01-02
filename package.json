@@ -16,6 +16,7 @@
     "release:switch": "tsx scripts/install.ts switch",
     "release:status": "tsx scripts/install.ts status",
     "release:rollback": "tsx scripts/install.ts rollback",
+    "release:restart": "tsx scripts/install.ts restart",
     "typecheck": "tsc --noEmit && tsc --noEmit -p extension/stage",
     "preview:acts": "tsx scripts/preview-acts.ts",
     "preview:stage": "tsx scripts/preview-stage.ts",
