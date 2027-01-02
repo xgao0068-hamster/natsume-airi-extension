@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 
 import { InstallError } from './install'
-import { askControl, checkQuiet, quitWhenQuiet } from './release-control'
+import { askControl, checkQuiet, partsUp, quitWhenQuiet } from './release-control'
 import { detectAiriRunning } from './running'
 
 const WORKFLOW = 'ci.yml'
@@ -140,7 +140,9 @@ export function createMacHost(paths: ReleasePaths, home: string): ReleaseHost {
       if (/cannot notify Raycast/i.test(await readFile(logFile, 'utf8')))
         throw new InstallError(`Raycast 没有收到更新。日志在 ${logFile}`)
     },
-    checkQuiet: (_target, running) => checkQuiet(machine, quietPaths, running),
+    checkQuiet: async (_target, running) => {
+      await checkQuiet(machine, quietPaths, running)
+    },
     quitWhenQuiet: () => quitWhenQuiet(machine, quietPaths),
     startAiri: async (target) => {
       const profile = target.userData === defaultUserData ? [] : ['--args', `--user-data-dir=${target.userData}`]
@@ -148,10 +150,7 @@ export function createMacHost(paths: ReleasePaths, home: string): ReleaseHost {
       if (result.status !== 0)
         throw new InstallError('open 命令没能打开 AIRI。')
     },
-    movedStatus: async () => {
-      const reply = await askControl(socketPath, { type: 'moved-status' })
-      return Array.isArray(reply?.moved) ? reply.moved.map(String) : undefined
-    },
+    partsUp: () => partsUp(socketPath),
     applySettings: async values => await askControl(socketPath, { type: 'setting-set', values }) !== undefined,
     snapshot: async () => {
       const reply = await askControl(socketPath, { type: 'snapshot' }, 10_000)

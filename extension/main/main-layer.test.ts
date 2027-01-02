@@ -2654,26 +2654,6 @@ describe('main layer: faces and actions (PRO-1159)', () => {
     expect(performed(t).at(-1)).toEqual({ v: 1, type: 'action.play', name: 'tiptoe' })
   })
 
-  it('does not take the face that an older Hammerspoon adapter sends back for a tap', async () => {
-    const t = await startReady({ body: true })
-    const client = connect(t.socketPath)
-    cleanups.push(async () => { client.destroy() })
-    let heard = ''
-    client.on('data', (data) => { heard += String(data) })
-    client.write('{"v":1,"type":"subscribe"}\n')
-    await vi.waitFor(() => expect(heard).toContain('"ok":true'))
-    t.win().fromStage({ v: 1, type: 'body.tap', part: 'head' })
-    t.win().fromStage({ v: 1, type: 'body.tap', part: 'head' })
-    const count = performed(t).length
-    await sendCommand(t.socketPath, { v: 1, type: 'react', name: 'shy' })
-    await sendCommand(t.socketPath, { v: 1, type: 'react', name: 'shy' })
-    expect(performed(t)).toHaveLength(count)
-    // Later, the same command is a face of its own.
-    t.clock.advance(4000)
-    await sendCommand(t.socketPath, { v: 1, type: 'react', name: 'shy' })
-    expect(performed(t)).toHaveLength(count + 1)
-  })
-
   it('thinks after a question, and changes the face in the middle of a long answer', async () => {
     const t = await startReady({ channel: true })
     const socket = await readyChannel(t)
@@ -2805,16 +2785,6 @@ describe('main layer: the sounds of Hammerspoon', () => {
   const say = (t: Fixture) => sendCommand(t.socketPath, { v: 1, type: 'say', text: 'x' })
   const speak = (t: Fixture, durationMs: number) => sendCommand(t.socketPath, { v: 1, type: 'speak', durationMs })
 
-  async function subscribe(t: Fixture) {
-    const client = connect(t.socketPath)
-    cleanups.push(async () => { client.destroy() })
-    const state = { text: '' }
-    client.on('data', (chunk) => { state.text += chunk.toString('utf8') })
-    client.write('{"v":1,"type":"subscribe"}\n')
-    await vi.waitFor(() => expect(state.text).toContain('"ok":true'))
-    return { client, state }
-  }
-
   it('does not show a line while she is hidden or quiet, and says why', async () => {
     const t = await startReady({ body: true })
     await sendCommand(t.socketPath, { v: 1, type: 'hide' })
@@ -2847,25 +2817,15 @@ describe('main layer: the sounds of Hammerspoon', () => {
     expect(await say(t)).toEqual([{ v: 1, ok: false, reason: 'hidden' }])
   })
 
-  it('leaves the bubble of a tap and of a fall to the subscriber, and takes it back when that one is gone', async () => {
+  it('shows her own bubble for a tap and for a fall', async () => {
     const t = await startReady({ body: true })
-    const { client, state } = await subscribe(t)
     t.win().posted.length = 0
     t.win().fromStage(tap)
-    t.children[0]!.events.onMessage(airFrame(1, { events: ['say-close', 'say-shake'] }))
-    await vi.waitFor(() => expect(state.text.split('\n').slice(1, -1)).toEqual(
-      ['touch', 'fell', 'shake'].map(event => `{"v":1,"event":"${event}"}`),
-    ))
-    expect(bubbles(t)).toEqual([])
+    expect(bubbles(t)).toHaveLength(1)
     expect(t.win().toStage).toContainEqual({ v: 1, type: 'expression.set', name: 'shy' })
-    // She stands again, so a tap counts.
-    t.children[0]?.events.onMessage({ v: 1, type: 'body.frame', seq: 2, x: 60, y: 80, standingOn: { kind: 'dock' }, events: [] })
-    client.destroy()
-    await vi.waitFor(() => {
-      t.win().posted.length = 0
-      t.win().fromStage(tap)
-      expect(bubbles(t)).toHaveLength(1)
-    })
+    t.win().posted.length = 0
+    t.children[0]!.events.onMessage(airFrame(1, { events: ['say-close'] }))
+    expect(bubbles(t)).toHaveLength(1)
   })
 
   it('moves the mouth for a speak command, and stops it early or at the end', async () => {
@@ -3041,13 +3001,13 @@ describe('her voice', () => {
   it('has no voice when that part does not run', async () => {
     const t = await voiced(undefined)
     expect(t.voices).toHaveLength(0)
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: [] })
+    expect((await t.send({ type: 'status' })).parts).toEqual([])
     expect(await t.send({ type: 'voice-stop' })).toEqual({ v: 1, ok: false, reason: 'not-ready' })
   })
 
   it('tells what it took over, and says a `line`; `say` stays a bubble', async () => {
     const t = await voiced('voice\n')
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect((await t.send({ type: 'status' })).parts).toEqual(['voice'])
     await t.send({ type: 'say', text: '只是气泡' })
     await t.send({ type: 'line', id: 3, text: '到点了' })
     expect(t.bubbles()).toEqual(['只是气泡', '到点了'])
@@ -3160,7 +3120,7 @@ describe('her voice', () => {
     }
     expect(t.layer.isStarted).toBe(true)
     expect(t.official.visible).toBe(false)
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: [] })
+    expect((await t.send({ type: 'status' })).parts).toEqual([])
     await t.send({ type: 'line', id: 1, text: '到点了' })
     expect(t.bubbles()).toContain('到点了')
   })
@@ -3169,7 +3129,7 @@ describe('her voice', () => {
     const t = await voiced('voice\napp-open\n', { body: true })
     expect(t.children[0]!.sent).toContainEqual({ v: 1, type: 'body.app-watch', on: true })
     t.children[0]!.events.onMessage({ v: 1, type: 'body.app-watch', running: true })
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice', 'app-open'] })
+    expect((await t.send({ type: 'status' })).parts).toEqual(['voice', 'app-open'])
     t.children[0]!.events.onMessage({ v: 1, type: 'body.app-opened', name: 'Sentinel' })
     expect(t.bubbles()).toContain('打开 Sentinel 了。')
     expect(t.said()).toHaveLength(1)
@@ -3338,16 +3298,7 @@ describe('the desktop watchers (PRO-1251)', () => {
     const fromWatch = (message: object) => t.desks.at(-1)!.events.onMessage({ v: 1, ...message })
     const bubbles = () => t.win().toStage.filter(message => message.type === 'bubble.show').map(message => message.text)
     const voiceSays = () => t.voices.at(-1)?.sent.filter(message => message.type === 'voice.say') ?? []
-    const subscribe = async () => {
-      const socket = connect(t.socketPath)
-      cleanups.push(async () => void socket.destroy())
-      const received = { text: '' }
-      socket.on('data', chunk => (received.text += chunk.toString('utf8')))
-      socket.write('{"v":1,"type":"subscribe"}\n')
-      await vi.waitFor(() => expect(received.text).toContain('"ok":true'))
-      return { socket, received }
-    }
-    return { ...t, send, toWatch, fromWatch, bubbles, voiceSays, subscribe }
+    return { ...t, send, toWatch, fromWatch, bubbles, voiceSays }
   }
 
   const BATTERY = { type: 'desk.say', kind: 'battery', pose: 'akimbo', text: '电量 20%。去插电。', voiced: false }
@@ -3361,25 +3312,21 @@ describe('the desktop watchers (PRO-1251)', () => {
     const t = await watched('voice\nbattery\nunlock\n')
     // The return and the meal share one path, so `unlock` alone does not move.
     expect(t.toWatch('desk.start')).toEqual([{ v: 1, type: 'desk.start', items: ['battery'] }])
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect((await t.send({ type: 'status' })).parts).toEqual(['voice'])
     // No time passes: the first word about her says nothing of waiting.
     expect(t.toWatch('desk.main').at(-1)).toMatchObject({ hidden: false })
     expect(t.toWatch('desk.main').at(-1)).not.toHaveProperty('held')
     t.fromWatch({ type: 'desk.running', items: ['battery'] })
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice', 'battery'] })
+    expect((await t.send({ type: 'status' })).parts).toEqual(['voice', 'battery'])
   })
 
-  it('shows a line of a watcher, says it when it is voiced, and tells the subscriber the kind', async () => {
+  it('shows a line of a watcher, and says it when it is voiced', async () => {
     const t = await watched('voice\nbattery\n')
-    const { received } = await t.subscribe()
     t.fromWatch(BATTERY)
     expect(t.bubbles()).toContain('电量 20%。去插电。')
     expect(t.voiceSays()).toEqual([])
     t.fromWatch({ type: 'desk.say', kind: 'meal', pose: 'tray', text: '……午饭呢？', voiced: true })
     expect(t.voiceSays()).toMatchObject([{ text: '……午饭呢？' }])
-    await vi.waitFor(() => expect(received.text).toContain('{"v":1,"event":"said","kind":"meal","text":"……午饭呢？"}'))
-    // Only the lines that go into the record of the chat carry their words.
-    expect(received.text).toContain('{"v":1,"event":"said","kind":"battery"}')
     expect(t.logger.text).not.toContain('午饭')
   })
 
@@ -3397,28 +3344,20 @@ describe('the desktop watchers (PRO-1251)', () => {
     expect(plays()).toHaveLength(1)
   })
 
-  it('drops the line while she is hidden, and tells nobody that it was said', async () => {
+  it('drops the line while she is hidden', async () => {
     const t = await watched('voice\nbattery\n')
-    const { received } = await t.subscribe()
     await t.send({ type: 'hide' })
     t.fromWatch(BATTERY)
     t.clock.advance(1000)
     expect(t.toWatch('desk.main').at(-1)).toMatchObject({ hidden: true })
-    t.fromWatch({ type: 'desk.nag', sit: true, meal: false })
-    await vi.waitFor(() => expect(received.text).toContain('"event":"nag"'))
-    expect(received.text).not.toContain('"event":"said"')
     expect(t.bubbles()).not.toContain('电量 20%。去插电。')
   })
 
-  it('passes on what Hammerspoon saw, and forgets it when Hammerspoon goes', async () => {
+  it('passes on what the sender of `desk` saw', async () => {
     const t = await watched('voice\nbattery\n')
     t.fromWatch({ type: 'desk.running', items: ['battery'] })
-    const { socket } = await t.subscribe()
-    expect(t.toWatch('desk.sync')).toHaveLength(1)
     expect(await t.send({ type: 'desk', ...FLAGS, meeting: true })).toEqual({ v: 1, ok: true })
     expect(t.toWatch('desk.hs').at(-1)).toEqual({ v: 1, type: 'desk.hs', connected: true, ...FLAGS, meeting: true })
-    socket.destroy()
-    await vi.waitFor(() => expect(t.toWatch('desk.hs').at(-1)).toMatchObject({ connected: false, meeting: false }))
   })
 
   it('gives the watch process the lock, the power, and a pat on the head', async () => {
@@ -3432,36 +3371,25 @@ describe('the desktop watchers (PRO-1251)', () => {
   it('leaves the line for a pat on the head to the watch process when it took `touch`', async () => {
     const t = await watched('voice\ntouch\n')
     t.fromWatch({ type: 'desk.running', items: ['touch'] })
-    const { received } = await t.subscribe()
     t.win().fromStage({ v: 1, type: 'body.tap', part: 'head' })
     expect(t.toWatch('desk.event')).toEqual([{ v: 1, type: 'desk.event', name: 'head-tap' }])
     expect(t.bubbles()).toEqual([])
     t.fromWatch({ type: 'desk.say', kind: 'touch', text: '……别闹。', voiced: true })
     expect(t.bubbles()).toEqual(['……别闹。'])
     expect(t.voiceSays()).toMatchObject([{ text: '……别闹。' }])
-    // Hammerspoon is not asked for a line, and this one does not count as one of its lines of the hour.
-    t.fromWatch({ type: 'desk.nag', sit: false, meal: false })
-    await vi.waitFor(() => expect(received.text).toContain('"event":"nag"'))
-    expect(received.text).not.toContain('"event":"touch"')
-    expect(received.text).not.toContain('"event":"said"')
   })
 
-  it('passes the menu of the menu bar on and a pick back, and drops the menu when Hammerspoon goes', async () => {
+  it('passes the menu of the menu bar on', async () => {
     const t = await watched('voice\nmenu\n')
     t.fromWatch({ type: 'desk.running', items: ['menu'] })
-    const { socket, received } = await t.subscribe()
     const menu = { shown: true, items: [{ id: 'hide', name: '藏起来', checked: false }, { sep: true }], tip: '夏目', icon: false }
     expect(await t.send({ type: 'desk-menu', ...menu })).toEqual({ v: 1, ok: true })
     expect(t.toWatch('desk.menu').at(-1)).toEqual({ v: 1, type: 'desk.menu', menu })
-    t.fromWatch({ type: 'desk.pick', id: 'hide' })
-    await vi.waitFor(() => expect(received.text).toContain('{"v":1,"event":"pick","id":"hide"}'))
     // The names in the menu are not logged.
     expect(t.logger.text).not.toContain('藏起来')
-    socket.destroy()
-    await vi.waitFor(() => expect(t.toWatch('desk.menu').at(-1)).toEqual({ v: 1, type: 'desk.menu' }))
   })
 
-  it('leaves the watchers with Hammerspoon when the watch process fails for good', async () => {
+  it('has no watchers when the watch process fails for good', async () => {
     const t = await watched('voice\nbattery\n')
     t.fromWatch({ type: 'desk.running', items: ['battery'] })
     for (let i = 0; i < 3; i += 1) {
@@ -3470,7 +3398,7 @@ describe('the desktop watchers (PRO-1251)', () => {
     }
     expect(t.desks).toHaveLength(3)
     expect(t.layer.isStarted).toBe(true)
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect((await t.send({ type: 'status' })).parts).toEqual(['voice'])
     expect(t.logger.text).toContain('desk-disabled')
   })
 
@@ -3531,19 +3459,12 @@ describe('the desktop watchers (PRO-1251)', () => {
     expect(t.voices[0]!.sent.at(-1)?.type).toBe('voice.stop')
   })
 
-  it('tells the subscriber the states that the watchers own', async () => {
-    const t = await watched('voice\nmeeting\nfocus\n')
-    const { received } = await t.subscribe()
-    t.fromWatch({ type: 'desk.state', meeting: true, focus: false })
-    await vi.waitFor(() => expect(received.text).toContain('{"v":1,"event":"state","meeting":true,"focus":false}'))
-  })
-
   it('takes over the watchers of the second part that the watch process runs', async () => {
     const all = ['game', 'apps', 'meeting', 'volume', 'screen', 'focus']
     const t = await watched(`voice\n${all.join('\n')}\n`)
     expect(t.toWatch('desk.start')).toEqual([{ v: 1, type: 'desk.start', items: all }])
     t.fromWatch({ type: 'desk.running', items: all })
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice', ...all] })
+    expect((await t.send({ type: 'status' })).parts).toEqual(['voice', ...all])
   })
 
   it('stops the watch process with the layer', async () => {
@@ -3802,9 +3723,9 @@ describe('main layer: music and osu! (PRO-1264)', () => {
 
   it('takes both over once the watch process runs them', async () => {
     const t = await watched()
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect((await t.send({ type: 'status' })).parts).toEqual(['voice'])
     t.fromWatch({ type: 'desk.running', items: ['game', 'music', 'osu'] })
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice', 'game', 'music', 'osu'] })
+    expect((await t.send({ type: 'status' })).parts).toEqual(['voice', 'game', 'music', 'osu'])
   })
 
   it('gives a tap on her to the line that waits for a click, and pets her at the next one', async () => {
@@ -3995,48 +3916,35 @@ describe('main layer: the card of choices (PRO-1329)', () => {
     const shown = () => t.win().toStage.flatMap(message => message.type === 'choices.show' ? [message] : [])
     const hides = () => t.win().toStage.filter(message => message.type === 'choices.hide')
     const click = (id: string) => t.win().fromStage({ v: 1, type: 'choice.pick', ticket: shown().at(-1)!.ticket, id })
-    const subscribe = async () => {
-      const socket = connect(t.socketPath)
-      cleanups.push(async () => void socket.destroy())
-      const received = { text: '' }
-      socket.on('data', chunk => (received.text += chunk.toString('utf8')))
-      socket.write('{"v":1,"type":"subscribe"}\n')
-      await vi.waitFor(() => expect(received.text).toContain('"ok":true'))
-      return received
-    }
-    return { ...t, send, fromWatch, shown, hides, click, subscribe }
+    return { ...t, send, fromWatch, shown, hides, click }
   }
 
   const offer = { type: 'choices', id: 1, items, ttlMs: 60_000 }
 
   it('leaves the card with Hammerspoon without `choice` in `moved`', async () => {
     const t = await carded('voice\n')
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    expect((await t.send({ type: 'status' })).parts).toEqual(['voice'])
     expect(await t.send(offer)).toMatchObject({ ok: false })
     expect(t.shown()).toEqual([])
   })
 
-  it('shows the card of the sender, and tells it the pick one time', async () => {
+  it('shows the card of the sender, and takes it away on a pick', async () => {
     const t = await carded('voice\nchoice\n')
-    expect(await t.send({ type: 'moved-status' })).toEqual({ v: 1, ok: true, moved: ['voice', 'choice'] })
-    const received = await t.subscribe()
+    expect((await t.send({ type: 'status' })).parts).toEqual(['voice', 'choice'])
     expect(await t.send(offer)).toEqual({ v: 1, ok: true })
     expect(t.shown()).toMatchObject([{ items, ttlMs: 60_000 }])
     t.click('done')
     t.click('done')
-    await vi.waitFor(() => expect(received.text).toContain('"event":"choice","id":1,"pick":"done"'))
-    expect(received.text.match(/"event":"choice"/g)).toHaveLength(1)
+    expect(t.hides()).toHaveLength(1)
     expect(t.logger.text).not.toContain('完成')
   })
 
   it('refuses a card while she is quiet or hidden, and takes away the one that is up', async () => {
     const t = await carded('voice\nchoice\n')
-    const received = await t.subscribe()
     await t.send(offer)
     await t.send({ type: 'quiet', on: true, reason: 'game' })
     t.clock.advance(600)
     expect(t.hides()).toHaveLength(1)
-    await vi.waitFor(() => expect(received.text).toContain('"event":"choice","id":1,"gone":true'))
     expect(await t.send({ ...offer, id: 2 })).toMatchObject({ ok: false, reason: 'quiet' })
     await t.send({ type: 'quiet', on: false })
     await t.send({ type: 'hide' })
@@ -4464,9 +4372,9 @@ describe('main layer: the settings', () => {
 
   it('owns the menu only with the item, and only once it read the settings', async () => {
     const t = await withMenu()
-    expect((await t.send({ type: 'moved-status' })).moved).not.toContain('menu-own')
+    expect((await t.send({ type: 'status' })).parts).not.toContain('menu-own')
     t.layer['settings']!.setFile(t.path)
-    await vi.waitFor(async () => expect((await t.send({ type: 'moved-status' })).moved).toContain('menu-own'))
+    await vi.waitFor(async () => expect((await t.send({ type: 'status' })).parts).toContain('menu-own'))
     // Without Hammerspoon sending anything.
     t.clock.advance(1000)
     await vi.waitFor(() => expect(t.menu()).toMatchObject({ own: true, shown: true, tip: '夏目', icon: true }))
@@ -4475,22 +4383,16 @@ describe('main layer: the settings', () => {
 
     const without = await withMenu('voice\nsettings\nmenu\nsitting\nstudy\n')
     without.layer['settings']!.setFile(without.path)
-    await vi.waitFor(async () => expect((await without.send({ type: 'moved-status' })).moved).toContain('settings'))
+    await vi.waitFor(async () => expect((await without.send({ type: 'status' })).parts).toContain('settings'))
     without.clock.advance(1000)
-    expect((await without.send({ type: 'moved-status' })).moved).not.toContain('menu-own')
+    expect((await without.send({ type: 'status' })).parts).not.toContain('menu-own')
     expect(without.menu()).toBeUndefined()
   })
 
-  it('carries out a pick itself, and tells Hammerspoon of the one that is only its', async () => {
+  it('carries out a pick itself', async () => {
     const t = await withMenu()
     t.layer['settings']!.setFile(t.path)
-    await vi.waitFor(async () => expect((await t.send({ type: 'moved-status' })).moved).toContain('menu-own'))
-    const socket = connect(t.socketPath)
-    cleanups.push(async () => void socket.destroy())
-    let received = ''
-    socket.on('data', chunk => (received += chunk.toString('utf8')))
-    socket.write('{"v":1,"type":"subscribe"}\n')
-    await vi.waitFor(() => expect(received).not.toBe(''))
+    await vi.waitFor(async () => expect((await t.send({ type: 'status' })).parts).toContain('menu-own'))
     expect(await t.send({ type: 'desk-menu', shown: true, items: [{ id: 'quit', name: '退出', checked: false }], tip: '夏目', icon: true })).toMatchObject({ ok: true })
     await vi.waitFor(() => expect(t.ids()).toContain('quit'))
 
@@ -4506,9 +4408,6 @@ describe('main layer: the settings', () => {
     await vi.waitFor(() => expect(t.opened.opened).toBe(1))
     t.fromWatch({ type: 'desk.pick', id: 'mode:quiet' })
     await vi.waitFor(async () => expect(await readFile(t.path, 'utf8')).toContain('"desktop.mode": "quiet"'))
-    t.fromWatch({ type: 'desk.pick', id: 'quit' })
-    await vi.waitFor(() => expect(received).toContain('{"v":1,"event":"pick","id":"quit"}'))
-    expect(received).not.toContain('"id":"tea"')
     // Her names and the targets are not logged.
     expect(t.logger.text).not.toContain('喝茶')
   })
@@ -4516,7 +4415,7 @@ describe('main layer: the settings', () => {
   it('takes a focus command from the voice as from the menu', async () => {
     const t = await withMenu()
     t.layer['settings']!.setFile(t.path)
-    await vi.waitFor(async () => expect((await t.send({ type: 'moved-status' })).moved).toContain('menu-own'))
+    await vi.waitFor(async () => expect((await t.send({ type: 'status' })).parts).toContain('menu-own'))
     expect(t.layer.runNatsumeCommand('study:40')).toBe(true)
     expect(t.toWatch('desk.event').at(-1)).toEqual({ v: 1, type: 'desk.event', name: 'study-begin', minutes: 40 })
     expect(t.layer.runNatsumeCommand('quit')).toBe(false)
@@ -4526,11 +4425,11 @@ describe('main layer: the settings', () => {
 
   it('takes the settings only with the item, and only after it knows where the file is', async () => {
     const t = await withSettings('settings\n')
-    expect((await sendCommand(t.socketPath, { v: 1, type: 'moved-status' }))[0]).toEqual({ v: 1, ok: true, moved: [] })
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'status' }))[0]).toMatchObject({ parts: [] })
     expect((await sendCommand(t.socketPath, { v: 1, type: 'open-settings' }))[0]).toMatchObject({ ok: false })
     expect(t.layer['settings']!.setFile(t.path)).toBe(true)
     // Without her voice: the settings do not need it.
-    expect((await sendCommand(t.socketPath, { v: 1, type: 'moved-status' }))[0]).toEqual({ v: 1, ok: true, moved: ['settings'] })
+    expect((await sendCommand(t.socketPath, { v: 1, type: 'status' }))[0]).toMatchObject({ parts: ['settings'] })
     expect((await sendCommand(t.socketPath, { v: 1, type: 'setting-set', values: { 'desktop.tea': false } }))[0]).toEqual({ v: 1, ok: true })
     await vi.waitFor(async () => expect(await readFile(t.path, 'utf8')).toContain('"desktop.tea": false'))
     expect((await sendCommand(t.socketPath, { v: 1, type: 'open-settings' }))[0]).toEqual({ v: 1, ok: true })

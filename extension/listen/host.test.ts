@@ -118,6 +118,24 @@ describe('the key and the microphone', () => {
     expect(r.recorders.filter(recorder => recorder.running)).toHaveLength(1)
   })
 
+  // The key helper tells changes only, so no press comes for a key that is down when it starts (PRO-1672).
+  it('do nothing with a talk key that is held at the start, and take the next press', async () => {
+    const r = rig()
+    await r.configure()
+    r.active()
+    r.meetingApp(false)
+    const recordings = () => r.recorders.flatMap(recorder => recorder.sent).filter(line => line.startsWith('rec '))
+    const turns = () => r.sent.filter(message => message.type === 'listen.turn')
+    r.helpers.keys[0]!.line('{"talk":"up"}')
+    await r.pass(1)
+    expect(recordings()).toEqual([])
+    expect(turns()).toEqual([])
+    r.helpers.keys[0]!.line('{"talk":"down"}')
+    expect(recordings()).toHaveLength(1)
+    await r.pass(1)
+    expect(turns()).toMatchObject([{ name: 'listen_start' }])
+  })
+
   it('are let go of a few seconds after the main layer stopped answering', async () => {
     const r = rig()
     await r.configure()

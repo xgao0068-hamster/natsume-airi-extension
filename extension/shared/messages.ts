@@ -689,11 +689,6 @@ export const controlCommandSchema = variant('type', [
    * started. It is ignored while she is hidden or quiet.
    */
   strictObject({ v: version, type: literal('speak'), durationMs: pipe(number(), integer(), minValue(0), maxValue(600_000)) }),
-  /**
-   * The connection stays open, and the extension writes one `{"v":1,"event":<word>}` line for each of
-   * `CONTROL_EVENTS`. The newest subscriber wins. While there is one, the sender shows the bubble of that event.
-   */
-  strictObject({ v: version, type: literal('subscribe') }),
   /** A question: the answer is `{"v":1,"ok":true,"state":<word>}` with one of `AIRI_CHAT_STATES`. It changes nothing. */
   strictObject({ v: version, type: literal('airi-state') }),
   /** A question: the answer is `{"v":1,"ok":true,"scale":<number>,"max":<number>}`, her size of now and the largest that her display has room for. It changes nothing. */
@@ -755,7 +750,7 @@ export const controlCommandSchema = variant('type', [
   /**
    * A line in Chinese that she shows and says: the extension finds the Japanese and makes the sound. The
    * sender has checked its own quiet rules. `japanese` is for a sentence that was put together and is in no
-   * table. `id` comes back in the voice events of the subscriber.
+   * table.
    */
   strictObject({ v: version, type: literal('line'), id: pipe(sequence, minValue(1)), text, japanese: optional(text) }),
   /** Stops the sound that is heard or on its way. */
@@ -788,8 +783,11 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('desk-reminded'), entries: doneListSchema }),
   /** You asked for access: the helper of the extension asks macOS. */
   strictObject({ v: version, type: literal('events-auth'), entity: picklist(agendaEntities) }),
-  /** A question: the parts of her work that run now. It changes nothing. */
-  strictObject({ v: version, type: literal('moved-status') }),
+  /**
+   * A question for the installer, whether now is a time to restart AIRI: the answer is
+   * `{"v":1,"ok":true,"dictating":…,"mic":…,"meeting":…,"game":…,"speaking":…,"parts":[…]}`. It changes nothing.
+   */
+  strictObject({ v: version, type: literal('status') }),
   /** The sender changed settings. The extension writes them: it is the only writer of the file. */
   strictObject({ v: version, type: literal('setting-set'), values: record(settingName, settingValue), remove: optional(boundedArray(settingName, 200)) }),
   /** Opens the window of the settings, like the entry of her menu. */
@@ -809,66 +807,6 @@ export const controlCommandSchema = variant('type', [
   }),
 ])
 export type ControlCommand = InferOutput<typeof controlCommandSchema>
-
-/** The events that a subscriber is told: a tap on the head, a window that closed, a window that shook her off. */
-export const CONTROL_EVENTS = ['touch', 'fell', 'shake'] as const
-export type ControlEvent = typeof CONTROL_EVENTS[number]
-
-/**
- * What the subscriber is told of the settings window: the size, the voice switch, and whether she is shown, so
- * that Hammerspoon keeps the same; that its old panel is asked for; and that a key in the keychain is new.
- */
-export type SettingsEvent
-  = | { event: 'local', scale: number, muted?: boolean, hidden?: boolean }
-    | { event: 'panel' }
-    | { event: 'keys' }
-
-/**
- * What the subscriber is told of the voice. Each `line` ends in `silent`, or in `speaking` and then `spoke`.
- * A line of the extension itself has the id 0.
- */
-export type VoiceEvent
-  = | { event: 'speaking', id: number, ms: number }
-    | { event: 'spoke', id: number }
-    | { event: 'silent', id: number }
-
-/**
- * What the subscriber is told of the watchers that moved. `said`: a line of this kind was shown. `mark`: keep
- * this day, so that Hammerspoon can take over again. `ask`: answer with `desk-facts`. `nag`: she just told
- * you to stand up or to eat. `state`: the meeting, do-not-disturb, the game, and the kind of the application
- * in front, for what the sender still does with them.
- */
-export type DeskEvent
-  = | { event: 'said', kind: string, text?: string }
-    | { event: 'mark', key: string, value: string }
-    | { event: 'ask', id: number, what: 'greet' | 'bed' | 'back' | 'osu', freshBed?: boolean, quit?: boolean, wrist?: boolean }
-    | ({ event: 'cursor' } & OsuCursor)
-    | ({ event: 'study' } & StudyKept)
-    | ({ event: 'use' } & UseDay)
-    | { event: 'request', what: DeskRequest }
-    | { event: 'nag', sit: boolean, meal: boolean }
-    | ({ event: 'state' } & DeskState)
-    /** You picked this item of the menu bar menu. */
-    | { event: 'pick', id: string }
-    | ({ event: 'reminded' } & DoneEntry)
-    | ({ event: 'notify' } & Notice)
-    /** What became of a card of the sender: the picked id, or that it went without a pick. */
-    | { event: 'choice', id: number, pick?: string, gone?: boolean }
-
-/**
- * What the subscriber is told of listening, while the extension has `listen`. `listen`: whether you are
- * recorded now (`busy`), whether the recorder holds the microphone (`mic`), and where the turn is. `turn` and
- * `react`: a step or a reaction that she showed, for the plugins that follow them. `command`: a command of hers
- * that another part runs. `reload`: reload Hammerspoon.
- */
-export type ListenEvent
-  = | { event: 'listen', busy: boolean, mic: boolean, phase: string }
-    /** `ear`: the step is one where she listens to you. */
-    | { event: 'turn', name: string, ear?: boolean }
-    /** `text`: the line that goes with it, if any. `feedback`: the name of a feedback of the watchers. */
-    | { event: 'react', kind: string, text?: string, feedback?: string }
-    | { event: 'command', command: string }
-    | { event: 'reload' }
 
 /** Whether the official chat can answer now. See `main/airi-chat-state.ts`. */
 export const AIRI_CHAT_STATES = ['idle', 'answering', 'no-model', 'no-session', 'unknown'] as const

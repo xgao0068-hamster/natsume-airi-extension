@@ -78,7 +78,7 @@ async function setup() {
     },
     menuFile: menu, listen, checkBeats: check,
     desk: vi.fn(), voice: vi.fn(), size: vi.fn(), hidden: vi.fn(), muted: vi.fn(),
-    local: () => ({ scale: 1, hidden: false }), publish: () => false,
+    local: () => ({ scale: 1, hidden: false }),
   }, logger)
   const settings = make()
   cleanup.push(settings)

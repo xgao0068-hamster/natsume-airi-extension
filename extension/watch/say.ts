@@ -43,8 +43,6 @@ export interface SayOptions {
   click?: () => void
   /** For how many seconds the click is waited for, when it is not the usual time. */
   claimSeconds?: number
-  /** Its words go into the record of the chat, so Hammerspoon is told them. */
-  chatRecord?: boolean
   /** The name of the event of a line of the calendar. It is never logged. */
   title?: string | MissedEvent
   /** Two lines of one kind with two keys wait apart, and neither takes the place of the other. */
@@ -78,7 +76,6 @@ export interface Spoken {
   voiced: boolean
   click?: () => void
   claimSeconds?: number
-  chatRecord?: boolean
   card?: ReturnType<NonNullable<SayOptions['card']>>
   fallback?: Notice
   /** A click on the bubble goes through to what is under it. */
@@ -252,7 +249,6 @@ export class Speaker {
         ...(full ? { through: true } : {}),
         ...(options.click === undefined ? {} : { click: options.click }),
         ...(options.claimSeconds === undefined ? {} : { claimSeconds: options.claimSeconds }),
-        ...(options.chatRecord ? { chatRecord: true } : {}),
         ...(card ? { card } : {}),
         ...(fallback ? { fallback } : {}),
       })

@@ -35,5 +35,4 @@ the steps in this order, and stop when one does not go as it says.
    `$backup`.
 
 The files in `~/Library/Application Support/natsume/` can stay. The extension does not read `body-owner`,
-`launcher-owner`, `hammerspoon-off`, or `hammerspoon-restore`. `release:switch` still reads `moved` when the
-version that runs does not answer `moved-status`, to know what to compare after the next start.
+`launcher-owner`, `hammerspoon-off`, or `hammerspoon-restore`.

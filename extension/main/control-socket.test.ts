@@ -297,72 +297,24 @@ describe('the question for a picture of her window (PRO-1592)', () => {
   })
 })
 
-describe('control socket: a subscriber', () => {
-  async function opened(idleMs?: number) {
-    const dir = await mkdtemp(join(tmpdir(), 'natsume-sub-'))
-    cleanups.push(() => rm(dir, { recursive: true, force: true }))
-    const path = join(dir, 'natsume.sock')
-    const logger = new MemoryLogger()
-    const commands: ControlCommand[] = []
+describe('the reason why a line is not shown', () => {
+  it('is in the answer, with no other word', async () => {
+    const f = await setup()
     let answer: unknown = true
     const result = await openControlSocket({
-      path,
-      logger,
-      guard: createGuard({ clock: new FakeClock(), logger }),
-      idleMs,
-      onCommand: (command) => {
-        commands.push(command)
-        return answer
-      },
+      path: f.path,
+      logger: f.logger,
+      guard: createGuard({ clock: new FakeClock(), logger: f.logger }),
+      onCommand: () => answer,
     })
-    if (!result.ok)
-      throw new Error(result.reason)
-    cleanups.push(() => result.socket.close())
-    return { path, commands, socket: result.socket, answerWith: (value: unknown) => { answer = value } }
-  }
-
-  async function subscribe(path: string) {
-    const client = connect(path)
-    cleanups.push(async () => { client.destroy() })
-    const state = { text: '', closed: false }
-    client.on('data', (chunk) => { state.text += chunk.toString('utf8') })
-    client.on('close', () => { state.closed = true })
-    client.write('{"v":1,"type":"subscribe"}\n')
-    await vi.waitFor(() => expect(state.text).toContain('"ok":true'))
-    return { client, state }
-  }
-
-  it('is told the events, and the command does not reach the main layer', async () => {
-    const f = await opened()
-    expect(f.socket.publish('touch')).toBe(false)
-    const { client, state } = await subscribe(f.path)
-    expect(f.socket.publish('touch')).toBe(true)
-    await vi.waitFor(() => expect(state.text).toBe('{"v":1,"ok":true}\n{"v":1,"event":"touch"}\n'))
-    expect(f.commands).toEqual([])
-    client.destroy()
-    await vi.waitFor(() => expect(f.socket.publish('touch')).toBe(false))
-  })
-
-  it('stays past the idle time, and a newer one replaces it', async () => {
-    const f = await opened(50)
-    const first = await subscribe(f.path)
-    await new Promise(resolve => setTimeout(resolve, 150))
-    expect(first.state.closed).toBe(false)
-    const second = await subscribe(f.path)
-    await vi.waitFor(() => expect(first.state.closed).toBe(true))
-    expect(f.socket.publish('fell')).toBe(true)
-    await vi.waitFor(() => expect(second.state.text).toContain('"event":"fell"'))
-    expect(first.state.text).not.toContain('event')
-  })
-
-  it('answers with the reason why a line is not shown, and with no other word', async () => {
-    const f = await opened()
+    if (result.ok)
+      cleanups.push(() => result.socket.close())
     const say = '{"v":1,"type":"say","text":"x"}\n'
     for (const reason of ['hidden', 'quiet']) {
-      f.answerWith(reason)
+      answer = reason
       expect(await talk(f.path, say, 1)).toEqual([`{"v":1,"ok":false,"reason":"${reason}"}`])
     }
-    f.answerWith('something-else')
+    answer = 'something-else'
     expect(await talk(f.path, say, 1)).toEqual(['{"v":1,"ok":true}'])
   })
 })
@@ -405,37 +357,33 @@ describe('the question for the state of the official chat', () => {
   })
 })
 
-describe('control socket: what was moved and the voice events', () => {
-  it('answers `moved`, sends a voice event to the subscriber, and tells when the subscriber is gone', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'natsume-moved-'))
-    cleanups.push(() => rm(dir, { recursive: true, force: true }))
-    const path = join(dir, 'natsume.sock')
-    const logger = new MemoryLogger()
-    let gone = 0
+describe('the question whether she is busy (PRO-1672)', () => {
+  it('answers with what she does now and the parts that run, and runs no command', async () => {
+    const f = await setup()
+    let status: Record<string, boolean | string[]> | undefined = { dictating: false, mic: true, speaking: false, parts: ['voice'] }
     const result = await openControlSocket({
-      path,
-      logger,
-      guard: createGuard({ clock: new FakeClock(), logger }),
-      onCommand: () => true,
-      readMoved: () => ['voice'],
-      onSubscriberGone: () => (gone += 1),
+      path: f.path,
+      logger: f.logger,
+      guard: createGuard({ clock: new FakeClock(), logger: f.logger }),
+      onCommand: command => f.commands.push(command),
+      readStatus: () => status!,
     })
-    if (!result.ok)
-      throw new Error('no socket')
-    cleanups.push(() => result.socket.close())
-    const [answer] = await talk(path, '{"v":1,"type":"moved"}\n', 1)
-    expect(JSON.parse(answer!)).toEqual({ v: 1, ok: true, moved: ['voice'] })
+    if (result.ok)
+      cleanups.push(() => result.socket.close())
+    const ask = async () => JSON.parse((await talk(f.path, `${JSON.stringify({ v: 1, type: 'status' })}\n`, 1))[0] ?? '{}')
 
-    const subscriber = connect(path)
-    let received = ''
-    subscriber.on('data', chunk => (received += chunk.toString('utf8')))
-    subscriber.write('{"v":1,"type":"subscribe"}\n')
-    await vi.waitFor(() => expect(received).toContain('"ok":true'))
-    result.socket.publishVoice({ event: 'speaking', id: 3, ms: 1200 })
-    await vi.waitFor(() => expect(received).toContain('{"v":1,"event":"speaking","id":3,"ms":1200}'))
-    expect(gone).toBe(0)
-    subscriber.destroy()
-    await vi.waitFor(() => expect(gone).toBe(1))
+    expect(await ask()).toEqual({ v: 1, ok: true, dictating: false, mic: true, speaking: false, parts: ['voice'] })
+    status = undefined
+    expect(await ask()).toEqual({ v: 1, ok: false, reason: 'not-ready' })
+    expect(f.commands).toEqual([])
+  })
+
+  it('has no words for the events of an older version', async () => {
+    const f = await setup()
+    await f.open()
+    for (const type of ['subscribe', 'moved', 'moved-status'])
+      expect(await talk(f.path, `${JSON.stringify({ v: 1, type })}\n`, 1)).toEqual(['{"v":1,"ok":false,"reason":"invalid"}'])
+    expect(f.commands).toEqual([])
   })
 })
 

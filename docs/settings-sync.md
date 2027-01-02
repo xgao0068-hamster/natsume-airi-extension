@@ -9,14 +9,12 @@ repository. Its address is read from the checkout, and is not in this repository
 The folder is `~/.local/state/纸墨/偏好`. git must already be able to sign in to your repository without asking.
 
 ```sh
-mkdir -p "$HOME/.local/state/纸墨" "$HOME/Library/Application Support/natsume"
+mkdir -p "$HOME/.local/state/纸墨"
 git clone --branch prefs --single-branch <address of your private repository> "$HOME/.local/state/纸墨/偏好"
-echo settings >> "$HOME/Library/Application Support/natsume/moved"
 ```
 
-Then restart AIRI. The extension does not clone by itself. The third line is for a Mac without Hammerspoon; add
-the other items of `MOVED_ITEMS` (`extension/main/moved.ts`) to the same file, one on each line. Where nobody has
-said another place for `settings.json`, the one of this folder is used.
+Then restart AIRI. The extension does not clone by itself. Where nobody has said another place for
+`settings.json`, the one of this folder is used.
 
 For listening, paths supplied by Hammerspoon (including those saved in `listen-files.json`) take priority.
 Without them, the extension looks beside the active settings file for `voice-vocabulary.json`, then its old

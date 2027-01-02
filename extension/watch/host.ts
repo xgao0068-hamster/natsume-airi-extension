@@ -355,16 +355,6 @@ export class Host {
         claim.run()
         return
       }
-      case 'desk.sync':
-        for (const [key, value] of Object.entries(this.deps.stored.state))
-          this.deps.send({ v: 1, type: 'desk.mark', key: key as keyof Stored['state'], value })
-        this.deps.send({ v: 1, type: 'desk.nag', ...this.nag })
-        if (this.ledger.data.entries.length > 0)
-          this.deps.send({ v: 1, type: 'desk.reminded', entries: this.ledger.all() })
-        this.report()
-        this.publishState()
-        if (this.deps.stored.keep)
-          this.deps.send({ v: 1, type: 'desk.keep', ...this.deps.stored.keep })
     }
   }
 

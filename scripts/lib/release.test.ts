@@ -66,6 +66,8 @@ interface Machine {
   busy?: string
   /** What the extension says it took over after a start. */
   movedAfterStart: string[]
+  /** She stopped: she does not answer. */
+  silent?: boolean
   fixedTime: boolean
   events: string[]
   applied: Array<Record<string, boolean>>
@@ -114,7 +116,7 @@ function fakeHost(machine: Machine): ReleaseHost {
       machine.running = true
       moved = machine.movedAfterStart
     },
-    movedStatus: async () => machine.running ? moved : undefined,
+    partsUp: async () => machine.running && !machine.silent ? moved : undefined,
     applySettings: async (values) => {
       machine.applied.push(values)
       return true
@@ -182,7 +184,7 @@ describe('a normal switch', () => {
 
     expect(await f.main()).toBe('// one\n')
     expect(f.machine.events).toEqual(['quit', 'raycast', 'start'])
-    expect(entry).toMatchObject({ commit: f.first, testsSkipped: false, appVersion: '1.2.0', takeover: '接管项对上了（2 项）', switchesApplied: true })
+    expect(entry).toMatchObject({ commit: f.first, testsSkipped: false, appVersion: '1.2.0', takeover: '各部分都起来了（2 个）', switchesApplied: true })
     expect(await readFile(entry.picture!, 'utf8')).toBe('png')
     expect(f.machine.applied).toEqual([{ 'voice.readChat': false }])
     expect(await f.record()).toEqual(entry)
@@ -368,6 +370,20 @@ describe('a switch that fails half way', () => {
     await expect(readFile(f.configPath)).rejects.toThrow('ENOENT')
   })
 
+  it('changes nothing when she stops before the parts are read', async () => {
+    const f = await fixture()
+    await f.install(f.first)
+    await f.prepare(f.second)
+    const before = await f.installed()
+    f.machine.silent = true
+    f.machine.events.length = 0
+
+    await expect(f.switchTo(f.second)).rejects.toThrow('读不到现在起来了哪些部分')
+
+    expect(await f.installed()).toEqual(before)
+    expect(f.machine.events).toEqual([])
+  })
+
   it('does not roll back by itself when the check after the start fails', async () => {
     const f = await fixture()
     await f.install(f.first)
@@ -377,7 +393,7 @@ describe('a switch that fails half way', () => {
     await expect(f.switchTo(f.second)).rejects.toThrow('rollback')
 
     expect(await f.main()).toBe('// two\n')
-    expect(await f.record()).toMatchObject({ commit: f.second, takeover: '接管项少了：listen' })
+    expect(await f.record()).toMatchObject({ commit: f.second, takeover: '这些部分没起来：listen' })
   })
 })
 

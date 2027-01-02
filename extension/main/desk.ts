@@ -8,7 +8,7 @@
 import type { CardOffer } from '../shared/choices'
 import type { BeatEstimate, DeskItem, DeskQuietReason, MusicEvent, Notice } from '../shared/desk'
 import type { DeskMenu, DrawnMenu } from '../shared/desk-menu'
-import type { ControlCommand, DeskEvent, FaceName, TriggerName } from '../shared'
+import type { ControlCommand, FaceName, TriggerName } from '../shared'
 import type { WatchInbound, WatchOutbound } from '../watch/messages'
 import type { OsuState } from './life/accompany'
 import type { MovedItem } from './moved'
@@ -102,7 +102,6 @@ export interface DeskOptions {
   voiceTaken: () => boolean
   readIdle: () => { seconds: number, locked: boolean }
   window: () => WindowState
-  publish: (event: DeskEvent) => void
   /** What the watch process wrote to the log, for the count of use: a fixed event and words. */
   used?: (event: string, kind: string | undefined, why: string | undefined) => void
   /** A line of hers was shown, or could not be. */
@@ -167,7 +166,7 @@ export class Desk {
   /** The menu that the watch process has, as text. */
   private drawn = 'null'
   /** What the watchers saw, as last told. */
-  private seen = { studying: false, meeting: false, appQuiet: false }
+  private seen = { studying: false, meeting: false, game: false, appQuiet: false }
   /** The last of what the sender told, for a new process. */
   private flags: Extract<DeskCommand, { type: 'desk' }> | undefined
   private config: Extract<DeskCommand, { type: 'desk-config' }> | undefined
@@ -193,7 +192,7 @@ export class Desk {
         // A new process counts its lines anew.
         this.claim = undefined
         this.running = []
-        this.seen = { studying: false, meeting: false, appQuiet: false }
+        this.seen = { studying: false, meeting: false, game: false, appQuiet: false }
         this.release()
       },
       onGaveUp: this.options.gaveUp,
@@ -231,7 +230,7 @@ export class Desk {
   }
 
   /** What the watchers saw, for the menu. */
-  states(): Readonly<{ studying: boolean, meeting: boolean, appQuiet: boolean }> {
+  states(): Readonly<{ studying: boolean, meeting: boolean, game: boolean, appQuiet: boolean }> {
     return this.seen
   }
 
@@ -363,21 +362,6 @@ export class Desk {
     this.send({ v: 1, type: 'desk.event', name: 'head-tap' })
   }
 
-  /** A new subscriber hears what it must keep. */
-  subscribed(): void {
-    this.send({ v: 1, type: 'desk.sync' })
-  }
-
-  /** Hammerspoon went away: what it saw is over. */
-  forgetSender(): void {
-    this.flags = undefined
-    this.sendFlags()
-    if (this.menu) {
-      this.menu = undefined
-      this.sendMenu()
-    }
-  }
-
   /** What we record ourselves: her lines wait while you are recorded, and our own microphone is no meeting. */
   ownRecording(busy: boolean, mic: boolean): void {
     if (busy === this.selfBusy && mic === this.selfMic)
@@ -481,54 +465,16 @@ export class Desk {
           this.claim = { id: message.claim, until: this.options.clock.now() + (message.claimSeconds === undefined ? CLAIM_MS : message.claimSeconds * 1000) + TAP_DELAY_MS }
         if (message.card)
           this.options.card?.(message.card.ticket, { items: message.card.items, ttlMs: message.card.ttlMs })
-        // An answer to your click is no line of her own: it does not count for the hour.
-        if (message.kind === 'ocr')
-          return
-        // These go into the record of the chat, so Hammerspoon needs the words.
-        // The line that was held for later has no pose, so the pose does not tell which of the two lines of study it is.
-        const words = message.kind === 'meal' || message.kind === 'outBack' || message.chatRecord === true
-        this.options.publish({ event: 'said', kind: message.kind, ...(words ? { text: message.text } : {}) })
         return
       }
-      case 'desk.mark':
-        this.options.publish({ event: 'mark', key: message.key, value: message.value })
-        return
-      case 'desk.ask': {
-        const { v: _v, type: _type, ...ask } = message
-        this.options.publish({ event: 'ask', ...ask })
-        return
-      }
-      case 'desk.keep':
-        if (message.cursor)
-          this.options.publish({ event: 'cursor', ...message.cursor })
-        if (message.study)
-          this.options.publish({ event: 'study', ...message.study })
-        if (message.use)
-          this.options.publish({ event: 'use', ...message.use })
-        return
-      case 'desk.request':
-        this.options.publish({ event: 'request', what: message.what })
-        return
-      case 'desk.question':
-        this.options.question?.(message.text)
-        return
-      case 'desk.nag':
-        this.options.publish({ event: 'nag', sit: message.sit, meal: message.meal })
-        return
       case 'desk.notify': {
         const { v: _v, type: _type, ...notice } = message
         this.options.notify?.(notice)
         return
       }
-      case 'desk.reminded':
-        for (const entry of message.entries)
-          this.options.publish({ event: 'reminded', ...entry })
-        return
       case 'desk.pick':
         if (this.options.pickMenu?.(message.id, this.running))
           this.sendMenu(true)
-        else
-          this.options.publish({ event: 'pick', id: message.id })
         return
       case 'desk.quiet':
         this.options.quiet(message.reason, message.on)
@@ -560,9 +506,8 @@ export class Desk {
       }
       case 'desk.state': {
         const { v: _v, type: _type, ...state } = message
-        this.seen = { studying: state.studying === true, meeting: state.meeting === true, appQuiet: state.appQuiet === true }
+        this.seen = { studying: state.studying === true, meeting: state.meeting === true, game: state.game === true, appQuiet: state.appQuiet === true }
         this.options.meeting(state.meeting === true)
-        this.options.publish({ event: 'state', ...state })
         return
       }
       case 'desk.log':

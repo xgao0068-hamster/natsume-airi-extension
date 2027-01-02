@@ -1,4 +1,4 @@
-import type { ControlEvent, FallEntry, StageInbound } from '../shared'
+import type { FallEntry, StageInbound } from '../shared'
 import type { ActionPreview } from './action-preview'
 import type { ControlSocket } from './control-socket'
 import type { BeatPermission, DeskQuietReason } from '../shared/desk'
@@ -175,11 +175,6 @@ export abstract class MainLayerState {
 
   protected canInteract(): boolean {
     return this.stageReady && this.effectiveVisible() && !this.drag.active && this.motion !== 'air' && this.motion !== 'held'
-  }
-
-  /** Tells the subscriber of an event. It returns `false` when there is none. */
-  protected publish(event: ControlEvent): boolean {
-    return this.control?.publish(event) ?? false
   }
 
   /** Where the pointer is from her head, from -1 to 1 with `y` up. */

@@ -7,13 +7,12 @@ import { describe, expect, it } from 'vitest'
 import { MAX_CARD_MS } from '../shared/choices'
 import { deskFlagEntries, senderEventNames } from '../shared/desk'
 import { LIMITS } from '../shared/limits'
-import type { DeskEvent, VoiceEvent } from '../shared/messages'
-import { CONTROL_EVENTS, controlChannel } from '../shared/messages'
+import { controlChannel } from '../shared/messages'
 import { ACT_NAMES, resolveFaceName } from '../shared/performances'
 
 /**
  * The protocol of the control socket, as the Hammerspoon adapter spoke it. The adapter is gone, and the
- * extension still answers it: these tests read frozen copies in `extension/legacy-fixtures`, taken at the tag
+ * extension still takes its commands, but for those that only handed work over: these tests read frozen copies in `extension/legacy-fixtures`, taken at the tag
  * `hammerspoon-last`, where the fixture files are what the Lua specs checked the adapter against.
  */
 
@@ -27,17 +26,18 @@ async function readJson<T>(name: string): Promise<T> {
 interface LineCase { label: string, command: unknown, line: string, message: unknown }
 
 describe('the lines that the adapter writes to the control socket', () => {
-  it('are accepted by the control channel, with the message that the fixture says', async () => {
+  it('are accepted by the control channel, with the message that the fixture says, but for the handover', async () => {
     const { lines } = await readJson<{ lines: LineCase[] }>('control-lines.json')
+    const handover = ['moved', 'settings-file', 'subscribe']
     const types = new Set<string>()
     for (const { label, line, message } of lines) {
+      const { type } = JSON.parse(line) as { type: string }
       const result = controlChannel.parse(line)
-      expect(result.ok, label).toBe(true)
+      expect(result.ok, label).toBe(!handover.includes(type))
       expect(JSON.parse(line), label).toEqual(message)
-      if (result.ok)
-        types.add(result.value.type)
+      types.add(type)
     }
-    // Every command that the adapter can send is in the fixture.
+    // Every command that the adapter could send is in the fixture.
     expect([...types].sort()).toEqual(['act', 'app-open-hold', 'choices', 'choices-close', 'desk', 'desk-config', 'desk-event', 'desk-facts', 'desk-keep', 'desk-menu', 'desk-reminded', 'desk-spent', 'events-auth', 'hide', 'home', 'line', 'listen-files', 'moved', 'open-settings', 'quiet', 'react', 'say', 'setting-set', 'settings-file', 'show', 'size', 'speak', 'subscribe', 'voice-config', 'voice-gate', 'voice-hold', 'voice-stop'])
   })
 
@@ -81,34 +81,14 @@ describe('the lines that the adapter writes to the control socket', () => {
     expect(LIMITS.controlConnections).toBeGreaterThanOrEqual(2 * (number('MAX_OPEN') + 2))
   })
 
-  it('knows the same event words as the extension', async () => {
-    const source = await readFile(join(root, 'plugins', 'natsume', 'control.lua'), 'utf8')
-    const body = /C\.EVENTS = \{([^}]*)\}/.exec(source)?.[1] ?? ''
-    expect([...body.matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual([...CONTROL_EVENTS])
-  })
-
-  it('knows the same voice event words as the extension', async () => {
-    const source = await readFile(join(root, 'plugins', 'natsume', 'control.lua'), 'utf8')
-    const body = /C\.VOICE_EVENTS = \{([^}]*)\}/.exec(source)?.[1] ?? ''
-    expect([...body.matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual(['speaking', 'spoke', 'silent'])
-    // The client reads an event word as letters only.
-    for (const event of [{ event: 'speaking', id: 1, ms: 5 }, { event: 'spoke', id: 1 }, { event: 'silent', id: 1 }] satisfies VoiceEvent[])
-      expect(event.event).toMatch(/^[a-z]+$/)
-  })
-
-  it('knows the same flags and words of the watchers as the extension', async () => {
+  it('knows the same flags and event names of the watchers as the extension', async () => {
     const source = await readFile(join(root, 'plugins', 'natsume', 'control.lua'), 'utf8')
     const table = (name: string) => new RegExp(`C\\.${name} = \\{([^}]*)\\}`).exec(source)?.[1] ?? ''
     // `micSelf` and `stuck` are not in the list: each is sent only to an extension that has its watcher.
     expect([...table('DESK_FLAGS').matchAll(/"(\w+)"/g)].map(match => match[1])).toEqual(Object.keys(deskFlagEntries).filter(key => key !== 'micSelf' && key !== 'stuck'))
     expect(source).toContain('"micSelf"')
     expect(source).toContain('"stuck"')
-    expect([...table('DESK_EVENTS').matchAll(/(\w+) = true/g)].map(match => match[1])).toEqual(['said', 'mark', 'ask', 'nag', 'state', 'pick', 'reminded', 'notify', 'choice', 'cursor', 'study', 'use', 'request'])
     expect([...table('DESK_EVENT_NAMES').matchAll(/(?:\["([\w-]+)"\]|(\w+)) = true/g)].map(match => match[1] ?? match[2])).toEqual([...senderEventNames])
-    // The client reads an event word as letters only.
-    const events = [{ event: 'said', kind: 'meal' }, { event: 'mark', key: 'greetDay', value: '2026-11-02' }, { event: 'ask', id: 1, what: 'greet' }, { event: 'nag', sit: true, meal: false }, { event: 'state', meeting: true, focus: false }, { event: 'pick', id: 'hide' }, { event: 'reminded', h: '2b0dee9d', t: 1 }, { event: 'notify', title: '到点了', body: '交报告' }, { event: 'choice', id: 1, pick: 'done' }] satisfies DeskEvent[]
-    for (const event of events)
-      expect(event.event).toMatch(/^[a-z]+$/)
   })
 
   it('offers only the reasons of the quiet command that the extension knows', async () => {

@@ -409,12 +409,4 @@ describe('what the sensors send', () => {
     expect(parseFact('not json')).toBeUndefined()
     expect(parseFact('null')).toBeUndefined()
   })
-
-  it('tells Hammerspoon the states again when it subscribes', () => {
-    const t = run(['game', 'apps', 'meeting', 'focus'])
-    const before = t.of('desk.state').length
-    t.handle({ v: 1, type: 'desk.sync' })
-    expect(t.of('desk.state')).toHaveLength(before + 1)
-    expect(t.state()).toEqual({ meeting: false, focus: false, game: false, appQuiet: false, appMore: false })
-  })
 })

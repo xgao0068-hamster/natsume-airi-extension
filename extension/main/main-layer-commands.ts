@@ -161,11 +161,10 @@ export abstract class MainLayerCommands extends MainLayerOfficial {
     switch (command.type) {
       case 'line':
         if (this.speech) {
-          this.speech.line(command.text, command.japanese, command.id)
+          this.speech.line(command.text, command.japanese)
           return
         }
         this.postToStage({ v: 1, type: 'bubble.show', text: command.text })
-        this.control?.publishVoice({ event: 'silent', id: command.id })
         return
       case 'voice-gate':
         this.answerMute(command.muted)

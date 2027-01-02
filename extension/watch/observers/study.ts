@@ -147,7 +147,6 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
     const text = ctx.lines.t('study.done', { minutes: done.min })
     let carded = false
     ctx.say('studyDone', 'watch', text, {
-      chatRecord: true,
       retext: () => mine.dead ? undefined : text,
       // Without Hammerspoon the buttons come under her own bubble.
       card: () => {
@@ -266,7 +265,6 @@ export function createStudy(ctx: WatchContext): StudyWatcher {
     if (ctx.kept.get().study?.at === kept.at)
       keep({})
     ctx.say('studyDone', 'watch', ctx.lines.t('study.done', { minutes }), {
-      chatRecord: true,
       ...(ctx.connected() ? { click: () => ctx.request('chat'), claimSeconds: 8 } : {}),
     })
   }

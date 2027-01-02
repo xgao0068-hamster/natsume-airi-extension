@@ -45,8 +45,6 @@ export const watchInboundSchema = variant('type', [
   strictObject({ v: version, type: literal('desk.menu'), menu: optional(drawnMenuSchema) }),
   /** The displays that there are now. */
   strictObject({ v: version, type: literal('desk.screens'), ids: pipe(array(pipe(number(), integer())), maxLength(32)) }),
-  /** A new subscriber: tell it everything that it keeps. */
-  strictObject({ v: version, type: literal('desk.sync') }),
   /** What the sender is done with. */
   strictObject({ v: version, type: literal('desk.reminded'), entries: doneListSchema }),
   /** You asked for access. */
@@ -72,8 +70,6 @@ export const watchOutboundSchema = variant('type', [
     voiced: boolean(),
     claim: optional(id),
     claimSeconds: optional(pipe(number(), minValue(0), maxValue(60))),
-    /** Its words go into the record of the chat. */
-    chatRecord: optional(boolean()),
     /** The card under the bubble of this line. */
     card: optional(strictObject({ ticket: cardTicket, items: choiceListSchema, ttlMs: cardTtl })),
     /** The notification that takes the place of the line when her window cannot show it. */

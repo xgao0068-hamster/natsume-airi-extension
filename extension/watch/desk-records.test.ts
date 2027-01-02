@@ -533,7 +533,7 @@ describe('the round of the other side', () => {
     expect(going.state().studying).toBe(false)
   })
 
-  it('a line that was held during a game keeps its words for the record of the chat, and "you rested" has none', () => {
+  it('holds the line of a round that is due during a game, and says it after it without a pose', () => {
     const w = study()
     desk(w, 'study-begin', 25)
     w.main({ game: true })
@@ -541,16 +541,15 @@ describe('the round of the other side', () => {
     expect(kinds(w)).toEqual(['studyStart'])
     w.main({})
     w.time.advance(30)
-    expect(w.said().at(-1)).toMatchObject({ kind: 'studyDone', text: '25 分钟到了。做到哪儿了？', chatRecord: true })
+    expect(w.said().at(-1)).toMatchObject({ kind: 'studyDone', text: '25 分钟到了。做到哪儿了？' })
     expect(w.said().at(-1)!.pose).toBeUndefined()
 
     const rest = study()
     toDue(rest, 25)
-    expect(rest.said().at(-1)).toMatchObject({ kind: 'studyDone', chatRecord: true })
+    expect(rest.said().at(-1)).toMatchObject({ kind: 'studyDone' })
     desk(rest, 'study-rest')
     rest.time.advance(301)
     expect(rest.texts().at(-1)).toBe('休息好了。')
-    expect(rest.said().at(-1)!.chatRecord).toBeUndefined()
   })
 
   it('goes on with the round that is handed over, and drops its own old one', () => {

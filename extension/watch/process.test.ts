@@ -101,8 +101,6 @@ describe('the watch process', () => {
     vi.advanceTimersByTime(1000)
     expect(w.sent).toContainEqual({ v: 1, type: 'desk.running', items: ['unlock', 'meal'] })
     expect(w.sent.filter(message => message.type === 'desk.heartbeat')).toHaveLength(2)
-    w.send({ v: 1, type: 'desk.sync' })
-    expect(w.sent).toContainEqual({ v: 1, type: 'desk.mark', key: 'greetDay', value: '2026-11-02' })
     expect(JSON.parse(w.written.at(-1)!)).toEqual({ state: { greetDay: '2026-11-02' }, config: {}, ledger: { since: at(8, 30), entries: [] } })
     w.running.stop()
     vi.useRealTimers()

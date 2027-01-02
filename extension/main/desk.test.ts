@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import type { DeskEvent } from '../shared'
 import type { MovedItem } from './moved'
 import type { DeskOptions } from './desk'
 import type { WatchInbound } from '../watch/messages'
@@ -70,7 +69,6 @@ describe('from the start', () => {
       voiceTaken: () => true,
       readIdle: () => ({ seconds: -1, locked: false }),
       window: () => ({ hidden: false, userHidden: false, meeting: false, dnd: false, game: false, fullscreen: false }),
-      publish: () => {},
       show: (line) => {
         shown.push(line)
         return true
@@ -84,6 +82,9 @@ describe('from the start', () => {
       beatState: () => {},
     })
     desk.start()
+    // The process is not there yet: nothing is taken, and nothing waits for a time to pass.
+    clock.advance(3000)
+    expect(desk.taken()).toEqual([])
     const main = () => sent.filter(message => message.type === 'desk.main').at(-1)
     const say = () => children.at(-1)!.onMessage({ v: 1, type: 'desk.say', kind: 'battery', text: '一句', voiced: false })
     // No time has passed.
@@ -116,7 +117,6 @@ describe('a line that waits for a click', () => {
     const clock = new FakeClock()
     const sent: WatchInbound[] = []
     const shown: unknown[] = []
-    const published: unknown[] = []
     const window = { open: true }
     let child: { onMessage: (raw: unknown) => void, onExit: (reason: string) => void } | undefined
     const desk = new Desk({
@@ -130,7 +130,6 @@ describe('a line that waits for a click', () => {
       voiceTaken: () => true,
       readIdle: () => ({ seconds: 0, locked: false }),
       window: () => ({ hidden: false, userHidden: false, meeting: false, dnd: false, game: false, fullscreen: false }),
-      publish: event => published.push(event),
       show: (line) => {
         if (window.open)
           shown.push(line)
@@ -145,7 +144,7 @@ describe('a line that waits for a click', () => {
       beatState: () => {},
     })
     desk.start()
-    const say = (kind: string, extra: { pose?: string, claim?: number, chatRecord?: boolean } = {}) =>
+    const say = (kind: string, extra: { pose?: string, claim?: number } = {}) =>
       child!.onMessage({ v: 1, type: 'desk.say', kind, text: '一句', voiced: false, ...extra })
     const clicks = () => sent.filter(message => message.type === 'desk.click')
     /** Time passes while the process lives. */
@@ -155,21 +154,8 @@ describe('a line that waits for a click', () => {
         child!.onMessage({ v: 1, type: 'desk.heartbeat' })
       }
     }
-    return { pass, desk, say, clicks, shown, published, window, exit: () => child!.onExit('crashed') }
+    return { pass, desk, say, clicks, shown, window, exit: () => child!.onExit('crashed') }
   }
-
-  it('gives Hammerspoon the words for the record of the chat, also of a line that has no pose', () => {
-    const t = start()
-    // Held during a game and said after it: no pose.
-    t.say('studyDone', { chatRecord: true })
-    // "You rested" is of the same kind and is not written.
-    t.say('studyDone')
-    expect(t.published.filter(event => (event as { event: string }).event === 'said')).toEqual([
-      { event: 'said', kind: 'studyDone', text: '一句' },
-      { event: 'said', kind: 'studyDone' },
-    ])
-    t.desk.stop()
-  })
 
   it('cheers a focus block that is done, and only looks at the time for another look at the clock (PRO-1351)', () => {
     const t = start()
@@ -214,12 +200,10 @@ describe('a line that waits for a click', () => {
     t.desk.stop()
   })
 
-  it('does not count the answer to a click as a line of hers, and laughs at a command that went well', () => {
+  it('laughs at a command that went well', () => {
     const t = start()
     t.say('ocr', { pose: 'copied' })
-    expect(t.published).toEqual([])
     t.say('shell', { pose: 'giggle' })
-    expect(t.published).toEqual([{ event: 'said', kind: 'shell' }])
     expect(t.shown.at(-1)).toMatchObject({ trigger: 'commandSucceeded', face: 'smile' })
     t.desk.stop()
   })
@@ -229,7 +213,6 @@ describe('reminders, events, and what she notices (PRO-1329)', () => {
   function watching(options: Partial<DeskOptions> = {}) {
     const clock = new FakeClock()
     const sent: WatchInbound[] = []
-    const published: DeskEvent[] = []
     let child: { onMessage: (raw: unknown) => void } | undefined
     const desk = new Desk({
       clock,
@@ -242,7 +225,6 @@ describe('reminders, events, and what she notices (PRO-1329)', () => {
       voiceTaken: () => true,
       readIdle: () => ({ seconds: 5, locked: false }),
       window: () => ({ hidden: false, userHidden: false, meeting: false, dnd: false, game: false, fullscreen: false }),
-      publish: event => published.push(event),
       show: () => true,
       quiet: () => {},
       meeting: () => {},
@@ -261,7 +243,7 @@ describe('reminders, events, and what she notices (PRO-1329)', () => {
         from({ type: 'desk.heartbeat' })
       }
     }
-    return { desk, sent, published, from, pass }
+    return { desk, sent, from, pass }
   }
 
   const card = { ticket: 4, items: [{ id: 'done', label: '完成' }], ttlMs: 60_000 }
@@ -277,12 +259,11 @@ describe('reminders, events, and what she notices (PRO-1329)', () => {
     expect(wantedItems(moved('typing', 'notice'))).toEqual(['typing', 'notice'])
   })
 
-  it('passes the question of a click to the chat, and not to the sender', () => {
+  it('passes the question of a click to the chat', () => {
     const questions: string[] = []
     const t = watching({ question: text => questions.push(text) })
     t.from({ type: 'desk.question', text: '一个问题' })
     expect(questions).toEqual(['一个问题'])
-    expect(t.published).toEqual([])
     t.desk.stop()
   })
 
@@ -306,15 +287,12 @@ describe('reminders, events, and what she notices (PRO-1329)', () => {
     t.from({ type: 'desk.notify', title: '提醒事项', body: '没标上' })
     expect(cards).toEqual([])
     expect(notices).toEqual([line.fallback, { title: '提醒事项', body: '没标上' }])
-    expect(t.published).toEqual([])
     t.desk.stop()
   })
 
   it('passes the done list and the request for access both ways', () => {
     const t = watching()
     const entries = [{ h: '2b0dee9d', t: 100 }]
-    t.from({ type: 'desk.reminded', entries })
-    expect(t.published).toEqual([{ event: 'reminded', h: '2b0dee9d', t: 100 }])
     t.desk.command({ v: 1, type: 'desk-reminded', entries })
     expect(t.sent.at(-1)).toEqual({ v: 1, type: 'desk.reminded', entries })
     t.desk.command({ v: 1, type: 'events-auth', entity: 'events' })
@@ -336,7 +314,6 @@ describe('the displays', () => {
       voiceTaken: () => true,
       readIdle: () => ({ seconds: 0, locked: false }),
       window: () => ({ hidden: false, userHidden: false, meeting: false, dnd: false, game: false, fullscreen: false }),
-      publish: () => {},
       show: () => true,
       quiet: () => {},
       meeting: () => {},

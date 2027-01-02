@@ -45,7 +45,7 @@ export interface ReleasePaths {
   appBundle: string
   /** The folder of the installed Raycast extension. */
   raycastDir: string
-  /** The folder of the extension with the control socket and the file `moved`. */
+  /** The folder of the extension with the control socket. */
   supportDir: string
 }
 
@@ -74,8 +74,8 @@ export interface ReleaseHost {
   /** Watches a little longer, then asks AIRI to quit. Throws without asking when something starts. */
   quitWhenQuiet: (target: QuietTarget) => Promise<void>
   startAiri: (target: QuietTarget) => Promise<void>
-  /** What the running extension took over. `undefined` when it does not answer. */
-  movedStatus: () => Promise<string[] | undefined>
+  /** The parts of her work that run now. `undefined` when the extension does not answer. */
+  partsUp: () => Promise<string[] | undefined>
   applySettings: (values: Record<string, boolean>) => Promise<boolean>
   /** A picture of her own window, as PNG. `undefined` when the extension cannot give one. */
   snapshot: () => Promise<Buffer | undefined>
@@ -466,23 +466,17 @@ async function requireRaycastMatches(expected: TreeHashes, raycastDir: string): 
 
 // --- after AIRI is back ----------------------------------------------------------------------------
 
-/** The items that the file `moved` asks for. */
-async function requestedItems(supportDir: string): Promise<string[]> {
-  const text = await readFile(join(supportDir, 'moved'), 'utf8').catch(() => '')
-  return text.split('\n').map(line => line.trim()).filter(Boolean)
-}
-
 async function waitTakeover(host: ReleaseHost, expected: string[]): Promise<{ ok: boolean, text: string }> {
   let seen: string[] | undefined
   let missing = expected
   for (let look = 0; look < TAKEOVER_LOOKS; look++) {
-    seen = await host.movedStatus() ?? seen
+    seen = await host.partsUp() ?? seen
     missing = expected.filter(item => !seen?.includes(item))
     if (seen && missing.length === 0)
-      return { ok: true, text: `接管项对上了（${expected.length} 项）` }
+      return { ok: true, text: `各部分都起来了（${expected.length} 个）` }
     await host.sleep(LOOK_MS)
   }
-  return { ok: false, text: seen ? `接管项少了：${missing.join('、')}` : '扩展的控制口一直没有回答' }
+  return { ok: false, text: seen ? `这些部分没起来：${missing.join('、')}` : '扩展的控制口一直没有回答' }
 }
 
 async function savePicture(paths: ReleasePaths, host: ReleaseHost, commit: string | null): Promise<string> {
@@ -548,8 +542,10 @@ async function changeInstalled(change: Change): Promise<{ backup: string, previo
     throw new InstallError(`无法确认 AIRI 是否开着（${state.reason}），这次什么都没有改。`)
   const wasRunning = state.state === 'running'
   await host.checkQuiet(target, wasRunning)
-  // What the old version took over is what the new one has to take over.
-  const expected = (wasRunning ? await host.movedStatus() : undefined) ?? await requestedItems(paths.supportDir)
+  // The parts that the version that runs has up are those that the new one has to bring up.
+  const expected = wasRunning ? await host.partsUp() : []
+  if (!expected)
+    throw new InstallError('读不到现在起来了哪些部分（她可能刚好停了）。这次什么都没有改。')
   const backup = await makeBackup(paths, host, record)
   log.info(`已备份到 ${backup.directory}`)
   if (wasRunning) {
@@ -608,7 +604,7 @@ async function afterChange(
     takeover = { ok: false, text: `AIRI 没有打开：${message(error)}` }
   }
   const applied = entry.switches ? { switchesApplied: takeover.ok && await applyChoices(host, entry.switches) } : {}
-  const picture = takeover.ok ? await savePicture(paths, host, entry.commit) : '没存：接管项没对上'
+  const picture = takeover.ok ? await savePicture(paths, host, entry.commit) : '没存：有部分没起来'
   return { entry: { ...entry, ...applied, takeover: takeover.text, picture }, ok: takeover.ok }
 }
 

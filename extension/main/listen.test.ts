@@ -1,5 +1,4 @@
 import type { ListenFiles, ListenInbound } from '../listen/messages'
-import type { ListenEvent } from '../shared'
 import type { ProcessHandle } from './process-child'
 
 import { describe, expect, it, vi } from 'vitest'
@@ -8,16 +7,15 @@ import { localLog } from './local-log'
 import { Listen } from './listen'
 import { FakeClock, MemoryLogger } from './test-support'
 
-async function rig(options: { subscribed?: boolean, discoverFiles?: () => Promise<ListenFiles | undefined> } = {}) {
+async function rig(options: { discoverFiles?: () => Promise<ListenFiles | undefined> } = {}) {
   const clock = new FakeClock()
   const logger = new MemoryLogger()
   const children: { sent: ListenInbound[], killed: boolean, say: (message: unknown) => void, exit: () => void }[] = []
-  const published: ListenEvent[] = []
-  const state = { others: true, subscribed: options.subscribed ?? true, meeting: false, locked: false }
+  const state = { others: true, meeting: false, locked: false }
   const recording = vi.fn()
   const calendarChanged = vi.fn()
   const written: string[] = []
-  const alone = { turn: vi.fn(), react: vi.fn(), command: vi.fn() }
+  const said = { onTurn: vi.fn(), onReact: vi.fn(), onVoiceCommand: vi.fn() }
   const listen = new Listen({
     clock,
     logger,
@@ -48,14 +46,9 @@ async function rig(options: { subscribed?: boolean, discoverFiles?: () => Promis
     calendarChanged,
     meeting: () => state.meeting,
     reduceMotion: () => false,
-    publish: (event) => {
-      if (state.subscribed)
-        published.push(event)
-      return state.subscribed
-    },
     recording,
     quiet: vi.fn(),
-    alone,
+    ...said,
     pageChanged: () => {},
   })
   await listen.start()
@@ -69,7 +62,7 @@ async function rig(options: { subscribed?: boolean, discoverFiles?: () => Promis
     }
   }
   const active = () => child().sent.filter(message => message.type === 'listen.active').at(-1)?.on ?? false
-  return { listen, clock, logger, children, child, published, state, recording, calendarChanged, written, alone, ready, pass, active }
+  return { listen, clock, logger, children, child, state, recording, calendarChanged, written, said, ready, pass, active }
 }
 
 describe('when the extension has `listen`', () => {
@@ -123,7 +116,7 @@ describe('giving `listen` back', () => {
     expect(r.listen.taken()).toEqual([])
     expect(r.active()).toBe(false)
     expect(r.recording).toHaveBeenLastCalledWith(false, false)
-    expect(r.published.at(-1)).toEqual({ event: 'listen', busy: false, mic: false, phase: 'idle' })
+    expect(r.listen.state()).toEqual({ busy: false, mic: false, phase: 'idle' })
   })
 
   it('takes it again as soon as the process is ready again', async () => {
@@ -180,26 +173,21 @@ describe('giving `listen` back', () => {
 })
 
 describe('what the process says', () => {
-  it('goes to the sender, and is done here when there is none', async () => {
+  it('is carried out', async () => {
     const r = await rig()
     r.child().say({ v: 1, type: 'listen.turn', name: 'listen_start', ear: true })
     r.child().say({ v: 1, type: 'listen.react', kind: 'success', text: '好了。' })
-    r.child().say({ v: 1, type: 'listen.command', command: 'weather' })
-    expect(r.published).toEqual([{ event: 'turn', name: 'listen_start', ear: true }, { event: 'react', kind: 'success', text: '好了。' }, { event: 'command', command: 'weather' }])
-    expect(r.alone.turn).not.toHaveBeenCalled()
-    r.state.subscribed = false
-    r.child().say({ v: 1, type: 'listen.react', kind: 'success', text: '好了。' })
-    expect(r.alone.react).toHaveBeenCalledWith('success', '好了。', undefined)
     r.child().say({ v: 1, type: 'listen.command', command: 'bigger' })
     r.child().say({ v: 1, type: 'listen.reload' })
-    expect(r.alone.command.mock.calls).toEqual([['bigger'], ['reload']])
+    expect(r.said.onTurn.mock.calls).toEqual([['listen_start']])
+    expect(r.said.onReact).toHaveBeenCalledWith('success', '好了。', undefined)
+    expect(r.said.onVoiceCommand.mock.calls).toEqual([['bigger'], ['reload']])
   })
 
-  it('has the calendar looked at again here, also while there is a sender (PRO-1340)', async () => {
+  it('has the calendar looked at again (PRO-1340)', async () => {
     const r = await rig()
     r.child().say({ v: 1, type: 'listen.calendar' })
     expect(r.calendarChanged).toHaveBeenCalledTimes(1)
-    expect(r.published).toEqual([])
   })
 
   it('never replaces an explicit handoff with a late lookup (PRO-1410)', async () => {

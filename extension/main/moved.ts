@@ -1,6 +1,6 @@
 /**
- * The parts of her work, by the names that the control socket tells them with (`moved`, `moved-status`). The
- * name comes from the move from Hammerspoon, which is over: every part runs, and no file says which.
+ * The parts of her work, by the names that the control socket tells them with (`status`). The name of this file
+ * comes from the move from Hammerspoon, which is over: every part runs, and no file says which.
  */
 
 import { deskItems } from '../shared/desk'

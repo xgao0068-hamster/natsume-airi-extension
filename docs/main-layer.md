@@ -26,7 +26,7 @@ no window scan, and no synchronous file access (`static-rules.test.ts` checks th
 | `reactions.ts` | The rules for the reaction to an answer: the face table, the mouth time, the bubble text. Pure functions. |
 | `supervisor.ts` | Starts the body process, watches it, restarts it. |
 | `process-child.ts` | The same for the voice and the watch processes (`voice-child.ts`, `desk.ts`). |
-| `speech.ts`, `desk.ts`, `moved.ts` | Her lines, the watchers, and the names of the parts that the control socket tells. |
+| `speech.ts`, `desk.ts`, `moved.ts` | Her lines, the watchers, and the names of the parts that `status` tells. |
 | `settings.ts` and `../settings/` | The settings: the file `settings.json`, the settings window, and the keys. |
 | `../sync/` | The sync of the shared settings between your Macs: git runs in child processes ([settings sync](settings-sync.md)). |
 | `director.ts`, `triggers.ts`, `gestures.ts` | What she does and when: the table of triggers, the priority, and the rub and the shake of the pointer. |
@@ -135,8 +135,8 @@ The guard is removed when the layer stops.
 ## The control socket
 
 Path: `~/Library/Application Support/natsume/natsume.sock`, mode `0600`. One JSON object per line.
-The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, `subscribe`, `airi-state`, `size-state`, `falls`,
-`places`, `roam`, `walk`, `facing`, `open-chat`, `open-settings`, `settings-file`, `setting-set`, `stage-process`,
+The commands are `show`, `hide`, `size`, `home`, `say`, `react`, `act`, `quiet`, `speak`, `status`, `airi-state`, `size-state`, `falls`,
+`places`, `roam`, `walk`, `facing`, `open-chat`, `open-settings`, `setting-set`, `stage-process`,
 `stage-stats`, and `used` (a command of Raycast tells its fixed name, and it is only counted); the shapes are in `extension/shared/messages.ts`. A line over 16 KB is dropped while it arrives. Each line gets one
 answer line: `{"v":1,"ok":true}`, or `{"v":1,"ok":false,"reason":"invalid"}` for a line that is
 not taken (`invalid`, `bad-json`, or `too-large`). The reason `not-ready` means that the command was
@@ -184,9 +184,14 @@ with `not-ready` while her page loads.
 
 `open-chat` brings the official chat window to the front, as a double click on her does.
 
-`open-settings` opens the settings window. `settings-file` names the file of the settings, and `setting-set` changes
-values in it: these were for a sender such as the old Hammerspoon plugins. Without them the extension uses the
-file in the folder of the shared settings.
+`open-settings` opens the settings window. `setting-set` changes values in the file of the settings, which is in
+the folder of the shared settings.
+
+`status` changes nothing and answers whether she is busy now:
+`{"v":1,"ok":true,"speaking":false,"dictating":false,"mic":false,"meeting":false,"game":false,"parts":[...]}`.
+`release:switch` asks it before it restarts AIRI. `parts` are the parts of her work that run now (`moved.ts`).
+`dictating` and `mic` are left out while listening does not run, and `meeting` and `game` while nothing watches
+for them, so that the sender does not read "no" where nothing looked.
 
 `airi-state` changes nothing and answers `{"v":1,"ok":true,"state":...}` with one word: `idle`, `answering`,
 `no-model`, `no-session`, or `unknown`. The layer reads it from the stores of the official main page
@@ -223,11 +228,7 @@ talk, your hand, or the menu item to stay).
 `walk` walks her along the edge that she stands on: `by` points to a side (positive to the right), or `x`, a place
 on the screen. Without both she goes 300 points to the right. It answers like `roam`, also while she sits.
 
-`subscribe` keeps the connection open, without the idle time limit. The layer writes
-`{"v":1,"event":"touch"}` for a tap on her head, `fell` for a window that closed, and `shake` for one that shook
-her off. The event has no text. It still shows the face, and leaves the bubble to the subscriber. An adapter that is
-older than `act` sends the face back with `react`; for 3 seconds after the event that face is not taken. There is one
-subscriber: a new one closes the older one. Without one, the layer shows its own bubble.
+A tap on her head, a window that closed, and one that shook her off show a bubble of hers.
 
 The log has the type of a command, or the field path and the reason of a rejection. It never has
 the text of a `say` command.
@@ -608,9 +609,8 @@ application name. A file that is missing, longer than 16 KB, or wrong has no pla
 The status observers of Hammerspoon (`unlock`, `sitting`, `meal`, `battery`, `net`, `game`, `apps`,
 `meeting`, `volume`, `screen`, `focus`, `music`, `osu`, `shell`, `claude`, `files`, `osuday`, `study`, `tally`) run in a utility process of their own (`extension/watch/`, built as `watch.mjs`), and need her voice. It is supervised apart from the body and the voice: after three failures in a row the watchers
 stop. `desk.ts` gives it what only the main process can read (idle time, lock, sleep, power,
-the state of her window), shows the lines that it picks, and passes what goes to and from Hammerspoon over
-the control socket (`desk`, `desk-config`, `desk-spent`, `desk-event`, `desk-keep`, `desk-facts`, and the
-events `said`, `mark`, `ask`, `nag`, `state`, `cursor`, `study`, `use`, `request`). The log has the kind of a
+the state of her window), shows the lines that it picks, and passes on the commands `desk`, `desk-config`,
+`desk-spent`, `desk-event`, `desk-keep`, and `desk-facts` of the control socket. The log has the kind of a
 line and the reason, never its text. The tag `hammerspoon-last` has the tables of the behaviour that was moved
 (`docs/hammerspoon-move-*.md`).
 
@@ -620,10 +620,8 @@ screenshot with `natsume-ocr` (`extension/watch/ocr.swift`). It is listed as run
 were listed. All three go by the notifications of the file system.
 
 `osuday`, `study`, and `tally` write the data files of Hammerspoon where they are, in the same format
-(`records.ts`): `osu-history.json` and `focus.json`. What Hammerspoon keeps in its own settings (how far the
-log of osu! was read, the focus round, the time at the Mac) goes over with `desk-keep`, and comes back with the
-events `cursor`, `study`, and `use` on each change and to each new subscriber. `request` asks Hammerspoon for
-what only it has: the card with buttons, the chat card, and the question to the model.
+(`records.ts`): `osu-history.json` and `focus.json`. What else they keep (how far the log of osu! was read, the
+focus round, the time at the Mac) is in a file of the watch process.
 
 A line that asks for a click carries a number (`claim` in `desk.say`). For 8 seconds a single click on her goes
 back to the watch process as `desk.click` and is not petting. A newer such line takes its place.
@@ -659,8 +657,8 @@ menu bar menu are drawn by `natsume-bar` (`bar.swift`), the four key combination
 and the default output device is asked through `natsume-out-probe`. The item `typing` runs a second
 `natsume-keys`, told `count on`: it says each second how many keys went down and how many delete, never which
 (the checklist is `docs/hammerspoon-move-typing.md` of the tag `hammerspoon-last`). The click on the line about repeated errors sends
-`desk.question` to the main layer, which puts it into the chat box of AIRI without sending it. The menu comes from
-a sender as `desk-menu`, and a pick goes back as the event `pick`.
+`desk.question` to the main layer, which puts it into the chat box of AIRI without sending it. A sender can give
+a menu as `desk-menu`.
 
 With the items `menu-own` and `settings`, the main layer builds the menu itself (`main/own-menu.ts`,
 `menu-items.ts`) from `context-menu.json` and the settings, and carries out a pick there. What only a sender

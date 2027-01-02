@@ -219,8 +219,6 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       return
     }
     host.handle(message)
-    if (message.type === 'desk.sync')
-      beats.sync()
     if (message.type === 'desk.start') {
       // Said once at the start, so that a missing permission shows before the first song.
       beatEpoch = message.epoch ?? 0

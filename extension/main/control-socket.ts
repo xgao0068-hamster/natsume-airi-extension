@@ -1,6 +1,6 @@
 import type { Server, Socket } from 'node:net'
 
-import type { AiriChatState, AskEvent, ControlCommand, ControlEvent, DeskEvent, FallEntry, ListenEvent, SettingsEvent, ShowBlocked, StageStats, VoiceEvent } from '../shared'
+import type { AiriChatState, AskEvent, ControlCommand, FallEntry, ShowBlocked, StageStats } from '../shared'
 import type { Guard } from './guard'
 import type { RoamingStatus } from './life/roaming'
 import type { LineEvent } from './line-buffer'
@@ -24,7 +24,7 @@ export interface ControlSocketOptions {
    */
   onAsk?: (question: { text: string, opened?: boolean }, tell: (event: AskEvent) => void) => (() => void) | undefined
   /**
-   * Called for each command that passed the whitelist, except `subscribe` and `ask`. When it returns `false`, the answer
+   * Called for each command that passed the whitelist, except `ask` and the questions below. When it returns `false`, the answer
    * is not ok. When it returns one of `SILENT_REASONS` or `FACING_REFUSALS`, the answer is not ok with that reason.
    * `{ blocked }` of a `show` makes an ok answer that has it.
    */
@@ -37,8 +37,11 @@ export interface ControlSocketOptions {
   readMaxScale?: () => number | undefined
   /** Answers `falls`. Without it the list is empty. */
   readFalls?: () => readonly FallEntry[]
-  /** Answers `moved-status`: the parts of her work that run now. */
-  readMoved?: () => readonly string[]
+  /**
+   * Answers `status`: whether she is busy, and `parts`, the parts of her work that run now. A word about the
+   * microphone, a meeting, or a game is left out while the part that sees it does not run.
+   */
+  readStatus?: () => Readonly<Record<string, boolean | readonly string[]>>
   /** Answers `stage-process`: the process id of her page, when she has one. */
   readStageProcess?: () => number | undefined
   /** Goes with the answer of `stage-process`: her background processes, by id and name. */
@@ -51,10 +54,6 @@ export interface ControlSocketOptions {
   readPlaces?: () => RoamingStatus
   /** Answers `beats`: whether the beat of the sound is listened to, and whether it may be. */
   readBeats?: () => Record<string, unknown>
-  /** The subscriber is gone and no other one took its place. */
-  onSubscriberGone?: () => void
-  /** A connection subscribed. */
-  onSubscribed?: () => void
   /**
    * Connections at the same time. One more gets the answer `too-many` and is closed, and its line is not run.
    * The default is `LIMITS.controlConnections`.
@@ -65,18 +64,6 @@ export interface ControlSocketOptions {
 }
 
 export interface ControlSocket {
-  /** Writes the event to the subscriber. It returns `false` when there is none. */
-  publish: (event: ControlEvent) => boolean
-  /** Writes a voice event to the subscriber, if there is one. */
-  publishVoice: (event: VoiceEvent) => void
-  /** Writes an event of the watchers to the subscriber, if there is one. `false` when nobody listens. */
-  publishDesk: (event: DeskEvent) => boolean
-  /** Writes an event of the settings to the subscriber. It returns `false` when there is none. */
-  publishSettings: (event: SettingsEvent) => boolean
-  /** Writes an event of listening to the subscriber. It returns `false` when there is none. */
-  publishListen: (event: ListenEvent) => boolean
-  /** Whether there is a subscriber. */
-  subscribed: () => boolean
   close: () => Promise<void>
 }
 
@@ -167,7 +154,6 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
 
   const connections = new Set<Socket>()
   const turnedAway = new Set<Socket>()
-  let subscriber: Socket | undefined
   const usable = (socket: Socket): boolean => !socket.destroyed && socket.writable
   function reply(socket: Socket, body: AskEvent | Record<string, string | number | boolean | readonly FallEntry[] | readonly string[] | RoamingStatus['places'] | NonNullable<RoamingStatus['last']> | StageStats | readonly { pid: number, name: string }[]>): void {
     if (usable(socket))
@@ -214,37 +200,6 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
       asking.set(socket, cancel)
     }
   }
-  function publish(event: ControlEvent): boolean {
-    if (!subscriber || !usable(subscriber))
-      return false
-    reply(subscriber, { event })
-    return true
-  }
-  function publishVoice(event: VoiceEvent): void {
-    if (subscriber && usable(subscriber))
-      reply(subscriber, { ...event })
-  }
-  function publishDesk(event: DeskEvent): boolean {
-    if (!subscriber || !usable(subscriber))
-      return false
-    reply(subscriber, { ...event })
-    return true
-  }
-  const subscribed = (): boolean => subscriber !== undefined && usable(subscriber)
-  function publishSettings(event: SettingsEvent): boolean {
-    if (!subscriber || !usable(subscriber))
-      return false
-    reply(subscriber, { ...event })
-    return true
-  }
-
-  function publishListen(event: ListenEvent): boolean {
-    if (!subscriber || !usable(subscriber))
-      return false
-    reply(subscriber, { ...event })
-    return true
-  }
-
   const server = createServer(guard('control-connection', (socket: Socket) => {
     if (connections.size >= maxConnections) {
       // The answer tells the sender that its line was not run, so it can send it again. Only the write side
@@ -280,17 +235,6 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
         if (!parsed.ok) {
           logger.warn(logLine('control-line-rejected', { reason: parsed.reason, detail: parsed.detail, bytes: Buffer.byteLength(event.text) }))
           reply(socket, { ok: false, reason: parsed.reason })
-          continue
-        }
-        if (parsed.value.type === 'subscribe') {
-          // The older one goes, so one event never makes two bubbles. A subscriber has no idle time limit.
-          if (subscriber !== socket)
-            subscriber?.destroy()
-          subscriber = socket
-          socket.setTimeout(0)
-          logger.info(logLine('control-subscribed'))
-          reply(socket, { ok: true })
-          options.onSubscribed?.()
           continue
         }
         if (parsed.value.type === 'ask') {
@@ -343,8 +287,9 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
             .then(png => reply(socket, png ? { ok: true, png: Buffer.from(png).toString('base64') } : { ok: false, reason: 'not-ready' }))
           continue
         }
-        if (parsed.value.type === 'moved-status') {
-          reply(socket, { ok: true, moved: options.readMoved?.() ?? [] })
+        if (parsed.value.type === 'status') {
+          const status = options.readStatus?.()
+          reply(socket, status ? { ok: true, ...status } : { ok: false, reason: 'not-ready' })
           continue
         }
         const done = options.onCommand(parsed.value)
@@ -362,10 +307,6 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
       const cancel = asking.get(socket)
       asking.delete(socket)
       cancel?.()
-      if (subscriber === socket) {
-        subscriber = undefined
-        options.onSubscriberGone?.()
-      }
     })
   }))
 
@@ -390,7 +331,7 @@ export async function openControlSocket(options: ControlSocketOptions): Promise<
   }
 
   logger.info(logLine('control-socket-listening'))
-  return { ok: true, socket: { publish, publishVoice, publishDesk, publishSettings, publishListen, subscribed, close: () => closeServer(server, [...connections, ...turnedAway], path) } }
+  return { ok: true, socket: { close: () => closeServer(server, [...connections, ...turnedAway], path) } }
 }
 
 async function closeServer(server: Server, connections: readonly Socket[], path: string): Promise<void> {

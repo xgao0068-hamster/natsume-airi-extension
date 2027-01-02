@@ -1,4 +1,3 @@
-import type { VoiceEvent } from '../shared'
 import type { VoiceInbound, VoiceOutbound } from '../voice/messages'
 import type { MovedItem } from './moved'
 
@@ -13,7 +12,6 @@ async function setup(options: { moved?: MovedItem[], settings?: string } = {}) {
   const children: Array<{ sent: VoiceInbound[], killed: boolean, say: (message: VoiceOutbound | { v: 1, type: 'voice.heartbeat' }) => void, exit: () => void }> = []
   const bubbles: Array<[string, number?]> = []
   const mouth: Array<number | 'stop'> = []
-  const events: VoiceEvent[] = []
   const written: string[] = []
   const speech: Speech = new Speech({
     clock,
@@ -39,7 +37,6 @@ async function setup(options: { moved?: MovedItem[], settings?: string } = {}) {
     },
     mouth: durationMs => mouth.push(durationMs),
     stopMouth: () => mouth.push('stop'),
-    publish: event => events.push(event),
   })
   await speech.start()
   await flush()
@@ -47,7 +44,7 @@ async function setup(options: { moved?: MovedItem[], settings?: string } = {}) {
   beat()
   const said = () => children.at(-1)!.sent.filter(message => message.type === 'voice.say')
   const answer = (message: VoiceOutbound) => children.at(-1)!.say(message)
-  return { speech, clock, logger, children, bubbles, mouth, events, written, said, answer, beat }
+  return { speech, clock, logger, children, bubbles, mouth, written, said, answer, beat }
 }
 
 describe('what is taken over', () => {
@@ -89,7 +86,7 @@ describe('what is taken over', () => {
 describe('a line', () => {
   it('shows the bubble first, moves the mouth at the start of the sound, and keeps the bubble until its end', async () => {
     const s = await setup()
-    s.speech.line('到点了', undefined, 7)
+    s.speech.line('到点了', undefined)
     expect(s.bubbles).toEqual([['到点了']])
     expect(s.mouth).toEqual([])
     const id = (s.said()[0] as { id: number }).id
@@ -98,18 +95,19 @@ describe('a line', () => {
     expect(s.bubbles.at(-1)).toEqual(['到点了', 4800])
     s.answer({ v: 1, type: 'voice.ended', id })
     expect(s.mouth).toEqual([4000, 'stop'])
-    expect(s.events).toEqual([{ event: 'speaking', id: 7, ms: 4000 }, { event: 'spoke', id: 7 }])
+    expect(s.speech.speaking).toBe(false)
   })
 
-  it('reports an interruption once and ignores late replies even after the next line starts', async () => {
+  it('ignores late replies after an interruption, also once the next line starts', async () => {
     const s = await setup()
-    s.speech.line('一', undefined, 7)
+    s.speech.line('一', undefined)
     const first = s.said()[0]!.id
     s.speech.interrupt()
+    expect(s.speech.speaking).toBe(false)
     s.answer({ v: 1, type: 'voice.started', id: first, durationMs: 1000 })
     expect(s.bubbles).toEqual([['一']])
     expect(s.mouth).toEqual([])
-    s.speech.line('二', undefined, 8)
+    s.speech.line('二', undefined)
     const second = s.said()[1]!.id
     s.answer({ v: 1, type: 'voice.started', id: second, durationMs: 2000 })
     s.answer({ v: 1, type: 'voice.ended', id: first })
@@ -118,30 +116,32 @@ describe('a line', () => {
     s.speech.interrupt()
     s.answer({ v: 1, type: 'voice.ended', id: second })
     expect(s.mouth).toEqual([2000, 'stop'])
-    expect(s.events).toEqual([{ event: 'silent', id: 7 }, { event: 'speaking', id: 8, ms: 2000 }, { event: 'spoke', id: 8 }])
+    expect(s.speech.speaking).toBe(false)
   })
 
   it('does not bring its text back over a newer bubble', async () => {
     const s = await setup()
-    s.speech.line('到点了', undefined, 1)
+    s.speech.line('到点了', undefined)
     s.speech.bubbleChanged()
     s.answer({ v: 1, type: 'voice.started', id: (s.said()[0] as { id: number }).id, durationMs: 1000 })
     expect(s.bubbles).toEqual([['到点了']])
   })
 
-  it('tells that there is no sound, also when the process dies', async () => {
+  it('is over when there is no sound, and when the process dies', async () => {
     const s = await setup()
-    s.speech.line('一', undefined, 1)
+    s.speech.line('一', undefined)
     s.answer({ v: 1, type: 'voice.silent', id: (s.said()[0] as { id: number }).id })
-    s.speech.line('二', undefined, 2)
+    expect(s.speech.speaking).toBe(false)
+    s.speech.line('二', undefined)
+    expect(s.speech.speaking).toBe(true)
     s.children[0]!.exit()
-    expect(s.events).toEqual([{ event: 'silent', id: 1 }, { event: 'silent', id: 2 }])
+    expect(s.speech.speaking).toBe(false)
   })
 
   it('never logs its text or the name of an application', async () => {
     const s = await setup()
     s.speech.setAppWatch(true)
-    s.speech.line('台词-sentinel', undefined, 1)
+    s.speech.line('台词-sentinel', undefined)
     s.speech.opened('应用-sentinel')
     s.children[0]!.exit()
     expect(s.logger.text).not.toContain('sentinel')
@@ -163,14 +163,6 @@ describe('an opened application', () => {
       expect(s.said(), gate).toEqual([])
       expect(s.bubbles, gate).toEqual([['打开 Safari 了。']])
     }
-  })
-
-  it('is said again when the sender that listened is gone', async () => {
-    const s = await setup()
-    s.speech.command({ v: 1, type: 'voice-gate', muted: false, listening: true, meeting: true })
-    s.speech.forgetSender()
-    s.speech.opened('Safari')
-    expect(s.said()).toHaveLength(1)
   })
 
   it('is left out for a moment after a voice command started', async () => {
