@@ -1,9 +1,10 @@
 // What the watch process cannot read from Node: the application in front, whether a camera or a microphone
-// is in use, the output volume, the light or dark appearance, and which music application runs. It reports facts only; every rule is in
-// TypeScript. No camera and no microphone is opened: only the "is running somewhere" property is read.
+// is in use, the output volume, the light or dark appearance, which music application runs, and which
+// applications put out sound or use the microphone. It reports facts only; every rule is in TypeScript. No
+// camera and no microphone is opened, and no sound is taken: only the "is running" properties are read.
 //
 // One process for each source, so that a call that hangs (CoreAudio can) stops only its own source.
-// Usage: natsume-sense --front|--meeting|--meeting-app|--volume|--theme|--music <pid of the parent>
+// Usage: natsume-sense --front|--meeting|--meeting-app|--volume|--theme|--music|--audio <pid of the parent>
 // Each prints one JSON object on a line, and ends when its input closes or its parent goes.
 import AppKit
 import CoreAudio
@@ -37,6 +38,8 @@ private var watchedCameras = Set<CMIOObjectID>()
 private var meetingTimer: DispatchSourceTimer?
 private var themeWatch: ThemeWatch?
 private var musicWatch: MusicWatch?
+// An `AudioProcessWatch`, which older systems do not have.
+private var processWatch: AnyObject?
 
 // MARK: - The application in front
 
@@ -330,6 +333,61 @@ private final class MusicWatch: NSObject {
     }
 }
 
+// MARK: - Who puts out sound and who uses the microphone
+
+// The bundle identifiers of the processes that CoreAudio says are running output, and input, after each change.
+// A process may be a helper of an application. The system has this list since macOS 14.2: before that nothing
+// is said, and the reader does not know.
+@available(macOS 14.2, *)
+private final class AudioProcessWatch {
+    private var watched = Set<AudioObjectID>()
+    private var last: [[String]]?
+
+    init() {
+        var address = audioAddress(kAudioHardwarePropertyProcessObjectList)
+        AudioObjectAddPropertyListenerBlock(systemAudio, &address, .main) { [weak self] _, _ in self?.report() }
+        report()
+    }
+
+    private func processes() -> [AudioObjectID] {
+        var address = audioAddress(kAudioHardwarePropertyProcessObjectList)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(systemAudio, &address, 0, nil, &size) == noErr else { return [] }
+        var list = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(systemAudio, &address, 0, nil, &size, &list) == noErr else { return [] }
+        return Array(list.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+    }
+
+    private func report() {
+        let current = processes()
+        for process in current where !watched.contains(process) {
+            for selector in [kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyIsRunningInput] {
+                var address = audioAddress(selector)
+                AudioObjectAddPropertyListenerBlock(process, &address, .main) { [weak self] _, _ in self?.report() }
+            }
+        }
+        // The listeners of a process that is gone went with it.
+        watched = Set(current)
+
+        func running(_ selector: AudioObjectPropertySelector) -> [String] {
+            let bundles = current.compactMap { process -> String? in
+                guard (audioValue(process, audioAddress(selector), UInt32(0)) ?? 0) != 0,
+                      let value = audioValue(process, audioAddress(kAudioProcessPropertyBundleID), nil as Unmanaged<CFString>?),
+                      let name = value
+                else { return nil }
+                // The caller releases the string.
+                let bundle = name.takeRetainedValue() as String
+                return bundle.isEmpty ? nil : String(bundle.prefix(100))
+            }
+            return Array(Set(bundles).sorted().prefix(16))
+        }
+        let now = [running(kAudioProcessPropertyIsRunningOutput), running(kAudioProcessPropertyIsRunningInput)]
+        if now == last { return }
+        last = now
+        emit(["kind": "audio", "output": now[0], "input": now[1]])
+    }
+}
+
 // MARK: - Entry
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -356,6 +414,8 @@ case "--theme":
     themeWatch = ThemeWatch()
 case "--music":
     musicWatch = MusicWatch()
+case "--audio":
+    if #available(macOS 14.2, *) { processWatch = AudioProcessWatch() }
 default:
     exit(2)
 }

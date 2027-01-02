@@ -9,7 +9,8 @@ import { DAILY_SCENES, sulkScene, WAKE_SCENE } from '../../main/life/scenes'
 import { TRIGGERS } from '../../main/triggers'
 import { ACT_NAMES, ACTION_MS, folderOf, GESTURE_NAMES, GESTURES } from '../../shared/performances'
 import { SMILE_CAPS } from '../../shared/smile'
-import { clampPose, GESTURE_KEEP_MS, GESTURE_LATE_MS, gesturesToRelease, gestureValues, isLateGesture, limitsOf, playedAction, sipMouthLimit, wantedPoseOf } from './gesture'
+import { clampPose, GESTURE_LATE_MS, gestureValues, isLateGesture, limitsOf, playedAction, sipMouthLimit, wantedPoseOf } from './gesture'
+import { GESTURE_KEEP_MS, toRelease } from './release'
 import { createPerformer, sampleAction } from './performer'
 import { POSES, PRELOAD_POSE_IDS } from './pose'
 import { headOffsetOf, parsePoseAnchors, poseChinInWindow } from './pose-anchors'
@@ -116,10 +117,10 @@ describe('what a gesture moves (PRO-1237)', () => {
 describe('the release of a gesture (PRO-1237)', () => {
   it('keeps the last one for a while, and drops the others at once', () => {
     const idle = [{ name: 'wave', usedAt: 1000 }, { name: 'hips', usedAt: 5000 }] as const
-    expect(gesturesToRelease(idle, 6000)).toEqual(['wave'])
-    expect(gesturesToRelease(idle, 6000, true)).toEqual(['hips', 'wave'])
-    expect(gesturesToRelease([idle[1]], 5000 + GESTURE_KEEP_MS - 1)).toEqual([])
-    expect(gesturesToRelease([idle[1]], 5000 + GESTURE_KEEP_MS)).toEqual(['hips'])
+    expect(toRelease(idle, 6000)).toEqual(['wave'])
+    expect(toRelease(idle, 6000, true)).toEqual(['hips', 'wave'])
+    expect(toRelease([idle[1]], 5000 + GESTURE_KEEP_MS - 1)).toEqual([])
+    expect(toRelease([idle[1]], 5000 + GESTURE_KEEP_MS)).toEqual(['hips'])
   })
 })
 

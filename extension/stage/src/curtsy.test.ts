@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 
 import { ACTION_MS, CURTSY_REACH, gestureOf, GESTURES } from '../../shared/performances'
 import { SMILE_CAPS } from '../../shared/smile'
-import { artGoesWith, clampPose, gesturesToRelease, gestureValues, limitsOf, playedAction } from './gesture'
+import { artGoesWith, clampPose, gestureValues, limitsOf, playedAction } from './gesture'
+import { toRelease } from './release'
 import { ACTIONS } from './performance-data'
 import { createPerformer } from './performer'
 
@@ -114,8 +115,8 @@ describe('the art of the curtsy on her body (PRO-1262, art of PRO-1263)', () => 
     }
   })
 
-  it.each(FORMS)('%s: shows at once after a click, with her head and her knees, while its art fades in', (name) => {
-    // The art fades in over 150 ms (`crossfade_ms` of its manifest). Her body does not wait for the end of it.
+  it.each(FORMS)('%s: shows at once after a click, with her head and her knees', (name) => {
+    // Her body does not wait for its art.
     const { frame } = frames(name).find(({ at }) => at >= 128)!
     // 2 degrees of the head, and about 2 pt of her height.
     expect(frame.values.headY).toBeLessThan(-2 / 30)
@@ -178,7 +179,7 @@ describe('the art of the curtsy on her body (PRO-1262, art of PRO-1263)', () => 
 
   it('stays loaded, so that the next call finds it', () => {
     const idle = [{ name: 'curtsy' as const, usedAt: 0 }, { name: 'wave' as const, usedAt: 0 }]
-    expect(gesturesToRelease(idle, 3_600_000)).toEqual(['wave'])
-    expect(gesturesToRelease(idle, 0, true)).toEqual(['wave'])
+    expect(toRelease(idle, 3_600_000)).toEqual(['wave'])
+    expect(toRelease(idle, 0, true)).toEqual(['wave'])
   })
 })

@@ -16,11 +16,11 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 import { createHelper } from '../watch/agenda'
-import { runHelper } from '../watch/helpers'
 import { nodeSpawn } from './asr/process'
 import { readFrom } from './asr/wav'
 import { openWebSocket } from './asr/websocket'
 import { startHost } from './host'
+import { keepHelper } from './keep-helper'
 import { createMediaControl } from './media'
 import { listenInboundChannel } from './messages'
 import { runPermissionProgram } from './permissions'
@@ -29,8 +29,6 @@ import { tipTheme } from './theme'
 import { diskFiles } from './vocabulary-files'
 
 export const HEARTBEAT_MS = 1000
-/** A helper that ended three times gives `listen` back to Hammerspoon. */
-export const HELPER_LIMIT = { failures: 3, stableMs: 30_000 }
 const WATCH_WAIT_MS = 100
 const COMMAND_TIMEOUT_MS = 60_000
 /** `osascript` runs while the process waits, so well under the heartbeat of the main layer. */
@@ -133,14 +131,17 @@ function nodeSystem(): Omit<ListenSystem, 'send'> {
   const mediaScript = beside('media-control.js')
   const theme = JSON.stringify(tipTheme())
   const pid = String(process.pid)
-  return {
-    time: {
-      now: () => Date.now() / 1000,
-      after: (seconds, callback) => {
-        const timer = setTimeout(callback, seconds * 1000)
-        return () => clearTimeout(timer)
-      },
+  const time: ListenSystem['time'] = {
+    now: () => Date.now() / 1000,
+    after: (seconds, callback) => {
+      const timer = setTimeout(callback, seconds * 1000)
+      return () => clearTimeout(timer)
     },
+  }
+  const keep = (command: string, args: string[], onLine: (line: string) => void, retrying: (on: boolean) => void, replay = false) =>
+    keepHelper({ spawn: nodeSpawn, time, command, args, onLine, retrying, replay })
+  return {
+    time,
     date: () => new Date(),
     home: homedir(),
     helpers,
@@ -149,10 +150,10 @@ function nodeSystem(): Omit<ListenSystem, 'send'> {
     remove: path => rmSync(path, { force: true }),
     run: runPermissionProgram,
     spawnRecorder: createSpawnRecorder(helpers.speech),
-    spawnKeys: (line, gaveUp) => runHelper(helpers.keys, [pid], line, gaveUp, true, HELPER_LIMIT),
-    spawnTip: (line, gaveUp) => runHelper(helpers.tip, [pid, theme], line, gaveUp, false, HELPER_LIMIT),
-    watchMeetingApp: (on, gaveUp) => {
-      const helper = runHelper(helpers.sense, ['--meeting-app', pid], (line) => {
+    spawnKeys: (line, retrying) => keep(helpers.keys, [pid], line, retrying, true),
+    spawnTip: (line, retrying) => keep(helpers.tip, [pid, theme], line, retrying),
+    watchMeetingApp: (on, retrying) => {
+      const helper = keep(helpers.sense, ['--meeting-app', pid], (line) => {
         try {
           const fact = JSON.parse(line) as { kind?: unknown, open?: unknown } | null
           if (fact?.kind === 'meetingApp' && typeof fact.open === 'boolean')
@@ -161,7 +162,7 @@ function nodeSystem(): Omit<ListenSystem, 'send'> {
         catch {
           // Not a line of the program.
         }
-      }, gaveUp, false, HELPER_LIMIT)
+      }, retrying)
       return () => helper.stop()
     },
     spawn: nodeSpawn,

@@ -11,17 +11,13 @@ import type { TypingDesk } from './dictation'
 import type { PendingDeps, PendingView } from './pending'
 import type { TipCommand } from './tip'
 
-import process from 'node:process'
-
-import { runHelper } from '../watch/helpers'
-
 export const REQUEST_SECONDS = 3
 
 export interface TipHelperEvents {
   /** Escape or Return while a preview waits. */
   key: (key: 'escape' | 'return') => void
   press: (panel: number, button: 'copy' | 'cancel') => void
-  /** It restarted or gave up: what it showed and remembered is gone. */
+  /** It ended or was started again: what it showed and remembered is gone. */
   restarted: () => void
 }
 
@@ -56,7 +52,7 @@ const integer = (value: unknown): number | undefined => (Number.isSafeInteger(va
 
 /** `spawn` starts the program and gives its lines. */
 export function createTipHelper(
-  spawn: (line: (line: string) => void, gaveUp: () => void) => Helper,
+  spawn: (line: (line: string) => void, ended: () => void) => Helper,
   time: Scheduler,
   events: TipHelperEvents,
 ): TipHelper {
@@ -166,9 +162,4 @@ export function createTipHelper(
       failAll('helper-stopped')
     },
   }
-}
-
-/** The program as it is built, with the colours of `theme.ts`. */
-export function spawnTipHelper(executable: string, theme: object): (line: (line: string) => void, gaveUp: () => void) => Helper {
-  return (line, gaveUp) => runHelper(executable, [String(process.pid), JSON.stringify(theme)], line, gaveUp, false)
 }

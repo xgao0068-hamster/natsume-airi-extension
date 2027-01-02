@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import { GESTURES } from '../../shared/performances'
 import { BREATHS, CALM_SPREAD, createBreath, SHIFT_CLEAR_MS, WAIST_SWAY } from './breath'
-import { GESTURE_SETTLE_MS, gestureValues, handIsOut, SWAP_DOWN_MS, SWAP_FADE_MS, SWAP_SINK, swapAt } from './gesture'
+import { GESTURE_SETTLE_MS, gestureValues, handIsOut, SWAP_DOWN_MS, SWAP_SINK, swapAt } from './gesture'
 import { ACTIONS } from './performance-data'
 import { BLINK_WAIT_MS, createPerformer, EYE_LEAD_MS, heldLife, HOLD_LIFE_MS, landing, LANDING, sampleAction } from './performer'
 
@@ -220,7 +220,7 @@ describe('a change of pose is hidden (PRO-1285)', () => {
     const changes = frames.filter((frame, index) => index > 0 && frame.gesture?.name !== frames[index - 1]!.gesture?.name)
     expect(changes.map(frame => frame.gesture?.name)).toEqual(['wave', 'chin', undefined])
     for (const change of changes) {
-      for (const frame of frames.filter(item => item.at >= change.at && item.at <= change.at + SWAP_FADE_MS)) {
+      for (const frame of frames.filter(item => item.at === change.at)) {
         expect(frame.values.eyeOpenL, `at ${frame.at}`).toBeLessThanOrEqual(-0.95)
         expect(frame.values.eyeOpenR, `at ${frame.at}`).toBeLessThanOrEqual(-0.95)
         expect(frame.body.dip, `at ${frame.at}`).toBeGreaterThanOrEqual(SWAP_SINK - 1e-9)
@@ -230,8 +230,7 @@ describe('a change of pose is hidden (PRO-1285)', () => {
   })
 
   it('goes down, stays, and comes up, and is over', () => {
-    for (let ms = SWAP_DOWN_MS; ms <= SWAP_DOWN_MS + SWAP_FADE_MS; ms += 1)
-      expect(swapAt(ms), `at ${ms}`).toMatchObject({ down: 1, shut: 1, hop: 0 })
+    expect(swapAt(SWAP_DOWN_MS)).toMatchObject({ down: 1, shut: 1, hop: 0 })
     expect(swapAt(0)).toEqual({ down: 0, shut: 0, hop: 0 })
     expect(swapAt(-1)).toBeUndefined()
     expect(swapAt(1000)).toBeUndefined()

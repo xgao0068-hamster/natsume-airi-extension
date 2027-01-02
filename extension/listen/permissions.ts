@@ -28,7 +28,7 @@ export const PERMISSION_TEXT: Readonly<Record<PermissionName, Text>> = Object.fr
   input: {
     label: '输入监控',
     why: '知道右 ⌥ 按下和松开。没给时，「听你说话」还由 Hammerspoon 做。',
-    where: '系统设置 → 隐私与安全性 → 输入监控，打开 AIRI，再重开 AIRI',
+    where: '系统设置 → 隐私与安全性 → 输入监控，打开 AIRI',
     pane: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent',
   },
   accessibility: {

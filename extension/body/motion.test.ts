@@ -242,7 +242,7 @@ describe('on a window that moves', () => {
   function drag(t: Fixture, step: number, times: number): void {
     for (let i = 1; i <= times; i++) {
       t.env.advance(0.016)
-      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x: WINDOW_4.x + step * i }]))
+      t.character.onSnapshot(snapshot([{ ...WINDOW_4, x: WINDOW_4.x + step * i }]), true)
     }
   }
 
@@ -271,7 +271,7 @@ describe('on a window that moves', () => {
     standOnWindow4(t)
     drag(t, 10, 6)
     t.env.advance(0.016)
-    t.character.onSnapshot(snapshot([]))
+    t.character.onSnapshot(snapshot([]), false, [4])
     t.env.advance(0.7)
     const air = t.frames.filter(frame => frame.vx !== undefined)
     expect(air.at(0)!.vx).toBeGreaterThan(300)

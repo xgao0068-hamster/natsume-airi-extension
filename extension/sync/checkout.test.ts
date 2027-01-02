@@ -1,11 +1,14 @@
 /**
- * The sync with real git: a bare repository in a temporary folder and checkouts of it that stand for Macs.
+ * The sync with real git: a bare repository in a temporary folder and checkouts of it that stand for Macs, each
+ * with a data folder of the extension.
  * The names and addresses are made up, and no git configuration of this machine is read.
  */
+import type { Exclusive } from './checkout'
 import type { Git } from './git'
 
 import { execFile } from 'node:child_process'
-import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -99,7 +102,7 @@ async function world(seed: Record<string, string> = SEED) {
   }
 
   /** A checkout as the seed was, not as the remote is now. */
-  const mac = async (name: string, intercept: (git: Git) => Git = inner => inner) => {
+  const mac = async (name: string, intercept: (git: Git) => Git = inner => inner, exclusive?: Exclusive) => {
     const folder = join(root, name)
     await cp(join(made, 'clone'), folder, { recursive: true })
     // The copy still names the remote of the template.
@@ -108,10 +111,14 @@ async function world(seed: Record<string, string> = SEED) {
     if (!pointed.includes(`url = ${remote}`))
       throw new Error('the copied checkout does not name the remote of this case')
     await writeFile(config, pointed)
-    const checkout = new PrefsCheckout(folder, intercept(createGit(folder, env)), job => job(), () => 1000)
+    const data = join(root, `${name}-data`)
+    const checkout = new PrefsCheckout(folder, data, intercept(createGit(folder, env)), exclusive, () => 1000)
     return {
       folder,
+      data,
       checkout,
+      /** The file with the base and the held items. */
+      state: join(checkout.repository, 'natsume-sync.json'),
       sync: () => checkout.sync(),
       read: (file: string) => readFile(join(folder, file), 'utf8'),
       value: async (file: string) => JSON.parse(await readFile(join(folder, file), 'utf8')) as Record<string, unknown>,
@@ -122,9 +129,34 @@ async function world(seed: Record<string, string> = SEED) {
     }
   }
 
+  /** What another writer puts on the branch of the remote. `undefined` takes a file out. */
+  let published = 0
+  const publish = async (files: Record<string, string | undefined>): Promise<void> => {
+    const folder = join(root, `publish-${published++}`)
+    await git(root, 'clone', '-q', remote, folder)
+    for (const [name, text] of Object.entries(files)) {
+      if (text === undefined)
+        await git(folder, 'rm', '-q', '--', name)
+      else
+        await write(folder, name, text)
+    }
+    await git(folder, 'add', '-A')
+    await git(folder, 'commit', '-q', '-m', 'example')
+    await git(folder, 'push', '-q')
+  }
+
   /** The value of a file on the branch of the remote. */
   const pushed = async (file: string): Promise<Record<string, unknown>> => JSON.parse(await git(remote, 'show', `prefs:${file}`)) as Record<string, unknown>
-  return { root, remote, env, git, mac, pushed }
+  const tip = async (): Promise<string> => (await git(remote, 'rev-parse', 'prefs')).trim()
+  return { root, remote, env, git, mac, publish, pushed, tip }
+}
+
+/** Every file of the git folder of a checkout: HEAD, the index, the refs and the marks of an operation. */
+async function gitState(folder: string): Promise<Record<string, string>> {
+  const entries = await readdir(join(folder, '.git'), { recursive: true, withFileTypes: true })
+  const files = entries.filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name)).sort()
+  return Object.fromEntries(await Promise.all(files.map(async path =>
+    [path, createHash('sha256').update(await readFile(path)).digest('hex')] as const)))
 }
 
 const OK = { state: 'ok' }
@@ -142,7 +174,8 @@ describe('the sync of two Macs', SLOW, () => {
     for (const side of [a, b]) {
       expect(await side.value('settings.json')).toMatchObject({ 'desktop.sitMinutes': 90, 'desktop.tea': false })
       expect((await side.value('voice-vocabulary.json')).apps).toHaveProperty('Example Notes')
-      expect(await side.git('status', '--porcelain')).toBe('')
+      for (const file of ['settings.json', 'voice-vocabulary.json'])
+        expect(await side.value(file)).toEqual(await w.pushed(file))
     }
     expect((await a.checkout.view()).lastOk).toBe(1000)
   })
@@ -211,20 +244,22 @@ describe('the sync of two Macs', SLOW, () => {
     expect(await w.pushed('settings.json')).toMatchObject({ 'desktop.sitMinutes': 45 })
     expect(await a.value('settings.json')).toMatchObject({ 'desktop.sitMinutes': 45 })
     expect(await b.conflicts()).toEqual([])
-    expect(await b.git('status', '--porcelain')).toBe('')
+    expect(await b.value('settings.json')).toEqual(await w.pushed('settings.json'))
   })
 
   it('writes the value of the other Mac when you take it', async () => {
-    const { b } = await conflicting()
+    const { w, b } = await conflicting()
     const [held] = await b.conflicts()
     expect(await b.checkout.choose(held!.id, 'theirs')).toBe(true)
     expect(await b.value('settings.json')).toMatchObject({ 'desktop.sitMinutes': 90, 'desktop.tea': false })
     expect(await b.conflicts()).toEqual([])
-    expect(await b.git('status', '--porcelain')).toBe('')
+    const head = await w.tip()
+    expect(await b.sync()).toEqual({ state: 'ok', changed: [] })
+    expect(await w.tip()).toBe(head)
   })
 
   it('shows the newest value of the other side, refuses a choice for an old one, and ends a hold of equal values', async () => {
-    const { a, b } = await conflicting()
+    const { w, a, b } = await conflicting()
     const [old] = await b.conflicts()
     await a.write('settings.json', { ...await a.value('settings.json'), 'desktop.sitMinutes': 120 })
     await a.sync()
@@ -234,7 +269,7 @@ describe('the sync of two Macs', SLOW, () => {
     await b.write('settings.json', { ...await b.value('settings.json'), 'desktop.sitMinutes': 120 })
     await b.sync()
     expect(await b.conflicts()).toEqual([])
-    expect(await b.git('status', '--porcelain')).toBe('')
+    expect(await b.value('settings.json')).toEqual(await w.pushed('settings.json'))
   })
 
   it.each(['mine', 'theirs'] as const)('rejects %s after a local edit without another sync', async (choice) => {
@@ -247,17 +282,6 @@ describe('the sync of two Macs', SLOW, () => {
     const refreshed = await b.conflicts()
     expect(refreshed).toMatchObject([{ mine: 60, theirs: 90 }])
     expect(refreshed[0]!.id).not.toBe(old!.id)
-  })
-
-  it.each(['mine', 'theirs'] as const)('rejects %s when HEAD changed the held item', async (choice) => {
-    const { b } = await conflicting()
-    const [old] = await b.conflicts()
-    const mine = await b.read('settings.json')
-    await b.commit({ 'settings.json': json({ ...await b.value('settings.json'), 'desktop.sitMinutes': 120 }) })
-    await b.write('settings.json', mine)
-    expect(await b.checkout.choose(old!.id, choice)).toBe(false)
-    expect(await b.read('settings.json')).toBe(mine)
-    expect(await b.conflicts()).toMatchObject([{ mine: 45, theirs: 120 }])
   })
 
   it('accepts a choice after unrelated edits and drops a hold when both values now agree', async () => {
@@ -287,93 +311,37 @@ describe('the sync of two Macs', SLOW, () => {
     expect(await b.value('settings.json')).toMatchObject({ 'desktop.sitMinutes': 90 })
     expect(await b.value('voice-vocabulary.json')).toEqual({ apps: { 'Example Editor': ['editor', 'code'] }, words: ['one', 'two'] })
     expect(await w.pushed('voice-vocabulary.json')).toEqual({ apps: { 'Example Editor': ['editor', 'code'] }, words: ['one', 'two'] })
-    expect(await b.git('status', '--porcelain')).toBe('')
+    // The checkout itself has not moved.
+    expect((await b.git('rev-list', '--count', 'HEAD')).trim()).toBe('1')
   })
 
-  it('commits only the synced files, and follows the others', async () => {
+  it('commits only the synced files, and leaves the others alone', async () => {
     const w = await world()
-    const [a, b] = [await w.mac('a'), await w.mac('b')]
-    await a.commit({ 'persona.md': 'persona two\n' })
-    await a.git('push', '-q')
-    await b.write('notes.txt', 'only here\n')
-    await b.write('settings.json', { 'desktop.tea': false })
-    expect(await b.sync()).toMatchObject(OK)
-    expect(await b.read('persona.md')).toBe('persona two\n')
-    expect((await b.git('status', '--porcelain')).trim()).toBe('?? notes.txt')
+    const a = await w.mac('a')
+    await w.publish({ 'persona.md': 'persona two\n' })
+    await a.write('notes.txt', 'only here\n')
+    await a.write('persona.md', 'persona of this Mac\n')
+    await a.write('settings.json', { 'desktop.tea': false })
+    expect(await a.sync()).toMatchObject(OK)
+    expect(await a.read('persona.md')).toBe('persona of this Mac\n')
+    expect(await w.git(w.remote, 'show', 'prefs:persona.md')).toBe('persona two\n')
     expect(await w.git(w.remote, 'ls-tree', '--name-only', 'prefs')).not.toContain('notes.txt')
   })
 
-  it('stops before it overwrites a change of another file', async () => {
+  it('merges again after a refused push', async () => {
     const w = await world()
-    const [a, b] = [await w.mac('a'), await w.mac('b')]
-    await a.commit({ 'persona.md': 'persona two\n' })
-    await a.git('push', '-q')
-    await b.write('persona.md', 'persona of this Mac\n')
-    const head = await b.git('rev-parse', 'HEAD')
-    expect(await b.sync()).toEqual({ state: 'stopped', why: 'local-changes' })
-    expect(await b.read('persona.md')).toBe('persona of this Mac\n')
-    expect(await b.git('rev-parse', 'HEAD')).toBe(head)
-  })
-
-  it('leaves both clean and conflicting line merges of other files to the user', async () => {
-    const w = await world({ ...SEED, 'rules.md': 'one\n\n\n\ntwo\n' })
-    const [a, b, c] = [await w.mac('a'), await w.mac('b'), await w.mac('c')]
-    await a.commit({ 'rules.md': 'ONE\n\n\n\ntwo\n' })
-    await a.git('push', '-q')
-    await b.commit({ 'rules.md': 'one\n\n\n\nTWO\n' })
-    await c.commit({ 'rules.md': 'mine\n\n\n\ntwo\n' })
-    for (const side of [b, c]) {
-      const head = await side.git('rev-parse', 'HEAD')
-      expect(await side.sync()).toEqual({ state: 'stopped', why: 'outside-settings' })
-      expect(await side.git('rev-parse', 'HEAD')).toBe(head)
-      expect(await side.git('status', '--porcelain')).toBe('')
-    }
-    expect(await w.git(w.remote, 'rev-parse', 'prefs')).toBe(await a.git('rev-parse', 'HEAD'))
-  })
-
-  it.each(['mixed', 'reverted', 'other only'])('refuses an outgoing history with outside changes (%s)', async (kind) => {
-    const w = await world()
-    const a = await w.mac('a')
-    const before = await w.git(w.remote, 'rev-parse', 'prefs')
-    await a.commit({
-      'persona.md': 'edited\n',
-      ...(kind === 'mixed' ? { 'settings.json': json({ count: 1 }) } : {}),
-    })
-    if (kind === 'reverted')
-      await a.commit({ 'persona.md': SEED['persona.md']! })
-    expect(await a.sync()).toEqual({ state: 'stopped', why: 'outside-settings' })
-    expect(await w.git(w.remote, 'rev-parse', 'prefs')).toBe(before)
-  })
-
-  it('rechecks a sync merge after rejection without counting files pulled from upstream', async () => {
-    const w = await world()
-    const a = await w.mac('a')
     let pushes = 0
     const b = await w.mac('b', inner => async (args, options) => {
       if (args[0] === 'push' && ++pushes === 1)
         return { code: 1, stdout: '', stderr: 'non-fast-forward', timedOut: false }
       return inner(args, options)
     })
-    await a.commit({ 'persona.md': 'upstream\n' })
-    await a.git('push', '-q')
+    await w.publish({ 'persona.md': 'upstream\n' })
     await b.write('settings.json', { count: 1 })
     expect(await b.sync()).toMatchObject(OK)
     expect(pushes).toBe(2)
-    expect(await b.read('persona.md')).toBe('upstream\n')
+    expect(await w.git(w.remote, 'show', 'prefs:persona.md')).toBe('upstream\n')
     expect(await w.pushed('settings.json')).toEqual({ count: 1 })
-  })
-
-  it('checks edits introduced only by a merge commit', async () => {
-    const w = await world()
-    const [a, b] = [await w.mac('a'), await w.mac('b')]
-    await a.commit({ 'context-menu.json': json({ inner: [] }) })
-    await a.git('push', '-q')
-    await b.commit({ 'settings.json': json({ count: 1 }) })
-    await b.git('fetch', '-q', 'origin')
-    await b.git('merge', '--no-commit', 'origin/prefs')
-    await b.commit({ 'persona.md': 'local resolution\n' })
-    expect(await b.sync()).toEqual({ state: 'stopped', why: 'outside-settings' })
-    expect(await w.git(w.remote, 'rev-parse', 'prefs')).toBe(await a.git('rev-parse', 'HEAD'))
   })
 
   it('copies a file with its old name to the new one, and merges two such copies against it', async () => {
@@ -408,105 +376,42 @@ describe('the sync of two Macs', SLOW, () => {
     expect(await w.pushed('context-menu.json')).toEqual({ inner: ['a'] })
   })
 
-  it.each(['fast-forward', 'diverged', 'held', 'rename'])('stops before applying a remote file removal (%s)', async (kind) => {
+  it.each(['behind', 'edited', 'held', 'rename'])('stops before applying a remote file removal (%s)', async (kind) => {
     const w = await world()
     const [a, b] = [await w.mac('a'), await w.mac('b')]
+    expect(await b.sync()).toMatchObject(OK)
     if (kind === 'held') {
       await a.write('settings.json', { 'desktop.sitMinutes': 90 })
       await b.write('settings.json', { 'desktop.sitMinutes': 45 })
       expect(await a.sync()).toMatchObject(OK)
       expect(await b.sync()).toMatchObject(OK)
       expect(await b.conflicts()).toHaveLength(1)
-      expect(await a.sync()).toMatchObject(OK)
     }
-    if (kind === 'diverged') {
-      await b.commit({ 'context-menu.json': json({ inner: [] }) })
+    if (kind === 'edited') {
+      await b.write('context-menu.json', { inner: [] })
       await b.write('settings.json', { count: 2 })
     }
-    if (kind === 'rename')
-      await a.git('mv', 'settings.json', 'renamed.json')
-    else
-      await a.git('rm', 'settings.json')
-    await a.git('commit', '-qm', 'remove')
-    await a.git('push', '-q')
+    await w.publish({ 'settings.json': undefined, ...(kind === 'rename' ? { 'renamed.json': SEED['settings.json']! } : {}) })
     const snapshot = async () => ({
-      head: await b.git('rev-parse', 'HEAD'),
-      index: await b.git('ls-files', '--stage'),
       file: await b.read('settings.json'),
-      state: await b.read('.git/natsume-sync.json').catch(() => undefined),
+      menu: await b.read('context-menu.json'),
+      state: await readFile(b.state, 'utf8'),
+      remote: await w.tip(),
     })
     const before = await snapshot()
     expect(await b.sync()).toEqual({ state: 'stopped', why: 'remote-removal', file: 'settings.json' })
     expect(await snapshot()).toEqual(before)
-    expect(await b.git('ls-files', 'renamed.json')).toBe('')
+    await expect(b.read('renamed.json')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('preserves a staged version even with a different working copy', async () => {
+  it('tries again without the network, and keeps the edit', async () => {
     const w = await world()
     const a = await w.mac('a')
-    const head = await a.git('rev-parse', 'HEAD')
-    await a.write('settings.json', { count: 1 })
-    await a.git('add', 'settings.json')
-    await a.write('settings.json', { count: 2 })
-    expect(await a.sync()).toEqual({ state: 'stopped', why: 'staged' })
-    expect(await a.git('show', ':settings.json')).toBe(json({ count: 1 }))
-    expect(await a.value('settings.json')).toEqual({ count: 2 })
-    expect(await a.git('rev-parse', 'HEAD')).toBe(head)
-    expect(await w.git(w.remote, 'rev-parse', 'prefs')).toBe(head)
-  })
-
-  it('rechecks staging after building the local commit', async () => {
-    const w = await world()
-    const a = await w.mac('a', inner => async (args, options) => {
-      if (args[0] === 'commit-tree') {
-        await inner(['add', 'settings.json'])
-        await writeFile(join(w.root, 'a', 'settings.json'), json({ count: 2 }))
-      }
-      return inner(args, options)
-    })
-    await a.write('settings.json', { count: 1 })
-    const before = await a.git('rev-parse', 'HEAD')
-    expect(await a.sync()).toEqual({ state: 'stopped', why: 'staged' })
-    expect(await a.git('show', ':settings.json')).toBe(json({ count: 1 }))
-    expect(await a.value('settings.json')).toEqual({ count: 2 })
-    expect(await a.git('rev-parse', 'HEAD')).toBe(before)
-  })
-
-  it.each([false, true])('checks the index after interruption of a local commit (edited: %s)', async (edit) => {
-    const w = await world()
-    let interrupt = true
-    const a = await w.mac('a', inner => async (args, options) => {
-      if (interrupt && args[0] === 'update-index' && !options?.env?.GIT_INDEX_FILE) {
-        interrupt = false
-        return { code: 1, stdout: '', stderr: '', timedOut: false }
-      }
-      return inner(args, options)
-    })
-    await a.write('settings.json', { count: 1 })
-    expect(await a.sync()).toEqual({ state: 'stopped', why: 'git' })
-    if (edit) {
-      await a.write('settings.json', { count: 2 })
-      await a.git('add', 'settings.json')
-      await a.write('settings.json', { count: 3 })
-      expect(await a.sync()).toEqual({ state: 'stopped', why: 'staged' })
-      expect(await a.git('show', ':settings.json')).toBe(json({ count: 2 }))
-      expect(await a.value('settings.json')).toEqual({ count: 3 })
-    }
-    else {
-      expect(await a.sync()).toMatchObject(OK)
-      expect(await w.pushed('settings.json')).toEqual({ count: 1 })
-      expect(await a.git('status', '--porcelain')).toBe('')
-    }
-  })
-
-  it('tries again without the network, and keeps the commit', async () => {
-    const w = await world()
-    const a = await w.mac('a')
+    expect(await a.sync()).toMatchObject(OK)
     await rename(w.remote, `${w.remote}.away`)
     await a.write('settings.json', { 'desktop.tea': false })
     expect(await a.sync()).toEqual({ state: 'offline', why: 'network' })
-    expect(await a.git('status', '--porcelain')).toBe('')
-    expect((await a.checkout.view()).lastOk).toBeUndefined()
+    expect(await a.value('settings.json')).toEqual({ 'desktop.tea': false })
     await rename(`${w.remote}.away`, w.remote)
     expect(await a.sync()).toMatchObject(OK)
     expect(await w.pushed('settings.json')).toEqual({ 'desktop.tea': false })
@@ -543,65 +448,226 @@ describe('the sync of two Macs', SLOW, () => {
     expect(await w.git(w.remote, 'rev-parse', 'prefs')).toBe(before)
   })
 
-  it('does the run again when it was broken off before the branch moved', async () => {
+  it('goes on after it was killed between the push and the files', async () => {
     const w = await world()
     const a = await w.mac('a')
-    let fail = false
+    let die = false
+    let turns = 0
+    // The second turn of a run is the one that writes.
+    const b = await w.mac('b', undefined, job => die && ++turns === 2 ? Promise.reject(new Error('killed')) : job())
+    expect(await b.sync()).toMatchObject(OK)
+    await a.write('settings.json', { 'description': 'example', 'desktop.sitMinutes': 90, 'desktop.meal': false })
+    await a.sync()
+    await b.write('settings.json', { 'description': 'example', 'desktop.sitMinutes': 45, 'desktop.tea': false })
+    const state = await readFile(b.state, 'utf8')
+    die = true
+    await expect(b.sync()).rejects.toThrow('killed')
+    expect(await w.pushed('settings.json')).toMatchObject({ 'desktop.sitMinutes': 90, 'desktop.tea': false })
+    expect(await b.value('settings.json')).not.toHaveProperty('desktop.meal')
+    expect(await readFile(b.state, 'utf8')).toBe(state)
+    const head = await w.tip()
+
+    die = false
+    expect(await b.sync()).toEqual({ state: 'ok', changed: ['settings.json'] })
+    expect(await b.value('settings.json')).toMatchObject({ 'desktop.sitMinutes': 45, 'desktop.meal': false, 'desktop.tea': false })
+    expect(await b.conflicts()).toMatchObject([{ mine: 45, theirs: 90 }])
+    expect(await w.tip()).toBe(head)
+  })
+
+  /** A Mac whose next push first does what `during` says, as you would while the network is slow. */
+  async function slow(w: Awaited<ReturnType<typeof world>>) {
+    const meanwhile: { during?: () => Promise<unknown> } = {}
     const b = await w.mac('b', inner => async (args, options) => {
-      // The second move of the branch is the one of the merge. The first one is the commit of this Mac.
-      if (args[0] === 'update-ref' && fail && args[3] !== undefined && (await inner(['rev-list', '--count', args[2]!])).stdout.trim() !== '2') {
-        fail = false
-        return { code: 1, stdout: '', stderr: '', timedOut: false }
+      if (args[0] === 'push') {
+        const job = meanwhile.during
+        meanwhile.during = undefined
+        await job?.()
       }
       return inner(args, options)
     })
-    await a.commit({ 'persona.md': 'persona two\n' })
-    await a.git('push', '-q')
+    return { b, meanwhile }
+  }
+
+  it('keeps an edit made while the push runs, and takes what came in', async () => {
+    const w = await world()
+    const a = await w.mac('a')
+    const { b, meanwhile } = await slow(w)
     await a.write('settings.json', { 'description': 'example', 'desktop.sitMinutes': 90 })
     await a.sync()
-    await b.write('settings.json', { 'description': 'example', 'desktop.sitMinutes': 45 })
-    fail = true
-    expect(await b.sync()).toEqual({ state: 'stopped', why: 'git' })
+    const mine = { 'description': 'example', 'desktop.sitMinutes': 60, 'desktop.tea': false }
+    await b.write('settings.json', mine)
+    meanwhile.during = () => b.write('settings.json', { ...mine, 'desktop.tea': true })
     expect(await b.sync()).toMatchObject(OK)
-    expect(await b.value('settings.json')).toMatchObject({ 'desktop.sitMinutes': 45 })
-    expect(await b.conflicts()).toMatchObject([{ mine: 45, theirs: 90 }])
-    expect(await w.pushed('settings.json')).toMatchObject({ 'desktop.sitMinutes': 90 })
-    expect((await b.git('status', '--porcelain')).trim()).toBe('M settings.json')
+    expect(await b.value('settings.json')).toMatchObject({ 'desktop.sitMinutes': 90, 'desktop.tea': true })
+    expect(await b.sync()).toMatchObject(OK)
+    expect(await w.pushed('settings.json')).toMatchObject({ 'desktop.sitMinutes': 90, 'desktop.tea': true })
+    expect(await b.conflicts()).toEqual([])
+  })
+
+  it.each(['mine', 'theirs'] as const)('keeps the choice of %s made while the push runs', async (choice) => {
+    const w = await world()
+    const a = await w.mac('a')
+    const { b, meanwhile } = await slow(w)
+    await a.write('settings.json', { 'desktop.sitMinutes': 90 })
+    await a.sync()
+    await b.write('settings.json', { 'desktop.sitMinutes': 45 })
+    await b.sync()
+    const [held] = await b.conflicts()
+    await a.sync()
+    await a.write('settings.json', { ...await a.value('settings.json'), 'desktop.greet': false })
+    await a.sync()
+    await b.write('settings.json', { ...await b.value('settings.json'), 'desktop.net': false })
+    meanwhile.during = () => b.checkout.choose(held!.id, choice)
+    expect(await b.sync()).toMatchObject(OK)
+    expect(await b.conflicts()).toEqual([])
+    expect(await b.sync()).toMatchObject(OK)
+    const chosen = { 'desktop.sitMinutes': choice === 'mine' ? 45 : 90, 'desktop.greet': false, 'desktop.net': false }
+    expect(await b.value('settings.json')).toMatchObject(chosen)
+    expect(await w.pushed('settings.json')).toMatchObject(chosen)
   })
 })
 
-describe('a checkout that is not synced or not in order', SLOW, () => {
-  it('is off without a checkout, on another branch, and without an upstream', async () => {
+describe('the git checkout in the folder', SLOW, () => {
+  it.each(['MERGE_HEAD', 'rebase-merge', 'CHERRY_PICK_HEAD', 'index.lock', 'staged', 'detached'])('is not changed, and the sync goes on (%s)', async (kind) => {
     const w = await world()
-    const plain = join(w.root, 'plain')
-    await mkdir(plain)
-    expect(await new PrefsCheckout(plain, createGit(plain, w.env)).sync()).toEqual({ state: 'off', why: 'no-checkout' })
-    // A folder inside another checkout is not the checkout of the preferences.
     const a = await w.mac('a')
-    const inside = join(a.folder, 'inside')
-    await mkdir(inside)
-    expect(await new PrefsCheckout(inside, createGit(inside, w.env)).sync()).toEqual({ state: 'off', why: 'no-checkout' })
-    await a.git('checkout', '-q', '-b', 'other')
-    expect(await a.sync()).toEqual({ state: 'off', why: 'branch' })
-    await a.git('checkout', '-q', 'prefs')
-    await a.git('branch', '--unset-upstream')
-    expect(await a.sync()).toEqual({ state: 'off', why: 'upstream' })
+    if (kind === 'staged') {
+      await a.write('settings.json', { 'desktop.tea': true })
+      await a.git('add', 'settings.json')
+    }
+    else if (kind === 'detached') {
+      await a.git('checkout', '-q', '--detach')
+    }
+    else if (kind === 'rebase-merge') {
+      await mkdir(join(a.folder, '.git', kind))
+    }
+    else {
+      await writeFile(join(a.folder, '.git', kind), await a.git('rev-parse', 'HEAD'))
+    }
+    await a.write('settings.json', { 'description': 'example', 'desktop.sitMinutes': 60, 'desktop.tea': false })
+    await a.write('persona.md', 'not committed\n')
+    await w.publish({ 'context-menu.json': json({ inner: ['b'] }) })
+    const before = await gitState(a.folder)
+
+    expect(await a.sync()).toEqual({ state: 'ok', changed: ['context-menu.json'] })
+    await a.write('voice-vocabulary.json', { words: ['two'] })
+    expect(await a.sync()).toMatchObject(OK)
+    expect(await gitState(a.folder)).toEqual(before)
+    expect(await a.read('persona.md')).toBe('not committed\n')
+    expect(await w.pushed('settings.json')).toMatchObject({ 'desktop.tea': false })
   })
 
-  it.each([
-    ['MERGE_HEAD', 'merging'],
-    ['rebase-merge', 'rebasing'],
-    ['CHERRY_PICK_HEAD', 'unknown-state'],
-    ['index.lock', 'busy'],
-  ])('stops and changes nothing with %s', async (mark, why) => {
+  it('stops at the marks of a merge left half done in a synced file, and pushes nothing', async () => {
     const w = await world()
     const a = await w.mac('a')
+    await a.git('checkout', '-q', '-b', 'other')
+    await a.commit({ 'settings.json': json({ count: 1 }) })
+    await a.git('checkout', '-q', 'prefs')
+    await a.commit({ 'settings.json': json({ count: 2 }) })
+    await expect(a.git('merge', '-q', 'other')).rejects.toThrow()
+    const before = await gitState(a.folder)
+    const head = await w.tip()
+    expect(await a.sync()).toEqual({ state: 'stopped', why: 'broken-file', file: 'settings.json' })
+    expect(await w.tip()).toBe(head)
+    await a.write('settings.json', { count: 3 })
+    expect(await a.sync()).toMatchObject(OK)
+    expect(await w.pushed('settings.json')).toEqual({ count: 3 })
+    expect(await gitState(a.folder)).toEqual(before)
+  })
+
+  it('gives its held items, unpushed commits and edits to the first run, which makes one commit', async () => {
+    const w = await world()
+    const b = await w.mac('b')
+    // As the sync in the checkout left it: up to date once, with a held item, a commit that never got out, and an edit.
+    await w.publish({ 'settings.json': json({ 'description': 'example', 'desktop.sitMinutes': 90 }) })
+    await b.git('pull', '-q')
+    await writeFile(join(b.folder, '.git', 'natsume-sync.json'), JSON.stringify({
+      holds: [{ file: 'settings.json', path: ['desktop.sitMinutes'], mine: 45, theirs: 90 }],
+      lastOk: 5,
+      pending: { head: 'left over', index: 'left over' },
+    }))
+    await b.write('settings.json', { 'description': 'example', 'desktop.sitMinutes': 45 })
+    await b.commit({ 'context-menu.json': json({ inner: ['offline'] }) })
+    await b.write('voice-vocabulary.json', { words: ['not committed'] })
+    await w.publish({ 'private-vocab.json': json({ words: ['other'] }) })
+    const before = await gitState(b.folder)
+    const head = await w.tip()
+
+    expect(await b.sync()).toEqual({ state: 'ok', changed: ['private-vocab.json'] })
+    expect(await b.value('settings.json')).toMatchObject({ 'desktop.sitMinutes': 45 })
+    expect(await w.pushed('settings.json')).toMatchObject({ 'desktop.sitMinutes': 90 })
+    expect(await w.pushed('context-menu.json')).toEqual({ inner: ['offline'] })
+    expect(await w.pushed('voice-vocabulary.json')).toEqual({ words: ['not committed'] })
+    expect(await b.conflicts()).toMatchObject([{ file: 'settings.json', path: ['desktop.sitMinutes'], mine: 45, theirs: 90 }])
+    expect((await w.git(w.remote, 'log', '--format=%P', `${head}..prefs`)).trim()).toBe(head)
+    const after = await w.tip()
+    expect(await b.sync()).toEqual({ state: 'ok', changed: [] })
+    expect(await w.tip()).toBe(after)
+    expect(await gitState(b.folder)).toEqual(before)
+  })
+
+  it('is taken over by the first run that reaches the remote', async () => {
+    const w = await world()
+    const a = await w.mac('a')
+    await rename(w.remote, `${w.remote}.away`)
     await a.write('settings.json', { 'desktop.tea': false })
-    const head = await a.git('rev-parse', 'HEAD')
-    await writeFile(join(a.folder, '.git', mark), mark === 'MERGE_HEAD' || mark === 'CHERRY_PICK_HEAD' ? head : '')
-    expect(await a.sync()).toEqual({ state: 'stopped', why })
-    expect(await a.value('settings.json')).toEqual({ 'desktop.tea': false })
-    expect(await a.git('rev-parse', 'HEAD')).toBe(head)
+    expect(await a.sync()).toEqual({ state: 'offline', why: 'network' })
+    await expect(readFile(a.state)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await a.checkout.view()).toEqual({ conflicts: [] })
+    await rename(`${w.remote}.away`, w.remote)
+    expect(await a.sync()).toMatchObject(OK)
+    expect(await w.pushed('settings.json')).toEqual({ 'desktop.tea': false })
+  })
+
+  it('is not needed after the first run', async () => {
+    const w = await world()
+    const a = await w.mac('a')
+    expect(await a.sync()).toMatchObject(OK)
+    await rm(join(a.folder, '.git'), { recursive: true })
+    await a.write('settings.json', { 'desktop.tea': false })
+    expect(await a.sync()).toMatchObject(OK)
+    expect(await w.pushed('settings.json')).toEqual({ 'desktop.tea': false })
+  })
+
+  it('does not give the address again: a new one is set in the repository of the extension', async () => {
+    const w = await world()
+    const a = await w.mac('a')
+    expect(await a.sync()).toMatchObject(OK)
+    const moved = join(w.root, 'moved.git')
+    await cp(w.remote, moved, { recursive: true })
+    const old = await w.tip()
+    await w.git(w.root, `--git-dir=${a.checkout.repository}`, 'remote', 'set-url', 'origin', moved)
+    expect(await a.sync()).toEqual({ state: 'ok', changed: [] })
+    expect((await w.git(moved, 'rev-parse', 'prefs')).trim()).toBe(old)
+    await a.write('settings.json', { 'desktop.tea': false })
+    expect(await a.sync()).toMatchObject(OK)
+    expect(JSON.parse(await w.git(moved, 'show', 'prefs:settings.json'))).toEqual({ 'desktop.tea': false })
+    expect((await w.git(moved, 'rev-list', '--count', `${old}..prefs`)).trim()).toBe('1')
+    expect(await w.tip()).toBe(old)
+  })
+})
+
+describe('a folder that is not synced or not in order', SLOW, () => {
+  it('is off without a checkout and without an upstream, and another folder has its own base', async () => {
+    const w = await world()
+    const a = await w.mac('a')
+    const plain = join(w.root, 'plain')
+    await mkdir(plain)
+    const alone = () => new PrefsCheckout(plain, a.data, createGit(plain, w.env))
+    expect(await alone().sync()).toEqual({ state: 'off', why: 'no-checkout' })
+    // A folder inside another checkout is not the checkout of the preferences.
+    const inside = join(a.folder, 'inside')
+    await mkdir(inside)
+    expect(await new PrefsCheckout(inside, a.data, createGit(inside, w.env)).sync()).toEqual({ state: 'off', why: 'no-checkout' })
+    await a.git('branch', '--unset-upstream')
+    expect(await a.sync()).toEqual({ state: 'off', why: 'upstream' })
+    expect((await a.checkout.view()).problem).toEqual({ state: 'off', why: 'upstream' })
+    await a.git('branch', '--set-upstream-to=origin/prefs')
+    expect(await a.sync()).toMatchObject(OK)
+    // What was synced from one folder says nothing about the files of another.
+    await writeFile(join(plain, 'settings.json'), json({ count: 1 }))
+    expect(await alone().sync()).toEqual({ state: 'off', why: 'no-checkout' })
+    expect(await w.pushed('settings.json')).toMatchObject({ 'desktop.sitMinutes': 60 })
   })
 
   it('does not commit a file that is broken', async () => {
@@ -615,9 +681,8 @@ describe('a checkout that is not synced or not in order', SLOW, () => {
 
   it('does not take a broken file from the other side', async () => {
     const w = await world()
-    const [a, b] = [await w.mac('a'), await w.mac('b')]
-    await a.commit({ 'context-menu.json': '{"inner": ' })
-    await a.git('push', '-q')
+    const b = await w.mac('b')
+    await w.publish({ 'context-menu.json': '{"inner": ' })
     expect(await b.sync()).toEqual({ state: 'stopped', why: 'broken-remote', file: 'context-menu.json' })
     expect(await b.value('context-menu.json')).toEqual({ inner: ['a'] })
   })
@@ -625,7 +690,12 @@ describe('a checkout that is not synced or not in order', SLOW, () => {
   it('stops when what it holds cannot be read', async () => {
     const w = await world()
     const a = await w.mac('a')
-    await writeFile(join(a.folder, '.git', 'natsume-sync.json'), 'not JSON')
+    const old = join(a.folder, '.git', 'natsume-sync.json')
+    await writeFile(old, 'not JSON')
+    expect(await a.sync()).toEqual({ state: 'stopped', why: 'state-file' })
+    await rm(old)
+    expect(await a.sync()).toMatchObject(OK)
+    await writeFile(a.state, 'not JSON')
     expect(await a.sync()).toEqual({ state: 'stopped', why: 'state-file' })
   })
 
@@ -643,7 +713,8 @@ describe('a checkout that is not synced or not in order', SLOW, () => {
     const w = await world()
     const seen: string[] = []
     const a = await w.mac('a', inner => (args, options) => {
-      if (args[0] === 'fetch' || args[0] === 'push')
+      // The calls to the remote. The first run also fetches from the folder, which needs no ssh.
+      if ((args[0] === 'fetch' || args[0] === 'push') && args.includes('origin'))
         seen.push(options?.env?.GIT_SSH_COMMAND ?? '')
       return inner(args, options)
     })
