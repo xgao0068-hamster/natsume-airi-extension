@@ -20,6 +20,8 @@ export const BOTS_MAX_SECONDS = 1800
 export const BOTS_WAKE_SECONDS = 20
 /** The most pages of one list in one read. */
 export const BOTS_PAGES = 5
+/** The first page of a usual read is short: an item is some kilobytes, and few change in a few minutes. */
+export const BOTS_FIRST_PAGE = 10
 export const TITLE_CHARS = 30
 
 /** What is spoken, whatever the bubble says. */
@@ -82,12 +84,13 @@ export function createBots(ctx: WatchContext): Watcher {
     target: BotTarget,
     statuses: readonly ItemStatus[] | undefined,
     enough: (page: ItemPage) => boolean,
-    limit: number | undefined,
+    /** The size of the first page. The others have the usual size. */
+    first: number | undefined,
     done: (items: BotItem[] | undefined) => void,
   ): void => {
     const items: BotItem[] = []
     const step = (cursor: string | undefined, count: number): void => {
-      const args = listArgs(target, { ...(statuses ? { statuses } : {}), ...(cursor === undefined ? {} : { cursor }), ...(limit === undefined ? {} : { limit }) })
+      const args = listArgs(target, { ...(statuses ? { statuses } : {}), ...(cursor === undefined ? {} : { cursor }), ...(count > 1 || first === undefined ? {} : { limit: first }) })
       ctx.orca(args, (reply) => {
         const page = reply.ok ? readPage(reply.result) : undefined
         if (!page) {
@@ -131,7 +134,7 @@ export function createBots(ctx: WatchContext): Watcher {
       return
     }
     // The newest change comes first, so the pages end where the last read was.
-    pages(target, undefined, page => (page.items.at(-1)?.changedAt ?? 0) < snapshot.mark, undefined, (items) => {
+    pages(target, undefined, page => (page.items.at(-1)?.changedAt ?? 0) < snapshot.mark, BOTS_FIRST_PAGE, (items) => {
       if (!items)
         return done()
       const next = applyChanges(snapshot, items)

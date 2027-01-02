@@ -291,6 +291,16 @@ describe('many items', () => {
     expect(r.texts()).toEqual(['做完了 150 件。'])
     expect(orca.calls.some(args => args.includes('--cursor'))).toBe(true)
   })
+
+  it('asks for a short page when little changed, and for no more', async () => {
+    const orca = fakeOrca()
+    for (let i = 0; i < 40; i += 1)
+      orca.put(BOT, `old-${i}`, 'planned')
+    const r = await start(orca)
+    const before = orca.calls.length
+    await round(r)
+    expect(orca.calls.slice(before)).toEqual([['bot', 'item', 'list', '--environment', 'example-server', '--bot', 'example-bot', '--all', '--limit', '10', '--json']])
+  })
 })
 
 describe('a restart', () => {
