@@ -61,3 +61,29 @@ class EKEventStore {
   func save(_ event: EKEvent, span: EKSpan, commit: Bool) throws { print("event save") }
   func save(_ reminder: EKReminder, commit: Bool) throws { print("reminder save") }
 }
+
+extension Notification.Name { static let EKEventStoreChanged = Notification.Name("EKEventStoreChanged") }
+
+// 下面这些只在没有 AppKit 的机器（GitHub 的 Linux）上要：常驻部分用到的名字，什么也不做。
+#if !canImport(AppKit)
+import Glibc
+
+// Glibc 里它是枚举，socket() 要的是整数。
+let SOCK_STREAM = Int32(Glibc.SOCK_STREAM.rawValue)
+
+extension ProcessInfo {
+  struct ActivityOptions { static let userInitiatedAllowingIdleSystemSleep = ActivityOptions() }
+  func beginActivity(options: ActivityOptions, reason: String) -> Int { 0 }
+}
+class NSWorkspace {
+  static let shared = NSWorkspace()
+  static let didWakeNotification = Notification.Name("NSWorkspaceDidWake")
+  let notificationCenter = NotificationCenter()
+}
+class NSApplication {
+  enum ActivationPolicy { case accessory }
+  static let shared = NSApplication()
+  func setActivationPolicy(_ policy: ActivationPolicy) {}
+  func run() { dispatchMain() }
+}
+#endif
