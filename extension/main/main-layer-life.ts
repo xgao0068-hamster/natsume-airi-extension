@@ -59,7 +59,10 @@ export abstract class MainLayerLife extends MainLayerPlacement {
         if (this.stageReady && this.effectiveVisible())
           void this.director.play(performed, PRIORITY.desktop, true)
       },
-      say: greeting => this.speech?.greet(greeting.zh, greeting.ja),
+      say: (greeting) => {
+        this.usage?.count('line.hail.said')
+        return this.speech?.greet(greeting.zh, greeting.ja)
+      },
       chatState: this.deps.readOfficialChatState,
       look: point => this.lookAt(point),
       store,

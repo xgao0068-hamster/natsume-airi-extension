@@ -30,6 +30,10 @@ export type ControlCommand
     | { v: 1, type: 'airi-state' }
     | { v: 1, type: 'open-chat' }
     | { v: 1, type: 'open-settings' }
+    | { v: 1, type: 'used', name: RaycastCommand }
+
+/** The names by which a command tells of its use: `RAYCAST_COMMANDS` of the extension. */
+export type RaycastCommand = 'show' | 'hide' | 'bigger' | 'smaller' | 'home' | 'say' | 'quiet' | 'unquiet' | 'shortcut' | 'settings'
 
 export const showCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'show' })
 export const hideCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'hide' })
@@ -39,6 +43,25 @@ export const quietCommand = (on: boolean): ControlCommand => ({ v: PROTOCOL_VERS
 export const airiStateCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'airi-state' })
 export const openChatCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'open-chat' })
 export const openSettingsCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'open-settings' })
+
+export const usedCommand = (name: RaycastCommand): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'used', name })
+
+/** The command of Raycast that sends this line. `undefined`: the line does not say which, or it is none. */
+export function raycastCommandOf(command: ControlCommand): RaycastCommand | undefined {
+  switch (command.type) {
+    case 'show':
+    case 'hide':
+    case 'home':
+    case 'say':
+      return command.type
+    case 'quiet':
+      return command.on ? 'quiet' : 'unquiet'
+    case 'open-settings':
+      return 'settings'
+    default:
+      return undefined
+  }
+}
 
 export function sizeCommand(scale: number): ControlCommand {
   if (!Number.isFinite(scale) || scale < 0.1 || scale > 4)

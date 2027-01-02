@@ -23,6 +23,7 @@ import {
 
 import { boundedArray, defineChannel } from './codec'
 import { LIMITS } from './limits'
+import { RAYCAST_COMMANDS } from './usage'
 import { cardTicket, cardTtl, choiceId, choiceListSchema } from './choices'
 import { agendaEntities, beatEntries, deskConfigSchema, deskEventEntries, deskFactsEntries, deskFlagEntries, deskKeepEntries, doneListSchema, senderEventNames } from './desk'
 import { deskMenuEntries } from './desk-menu'
@@ -786,6 +787,8 @@ export const controlCommandSchema = variant('type', [
   strictObject({ v: version, type: literal('setting-set'), values: record(settingName, settingValue), remove: optional(boundedArray(settingName, 200)) }),
   /** Opens the window of the settings, like the entry of her menu. */
   strictObject({ v: version, type: literal('open-settings') }),
+  /** A command of Raycast ran (PRO-1639). It has a name of a fixed list and nothing else, and is only counted. */
+  strictObject({ v: version, type: literal('used'), name: picklist(RAYCAST_COMMANDS) }),
   /**
    * Where the voice vocabulary of the sender is, and its private part when there is one. Listening reads both
    * (the item `listen` of `moved`).

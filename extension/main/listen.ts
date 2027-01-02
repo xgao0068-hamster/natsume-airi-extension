@@ -45,6 +45,8 @@ export interface ListenOptions {
   watchPower?: (callback: (event: 'lock' | 'unlock' | 'suspend' | 'resume' | 'power') => void) => () => void
   /** To the sender. `false`: there is none. */
   publish: (event: ListenEvent) => boolean
+  /** What the listen process wrote to the log, for the count of use. */
+  used?: (event: string, fields: Readonly<Record<string, unknown>> | undefined) => void
   /** You are recorded now, and the microphone is held. */
   recording: (busy: boolean, mic: boolean) => void
   /** Stop what she says, or keep her quiet for this long. */
@@ -299,6 +301,7 @@ export class Listen {
         this.options.calendarChanged()
         return
       case 'listen.log':
+        this.options.used?.(message.event, message.fields)
         this.options.logger.info(logLine(`listen-${message.event}`, message.fields ?? {}), `listen-${message.event}`)
     }
   }

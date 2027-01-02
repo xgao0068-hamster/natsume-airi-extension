@@ -709,7 +709,7 @@ export class Host {
       return false
     const verdict = this.gate.check('act', now, this.flags(), kind)
     if (!verdict.ok) {
-      this.deps.send({ v: 1, type: 'desk.log', event: 'skip', kind, why: verdict.why })
+      this.deps.send({ v: 1, type: 'desk.log', event: 'act-skip', kind, why: verdict.why })
       return false
     }
     this.acted.set(kind, now)

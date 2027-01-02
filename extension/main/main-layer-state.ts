@@ -21,6 +21,7 @@ import type { OfficialWindowHider } from './official-windows'
 import { logLine } from './ports'
 import type { OwnMenu } from './own-menu'
 import type { RaycastGreeting } from './raycast-greet'
+import type { Usage } from './usage'
 import type { Settings } from './settings'
 import type { Speech } from './speech'
 import type { BodySupervisor } from './supervisor'
@@ -49,6 +50,8 @@ export abstract class MainLayerState {
   protected abstract readonly greeting: RaycastGreeting | undefined
   protected abstract readonly ownMenu: OwnMenu | undefined
   protected checkRunner: AiriCheckRunner | undefined
+  /** How often each feature is used (PRO-1639). */
+  protected usage: Usage | undefined
   protected window: StageWindowPort | undefined
   protected gate: MouseGate | undefined
   protected readonly drag = new DragTracker()

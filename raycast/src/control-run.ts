@@ -5,9 +5,10 @@ import { Toast, showHUD, showToast } from '@raycast/api'
 
 import { controlTransport } from './env'
 import { sendCalling } from './lib/airi-launch'
-import { sendControl, showBlocked, silentReason } from './lib/control'
+import { raycastCommandOf, sendControl, showBlocked, silentReason } from './lib/control'
 import { ControlError } from './lib/errors'
 import { CONTROL_BLOCKED_TEXTS, CONTROL_ERROR_TEXTS, CONTROL_SILENT_TEXTS } from './lib/texts'
+import { noteUse } from './lib/used'
 
 /**
  * Sends one command to Natsume. It says the result in a HUD, or in a toast that says what went wrong. With `launch`,
@@ -31,5 +32,8 @@ export async function runControlCommand(command: ControlCommand, okText: string,
   }
   const blocked = command.type === 'show' ? showBlocked(reply) : undefined
   await showHUD(blocked ? CONTROL_BLOCKED_TEXTS[blocked] : okText)
+  const name = raycastCommandOf(command)
+  if (name)
+    await noteUse(name, controlTransport())
   return true
 }

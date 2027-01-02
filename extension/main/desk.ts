@@ -105,6 +105,10 @@ export interface DeskOptions {
   readIdle: () => { seconds: number, locked: boolean }
   window: () => WindowState
   publish: (event: DeskEvent) => void
+  /** What the watch process wrote to the log, for the count of use: a fixed event and words. */
+  used?: (event: string, kind: string | undefined, why: string | undefined) => void
+  /** A line of hers was shown, or could not be. */
+  spoke?: (kind: string, shown: boolean) => void
   /** The menu that the extension builds, or `undefined` while the one of the sender is drawn. */
   composeMenu?: (sender: DeskMenu | undefined, running: readonly DeskItem[]) => DrawnMenu | undefined
   /** A pick of the menu. `true`: it was carried out here, and the sender is not told. */
@@ -512,6 +516,7 @@ export class Desk {
           ...(message.kind === 'meeting' ? { aboutMeeting: true } : {}),
           ...(message.through ? { through: true } : {}),
         })
+        this.options.spoke?.(message.kind, shown)
         // Her answer to your hand is not one of the lines of the hour, which Hammerspoon counts.
         if (!shown || message.kind === 'touch') {
           if (!shown && message.fallback)
@@ -607,6 +612,7 @@ export class Desk {
         return
       }
       case 'desk.log':
+        this.options.used?.(message.event, message.kind, message.why)
         this.options.logger.info(logLine(`desk-${message.event}`, {
           ...(message.kind === undefined ? {} : { kind: message.kind }),
           ...(message.why === undefined ? {} : { why: message.why }),

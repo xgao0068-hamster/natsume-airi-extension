@@ -12,6 +12,7 @@ import { guardClock } from './guard'
 import { Listen } from './listen'
 import { ALL_PARTS } from './moved'
 import { errorName, logLine } from './ports'
+import { isLineKind, listenUse, watchUse } from './usage'
 import { OwnMenu } from './own-menu'
 import { motionChoice } from '../settings/apply'
 import { beatStatus } from '../settings/beat-status'
@@ -234,6 +235,11 @@ export abstract class MainLayerParts extends MainLayerCommands {
         reduceMotion: () => deps.reduceMotion?.() === true,
         ...(deps.watchPower ? { watchPower: deps.watchPower } : {}),
         publish: event => this.control?.publishListen(event) ?? false,
+        used: (event, fields) => {
+          const used = listenUse(event, fields)
+          if (used)
+            this.usage?.count(used)
+        },
         recording: (busy, mic) => {
           this.speech?.ownListening(busy)
           if (busy)
@@ -353,11 +359,24 @@ export abstract class MainLayerParts extends MainLayerCommands {
         void this.listen?.settings(values)
       },
       preview: {
-        play: (id, choice) => this.preview.play(id, choice),
+        play: (id, choice) => {
+          this.usage?.count('preview')
+          this.preview.play(id, choice)
+        },
         stop: () => this.preview.stop(),
         loop: on => this.preview.setLoop(on),
         status: () => this.preview.status(),
       },
+      opened: () => this.usage?.count('settings'),
+      ...(this.usage
+        ? {
+            usage: {
+              view: () => this.usage!.view(),
+              setOn: on => this.usage!.setOn(on),
+              clear: () => this.usage!.clear(),
+            },
+          }
+        : {}),
       airiProblems: () => this.airiCheck.problems(),
       beatStatus: () => beatStatus(this.accompany.beatMode, this.desk?.taken().some(item => item === 'music' || item === 'osu') ? this.beats : undefined),
       checkBeats: () => this.desk?.checkBeats(),
@@ -471,6 +490,15 @@ export abstract class MainLayerParts extends MainLayerCommands {
             this.director.trigger(trigger)
         },
         publish: event => this.control?.publishDesk(event),
+        used: (event, kind, why) => {
+          const used = watchUse(event, kind, why)
+          if (used)
+            this.usage?.count(used)
+        },
+        spoke: (kind, shown) => {
+          if (isLineKind(kind))
+            this.usage?.count(`line.${kind}.${shown ? 'said' : 'skipped'}`)
+        },
         composeMenu: (sender, running) => this.menuOwned(running) ? this.ownMenu!.compose(sender, running) : undefined,
         pickMenu: (id, running) => this.menuOwned(running) && this.ownMenu!.run(id, running),
         show: (line) => {
@@ -519,7 +547,9 @@ export abstract class MainLayerParts extends MainLayerCommands {
     if (this.disposed || !window || window.isDestroyed() || this.quiet || !this.wantVisible || !this.speech?.taken().includes('app-open'))
       return
     this.choices?.close(true)
-    if (this.speech.opened(name))
+    if (this.speech.opened(name)) {
+      this.usage?.count('line.appOpen.said')
       this.act('success')
+    }
   }
 }

@@ -12,7 +12,7 @@ import { Petting } from './life/petting'
 import { FakeClock } from './test-support'
 import { IDLE_BLINKS, PRIORITY, TRIGGERS } from './triggers'
 
-function setup(options: { random?: () => number, hour?: number, travelling?: boolean } = {}) {
+function setup(options: { random?: () => number, hour?: number, travelling?: boolean, rubbed?: () => void } = {}) {
   const clock = new FakeClock()
   const sent: Array<Record<string, unknown>> = []
   const calm = { on: false }
@@ -33,6 +33,7 @@ function setup(options: { random?: () => number, hour?: number, travelling?: boo
     cursor: () => ({ x: 0.5, y: 0 }),
     // On her way somewhere she begins no scene of her own, so only her blinks and looks are left.
     travelling: () => options.travelling ?? false,
+    rubbed: options.rubbed,
   })
   /** What was sent since the last call. */
   const take = () => sent.splice(0)
@@ -305,6 +306,22 @@ describe('your hand', () => {
       expect(item).toEqual({ face: 'bliss', holdMs: 2500 })
     t.clock.advance(5000)
     expect(t.take()).toEqual([])
+  })
+
+  it('tells of one rub once, however long it goes on, and of the next one after a pause (PRO-1639)', () => {
+    let rubs = 0
+    const t = setup({ rubbed: () => rubs++ })
+    const rub = () => {
+      for (let i = 0; i < 40; i += 1) {
+        t.clock.advance(100)
+        t.director.pointer({ x: i % 2 ? 130 : 100, y: 50 }, true)
+      }
+    }
+    rub()
+    expect(rubs).toBe(1)
+    t.clock.advance(10_000)
+    rub()
+    expect(rubs).toBe(2)
   })
 
   it('does not take a pointer that only passes over her head, or one that rubs beside it', () => {
