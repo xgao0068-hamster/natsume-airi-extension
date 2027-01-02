@@ -254,30 +254,30 @@ const STAGE_FAULT_NAMES: readonly string[] = [...MINOR_STAGE_FAULTS, 'texture-de
  * notification, and the rest goes on.
  */
 export class MainLayer {
-  private readonly guard
-  private readonly hider: OfficialWindowHider
+  protected readonly guard
+  protected readonly hider: OfficialWindowHider
   /** What does not match the official app that runs. */
-  private readonly airiCheck: AiriCheck
-  private checkRunner: AiriCheckRunner | undefined
+  protected readonly airiCheck: AiriCheck
+  protected checkRunner: AiriCheckRunner | undefined
   /** The hidden official window that was looked at last by the self-check. */
   private checkedHidden: number | undefined
-  private window: StageWindowPort | undefined
+  protected window: StageWindowPort | undefined
   private chatOpening: StageWindowPort | undefined
-  private gate: MouseGate | undefined
-  private readonly drag = new DragTracker()
-  private supervisor: BodySupervisor | undefined
-  private control: ControlSocket | undefined
-  private channel: ReturnType<typeof createChannelClient> | undefined
+  protected gate: MouseGate | undefined
+  protected readonly drag = new DragTracker()
+  protected supervisor: BodySupervisor | undefined
+  protected control: ControlSocket | undefined
+  protected channel: ReturnType<typeof createChannelClient> | undefined
   /** The questions of Raycast, asked one at a time over the channel. */
   private readonly asks: AskQueue
-  private stageReady = false
+  protected stageReady = false
   private stageReadyTimer: TimerHandle | undefined
-  private officialTimer: TimerHandle | undefined
+  protected officialTimer: TimerHandle | undefined
   private officialSince: number | undefined
   private officialMissLogged = false
   private stopOfficialWatch: (() => void) | undefined
-  private stopSessionGuard: (() => void) | undefined
-  private blindTimer: TimerHandle | undefined
+  protected stopSessionGuard: (() => void) | undefined
+  protected blindTimer: TimerHandle | undefined
   private stopQuitWatch: (() => void) | undefined
   private controlOpening: Promise<void> | undefined
   private disposing: Promise<void> | undefined
@@ -291,47 +291,47 @@ export class MainLayer {
   /** The type of the last message of the stage, for the log of a slow one. */
   private stageMessageType = 'rejected'
   /** The size of the window and the place that the drag asked for last. */
-  private dragFrame: Rect | undefined
+  protected dragFrame: Rect | undefined
   /** A new page was made while she was off the ground. The body and the window meet on the Dock again when it is ready. */
   private returnHome = false
-  private queued: StageInbound[] = []
-  private wantVisible = true
+  protected queued: StageInbound[] = []
+  protected wantVisible = true
   private menuRequest = 0
-  private activeMenu?: number
+  protected activeMenu?: number
   private headLine = 0
   /** Menu quiet and games keep her visible. A game also keeps her on the Dock. */
-  private readonly quietReasons = new Set<string>()
+  protected readonly quietReasons = new Set<string>()
   /** The reasons of the desktop watchers. A `quiet` command neither sets nor clears them. */
-  private readonly deskQuiet = new Set<DeskQuietReason>()
+  protected readonly deskQuiet = new Set<DeskQuietReason>()
   /** What the watch process said last about the beat, for the question `beats`. */
-  private beats: { listening: boolean, permission: BeatPermission, failed: boolean, period?: number } = { listening: false, permission: 'unknown', failed: false }
+  protected beats: { listening: boolean, permission: BeatPermission, failed: boolean, period?: number } = { listening: false, permission: 'unknown', failed: false }
   private game = false
-  private mouseBlockedByGame = false
-  private resumeMouseTimer: TimerHandle | undefined
+  protected mouseBlockedByGame = false
+  protected resumeMouseTimer: TimerHandle | undefined
   /** Whether Hammerspoon has her own voice muted, as it told last. */
-  private ownMuted: boolean | undefined
-  private lastSentVisible: boolean | undefined
-  private scale = 1
+  protected ownMuted: boolean | undefined
+  protected lastSentVisible: boolean | undefined
+  protected scale = 1
   /** The drawn body in the window, as the stage measured it. */
-  private figure: { x: number, y: number, width: number, height: number } | undefined
-  private chin: number | undefined
+  protected figure: { x: number, y: number, width: number, height: number } | undefined
+  protected chin: number | undefined
   /** How far one cycle of her step goes at the size that the stage shows, in points. */
-  private stride: number | undefined
+  protected stride: number | undefined
   /** The stage shows a walk now. */
-  private walking = false
-  private lastWorldKey: string | undefined
+  protected walking = false
+  protected lastWorldKey: string | undefined
   /** The seat line of the sit pose and the grip point of the carried pose in the window, as the stage measured them. */
-  private poses: { sit?: { seatY: number, bottom: number }, grip?: { x: number, y: number } } = {}
-  private motion: 'standing' | 'held' | 'sitting' | 'air' = 'standing'
+  protected poses: { sit?: { seatY: number, bottom: number }, grip?: { x: number, y: number } } = {}
+  protected motion: 'standing' | 'held' | 'sitting' | 'air' = 'standing'
   /** She sits on the board below the top edge of a window. */
-  private board = false
+  protected board = false
   /** Her display shows a full-screen window. The body process tells. */
-  private fullscreen = false
+  protected fullscreen = false
   private lastAirMotionAt = Number.NEGATIVE_INFINITY
   private lastDragReportAt = Number.NEGATIVE_INFINITY
   private lastHeldMotionAt = Number.NEGATIVE_INFINITY
-  private savedDockX: number | undefined
-  private savedDockY: number | undefined
+  protected savedDockX: number | undefined
+  protected savedDockY: number | undefined
   private writtenPlacement: string | undefined
   private placementTimer: TimerHandle | undefined
   private stopSystemWatch: (() => void) | undefined
@@ -339,45 +339,45 @@ export class MainLayer {
   private reaction: ReactionState = freshReactionState()
   private speechTimer: TimerHandle | undefined
   /** Who started the mouth that moves now: an answer of the official app, or a `speak` command. */
-  private speechSource: 'answer' | 'control' | undefined
-  private readonly director: Director
+  protected speechSource: 'answer' | 'control' | undefined
+  protected readonly director: Director
   /** What she does with a song and with osu!. */
-  private readonly accompany: Accompany
-  private readonly roaming: Roaming | undefined
+  protected readonly accompany: Accompany
+  protected readonly roaming: Roaming | undefined
   /** What she does when you call Raycast. */
-  private readonly greeting: RaycastGreeting | undefined
+  protected readonly greeting: RaycastGreeting | undefined
   /** The later faces of a long answer. */
   private faceTimers: TimerHandle[] = []
   /** The echo of an event that is on the way from Hammerspoon. */
-  private echoes: Array<{ name: string, until: number }> = []
-  private disposed = false
+  protected echoes: Array<{ name: string, until: number }> = []
+  protected disposed = false
   /** The settings, when they are moved here. */
-  private settings: Settings | undefined
+  protected settings: Settings | undefined
   /** The voice switch that the sender of the control socket told last. */
-  private senderMuted: boolean | undefined
-  private speech: Speech | undefined
-  private reader: ChatReader | undefined
+  protected senderMuted: boolean | undefined
+  protected speech: Speech | undefined
+  protected reader: ChatReader | undefined
   /** The switch "read the answers aloud". It is not known while the settings are moved and not yet read. */
-  private readAnswers: boolean | undefined
+  protected readAnswers: boolean | undefined
   /** Whether the replies of the chat are asked to be Chinese. The default of the switch is on. */
-  private chineseReplies = true
-  private desk: Desk | undefined
-  private listen: Listen | undefined
+  protected chineseReplies = true
+  protected desk: Desk | undefined
+  protected listen: Listen | undefined
   /** The `listen.*` settings as last read: the listen process starts after the settings. */
   private listenValues: Record<string, boolean | number | string> | undefined
-  private choices: Choices | undefined
+  protected choices: Choices | undefined
   /** The items of the menu of her head, when the extension builds it. */
-  private readonly ownMenu: OwnMenu | undefined
+  protected readonly ownMenu: OwnMenu | undefined
   private menuMoved = false
   /** The part `listen` runs, so the extension hears you. */
   private earsMoved = false
   /** The part `choice` runs, and with it the card. */
-  private cardMoved = false
+  protected cardMoved = false
   /** The latest reasons why she left a window. They are only read with the `falls` command. */
-  private falls: FallEntry[] = []
-  private started = false
+  protected falls: FallEntry[] = []
+  protected started = false
 
-  constructor(private readonly deps: MainLayerDeps) {
+  constructor(protected readonly deps: MainLayerDeps) {
     this.guard = createGuard({ clock: deps.clock, logger: deps.logger })
     this.asks = new AskQueue({
       clock: guardClock(deps.clock, this.guard, 'ask-timer'),
@@ -420,7 +420,7 @@ export class MainLayer {
   }
 
   /** What she does with a song and with osu!. This gives it what it needs of the layer. */
-  private createAccompany(): Accompany {
+  protected createAccompany(): Accompany {
     const { clock, performance } = this.deps
     /** What forbids it both with a song and in osu!. */
     const away = (): boolean => this.disposed || !this.stageReady || !this.effectiveVisible()
@@ -453,7 +453,7 @@ export class MainLayer {
   }
 
   /** To which side the middle of her screen is: -1 is left. */
-  private inward(): -1 | 1 {
+  protected inward(): -1 | 1 {
     const figure = this.figureOnScreen()
     const window = this.window
     if (!figure || !window || window.isDestroyed())
@@ -462,7 +462,7 @@ export class MainLayer {
     return figure.x + figure.width / 2 > area.x + area.width / 2 ? -1 : 1
   }
 
-  private createGreeting(store: NonNullable<MainLayerDeps['summon']>): RaycastGreeting {
+  protected createGreeting(store: NonNullable<MainLayerDeps['summon']>): RaycastGreeting {
     const { clock, logger, performance } = this.deps
     return new RaycastGreeting({
       clock,
@@ -499,7 +499,7 @@ export class MainLayer {
   }
 
   /** Her trips. This gives them what they need of the layer. */
-  private createRoaming(store: NonNullable<MainLayerDeps['spots']>): Roaming {
+  protected createRoaming(store: NonNullable<MainLayerDeps['spots']>): Roaming {
     const { clock, display, logger, performance } = this.deps
     return new Roaming({
       clock,
@@ -531,7 +531,7 @@ export class MainLayer {
   }
 
   /** The drawn body in screen points. */
-  private figureOnScreen(): Rect | undefined {
+  protected figureOnScreen(): Rect | undefined {
     const window = this.window
     if (!window || window.isDestroyed() || !this.figure)
       return undefined
@@ -540,7 +540,7 @@ export class MainLayer {
   }
 
   /** She looks toward a place on the screen for a moment. */
-  private lookAt(point: Point): void {
+  protected lookAt(point: Point): void {
     const figure = this.figureOnScreen()
     if (!figure)
       return
@@ -603,7 +603,7 @@ export class MainLayer {
   }
 
   /** Her voice, and after it the card of choices and the desktop watchers. A failure leaves them all off. */
-  private async startSpeech(): Promise<void> {
+  protected async startSpeech(): Promise<void> {
     const voice = this.deps.voice
     if (!voice)
       return
@@ -656,7 +656,7 @@ export class MainLayer {
   }
 
   /** The answers of the chat are read aloud by her voice. */
-  private startReader(speech: Speech): void {
+  protected startReader(speech: Speech): void {
     const ports = this.deps.chatReading
     if (!ports)
       return
@@ -714,7 +714,7 @@ export class MainLayer {
     void this.dispose().then(() => this.deps.onGaveUp?.(tell))
   }
 
-  private get choiceTaken(): boolean {
+  protected get choiceTaken(): boolean {
     return this.cardMoved && this.speech?.taken().includes('voice') === true
   }
 
@@ -724,7 +724,7 @@ export class MainLayer {
   }
 
   /** The settings and their window. They do not need her voice. */
-  private async startSettings(): Promise<void> {
+  protected async startSettings(): Promise<void> {
     const deps = this.deps.settings
     if (!deps)
       return
@@ -748,7 +748,7 @@ export class MainLayer {
   }
 
   /** Listening. It needs her voice and the settings. A failure leaves it off. */
-  private async startListen(): Promise<void> {
+  protected async startListen(): Promise<void> {
     const deps = this.deps.listen
     if (!deps || !this.speech)
       return
@@ -911,7 +911,7 @@ export class MainLayer {
   }
 
   /** Whether the menu of her head is built here now, with these watchers. */
-  private menuOwned(running: readonly DeskItem[]): boolean {
+  protected menuOwned(running: readonly DeskItem[]): boolean {
     return this.menuMoved && this.settings?.available === true && this.ownMenu?.ready === true && running.includes('menu')
   }
 
@@ -923,7 +923,7 @@ export class MainLayer {
     return !this.disposed && this.ownMenu?.run(command, this.desk?.taken() ?? []) === true
   }
 
-  private createOwnMenu(deps: NonNullable<MainLayerDeps['menu']>): OwnMenu {
+  protected createOwnMenu(deps: NonNullable<MainLayerDeps['menu']>): OwnMenu {
     const actions = (): SettingsActions => this.settingsActions()
     const told = (change: () => void): void => {
       change()
@@ -1059,7 +1059,7 @@ export class MainLayer {
   }
 
   /** Raycast opened an application: the line and the small joy that the launcher of Hammerspoon had. */
-  private handleAppOpened(name: string): void {
+  protected handleAppOpened(name: string): void {
     // You picked an application: a greeting that is still to come is not said over its line.
     this.greeting?.hush()
     const window = this.window
@@ -1071,7 +1071,7 @@ export class MainLayer {
   }
 
   /** A stop from outside leaves the mouth of an answer alone. */
-  private stopControlSpeech(): void {
+  protected stopControlSpeech(): void {
     if (this.speechSource !== 'control')
       return
     this.clearSpeechTimer()
@@ -1079,7 +1079,7 @@ export class MainLayer {
   }
 
   /** The self-check waits for the session guard, which waits for the official stores. Nothing waits for the check. */
-  private startCheck(): void {
+  protected startCheck(): void {
     const probe = this.deps.officialProbe
     if (!probe)
       return
@@ -1088,7 +1088,7 @@ export class MainLayer {
   }
 
   /** A guard that cannot start or install leaves everything else as it is. */
-  private startSessionGuard(): void {
+  protected startSessionGuard(): void {
     const { logger } = this.deps
     try {
       this.stopSessionGuard = this.deps.guardOfficialSession?.((state) => {
@@ -1176,7 +1176,7 @@ export class MainLayer {
     await control?.close().catch(() => {})
   }
 
-  private clearTimer(handle: TimerHandle | undefined): void {
+  protected clearTimer(handle: TimerHandle | undefined): void {
     if (handle !== undefined)
       this.deps.clock.clearTimeout(handle)
   }
@@ -1289,13 +1289,13 @@ export class MainLayer {
   }
 
   /** The window on the Dock edge of its display, straight below the given place. */
-  private dockBelow(bounds: Rect): Rect {
+  protected dockBelow(bounds: Rect): Rect {
     const area = workAreaFor(this.deps.display.getWorkAreas(), this.deps.display.getWorkArea(), bounds)
     return dockBounds(area, this.scale, bounds.x + frameIn(bounds).x)
   }
 
   /** Tells the body process to stand on the Dock where the window is, so it does not go on holding or seating her. */
-  private sendHome(): void {
+  protected sendHome(): void {
     const window = this.window
     if (!window || window.isDestroyed())
       return
@@ -1304,7 +1304,7 @@ export class MainLayer {
   }
 
   /** The official window is hidden while a new page loads. It comes back when that takes too long. */
-  private armBlindTimer(): void {
+  protected armBlindTimer(): void {
     if (this.blindTimer !== undefined)
       return
     this.blindTimer = this.deps.clock.setTimeout(this.guard('blind-limit', () => {
@@ -1387,7 +1387,7 @@ export class MainLayer {
     }
   }
 
-  private canInteract(): boolean {
+  protected canInteract(): boolean {
     return this.stageReady && this.effectiveVisible() && !this.drag.active && this.motion !== 'air' && this.motion !== 'held'
   }
 
@@ -1434,7 +1434,7 @@ export class MainLayer {
   }
 
   /** Her size or whether she is shown changed by a command: the settings keep and tell it. */
-  private localChanged(type: string): void {
+  protected localChanged(type: string): void {
     if (type === 'size' || type === 'show' || type === 'hide')
       this.settings?.localChanged()
   }
@@ -1466,7 +1466,7 @@ export class MainLayer {
   }
 
   /** Tells the subscriber of an event. It returns `false` when there is none. */
-  private publish(event: ControlEvent): boolean {
+  protected publish(event: ControlEvent): boolean {
     if (!this.control?.publish(event))
       return false
     const now = this.deps.clock.now()
@@ -1484,14 +1484,14 @@ export class MainLayer {
   }
 
   /** Where the pointer is from her head, from -1 to 1 with `y` up. */
-  private cursorFromHead(): Point | undefined {
+  protected cursorFromHead(): Point | undefined {
     const from = this.pointerFromHead()
     const clamp = (value: number) => Math.max(-1, Math.min(1, value))
     return from && { x: clamp(from.x / 500), y: clamp(from.y / 400) }
   }
 
   /** Where the pointer is from her head, in points, with `y` up. */
-  private pointerFromHead(): Point | undefined {
+  protected pointerFromHead(): Point | undefined {
     const window = this.window
     if (!window || window.isDestroyed() || !this.figure || this.chin === undefined)
       return undefined
@@ -1512,13 +1512,13 @@ export class MainLayer {
   }
 
   /** Opens the settings window. The self-check is read again, so that what you see is of now. */
-  private openSettings(): boolean {
+  protected openSettings(): boolean {
     void this.checkRunner?.run()
     return this.settings?.open() ?? false
   }
 
   /** Shows the official chat window. When it is not there, the bubble says how to open it. */
-  private async openChat(): Promise<boolean> {
+  protected async openChat(): Promise<boolean> {
     const open = this.deps.openOfficialChat
     if (open) {
       const window = this.window
@@ -1548,7 +1548,7 @@ export class MainLayer {
    * Your click after "errors again and again": the chat opens with the question in its box. It is not sent. When
    * it cannot go in, it is copied for you to paste and she says so. The question is not logged.
    */
-  private async askInChat(question: string): Promise<void> {
+  protected async askInChat(question: string): Promise<void> {
     const opened = await this.openChat()
     const fill = this.deps.fillOfficialChat
     const result: ChatFill = opened && fill ? await fill(question).catch((): ChatFill => 'missing') : 'missing'
@@ -1595,7 +1595,7 @@ export class MainLayer {
   }
 
   /** Looks at the official window on a timer for as long as the layer runs. */
-  private watchOfficial(): void {
+  protected watchOfficial(): void {
     if (this.officialTimer !== undefined || this.disposed)
       return
     this.officialTimer = this.deps.clock.setTimeout(this.guard('official-watch', () => {
@@ -1609,7 +1609,7 @@ export class MainLayer {
    * Hides the official character window when it is seen. It does so while the own window is up and should be
    * seen, and, once the official window was hidden, also while she is hidden by a command.
    */
-  private enforceOfficial(): void {
+  protected enforceOfficial(): void {
     if (this.disposed || !this.stageReady)
       return
     if (!this.effectiveVisible() && !this.hider.isHiding)
@@ -1645,7 +1645,7 @@ export class MainLayer {
     this.airiCheck.set('character-window', main === undefined || main === hidden ? 'ok' : 'bad')
   }
 
-  private handleDrag(window: StageWindowPort, phase: 'start' | 'move' | 'end', pointer: Point, time?: number, sway?: { vx: number, vy: number }): void {
+  protected handleDrag(window: StageWindowPort, phase: 'start' | 'move' | 'end', pointer: Point, time?: number, sway?: { vx: number, vy: number }): void {
     const now = this.deps.clock.now()
     if (phase === 'start') {
       // Before the window moves: where she is taken from.
@@ -1762,7 +1762,7 @@ export class MainLayer {
     this.swaying = false
   }
 
-  private stopDrag(): void {
+  protected stopDrag(): void {
     this.clearDragTimers()
     this.drag.cancel()
     this.dragPointer = undefined
@@ -1840,7 +1840,7 @@ export class MainLayer {
     })
   }
 
-  private postToStage(message: StageInbound): void {
+  protected postToStage(message: StageInbound): void {
     if (message.type === 'bubble.show' || message.type === 'bubble.hide')
       this.speech?.bubbleChanged()
     // Her own voice is not the song: the beat is not listened for while she speaks.
@@ -1875,12 +1875,12 @@ export class MainLayer {
   }
 
   /** Any quiet reason, a game too: she says nothing and shows no face. */
-  private get quiet(): boolean {
+  protected get quiet(): boolean {
     return this.quietReasons.size > 0 || this.deskQuiet.size > 0
   }
 
   /** A quiet reason that is not a game. osu! goes on in a game, and in nothing else. */
-  private get quietBesidesGame(): boolean {
+  protected get quietBesidesGame(): boolean {
     return [...this.quietReasons, ...this.deskQuiet].some(reason => reason !== 'game')
   }
 
@@ -1888,7 +1888,7 @@ export class MainLayer {
   // The reaction to the official app
   // ---------------------------------------------------------------------------
 
-  private clearSpeechTimer(): void {
+  protected clearSpeechTimer(): void {
     if (this.speechTimer !== undefined)
       this.deps.clock.clearTimeout(this.speechTimer)
     this.speechTimer = undefined
@@ -1896,7 +1896,7 @@ export class MainLayer {
     this.director.setSpeaking(false)
   }
 
-  private clearFaceTimers(): void {
+  protected clearFaceTimers(): void {
     for (const timer of this.faceTimers.splice(0))
       this.deps.clock.clearTimeout(timer)
   }
@@ -1924,7 +1924,7 @@ export class MainLayer {
    * Stops the mouth and forgets the turn. A bubble that is shown goes on until its time ends.
    * With `keepControlSpeech`, a mouth that a `speak` command started goes on.
    */
-  private resetReaction(keepControlSpeech = false): void {
+  protected resetReaction(keepControlSpeech = false): void {
     this.reaction = freshReactionState()
     this.clearFaceTimers()
     this.reader?.cancel()
@@ -1935,7 +1935,7 @@ export class MainLayer {
       this.postToStage({ v: 1, type: 'speech.stop' })
   }
 
-  private runReaction(steps: readonly ReactionStep[], source: 'answer' | 'control' = 'answer'): void {
+  protected runReaction(steps: readonly ReactionStep[], source: 'answer' | 'control' = 'answer'): void {
     for (const step of steps) {
       switch (step.kind) {
         case 'expression':
@@ -1966,7 +1966,7 @@ export class MainLayer {
     }
   }
 
-  private handleAssistantMessage({ text, id }: AssistantMessage): void {
+  protected handleAssistantMessage({ text, id }: AssistantMessage): void {
     if (this.disposed || this.quiet || !this.window)
       return
     // Only counts and names go to the log. The text does not.
@@ -2004,7 +2004,7 @@ export class MainLayer {
     })
   }
 
-  private handleToolCall(): void {
+  protected handleToolCall(): void {
     if (this.disposed || this.quiet || !this.window)
       return
     // A tool call is a part of a new turn.
@@ -2017,11 +2017,11 @@ export class MainLayer {
       this.director.trigger('think')
   }
 
-  private effectiveVisible(): boolean {
+  protected effectiveVisible(): boolean {
     return this.wantVisible && !this.hiddenByQuiet
   }
 
-  private applyVisibility(window: StageWindowPort): void {
+  protected applyVisibility(window: StageWindowPort): void {
     if (!this.stageReady)
       return
     const visible = this.effectiveVisible()
@@ -2113,7 +2113,7 @@ export class MainLayer {
    * Runs one command. It returns `false` when there is no window that can carry it out now. A command for a
    * window that still loads is kept: the page gets it, or its effect, when it is ready.
    */
-  private handleCommand(command: ControlCommand): boolean | SilentReason | FacingRefusal | ShowBlocked {
+  protected handleCommand(command: ControlCommand): boolean | SilentReason | FacingRefusal | ShowBlocked {
     const window = this.window
     if (this.disposed || !window || window.isDestroyed())
       return false
@@ -2191,7 +2191,7 @@ export class MainLayer {
     return true
   }
 
-  private runCommand(window: StageWindowPort, command: ControlCommand, quietReason?: string): void {
+  protected runCommand(window: StageWindowPort, command: ControlCommand, quietReason?: string): void {
     // A `quiet on` without a reason, as Raycast sends it, is the switch of her menu. An `off` without one ends all.
     const reason = command.type === 'quiet'
       ? quietReason ?? command.reason ?? (command.on ? MENU_QUIET : undefined)
@@ -2337,7 +2337,7 @@ export class MainLayer {
   }
 
   /** You muted her voice: a finger to her lips. The first report only says how things are. */
-  private answerMute(muted: boolean): void {
+  protected answerMute(muted: boolean): void {
     const before = this.ownMuted
     this.ownMuted = muted
     if (before === false && muted && !this.quiet && this.effectiveVisible())
@@ -2375,7 +2375,7 @@ export class MainLayer {
   }
 
   /** A desktop watcher asks her to be quiet, or lets her be. */
-  private setDeskQuiet(reason: DeskQuietReason, on: boolean): void {
+  protected setDeskQuiet(reason: DeskQuietReason, on: boolean): void {
     const window = this.window
     if (this.disposed || this.deskQuiet.has(reason) === on)
       return
@@ -2412,7 +2412,7 @@ export class MainLayer {
   }
 
   /** A trigger, or one face or action by its own name, as the preview asks for them. */
-  private act(name: string): void {
+  protected act(name: string): void {
     const trigger = TRIGGER_NAMES.find(item => item === name)
     if (trigger !== undefined) {
       this.director.trigger(trigger satisfies TriggerName)
@@ -2488,12 +2488,12 @@ export class MainLayer {
   }
 
   /** The watch of Raycast serves two things: the applications that it opens, and its panel. */
-  private startAppWatch(): void {
+  protected startAppWatch(): void {
     if (this.speech?.wantsAppWatch || this.greeting?.enabled)
       this.supervisor?.send({ v: 1, type: 'body.app-watch', on: true })
   }
 
-  private useInputPanel(window: StageWindowPort): void {
+  protected useInputPanel(window: StageWindowPort): void {
     window.useInputPanel?.(message => this.supervisor?.send(message))
   }
 
@@ -2502,7 +2502,7 @@ export class MainLayer {
     void this.supervisor?.call(message, answer => answer.type === 'body.frame')
   }
 
-  private handleFrame(frame: Extract<BodyOutbound, { type: 'body.frame' }>): void {
+  protected handleFrame(frame: Extract<BodyOutbound, { type: 'body.frame' }>): void {
     // The reason is kept even when the frame does not move the window.
     if (frame.fell)
       this.falls = [...this.falls, { at: new Date().toISOString(), reason: frame.fell }].slice(-FALL_LOG_SIZE)
@@ -2548,7 +2548,7 @@ export class MainLayer {
   }
 
   /** The line of the seat goes on to the stage. The body process sends it only while she is held. */
-  private handleHint(hint: Extract<BodyOutbound, { type: 'body.hint' }>): void {
+  protected handleHint(hint: Extract<BodyOutbound, { type: 'body.hint' }>): void {
     if (!this.drag.active && hint.state !== 'off')
       return
     this.postToStage({
@@ -2561,7 +2561,7 @@ export class MainLayer {
     })
   }
 
-  private handleBodyRestarted(): void {
+  protected handleBodyRestarted(): void {
     const window = this.window
     if (!window || window.isDestroyed())
       return
@@ -2579,7 +2579,7 @@ export class MainLayer {
   }
 
   /** Hiding or losing the input panel can end a hold without a matching mouse up. */
-  private cancelDrag(): boolean {
+  protected cancelDrag(): boolean {
     if (!this.drag.active)
       return false
     this.stopDrag()
@@ -2589,7 +2589,7 @@ export class MainLayer {
   }
 
   /** Tells the body process the place it lives in: the screens, the window, and the drawn body in it. */
-  private sendWorld(): void {
+  protected sendWorld(): void {
     const window = this.window
     const figure = this.figure
     if (!window || window.isDestroyed() || !figure || !this.supervisor)
@@ -2626,12 +2626,12 @@ export class MainLayer {
     this.supervisor.send(message)
   }
 
-  private get inGame(): boolean {
+  protected get inGame(): boolean {
     return this.quietReasons.has('game') || this.deskQuiet.has('game') || this.accompany.inOsu
   }
 
   /** Keep the delay here so replacing a stage cannot shorten it. */
-  private syncGameMouse(): void {
+  protected syncGameMouse(): void {
     if (!this.inGame) {
       if (this.mouseBlockedByGame && this.resumeMouseTimer === undefined) {
         this.resumeMouseTimer = this.deps.clock.setTimeout(this.guard('resume-mouse', () => {
@@ -2661,7 +2661,7 @@ export class MainLayer {
   }
 
   /** Tells the body process whether a game is in front. `force` sends it again, for a new process. */
-  private syncGame(force = false): void {
+  protected syncGame(force = false): void {
     const game = this.quietReasons.has('game') || this.deskQuiet.has('game')
     // A new process starts without a game, so `force` only matters when a game is on.
     if (game === this.game && !(force && game))
@@ -2671,7 +2671,7 @@ export class MainLayer {
   }
 
   /** Shows the pose for what the body does: held, sitting, in the air, landing, or standing. */
-  private setMotion(
+  protected setMotion(
     state: 'standing' | 'held' | 'sitting' | 'air' | 'landing',
     vx?: number,
     vy?: number,
@@ -2702,7 +2702,7 @@ export class MainLayer {
   }
 
   /** Quiet, a game, do-not-disturb, and hidden: the stage adds nothing of its own to a throw or to a seat. */
-  private calmFlag(): { calm?: true } {
+  protected calmFlag(): { calm?: true } {
     return this.quiet || !this.effectiveVisible() ? { calm: true } : {}
   }
 
@@ -2758,7 +2758,7 @@ export class MainLayer {
   // What is kept between two runs, and what makes her go back to the Dock
   // ---------------------------------------------------------------------------
 
-  private startBounds(): Rect {
+  protected startBounds(): Rect {
     const primary = this.deps.display.getWorkArea()
     if (this.savedDockX === undefined)
       return homeBounds(primary, this.scale)
@@ -2766,7 +2766,7 @@ export class MainLayer {
     return dockBounds(area, this.scale, this.savedDockX)
   }
 
-  private async loadPlacement(): Promise<void> {
+  protected async loadPlacement(): Promise<void> {
     const store = this.deps.placement
     if (!store)
       return
@@ -2779,7 +2779,7 @@ export class MainLayer {
     this.writtenPlacement = encodePlacement(saved)
   }
 
-  private queuePlacementSave(): void {
+  protected queuePlacementSave(): void {
     if (!this.deps.placement || this.disposed)
       return
     this.placementDirty = true
@@ -2791,7 +2791,7 @@ export class MainLayer {
     }, PLACEMENT_SAVE_DELAY_MS)
   }
 
-  private flushPlacement(): void {
+  protected flushPlacement(): void {
     const store = this.deps.placement
     if (!store)
       return
