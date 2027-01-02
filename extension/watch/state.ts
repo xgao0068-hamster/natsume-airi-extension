@@ -5,12 +5,14 @@
  * newer day wins. That store is never written here: Hammerspoon hears each new day and writes it itself.
  */
 import type { DeskKeep } from '../shared/desk'
+import type { BotsKept } from './bots-state'
 import type { LedgerData } from './ledger'
 import type { DeskConfigPatch } from './settings'
 
 import { safeParse, strictObject } from 'valibot'
 
 import { deskConfigSchema, deskKeepEntries, doneEntrySchema } from '../shared/desk'
+import { parseBots } from './bots-state'
 
 
 /** The keys of `ctx.state` of `natsume-desktop` that the watchers use. Each value is a date. */
@@ -31,6 +33,8 @@ export interface Stored {
   /** The reminders and events that are done with. */
   ledger?: LedgerData
   morning?: Morning
+  /** What was read of each bot: ids and times only. */
+  bots?: BotsKept
 }
 
 /** What the second line of the morning keeps. No title is in it. */
@@ -100,6 +104,9 @@ export function parseStored(text: string | undefined): Stored {
     const keep = safeParse(strictObject(deskKeepEntries), value.keep)
     if (keep.success)
       out.keep = keep.output
+    const bots = parseBots((value as { bots?: unknown }).bots)
+    if (Object.keys(bots).length > 0)
+      out.bots = bots
   }
   catch {
     // Nothing was kept, or the file is broken: the defaults.

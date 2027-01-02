@@ -63,6 +63,8 @@ export interface SayOptions {
   fallback?: () => Notice | undefined
   /** Only for this moment: it is not kept while a window is full screen. */
   momentary?: boolean
+  /** The sender keeps it itself, was refused before, and tries again: nothing is logged until it is said. */
+  again?: boolean
   /** Set by the speaker: a full-screen window held it once, so it stays one that is kept. */
   fullHeld?: boolean
 }
@@ -171,7 +173,8 @@ export class Speaker {
       if (patient && time.now() - started < (options.wait ?? 60)) {
         if (!waited) {
           waited = true
-          log('wait', { kind, why })
+          if (!options.again)
+            log('wait', { kind, why })
         }
         time.after(why === 'typing' ? 0.5 : 2, () => attempt())
         return
@@ -182,7 +185,8 @@ export class Speaker {
         const keep = HOLD_FOR.has(why) && (!patient || why === 'typing' || why === 'chat')
         if (keep && hold(why))
           return options.done?.(false, why)
-        log('skip', { kind, why: patient ? 'too-long' : why })
+        if (!options.again)
+          log('skip', { kind, why: patient ? 'too-long' : why })
         return options.done?.(false, why)
       }
       const waitForTurn = !options.voiced && !options.force && time.now() < this.nextAt
@@ -216,7 +220,7 @@ export class Speaker {
         // Never counted as said: a notification takes its place, or it waits until she can be seen.
         const notice = options.fallback?.()
         if (!notice) {
-          if (!hold('fullscreen'))
+          if (!hold('fullscreen') && !options.again)
             log('skip', { kind, why: 'unseen' })
           return options.done?.(false, 'fullscreen')
         }

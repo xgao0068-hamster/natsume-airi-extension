@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "natsume",
   "title": "夏目",
-  "description": "在 Raycast 里问夏目、控制夏目、运行快捷指令。",
+  "description": "在 Raycast 里问夏目、控制夏目、看后台进度、运行快捷指令。",
   "icon": "icon.png",
   "author": "natsume-airi-extension",
   "license": "MIT",
@@ -97,6 +97,20 @@
       "subtitle": "夏目",
       "description": "打开夏目的设置窗口。",
       "mode": "no-view"
+    },
+    {
+      "name": "background-progress",
+      "title": "后台进度",
+      "subtitle": "夏目",
+      "description": "看后台机器人的待办：要你定的、进行中、等待、今天做完的。只读。",
+      "mode": "view"
+    },
+    {
+      "name": "heading-out",
+      "title": "我要走了",
+      "subtitle": "夏目",
+      "description": "把等你定的事一次列齐，再看你不在时会接着做的。只读。",
+      "mode": "view"
     }
   ],
   "dependencies": {

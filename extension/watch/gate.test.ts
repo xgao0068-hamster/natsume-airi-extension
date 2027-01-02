@@ -110,8 +110,10 @@ describe('the gate: when she does not speak', () => {
   it('in a quiet app says only the calendar, Claude, and the end of study; a "more" app raises the cap by 2', () => {
     const gate = new Gate(3)
     expect(gate.check('sit', 0, { appQuiet: true })).toEqual(no('apps'))
-    for (const kind of ['event', 'claudeWait', 'studyDone'])
+    // An item of your bots that waits for you (PRO-1638) is like Claude that waits. One that was done is not.
+    for (const kind of ['event', 'claudeWait', 'studyDone', 'botAsk'])
       expect(gate.check(kind, 0, { appQuiet: true }), kind).toEqual(ok)
+    expect(gate.check('botDone', 0, { appQuiet: true })).toEqual(no('apps'))
     for (let i = 1; i <= 3; i++)
       gate.spent('sit', i)
     expect(gate.check('back', 5, {})).toEqual(no('cap'))
@@ -142,7 +144,8 @@ describe('the tables of the gate', () => {
     const source = await readFile(join(root, 'extension', 'legacy-fixtures', 'plugins', 'natsume-desktop', 'gate.lua'), 'utf8')
     const table = (name: string) => new RegExp(`G\\.${name} = \\{([\\s\\S]*?)\\}`).exec(source)![1]!.replace(/--[^\n]*/g, '')
     const exempt = [...table('EXEMPT').matchAll(/(\w+) = true/g)].map(match => match[1])
-    expect([...EXEMPT].sort()).toEqual(exempt.sort())
+    // `botAsk` is newer than the plugin (PRO-1638): an item that waits for you is like `claudeWait`.
+    expect([...EXEMPT].sort()).toEqual([...exempt, 'botAsk'].sort())
     const keep = Object.fromEntries([...table('KEEP').matchAll(/(\w+) = (\d+)/g)].map(match => [match[1], Number(match[2])]))
     expect({ ...KEEP }).toEqual(keep)
   })

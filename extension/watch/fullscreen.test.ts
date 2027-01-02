@@ -26,6 +26,10 @@ const KEPT = [
   'net', 'devices', 'claudeDone', 'shell', 'download', 'osz', 'shot', 'osuDone', 'wrist', 'wechatBacklog',
   'wechatReport', 'meeting',
 ]
+/** Their watcher keeps them and tries again: the speaker never does. */
+const OWN = ['botAsk', 'botDone']
+/** Of those, the ones that may be a bubble in full screen. */
+const OWN_BUBBLE = ['botAsk']
 /** You asked for these: they do not go by the gate. */
 const ASKED = ['studyStart', 'studyMore', 'studyStop', 'tea', 'touch', 'ocr']
 
@@ -79,12 +83,14 @@ describe('the table of what goes where', () => {
     }
     // The one kind that is computed: `late` or `lateStuck`.
     expect(computed).toEqual(['notice.ts:which'])
-    const table = new Set([...BUBBLE_OR_NOTIFY, ...BUBBLE, ...KEPT, ...ASKED])
+    const table = new Set([...BUBBLE_OR_NOTIFY, ...BUBBLE, ...KEPT, ...OWN, ...ASKED])
     expect([...found].filter(kind => !table.has(kind))).toEqual([])
   })
 
   it('is the one of the code', () => {
-    expect([...URGENT].sort()).toEqual([...BUBBLE_OR_NOTIFY, ...BUBBLE].sort())
+    expect([...URGENT].sort()).toEqual([...BUBBLE_OR_NOTIFY, ...BUBBLE, ...OWN_BUBBLE].sort())
+    // Else one item would be said twice.
+    expect(OWN.filter(kind => KEEP[kind] !== undefined || FULLSCREEN_KEEP[kind] !== undefined)).toEqual([])
     expect(KEPT.filter(kind => KEEP[kind] === undefined && FULLSCREEN_KEEP[kind] === undefined)).toEqual([])
   })
 
@@ -116,6 +122,32 @@ describe('the table of what goes where', () => {
     expect(t.way.held).toBe(1)
     t.leave()
     expect(t.kinds()).toEqual([kind])
+  })
+
+  it('botAsk: a bubble without sound, and never held by the speaker', () => {
+    const t = speaker()
+    t.say('botAsk', { voiced: true, japanese: 'はい。' })
+    expect(t.said).toMatchObject([{ kind: 'botAsk', voiced: false, through: true }])
+    expect(t.said[0]!.japanese).toBeUndefined()
+    expect(t.way.held).toBe(0)
+  })
+
+  it.each([['botDone', {}], ['botAsk', { unseen: true }], ['botAsk', { fullscreenBubble: false }]] as const)('%s %o: refused and left to its watcher, which is told so', (kind, flags) => {
+    const t = speaker({ fullscreen: true, fullscreenBubble: true, ...flags })
+    const done: boolean[] = []
+    t.say(kind, { done: said => void done.push(said) })
+    t.leave(60)
+    expect(done).toEqual([false])
+    expect(t.said).toEqual([])
+    expect(t.way.held).toBe(0)
+    expect(t.log).toEqual([`skip ${kind} ${'unseen' in flags ? 'unseen' : 'fullscreen'}`])
+  })
+
+  it.each([['botDone', {}], ['botAsk', { unseen: true }]] as const)('%s %o: logs nothing when its watcher tries it again', (kind, flags) => {
+    const t = speaker({ fullscreen: true, fullscreenBubble: true, ...flags })
+    t.say(kind, { again: true })
+    t.time.advance(10)
+    expect(t.log).toEqual([])
   })
 
   it('leaves what you asked for as it is', () => {
@@ -253,7 +285,7 @@ describe('full screen together with another reason', () => {
 describe('full screen of a quiet application', () => {
   const terminal: Flags = { fullscreen: true, fullscreenBubble: true, appQuiet: true }
 
-  it.each(['event', 'claudeWait', 'studyDone', 'meeting', 'stuck'])('%s: may be said there, so a bubble without sound', (kind) => {
+  it.each(['event', 'claudeWait', 'studyDone', 'meeting', 'stuck', 'botAsk'])('%s: may be said there, so a bubble without sound', (kind) => {
     const t = speaker(terminal)
     t.say(kind, { voiced: true })
     expect(t.said).toMatchObject([{ kind, voiced: false, through: true }])

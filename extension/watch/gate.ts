@@ -38,7 +38,7 @@ export interface Flags {
 /** The gestures that she also makes over a window in full screen, when she is seen there. */
 const FULLSCREEN_ACTS: ReadonlySet<string> = new Set(['copy', 'paste', 'save'])
 
-export const EXEMPT: ReadonlySet<string> = new Set(['event', 'battery10', 'meeting', 'claudeWait', 'studyDone', 'weather', 'act', 'todo'])
+export const EXEMPT: ReadonlySet<string> = new Set(['event', 'battery10', 'meeting', 'claudeWait', 'studyDone', 'weather', 'act', 'todo', 'botAsk'])
 export const HOUR = 3600
 
 /** The kinds that are kept while she may not speak, and for how many seconds. */

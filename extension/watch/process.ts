@@ -4,6 +4,7 @@
  */
 import type { WatchContext } from './context'
 import type { FileReader, Folders } from './folders'
+import type { OrcaReply } from '../shared/orca'
 import type { Scheduler } from './say'
 import type { DeskItem, OsuCursor } from '../shared/desk'
 import type { RunHelper } from './agenda'
@@ -20,6 +21,7 @@ import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
+import { callOrca, orcaFiles } from '../shared/orca'
 import { Japanese } from '../voice/ja'
 import { createHelper } from './agenda'
 import { createBeats } from './beats'
@@ -28,6 +30,7 @@ import { probeOutput, runHelper } from './helpers'
 import { Host } from './host'
 import { parseClaudeLine, parseCommandLine, watchLog } from './log-tail'
 import { watchInboundChannel } from './messages'
+import { createOrcaExec } from './orca-exec'
 import { OSU_APPS } from './observers/osu'
 import { readOsuSince, watchOsuLog } from './osu-log'
 import { mergeLegacy, parseStored } from './state'
@@ -87,6 +90,8 @@ export interface WatchSystem {
   openLink: (link: string) => void
   /** `/usr/bin/pbcopy`. `false`: it could not. */
   copy: (text: string) => Promise<boolean>
+  /** Runs `orca`, which only reads. */
+  orca?: (args: string[]) => Promise<OrcaReply>
 }
 
 /** The watchers that read each source of `natsume-sense`. */
@@ -251,7 +256,7 @@ export function startWatch(port: WatchPort, system: WatchSystem) {
       const text = JSON.stringify(stored)
       writing = writing.then(() => system.writeStored(text)).catch(() => send({ v: 1, type: 'desk.log', event: 'state-not-written' }))
     }
-    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, changedTrack, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, forgetSong: system.forgetSong, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, eventsHelper: system.eventsHelper, openLink: system.openLink, copy: system.copy })
+    host = new Host({ time: system.time, stored, save, japanese: new Japanese(), send, changedTrack, online: system.online, probe: system.probe, nowPlaying: system.nowPlaying, forgetSong: system.forgetSong, files: system.files, open: system.open, ocr: system.ocr, helper: system.helper, probeOutput: system.probeOutput, cache: system.cache, readOsu: system.readOsu, osuRunning: system.osuRunning, eventsHelper: system.eventsHelper, openLink: system.openLink, copy: system.copy, ...(system.orca ? { orca: system.orca } : {}) })
     save()
     for (const message of early.splice(0))
       handle(message)
@@ -321,6 +326,7 @@ if (process.parentPort) {
   const song = createNowPlayingSource(time, (line, ended) =>
     streamLines('/usr/bin/osascript', ['-l', 'JavaScript', nowPlayingScript, '--stream', String(process.pid)], line, ended))
   const music = createMusicReader(song, () => run('/usr/bin/pmset', ['-g', 'assertions']))
+  const orca = createOrcaExec()
   const running = startWatch(process.parentPort as unknown as WatchPort, {
     time,
     readStored: () => readFile(file, 'utf8'),
@@ -346,6 +352,7 @@ if (process.parentPort) {
     cache: fileCache(caches),
     eventsHelper: createHelper(eventsApp),
     openLink: link => void execFile('/usr/bin/open', [link], () => {}),
+    orca: args => callOrca(orca.exec, orcaFiles(homedir()), args),
     copy,
     // The parent of this process is the application, whose own sound is left out.
     listenBeats: (line, ended) => streamLines(beatsHelper, ['--listen', String(process.pid), String(process.ppid)], line, ended, 5000),
@@ -380,6 +387,7 @@ if (process.parentPort) {
   })
   const stop = () => {
     song.stop()
+    orca.stop()
     return running.stop()
   }
   process.once('SIGTERM', () => {

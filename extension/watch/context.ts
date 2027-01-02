@@ -1,6 +1,8 @@
 /** What a watcher gets, and what it is asked. Each watcher has its own context, so that one failure stops only it. */
 import type { AgendaEntity, DeskKeep, DeskQuietReason, DeskRequest, DeskState, MusicEvent, Notice, OsuCue, OsuCursor, OsuScreen, deskEventNames } from '../shared/desk'
 import type { HelperResult } from './agenda'
+import type { OrcaReply } from '../shared/orca'
+import type { BotsKept } from './bots-state'
 import type { FileReader, Folders } from './folders'
 import type { DrawnMenu } from '../shared/desk-menu'
 import type { Helper, HelperKind } from './helpers'
@@ -142,6 +144,10 @@ export interface WatchContext {
   nagged: () => { sit: boolean, meal: boolean }
   /** 0 to 1. */
   random: () => number
+  /** Runs `orca` with these arguments and reads its answer. The callback is not called after the watcher stopped. */
+  orca: (args: string[], done: (reply: OrcaReply) => void) => void
+  /** What the watcher of the bots keeps between two runs. No title is in it. */
+  bots: { get: () => Readonly<BotsKept>, set: (kept: BotsKept) => void }
 }
 
 export type DeskEventName = typeof deskEventNames[number]
@@ -168,6 +174,8 @@ export interface Watcher {
   pulse?: () => void
   /** The screen was unlocked, or the Mac woke. */
   woke?: () => void
+  /** A reason to keep quiet is over: full screen, a quiet application, a study round, a game, or WeChat. */
+  freed?: () => void
   /** You asked for access to this data. */
   auth?: (entity: AgendaEntity) => void
   /** A command by voice added to the calendar, or was refused. */

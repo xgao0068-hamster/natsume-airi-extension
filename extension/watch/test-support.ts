@@ -10,6 +10,7 @@ import type { DeskConfigPatch } from './settings'
 import type { Stored } from './state'
 import type { NowPlaying } from './system'
 import type { HelperKind } from './helpers'
+import type { OrcaReply } from '../shared/orca'
 
 import { Japanese } from '../voice/ja'
 import { Host } from './host'
@@ -103,6 +104,10 @@ export interface RigOptions {
   ledger?: Stored['ledger']
   /** What the helper of reminders and calendar answers. */
   agenda?: Partial<FakeAgenda>
+  /** What `orca` answers. */
+  orca?: (args: string[]) => Promise<OrcaReply>
+  /** What was read of the bots in a run before. */
+  bots?: Stored['bots']
 }
 
 export interface FakeAgenda {
@@ -135,7 +140,7 @@ function answer(agenda: FakeAgenda, args: string[]): HelperResult {
 
 export function rig(options: RigOptions = {}) {
   const time = new FakeTime(options.now ?? at(10))
-  const stored: Stored = { state: { ...options.state }, config: { ...options.config }, ...(options.keep ? { keep: structuredClone(options.keep) } : {}), ...(options.ledger ? { ledger: options.ledger } : {}) }
+  const stored: Stored = { state: { ...options.state }, config: { ...options.config }, ...(options.keep ? { keep: structuredClone(options.keep) } : {}), ...(options.ledger ? { ledger: options.ledger } : {}), ...(options.bots ? { bots: structuredClone(options.bots) } : {}) }
   const agenda: FakeAgenda = { access: 'full', reminders: [], events: [], fails: {}, calls: [], links: [], ...options.agenda }
   const sent: Array<WatchOutbound & { time: number }> = []
   const net = { online: true, up: true, probes: 0 }
@@ -201,6 +206,7 @@ export function rig(options: RigOptions = {}) {
     // A command that hangs never answers.
     eventsHelper: async args => agenda.fails[args[0]!] === 'hang' ? new Promise<HelperResult>(() => {}) : answer(agenda, args),
     openLink: link => void agenda.links.push(link),
+    ...(options.orca ? { orca: options.orca } : {}),
     copy: async (text) => {
       if (mac.copies)
         mac.copied.push(text)

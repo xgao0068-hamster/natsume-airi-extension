@@ -40,6 +40,8 @@ const FEATURES = {
   'raycast.unquiet': 'Raycast：让夏目恢复',
   'raycast.shortcut': 'Raycast：运行快捷指令',
   'raycast.settings': 'Raycast：夏目设置',
+  'raycast.progress': 'Raycast：后台进度',
+  'raycast.leaving': 'Raycast：我要走了',
   'talk': '按住说话',
   'dictation': '听写',
   'wake': '唤醒',
@@ -86,6 +88,8 @@ const LINES = {
   wrist: '活动手腕',
   hail: '呼出 Raycast 时问好',
   appOpen: '打开应用时说一句',
+  botAsk: '后台的事等你定',
+  botDone: '后台的事做完了',
 } as const
 
 export type Feature = keyof typeof FEATURES

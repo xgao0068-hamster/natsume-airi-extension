@@ -34,7 +34,7 @@ export type ControlCommand
     | { v: 1, type: 'used', name: RaycastCommand }
 
 /** The names by which a command tells of its use: `RAYCAST_COMMANDS` of the extension. */
-export type RaycastCommand = 'show' | 'hide' | 'bigger' | 'smaller' | 'home' | 'say' | 'quiet' | 'unquiet' | 'shortcut' | 'settings'
+export type RaycastCommand = 'show' | 'hide' | 'bigger' | 'smaller' | 'home' | 'say' | 'quiet' | 'unquiet' | 'shortcut' | 'settings' | 'progress' | 'leaving'
 
 export const showCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'show' })
 export const hideCommand = (): ControlCommand => ({ v: PROTOCOL_VERSION, type: 'hide' })

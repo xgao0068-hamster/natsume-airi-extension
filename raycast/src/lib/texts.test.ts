@@ -6,6 +6,8 @@ import {
   AFTER_SEND_NOTE,
   ASK_ERROR_TEXTS,
   ASK_TEXTS,
+  BOARD_ERROR_TEXTS,
+  BOARD_TEXTS,
   CONTROL_ERROR_TEXTS,
   CONTROL_OK_TEXTS,
   PHASE_TEXTS,
@@ -23,6 +25,9 @@ function allTexts(): string[] {
     texts.push(message.title, message.detail)
   texts.push(...Object.values(PHASE_TEXTS), ...Object.values(CONTROL_OK_TEXTS), ...Object.values(ASK_TEXTS))
   texts.push(SHORTCUT_TEXTS.searchPlaceholder, SHORTCUT_TEXTS.empty, SHORTCUT_TEXTS.running('甲'), SHORTCUT_TEXTS.done('甲'), SHORTCUT_TEXTS.runAction, SHORTCUT_TEXTS.title)
+  texts.push(...Object.values(BOARD_ERROR_TEXTS))
+  for (const value of Object.values(BOARD_TEXTS))
+    texts.push(typeof value === 'string' ? value : value('甲' as never))
   return texts
 }
 

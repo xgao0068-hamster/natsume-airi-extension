@@ -88,6 +88,9 @@ describe('the list of names', () => {
     expect(raycastUse('ask')).toBeUndefined()
     const raycast: Feature[] = FEATURE_NAMES.filter(name => name.startsWith('raycast.'))
     expect(raycast).toHaveLength(RAYCAST_COMMANDS.length)
+    expect([raycastUse('progress'), raycastUse('leaving')]).toEqual(['raycast.progress', 'raycast.leaving'])
+    expect(watchUse('skip', 'botAsk', 'meeting')).toBe('line.botAsk.skipped')
+    expect(watchUse('skip', 'botDone', 'apps')).toBe('line.botDone.skipped')
     expect(watchUse('ocr', undefined, 'ok')).toBe('ocr')
     expect(watchUse('study-on', undefined, 'min=25')).toBe('focus')
     expect(watchUse('study-on', undefined, 'again')).toBeUndefined()
@@ -103,6 +106,22 @@ describe('the list of names', () => {
     expect(listenUse('dictated', { chars: 4 })).toBeUndefined()
     expect(listenUse('wake.hit', { n: 1 })).toBe('wake')
     expect(listenUse('heard', {})).toBeUndefined()
+  })
+})
+
+describe('the names of the work in the background', () => {
+  it('shows her two lines and the two commands of Raycast', async () => {
+    const t = await made()
+    t.usage.count('line.botAsk.said', 2)
+    t.usage.count('line.botDone.skipped')
+    t.usage.count('raycast.progress', 3)
+    t.usage.count('raycast.leaving', 4)
+    expect((await t.usage.view()).used).toEqual([
+      { label: 'Raycast：我要走了', n: 4 },
+      { label: 'Raycast：后台进度', n: 3 },
+      { label: '主动说：后台的事等你定', n: 2, detail: '说了 2 · 攒了 0 · 没说 0' },
+      { label: '主动说：后台的事做完了', n: 0, detail: '说了 0 · 攒了 0 · 没说 1' },
+    ])
   })
 })
 

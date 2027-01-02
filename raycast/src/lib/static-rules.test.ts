@@ -132,6 +132,12 @@ describe('rules for the Raycast extension, checked in the source', () => {
     }
   })
 
+  it('tells of the use of the two commands of the work in the background', async () => {
+    const views = code(await readFile(join(src, 'bot-views.tsx'), 'utf8'))
+    expect(views).toContain('usePromise(() => noteUse(\'progress\', controlTransport()))')
+    expect(views).toContain('usePromise(() => noteUse(\'leaving\', controlTransport()))')
+  })
+
   it('does not start a question from a render or an effect', async () => {
     const files = await sources(src)
     for (const file of files.filter(entry => entry.name.endsWith('.tsx'))) {
