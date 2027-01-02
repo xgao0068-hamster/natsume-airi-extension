@@ -14,7 +14,7 @@ function questionLines(item: BoardItem): string[] {
   for (const question of item.questions) {
     out.push(`**${plain(question.question)}**`, '')
     for (const option of question.options)
-      out.push(`- ${plain(option.label)}${option.recommended ? `（${BOARD_TEXTS.recommended}）` : ''}`)
+      out.push(`- ${plain(option.label)}${option.recommended ? BOARD_TEXTS.recommended : ''}`)
     out.push('')
   }
   return out
@@ -42,7 +42,7 @@ export function leavingText(board: Board): string {
   out.push(`## ${BOARD_TEXTS.meanwhile}`, '')
   const going = [
     ...board.inProgress.map(item => `- ${title(item)}${from(item)}：${BOARD_TEXTS.inProgress}`),
-    ...board.waiting.map(item => `- ${title(item)}${from(item)}：${BOARD_TEXTS.waiting}${item.waitText === undefined ? '' : `，${plain(item.waitText)}`}`),
+    ...board.waiting.map(item => `- ${title(item)}${from(item)}：${item.waitText === undefined ? BOARD_TEXTS.waiting : BOARD_TEXTS.waitingOn(plain(item.waitText))}`),
   ]
   out.push(...(going.length > 0 ? going : [BOARD_TEXTS.nothingMeanwhile]))
   return out.join('\n')

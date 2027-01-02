@@ -85,7 +85,7 @@ describe('heading out', () => {
     orca.put('a', 'go', 'in_progress', { title: 'the wall' })
     orca.put('a', 'wait', 'waiting', { title: 'the door', wait: { text: 'paint to dry' } })
     const text = leavingText(await read(orca, 'a', false))
-    for (const part of [BOARD_TEXTS.needs(1), 'the colour', 'Two are left.', 'Which one?', `red（${BOARD_TEXTS.recommended}）`, '- blue', BOARD_TEXTS.meanwhile, 'the wall', 'the door', 'paint to dry'])
+    for (const part of [BOARD_TEXTS.needs(1), 'the colour', 'Two are left.', 'Which one?', `red${BOARD_TEXTS.recommended}`, '- blue', BOARD_TEXTS.meanwhile, 'the wall', 'the door', 'paint to dry'])
       expect(text).toContain(part)
     expect(orca.calls.some(args => args.includes('done'))).toBe(false)
   })
